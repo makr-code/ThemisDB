@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-12-05"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-10"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -97,19 +97,22 @@ tracked rather than inferring their status from include counts.
 
 ### Storage-to-tensor projection branch
 
-The `ITensorStorageBackend::readPrefixSnapshot()` provider is consumed by
-`AdapterRepository::loadAdaptersSnapshot()`, which `main_server.cpp` calls in
-the opt-in `sharding.tensor_projection_publisher` path to build a tenant-scoped
-fingerprint graph for `LocalProjectionPublisher`. Activation requires the
+The `ITensorStorageBackend::visitPrefixSnapshot()` provider is consumed by
+`AdapterRepository::forEachAdapterSnapshot()`, which the opt-in
+`sharding.tensor_projection_publisher` path in `main_server.cpp` streams into a
+tenant-scoped fingerprint graph for `LocalProjectionPublisher`. Activation requires the
 distributed-tensor RPC adapter build capability, explicit publisher
 configuration and an enabled fragment RPC server. This is source evidence for
 the provider/consumer/host path, not proof of successful production startup or
 publication. The adapter test covers atomic multi-record reads and reopen;
 the distributed-tensor roadmap records its isolated Windows CTest pass, but
-not that host path. Its bounded `top_k` limits published candidates only;
-the complete tenant snapshot is currently materialized without a record/byte
-budget or cancellation. The [tensor roadmap](tensor/ROADMAP.md) tracks that
-memory-bound gap; the [distributed-tensor roadmap](distributed_tensor/ROADMAP.md)
+not that host path. The visitor enforces configurable record, serialized-byte,
+elapsed-time, cancellation, aggregate decoded-train and per-record
+decoded-train limits. Decoded limits are checked before vector allocations but
+exclude allocator overhead and graph-derived state. Its exact-boundary and
+cancellation regressions are not yet runtime-validated.
+The [tensor roadmap](tensor/ROADMAP.md) tracks those validation gates and
+unmeasured peak-memory behavior; the [distributed-tensor roadmap](distributed_tensor/ROADMAP.md)
 tracks source-revision identity and host-publication evidence.
 
 | Gap ID | Module / chain | Provider implemented | Consumer / host evidence | Wiring state | Source evidence | Required closure |

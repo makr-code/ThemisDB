@@ -73,6 +73,7 @@ std::vector<float> buildG0(const std::vector<float>& B,
                            float scaling,
                            std::size_t active_rank,
                            bool normalise_sign) noexcept {
+    (void)normalise_sign;
     std::vector<float> data(d * r, 0.0f);
 
     for (std::size_t i = 0; i < active_rank && i < r; ++i) {
@@ -82,20 +83,9 @@ std::vector<float> buildG0(const std::vector<float>& B,
             continue;
         }
 
-        float sign = 1.0f;
-        if (normalise_sign) {
-            for (std::size_t row = 0; row < d; ++row) {
-                const float v = B[row * r + i];
-                if (std::fabs(v) > 1e-12f) {
-                    sign = (v >= 0.0f) ? 1.0f : -1.0f;
-                    break;
-                }
-            }
-        }
-
         const float scale = std::sqrt(lambda * scaling);
         for (std::size_t row = 0; row < d; ++row) {
-            data[row * r + i] = sign * (B[row * r + i] / norm_b) * scale;
+            data[row * r + i] = (B[row * r + i] / norm_b) * scale;
         }
     }
 
@@ -109,6 +99,7 @@ std::vector<float> buildG1(const std::vector<float>& A,
                            float scaling,
                            std::size_t active_rank,
                            bool normalise_sign) noexcept {
+    (void)normalise_sign;
     std::vector<float> data(r * k, 0.0f);
 
     for (std::size_t i = 0; i < active_rank && i < r; ++i) {
@@ -118,20 +109,9 @@ std::vector<float> buildG1(const std::vector<float>& A,
             continue;
         }
 
-        float sign = 1.0f;
-        if (normalise_sign) {
-            for (std::size_t col = 0; col < k; ++col) {
-                const float v = A[i * k + col];
-                if (std::fabs(v) > 1e-12f) {
-                    sign = (v >= 0.0f) ? 1.0f : -1.0f;
-                    break;
-                }
-            }
-        }
-
         const float scale = std::sqrt(lambda * scaling);
         for (std::size_t col = 0; col < k; ++col) {
-            data[i * k + col] = sign * (A[i * k + col] / norm_a) * scale;
+            data[i * k + col] = (A[i * k + col] / norm_a) * scale;
         }
     }
 

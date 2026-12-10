@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-08"
+Last Updated: "2026-12-10"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-08 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, search host/performance evidence, WAL-U1 pilot status, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, and Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence)
+**Last Updated:** 2026-12-10 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, and Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -1256,13 +1256,15 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     approved contract. Preserve 2PC, Raft and replication-specific validation.
     Do not place current independent managers in the same directory: current
     keys, sequences, replay assumptions and ownership are not multiplexed.
-    **2026-12-06 bounded participant/metadata/coordinator pilot:**
+    **2026-12-06 bounded participant/metadata/coordinator pilot, extended
+    2026-12-10 with the transaction lifecycle consumer:**
     `WALManagerSharedOwner` supplies one `WALStorage` owner for explicitly
-    registered participant, metadata or canonical 2PC-coordinator streams.
+    registered participant, metadata, canonical 2PC-coordinator, or transaction
+    lifecycle streams.
     The exact codec/domain mapping is closed at manifest recovery and manager
     construction: `themis.2pc-participant/v1` → `PARTICIPANT_2PC`,
-    `themis.metadata/v1` → `METADATA`, and `themis.2pc-coordinator/v1` →
-    `COORDINATOR_2PC`. One
+    `themis.metadata/v1` → `METADATA`, `themis.2pc-coordinator/v1` →
+    `COORDINATOR_2PC`, and `themis.transaction/v1` → `TRANSACTION`. One
     durable manifest record binds
     every stream, including an empty stream, to one explicit shard identity.
     Every physical data record carries a versioned stream/codec/shard envelope;
@@ -1272,10 +1274,19 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     published. Unknown/missing identities, old unmarked files, codec mismatch,
     uncertain append/flush outcomes and incomplete tails fail closed. Shared
     checkpoint/retention/truncation is disabled, and no dual-write or
-    automatic migration path exists. Participant, metadata and canonical
-    coordinator facade wiring are opt-in through caller-owned dependency
-    injection; coordinator replay preserves stream identity, immutable
-    decision and commit-timestamp rules. This is not a completion of WAL-U1:
+    automatic migration path exists. Participant, metadata, canonical
+    coordinator and CrossShard facade wiring are opt-in through caller-owned
+    dependency injection; `CrossShardTransactionConfig` forwards the
+    registered coordinator owner/stream pair and does not create a second
+    dedicated coordinator directory. Its separate facade transaction-WAL and
+    snapshot behavior remains controlled by `enable_persistence`. On
+    2026-12-10, the F-drive Windows Debug target built and the direct focused
+    CrossShard shared-WAL/dedicated-WAL selection passed 4/4, including strict
+    close/reopen through the canonical coordinator. The registered full
+    `CrossShardTransactionFocusedTests` CTest was 42/43; the unrelated
+    `CanonicalPrepareResumesWithoutSecondPrepare` assertion remains unresolved.
+    Coordinator replay preserves stream identity, immutable decision and
+    commit-timestamp rules. This is not a completion of WAL-U1:
     no production-wide owner/startup service is created. Raft, replication,
     DB apply and quorum semantics remain separate.
     Live record/byte admission uses the same restart limits and the owner
@@ -1328,6 +1339,19 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     recovers the complete record. These deterministic test hooks are not
     process termination during a syscall. In-flight append/flush and
     mid-rotation crashes, plus power-loss evidence, remain open.
+    `TransactionWALConfig` now supports an opt-in caller-owned owner with
+    explicit stream/shard binding under `themis.transaction/v1`; the shared
+    codec validates lifecycle payload shape but does not enforce canonical 2PC
+    decision transitions. Dedicated TransactionWAL behavior remains separate.
+    Focused real-file tests cover all lifecycle types, interleaved stream LSN
+    gaps, strict reopen, invalid bindings and malformed payload rejection;
+    the F-drive compile database replay compiled `wal_manager.cpp`,
+    `transaction_wal.cpp`, and `test_wal_type_domains.cpp`, but did not link or
+    run CTest. The focused Windows Debug CMake target build was stopped after
+    reconfiguration began installing 150 vcpkg packages while the separate
+    `windows-debug-isolated` dependency build remained active. Focused CTest
+    evidence is pending. This does not wire a replica-wide owner into
+    production startup and does not complete WAL-U1.
   - **Phase 3 — recovery and migration:** design explicit offline,
     crash-resumable migration with source/target identity and integrity checks,
     write fencing, durable cutover and operator-controlled rollback. Unknown

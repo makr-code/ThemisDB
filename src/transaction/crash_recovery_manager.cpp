@@ -322,10 +322,6 @@ bool CrashRecoveryManager::logBegin(uint64_t txn_id, IsolationLevel isolation) {
     }
 
     std::lock_guard<std::mutex> lk(mutex_);
-    if (committed_ids_.count(txn_id) != 0 || aborted_ids_.count(txn_id) != 0) {
-        THEMIS_ERROR("CrashRecoveryManager: cannot BEGIN terminal txn {}", txn_id);
-        return false;
-    }
     if (pending_ops_.count(txn_id) != 0) {
         THEMIS_ERROR("CrashRecoveryManager: duplicate BEGIN for active txn {}", txn_id);
         return false;
@@ -493,6 +489,18 @@ CrashRecoveryManager::WalScanResult
 CrashRecoveryManager::scanWal() const {
     WalScanResult result;
     std::error_code status_error;
+    const bool exists = std::filesystem::exists(wal_path_, status_error);
+    if (status_error) {
+        result.diagnostic = "Cannot inspect helper WAL '" + wal_path_ +
+                            "' (" + status_error.message() + ")";
+        return result;
+    }
+    if (!exists) {
+        result.readable_and_valid = true;
+        result.absent = true;
+        return result;
+    }
+
     const auto link_status =
         std::filesystem::symlink_status(wal_path_, status_error);
     if (status_error) {

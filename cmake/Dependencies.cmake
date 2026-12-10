@@ -9,6 +9,14 @@ else()
     set(_the_vcpkg_root "${CMAKE_SOURCE_DIR}/vcpkg")
 endif()
 
+if(DEFINED _THEMIS_VCPKG_INSTALLED_DIR)
+    set(_themis_vcpkg_installed_root "${_THEMIS_VCPKG_INSTALLED_DIR}")
+elseif(DEFINED VCPKG_INSTALLED_DIR AND NOT "${VCPKG_INSTALLED_DIR}" STREQUAL "")
+    set(_themis_vcpkg_installed_root "${VCPKG_INSTALLED_DIR}")
+else()
+    set(_themis_vcpkg_installed_root "${CMAKE_SOURCE_DIR}/vcpkg_installed")
+endif()
+
 # Respect the system-package build mode: the community/system presets intentionally
 # leave CMAKE_TOOLCHAIN_FILE empty to avoid network-vcpkg bootstrapping. A local
 # checkout must not silently override that explicit opt-out.
@@ -19,18 +27,19 @@ elseif(EXISTS "${_the_vcpkg_root}")
     set(_vcpkg_prefix_roots)
     if(WIN32)
         file(GLOB _vcpkg_packages "${_the_vcpkg_root}/packages/*_x64-windows")
-        list(APPEND _vcpkg_prefix_roots "${CMAKE_SOURCE_DIR}/vcpkg_installed/x64-windows")
-        list(APPEND _vcpkg_prefix_roots "${_the_vcpkg_root}/installed/x64-windows")
+        set(_themis_vcpkg_default_triplet "x64-windows")
     else()
         file(GLOB _vcpkg_packages "${_the_vcpkg_root}/packages/*_x64-linux")
-        list(APPEND _vcpkg_prefix_roots "${CMAKE_SOURCE_DIR}/vcpkg_installed/x64-linux")
-        list(APPEND _vcpkg_prefix_roots "${_the_vcpkg_root}/installed/x64-linux")
+        set(_themis_vcpkg_default_triplet "x64-linux")
     endif()
-    if(DEFINED VCPKG_TARGET_TRIPLET AND EXISTS "${CMAKE_SOURCE_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}")
-        list(APPEND _vcpkg_prefix_roots "${CMAKE_SOURCE_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}")
+    if(DEFINED VCPKG_TARGET_TRIPLET AND NOT "${VCPKG_TARGET_TRIPLET}" STREQUAL "")
+        set(_themis_vcpkg_triplet "${VCPKG_TARGET_TRIPLET}")
+    else()
+        set(_themis_vcpkg_triplet "${_themis_vcpkg_default_triplet}")
     endif()
-    if(DEFINED VCPKG_TARGET_TRIPLET AND EXISTS "${_the_vcpkg_root}/installed/${VCPKG_TARGET_TRIPLET}")
-        list(APPEND _vcpkg_prefix_roots "${_the_vcpkg_root}/installed/${VCPKG_TARGET_TRIPLET}")
+    list(APPEND _vcpkg_prefix_roots "${_themis_vcpkg_installed_root}/${_themis_vcpkg_triplet}")
+    if(NOT DEFINED VCPKG_INSTALLED_DIR OR "${VCPKG_INSTALLED_DIR}" STREQUAL "")
+        list(APPEND _vcpkg_prefix_roots "${_the_vcpkg_root}/installed/${_themis_vcpkg_triplet}")
     endif()
     list(REMOVE_DUPLICATES _vcpkg_prefix_roots)
     message(STATUS "vcpkg root: ${_the_vcpkg_root}")
@@ -65,15 +74,18 @@ elseif(EXISTS "${_the_vcpkg_root}")
         endif()
     endif()
 
-    set(_themis_vcpkg_installed_zlib_root "${CMAKE_SOURCE_DIR}/vcpkg_installed/${_themis_vcpkg_triplet}")
-    set(_themis_vcpkg_package_zlib_root "${_the_vcpkg_root}/packages/zlib_${_themis_vcpkg_triplet}")
+    set(_themis_vcpkg_installed_zlib_root "${_themis_vcpkg_installed_root}/${_themis_vcpkg_triplet}")
+    set(_themis_vcpkg_package_zlib_root "")
+    if(NOT DEFINED VCPKG_INSTALLED_DIR OR "${VCPKG_INSTALLED_DIR}" STREQUAL "")
+        set(_themis_vcpkg_package_zlib_root "${_the_vcpkg_root}/packages/zlib_${_themis_vcpkg_triplet}")
+    endif()
 
     foreach(_themis_zlib_var IN ITEMS ZLIB_LIBRARY ZLIB_LIBRARY_RELEASE ZLIB_LIBRARY_DEBUG ZLIB_INCLUDE_DIR)
         if(DEFINED ${_themis_zlib_var})
             set(_themis_zlib_value "${${_themis_zlib_var}}")
             string(REPLACE "\\" "/" _themis_zlib_value "${_themis_zlib_value}")
             string(REPLACE "\\" "/" _themis_vcpkg_root_path "${_the_vcpkg_root}")
-            string(REPLACE "\\" "/" _themis_vcpkg_installed_path "${CMAKE_SOURCE_DIR}/vcpkg_installed")
+            string(REPLACE "\\" "/" _themis_vcpkg_installed_path "${_themis_vcpkg_installed_root}")
             string(TOLOWER "${_themis_zlib_value}" _themis_zlib_value_lower)
             string(TOLOWER "${_themis_vcpkg_root_path}" _themis_vcpkg_root_lower)
             string(TOLOWER "${_themis_vcpkg_installed_path}" _themis_vcpkg_installed_lower)
@@ -120,7 +132,7 @@ elseif(EXISTS "${_the_vcpkg_root}")
         set(ZLIB_INCLUDE_DIR "${_themis_vcpkg_installed_zlib_root}/include" CACHE PATH "zlib include dir (preseeded from installed vcpkg tree)" FORCE)
     endif()
 
-    if(EXISTS "${_themis_vcpkg_package_zlib_root}")
+    if(_themis_vcpkg_package_zlib_root AND EXISTS "${_themis_vcpkg_package_zlib_root}")
         set(_zlib_lib_path "")
         if(EXISTS "${_themis_vcpkg_package_zlib_root}/lib/zlib.lib")
             set(_zlib_lib_path "${_themis_vcpkg_package_zlib_root}/lib/zlib.lib")
@@ -165,7 +177,7 @@ option(THEMIS_VCPKG_FAIL_FAST_ON_LOCK
 
 function(themis_wait_for_vcpkg_lock)
     set(_themis_lock_paths
-        "${CMAKE_SOURCE_DIR}/vcpkg_installed/vcpkg/vcpkg-running.lock"
+        "${_themis_vcpkg_installed_root}/vcpkg/vcpkg-running.lock"
         "${_the_vcpkg_root}/vcpkg-running.lock"
     )
 
@@ -247,6 +259,14 @@ function(themis_try_vcpkg_install _themis_pkg)
         set(_themis_triplet "x64-linux")
     endif()
 
+    set(_themis_vcpkg_install_options)
+    if(DEFINED VCPKG_INSTALLED_DIR AND NOT "${VCPKG_INSTALLED_DIR}" STREQUAL "")
+        list(APPEND _themis_vcpkg_install_options "--x-install-root=${VCPKG_INSTALLED_DIR}")
+    endif()
+    if(VCPKG_INSTALL_OPTIONS)
+        list(APPEND _themis_vcpkg_install_options ${VCPKG_INSTALL_OPTIONS})
+    endif()
+
     set(_themis_manifest_mode OFF)
     if(EXISTS "${CMAKE_SOURCE_DIR}/vcpkg.json")
         set(_themis_manifest_mode ON)
@@ -282,6 +302,7 @@ function(themis_try_vcpkg_install _themis_pkg)
             else()
                 execute_process(
                     COMMAND "${_themis_vcpkg_exe}" install --triplet "${_themis_triplet}" --disable-metrics
+                        ${_themis_vcpkg_install_options}
                     WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
                     RESULT_VARIABLE _themis_install_result
                     OUTPUT_VARIABLE _themis_install_stdout
@@ -334,6 +355,7 @@ function(themis_try_vcpkg_install _themis_pkg)
             else()
                 execute_process(
                     COMMAND "${_themis_vcpkg_exe}" install "${_themis_pkg}" --triplet "${_themis_triplet}" --recurse --disable-metrics
+                        ${_themis_vcpkg_install_options}
                     WORKING_DIRECTORY "${_the_vcpkg_root}"
                     RESULT_VARIABLE _themis_install_result
                     OUTPUT_VARIABLE _themis_install_stdout
@@ -475,7 +497,7 @@ endif()
 # Normalize Windows vcpkg zlib paths: prefer the installed-tree export when available,
 # but fall back to the package layout used by the current vcpkg package contents.
 if(WIN32)
-    set(_themis_zlib_root "${CMAKE_SOURCE_DIR}/vcpkg_installed/x64-windows")
+    set(_themis_zlib_root "${_themis_vcpkg_installed_root}/x64-windows")
     if(EXISTS "${_themis_zlib_root}/lib/zlib.lib")
         if(NOT ZLIB_LIBRARY OR NOT EXISTS "${ZLIB_LIBRARY}")
             set(ZLIB_LIBRARY "${_themis_zlib_root}/lib/zlib.lib" CACHE FILEPATH "zlib library (normalized from vcpkg)" FORCE)
@@ -483,8 +505,8 @@ if(WIN32)
         if(NOT ZLIB_LIBRARY_RELEASE OR NOT EXISTS "${ZLIB_LIBRARY_RELEASE}")
             set(ZLIB_LIBRARY_RELEASE "${_themis_zlib_root}/lib/zlib.lib" CACHE FILEPATH "zlib release library (normalized from vcpkg)" FORCE)
         endif()
-    else()
-        set(_themis_zlib_pkg "${CMAKE_SOURCE_DIR}/vcpkg/packages/zlib_x64-windows")
+    elseif(_themis_vcpkg_package_zlib_root AND EXISTS "${_themis_vcpkg_package_zlib_root}")
+        set(_themis_zlib_pkg "${_themis_vcpkg_package_zlib_root}")
         set(_themis_zlib_release_lib "")
         set(_themis_zlib_debug_lib "")
         if(EXISTS "${_themis_zlib_pkg}/lib/zlib.lib")
@@ -1152,10 +1174,14 @@ if(NOT TARGET httplib::httplib)
     endif()
 
     set(_themis_httplib_candidates
-        "${CMAKE_SOURCE_DIR}/vcpkg_installed/${_themis_httplib_triplet}/include"
-        "${_the_vcpkg_root}/installed/${_themis_httplib_triplet}/include"
-        "${_the_vcpkg_root}/packages/cpp-httplib_${_themis_httplib_triplet}/include"
+        "${_themis_vcpkg_installed_root}/${_themis_httplib_triplet}/include"
     )
+    if(NOT DEFINED VCPKG_INSTALLED_DIR OR "${VCPKG_INSTALLED_DIR}" STREQUAL "")
+        list(APPEND _themis_httplib_candidates
+            "${_the_vcpkg_root}/installed/${_themis_httplib_triplet}/include"
+            "${_the_vcpkg_root}/packages/cpp-httplib_${_themis_httplib_triplet}/include"
+        )
+    endif()
 
     foreach(_themis_httplib_inc_dir IN LISTS _themis_httplib_candidates)
         if(EXISTS "${_themis_httplib_inc_dir}/httplib.h")
@@ -1184,8 +1210,6 @@ else()
             "Install cpp-httplib via vcpkg, system package manager, or set THEMIS_ENABLE_HTTP_SERVER=OFF.\n"
             "Searched paths:\n"
             "  \${VCPKG_INSTALLED_DIR}/\${VCPKG_TARGET_TRIPLET}/include\n"
-            "  \${VCPKG_ROOT}/installed/\${VCPKG_TARGET_TRIPLET}/include\n"
-            "  \${CMAKE_SOURCE_DIR}/vcpkg_installed/\${VCPKG_TARGET_TRIPLET}/include\n"
         )
     endif()
 endif()
@@ -1715,7 +1739,7 @@ if(THEMIS_ENABLE_LLM)
         # the executable is provided by shaderc under installed/tools.
         if(DEFINED VCPKG_HOST_TRIPLET)
             set(_themis_glslc_candidate
-                "${PROJECT_SOURCE_DIR}/vcpkg_installed/${VCPKG_HOST_TRIPLET}/tools/shaderc/glslc${CMAKE_EXECUTABLE_SUFFIX}")
+                "${_themis_vcpkg_installed_root}/${VCPKG_HOST_TRIPLET}/tools/shaderc/glslc${CMAKE_EXECUTABLE_SUFFIX}")
             if(EXISTS "${_themis_glslc_candidate}")
                 set(Vulkan_GLSLC_EXECUTABLE "${_themis_glslc_candidate}" CACHE FILEPATH
                     "Path to glslc executable for Vulkan shader compilation" FORCE)

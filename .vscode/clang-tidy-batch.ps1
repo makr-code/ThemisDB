@@ -26,7 +26,14 @@ if (Get-Command clang-tidy -ErrorAction SilentlyContinue) {
     }
 }
 
-$db = Join-Path $PWD "build-msvc-windows-debug/compile_commands.json"
+$buildDir = & (Join-Path $PSScriptRoot "Get-CMakePresetBinaryDirectory.ps1") `
+    -PresetName "vscode-windows-debug-isolated" `
+    -FallbackPresetName "windows-debug"
+if (-not $buildDir) {
+    exit 1
+}
+
+$db = Join-Path $buildDir "compile_commands.json"
 if (-not (Test-Path $db)) {
     Write-Error "compile_commands.json missing. Run CMake configure with export compile commands first."
     exit 1
@@ -48,7 +55,7 @@ foreach ($f in $files) {
     Write-Host ("[tidy] " + $f.FullName)
     $previousEap = $ErrorActionPreference
     $ErrorActionPreference = [System.Management.Automation.ActionPreference]::Continue
-    $output = & $clangTidy $f.FullName -p build-msvc-windows-debug --header-filter="^(src|include)/" --quiet 2>&1
+    $output = & $clangTidy $f.FullName -p $buildDir --header-filter="^(src|include)/" --quiet 2>&1
     $ErrorActionPreference = $previousEap
     $projectDiagnostics = @($output | ForEach-Object { "$_" } | Where-Object {
         $_ -match [regex]::Escape($workspaceRoot) -and $_ -notmatch $excludePathPattern

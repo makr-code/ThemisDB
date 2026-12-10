@@ -21,8 +21,10 @@
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <unordered_map>
+#include <utility>
 
 namespace themis {
 namespace tensor {
@@ -38,15 +40,15 @@ namespace tensor {
 //     bi-maps allow int64_t IDs to be translated.
 //   • Soft-deletion via markDelete() is used; active_count_ tracks the live
 //     count because hnswlib doesn't expose it directly.
-//   • Both space_ and appr_ are raw pointers managed by ~HnswLayer (RAII via
-//     the struct destructor).  The space must outlive the HNSW graph.
+//   • space_ and appr_ use unique ownership. Their declaration order ensures
+//     the HNSW graph is destroyed before the space it references.
 //   • Thread safety is provided externally by HnswTTBridge::rw_mutex_.
 // ============================================================================
 
 struct HnswTTBridge::HnswLayer {
 
     // -----------------------------------------------------------------------
-    // Linear-scan fallback (only populated when hnswlib is absent or errors)
+    // Fallback sketches for entries not represented by the HNSW graph.
     // -----------------------------------------------------------------------
     std::unordered_map<int64_t, std::vector<float>> sketches;
 
@@ -54,8 +56,8 @@ struct HnswTTBridge::HnswLayer {
     // -----------------------------------------------------------------------
     // hnswlib resources (Phase 2 — HTB-01)
     // -----------------------------------------------------------------------
-    hnswlib::SpaceInterface<float>*   space_   = nullptr;
-    hnswlib::HierarchicalNSW<float>*  appr_    = nullptr;
+    std::unique_ptr<hnswlib::L2Space> space_;
+    std::unique_ptr<hnswlib::HierarchicalNSW<float>> appr_;
     size_t active_count_    = 0;
     size_t next_label_      = 0;
     size_t M_               = 16;
@@ -73,15 +75,9 @@ struct HnswTTBridge::HnswLayer {
         if (appr_) {
           return;
         }
-        auto* sp = new hnswlib::L2Space(dim);
-        try {
-            appr_ = new hnswlib::HierarchicalNSW<float>(
-                sp, kInitialCapacity, M_, ef_construction_);
-        } catch (...) {
-            delete sp;
-            throw;
-        }
-        space_ = sp;
+        space_ = std::make_unique<hnswlib::L2Space>(dim);
+        appr_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(
+            space_.get(), kInitialCapacity, M_, ef_construction_);
     }
 #endif  // THEMIS_HNSW_ENABLED
 
@@ -100,12 +96,7 @@ struct HnswTTBridge::HnswLayer {
 #endif
     }
 
-    ~HnswLayer() {
-#ifdef THEMIS_HNSW_ENABLED
-        delete appr_;
-        delete space_;
-#endif
-    }
+    ~HnswLayer() = default;
 
     HnswLayer(const HnswLayer&)            = delete;
     HnswLayer& operator=(const HnswLayer&) = delete;
@@ -136,6 +127,11 @@ struct HnswTTBridge::HnswLayer {
                 ++active_count_;
                 return;  // hnswlib path taken — skip linear-scan map
             } catch (const std::exception& ex) {
+                auto id_it = id_to_label_.find(id);
+                if (id_it != id_to_label_.end()) {
+                    label_to_id_.erase(id_it->second);
+                    id_to_label_.erase(id_it);
+                }
                 THEMIS_WARN("HnswLayer::insert: hnswlib error '{}'; "
                             "falling back to linear scan", ex.what());
             }
@@ -163,7 +159,6 @@ struct HnswTTBridge::HnswLayer {
                   --active_count_;
                 }
             }
-            return;
         }
 #endif
         sketches.erase(id);
@@ -173,17 +168,25 @@ struct HnswTTBridge::HnswLayer {
     // Read operations
     // -----------------------------------------------------------------------
 
-    std::vector<int64_t> search(const std::vector<float>& query,
-                                 size_t ef) const {
+    std::optional<std::vector<int64_t>> search(
+        const std::vector<float>& query, size_t ef) const {
 #ifdef THEMIS_HNSW_ENABLED
         if (appr_ && active_count_ > 0) {
             try {
                 const size_t k = std::min(ef, active_count_);
                 // hnswlib returns a max-heap keyed by distance (top = worst).
                 auto pq = appr_->searchKnn(query.data(), k, nullptr);
+                const size_t candidate_count = pq.size();
+                if (candidate_count != k) {
+                    THEMIS_WARN("HnswLayer::search: hnswlib returned {} of "
+                                "{} requested candidates; requesting a "
+                                "complete tensor-train scan",
+                                candidate_count, k);
+                    return std::nullopt;
+                }
                 std::vector<int64_t> ids = {};
 
-                ids.reserve(pq.size());
+                ids.reserve(candidate_count);
                 while (!pq.empty()) {
                     const auto label = static_cast<size_t>(pq.top().second);
                     pq.pop();
@@ -191,10 +194,24 @@ struct HnswTTBridge::HnswLayer {
                     if (it != label_to_id_.end())
                         ids.push_back(it->second);
                 }
-                return ids;
+                if (ids.size() != candidate_count) {
+                    THEMIS_WARN("HnswLayer::search: candidate labels were "
+                                "incomplete; requesting a complete "
+                                "tensor-train scan");
+                    return std::nullopt;
+                }
+                for (const auto& [id, sketch] : sketches) {
+                    (void)sketch;
+                    if (id_to_label_.find(id) == id_to_label_.end()) {
+                        ids.push_back(id);
+                    }
+                }
+                return std::move(ids);
             } catch (const std::exception& ex) {
                 THEMIS_WARN("HnswLayer::search: hnswlib error '{}'; "
-                            "falling back to linear scan", ex.what());
+                            "requesting a complete tensor-train scan",
+                            ex.what());
+                return std::nullopt;
             }
         }
 #endif
@@ -217,13 +234,13 @@ struct HnswTTBridge::HnswLayer {
         ids.reserve(take);
         for (size_t i = 0; i < take; ++i)
             ids.push_back(dist_ids[i].second);
-        return ids;
+        return std::move(ids);
     }
 
     size_t size() const {
 #ifdef THEMIS_HNSW_ENABLED
         if (appr_) {
-          return active_count_;
+          return active_count_ + sketches.size();
         }
 #endif
         return sketches.size();
@@ -372,7 +389,18 @@ HnswTTBridge::search(const storage::TTTrain& query, int k) const {
     // Step 1: HNSW navigation on sketch
     auto sketch    = extractSketch(query);
     size_t ef      = std::max(static_cast<size_t>(k), cfg_.rerank_candidates);
-    auto candidates = hnsw_->search(sketch, ef);
+    auto indexed_candidates = hnsw_->search(sketch, ef);
+    std::vector<int64_t> candidates;
+    if (indexed_candidates) {
+        candidates = std::move(*indexed_candidates);
+    } else {
+        // HNSW navigation can return only partial candidates after an error.
+        // Scan the authoritative TT store so re-ranking sees every live item.
+        candidates.reserve(tt_store_->trains.size());
+        for (const auto& entry : tt_store_->trains) {
+            candidates.push_back(entry.first);
+        }
+    }
 
     // Step 2: TT re-rank
     float q_norm = ttNormFromTrain(query);

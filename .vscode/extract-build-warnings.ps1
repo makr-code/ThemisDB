@@ -4,14 +4,30 @@
 $ErrorActionPreference = [System.Management.Automation.ActionPreference]::Continue
 $PSNativeCommandUseErrorActionPreference = $false
 
-$buildDir = "build-msvc-windows-release"
-if (-not (Test-Path $buildDir)) {
+$configurePreset = "vscode-windows-release"
+$userPresetsPath = Join-Path $PSScriptRoot "..\CMakeUserPresets.json"
+if (-not (Test-Path $userPresetsPath) -or
+    -not ((Get-Content $userPresetsPath -Raw | ConvertFrom-Json).configurePresets.name -contains $configurePreset)) {
+    $configurePreset = "windows-release"
+}
+$buildDir = & (Join-Path $PSScriptRoot "Get-CMakePresetBinaryDirectory.ps1") `
+    -PresetName $configurePreset `
+    -FallbackPresetName "windows-release"
+if (-not $buildDir) {
+    exit 1
+}
+
+if (-not (Test-Path (Join-Path $buildDir "CMakeCache.txt"))) {
     Write-Host "Build directory not found. Running CMake configure..."
-    & cmake --preset windows-release 2>&1 | tail -20
+    & cmake --preset $configurePreset 2>&1 | Select-Object -Last 20
+    if ($LASTEXITCODE -ne 0) {
+        exit $LASTEXITCODE
+    }
 }
 
 Write-Host "Running clean build to capture all warnings..."
-$buildOutput = & cmake --build $buildDir --parallel 16 2>&1
+$buildOutput = & cmake --build --preset $configurePreset --parallel 16 2>&1
+$buildExitCode = $LASTEXITCODE
 $warningsByModule = @{}
 $errorsByModule = @{}
 
@@ -68,6 +84,11 @@ if ($warningsByModule.Count -gt 0) {
 if ($errorsByModule.Count -gt 0) {
     Write-Error "Found errors in build. See details above."
     exit 1
+}
+
+if ($buildExitCode -ne 0) {
+    Write-Error "CMake build failed with exit code $buildExitCode."
+    exit $buildExitCode
 }
 
 Write-Host ""

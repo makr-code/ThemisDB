@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-08
+Last Updated: 2026-12-10
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -293,20 +293,58 @@ The batch contract's additional open gates are:
 - [x] Prove follower restart replay after SIGKILL following durable Raft commit
   index persistence and before the committed batch reaches RocksDB.
 - [ ] Complete the process-crash matrix for DB batch/receipt persistence and
-  Participant COMMIT WAL integration.
+  Participant COMMIT WAL integration. It must cover both crash windows around
+  terminal participant `COMMIT_TX`: after durable DB apply/receipt but before
+  the participant record, and after the participant record but before the RPC
+  response. Recovery must preserve the receipt and MVCC state; the first retry
+  may advance the DB watermark through an identical Raft apply, while the
+  already-committed participant retry must not append another apply. The
+  focused Linux test also interrupts the RocksDB transaction before its WAL
+  `Sync`/`Fsync` call delegates to the underlying file, then verifies that
+  recovery observes either the complete old batch state or the complete new
+  batch state. This is process-crash evidence, not host/power-loss evidence;
+  the broader crash matrix remains open.
 - [ ] Define and test a coordinated snapshot boundary containing receipt state,
   application DB state, and the matching Raft watermark; a Raft index/term pair
   alone is insufficient.
 - [ ] Revalidate the strict batch suite on supported non-Windows platforms.
 
-For the Linux Participant-Crash gate, `CMakePresets.json` provides the
-`community-debug-grpc-tests` configure/build/test/workflow preset. It uses a
-separate `build-community-debug-grpc-tests` directory, enables tests and gRPC,
-disables benchmarks, and selects only
-`TwoPhaseCommitParticipantRaftDbCrashRecoveryTests`. The preset is ready for a
-dedicated WSL2/Linux CMake Tools session. It is not evidence of a passing gate;
-the test remains open until the exact Linux target has been built and the CTest
-has passed.
+For the Linux Participant-Crash gate, portable
+`CMakePresets.json` provides `community-debug-grpc-tests`; the ignored local
+`CMakeUserPresets.json` adds `community-debug-grpc-tests-fdrive`, writing the
+WSL build under `/mnt/f/ThemisDB/build-community-debug-grpc-tests`. Configure
+completed, and the focused target built (1213/1213 actions); after correcting
+the test harness's coordinator-WAL lock race, the incremental rebuild passed
+(2/2 actions). `ctest --preset community-debug-grpc-tests-fdrive` passed
+`TwoPhaseCommitParticipantRaftDbCrashRecoveryTests` (1/1, 19.33 seconds) on
+2026-12-10. This is evidence for this crash boundary only; the wider process
+crash matrix and other production-readiness gates remain open.
+
+On 2026-12-10, the focused process test was extended to crash after durable
+participant `COMMIT_TX` but before the RPC response. The first combined run
+exposed missing genesis initialization in the new test mode; the harness now
+initializes its fresh DB before starting Raft. The F:-drive rebuild completed
+(845/845 actions; then 2/2 for the harness correction). The expanded
+`TwoPhaseCommitParticipantRaftDbCrashRecoveryTests` passed once (1/1, 31.16
+seconds) and in three consecutive repeats (3/3, 98.31 seconds). The pre-WAL
+crash case verifies idempotent Raft DB replay with watermark advancement; the
+post-WAL lost-response case verifies the participant retry adds neither a
+second COMMIT record nor another DB apply, preserving receipt, watermark,
+entity, and MVCC version. The broader process-crash matrix remains open.
+
+On 2026-12-10, the same Linux process harness added an interruption at the
+RocksDB transaction publication boundary. A test-only `Env`/`WritableFile`
+wrapper pauses on the database WAL's first synchronous `Sync`/`Fsync` after
+the 2PC apply callback starts, before forwarding that call to RocksDB's
+underlying file. The participant is SIGKILLed there; after reopen, receipt,
+entity, primary MVCC version and DB watermark must describe either the whole
+pre-apply state or the whole committed batch, never a partial combination.
+Coordinator COMMIT redrive then completes the participant decision and the
+database watermark advances. The focused CTest passed all three registered
+crash cases once (1/1 CTest, 32.46 seconds); the new storage-publication case
+also passed three direct GTest repetitions. This controlled process interruption
+does not simulate loss of the host or OS page cache, so it does not establish
+power-failure durability.
 
 On 2026-12-05, Windows Release strict `RaftDbStateMachineTests` passed in
 43.23 seconds. The focused result covers local real-RocksDB apply, reopen,
@@ -1116,10 +1154,10 @@ open/in-progress work here.
   [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
   (Target: v3.0.0). Preserve each protocol's decision, truncation, replay and
   failure semantics; a shared storage backend alone is not a shared journal.
-- [~] **Bounded participant/metadata/coordinator shared-WAL pilot (2026-12-06):**
+- [~] **Bounded participant/metadata/coordinator/transaction shared-WAL pilot (2026-12-06):**
   `WALManagerSharedOwner` is the single `WALStorage` owner for an explicitly
   registered directory and can feed the exact `PARTICIPANT_2PC`,
-  `METADATA` and `COORDINATOR_2PC` codec/domain matrix. One durable versioned
+  `METADATA`, `COORDINATOR_2PC` and `TRANSACTION` codec/domain matrix. One durable versioned
   manifest binds stream/codec/shard, including empty streams;
   data records persist the same versioned identity. Recovery validates every physical
   record and the complete registration before consumer construction. Stream
@@ -1129,8 +1167,20 @@ open/in-progress work here.
   state-transition validator; coordinator records preserve stream identity,
   immutable decisions and timestamp validation on append and strict reopen.
   Coordinator configuration is opt-in through its caller-owned owner and
-  stream fields, with a matching persisted coordinator ID. Shared
-  checkpoint/retention/truncation, dual-write, automatic migration, Raft and
+  stream fields, with a matching persisted coordinator ID. The
+  `CrossShardTransactionConfig` facade forwards that pair and does not derive
+  a second `2pc-coordinator-wal` directory in shared mode; its separate
+  transaction WAL/snapshot behavior remains controlled by `enable_persistence`.
+  On 2026-12-10, the focused CrossShard facade cases passed directly (4/4),
+  covering shared-owner commit and strict close/reopen, operation with the
+  separate persistence flag disabled, incomplete binding rejection, and the
+  existing dedicated-WAL path. The registered
+  `CrossShardTransactionFocusedTests` CTest ran 43 cases with 42 passing;
+  `CanonicalPrepareResumesWithoutSecondPrepare` failed at its commit assertion
+  and remains unresolved. The Developer Wiki still has no sharding-specific
+  page for this facade wiring; `STORAGE.md` documents the lower-level shared
+  owner only.
+  Shared checkpoint/retention/truncation, dual-write, automatic migration, Raft and
   replication adoption remain out of scope. On 2026-12-06 the Windows Release
   `TwoPhaseCommitFocusedTests` CTest passed (35.92 s); its two new shared
   coordinator cases also passed directly (245 ms total) and cover real-file
@@ -1196,6 +1246,22 @@ open/in-progress work here.
   suffix. Windows Release `MetadataWALRecoveryFocusedTests` and
   `ShardingWALTypeDomainsFocusedTests` passed on 2026-12-06. This increment
   does not create a production replica-wide owner.
+  `TransactionWALConfig` now also accepts an explicit caller-owned owner,
+  stream, and shard binding using `themis.transaction/v1`; shared mode rejects
+  a competing dedicated directory and preserves the existing dedicated path.
+  The codec validates transaction ID, protocol enum range, participant field
+  shapes, and PREPARED vote on append and strict reopen. It does not enforce
+  2PC terminal-decision transitions; those remain the canonical coordinator
+  stream's responsibility. The focused real-file tests cover lifecycle entry
+  types, interleaved stream LSN gaps, close/reopen, binding failures, malformed
+  append/reopen rejection, and idempotent initialization. This remains an
+  opt-in consumer pilot, not production startup wiring. The F-drive compile
+  database replay compiled `wal_manager.cpp`, `transaction_wal.cpp`, and
+  `test_wal_type_domains.cpp`; this was compile-only, with no link or CTest
+  result. The focused CMake target build was stopped after Windows Debug
+  reconfiguration began installing 150 vcpkg packages while the separate
+  `windows-debug-isolated` dependency build was still active. Focused CTest
+  evidence remains pending; WAL-U1 is not complete.
 - [~] Restore domain-specific WAL replay without weakening fail-closed
   recovery (Target: WAL-U1 / v3.0.0). `PaxosWAL`, `MetadataWAL` and
   `TransactionWAL` write type values outside the generic

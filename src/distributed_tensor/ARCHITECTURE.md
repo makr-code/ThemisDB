@@ -1,9 +1,9 @@
 # Distributed Tensor Module Architecture
 
-**Last Updated:** 2026-12-06
+**Last Updated:** 2026-12-10
 **Source level:** Level 1 — module implementation
 **SOT domain:** architecture-governance
-**Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/*.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/main_server.cpp`, `cmake/CMakeLists.txt`
+**Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/*.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/main_server.cpp`, `cmake/CMakeLists.txt`, `tests/server/CMakeLists.txt`, `tests/server/test_api_integration.cpp`
 **Related:** Issue #7341
 
 <!--
@@ -137,6 +137,10 @@ end-to-end network execution pipeline:
    writes durable across process restart; corrupt records fail store opening.
    The store does not replicate metadata across nodes, and does not persist
    shard payloads or provide a network recovery protocol.
+   `SnapshotBasedUpdateWorker` consumes a borrowed store and reports update
+   success only after manifest persistence; an absent store or rejected write
+   fails closed. No production host construction site is established for this
+   internal worker, and the Phase A production-enable gates remain pending.
 
 Configuration is supplied through API values rather than a module configuration
 file:
@@ -146,7 +150,7 @@ file:
 | `DistributedTensorPlanner::Config` | Summary TTL, minimum fragment success rate, fallback routing, fragment-load timeout, strict graph validation |
 | `FragmentLoadRequest` / `ShardRPCFragmentFetcher::Config` | Manifest-selected peer and digest, positive timeout, per-fragment and aggregate response byte ceilings |
 | `sharding.tensor_fragment_rpc` host config | Explicit enable flag, listen address, certificate/key/client CA, X.509 identity-to-principal-and-tenant bindings (one tenant per principal), maximum payload, chunk size, and maximum deadline |
-| `sharding.tensor_projection_publisher` host config | Explicit opt-in; configured principal and tenant, operator snapshot label, node, query domain/model, and bounded top-k; requires the fragment RPC server and an exact principal/tenant binding |
+| `sharding.tensor_projection_publisher` host config | Explicit opt-in; principal/tenant, operator snapshot label, node, query domain/model, bounded top-k, and configurable serialized plus decoded adapter snapshot budgets; requires the fragment RPC server and exact principal/tenant binding |
 | `StripeTransport` | Protocol, compression/encryption flags and algorithms, streams, timeout, retries, backoff |
 | `StorageStrategyAssessor::Config` | Quantization constraints, NVMe, multi-consumer, mmap support, and page-lock availability |
 | `ShardPlacementStrategy::compute_placement()` | Node capacities, optional factorization hints, and placement constraints |
@@ -156,13 +160,23 @@ source, but they are not a `TensorNetworkStorageEngine` field mapping. When the
 optional ShardRPC adapter is linked, `sharding.tensor_projection_publisher`
 can opt into one startup publication from the configured tenant's persisted
 adapter repository. Startup constructs a tenant-scoped `AdapterRepository`,
-calls `loadAdaptersSnapshot()` to read the key/value set from one RocksDB
-point-in-time snapshot, validates each train, builds a fingerprint graph, and
-publishes bounded output candidates. Snapshot loading still materializes all
-serialized tenant records and all decoded trains without a byte/record limit
-or cancellation; the configured `top_k` bounds publication output, not input
-memory. The repository test covers concurrent atomic updates and reopen, not
-configured host startup, identity binding or fragment publication.
+streams each key/value record from one RocksDB point-in-time snapshot, validates
+and decodes it, and adds it to the fingerprint graph before publishing bounded
+output candidates. Snapshot count, aggregate bytes, per-record bytes, and
+elapsed time have configurable limits; aggregate and per-record logical
+TTTrain-byte budgets are also enforced before vector allocation. These
+deterministic budgets exclude allocator overhead, spare vector capacity, and
+derived graph state, so they are not RSS limits. The visitor decodes its
+borrowed record view directly without a serialized-vector staging copy. The
+refresh worker passes its stop token through the visitor. The collecting `loadAdaptersSnapshot()` API
+uses bounded defaults but retains its decoded result. The repository test
+covers concurrent atomic updates and reopen; new storage-boundary,
+decoded-budget and cancellation tests are not yet built or run. A
+separate authenticated HTTP integration test interleaves tenant tensor
+mutations with repeated `refreshStartupProjection()` calls and verifies that
+the resulting persisted projection changes. It exercises the real HTTP route
+and refresh helper, but not host configuration, mTLS identity binding, or the
+private `main_server` refresh worker in the same process.
 
 Publication uses explicit principal, source-snapshot label, node, and query
 settings. The source-snapshot ID is an explicit operator label, not proof of a
@@ -177,11 +191,16 @@ artifact fragment IDs. Cluster-wide revocation propagation and discovery
 remain unimplemented.
 The configured principal/tenant pair must match an explicit mTLS identity
 binding; the server rejects missing tenant assignments and any principal bound
-to multiple tenants. This is a one-time
-process-start snapshot; it does not track later adapter writes or continuously
-refresh. Local catalog discovery, freshness filtering, and durable local
-revocation are implemented, but cluster-wide revocation and multi-shard
-coordination remain open. Invalid publisher configuration or publication
+to multiple tenants. Startup publication is one-time; when
+`refresh_interval_ms` is positive, `main_server` periodically captures a new
+tenant snapshot and republishes. This polling is not write-triggered, and a
+failed refresh does not explicitly delete previous publications. The added
+corrupt-snapshot retention and retry regression is not yet built or run; it
+does not cover a commit failure or the private host worker. A mutation is
+therefore visible only after a later successful cycle. Local catalog discovery,
+freshness filtering, and durable local revocation are implemented, but
+cluster-wide revocation and multi-shard coordination remain open. Invalid
+publisher configuration or publication
 failure aborts startup before the ShardRPC listener starts. Since publication
 commits before socket binding, a later listener-bind failure can leave the
 artifact durably stored; startup does not automatically roll it back.
@@ -214,8 +233,20 @@ checksum and must not be used as an integrity or authenticity guarantee.
 
 `TensorTrainingCoordinator::runNextJob()` calls registered
 `ITensorTrainingWorker::processShard()` callbacks synchronously in-process.
-No network transport or distributed training-worker protocol is implemented
-by this coordinator.
+The coordinator protects job, result, queue, and worker state with one mutex
+and allows one active run at a time. Each job uses an immutable shared
+specification and a snapshot of registered `shared_ptr` workers; this avoids
+copying tensor vectors under the mutex and lets the coordinator release the
+lock before invoking callbacks. Replacing a registration therefore affects
+later jobs and cannot destroy a worker used by an active callback.
+`cancelJob()` marks queued or active jobs cancelled under the same mutex. A
+callback already in progress is not preempted; the runner observes cancellation
+between callback attempts, shards, and iterations. Worker exceptions are
+recorded as failed attempts and follow the configured retry limit. A worker
+shared across coordinator instances must provide its own synchronization. The
+caller must keep the coordinator alive until all concurrent API calls return.
+This remains synchronous in-process coordination; no network transport or
+distributed worker protocol is implemented.
 
 ## Integration surfaces established by source
 

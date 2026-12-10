@@ -18,6 +18,7 @@
 #include <atomic>
 #include <thread>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -25,10 +26,17 @@
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
+
+#ifdef THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER
+#include "distributed_tensor/startup_projection.h"
+#include "llm/lora_framework/lora_orchestrator.h"
+#include "sharding/shard_artifact_fragment_store.h"
+#endif
 
 #include "server/http_server.h"
 #include "server/entity_api_handler.h"
@@ -193,6 +201,7 @@ protected:
     virtual rocksdb::Env* storageEnv() { return nullptr; }
     virtual std::string databasePath() const { return kDbPath; }
     virtual uint16_t serverPort() const { return kPort; }
+    virtual void configureServer() {}
 
     static bool isRedirectStatus(http::status status) {
         return status == http::status::moved_permanently ||
@@ -230,6 +239,7 @@ protected:
 
         server_ = std::make_unique<themis::server::HttpServer>(
             scfg, storage_, secondary_index_, graph_index_, vector_index_, tx_manager_);
+        configureServer();
         server_->start();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
@@ -515,6 +525,16 @@ protected:
                     "actions": ["read", "write", "delete"],
                     "resources": ["collection:users"],
                     "effect": "allow"
+                },
+                {
+                    "id": "allow-rag-tensor-routes",
+                    "subjects": ["rag_reader"],
+                    "actions": ["*"],
+                    "resources": [
+                        "/api/v1/llm/lora/adapters/model-query/tensor",
+                        "/api/v1/llm/lora/adapters/model-peer/tensor"
+                    ],
+                    "effect": "allow"
                 }
             ])";
             ASSERT_TRUE(policies.good());
@@ -530,6 +550,10 @@ protected:
             "THEMIS_TOKEN_READONLY_TENANT", "tenant-beta"));
         environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
             "THEMIS_TOKEN_ANALYST", "crud-missing-tenant-token"));
+        environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
+            "THEMIS_TOKEN_RAG", "crud-llm-token"));
+        environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
+            "THEMIS_TOKEN_RAG_TENANT", "tenant-alpha"));
         environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
             "THEMIS_ENTITY_TENANT_ID", "tenant-alpha"));
         environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
@@ -549,6 +573,17 @@ private:
     std::filesystem::path policy_path_;
     std::vector<std::unique_ptr<ScopedEnvironmentVariable>> environment_;
 };
+
+#ifdef THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER
+class AuthenticatedTensorProjectionIntegrationTest
+    : public AuthenticatedApiIntegrationTest {
+protected:
+    void configureServer() override {
+        server_->setLoRAOrchestrator(
+            std::make_shared<themis::llm::lora::LoRAOrchestrator>());
+    }
+};
+#endif
 
 #ifdef THEMIS_ENABLE_WEBSOCKET
 class ApiWebSocketIntegrationTest : public ApiIntegrationTest {
@@ -923,10 +958,36 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactAliasUsesAuthenticatedHttpI
 }
 
 TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress) {
-    themisdb::analytics::ModelArtifactStore store(storage_, 1024, 4);
-    using CreateStatus = themisdb::analytics::ModelArtifactStore::TrainingRunCreateStatus;
-    ASSERT_EQ(store.createTrainingRun(
-        {"tenant-alpha", "run-live"}, {"sales", "opaque-revision"}), CreateStatus::Created);
+    const std::string run_path = "/api/v1/ml/artifacts/training-runs";
+    const std::string admin = "Bearer crud-admin-token";
+    const json create_request = {
+        {"run_id", "run-live"},
+        {"dataset_collection", "sales"},
+        {"dataset_revision_ref", "opaque-revision"}
+    };
+
+    const auto created = post(run_path, create_request, admin);
+    ASSERT_EQ(created.result(), http::status::created) << created.body();
+    const auto created_body = json::parse(created.body());
+    EXPECT_EQ(created_body.at("run_id"), "run-live");
+    EXPECT_FALSE(created_body.at("dataset_revision_verified").get<bool>());
+
+    const auto retry = post(run_path, create_request, admin);
+    ASSERT_EQ(retry.result(), http::status::ok) << retry.body();
+    const auto retry_body = json::parse(retry.body());
+    EXPECT_TRUE(retry_body.at("unchanged").get<bool>());
+    EXPECT_EQ(retry_body.at("status"), "QUEUED");
+    EXPECT_FALSE(retry_body.at("dataset_revision_verified").get<bool>());
+
+    auto changed_request = create_request;
+    changed_request["dataset_revision_ref"] = "different-revision";
+    EXPECT_EQ(post(run_path, changed_request, admin).result(), http::status::conflict);
+
+    EXPECT_EQ(post(run_path, create_request, "Bearer crud-readonly-token").result(),
+              http::status::forbidden);
+    EXPECT_EQ(post(run_path, create_request).result(), http::status::unauthorized);
+    EXPECT_EQ(post(run_path, json{{"run_id", "incomplete"}}, admin).result(),
+              http::status::bad_request);
 
     const auto listed = get(
         "/api/v1/ml/artifacts/training-runs?page_size=2", "Bearer crud-admin-token");
@@ -934,6 +995,8 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactTrainingRunListingUsesAuthe
     const auto body = json::parse(listed.body());
     ASSERT_EQ(body.at("runs").size(), 1U);
     EXPECT_EQ(body.at("runs")[0].at("run_id"), "run-live");
+    EXPECT_EQ(body.at("runs")[0].at("dataset_collection"), "sales");
+    EXPECT_EQ(body.at("runs")[0].at("dataset_revision_ref"), "opaque-revision");
     EXPECT_FALSE(body.at("runs")[0].at("dataset_revision_verified").get<bool>());
 
     const auto foreign_tenant = get(
@@ -943,6 +1006,48 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactTrainingRunListingUsesAuthe
 
     const auto unauthenticated = get("/api/v1/ml/artifacts/training-runs");
     EXPECT_EQ(unauthenticated.result(), http::status::unauthorized);
+}
+
+TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactPurgeUsesAuthenticatedHttpIngress) {
+    const std::string admin = "Bearer crud-admin-token";
+    const std::string artifact_path = "/api/v1/ml/artifacts/automl/purge-flow/v1";
+    const std::string purge_path = artifact_path + "/purge";
+    const themisdb::analytics::ModelArtifactIdentity identity{
+        "tenant-alpha", "automl", "purge-flow", "v1"};
+    themisdb::analytics::ModelArtifactStore store(storage_, 1024, 4);
+    ASSERT_EQ(store.put(identity, "payload"),
+              themisdb::analytics::ModelArtifactStore::PutStatus::Stored);
+    const themisdb::analytics::ModelArtifactAliasIdentity alias{
+        "tenant-alpha", "automl", "purge-flow", "production"};
+    ASSERT_EQ(store.promoteAlias(alias, "v1", std::nullopt),
+              themisdb::analytics::ModelArtifactStore::AliasPromoteStatus::Promoted);
+    ASSERT_EQ(store.acquireServingLease(identity, "active-serving", 60'000),
+              themisdb::analytics::ModelArtifactStore::ServingLeaseStatus::Acquired);
+
+    const json purge_request = {{"minimum_retention_ms", 1}};
+    EXPECT_EQ(post(purge_path, purge_request, admin).result(), http::status::conflict);
+    EXPECT_EQ(post(purge_path, purge_request, "Bearer crud-readonly-token").result(),
+              http::status::forbidden);
+    EXPECT_EQ(post(purge_path, purge_request).result(), http::status::unauthorized);
+    EXPECT_EQ(post(purge_path, json{{"minimum_retention_ms", 0}}, admin).result(),
+              http::status::bad_request);
+
+    const auto tombstoned = del(artifact_path, admin);
+    ASSERT_EQ(tombstoned.result(), http::status::ok) << tombstoned.body();
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+    EXPECT_EQ(post(purge_path, purge_request, admin).result(), http::status::conflict);
+    ASSERT_EQ(store.removeAlias(alias, "v1"),
+              themisdb::analytics::ModelArtifactStore::AliasRemoveStatus::Removed);
+    EXPECT_EQ(post(purge_path, purge_request, admin).result(), http::status::conflict);
+    ASSERT_EQ(store.releaseServingLease(identity, "active-serving"),
+              themisdb::analytics::ModelArtifactStore::ServingLeaseStatus::Released);
+
+    const auto purged = post(purge_path, purge_request, admin);
+    ASSERT_EQ(purged.result(), http::status::ok) << purged.body();
+    EXPECT_TRUE(json::parse(purged.body()).at("purged").get<bool>());
+    EXPECT_EQ(get(artifact_path, admin).result(), http::status::not_found);
+    EXPECT_EQ(post(purge_path, purge_request, admin).result(), http::status::not_found);
 }
 
 TEST_F(AuthenticatedApiIntegrationTest, MixedBatchDenialAndRawDocumentImportHaveNoMutation) {
@@ -965,6 +1070,151 @@ TEST_F(AuthenticatedApiIntegrationTest, MixedBatchDenialAndRawDocumentImportHave
     EXPECT_EQ(import_response.result(), http::status::forbidden) << import_response.body();
     EXPECT_FALSE(storage_->get("raw-import-key").has_value());
 }
+
+#ifdef THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER
+TEST_F(AuthenticatedTensorProjectionIntegrationTest,
+       HttpTensorMutationSurvivesConcurrentProjectionRefresh) {
+    namespace dt = themis::distributed_tensor;
+    constexpr uint64_t kMaxFragmentBytes = 1024 * 1024;
+    const std::string auth = "Bearer crud-llm-token";
+    const auto tensor_request = [](double x, double y) {
+        return json{
+            {"domain", "legal"},
+            {"mode_sizes", {2}},
+            {"cores", json::array({
+                {{"r_left", 1}, {"n", 2}, {"r_right", 1}, {"data", {x, y}}}
+            })}
+        };
+    };
+    const auto mutate_adapter = [&](const std::string& model, double x, double y) {
+        return put("/api/v1/llm/lora/adapters/" + model + "/tensor",
+                   tensor_request(x, y), auth);
+    };
+
+    const auto query_seed = mutate_adapter("model-query", 1.0, 0.0);
+    ASSERT_EQ(query_seed.result(), http::status::ok) << query_seed.body();
+    const auto peer_seed = mutate_adapter("model-peer", 1.0, 0.0);
+    ASSERT_EQ(peer_seed.result(), http::status::ok) << peer_seed.body();
+
+    const auto refresh = [&] {
+        return dt::detail::refreshStartupProjection(
+            storage_, "shard-live", "node-live", kMaxFragmentBytes,
+            "principal-live", "tenant-alpha", "http-refresh-source",
+            "legal", "model-query", 8);
+    };
+    const auto initial_manifest = refresh();
+
+    std::atomic<std::size_t> refresh_count{0};
+    std::atomic<bool> refresh_active{false};
+    std::atomic<bool> mutation_in_flight{false};
+    std::atomic<std::size_t> overlapping_mutations{0};
+    std::mutex refresh_error_mutex;
+    std::string refresh_error;
+    std::jthread refresh_worker([&](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            refresh_active.store(true, std::memory_order_release);
+            try {
+                if (mutation_in_flight.load(std::memory_order_acquire)) {
+                    overlapping_mutations.fetch_add(1, std::memory_order_release);
+                }
+                (void)refresh();
+                if (mutation_in_flight.load(std::memory_order_acquire)) {
+                    overlapping_mutations.fetch_add(1, std::memory_order_release);
+                }
+                refresh_count.fetch_add(1, std::memory_order_release);
+            } catch (const std::exception& error) {
+                refresh_active.store(false, std::memory_order_release);
+                std::lock_guard lock(refresh_error_mutex);
+                refresh_error = error.what();
+                return;
+            } catch (...) {
+                refresh_active.store(false, std::memory_order_release);
+                std::lock_guard lock(refresh_error_mutex);
+                refresh_error = "projection refresh raised a non-standard exception";
+                return;
+            }
+            refresh_active.store(false, std::memory_order_release);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    });
+
+    const auto readRefreshError = [&] {
+        std::lock_guard lock(refresh_error_mutex);
+        return refresh_error;
+    };
+    const auto waitForRefreshCount = [&](std::size_t target) {
+        const auto deadline = std::chrono::steady_clock::now() +
+                              std::chrono::seconds(5);
+        while (refresh_count.load(std::memory_order_acquire) < target &&
+               std::chrono::steady_clock::now() < deadline) {
+            if (!readRefreshError().empty()) {
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return refresh_count.load(std::memory_order_acquire) >= target;
+    };
+
+    ASSERT_TRUE(waitForRefreshCount(1)) << readRefreshError();
+    const auto refreshes_before_mutations =
+        refresh_count.load(std::memory_order_acquire);
+    for (std::size_t update = 1; update <= 8; ++update) {
+        const auto x = 1.0 - static_cast<double>(update) * 0.1;
+        const auto y = static_cast<double>(update) * 0.1;
+        mutation_in_flight.store(true, std::memory_order_release);
+        const auto refresh_was_active =
+            refresh_active.load(std::memory_order_acquire);
+        const auto response = mutate_adapter("model-peer", x, y);
+        if (refresh_was_active ||
+            refresh_active.load(std::memory_order_acquire)) {
+            overlapping_mutations.fetch_add(1, std::memory_order_release);
+        }
+        mutation_in_flight.store(false, std::memory_order_release);
+        ASSERT_EQ(response.result(), http::status::ok) << response.body();
+        if (update == 4) {
+            ASSERT_TRUE(waitForRefreshCount(refreshes_before_mutations + 1))
+                << readRefreshError();
+        }
+    }
+    const auto refreshes_after_mutations =
+        refresh_count.load(std::memory_order_acquire);
+    EXPECT_GT(refreshes_after_mutations, refreshes_before_mutations);
+    EXPECT_GT(overlapping_mutations.load(std::memory_order_acquire), 0u)
+        << "no HTTP PUT was in flight during a projection refresh";
+    ASSERT_TRUE(waitForRefreshCount(refreshes_after_mutations + 1))
+        << readRefreshError();
+
+    refresh_worker.request_stop();
+    refresh_worker.join();
+    ASSERT_TRUE(readRefreshError().empty()) << readRefreshError();
+
+    const auto final_manifest = refresh();
+    EXPECT_NE(initial_manifest.artifact_id(), final_manifest.artifact_id());
+
+    themis::sharding::ShardArtifactFragmentStore fragments(storage_);
+    const auto initial_fragment = fragments.read(
+        "principal-live", "shard-live", initial_manifest.artifact_id(),
+        kMaxFragmentBytes);
+    const auto final_fragment = fragments.read(
+        "principal-live", "shard-live", final_manifest.artifact_id(),
+        kMaxFragmentBytes);
+    ASSERT_TRUE(initial_fragment);
+    ASSERT_TRUE(final_fragment);
+    EXPECT_NE(initial_fragment->bytes, final_fragment->bytes);
+
+    const auto adapters =
+        dt::detail::loadStartupAdaptersSnapshot(storage_, "tenant-alpha");
+    const auto peer = std::find_if(
+        adapters.begin(), adapters.end(), [](const auto& adapter) {
+            return adapter.adapter_key ==
+                   "__adapters__:tenant-alpha:legal:model-peer";
+        });
+    ASSERT_NE(peer, adapters.end());
+    ASSERT_EQ(peer->train.cores.size(), 1u);
+    EXPECT_EQ(peer->train.cores.front().data,
+              (std::vector<float>{0.2F, 0.8F}));
+}
+#endif
 
 TEST_F(ApiIntegrationTest, EntityCreate_MissingKey_Returns400) {
     json req = {{"blob", R"({"name":"Bob"})"}};

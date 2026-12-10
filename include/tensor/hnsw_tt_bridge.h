@@ -57,6 +57,9 @@ struct HnswTTConfig {
  * ### Thread safety
  * Concurrent search() calls are safe after build().  add() / remove() acquire
  * an exclusive lock internally.
+ *
+ * @note If HNSW navigation fails, search() scans the authoritative TT store
+ * before re-ranking so results are not based on a partial candidate set.
  */
 class HnswTTBridge final : public ITensorIndex {
 public:

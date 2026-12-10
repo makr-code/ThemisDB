@@ -7,13 +7,19 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <optional>
+#include <span>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -47,6 +53,47 @@ private:
     std::filesystem::path path_;
 };
 
+class SnapshotCountingBackend final
+    : public themis::storage::ITensorStorageBackend {
+public:
+    bool put(const std::string& key, const std::vector<uint8_t>& value) override {
+        return backend_.put(key, value);
+    }
+
+    std::optional<std::vector<uint8_t>> get(const std::string& key) const override {
+        ++get_calls_;
+        return backend_.get(key);
+    }
+
+    bool del(const std::string& key) override {
+        return backend_.del(key);
+    }
+
+    std::vector<std::string> listKeys(const std::string& prefix) const override {
+        ++list_keys_calls_;
+        return backend_.listKeys(prefix);
+    }
+
+    void visitPrefixSnapshot(
+        const std::string& prefix,
+        const themis::storage::PrefixSnapshotLimits& limits,
+        const std::function<void(
+            std::string_view, std::span<const uint8_t>)>& visitor) const override {
+        ++snapshot_visits_;
+        backend_.visitPrefixSnapshot(prefix, limits, visitor);
+    }
+
+    [[nodiscard]] std::size_t getCalls() const noexcept { return get_calls_; }
+    [[nodiscard]] std::size_t listKeysCalls() const noexcept { return list_keys_calls_; }
+    [[nodiscard]] std::size_t snapshotVisits() const noexcept { return snapshot_visits_; }
+
+private:
+    themis::storage::InMemoryTensorBackend backend_;
+    mutable std::size_t get_calls_ = 0;
+    mutable std::size_t list_keys_calls_ = 0;
+    mutable std::size_t snapshot_visits_ = 0;
+};
+
 themis::storage::TTTrain makeTrain(float marker) {
     themis::storage::TTTrain train;
     themis::storage::TTCore core;
@@ -60,6 +107,27 @@ themis::storage::TTTrain makeTrain(float marker) {
 }
 
 }  // namespace
+
+TEST(AdapterRepositorySnapshot, GraphHydrationUsesBoundedAtomicSnapshot) {
+    auto backend = std::make_shared<SnapshotCountingBackend>();
+    themis::tensor::AdapterRepository repository(backend, "tenant-graph");
+    const auto train = makeTrain(6.0f);
+    const std::string key = "__adapters__:tenant-graph:legal:model-a";
+    ASSERT_TRUE(backend->put(key, train.serialize()));
+    auto graph = std::make_shared<themis::tensor::TensorFingerprintGraph>();
+
+    ASSERT_NO_THROW(repository.setFingerprintGraph(graph));
+
+    EXPECT_EQ(backend->snapshotVisits(), 1U);
+    EXPECT_EQ(backend->listKeysCalls(), 0U);
+    EXPECT_EQ(backend->getCalls(), 0U);
+    const auto entry = graph->entry(key);
+    ASSERT_TRUE(entry);
+    EXPECT_EQ(entry->exact_train.mode_sizes, train.mode_sizes);
+    ASSERT_EQ(entry->exact_train.cores.size(), train.cores.size());
+    EXPECT_EQ(entry->exact_train.cores.front().data, train.cores.front().data);
+    EXPECT_EQ(entry->exact_train.serialize(), train.serialize());
+}
 
 TEST(AdapterRepositorySnapshot, NeverMixesAtomicUpdates) {
     constexpr std::size_t kAdapterCount = 128;
@@ -170,6 +238,181 @@ TEST(AdapterRepositorySnapshot, NeverMixesAtomicUpdates) {
     if (reader_error) {
         std::rethrow_exception(reader_error);
     }
+}
+
+TEST(AdapterRepositorySnapshot, EnforcesExactRecordAndByteLimits) {
+    const TemporaryDirectory root;
+    themis::RocksDBWrapper::Config db_config;
+    db_config.db_path = (root.path() / "adapter-snapshot-limits-db").string();
+    auto db = std::make_shared<themis::RocksDBWrapper>(db_config);
+    ASSERT_TRUE(db->open());
+
+    auto backend = std::make_shared<themis::storage::RocksDBTensorBackend>(db);
+    themis::tensor::AdapterRepository repository(backend, "tenant-limits");
+    ASSERT_TRUE(repository.store("legal", "adapter-a", makeTrain(1.0f)));
+    ASSERT_TRUE(repository.store("legal", "adapter-b", makeTrain(2.0f)));
+
+    const auto serialized = makeTrain(1.0f).serialize();
+    const std::string first_key = "__adapters__:tenant-limits:legal:adapter-a";
+    const std::string second_key = "__adapters__:tenant-limits:legal:adapter-b";
+    const auto first_record_size = first_key.size() + serialized.size();
+    const auto second_record_size = second_key.size() + serialized.size();
+
+    themis::tensor::AdapterSnapshotLimits limits;
+    limits.storage.max_records = 2;
+    limits.storage.max_record_bytes =
+        std::max(first_record_size, second_record_size);
+    limits.storage.max_total_bytes = first_record_size + second_record_size;
+    limits.storage.max_elapsed = std::chrono::seconds(5);
+
+    std::size_t visited = 0;
+    ASSERT_NO_THROW(repository.forEachAdapterSnapshot(
+        limits, [&visited](themis::tensor::GgmlCoreDescriptor&& adapter) {
+            EXPECT_TRUE(adapter.valid);
+            ++visited;
+        }));
+    EXPECT_EQ(visited, 2U);
+
+    limits.storage.max_records = 1;
+    EXPECT_THROW(repository.forEachAdapterSnapshot(
+                     limits, [](themis::tensor::GgmlCoreDescriptor&&) {}),
+                 std::runtime_error);
+    limits.storage.max_records = 2;
+
+    const auto exact_total_bytes = limits.storage.max_total_bytes;
+    limits.storage.max_total_bytes = exact_total_bytes - 1;
+    EXPECT_THROW(repository.forEachAdapterSnapshot(
+                     limits, [](themis::tensor::GgmlCoreDescriptor&&) {}),
+                 std::runtime_error);
+    limits.storage.max_total_bytes = exact_total_bytes;
+
+    const auto exact_record_bytes = limits.storage.max_record_bytes;
+    limits.storage.max_record_bytes = exact_record_bytes - 1;
+    EXPECT_THROW(repository.forEachAdapterSnapshot(
+                     limits, [](themis::tensor::GgmlCoreDescriptor&&) {}),
+                 std::runtime_error);
+}
+
+TEST(AdapterRepositorySnapshot, EnforcesDecodedTrainBudgetsBeforeVisiting) {
+    const TemporaryDirectory root;
+    themis::RocksDBWrapper::Config db_config;
+    db_config.db_path = (root.path() / "adapter-decoded-snapshot-db").string();
+    auto db = std::make_shared<themis::RocksDBWrapper>(db_config);
+    ASSERT_TRUE(db->open());
+
+    auto backend = std::make_shared<themis::storage::RocksDBTensorBackend>(db);
+    themis::tensor::AdapterRepository repository(backend, "tenant-decoded");
+    const auto train = makeTrain(1.0f);
+    const auto decoded_train_bytes = train.decodedStorageBytes();
+    ASSERT_TRUE(decoded_train_bytes);
+    ASSERT_GT(*decoded_train_bytes, sizeof(themis::storage::TTTrain));
+    ASSERT_TRUE(repository.store("legal", "adapter-a", train));
+    ASSERT_TRUE(repository.store("legal", "adapter-b", makeTrain(2.0f)));
+
+    themis::tensor::AdapterSnapshotLimits limits;
+    limits.storage.max_elapsed = std::chrono::seconds(5);
+    limits.max_decoded_bytes = *decoded_train_bytes * 2;
+    limits.max_decoded_record_bytes = *decoded_train_bytes;
+    std::size_t visited = 0;
+    ASSERT_NO_THROW(repository.forEachAdapterSnapshot(
+        limits, [&visited](themis::tensor::GgmlCoreDescriptor&&) { ++visited; }));
+    EXPECT_EQ(visited, 2U);
+
+    limits.max_decoded_record_bytes = *decoded_train_bytes - 1;
+    visited = 0;
+    EXPECT_THROW(repository.forEachAdapterSnapshot(
+                     limits, [&visited](themis::tensor::GgmlCoreDescriptor&&) {
+                         ++visited;
+                     }),
+                 std::runtime_error);
+    EXPECT_EQ(visited, 0U);
+
+    limits.max_decoded_record_bytes = *decoded_train_bytes;
+    limits.max_decoded_bytes = *decoded_train_bytes * 2 - 1;
+    visited = 0;
+    EXPECT_THROW(repository.forEachAdapterSnapshot(
+                     limits, [&visited](themis::tensor::GgmlCoreDescriptor&&) {
+                         ++visited;
+                     }),
+                 std::runtime_error);
+    EXPECT_EQ(visited, 1U);
+
+    limits.max_decoded_bytes = sizeof(themis::storage::TTTrain) - 1;
+    limits.max_decoded_record_bytes = sizeof(themis::storage::TTTrain) - 1;
+    EXPECT_THROW(repository.forEachAdapterSnapshot(
+                     limits, [](themis::tensor::GgmlCoreDescriptor&&) {}),
+                 std::invalid_argument);
+}
+
+TEST(AdapterRepositorySnapshot, CancelsBetweenRecordCallbacks) {
+    const TemporaryDirectory root;
+    themis::RocksDBWrapper::Config db_config;
+    db_config.db_path = (root.path() / "adapter-snapshot-cancel-db").string();
+    auto db = std::make_shared<themis::RocksDBWrapper>(db_config);
+    ASSERT_TRUE(db->open());
+
+    auto backend = std::make_shared<themis::storage::RocksDBTensorBackend>(db);
+    themis::tensor::AdapterRepository repository(backend, "tenant-cancel");
+    ASSERT_TRUE(repository.store("legal", "adapter-a", makeTrain(1.0f)));
+    ASSERT_TRUE(repository.store("legal", "adapter-b", makeTrain(2.0f)));
+
+    std::stop_source cancellation;
+    themis::tensor::AdapterSnapshotLimits limits;
+    limits.storage.stop_token = cancellation.get_token();
+    limits.storage.max_elapsed = std::chrono::seconds(5);
+    std::size_t visited = 0;
+    EXPECT_THROW(repository.forEachAdapterSnapshot(
+                     limits, [&cancellation, &visited](
+                                 themis::tensor::GgmlCoreDescriptor&&) {
+                         ++visited;
+                         cancellation.request_stop();
+                     }),
+                 std::runtime_error);
+    EXPECT_EQ(visited, 1U);
+}
+
+TEST(AdapterRepositorySnapshot, EnforcesElapsedTimeBetweenCallbacks) {
+    const TemporaryDirectory root;
+    themis::RocksDBWrapper::Config db_config;
+    db_config.db_path = (root.path() / "adapter-snapshot-timeout-db").string();
+    auto db = std::make_shared<themis::RocksDBWrapper>(db_config);
+    ASSERT_TRUE(db->open());
+
+    auto backend = std::make_shared<themis::storage::RocksDBTensorBackend>(db);
+    themis::tensor::AdapterRepository repository(backend, "tenant-timeout");
+    ASSERT_TRUE(repository.store("legal", "adapter-a", makeTrain(1.0f)));
+
+    themis::tensor::AdapterSnapshotLimits limits;
+    limits.storage.max_elapsed = std::chrono::milliseconds(1);
+    EXPECT_THROW(repository.forEachAdapterSnapshot(
+                     limits, [](themis::tensor::GgmlCoreDescriptor&&) {
+                         std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                     }),
+                 std::runtime_error);
+}
+
+TEST(AdapterRepositorySnapshot, RejectsCorruptRecordWithoutReturningPartialSet) {
+    const TemporaryDirectory root;
+    themis::RocksDBWrapper::Config db_config;
+    db_config.db_path = (root.path() / "adapter-snapshot-corrupt-db").string();
+    auto db = std::make_shared<themis::RocksDBWrapper>(db_config);
+    ASSERT_TRUE(db->open());
+
+    auto backend = std::make_shared<themis::storage::RocksDBTensorBackend>(db);
+    themis::tensor::AdapterRepository repository(backend, "tenant-corrupt");
+    ASSERT_TRUE(repository.store("legal", "adapter-valid", makeTrain(1.0f)));
+    ASSERT_TRUE(db->put("__adapters__:tenant-corrupt:legal:adapter-corrupt",
+                        "not-a-serialized-train"));
+
+    std::size_t visited = 0;
+    themis::tensor::AdapterSnapshotLimits limits;
+    limits.storage.max_elapsed = std::chrono::seconds(5);
+    EXPECT_THROW(repository.forEachAdapterSnapshot(
+                     limits, [&visited](themis::tensor::GgmlCoreDescriptor&&) {
+                         ++visited;
+                     }),
+                 std::runtime_error);
+    EXPECT_EQ(visited, 0U);
 }
 
 TEST(AdapterRepositorySnapshot, PersistsAdapterForStartupPublisher) {

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-10"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -47,30 +47,43 @@ source vectors; focused regression sources are present but not runtime-validated
 
 ## In Progress
 
-- [ ] **P1: Bound tenant-wide adapter snapshot reads** (Target: Q1 2027).
+- [~] **P1: Bound tenant-wide adapter snapshot reads** (Target: Q1 2027).
   `AdapterRepository::loadAdaptersSnapshot()` reads a consistent tenant
-  prefix through `ITensorStorageBackend::readPrefixSnapshot()`, then retains
-  the complete serialized entry vector while allocating the decoded
-  `GgmlCoreDescriptor` vector. Neither API currently limits record count,
-  serialized bytes, decoded bytes or elapsed work, and neither supports
-  cancellation. Large tenant populations can therefore exhaust process memory
-  during a full tenant read. The opt-in `sharding.tensor_projection_publisher`
-  path in `main_server.cpp` calls it before selecting candidates; `top_k` is
-  bounded but does not limit snapshot input size. Preserve one point-in-time
-  view and fail explicitly without publishing partial graph state; define
-  configurable record/byte bounds and cooperative cancellation, and avoid
-  retaining two unbounded full copies. A bounded snapshot visitor or
-  equivalent typed storage contract must not emulate consistency with
-  separate list/get calls or add an unbounded pass-through wrapper.
-  Acceptance: tests cover exact record/byte boundaries, one-over-limit
-  failure, cancellation, a corrupt record, tenant isolation and concurrent
-  atomic multi-record replacement. Peak working memory must be bounded by
-  the configured snapshot budget plus one record's decode allowance.
+  prefix. `visitPrefixSnapshot()` now streams one key/value pair at a time
+  from the same atomic backend snapshot, enforces record, aggregate-byte,
+  per-record-byte, elapsed-time and cancellation limits, and fails closed
+  rather than falling back to separate reads. `forEachAdapterSnapshot()`
+  validates and decodes one descriptor at a time; the host publisher streams
+  those records into its graph without retaining a second full decoded
+  descriptor vector; the graph keeps exact trains in one owner map rather than
+  duplicating each train in metadata entries. Host limits are configurable through
+  `snapshot_max_records`, `snapshot_max_bytes`,
+  `snapshot_max_record_bytes`, `snapshot_max_elapsed_ms`,
+  `snapshot_max_decoded_bytes` and `snapshot_max_decoded_record_bytes`.
+  Serialized defaults are 10,000 records, 256 MiB total, 32 MiB per record
+  and 30 seconds; decoded defaults are 512 MiB aggregate and 64 MiB per record.
+  The collecting `loadAdaptersSnapshot()` convenience remains bounded by
+  those default limits but retains the decoded result. Acceptance: tests cover
+  exact serialized and decoded boundaries, one-over-limit failure, elapsed
+  time, cancellation, a corrupt record, tenant isolation and concurrent atomic
+  multi-record replacement. The new storage-boundary, decoded-byte,
+  cancellation and corrupt-record tests are source-only and have not been built
+  or run, and no measured peak-memory result is established.
+  `AdapterSnapshotLimits` applies aggregate
+  and per-record logical TTTrain-byte budgets before vector allocations; these
+  account for object storage and active elements but not allocator overhead,
+  spare capacity, or derived graph state. Defaults are 512 MiB aggregate and
+  64 MiB per record. Peak-RSS verification remains open.
   `tests/tensor/test_adapter_repository_snapshot.cpp` checks tenant isolation,
   reopen and that concurrent replacements do not yield a mixed snapshot; it
   is discovered by `tests/tensor/CMakeLists.txt`. The distributed-tensor
   roadmap records its isolated Windows CTest 1/1 pass; the test does not
-  exercise the host publisher path.
+  exercise the host publisher path. A multi-core source regression also checks
+  that `TensorFingerprintGraph::entry()` returns the full `exact_train` after
+  single-owner graph storage; it has not been built or run. `setFingerprintGraph()`
+  now hydrates its staged graph from one bounded atomic snapshot, without
+  retaining a separate full `PersistedAdapter` vector; the new regression
+  verifies snapshot visitation and absence of list/get reads, but is source-only.
 - [~] Consolidate tensor CMake ownership across monolithic and modular builds
   (Target: v2.5.0). `themis_tensor` is now registered before tests/benchmarks
   and independently of the enterprise-plugin switch. With

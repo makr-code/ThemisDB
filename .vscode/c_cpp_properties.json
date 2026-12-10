@@ -5,8 +5,7 @@
       "includePath": [
         "${workspaceFolder}/**",
         "${workspaceFolder}/include",
-        "${workspaceFolder}/src",
-        "${workspaceFolder}/vcpkg_installed/x64-windows/include"
+        "${workspaceFolder}/src"
       ],
       "defines": [
         "_DEBUG",
@@ -20,12 +19,10 @@
       "cStandard": "c17",
       "cppStandard": "c++20",
       "intelliSenseMode": "windows-msvc-x64",
-      "compileCommands": "${workspaceFolder}/build-msvc-windows-release/compile_commands.json",
       "configurationProvider": "ms-vscode.cmake-tools",
       "browse": {
         "path": [
-          "${workspaceFolder}/**",
-          "${workspaceFolder}/vcpkg_installed/x64-windows/include"
+          "${workspaceFolder}/**"
         ],
         "limitSymbolsToIncludedHeaders": true
       }

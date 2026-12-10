@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-08"
+Last Updated: "2026-12-10"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -52,12 +52,21 @@ unchanged for dedicated stores. There is no migration fallback.
 An explicitly configured exception is the bounded shared-WAL pilot:
 `WALManagerSharedOwner` opens one physical `WALStorage`, and exact
 `shared_stream_id`, `shared_codec_id` and `shared_shard_id` values lease
-participant, metadata or canonical coordinator domains. The allowed matrix is
+participant, metadata, canonical coordinator or transaction lifecycle domains.
+The allowed matrix is
 deliberately closed:
 `themis.2pc-participant/v1` maps only to `PARTICIPANT_2PC`, and
 `themis.metadata/v1` maps only to `METADATA`, while
-`themis.2pc-coordinator/v1` maps only to `COORDINATOR_2PC`. Other codecs and
-codec/domain crossings fail before a consumer lease is registered. Physical
+`themis.2pc-coordinator/v1` maps only to `COORDINATOR_2PC` and
+`themis.transaction/v1` maps only to `TRANSACTION`. Other codecs and
+codec/domain crossings fail before a consumer lease is registered. Transaction
+lifecycle payloads are validated on append and strict reopen, including
+transaction ID, protocol range, participant fields and vote type. This codec
+does not validate terminal decision transitions; canonical 2PC decisions
+remain owned by the coordinator stream. `TransactionWALConfig` requires a
+snapshot directory in either mode, requires `sync_on_write` to match the
+shared owner, and rejects both incomplete owner/stream/shard bindings and a
+second dedicated WAL directory. Physical
 sequence 1 is one versioned, checksummed manifest containing the complete
 canonical stream, codec and shard registration, including streams with no user records.
 Every shared data record is a versioned envelope carrying stream, codec and
@@ -1158,9 +1167,22 @@ history currently retains completed transactions in memory, and safe retention
 and compaction remain open.
 
 `CrossShardTransactionCoordinator` delegates only its 2PC path; its lifecycle,
-SSI handling and other protocols remain distinct. With persistence enabled,
-the canonical log lives under `data_dir/2pc-coordinator-wal`, separate from
-`data_dir/wal`. Configure `participant_endpoint_resolver` with trusted current
+SSI handling and other protocols remain distinct. With persistence enabled and
+no shared owner, the canonical log lives under `data_dir/2pc-coordinator-wal`,
+separate from `data_dir/wal`. `CrossShardTransactionConfig` can instead supply
+both `shared_wal_owner` and `shared_wal_stream_id`; the registered
+`COORDINATOR_2PC` stream must be bound to `coordinator_id`. The facade forwards
+that caller-owned owner to the canonical coordinator and does not also create
+the dedicated coordinator directory. The facade retains a shared owner
+reference. Strict reopen requires destroying the facade and releasing other
+owner handles. Shared mode provides local WAL durability only, not quorum
+acknowledgement or DB apply.
+`enable_persistence` still controls the separate facade transaction WAL and
+snapshots under `data_dir`; when enabled it still requires a non-empty
+`data_dir`. A shared owner can supply canonical 2PC durability when that flag
+is disabled, without enabling those separate persistence facilities. Invalid
+owner/stream pairings fail coordinator construction. Configure
+`participant_endpoint_resolver` with trusted current
 transport/TLS settings for shard identities. For a new endpoint registration,
 a configured resolver supplies the full RPC configuration and its endpoint must
 exactly match the requested endpoint; a missing result, mismatch, or resolver
@@ -1274,9 +1296,11 @@ does not itself establish a system-wide readiness gate.
 
 The lower-level `TwoPhaseCommitCoordinator::Config` accepts an optional
 `decision_writer`/`decision_lookup` pair, which must be installed together.
-`CrossShardTransactionConfig` exposes only a shared `raft_decision_store` for
+`CrossShardTransactionConfig` exposes a shared `raft_decision_store` for
 quorum-backed decisions; it passes that store's writer and lookup to the
-canonical coordinator. If the store is absent, CrossShard retains its existing
+canonical coordinator. This decision-authority option is separate from the
+shared-WAL owner/stream binding described above. If the store is absent,
+CrossShard retains its existing
 local-WAL-only behavior.
 `RaftShardManager::createTwoPhaseCommitDecisionStore()` creates the store for a
 managed shard, restores any installed decision snapshot, and retains that

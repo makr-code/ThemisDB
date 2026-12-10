@@ -1,8 +1,8 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-09T19:13:26+00:00",
-  "source_count": 9636,
+  "generated_at": "2026-12-10T16:04:36+00:00",
+  "source_count": 9695,
   "sources": [
     {
       "path": ".github/workflows/benchmark-gate.yml",
@@ -805,9 +805,9 @@
     {
       "path": "ROADMAP.md",
       "category": "governance_and_docs",
-      "size": 296418,
-      "sha256": "8b51c9ec0ce670c10fb96310f864e35d55679bb514974f490443a914c1d1fed0",
-      "modified_utc": "2026-12-08T20:36:58+00:00"
+      "size": 298241,
+      "sha256": "3ca36b807773da52d4e869bd2b395ec9c35cdb86a2e65219daa59d134240e1c9",
+      "modified_utc": "2026-12-10T15:00:51+00:00"
     },
     {
       "path": "VERSIONING.md",
@@ -1071,9 +1071,9 @@
     {
       "path": "ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md",
       "category": "governance_and_docs",
-      "size": 19975,
-      "sha256": "5cc93f342fb432618cd94306115f46fe290e6c60565fd265324d53912d9eacd1",
-      "modified_utc": "2026-12-06T18:11:31+00:00"
+      "size": 22989,
+      "sha256": "f2a8a74d0ce9449d7b4bcca0a112bf9110dad90a54825f1d44067804f5510cb6",
+      "modified_utc": "2026-12-10T16:02:42+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/DOCUMENT.md",
@@ -1260,9 +1260,9 @@
     {
       "path": "ai_context/developer_llm_wiki/STORAGE.md",
       "category": "governance_and_docs",
-      "size": 51293,
-      "sha256": "ae70f5b03b93f4d32d05319aaf8585c087da2151a530e40382ca91c08eb4b1ce",
-      "modified_utc": "2026-12-07T08:22:40+00:00"
+      "size": 51742,
+      "sha256": "ea3f1b6ae7ebacd946a789b151732856d8a14338bff2eb74ad92f54f470c5f72",
+      "modified_utc": "2026-12-10T14:43:16+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/TEMPORAL.md",
@@ -16763,6 +16763,13 @@
       "modified_utc": "2026-08-27T19:47:55+00:00"
     },
     {
+      "path": "docs/AUTH_P1_IMPLEMENTATION_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 12201,
+      "sha256": "a9e1fd6624fe18c12872bd87d35ba18ca21a4ef55f1db0bf3ed2ca3c64f95b79",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
       "path": "docs/Audit/DOCS_INVENTORY_2026-Q3.md",
       "category": "governance_and_docs",
       "size": 20304,
@@ -16847,6 +16854,27 @@
       "modified_utc": "2026-08-27T19:47:55+00:00"
     },
     {
+      "path": "docs/CODE_MATURITY_BOOTSTRAP_GUIDE.md",
+      "category": "governance_and_docs",
+      "size": 6110,
+      "sha256": "cf3d39d9c322b3ec92da92b89bae759333a578284e3b3cd7ae668afe8fb2ed2c",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
+      "path": "docs/CODING_STANDARDS.md",
+      "category": "governance_and_docs",
+      "size": 6964,
+      "sha256": "4a315d0983a22b076030f3ba1dd7726db44e7b2578a743ca0ffc90920a052d80",
+      "modified_utc": "2026-04-16T05:55:04+00:00"
+    },
+    {
+      "path": "docs/COMPENDIUM_STATUS_V1.4.0.md",
+      "category": "governance_and_docs",
+      "size": 8430,
+      "sha256": "052e346905eb8e84d4bb39fe5e2c60ec7fee03cdea62c5efe275ff7a837a888b",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
       "path": "docs/COMPLETE_CICD_STRATEGY.md",
       "category": "governance_and_docs",
       "size": 17003,
@@ -16868,6 +16896,13 @@
       "modified_utc": "2026-08-27T19:47:55+00:00"
     },
     {
+      "path": "docs/CROSS_COMPILER_DEBUGGING_IMPLEMENTATION.md",
+      "category": "governance_and_docs",
+      "size": 12434,
+      "sha256": "4c27d5302666764492f154ffdc967b56fc1a07d1b68609b40b42e09e83ced82e",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
       "path": "docs/DEVELOPMENT_GUIDE.md",
       "category": "governance_and_docs",
       "size": 2231,
@@ -16880,6 +16915,13 @@
       "size": 23969,
       "sha256": "709c85821b0a950cc7be4576363ef506fcd0d8f26a9791a2c65b230d8d2c7e1c",
       "modified_utc": "2026-11-20T08:57:20+00:00"
+    },
+    {
+      "path": "docs/DOCS_ORGANIZATION_PLAN.md",
+      "category": "governance_and_docs",
+      "size": 3937,
+      "sha256": "5beb04cb1e89c31562ecbfcb6e14b44eb409758cabad684d1f9c5305313ac5cb",
+      "modified_utc": "2026-05-14T17:16:50+00:00"
     },
     {
       "path": "docs/DOCUMENTATION_ARCHIVAL_PROCESS.md",
@@ -16903,11 +16945,46 @@
       "modified_utc": "2026-08-27T19:47:55+00:00"
     },
     {
+      "path": "docs/DOCUMENTATION_IMPROVEMENT_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 11988,
+      "sha256": "7f862b93e4fbb0c9fbaed15a6351b366354c0623846773f169462c25c24fb0b6",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
       "path": "docs/DOCUMENTATION_MERGE_PROTOCOL.md",
       "category": "governance_and_docs",
       "size": 13285,
       "sha256": "6c861fcc4b216649e43cc497dca683924022e9cf5b779f24746dd32c1ff38b84",
       "modified_utc": "2026-08-27T19:47:55+00:00"
+    },
+    {
+      "path": "docs/DOCUMENTATION_REORGANIZATION_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 6850,
+      "sha256": "e67cdf37f2f573e50435af0f4f2cf9246a9568d7d56cc40d2e46a8a078cf281e",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
+      "path": "docs/DOCUMENTATION_REVIEW_GUIDELINES.md",
+      "category": "governance_and_docs",
+      "size": 10975,
+      "sha256": "7ccf4e1c6b61d13a368d7e12f021cdbfc0926ae9b30eb7a5b2daf7763a8ef722",
+      "modified_utc": "2026-05-31T09:10:53+00:00"
+    },
+    {
+      "path": "docs/DOCUMENTATION_UPDATE_APPROACH.md",
+      "category": "governance_and_docs",
+      "size": 12260,
+      "sha256": "ad4049c8af989e38733829a9557c86fdbf6edd08eadd7e73f4b4cc2d02b440ad",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
+      "path": "docs/DOCUMENTATION_UPDATE_PROGRESS.md",
+      "category": "governance_and_docs",
+      "size": 11983,
+      "sha256": "3fb2516b8a05713636d3032d88e4acc6dca2928b9e0399dc2134da3369ebbc20",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
     },
     {
       "path": "docs/DOXYGEN_COVERAGE_REPORT.md",
@@ -16922,6 +16999,13 @@
       "size": 10196,
       "sha256": "36813c6cc3c2a922fcdebb9111f5a819351c483020939a9455a4571a3da04d39",
       "modified_utc": "2026-08-27T19:47:55+00:00"
+    },
+    {
+      "path": "docs/ENHANCEMENT_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 8414,
+      "sha256": "56b078beb7f992cd74db9209174bd30c511bf2b4be48be1598abfd510a3b4d85",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
     },
     {
       "path": "docs/EPIC1_2_3_DEPENDENCIES.md",
@@ -16945,11 +17029,39 @@
       "modified_utc": "2026-08-27T19:47:55+00:00"
     },
     {
+      "path": "docs/EPIC1_FEDERATED_SUMMARIES.md",
+      "category": "governance_and_docs",
+      "size": 2571,
+      "sha256": "86494c1b8dfd92a2e8d5b5bb4ff9e9d0b10af5a62b10b6f66163386d3053baee",
+      "modified_utc": "2026-06-01T15:48:21+00:00"
+    },
+    {
       "path": "docs/EPIC1_GRAPH_VALIDATION.md",
       "category": "governance_and_docs",
       "size": 2493,
       "sha256": "7e402910de5adf46cd1ae3b288a2260a7d344e0469a98f43a5da8e5c9277387f",
       "modified_utc": "2026-08-27T19:47:55+00:00"
+    },
+    {
+      "path": "docs/EPIC1_LORA_ARTIFACTS.md",
+      "category": "governance_and_docs",
+      "size": 2483,
+      "sha256": "4068b7ac2b46a44eb9289654ef412b9e9c38ad7c593af53696ca4f2d8a9e5155",
+      "modified_utc": "2026-06-01T15:48:21+00:00"
+    },
+    {
+      "path": "docs/EPIC1_MODEL_SWITCH.md",
+      "category": "governance_and_docs",
+      "size": 2501,
+      "sha256": "c88290c72adfb3b233f68c4763f4e0167914cb1c20862394d15d66813cc47faa",
+      "modified_utc": "2026-06-01T15:48:21+00:00"
+    },
+    {
+      "path": "docs/EPIC1_TENSOR_MIDLAYER.md",
+      "category": "governance_and_docs",
+      "size": 2505,
+      "sha256": "0a9f80c9e38ded66d1408f42dbac20c7ce2609cc6b85aafa2efc3a2804a0cdae",
+      "modified_utc": "2026-06-01T15:48:21+00:00"
     },
     {
       "path": "docs/EPIC2_APPROXIMATION_GOVERNANCE.md",
@@ -16964,6 +17076,20 @@
       "size": 2501,
       "sha256": "8e5b5e0b486f87dd9684f75802ef28815b616a758cad7fdb7267a2e1edb0ec04",
       "modified_utc": "2026-08-27T19:47:55+00:00"
+    },
+    {
+      "path": "docs/EPIC2_ARTIFACT_LIFECYCLE.md",
+      "category": "governance_and_docs",
+      "size": 2597,
+      "sha256": "b618afc2ed57738b084743cbf21891448fa2e30b39054cebf0952668bbabe2b9",
+      "modified_utc": "2026-06-01T15:48:21+00:00"
+    },
+    {
+      "path": "docs/EPIC2_BENCHMARK_FRAMEWORK.md",
+      "category": "governance_and_docs",
+      "size": 2558,
+      "sha256": "87c7009f3c44589b8ca9e269e45230fc744b4f65b366efa3501acbd934881402",
+      "modified_utc": "2026-06-01T15:48:21+00:00"
     },
     {
       "path": "docs/EPIC2_EVALUATION_METRICS.md",
@@ -17008,11 +17134,25 @@
       "modified_utc": "2026-08-27T19:47:55+00:00"
     },
     {
+      "path": "docs/EPIC3_INTEGRITY_MODEL.md",
+      "category": "governance_and_docs",
+      "size": 2655,
+      "sha256": "d08bb31c367befb4a1672679a0112d1b4724c144fbbb2ba57826d19c95968a5f",
+      "modified_utc": "2026-06-01T15:48:21+00:00"
+    },
+    {
       "path": "docs/EPIC3_MANIFEST_SCHEMA.md",
       "category": "governance_and_docs",
       "size": 2511,
       "sha256": "2150d39c87f0d97105942eea1c4f0ce67fa054540c30dbd58ccdd0899a8850d4",
       "modified_utc": "2026-08-27T19:47:55+00:00"
+    },
+    {
+      "path": "docs/EPIC3_RECOVERY_STRATEGY.md",
+      "category": "governance_and_docs",
+      "size": 2652,
+      "sha256": "d7d7ca1da4413ad09a0b66c744cea39b28fb8356b5fdd6dfee3e81b4a973cf4c",
+      "modified_utc": "2026-06-01T15:48:22+00:00"
     },
     {
       "path": "docs/EPIC3_SHARD_PLACEMENT.md",
@@ -17057,6 +17197,48 @@
       "modified_utc": "2026-10-29T11:10:04+00:00"
     },
     {
+      "path": "docs/FINAL_REPORT.md",
+      "category": "governance_and_docs",
+      "size": 2592,
+      "sha256": "5be30bf53fde43a9c319ab78724f2322318061d278e85018f9f52c21b61539db",
+      "modified_utc": "2026-05-14T17:16:50+00:00"
+    },
+    {
+      "path": "docs/FINAL_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 1485,
+      "sha256": "cf1a297a1630930ec50773aee91c4fb21b595790fc2975d81237f4d5811b3a62",
+      "modified_utc": "2026-05-14T17:16:50+00:00"
+    },
+    {
+      "path": "docs/FUTURE_WORKS_IMPLEMENTATION.md",
+      "category": "governance_and_docs",
+      "size": 17628,
+      "sha256": "80f32688e152b3101f3f49f121cb65b99bd35e3a544d903553ab8095a32dd213",
+      "modified_utc": "2026-04-18T16:20:23+00:00"
+    },
+    {
+      "path": "docs/GENERAL_TRAVERSAL_FEATURE.md",
+      "category": "governance_and_docs",
+      "size": 5683,
+      "sha256": "2afcb7066210c796e84fc1898f2f3a3f7c043b1d161791c57a73054b4cd7aaf2",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
+      "path": "docs/GENERIC_INSTALLER_FRAMEWORK_CONCEPT.md",
+      "category": "governance_and_docs",
+      "size": 8678,
+      "sha256": "e0a184cb5a4fa84325fb3c9eced101b474f29364868e0f65d3661a5f94e7b980",
+      "modified_utc": "2026-05-12T12:27:28+00:00"
+    },
+    {
+      "path": "docs/GEOSPATIAL_FUTURE_ENHANCEMENTS.md",
+      "category": "governance_and_docs",
+      "size": 29111,
+      "sha256": "3e5944a9e0fc0848678bfc2690be2cf49b85e667d9da3c96ee28b511ad18de3b",
+      "modified_utc": "2026-05-06T20:06:32+00:00"
+    },
+    {
       "path": "docs/GITHUB_SETTINGS_CONFIGURATION.md",
       "category": "governance_and_docs",
       "size": 6867,
@@ -17085,6 +17267,13 @@
       "modified_utc": "2026-08-27T19:47:55+00:00"
     },
     {
+      "path": "docs/IMPLEMENTATION_COMPLETE.md",
+      "category": "governance_and_docs",
+      "size": 9635,
+      "sha256": "b79f98b044d8524fbcaa152496df0989aa86f4530fa9a1b8767d974c8be3039d",
+      "modified_utc": "2026-04-16T05:55:04+00:00"
+    },
+    {
       "path": "docs/IMPLEMENTATION_ROADMAP.md",
       "category": "governance_and_docs",
       "size": 5486,
@@ -17104,6 +17293,13 @@
       "size": 13129,
       "sha256": "7137f305b03413c834b990b95c147c2910c485e449cb8f2c59432eec81b23810",
       "modified_utc": "2026-08-27T19:47:55+00:00"
+    },
+    {
+      "path": "docs/LEGAL_LORA_FINAL_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 20733,
+      "sha256": "a93033144c2f9a869b8a25b0ad752249fc09d572b2647061b688699c04bfe8ea",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
     },
     {
       "path": "docs/LLM_ENGINE_AUSARBEITUNG.md",
@@ -17155,6 +17351,20 @@
       "modified_utc": "2026-11-30T19:40:51+00:00"
     },
     {
+      "path": "docs/PHASE2.3.5_COMPLETE.md",
+      "category": "governance_and_docs",
+      "size": 16463,
+      "sha256": "1751499e67e8949d9d7fa7b825ffcd2e0c6f38e9706674f7f6a8e449e657761f",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
+      "path": "docs/PHASE2_IMPLEMENTATION_GUIDE.md",
+      "category": "governance_and_docs",
+      "size": 8871,
+      "sha256": "feb1a45b76fbad693800b4dbd80719b7c67d5ebb5990496fef82483c3153c29f",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
       "path": "docs/PIPELINE_E2E_GUIDE.md",
       "category": "governance_and_docs",
       "size": 23252,
@@ -17176,6 +17386,13 @@
       "modified_utc": "2026-08-27T19:47:55+00:00"
     },
     {
+      "path": "docs/PROMETHEUS_INTEGRATION_COMPLETE.md",
+      "category": "governance_and_docs",
+      "size": 10906,
+      "sha256": "5b4a0ccf436673acc7c94e473ffd428d0937f98b0413590da0bd160959255ee2",
+      "modified_utc": "2026-04-16T05:55:04+00:00"
+    },
+    {
       "path": "docs/PR_DOCUMENTATION_CHECKLIST.md",
       "category": "governance_and_docs",
       "size": 11183,
@@ -17195,6 +17412,13 @@
       "size": 5627,
       "sha256": "092c2e1beee1f4006e6ad759d83a77d54d80d88364fd12465d7d0bce4ffc386a",
       "modified_utc": "2026-08-27T19:47:55+00:00"
+    },
+    {
+      "path": "docs/QUICK_START_PHASE_1.md",
+      "category": "governance_and_docs",
+      "size": 20413,
+      "sha256": "c9792d381d697f445f25438f40e69edbe0b5ddf29dcf6a6b737c2445cb9a3657",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
     },
     {
       "path": "docs/README-DOCUMENTATION.md",
@@ -17244,6 +17468,13 @@
       "size": 188,
       "sha256": "1f4ca3228531776a1c9ce4c869948c09782bee21c643cfb17302553ad44e140b",
       "modified_utc": "2026-08-27T19:47:55+00:00"
+    },
+    {
+      "path": "docs/SYSTEMATISCHER_REVIEWPLAN.md",
+      "category": "governance_and_docs",
+      "size": 25184,
+      "sha256": "dbf85d948beb6a8e4fa9cb15bd9e72a9eb32848992f5db2eed253d2cac2b8ea5",
+      "modified_utc": "2026-04-16T05:55:04+00:00"
     },
     {
       "path": "docs/TASK_SCHEDULER_CRON_CDC.md",
@@ -17342,6 +17573,13 @@
       "size": 345,
       "sha256": "e37768e2eef0dc36bd72aa0661031fa9d220f948f493a1bdd6db0f7bfe2b939b",
       "modified_utc": "2026-08-27T19:47:55+00:00"
+    },
+    {
+      "path": "docs/_Sidebar.md",
+      "category": "governance_and_docs",
+      "size": 13289,
+      "sha256": "6001751953e4eaa5e0577ba208fcb7d4ec6a8e70d95f4d0817dcb9f6477d4510",
+      "modified_utc": "2026-05-14T17:16:50+00:00"
     },
     {
       "path": "docs/_generated/README.md",
@@ -18975,6 +19213,13 @@
       "modified_utc": "2026-11-21T09:38:20+00:00"
     },
     {
+      "path": "docs/bpmn-verification-report.md",
+      "category": "governance_and_docs",
+      "size": 6437,
+      "sha256": "11bb31117bf4b131752274aba835079daef0ebed1cb5686de333e00da39fefb6",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
+    },
+    {
       "path": "docs/build-guide/BUILD_ARM.md",
       "category": "governance_and_docs",
       "size": 5802,
@@ -19281,6 +19526,13 @@
       "size": 72,
       "sha256": "16772825bfb93968161a409548cfcd45a20bbfe4d83e6830e13b7700d7157dbb",
       "modified_utc": "2026-08-27T19:47:56+00:00"
+    },
+    {
+      "path": "docs/cache_roadmap.md",
+      "category": "governance_and_docs",
+      "size": 12674,
+      "sha256": "47d34170b993aeb61d519b14a3db1c5ce78dadbbc05dbd43c8ed1364487e0234",
+      "modified_utc": "2026-05-24T07:49:18+00:00"
     },
     {
       "path": "docs/cdc/API.md",
@@ -21260,8 +21512,8 @@
       "path": "docs/code_maturity_report.md",
       "category": "governance_and_docs",
       "size": 2351795,
-      "sha256": "33906e811949c73d282805df5d002d49e45a37b02e88f004a9a4efb43ab13d7c",
-      "modified_utc": "2026-12-09T18:16:46+00:00"
+      "sha256": "d30215dc55973893439c818820a9ffbaff01d24f105ea31a35e56232a94411c6",
+      "modified_utc": "2026-12-10T05:39:32+00:00"
     },
     {
       "path": "docs/community/Supporters.md",
@@ -26171,6 +26423,13 @@
       "modified_utc": "2026-08-27T19:47:58+00:00"
     },
     {
+      "path": "docs/de/implementation/IMPLEMENTATION_SUMMARY_LORA_TRANSFER.md",
+      "category": "governance_and_docs",
+      "size": 9511,
+      "sha256": "1a10228d199888574a78c2e2b5dcfabdcf0d145b8cc226c6b2850be8abe23e50",
+      "modified_utc": "2026-04-16T05:55:05+00:00"
+    },
+    {
       "path": "docs/de/implementation/IMPLEMENTATION_SUMMARY_OPERATIONS_V1_5_0.md",
       "category": "governance_and_docs",
       "size": 13253,
@@ -26353,11 +26612,39 @@
       "modified_utc": "2026-08-27T19:47:58+00:00"
     },
     {
+      "path": "docs/de/llama_cpp/MISSING_IMPLEMENTATIONS.md",
+      "category": "governance_and_docs",
+      "size": 2540,
+      "sha256": "157dee74491c3b5f7c23c9b710e098b985918bb7eccd966017df78fb6647ea7b",
+      "modified_utc": "2026-05-06T20:06:32+00:00"
+    },
+    {
+      "path": "docs/de/llama_cpp/PRIMARY_SOURCES.md",
+      "category": "governance_and_docs",
+      "size": 2527,
+      "sha256": "00bd1c92c51e32ce9a02232963cab49f1a14c6d0e932a92fe8ac7a87f495e703",
+      "modified_utc": "2026-05-31T14:52:31+00:00"
+    },
+    {
       "path": "docs/de/llama_cpp/index.md",
       "category": "governance_and_docs",
       "size": 988,
       "sha256": "732c465acdfb213125a00b6f3b32ce15a9876f6d0a9e48704326317b8f51e4c1",
       "modified_utc": "2026-12-02T07:09:35+00:00"
+    },
+    {
+      "path": "docs/de/llama_cpp/reality-check.md",
+      "category": "governance_and_docs",
+      "size": 2542,
+      "sha256": "0cbad7fd25d13290baa76ad1d503bee39d4b61e2541ed8e436cf29ba3dc8e3d6",
+      "modified_utc": "2026-04-16T07:04:41+00:00"
+    },
+    {
+      "path": "docs/de/llama_cpp/roadmap-future-verification.md",
+      "category": "governance_and_docs",
+      "size": 1845,
+      "sha256": "8f78dd7d8be070dad8e61ed28c0d31d1f40b9aea7ce7fbf18037f107b706c6c3",
+      "modified_utc": "2026-04-16T07:04:41+00:00"
     },
     {
       "path": "docs/de/llm/AI_ECOSYSTEM_SHARDING_ARCHITECTURE.md",
@@ -27345,6 +27632,48 @@
       "size": 12933,
       "sha256": "9c8fae160070a1dc9f8c38a129693ceee3e0f71f8477771bef67a1cbcd64c1ac",
       "modified_utc": "2026-08-27T19:47:58+00:00"
+    },
+    {
+      "path": "docs/de/phase_reports/COMPREHENSIVE_TESTS_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 8509,
+      "sha256": "1eee7f809e4a33c7891c3d01d2c1f412ab298b075d949cf77ae5ea22e66dc48b",
+      "modified_utc": "2026-04-16T05:55:05+00:00"
+    },
+    {
+      "path": "docs/de/phase_reports/PHASE3_COMPLETE_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 13789,
+      "sha256": "f38b8dd378256cf3d2b2e7c7ac8350924cf9d6c5f99e5a7582bcc363f12eb988",
+      "modified_utc": "2026-04-16T05:55:05+00:00"
+    },
+    {
+      "path": "docs/de/phase_reports/PHASE4_COMPLETE_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 14673,
+      "sha256": "7a3b1a3232f45440c9984874d03455508a1aaa6ab2b6de4792ea606ae2d3207c",
+      "modified_utc": "2026-04-16T05:55:05+00:00"
+    },
+    {
+      "path": "docs/de/phase_reports/PHASE5_COMPLETE_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 15847,
+      "sha256": "d083ce3a9c403f000969575b67d768e5df6a0ffef0deeb954bb2e46b850bb7cd",
+      "modified_utc": "2026-04-16T05:55:05+00:00"
+    },
+    {
+      "path": "docs/de/phase_reports/PHASE6_COMPLETE_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 19208,
+      "sha256": "657797040f8458c31e7c51b39c6714f79d757d3a09b6c993c7807ef9959e8479",
+      "modified_utc": "2026-04-16T05:55:05+00:00"
+    },
+    {
+      "path": "docs/de/phase_reports/QUICK_WINS_SUMMARY.md",
+      "category": "governance_and_docs",
+      "size": 7419,
+      "sha256": "4e36cfcdde3132f1b9bb55350ad4afb80aac456f49b2355af67520524f60eb02",
+      "modified_utc": "2026-04-16T05:55:05+00:00"
     },
     {
       "path": "docs/de/plugins/DEPENDENCY_RESOLVER_USAGE.md",
@@ -28502,6 +28831,13 @@
       "modified_utc": "2026-08-27T19:47:59+00:00"
     },
     {
+      "path": "docs/de/research/LLM_OPTIMIERUNGSEBENEN_MATRIX.md",
+      "category": "governance_and_docs",
+      "size": 50710,
+      "sha256": "3721f44e2617440512fe355c9dcfabd689eff664e9ec2410bd802d41c62a4f4e",
+      "modified_utc": "2026-04-18T16:20:23+00:00"
+    },
+    {
       "path": "docs/de/research/MULTI_LAYER_FEEDBACK_LEARNING.md",
       "category": "governance_and_docs",
       "size": 88644,
@@ -29144,6 +29480,13 @@
       "size": 8538,
       "sha256": "805fc1166c531be5e9041084d1bd91f80750aa44d80c583bbf896158f58338d5",
       "modified_utc": "2026-08-27T19:47:59+00:00"
+    },
+    {
+      "path": "docs/de/security/SECURITY_SUMMARY_LORA_TRANSFER.md",
+      "category": "governance_and_docs",
+      "size": 10452,
+      "sha256": "495d72f849167393ec350117423fef77843007bf6e4b0378c58f2142a4c78114",
+      "modified_utc": "2026-04-16T05:55:05+00:00"
     },
     {
       "path": "docs/de/security/SECURITY_SUMMARY_TENANT_ISOLATION.md",
@@ -31330,11 +31673,32 @@
       "modified_utc": "2026-10-29T07:05:41+00:00"
     },
     {
+      "path": "docs/en/llama_cpp/PRIMARY_SOURCES.md",
+      "category": "governance_and_docs",
+      "size": 2485,
+      "sha256": "60aa0b3f82a8366bb20915dd53cb977b1b6361f912540640976c48963180cde0",
+      "modified_utc": "2026-05-31T14:52:31+00:00"
+    },
+    {
       "path": "docs/en/llama_cpp/index.md",
       "category": "governance_and_docs",
       "size": 989,
       "sha256": "24da311016835ffff0447cc5c39cb35e4e4810b57257e8d60ab6c1211161e54e",
       "modified_utc": "2026-12-02T07:09:35+00:00"
+    },
+    {
+      "path": "docs/en/llama_cpp/reality-check.md",
+      "category": "governance_and_docs",
+      "size": 2044,
+      "sha256": "d5b3699d465ce10a3f2f6b27b512ad29ec0a2838eb2fa00c6b145aa5b49cb091",
+      "modified_utc": "2026-04-16T07:04:41+00:00"
+    },
+    {
+      "path": "docs/en/llama_cpp/roadmap-future-verification.md",
+      "category": "governance_and_docs",
+      "size": 1712,
+      "sha256": "9602d23b72c107574d25936cddf0407de1f1e6e70c445208d666da1a9c7c31b6",
+      "modified_utc": "2026-04-16T07:04:41+00:00"
     },
     {
       "path": "docs/en/llm/BUILD_STATUS_LLM.md",
@@ -31804,6 +32168,20 @@
       "size": 11026,
       "sha256": "2c44b2b2b7ffb157847df26f8d02a0427658ceeab1171f0b2758d54ff9132e76",
       "modified_utc": "2026-08-27T19:48:00+00:00"
+    },
+    {
+      "path": "docs/en/lora/LORA_CROSS_SHARD_SYNC.md",
+      "category": "governance_and_docs",
+      "size": 11642,
+      "sha256": "2741c72984e7abf9161875c8d5f65f20497484e027b10a1edc7e4d672da56a66",
+      "modified_utc": "2026-04-19T16:14:15+00:00"
+    },
+    {
+      "path": "docs/en/lora/LORA_CROSS_SHARD_TRANSFER.md",
+      "category": "governance_and_docs",
+      "size": 8340,
+      "sha256": "27f89cc2f660162448d604bc0d15e603e16daec59d083053aea66e8060c2d07b",
+      "modified_utc": "2026-04-16T05:55:06+00:00"
     },
     {
       "path": "docs/en/lora/LORA_DOCUMENTATION_SUMMARY.md",
@@ -33582,6 +33960,13 @@
       "size": 68,
       "sha256": "ba0fc54c77d6523574c947c3e3b634d03dfd238a23dce8b8e594fc97ea76bd2e",
       "modified_utc": "2026-08-27T19:48:00+00:00"
+    },
+    {
+      "path": "docs/gpu_roadmap.md",
+      "category": "governance_and_docs",
+      "size": 10134,
+      "sha256": "2cc546126e5b8340d3863753f85b71bb45d25cbe1fcb970f430cc1f25414c317",
+      "modified_utc": "2026-04-16T05:55:06+00:00"
     },
     {
       "path": "docs/gpu_runbooks.md",
@@ -35838,6 +36223,13 @@
       "modified_utc": "2026-08-27T19:48:01+00:00"
     },
     {
+      "path": "docs/llm_roadmap.md",
+      "category": "governance_and_docs",
+      "size": 26797,
+      "sha256": "db2c653434496efb177eb1a1ee104fef8a9bd42bfc3597ebdba57046974fcdaf",
+      "modified_utc": "2026-05-06T20:06:32+00:00"
+    },
+    {
       "path": "docs/maintenance/MAINTENANCE_SCHEDULE.md",
       "category": "governance_and_docs",
       "size": 4931,
@@ -36127,9 +36519,9 @@
     {
       "path": "docs/operability/RUNBOOK_DISTRIBUTED_TENSOR.md",
       "category": "governance_and_docs",
-      "size": 17076,
-      "sha256": "4e009ba418bc7c913f4744539b52e56f1afa066a797e25cb5c06f4255389b9d4",
-      "modified_utc": "2026-12-09T16:19:17+00:00"
+      "size": 18098,
+      "sha256": "7b1c46c85a7e106964b8ac3d1590a406e85f21563d6d70d2563401140071a70f",
+      "modified_utc": "2026-12-10T15:16:48+00:00"
     },
     {
       "path": "docs/operability/RUNBOOK_DOCUMENT_STORE.md",
@@ -40115,6 +40507,13 @@
       "modified_utc": "2026-09-18T18:19:14+00:00"
     },
     {
+      "path": "include/api/audit_logger.h",
+      "category": "modules_and_api",
+      "size": 13351,
+      "sha256": "2ac5166ca4fe17e0a48f3bfb07f3c34416c8bfb7a32e4de16b4b7a3b6962f0cd",
+      "modified_utc": "2026-06-02T07:55:37+00:00"
+    },
+    {
       "path": "include/api/correlation_id.h",
       "category": "modules_and_api",
       "size": 7487,
@@ -42112,9 +42511,9 @@
     {
       "path": "include/distributed_tensor/tensor_training_coordinator.h",
       "category": "modules_and_api",
-      "size": 3966,
-      "sha256": "d8c36ee5700ad220a4f18fe0f43bd5c89b1be5c5023371e7f21039ac6ea2d311",
-      "modified_utc": "2026-09-18T18:19:16+00:00"
+      "size": 6792,
+      "sha256": "6f8700cf87a5085d4fc98a5d0e990ab3101cebd1bed633005dc1f22d70920d92",
+      "modified_utc": "2026-12-10T15:42:48+00:00"
     },
     {
       "path": "include/document/document_diagnostics.h",
@@ -44674,9 +45073,9 @@
     {
       "path": "include/llm/llamacpp_training_backend.h",
       "category": "modules_and_api",
-      "size": 14883,
-      "sha256": "e691ca725ff43f007f42da08083d466061942d3596eb8465915b810c2d6b0201",
-      "modified_utc": "2026-09-18T18:34:57+00:00"
+      "size": 11926,
+      "sha256": "b44c336a3d2cb176e02bd29a4cd8a013b3f02c5b457e471b4caec2006a18cc7f",
+      "modified_utc": "2026-06-04T06:30:39+00:00"
     },
     {
       "path": "include/llm/llm_api_contract.h",
@@ -44852,6 +45251,13 @@
       "size": 8909,
       "sha256": "80400c4f9440133a255e0a11706e12543b4bbdbb77c7d27dc48e6c860bcb8f40",
       "modified_utc": "2026-12-01T08:48:15+00:00"
+    },
+    {
+      "path": "include/llm/lora_framework/adapter_sync_manager.h",
+      "category": "modules_and_api",
+      "size": 6497,
+      "sha256": "8d3c03325e19b62cdfda944db7f58397fc874f6c65f3c7fb66aa33bbb793583d",
+      "modified_utc": "2026-06-02T12:05:43+00:00"
     },
     {
       "path": "include/llm/lora_framework/adaptive_batcher.h",
@@ -51107,9 +51513,9 @@
     {
       "path": "include/sharding/cross_shard_transaction.h",
       "category": "modules_and_api",
-      "size": 43635,
-      "sha256": "bfcb55e620cb82a42a42af9a2b3955400cd3f07858c57da8904f4a18b62176eb",
-      "modified_utc": "2026-11-30T13:23:47+00:00"
+      "size": 45418,
+      "sha256": "b5e36e154d401a7e6f1b5d1f77ffe184e01d244afb4326d733241708d44e2938",
+      "modified_utc": "2026-12-10T12:02:30+00:00"
     },
     {
       "path": "include/sharding/data_migrator.h",
@@ -51709,9 +52115,9 @@
     {
       "path": "include/sharding/transaction_wal.h",
       "category": "modules_and_api",
-      "size": 7856,
-      "sha256": "63470ad6db5315d16b7995899ab007aa75d31061f18043851ed1c9145f2988d5",
-      "modified_utc": "2026-09-18T13:53:01+00:00"
+      "size": 9256,
+      "sha256": "dae8fca18553c51da4e155ea3008886be14c6e30a7709dd1820a32df7a97570d",
+      "modified_utc": "2026-12-10T14:51:25+00:00"
     },
     {
       "path": "include/sharding/truetime.h",
@@ -51765,9 +52171,9 @@
     {
       "path": "include/sharding/wal_manager.h",
       "category": "modules_and_api",
-      "size": 25877,
-      "sha256": "a94265c5ca564ae170270a6d5d2b9b1b629a2dac0bcf0d785630ce7025f5d373",
-      "modified_utc": "2026-12-06T19:21:11+00:00"
+      "size": 26323,
+      "sha256": "20523389ab29440f25930b25800cfe42f37c543178adfb34a2d3567a8a7285d0",
+      "modified_utc": "2026-12-10T14:40:00+00:00"
     },
     {
       "path": "include/sharding/wal_shipper.h",
@@ -52241,9 +52647,9 @@
     {
       "path": "include/storage/tensor_network_storage_engine.h",
       "category": "modules_and_api",
-      "size": 18621,
-      "sha256": "ef94b70332373a0449d45ca7a4ac4fc89414135f86c549c994e06470df4ab749",
-      "modified_utc": "2026-12-06T11:59:56+00:00"
+      "size": 21131,
+      "sha256": "86e37fa5ef06c38ad4a8fcaf28996a7f8c39116761c4d98e330aad8dcb1ec89d",
+      "modified_utc": "2026-12-10T15:05:22+00:00"
     },
     {
       "path": "include/storage/tensor_router.h",
@@ -52255,9 +52661,9 @@
     {
       "path": "include/storage/tensor_train_decomposer.h",
       "category": "modules_and_api",
-      "size": 13908,
-      "sha256": "dab6c9212f4e1662db1ccce0c6590e2d3e5e6b0c8e0444b3186482e1330c6580",
-      "modified_utc": "2026-12-01T21:35:15+00:00"
+      "size": 16003,
+      "sha256": "5994ee75b1a1888de40e1b7721931c0e19056992b980a26f476c64eea6624e26",
+      "modified_utc": "2026-12-10T15:30:49+00:00"
     },
     {
       "path": "include/storage/tiered_storage.h",
@@ -52430,9 +52836,9 @@
     {
       "path": "include/tensor/adapter_repository.h",
       "category": "modules_and_api",
-      "size": 18289,
-      "sha256": "6b983baaa99561194eb7323e1c5f235ce5bb5213c13b06f7f9baabc760cfb44f",
-      "modified_utc": "2026-12-06T11:59:27+00:00"
+      "size": 20668,
+      "sha256": "c5cff9b5283ae0995d68d9115a6d83f4701ddc3610d92d16af0f83a428d9f0dd",
+      "modified_utc": "2026-12-10T15:49:49+00:00"
     },
     {
       "path": "include/tensor/compression_strategy.h",
@@ -55643,9 +56049,9 @@
     {
       "path": "src/PROVIDER_CONSUMER_WIRING_GAPS.md",
       "category": "modules_and_api",
-      "size": 27055,
-      "sha256": "b1ed5477c067c9eaa66c7c75455a4ad88042b7afd0a357834ad0190663471202",
-      "modified_utc": "2026-12-06T17:02:03+00:00"
+      "size": 27274,
+      "sha256": "b74577f8ac9d5f2374f9daac50955c73be54a8c655e1ea2647030915bcc04fce",
+      "modified_utc": "2026-12-10T15:14:11+00:00"
     },
     {
       "path": "src/README.md",
@@ -58310,9 +58716,9 @@
     {
       "path": "src/distributed_tensor/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 18698,
-      "sha256": "42c8f62289149067abb50d9453501acf537b1e70c702fa6f3994f48623dc8ac1",
-      "modified_utc": "2026-12-06T15:14:51+00:00"
+      "size": 21158,
+      "sha256": "d95434d32c17e5f3fd51f07e1d868d03d3954d4b9ab070029ec631535b44251d",
+      "modified_utc": "2026-12-10T16:02:42+00:00"
     },
     {
       "path": "src/distributed_tensor/AUDIT.md",
@@ -58324,9 +58730,9 @@
     {
       "path": "src/distributed_tensor/CHANGELOG.md",
       "category": "modules_and_api",
-      "size": 1981,
-      "sha256": "915256eb500cef941eebdc97c2d09f941f449168d081f3e85ed5b878de27eccf",
-      "modified_utc": "2026-11-23T18:12:31+00:00"
+      "size": 3027,
+      "sha256": "7aa5aeaacf47d812c8e5b0b6baf8787ce4d5bdd70c28096a6c179707983f7f56",
+      "modified_utc": "2026-12-10T16:02:42+00:00"
     },
     {
       "path": "src/distributed_tensor/DOXYGEN.md",
@@ -58345,9 +58751,9 @@
     {
       "path": "src/distributed_tensor/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 9022,
-      "sha256": "14b63aa129ee1357eb43118ba116771c8d02ef990ac044ac7bcc7eed3e99f814",
-      "modified_utc": "2026-12-09T16:19:17+00:00"
+      "size": 9476,
+      "sha256": "3fd6149afa626a8e0d21ebf1158a634ee0ad96380d3a1a8dfb12177d751293cf",
+      "modified_utc": "2026-12-10T15:14:11+00:00"
     },
     {
       "path": "src/distributed_tensor/MODULE_GAPS.md",
@@ -58387,9 +58793,9 @@
     {
       "path": "src/distributed_tensor/PRODUCTION_ENABLE_GATES.md",
       "category": "modules_and_api",
-      "size": 14973,
-      "sha256": "cefe1b0f08e1638da748ee58fa2df6199e705b376191afae0d1fcf467846bb03",
-      "modified_utc": "2026-11-23T14:26:17+00:00"
+      "size": 15067,
+      "sha256": "6b08bb8bd1eff4cecaafa1a3728c2fd7feb280e556ba35e8621fb84be74368c2",
+      "modified_utc": "2026-12-10T16:02:42+00:00"
     },
     {
       "path": "src/distributed_tensor/PRODUCTION_REQUIREMENTS.md",
@@ -58401,16 +58807,16 @@
     {
       "path": "src/distributed_tensor/README.md",
       "category": "modules_and_api",
-      "size": 20854,
-      "sha256": "0ea5bec1b20de811ef5bee98e7d44a0139aa9b7e61151d2c9ae11a8e2f3f8605",
-      "modified_utc": "2026-12-06T15:56:51+00:00"
+      "size": 23728,
+      "sha256": "75e91b1e9e66418ca7543deb39d6f18e5d13f29d47fd4a6fdb38818bf79c63ba",
+      "modified_utc": "2026-12-10T16:02:42+00:00"
     },
     {
       "path": "src/distributed_tensor/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 60839,
-      "sha256": "7f5919ebc655cd7e60b910b81cc264c76c89e38bb7566eec32f60dfff833e94c",
-      "modified_utc": "2026-12-09T18:08:39+00:00"
+      "size": 63715,
+      "sha256": "1f7d32f32c7898c4f352f35fac668e84334a9fe6f932c961c52cfbd3c296f7d1",
+      "modified_utc": "2026-12-10T16:02:42+00:00"
     },
     {
       "path": "src/distributed_tensor/ROADMAP_UPDATE_SUMMARY_2026_08_17.md",
@@ -58436,9 +58842,9 @@
     {
       "path": "src/distributed_tensor/TEST_EVIDENCE_COLLECTION.md",
       "category": "modules_and_api",
-      "size": 47286,
-      "sha256": "c1ac4ad8f882b83ac8e74a1d1a6d94a18394612ebd2ed565d42096a15694c2da",
-      "modified_utc": "2026-12-09T18:19:42+00:00"
+      "size": 57045,
+      "sha256": "9cc18212020b9578663814a69b34675bb6940f37e8a0bf3670c1880321dcfc42",
+      "modified_utc": "2026-12-10T15:31:08+00:00"
     },
     {
       "path": "src/distributed_tensor/include/README.md",
@@ -60858,9 +61264,9 @@
     {
       "path": "src/llm/API.md",
       "category": "modules_and_api",
-      "size": 16732,
-      "sha256": "c33ab8c39dd0ba98e0ffff598db01c805dc7fa07ce994f4fb70fd1da19ea68cd",
-      "modified_utc": "2026-12-07T20:02:45+00:00"
+      "size": 17361,
+      "sha256": "e1b12fee923c822de09b9fe6f013e8226392046ea3755358b8309ea7f09a4948",
+      "modified_utc": "2026-12-09T20:15:24+00:00"
     },
     {
       "path": "src/llm/API_REFERENCE.md",
@@ -62275,6 +62681,13 @@
       "size": 3400,
       "sha256": "f5120183878cbe57f4d1798a8bc545d9c4ec34ae93220b99a8ca89f71ba29e18",
       "modified_utc": "2026-10-31T12:27:52+00:00"
+    },
+    {
+      "path": "src/onnx_clip/MODULE_GAPS.md",
+      "category": "modules_and_api",
+      "size": 1083,
+      "sha256": "470e43b138f6e39a64ce26511b189606cc6d001ca5cd45f03c0e1ae400f43076",
+      "modified_utc": "2026-06-03T18:41:16+00:00"
     },
     {
       "path": "src/onnx_clip/MODULE_GUIDE.md",
@@ -64967,16 +65380,16 @@
     {
       "path": "src/sharding/API.md",
       "category": "modules_and_api",
-      "size": 118412,
-      "sha256": "9e3decf192e0f9fb13f4e1837c380c8db98ca62776addeb9b7f83f573aa377ee",
-      "modified_utc": "2026-12-08T20:59:42+00:00"
+      "size": 119974,
+      "sha256": "70246f2e73ebbb54a126a5fddf0cda23679c1250398c4972b21c6df1fb8b3245",
+      "modified_utc": "2026-12-10T14:48:28+00:00"
     },
     {
       "path": "src/sharding/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 50566,
-      "sha256": "c910ae0170916e5b77dde8c66ddb90def778614b196485f80eb0aa87b484f960",
-      "modified_utc": "2026-12-06T17:45:23+00:00"
+      "size": 51876,
+      "sha256": "b6834464a73d026f3cdc21ea26607dee98bc7b65851e0e72a9c538599cbaa61c",
+      "modified_utc": "2026-12-10T14:48:28+00:00"
     },
     {
       "path": "src/sharding/AUDIT.md",
@@ -65016,9 +65429,9 @@
     {
       "path": "src/sharding/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 34920,
-      "sha256": "168280fd8511eeb29f1f44a4e3784522df1e89d712aef9f41808053df88c3a5b",
-      "modified_utc": "2026-12-05T14:28:23+00:00"
+      "size": 35236,
+      "sha256": "f98960780a2215b9183304cdacf81f1e6e03310c951972faa8b277facd29bca0",
+      "modified_utc": "2026-12-10T11:55:34+00:00"
     },
     {
       "path": "src/sharding/IMPLEMENTATION.md",
@@ -65086,9 +65499,9 @@
     {
       "path": "src/sharding/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 130934,
-      "sha256": "4c4a66b7dfec03116b707a2445e0ffaf8668f109a5aaeb98f80867dde0df38ce",
-      "modified_utc": "2026-12-09T18:17:34+00:00"
+      "size": 135721,
+      "sha256": "5769f94cb2d6cb1161fcd2b08715e260c11ee7fa992b40df642ece2e6bd93d48",
+      "modified_utc": "2026-12-10T15:07:34+00:00"
     },
     {
       "path": "src/sharding/RUNBOOK.md",
@@ -65226,16 +65639,16 @@
     {
       "path": "src/storage/API.md",
       "category": "modules_and_api",
-      "size": 25683,
-      "sha256": "301e7b3b9451b64817306b78bc7580658a3a45ef91773b29ecfaa1b5ac170501",
-      "modified_utc": "2026-12-07T17:53:18+00:00"
+      "size": 26778,
+      "sha256": "34accdb66522bddafb6aeb6af3cf22d1294fe2892188eeaa9239111d0aa1cf10",
+      "modified_utc": "2026-12-10T15:30:49+00:00"
     },
     {
       "path": "src/storage/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 21630,
-      "sha256": "153285fd8f32b7922a0de7e39dba960a610375e77d06d347519337c6051135a0",
-      "modified_utc": "2026-12-06T13:19:16+00:00"
+      "size": 22011,
+      "sha256": "ca03288301b98a998972f5d9987bf35f8efe3005cab1be531c6c6d45c4c93502",
+      "modified_utc": "2026-12-10T15:31:18+00:00"
     },
     {
       "path": "src/storage/AUDIT.md",
@@ -65247,9 +65660,9 @@
     {
       "path": "src/storage/CHANGELOG.md",
       "category": "modules_and_api",
-      "size": 2821,
-      "sha256": "37038181c8aafc9a03efaf6ebc1eee92eeedcd493894008a6a9965590444c14b",
-      "modified_utc": "2026-12-06T13:19:16+00:00"
+      "size": 3577,
+      "sha256": "ed65cf4f0adfd1a33538988e8eba9ded73c5db30956d498d124f79b0b59f2825",
+      "modified_utc": "2026-12-10T15:31:08+00:00"
     },
     {
       "path": "src/storage/DOXYGEN.md",
@@ -65541,16 +65954,16 @@
     {
       "path": "src/tensor/API.md",
       "category": "modules_and_api",
-      "size": 21509,
-      "sha256": "7a0a10ba118aae0ae70fbfcf313e3087bb3560c130a399742a6ce23cac8d430e",
-      "modified_utc": "2026-12-06T13:18:17+00:00"
+      "size": 22373,
+      "sha256": "9c79e91738c0e23dddb38422b3b75dbea767d2212142e96ff1ebe344f3aa91eb",
+      "modified_utc": "2026-12-10T15:50:13+00:00"
     },
     {
       "path": "src/tensor/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 18711,
-      "sha256": "de920d3fbc01164e4894d5b94aa3eb81258632046e60da2ff51b0ec7c4fa2861",
-      "modified_utc": "2026-12-06T13:22:34+00:00"
+      "size": 19431,
+      "sha256": "d3167e797dd55be741fa9b5868d444a40199909bded3b60c7a98526486a0c83b",
+      "modified_utc": "2026-12-10T15:50:35+00:00"
     },
     {
       "path": "src/tensor/AUDIT.md",
@@ -65562,9 +65975,9 @@
     {
       "path": "src/tensor/CHANGELOG.md",
       "category": "modules_and_api",
-      "size": 4144,
-      "sha256": "8a5f91011d1617471f630fbba28980d00f0286fa69445d5b0a72cffcb97c5109",
-      "modified_utc": "2026-12-06T13:18:17+00:00"
+      "size": 4663,
+      "sha256": "9011679630aa6c8b94e1efaee341916b2bd2f10a5a22313e307a9dd04336da34",
+      "modified_utc": "2026-12-10T15:50:13+00:00"
     },
     {
       "path": "src/tensor/DOXYGEN.md",
@@ -65590,9 +66003,9 @@
     {
       "path": "src/tensor/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 7385,
-      "sha256": "a135f66426b8b1a237891bd42dda290042d7a57ed7eb626377c57f776c1ed267",
-      "modified_utc": "2026-12-01T07:48:29+00:00"
+      "size": 7974,
+      "sha256": "177e5c291a30a7a36e41f45441dd605bd98ca6e7d5da7748e479174bed9ca69b",
+      "modified_utc": "2026-12-10T15:50:13+00:00"
     },
     {
       "path": "src/tensor/FUTURE_TENSOR_ROPE.md",
@@ -65667,9 +66080,9 @@
     {
       "path": "src/tensor/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 46475,
-      "sha256": "72c88ea86658a040238ec663f152481c3d1d4e00ff4358d470b75185d07bd6e7",
-      "modified_utc": "2026-12-06T13:19:37+00:00"
+      "size": 47452,
+      "sha256": "6ada270ce1e59b480af98fa3e3d13076f8fdee957b8b1e09980385c4739d1809",
+      "modified_utc": "2026-12-10T15:50:13+00:00"
     },
     {
       "path": "src/tensor/RUNBOOK.md",
@@ -66339,9 +66752,9 @@
     {
       "path": "src/training/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 46607,
-      "sha256": "d127d5c4771a3c45da0eb725731cb45caafb62d18480330d774cf661f9b2e051",
-      "modified_utc": "2026-12-08T18:20:14+00:00"
+      "size": 47315,
+      "sha256": "88e042df26d043eb190b159eb03608421302ed90c73c1f5f8536d6936a1fb540",
+      "modified_utc": "2026-12-10T15:22:02+00:00"
     },
     {
       "path": "src/training/RUNBOOK.md",

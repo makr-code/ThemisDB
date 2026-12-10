@@ -55,7 +55,7 @@ See [`../../src/llm/README.md`](../../src/llm/README.md) for detailed architectu
 - **VRAM / GPU resource management:** `active_vram_allocator.h`, `adaptive_vram_allocator.h`, `gpu_memory_manager.h`, `multi_gpu_memory_coordinator.h`, `vision_resource_monitor.h`, `gpu_safe_fail.h`
 - **AI safety, ethics, and auditing:** `constitutional_reasoning_engine.h`, `ethical_guidelines_manager.h`, `ethics_aware_confidence_detector.h`, `moral_analyzer.h`, `ai_decision_auditor.h`
 - **Prompt management:** `prompt_manager.h`, `prompt_optimizer.h`, `prompt_evaluator.h`, `prompt_policy.h`, `meta_prompt_generator.h`, `fewshot_optimizer.h`
-- **Training and fine-tuning:** `inline_training_engine.h`, `distributed_training_coordinator.h`, `llamacpp_training_backend.h`, `aql_train_parser.h`, `training_data_iterator.h`, `multi_model_training_data.h`
+- **Training and fine-tuning:** `lora_framework/lora_training_backend.h`, `lora_framework/peft_subprocess_backend.h`, `inline_training_engine.h`, `distributed_training_coordinator.h`, `aql_train_parser.h`, `training_data_iterator.h`, `multi_model_training_data.h`
 - **Plugin and orchestration layer:** `i_llm_plugin.h`, `llm_plugin_interface.h`, `llm_plugin_manager.h`, `llm_deployment_plugin.h`, `ai_orchestrator.h`, `adapter_registry.h`
 - **Grammar, sampling, and speculative decoding:** `grammar.h`, `grammar_cache.h`, `json_schema_converter.h`, `sampling_strategy.h`, `speculative_decoder.h`, `lookup_decoder.h`
 - **Streaming, vision, and OpenAI compat:** `streaming_handler.h`, `openai_compat_adapter.h`, `vision_encoder.h`, `vision_config.h`
@@ -123,7 +123,6 @@ See [`../../src/llm/README.md`](../../src/llm/README.md) for detailed architectu
 | `llama_resource_manager.h` | llama.cpp resource lifecycle manager |
 | `llama_wrapper.h` | llama.cpp plugin implementing ILLMPlugin |
 | `llamacpp_inference_engine.h` | llama.cpp-backed inference engine |
-| `llamacpp_training_backend.h` | llama.cpp training backend |
 | `llm_deployment_plugin.h` | LLM deployment plugin interface |
 | `llm_ingestion_bridge.h` | Bridge between LLM and ingestion pipeline |
 | `llm_interaction_store.h` | Persistent store for LLM interactions |

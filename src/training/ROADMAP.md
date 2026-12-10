@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-10"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -21,6 +21,13 @@ Exact model backend not verifiable from final document text alone.
 ## Current Status
 
 The module implements labeling, enrichment, LoRA/AdaLoRA training, checkpoint handling, provenance, data selection, and pipeline orchestration. Selected-ID DB training now filters before applying its row bound and rejects incomplete selections; the AdaLoRA-TT bridge preserves effective scaling, validates its orthogonality claim, and persists serialized exports through the configured tensor-storage backend. That bridge is post-training conversion/compression, not LoRETTA, SuperLoRA, or TRAC training. GaLore and these named tensorized methods have no implementation or validated serving path in this module. Deployment authorization/signing, representative performance evidence, backend-specific restart verification, and operational release gates remain incomplete. Treat this as a production-candidate subsystem, not an independently production-approved training service.
+
+On 2026-12-10, the registered model-backed `adalora_training_pipeline`
+CTest passed with the verified TinyLlama `models/default.gguf` fixture. It
+exercised AQL and read-only docs.db training, GGUF/checkpoint output, and
+checkpoint resume. This is local CPU artifact-production evidence only; it
+does not establish held-out quality, backend/orchestrator integration, signed
+admission, Raft distribution, or serving activation.
 
 The standalone native `AdaLoRAAdapter` now implements P·Λ·Q training state,
 sensitivity EMA, cubic rank budgeting/masking, orthogonality regularization,
@@ -58,7 +65,7 @@ authority or runtime activation.
 - [~] improving diagnostics consistency across labeling, training, and serving-handoff stages (Target: Q3 2026)
 - [~] stabilizing benchmark-backed release guardrails for training hot paths (Target: Q3 2026)
 - [x] implement real DB-backed sample loading and one benchmark per supported LoRA data path, including preparation, model-backed paths, AQL iterator, collection training, selection, and full pipeline (Target: Q4 2026)
-- [~] unify AQL and docs.db TinyLlama AdaLoRA training behind a bounded provider/consumer contract; keep docs.db as a read-only source adapter (Target: Q4 2026)
+- [x] unify AQL and docs.db TinyLlama AdaLoRA training behind a bounded provider/consumer contract; keep docs.db as a read-only source adapter (model-backed CTest passed 2026-12-10; artifact production only, no admission or serving claim)
 
 ## Planned Features
 
@@ -167,7 +174,7 @@ gates are in
 - [ ] align enrichment and serving-handoff behavior to bounded runtime contracts (Target: Q4 2026)
 - [x] load bounded, validated samples from the configured ThemisDB collection into IncrementalLoRATrainer (Target: Q4 2026)
 - [x] implement TrainingDataIterator AQL execution and connect TrainingPipeline QueryEngine injection, sample persistence, selected IDs, and training reads (Target: Q4 2026)
-- [~] add the source-neutral `ITrainingSampleProvider` contract, read-only docs.db provider, and shared native AdaLoRA consumer with TinyLlama GGUF export (Target: Q4 2026)
+- [x] add the source-neutral `ITrainingSampleProvider` contract, read-only docs.db provider, and shared native AdaLoRA consumer with TinyLlama GGUF export (model-backed AQL/docs.db CTest passed 2026-12-10)
 
 ### Phase 3: Error Handling and Edge Cases
 - [ ] Reject unsupported GPU/operator/dtype profiles and handle OOM, cancellation, device loss and stale owner epochs without CPU fallback or partial publication (Target: Q2 2027 proposal).
@@ -184,6 +191,7 @@ gates are in
 - [x] expand focused regressions for LoRA/AdaLoRA, checkpoint, and serving edge scenarios (Wave D: test_training_highcardinality_stress.cpp delivered 2026-09-16)
 - [x] extend deterministic stress fixtures for training-lifecycle workloads (Wave D: test_training_highcardinality_stress.cpp — HighCardinalityBatchDispatch, ConcurrentCheckpointStress, GradientAccumulationStress 2026-09-16)
 - [x] add isolated RocksDB/QueryEngine tests for iterator batches, trainer sample counts, persisted labels, selection IDs, and DB-backed pipeline training (Target: Q4 2026)
+- [x] run model-backed AQL and read-only docs.db AdaLoRA training against TinyLlama; verify artifact/checkpoint export and resume without serving activation (2026-12-10)
 - [x] cover a selected key beyond the unfiltered query limit, partial/duplicate selection failure, TT scaling/output round-trip, orthogonality reporting, and metadata reload (Target: Q4 2026)
 
 ### Phase 5: Performance and Hardening

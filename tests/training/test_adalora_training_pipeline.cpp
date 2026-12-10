@@ -657,6 +657,18 @@ TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlExportsTinyLlamaArtifactWithoutAc
     EXPECT_TRUE(model.listLoRAs().empty())
         << "training must not bypass artifact admission by loading directly into serving";
 
+    // Explicit loading here validates GGUF interoperability; training itself remains artifact-only.
+    ASSERT_TRUE(model.loadLoRA(training_config.adapter_id, adapter_path.string()));
+    themis::llm::InferenceRequest inference_request;
+    inference_request.prompt = "What stores ThemisDB documents?";
+    inference_request.max_tokens = 1;
+    inference_request.lora_adapter_id = training_config.adapter_id;
+    const auto inference_response = model.generate(inference_request);
+    ASSERT_TRUE(inference_response.success) << inference_response.error_message;
+    ASSERT_TRUE(inference_response.lora_used.has_value());
+    EXPECT_EQ(*inference_response.lora_used, training_config.adapter_id);
+    ASSERT_TRUE(model.unloadLoRA(training_config.adapter_id));
+
     training_config.adapter_output_path = (root / "tinyllama_docs_resumed.gguf").string();
     SingleSampleProvider resume_provider;
     const auto resumed_result = themis::training::AdaLoRATrainingPipeline::trainFromProvider(

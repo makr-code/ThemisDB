@@ -1,9 +1,9 @@
 # Distributed Tensor Module
 
-**Last Updated:** 2026-12-06
+**Last Updated:** 2026-12-10
 **Source level:** Level 1 — module implementation
 **SOT domain:** module-behavior
-**Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/*.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/main_server.cpp`, `proto/sharding/shard_rpc.proto`, `tests/CMakeLists.txt`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_store.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
+**Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/*.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/main_server.cpp`, `proto/sharding/shard_rpc.proto`, `tests/CMakeLists.txt`, `tests/server/CMakeLists.txt`, `tests/server/test_api_integration.cpp`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_store.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
 **Related:** Issue #7341
 
 <!--
@@ -121,7 +121,10 @@ checksum and is not an integrity or authenticity guarantee.
 
 This module provides C++ APIs and no standalone CLI. `ManifestStore` is an
 internal API; callers construct it with a persistent RocksDB directory and
-check the `[[nodiscard]]` result of `store()`.
+check the `[[nodiscard]]` result of `store()`. `SnapshotBasedUpdateWorker`
+publishes successful updates through an injected `ManifestStore`; a missing
+store or rejected write fails the update instead of treating validation alone
+as successful publication. The store is borrowed and must outlive the worker.
 
 The manifest-bound planner overload and ShardRPC adapter are additive C++ APIs,
 but public struct additions require consumers to rebuild against matching
@@ -136,15 +139,34 @@ an explicit principal, tenant, source snapshot label, node, query domain/model,
 and bounded top-k; the exact principal/tenant pair must also be present in the
 fragment RPC identity bindings. Each principal is bound to one tenant, and
 startup fails closed for missing or conflicting tenant assignments. It loads
-and validates the tenant's stored adapter trains,
-constructs the fingerprint graph, then persists the projection and remote
-manifest. Startup fails closed on invalid configuration, a missing query,
+and validates the tenant's stored adapter trains through a single-snapshot
+visitor. Default limits are 10,000 records, 256 MiB aggregate key/value bytes,
+32 MiB per record, and 30 seconds; configure
+`snapshot_max_records`, `snapshot_max_bytes`,
+`snapshot_max_record_bytes`, `snapshot_max_elapsed_ms`,
+`snapshot_max_decoded_bytes`, or
+`snapshot_max_decoded_record_bytes` under
+`tensor_projection_publisher` to override them. The publisher streams decoded
+records into the fingerprint graph and checks the refresh worker's stop token
+between records. It also caps aggregate and per-record logical TTTrain bytes
+before vector allocations; these are not RSS limits. The graph retains each
+exact train once for similarity. Snapshot record views are decoded without an
+intermediate serialized-vector copy, and the host then persists the projection
+and remote manifest. Startup fails closed on invalid configuration, a missing query,
 invalid adapter, or a storage/publication error. Adapter enumeration reads
 tenant keys and payloads from one backend point-in-time snapshot; the source
-label is not an exact backend revision, and the graph is
-not refreshed after startup. Each successful first publication also records
-a local catalog timestamp; an authenticated mTLS catalog RPC can enumerate
-fresh, non-revoked artifacts for the bound principal, tenant, and shard.
+label is not an exact backend revision. With a positive
+`refresh_interval_ms` (1000-86400000), `main_server` periodically reloads that
+tenant snapshot and republishes the projection; `0` disables periodic refresh.
+This is polling, not write-triggered publication, so a persisted adapter
+mutation becomes visible on a later successful refresh. A failed refresh logs
+the error; previously committed immutable publications are not deleted by the
+worker. A source-level regression for a corrupt snapshot and subsequent retry
+has not yet been built or run; commit-error and host-worker failure behavior
+remain separate validation gaps. Each successful first publication also records
+a local catalog timestamp; an authenticated mTLS
+catalog RPC can enumerate fresh, non-revoked artifacts for the bound
+principal, tenant, and shard.
 Consumers choose the age window (default 24 hours in `loadRemote()`, maximum
 365 days). Identical retries do not refresh the timestamp. Pre-catalog
 publications are not discoverable and must be republished as new artifacts.
@@ -195,13 +217,15 @@ only when every evidence item is validated, meets the configured graph-score
 threshold, and has supporting graph nodes. Missing, malformed, conflicting, or
 unsupported projections fail closed. The opt-in startup publisher encodes
 this format from stored tenant adapters. Bounded catalog discovery, freshness
-filtering, and local revocation are implemented; continuous source refresh,
-cluster-wide revocation, and multi-shard publication are not. The
+filtering, local revocation, and opt-in periodic source refresh are implemented.
+Refresh is polling rather than write-triggered and does not bind the source to
+an exact backend revision; cluster-wide revocation and multi-shard publication
+are not implemented. The
 publisher, host wiring, codec, and planner built in the focused Linux targets;
 the mTLS fixture case passed. A local minimal-profile startup smoke published
 a projection and verified manifest/fragment readback after process exit.
-Production configuration, graceful shutdown, and power-loss behavior remain
-unverified.
+Production-profile configuration and power-loss behavior remain unverified;
+worker shutdown evidence is limited to the separate Windows runtime run below.
 
 This integration applies to the public
 `themis::distributed_tensor::DistributedTensorPlanner`. The separate
@@ -213,6 +237,8 @@ covered by its internal contract test; it is not the public planner entry point.
 ```mermaid
 flowchart LR
   Caller --> ManifestStore
+  Caller --> UpdateWorker[SnapshotBasedUpdateWorker]
+  UpdateWorker --> ManifestStore
   ManifestStore --> RocksDB[(RocksDB WAL)]
   RocksDB --> Restart[Validated restart state]
   Caller --> Placement[Placement plan]
@@ -240,11 +266,18 @@ projection validity, and graph-backed evidence are all required.
 The codec, planner, publisher, and host composition have now built, and the
 focused mTLS fixture test passed. A local minimal-profile startup smoke also
 published a projection and verified manifest/fragment readback after process
-exit. Production configuration, graceful shutdown, power-loss behavior,
-continuous refresh, cluster-wide revocation, and multi-shard publication
-remain unverified or unimplemented. Catalog discovery and freshness are
-implemented in source; validation of the new Linux gRPC catalog path is
-tracked separately.
+exit. The periodic host refresh completed 45 one-second cycles in a Windows
+run; authenticated HTTP mutation during repeated refresh-helper calls is
+covered by a focused in-process integration test. A separate Windows
+Debug/degraded-development host run also verified that a persisted authenticated
+HTTP mutation changed the artifact ID on the private `main_server` worker's
+next scheduled refresh. A fresh mTLS client then cataloged and fetched that
+updated artifact, verifying its 129-byte payload and SHA-256. This is manual
+process evidence, not production-profile evidence. Production-profile
+configuration, power-loss behavior, cluster-wide revocation, and multi-shard
+publication remain unverified or unimplemented.
+Catalog discovery and freshness are implemented in source; validation of the
+new Linux gRPC catalog path is tracked separately.
 
 ## Historical verification attempt (2026-10-31)
 
@@ -336,11 +369,17 @@ path-specific exception is claimed here.
 
 ## Known Limitations
 
-`TensorTrainingCoordinator` runs worker callbacks synchronously in-process; it
-does not provide networked or distributed worker execution. The source and
-headers establish implementation surfaces, but the attempted configure did not
-establish module test pass status, production enablement, cross-module
-deployment, or benchmark outcomes. Representative-hardware performance and
-production sign-off remain unverified. Historical EPIC 3 plans and evidence
-records remain historical; consult the current source, build registration, and
+`TensorTrainingCoordinator` runs callbacks synchronously on the calling thread
+and serializes job execution. Its public operations are synchronized while the
+object remains alive, and callbacks run outside its mutex. Cancellation is
+cooperative between callbacks; it does not interrupt an active callback.
+Replacing a worker affects later jobs because active jobs retain a shared
+snapshot of their workers. Callers must keep the coordinator alive until all
+concurrent operations return. This does not provide networked or distributed
+worker execution. The synchronization member changes the public class layout;
+prebuilt consumers must rebuild, and the coordinator is no longer copyable or
+movable. The concurrency regressions added for this contract have not been
+built or run. Production enablement, cross-module deployment, and benchmark
+outcomes remain unverified. Historical EPIC 3 plans and evidence records
+remain historical; consult the current source, build registration, and
 [`ROADMAP.md`](ROADMAP.md) before making status claims.

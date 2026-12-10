@@ -277,6 +277,10 @@ UpdateDecision SnapshotBasedUpdateWorker::processTask(const UpdateTask& task,
                                  : final_decision == UpdateDecision::PARTIAL_REFIT
                                        ? "refit"
                                        : "rebuilt");
+    if (!success) {
+      metrics.error_message =
+          "Failed to publish updated manifest to ManifestStore";
+    }
   }
 
   metrics.decision = final_decision;
@@ -579,15 +583,28 @@ bool SnapshotBasedUpdateWorker::publishManifest(const std::string& artifact_id,
                                                 const detail::ArtifactManifest& new_manifest,
                                                 uint64_t old_version,
                                                 const std::string& reason) {
-  (void)artifact_id;
   (void)old_version;
-  (void)reason;
 
   if (!manifest_store_) {
-    return new_manifest.validate();
+    spdlog::error("SnapshotBasedUpdateWorker::publishManifest: "
+                  "ManifestStore is not configured for artifact_id={} reason={}",
+                  artifact_id, reason);
+    return false;
+  }
+  if (artifact_id != new_manifest.artifact_id) {
+    spdlog::error("SnapshotBasedUpdateWorker::publishManifest: "
+                  "artifact identity mismatch for requested_id={} manifest_id={}",
+                  artifact_id, new_manifest.artifact_id);
+    return false;
+  }
+  if (!manifest_store_->store(new_manifest)) {
+    spdlog::error("SnapshotBasedUpdateWorker::publishManifest: "
+                  "ManifestStore rejected persistence for artifact_id={}",
+                  artifact_id);
+    return false;
   }
 
-  return manifest_store_->store(new_manifest);
+  return true;
 }
 
 /**

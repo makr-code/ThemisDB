@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-10"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -120,7 +120,9 @@ backend capability, numerical/quality tests and runtime evidence. See
 [native LLM architecture](../llm/ARCHITECTURE.md).
 
 1. Tensor index and retrieval plane
-- `TensorIndexManager::routeFor()` obtains a `TensorRouter` decision from a dimension-derived profile; `createIndex()` currently constructs a flat TT index without applying that decision. `HnswTTBridge` is a separate `ITensorIndex` implementation.
+- `TensorIndexManager::routeFor()` obtains a `TensorRouter` decision from a dimension-derived profile; `createIndex()` currently constructs a flat TT index without applying that decision. `HnswTTBridge` is a separate `ITensorIndex` implementation. It re-ranks HNSW candidates in TT space and adds entries held outside the graph.
+- If HNSW navigation fails, `HnswTTBridge` scans the authoritative TT store
+  before re-ranking rather than treating a partial candidate set as complete.
 
 2. Bridge and ingestion plane
 - `TensorIngestionBridge` produces TT artifacts; `TensorCoreStorageBridge` writes serialized records through an injected storage backend; `TensorMmapBridge` supplies lifetime-bound core slices. The default manager mapping copies into anonymous mapped memory; direct file mapping requires the separate FD or injected mapper path.
@@ -172,21 +174,31 @@ backend capability, numerical/quality tests and runtime evidence. See
   failed rollback is surfaced as an exception. `setFingerprintGraph()` loads
   and validates existing tenant records into a staging graph, then atomically
   replaces only the repository tenant's graph entries; malformed records or
-  key collisions leave the shared graph unchanged. Backend and graph remain
-  separate stores without a shared transaction. The
+  key collisions leave the shared graph unchanged. Hydration uses one bounded
+  atomic prefix snapshot with default `AdapterSnapshotLimits` and streams
+  validated records into the staging graph rather than using separate list/get
+  reads or retaining an additional vector of complete decoded trains. Backend
+  and graph remain separate stores without a shared transaction. The
   RAG pipeline's configured tenant and scope are fixed per pipeline instance;
   hosts serving multiple tenants must not share that context without an
   external per-request authorization boundary. The opt-in
   `sharding.tensor_projection_publisher` host path calls
-  `loadAdaptersSnapshot()` to build the graph consumed by
-  `LocalProjectionPublisher`. The read is point-in-time consistent, but
-  currently materializes all serialized records and all decoded trains with no
-  byte/record limit or cancellation. The configured `top_k` bounds publication
-  output only; peak read memory grows with the tenant's complete adapter set.
-  `test_adapter_repository_snapshot.cpp` covers concurrent atomic updates and
-  reopen at the repository boundary; the distributed-tensor roadmap records
-  its isolated Windows CTest pass. It does not cover host startup, identity
-  binding or fragment publication.
+  `forEachAdapterSnapshot()` to build the graph consumed by
+  `LocalProjectionPublisher`. One backend snapshot is streamed with configured
+  record, aggregate-byte, per-record-byte, elapsed-time and cancellation
+  limits. Aggregate and per-record decoded TTTrain-byte budgets are checked
+  before vector allocations; those logical budgets do not include allocator
+  overhead, spare capacity, or graph-derived data. The backend value view is
+  decoded directly, without a per-record serialized-vector copy. Decoded
+  descriptors are not accumulated in a second full vector.
+  The graph retains each exact train once for similarity, while metadata-only
+  candidate copies stay lightweight. Resident graph memory remains
+  proportional to the bounded tenant snapshot and no measured peak-RSS result
+  is established. `loadAdaptersSnapshot()` remains a
+  bounded collecting convenience API. New exact-boundary, over-limit,
+  elapsed-time, cancellation, decoded-byte and corrupt-record tests are source-only and
+  unvalidated; existing tests cover concurrent atomic updates, tenant
+  isolation and reopen.
 - **Federated summary:** `TensorMidLayer::summarizeFederatedShards()` iterates
   the supplied scope IDs and calls the same local `summarize()` dependencies
   for each. A scope is counted as contributing only when it returns candidates.

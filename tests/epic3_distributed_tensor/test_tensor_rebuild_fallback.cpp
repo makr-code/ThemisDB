@@ -11,19 +11,24 @@
  *   RFB-06  executeRebuild() handles full artifact reconstruction
  *   RFB-07  Fallback to REBUILD when PARTIAL_REFIT fails
  *   RFB-08  Fallback to REBUILD when residual limit exceeded
- *   RFB-09  publishManifest() atomically updates ManifestStore
+ *   RFB-09  publishManifest() persists through ManifestStore
  *   RFB-10  Worker state machine transitions correctly through workflow
+ *   RFB-11  Missing ManifestStore fails update publication
  */
 
 #include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
 
 #include "snapshot_update_worker.h"
 #include "tensor_delta_log.h"
 #include "artifact_manifest.h"
 #include "manifest_store.h"
-
-#include <chrono>
-#include <memory>
 
 using namespace themis::distributed_tensor;
 using namespace themis::distributed_tensor::detail;
@@ -34,6 +39,14 @@ using namespace std::chrono_literals;
 // ---------------------------------------------------------------------------
 
 namespace {
+
+std::filesystem::path makeTempDbPath() {
+  static std::atomic<uint64_t> next_id{0};
+  return std::filesystem::temp_directory_path() /
+         ("themis_snapshot_worker_" +
+          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+          "_" + std::to_string(next_id.fetch_add(1)));
+}
 
 /// Creates a test ArtifactManifest with specified parameters.
 ArtifactManifest makeManifest(const std::string& artifact_id,
@@ -116,15 +129,24 @@ DeltaWindow makeDeltaWindow(const std::string& artifact_id,
 
 class SnapshotUpdateWorkerTest : public ::testing::Test {
  protected:
+  std::filesystem::path db_path_;
+  std::unique_ptr<ManifestStore> manifest_store_;
   SnapshotBasedUpdateWorker worker_;
 
   void SetUp() override {
+    db_path_ = makeTempDbPath();
+    manifest_store_ = std::make_unique<ManifestStore>(db_path_.string());
+    worker_.setManifestStore(manifest_store_.get());
     // Initialize worker before tests
     EXPECT_TRUE(worker_.start());
   }
 
   void TearDown() override {
     worker_.shutdown();
+    worker_.setManifestStore(nullptr);
+    manifest_store_.reset();
+    std::error_code error;
+    std::filesystem::remove_all(db_path_, error);
   }
 };
 
@@ -242,8 +264,8 @@ TEST_F(SnapshotUpdateWorkerTest, FallbackToRebuildWhenResidualLimitExceeded) {
   }
 }
 
-// RFB-09: publishManifest() atomically updates ManifestStore
-TEST_F(SnapshotUpdateWorkerTest, PublishManifestAtomicallyUpdatesStore) {
+// RFB-09: publishManifest() persists through ManifestStore
+TEST_F(SnapshotUpdateWorkerTest, PublishManifestPersistsThroughStore) {
   std::string artifact_id = "artifact-publish-test";
   ArtifactManifest new_manifest = makeManifest(artifact_id, 10000);
   new_manifest.version = 42;
@@ -252,7 +274,39 @@ TEST_F(SnapshotUpdateWorkerTest, PublishManifestAtomicallyUpdatesStore) {
   bool success = worker_.publishManifest(artifact_id, new_manifest, 1, "test_publish");
   EXPECT_TRUE(success);
 
-  // Note: ManifestStore is internal to worker; this test verifies the API succeeds
+  const auto persisted =
+      manifest_store_->get(new_manifest.tensor_name, new_manifest.shard_id);
+  ASSERT_TRUE(persisted.has_value());
+  EXPECT_EQ(persisted->artifact_id, artifact_id);
+  EXPECT_EQ(persisted->version, new_manifest.version);
+}
+
+TEST_F(SnapshotUpdateWorkerTest, PublishManifestRejectsIdentityMismatch) {
+  const auto manifest = makeManifest("manifest-id", 10000);
+
+  EXPECT_FALSE(
+      worker_.publishManifest("requested-id", manifest, 1, "test_mismatch"));
+  EXPECT_EQ(manifest_store_->size(), 0u);
+}
+
+TEST(SnapshotUpdateWorkerFailClosedTest, ProcessTaskFailsWithoutManifestStore) {
+  SnapshotBasedUpdateWorker worker;
+  ASSERT_TRUE(worker.start());
+
+  const std::string artifact_id = "artifact-without-store";
+  UpdateTask task;
+  task.artifact_id = artifact_id;
+  task.delta_window = makeDeltaWindow(artifact_id, 1, 500, 5, 0, 0);
+  task.current_manifest = makeManifest(artifact_id, 10000);
+  task.artifact_size_bytes = 10000;
+
+  UpdateMetrics metrics;
+  const auto decision = worker.processTask(task, metrics);
+
+  EXPECT_EQ(decision, UpdateDecision::PATCH);
+  EXPECT_FALSE(metrics.success);
+  EXPECT_EQ(metrics.error_message,
+            "Failed to publish updated manifest to ManifestStore");
 }
 
 // RFB-10: Worker state machine transitions correctly through workflow

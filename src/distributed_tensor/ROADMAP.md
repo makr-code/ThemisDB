@@ -1,9 +1,9 @@
 # Distributed Tensor Module Roadmap
 
-**Last Updated:** 2026-12-07
+**Last Updated:** 2026-12-10
 **Source level:** Level 1 — module implementation
 **SOT domain:** module-behavior
-**Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/local_projection_publisher.h`, `include/distributed_tensor/shard_rpc_fragment_fetcher.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_client.h`, `include/sharding/shard_rpc_server.h`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/sharding/shard_rpc_client.cpp`, `src/sharding/shard_rpc_server.cpp`, `proto/sharding/shard_rpc.proto`, `src/main_server.cpp`, `cmake/CMakeLists.txt`, `tests/CMakeLists.txt`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
+**Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/local_projection_publisher.h`, `include/distributed_tensor/shard_rpc_fragment_fetcher.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_client.h`, `include/sharding/shard_rpc_server.h`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/sharding/shard_rpc_client.cpp`, `src/sharding/shard_rpc_server.cpp`, `src/server/lora_api_handler.cpp`, `src/server/http_server.cpp`, `proto/sharding/shard_rpc.proto`, `src/main_server.cpp`, `cmake/CMakeLists.txt`, `tests/CMakeLists.txt`, `tests/server/CMakeLists.txt`, `tests/server/test_api_integration.cpp`, `tests/server/test_lora_api_handler_focused.cpp`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
 **Related:** Issues #7341, #7414
 
 <!--
@@ -76,8 +76,14 @@ below. The monolithic core remains unverified.
 The host's shared startup publication function now has a RocksDB-backed
 concurrent-mutation fixture comparing every published candidate against
 complete old/new tenant projections. A manually compiled excerpt passed five
-iterations; CMake regeneration and a configured host-process mutation run
-remain unverified. See `TEST_EVIDENCE_COLLECTION.md` for the precise scope.
+iterations; CMake regeneration remains unverified. A separate Windows
+Debug/degraded-development host-process run verified that an authenticated
+HTTP tensor mutation is picked up by the private periodic refresh worker and
+that the resulting artifact is readable over mTLS with a verified payload
+digest. See `TEST_EVIDENCE_COLLECTION.md` for the precise scope and limits.
+The snapshot regression now also contains corrupt-record retention and retry
+assertions, but those additions are not yet built or run; publication-commit
+failure and private-worker failure behavior remain separate open gates.
 A versioned
 adapter-similarity graph projection and fail-closed planner validation are
 source-implemented and were built and exercised by the focused mTLS test. The
@@ -107,8 +113,8 @@ caller reconciliation by immutable artifact ID. The focused
 tests; three unrelated teardown cases reported a Windows file-lock cleanup
 error, while all seven fragment-store cases passed. Default WriteUnprepared
 recovery is therefore no longer a claim or requirement for the safe default
-path, and the remaining work is host-mutation E2E and production/power-loss
-validation.
+path. The authenticated host-mutation E2E is now verified; production-profile
+and power-loss validation remain open.
 `themis_server` also built with
 the ShardRPC adapter linked while `THEMIS_ENABLE_HTTP_SERVER=OFF`. A local
 minimal-profile host run with a fresh persisted query/peer adapter pair then
@@ -118,9 +124,8 @@ payload size, SHA-256 binding, and wrong-shard rejection. This was a Windows
 Debug/degraded-development run, not a production profile. A separate
 controlled Ctrl+C run exited with code 0 after stopping ShardRPC, gRPC, and
 RocksDB cleanly. The principal/tenant mismatch path was also verified to fail
-startup without publishing. Production-profile behavior, power-loss durability,
-configured host startup during concurrent source mutation, and partial
-publication failure remain unverified. The adapter snapshot itself passed
+startup without publishing. Production-profile behavior, power-loss durability, source mutations racing
+host startup, and partial publication failure remain unverified. The adapter snapshot itself passed
 concurrent-update/reopen Linux CTest 1/1 on 2026-12-06. On that date the
 integrated stale `loadRemote()` rejection
 assertion passed in the manually linked executable and the fresh modular Linux
@@ -182,6 +187,9 @@ non-cryptographic checksum, and the nested integrity implementation is still
 outside the target. No build or test was run for this change by request.
 `TensorTrainingCoordinator` executes registered worker callbacks synchronously
 in-process; it does not provide networked or distributed worker coordination.
+Its public state is now synchronized, with single-flight job execution,
+cooperative cancellation, and worker snapshots. New focused concurrency tests
+are source-only; build, runtime, and TSan validation remain pending.
 
 **Tensor-Update Rollout Track**: dynamic tensor-update infrastructure is staged across four
 phases (A–D) in `ai_working/HYBRID_RETRIEVAL_ROLLOUT_PLAN.md` (issue #5468). Phase A
@@ -225,14 +233,23 @@ pending.
   healthy with the same 129-byte verified payload (Target: Q4 2026)
 - [x] opt-in periodic startup-projection refresh: source implementation is built;
   a live 1-second Windows interval ran 45 unchanged refresh cycles and released
-  HTTP/mTLS listeners on stop (Target: Q4 2026)
+  HTTP/mTLS listeners on stop; a separate authenticated HTTP mutation during
+  host runtime changed the artifact ID on the next scheduled cycle, and a fresh
+  mTLS client cataloged and fetched that updated artifact with digest validation
+  (Target: Q4 2026)
 - [x] fresh-certificate live mTLS refresh readback: a fresh 30-day CA/client/server
   fixture verified the unchanged 129-byte payload and 365-day catalog page
   (Target: Q4 2026)
-- [~] tenant tensor live-mutation API: authenticated TTTrain mutation route and
-  focused success/rejection tests are source-implemented; build/test execution
-  is blocked by local disk exhaustion during vcpkg restore (Target: Q4 2026)
-- [~] tensor artifact manifest schema: ArtifactManifest + ManifestStore wiring (Target: Q3 2026)
+- [x] tenant tensor live-mutation API: authenticated TTTrain mutation route
+  passed its focused Windows Debug build and all three tenant-mutation tests
+  (Target: Q4 2026)
+- [~] tensor artifact manifest schema and update-worker persistence (Target: Q3 2026).
+  `SnapshotBasedUpdateWorker` now publishes through its injected durable
+  `ManifestStore`; an absent store, identity mismatch, or rejected write fails
+  closed, and `processTask()` reports the persistence failure. Regression
+  sources verify actual store reads and the no-store failure path, but remain
+  unbuilt and unrun. No production host construction site is established;
+  Phase A production enablement remains gated below.
 - [x] derived-artifact lifecycle and staleness management: LifecycleState FSM, ArtifactClassifier, manifest fields, invalidation manager (issue #5442, Target: Q3 2026)
 - [x] phase-4 distributed contract and fault-path coverage expansion beyond the focused regression suite (Target: Q4 2026)
 
@@ -287,12 +304,15 @@ pending.
 - [ ] no unconditional GPU dependency on any tensor path (Target: 2027)
 
 ### Short-term (3-6 months)
-- [ ] Define and enforce the concurrency and shutdown contract for
+- [~] Define and enforce the concurrency and shutdown contract for
   [`TensorTrainingCoordinator`](tensor_training_coordinator.cc): its worker,
-  job and result containers are accessed without internal locking. Add tests
-  for concurrent submit/run/cancel and worker teardown, including a blocked
-  or failing callback; run under TSan where supported. Specify whether
-  cancellation can affect an in-flight callback (Target: v2.5.0).
+  job and result containers are now synchronized; callbacks execute outside
+  the mutex, only one run is active, and worker snapshots retain replacements
+  through in-flight calls. Cancellation cannot preempt a callback and stops
+  subsequent work after the callback returns. Focused source regressions cover
+  concurrent submit/run/cancel, worker replacement/lifetime and callback
+  exceptions; build, execution and TSan validation remain pending (Target:
+  v2.5.0).
 - [x] implement phase-3 runtime failure and degraded-mode semantics (Target: Q4 2026)
 - [x] deliver phase-4 distributed contract and fault-path tests (Target: Q4 2026)
 - [x] establish phase-5 distributed benchmark and hardening baselines (Wave D: bench_distributed_tensor_dedicated_gates.cpp — DT-BM-01..04 delivered 2026-09-16)
@@ -434,10 +454,10 @@ are not established module capabilities.
 
 | Area | Source evidence | Gap and consequence |
 |---|---|---|
-| Application and API | `include/distributed_tensor/distributed_planner.h` exposes summary-first planning and an injectable `IFragmentFetcher`; `ShardRPCFragmentFetcher` supplies manifest-verifying gRPC/mTLS transport. `GraphSummaryProjectionCodec` accepts only the versioned adapter-similarity payload and the planner requires graph-backed evidence. `ShardArtifactFragmentStore` maps `(principal_id, shard_id, artifact_id)` into a versioned RocksDB keyspace and supports atomic publication batches, timestamped catalog discovery, freshness filtering, and durable local/mTLS revocation. `main_server.cpp` can serve fragments and, when explicitly enabled and linked, publish one validated tenant adapter snapshot at startup. `TensorTrainingCoordinator` invokes worker callbacks in-process (`tensor_training_coordinator.cc`). | Startup publication is one-shot and configuration-driven; it does not refresh on later writes. Exact backend snapshot consistency, cluster-wide revocation propagation, multi-shard publication and distributed manifest consensus remain open. Catalog timestamps establish local first-publication age only, not source freshness or producer authenticity. The mapping is not a `TensorNetworkStorageEngine` field mapping; arbitrary tensor bytes are not projectable. Fixture, Windows Debug/degraded-development host mTLS, and ungraceful-restart evidence is recorded below; production-profile configuration remains unverified. |
+| Application and API | `include/distributed_tensor/distributed_planner.h` exposes summary-first planning and an injectable `IFragmentFetcher`; `ShardRPCFragmentFetcher` supplies manifest-verifying gRPC/mTLS transport. `GraphSummaryProjectionCodec` accepts only the versioned adapter-similarity payload and the planner requires graph-backed evidence. `ShardArtifactFragmentStore` maps `(principal_id, shard_id, artifact_id)` into a versioned RocksDB keyspace and supports atomic publication batches, timestamped catalog discovery, freshness filtering, and durable local/mTLS revocation. `main_server.cpp` can serve fragments, publish one validated tenant adapter snapshot at startup, and optionally refresh it from a new tenant snapshot at a configured interval. `TensorTrainingCoordinator` invokes worker callbacks in-process (`tensor_training_coordinator.cc`). | The operator-supplied source ID remains a label, not a backend revision. Cluster-wide revocation propagation, multi-shard publication and distributed manifest consensus remain open. Catalog timestamps establish local first-publication age only, not source freshness or producer authenticity. The mapping is not a `TensorNetworkStorageEngine` field mapping; arbitrary tensor bytes are not projectable. Fixture, Windows Debug/degraded-development host mTLS, and ungraceful-restart evidence is recorded below; production-profile configuration remains unverified. |
 | Integrity and security | The active target includes `src/distributed_tensor/integrity_verification.cc`, which now uses OpenSSL EVP SHA-256 conditionally and fails closed without it. The nested implementation remains outside the target. See `CMakeLists.txt` and `SECURITY.md`. | Hashing does not authenticate a producer; the manifest's separate `compute_manifest_hash()` remains non-cryptographic. The active implementation compiled as a modular dependency, but the dedicated receipt-hashing test target remains unbuilt and unrun; no production trust claim is established. |
 | Recovery and resilience | `recovery_manager.cc` creates in-memory jobs with timestamp-based IDs and heuristic recovery-time estimates; `recovery_manager.h` describes retries and degraded modes. | Durable job state, real shard transfer/reconstruction, idempotency, and observed recovery objectives are not established by this module source. |
-| Tests | `tests/distributed_tensor/CMakeLists.txt` registers allocation, operations, and performance tests; a separate EPIC 3 suite is registered from `tests/epic3_distributed_tensor/`. | The adapter snapshot regression passed 1/1 through CMake/CTest in an isolated Windows Debug modular configuration. The Linux gRPC test target built through modular CMake and `ShardTransferGrpcTests` passed 1/1 in the mirrored Debug/diagnostic configuration, including the stale `LocalProjectionPublisher::loadRemote()` assertion. The distributed-tensor and EPIC 3 suites were not built or run. |
+| Tests | `tests/distributed_tensor/CMakeLists.txt` registers allocation, operations, and performance tests; a separate EPIC 3 suite is registered from `tests/epic3_distributed_tensor/`. `tests/server/test_api_integration.cpp` covers authenticated HTTP tensor mutations during repeated `refreshStartupProjection()` calls. | The adapter snapshot regression passed 1/1 through CMake/CTest in an isolated Windows Debug modular configuration. The Linux gRPC target passed `ShardTransferGrpcTests` 1/1 and `TensorStartupSnapshotTests` 1/1 in the mirrored Debug/diagnostic configuration; the latter overlaps direct transactional source mutations with `refreshStartupProjection()`. The Windows Debug authenticated HTTP/refresh-helper case passed 1/1; a separate manual Windows Debug/degraded host process accepted an authenticated tensor PUT, published a changed artifact ID through its private periodic worker, and fetched the updated 129-byte payload over mTLS with matching SHA-256. Production-profile behavior remains unverified. The server CTest wrapper had 10/11 GoogleTests pass because `IsolatedTransactionApiIntegrationTest.CommitRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress` failed independently at its persisted-record assertion. The Windows LoRA API target passed all three tenant mutation cases. The complete configured `distributed_tensor` CTest label passed 17/17 (three module and fourteen EPIC 3 tests) in the F:-drive Windows Debug build; broader soak coverage remains open. |
 | Performance and operations | `benchmarks/distributed_tensor/bench_distributed_tensor_dedicated_gates.cpp` benchmarks in-process stubs. Separate EPIC 3 benchmark sources are configured independently. | Stub thresholds are not network/GPU measurements. No representative-hardware p95/p99 baseline, SLO, or production runbook validation is established. |
 
 ### Research basis and design implications
@@ -480,7 +500,7 @@ criterion to be checked against a recorded baseline.
   - [~] Integrate fragment writes into the owner-side artifact publication path and validate the production startup/storage composition; source registration alone is not acceptance evidence (Target: v2.5.0).
   - [~] Define and test publication recovery across payload, manifest, and catalog writes; a controlled Windows Debug/degraded-development listener-bind failure after commit left the artifact discoverable and its manifest/payload retrievable over mTLS after clean close/reopen with publication disabled, with frame and SHA-256 checks. A Linux modular regression confirms `CreateIfAbsentWithNewFragment` preserves the first catalog timestamp across different-timestamp retries while returning `Unchanged`. A WAL `Sync()` failure regression under `WriteCommitted` verifies after reopen that payload, manifest, and catalog are all present or all absent, and that same-ID retry returns `Unchanged` or `Stored`; `ShardTransferStoreTests` passed 1/1. This does not establish the default `WriteUnprepared` commit-error path, which reaches a RocksDB `PreparedHeap` debug assertion under the same injected failure. Other write/rollback faults and power-loss durability remain open (Target: v2.5.0).
   - [~] Bind the configured publisher principal to the configured tenant using an approved host authorization policy; identity bindings now require tenant IDs, reject cross-tenant principal reuse, and the startup publisher requires an exact principal/tenant pair. The Windows host mTLS run passed with the exact binding; the mismatch regression exits with code 1 before listener startup and does not publish (Target: v2.5.0).
-  - [~] Define adapter snapshot identity and consistency (Target: v2.5.0). `AdapterRepository::loadAdaptersSnapshot()` now reads adapter keys and bytes from one RocksDB point-in-time snapshot; the Windows tensor CTest passed 1/1 with 2/2 GoogleTests for concurrent atomic updates, reopen, and persisted query/peer adapters. A separate Windows host run published from that persisted snapshot and an external mTLS client verified catalog, manifest, payload digest, and wrong-shard rejection. `source_snapshot_id` remains an operator label and is not bound to that RocksDB snapshot revision. Decide and document the label contract or bind it to a verifiable source revision; production-profile and failure-path gates remain open. The unbounded tenant snapshot memory/cancellation issue is tracked in the [tensor roadmap](../tensor/ROADMAP.md).
+  - [~] Define adapter snapshot identity and consistency (Target: v2.5.0). `AdapterRepository::forEachAdapterSnapshot()` now streams validated records from one bounded RocksDB point-in-time snapshot into the host graph; the collecting API uses bounded defaults. Exact storage-limit, decoded-byte, elapsed-time and cancellation regressions are source-only and have not been built or run. Logical TTTrain budgets are checked before vector allocation but exclude allocator overhead and derived graph state; peak RSS remains unmeasured. The graph retains one exact-train copy per adapter. `source_snapshot_id` remains an operator label and is not bound to that RocksDB snapshot revision; production-profile evidence remains open. See the [tensor roadmap](../tensor/ROADMAP.md) for snapshot limits and remaining memory validation.
   - [~] Implement bounded tenant-scoped artifact discovery, local-publication freshness/expiry, and durable local revocation; focused store tests pass, and the Linux gRPC target built through modular CMake with `ShardTransferGrpcTests` passing 1/1, including the integrated `loadRemote()` stale-rejection assertion. The adapter snapshot regression separately passed its generated Windows tensor CMake target and CTest 1/1. A Windows mTLS host query returned zero records for a 1 ms age window and one for a 24-hour window. Catalog timestamps do not prove source revision or producer authenticity (Target: v2.5.0).
 - **Risk / trade-off:** premature API commitments can create compatibility debt; limit changes to additive/versioned contracts and record unresolved integration ownership.
 - **Exit metrics:** 100% of public distributed operations have a documented owner, input/validation rule, failure outcome, and test target; every current performance claim is either linked to a raw result or marked as a target/unverified.
@@ -613,11 +633,13 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
   link workaround for the LLM-off codec symbol. The adapter snapshot tensor
   test separately passed its generated Windows Debug CMake target and CTest
   1/1. This does not validate the Linux gRPC target's CMake linkage or the
-  monolithic source list. Continuous producer refresh,
-  cluster-wide revocation, exact source revision binding, and a distributed-
-  tensor soak remain open. A bounded adapter-similarity projection and planner
-  validation path are exercised by the fixture case; production ownership and
-  deployment gates remain open.
+  monolithic source list. Periodic refresh has a 45-cycle unchanged Windows
+  runtime run, and a separate authenticated HTTP mutation has been observed
+  changing the artifact ID through the private host worker. Exact source
+  revision binding, cluster-wide revocation, and a distributed-tensor soak
+  remain open. A bounded adapter-similarity projection and planner validation
+  path are exercised by the fixture case; production ownership and deployment
+  gates remain open.
 
 ### Cross-Wave Requirements
 - `release_critical` CI must remain green on `develop` throughout all waves (Target: ongoing)

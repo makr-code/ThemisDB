@@ -58,7 +58,7 @@ for production deployment.
 ### Implementation Evidence
 
 - [x] `ArtifactManifest` schema defined in `include/distributed_tensor/artifact_manifest.h`
-- [x] `ManifestStore` wired in `src/distributed_tensor/src/tensor_artifact_classes.cc`
+- [x] `ManifestStore` wired through `SnapshotBasedUpdateWorker::publishManifest()` in `src/distributed_tensor/src/snapshot_update_worker.cc`; missing-store publication fails closed
 - [x] Advisory-only enforcement: `ArtifactClassifier::isValidCombination` validates that DERIVED/EPHEMERAL never acquire GROUND_TRUTH semantic
 - [x] Prometheus freshness metrics wired: `tensor_freshness_age_seconds`, `tensor_delta_log_entries_total`
 - [x] Snapshot-based rebuild worker: `src/distributed_tensor/src/snapshot_update_worker.cc` (524 LOC)

@@ -84,6 +84,20 @@ struct AdapterMetadata {
     std::size_t max_rank     = 0;
 };
 
+/**
+ * @brief Storage and decoded-train budgets for one tenant adapter snapshot.
+ *
+ * The decoded limits account for TTTrain object storage and active vector
+ * elements. They are deterministic logical-byte budgets, not RSS ceilings.
+ * Both decoded limits must fit at least one TTTrain, and the per-record limit
+ * must not exceed the aggregate limit.
+ */
+struct AdapterSnapshotLimits {
+    storage::PrefixSnapshotLimits storage;  ///< Serialized record, time and cancellation limits.
+    std::size_t max_decoded_bytes = 512ULL * 1024ULL * 1024ULL;  ///< Aggregate logical train bytes.
+    std::size_t max_decoded_record_bytes = 64ULL * 1024ULL * 1024ULL;  ///< Logical train bytes per record.
+};
+
 // ============================================================================
 // AdapterRepository
 // ============================================================================
@@ -289,6 +303,25 @@ public:
         listAdapters() const;
 
     /**
+     * @brief Stream validated tenant adapters from one bounded storage snapshot.
+     * @param limits Non-zero storage and decoded-train budgets; cancellation is
+     *        checked between records and visitor calls. The decoded budgets
+     *        count logical TTTrain bytes, not allocator overhead or RSS.
+     * @param visitor Receives each decoded descriptor by rvalue reference. The
+     *        visitor must consume or move it before returning.
+     * @throws std::invalid_argument if the visitor or limits are invalid.
+     * @throws std::runtime_error if snapshot reading, validation, cancellation,
+     *         or a configured resource limit fails. No partial success is
+     *         reported; a callback may already have consumed earlier records.
+     * @note Backend snapshot consistency is preserved; no list/get fallback is
+     *       used. At most one serialized record and its decoded train are
+     *       materialized by this method at a time.
+     */
+    void forEachAdapterSnapshot(
+        const AdapterSnapshotLimits& limits,
+        const std::function<void(GgmlCoreDescriptor&&)>& visitor) const;
+
+    /**
      * @brief Load and validate every adapter for this tenant from one storage snapshot.
      * @return Valid descriptors in ascending storage-key order. An empty
      *         vector means that no adapter keys existed in the snapshot.
@@ -303,6 +336,9 @@ public:
      *       list/load calls. Tenant scoping is enforced by the repository's
      *       fixed namespace. The returned view is not a backend revision
      *       identifier and makes no claim about source_snapshot_id labels.
+     *       This convenience method uses the default bounded snapshot limits;
+     *       use `forEachAdapterSnapshot()` to avoid retaining the complete
+     *       decoded result.
      */
     [[nodiscard]] std::vector<GgmlCoreDescriptor>
         loadAdaptersSnapshot() const;
@@ -312,17 +348,22 @@ public:
     /**
      * @brief Wire a TensorFingerprintGraph to this repository.
      *
-     * When set, existing tenant adapters are loaded and replace that tenant's
-     * entries in the graph. Every `store()` call then registers the adapter
+     * When set, existing tenant adapters are loaded from one bounded atomic
+     * prefix snapshot and replace that tenant's entries in the graph. The
+     * default snapshot limits apply; a backend without bounded snapshot
+     * support or a tenant exceeding those limits is rejected without partial
+     * graph replacement. Every `store()` call then registers the adapter
      * fingerprint, and every `remove()` call deregisters it.
      * `findSimilarAdapters()` requires the graph to be set.
      *
      * Thread-safe; may be called at any time after construction.
      *
      * @param graph  Shared fingerprint graph (nullptr disables integration).
-     * @throws std::runtime_error if a persisted adapter cannot be decoded,
-     *         validated, or registered in the graph. On failure the repository
-     *         disables graph integration rather than querying a partial rebuild.
+     * @throws std::runtime_error if the backend cannot provide the bounded
+     *         atomic snapshot, a resource limit is exceeded, a persisted
+     *         adapter cannot be decoded or validated, or the graph rejects
+     *         tenant replacement. On failure the repository disables graph
+     *         integration rather than querying a partial rebuild.
      */
     void setFingerprintGraph(std::shared_ptr<TensorFingerprintGraph> graph);
 

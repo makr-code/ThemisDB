@@ -1,6 +1,6 @@
 # Distributed Tensor Module - Future Enhancements
 
-**Last Updated:** 2026-12-06
+**Last Updated:** 2026-12-10
 **Source level:** Level 1 — module implementation
 **SOT domain:** module-behavior
 **Canonical references:** `src/distributed_tensor/CMakeLists.txt`, `include/distributed_tensor/graph_summary_projection.h`, `include/distributed_tensor/shard_rpc_fragment_fetcher.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_server.h`, `src/main_server.cpp`, `proto/sharding/shard_rpc.proto`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_store.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/distributed_tensor/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`, `benchmarks/distributed_tensor/CMakeLists.txt`, `PERFORMANCE_EXPECTATIONS.md`
@@ -53,9 +53,12 @@ Exact model backend not verifiable from final document text alone.
   revocation are implemented. Catalog time is not an exact source revision or
   producer-authenticity proof. The host starts the ShardRPC listener only after
   publisher configuration validation and startup publication succeed. An opt-in
-  periodic refresh reloads one tenant point-in-time snapshot and publishes any
-  changed projection; cluster-wide revocation and multi-shard publication remain
-  future work.
+  periodic refresh reloads one tenant point-in-time snapshot through a bounded
+  visitor with configurable record/serialized-byte/time limits, logical
+  decoded-train budgets, and cooperative cancellation; decoded accounting
+  excludes allocator overhead and derived graph state. Cluster-wide revocation
+  and multi-shard publication remain
+  future work. Focused boundary and cancellation tests are not yet validated.
 
 ## Implementation Notes
 
@@ -67,8 +70,11 @@ Exact model backend not verifiable from final document text alone.
   fragment/catalog/auxiliary-record publication batches, non-refreshing
   first-publication timestamps, bounded tenant-scoped catalog listing,
   stale/revoked filtering, and durable artifact revocation. Adapter startup
-  enumeration uses `AdapterRepository::loadAdaptersSnapshot()` for a single
-  tenant-scoped backend view. Its concurrent-update regression passed in a
+  enumeration uses `AdapterRepository::forEachAdapterSnapshot()` for a single
+  tenant-scoped backend view and does not retain a separate serialized and
+  decoded full-set buffer. Deserialization applies aggregate and per-record
+  logical train-byte budgets before vector allocation; these are not RSS
+  guarantees. Its concurrent-update regression passed in a
   manually linked Linux test run and separately passed 1/1 through the generated
   tensor CMake target and CTest in an isolated Windows Debug modular build. This
   does not verify the Linux gRPC target's CMake linkage or the monolithic source

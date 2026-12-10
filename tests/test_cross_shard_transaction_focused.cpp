@@ -8,6 +8,7 @@
 #include "sharding/consensus_module.h"
 #include "sharding/cross_shard_transaction.h"
 #include "sharding/transaction_wal.h"
+#include "sharding/wal_manager.h"
 
 #include <chrono>
 #include <memory>
@@ -18,6 +19,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <thread>
+#include <stdexcept>
 
 namespace themisdb { namespace sharding { 
 
@@ -120,6 +122,7 @@ protected:
     }
 
     void TearDown() override {
+        config_.shared_wal_owner.reset();
         std::filesystem::remove_all(directory_);
     }
 
@@ -559,6 +562,101 @@ TEST_F(CrossShardTransactionCoordinatorTest, CrossShardCommitDelegatesBothCanoni
         EXPECT_FALSE(participant.aborted);
     }
     EXPECT_TRUE(std::filesystem::exists(directory_ / "2pc-coordinator-wal"));
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest,
+       SharedCoordinatorWALFlowsThroughCrossShardFacadeAndRecovers) {
+    int prepares = 0;
+    int commits = 0;
+    config_.in_process_rpc_response_handler =
+        [&](std::string method, nlohmann::json) -> nlohmann::json {
+        if (method == "prepare") {
+            ++prepares;
+            return {{"vote", "commit"}, {"status", "prepared"}};
+        }
+        if (method == "commit") {
+            ++commits;
+            return {{"status", "committed"}};
+        }
+        return {{"status", "aborted"}};
+    };
+
+    themis::sharding::WALManagerSharedConfig shared_config;
+    shared_config.wal_directory =
+        (directory_ / "shared-coordinator-wal").string();
+    shared_config.streams = {{
+        "coord-1",
+        std::string(themis::sharding::kCoordinator2PCSharedWALCodec),
+        "coord-1"
+    }};
+    auto opened = themis::sharding::WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(opened);
+    config_.shared_wal_owner = std::move(*opened);
+    config_.shared_wal_stream_id = "coord-1";
+
+    {
+        auto coordinator = createCoordinator();
+        ASSERT_TRUE(coordinator->beginTransaction("shared-facade-commit"));
+        ASSERT_TRUE(coordinator->addParticipant(
+            "shared-facade-commit", "shard-1",
+            "inproc://shared-facade", {"WRITE"}));
+        ASSERT_TRUE(coordinator->prepare("shared-facade-commit"));
+        EXPECT_TRUE(coordinator->commit("shared-facade-commit"));
+        EXPECT_EQ(prepares, 1);
+        EXPECT_EQ(commits, 1);
+        EXPECT_EQ(coordinator->getTransactionState("shared-facade-commit"),
+                  TransactionState::COMMITTED);
+        EXPECT_FALSE(std::filesystem::exists(
+            directory_ / "2pc-coordinator-wal"));
+    }
+
+    config_.shared_wal_owner.reset();
+    auto reopened = themis::sharding::WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(reopened);
+    auto owner = std::move(*reopened);
+    themis::sharding::TwoPhaseCommitCoordinator::Config recovered_config;
+    recovered_config.shared_wal_owner = owner;
+    recovered_config.shared_wal_stream_id = "coord-1";
+    themis::sharding::TwoPhaseCommitCoordinator recovered(
+        "coord-1", recovered_config);
+    EXPECT_EQ(recovered.getTransactionState("shared-facade-commit"),
+              themis::sharding::CoordinatorTxnState::COMPLETED);
+    EXPECT_EQ(recovered.getTransactionDecision("shared-facade-commit"), true);
+    EXPECT_GT(owner->lastSequence(), 1u);
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest,
+       SharedCoordinatorWALCanReplaceFacadePersistenceFlagFor2PC) {
+    config_.enable_persistence = false;
+    themis::sharding::WALManagerSharedConfig shared_config;
+    shared_config.wal_directory =
+        (directory_ / "shared-coordinator-without-facade-wal").string();
+    shared_config.streams = {{
+        "coord-1",
+        std::string(themis::sharding::kCoordinator2PCSharedWALCodec),
+        "coord-1"
+    }};
+    auto opened = themis::sharding::WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(opened);
+    config_.shared_wal_owner = std::move(*opened);
+    config_.shared_wal_stream_id = "coord-1";
+
+    auto coordinator = createCoordinator();
+    EXPECT_TRUE(coordinator->beginTransaction("shared-only-begin"));
+    EXPECT_EQ(coordinator->getTransactionState("shared-only-begin"),
+              TransactionState::ACTIVE);
+    EXPECT_FALSE(std::filesystem::exists(
+        directory_ / "2pc-coordinator-wal"));
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest,
+       SharedCoordinatorStreamWithoutOwnerFailsClosed) {
+    config_.shared_wal_stream_id = "coord-1";
+    EXPECT_THROW(
+        static_cast<void>(
+            std::make_unique<CrossShardTransactionCoordinator>(
+                config_, consensus_, nullptr)),
+        std::invalid_argument);
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest, CrossShardExplicitAbortNeverPrepares) {

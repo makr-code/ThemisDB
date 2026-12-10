@@ -24,8 +24,13 @@ Tools is set to use presets; the legacy `.vscode/cmake-kits.json` and
 1. Install the recommended extensions listed in `extensions.json`.
 2. Open the repository root in VS Code.
 3. Run **CMake: Select Configure Preset** and choose a profile for the host
-   platform, such as `windows-debug`, `windows-release`, `linux-debug`, or
-   `linux-release`.
+   platform. On this Windows workspace, use the local
+   `vscode-windows-debug-isolated`, `vscode-windows-release`, or
+   `vscode-windows-bench-release` preset from the ignored
+   `CMakeUserPresets.json`. These keep build outputs, vcpkg artifacts, compiler
+   cache, and temporary files under `F:/CopilotSessionBuilds/ThemisDB`.
+   Without a machine-local preset, use the portable `windows-debug`,
+   `windows-release`, or `windows-bench` profile.
 4. Run **CMake: Configure**, then **CMake: Build**. Use **CMake: Run Tests**
    to run the selected preset's tests.
 
@@ -36,8 +41,10 @@ machine-specific paths once in the ignored `cmake.environment` workspace setting
 so both configure and build receive them.
 
 Use the ignored root `CMakeUserPresets.json` for machine-specific presets or
-overrides. Keep shared profiles in the root `CMakePresets.json`; the separate
-`cmake/CMakePresets.json` belongs to the `cmake/` subproject.
+overrides. The shared `CMakePresets.json` keeps its portable source-relative
+build directories; use the local `vscode-*` preset aliases when outputs must
+stay off the source drive. The separate `cmake/CMakePresets.json` belongs to
+the `cmake/` subproject.
 
 ## IntelliSense
 

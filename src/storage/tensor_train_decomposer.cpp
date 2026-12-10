@@ -22,6 +22,20 @@
 
 namespace themis::storage {
 
+namespace {
+
+bool addDecodedStorage(std::size_t count, std::size_t element_size,
+                      std::size_t limit, std::size_t& total) noexcept {
+    if (total > limit ||
+        (element_size != 0 && count > (limit - total) / element_size)) {
+        return false;
+    }
+    total += count * element_size;
+    return true;
+}
+
+}  // namespace
+
 // uncategorized Line-0 scanner noise: the static scanner produced 25 findings
 // with no locatable source line in this file; these are non-actionable scanner
 // artefacts — false positives.
@@ -34,6 +48,21 @@ std::size_t TTTrain::totalParams() const noexcept {
     std::size_t total = 0;
     for (const auto& c : cores) {
         total += c.numElements();
+    }
+    return total;
+}
+
+std::optional<std::size_t> TTTrain::decodedStorageBytes() const noexcept {
+    auto total = sizeof(TTTrain);
+    const auto limit = std::numeric_limits<std::size_t>::max();
+    if (!addDecodedStorage(mode_sizes.size(), sizeof(std::size_t), limit, total) ||
+        !addDecodedStorage(cores.size(), sizeof(TTCore), limit, total)) {
+        return std::nullopt;
+    }
+    for (const auto& core : cores) {
+        if (!addDecodedStorage(core.data.size(), sizeof(float), limit, total)) {
+            return std::nullopt;
+        }
     }
     return total;
 }
@@ -169,10 +198,26 @@ std::vector<uint8_t> TTTrain::serialize() const {
  * @details Calls: size(), std::memcpy(), readU64(), resize(), readF64(), numElements(), readF32(), THEMIS_WARN().
  */
 std::optional<TTTrain> TTTrain::deserialize(const std::vector<uint8_t>& bytes) {
+    return deserialize(
+        std::span<const uint8_t>(bytes),
+        std::numeric_limits<std::size_t>::max());
+}
+
+std::optional<TTTrain> TTTrain::deserialize(
+    const std::vector<uint8_t>& bytes, std::size_t max_decoded_bytes) {
+    return deserialize(std::span<const uint8_t>(bytes), max_decoded_bytes);
+}
+
+std::optional<TTTrain> TTTrain::deserialize(
+    std::span<const uint8_t> bytes, std::size_t max_decoded_bytes) {
     if (bytes.size() < 8) {
       return std::nullopt;
     }
+    if (max_decoded_bytes < sizeof(TTTrain)) {
+      return std::nullopt;
+    }
     std::size_t pos = 0;
+    std::size_t decoded_bytes = sizeof(TTTrain);
 
     auto readU64 = [&]() -> uint64_t {
         if (bytes.size() - pos < 8) {
@@ -214,6 +259,11 @@ std::optional<TTTrain> TTTrain::deserialize(const std::vector<uint8_t>& bytes) {
         if (order > (bytes.size() - pos) / 8) {
             throw std::runtime_error("TTTrain::deserialize: invalid order");
         }
+        if (!addDecodedStorage(
+                order, sizeof(std::size_t), max_decoded_bytes, decoded_bytes)) {
+            throw std::runtime_error(
+                "TTTrain::deserialize: decoded storage limit exceeded");
+        }
         t.mode_sizes.resize(order);
         for (auto& n : t.mode_sizes) {
           n = readSize();
@@ -224,6 +274,11 @@ std::optional<TTTrain> TTTrain::deserialize(const std::vector<uint8_t>& bytes) {
         const auto num_cores = readSize();
         if (num_cores > (bytes.size() - pos) / 24) {
             throw std::runtime_error("TTTrain::deserialize: invalid core count");
+        }
+        if (!addDecodedStorage(
+                num_cores, sizeof(TTCore), max_decoded_bytes, decoded_bytes)) {
+            throw std::runtime_error(
+                "TTTrain::deserialize: decoded storage limit exceeded");
         }
         t.cores.resize(num_cores);
         for (auto& c : t.cores) {
@@ -239,6 +294,11 @@ std::optional<TTTrain> TTTrain::deserialize(const std::vector<uint8_t>& bytes) {
             const auto elements = c.r_left * c.n * c.r_right;
             if (elements > (bytes.size() - pos) / 4) {
                 throw std::runtime_error("TTTrain::deserialize: truncated core");
+            }
+            if (!addDecodedStorage(
+                    elements, sizeof(float), max_decoded_bytes, decoded_bytes)) {
+                throw std::runtime_error(
+                    "TTTrain::deserialize: decoded storage limit exceeded");
             }
             c.data.resize(elements);
             for (auto& f : c.data) {

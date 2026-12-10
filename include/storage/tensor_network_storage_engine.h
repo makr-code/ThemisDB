@@ -13,14 +13,18 @@
 #include "storage/tensor_train_decomposer.h"
 #include "storage/tt_quantizer.h"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <shared_mutex>
-#include <string>
 #include <stdexcept>
+#include <string>
+#include <string_view>
+#include <stop_token>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -31,6 +35,17 @@ namespace themis { class RocksDBWrapper; }
 
 namespace themis {
 namespace storage {
+
+/**
+ * @brief Resource and cancellation limits for a consistent prefix snapshot visit.
+ */
+struct PrefixSnapshotLimits {
+    std::size_t max_records = 10000;  ///< Maximum matching records visited.
+    std::size_t max_total_bytes = 256ULL * 1024ULL * 1024ULL;  ///< Aggregate key and value bytes.
+    std::size_t max_record_bytes = 32ULL * 1024ULL * 1024ULL;  ///< Key plus value bytes per record.
+    std::chrono::milliseconds max_elapsed{30000};  ///< Positive cooperative elapsed-time budget.
+    std::stop_token stop_token;  ///< Optional cancellation observed between callbacks.
+};
 
 // ============================================================================
 // TensorFieldKey — logical identifier for one stored tensor field
@@ -173,6 +188,33 @@ public:
             "ITensorStorageBackend does not support atomic prefix snapshots");
     }
 
+    /**
+     * @brief Visit a bounded prefix from one consistent storage view.
+     * @param prefix Prefix to match; empty selects all keys.
+     * @param limits Non-zero record, byte, per-record, and elapsed-time bounds;
+     *        cancellation is checked between records and visitor calls.
+     * @param visitor Called once per matching key in the backend's iteration
+     *        order; no ordering is guaranteed across implementations. The key
+     *        and value views are valid only for the duration of the callback;
+     *        the callback must not re-enter this backend.
+     * @throws std::invalid_argument for empty visitor or invalid limits.
+     * @throws std::runtime_error if snapshot creation/iteration fails, a bound
+     *         is exceeded, or cancellation is requested. No fallback to
+     *         separate list/get operations is permitted.
+     * @note Implementations must keep memory proportional to one key/value
+     *       record, not the complete matching prefix.
+     */
+    virtual void visitPrefixSnapshot(
+        const std::string& prefix,
+        const PrefixSnapshotLimits& limits,
+        const std::function<void(std::string_view, std::span<const uint8_t>)>& visitor) const {
+        (void)prefix;
+        (void)limits;
+        (void)visitor;
+        throw std::runtime_error(
+            "ITensorStorageBackend does not support bounded prefix snapshots");
+    }
+
 };
 
 // ============================================================================
@@ -199,6 +241,11 @@ public:
 
     [[nodiscard]] std::vector<std::pair<std::string, std::vector<uint8_t>>>
     readPrefixSnapshot(const std::string& prefix) const override;
+
+    void visitPrefixSnapshot(
+        const std::string& prefix,
+        const PrefixSnapshotLimits& limits,
+        const std::function<void(std::string_view, std::span<const uint8_t>)>& visitor) const override;
 
 private:
     mutable std::mutex mutex_;
@@ -272,6 +319,11 @@ public:
      */
     [[nodiscard]] std::vector<std::pair<std::string, std::vector<uint8_t>>>
     readPrefixSnapshot(const std::string& prefix) const override;
+
+    void visitPrefixSnapshot(
+        const std::string& prefix,
+        const PrefixSnapshotLimits& limits,
+        const std::function<void(std::string_view, std::span<const uint8_t>)>& visitor) const override;
 
 private:
     std::shared_ptr<RocksDBWrapper> db_;

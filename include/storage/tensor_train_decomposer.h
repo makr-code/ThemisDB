@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -81,6 +82,14 @@ struct TTTrain {
     /// Total number of parameters stored in all cores
     std::size_t totalParams() const noexcept;
 
+    /**
+     * @brief Estimate logical storage occupied by this decoded train.
+     * @return Object and active vector-element bytes, or std::nullopt on size overflow.
+     * @note This excludes allocator overhead and unused vector capacity; it is
+     *       deterministic accounting, not a resident-memory measurement.
+     */
+    [[nodiscard]] std::optional<std::size_t> decodedStorageBytes() const noexcept;
+
     /// Maximum TT-rank across all bonds
     std::size_t maxRank() const noexcept;
 
@@ -103,6 +112,35 @@ struct TTTrain {
      *       shapes and semantics before using the train.
      */
     static std::optional<TTTrain> deserialize(const std::vector<uint8_t>& bytes);
+
+    /**
+     * @brief Decode a train only when its logical decoded storage fits a budget.
+     * @param bytes Complete serialized train; malformed encodings are rejected.
+     * @param max_decoded_bytes Maximum logical bytes for the train object and
+     *        active vector elements; values below sizeof(TTTrain) reject all
+     *        trains.
+     * @return Decoded train, or std::nullopt for malformed data or a budget
+     *         exceeded before the corresponding vector allocation.
+     * @throws std::bad_alloc if an allowed allocation fails.
+     * @note The budget excludes allocator overhead and unused vector capacity;
+     *       it is not an RSS ceiling. Integrity and semantic validation remain
+     *       the caller's responsibility.
+     */
+    static std::optional<TTTrain> deserialize(
+        const std::vector<uint8_t>& bytes, std::size_t max_decoded_bytes);
+
+    /**
+     * @brief Decode directly from a byte view while enforcing a logical storage budget.
+     * @param bytes Non-owning serialized train view; valid for the duration of this call.
+     * @param max_decoded_bytes Maximum logical bytes for the train object and
+     *        active vector elements; values below sizeof(TTTrain) reject all trains.
+     * @return Decoded train, or std::nullopt for malformed data or a budget exceeded.
+     * @throws std::bad_alloc if an allowed allocation fails.
+     * @note The view is not retained. The budget excludes allocator overhead and
+     *       unused vector capacity and is not an RSS ceiling.
+     */
+    static std::optional<TTTrain> deserialize(
+        std::span<const uint8_t> bytes, std::size_t max_decoded_bytes);
 };
 
 // ============================================================================

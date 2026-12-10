@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-10"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,6 +38,17 @@ The format is based on Keep a Changelog.
   backends fail closed. The operation currently materializes the full prefix
   without record/byte limits; tensor adapter consumers track that resource
   bound separately.
+- Added `ITensorStorageBackend::visitPrefixSnapshot()` for streaming a bounded
+  consistent prefix with record, byte, elapsed-time and cancellation limits.
+- Added `TTTrain::deserialize(bytes, max_decoded_bytes)` and
+  `TTTrain::decodedStorageBytes()` for pre-allocation logical decoded-size
+  enforcement. The budget excludes allocator overhead and unused vector
+  capacity and is not an RSS guarantee.
+- Added a bounded `std::span<const uint8_t>` decode overload so snapshot
+  consumers can decode the backend's record view without an intermediate
+  serialized vector copy; existing vector overloads remain available.
+  Custom backends must implement this visitor to opt into bounded adapter
+  enumeration; it does not fall back to the materialized API.
 
 ### Changed
 - WAL writes now use versioned v2 frames with a header CRC checked before lengths and a separately checksummed commit boundary. Legacy v1 frames remain readable, ambiguous full-header v1 tails fail closed without truncation, and rollback after v2 append requires restoring a pre-upgrade WAL/data backup. Focused regression source is added; execution evidence remains pending.

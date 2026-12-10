@@ -573,6 +573,189 @@ TEST_F(WALTypeDomainTest, TransactionAllTypesSurviveRealCloseAndReopenWithFields
     EXPECT_EQ(entries[7].data["amount"], 7);
 }
 
+TEST_F(WALTypeDomainTest,
+       SharedTransactionStreamsPreserveTypesIdentityAndPhysicalSequenceGaps) {
+    const auto directory = domainPath("shared-transaction");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {
+        {"transaction/a",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coordinator-a"},
+        {"transaction/b",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coordinator-b"}};
+
+    sharding::TransactionWALConfig first_config;
+    first_config.snapshot_directory =
+        (directory / "snapshots-a").string();
+    first_config.shared_wal_stream_id = "transaction/a";
+    first_config.shared_wal_shard_id = "coordinator-a";
+    sharding::TransactionWALConfig second_config;
+    second_config.snapshot_directory =
+        (directory / "snapshots-b").string();
+    second_config.shared_wal_stream_id = "transaction/b";
+    second_config.shared_wal_shard_id = "coordinator-b";
+
+    LSN first_lsn;
+    {
+        auto opened = WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(opened);
+        auto owner = std::move(*opened);
+        first_config.shared_wal_owner = owner;
+        second_config.shared_wal_owner = owner;
+        {
+            sharding::TransactionWAL first(first_config);
+            sharding::TransactionWAL second(second_config);
+            ASSERT_TRUE(first.initialize());
+            ASSERT_TRUE(second.initialize());
+            EXPECT_TRUE(first.initialize());
+            first_lsn = first.logBegin(
+                "txn-a", sharding::TransactionProtocol::SAGA, {"worker-a"});
+            const auto other_stream_lsn = second.logBegin(
+                "txn-b", sharding::TransactionProtocol::SAGA, {"worker-b"});
+            EXPECT_EQ(other_stream_lsn.offset, first_lsn.offset + 1);
+            first.logPrepare(
+                "txn-a", "worker-a", nlohmann::json{{"operation", "apply"}});
+            first.logPrepared("txn-a", "worker-a", true, "yes");
+            first.logCommit("txn-a", nlohmann::json{{"decision", "commit"}});
+            first.logCommitted("txn-a", "worker-a");
+            first.logAbort("txn-abort", "timeout");
+            first.logAborted("txn-abort", "worker-b");
+            first.logCompensate(
+                "txn-a", "refund", nlohmann::json{{"amount", 7}});
+            EXPECT_EQ(owner->lastSequence(), 10u);
+        }
+        first_config.shared_wal_owner.reset();
+        second_config.shared_wal_owner.reset();
+        owner.reset();
+    }
+
+    auto reopened = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(reopened);
+    auto reopened_owner = std::move(*reopened);
+    first_config.shared_wal_owner = reopened_owner;
+    {
+        sharding::TransactionWAL recovered(first_config);
+        ASSERT_TRUE(recovered.initialize());
+        const auto entries = recovered.readEntries(first_lsn);
+        ASSERT_EQ(entries.size(), 8);
+        EXPECT_EQ(entries[0].type, sharding::TransactionWALEntryType::BEGIN);
+        EXPECT_EQ(entries[0].protocol, sharding::TransactionProtocol::SAGA);
+        EXPECT_EQ(entries[1].type, sharding::TransactionWALEntryType::PREPARE);
+        EXPECT_EQ(entries[2].type, sharding::TransactionWALEntryType::PREPARED);
+        EXPECT_TRUE(entries[2].vote);
+        EXPECT_EQ(entries[3].type, sharding::TransactionWALEntryType::COMMIT);
+        EXPECT_EQ(entries[4].type, sharding::TransactionWALEntryType::COMMITTED);
+        EXPECT_EQ(entries[5].type, sharding::TransactionWALEntryType::ABORT);
+        EXPECT_EQ(entries[6].type, sharding::TransactionWALEntryType::ABORTED);
+        EXPECT_EQ(entries[7].type, sharding::TransactionWALEntryType::COMPENSATE);
+        EXPECT_GT(entries[1].lsn.offset, entries[0].lsn.offset + 1);
+        EXPECT_EQ(entries[7].data["amount"], 7);
+    }
+    first_config.shared_wal_owner.reset();
+    reopened_owner.reset();
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedTransactionWALRejectsIncompleteAndMismatchedBindings) {
+    const auto directory = domainPath("shared-transaction-binding");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {{
+        "transaction/a",
+        std::string(themis::sharding::kTransactionSharedWALCodec),
+        "coordinator-a"}};
+    auto opened = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(opened);
+
+    sharding::TransactionWALConfig config;
+    config.snapshot_directory = (directory / "snapshots").string();
+    config.shared_wal_owner = *opened;
+    config.shared_wal_stream_id = "transaction/a";
+    sharding::TransactionWAL missing_shard(config);
+    EXPECT_FALSE(missing_shard.initialize());
+
+    config.shared_wal_shard_id = "wrong-coordinator";
+    sharding::TransactionWAL wrong_shard(config);
+    EXPECT_FALSE(wrong_shard.initialize());
+
+    config.shared_wal_shard_id = "coordinator-a";
+    config.wal_directory = (directory / "second-wal").string();
+    sharding::TransactionWAL conflicting_directory(config);
+    EXPECT_FALSE(conflicting_directory.initialize());
+    EXPECT_FALSE(fs::exists(config.wal_directory));
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedTransactionCodecRejectsMalformedAppendAndStrictReopen) {
+    const auto directory = domainPath("shared-malformed-transaction");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {{
+        "transaction/a",
+        std::string(themis::sharding::kTransactionSharedWALCodec),
+        "coordinator-a"}};
+    {
+        auto opened = WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(opened);
+        auto owner = std::move(*opened);
+        WALManagerConfig config;
+        config.shared_owner = owner;
+        config.shared_stream_id = "transaction/a";
+        config.shared_codec_id =
+            std::string(themis::sharding::kTransactionSharedWALCodec);
+        config.shared_shard_id = "coordinator-a";
+        WALManager manager(config, WALTypeDomain::TRANSACTION);
+
+        WALEntry malformed;
+        malformed.type = static_cast<WALEntryType>(130);
+        malformed.data = {{"transaction_id", "bad"}, {"protocol", 99}};
+        EXPECT_THROW(manager.append(malformed), std::runtime_error);
+        EXPECT_EQ(owner->lastSequence(), 1u);
+
+        WALEntry valid;
+        valid.type = static_cast<WALEntryType>(130);
+        valid.data = {{"transaction_id", "good"}, {"protocol", 2}};
+        EXPECT_EQ(manager.append(valid), LSN(1, 2));
+    }
+
+    const auto invalid_directory =
+        domainPath("shared-malformed-transaction-reopen");
+    shared.wal_directory = invalid_directory.string();
+    {
+        auto opened = WALManagerSharedOwner::open(shared);
+        ASSERT_TRUE(opened);
+    }
+    WALEntry malformed;
+    malformed.type = static_cast<WALEntryType>(130);
+    malformed.lsn = LSN(1, 2);
+    malformed.timestamp = 1;
+    malformed.data = {{"transaction_id", "bad"}, {"protocol", 99}};
+    const auto envelope = encodeSharedEnvelope(
+        "transaction/a",
+        themis::sharding::kTransactionSharedWALCodec,
+        "coordinator-a",
+        malformed.serialize());
+
+    themis::WALStorage::Config raw_config;
+    raw_config.dir = invalid_directory.string();
+    raw_config.fsync_on_write = true;
+    raw_config.reject_incomplete_tail = true;
+    raw_config.max_value_bytes = 1024 * 1024;
+    raw_config.max_key_bytes = 4096;
+    auto raw = themis::WALStorage::open(raw_config);
+    ASSERT_TRUE(raw);
+    const auto sequence = (*raw)->appendPut(
+        "themis.shared_wal.entry.v2", envelope);
+    ASSERT_TRUE(sequence);
+    EXPECT_EQ(*sequence, 2u);
+    ASSERT_TRUE((*raw)->flush());
+    raw->reset();
+
+    EXPECT_FALSE(WALManagerSharedOwner::open(shared));
+}
+
 TEST_F(WALTypeDomainTest, CustomDomainsRejectForeignUnknownWritesAndCanonicalCheckpoint) {
     struct Case {
         const char* name;

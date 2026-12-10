@@ -27,6 +27,12 @@ endif()
 if(DEFINED ENV{VCPKG_BINARY_SOURCES})
     message(STATUS "Binary cache: Enabled via VCPKG_BINARY_SOURCES")
     message(STATUS "  Source: $ENV{VCPKG_BINARY_SOURCES}")
+elseif(DEFINED ENV{VCPKG_DEFAULT_BINARY_CACHE} AND
+       NOT "$ENV{VCPKG_DEFAULT_BINARY_CACHE}" STREQUAL "")
+    file(TO_CMAKE_PATH "$ENV{VCPKG_DEFAULT_BINARY_CACHE}" _default_binary_cache_dir)
+    set(ENV{VCPKG_BINARY_SOURCES} "clear;files,${_default_binary_cache_dir},readwrite")
+    message(STATUS "Binary cache: Using VCPKG_DEFAULT_BINARY_CACHE")
+    message(STATUS "  Location: ${_default_binary_cache_dir}")
 else()
     # Multi-tier caching strategy for optimal local builds:
     # 1. Project-local cache (fastest, shared within project)

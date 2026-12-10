@@ -11,9 +11,15 @@
 /// - Residual threshold enforcement
 /// - State machine transitions under adversarial conditions
 
-#include <gtest/gtest.h>
-#include <memory>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+#include <gtest/gtest.h>
 
 #include "src/distributed_tensor/include/snapshot_update_worker.h"
 #include "src/distributed_tensor/include/tensor_delta_log.h"
@@ -24,6 +30,14 @@ using namespace themis::distributed_tensor;
 using namespace themis::distributed_tensor::detail;
 
 namespace {
+
+std::filesystem::path makeTempDbPath() {
+  static std::atomic<uint64_t> next_id{0};
+  return std::filesystem::temp_directory_path() /
+         ("themis_phase_b_worker_" +
+          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+          "_" + std::to_string(next_id.fetch_add(1)));
+}
 
 /// Helper to create a minimal valid artifact manifest
 ArtifactManifest makeTestManifest(const std::string& artifact_id = "test-artifact",
@@ -131,14 +145,23 @@ DeltaWindow makeDeltaWindowEx(const std::string& artifact_id,
 
 class PhaseBEdgeCaseTest : public ::testing::Test {
  protected:
+  std::filesystem::path db_path_;
+  std::unique_ptr<ManifestStore> manifest_store_;
   SnapshotBasedUpdateWorker worker_;
 
   void SetUp() override {
+    db_path_ = makeTempDbPath();
+    manifest_store_ = std::make_unique<ManifestStore>(db_path_.string());
+    worker_.setManifestStore(manifest_store_.get());
     ASSERT_TRUE(worker_.start());
   }
 
   void TearDown() override {
     worker_.shutdown();
+    worker_.setManifestStore(nullptr);
+    manifest_store_.reset();
+    std::error_code error;
+    std::filesystem::remove_all(db_path_, error);
   }
 };
 
@@ -500,7 +523,7 @@ TEST_F(PhaseBEdgeCaseTest, PBE21_RankCapBreachPrevention) {
 // PBE-22: Comprehensive Integration - Small Delta Path
 // ===========================================================================
 TEST_F(PhaseBEdgeCaseTest, PBE22_IntegrationSmallDeltaPath) {
-  auto manifest = makeTestManifest();
+  auto manifest = makeTestManifest("artifact-1");
   DeltaWindow window = makeDeltaWindowEx("artifact-1", 1, 5, 3, 2, 0, 0, 1024);
   
   UpdateMetrics metrics;
@@ -520,7 +543,7 @@ TEST_F(PhaseBEdgeCaseTest, PBE22_IntegrationSmallDeltaPath) {
 // PBE-23: Comprehensive Integration - Medium Delta Path
 // ===========================================================================
 TEST_F(PhaseBEdgeCaseTest, PBE23_IntegrationMediumDeltaPath) {
-  auto manifest = makeTestManifest();
+  auto manifest = makeTestManifest("artifact-1");
   manifest.rank_status = 50;
   manifest.rank_cap = 256;
   
@@ -544,7 +567,7 @@ TEST_F(PhaseBEdgeCaseTest, PBE23_IntegrationMediumDeltaPath) {
 // PBE-24: Comprehensive Integration - Large Delta Path
 // ===========================================================================
 TEST_F(PhaseBEdgeCaseTest, PBE24_IntegrationLargeDeltaPath) {
-  auto manifest = makeTestManifest();
+  auto manifest = makeTestManifest("artifact-1");
   
   // ~60% of artifact size
   DeltaWindow window = makeDeltaWindowEx("artifact-1", 1, 500, 250, 250, 0, 0, 1280);

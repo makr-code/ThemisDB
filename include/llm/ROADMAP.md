@@ -57,7 +57,7 @@ See [`../../docs/architecture/wiki_secondary_index.md`](../../docs/architecture/
 - [x] Prompt management and safety: `prompt_manager.h`, `prompt_optimizer.h`, `prompt_evaluator.h`, `prompt_policy.h`, `prompt_safety_utils.h`, `meta_prompt_generator.h`, `fewshot_optimizer.h`
 - [x] Ethics, safety, and constitution: `constitutional_reasoning_engine.h`, `ethical_guidelines_manager.h`, `ethics_aware_confidence_detector.h`, `moral_analyzer.h`, `ai_decision_auditor.h`, `llm_model_audit_logger.h`, `llm_security_utils.h`
 - [x] Grammar and structured decoding: `grammar.h`, `grammar_cache.h`, `json_schema_converter.h`, `lookup_decoder.h`, `sampling_strategy.h`
-- [x] Training and inline fine-tuning: `llamacpp_training_backend.h`, `inline_training_engine.h`, `distributed_training_coordinator.h`, `training_data_iterator.h`, `multi_model_training_data.h`, `feedback_store.h`
+- [x] Inline LoRA lifecycle and PEFT-backed differentiable training: `lora_framework/lora_training_backend.h`, `lora_framework/peft_subprocess_backend.h`, `inline_training_engine.h`, `distributed_training_coordinator.h`, `training_data_iterator.h`, `multi_model_training_data.h`, `feedback_store.h`
 - [x] Federated inference: `federated_inference_coordinator.h`, `i_federated_inference_backend.h`, `byzantine_detector.h`
 - [x] Plugins and extensions: `llm_plugin_interface.h`, `llm_plugin_manager.h`, `llm_deployment_plugin.h`, `i_llm_plugin.h`, `i_feedback_plugin.h`, `themis_tool_interface.h`
 - [x] Vision and multimodal: `vision_encoder.h`, `vision_config.h`, `vision_resource_monitor.h`

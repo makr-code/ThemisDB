@@ -1943,6 +1943,7 @@ int main(int argc, char* argv[]) {
     std::string tensor_projection_model;
     uint64_t tensor_projection_max_fragment_bytes = 64ULL * 1024ULL * 1024ULL;
     uint64_t tensor_projection_top_k = 10;
+    themis::tensor::AdapterSnapshotLimits tensor_projection_snapshot_limits;
 #endif
     if (cfg && cfg->contains("sharding") &&
         (*cfg)["sharding"].contains("tensor_fragment_rpc")) {
@@ -2094,6 +2095,79 @@ int main(int argc, char* argv[]) {
             const auto top_k = publisher_cfg.value("top_k", uint64_t{10});
             const auto refresh_interval_ms =
                 publisher_cfg.value("refresh_interval_ms", uint64_t{0});
+            const auto snapshot_limit_is_unsigned =
+                [&publisher_cfg](const char* key) {
+                    return !publisher_cfg.contains(key) ||
+                           publisher_cfg[key].is_number_unsigned();
+                };
+            const bool snapshot_limits_are_unsigned =
+                snapshot_limit_is_unsigned("snapshot_max_records") &&
+                snapshot_limit_is_unsigned("snapshot_max_bytes") &&
+                snapshot_limit_is_unsigned("snapshot_max_record_bytes") &&
+                snapshot_limit_is_unsigned("snapshot_max_elapsed_ms") &&
+                snapshot_limit_is_unsigned("snapshot_max_decoded_bytes") &&
+                snapshot_limit_is_unsigned("snapshot_max_decoded_record_bytes");
+            if (!snapshot_limits_are_unsigned) {
+                THEMIS_CRITICAL(
+                    "tensor_projection_publisher snapshot limits must be unsigned integers");
+                return 1;
+            }
+            const auto snapshot_max_records =
+                publisher_cfg.value("snapshot_max_records", uint64_t{10000});
+            const auto snapshot_max_bytes =
+                publisher_cfg.value("snapshot_max_bytes",
+                                    uint64_t{256ULL * 1024ULL * 1024ULL});
+            const auto snapshot_max_record_bytes =
+                publisher_cfg.value("snapshot_max_record_bytes",
+                                    uint64_t{32ULL * 1024ULL * 1024ULL});
+            const auto snapshot_max_elapsed_ms =
+                publisher_cfg.value("snapshot_max_elapsed_ms", uint64_t{30000});
+            const auto snapshot_max_decoded_bytes =
+                publisher_cfg.value("snapshot_max_decoded_bytes",
+                                    uint64_t{512ULL * 1024ULL * 1024ULL});
+            const auto snapshot_max_decoded_record_bytes =
+                publisher_cfg.value("snapshot_max_decoded_record_bytes",
+                                    uint64_t{64ULL * 1024ULL * 1024ULL});
+            const bool snapshot_limits_valid =
+                snapshot_max_records > 0 && snapshot_max_bytes > 0 &&
+                snapshot_max_record_bytes > 0 &&
+                snapshot_max_elapsed_ms > 0 &&
+                snapshot_max_decoded_bytes > 0 &&
+                snapshot_max_decoded_record_bytes > 0 &&
+                snapshot_max_decoded_bytes >= sizeof(themis::storage::TTTrain) &&
+                snapshot_max_decoded_record_bytes >=
+                    sizeof(themis::storage::TTTrain) &&
+                snapshot_max_record_bytes <= snapshot_max_bytes &&
+                snapshot_max_decoded_record_bytes <= snapshot_max_decoded_bytes &&
+                snapshot_max_records <= std::numeric_limits<std::size_t>::max() &&
+                snapshot_max_bytes <= std::numeric_limits<std::size_t>::max() &&
+                snapshot_max_record_bytes <= std::numeric_limits<std::size_t>::max() &&
+                snapshot_max_decoded_bytes <= std::numeric_limits<std::size_t>::max() &&
+                snapshot_max_decoded_record_bytes <=
+                    std::numeric_limits<std::size_t>::max() &&
+                snapshot_max_elapsed_ms <=
+                    static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+            if (!snapshot_limits_valid) {
+                THEMIS_CRITICAL(
+                    "tensor_projection_publisher snapshot limits must be positive "
+                    "integers, fit this platform, and have each per-record byte cap "
+                    "no greater than its corresponding total byte cap; decoded "
+                    "limits must each fit one TTTrain");
+                return 1;
+            }
+            tensor_projection_snapshot_limits.storage.max_records =
+                static_cast<std::size_t>(snapshot_max_records);
+            tensor_projection_snapshot_limits.storage.max_total_bytes =
+                static_cast<std::size_t>(snapshot_max_bytes);
+            tensor_projection_snapshot_limits.storage.max_record_bytes =
+                static_cast<std::size_t>(snapshot_max_record_bytes);
+            tensor_projection_snapshot_limits.storage.max_elapsed =
+                std::chrono::milliseconds(
+                    static_cast<int64_t>(snapshot_max_elapsed_ms));
+            tensor_projection_snapshot_limits.max_decoded_bytes =
+                static_cast<std::size_t>(snapshot_max_decoded_bytes);
+            tensor_projection_snapshot_limits.max_decoded_record_bytes =
+                static_cast<std::size_t>(snapshot_max_decoded_record_bytes);
             if (!publisher_cfg.contains("refresh_interval_ms") ||
                 publisher_cfg["refresh_interval_ms"].is_number_unsigned()) {
                 if (refresh_interval_ms != 0 &&
@@ -2137,19 +2211,17 @@ int main(int argc, char* argv[]) {
             }
 
             try {
-                const auto adapters =
-                    themis::distributed_tensor::detail::loadStartupAdaptersSnapshot(
-                        db, tenant_id);
                 const auto max_fragment_bytes =
                     sharding_cfg["tensor_fragment_rpc"].value(
                         "max_tensor_fragment_bytes",
                         uint64_t{64ULL * 1024ULL * 1024ULL});
                 tensor_projection_max_fragment_bytes = max_fragment_bytes;
                 const auto manifest =
-                    themis::distributed_tensor::detail::publishStartupProjection(
+                    themis::distributed_tensor::detail::publishStartupProjectionFromRepository(
                         db, local_shard_id, node_id, max_fragment_bytes,
                         principal_id, tenant_id, source_snapshot_id, query_domain,
-                        query_model, static_cast<std::size_t>(top_k), adapters);
+                        query_model, static_cast<std::size_t>(top_k),
+                        tensor_projection_snapshot_limits);
                 THEMIS_INFO(
                     "Published startup tensor projection snapshot {} for tenant {} "
                     "on shard {}",
@@ -2193,6 +2265,8 @@ int main(int argc, char* argv[]) {
                               top_k = tensor_projection_top_k,
                               max_fragment_bytes =
                                   tensor_projection_max_fragment_bytes,
+                              snapshot_limits =
+                                  tensor_projection_snapshot_limits,
                               interval = std::chrono::milliseconds(
                                   tensor_projection_refresh_interval_ms)]
                              (std::stop_token stop) {
@@ -2208,22 +2282,27 @@ int main(int argc, char* argv[]) {
                             continue;
                         }
                         try {
+                            auto refresh_limits = snapshot_limits;
+                            refresh_limits.storage.stop_token = stop;
                             const auto manifest =
                                 themis::distributed_tensor::detail::
                                     refreshStartupProjection(
                                         db, local_shard_id, node_id,
                                         max_fragment_bytes, principal_id,
                                         tenant_id, source_id, domain, model,
-                                        static_cast<std::size_t>(top_k));
+                                        static_cast<std::size_t>(top_k),
+                                        refresh_limits);
                             THEMIS_INFO(
                                 "Refreshed startup tensor projection snapshot {} "
                                 "for tenant {} on shard {}",
                                 manifest.artifact_id(), tenant_id, local_shard_id);
                         } catch (const std::exception& error) {
-                            THEMIS_ERROR(
-                                "Periodic tensor projection refresh failed; "
-                                "keeping the previous local publication: {}",
-                                error.what());
+                            if (!stop.stop_requested()) {
+                                THEMIS_ERROR(
+                                    "Periodic tensor projection refresh failed; "
+                                    "keeping the previous local publication: {}",
+                                    error.what());
+                            }
                         }
                         next_refresh = std::chrono::steady_clock::now() + interval;
                     }

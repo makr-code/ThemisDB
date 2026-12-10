@@ -268,6 +268,43 @@ TEST(PersistentTensorFingerprintGraphTest, RejectsInconsistentTrainShapes) {
               train.cores.front().data);
 }
 
+TEST(PersistentTensorFingerprintGraphTest, ReturnsCompleteExactTrainFromDeduplicatedStorage) {
+    TensorFingerprintGraph graph;
+    storage::TTTrain train;
+    train.mode_sizes = {2, 3};
+    train.original_norm = 12.5;
+    train.achieved_eps = 0.125f;
+
+    storage::TTCore first_core;
+    first_core.r_left = 1;
+    first_core.n = 2;
+    first_core.r_right = 2;
+    first_core.data = {1.0f, 2.0f, 3.0f, 4.0f};
+
+    storage::TTCore second_core;
+    second_core.r_left = 2;
+    second_core.n = 3;
+    second_core.r_right = 1;
+    second_core.data = {5.0f, 6.0f, 7.0f, 8.0f, 9.0f, 10.0f};
+    train.cores = {first_core, second_core};
+
+    ASSERT_TRUE(graph.addAdapter("adapter", train, "domain", "model", "tenant"));
+    const auto entry = graph.entry("adapter");
+    ASSERT_TRUE(entry);
+
+    const auto& exact_train = entry->exact_train;
+    EXPECT_EQ(exact_train.mode_sizes, train.mode_sizes);
+    EXPECT_DOUBLE_EQ(exact_train.original_norm, train.original_norm);
+    EXPECT_FLOAT_EQ(exact_train.achieved_eps, train.achieved_eps);
+    ASSERT_EQ(exact_train.cores.size(), train.cores.size());
+    for (std::size_t i = 0; i < train.cores.size(); ++i) {
+        EXPECT_EQ(exact_train.cores[i].r_left, train.cores[i].r_left);
+        EXPECT_EQ(exact_train.cores[i].n, train.cores[i].n);
+        EXPECT_EQ(exact_train.cores[i].r_right, train.cores[i].r_right);
+        EXPECT_EQ(exact_train.cores[i].data, train.cores[i].data);
+    }
+}
+
 TEST(PersistentTensorFingerprintGraphTest, RehydrateRejectsDecodedShapeMismatch) {
     auto backend = std::make_shared<MapBackend>();
     auto graph = std::make_shared<TensorFingerprintGraph>();

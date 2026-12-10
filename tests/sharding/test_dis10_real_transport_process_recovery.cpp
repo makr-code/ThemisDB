@@ -18,6 +18,8 @@
 #include "storage/mvcc_store.h"
 #include "storage/rocksdb_wrapper.h"
 
+#include <rocksdb/env.h>
+
 #include "../test_crypto_material_utils.h"
 
 #include <sys/prctl.h>
@@ -317,19 +319,6 @@ private:
         std::this_thread::sleep_for(50ms);
     }
     return false;
-}
-
-[[nodiscard]] bool waitForCoordinatorDecision(const fs::path& wal_directory,
-                                              const std::string& transaction_id) {
-    return waitForWalPredicate(
-        wal_directory,
-        [&](const std::vector<WALEntry>& entries) {
-            return std::any_of(entries.begin(), entries.end(), [&](const WALEntry& entry) {
-                return entry.transaction_id == transaction_id &&
-                       entry.type == WALEntryType::COMMIT_TX &&
-                       entry.data.value("phase", std::string{}) == "decision";
-            });
-        });
 }
 
 [[nodiscard]] bool waitForParticipantCommit(const fs::path& wal_directory,
@@ -702,6 +691,11 @@ public:
 
     [[nodiscard]] const fs::path& coordinatorWal() const { return coordinator_wal_; }
 
+    [[nodiscard]] fs::path commitDecisionMarker() const {
+        return coordinator_wal_.parent_path() /
+               "coordinator-commit-decision-durable";
+    }
+
 private:
     std::string transaction_id_;
     fs::path coordinator_wal_;
@@ -754,15 +748,119 @@ void writeCryptoMaterial(const fs::path& root) {
     return "raft-group-" + shard_id;
 }
 
+class DatabaseWalSyncGateEnv;
+
+class DatabaseWalSyncGateFile final : public rocksdb::WritableFileWrapper {
+public:
+    DatabaseWalSyncGateFile(
+        std::unique_ptr<rocksdb::WritableFile> target,
+        DatabaseWalSyncGateEnv& env);
+
+    rocksdb::Status Sync() override;
+    rocksdb::Status Fsync() override;
+
+private:
+    std::unique_ptr<rocksdb::WritableFile> target_;
+    DatabaseWalSyncGateEnv& env_;
+};
+
+class DatabaseWalSyncGateEnv final : public rocksdb::EnvWrapper {
+public:
+    DatabaseWalSyncGateEnv(fs::path database_path, fs::path marker_path)
+        : EnvWrapper(rocksdb::Env::Default()),
+          database_path_(std::move(database_path).lexically_normal()),
+          marker_path_(std::move(marker_path)) {}
+
+    void arm() noexcept {
+        armed_.store(true, std::memory_order_release);
+    }
+
+    rocksdb::Status NewWritableFile(
+        const std::string& filename,
+        std::unique_ptr<rocksdb::WritableFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        const auto status =
+            EnvWrapper::NewWritableFile(filename, result, options);
+        if (!status.ok() || result == nullptr || !result->get() ||
+            !isDatabaseWal(filename)) {
+            return status;
+        }
+
+        auto target = std::move(*result);
+        *result = std::make_unique<DatabaseWalSyncGateFile>(
+            std::move(target), *this);
+        return status;
+    }
+
+    [[nodiscard]] bool shouldPauseBeforeSync() noexcept {
+        return armed_.exchange(false, std::memory_order_acq_rel);
+    }
+
+    rocksdb::Status publishMarkerAndPause() const {
+        std::ofstream marker(marker_path_, std::ios::trunc);
+        if (!marker) {
+            return rocksdb::Status::IOError(
+                "could not create RocksDB WAL sync marker");
+        }
+        marker << "before RocksDB WAL sync\n";
+        marker.close();
+        if (!marker) {
+            return rocksdb::Status::IOError(
+                "could not write RocksDB WAL sync marker");
+        }
+        for (;;) {
+            ::pause();
+        }
+    }
+
+private:
+    [[nodiscard]] bool isDatabaseWal(const std::string& filename) const {
+        const fs::path path = fs::path(filename).lexically_normal();
+        return path.parent_path() == database_path_ &&
+            path.extension() == ".log";
+    }
+
+    fs::path database_path_;
+    fs::path marker_path_;
+    std::atomic<bool> armed_{false};
+};
+
+DatabaseWalSyncGateFile::DatabaseWalSyncGateFile(
+    std::unique_ptr<rocksdb::WritableFile> target,
+    DatabaseWalSyncGateEnv& env)
+    : WritableFileWrapper(target.get()),
+      target_(std::move(target)),
+      env_(env) {}
+
+rocksdb::Status DatabaseWalSyncGateFile::Sync() {
+    if (env_.shouldPauseBeforeSync()) {
+        return env_.publishMarkerAndPause();
+    }
+    return WritableFileWrapper::Sync();
+}
+
+rocksdb::Status DatabaseWalSyncGateFile::Fsync() {
+    if (env_.shouldPauseBeforeSync()) {
+        return env_.publishMarkerAndPause();
+    }
+    return WritableFileWrapper::Fsync();
+}
+
 class ParticipantRaftDatabase {
 public:
     ParticipantRaftDatabase(const fs::path& root,
                             const std::string& shard_id,
-                            const bool initialize_genesis) {
+                            const bool initialize_genesis,
+                            std::optional<fs::path> sync_gate_marker = std::nullopt) {
         themis::RocksDBWrapper::Config config;
         config.db_path = (root / (shard_id + "-db")).string();
         config.memtable_size_mb = 16;
         config.block_cache_size_mb = 16;
+        if (sync_gate_marker) {
+            sync_gate_env = std::make_unique<DatabaseWalSyncGateEnv>(
+                config.db_path, std::move(*sync_gate_marker));
+            config.env = sync_gate_env.get();
+        }
         storage = std::make_shared<themis::RocksDBWrapper>(config);
         if (!storage->open()) {
             throw std::runtime_error("could not open participant DB");
@@ -782,6 +880,13 @@ public:
         }
     }
 
+    void armDatabaseWalSyncGate() {
+        if (!sync_gate_env) {
+            throw std::logic_error("participant DB has no WAL sync gate");
+        }
+        sync_gate_env->arm();
+    }
+
     ParticipantRaftDatabase(const ParticipantRaftDatabase&) = delete;
     ParticipantRaftDatabase& operator=(const ParticipantRaftDatabase&) = delete;
 
@@ -793,6 +898,7 @@ public:
         }
     }
 
+    std::unique_ptr<DatabaseWalSyncGateEnv> sync_gate_env;
     std::shared_ptr<themis::RocksDBWrapper> storage;
     std::shared_ptr<themis::SecondaryIndexManager> index;
     std::shared_ptr<themisdb::sharding::RaftDbStateMachine> machine;
@@ -855,11 +961,22 @@ int runParticipantProcess(const fs::path& root,
     std::shared_ptr<themisdb::sharding::RaftShardManager> raft_manager;
     std::function<bool(const std::string&, const std::string&,
                        const nlohmann::json&, int64_t)> raft_apply;
+    const bool crash_during_db_publication =
+        behavior == "raft_db_crash_during_publication";
     const bool uses_raft_db =
-        behavior == "raft_db_crash_after_apply" || behavior == "raft_db";
+        behavior == "raft_db_crash_after_apply" ||
+        behavior == "raft_db_crash_after_commit_wal" ||
+        behavior == "raft_db" || crash_during_db_publication;
     if (uses_raft_db) {
         raft_db = std::make_unique<ParticipantRaftDatabase>(
-            root, shard_id, behavior == "raft_db_crash_after_apply");
+            root, shard_id,
+            behavior == "raft_db_crash_after_apply" ||
+                behavior == "raft_db_crash_after_commit_wal" ||
+                crash_during_db_publication,
+            crash_during_db_publication
+                ? std::optional<fs::path>{
+                      root / "shard-b-rocksdb-wal-sync-entered"}
+                : std::nullopt);
         raft_manager = startParticipantRaftManager(
             root, shard_id, raft_db->machine);
         raft_apply =
@@ -889,6 +1006,25 @@ int runParticipantProcess(const fs::path& root,
                 return false;
             }
             if (raft_apply) {
+                if (crash_during_db_publication && first_commit) {
+                    const auto watermark =
+                        raft_db->machine->getAppliedWatermark();
+                    if (watermark.status !=
+                            themisdb::sharding::RaftDbStateMachine::Status::READY ||
+                        !watermark.watermark) {
+                        return false;
+                    }
+                    std::ofstream watermark_marker(
+                        root / "shard-b-watermark-before-apply",
+                        std::ios::trunc);
+                    watermark_marker << watermark.watermark->index << '\n';
+                    watermark_marker.close();
+                    if (!watermark_marker) {
+                        throw std::runtime_error(
+                            "could not publish pre-apply watermark marker");
+                    }
+                    raft_db->armDatabaseWalSyncGate();
+                }
                 if (transaction_id != "dis10-participant-raft-db-crash" ||
                     timestamp_ns != 123456789 ||
                     !raft_apply(coordinator_id, transaction_id,
@@ -931,7 +1067,24 @@ int runParticipantProcess(const fs::path& root,
             }
             return true;
         },
-        [](const std::string&) {});
+        [&](const std::string& released_transaction_id) {
+            if (behavior == "raft_db_crash_after_commit_wal" &&
+                first_commit &&
+                released_transaction_id == "dis10-participant-raft-db-crash") {
+                first_commit = false;
+                std::ofstream marker(
+                    root / "shard-b-participant-commit-wal-written",
+                    std::ios::trunc);
+                marker << "durable\n";
+                marker.close();
+                if (!marker) {
+                    ::_exit(106);
+                }
+                for (;;) {
+                    ::pause();
+                }
+            }
+        });
 
     ShardRPCServer::Config server_config;
     server_config.listen_address = "127.0.0.1:" + port;
@@ -1050,7 +1203,46 @@ int runCoordinatorProcess(const fs::path& root,
         operations.emplace(std::string{kShardE},
                            nlohmann::json::array({{{"type", "put"}, {"key", "epsilon"}, {"value", "E"}}}));
     }
+    std::atomic<bool> commit_finished{false};
+    std::atomic<bool> decision_marker_written{false};
+    std::atomic<bool> decision_marker_failed{false};
+    const auto publish_decision_marker = [&] {
+        bool expected = false;
+        if (!decision_marker_written.compare_exchange_strong(expected, true)) {
+            return;
+        }
+        try {
+            writePem(root / "coordinator-commit-decision-durable", "durable\n");
+        } catch (...) {
+            decision_marker_failed.store(true);
+        }
+    };
+    std::jthread decision_observer([&](const std::stop_token stop_token) {
+        while (!stop_token.stop_requested() &&
+               !commit_finished.load(std::memory_order_acquire)) {
+            const auto decision =
+                coordinator.getTransactionDecision(transaction_id);
+            if (decision && *decision) {
+                publish_decision_marker();
+                return;
+            }
+            std::this_thread::sleep_for(10ms);
+        }
+    });
+
     const auto outcome = coordinator.commit(transaction_id, operations);
+    const auto durable_decision =
+        coordinator.getTransactionDecision(transaction_id);
+    if (durable_decision && *durable_decision) {
+        publish_decision_marker();
+    }
+    commit_finished.store(true, std::memory_order_release);
+    decision_observer.request_stop();
+    decision_observer.join();
+    if (decision_marker_failed.load()) {
+        std::cerr << "coordinator process: could not publish durable decision marker\n";
+        return 205;
+    }
 
     if (outcome.result == CoordinatorTxnResult::COMMITTED) {
         return 0;
@@ -1120,7 +1312,7 @@ TEST(DIS10RealTransportProcessRecovery, RecoversCommitAfterCoordinatorSigkill) {
         fixture.path(), transaction_id, "commit", participant_a.endpoint(), participant_b.endpoint());
 
     const auto coordinator_wal = fixture.path() / "coordinator-wal";
-    ASSERT_TRUE(waitForCoordinatorDecision(coordinator_wal, transaction_id));
+    ASSERT_TRUE(waitForFile(coordinator.commitDecisionMarker()));
     ASSERT_TRUE(coordinator.crash());
 
     ASSERT_TRUE(participant_a.crash());
@@ -1197,7 +1389,7 @@ TEST(DIS10RealTransportProcessRecovery,
         participant_a.endpoint(), participant_b.endpoint());
 
     const auto coordinator_wal = fixture.path() / "coordinator-wal";
-    ASSERT_TRUE(waitForCoordinatorDecision(coordinator_wal, transaction_id));
+    ASSERT_TRUE(waitForFile(coordinator.commitDecisionMarker()));
     ASSERT_TRUE(waitForFile(
         fixture.path() / "shard-b-raft-db-applied", 20000ms));
     ASSERT_TRUE(participant_b.crash())
@@ -1351,6 +1543,369 @@ TEST(DIS10RealTransportProcessRecovery,
     }
 }
 
+TEST(DIS10RealTransportProcessRecovery,
+     ParticipantCrashAfterCommitWalBeforeAckRecoversWithoutDbReapply) {
+    const FixtureDirectory fixture("dis10-participant-commit-wal-crash");
+    writeCryptoMaterial(fixture.path());
+
+    ParticipantProcess participant_a(
+        fixture.path(), std::string{kShardA}, "normal");
+    ParticipantProcess participant_b(
+        fixture.path(), std::string{kShardB},
+        "raft_db_crash_after_commit_wal");
+
+    const std::string transaction_id = "dis10-participant-raft-db-crash";
+    CoordinatorRunner coordinator(
+        fixture.path(), transaction_id, "commit_raft_db",
+        participant_a.endpoint(), participant_b.endpoint());
+
+    const auto coordinator_wal = fixture.path() / "coordinator-wal";
+    ASSERT_TRUE(waitForFile(coordinator.commitDecisionMarker()));
+    ASSERT_TRUE(waitForFile(
+        fixture.path() / "shard-b-participant-commit-wal-written",
+        20000ms));
+    ASSERT_TRUE(participant_b.crash())
+        << "participant did not exit after durable COMMIT_TX and before its RPC response";
+
+    int coordinator_status = 0;
+    ASSERT_TRUE(coordinator.waitForExit(20000, &coordinator_status));
+    ASSERT_TRUE(WIFEXITED(coordinator_status));
+    ASSERT_EQ(WEXITSTATUS(coordinator_status), 2)
+        << "coordinator must retain the durable COMMIT decision as in-doubt";
+
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "decision"),
+              1u);
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "complete"),
+              0u);
+
+    const auto participant_wal =
+        fixture.path() / (std::string{kShardB} + "-wal");
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id,
+                  WALEntryType::COMMIT_INTENT),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::COMMIT_TX),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::ABORT_TX),
+              0u);
+
+    std::optional<
+        themisdb::sharding::RaftDbStateMachine::TwoPhaseCommitReceipt>
+        original_receipt;
+    std::optional<
+        themisdb::sharding::RaftDbStateMachine::AppliedWatermark>
+        original_watermark;
+    std::optional<std::vector<uint8_t>> original_mvcc_version;
+    {
+        ParticipantRaftDatabase database(
+            fixture.path(), std::string{kShardB}, false);
+        const auto receipt = database.machine->getTwoPhaseCommitReceipt(
+            kCoordinatorId, transaction_id);
+        ASSERT_EQ(receipt.status,
+                  themisdb::sharding::RaftDbStateMachine::Status::READY)
+            << receipt.error;
+        ASSERT_TRUE(receipt.receipt.has_value());
+        ASSERT_TRUE(receipt.watermark.has_value());
+        EXPECT_EQ(receipt.receipt->commit_timestamp_ns, 123456789);
+        original_receipt = receipt.receipt;
+        original_watermark = receipt.watermark;
+
+        const auto entity_key =
+            themis::KeySchema::makeRelationalKey("users", "beta");
+        const auto entity = database.storage->get(entity_key);
+        ASSERT_TRUE(entity.has_value());
+        EXPECT_EQ(std::string(entity->begin(), entity->end()),
+                  R"({"name":"B"})");
+
+        auto transaction = database.storage->beginTransaction();
+        ASSERT_TRUE(transaction);
+        themis::MVCCStore mvcc_store(database.storage);
+        original_mvcc_version = mvcc_store.getVersionInTxn(
+            *transaction, entity_key,
+            themis::HLCTimestamp::fromUnixNanoseconds(123456789),
+            {std::string(kCoordinatorId), transaction_id});
+        ASSERT_TRUE(original_mvcc_version.has_value());
+        transaction->rollback();
+    }
+
+    ParticipantProcess restarted_b(
+        fixture.path(), std::string{kShardB}, "raft_db",
+        participant_b.port());
+    CoordinatorRunner recovery(
+        fixture.path(), transaction_id, "recover",
+        participant_a.endpoint(), restarted_b.endpoint());
+
+    int recovery_status = 0;
+    ASSERT_TRUE(recovery.waitForExit(20000, &recovery_status));
+    ASSERT_TRUE(WIFEXITED(recovery_status));
+    ASSERT_EQ(WEXITSTATUS(recovery_status), 0)
+        << "coordinator did not redrive the persisted COMMIT decision";
+    ASSERT_TRUE(restarted_b.crash());
+
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "decision"),
+              1u);
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "complete"),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id,
+                  WALEntryType::COMMIT_INTENT),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::COMMIT_TX),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::ABORT_TX),
+              0u);
+
+    {
+        ParticipantRaftDatabase database(
+            fixture.path(), std::string{kShardB}, false);
+        const auto receipt = database.machine->getTwoPhaseCommitReceipt(
+            kCoordinatorId, transaction_id);
+        ASSERT_EQ(receipt.status,
+                  themisdb::sharding::RaftDbStateMachine::Status::READY)
+            << receipt.error;
+        ASSERT_TRUE(receipt.receipt.has_value());
+        ASSERT_TRUE(receipt.watermark.has_value());
+        ASSERT_TRUE(original_receipt.has_value());
+        ASSERT_TRUE(original_watermark.has_value());
+        EXPECT_EQ(receipt.receipt->commit_timestamp_ns, 123456789);
+        EXPECT_EQ(receipt.receipt->first_index,
+                  original_receipt->first_index);
+        EXPECT_EQ(receipt.receipt->first_term,
+                  original_receipt->first_term);
+        EXPECT_EQ(receipt.receipt->payload_sha256,
+                  original_receipt->payload_sha256);
+        EXPECT_EQ(receipt.watermark->index, original_watermark->index)
+            << "redelivery of an already committed participant must not append another Raft DB apply";
+        EXPECT_EQ(receipt.watermark->term, original_watermark->term);
+
+        const auto entity_key =
+            themis::KeySchema::makeRelationalKey("users", "beta");
+        const auto entity = database.storage->get(entity_key);
+        ASSERT_TRUE(entity.has_value());
+        EXPECT_EQ(std::string(entity->begin(), entity->end()),
+                  R"({"name":"B"})");
+
+        auto transaction = database.storage->beginTransaction();
+        ASSERT_TRUE(transaction);
+        themis::MVCCStore mvcc_store(database.storage);
+        const auto mvcc_version = mvcc_store.getVersionInTxn(
+            *transaction, entity_key,
+            themis::HLCTimestamp::fromUnixNanoseconds(123456789),
+            {std::string(kCoordinatorId), transaction_id});
+        ASSERT_TRUE(mvcc_version.has_value());
+        ASSERT_TRUE(original_mvcc_version.has_value());
+        EXPECT_EQ(mvcc_version, original_mvcc_version);
+        transaction->rollback();
+    }
+}
+
+TEST(DIS10RealTransportProcessRecovery,
+     ParticipantCrashDuringRocksDbPublicationRecoversAtomically) {
+    const FixtureDirectory fixture("dis10-participant-rocksdb-publication-crash");
+    writeCryptoMaterial(fixture.path());
+
+    ParticipantProcess participant_a(
+        fixture.path(), std::string{kShardA}, "normal");
+    ParticipantProcess participant_b(
+        fixture.path(), std::string{kShardB},
+        "raft_db_crash_during_publication");
+
+    const std::string transaction_id = "dis10-participant-raft-db-crash";
+    CoordinatorRunner coordinator(
+        fixture.path(), transaction_id, "commit_raft_db",
+        participant_a.endpoint(), participant_b.endpoint());
+
+    const auto coordinator_wal = fixture.path() / "coordinator-wal";
+    ASSERT_TRUE(waitForFile(coordinator.commitDecisionMarker()));
+    ASSERT_TRUE(waitForFile(
+        fixture.path() / "shard-b-rocksdb-wal-sync-entered", 20000ms))
+        << "Raft DB apply did not reach the synchronous RocksDB WAL boundary";
+    uint64_t watermark_before_apply = 0;
+    {
+        std::ifstream marker(
+            fixture.path() / "shard-b-watermark-before-apply");
+        ASSERT_TRUE(marker.good());
+        ASSERT_TRUE(marker >> watermark_before_apply);
+    }
+    ASSERT_TRUE(participant_b.crash())
+        << "participant did not exit while RocksDB was synchronizing the Raft DB transaction";
+
+    int coordinator_status = 0;
+    ASSERT_TRUE(coordinator.waitForExit(20000, &coordinator_status));
+    ASSERT_TRUE(WIFEXITED(coordinator_status));
+    ASSERT_EQ(WEXITSTATUS(coordinator_status), 2)
+        << "coordinator must retain the durable COMMIT decision as in-doubt";
+
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "decision"),
+              1u);
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "complete"),
+              0u);
+
+    const auto participant_wal =
+        fixture.path() / (std::string{kShardB} + "-wal");
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id,
+                  WALEntryType::COMMIT_INTENT),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::COMMIT_TX),
+              0u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::ABORT_TX),
+              0u);
+
+    std::optional<
+        themisdb::sharding::RaftDbStateMachine::TwoPhaseCommitReceipt>
+        original_receipt;
+    std::optional<
+        themisdb::sharding::RaftDbStateMachine::AppliedWatermark>
+        original_watermark;
+    std::optional<std::vector<uint8_t>> original_mvcc_version;
+    {
+        ParticipantRaftDatabase database(
+            fixture.path(), std::string{kShardB}, false);
+        const auto receipt = database.machine->getTwoPhaseCommitReceipt(
+            kCoordinatorId, transaction_id);
+        ASSERT_TRUE(receipt.watermark.has_value()) << receipt.error;
+        original_watermark = receipt.watermark;
+
+        const auto entity_key =
+            themis::KeySchema::makeRelationalKey("users", "beta");
+        const auto entity = database.storage->get(entity_key);
+        auto transaction = database.storage->beginTransaction();
+        ASSERT_TRUE(transaction);
+        themis::MVCCStore mvcc_store(database.storage);
+        const auto mvcc_version = mvcc_store.getVersionInTxn(
+            *transaction, entity_key,
+            themis::HLCTimestamp::fromUnixNanoseconds(123456789),
+            {std::string(kCoordinatorId), transaction_id});
+        transaction->rollback();
+
+        if (receipt.status ==
+            themisdb::sharding::RaftDbStateMachine::Status::READY) {
+            ASSERT_TRUE(receipt.receipt.has_value());
+            ASSERT_TRUE(entity.has_value());
+            ASSERT_TRUE(mvcc_version.has_value());
+            EXPECT_EQ(receipt.receipt->commit_timestamp_ns, 123456789);
+            EXPECT_EQ(std::string(entity->begin(), entity->end()),
+                      R"({"name":"B"})");
+            EXPECT_GT(receipt.watermark->index, watermark_before_apply)
+                << "a published batch must advance its watermark atomically";
+            original_receipt = receipt.receipt;
+            original_mvcc_version = mvcc_version;
+            EXPECT_GT(receipt.watermark->index, watermark_before_apply)
+                << "a published batch must advance its watermark atomically";
+        } else {
+            ASSERT_EQ(
+                receipt.status,
+                themisdb::sharding::RaftDbStateMachine::Status::REJECTED)
+                << receipt.error;
+            EXPECT_FALSE(receipt.receipt.has_value());
+            EXPECT_FALSE(entity.has_value());
+            EXPECT_FALSE(mvcc_version.has_value());
+            EXPECT_EQ(receipt.watermark->index, watermark_before_apply)
+                << "an unpublished batch must not advance the DB watermark";
+        }
+    }
+
+    ParticipantProcess restarted_b(
+        fixture.path(), std::string{kShardB}, "raft_db",
+        participant_b.port());
+    CoordinatorRunner recovery(
+        fixture.path(), transaction_id, "recover",
+        participant_a.endpoint(), restarted_b.endpoint());
+
+    int recovery_status = 0;
+    ASSERT_TRUE(recovery.waitForExit(20000, &recovery_status));
+    ASSERT_TRUE(WIFEXITED(recovery_status));
+    ASSERT_EQ(WEXITSTATUS(recovery_status), 0)
+        << "coordinator did not redrive the persisted COMMIT decision";
+    ASSERT_TRUE(restarted_b.crash());
+
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "decision"),
+              1u);
+    EXPECT_EQ(countWalEntries(
+                  coordinator_wal, transaction_id,
+                  WALEntryType::COMMIT_TX, "complete"),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id,
+                  WALEntryType::COMMIT_INTENT),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::COMMIT_TX),
+              1u);
+    EXPECT_EQ(countParticipantWalEntries(
+                  participant_wal, transaction_id, WALEntryType::ABORT_TX),
+              0u);
+
+    {
+        ParticipantRaftDatabase database(
+            fixture.path(), std::string{kShardB}, false);
+        const auto receipt = database.machine->getTwoPhaseCommitReceipt(
+            kCoordinatorId, transaction_id);
+        ASSERT_EQ(receipt.status,
+                  themisdb::sharding::RaftDbStateMachine::Status::READY)
+            << receipt.error;
+        ASSERT_TRUE(receipt.receipt.has_value());
+        ASSERT_TRUE(receipt.watermark.has_value());
+        ASSERT_TRUE(original_watermark.has_value());
+        EXPECT_EQ(receipt.receipt->commit_timestamp_ns, 123456789);
+        EXPECT_EQ(receipt.receipt->coordinator_id, kCoordinatorId);
+        EXPECT_EQ(receipt.receipt->transaction_id, transaction_id);
+        EXPECT_GT(receipt.watermark->index, watermark_before_apply)
+            << "the coordinator retry must apply its committed command at a later Raft index";
+        EXPECT_GT(receipt.watermark->index, original_watermark->index)
+            << "the participant had no terminal COMMIT_TX, so the retry must advance the DB watermark";
+        if (original_receipt) {
+            EXPECT_EQ(receipt.receipt->first_index,
+                      original_receipt->first_index);
+            EXPECT_EQ(receipt.receipt->first_term,
+                      original_receipt->first_term);
+            EXPECT_EQ(receipt.receipt->payload_sha256,
+                      original_receipt->payload_sha256);
+        }
+
+        const auto entity_key =
+            themis::KeySchema::makeRelationalKey("users", "beta");
+        const auto entity = database.storage->get(entity_key);
+        ASSERT_TRUE(entity.has_value());
+        EXPECT_EQ(std::string(entity->begin(), entity->end()),
+                  R"({"name":"B"})");
+
+        auto transaction = database.storage->beginTransaction();
+        ASSERT_TRUE(transaction);
+        themis::MVCCStore mvcc_store(database.storage);
+        const auto mvcc_version = mvcc_store.getVersionInTxn(
+            *transaction, entity_key,
+            themis::HLCTimestamp::fromUnixNanoseconds(123456789),
+            {std::string(kCoordinatorId), transaction_id});
+        ASSERT_TRUE(mvcc_version.has_value());
+        if (original_mvcc_version) {
+            EXPECT_EQ(mvcc_version, original_mvcc_version);
+        }
+        transaction->rollback();
+    }
+}
+
 TEST(DIS10RealTransportProcessRecovery, RecoversCommitAfterTcpPartitionHeals) {
     const FixtureDirectory fixture("dis10-real-transport-partition");
     writeCryptoMaterial(fixture.path());
@@ -1365,7 +1920,7 @@ TEST(DIS10RealTransportProcessRecovery, RecoversCommitAfterTcpPartitionHeals) {
         fixture.path(), transaction_id, "commit", participant_a.endpoint(), proxy.endpoint());
 
     const auto coordinator_wal = fixture.path() / "coordinator-wal";
-    ASSERT_TRUE(waitForCoordinatorDecision(coordinator_wal, transaction_id));
+    ASSERT_TRUE(waitForFile(coordinator.commitDecisionMarker()));
     ASSERT_TRUE(waitForFile(fixture.path() / "participant-a-commit-entered"));
 
     proxy.partition();
@@ -1411,7 +1966,7 @@ TEST(DIS10RealTransportProcessRecovery, RecoversCommitAfterAsymmetricTcpPartitio
         fixture.path(), transaction_id, "commit", participant_a.endpoint(), proxy.endpoint());
 
     const auto coordinator_wal = fixture.path() / "coordinator-wal";
-    ASSERT_TRUE(waitForCoordinatorDecision(coordinator_wal, transaction_id));
+    ASSERT_TRUE(waitForFile(coordinator.commitDecisionMarker()));
     ASSERT_TRUE(waitForFile(fixture.path() / "participant-a-commit-entered"));
 
     proxy.dropParticipantResponses();
@@ -1458,7 +2013,7 @@ TEST(DIS10RealTransportProcessRecovery, RecoversCommitAfterReverseAsymmetricTcpP
         fixture.path(), transaction_id, "commit", participant_a.endpoint(), proxy.endpoint());
 
     const auto coordinator_wal = fixture.path() / "coordinator-wal";
-    ASSERT_TRUE(waitForCoordinatorDecision(coordinator_wal, transaction_id));
+    ASSERT_TRUE(waitForFile(coordinator.commitDecisionMarker()));
     ASSERT_TRUE(waitForFile(fixture.path() / "participant-a-commit-entered"));
 
     proxy.dropCoordinatorRequests();
@@ -1504,7 +2059,7 @@ TEST(DIS10RealTransportProcessRecovery, RecoversCommitAfterCoordinatorRequestLat
     CoordinatorRunner coordinator(
         fixture.path(), transaction_id, "commit", participant_a.endpoint(), proxy.endpoint());
     const auto coordinator_wal = fixture.path() / "coordinator-wal";
-    ASSERT_TRUE(waitForCoordinatorDecision(coordinator_wal, transaction_id));
+    ASSERT_TRUE(waitForFile(coordinator.commitDecisionMarker()));
     ASSERT_TRUE(waitForFile(fixture.path() / "participant-a-commit-entered"));
 
     proxy.delayCoordinatorRequests(1800ms);

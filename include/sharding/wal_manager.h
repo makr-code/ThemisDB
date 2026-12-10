@@ -80,6 +80,10 @@ inline constexpr std::string_view kMetadataSharedWALCodec =
 inline constexpr std::string_view kCoordinator2PCSharedWALCodec =
     "themis.2pc-coordinator/v1";
 
+/** Versioned codec identity for transaction lifecycle shared-WAL records. */
+inline constexpr std::string_view kTransactionSharedWALCodec =
+    "themis.transaction/v1";
+
 /**
  * @brief One explicitly registered logical stream in a shared physical WAL.
  *
@@ -98,8 +102,8 @@ struct WALManagerStreamRegistration {
  *
  * The complete registration set is a startup authority: every physical record
  * is validated against it before any WALManager consumer is published. This
- * supported pilot accepts the exact participant, metadata, and coordinator
- * codec identities declared above. A single versioned, checksummed manifest at physical
+ * supported pilot accepts the exact participant, metadata, coordinator, and
+ * transaction codec identities declared above. A single versioned, checksummed manifest at physical
  * sequence 1 binds every
  * stream/codec/shard identity, including empty streams. The initial manifest
  * is flushed before the owner is published even when sync_on_write is false;
@@ -139,8 +143,9 @@ struct WALManagerSharedConfig {
  *
  * @note The exact supported codec/domain matrix is
  *       `themis.2pc-participant/v1` → `PARTICIPANT_2PC` and
- *       `themis.metadata/v1` → `METADATA`, and
- *       `themis.2pc-coordinator/v1` → `COORDINATOR_2PC`.
+ *       `themis.metadata/v1` → `METADATA`,
+ *       `themis.2pc-coordinator/v1` → `COORDINATOR_2PC`, and
+ *       `themis.transaction/v1` → `TRANSACTION`.
  *       Participant and metadata payload fields are decoded with their
  *       canonical consumer codec before append acknowledgement and again
  *       during strict owner recovery. Participant streams additionally retain
@@ -149,6 +154,9 @@ struct WALManagerSharedConfig {
  *       until the physical append succeeds; rejected pre-I/O records therefore
  *       leave the owner healthy. State storage is bounded by the configured
  *       recovery record and byte limits and adds no complete payload copy.
+ *       Transaction streams validate lifecycle payload shape but do not
+ *       enforce coordinator decision transitions; canonical 2PC decisions
+ *       remain the responsibility of the coordinator stream.
  * @note Consumer recovery errors poison the entire physical owner, not only
  *       the failing stream: another consumer must not continue acknowledging
  *       work after a registered stream has invalid history.

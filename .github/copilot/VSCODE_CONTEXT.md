@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-12"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-08"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -154,7 +154,10 @@ preset overrides belong in the ignored `CMakeUserPresets.json`.
 1. Open Command Palette
 2. "CMake: Select Configure Preset"
 3. Choose:
-   - `windows-debug` or `windows-release` (Windows)
+   - `vscode-windows-debug-isolated`, `vscode-windows-release`, or
+     `vscode-windows-bench-release` when present in the ignored local
+     `CMakeUserPresets.json`; otherwise use the portable `windows-debug` or
+     `windows-release` profile.
    - `linux-debug` or `linux-release` (Linux)
 
 ### Building

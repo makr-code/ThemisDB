@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-09"
+Last Updated: "2026-12-10"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-09
+Datum: 2026-12-10
 Status: Active
 
 ## Docker runtime base-package security
@@ -61,8 +61,29 @@ wiring is not a substitute for a green workflow run on the target commit.
   `test_dis10_real_transport_process_recovery` and filters CTest to
   `TwoPhaseCommitParticipantRaftDbCrashRecoveryTests`, with tests and gRPC
   enabled and benchmarks disabled. This is an execution profile, not runtime
-  pass evidence; the gate remains open until a Linux CMake Tools build and CTest
-  produce exact results.
+  pass evidence by itself. On 2026-12-10, the local ignored
+  `community-debug-grpc-tests-fdrive` user preset configured and built this
+  target on WSL under `/mnt/f/ThemisDB/build-community-debug-grpc-tests`
+  (earlier build: 1213/1213 actions). The focused filter now covers crash after
+  durable DB apply/receipt but before participant `COMMIT_TX`, crash after
+  participant `COMMIT_TX` but before the RPC response, and SIGKILL while a
+  RocksDB DB-WAL `Sync`/`Fsync` is paused before forwarding to the underlying
+  file. The publication test asserts the complete old-or-new state across the
+  receipt, entity, primary MVCC version and watermark, then redrives COMMIT.
+  After the latest CMake regeneration, the full target build stopped in
+  unrelated `llama.cpp` Unity compilation errors; the changed source was
+  compiled from its generated compile-database command and linked with the
+  generated Ninja command against existing F:-drive libraries. The exact CTest
+  `ctest --preset community-debug-grpc-tests-fdrive --output-on-failure`
+  passed (1/1 CTest, all three GTest cases, 32.46 seconds). The two established
+  process cases passed directly together (2/2, 51.19 seconds), and the new
+  publication case passed three consecutive direct GTest repetitions. The
+  pre-WAL recovery re-applies the identical Raft DB command and advances the
+  watermark; the post-WAL retry does not add a participant COMMIT or DB apply.
+  The coordinator decision is observed through synchronized in-process state,
+  avoiding a competing exclusive WAL lock. Sync-boundary interruption tests
+  process-crash atomicity only; OS page-cache/host/power-loss durability and
+  overall 2PC/Raft/DB production readiness remain unproven.
 
 - The reusable Linux PR components gate explicitly builds
   `module_utils_test_utils_audit_logger_hardening_focused` and runs

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-10"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -100,6 +100,20 @@ sources, not a current pass.
 **Target:** Domain operations exposed through the
 [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md) must retain
 the explicit shard/ACK and recovery contracts in [ROADMAP.md](ROADMAP.md).
+
+### TransactionWAL shared-consumer boundary (source inspection 2026-12-10)
+
+`TransactionWALConfig` can explicitly bind a `TransactionWAL` consumer to a
+caller-owned `WALManagerSharedOwner`, registered stream, and shard identity.
+The snapshot directory remains required in both modes, the sync policy must
+match the owner, and shared mode rejects a second physical WAL directory;
+dedicated mode remains unchanged. The `themis.transaction/v1` codec validates
+transaction lifecycle payload fields before append and strict owner recovery,
+while global physical LSN gaps remain valid for a stream. It does not impose
+2PC terminal-decision transitions, replace the canonical coordinator WAL, or
+wire a replica-wide owner into production startup. The tests exercise an
+isolated real `WALStorage` file, not CrossShard production composition,
+coordinator recovery authority, or RocksDB's internal WAL.
 
 ### Metadata shard router boundary (source inspection 2026-12-04)
 
@@ -374,8 +388,14 @@ directory. Coordinator decision state is validated before append and during
 strict full-owner replay, so immutable decisions and timestamp constraints are
 preserved while physical records from other streams are interleaved. This is
 dependency injection by the caller, not production replica startup wiring.
-The existing coordinator recovery adapter and participant/metadata facades
-remain separate consumers with their own protocol contracts.
+`CrossShardTransactionConfig` now forwards its explicit owner and stream to
+that canonical coordinator and suppresses the derived dedicated coordinator
+directory in shared mode. Its separate transaction WAL/snapshot path remains
+controlled by `enable_persistence`; shared 2PC durability does not migrate or
+combine those records. The existing coordinator recovery adapter and
+participant/metadata facades remain separate consumers with their own protocol
+contracts. This facade wiring remains caller opt-in, not production replica
+startup integration.
 Windows Release evidence from 2026-12-06 is limited to the passing
 `TwoPhaseCommitFocusedTests` CTest (35.92 s): the coordinator cases used real
 files for strict close/reopen, proved isolated opposite decisions for the same

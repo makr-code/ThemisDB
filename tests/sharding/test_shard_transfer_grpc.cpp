@@ -1487,6 +1487,63 @@ TEST(ShardFragmentGrpc, StartupProjectionUsesAtomicTenantSnapshotDuringMutations
         std::rethrow_exception(writer_error);
     }
     EXPECT_GT(overlapping_reads, 0u) << "no source commit completed during snapshot loading";
+
+    const auto last_good_manifest = dt::detail::refreshStartupProjection(
+        db, "shard-a", "node2", kMaxBytes, "principal-a", tenant,
+        "failure-retention-source", "alpha", "query", kCandidates);
+    const auto last_good_fragment = store.read(
+        "principal-a", "shard-a", last_good_manifest.artifact_id(), kMaxBytes);
+    ASSERT_TRUE(last_good_fragment);
+
+    const auto now_unix_ms = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count());
+    const auto catalog_before = store.listTensorArtifacts(
+        "principal-a", tenant, "shard-a", now_unix_ms,
+        themis::sharding::kMaxTensorArtifactCatalogAgeMs,
+        themis::sharding::kMaxTensorArtifactCatalogPageSize, {});
+    ASSERT_TRUE(catalog_before.next_after_artifact_id.empty());
+    ASSERT_TRUE(std::any_of(
+        catalog_before.entries.begin(), catalog_before.entries.end(),
+        [&](const auto& entry) {
+            return entry.artifact_id == last_good_manifest.artifact_id();
+        }));
+    ASSERT_TRUE(db->put("__adapters__:tenant-a:alpha:corrupt", "not-a-train"));
+    EXPECT_THROW(
+        (void)dt::detail::refreshStartupProjection(
+            db, "shard-a", "node2", kMaxBytes, "principal-a", tenant,
+            "failure-retention-source", "alpha", "query", kCandidates),
+        std::runtime_error);
+
+    const auto retained_fragment = store.read(
+        "principal-a", "shard-a", last_good_manifest.artifact_id(), kMaxBytes);
+    ASSERT_TRUE(retained_fragment);
+    EXPECT_EQ(retained_fragment->bytes, last_good_fragment->bytes);
+    EXPECT_EQ(retained_fragment->sha256, last_good_fragment->sha256);
+    const auto catalog_after = store.listTensorArtifacts(
+        "principal-a", tenant, "shard-a", now_unix_ms,
+        themis::sharding::kMaxTensorArtifactCatalogAgeMs,
+        themis::sharding::kMaxTensorArtifactCatalogPageSize, {});
+    ASSERT_TRUE(catalog_after.next_after_artifact_id.empty());
+    ASSERT_EQ(catalog_after.entries.size(), catalog_before.entries.size());
+    for (std::size_t i = 0; i < catalog_before.entries.size(); ++i) {
+        EXPECT_EQ(catalog_after.entries[i].artifact_id,
+                  catalog_before.entries[i].artifact_id);
+        EXPECT_EQ(catalog_after.entries[i].tenant_id,
+                  catalog_before.entries[i].tenant_id);
+        EXPECT_EQ(catalog_after.entries[i].published_at_unix_ms,
+                  catalog_before.entries[i].published_at_unix_ms);
+    }
+
+    ASSERT_TRUE(db->del("__adapters__:tenant-a:alpha:corrupt"));
+    const auto recovered_manifest = dt::detail::refreshStartupProjection(
+        db, "shard-a", "node2", kMaxBytes, "principal-a", tenant,
+        "failure-retention-source", "alpha", "query", kCandidates);
+    EXPECT_EQ(recovered_manifest.artifact_id(), last_good_manifest.artifact_id());
+    const auto recovered_fragment = store.read(
+        "principal-a", "shard-a", recovered_manifest.artifact_id(), kMaxBytes);
+    ASSERT_TRUE(recovered_fragment);
+    EXPECT_EQ(recovered_fragment->bytes, last_good_fragment->bytes);
 }
 
 TEST(ShardFragmentGrpc, StoredProjectionFlowsThroughMtlsAndManifestBoundPlanner) {

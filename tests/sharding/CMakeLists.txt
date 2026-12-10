@@ -100,7 +100,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC
         TARGET test_dis10_real_transport_process_recovery
         TIER integration
         TIMEOUT 90
-        ARGS --gtest_filter=DIS10RealTransportProcessRecovery.ParticipantCrashAfterRaftDbReceiptApplyRecoversExactlyOnce
+        ARGS --gtest_filter=DIS10RealTransportProcessRecovery.ParticipantCrashAfterRaftDbReceiptApplyRecoversExactlyOnce:DIS10RealTransportProcessRecovery.ParticipantCrashAfterCommitWalBeforeAckRecoversWithoutDbReapply:DIS10RealTransportProcessRecovery.ParticipantCrashDuringRocksDbPublicationRecoversAtomically
         LABELS DIS-10 2pc participant raft db-apply receipt crash-recovery)
 endif()
 

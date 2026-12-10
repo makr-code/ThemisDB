@@ -329,7 +329,7 @@ set(CMAKE_FIND_PACKAGE_PREFER_CONFIG ON)
 # snappy.lib) for selected focused test targets. Ensure the vcpkg lib dir is in
 # the global linker search path on Windows so those names resolve reliably.
 if(WIN32 AND DEFINED VCPKG_TARGET_TRIPLET AND NOT "${VCPKG_TARGET_TRIPLET}" STREQUAL "")
-    set(_themis_vcpkg_lib_dir "${THEMIS_ROOT_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}/lib")
+    set(_themis_vcpkg_lib_dir "${_THEMIS_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib")
     if(EXISTS "${_themis_vcpkg_lib_dir}")
         link_directories("${_themis_vcpkg_lib_dir}")
     endif()
@@ -1787,8 +1787,8 @@ endif()
 # targets, which can trigger sporadic LNK1181. Prefer absolute vcpkg paths when
 # available.
 if(WIN32 AND DEFINED VCPKG_TARGET_TRIPLET AND NOT "${VCPKG_TARGET_TRIPLET}" STREQUAL "")
-    set(_themis_vcpkg_lib_dir "${THEMIS_ROOT_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}/lib")
-    set(_themis_vcpkg_debug_lib_dir "${THEMIS_ROOT_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}/debug/lib")
+    set(_themis_vcpkg_lib_dir "${_THEMIS_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib")
+    set(_themis_vcpkg_debug_lib_dir "${_THEMIS_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/lib")
 
     if(EXISTS "${_themis_vcpkg_lib_dir}/lz4.lib")
         if(EXISTS "${_themis_vcpkg_debug_lib_dir}/lz4d.lib")
@@ -5066,8 +5066,8 @@ if(THEMIS_ENABLE_GRPC)
             # vcpkg static triplet may not export reflection target; try to create an imported target
             find_library(GRPCPP_REFLECTION_LIB NAMES grpc++_reflection
                 PATHS
-                    ${CMAKE_BINARY_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}/lib
-                    ${CMAKE_BINARY_DIR}/vcpkg_installed/${VCPKG_TARGET_TRIPLET}/debug/lib
+                    ${_THEMIS_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/lib
+                    ${_THEMIS_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/debug/lib
                 NO_DEFAULT_PATH)
             if(GRPCPP_REFLECTION_LIB)
                 add_library(gRPC::grpc++_reflection UNKNOWN IMPORTED)
@@ -6389,6 +6389,18 @@ if(THEMIS_BUILD_MODULAR AND TARGET test_shard_transfer_grpc AND
 
         target_compile_definitions(test_shard_transfer_grpc PRIVATE
             THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_GRAPH=1)
+    endif()
+endif()
+
+if(TARGET module_server_test_api_integration_focused AND
+   TARGET themis_distributed_tensor_shard_rpc_adapter AND THEMIS_ENABLE_LLM)
+    target_link_libraries(module_server_test_api_integration_focused PRIVATE
+        themis_distributed_tensor_shard_rpc_adapter)
+    target_compile_definitions(module_server_test_api_integration_focused PRIVATE
+        THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER=1)
+    if(TARGET themis_query AND TARGET themis_llm)
+        target_link_libraries(module_server_test_api_integration_focused PRIVATE
+            themis_query themis_llm)
     endif()
 endif()
 

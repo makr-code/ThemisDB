@@ -13,6 +13,7 @@
 #include <spdlog/spdlog.h>
 #include <filesystem>
 #include <chrono>
+#include <stdexcept>
 
 namespace sharding {
 
@@ -35,6 +36,12 @@ static_assert(static_cast<uint8_t>(TransactionWALEntryType::ABORTED)    == 136,
               "TWAL-2: TransactionWALEntryType::ABORTED must stay at 136 for WAL compatibility");
 static_assert(static_cast<uint8_t>(TransactionWALEntryType::COMPENSATE) == 137,
               "TWAL-2: TransactionWALEntryType::COMPENSATE must stay at 137 for WAL compatibility");
+static_assert(static_cast<uint8_t>(TransactionProtocol::TWO_PHASE_COMMIT) == 0 &&
+                  static_cast<uint8_t>(TransactionProtocol::THREE_PHASE_COMMIT) == 1 &&
+                  static_cast<uint8_t>(TransactionProtocol::SAGA) == 2 &&
+                  static_cast<uint8_t>(TransactionProtocol::PERCOLATOR) == 3 &&
+                  static_cast<uint8_t>(TransactionProtocol::CALVIN) == 4,
+              "TransactionProtocol values are persisted in shared transaction WAL records");
 
 TransactionWAL::TransactionWAL(const TransactionWALConfig& config)
     : config_(config), current_lsn_(0, 0) {}
@@ -48,10 +55,27 @@ TransactionWAL::~TransactionWAL() = default;
  */
 bool TransactionWAL::initialize() {
     try {
-        // Create WAL directory
-        if (!std::filesystem::exists(config_.wal_directory)) {
-            std::filesystem::create_directories(config_.wal_directory);
-            spdlog::info("Created transaction WAL directory: {}", config_.wal_directory);
+        if (wal_manager_) {
+            return wal_manager_->hasCompleteRecoveryReplay();
+        }
+        if (config_.shared_wal_owner) {
+            if (!config_.wal_directory.empty() ||
+                config_.shared_wal_stream_id.empty() ||
+                config_.shared_wal_shard_id.empty()) {
+                throw std::invalid_argument(
+                    "shared transaction WAL requires an owner, stream, and shard binding without a dedicated directory");
+            }
+        } else if (!config_.shared_wal_stream_id.empty() ||
+                   !config_.shared_wal_shard_id.empty()) {
+            throw std::invalid_argument(
+                "transaction WAL stream and shard binding require a shared owner");
+        }
+
+        if (!config_.shared_wal_owner) {
+            if (!std::filesystem::exists(config_.wal_directory)) {
+                std::filesystem::create_directories(config_.wal_directory);
+                spdlog::info("Created transaction WAL directory: {}", config_.wal_directory);
+            }
         }
 
         // Create snapshot directory
@@ -65,6 +89,13 @@ bool TransactionWAL::initialize() {
         wal_config.wal_directory = config_.wal_directory;
         wal_config.segment_size = config_.segment_size;
         wal_config.sync_on_write = config_.sync_on_write;
+        if (config_.shared_wal_owner) {
+            wal_config.shared_owner = config_.shared_wal_owner;
+            wal_config.shared_stream_id = config_.shared_wal_stream_id;
+            wal_config.shared_codec_id =
+                std::string(themis::sharding::kTransactionSharedWALCodec);
+            wal_config.shared_shard_id = config_.shared_wal_shard_id;
+        }
 
         wal_manager_ = std::make_unique<WALManager>(
             wal_config, themis::sharding::WALTypeDomain::TRANSACTION);

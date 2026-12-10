@@ -1,6 +1,6 @@
 # Distributed Tensor Public Headers
 
-**Last Updated:** 2026-11-23
+**Last Updated:** 2026-12-10
 **Source level:** Level 1 — public API
 **SOT domain:** api-contract
 **Canonical references:** `include/distributed_tensor/*.h`, `src/distributed_tensor/CMakeLists.txt`
@@ -61,9 +61,16 @@ non-cryptographic checksum. The nested
 `src/distributed_tensor/src/integrity_verification.cc` implementation is not
 part of the target.
 
-**Training caveat:** `TensorTrainingCoordinator` runs registered worker
-callbacks synchronously in-process; it does not provide networked or
-distributed worker execution.
+**Training contract:** `TensorTrainingCoordinator` runs callbacks
+synchronously in-process and permits only one active `runNextJob()` call.
+Its public operations are synchronized while the object is alive; callbacks
+run without the coordinator mutex. Cancellation marks queued or active work
+immediately but cannot interrupt a callback already in progress. A job keeps
+the worker registrations captured when execution starts, so replacing a
+worker affects only later jobs. The caller must keep the coordinator alive
+until all concurrent operations return. This is not networked or distributed
+worker execution. The synchronization member changes the public class layout;
+consumers must rebuild and the coordinator is no longer copyable or movable.
 
 ## Minimal API example
 

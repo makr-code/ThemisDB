@@ -18,7 +18,35 @@ $common = @(
 )
 
 # Build include paths - include vcpkg and standard directories
-$vcpkgRoot = Join-Path $PWD "vcpkg_installed\x64-windows\include"
+$workspaceRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$buildDir = & (Join-Path $PSScriptRoot "Get-CMakePresetBinaryDirectory.ps1") `
+    -PresetName "vscode-windows-debug-isolated" `
+    -FallbackPresetName "windows-debug"
+if (-not $buildDir) {
+    exit 1
+}
+
+$vcpkgInstallDir = Join-Path $workspaceRoot "vcpkg_installed"
+$cachePath = Join-Path $buildDir "CMakeCache.txt"
+if (Test-Path $cachePath) {
+    $cacheEntry = Get-Content $cachePath |
+        Where-Object { $_ -match '^VCPKG_INSTALLED_DIR:[^=]*=' } |
+        Select-Object -First 1
+    if ($cacheEntry -match '^VCPKG_INSTALLED_DIR:[^=]*=(.*)$') {
+        $vcpkgInstallDir = $matches[1]
+    }
+}
+elseif (Test-Path (Join-Path $workspaceRoot "CMakeUserPresets.json")) {
+    $localDebugPreset = (Get-Content (Join-Path $workspaceRoot "CMakeUserPresets.json") -Raw |
+        ConvertFrom-Json).configurePresets |
+        Where-Object { $_.name -eq "vscode-windows-debug-isolated" } |
+        Select-Object -First 1
+    if ($localDebugPreset.cacheVariables.VCPKG_INSTALLED_DIR) {
+        $vcpkgInstallDir = $localDebugPreset.cacheVariables.VCPKG_INSTALLED_DIR
+    }
+}
+
+$vcpkgRoot = Join-Path $vcpkgInstallDir "x64-windows\include"
 $includes = @(
     "/Iinclude",
     "/Isrc",

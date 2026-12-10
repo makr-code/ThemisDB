@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-01"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-10"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -22,6 +22,7 @@ Canonical_References:
   - "include/themis/base/interfaces/storage_interface.h"
   - "include/storage/wal_storage.h"
   - "include/sharding/wal_manager.h"
+  - "include/sharding/transaction_wal.h"
   - "include/sharding/two_phase_commit_coordinator.h"
   - "include/storage/rocksdb_wrapper.h"
   - "include/storage/pitr_manager.h"
@@ -33,6 +34,7 @@ Canonical_References:
   - "src/storage/key_schema.cpp"
   - "src/storage/wal_storage.cpp"
   - "src/sharding/wal_manager.cpp"
+  - "src/sharding/transaction_wal.cpp"
   - "src/sharding/two_phase_commit_coordinator.cpp"
   - "src/sharding/API.md"
   - "src/sharding/ARCHITECTURE.md"
@@ -178,7 +180,7 @@ transaction or durability path:
   poisons the owner after uncertain append, flush, recovery-consumer, or local
   publication exceptions. It does not migrate, retain/truncate, or imply
   quorum/DB apply. Its exact codec/domain matrix includes participant 2PC,
-  metadata, and canonical coordinator 2PC. A
+  metadata, canonical coordinator 2PC, and transaction lifecycle streams. A
   `TwoPhaseCommitCoordinator::Config` may opt into its registered
   `themis.2pc-coordinator/v1` stream; the manifest shard binding must match
   the coordinator ID. Coordinator records keep immutable decision and commit
@@ -200,7 +202,12 @@ transaction or durability path:
   append; pre-I/O rejection does not poison the owner, while uncertain I/O
   still poisons it globally. Per-stream semantic state is bounded by the
   owner's existing recovery limits and does not copy complete WAL history; see
-  the [sharding API](../../src/sharding/API.md).
+  the [sharding API](../../src/sharding/API.md). `TransactionWAL` can opt in
+  with an explicit caller-owned owner, stream and shard identity. Its
+  `themis.transaction/v1` codec validates lifecycle payload shape on append
+  and strict reopen, but does not enforce canonical 2PC decision transitions
+  or add production replica startup wiring; dedicated WAL behavior remains
+  separate.
   On 2026-12-06 in the Windows Release worktree,
   `TwoPhaseCommitFocusedTests` passed 1/1 (12.50 s), and the direct
   `TwoPhaseCommitCoordinatorSharedWalTest.*` filter passed 2/2 (118 ms).

@@ -260,7 +260,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TARGET ${_target}
             TIER unit
             TIMEOUT 120
-            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress
+            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh
             LABELS release_critical server transaction http_ingress rollback
         )
     elseif(_stem STREQUAL "test_wave4a_server_hardening2")

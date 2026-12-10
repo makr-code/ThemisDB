@@ -4,12 +4,20 @@
 $ErrorActionPreference = [System.Management.Automation.ActionPreference]::Continue
 $PSNativeCommandUseErrorActionPreference = $false
 
-if (-not (Test-Path "build-msvc-windows-debug/compile_commands.json")) {
+$buildDir = & (Join-Path $PSScriptRoot "Get-CMakePresetBinaryDirectory.ps1") `
+    -PresetName "vscode-windows-debug-isolated" `
+    -FallbackPresetName "windows-debug"
+if (-not $buildDir) {
+    exit 1
+}
+
+$dbPath = Join-Path $buildDir "compile_commands.json"
+if (-not (Test-Path $dbPath)) {
     Write-Error "compile_commands.json not found"
     exit 1
 }
 
-$db = Get-Content "build-msvc-windows-debug/compile_commands.json" | ConvertFrom-Json
+$db = Get-Content $dbPath | ConvertFrom-Json
 Write-Host "Loaded $($db.Count) compilation commands"
 
 # Find one sample command to extract base flags

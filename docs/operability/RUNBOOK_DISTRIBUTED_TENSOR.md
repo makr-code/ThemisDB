@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-16"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-10"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -134,6 +134,12 @@ sharding:
     base_model_id: "llama3-8b"
     top_k: 10
     refresh_interval_ms: 60000
+    snapshot_max_records: 10000
+    snapshot_max_bytes: 268435456
+    snapshot_max_record_bytes: 33554432
+    snapshot_max_elapsed_ms: 30000
+    snapshot_max_decoded_bytes: 536870912
+    snapshot_max_decoded_record_bytes: 67108864
 ```
 
 `refresh_interval_ms: 0` preserves one-shot startup-only publication.
@@ -142,6 +148,17 @@ Each refresh loads a new tenant snapshot and publishes a manifest-bound
 projection without re-reading individual adapter records during graph
 construction. Refresh failures are logged and leave the previously published
 local artifact intact; the worker stops during controlled host shutdown.
+Snapshot bounds default to 10,000 records, 256 MiB aggregate key/value bytes,
+32 MiB per record, and 30 seconds. Values must be positive integers, and the
+serialized per-record byte cap must not exceed its aggregate cap. Decoded
+limits default to 512 MiB aggregate and 64 MiB per train; the per-train cap
+must not exceed the aggregate decoded cap, and both must fit at least one
+TTTrain. The refresh worker checks its stop token between records; an
+in-progress record decode is bounded by the
+serialized and logical decoded per-record limits and is not preempted. Decoded
+limits account for TTTrain object storage and active vector elements before
+vector allocations, but exclude allocator overhead, unused vector capacity,
+derived graph data, and therefore do not establish an RSS ceiling.
 
 The exact `principal_id`/`tenant_id` pair must occur in
 `tensor_fragment_rpc.identity_bindings`; certificate-to-principal presence

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-09"
+Last Updated: "2026-12-10"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,14 +14,14 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Delta Report
 
-Datum: 2026-12-09
+Datum: 2026-12-10
 Status: Active
 
 ## Summary
 
 - Added: 0
 - Removed: 0
-- Changed: 3
+- Changed: 6
 
 ## Added
 
@@ -33,6 +33,9 @@ Status: Active
 
 ## Changed
 
-- ai_context/developer_llm_wiki/ANALYTICS.md
-- src/analytics/FUTURE_ENHANCEMENTS.md
-- src/analytics/ROADMAP.md
+- ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
+- src/distributed_tensor/ARCHITECTURE.md
+- src/distributed_tensor/CHANGELOG.md
+- src/distributed_tensor/PRODUCTION_ENABLE_GATES.md
+- src/distributed_tensor/README.md
+- src/distributed_tensor/ROADMAP.md

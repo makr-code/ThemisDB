@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-10"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -59,13 +59,18 @@ durability differences are detailed below. Focused test sources are under
 
 **Tensor adapter snapshots:** `ITensorStorageBackend` is a specialized
 key/value provider for tensor artifacts, separate from `StorageEngine`.
-`RocksDBTensorBackend::readPrefixSnapshot()` obtains matching keys and bytes
-from one RocksDB point-in-time snapshot; `InMemoryTensorBackend` copies under
-its mutex. `AdapterRepository::loadAdaptersSnapshot()` consumes this contract
-in the opt-in projection-publisher path. Both operations currently
-materialize the full matching tenant prefix without a record/byte budget or
-cancellation; see the [tensor roadmap](../tensor/ROADMAP.md). The contract
-does not expose a RocksDB sequence as a source-revision identity.
+`visitPrefixSnapshot()` streams matching records from one consistent view with
+record, byte, elapsed-time and cancellation limits; the RocksDB implementation
+uses a native snapshot and the in-memory implementation holds its mutex while
+invoking the callback. `AdapterRepository::forEachAdapterSnapshot()` validates
+one decoded train at a time using aggregate and per-record logical byte budgets
+checked before vector allocation, and decodes the borrowed backend value view
+without an intermediate serialized-vector copy; allocator overhead and derived
+graph memory are excluded. The opt-in publisher streams those records into its
+graph. The older `readPrefixSnapshot()` still returns a materialized vector
+for direct callers and is not the path used by startup publication. Neither contract
+exposes a RocksDB sequence as a source-revision identity; see the
+[tensor roadmap](../tensor/ROADMAP.md).
 
 **Target:** Preserve meaningful lifetime and error contracts without inserting
 pass-through layers; see [ROADMAP.md](ROADMAP.md) and the

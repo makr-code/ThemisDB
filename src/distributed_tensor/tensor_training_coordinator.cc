@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <exception>
+#include <mutex>
 
 namespace themis::distributed_tensor {
 
@@ -28,126 +30,221 @@ bool hasConsistentShardDimensions(const std::vector<std::vector<float>>& shard_o
 
 }  // namespace
 
-/**
- * @brief Register Worker.
- * @param[in] node_id Identifier of the node.
- * @param[in] worker Input parameter.
- * @details Calls: empty(), std::move().
- */
 void TensorTrainingCoordinator::registerWorker(const std::string& node_id,
                                                std::shared_ptr<ITensorTrainingWorker> worker) {
     if (node_id.empty() || !worker) {
         return;
     }
-    workers_[node_id] = std::move(worker);
+
+    std::shared_ptr<ITensorTrainingWorker> replaced_worker;
+    {
+        std::lock_guard lock(mutex_);
+        const auto it = workers_.find(node_id);
+        if (it == workers_.end()) {
+            workers_.emplace(node_id, worker);
+        } else {
+            replaced_worker = std::move(it->second);
+            it->second = std::move(worker);
+        }
+    }
+    replaced_worker.reset();
 }
 
-/**
- * @brief Submit Job.
- * @param[in] spec Input parameter.
- * @return True when the operation succeeds.
- * @details Calls: empty(), count(), push_back().
- */
 bool TensorTrainingCoordinator::submitJob(const TensorTrainingJobSpec& spec) {
-    if (spec.job_id.empty() || spec.shard_work.empty() || jobs_.count(spec.job_id) != 0) {
+    if (spec.job_id.empty() || spec.shard_work.empty()) {
         return false;
     }
 
-    jobs_[spec.job_id] = spec;
-    job_queue_.push_back(spec.job_id);
+    {
+        std::lock_guard lock(mutex_);
+        if (jobs_.contains(spec.job_id)) {
+            return false;
+        }
+    }
 
-    TensorTrainingJobResult result;
-    result.job_id = spec.job_id;
-    result.state = TrainingJobState::QUEUED;
-    results_[spec.job_id] = result;
+    auto job_spec = std::make_shared<const TensorTrainingJobSpec>(spec);
+    TensorTrainingJobResult initial_result;
+    initial_result.job_id = spec.job_id;
+
+    std::lock_guard lock(mutex_);
+    if (jobs_.contains(spec.job_id)) {
+        return false;
+    }
+
+    const auto [job_it, job_inserted] = jobs_.emplace(spec.job_id, std::move(job_spec));
+    if (!job_inserted) {
+        return false;
+    }
+
+    decltype(results_)::iterator result_it;
+    try {
+        const auto inserted = results_.emplace(spec.job_id, std::move(initial_result));
+        if (!inserted.second) {
+            jobs_.erase(job_it);
+            return false;
+        }
+        result_it = inserted.first;
+    } catch (...) {
+        jobs_.erase(job_it);
+        throw;
+    }
+
+    try {
+        job_queue_.push_back(spec.job_id);
+    } catch (...) {
+        results_.erase(result_it);
+        jobs_.erase(job_it);
+        throw;
+    }
+
     return true;
 }
 
-/**
- * @brief Cancel Job.
- * @param[in] job_id Identifier of the job.
- * @return True when the operation succeeds.
- * @details Calls: find(), end().
- */
 bool TensorTrainingCoordinator::cancelJob(const std::string& job_id) {
+    std::lock_guard lock(mutex_);
     auto it = results_.find(job_id);
     if (it == results_.end()) {
         return false;
     }
 
-    it->second.state = TrainingJobState::CANCELLED;
-    return true;
+    switch (it->second.state) {
+        case TrainingJobState::QUEUED:
+        case TrainingJobState::RUNNING:
+        case TrainingJobState::RETRY:
+            it->second.state = TrainingJobState::CANCELLED;
+            return true;
+        case TrainingJobState::SUCCESS:
+        case TrainingJobState::FAILED:
+        case TrainingJobState::CANCELLED:
+            return false;
+    }
+
+    return false;
 }
 
-/**
- * @brief Run Next Job.
- * @return True when the operation succeeds.
- * @details Calls: empty(), front(), pop_front(), find(), end(), reserve(), size(), runShardWithRetry().
- */
 bool TensorTrainingCoordinator::runNextJob() {
-    if (job_queue_.empty() || workers_.empty()) {
-        return false;
+    std::string job_id;
+    std::shared_ptr<const TensorTrainingJobSpec> job_spec;
+    WorkerSnapshot workers;
+    TensorTrainingJobResult execution_result;
+    {
+        std::lock_guard lock(mutex_);
+        if (job_running_ || job_queue_.empty()) {
+            return false;
+        }
+
+        job_id = job_queue_.front();
+        const auto result_it = results_.find(job_id);
+        const auto job_it = jobs_.find(job_id);
+        if (result_it == results_.end() || job_it == jobs_.end()) {
+            job_queue_.pop_front();
+            return false;
+        }
+        if (result_it->second.state == TrainingJobState::CANCELLED) {
+            job_queue_.pop_front();
+            return true;
+        }
+        if (workers_.empty()) {
+            return false;
+        }
+
+        job_spec = job_it->second;
+        workers.reserve(workers_.size());
+        for (const auto& [node_id, worker] : workers_) {
+            workers.emplace_back(node_id, worker);
+        }
+        execution_result.job_id = job_id;
+        execution_result.state = TrainingJobState::RUNNING;
+
+        job_queue_.pop_front();
+        result_it->second.state = TrainingJobState::RUNNING;
+        job_running_ = true;
     }
 
-    const std::string job_id = job_queue_.front();
-    job_queue_.pop_front();
+    const TensorTrainingJobSpec& spec = *job_spec;
+    auto execute = [&]() {
+        std::vector<float> previous_aggregate;
 
-    auto result_it = results_.find(job_id);
-    auto job_it = jobs_.find(job_id);
-    if (result_it == results_.end() || job_it == jobs_.end()) {
-        return false;
-    }
-
-    auto& result = result_it->second;
-    const auto& spec = job_it->second;
-
-    if (result.state == TrainingJobState::CANCELLED) {
-        return true;
-    }
-
-    result.state = TrainingJobState::RUNNING;
-
-    std::vector<float> previous_aggregate = {};
-
-    for (std::size_t iter = 0; iter < spec.max_iterations; ++iter) {
-        std::vector<std::vector<float>> shard_outputs;
-        shard_outputs.reserve(spec.shard_work.size());
-
-        for (const auto& shard : spec.shard_work) {
-            auto shard_result = runShardWithRetry(spec, shard, result);
-            if (!shard_result) {
-                result.state = TrainingJobState::FAILED;
-                if (result.error_message.empty()) {
-                    result.error_message = "worker execution failed";
-                }
-                return true;
+        for (std::size_t iter = 0; iter < spec.max_iterations; ++iter) {
+            if (isCancelled(job_id)) {
+                return;
             }
-            shard_outputs.push_back(std::move(*shard_result));
+
+            std::vector<std::vector<float>> shard_outputs;
+            shard_outputs.reserve(spec.shard_work.size());
+
+            for (const auto& shard : spec.shard_work) {
+                if (isCancelled(job_id)) {
+                    return;
+                }
+
+                auto shard_result = runShardWithRetry(spec, shard, workers, execution_result);
+                if (!shard_result) {
+                    if (isCancelled(job_id)) {
+                        return;
+                    }
+                    execution_result.state = TrainingJobState::FAILED;
+                    if (execution_result.error_message.empty()) {
+                        execution_result.error_message = "worker execution failed";
+                    }
+                    return;
+                }
+                shard_outputs.push_back(std::move(*shard_result));
+                execution_result.state = TrainingJobState::RUNNING;
+                if (!publishProgress(execution_result)) {
+                    return;
+                }
+            }
+
+            if (!hasConsistentShardDimensions(shard_outputs)) {
+                execution_result.state = TrainingJobState::FAILED;
+                execution_result.error_message = "shard output dimension mismatch";
+                return;
+            }
+
+            auto aggregated = aggregateShardResults(shard_outputs);
+            execution_result.iterations = iter + 1;
+            if (!previous_aggregate.empty() &&
+                hasConverged(previous_aggregate, aggregated, spec.convergence_epsilon)) {
+                execution_result.aggregated_tensor = std::move(aggregated);
+                execution_result.state = TrainingJobState::SUCCESS;
+                return;
+            }
+
+            previous_aggregate = std::move(aggregated);
+            if (!publishProgress(execution_result)) {
+                return;
+            }
         }
 
-        if (!hasConsistentShardDimensions(shard_outputs)) {
-            result.state = TrainingJobState::FAILED;
-            result.error_message = "shard output dimension mismatch";
-            return true;
-        }
-        auto aggregated = aggregateShardResults(shard_outputs);
-        result.iterations = iter + 1;
-        if (!previous_aggregate.empty() && hasConverged(previous_aggregate, aggregated, spec.convergence_epsilon)) {
-            result.aggregated_tensor = std::move(aggregated);
-            result.state = TrainingJobState::SUCCESS;
-            return true;
-        }
+        execution_result.aggregated_tensor = std::move(previous_aggregate);
+        execution_result.state = TrainingJobState::SUCCESS;
+    };
 
-        previous_aggregate = std::move(aggregated);
+    try {
+        execute();
+    } catch (const std::exception& error) {
+        execution_result.state = TrainingJobState::FAILED;
+        execution_result.error_message = std::string("coordinator execution failed: ") + error.what();
+    } catch (...) {
+        execution_result.state = TrainingJobState::FAILED;
+        execution_result.error_message = "coordinator execution failed with a non-standard exception";
     }
 
-    result.aggregated_tensor = std::move(previous_aggregate);
-    result.state = TrainingJobState::SUCCESS;
+    {
+        std::lock_guard lock(mutex_);
+        const auto result_it = results_.find(job_id);
+        if (result_it != results_.end() && result_it->second.state != TrainingJobState::CANCELLED) {
+            result_it->second = std::move(execution_result);
+        }
+        job_running_ = false;
+    }
     return true;
 }
 
 std::optional<TensorTrainingJobResult>
 TensorTrainingCoordinator::result(const std::string& job_id) const {
+    std::lock_guard lock(mutex_);
     auto it = results_.find(job_id);
     if (it == results_.end()) {
         return std::nullopt;
@@ -158,37 +255,70 @@ TensorTrainingCoordinator::result(const std::string& job_id) const {
 std::optional<std::vector<float>>
 TensorTrainingCoordinator::runShardWithRetry(const TensorTrainingJobSpec& spec,
                                              const TensorShardWorkItem& shard,
+                                             const WorkerSnapshot& workers,
                                              TensorTrainingJobResult& result) {
-    if (workers_.empty()) {
+    if (workers.empty()) {
         result.error_message = "no workers registered";
         return std::nullopt;
     }
 
-    std::size_t attempt = 0;
-    const std::size_t node_count = workers_.size();
-    auto worker_it = workers_.begin();
-
-    while (attempt <= spec.max_retries) {
-        if (worker_it == workers_.end()) {
-            worker_it = workers_.begin();
+    for (std::size_t attempt = 0;; ++attempt) {
+        if (isCancelled(spec.job_id)) {
+            return std::nullopt;
         }
 
+        const auto& [node_id, worker] = workers[attempt % workers.size()];
         std::string err = {};
-        auto output = worker_it->second->processShard(spec.job_id, worker_it->first, shard, err);
+        std::optional<std::vector<float>> output;
+        try {
+            output = worker->processShard(spec.job_id, node_id, shard, err);
+        } catch (const std::exception& error) {
+            err = error.what();
+        } catch (...) {
+            err = "worker threw a non-standard exception";
+        }
+
+        if (isCancelled(spec.job_id)) {
+            return std::nullopt;
+        }
         if (output) {
+            result.state = TrainingJobState::RUNNING;
+            result.error_message.clear();
+            if (!publishProgress(result)) {
+                return std::nullopt;
+            }
             return output;
         }
 
         result.state = TrainingJobState::RETRY;
         result.retries++;
-        result.error_message = err;
-        ++attempt;
-        if (node_count > 1) {
-            ++worker_it;
+        result.error_message = err.empty() ? "worker execution failed" : std::move(err);
+        if (!publishProgress(result) || attempt == spec.max_retries) {
+            break;
         }
     }
 
     return std::nullopt;
+}
+
+bool TensorTrainingCoordinator::isCancelled(const std::string& job_id) const {
+    std::lock_guard lock(mutex_);
+    const auto it = results_.find(job_id);
+    return it == results_.end() || it->second.state == TrainingJobState::CANCELLED;
+}
+
+bool TensorTrainingCoordinator::publishProgress(const TensorTrainingJobResult& result) {
+    std::lock_guard lock(mutex_);
+    const auto it = results_.find(result.job_id);
+    if (it == results_.end() || it->second.state == TrainingJobState::CANCELLED) {
+        return false;
+    }
+
+    it->second.state = result.state;
+    it->second.retries = result.retries;
+    it->second.iterations = result.iterations;
+    it->second.error_message = result.error_message;
+    return true;
 }
 
 /**

@@ -282,7 +282,8 @@ void appendLittleEndian64(std::string& out, uint64_t value) {
         }
         if (stream.codec_id != kParticipant2PCSharedWALCodec &&
             stream.codec_id != kMetadataSharedWALCodec &&
-            stream.codec_id != kCoordinator2PCSharedWALCodec) {
+            stream.codec_id != kCoordinator2PCSharedWALCodec &&
+            stream.codec_id != kTransactionSharedWALCodec) {
             error = "shared WAL manifest codec identity is unsupported";
             return false;
         }
@@ -387,6 +388,90 @@ void validateWALType(WALEntryType type, WALTypeDomain domain) {
     }
 }
 
+constexpr uint8_t kTransactionPrepareType = 131;
+constexpr uint8_t kTransactionPreparedType = 132;
+constexpr uint8_t kTransactionCommittedType = 134;
+constexpr uint8_t kTransactionAbortedType = 136;
+constexpr uint8_t kTransactionCompensateType = 137;
+
+void validateTransactionSharedWALEntry(const WALEntry& entry) {
+    validateWALType(entry.type, WALTypeDomain::TRANSACTION);
+    if (!entry.data.is_object()) {
+        throw std::runtime_error(
+            "transaction WAL payload must be a JSON object");
+    }
+
+    const auto transaction_id = entry.data.find("transaction_id");
+    if (transaction_id == entry.data.end() ||
+        !transaction_id->is_string() ||
+        transaction_id->get<std::string>().empty()) {
+        throw std::runtime_error(
+            "transaction WAL payload requires a non-empty transaction_id");
+    }
+
+    const auto protocol = entry.data.find("protocol");
+    if (protocol == entry.data.end() || !protocol->is_number_integer()) {
+        throw std::runtime_error(
+            "transaction WAL payload requires an integer protocol");
+    }
+    const auto protocol_value = protocol->get<int64_t>();
+    if (protocol_value < 0 || protocol_value > 4) {
+        throw std::runtime_error(
+            "transaction WAL payload protocol is unsupported");
+    }
+
+    if (const auto participants = entry.data.find("participants");
+        participants != entry.data.end()) {
+        if (!participants->is_array()) {
+            throw std::runtime_error(
+                "transaction WAL participants must be an array");
+        }
+        for (const auto& participant : *participants) {
+            if (!participant.is_string()) {
+                throw std::runtime_error(
+                    "transaction WAL participant identity must be a string");
+            }
+        }
+    }
+
+    const auto participant_id = entry.data.find("participant_id");
+    if (participant_id != entry.data.end() &&
+        !participant_id->is_string()) {
+        throw std::runtime_error(
+            "transaction WAL participant_id must be a string");
+    }
+    if (const auto vote = entry.data.find("vote");
+        vote != entry.data.end() && !vote->is_boolean()) {
+        throw std::runtime_error(
+            "transaction WAL vote must be a boolean");
+    }
+    if (const auto reason = entry.data.find("reason");
+        reason != entry.data.end() && !reason->is_string()) {
+        throw std::runtime_error(
+            "transaction WAL reason must be a string");
+    }
+
+    const auto type = static_cast<uint8_t>(entry.type);
+    if ((type == kTransactionPrepareType ||
+         type == kTransactionPreparedType ||
+         type == kTransactionCommittedType ||
+         type == kTransactionAbortedType ||
+         type == kTransactionCompensateType) &&
+        (participant_id == entry.data.end() ||
+         !participant_id->is_string() ||
+         participant_id->get<std::string>().empty())) {
+        throw std::runtime_error(
+            "transaction WAL participant record requires participant_id");
+    }
+    if (type == kTransactionPreparedType) {
+        const auto vote = entry.data.find("vote");
+        if (vote == entry.data.end() || !vote->is_boolean()) {
+            throw std::runtime_error(
+                "transaction WAL PREPARED record requires a boolean vote");
+        }
+    }
+}
+
 [[nodiscard]] WALTypeDomain sharedDomainForCodec(std::string_view codec_id) {
     if (codec_id == kParticipant2PCSharedWALCodec) {
         return WALTypeDomain::PARTICIPANT_2PC;
@@ -397,6 +482,9 @@ void validateWALType(WALEntryType type, WALTypeDomain domain) {
     if (codec_id == kCoordinator2PCSharedWALCodec) {
         return WALTypeDomain::COORDINATOR_2PC;
     }
+    if (codec_id == kTransactionSharedWALCodec) {
+        return WALTypeDomain::TRANSACTION;
+    }
     throw std::invalid_argument(
         "shared WAL codec identity is unsupported: " + std::string(codec_id));
 }
@@ -406,6 +494,8 @@ void validateSharedCodecPayload(
     (void)sharedDomainForCodec(codec_id);
     if (codec_id == kMetadataSharedWALCodec) {
         (void)themisdb::sharding::MetadataWALEntry::fromWALEntry(entry);
+    } else if (codec_id == kTransactionSharedWALCodec) {
+        validateTransactionSharedWALEntry(entry);
     }
 }
 
@@ -466,7 +556,8 @@ WALManagerSharedOwner::WALManagerSharedOwner(
         }
         if (stream.codec_id != kParticipant2PCSharedWALCodec &&
             stream.codec_id != kMetadataSharedWALCodec &&
-            stream.codec_id != kCoordinator2PCSharedWALCodec) {
+            stream.codec_id != kCoordinator2PCSharedWALCodec &&
+            stream.codec_id != kTransactionSharedWALCodec) {
             throw std::invalid_argument(
                 "shared WAL owner codec identity is unsupported: " +
                     stream.codec_id);

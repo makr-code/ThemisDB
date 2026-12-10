@@ -523,42 +523,81 @@ AdapterRepository::listAdapters() const {
 
 std::vector<GgmlCoreDescriptor>
 AdapterRepository::loadAdaptersSnapshot() const {
-    const std::string prefix = "__adapters__:" + tenant_id_ + ":";
-    const auto entries = backend_->readPrefixSnapshot(prefix);
     std::vector<GgmlCoreDescriptor> adapters;
-    adapters.reserve(entries.size());
-
-    for (const auto& [key, raw] : entries) {
-        if (key.size() <= prefix.size()) {
-            throw std::runtime_error(
-                "AdapterRepository::loadAdaptersSnapshot: malformed adapter key");
-        }
-        const std::string rest = key.substr(prefix.size());
-        const auto sep = adapterDomainSeparator(rest);
-        if (sep == std::string::npos || sep == 0 || sep + 1 >= rest.size()) {
-            throw std::runtime_error(
-                "AdapterRepository::loadAdaptersSnapshot: malformed adapter key");
-        }
-        if (raw.empty()) {
-            throw std::runtime_error(
-                "AdapterRepository::loadAdaptersSnapshot: adapter record is empty");
-        }
-
-        GgmlCoreDescriptor descriptor;
-        descriptor.adapter_key = key;
-        descriptor.tenant_id = tenant_id_;
-        descriptor.domain = rest.substr(0, sep);
-        descriptor.base_model_id = rest.substr(sep + 1);
-        auto train = storage::TTTrain::deserialize(raw);
-        if (!train || !TensorFingerprintGraph::isTrainValid(*train)) {
-            throw std::runtime_error(
-                "AdapterRepository::loadAdaptersSnapshot: adapter record is corrupt or invalid");
-        }
-        descriptor.train = std::move(*train);
-        descriptor.valid = true;
-        adapters.push_back(std::move(descriptor));
-    }
+    const AdapterSnapshotLimits limits;
+    forEachAdapterSnapshot(
+        limits, [&adapters](GgmlCoreDescriptor&& adapter) {
+            adapters.push_back(std::move(adapter));
+        });
+    std::sort(adapters.begin(), adapters.end(),
+              [](const auto& lhs, const auto& rhs) {
+                  return lhs.adapter_key < rhs.adapter_key;
+              });
     return adapters;
+}
+
+void AdapterRepository::forEachAdapterSnapshot(
+    const AdapterSnapshotLimits& limits,
+    const std::function<void(GgmlCoreDescriptor&&)>& visitor) const {
+    if (!visitor) {
+        throw std::invalid_argument("AdapterRepository snapshot visitor is empty");
+    }
+    const auto minimum_decoded_bytes = sizeof(storage::TTTrain);
+    if (limits.max_decoded_bytes < minimum_decoded_bytes ||
+        limits.max_decoded_record_bytes < minimum_decoded_bytes ||
+        limits.max_decoded_record_bytes > limits.max_decoded_bytes) {
+        throw std::invalid_argument("invalid decoded adapter snapshot limits");
+    }
+
+    const std::string prefix = "__adapters__:" + tenant_id_ + ":";
+    std::size_t decoded_bytes = 0;
+    backend_->visitPrefixSnapshot(
+        prefix, limits.storage,
+        [&](std::string_view key, std::span<const uint8_t> raw) {
+            if (key.size() <= prefix.size()) {
+                throw std::runtime_error(
+                    "AdapterRepository::loadAdaptersSnapshot: malformed adapter key");
+            }
+            const std::string rest = key.substr(prefix.size());
+            const auto sep = adapterDomainSeparator(rest);
+            if (sep == std::string::npos || sep == 0 || sep + 1 >= rest.size()) {
+                throw std::runtime_error(
+                    "AdapterRepository::loadAdaptersSnapshot: malformed adapter key");
+            }
+            if (raw.empty()) {
+                throw std::runtime_error(
+                    "AdapterRepository::loadAdaptersSnapshot: adapter record is empty");
+            }
+
+            const auto remaining_decoded_bytes =
+                limits.max_decoded_bytes - decoded_bytes;
+            const auto record_decoded_limit =
+                std::min(limits.max_decoded_record_bytes,
+                         remaining_decoded_bytes);
+            auto train = storage::TTTrain::deserialize(
+                raw, record_decoded_limit);
+            if (!train || !TensorFingerprintGraph::isTrainValid(*train)) {
+                throw std::runtime_error(
+                    "AdapterRepository::loadAdaptersSnapshot: adapter record is "
+                    "corrupt, invalid, or exceeds its decoded-byte budget");
+            }
+            const auto train_bytes = train->decodedStorageBytes();
+            if (!train_bytes || *train_bytes > remaining_decoded_bytes) {
+                throw std::runtime_error(
+                    "AdapterRepository::loadAdaptersSnapshot: decoded tenant "
+                    "snapshot exceeds its byte budget");
+            }
+
+            GgmlCoreDescriptor descriptor;
+            descriptor.adapter_key.assign(key);
+            descriptor.tenant_id = tenant_id_;
+            descriptor.domain = rest.substr(0, sep);
+            descriptor.base_model_id = rest.substr(sep + 1);
+            descriptor.train = std::move(*train);
+            descriptor.valid = true;
+            decoded_bytes += *train_bytes;
+            visitor(std::move(descriptor));
+        });
 }
 
 // ============================================================================
@@ -581,51 +620,42 @@ void AdapterRepository::setFingerprintGraph(
         return;
     }
 
-    struct PersistedAdapter {
-        std::string key;
-        std::string domain;
-        std::string base_model_id;
-        storage::TTTrain train;
-    };
-    std::vector<PersistedAdapter> persisted;
-    const auto adapters = listAdapters();
-    persisted.reserve(adapters.size());
-    for (const auto& [domain, base_model_id] : adapters) {
-        const std::string key = makeKey(domain, base_model_id);
-        const auto raw = backend_->get(key);
-        if (!raw || raw->empty()) {
-            throw std::runtime_error(
-                "AdapterRepository::setFingerprintGraph: listed adapter disappeared from backend");
-        }
-        auto train = storage::TTTrain::deserialize(*raw);
-        if (!train || !TensorFingerprintGraph::isTrainValid(*train)) {
-            throw std::runtime_error(
-                "AdapterRepository::setFingerprintGraph: persisted adapter is corrupt or invalid");
-        }
-        persisted.push_back({key, domain, base_model_id, std::move(*train)});
-    }
-
     TensorFingerprintGraph validated_graph;
+    std::size_t hydrated_adapters = 0;
     std::size_t hydrated_param_bytes = 0;
-    for (const auto& adapter : persisted) {
-        if (!validated_graph.addAdapter(adapter.key, adapter.train, adapter.domain,
-                                        adapter.base_model_id, tenant_id_)) {
-            throw std::runtime_error(
-                "AdapterRepository::setFingerprintGraph: graph rejected a valid persisted adapter");
-        }
-        const std::size_t params = adapter.train.totalParams();
-        if (params > std::numeric_limits<std::size_t>::max() / sizeof(float)) {
-            throw std::runtime_error(
-                "AdapterRepository::setFingerprintGraph: adapter parameter size overflows");
-        }
-        const std::size_t bytes = params * sizeof(float);
-        if (bytes > std::numeric_limits<std::size_t>::max() -
-                        hydrated_param_bytes) {
-            throw std::runtime_error(
-                "AdapterRepository::setFingerprintGraph: aggregate parameter size overflows");
-        }
-        hydrated_param_bytes += bytes;
-    }
+    const AdapterSnapshotLimits limits;
+    forEachAdapterSnapshot(
+        limits, [&](GgmlCoreDescriptor&& adapter) {
+            std::size_t params = 0;
+            for (const auto& core : adapter.train.cores) {
+                if (core.data.size() >
+                    std::numeric_limits<std::size_t>::max() - params) {
+                    throw std::runtime_error(
+                        "AdapterRepository::setFingerprintGraph: adapter parameter count overflows");
+                }
+                params += core.data.size();
+            }
+            if (params >
+                std::numeric_limits<std::size_t>::max() / sizeof(float)) {
+                throw std::runtime_error(
+                    "AdapterRepository::setFingerprintGraph: adapter parameter size overflows");
+            }
+            const std::size_t bytes = params * sizeof(float);
+            if (bytes > std::numeric_limits<std::size_t>::max() -
+                            hydrated_param_bytes) {
+                throw std::runtime_error(
+                    "AdapterRepository::setFingerprintGraph: aggregate parameter size overflows");
+            }
+
+            if (!validated_graph.addAdapter(
+                    adapter.adapter_key, adapter.train, adapter.domain,
+                    adapter.base_model_id, tenant_id_)) {
+                throw std::runtime_error(
+                    "AdapterRepository::setFingerprintGraph: graph rejected a valid persisted adapter");
+            }
+            hydrated_param_bytes += bytes;
+            ++hydrated_adapters;
+        });
 
     if (!graph->replaceTenantEntries(tenant_id_, validated_graph)) {
         throw std::runtime_error(
@@ -634,7 +664,7 @@ void AdapterRepository::setFingerprintGraph(
 
     {
         std::unique_lock stats_lock(stats_mutex_);
-        stats_.total_adapters = persisted.size();
+        stats_.total_adapters = hydrated_adapters;
         stats_.total_param_bytes = hydrated_param_bytes;
     }
 

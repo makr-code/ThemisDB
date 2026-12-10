@@ -1,9 +1,9 @@
 # Distributed Tensor Test Evidence Collection
 
-**Last Updated:** 2026-12-07
+**Last Updated:** 2026-12-10
 **Source level:** Level 1 — module implementation
 **SOT domain:** build-test
-**Canonical references:** `tests/CMakeLists.txt`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_store.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
+**Canonical references:** `src/server/lora_api_handler.cpp`, `src/server/http_server.cpp`, `tests/CMakeLists.txt`, `tests/server/CMakeLists.txt`, `tests/server/test_api_integration.cpp`, `tests/server/test_lora_api_handler_focused.cpp`, `tests/tensor/CMakeLists.txt`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/distributed_tensor/CMakeLists.txt`, `tests/epic3_distributed_tensor/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, `tests/sharding/CMakeLists.txt`, `tests/sharding/test_shard_transfer_store.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`, `benchmarks/CMakeLists.txt`, `benchmarks/epic3_distributed_tensor/CMakeLists.txt`
 **Related:** Issue #7341
 
 <!--
@@ -728,7 +728,8 @@ host-process run.
   fails. Controlled host shutdown requests the worker to stop and joins it
   before ShardRPC/DB shutdown.
 - `startup_projection.h` exposes `refreshStartupProjection()` and the existing
-  concurrent-mutation GoogleTest now invokes it during source mutation.
+  `ShardFragmentGrpc.StartupProjectionUsesAtomicTenantSnapshotDuringMutations`
+  test invokes it during source mutation.
 - Windows Debug `themis_server` rebuilt successfully after the refresh-worker
   changes. A full Linux CMake rebuild of `test_shard_transfer_grpc` was started
   against the mirrored source but exceeded the focused validation timebox and
@@ -739,10 +740,127 @@ host-process run.
   artifact `tspj1-5c75fcc53e276ff8345f939897be4306b4a99345745de291d5f86e7421e9e161`.
   `/health` returned HTTP 200 and ports `61923`/`18770` were owned by the host.
   Stopping the process tree released both listener ports.
-- A repeated Linux refresh test and live mutation during refresh remain open.
-  The existing mTLS fixture client certificate is expired on this date, so an
-  attempted post-refresh gRPC fetch failed certificate verification rather than
-  reaching the RPC.
+- An earlier post-refresh fetch using the expired fixture certificate failed
+  before reaching the RPC; fresh-certificate readback is recorded below.
+- On 2026-12-10, Linux CTest `TensorStartupSnapshotTests` passed 1/1 in
+  58.28 seconds using the matching source mirror
+  `F:\themisdb-wsl-src-20261206`. It overlaps atomic RocksDB source mutations
+  with snapshot loading and `refreshStartupProjection()`, and verifies that
+  each published fragment matches one complete source generation. The separate
+  authenticated HTTP/refresh-helper case is recorded below; it does not exercise
+  the private `main_server` refresh worker.
+- Exact CTest command:
+  `wsl.exe -d Ubuntu -- bash -lc 'THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1 ctest --test-dir /mnt/f/themis-e2e-tensor-modular-20261206 -R "^TensorStartupSnapshotTests$" --output-on-failure'`
+- The current source extends that test with a corrupt tenant record after a
+  successful refresh. It expects snapshot loading to fail, checks the previous
+  fragment and catalog remain unchanged, removes the corrupt record, and
+  retries. This added coverage has not been built or executed; the earlier
+  1/1 result does not cover it. It does not inject a publication-commit failure
+  or exercise the private host worker.
+
+## Bounded tenant snapshot visitor source coverage (2026-12-10)
+
+- Added source regressions in
+  `tests/tensor/test_adapter_repository_snapshot.cpp` for exact and
+  one-over-record/byte limits, elapsed-time rejection, cancellation between
+  callbacks, decoded TTTrain per-record and aggregate limits, and corrupt-record
+  failure without a returned partial set. `tests/storage/test_tensor_train_decomposer.cpp`
+  also checks exact and one-under decoded-size limits. Existing cases continue
+  to cover tenant isolation, reopen, and atomic multi-record replacement.
+- The opt-in host path now streams validated adapter descriptors from one
+  backend snapshot into the fingerprint graph, with configurable record,
+  aggregate-byte, per-record-byte, elapsed-time and decoded-train limits. It
+  passes the worker stop token through snapshot enumeration and checks
+  cancellation before publication. It decodes the borrowed backend value view
+  without an intermediate serialized-vector copy. Graph exact trains are
+  retained once per adapter; allocator overhead, graph-derived memory, and peak
+  RSS are not measured.
+- These new tests and host wiring are source-only under the user's no-build
+  constraint. They have not been compiled or executed; the existing
+  `TensorStartupSnapshotTests` pass does not cover these changes.
+
+## Authenticated HTTP mutation during projection refresh (2026-12-10)
+
+- `AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh`
+  uses the real in-process HTTP server route
+  `PUT /api/v1/llm/lora/adapters/{base_model_id}/tensor` with an `llm`-scoped,
+  tenant-bound token and a test-only policy restricted to the two tensor routes
+  used by the case. No production authorization configuration is changed.
+- A `std::jthread` repeatedly calls the real
+  `detail::refreshStartupProjection()` helper while eight authenticated HTTP
+  PUTs update the peer adapter. The test records mutation/refresh overlap,
+  performs a final refresh, and verifies that the published artifact ID and
+  bytes change and that the persisted peer train contains the final vector.
+- This is in-process route/helper evidence. It does not start the private
+  `main_server` refresh worker or validate host-process startup, shutdown, or
+  networked ShardRPC behavior.
+- Windows Debug modular build command:
+  `ninja -C "F:\CopilotSessionBuilds\ThemisDB\build\windows-debug" -j 8 module_server_test_api_integration_focused`
+  passed.
+- Isolated GoogleTest command:
+  `"F:\CopilotSessionBuilds\ThemisDB\build\windows-debug\bin\tests_by_module\server\Debug\module_server_test_api_integration_focused.exe" --gtest_filter=AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh`
+  passed 1/1 in 31.86 seconds.
+- The registered wrapper command
+  `ctest --test-dir "F:\CopilotSessionBuilds\ThemisDB\build\windows-debug" -R "^test_api_integration_server_FocusedTests$" --no-tests=error --output-on-failure`
+  ran 11 GoogleTests: 10 passed, including this case, and one failed.
+  `IsolatedTransactionApiIntegrationTest.CommitRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress`
+  failed because `persisted_after_pending.has_value()` was false at
+  `tests/server/test_api_integration.cpp:2168`; running that transaction case
+  alone reproduced the same failure. The registered server target is therefore
+  not fully green.
+
+## Authenticated host-process mutation reaches periodic refresh worker (2026-12-10)
+
+- A Windows Debug/degraded-development `themis_server` process used an isolated
+  F:-drive RocksDB fixture, `refresh_interval_ms: 1000`, HTTP listener
+  `127.0.0.1:18786`, and ShardRPC listener `127.0.0.1:61984`.
+- An authenticated tenant-bound
+  `PUT /api/v1/llm/lora/adapters/model-peer/tensor` returned HTTP 200 with
+  `{"adapter_id":"model-peer","domain":"legal","status":"stored","tenant_id":"tenant-live"}`.
+- Before the mutation, the host logged artifact
+  `tspj1-5c75fcc53e276ff8345f939897be4306b4a99345745de291d5f86e7421e9e161`.
+  The next observed periodic refresh after the PUT logged
+  `tspj1-ceeffb0c27fc8a54d9e37b448bf78944d6d5632e036392aa3b4ee29cd539523e`;
+  subsequent refreshes retained the new ID. `/health` returned HTTP 200.
+- This verifies that a persisted HTTP tensor mutation is consumed by the
+  private `main_server` periodic worker in one host process. It is a manual
+  process run, not a registered regression test; no post-mutation gRPC fragment
+  readback was performed. The process was stopped by targeted PID termination,
+  so this run does not add graceful-shutdown evidence. Production-profile
+  behavior and power-loss durability remain unverified.
+- The process, config, fixture database, and logs were isolated under
+  `F:\CopilotSessionBuilds\ThemisDB\tmp\refresh-worker-e2e-20261210-1241`;
+  that temporary directory was removed after capturing these results. The
+  server binary and build tree were under
+  `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug`.
+
+## Post-mutation mTLS catalog and fragment readback (2026-12-10)
+
+- A second isolated Windows Debug/degraded-development host run copied the
+  unchanged adapter seed database to `F:\`, generated a fresh 30-day mTLS
+  fixture, and enabled the 1-second publisher refresh. The client certificate
+  SAN was `spiffe://themisdb.test/principal-live`.
+- Authenticated `PUT /api/v1/llm/lora/adapters/model-peer/tensor` stored the
+  tenant-bound peer tensor and returned HTTP 200. The host started with
+  `tspj1-5c75fcc53e276ff8345f939897be4306b4a99345745de291d5f86e7421e9e161`;
+  the next scheduled refresh published
+  `tspj1-b2e4b63761072105a9cdb869f0c51c70f8b0448f0b3154beb3c4b14a3d5c7c72`.
+  The updated ID appeared in 49 refresh log records, and `/health` remained
+  HTTP 200.
+- A fresh mTLS client found exactly one matching entry through
+  `ListTensorArtifacts`, then fetched the new ID through `FetchTensorFragment`.
+  It verified shard/artifact/correlation identity, zero-based frame sequence,
+  declared total size, one final frame, and the payload digest: 129 bytes,
+  SHA-256
+  `27483d81faabbc2da5dd54b704f3d0740a4db2f9498d069d78b0c9adb7d64ff0`.
+  The client used a 5-second RPC deadline under the configured 10-second
+  maximum; a deadline equal to 10 seconds was rejected by the server's cap.
+- The process was stopped by targeted PID termination and ports `18786` and
+  `61984` were released. This remains a manual Debug/degraded-development
+  process run; it does not establish production-profile or power-loss
+  behavior. The transient run directory was
+  `F:\CopilotSessionBuilds\ThemisDB\tmp\refresh-mtls-readback-20261210-1300`;
+  it was removed after capturing the result.
 
 ## Fresh-certificate live refresh mTLS verification (2026-12-09)
 
@@ -777,7 +895,7 @@ host-process run.
   `C:\Program Files\PowerShell\7\pwsh.dll` not found. This is a validation
   environment issue, not a demonstrated store-test failure.
 
-## Tenant tensor live-mutation API implementation (2026-12-09)
+## Tenant tensor live-mutation API implementation (2026-12-10)
 
 - `LoRAApiHandler` now routes
   `PUT /api/v1/llm/lora/adapters/{base_model_id}/tensor` through an
@@ -787,10 +905,16 @@ host-process run.
   the tenant namespace.
 - Focused tests cover successful tenant/model/domain mutation, missing-tenant
   rejection and malformed-core rejection.
-- Build and test execution remain blocked by repository storage exhaustion:
-  vcpkg restore of `grpc:x64-windows` reported
-  `No space left on device`; the focused CMake target could not be linked and
-  these tests were not executed in this turn.
+- The Windows Debug configuration and artifacts used the F:-based
+  `vscode-windows-debug` configure preset with its MSVC/Windows SDK environment:
+  `cmake --preset vscode-windows-debug` — passed; build tree:
+  `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug`.
+- Focused build:
+  `cmake --build F:\CopilotSessionBuilds\ThemisDB\build\windows-debug --target module_server_test_lora_api_handler_focused_focused --parallel 8`
+  — passed.
+- Focused test:
+  `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug\bin\tests_by_module\server\Debug\module_server_test_lora_api_handler_focused_focused.exe --gtest_filter=LoraApiTrainingTest.TenantTensorMutation*`
+  — 3/3 tests passed in 59 ms.
 
 ## Three-node Raft leader-crash recovery (2026-12-07)
 
@@ -866,13 +990,24 @@ successful CMake regeneration and CTest execution.
 - `python3 tests/test_ai_dev_llm_wiki_sync.py` passed all 3 wiki-sync regression
   tests; these do not test the distributed-tensor module.
 
+## Focused Windows Debug distributed-tensor CTest label (2026-12-10)
+
+- Exact command:
+  `ctest --test-dir "F:\CopilotSessionBuilds\ThemisDB\build\windows-debug" -L distributed_tensor --output-on-failure -j 1 --timeout 60`
+- Result: 17/17 tests passed in 224.44 seconds: three focused module tests
+  and fourteen focused EPIC 3 tests. The last test, `PhaseBEdgeCaseTests`, took
+  148.16 seconds and completed within its test timeout.
+- The command executed the configured Windows Debug CTest label; it did not
+  rebuild targets. This is focused test evidence, not production-profile,
+  benchmark, or soak evidence.
+
 ## Current evidence gaps
 
-- Distributed-tensor module and EPIC 3 suite pass status remains unverified
-  because those suites were not built or run. The focused gRPC executable has
-  the separate Linux runtime evidence recorded above, and its modular Linux
-  CMake target and CTest now pass in the mirrored Debug/diagnostic
-  configuration. The monolithic source-list changes remain unverified.
+- The focused `distributed_tensor` CTest label passed 17/17; broader soak and
+  representative-production coverage remain open. The focused gRPC executable
+  has separate Linux runtime evidence recorded above, and its modular Linux
+  CMake target and CTest pass in the mirrored Debug/diagnostic configuration.
+  The monolithic source-list changes remain unverified.
 - No benchmark was built or run; no representative-hardware measurements or
   production sign-off are recorded here.
 - The configured sources do not, on their own, establish coverage adequacy for

@@ -63,7 +63,15 @@ struct TransactionWALEntry {
           protocol(TransactionProtocol::TWO_PHASE_COMMIT), vote(false) {}
 };
 
-/** @brief Runtime configuration for transaction WAL path, retention and fsync policy. */
+/**
+ * @brief Runtime configuration for transaction WAL ownership and durability.
+ * @note Both modes require snapshot_directory. Dedicated mode requires
+ *       wal_directory. Shared mode requires a caller-owned shared_wal_owner
+ *       plus explicit stream and shard identity, rejects a simultaneous
+ *       wal_directory, and requires sync_on_write to match the owner. The
+ *       registered `themis.transaction/v1` stream validates lifecycle payload
+ *       shape but does not provide canonical 2PC decision-transition validation.
+ */
 struct TransactionWALConfig {
     std::string wal_directory;
     std::string snapshot_directory;
@@ -71,6 +79,16 @@ struct TransactionWALConfig {
     uint64_t snapshot_interval = 1000;        // Snapshot every 1K transactions
     size_t max_snapshots = 10;                // Keep last 10 snapshots
     bool sync_on_write = true;                // fsync after each write
+    /**
+     * @brief Optional caller-owned shared physical WAL owner.
+     * @note The caller retains ownership; all consumers must be released
+     *       before strict owner reopen.
+     */
+    std::shared_ptr<themis::sharding::WALManagerSharedOwner> shared_wal_owner;
+    /** @brief Non-empty stream registered with the transaction codec. */
+    std::string shared_wal_stream_id;
+    /** @brief Non-empty shard identity bound to the registered stream. */
+    std::string shared_wal_shard_id;
 };
 
 /**
@@ -103,7 +121,15 @@ public:
     /** @brief Destroy transaction WAL facade and owned WAL manager. */
     ~TransactionWAL();
 
-    /** @brief Initialize directories and underlying WAL manager instance. */
+    /**
+     * @brief Initialize the configured dedicated or shared WAL consumer.
+     * @return True when initialization and strict replay succeed; false for
+     *         invalid bindings, storage errors, or incomplete replay.
+     * @note Repeated calls are idempotent while the existing recovery replay
+     *       remains complete. Shared mode does not create a second WAL
+     *       directory; the caller retains ownership of the physical owner and
+     *       must release all handles before strict reopen.
+     */
     bool initialize();
 
     /**

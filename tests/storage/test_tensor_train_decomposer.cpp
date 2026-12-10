@@ -41,6 +41,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <span>
 #include <numeric>
 #include <random>
 #include <vector>
@@ -205,6 +206,15 @@ TEST_F(TensorTrainDecomposerTest, TTD09_SerializeDeserializeRoundTrip) {
     EXPECT_EQ(loaded->order(), train.order());
     EXPECT_EQ(loaded->mode_sizes, train.mode_sizes);
     EXPECT_EQ(loaded->cores.size(), train.cores.size());
+    const auto decoded_bytes = train.decodedStorageBytes();
+    ASSERT_TRUE(decoded_bytes);
+    EXPECT_TRUE(TTTrain::deserialize(bytes, *decoded_bytes));
+    const auto span_loaded =
+        TTTrain::deserialize(std::span<const uint8_t>(bytes), *decoded_bytes);
+    ASSERT_TRUE(span_loaded);
+    EXPECT_EQ(span_loaded->cores.front().data, train.cores.front().data);
+    ASSERT_GT(*decoded_bytes, 0U);
+    EXPECT_FALSE(TTTrain::deserialize(bytes, *decoded_bytes - 1));
 }
 
 TEST(TensorTrainDecodeTest, RejectsTruncationTrailingBytesAndForgedLengths) {

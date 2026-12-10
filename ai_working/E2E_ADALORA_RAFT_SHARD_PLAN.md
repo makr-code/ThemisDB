@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-26"
-Last Updated: "2026-12-09"
+Last Updated: "2026-12-10"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,30 @@ Human_Author: "ThemisDB Team"
 # E2E plan: AdaLoRA training → Raft-committed shard distribution → Multi-LoRA serving
 
 Exact model backend not verifiable from final document text alone.
+
+## Execution update (2026-12-10 — model-backed AdaLoRA pipeline)
+
+The local `models/default.gguf` artifact was verified as TinyLlama
+(`general.architecture=llama`, 637,699,456 bytes; SHA-256
+`2AF3B81862C6BE03C769683AF18EFDADB2C33F60FF32AB6F83E42C043D6C7816`).
+With `THEMIS_TEST_MODEL_PATH` explicitly set to that file, the registered
+Windows Debug CTest `adalora_training_pipeline` passed 1/1 in 237.93 seconds
+from the F:-backed build tree. Its seven registered cases include real
+model-backed weighted-provider training, checkpoint-layout validation and
+warm start, AQL training plus resume, base-model identity rejection, and
+read-only docs.db training. `TEMP` and `TMP` were set to the F: test temp path.
+
+This verifies the local CPU `output.weight` training path through AQL and
+docs.db providers and its GGUF/checkpoint outputs. It does not measure held-out
+quality, integrate the pipeline with `ILoRATrainingBackend`, or establish
+signed admission, Raft publication, replica reconciliation, or serving
+activation. The backend/artifact contract blocker in WP-T2 remains open.
+
+The read-only Developer Wiki scan found no validation findings, but its
+compiled module index still has no curated training/AdaLoRA page. Wiki
+generation was not applied because the generated Wiki artifacts already have
+uncommitted worktree changes; preserving those edits takes precedence over
+regenerating them in this task.
 
 ## Execution update (2026-12-09 — CAS and AdaLoRA edge verification)
 
@@ -161,6 +185,224 @@ zero free space. This leaves the CMake fix unverified; it must not be reported
 as a passing TT test fix until reconfigure/link and `--gtest_list_tests`
 confirm five registered cases.
 
+## Execution update (2026-12-10 — TT bridge test-gap resolved)
+
+The AdaLoRA TT bridge target now registers and runs five GTests. The target
+CMake link set removes GMock for this no-Mock test, and GTest dependencies were
+restored in the Windows manifest build. The rebuilt executable lists exactly:
+
+- `ExportPreservesEffectiveScalingAndUpdate`
+- `ExportRoundTripPreservesLearnedLambdaAndNonPrefixMask`
+- `NonOrthogonalExportIsNotMarkedValidated`
+- `FalseOrthogonalityClaimIsRejected`
+- `StoreRequiresEngineAndReloadsFromStorage`
+
+The direct executable passed 5/5. The registered CTest
+`test_adalora_tt_bridge_hardening_training_FocusedTests` passed 1/1 in
+0.13 seconds.
+
+A real TT roundtrip sign defect was also fixed in
+`src/training/adalora_tt_bridge.cpp`: G0/G1 sign normalization previously
+flipped the two folded LoRA factors independently. B/A factors now preserve
+their paired product signs during TT export/import. This closes the local
+TT export/import roundtrip evidence; it does not add a differentiable training
+loop, llama.cpp training backend, production serving mapping or Raft
+distribution.
+
+## Execution update (2026-12-10 — isolated llama.cpp training stub removed)
+
+`include/llm/llamacpp_training_backend.h` and
+`src/llm/llamacpp_training_backend.cpp` were removed. Repository-wide source
+search found no call site or CMake consumer for either type; the `.cpp` was a
+23-line constructor-only stub with a mismatched namespace/type name and was
+not an `ILoRATrainingBackend` implementation.
+
+The active training contract remains
+`llm/lora_framework/lora_training_backend.h` plus
+`PeftSubprocessTrainingBackend`. The PEFT subprocess focused CTest passed
+1/1 in 4.71 seconds. This proves the real subprocess backend suite and host
+wiring context, not model-backed held-out quality or Raft/serving publication.
+
+## Execution update (2026-12-10 — AdaLoRA training pipeline gate)
+
+The AdaLoRA training pipeline executable was built and registered with seven
+cases. In the initial invocation, `THEMIS_TEST_MODEL_PATH` was unset, so the
+two provider-only/invalid-record cases ran while the five model-backed cases
+skipped. The `.vscode` setting pointed to `models/default.gguf`, but that
+artifact had not yet been verified at the time.
+
+The registered CTest `adalora_training_pipeline` passed 1/1 in 1.57 seconds.
+That initial result proved target registration and provider fail-closed cases
+only; the model-backed rerun and its limitations are recorded in the newer
+execution update above.
+
+## Execution update (2026-12-10 — native AdaLoRA checkpoint recovery)
+
+The native AdaLoRA checkpoint and recovery evidence is now broader:
+
+- `ada_lora_adapter`: passed 1/1.
+- `test_checkpoint_recovery_training_FocusedTests`: passed 1/1.
+- `test_checkpoint_resume_stress_training_FocusedTests`: passed 1/1.
+- `test_training_failsafe_edge_cases_focused_training_FocusedTests`: passed 1/1.
+
+The native adapter implementation uses bounded binary checkpoint parsing,
+FNV checksum validation, supported-version rejection and all-or-nothing
+replacement of in-memory state on load. Existing tests cover round-trip,
+corrupt/truncated input, duplicate names, invalid dimensions, schedule state
+and large configuration values.
+
+This does not close the roadmap's full recovery gate. Payload-to-manifest
+binding, interrupted last-known-good replacement, stale/mismatched manifests,
+all-candidates-invalid outcomes and exact dataset/model/config/epoch
+reconstruction remain open; no migration/compatibility fallback was added.
+
+## Execution update (2026-12-10 — artifact signing and provenance gate)
+
+The local signed-adapter gates passed 5/5 CTest suites:
+
+- `test_adapter_signing_focused_core_FocusedTests`
+- `test_adapter_signed_portable_preparation_LlmFocusedTests`
+- `test_lora_training_snapshot_provenance_LlmFocusedTests`
+- `test_training_portable_binding_LlmFocusedTests`
+- `test_keyprovider_signing_SecurityFocusedTests`
+
+The suites cover Ed25519 metadata and GGUF binding verification, unsigned and
+unknown-key rejection, signed tensor-data binding, tampered metadata, missing
+and malformed files, snapshot tampering, truncated GGUF and KeyProvider-backed
+signing. They prove local cryptographic verification and fail-closed behavior.
+
+They do not establish production key custody/rotation authority, an approved
+caller/policy context for DB reads, Raft publication authority or serving
+admission. Those remain separate P0/P1 gates; no unsigned serving path or
+trust-on-first-use fallback was introduced.
+
+## Phase-A-ADR review update (2026-12-10)
+
+The proposed ADR remains `draft` / `PROPOSED / UNAPPROVED`; no status or
+authority contract was changed. Source and test evidence now establish a
+partial local foundation only:
+
+- `RaftShardManager::GenesisManifest` validates version, exact group ID,
+  canonical unique voter order and Ed25519 signature binding.
+- `initializeShard()` requires a per-group journal resolver when genesis
+  validation is configured and fails when no external one-shot bootstrap
+  permission is consumable for a new journal.
+- Consumed journal permissions are not refunded or recreated after journal loss;
+  later startup requires external reauthorization.
+- Existing signed wrong-key, missing-manifest, wrong-group, duplicate-voter,
+  noncanonical-voter, oversized-ID and journal-reuse cases fail closed.
+- Isolated GenesisSignatureTest coverage passed 9/9.
+- The full Raft DB state-machine CTest passed 102/103; the sole failure
+  `CommittedPutReplacesMalformedEntityValue` is a separate MVCC corruption
+  case and was not changed during this ADR review.
+
+These results do not close the ADR. Missing Phase-A evidence includes:
+
+- a complete durable provisioning record for
+  `(raft_group_id, node_id, group_generation, trust_policy, DB generation,
+  complete roots)`;
+- authenticated certificate-to-node/SAN binding and revocation handling;
+- cluster-wide or process-crossing storage-root/volume alias exclusivity;
+- approved genesis/dissolution/identity namespace and anti-rollback policy;
+- an accepted durability boundary for the provisioning record and journal;
+- multi-process/multi-host genesis, replay, TOCTOU and crash proof.
+
+## Phase-B/C membership review update (2026-12-10)
+
+The Raft membership helper and runtime adapter are fail-closed:
+
+- `RaftConfiguration::applyConfiguration()` supports only stable→joint→stable
+  local transitions and idempotent replay; it is not connected to committed
+  log or snapshot apply.
+- `RaftConsensusAdapter::addNode()` and `removeNode()` return false.
+- `RaftConsensusAdapter::propose()` rejects `CONFIG_JOINT` and `CONFIG_NEW`.
+- `RaftState::setClusterMembers()` throws because direct voter replacement
+  is unavailable without replicated durable reconfiguration.
+- No `PeerAdmissionDescriptorTests` or
+  `RaftMembershipCommittedConfigTests` implementation was found.
+- No learner snapshot/log catch-up, persistent configuration epoch, joint
+  commit boundary, revocation fencing or new-node pre-vote barrier is wired.
+
+Focused evidence passed 3/3:
+
+- `RaftConsensusAdapterFocusedTests`
+- `RaftConsensusFocusedTests`
+- `RaftConfigurationFocusedTests`
+
+These tests prove local fail-closed and stable/joint configuration helpers.
+They do not prove authenticated peer admission or committed membership and
+must not be used to authorize AdaLoRA transfer or serving activation.
+
+## Phase-D storage/ownership review update (2026-12-10)
+
+Local Phase-D evidence passed:
+
+- `WALProcessOwnershipTests`: passed 1/1.
+- `RocksDBProcessOwnershipTests`: passed 1/1.
+- `RaftDbStateMachineTests`: 102/103; the sole failure
+  `CommittedPutReplacesMalformedEntityValue` is a separate MVCC corruption
+  case outside the ownership/recovery boundary.
+
+The manager and tests cover process-local per-group journal reservation,
+reuse rejection, distinct database/DB-generation guards and restart replay.
+In-process ownership guards reject the same RocksDBWrapper instance,
+normalized database path or reused DB generation across active Raft groups.
+
+Phase D remains open for the ADR-required evidence:
+
+- real cross-process and cross-host root/volume alias/clone detection;
+- shared or nested writable-volume rejection beyond process-local guards;
+- coordinated DB, Raft snapshot, journal and 2PC snapshot activation;
+- readiness gates for committed replay and mixed-state recovery;
+- identical DB/index contents and watermark convergence across replicas;
+- mismatch and wrong-generation rejection at process/host boundaries.
+
+## Phase-F release-slice review update (2026-12-10)
+
+There is no registered `DynamicRaftMirrorE2ETests` target and no
+`lora_e2e_train_distribute_serve_gated` or 3-node LoRA script in the current
+Windows build. Phase F is therefore not claimed closed.
+
+Available neighboring evidence passed:
+
+- `DIS10ConcurrentSerializabilityTests`: passed 1/1.
+- It registers two cases: opposing conflict-order rejection and concurrent
+  conflicting transactions with a serial history.
+- The target required a clean rebuild; its earlier on-demand artifact was
+  malformed and has now been replaced by a valid PE executable.
+
+Phase F remains open for at least:
+
+- three independent processes with separate local data roots;
+- dynamic registration/removal and learner catch-up;
+- leader loss, partition, quorum loss and revocation under fault injection;
+- multiple Raft groups and multi-group 2PC recovery;
+- MIRROR-convergence evidence and performance/latency measurements.
+## Phase-E epoch/2PC recovery update (2026-12-10)
+
+Five existing 2PC/epoch/fencing suites pass, and the 17-test transaction
+process-crash suite now passes 17/17 after two Helper-WAL fixes:
+
+- Missing helper WAL is a clean `absent` initial state, not unreadable/corrupt
+  state.
+- A reused transaction ID may begin a new incarnation after a completed one;
+  prune removes completed-incarnation records and retains the latest in-flight
+  incarnation.
+
+Verified suites:
+
+- `TwoPhaseCommitFocusedTests`
+- `TwoPhaseCommitParticipantWalTests`
+- `EpochFencingFocusedTests`
+- `TransactionDistributed2PCFocusedTests`
+- `TransactionProcessCrashRecoveryTests`
+- `test_transaction_distributed_2pc_transaction_AutoFocusedTests`
+
+This strengthens PREPARED/IN_DOUBT, participant-WAL, lost-acknowledgement,
+coordinator restart and process-crash decision recovery evidence. It does not
+yet prove a dynamic Raft configuration epoch pins participant decisions across
+membership reconfiguration: `DynamicGroup2PCCrashRecoveryTests` remain absent
+or open, and no timeout/absence decision may be inferred as commit or abort.
 
 ## Execution update (2026-12-08 — manifest group identity check)
 

@@ -250,6 +250,8 @@ CrossShardTransactionCoordinator::CrossShardTransactionCoordinator(
     }
     canonical_2pc_config.in_process_response_handler =
         config_.in_process_rpc_response_handler;
+    canonical_2pc_config.shared_wal_owner = config_.shared_wal_owner;
+    canonical_2pc_config.shared_wal_stream_id = config_.shared_wal_stream_id;
     canonical_2pc_config.commit_timestamp_provider = [this](const std::string& id)
         -> std::optional<int64_t> {
         CrossShardTransaction snapshot;
@@ -287,7 +289,8 @@ CrossShardTransactionCoordinator::CrossShardTransactionCoordinator(
         rpc.timeout_ms = static_cast<int>(config_.prepare_timeout.count());
         return rpc;
     };
-    if (config_.enable_persistence && !config_.data_dir.empty()) {
+    if (!config_.shared_wal_owner &&
+        config_.enable_persistence && !config_.data_dir.empty()) {
         canonical_2pc_config.wal_directory =
             config_.data_dir + "/2pc-coordinator-wal";
     }

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-10"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -77,9 +77,25 @@ Related milestone: DOC-WEEKLY-2026-W49
   pairs from one point-in-time view in ascending key order. The RocksDB backend
   uses a RocksDB snapshot and the in-memory backend copies under its mutex;
   unsupported backends fail closed rather than emulating the operation with
-  separate key and value reads. The new virtual method has a fail-closed
-  default for source compatibility, but changes the interface vtable: binary
-  consumers and custom backend implementations must be rebuilt together.
+  separate key and value reads. This materialized API remains unbounded for
+  direct callers.
+- `TTTrain::deserialize(bytes, max_decoded_bytes)` checks the logical
+  `TTTrain` object and active vector-element footprint before resizing each
+  vector. Its `std::span<const uint8_t>` overload accepts a snapshot record
+  view directly, avoiding an intermediate serialized-vector copy. The matching
+  `decodedStorageBytes()` query uses the same accounting. Allocator overhead
+  and spare vector capacity are excluded, so this is not an RSS limit. The
+  original vector overload remains available for existing callers; snapshot
+  loading uses the bounded span overload.
+- `ITensorStorageBackend::visitPrefixSnapshot()` provides the bounded streaming
+  alternative used by tenant adapter startup publication. It preserves one
+  atomic view, invokes a callback with views valid only during that call, and
+  enforces record, aggregate key-plus-value byte, per-record byte, elapsed-time
+  and cooperative cancellation limits. Custom backends must implement this
+  method to use bounded adapter snapshot enumeration; it intentionally does not
+  wrap the unbounded vector-returning API as a fallback. Both APIs add virtual
+  slots to the backend interface; custom implementations and binary consumers
+  must be rebuilt together.
 - `HistoryManager` writes immutable `hist:<base_key>\0<8-byte-HLC>` records only when called with an active transaction. It is not the same version store as `MVCCStore`, whose keys omit the `hist:` prefix; configuring one does not populate the other's reads. TransactionManager history is optional and currently has no production binding, as tracked in the [transaction roadmap](../transaction/ROADMAP.md). `getAtTimestamp()` currently collapses iterator-creation failure to `nullopt` and does not check iterator status after seeking; `listVersions()` ignores the log-only `scanPrefix()` outcome and silently omits records that fail deserialization. These APIs cannot yet distinguish absent history from backend or record-integrity failures; see the [storage roadmap](ROADMAP.md).
 - `ConflictManager` stores `conflict:` records and `conflictset:` groupings separately from version history. Its `storeConflict()` and `storeConflictSet()` currently ignore the boolean result from `RocksDBWrapper::put()` and return generated IDs even on write failure; getters and list methods also collapse or omit backend/deserialization failures. `listConflicts()` and `listConflictSets()` are O(N) full-prefix scans without pagination. Transaction commit currently treats a non-empty set ID as evidence that diagnostics were persisted. These error and partial-persistence contracts are tracked in the [transaction roadmap](../transaction/ROADMAP.md) and storage failure-identity task in the [storage roadmap](ROADMAP.md).
 - `MVCCStore::scanBaseKeysWithPrefix()` returns a checked result and delivers

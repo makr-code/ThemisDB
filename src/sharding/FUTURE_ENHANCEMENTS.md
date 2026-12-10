@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-05
+Last Updated: 2026-12-10
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -183,11 +183,13 @@ This last-entry check does not prove complete DB/history consistency.
 it atomically stages multiple PUT/DELETE operations, a durable coordinator/
 transaction receipt, and the Raft DB watermark. Identical canonical payloads
 at later committed indices skip DB/index mutation while advancing the watermark;
-timestamp or payload conflicts fail closed. The positive timestamp is only a
-receipt/identity component and is not currently enforced as an entity MVCC/HLC
-version. Windows Release strict `RaftDbStateMachineTests` passed on 2026-12-05
-in 43.23 seconds with reopen, rollback, retry and conflict coverage. This is
-not participant wiring or an E2E 2PC result.
+timestamp or payload conflicts fail closed. The positive timestamp is converted
+to HLC and written as an identity-bearing primary MVCC-v2 version or tombstone
+in the same transaction. This is not complete MVCC history: secondary-index
+history and timestamp-bounded reads remain unimplemented, and this batch does
+not establish participant wiring or an E2E 2PC result. Windows Release strict
+`RaftDbStateMachineTests` passed on 2026-12-05 in 43.23 seconds with reopen,
+rollback, retry and conflict coverage.
 Next gates remain Participant/server command production, multi-process
 Raft/RocksDB crash proof, coordinated receipt/watermark snapshot boundaries,
 and cross-platform/repeated evidence.
@@ -288,9 +290,12 @@ payload/state validation remain required, and complete physical isolation must
 not be claimed. Old-binary type-9 replay remains untested. Rollback requires
 external offline fencing, WAL quarantine and reconciliation before an older
 process may start.
-Production still requires a durable participant apply implementation and a
-mapping to the storage engine's MVCC/HLC timestamp domain. Decision, coordinator, participant and global
-transaction WAL decoders now reject present malformed or out-of-range timestamps.
+The local 2PC batch foundation maps the authoritative timestamp into primary
+MVCC-v2, but no production participant apply bridge is wired. Production still
+requires durable participant apply wiring and a complete timestamp-domain
+contract for every write path, secondary-index history and snapshots. Decision,
+coordinator, participant and global transaction WAL decoders now reject present
+malformed or out-of-range timestamps.
 Unified recovery reporting records exceptions from coordinator metadata,
 snapshots, or recovery and reports not ready; its `*_known` flags distinguish
 partial count sums from complete totals. Callers must enforce that result as a

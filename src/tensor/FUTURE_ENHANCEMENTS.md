@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-10"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -52,6 +52,14 @@ are planned work, not implemented runtime behavior.
   production implementations. Ratio estimates alone are not implementation or
   benchmark evidence.
 - tighten parity between index routing and bridge diagnostics.
+- Bound tenant-wide startup adapter enumeration with a single-snapshot visitor,
+  configured record/serialized-byte/time limits, pre-allocation aggregate and
+  per-record decoded-train budgets, and cooperative cancellation; focused tests
+  remain unvalidated and peak RSS is unmeasured.
+- Hydrate `AdapterRepository::setFingerprintGraph()` from the same bounded
+  atomic visitor, streaming each validated train into its staging graph instead
+  of using separate list/get reads or a complete intermediate train vector;
+  default limits apply and the focused regression remains unvalidated.
 - standardize incident taxonomy for fingerprint and replay-adjacent classes.
 - expand resilience tests for prolonged concurrent tensor graph workloads.
 - broaden benchmark depth for tensor graph and dedup scenarios.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-08"
-Last Updated: "2026-12-09"
+Last Updated: "2026-12-10"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,28 +26,67 @@ Acceptance:
   recover the coordinator's durable COMMIT and redeliver the exact timestamp.
 - Verify one participant COMMIT intent and terminal COMMIT, no ABORT, one
   coordinator decision/completion, and unchanged original receipt identity.
+- Also crash after the participant's durable `COMMIT_TX` but before the RPC
+  response. Recovery must complete the coordinator decision without appending
+  another participant COMMIT or changing the DB watermark, receipt, entity, or
+  MVCC version.
+- Pause the test-injected RocksDB database-WAL `Sync`/`Fsync` at the transaction
+  publication boundary, before forwarding to the underlying file, then SIGKILL
+  the participant. On reopen, receipt, entity, MVCC version and watermark must
+  all be the complete old state or the complete new state; redriving the
+  coordinator COMMIT must finish recovery. This proves process-crash atomicity
+  only, not host/power-loss durability.
 - Register a focused Linux CTest and record exact build/test evidence.
 
 ## Execution status
 
-The Linux process-recovery test and focused CTest registration are drafted in
-`tests/sharding/test_dis10_real_transport_process_recovery.cpp` and
-`tests/sharding/CMakeLists.txt`. They are not accepted as complete yet. WSL2
-with CMake, Ninja, and GCC is available, but no existing Linux CMake build was
-found in the repository. CMake Tools indicates the current configuration is
-`benchmarks`; its target listing does not include this Linux-only target. The
-earlier Windows Debug analytics-test build is no longer active.
-`CMakePresets.json` now provides the isolated Linux preset
-`community-debug-grpc-tests`, with tests and gRPC enabled, benchmarks disabled,
-and build output under `build-community-debug-grpc-tests`. Its build preset
-targets `test_dis10_real_transport_process_recovery`; its test preset selects
-only `TwoPhaseCommitParticipantRaftDbCrashRecoveryTests`. Run the workflow in a
-dedicated Linux/WSL CMake Tools configuration, then fix any failures and record
-exact build/test results before updating the module roadmap.
+The Linux process-recovery tests and focused CTest registration are implemented
+in `tests/sharding/test_dis10_real_transport_process_recovery.cpp` and
+`tests/sharding/CMakeLists.txt`. They cover three boundaries: interruption
+before the participant's terminal `COMMIT_TX` after a complete DB apply,
+interruption after participant `COMMIT_TX` but before the RPC response, and
+SIGKILL while RocksDB is at the DB-WAL synchronous publication call. The first
+and third recoveries may replay the committed Raft DB command and advance the
+watermark; the post-WAL lost-response case reuses the durable participant
+decision without another participant COMMIT or DB apply.
+
+`CMakePresets.json` provides the portable Linux preset
+`community-debug-grpc-tests`. The ignored, workstation-local
+`CMakeUserPresets.json` adds `community-debug-grpc-tests-fdrive`, routing the
+build tree to `/mnt/f/ThemisDB/build-community-debug-grpc-tests` under WSL;
+existing C:-drive build trees were left untouched. On 2026-12-10, CMake
+regeneration took 712.4 seconds and the target build completed (845/845
+actions) with
+`cmake --build --preset community-debug-grpc-tests-fdrive --target test_dis10_real_transport_process_recovery --parallel 8`.
+After adding the storage-publication case, CMake regeneration completed but the
+full target build stopped in unrelated `llama.cpp` Unity translation units
+(`qwen3-5.cpp`/`qwen3-5moe.cpp`). The changed test source was compiled using its
+generated `compile_commands.json` entry and linked using the generated Ninja
+link command against the existing F:-drive libraries. The registered command
+`ctest --preset community-debug-grpc-tests-fdrive --output-on-failure` passed
+(1/1 CTest, all three GTest cases, 32.46 seconds). The two pre-existing crash
+cases also passed together directly (2/2, 51.19 seconds); the new publication
+case passed directly and in three consecutive GTest repetitions. A prior full
+CTest attempt failed during participant startup and exposed an incorrect
+watermark expectation; after correcting the test to allow only complete old or
+new transactional states, the registered CTest and repeat run passed. The
+coordinator marker is observed through synchronized in-process state, avoiding
+a competing exclusive WAL lock. These are controlled process-crash results,
+not power-loss or overall production-readiness evidence.
+
+The source review also resolved a documentation conflict: the batch apply code
+converts the authoritative timestamp to HLC for primary MVCC-v2 versions and
+tombstones, while secondary-index history, timestamp-bounded reads and
+production participant apply wiring remain incomplete. The module
+`FUTURE_ENHANCEMENTS.md` now states that partial boundary explicitly.
 
 ## Remaining gates and sequencing
 
-1. DB-apply/receipt interruption and idempotent retry boundaries.
+1. Revalidate storage-level DB-apply/receipt interruption under supported
+   filesystems and process-crash configurations. The current test interrupts
+   before RocksDB's database-WAL sync delegates to its underlying file; it
+   verifies process-crash transaction atomicity only. Host reset, power loss,
+   OS page-cache loss and filesystem/device durability remain unproven.
 2. Coordinated DB/Raft/2PC snapshot activation and crash-atomic recovery.
    - Acceptance: one staged recovery set must contain application DB/index
      state, DB watermark/generation, Raft snapshot/log anchor, 2PC decision

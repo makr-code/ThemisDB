@@ -301,6 +301,12 @@ include(cmake/EditionMatrix.cmake)
 # 8. vcpkg Configuration (binary cache, feature dependencies)
 include(cmake/VcpkgConfiguration.cmake)
 
+if(DEFINED VCPKG_INSTALLED_DIR AND NOT "${VCPKG_INSTALLED_DIR}" STREQUAL "")
+    set(_THEMIS_VCPKG_INSTALLED_DIR "${VCPKG_INSTALLED_DIR}")
+else()
+    set(_THEMIS_VCPKG_INSTALLED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg_installed")
+endif()
+
 option(THEMIS_REQUIRE_SHARD_GRPC
     "Fail configuration unless the real shard gRPC transport can be built"
     OFF)
@@ -309,14 +315,17 @@ option(THEMIS_REQUIRE_SHARD_GRPC
 # propagate umbrella include paths reliably. This path is consumed by target-
 # scoped include declarations in module/core targets.
 set(THEMIS_VCPKG_INCLUDE_FALLBACK_DIR "" CACHE INTERNAL "vcpkg fallback include directory")
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/installed/${VCPKG_TARGET_TRIPLET}/include")
+if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET AND
+   EXISTS "${_THEMIS_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
+    set(THEMIS_VCPKG_INCLUDE_FALLBACK_DIR "${_THEMIS_VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
+elseif(NOT DEFINED VCPKG_INSTALLED_DIR AND NOT CMAKE_SYSTEM_NAME STREQUAL "Windows" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/installed/${VCPKG_TARGET_TRIPLET}/include")
     set(THEMIS_VCPKG_INCLUDE_FALLBACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/installed/${VCPKG_TARGET_TRIPLET}/include")
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/installed/${VCPKG_TARGET_TRIPLET}/include")
+elseif(NOT DEFINED VCPKG_INSTALLED_DIR AND CMAKE_SYSTEM_NAME STREQUAL "Windows" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/installed/${VCPKG_TARGET_TRIPLET}/include")
     set(THEMIS_VCPKG_INCLUDE_FALLBACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/installed/${VCPKG_TARGET_TRIPLET}/include")
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/installed/x64-windows/include")
+elseif(NOT DEFINED VCPKG_INSTALLED_DIR AND CMAKE_SYSTEM_NAME STREQUAL "Windows" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/installed/x64-windows/include")
     set(THEMIS_VCPKG_INCLUDE_FALLBACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/installed/x64-windows/include")
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg_installed/x64-windows/include")
-    set(THEMIS_VCPKG_INCLUDE_FALLBACK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/vcpkg_installed/x64-windows/include")
+elseif(NOT DEFINED VCPKG_INSTALLED_DIR AND CMAKE_SYSTEM_NAME STREQUAL "Windows" AND EXISTS "${_THEMIS_VCPKG_INSTALLED_DIR}/x64-windows/include")
+    set(THEMIS_VCPKG_INCLUDE_FALLBACK_DIR "${_THEMIS_VCPKG_INSTALLED_DIR}/x64-windows/include")
 endif()
 if(THEMIS_VCPKG_INCLUDE_FALLBACK_DIR)
     message(STATUS "Using target-scoped vcpkg fallback include directory: ${THEMIS_VCPKG_INCLUDE_FALLBACK_DIR}")

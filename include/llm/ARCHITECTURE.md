@@ -148,7 +148,6 @@ For runtime composition — inference engine internals, LoRA hot-swap, paged-all
 
 | Header | Public Type | Purpose |
 |--------|------------|---------|
-| `llamacpp_training_backend.h` | `LlamaCppTrainingBackend` | llama.cpp training backend integration |
 | `inline_training_engine.h` | `InlineTrainingEngine` | In-process fine-tuning alongside inference |
 | `distributed_training_coordinator.h` | `DistributedTrainingCoordinator` | Distributed training coordination |
 | `training_data_iterator.h` | `TrainingDataIterator` | Iterator over training data batches |

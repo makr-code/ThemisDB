@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-10"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -204,25 +204,37 @@ Contract notes:
   malformed payloads and tenant mismatches fail without writing. Exceptions
   from serialization, backend, or graph operations propagate; an incomplete
   graph-update rollback reports `std::runtime_error`.
-- `setFingerprintGraph()` rebuilds the tenant's graph entries from persisted
-  adapters by staging and atomically replacing only that tenant's graph
-  entries. Corrupt records or key collisions fail without partially changing
-  the graph. A failed graph update after `store()` rolls the backend record
-  back; if that rollback fails, the method throws. The backend and graph still
-  do not share a cross-component transaction.
+- `setFingerprintGraph()` rebuilds the tenant's graph entries from one bounded,
+  atomic backend snapshot using default `AdapterSnapshotLimits`; hydration
+  streams each validated descriptor into a staging graph and does not fall
+  back to separate list/get calls. A backend without bounded snapshot support,
+  a resource-limit failure, corrupt records, or key collisions fail without
+  partially changing shared graph entries. A failed graph update after
+  `store()` rolls the backend record back; if that rollback fails, the method
+  throws. The backend and graph still do not share a cross-component
+  transaction.
 - `setAnnFrontdoor()` may run concurrently with repository reads and writes;
   operations take a shared pointer snapshot under the repository graph lock.
-- `loadAdaptersSnapshot()` reads all tenant adapter keys and bytes from one
-  backend point-in-time view, then validates and decodes the complete set.
-  Unsupported atomic snapshots, malformed keys, empty records, and invalid
-  tensor trains fail the call without returning partial results. The snapshot
-  is not a backend revision identifier; `source_snapshot_id` remains an
-  operator-supplied label.
-- The current snapshot read materializes all serialized records and all
-  decoded adapter trains before returning. It has no record/byte limit or
-  cancellation contract, so memory use grows with the complete tenant
-  population. The opt-in startup tensor-projection publisher currently calls
-  it; its `top_k` bound limits published candidates, not records read.
+- `forEachAdapterSnapshot()` visits validated tenant adapter records from one
+  backend point-in-time view. `AdapterSnapshotLimits` caps record count,
+  aggregate key-plus-value bytes, per-record bytes, and elapsed time, and
+  supports cooperative cancellation between records. Its decoded-byte limits
+  cap aggregate and per-record logical TTTrain storage before vector
+  allocations; they exclude allocator overhead, spare vector capacity, and
+  derived fingerprint-graph memory. It does not use a list/get fallback. The
+  callback receives one decoded descriptor at a time; it may have consumed
+  earlier records if a later record fails.
+- `loadAdaptersSnapshot()` remains a collecting convenience API with default
+  limits of 10,000 records, 256 MiB serialized aggregate bytes, 32 MiB
+  serialized per record, 30 seconds, 512 MiB aggregate logical train bytes, and
+  64 MiB logical train bytes per record. These deterministic train-size budgets
+  are not an RSS ceiling. It retains the complete decoded result, so callers
+  handling large populations should use the visitor. The startup tensor
+  publisher streams records into its local fingerprint graph rather than
+  retaining a complete serialized snapshot plus a decoded descriptor vector.
+  The snapshot visitor decodes its borrowed record view directly, without an
+  intermediate serialized-vector copy. Its source ID remains an
+  operator-supplied label, not a backend revision.
 - missing or malformed adapter state is treated as a fail-safe condition
 
 ### `TensorMidLayer`

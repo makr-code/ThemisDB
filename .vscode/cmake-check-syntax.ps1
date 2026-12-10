@@ -4,13 +4,29 @@
 $ErrorActionPreference = [System.Management.Automation.ActionPreference]::Continue
 $PSNativeCommandUseErrorActionPreference = $false
 
-# Check for compile_commands.json
-$dbPath = "build-msvc-windows-debug/compile_commands.json"
+$configurePreset = "vscode-windows-debug-isolated"
+$userPresetsPath = Join-Path $PSScriptRoot "..\CMakeUserPresets.json"
+if (-not (Test-Path $userPresetsPath) -or
+    -not ((Get-Content $userPresetsPath -Raw | ConvertFrom-Json).configurePresets.name -contains $configurePreset)) {
+    $configurePreset = "windows-debug"
+}
+$buildDir = & (Join-Path $PSScriptRoot "Get-CMakePresetBinaryDirectory.ps1") `
+    -PresetName $configurePreset `
+    -FallbackPresetName "windows-debug"
+if (-not $buildDir) {
+    exit 1
+}
+
+$dbPath = Join-Path $buildDir "compile_commands.json"
 if (-not (Test-Path $dbPath)) {
     Write-Host "Attempting CMake configuration with compile_commands.json export..."
-    & cmake --preset windows-release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON 2>&1 | Select-Object -Last 20
+    & cmake --preset $configurePreset -DCMAKE_EXPORT_COMPILE_COMMANDS=ON 2>&1 | Select-Object -Last 20
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "CMake configure failed with exit code $LASTEXITCODE."
+        exit $LASTEXITCODE
+    }
     if (-not (Test-Path $dbPath)) {
-        Write-Error "compile_commands.json not found after configure. Please run: cmake --preset windows-release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
+        Write-Error "compile_commands.json not found after configure. Please run: cmake --preset $configurePreset -DCMAKE_EXPORT_COMPILE_COMMANDS=ON"
         exit 1
     }
 }
@@ -63,7 +79,7 @@ foreach ($f in $files) {
     Write-Host "[$('{0:0000}' -f $checkedFiles)] $relPath" -ForegroundColor Cyan
     
     # Run clang-tidy with quiet output
-    $output = & $clangTidy $f.FullName -p build-msvc-windows-debug --header-filter="^(src|include)/" --quiet 2>&1
+    $output = & $clangTidy $f.FullName -p $buildDir --header-filter="^(src|include)/" --quiet 2>&1
     
     # Parse output for errors and warnings
     $fileErrors = @()

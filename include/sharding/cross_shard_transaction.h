@@ -165,7 +165,21 @@ struct CrossShardTransaction {
 };
 
 /**
- * @brief Configuration for cross-shard transactions
+ * @brief Configuration for cross-shard transaction lifecycle and persistence.
+ * @note Canonical 2PC durability uses either enable_persistence with a
+ *       non-empty data_dir or the complete shared-WAL owner and stream
+ *       binding. When enable_persistence is true, data_dir remains required
+ *       for separate facade persistence even if a shared owner supplies 2PC
+ *       durability. With the flag disabled, a valid shared binding can supply
+ *       2PC durability without those separate facilities.
+ * @note In shared mode, the registered stream shard identity must equal
+ *       coordinator_id. The facade retains a shared owner reference; strict
+ *       reopen requires destroying the facade and releasing other owner
+ *       references. Shared mode does not migrate the separate facade
+ *       transaction WAL or snapshots and does not imply quorum or database
+ *       apply.
+ * @throws std::invalid_argument from coordinator construction when shared-WAL
+ *         owner/stream settings are incomplete or inconsistent.
  */
 struct CrossShardTransactionConfig {
     struct PolledWaitForEdge {
@@ -208,8 +222,12 @@ struct CrossShardTransactionConfig {
     std::string transaction_log_path = "/var/lib/themisdb/transaction_log.jsonl"; ///< Absolute transaction log path.
     
     // Persistence settings (Phase 2.3.3 - Transaction Durability)
-    bool enable_persistence = false; ///< Enable persistence; required for 2PC writes and non-2PC WAL backends.
-    std::string data_dir;            ///< Base directory; canonical 2PC WAL uses the 2pc-coordinator-wal subdirectory.
+    /// Enable facade WAL/snapshots and the dedicated canonical 2PC WAL.
+    /// A shared owner can supply canonical 2PC durability independently.
+    bool enable_persistence = false;
+    /// Base directory for facade WAL/snapshots and the dedicated 2PC WAL
+    /// when shared_wal_owner is absent.
+    std::string data_dir;
     uint64_t snapshot_interval = 1000; ///< Snapshot cadence in operation count.
     size_t max_snapshots = 10;       ///< Maximum retained snapshots.
 
@@ -260,6 +278,21 @@ struct CrossShardTransactionConfig {
     /// registrations remain in use until their endpoint can safely be replaced.
     std::function<std::optional<themis::sharding::ShardRPCClient::Config>(
         const std::string&)> participant_endpoint_resolver;
+
+    /**
+     * @brief Optional caller-owned physical WAL owner for canonical 2PC records.
+     * @note Pair with shared_wal_stream_id registered for the COORDINATOR_2PC
+     *       codec and bound to coordinator_id. The facade retains a shared
+     *       reference; it does not imply quorum acknowledgement or DB apply.
+     */
+    std::shared_ptr<themis::sharding::WALManagerSharedOwner> shared_wal_owner;
+
+    /**
+     * @brief Stable registered stream identity used with shared_wal_owner.
+     * @note Required when shared_wal_owner is set; setting it without an owner
+     *       fails coordinator construction rather than inferring a stream.
+     */
+    std::string shared_wal_stream_id;
 };
 
 struct BackendRecoveryStats {

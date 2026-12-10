@@ -162,9 +162,10 @@ bool TensorFingerprintGraph::replaceTenantDomainEntries(
 
     std::shared_lock validated_lock(validated.mutex_);
     for (const auto& [key, entry] : validated.entries_) {
+        const auto train = validated.trains_.find(key);
         if (entry.tenant_id != tenant_id || entry.domain != domain ||
-            entry.adapter_key != key || !isTrainValid(entry.exact_train) ||
-            !validated.trains_.contains(key) ||
+            entry.adapter_key != key || train == validated.trains_.end() ||
+            !isTrainValid(train->second) ||
             !validated.train_self_ip_.contains(key)) {
             return false;
         }
@@ -213,9 +214,9 @@ bool TensorFingerprintGraph::replaceTenantEntries(
 
     std::shared_lock validated_lock(validated.mutex_);
     for (const auto& [key, entry] : validated.entries_) {
+        const auto train = validated.trains_.find(key);
         if (entry.tenant_id != tenant_id || entry.adapter_key != key ||
-            !isTrainValid(entry.exact_train) ||
-            !validated.trains_.contains(key) ||
+            train == validated.trains_.end() || !isTrainValid(train->second) ||
             !validated.train_self_ip_.contains(key)) {
             return false;
         }
@@ -296,7 +297,7 @@ bool TensorFingerprintGraph::addAdapter(const std::string&        adapter_key,
     entry.fingerprint    = std::move(fp);
     entry.fingerprint_sq_norm = fp_sq_norm;
     entry.first_core_norm = norm;
-    entry.exact_train    = train;
+    // Keep exact trains in one map so candidate metadata snapshots stay lightweight.
 
     const double train_self_ip =
         storage::TensorTrainDecomposer::innerProduct(train, train);
@@ -683,7 +684,14 @@ TensorFingerprintGraph::entry(const std::string& adapter_key) const {
     if (it == entries_.end()) {
       return std::nullopt;
     }
-    return it->second;
+    auto result = it->second;
+    const auto train = trains_.find(adapter_key);
+    if (train == trains_.end()) {
+        return std::nullopt;
+    }
+    // Preserve the public descriptor contract without retaining a duplicate per entry.
+    result.exact_train = train->second;
+    return result;
 }
 
 std::size_t TensorFingerprintGraph::size() const noexcept {

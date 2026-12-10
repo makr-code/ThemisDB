@@ -114,6 +114,12 @@ struct UpdateMetrics {
 
 class SnapshotBasedUpdateWorker {
  public:
+  /**
+   * @brief Construct a snapshot update worker.
+   * @param manifest_store Borrowed durable manifest store; it must outlive the
+   *        worker. A null value allows strategy-only use, but manifest
+   *        publication fails closed.
+   */
   explicit SnapshotBasedUpdateWorker(ManifestStore* manifest_store = nullptr) noexcept;
 
   /**
@@ -135,10 +141,11 @@ class SnapshotBasedUpdateWorker {
   virtual bool start();
 
   /**
-   * @brief Process Task.
-   * @param[in] task Input parameter.
-   * @param[in,out] metrics Input/output parameter.
-   * @return Return value.
+   * @brief Execute an update and durably publish its resulting manifest.
+   * @param[in] task Update inputs and the current manifest baseline.
+   * @param[in,out] metrics Receives timing, outcome, and publication failures.
+   * @return The selected update decision; failed manifest publication leaves
+   *         metrics.success false and reports the failure in error_message.
    */
   virtual UpdateDecision processTask(const UpdateTask& task, UpdateMetrics& metrics);
 
@@ -200,12 +207,13 @@ class SnapshotBasedUpdateWorker {
                               detail::ArtifactManifest& current_manifest);
 
   /**
-   * @brief Publish Manifest.
-   * @param[in] artifact_id Identifier of the artifact.
-   * @param[in] new_manifest Input parameter.
-   * @param[in] old_version Input parameter.
-   * @param[in] reason Input parameter.
-   * @return True when the operation succeeds.
+   * @brief Persist an updated manifest through the configured durable store.
+   * @param[in] artifact_id Expected artifact identity; must match new_manifest.
+   * @param[in] new_manifest Validated manifest to persist.
+   * @param[in] old_version Previously observed version.
+   * @param[in] reason Update path used to produce the manifest.
+   * @return True only when ManifestStore commits the update; false when the
+   *         store is absent, the identity mismatches, or persistence is rejected.
    */
   virtual bool publishManifest(const std::string& artifact_id,
                                const detail::ArtifactManifest& new_manifest,
@@ -276,8 +284,9 @@ class SnapshotBasedUpdateWorker {
   void setErrorRecoveryHandler(std::shared_ptr<ErrorRecoveryHandler> handler);
 
   /**
-   * @brief Set Manifest Store.
-   * @param[in,out] manifest_store Input/output parameter.
+   * @brief Set the borrowed durable manifest store.
+   * @param manifest_store Store to use; it must outlive the worker. Passing
+   *        nullptr disables manifest publication, which then fails closed.
    * @note Exception safety: noexcept.
    */
   void setManifestStore(ManifestStore* manifest_store) noexcept;

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-10"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -67,10 +67,14 @@ end-to-end service:
    fingerprint graph. Remote loading requires a trusted artifact ID and established
    peer/principal bindings. An opt-in `main_server` configuration now loads
    validated adapter trains for one tenant and publishes one query projection
-   at startup; its source ID is operator-supplied, it does not refresh on
-   writes, and it requires an exact principal/tenant pair in the mTLS identity
-   bindings. Each principal is configured for one tenant; missing or conflicting
-   assignments fail startup. The RPC listener starts only after publisher
+   at startup; a positive
+   `sharding.tensor_projection_publisher.refresh_interval_ms` (1000-86400000)
+   enables periodic polling, while `0` keeps startup-only behavior. Persisted
+   writes are observed on a later successful refresh, not through write-triggered
+   publication. Its source ID is operator-supplied, and it requires an exact
+   principal/tenant pair in the mTLS identity bindings. Each principal is
+   configured for one tenant; missing or conflicting assignments fail startup.
+   The RPC listener starts only after publisher
    validation and publication succeed, so an authorization mismatch exits
    before listener startup. A controlled Windows Debug/degraded-development
    bind-failure run confirmed that publication was committed before the
@@ -117,12 +121,19 @@ end-to-end service:
    mirror then built the registered gRPC target and passed
    `ShardTransferGrpcTests` 1/1 with strict evidence. The `/mnt/c` configure
    attempt remains blocked on WSL filesystem I/O; the mirrored Debug/diagnostic
-   build is not production-profile evidence. Source mutation, partial failure,
-   and power-loss remain unverified.
+   build is not production-profile evidence. A separate authenticated HTTP
+   mutation was observed changing the artifact ID through the private periodic
+   host worker in a Windows Debug/degraded-development process run. A fresh
+   mTLS client cataloged and fetched the updated artifact, verifying its
+   129-byte payload and SHA-256; partial-refresh failure behavior, production
+   profile, and power-loss remain unverified. The snapshot test now includes
+   corrupt-record retention and retry assertions in source; these additions
+   have not been built or run and do not test commit faults or the host worker.
    Snapshot loading still materializes the complete tenant set
    without byte/record bounds or cancellation; this is tracked in the tensor
-   roadmap. Continuous refresh, cluster-wide revocation,
-   and multi-shard publication remain open.
+   roadmap. Periodic refresh is implemented, with a 45-cycle unchanged Windows
+   run recorded below; cluster-wide revocation and multi-shard publication
+   remain open.
    On 2026-12-06 the Linux gRPC test executable passed 14/14 tests, including
    catalog, manifest-state, and adapter-snapshot cases, after a manual link
    workaround for the LLM-off codec symbol. A separate adapter-snapshot tensor
@@ -151,14 +162,24 @@ end-to-end service:
    open. This persists local placement metadata only; it does not replicate
    records or shard payloads to other nodes. Lifecycle invalidation, exact-graph
    fallback, staleness, recovery, lock, and snapshot-update implementations are
-   part of the module target's private source set.
+   part of the module target's private source set. `SnapshotBasedUpdateWorker`
+   requires the injected borrowed store for successful update publication;
+   missing-store and rejected-write paths fail closed and surface an error.
+   Source regressions now verify persisted metadata and no-store failure, but
+   have not been built or run. No production host construction site is
+   established for this internal worker.
 
-`TensorTrainingCoordinator` invokes worker callbacks synchronously in-process.
-It does not implement distributed worker execution. Configuration is supplied
-through API value types, including planner, transport, storage strategy, and
-placement options; there is no module configuration file. See the
-[architecture guide](../../src/distributed_tensor/ARCHITECTURE.md) for the
-component map and configuration inventory.
+`TensorTrainingCoordinator` invokes worker callbacks synchronously in-process
+and does not implement distributed worker execution. Its job, result, queue,
+and worker state is synchronized; only one job runs per coordinator at a time.
+Callbacks execute outside its mutex, and each run retains immutable job and
+worker snapshots. Cancellation is cooperative and cannot interrupt a callback
+already in progress. Worker exceptions become failed attempts within the
+configured retry limit; a worker shared across coordinator instances must
+synchronize its own state. Configuration is supplied through API value types,
+including planner, transport, storage strategy, and placement options; there is
+no module configuration file. See the [architecture guide](../../src/distributed_tensor/ARCHITECTURE.md)
+for the component map and configuration inventory.
 
 The public declarations under `include/distributed_tensor/` remain in
 `themis::distributed_tensor`. Source-private manifest/class definitions and
@@ -206,8 +227,12 @@ API types.
   with 2/2 GoogleTests. The earlier `/mnt/c` configure remains blocked on WSL
   filesystem I/O; the mirrored Debug/diagnostic build is not production-profile
   evidence, and monolithic source-list integration remains unverified.
-  Exact source freshness, continuous refresh, and multi-shard coordination
-  remain unverified. The mapping is not a `TensorNetworkStorageEngine` mapping.
+  Periodic refresh is implemented; the 45-cycle Windows run exercised unchanged
+  state, the authenticated HTTP/helper mutation case passed 1/1, and a separate
+  host-process run observed a changed artifact ID after authenticated HTTP
+  mutation on the private worker's next cycle. Exact source freshness and
+  multi-shard coordination remain unverified. The mapping is not
+  a `TensorNetworkStorageEngine` mapping.
   Graph-truth validation fails closed for missing, invalid, or unsupported
   projections.
 
@@ -267,6 +292,21 @@ retained its original catalog timestamp. A mismatched principal/tenant
 configuration failed startup without publishing. A separate controlled Ctrl+C
 shutdown exited cleanly and closed RocksDB. Production configuration and
 power-loss behavior remain unverified.
+On 2026-12-10, the focused Windows Debug authenticated HTTP mutation test
+passed 1/1 in 31.86 seconds while repeated refresh-helper calls overlapped
+tenant-bound tensor PUTs; it verified changed artifact bytes and the persisted
+final vector. It does not start the private `main_server` refresh worker. The
+registered server CTest wrapper ran 11 GoogleTests: 10 passed, while the
+separate `IsolatedTransactionApiIntegrationTest.CommitRecoveryRecordOpenFailureRetriesOnlyOverHttpIngress`
+failed its persisted-record assertion and reproduced when run alone. The
+wrapper is therefore not fully green; exact commands and evidence are in the
+[test evidence guide](../../src/distributed_tensor/TEST_EVIDENCE_COLLECTION.md).
+A separate Windows Debug/degraded-development host-process run on the same day
+accepted an authenticated tensor PUT and observed the private 1-second refresh
+worker publish a different artifact ID; `/health` remained HTTP 200. A fresh
+mTLS client found that exact ID in the catalog and fetched its 129-byte
+fragment with a matching SHA-256. This remains manual Debug/degraded-development
+evidence, not production-profile verification.
 The nightly coverage workflow runs `distributed_tensor`-labelled tests,
 publishes module-level summaries and LCOV data, and enforces 70% line / 60%
 branch coverage for `manifest_store.cpp` and `src/artifact_manifest.cc`.

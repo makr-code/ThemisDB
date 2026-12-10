@@ -39,6 +39,48 @@ void invokeObserverNoexcept(const char* observer_name,
     }
 }
 
+void validatePrefixSnapshotLimits(const PrefixSnapshotLimits& limits) {
+    if (limits.max_records == 0 || limits.max_total_bytes == 0 ||
+        limits.max_record_bytes == 0 || limits.max_elapsed.count() <= 0 ||
+        limits.max_record_bytes > limits.max_total_bytes) {
+        throw std::invalid_argument("invalid bounded prefix snapshot limits");
+    }
+}
+
+void checkPrefixSnapshotProgress(
+    const PrefixSnapshotLimits& limits, std::chrono::steady_clock::time_point started) {
+    if (limits.stop_token.stop_requested()) {
+        throw std::runtime_error("bounded prefix snapshot was cancelled");
+    }
+    if (std::chrono::steady_clock::now() - started > limits.max_elapsed) {
+        throw std::runtime_error("bounded prefix snapshot exceeded its time limit");
+    }
+}
+
+void visitPrefixSnapshotRecord(
+    std::string_view key,
+    std::span<const uint8_t> value,
+    const PrefixSnapshotLimits& limits,
+    const std::function<void(std::string_view, std::span<const uint8_t>)>& visitor,
+    std::size_t& record_count,
+    std::size_t& total_bytes,
+    std::chrono::steady_clock::time_point started) {
+    checkPrefixSnapshotProgress(limits, started);
+    if (record_count == limits.max_records) {
+        throw std::runtime_error("bounded prefix snapshot exceeded its record limit");
+    }
+    if (key.size() > limits.max_record_bytes ||
+        value.size() > limits.max_record_bytes - key.size() ||
+        key.size() > limits.max_total_bytes - total_bytes ||
+        value.size() > limits.max_total_bytes - total_bytes - key.size()) {
+        throw std::runtime_error("bounded prefix snapshot exceeded its byte limit");
+    }
+    ++record_count;
+    total_bytes += key.size() + value.size();
+    visitor(key, value);
+    checkPrefixSnapshotProgress(limits, started);
+}
+
 /**
  * @brief Try Parse Version Suffix.
  * @param[in] key Input parameter.
@@ -172,6 +214,31 @@ InMemoryTensorBackend::readPrefixSnapshot(const std::string& prefix) const {
                   return lhs.first < rhs.first;
               });
     return result;
+}
+
+void InMemoryTensorBackend::visitPrefixSnapshot(
+    const std::string& prefix,
+    const PrefixSnapshotLimits& limits,
+    const std::function<void(std::string_view, std::span<const uint8_t>)>& visitor) const {
+    validatePrefixSnapshotLimits(limits);
+    if (!visitor) {
+        throw std::invalid_argument("bounded prefix snapshot visitor is empty");
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    std::size_t record_count = 0;
+    std::size_t total_bytes = 0;
+    std::lock_guard<std::mutex> lock(mutex_);
+    checkPrefixSnapshotProgress(limits, started);
+    for (const auto& [key, value] : store_) {
+        if (key.compare(0, prefix.size(), prefix) != 0) {
+            continue;
+        }
+        const auto value_span =
+            std::span<const uint8_t>(value.data(), value.size());
+        visitPrefixSnapshotRecord(
+            key, value_span, limits, visitor, record_count, total_bytes, started);
+    }
 }
 
 // ============================================================================
@@ -314,6 +381,56 @@ RocksDBTensorBackend::readPrefixSnapshot(const std::string& prefix) const {
             "RocksDBTensorBackend: snapshot prefix scan failed: " + status);
     }
     return entries;
+}
+
+void RocksDBTensorBackend::visitPrefixSnapshot(
+    const std::string& prefix,
+    const PrefixSnapshotLimits& limits,
+    const std::function<void(std::string_view, std::span<const uint8_t>)>& visitor) const {
+    validatePrefixSnapshotLimits(limits);
+    if (!visitor) {
+        throw std::invalid_argument("bounded prefix snapshot visitor is empty");
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    checkPrefixSnapshotProgress(limits, started);
+    auto snapshot_result = db_->createSnapshot();
+    if (!snapshot_result) {
+        throw std::runtime_error(
+            "RocksDBTensorBackend: unable to create bounded prefix snapshot: " +
+            snapshot_result.error().message());
+    }
+    auto snapshot = std::move(snapshot_result.value());
+
+    auto iterator_result = db_->newSafeIterator(snapshot);
+    if (!iterator_result) {
+        throw std::runtime_error(
+            "RocksDBTensorBackend: unable to create bounded snapshot iterator: " +
+            iterator_result.error().message());
+    }
+    auto iterator = std::move(iterator_result.value());
+    iterator.Seek(prefix);
+    std::size_t record_count = 0;
+    std::size_t total_bytes = 0;
+    while (iterator.Valid()) {
+        const auto key = iterator.key();
+        if (key.substr(0, prefix.size()) != prefix) {
+            break;
+        }
+        const auto value = iterator.value();
+        const auto* value_bytes = reinterpret_cast<const uint8_t*>(value.data());
+        visitPrefixSnapshotRecord(
+            key,
+            std::span<const uint8_t>(value_bytes, value.size()),
+            limits, visitor, record_count, total_bytes, started);
+        iterator.Next();
+    }
+    const auto status = iterator.statusMessage();
+    if (!status.empty()) {
+        throw std::runtime_error(
+            "RocksDBTensorBackend: bounded snapshot prefix scan failed: " + status);
+    }
+    checkPrefixSnapshotProgress(limits, started);
 }
 
 // ============================================================================
