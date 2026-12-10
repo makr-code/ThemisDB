@@ -351,7 +351,7 @@ find_package(ZLIB REQUIRED)
 # If found, create CURL::libcurl target; otherwise provide a fallback and continue.
 find_package(CURL QUIET CONFIG)
 if(NOT CURL_FOUND)
-    find_package(CURL)
+    find_package(CURL QUIET)
 endif()
 if(NOT CURL_FOUND)
     message(WARNING "CURL package not found; building without libcurl. Some features may be disabled.")
