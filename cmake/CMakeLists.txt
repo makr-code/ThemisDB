@@ -349,7 +349,7 @@ find_package(ZLIB REQUIRED)
 
 # Make CURL optional: some environments (CI/dev) may not have dev package installed.
 # If found, create CURL::libcurl target; otherwise provide a fallback and continue.
-find_package(CURL CONFIG)
+find_package(CURL QUIET CONFIG)
 if(NOT CURL_FOUND)
     find_package(CURL)
 endif()
