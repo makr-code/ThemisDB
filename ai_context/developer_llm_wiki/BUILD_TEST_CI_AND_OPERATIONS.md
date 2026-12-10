@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-09"
+Last Updated: "2026-12-10"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -539,6 +539,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 - The GitHub release gate checks the issue version and release assets, publishes the draft and creates or reuses one open downstream issue per version and registry. Restaging preserves the review checklist and calls for fresh review. Duplicate or closed downstream matches fail reconciliation. Registry wrappers skip closed-issue comments before environment approval and report the skip; the reusable gate fails if directly called with a closed issue. Neither reopens the issue. Legacy open issues receive updated guidance in an appended comment without overwriting their bodies. The mainline gate does not close the review issue.
 - On the corresponding downstream issue, use the standalone command `/publish-winget`, `/publish-docker`, `/publish-linux`, or `/publish-windows` (the `/approve-` and `@publish-` forms also work). Then approve the protected environment and monitor the separate downstream workflow. Hold, pause, reject, cancel, and rollback commands do not dispatch. An approval comment or wrapper summary confirms neither downstream success nor publication.
 - WinGet uses the version on its issue, not the latest release. For a suffix or a GitHub Release marked prerelease, set `**WinGet prerelease opt-in:** true` on that issue; missing or false opts out, while invalid or duplicate fields fail. The downstream workflow attempts a draft PR to `microsoft/winget-pkgs`; package availability requires upstream review, merge and verification. Manual/reusable calls retain their explicit `allow_prerelease` opt-in and dry-run defaults.
+- For manual/reusable WinGet calls with a blank version, `scripts/release/resolve_release_metadata.py` selects the newest eligible release by publication time with exactly one non-empty Windows x64/amd64 ZIP. Automatic selection skips releases that lack required assets or have empty/ambiguous matches, with warnings; if none qualify it fails. Explicit versions never substitute another release on asset-validation failure. Stable/prerelease and nightly filters remain in force. Sources: `.github/workflows/release-winget.yml`, `tests/test_release_metadata_resolver.py`, `tests/test_deployment_workflow_regressions.py`.
 - Issue reconciliation is idempotent, but repeated new approval comments can dispatch multiple runs. Failures are visible in workflow results and escalation issues; if GitHub publication succeeded before tracking reconciliation failed, the release remains public. Summaries report scoped job outcomes (`PASS`, `PASS WITH SKIPS`, `CANCELLED`, or `FAIL`), not the status of an asynchronously dispatched run.
 
 ## Isolated local Gemma 4 DevDB
