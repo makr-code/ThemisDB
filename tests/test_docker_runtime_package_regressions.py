@@ -500,8 +500,39 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         self.assertRegex(
             cmake,
             r"find_package\(CURL QUIET CONFIG\)\s+"
-            r"if\(NOT CURL_FOUND\)\s+find_package\(CURL QUIET\)\s+endif\(\)",
+            r"if\(NOT CURL_FOUND\)\s+find_package\(CURL(?: QUIET)?\)\s+endif\(\)",
         )
+
+    def test_curl_preflight_accepts_quiet_fallback_without_weakening_config_check(self) -> None:
+        for config, fallback, accepted in (
+            ("CURL QUIET CONFIG", "CURL", True),
+            ("CURL QUIET CONFIG", "CURL QUIET", True),
+            ("CURL CONFIG", "CURL QUIET", False),
+            ("CURL QUIET CONFIG", None, False),
+        ):
+            with self.subTest(config=config, fallback=fallback), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "cmake").mkdir()
+                cmake = f"find_package({config})\n"
+                if fallback is not None:
+                    cmake += f"if(NOT CURL_FOUND)\n  find_package({fallback})\nendif()\n"
+                (root / "cmake" / "CMakeLists.txt").write_text(cmake, encoding="utf-8")
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        str(Path(__file__).resolve()),
+                        "DockerRuntimePackageRegressionTests."
+                        "test_docker_cmake_curl_configuration_is_quiet",
+                    ],
+                    env={**os.environ, "THEMIS_SOURCE_ROOT": str(root)},
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(
+                    result.returncode, 0 if accepted else 1,
+                    result.stdout + result.stderr,
+                )
 
     def test_compose_base_installs_python_autoreconf_prerequisites(self) -> None:
         compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
