@@ -1394,6 +1394,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 "                      'license': {'spdx_id': 'NOASSERTION'}, 'default_branch': 'develop',\n"
                 "                      'owner': {'login': 'makr-code'}, 'topics': ['database']}))\n"
                 "    sys.exit(0)\n"
+                "if path == repo + '/releases?per_page=100':\n"
+                "    print(os.environ['GH_RELEASES']); sys.exit(0)\n"
                 "if os.environ.get('GH_MISSING') == 'true' or not path.startswith(repo + '/releases/tags/v'):\n"
                 "    print('gh: Not Found (HTTP 404)', file=sys.stderr); sys.exit(1)\n"
                 "tag = path.rsplit('/', 1)[1]\n"
@@ -1454,6 +1456,29 @@ class DeploymentWorkflowTests(unittest.TestCase):
                                      ALLOW_PRERELEASE="true",
                                      **{**environment, "GH_PUBLISHED": published})
                 self.assertNotEqual(result.returncode, 0)
+
+            releases = [
+                {"tag_name": tag, "html_url": f"https://github.com/makr-code/ThemisDB/releases/tag/{tag}",
+                 "draft": False, "prerelease": False, "published_at": published, "body": "notes",
+                 "assets": [{"name": name, "size": 1}]}
+                for tag, published, name in [
+                    ("v1.0.0", "2026-02-16T17:41:51Z", "themisdb-1.0.0-source.zip"),
+                    ("v1.3.4", "2025-12-28T20:34:22Z", "themisdb-1.3.4-community-binary-x64.zip"),
+                    ("v1.3.0", "2025-12-21T07:13:14Z", "themisdb-v1.3.0-windows-x64.zip"),
+                ]
+            ]
+            result, outputs = run_bash(
+                script, directory, VERSION_INPUT="", ALLOW_PRERELEASE="false",
+                GH_RELEASES=json.dumps(releases), **environment,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(outputs["version"], "1.3.0")
+            self.assertEqual(outputs["tag"], "v1.3.0")
+            self.assertEqual(outputs["version-source"], "latest-published")
+            self.assertEqual(outputs["should-submit"], "true")
+            self.assertEqual(outputs["package-identifier"], "ThemisDB.ThemisDB")
+            metadata = json.loads((directory / "release-metadata/release-metadata.json").read_text())
+            self.assertEqual(metadata["matched_assets"]["windows-zip"], "themisdb-v1.3.0-windows-x64.zip")
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
     def test_winget_workflow_generates_isolated_preview_and_stable_manifests(self):

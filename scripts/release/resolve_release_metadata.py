@@ -14,6 +14,9 @@ Data sources, in precedence order:
   * GitHub releases (``gh api repos/<repo>/releases``): tag, prerelease flag,
     publication state, release notes and asset names/URLs/digests.
 
+Automatic selection chooses the latest published release satisfying all required
+asset constraints. Explicit versions are validated without substituting a release.
+
 Required values (repository URL, description, license, published release, required
 assets) fail with an ``::error::`` annotation and exit code 1. Optional values with
 an invalid format (homepage) emit a ``::warning::`` and fall back to the repository
@@ -202,8 +205,26 @@ def release_is_published(release: dict[str, Any]) -> bool:
     return True
 
 
+def match_required_assets(
+    tag: str, assets: list[dict[str, Any]], required_assets: list[tuple[str, re.Pattern[str]]]
+) -> dict[str, str]:
+    matched: dict[str, str] = {}
+    for key, pattern in required_assets:
+        hits = [asset for asset in assets if pattern.search(asset["name"])]
+        if len(hits) != 1:
+            names = ", ".join(asset["name"] for asset in hits) or "none"
+            raise MetadataError(
+                f"Release {tag} must contain exactly one asset for '{key}' matching /{pattern.pattern}/; found {len(hits)} ({names})."
+            )
+        if int(hits[0].get("size") or 0) <= 0:
+            raise MetadataError(f"Release asset {hits[0]['name']} for '{key}' is empty.")
+        matched[key] = hits[0]["name"]
+    return matched
+
+
 def select_release(
-    repo: str, version: str | None, allow_prerelease: bool, include_nightly: bool
+    repo: str, version: str | None, allow_prerelease: bool, include_nightly: bool,
+    required_assets: list[tuple[str, re.Pattern[str]]],
 ) -> dict[str, Any]:
     if version:
         tag = f"v{version}"
@@ -228,11 +249,22 @@ def select_release(
             continue
         if (release.get("prerelease") or "-" in tag) and not allow_prerelease:
             continue
+        assets = [asset for asset in release.get("assets") or []
+                  if isinstance(asset, dict) and asset.get("name")]
+        try:
+            match_required_assets(tag, assets, required_assets)
+        except MetadataError as exc:
+            warn(f"Skipping {tag} during automatic release selection: {exc}")
+            continue
         candidates.append(release)
     if not candidates:
         scope = "published release" if allow_prerelease else "published stable release"
+        requirements = (
+            f" satisfying required assets: {', '.join(key for key, _ in required_assets)}."
+            if required_assets else "."
+        )
         raise MetadataError(
-            f"No {scope} with a canonical vX.Y.Z tag found for {repo}. "
+            f"No {scope} with a canonical vX.Y.Z tag found for {repo}{requirements} "
             "Pass an explicit version or enable prereleases."
         )
     return max(candidates, key=lambda item: item.get("published_at") or "")
@@ -245,7 +277,7 @@ def resolve_release(
     include_nightly: bool,
     required_assets: list[tuple[str, re.Pattern[str]]],
 ) -> dict[str, Any]:
-    release = select_release(repo, version, allow_prerelease, include_nightly)
+    release = select_release(repo, version, allow_prerelease, include_nightly, required_assets)
     tag = release.get("tag_name") or ""
     match = COMMUNITY_TAG_RE.match(tag)
     if not match:
@@ -281,17 +313,7 @@ def resolve_release(
     if not assets:
         raise MetadataError(f"Release {tag} has no uploaded assets.")
 
-    matched: dict[str, str] = {}
-    for key, pattern in required_assets:
-        hits = [asset for asset in assets if pattern.search(asset["name"])]
-        if len(hits) != 1:
-            names = ", ".join(asset["name"] for asset in hits) or "none"
-            raise MetadataError(
-                f"Release {tag} must contain exactly one asset for '{key}' matching /{pattern.pattern}/; found {len(hits)} ({names})."
-            )
-        if hits[0]["size"] <= 0:
-            raise MetadataError(f"Release asset {hits[0]['name']} for '{key}' is empty.")
-        matched[key] = hits[0]["name"]
+    matched = match_required_assets(tag, assets, required_assets)
 
     return {
         "version": resolved_version,

@@ -11,7 +11,9 @@ name: "Release: WinGet Consumer"
 #
 # Trigger:
 #   - Manually or via workflow_call; version is optional. When blank, the latest
-#     published GitHub release is resolved (prereleases only with allow_prerelease).
+#     published GitHub release with exactly one non-empty Windows x64/amd64 ZIP
+#     is resolved (prereleases only with allow_prerelease). Explicit versions
+#     fail asset validation rather than selecting another release.
 #   - Prereleases require allow_prerelease and use a separate Preview package
 #   - Release, asset and manifest metadata (project URL, description, license,
 #     publisher, release notes, tags) are resolved from GitHub repository/release
@@ -35,7 +37,7 @@ on:
         required: false
     inputs:
       version:
-        description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published GitHub release"
+        description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published release with a Windows x64/amd64 ZIP"
         required: false
         default: ""
         type: string
@@ -60,7 +62,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published GitHub release"
+        description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published release with a Windows x64/amd64 ZIP"
         required: false
         default: ""
         type: string
