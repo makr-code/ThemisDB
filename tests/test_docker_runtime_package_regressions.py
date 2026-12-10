@@ -499,24 +499,39 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         cmake = cmake_path.read_text(encoding="utf-8")
         self.assertRegex(
             cmake,
-            r"find_package\(CURL QUIET CONFIG\)\s+"
-            r"if\(NOT CURL_FOUND\)\s+find_package\(CURL(?: QUIET)?\)\s+endif\(\)",
+            r"find_package\(CURL QUIET MODULE\)",
+        )
+        self.assertNotRegex(
+            cmake,
+            r"find_package\(CURL[^)]*\bCONFIG\b[^)]*\)",
         )
 
-    def test_curl_preflight_accepts_quiet_fallback_without_weakening_config_check(self) -> None:
-        for config, fallback, accepted in (
-            ("CURL QUIET CONFIG", "CURL", True),
-            ("CURL QUIET CONFIG", "CURL QUIET", True),
-            ("CURL CONFIG", "CURL QUIET", False),
-            ("CURL QUIET CONFIG", None, False),
+    def test_curl_preflight_requires_quiet_module_discovery(self) -> None:
+        for discovery, accepted in (
+            ("find_package(CURL QUIET MODULE)\n", True),
+            ("find_package(CURL MODULE)\n", False),
+            ("find_package(CURL QUIET)\n", False),
+            ("find_package(CURL QUIET CONFIG)\n", False),
+            (
+                "find_package(CURL QUIET CONFIG)\n"
+                "if(NOT CURL_FOUND)\n  find_package(CURL QUIET)\nendif()\n",
+                False,
+            ),
+            (
+                "find_package(CURL CONFIG)\n"
+                "find_package(CURL QUIET MODULE)\n",
+                False,
+            ),
+            (
+                "find_package(CURL QUIET CONFIG)\n"
+                "find_package(CURL QUIET MODULE)\n",
+                False,
+            ),
         ):
-            with self.subTest(config=config, fallback=fallback), tempfile.TemporaryDirectory() as temporary:
+            with self.subTest(discovery=discovery), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 (root / "cmake").mkdir()
-                cmake = f"find_package({config})\n"
-                if fallback is not None:
-                    cmake += f"if(NOT CURL_FOUND)\n  find_package({fallback})\nendif()\n"
-                (root / "cmake" / "CMakeLists.txt").write_text(cmake, encoding="utf-8")
+                (root / "cmake" / "CMakeLists.txt").write_text(discovery, encoding="utf-8")
                 result = subprocess.run(
                     [
                         sys.executable,

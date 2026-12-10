@@ -19,6 +19,13 @@ Status: Active
 
 ## Docker runtime base-package security
 
+- Docker's selected-source preflight requires quiet MODULE discovery for CURL,
+  matching `cmake/CMakeLists.txt`, `cmake/Dependencies.cmake`, and
+  `tests/test_cmake_registration_contracts.py`. CONFIG-first discovery is not
+  the current contract. `tests/test_docker_runtime_package_regressions.py`
+  rejects non-quiet/module-free discovery and CONFIG probes, including those
+  preceding a quiet MODULE call. This check remains mandatory; it does not
+  bypass source validation or authorize registry publication.
 - The release runtime stage in `docker/Dockerfile.unified` upgrades inherited
   Ubuntu packages after its bounded APT index refresh and before dependency
   installation. Installing dependencies alone can leave base packages such as
