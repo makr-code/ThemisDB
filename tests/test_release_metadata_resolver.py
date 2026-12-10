@@ -186,6 +186,52 @@ class ReleaseMetadataResolverTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("No published stable release", result.stderr)
 
+    def test_auto_resolution_selects_latest_release_satisfying_required_assets(self):
+        windows_spec = r"windows-zip=windows.*(x64|amd64).*\.zip$"
+        for assets in (
+            [],
+            [{"name": "themisdb-1.0.0-source.zip", "size": 1}],
+            [{"name": "windows-x64.zip", "size": 0}],
+            [{"name": "a-windows-x64.zip", "size": 1}, {"name": "b-windows-x64.zip", "size": 1}],
+            [None, {}, {"name": "windows-x64.zip"}],
+        ):
+            with self.subTest(assets=assets):
+                self.set_releases(
+                    release_response("v1.0.0", published_at="2026-02-16T17:41:51Z", assets=assets),
+                    release_response("v1.3.0", published_at="2025-12-21T07:13:14Z"),
+                    release_response("v1.2.0", published_at="2025-12-01T00:00:00Z"),
+                    release_response("v2.4.0-alpha", prerelease=True),
+                )
+                result, metadata, outputs = self.run_resolver("--require-asset", windows_spec)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(metadata["tag"], "v1.3.0")
+                self.assertEqual(outputs["asset-windows-zip"], "ThemisDB-COMMUNITY-1.3.0-windows-x64.zip")
+                self.assertEqual(outputs["source"], "latest-published")
+                self.assertIn("Skipping v1.0.0", result.stderr)
+
+                result, metadata, _ = self.run_resolver(
+                    "--version", "1.0.0", "--require-asset", windows_spec)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIsNone(metadata)
+
+    def test_auto_resolution_requires_all_assets_and_preserves_prerelease_opt_in(self):
+        self.set_releases(
+            release_response("v2.4.0", assets=[{"name": "windows-x64.zip", "size": 1}]),
+            release_response("v2.4.0-alpha", prerelease=True),
+        )
+        requirements = ("--require-asset", r"zip=windows.*\.zip$",
+                        "--require-asset", r"tar=linux.*\.tar\.gz$")
+        result, metadata, outputs = self.run_resolver(*requirements)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("satisfying required assets: zip, tar", result.stderr)
+        self.assertIsNone(metadata)
+        self.assertEqual(outputs, {})
+
+        result, metadata, outputs = self.run_resolver("--allow-prerelease", *requirements)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(metadata["tag"], "v2.4.0-alpha")
+        self.assertEqual(outputs["is-prerelease"], "true")
+
     def test_explicit_release_must_exist_and_be_published(self):
         for overrides in ({"draft": True}, {"published_at": None}, {"published_at": ""}, {"published_at": "today"}):
             with self.subTest(**overrides):

@@ -1075,10 +1075,7 @@ endif()
 # Consumer: src/process/fim_importer.cpp — FimImporter::makeCurlHttpFetchFn()
 #           returns a real libcurl-backed HttpFetchFn when this flag is set.
 #           Call importer.setHttpFetchFn(FimImporter::makeCurlHttpFetchFn()) at startup.
-find_package(CURL QUIET CONFIG)
-if(NOT CURL_FOUND)
-    find_package(CURL QUIET)
-endif()
+find_package(CURL QUIET MODULE)
 
 if(CURL_FOUND)
     message(STATUS "CURL found - enabling HTTP client features")
