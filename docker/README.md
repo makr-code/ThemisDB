@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-12-14"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-09"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,6 +34,10 @@ The release workflows build [Dockerfile.unified](Dockerfile.unified). The root
 
 - `../Dockerfile` and `Dockerfile.unified` pin Ubuntu 24.04 by manifest digest in
   their build/runtime stages. Monitoring images are already digest-pinned.
+- The release runtime stage upgrades inherited Ubuntu packages after its bounded
+  APT index refresh, before installing runtime dependencies. This applies available
+  fixes to base packages such as `libc-bin`; refresh or upgrade failures stop the
+  build. Digest pinning alone does not guarantee current security patches.
 - Dependabot checks `/` and `/docker` weekly and opens update pull requests
   against `develop`; updates are not auto-merged.
 - The release workflow signs the staged multi-architecture digest with keyless

@@ -529,10 +529,8 @@ WORKDIR /app
 COPY scripts/release/runtime-dependencies-ubuntu-24.04.txt /tmp/runtime-dependencies.txt
 
 # Install the same runtime baseline used by the isolated package gate.
-# Avoid `apt-get upgrade` here: it forces a full package refresh across every rebuild,
-# blows away the cache benefit, and adds unnecessary build time without improving the
-# runtime image contract. Ubuntu 24.04 ships versioned runtime packages such as
-# librocksdb8.9/libgrpc++1.51t64, which are sufficient for the fixed runtime target.
+# Upgrade inherited base packages too: installing runtime dependencies alone can
+# leave vulnerable packages such as libc-bin at the digest-pinned image version.
 RUN --mount=type=cache,id=apt-cache-runtime-${TARGETARCH},target=/var/cache/apt,sharing=locked \
     --mount=type=cache,id=apt-lib-runtime-${TARGETARCH},target=/var/lib/apt,sharing=locked \
     APT_ATTEMPT=1 && \
@@ -546,6 +544,7 @@ RUN --mount=type=cache,id=apt-cache-runtime-${TARGETARCH},target=/var/cache/apt,
         sleep 15; \
         APT_ATTEMPT=$((APT_ATTEMPT + 1)); \
     done && \
+    apt-get upgrade -y --no-install-recommends && \
     tr -d '\r' < /tmp/runtime-dependencies.txt | xargs -r apt-get install -y --no-install-recommends && \
     if [ "${ENABLE_MCP}" = "ON" ] && [ "$(echo "${THEMIS_EDITION}" | tr '[:lower:]' '[:upper:]')" != "MINIMAL" ]; then \
         apt-get install -y --no-install-recommends python3; \
