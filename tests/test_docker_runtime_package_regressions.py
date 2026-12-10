@@ -194,11 +194,14 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
 
     def test_unified_llama_stage_builds_runtime_libraries_only(self) -> None:
         llama = extract_stage(self._dockerfile_text(), "llama", base_image="base")
+        self.assertEqual(llama.count("-DBUILD_SHARED_LIBS=ON"), 1)
         for option in (
             "LLAMA_BUILD_APP",
             "LLAMA_BUILD_TOOLS",
             "LLAMA_BUILD_COMMON",
             "LLAMA_BUILD_SERVER",
+            "LLAMA_BUILD_EXAMPLES",
+            "LLAMA_BUILD_TESTS",
         ):
             with self.subTest(option=option):
                 self.assertIn(f"-D{option}=OFF", llama)
