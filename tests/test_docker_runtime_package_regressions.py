@@ -43,6 +43,7 @@ SELECTED_SOURCE_PREFLIGHT_TESTS = (
     "DockerRuntimePackageRegressionTests.test_vcpkg_bootstrap_supports_native_arm64",
     "DockerRuntimePackageRegressionTests.test_base_installs_python_autoreconf_prerequisites",
     "DockerRuntimePackageRegressionTests.test_docker_cmake_openssl_configuration",
+    "DockerRuntimePackageRegressionTests.test_docker_cmake_curl_configuration_is_quiet",
     "DockerRuntimePackageRegressionTests.test_community_logging_dependencies_use_system_packages",
     "DockerRuntimePackageRegressionTests.test_community_manifest_includes_boost_required_by_cmake",
     "DockerRuntimePackageRegressionTests.test_community_dependency_guard_rejects_mixed_logging_providers",
@@ -203,7 +204,10 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
             "LLAMA_BUILD_TESTS",
         ):
             with self.subTest(option=option):
+                self.assertIn(f"-D{option}=OFF", llama)
                 self.assertEqual(llama.count(f"-D{option}=OFF"), 1)
+        self.assertEqual(llama.count("-DBUILD_SHARED_LIBS=ON"), 1)
+        self.assertNotIn("-DLLAMA_BUILD_SHARED_LIB=", llama)
         self.assertIn(
             'ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama',
             llama,
@@ -481,6 +485,17 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         build = extract_stage(dockerfile, "build", base_image="deps")
         self.assertNotIn("-DOPENSSL_ROOT_DIR=", build)
         self.assertNotIn("-DOpenSSL_DIR=", build)
+
+    def test_docker_cmake_curl_configuration_is_quiet(self) -> None:
+        cmake_path = REPO_ROOT / "cmake" / "CMakeLists.txt"
+        if not cmake_path.exists():
+            self.skipTest("Selected source predates cmake/CMakeLists.txt")
+        cmake = cmake_path.read_text(encoding="utf-8")
+        self.assertRegex(
+            cmake,
+            r"find_package\(CURL QUIET CONFIG\)\s+"
+            r"if\(NOT CURL_FOUND\)\s+find_package\(CURL\)\s+endif\(\)",
+        )
 
     def test_compose_base_installs_python_autoreconf_prerequisites(self) -> None:
         compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")

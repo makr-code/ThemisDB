@@ -18,8 +18,11 @@ ROOT = Path(__file__).resolve().parents[1]
     "CMake, CTest and Ninja are required",
 )
 class CMakeRegistrationContracts(unittest.TestCase):
-    def test_query_lora_provider_static_archive_link_order(self):
+    def test_query_lora_provider_uses_lightweight_factory_boundary(self):
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(encoding="utf-8")
+        query_source = (
+            ROOT / "src" / "query" / "functions" / "lora_functions.cpp"
+        ).read_text(encoding="utf-8")
         query = modular[modular.index("    themis_add_module(query\n"):]
         llm = modular[modular.index("        themis_add_module(llm\n"):]
         self.assertIn("STATIC_MODULE", query[:query.index("    )")])
@@ -27,11 +30,19 @@ class CMakeRegistrationContracts(unittest.TestCase):
         self.assertIn("themis_query", llm[:llm.index("        )")])
         self.assertIn("../src/query/functions/lora_functions.cpp", modular)
         self.assertIn("../src/llm/lora_framework/lora_orchestrator.cpp", modular)
-
-        edge = "target_link_libraries(themis_query PUBLIC themis_llm)"
-        ext_edge = "target_link_libraries(themis_query PUBLIC themis_llm_ext)"
-        self.assertTrue(edge in llm, "query must link the full LoRA provider")
-        self.assertTrue(ext_edge in llm, "query must link the split LoRA provider")
+        modular_lines = {line.strip() for line in modular.splitlines()}
+        self.assertIn(
+            "target_link_libraries(themis_query PUBLIC themis_llm_api)",
+            modular_lines,
+        )
+        self.assertNotIn(
+            "target_link_libraries(themis_query PUBLIC themis_llm)", modular_lines
+        )
+        self.assertNotIn(
+            "target_link_libraries(themis_query PUBLIC themis_llm_ext)", modular_lines
+        )
+        self.assertIn("return themis::llm::createLoRAOrchestrator();", query_source)
+        self.assertNotIn("std::make_shared<themis::llm::lora::LoRAOrchestrator", query_source)
         with tempfile.TemporaryDirectory(prefix="themis-lora-link-") as directory:
             source = Path(directory)
             (source / "CMakeLists.txt").write_text(
@@ -39,17 +50,15 @@ class CMakeRegistrationContracts(unittest.TestCase):
                 "project(LoraLinkOrder CXX)\n"
                 "add_library(themis_query STATIC query.cpp)\n"
                 "add_library(themis_llm STATIC llm.cpp)\n"
+                "add_library(themis_llm_api STATIC api.cpp)\n"
                 "target_link_libraries(themis_llm PUBLIC themis_query)\n"
-                f"{edge}\n"
+                "target_link_libraries(themis_query PUBLIC themis_llm_api)\n"
                 "if(SPLIT_LLM)\n"
                 "  add_library(themis_llm_ext STATIC provider.cpp)\n"
                 "  target_link_libraries(themis_llm_ext PUBLIC themis_llm themis_query)\n"
-                f"  {ext_edge}\n"
-                "else()\n"
-                "  target_sources(themis_llm PRIVATE provider.cpp)\n"
                 "endif()\n"
                 "add_executable(demo main.cpp)\n"
-                "target_link_libraries(demo PRIVATE themis_llm themis_query)\n",
+                "target_link_libraries(demo PRIVATE themis_query themis_llm_api)\n",
                 encoding="utf-8",
             )
             (source / "query.cpp").write_text(
@@ -61,6 +70,10 @@ class CMakeRegistrationContracts(unittest.TestCase):
                 encoding="utf-8",
             )
             (source / "provider.cpp").write_text(
+                "int lora_provider() { return 0; }\n",
+                encoding="utf-8",
+            )
+            (source / "api.cpp").write_text(
                 "int lora_provider() { return 0; }\n",
                 encoding="utf-8",
             )
