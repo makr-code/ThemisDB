@@ -52,7 +52,6 @@ SELECTED_SOURCE_PREFLIGHT_TESTS = (
     "DockerRuntimePackageRegressionTests.test_runtime_apt_refresh_recovers_and_fails_closed",
     "DockerRuntimePackageRegressionTests.test_runtime_checks_linker_and_rootless_loader_before_publishing",
     "DockerRuntimePackageRegressionTests.test_runtime_and_debug_include_modular_libraries_and_numa",
-    "DockerRuntimePackageRegressionTests.test_selected_source_preflight_rejects_missing_runtime_dependencies",
     "DockerRuntimePackageRegressionTests.test_debug_stage_uses_ubuntu_2404_runtime_packages",
     "DockerRuntimePackageRegressionTests.test_runtime_and_debug_stages_do_not_reintroduce_legacy_runtime_packages",
 )
@@ -219,6 +218,13 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
             with self.subTest(test_name=test_name):
                 self.assertEqual(class_name, self.__class__.__name__)
                 self.assertTrue(hasattr(self.__class__, method_name))
+
+    def test_selected_source_preflight_excludes_fixture_mutation_tests(self) -> None:
+        self.assertNotIn(
+            "DockerRuntimePackageRegressionTests."
+            "test_selected_source_preflight_rejects_missing_runtime_dependencies",
+            SELECTED_SOURCE_PREFLIGHT_TESTS,
+        )
 
     def test_root_runtime_includes_built_llm_shared_libraries(self) -> None:
         root = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
