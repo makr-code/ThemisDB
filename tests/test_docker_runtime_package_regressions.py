@@ -202,6 +202,9 @@ class DockerRuntimePackageRegressionTests(unittest.TestCase):
         ):
             with self.subTest(option=option):
                 self.assertIn(f"-D{option}=OFF", llama)
+                self.assertEqual(llama.count(f"-D{option}=OFF"), 1)
+        self.assertEqual(llama.count("-DBUILD_SHARED_LIBS=ON"), 1)
+        self.assertNotIn("-DLLAMA_BUILD_SHARED_LIB=", llama)
         self.assertIn(
             'ninja -C build -j"${CMAKE_BUILD_PARALLEL_LEVEL:-4}" llama',
             llama,
