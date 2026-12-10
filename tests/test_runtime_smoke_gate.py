@@ -240,6 +240,13 @@ else:
         self.assertRegex(cmake, r'CPACK_DEBIAN_PACKAGE_DEPENDS\s+"libatomic1,')
         self.assertRegex(cmake, r'CPACK_RPM_PACKAGE_REQUIRES\s+"libatomic,')
 
+    def test_linux_runtime_declares_fortran_dependency(self):
+        dependencies = (ROOT / "scripts/release/runtime-dependencies-ubuntu-24.04.txt").read_text()
+        self.assertIn("libgfortran5", dependencies.splitlines())
+        cmake = (ROOT / "CMakeLists.txt").read_text()
+        self.assertRegex(cmake, r'CPACK_DEBIAN_PACKAGE_DEPENDS\s+"[^"]*\blibgfortran5\b')
+        self.assertRegex(cmake, r'CPACK_RPM_PACKAGE_REQUIRES\s+"[^"]*\blibgfortran\b')
+
     @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
     def test_each_final_archive_is_started_independently(self):
         with tempfile.TemporaryDirectory() as temporary:
