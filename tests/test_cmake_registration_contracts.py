@@ -118,13 +118,13 @@ class CMakeRegistrationContracts(unittest.TestCase):
         self.assertIn("find_package(hnswlib QUIET CONFIG)", dependencies)
         self.assertNotIn("find_package(hnswlib CONFIG)", cmake_lists)
 
-    def test_optional_curl_dependency_fallback_is_quiet_when_config_is_unavailable(self):
+    def test_optional_curl_dependency_uses_quiet_module_discovery(self):
         cmake_lists = (ROOT / "cmake" / "CMakeLists.txt").read_text(encoding="utf-8")
         dependencies = (ROOT / "cmake" / "Dependencies.cmake").read_text(encoding="utf-8")
 
         for source in (cmake_lists, dependencies):
-            self.assertIn("find_package(CURL QUIET CONFIG)", source)
-            self.assertIn("find_package(CURL QUIET)", source)
+            self.assertIn("find_package(CURL QUIET MODULE)", source)
+            self.assertNotIn("find_package(CURL QUIET CONFIG)", source)
             self.assertNotIn("find_package(CURL CONFIG)", source)
 
     def test_analytics_gap_closure_registers_expert_system_sources(self):
