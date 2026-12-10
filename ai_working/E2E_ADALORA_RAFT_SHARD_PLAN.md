@@ -132,6 +132,36 @@ configuration, outside the AdaLoRA TT bridge source. It must be resolved in
 the Windows dependency/toolchain setup or treated as an explicit build
 exception; no AdaLoRA Legacy fallback or migration shim should be introduced.
 
+## Execution update (2026-12-09 — fix-all boundary)
+
+Local AdaLoRA/CAS/Multi-LoRA lifecycle and generic shard-transfer work is
+implemented and tested where the existing build is usable. The remaining
+product gates are not repairable through source-only patches:
+
+- Phase A/ADR approval is required before genesis, identity, storage ownership
+  and cross-shard authority can be implemented.
+- Phase C requires committed, persistent, replayed, joint-consensus membership
+  and learner/revocation evidence.
+- AdaLoRA blob/manifest transfer requires the approved source/target authority
+  model and fresh committed projection proof.
+- The TT bridge GTest target has a separate 0-test registration/link gap.
+- Windows vcpkg/lapack and broad dependency reconfigure remain build blockers.
+
+## Execution update (2026-12-10 — TT GMock/GTest root diagnosis)
+
+The TT executable imports `MakeAndRegisterTestInfo` from `gmock.dll`, while the
+passing AdaLoRA edge executable imports GTest registration from `gtest.dll`.
+The training CMake target list now removes `GTest::gmock` and `gmock::gmock`
+for `test_adalora_tt_bridge_hardening`, matching the existing edge-target
+configuration.
+
+Link verification could not complete after CMake/vcpkg rebuild activity:
+`gtest_main.lib` and `gtest.lib` were unavailable, and the C drive reported
+zero free space. This leaves the CMake fix unverified; it must not be reported
+as a passing TT test fix until reconfigure/link and `--gtest_list_tests`
+confirm five registered cases.
+
+
 ## Execution update (2026-12-08 — manifest group identity check)
 
 The manifest state machine exposes its pinned group ID as a non-owning

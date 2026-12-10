@@ -229,6 +229,9 @@ pending.
 - [x] fresh-certificate live mTLS refresh readback: a fresh 30-day CA/client/server
   fixture verified the unchanged 129-byte payload and 365-day catalog page
   (Target: Q4 2026)
+- [~] tenant tensor live-mutation API: authenticated TTTrain mutation route and
+  focused success/rejection tests are source-implemented; build/test execution
+  is blocked by local disk exhaustion during vcpkg restore (Target: Q4 2026)
 - [~] tensor artifact manifest schema: ArtifactManifest + ManifestStore wiring (Target: Q3 2026)
 - [x] derived-artifact lifecycle and staleness management: LifecycleState FSM, ArtifactClassifier, manifest fields, invalidation manager (issue #5442, Target: Q3 2026)
 - [x] phase-4 distributed contract and fault-path coverage expansion beyond the focused regression suite (Target: Q4 2026)

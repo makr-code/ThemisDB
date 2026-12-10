@@ -28,7 +28,8 @@ foreach(_src IN LISTS TRAINING_MODULE_TEST_SOURCES)
     )
     set(_training_test_libs ${TEST_LIBS})
     if(_stem STREQUAL "test_incremental_lora_db_training" OR
-       _stem STREQUAL "test_adalora_edge_regressions")
+       _stem STREQUAL "test_adalora_edge_regressions" OR
+       _stem STREQUAL "test_adalora_tt_bridge_hardening")
         list(REMOVE_ITEM _training_test_libs GTest::gmock gmock::gmock)
     endif()
     set(_extra_sources)
@@ -115,8 +116,7 @@ foreach(_src IN LISTS TRAINING_MODULE_TEST_SOURCES)
         TIMEOUT 120
         LABELS training
     )
-    if(_stem STREQUAL "test_adalora_tt_bridge_hardening" OR
-       _stem STREQUAL "test_multitask_lora_acceptance_gates")
+    if(_stem STREQUAL "test_multitask_lora_acceptance_gates")
         gtest_discover_tests(${_target}
             DISCOVERY_MODE POST_BUILD
             WORKING_DIRECTORY $<TARGET_FILE_DIR:${_target}>

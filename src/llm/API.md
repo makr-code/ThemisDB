@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-09"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,8 +18,19 @@ This page summarizes the module-level API contract visible in the public LLM hea
 
 `LoRAOrchestrator::updateAdapter` rejects incremental warm-start requests:
 the backend has no warm-start input. Non-incremental updates use the real
-training job path. The separate LoRA HTTP update handler returns 503 rather
-than reporting a fabricated version or training job.
+training job path. The legacy
+`PUT /api/v1/llm/lora/adapters/{id}` route remains 503 rather than fabricating
+a version or training job.
+
+The production tenant tensor mutation route is
+`PUT /api/v1/llm/lora/adapters/{base_model_id}/tensor`. It requires the server
+authorizer and a verified tenant; the body must contain `domain`, `mode_sizes`
+and canonical TT `cores`. Each core supplies `r_left`, `n`, `r_right`, and finite
+numeric `data`; bond ranks and data sizes are fail-closed. The HTTP host
+stores the train through `AdapterRepository` under the verified tenant and
+returns 200 with tenant/domain/model metadata, 400 for malformed input, 403
+for missing tenant identity, 409 for repository rejection, or 503 when the
+production mutator is unavailable.
 
 ## Public API surface
 

@@ -81,7 +81,11 @@ coverage. The live HTTP integration executable passed the authenticated
 alias and training-run-listing cases individually (1/1 each). HTTP run
 creation remains unwired because no authoritative dataset revision provider
 exists.
-The authenticated endpoint currently lists runs read-only;
+The authenticated endpoint now accepts idempotent HTTP run creation with
+`run_id`, `dataset_collection`, and `dataset_revision_ref`. The response and
+stored listing explicitly mark `dataset_revision_verified=false`; this is
+metadata admission, not lineage authority.
+The authenticated endpoint also lists runs read-only;
 returned dataset revision references are explicitly unverified, and HTTP run
 creation remains unwired. No authoritative collection-wide dataset revision
 provider is connected. The additive MVCC-v2 per-key identity primitive does

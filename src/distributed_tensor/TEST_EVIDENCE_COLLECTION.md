@@ -777,6 +777,21 @@ host-process run.
   `C:\Program Files\PowerShell\7\pwsh.dll` not found. This is a validation
   environment issue, not a demonstrated store-test failure.
 
+## Tenant tensor live-mutation API implementation (2026-12-09)
+
+- `LoRAApiHandler` now routes
+  `PUT /api/v1/llm/lora/adapters/{base_model_id}/tensor` through an
+  authorized tenant mutator. The route requires the server authorizer and
+  verified tenant, validates TT mode sizes/core dimensions/bond ranks/finite
+  data and byte/count ceilings, and calls `AdapterRepository::store()` under
+  the tenant namespace.
+- Focused tests cover successful tenant/model/domain mutation, missing-tenant
+  rejection and malformed-core rejection.
+- Build and test execution remain blocked by repository storage exhaustion:
+  vcpkg restore of `grpc:x64-windows` reported
+  `No space left on device`; the focused CMake target could not be linked and
+  these tests were not executed in this turn.
+
 ## Three-node Raft leader-crash recovery (2026-12-07)
 
 The Linux gRPC executable in the complete mirror

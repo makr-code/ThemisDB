@@ -1,26 +1,22 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-09T18:31:34+00:00",
+  "generated_at": "2026-12-09T19:13:26+00:00",
   "mode": "full_sync",
   "source_count": 9636,
-  "source_hash": "b71e12cd433ace7c86b36296682e2dd6c6f84e7d8e3d2ed15b4d644cffaf1433",
+  "source_hash": "4f65ed0338ef7373c60dacc4785ba8ae3a4413516aeaa2a73cfd2bda39878866",
   "delta": {
     "added_count": 0,
     "removed_count": 0,
-    "changed_count": 7,
+    "changed_count": 3,
     "added_preview": [],
     "removed_preview": [],
     "changed_preview": [
       "ai_context/developer_llm_wiki/ANALYTICS.md",
-      "docs/code_maturity_report.md",
-      "include/server/lora_api_handler.h",
       "src/analytics/FUTURE_ENHANCEMENTS.md",
-      "src/analytics/ROADMAP.md",
-      "src/distributed_tensor/TEST_EVIDENCE_COLLECTION.md",
-      "src/sharding/ROADMAP.md"
+      "src/analytics/ROADMAP.md"
     ]
   },
   "manifest_path": "ai_context/developer_llm_wiki/SOURCE_MANIFEST.json",
-  "manifest_sha256": "08e2ccebf0ef3a58ac5f50a5a1d800015cec0098cdf0aeefc26243911b9dd431"
+  "manifest_sha256": "e8060e9e3d21b71168b8c73842ae9c84b6ecd7ea38ee017e8d7a0a59e5b139c9"
 }

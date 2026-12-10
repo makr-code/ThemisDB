@@ -256,7 +256,13 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   executed `ModelServingEngine` GTests in the isolated Windows build; one
   opt-in performance benchmark was skipped. This verifies retirement and
   active-inference counting alongside snapshot restore and serving behavior.
-  Dataset revision references are accepted only from a trusted internal caller.
+  HTTP run creation now accepts
+  `run_id`, `dataset_collection`, and `dataset_revision_ref` through the
+  authenticated write route, stores idempotent tenant-scoped metadata and
+  explicitly reports `dataset_revision_verified=false`. It does not turn an
+  opaque revision into authoritative lineage. Dataset revision references from
+  this route are accepted only as caller-supplied, unverified metadata until
+  the general collection-revision provider exists.
   No authoritative dataset-revision provider exists, so the reference is not
   verified lineage, and HTTP run creation remains unwired. The additive
   MVCC-v2 identity primitive is not that provider: it records per-key versions,

@@ -102,7 +102,19 @@ Exact model backend not verifiable from final document text alone.
   deleted atomically with the artifact. The in-process serving registry exposes
   retirement and active-inference counts. Staged blob recovery and external
   serving-lease coordination remain open.
-- Dataset revision authority is not currently provided by Analytics or its connected dataset owner. The additive MVCC-v2 identity primitive is not a provider: it records per-key versions, while training snapshot reads still use the legacy namespace and ordinary write paths do not establish complete collection history. The 2PC commit-version ADR is confirmed, but its implementation and history-completeness gates are not complete. Until collection-level completeness, authorization binding and durability are established, an internal opaque revision remains unverified and HTTP run creation stays unwired. See the [storage roadmap](../storage/ROADMAP.md#in-progress) and [commit-version ADR](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md).
+- HTTP run creation is now wired for tenant-scoped opaque metadata with
+  idempotency and explicit `dataset_revision_verified=false`. It must not be
+  represented as authoritative lineage. Dataset revision authority is not
+  currently provided by Analytics or its connected dataset owner. The additive
+  MVCC-v2 identity primitive is not a provider: it records per-key versions,
+  while training snapshot reads still use the legacy namespace and ordinary
+  write paths do not establish complete collection history. The 2PC
+  commit-version ADR is confirmed, but its implementation and
+  history-completeness gates are not complete. Until collection-level
+  completeness, authorization binding and durability are established, an
+  internal opaque revision remains unverified. See the
+  [storage roadmap](../storage/ROADMAP.md#in-progress) and
+  [commit-version ADR](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md).
 - Create retries with the same idempotency key and canonical request digest return the original result; the same key with changed content conflicts.
 - Verify tenant namespace, encryption, production wiring, backend availability and cleanup before reusing `BlobStorageManager`; never use client-controlled filesystem paths as storage IDs.
 - Recovery must reconcile staged metadata, orphan blobs, missing payloads and failed purge work without reporting incomplete artifacts as ready.

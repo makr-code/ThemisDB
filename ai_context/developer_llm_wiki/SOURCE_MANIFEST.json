@@ -1,7 +1,7 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-09T18:31:34+00:00",
+  "generated_at": "2026-12-09T19:13:26+00:00",
   "source_count": 9636,
   "sources": [
     {
@@ -1057,9 +1057,9 @@
     {
       "path": "ai_context/developer_llm_wiki/ANALYTICS.md",
       "category": "governance_and_docs",
-      "size": 6826,
-      "sha256": "e9e2699935d27ee838e1b27f29bb2d25ef8f733a756de935cb872b25b7092d85",
-      "modified_utc": "2026-12-09T18:31:15+00:00"
+      "size": 7088,
+      "sha256": "d044e793648e59e27090ce2486e3b95f9c7c2463e5e82212770d0b990d1daf0c",
+      "modified_utc": "2026-12-09T19:12:47+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/AQL.md",
@@ -56336,9 +56336,9 @@
     {
       "path": "src/analytics/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 10745,
-      "sha256": "dbff6f3dcb69a0af198b031b16a4bde7fcb905cdca2bd8481cac885d2b7b73a1",
-      "modified_utc": "2026-12-09T18:30:56+00:00"
+      "size": 10916,
+      "sha256": "277f6ee1e8d821152f42c90fe228e36d313f591d98ea05349f54c5115d3f78cb",
+      "modified_utc": "2026-12-09T19:12:58+00:00"
     },
     {
       "path": "src/analytics/IMPLEMENTATION.md",
@@ -56420,9 +56420,9 @@
     {
       "path": "src/analytics/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 78095,
-      "sha256": "8b57d20e0c77f86e2dd17b422356d556be2e750226b2e8748c137c18fa7fb8a5",
-      "modified_utc": "2026-12-09T18:30:37+00:00"
+      "size": 78477,
+      "sha256": "35610670aaa0c3d830adb12a2f8f24ce011d4270282b55ecc5b124751ef2b94f",
+      "modified_utc": "2026-12-09T19:12:47+00:00"
     },
     {
       "path": "src/analytics/RUNBOOK.md",
