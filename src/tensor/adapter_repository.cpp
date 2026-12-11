@@ -558,8 +558,8 @@ void AdapterRepository::forEachAdapterSnapshot(
                 throw std::runtime_error(
                     "AdapterRepository::loadAdaptersSnapshot: malformed adapter key");
             }
-            const std::string rest(
-                key.data() + prefix.size(), key.size() - prefix.size());
+            const std::string_view rest_view = key.substr(prefix.size());
+            const std::string rest(rest_view.data(), rest_view.size());
             const auto sep = adapterDomainSeparator(rest);
             if (sep == std::string::npos || sep == 0 || sep + 1 >= rest.size()) {
                 throw std::runtime_error(
