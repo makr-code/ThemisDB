@@ -31,6 +31,28 @@
 namespace themis {
 namespace tensor {
 
+namespace {
+storage::TTTrain makeExactRankOneTrain(const std::vector<float>& data) {
+    storage::TTTrain train;
+    if (data.empty()) {
+        return train;
+    }
+    train.mode_sizes = {data.size()};
+    long double norm_squared = 0.0L;
+    for (const float value : data) {
+        norm_squared += static_cast<long double>(value) *
+                        static_cast<long double>(value);
+    }
+    train.original_norm =
+        norm_squared > 0.0L
+            ? static_cast<double>(std::sqrt(norm_squared))
+            : 0.0;
+    train.achieved_eps = 0.0;
+    train.cores.push_back(storage::TTCore{1, data.size(), 1, data});
+    return train;
+}
+} // namespace
+
 // ============================================================================
 // HnswLayer — hnswlib::HierarchicalNSW<float> when THEMIS_HNSW_ENABLED,
 //             linear-scan fallback otherwise (HTB-01 resolved 2026-05-06).
@@ -386,10 +408,15 @@ bool HnswTTBridge::addFlat(int64_t id,
     try {
         auto [train, stats] = decomposer.decompose(data, shape, cfg);
         (void)stats;
-        return add(id, train);
-    } catch (...) {
-        return false;
-    }
+        if (!train.cores.empty() && add(id, train)) {
+            return true;
+        }
+    } catch (...) {}
+
+    // Exact rank-one TT fallback: one core preserves all flat-vector data
+    // when the TT-SVD decomposer is unavailable or rejects a valid 1-D input.
+    storage::TTTrain exact_train = makeExactRankOneTrain(data);
+    return add(id, exact_train);
 }
 
 /**
@@ -494,10 +521,11 @@ HnswTTBridge::searchFlat(const float* query, size_t dim, int k) const {
     try {
         auto [train, stats] = decomposer.decompose(data, shape, cfg);
         (void)stats;
-        return search(train, k);
-    } catch (...) {
-        return {};
-    }
+        if (!train.cores.empty()) {
+            return search(train, k);
+        }
+    } catch (...) {}
+    return search(makeExactRankOneTrain(data), k);
 }
 
 std::optional<float>
