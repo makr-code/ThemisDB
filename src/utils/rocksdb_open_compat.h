@@ -85,4 +85,42 @@ rocksdb::Status openDbForReadOnlyCompat(
     }
 }
 
+template <typename DBType = rocksdb::DB>
+/**
+ * @brief Open a read-only database with column families across RocksDB API variants.
+ * @param[in] options Database options.
+ * @param[in] db_path Path to the database.
+ * @param[in] cf_descs Column families to open.
+ * @param[in,out] cf_handles Handles returned for the requested column families.
+ * @param[in,out] out_db Receives an owning database pointer on success.
+ * @param[in] error_if_wal_file_exists Whether an existing WAL file is an error.
+ * @return RocksDB status from the underlying open operation.
+ */
+rocksdb::Status openDbForReadOnlyWithColumnFamiliesCompat(
+    const rocksdb::DBOptions& options,
+    const std::string& db_path,
+    const std::vector<rocksdb::ColumnFamilyDescriptor>& cf_descs,
+    std::vector<rocksdb::ColumnFamilyHandle*>* cf_handles,
+    DBType** out_db,
+    bool error_if_wal_file_exists = false) {
+    if constexpr (requires(std::unique_ptr<DBType>* db_uptr) {
+                      DBType::OpenForReadOnly(
+                          options, db_path, cf_descs, cf_handles, db_uptr,
+                          error_if_wal_file_exists);
+                  }) {
+        std::unique_ptr<DBType> db_uptr;
+        rocksdb::Status status = DBType::OpenForReadOnly(
+            options, db_path, cf_descs, cf_handles, &db_uptr,
+            error_if_wal_file_exists);
+        if (status.ok()) {
+            *out_db = db_uptr.release();
+        }
+        return status;
+    } else {
+        return DBType::OpenForReadOnly(
+            options, db_path, cf_descs, cf_handles, out_db,
+            error_if_wal_file_exists);
+    }
+}
+
 } // namespace themis::storage::detail
