@@ -5,6 +5,7 @@
 > Last Updated: 2026-11-30
 > Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
 > Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
+> Update Note: The patched llama.cpp submodule build is registered with its native training verification.
 > Status: active
 > Total Workflows: 106 (verified 2026-11-30)
 > AI_Used: true
@@ -249,6 +250,7 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 |----------|---------|--------|
 | `build-mainline.yml` | Build: Mainline on `develop` pushes and schedule/manual dispatch (shared release-matrix provider plus reusable Linux/Windows CTest, benchmark, and macOS kqueue gates) | active |
 | `maintenance-ctest-evidence-monitor.yml` | Maintenance: inspect missing or expired Linux and Windows CTest evidence for the current `develop` commit | active |
+| `build-llama-submodule.yml` | Build: Patched llama.cpp submodule (pinned source and native LoRA training validation) | active |
 | `build-clang-fast.yml` | Build: Clang Fast (Quick clang-only validation) | active |
 | `build-benchmarks.yml` | Build: Benchmarks (Specialized benchmark matrix; manual runs are read-only) | active |
 | `build-sanitizer-nightly.yml` | Build: Sanitizer Nightly (scheduled/manual cache-free ASan+UBSan suite and TSan transaction/sharding/LLM; run evidence) | active |
