@@ -17,9 +17,11 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <shared_mutex>
@@ -46,6 +48,15 @@ namespace tensor {
 // ============================================================================
 
 struct HnswTTBridge::HnswLayer {
+    std::atomic<size_t> total_searches_{0};
+
+    void recordSearch() noexcept {
+        total_searches_.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    size_t totalSearches() const noexcept {
+        return total_searches_.load(std::memory_order_relaxed);
+    }
 
     // -----------------------------------------------------------------------
     // Fallback sketches for entries not represented by the HNSW graph.
@@ -60,6 +71,7 @@ struct HnswTTBridge::HnswLayer {
     std::unique_ptr<hnswlib::HierarchicalNSW<float>> appr_;
     size_t active_count_    = 0;
     size_t next_label_      = 0;
+    size_t sketch_dim_      = 0;
     size_t M_               = 16;
     size_t ef_construction_ = 200;
     std::unordered_map<int64_t, size_t> id_to_label_;
@@ -78,6 +90,7 @@ struct HnswTTBridge::HnswLayer {
         space_ = std::make_unique<hnswlib::L2Space>(dim);
         appr_ = std::make_unique<hnswlib::HierarchicalNSW<float>>(
             space_.get(), kInitialCapacity, M_, ef_construction_);
+        sketch_dim_ = dim;
     }
 #endif  // THEMIS_HNSW_ENABLED
 
@@ -116,6 +129,14 @@ struct HnswTTBridge::HnswLayer {
         if (!sketch.empty()) {
             try {
                 ensureInit(sketch.size());
+                if (sketch.size() != sketch_dim_) {
+                    THEMIS_WARN("HnswLayer::insert: sketch dimension {} "
+                                "does not match HNSW dimension {}; "
+                                "using fallback storage",
+                                sketch.size(), sketch_dim_);
+                    sketches.emplace(id, std::move(sketch));
+                    return;
+                }
                 // Expand capacity if the pre-allocated pool is exhausted.
                 if (next_label_ >= appr_->max_elements_) {
                     appr_->resizeIndex(appr_->max_elements_ * 2 + 1);
@@ -173,6 +194,13 @@ struct HnswTTBridge::HnswLayer {
 #ifdef THEMIS_HNSW_ENABLED
         if (appr_ && active_count_ > 0) {
             try {
+                if (query.size() != sketch_dim_) {
+                    THEMIS_WARN("HnswLayer::search: query sketch dimension {} "
+                                "does not match HNSW dimension {}; "
+                                "requesting a complete tensor-train scan",
+                                query.size(), sketch_dim_);
+                    return std::nullopt;
+                }
                 const size_t k = std::min(ef, active_count_);
                 // hnswlib returns a max-heap keyed by distance (top = worst).
                 auto pq = appr_->searchKnn(query.data(), k, nullptr);
@@ -308,6 +336,13 @@ HnswTTBridge::~HnswTTBridge() = default;
 bool HnswTTBridge::add(int64_t id,
                         const storage::TTTrain& train) {
     std::unique_lock lock(rw_mutex_);
+    if (dim_ != 0 && !train.cores.empty()
+        && train.cores.front().n != dim_) {
+        THEMIS_WARN("HnswTTBridge::add: first-core dimension {} does not "
+                    "match index dimension {}",
+                    train.cores.front().n, dim_);
+        return false;
+    }
     if (!tt_store_->insert(id, train)) return false;  // duplicate
 
     auto sketch = extractSketch(train);
@@ -385,6 +420,13 @@ HnswTTBridge::search(const storage::TTTrain& query, int k) const {
      * @return Return value.
      */
     std::shared_lock lock(rw_mutex_);
+    if (dim_ != 0 && !query.cores.empty()
+        && query.cores.front().n != dim_) {
+        THEMIS_WARN("HnswTTBridge::search: query first-core dimension {} does "
+                    "not match index dimension {}",
+                    query.cores.front().n, dim_);
+        return {};
+    }
 
     // Step 1: HNSW navigation on sketch
     auto sketch    = extractSketch(query);
@@ -433,7 +475,7 @@ HnswTTBridge::search(const storage::TTTrain& query, int k) const {
                       });
     results.resize(actual_k);
 
-    const_cast<HnswTTBridge*>(this)->stats_.total_searches++;
+    hnsw_->recordSearch();
     return results;
 }
 
@@ -524,6 +566,17 @@ const storage::TTTrain* HnswTTBridge::get(int64_t id) const {
 namespace {
 constexpr char kHtbMagic[11]  = "THEMIS_HTB";
 constexpr uint8_t kHtbVersion = 1;
+constexpr uint64_t kHtbMinEntryBytes = 8 + 4 + 8 + 8 + 4;
+constexpr uint64_t kHtbCoreHeaderBytes = 4 * sizeof(uint64_t);
+constexpr uint32_t kHtbMaxTtOrder = 64;
+
+bool checkedMul(uint64_t lhs, uint64_t rhs, uint64_t& result) {
+    if (lhs != 0 && rhs > std::numeric_limits<uint64_t>::max() / lhs) {
+        return false;
+    }
+    result = lhs * rhs;
+    return true;
+}
 } // namespace
 
 bool HnswTTBridge::save(const std::string& path) const {
@@ -577,97 +630,167 @@ bool HnswTTBridge::save(const std::string& path) const {
 }
 
 /**
- * @brief Load.
- * @param[in] path Input parameter.
- * @return True when the operation succeeds.
- * @details Calls: in(), read(), fail(), std::memcmp(), resize(), data(), extractSketch(), insert().
+ * @brief Replace the bridge contents from a validated `.htb` snapshot.
+ * @param[in] path Snapshot to parse.
+ * @return True when the complete snapshot is accepted; false for I/O, overflow,
+ *         truncation, or TT/HNSW structural validation failure.
+ * @note Parsing is staged; the existing TT store and HNSW layer are retained
+ *       unless every entry and the trailing file boundary validate.
  */
 bool HnswTTBridge::load(const std::string& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-      return false;
-    }
-
-    char magic[11];
-    in.read(magic, 11);
-    if (in.fail() || std::memcmp(magic, kHtbMagic, 10) != 0) {
-      return false;
-    }
-
-    uint8_t version;
-    in.read(reinterpret_cast<char*>(&version), 1);
-    if (in.fail() || version != kHtbVersion) {
-      return false;
-    }
-
-    uint64_t n = {};
-    in.read(reinterpret_cast<char*>(&n), sizeof(n));
-    if (in.fail()) {
-      return false;
-    }
-
-    // Build into local structures; apply atomically on complete success.
-    auto new_hnsw = std::make_unique<HnswLayer>(cfg_.M, cfg_.ef_construction);
-    auto new_tt   = std::make_unique<TTStore>();
-
-    for (uint64_t i = 0; i < n; ++i) {
-        int64_t id;
-        in.read(reinterpret_cast<char*>(&id), sizeof(id));
-
-        uint32_t nm = {};
-        in.read(reinterpret_cast<char*>(&nm), sizeof(nm));
-        if (in.fail()) {
-          return false;
+    std::unique_ptr<HnswLayer> new_hnsw;
+    std::unique_ptr<TTStore> new_tt;
+    try {
+        std::ifstream in(path, std::ios::binary | std::ios::ate);
+        if (!in) {
+            return false;
         }
-
-        storage::TTTrain train;
-        train.mode_sizes.resize(nm);
-        for (uint32_t j = 0; j < nm; ++j) {
-            uint64_t v = 0;
-            in.read(reinterpret_cast<char*>(&v), sizeof(v));
-            train.mode_sizes[j] = static_cast<std::size_t>(v);
+        const auto end_pos = in.tellg();
+        if (end_pos < 0) {
+            return false;
         }
+        const auto file_size = static_cast<uint64_t>(end_pos);
+        in.seekg(0, std::ios::beg);
 
-        in.read(reinterpret_cast<char*>(&train.original_norm), sizeof(double));
-        in.read(reinterpret_cast<char*>(&train.achieved_eps),  sizeof(double));
-
-        uint32_t nc = {};
-        in.read(reinterpret_cast<char*>(&nc), sizeof(nc));
-        if (in.fail()) {
-          return false;
-        }
-
-        train.cores.resize(nc);
-        for (uint32_t k = 0; k < nc; ++k) {
-            uint64_t rl, nn, rr, nf;
-            in.read(reinterpret_cast<char*>(&rl), sizeof(rl));
-            in.read(reinterpret_cast<char*>(&nn), sizeof(nn));
-            in.read(reinterpret_cast<char*>(&rr), sizeof(rr));
-            in.read(reinterpret_cast<char*>(&nf), sizeof(nf));
+        uint64_t consumed = 0;
+        const auto remaining = [&]() { return file_size - consumed; };
+        const auto read = [&](void* destination, uint64_t bytes) {
+            if (bytes > remaining() ||
+                bytes > static_cast<uint64_t>(
+                            std::numeric_limits<std::streamsize>::max())) {
+                return false;
+            }
+            in.read(static_cast<char*>(destination),
+                    static_cast<std::streamsize>(bytes));
             if (in.fail()) {
-              return false;
+                return false;
+            }
+            consumed += bytes;
+            return true;
+        };
+
+        char magic[sizeof(kHtbMagic)] = {};
+        uint8_t version = 0;
+        uint64_t entry_count = 0;
+        if (!read(magic, sizeof(magic)) ||
+            std::memcmp(magic, kHtbMagic, sizeof(kHtbMagic)) != 0 ||
+            !read(&version, sizeof(version)) || version != kHtbVersion ||
+            !read(&entry_count, sizeof(entry_count)) ||
+            entry_count > static_cast<uint64_t>(
+                              std::numeric_limits<size_t>::max()) ||
+            entry_count > remaining() / kHtbMinEntryBytes) {
+            return false;
+        }
+
+        new_hnsw = std::make_unique<HnswLayer>(cfg_.M, cfg_.ef_construction);
+        new_tt = std::make_unique<TTStore>();
+        new_tt->trains.reserve(static_cast<size_t>(entry_count));
+        std::vector<size_t> index_mode_sizes;
+        bool have_mode_shape = false;
+
+        for (uint64_t entry_index = 0; entry_index < entry_count;
+             ++entry_index) {
+            int64_t id = 0;
+            uint32_t mode_count = 0;
+            if (!read(&id, sizeof(id)) || new_tt->get(id) != nullptr ||
+                !read(&mode_count, sizeof(mode_count)) ||
+                mode_count > kHtbMaxTtOrder ||
+                uint64_t{mode_count} * sizeof(uint64_t) > remaining()) {
+                return false;
             }
 
-            auto& core = train.cores[k];
-            core.r_left  = static_cast<std::size_t>(rl);
-            core.n       = static_cast<std::size_t>(nn);
-            core.r_right = static_cast<std::size_t>(rr);
-            core.data.resize(static_cast<std::size_t>(nf));
-            in.read(reinterpret_cast<char*>(core.data.data()),
-                    static_cast<std::streamsize>(nf * sizeof(float)));
-            if (in.fail()) {
-              return false;
+            storage::TTTrain train;
+            train.mode_sizes.resize(mode_count);
+            for (auto& mode_size : train.mode_sizes) {
+                uint64_t value = 0;
+                if (!read(&value, sizeof(value)) ||
+                    value > static_cast<uint64_t>(
+                                std::numeric_limits<size_t>::max())) {
+                    return false;
+                }
+                mode_size = static_cast<size_t>(value);
+            }
+
+            uint32_t core_count = 0;
+            if (!read(&train.original_norm, sizeof(train.original_norm)) ||
+                !read(&train.achieved_eps, sizeof(train.achieved_eps)) ||
+                !read(&core_count, sizeof(core_count)) ||
+                core_count > kHtbMaxTtOrder ||
+                uint64_t{core_count} * kHtbCoreHeaderBytes > remaining() ||
+                core_count != mode_count) {
+                return false;
+            }
+            if (core_count != 0) {
+                if (!have_mode_shape) {
+                    index_mode_sizes = train.mode_sizes;
+                    have_mode_shape = true;
+                } else if (train.mode_sizes != index_mode_sizes) {
+                    return false;
+                }
+            }
+
+            train.cores.resize(core_count);
+            uint64_t expected_left_rank = 1;
+            for (size_t core_index = 0; core_index < train.cores.size();
+                 ++core_index) {
+                uint64_t left_rank = 0;
+                uint64_t mode_size = 0;
+                uint64_t right_rank = 0;
+                uint64_t float_count = 0;
+                if (!read(&left_rank, sizeof(left_rank)) ||
+                    !read(&mode_size, sizeof(mode_size)) ||
+                    !read(&right_rank, sizeof(right_rank)) ||
+                    !read(&float_count, sizeof(float_count))) {
+                    return false;
+                }
+                if (left_rank == 0 || mode_size == 0 || right_rank == 0 ||
+                    left_rank != expected_left_rank ||
+                    mode_size != train.mode_sizes[core_index]) {
+                    return false;
+                }
+
+                const auto max_size =
+                    static_cast<uint64_t>(std::numeric_limits<size_t>::max());
+                uint64_t expected_float_count = 0;
+                uint64_t data_bytes = 0;
+                if (left_rank > max_size || mode_size > max_size ||
+                    right_rank > max_size || float_count > max_size ||
+                    !checkedMul(left_rank, mode_size, expected_float_count) ||
+                    !checkedMul(expected_float_count, right_rank,
+                                expected_float_count) ||
+                    float_count != expected_float_count ||
+                    !checkedMul(float_count, sizeof(float), data_bytes) ||
+                    data_bytes > remaining()) {
+                    return false;
+                }
+
+                auto& core = train.cores[core_index];
+                core.r_left = static_cast<size_t>(left_rank);
+                core.n = static_cast<size_t>(mode_size);
+                core.r_right = static_cast<size_t>(right_rank);
+                core.data.resize(static_cast<size_t>(float_count));
+                if (!read(core.data.data(), data_bytes)) {
+                    return false;
+                }
+                expected_left_rank = right_rank;
+            }
+            if (expected_left_rank != 1) {
+                return false;
+            }
+
+            auto sketch = extractSketch(train);
+            new_hnsw->insert(id, std::move(sketch));
+            if (!new_tt->insert(id, std::move(train))) {
+                return false;
             }
         }
-
-        // Re-derive HNSW sketch from loaded train
-        auto sketch = extractSketch(train);
-        new_hnsw->insert(id, std::move(sketch));
-        new_tt->insert(id, std::move(train));
-    }
-
-    if (in.fail()) {
-      return false;
+        if (remaining() != 0) {
+            return false;
+        }
+    } catch (const std::exception& ex) {
+        THEMIS_WARN("HnswTTBridge::load: failed to parse '{}': {}",
+                    path, ex.what());
+        return false;
     }
 
     // Atomically swap in restored state
@@ -714,6 +837,7 @@ TensorIndexStats HnswTTBridge::stats() const {
     std::shared_lock lock(rw_mutex_);
     TensorIndexStats s = stats_;
     s.dim = dim_;
+    s.total_searches = hnsw_->totalSearches();
     return s;
 }
 

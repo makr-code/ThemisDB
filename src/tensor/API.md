@@ -104,9 +104,14 @@ Responsibilities:
 Contract notes:
 
 - `routeFor()` returns `TENSOR_TRAIN`, `HYBRID`, or `HNSW` from dimension and
-  estimated vector count; it does not select or instantiate an index.
-- `createIndex()` always creates a `FlatTensorIndex`; the manager does not
-  automatically construct HNSW or HYBRID implementations from a route.
+  estimated vector count.
+- `createIndex(dim > 0)` applies the route: HNSW and HYBRID construct
+  `HnswTTBridge`; TENSOR_TRAIN constructs `FlatTensorIndex`. `dim == 0` keeps
+  the explicit flat reference implementation.
+- HNSW/HYBRID persistence uses `.htb`; TENSOR_TRAIN persistence uses `.ttidx`.
+- `createIndex()` rejects a scope with both route-specific snapshot types;
+  `dropIndex()` removes both matching snapshot types so route changes cannot
+  leave stale in-memory or on-disk ambiguity.
 - `createIndex()` returns `nullptr` for invalid parameters or when a persisted
   snapshot cannot be restored; it never registers an empty index after a
   failed restore. `getIndex()` returns `nullptr` when the key is not registered.

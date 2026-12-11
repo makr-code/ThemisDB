@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-21"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,13 +43,13 @@ The tensor module is implemented as a small set of tightly related runtime surfa
 
 ### 1. Index manager lifecycle is registry-based and bounded
 
-`TensorIndexManager` keeps a registry keyed by `(tenant_id, collection, field)` and stores a `std::unique_ptr<ITensorIndex>`. `createIndex()` serializes the registry lookup and insertion path with `registry_mutex_`, and it bounds concurrent creates with `pending_operations_` (atomic compare-exchange gate, limit 256). New indexes are built via `createFlatTensorIndex(max_rank, epsilon)`; an epsilon outside (0, 1) makes `createIndex()` return `nullptr`. Restoring from `.ttidx` treats the file as untrusted input and keeps the previous contents on any validation failure.
+`TensorIndexManager` keeps a registry keyed by `(tenant_id, collection, field)` and stores a `std::unique_ptr<ITensorIndex>`. `createIndex()` serializes the registry lookup and insertion path with `registry_mutex_`, and it bounds concurrent creates with `pending_operations_` (atomic compare-exchange gate, limit 256). With a positive dimension, it applies `routeFor()`: HNSW/HYBRID construct `HnswTTBridge`, while TENSOR_TRAIN constructs `FlatTensorIndex`. `dim == 0` explicitly uses the flat implementation. An epsilon outside (0, 1) makes `createIndex()` return `nullptr`. Restoring from route-specific `.ttidx` or `.htb` snapshots treats input as untrusted and keeps the previous contents on validation failure.
 
 This means the manager is designed to prevent duplicate index instances from racing each other under concurrency, while also limiting the maximum number of simultaneous creates in-flight.
 
 ### 2. Route decisions are explicit and deterministic
 
-`routeFor()` computes a `DataProfile` and calls `storage::TensorRouter::decide()`. The final decision is encoded as `TENSOR_TRAIN`, `HYBRID`, or `HNSW`. The logic is deterministic and does not silently reinterpret the route after selection.
+`routeFor()` computes a `DataProfile` and calls `storage::TensorRouter::decide()`. The final decision is encoded as `TENSOR_TRAIN`, `HYBRID`, or `HNSW`. For `createIndex(dim > 0)`, the same route determines both implementation selection and snapshot extension.
 
 ### 3. Fingerprints are compact summaries, not authoritative tensor state
 

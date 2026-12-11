@@ -102,7 +102,10 @@ process restart.
 
 ## Known Limitations
 
-- `TensorIndexManager::routeFor()` derives a `TensorRouter::DataProfile` from the dimension and vector count, estimates compressibility from dimension, and returns a route. The current `createIndex()` implementation creates a flat TT index without consuming that route; see [API contract caveat](./API.md).
+- `TensorIndexManager::createIndex(dim > 0)` applies the dimension-derived route:
+  HNSW/HYBRID create `HnswTTBridge` instances and TENSOR_TRAIN creates the
+  flat TT index. `dim == 0` keeps the explicit flat reference implementation;
+  route-specific snapshots use `.htb` or `.ttidx`.
 - fingerprint graph behavior remains explicit and observable under insert/query/export operations.
 - `findSimilar()` ranks registered TT trains using TT inner products; `findSimilarByFingerprint()` scans matching entries using approximate cosine similarity with zero-padding for unequal fingerprint lengths. Neither path uses LSH in the current implementation.
 - `TensorCoreStorageBridge` uses an injected storage backend or registered factory; without either, it falls back to `InMemoryTensorBackend` and does not persist across process restarts.

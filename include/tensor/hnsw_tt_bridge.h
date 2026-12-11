@@ -67,25 +67,56 @@ public:
      * @brief Construct with configuration.
      *
      * @param config   Tuning parameters for both layers.
-     * @param dim      Vector dimension (must match all added vectors).
+     * @param dim      Expected flat-vector dimension and TT first-core size;
+     *                 zero infers it from the first non-empty train.
      */
     explicit HnswTTBridge(HnswTTConfig config = {}, size_t dim = 0);
     ~HnswTTBridge() override;
 
     // ITensorIndex implementation ----------------------------------------
 
+    /**
+     * @brief Add a tensor train to the hybrid index.
+     * @param id Unique index ID.
+     * @param train Tensor train; its first-core dimension must match the
+     *        configured or established index dimension.
+     * @return True when inserted; false for a duplicate ID or dimension
+     *         mismatch.
+     */
     [[nodiscard]] bool add(int64_t id,
                            const storage::TTTrain& train) override;
 
+    /**
+     * @brief Decompose and add a flat vector.
+     * @param id Unique index ID.
+     * @param vector Non-null vector with `dim` elements.
+     * @param dim Positive dimension matching the configured or established
+     *        index dimension.
+     * @return True when inserted; false for invalid input, duplicate ID, or
+     *         dimension mismatch.
+     */
     [[nodiscard]] bool addFlat(int64_t id,
                                const float* vector,
                                size_t dim) override;
 
     bool remove(int64_t id) override;
 
+    /**
+     * @brief Search by tensor train and re-rank candidates in TT space.
+     * @param query Query train; its first-core dimension must match the index.
+     * @param k Maximum number of results; non-positive values return empty.
+     * @return Ranked results, or empty when the query dimension is incompatible.
+     */
     std::vector<TensorSearchResult> search(
         const storage::TTTrain& query, int k) const override;
 
+    /**
+     * @brief Decompose and search a flat vector.
+     * @param query Non-null vector with `dim` elements.
+     * @param dim Positive dimension matching the index dimension.
+     * @param k Maximum number of results; non-positive values return empty.
+     * @return Ranked results, or empty for invalid input or dimension mismatch.
+     */
     std::vector<TensorSearchResult> searchFlat(
         const float* query, size_t dim, int k) const override;
 
@@ -97,6 +128,15 @@ public:
     const storage::TTTrain* get(int64_t id) const override;
 
     bool save(const std::string& path) const override;
+    /**
+     * @brief Replace the index from a validated `.htb` file.
+     * @param path Source file previously produced by save(); must identify a
+     *        readable, bounded `.htb` snapshot.
+     * @return True only after the complete file passes structural validation;
+     *         false for missing, truncated, malformed, or inconsistent input.
+     * @note Counts and core payload sizes are bounded by remaining file bytes.
+     *       Structural failures preserve the current index contents.
+     */
     bool load(const std::string& path) override;
 
     [[nodiscard]] size_t           size()  const override;

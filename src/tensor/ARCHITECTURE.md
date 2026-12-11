@@ -120,9 +120,14 @@ backend capability, numerical/quality tests and runtime evidence. See
 [native LLM architecture](../llm/ARCHITECTURE.md).
 
 1. Tensor index and retrieval plane
-- `TensorIndexManager::routeFor()` obtains a `TensorRouter` decision from a dimension-derived profile; `createIndex()` currently constructs a flat TT index without applying that decision. `HnswTTBridge` is a separate `ITensorIndex` implementation. It re-ranks HNSW candidates in TT space and adds entries held outside the graph.
+- `TensorIndexManager::routeFor()` obtains a `TensorRouter` decision from a dimension-derived profile; `createIndex(dim > 0)` now applies that decision: HNSW/HYBRID routes construct `HnswTTBridge`, while TENSOR_TRAIN constructs the flat TT index. `dim == 0` retains the explicit flat reference implementation.
+- It re-ranks HNSW candidates in TT space, adds entries held outside the graph,
+  and rejects incompatible first-core dimensions before index or HNSW access.
 - If HNSW navigation fails, `HnswTTBridge` scans the authoritative TT store
   before re-ranking rather than treating a partial candidate set as complete.
+- `.htb` restoration treats the file as untrusted, validates bounded counts,
+  core payload sizes, rank chains, unique IDs, and consistent non-empty mode
+  shapes, then swaps state only after the full file is accepted.
 
 2. Bridge and ingestion plane
 - `TensorIngestionBridge` produces TT artifacts; `TensorCoreStorageBridge` writes serialized records through an injected storage backend; `TensorMmapBridge` supplies lifetime-bound core slices. The default manager mapping copies into anonymous mapped memory; direct file mapping requires the separate FD or injected mapper path.
@@ -145,9 +150,28 @@ backend capability, numerical/quality tests and runtime evidence. See
 ## Datenfluss
 
 1. A caller supplies dimensions and vector count to `routeFor()` for a routing estimate.
-2. `createIndex()` creates or restores the manager's flat TT index; `addFlat()`/`searchFlat()` compress flat vectors, while `add()`/`search()` accept `TTTrain` values directly.
+2. `createIndex(dim > 0)` applies the route: HNSW/HYBRID create `HnswTTBridge`, TENSOR_TRAIN creates the flat TT index. `dim == 0` keeps the flat reference path. `addFlat()`/`searchFlat()` and `add()`/`search()` remain available through `ITensorIndex`.
 3. Ingestion records are serialized and passed to the configured tensor storage backend. Adapter storage uses its own required backend and can optionally wire the fingerprint graph.
 4. Similarity requests use either registered-train comparison or the approximate first-core fingerprint path; invalid/missing registered-train state is rejected or skipped, with diagnostics on the corresponding error paths.
+
+Server startup can declare route-specific scopes under `tensor_index.indexes`:
+
+```yaml
+tensor_index:
+  data_dir: "/var/lib/themis/tensor_indexes"
+  epsilon: 0.01
+  max_rank: 32
+  indexes:
+    - tenant_id: "tenant-a"
+      collection: "documents"
+      field: "embedding"
+      dim: 768
+```
+
+Each declaration requires non-empty tenant, collection and field values plus a
+positive `dim`. Per-entry `max_rank` and `epsilon` override the module defaults.
+The manager creates or restores each scope and the server flushes registered
+indexes during shutdown.
 5. Dream-Mode callers provide completed evaluation, ethics, and security evidence to `DreamOrchestrator`; its report is queryable by `run_id` for the lifetime of that orchestrator.
 
 ## Source-verified integration limits
@@ -246,21 +270,21 @@ sequenceDiagram
     participant Caller
     participant Manager as TensorIndexManager
     participant Router as TensorRouter
-    participant Index as Flat TT index
+    participant Index as Route-selected index
     Caller->>Manager: routeFor(dimensions, vector count)
     Manager->>Router: derive routing profile
     Router-->>Manager: route estimate
     Manager-->>Caller: route decision
     Caller->>Manager: createIndex(...)
-    Manager->>Index: construct flat TT index
+    Manager->>Index: HNSW/HYBRID: construct HnswTTBridge
+    Manager->>Index: TENSOR_TRAIN: construct FlatTensorIndex
     Index-->>Manager: index result
     Manager-->>Caller: create result
 ```
 
-**Kurzinterpretation:** `routeFor()` returns a routing estimate, but the
-documented `createIndex()` path currently constructs a flat TT index without
-applying that decision. The diagram does not imply the estimate controls index
-construction.
+**Kurzinterpretation:** `routeFor()` returns a routing estimate. For
+`createIndex(dim > 0)`, this estimate now controls implementation selection;
+`dim == 0` explicitly remains the flat reference path.
 
 ## Nicht-Ziele
 

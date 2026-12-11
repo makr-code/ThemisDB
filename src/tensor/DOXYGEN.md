@@ -7593,11 +7593,11 @@ source_weight: 60
   - `tenant_id` (const std::string &): Identifier of the tenant.
   - `collection` (const std::string &): Input parameter.
   - `field` (const std::string &): Input parameter.
-  - `dim` (size_t): Reserved; currently unused (dimension is inferred from the first inserted vector).
+  - `dim` (size_t): Expected flat-vector dimension. Non-zero values apply the manager's dimension-derived route.
   - `max_rank` (size_t): Max TT bond dimension for addFlat()/searchFlat(); 0 = uncapped.
   - `epsilon` (double): TT-SVD relative tolerance; must be finite and in (0, 1).
 - Return: Pointer to the ITensorIndex (owned by this manager, valid until dropIndex()/dropTenantIndexes() or manager destruction), or nullptr if parameters are invalid or persisted data cannot be restored. If the index already exists, the existing instance is returned and max_rank / epsilon are ignored.
-- Details: Create Index. Always creates a linear-scan FlatTensorIndex; routing to HNSW is the caller's responsibility via routeFor(). If a data directory is set, the versioned scope-specific snapshot is loaded. Corrupt snapshots and snapshots in the ambiguous pre-v2 flat layout cause creation to fail rather than exposing an empty index. tenant_id Tenant namespace. collection Collection / table name. field Field / column name. dim Reserved; currently unused (dimension is inferred from the first inserted vector). max_rank Max TT bond dimension for addFlat()/searchFlat(); 0 = uncapped. epsilon TT-SVD relative tolerance; must be finite and in (0, 1). Pointer to the ITensorIndex (owned by this manager, valid until dropIndex()/dropTenantIndexes() or manager destruction), or nullptr if parameters are invalid or persisted data cannot be restored. If the index already exists, the existing instance is returned and max_rank / epsilon are ignored. Thread-safe. At most 256 creations run concurrently; further callers spin-yield until a slot is free. tenant_id Identifier of the tenant. collection Input parameter. field Input parameter. size_t Input parameter. size_t Input parameter. double Input parameter. Pointer to the result. Calls: load(), std::this_thread::yield(), fetch_add(), OpGuard(), fetch_sub(), rlock(), find(), key().
+- Details: Applies the dimension-derived route. Low/moderate-dimensional routes use HnswTTBridge; large compressible dimensions use FlatTensorIndex. dim == 0 retains the explicit flat reference implementation. If a data directory is set, the route-specific versioned snapshot is loaded. Corrupt snapshots and ambiguous legacy layouts cause creation to fail rather than exposing an empty index.
 
 #### `bool dropIndex(const std::string &tenant_id, const std::string &collection, const std::string &field)`
 - Source: `include/tensor/tensor_index_manager.h`:154
@@ -7695,7 +7695,7 @@ source_weight: 60
 - Brief: Configure the directory used to persist index files.
 - Parameters:
   - `dir` (const std::string &): Input parameter.
-- Details: Set Data Dir. When set, createIndex() restores an index from the versioned <data_dir>/v2/<tenant>/<collection>/<field>.ttidx layout and dropIndex() removes that file. Components are encoded independently, so punctuation and tenant boundaries cannot alias. Snapshots from the previous flat layout are not migrated because their scope cannot be established safely; rebuild those indexes from source data. Call flushAll() to atomically replace all in-memory index snapshots. dir Absolute or relative base path; snapshot subdirectories are created by flushAll(). dir Input parameter. Implements setDataDir without additional internal calls.
+- Details: Set Data Dir. When set, createIndex() restores Flat TT indexes from <data_dir>/v2/<tenant>/<collection>/<field>.ttidx and hybrid HNSW-TT indexes from the corresponding .htb snapshot. Drop operations remove the matching route file. Components are encoded independently, so punctuation and tenant boundaries cannot alias. Legacy snapshots are not migrated automatically. Call flushAll() to atomically replace all in-memory index snapshots.
 
 #### `std::string tenantDataDir(const std::string &tenant_id) const`
 - Source: `include/tensor/tensor_index_manager.h`:287

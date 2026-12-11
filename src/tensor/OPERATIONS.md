@@ -70,7 +70,7 @@ or bridge for production workloads.
 
 ### Daily checks
 
-- compare `routeFor()` results with expected dimension/vector-count workloads; note that current `createIndex()` does not consume that decision
+- compare `routeFor()` results with the implementation selected by `createIndex(dim > 0)` and note that `dim == 0` keeps the explicit flat path
 - confirm no abnormal accumulation of duplicate or stale adapter entries
 - verify graph stats remain consistent across query and write operations
 - inspect warning logs for persistent file removal or restore failures

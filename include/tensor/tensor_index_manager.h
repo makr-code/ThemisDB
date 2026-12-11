@@ -106,17 +106,17 @@ public:
     /**
      * @brief Create (or open existing) TT index for a collection field.
      *
-     * Always creates a linear-scan `FlatTensorIndex`; routing to HNSW is the
-     * caller's responsibility via routeFor(). If a data directory is set, the
-     * versioned scope-specific snapshot is loaded. Corrupt snapshots and
-     * snapshots in the ambiguous pre-v2 flat layout cause creation to fail
-     * rather than exposing an empty index.
+     * Applies the dimension-derived route. Low/moderate-dimensional routes use
+     * `HnswTTBridge`; large compressible dimensions use `FlatTensorIndex`.
+     * If a data directory is set, the route-specific versioned snapshot is
+     * loaded. Corrupt snapshots and ambiguous legacy layouts cause creation
+     * to fail rather than exposing an empty index.
      *
      * @param tenant_id  Tenant namespace.
      * @param collection Collection / table name.
      * @param field      Field / column name.
-     * @param dim        Reserved; currently unused (dimension is inferred
-     *                   from the first inserted vector).
+     * @param dim        Expected flat-vector dimension. Non-zero values apply
+     *                   the manager's dimension-derived route.
      * @param max_rank   Max TT bond dimension for addFlat()/searchFlat();
      *                   0 = uncapped.
      * @param epsilon    TT-SVD relative tolerance; must be finite and in (0, 1).
@@ -256,9 +256,10 @@ public:
     /**
      * @brief Configure the directory used to persist index files.
      *
-     * When set, `createIndex()` restores an index from the versioned
-     * `<data_dir>/v2/<tenant>/<collection>/<field>.ttidx` layout and
-     * `dropIndex()` removes that file. Components are encoded independently,
+     * When set, `createIndex()` restores a Flat TT index from
+     * `<data_dir>/v2/<tenant>/<collection>/<field>.ttidx` or a hybrid HNSW-TT
+     * index from the `.htb` sibling. `dropIndex()` removes the matching route
+     * file. Components are encoded independently,
      * so punctuation and tenant boundaries cannot alias. Snapshots from the
      * previous flat layout are not migrated because their scope cannot be
      * established safely; rebuild those indexes from source data.

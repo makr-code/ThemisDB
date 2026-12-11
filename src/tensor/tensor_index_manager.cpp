@@ -9,12 +9,14 @@
  */
 
 #include "tensor/tensor_index_manager.h"
+#include "tensor/hnsw_tt_bridge.h"
 #include "tensor/tensor_mmap_bridge.h"
 #include "storage/rocksdb_wrapper.h"
 #include "utils/logger.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <shared_mutex>
@@ -136,13 +138,30 @@ TensorIndexManager::routeFor(const std::string& /*tenant_id*/,
 ITensorIndex* TensorIndexManager::createIndex(const std::string& tenant_id,
                                                const std::string& collection,
                                                const std::string& field,
-                                               size_t /*dim*/,
+                                               size_t dim,
                                                size_t max_rank,
                                                double epsilon) {
     // Validate before taking a concurrency slot so invalid requests fail fast.
     std::unique_ptr<ITensorIndex> candidate;
     try {
-        candidate = createFlatTensorIndex(max_rank, epsilon);
+        if (!std::isfinite(epsilon) || epsilon <= 0.0 || epsilon >= 1.0) {
+            throw std::invalid_argument(
+                "TensorIndexManager::createIndex: epsilon must be finite and in (0, 1)");
+        }
+        if (dim == 0) {
+            candidate = createFlatTensorIndex(max_rank, epsilon);
+        } else {
+            const storage::TensorRouter::Route route =
+                routeFor(tenant_id, collection, field, dim, 1);
+            if (route == storage::TensorRouter::Route::TENSOR_TRAIN) {
+                candidate = createFlatTensorIndex(max_rank, epsilon);
+            } else {
+                HnswTTConfig config;
+                config.max_tt_rank = max_rank;
+                config.epsilon = epsilon;
+                candidate = std::make_unique<HnswTTBridge>(config, dim);
+            }
+        }
     } catch (const std::invalid_argument& e) {
         THEMIS_WARN("TensorIndexManager::createIndex: rejected parameters: {}", e.what());
         return nullptr;
@@ -178,7 +197,9 @@ ITensorIndex* TensorIndexManager::createIndex(const std::string& tenant_id,
     h.tenant_id  = tenant_id;
     h.collection = collection;
     h.field      = field;
-    h.route      = storage::TensorRouter::Route::TENSOR_TRAIN;
+    h.route      = dim == 0
+        ? storage::TensorRouter::Route::TENSOR_TRAIN
+        : routeFor(tenant_id, collection, field, dim, 1);
 
     std::unique_lock wlock(registry_mutex_);
     auto it = indexes_.find(h.key());
@@ -191,11 +212,29 @@ ITensorIndex* TensorIndexManager::createIndex(const std::string& tenant_id,
     // Restore only from the unambiguous versioned layout.
     if (!data_dir_.empty()) {
         const std::string path = indexFilePath(h);
+        const std::string alternate_path =
+            std::filesystem::path(path)
+                .replace_extension(h.route == storage::TensorRouter::Route::TENSOR_TRAIN
+                                       ? ".htb"
+                                       : ".ttidx")
+                .string();
         std::error_code ec;
         const bool snapshot_exists = std::filesystem::exists(path, ec);
         if (ec) {
             THEMIS_WARN("TensorIndexManager: could not inspect snapshot '{}': {}",
                         path, ec.message());
+            return nullptr;
+        }
+        ec.clear();
+        const bool alternate_exists = std::filesystem::exists(alternate_path, ec);
+        if (ec) {
+            THEMIS_WARN("TensorIndexManager: could not inspect alternate snapshot '{}': {}",
+                        alternate_path, ec.message());
+            return nullptr;
+        }
+        if (alternate_exists) {
+            THEMIS_WARN("TensorIndexManager: refusing ambiguous route snapshots '{}' and '{}'; rebuild the index with an explicit route",
+                        path, alternate_path);
             return nullptr;
         }
         if (snapshot_exists) {
@@ -268,6 +307,10 @@ bool TensorIndexManager::dropIndex(const std::string& tenant_id,
         if (it == indexes_.end()) {
             return false;
         }
+        auto handle_it = handles_.find(probe.key());
+        if (handle_it != handles_.end()) {
+            probe.route = handle_it->second.route;
+        }
 
         if (!data_dir_.empty()) {
             const std::string legacy_path = legacyIndexFilePath(probe);
@@ -289,6 +332,20 @@ bool TensorIndexManager::dropIndex(const std::string& tenant_id,
             if (ec) {
                 THEMIS_WARN("TensorIndexManager: could not remove index file '{}': {}",
                             path, ec.message());
+                return false;
+            }
+            const std::string alternate_path =
+                std::filesystem::path(path)
+                    .replace_extension(probe.route ==
+                                               storage::TensorRouter::Route::TENSOR_TRAIN
+                                           ? ".htb"
+                                           : ".ttidx")
+                    .string();
+            ec.clear();
+            std::filesystem::remove(alternate_path, ec);
+            if (ec) {
+                THEMIS_WARN("TensorIndexManager: could not remove alternate index file '{}': {}",
+                            alternate_path, ec.message());
                 return false;
             }
         }
@@ -510,9 +567,13 @@ std::string TensorIndexManager::tenantDataDir(const std::string& tenant_id) cons
 }
 
 std::string TensorIndexManager::indexFilePath(const IndexHandle& handle) const {
+    const char* extension =
+        handle.route == storage::TensorRouter::Route::TENSOR_TRAIN
+            ? ".ttidx"
+            : ".htb";
     const auto path = std::filesystem::path(tenantDataDir(handle.tenant_id)) /
                       encodePathComponent(handle.collection) /
-                      (encodePathComponent(handle.field) + ".ttidx");
+                      (encodePathComponent(handle.field) + extension);
     return path.string();
 }
 
@@ -524,7 +585,11 @@ std::string TensorIndexManager::legacyIndexFilePath(const IndexHandle& handle) c
     for (const char c : old_key) {
         escaped += (c == ':' || c == '/' || c == '\\') ? '_' : c;
     }
-    return (std::filesystem::path(data_dir_) / (escaped + ".ttidx")).string();
+    const char* extension =
+        handle.route == storage::TensorRouter::Route::TENSOR_TRAIN
+            ? ".ttidx"
+            : ".htb";
+    return (std::filesystem::path(data_dir_) / (escaped + extension)).string();
 }
 
 /**

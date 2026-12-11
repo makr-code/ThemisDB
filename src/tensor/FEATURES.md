@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-18"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,8 +24,9 @@ owned by their respective modules.
 
 - `ITensorIndex` supports TT-train and flat-vector insert/search operations.
 - `TensorIndexManager` owns index lifecycle, file persistence, route estimation,
-  and mapped-core access. Its current `createIndex()` implementation does not
-  apply the separate `routeFor()` result; see [API.md](./API.md).
+  and mapped-core access. `createIndex(dim > 0)` applies `routeFor()`:
+  HNSW/HYBRID use `HnswTTBridge`, TENSOR_TRAIN uses `FlatTensorIndex`;
+  `dim == 0` retains the flat reference implementation. See [API.md](./API.md).
 - `TensorCoreStorageBridge` stores serialized ingestion records through an
   injected backend or registered factory; without either, storage is in-memory.
 - `AdapterRepository` stores TT trains and can register them with
@@ -37,8 +38,9 @@ owned by their respective modules.
 
 ## Limits
 
-- `routeFor()` returns an estimate; the current manager creation path does not
-  use it to choose an index implementation.
+- `routeFor()` returns a heuristic estimate. `createIndex(dim > 0)` consumes
+  that estimate to choose HNSW/HYBRID or flat-TT implementation; it is not a
+  replacement for measured workload routing or a pilot decomposition.
 - `TensorIndexManager::mapCores()` normally uses anonymous mapped memory and
   copies core data. File-backed `MAP_SHARED` requires the separate FD or
   injected-mapper path.

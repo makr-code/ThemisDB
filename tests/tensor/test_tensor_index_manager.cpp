@@ -29,6 +29,9 @@
  *   TIM-16  createIndex() restores data from disk when data dir is set
  *   TIM-17  dropIndex() deletes the corresponding .ttidx file
  *   TIM-18  flushAll() on empty manager returns 0
+ *   TIM-32  HNSW route flush/load/drop uses a .htb snapshot
+ *   TIM-33  ambiguous .ttidx/.htb route snapshots are rejected
+ *   TIM-34  drop removes both route-specific snapshot types
  *
  * TensorMmapBridge — TIM-19..TIM-24
  *   TIM-19  mapCores() returns non-null for a vector that was added
@@ -183,6 +186,36 @@ TEST(TensorIndexManager, TIM13_RouteForSmallDimYieldsHNSW) {
     auto mgr = TensorIndexManager::create(nullptr);
     auto route = mgr->routeFor("t", "c", "f", 128, 1000);
     EXPECT_EQ(route, TensorRouter::Route::HNSW);
+}
+
+TEST(TensorIndexManager, TIM29_CreateIndexAppliesSmallDimHnswRoute) {
+    auto mgr = TensorIndexManager::create(nullptr);
+    auto* idx = mgr->createIndex("t_hnsw", "c", "f", 128);
+    ASSERT_NE(idx, nullptr);
+
+    auto handles = mgr->listIndexes("t_hnsw");
+    ASSERT_EQ(handles.size(), 1u);
+    EXPECT_EQ(handles.front().route, TensorRouter::Route::HNSW);
+}
+
+TEST(TensorIndexManager, TIM30_CreateIndexAppliesMediumDimHybridRoute) {
+    auto mgr = TensorIndexManager::create(nullptr);
+    auto* idx = mgr->createIndex("t_hybrid", "c", "f", 1024);
+    ASSERT_NE(idx, nullptr);
+
+    auto handles = mgr->listIndexes("t_hybrid");
+    ASSERT_EQ(handles.size(), 1u);
+    EXPECT_EQ(handles.front().route, TensorRouter::Route::HYBRID);
+}
+
+TEST(TensorIndexManager, TIM31_CreateIndexAppliesLargeDimTensorRoute) {
+    auto mgr = TensorIndexManager::create(nullptr);
+    auto* idx = mgr->createIndex("t_tt", "c", "f", 4096);
+    ASSERT_NE(idx, nullptr);
+
+    auto handles = mgr->listIndexes("t_tt");
+    ASSERT_EQ(handles.size(), 1u);
+    EXPECT_EQ(handles.front().route, TensorRouter::Route::TENSOR_TRAIN);
 }
 
 // ============================================================================
@@ -675,6 +708,126 @@ TEST(TensorIndexManagerPersistence, TIM18_FlushAllEmptyManagerReturnsZero) {
     auto mgr = TensorIndexManager::create(nullptr);
     mgr->setDataDir("/tmp");
     EXPECT_EQ(mgr->flushAll(), 0u);
+}
+
+TEST(TensorIndexManagerPersistence, TIM32_HnswRouteFlushLoadAndDropRoundTrip) {
+    const std::string dir =
+        std::filesystem::temp_directory_path().string() +
+        "/themis_tim32_" +
+        std::to_string(std::hash<std::string>{}("TIM32"));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    {
+        auto mgr = TensorIndexManager::create(nullptr);
+        mgr->setDataDir(dir);
+        auto* idx = mgr->createIndex("tenant-hnsw", "c", "f", 128);
+        ASSERT_NE(idx, nullptr);
+        auto vector = makeVec(128, 1.0f);
+        ASSERT_TRUE(idx->addFlat(42, vector.data(), vector.size()));
+        EXPECT_EQ(mgr->flushAll(), 1u);
+    }
+
+    bool htb_found = false;
+    for (const auto& entry :
+         std::filesystem::recursive_directory_iterator(dir)) {
+        if (entry.path().extension() == ".htb") {
+            htb_found = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(htb_found);
+
+    auto restarted = TensorIndexManager::create(nullptr);
+    restarted->setDataDir(dir);
+    auto* restored =
+        restarted->createIndex("tenant-hnsw", "c", "f", 128);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->size(), 1u);
+
+    auto query = makeVec(128, 1.01f);
+    EXPECT_FALSE(restored->searchFlat(query.data(), query.size(), 3).empty());
+    EXPECT_TRUE(restarted->dropIndex("tenant-hnsw", "c", "f"));
+
+    htb_found = false;
+    for (const auto& entry :
+         std::filesystem::recursive_directory_iterator(dir)) {
+        if (entry.path().extension() == ".htb") {
+            htb_found = true;
+            break;
+        }
+    }
+    EXPECT_FALSE(htb_found);
+    std::filesystem::remove_all(dir);
+}
+
+TEST(TensorIndexManagerPersistence, TIM33_AmbiguousRouteSnapshotsAreRejected) {
+    const std::string dir =
+        std::filesystem::temp_directory_path().string() +
+        "/themis_tim33_" +
+        std::to_string(std::hash<std::string>{}("TIM33"));
+    std::filesystem::remove_all(dir);
+    const auto tenant_dir =
+        std::filesystem::path(dir) / "v2" / "x74656e616e742d686e7377";
+    std::filesystem::create_directories(
+        tenant_dir / "x63");
+
+    const auto htb_path =
+        tenant_dir / "x63" / "x66.htb";
+    const auto ttidx_path =
+        tenant_dir / "x63" / "x66.ttidx";
+    {
+        std::ofstream htb(htb_path, std::ios::binary);
+        htb.write("THEMIS_HTB", 11);
+    }
+    {
+        std::ofstream ttidx(ttidx_path, std::ios::binary);
+        ttidx.write("THEMIS_TTI", 11);
+    }
+
+    auto mgr = TensorIndexManager::create(nullptr);
+    mgr->setDataDir(dir);
+    EXPECT_EQ(mgr->createIndex("tenant-hnsw", "c", "f", 128), nullptr);
+    EXPECT_EQ(mgr->getIndex("tenant-hnsw", "c", "f"), nullptr);
+    std::filesystem::remove_all(dir);
+}
+
+TEST(TensorIndexManagerPersistence, TIM34_DropRemovesBothRouteSnapshotFiles) {
+    const std::string dir =
+        std::filesystem::temp_directory_path().string() +
+        "/themis_tim34_" +
+        std::to_string(std::hash<std::string>{}("TIM34"));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+
+    auto mgr = TensorIndexManager::create(nullptr);
+    mgr->setDataDir(dir);
+    auto* idx = mgr->createIndex("tenant-route", "c", "f", 128);
+    ASSERT_NE(idx, nullptr);
+    const auto vector = makeVec(128, 2.0f);
+    ASSERT_TRUE(idx->addFlat(7, vector.data(), vector.size()));
+    ASSERT_EQ(mgr->flushAll(), 1u);
+
+    std::filesystem::path htb_path;
+    for (const auto& entry :
+         std::filesystem::recursive_directory_iterator(dir)) {
+        if (entry.path().extension() == ".htb") {
+            htb_path = entry.path();
+            break;
+        }
+    }
+    ASSERT_FALSE(htb_path.empty());
+    auto ttidx_sibling = htb_path;
+    ttidx_sibling.replace_extension(".ttidx");
+    {
+        std::ofstream ttidx(ttidx_sibling, std::ios::binary);
+        ttidx.write("THEMIS_TTI", 11);
+    }
+
+    EXPECT_TRUE(mgr->dropIndex("tenant-route", "c", "f"));
+    EXPECT_FALSE(std::filesystem::exists(htb_path));
+    EXPECT_FALSE(std::filesystem::exists(ttidx_sibling));
+    std::filesystem::remove_all(dir);
 }
 
 TEST(TensorIndexManagerPersistence, IndexScopesWithLegacyPathAliasesRemainIsolated) {

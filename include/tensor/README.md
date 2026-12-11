@@ -47,10 +47,10 @@ or promotion API.
 
 `ITensorIndex` defines TT and flat-vector insert/search operations. The
 `TensorIndexManager` owns indexes, provides `routeFor()` for a routing estimate,
-and offers lifecycle and persistence operations. In the current implementation
-`createIndex()` constructs a flat TT index without consuming the route returned
-by `routeFor()`; the header's HNSW-route/null-return comment disagrees with that
-implementation. See the [API contract note](../../src/tensor/API.md).
+and offers lifecycle and persistence operations. `createIndex(dim > 0)` applies
+the route: HNSW/HYBRID use `HnswTTBridge`, while TENSOR_TRAIN uses the flat TT
+index. `dim == 0` retains the explicit flat reference implementation.
+See the [API contract note](../../src/tensor/API.md).
 
 `HnswTTBridge` is a separate `ITensorIndex` implementation. Its configuration
 and runtime behavior are defined in `hnsw_tt_bridge.h`; do not infer that the

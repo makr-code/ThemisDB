@@ -86,6 +86,7 @@
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
+#include "index/vector_index_adapter.h"
 #include "query/query_engine.h"
 #include "query/aql_runner.h"
 #include "themis/base/interfaces/query_interface.h"
@@ -1582,6 +1583,9 @@ int main(int argc, char* argv[]) {
         auto secondary_index = std::make_shared<SecondaryIndexManager>(*db);
         auto graph_index = std::make_shared<GraphIndexManager>(*db);
         auto vector_index = std::make_shared<VectorIndexManager>(*db);
+#ifdef THEMIS_ENABLE_GRPC
+        std::shared_ptr<themis::IVectorIndex> grpc_vector_index;
+#endif
 
         // Parse vector_index config and initialize (optional auto-load)
         std::string vector_save_path = {};
@@ -1613,6 +1617,12 @@ int main(int argc, char* argv[]) {
                 if (!st.ok) {
                     THEMIS_WARN("Vector index init failed: {}", st.message);
                 }
+#ifdef THEMIS_ENABLE_GRPC
+                else {
+                    grpc_vector_index =
+                        themis::detail::createVectorIndexAdapter(vector_index, object_name);
+                }
+#endif
             } else {
                 THEMIS_INFO("Vector index not initialized (object_name/dimension missing). You can init via API or config.");
             }
@@ -1632,6 +1642,7 @@ int main(int argc, char* argv[]) {
         std::shared_ptr<themis::tensor::TensorCoreStorageBridge> tensor_core_bridge;
         std::shared_ptr<themis::tensor::TensorIngestionBridge> tensor_ingest_bridge;
         std::string tensor_data_dir = {};
+        size_t tensor_index_count = 0;
 
         if (cfg && cfg->contains("tensor_index")) {
             const auto& ti = (*cfg)["tensor_index"];
@@ -1655,6 +1666,59 @@ int main(int argc, char* argv[]) {
                 THEMIS_INFO("Tensor index data dir: {}", tensor_data_dir);
             }
 
+            double tt_epsilon  = ti.value("epsilon",   0.01);
+            size_t tt_max_rank = ti.value("max_rank",  static_cast<size_t>(32));
+            double tt_min_kappa = ti.value("min_kappa", 1.3);
+
+            if (ti.contains("indexes") && ti["indexes"].is_array()) {
+                for (const auto& index_cfg : ti["indexes"]) {
+                    try {
+                        if (!index_cfg.is_object()) {
+                            THEMIS_WARN("tensor_index: ignoring non-object index declaration");
+                            continue;
+                        }
+
+                        const std::string tenant =
+                            index_cfg.value("tenant_id", std::string{});
+                        const std::string collection =
+                            index_cfg.value("collection", std::string{});
+                        const std::string field =
+                            index_cfg.value("field", std::string{});
+                        const size_t dim =
+                            index_cfg.value("dim", static_cast<size_t>(0));
+                        const size_t max_rank =
+                            index_cfg.value("max_rank", tt_max_rank);
+                        const double epsilon =
+                            index_cfg.value("epsilon", tt_epsilon);
+
+                        if (tenant.empty() || collection.empty() ||
+                            field.empty() || dim == 0) {
+                            THEMIS_WARN("tensor_index: skipping index declaration; "
+                                        "tenant_id, collection, field and positive dim are required");
+                            continue;
+                        }
+
+                        auto* tensor_index =
+                            tensor_index_mgr->createIndex(
+                                tenant, collection, field, dim, max_rank, epsilon);
+                        if (!tensor_index) {
+                            THEMIS_WARN("tensor_index: failed to create or restore "
+                                        "tenant={} collection={} field={} dim={}",
+                                        tenant, collection, field, dim);
+                            continue;
+                        }
+
+                        ++tensor_index_count;
+                        THEMIS_INFO("Tensor index configured tenant={} collection={} field={} dim={} "
+                                    "size={}",
+                                    tenant, collection, field, dim, tensor_index->size());
+                    } catch (const nlohmann::json::exception& ex) {
+                        THEMIS_WARN("tensor_index: rejecting invalid index declaration: {}",
+                                    ex.what());
+                    }
+                }
+            }
+
             // Build TensorCoreStorageBridge with RocksDB backend for durable
             // TT-core storage (resolves stub #160 at runtime).
             auto rocksdb_tensor_backend =
@@ -1665,9 +1729,6 @@ int main(int argc, char* argv[]) {
 
             // Build TensorIngestionBridge so ChunkTtDecomposeStep can produce
             // real TT-cores instead of falling back to NullTensorDecompositionBackend.
-            double tt_epsilon  = ti.value("epsilon",   0.01);
-            size_t tt_max_rank = ti.value("max_rank",  static_cast<size_t>(32));
-            double tt_min_kappa = ti.value("min_kappa", 1.3);
             tensor_ingest_bridge = std::make_shared<themis::tensor::TensorIngestionBridge>(
                 tt_epsilon, tt_max_rank, tt_min_kappa);
 
@@ -1676,8 +1737,8 @@ int main(int argc, char* argv[]) {
                     tensor_ingest_bridge, tensor_core_bridge);
             themis::toolbox::initializeToolbox(std::move(tensor_toolbox));
 
-            THEMIS_INFO("Tensor pipeline initialized (ε={:.4f}, max_rank={}, κ_min={:.2f})",
-                        tt_epsilon, tt_max_rank, tt_min_kappa);
+            THEMIS_INFO("Tensor pipeline initialized (ε={:.4f}, max_rank={}, κ_min={:.2f}, indexes={})",
+                        tt_epsilon, tt_max_rank, tt_min_kappa, tensor_index_count);
         } else {
             THEMIS_INFO("Tensor index not configured (no 'tensor_index' section) — "
                         "server tensor ingestion toolbox not initialized");
@@ -3182,11 +3243,13 @@ int main(int argc, char* argv[]) {
         g_themisdb_grpc_service =
             std::make_unique<api::ThemisDBGrpcService>(
                 db, tx_manager, aql_engine,
-                std::shared_ptr<themis::IVectorIndex>{},
+                grpc_vector_index,
 #ifdef THEMIS_ENABLE_HTTP_SERVER
-                g_server ? g_server->getAuthMiddleware() : nullptr);
+                g_server ? g_server->getAuthMiddleware() : nullptr,
+                g_server ? g_server->getPolicyEngine() : nullptr,
+                g_server ? g_server->getEntityTenantId() : std::string{});
 #else
-                nullptr);
+                nullptr, nullptr, {});
 #endif
 #ifdef THEMIS_HAS_PROMETHEUS
         if (g_themisdb_grpc_service && g_config_prom_registry) {
@@ -3856,9 +3919,10 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("  Secondary Index:         initialized (range queries)");
         THEMIS_INFO("  Graph Index:             initialized (relationship traversal)");
         THEMIS_INFO("  Vector Index (HNSW):     {}", (!vector_save_path.empty() ? "initialized (persistent at " + vector_save_path + ")" : "available"));
-        THEMIS_INFO("  Tensor Index (TT):       {}",
+        THEMIS_INFO("  Tensor Index (TT/HNSW):  {}",
             (tensor_index_mgr
-                ? ("initialized" + (tensor_data_dir.empty() ? "" : " (data dir: " + tensor_data_dir + ")"))
+                ? ("initialized (" + std::to_string(tensor_index_count) +
+                   " scope(s)" + (tensor_data_dir.empty() ? ")" : ", data dir: " + tensor_data_dir + ")"))
                 : std::string("disabled (no tensor_index config)")));
         #ifdef THEMIS_HNSW_ENABLED
         THEMIS_INFO("  Vector Search Capability:HNSWLIB-powered (high-dim similarity)");
