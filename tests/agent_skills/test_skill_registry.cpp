@@ -16,6 +16,11 @@
 #include <tuple>
 #include <vector>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace {
 namespace fs = std::filesystem;
 using themis::errors::ErrorCode;
@@ -804,6 +809,37 @@ TEST(SkillRegistryTest, DuplicateNamesAcrossRootsAreRejected) {
               ErrorCode::ERR_LLM_SKILL_DUPLICATE_NAME);
     EXPECT_FALSE(registry.list());
 }
+
+TEST(SkillRegistryTest, UnicodeResourcePathIsReadable) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs");
+    writeFile(package / "references" / "日本語.md", "Unicode resource.\n");
+
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+    const auto resource =
+        registry.readResourceWithRevision("docs", "references/日本語.md");
+    ASSERT_TRUE(resource);
+    EXPECT_EQ(resource->content, "Unicode resource.\n");
+}
+
+#ifndef _WIN32
+TEST(SkillRegistryTest, FifoResourceDoesNotBlockOrReturnContent) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs");
+    ASSERT_EQ(::mkfifo((package / "fifo.md").c_str(), 0600), 0);
+
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+
+    const auto resource =
+        registry.readResourceWithRevision("docs", "fifo.md");
+    ASSERT_FALSE(resource);
+    EXPECT_EQ(resource.error().code(), ErrorCode::ERR_LLM_SKILL_IO_FAILED);
+}
+#endif
 
 TEST(SkillRegistryTest, RejectsTraversalAndOversizedResources) {
     TemporaryDirectory temporary;

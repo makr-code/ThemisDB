@@ -349,14 +349,14 @@ private:
             ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
             "resource path must be package-relative");
     }
-    std::vector<std::string> components;
+    std::vector<fs::path> components;
     for (const auto& component : relative_path) {
         if (component.empty() || component == "." || component == "..") {
             return skillError<OpenedFile>(
                 ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
                 "resource path contains an invalid component");
         }
-        components.push_back(component.string());
+        components.push_back(component);
     }
     if (components.empty()) {
         return skillError<OpenedFile>(
@@ -467,7 +467,7 @@ private:
         const bool final_component = index + 1 == components.size();
         const int flags =
             O_RDONLY | O_CLOEXEC | O_NOFOLLOW |
-            (final_component ? 0 : O_DIRECTORY);
+            (final_component ? O_NONBLOCK : O_DIRECTORY);
         const int next = ::openat(
             directory_owner.get(), components[index].c_str(), flags);
         if (next < 0) {
