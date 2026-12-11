@@ -14,6 +14,9 @@ foreach(_src IN LISTS HNSW_MODULE_TEST_SOURCES)
     endif()
 
     add_executable(${_target} "${_src}")
+    if(MSVC)
+        target_link_options(${_target} PRIVATE /OPT:NOREF)
+    endif()
     target_include_directories(${_target} PRIVATE
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
