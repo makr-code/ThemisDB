@@ -50,5 +50,8 @@ keep package loading separate from tool/database authorization.
   target compiler/link step while the shared benchmark CMake and F:-drive WSL
   build were active; that shell was stopped too. No post-change LLM CTest pass
   is claimed.
+- After the shared build became idle, Ninja reported no work to do and
+  `test_skill_registry_LlmFocusedTests` passed 1/1 in 6.11 seconds on
+  2026-12-11.
 - Existing callback-lifetime and load-without-effect-tool tests remain source
   coverage; host identity association and production activation remain open.

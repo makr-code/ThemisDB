@@ -83,9 +83,13 @@ struct SkillResource {
  *       snapshot. Concurrent readers are supported.
  * @note Package content is untrusted text. This class never executes scripts
  *       and does not grant tool or database permissions.
- * @note Path checks and file opens are not atomic against concurrent filesystem
- *       replacement. Configured roots, package contents, and their parents
- *       must not be writable by untrusted users while this registry is in use.
+ * @note Each selected manifest or resource is opened with no-follow directory
+ *       traversal and read through the validated native handle. POSIX walks
+ *       package roots with openat/O_NOFOLLOW; Windows rejects reparse
+ *       components and binds the final read to the resolved handle path.
+ * @note This does not create one atomic revision across separate manifest and
+ *       resource calls. Hosts must still trust admitted configured roots and
+ *       authorize which packages become refreshable sources.
  */
 class SkillRegistry {
 public:
@@ -134,9 +138,27 @@ public:
      *         the registry is uninitialized, changed since discovery,
      *         malformed, invalid UTF-8, unsafe/unreadable, or exceeds configured
      *         limits.
+     * @note Validation and bytes come from the same no-follow native handle, so
+     *       concurrent path replacement cannot redirect this read after open.
      */
     [[nodiscard]] ::themis::Result<SkillDocument> load(
         std::string_view name) const;
+
+    /**
+     * @brief Load one skill only when its current manifest matches a selected
+     *        revision.
+     * @param name Exact, case-sensitive skill name from the metadata snapshot.
+     * @param revision_sha256 Exact 64-character lowercase SHA-256 manifest
+     *        revision previously selected by the host.
+     * @return The selected skill document, or a typed error if the name or
+     *         revision is missing/malformed, the snapshot is stale, or the
+     *         current manifest differs from the selected revision.
+     * @note This pins manifest identity only. It does not pin resources or
+     *       establish an atomic package revision across calls.
+     */
+    [[nodiscard]] ::themis::Result<SkillDocument> load(
+        std::string_view name,
+        std::string_view revision_sha256) const;
 
     /**
      * @brief Read a resource beneath a selected package directory.
@@ -147,6 +169,8 @@ public:
      * @return UTF-8 resource contents, or a typed error on an uninitialized
      *         registry, changed or missing manifest, invalid paths, missing
      *         files, encoding errors, or size-limit violations.
+     * @note The resource bytes are read from the same handle that passed
+     *       component and reparse/symlink validation.
      */
     [[nodiscard]] ::themis::Result<std::string> readResource(
         std::string_view name,
@@ -165,6 +189,24 @@ public:
     [[nodiscard]] ::themis::Result<SkillResource> readResourceWithRevision(
         std::string_view name,
         std::string_view relative_path) const;
+
+    /**
+     * @brief Read a resource only when the current manifest matches a selected
+     *        revision.
+     * @param name Exact skill name from the metadata snapshot.
+     * @param relative_path Bounded package-relative resource path.
+     * @param revision_sha256 Exact 64-character lowercase SHA-256 manifest
+     *        revision previously selected by the host.
+     * @return Resource bytes and per-read identities, or a typed error if the
+     *         revision is missing/malformed/stale or does not match the
+     *         current manifest.
+     * @note Resource bytes are hashed and returned for this read only; this
+     *       overload does not pin resource contents across separate calls.
+     */
+    [[nodiscard]] ::themis::Result<SkillResource> readResourceWithRevision(
+        std::string_view name,
+        std::string_view relative_path,
+        std::string_view revision_sha256) const;
 
 private:
     struct Snapshot {
