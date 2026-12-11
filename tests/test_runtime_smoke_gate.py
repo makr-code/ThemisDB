@@ -307,6 +307,72 @@ else:
         self.assertEqual(startup[-1], "fixture")
         self.assertNotIn("--entrypoint", startup)
 
+    def test_image_smoke_allows_development_auth_only_on_local_port(self):
+        creates = []
+
+        def run(argv, **kwargs):
+            if argv[1] == "create":
+                creates.append(argv)
+            if argv[1] == "port":
+                return "127.0.0.1:18080"
+            if argv[1] == "inspect":
+                return "true"
+            if "--version" in argv:
+                return "1.2.3"
+            return ""
+
+        with mock.patch.object(GATE, "command", side_effect=run), mock.patch.object(
+            GATE, "wait_for_health", return_value={"endpoint": "fixture"}
+        ) as health:
+            GATE.validate_image("fixture", {}, 3, False)
+
+        self.assertEqual(len(creates), 1)
+        self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", creates[0])
+        self.assertIn("127.0.0.1::8080", creates[0])
+        self.assertEqual(health.call_count, 1)
+
+    def test_monitoring_smoke_allows_development_auth_without_published_ports(self):
+        script = ROOT / "scripts/release/smoke-docker-monitoring.sh"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            functions = root / "functions"
+            functions.write_text("""
+docker() {
+    case "$1" in
+        run)
+            [[ "$2" == --rm ]] && return 1
+            printf '%s\\n' "$*" >> "$CALLS"
+            echo fixture
+            ;;
+        inspect)
+            if [[ "$*" == *State.ExitCode* ]]; then
+                [[ -f "$KILLED" ]] && echo 1 || echo 143
+            elif [[ -f "$KILLED" ]]; then echo false
+            else echo true
+            fi
+            ;;
+        exec)
+            [[ "$*" == *'/proc/'* ]] && touch "$KILLED"
+            return 0
+            ;;
+        *) return 0 ;;
+    esac
+}
+""")
+            result = subprocess.run(
+                ["bash", str(script), "fixture"],
+                env={**os.environ, "BASH_ENV": str(functions),
+                     "CALLS": str(root / "calls"), "KILLED": str(root / "killed")},
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            launches = (root / "calls").read_text().splitlines()
+            self.assertEqual(len(launches), 2)
+            for launch in launches:
+                self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", launch.split())
+                for option in ("-p", "-P", "--publish", "--publish-all", "--network"):
+                    self.assertNotIn(option, launch.split())
+
     def test_container_start_failure_is_reported_and_cleaned_up(self):
         calls = []
 

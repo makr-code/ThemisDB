@@ -15,8 +15,10 @@ if docker run --rm -e THEMIS_MONITORING_ENABLED=true "$image" --version >/dev/nu
     exit 1
 fi
 
+# These disposable development-mode containers do not publish ports.
 container="$(docker run -d \
     -e THEMIS_MONITORING_ENABLED=true \
+    -e THEMIS_ALLOW_UNAUTHENTICATED=true \
     -e GF_SECURITY_ADMIN_PASSWORD=themis-monitoring-smoke-only \
     --tmpfs /var/lib/grafana:rw,mode=0777 \
     --tmpfs /var/lib/prometheus:rw,mode=0777 \
@@ -59,6 +61,7 @@ fi
 docker rm -v "$container" >/dev/null
 container="$(docker run -d \
     -e THEMIS_MONITORING_ENABLED=true \
+    -e THEMIS_ALLOW_UNAUTHENTICATED=true \
     -e GF_SECURITY_ADMIN_PASSWORD=themis-monitoring-smoke-only \
     --tmpfs /var/lib/grafana:rw,mode=0777 \
     --tmpfs /var/lib/prometheus:rw,mode=0777 \

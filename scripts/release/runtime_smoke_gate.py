@@ -178,7 +178,9 @@ def validate_image(image, report, timeout, dependencies_only):
     if dependencies_only:
         return
     name = "themis-runtime-gate-" + uuid.uuid4().hex
+    # This disposable development-mode server is published only on runner loopback.
     command(["docker", "create", "--name", name,
+             "-e", "THEMIS_ALLOW_UNAUTHENTICATED=true",
              "-p", "127.0.0.1::8080", image])
     try:
         command(["docker", "start", name])
