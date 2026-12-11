@@ -20,9 +20,39 @@
     },
     {
       "name": "2PC_RAFT_REMAINING_GATES.md",
-      "sha256_prefix": "55f35fa627e6228e",
-      "size_bytes": "2433",
+      "sha256_prefix": "6fa983d6be2b76b1",
+      "size_bytes": "8733",
       "type": "report"
+    },
+    {
+      "name": "AI_DECISION_AUDITING_IMPLEMENTATION_SUMMARY.md",
+      "sha256_prefix": "cab49ac2e9386905",
+      "size_bytes": "12033",
+      "type": "session_summary"
+    },
+    {
+      "name": "ANALYSIS_EXECUTIVE_SUMMARY.md",
+      "sha256_prefix": "6216d8088deb07b9",
+      "size_bytes": "6856",
+      "type": "session_summary"
+    },
+    {
+      "name": "BATCH_COMPLETION_REPORT_2026-06-10.md",
+      "sha256_prefix": "f9461fc83724968a",
+      "size_bytes": "9311",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_COORDINATION_2026-06-10.md",
+      "sha256_prefix": "2d5b70da7a95a59a",
+      "size_bytes": "5822",
+      "type": "wave_report"
+    },
+    {
+      "name": "BATCH_EXECUTION_FINAL_REPORT_2026-06-10.md",
+      "sha256_prefix": "f1fa5e5006c02740",
+      "size_bytes": "8271",
+      "type": "wave_report"
     },
     {
       "name": "BENCHMARK_COMPARABILITY_PLAN.md",
@@ -43,9 +73,147 @@
       "type": "design"
     },
     {
+      "name": "BEST_PRACTICE_SCANNER_INTEGRATION.md",
+      "sha256_prefix": "f4d50fb6833f43fe",
+      "size_bytes": "16389",
+      "type": "report"
+    },
+    {
+      "name": "CHIMERA_V1_1_0_V1_2_0_IMPLEMENTATION_COMPLETE.md",
+      "sha256_prefix": "8aec75a76ec2f725",
+      "size_bytes": "10517",
+      "type": "report"
+    },
+    {
+      "name": "CLEANUP_2026-06-02.md",
+      "sha256_prefix": "12cd073cc120b219",
+      "size_bytes": "2721",
+      "type": "report"
+    },
+    {
+      "name": "CLUSTERED_ISSUES_REPORT.md",
+      "sha256_prefix": "d42cf6f134800040",
+      "size_bytes": "19107",
+      "type": "report"
+    },
+    {
+      "name": "CODE_MATURITY_FRAMEWORK_REALIGNMENT_PLAN_2026-05-20.md",
+      "sha256_prefix": "6b2699aaaa3fad44",
+      "size_bytes": "2897",
+      "type": "design"
+    },
+    {
+      "name": "CODE_MATURITY_FRAMEWORK_TODO_2026-05-20.md",
+      "sha256_prefix": "dbb41e31dd95689c",
+      "size_bytes": "5787",
+      "type": "report"
+    },
+    {
+      "name": "CODE_MATURITY_HEADER_DOCUMENTATION.md",
+      "sha256_prefix": "0ab6b4b908b1d5b4",
+      "size_bytes": "19254",
+      "type": "report"
+    },
+    {
+      "name": "CODE_MATURITY_INTEGRATION_INDEX.md",
+      "sha256_prefix": "53c725ca6b481818",
+      "size_bytes": "14468",
+      "type": "report"
+    },
+    {
+      "name": "COMMIT_PLAN_QUICKWINS_2026-05-31.md",
+      "sha256_prefix": "566baf953a4999c5",
+      "size_bytes": "4871",
+      "type": "design"
+    },
+    {
+      "name": "COMMIT_SUMMARY_QW1_QW41_2026-06-02.md",
+      "sha256_prefix": "7c083fbc1ba33418",
+      "size_bytes": "4366",
+      "type": "session_summary"
+    },
+    {
+      "name": "CONSOLIDATION_PLAN.md",
+      "sha256_prefix": "1caf906184e8c5b4",
+      "size_bytes": "15304",
+      "type": "design"
+    },
+    {
+      "name": "CONSOLIDATION_REPAIR_PLAN.md",
+      "sha256_prefix": "b10b3a365c2ac908",
+      "size_bytes": "11787",
+      "type": "design"
+    },
+    {
+      "name": "CONSOLIDATION_STATUS.md",
+      "sha256_prefix": "d3ddb27f4f53a064",
+      "size_bytes": "9077",
+      "type": "report"
+    },
+    {
+      "name": "CORE_QUICKWIN_PLAN_2026-05-27.md",
+      "sha256_prefix": "8e40a92df29f301e",
+      "size_bytes": "33411",
+      "type": "design"
+    },
+    {
+      "name": "CORE_QUICKWIN_PLAN_2026-05-31_NEXT_BLOCKS.md",
+      "sha256_prefix": "48ee548cabe2b1d2",
+      "size_bytes": "14943",
+      "type": "design"
+    },
+    {
+      "name": "DEVELOPER_DOCS_MODULE_TODO_2026-05-31.md",
+      "sha256_prefix": "d0bd16c331bae99a",
+      "size_bytes": "35011",
+      "type": "report"
+    },
+    {
+      "name": "DEVELOPER_DOCS_PHASE_WORKLOAD.md",
+      "sha256_prefix": "cbc7177ecc978eef",
+      "size_bytes": "9212",
+      "type": "report"
+    },
+    {
+      "name": "DEVELOPMENT_OPPORTUNITIES.md",
+      "sha256_prefix": "2f04bfd765e7520f",
+      "size_bytes": "13747",
+      "type": "report"
+    },
+    {
+      "name": "DOCUMENTATION_COMPLIANCE_REPORT.md",
+      "sha256_prefix": "3d8033369f3340e0",
+      "size_bytes": "21526",
+      "type": "report"
+    },
+    {
+      "name": "DOCUMENTATION_GUIDELINES.md",
+      "sha256_prefix": "d796f07b581df735",
+      "size_bytes": "3973",
+      "type": "report"
+    },
+    {
+      "name": "DOC_BACKFILL_PLAN_20260604.md",
+      "sha256_prefix": "fb713406acc0dae0",
+      "size_bytes": "701",
+      "type": "design"
+    },
+    {
+      "name": "Doxyfile",
+      "sha256_prefix": "169c893df3d5a9c2",
+      "size_bytes": "1274",
+      "type": "unknown"
+    },
+    {
+      "name": "Du bist ein senior C++ Documentation Eng.md",
+      "sha256_prefix": "721cb48b7e65f8c9",
+      "size_bytes": "2153",
+      "type": "report"
+    },
+    {
       "name": "E2E_ADALORA_RAFT_SHARD_PLAN.md",
-      "sha256_prefix": "9091e8a7024ef96c",
-      "size_bytes": "187412",
+      "sha256_prefix": "5aefaa078bfe3397",
+      "size_bytes": "205441",
       "type": "design"
     },
     {
@@ -79,9 +247,123 @@
       "type": "report"
     },
     {
+      "name": "ENHANCED_ISSUES_EXAMPLE.md",
+      "sha256_prefix": "af7d55496365f49d",
+      "size_bytes": "11813",
+      "type": "report"
+    },
+    {
+      "name": "EXECUTIVE_DASHBOARD.md",
+      "sha256_prefix": "b6b950e9bf544ea0",
+      "size_bytes": "13028",
+      "type": "report"
+    },
+    {
+      "name": "FALSIFICATION_TEST_RESULTS.md",
+      "sha256_prefix": "756f01cd29250b0a",
+      "size_bytes": "6345",
+      "type": "report"
+    },
+    {
+      "name": "FINAL_STATUS_REPORT_PR_READY_2026-06-02.md",
+      "sha256_prefix": "78a689ff950c485c",
+      "size_bytes": "8016",
+      "type": "report"
+    },
+    {
+      "name": "FINAL_SUMMARY.md",
+      "sha256_prefix": "2c7b5bbfdf8f799f",
+      "size_bytes": "7803",
+      "type": "session_summary"
+    },
+    {
+      "name": "GAP_SCANNER_CURRENT_REPORT_2026-06-09.md",
+      "sha256_prefix": "24832ecd4b2be012",
+      "size_bytes": "1923",
+      "type": "report"
+    },
+    {
+      "name": "GAP_SCANNER_V3_ANALYSIS.md",
+      "sha256_prefix": "cd0dd4bfe9fe54d5",
+      "size_bytes": "42137",
+      "type": "report"
+    },
+    {
       "name": "GITHUB_ISSUE_ASSIGNMENT_GUIDE.md",
       "sha256_prefix": "1d58ebae1ac1e256",
       "size_bytes": "8776",
+      "type": "report"
+    },
+    {
+      "name": "GRAPH_PHASE_2_GATE_ANALYSIS.md",
+      "sha256_prefix": "7983ec33758dd57e",
+      "size_bytes": "21828",
+      "type": "report"
+    },
+    {
+      "name": "GS3_CONSOLIDATION_SUMMARY.md",
+      "sha256_prefix": "22977a3b796e384d",
+      "size_bytes": "8858",
+      "type": "session_summary"
+    },
+    {
+      "name": "GS3_NAMING_SCHEMA.md",
+      "sha256_prefix": "d5d58b20509e3d08",
+      "size_bytes": "8420",
+      "type": "report"
+    },
+    {
+      "name": "GS3_PHASE5_11_INTEGRATION_STATUS.md",
+      "sha256_prefix": "016c847bf95a3937",
+      "size_bytes": "9304",
+      "type": "report"
+    },
+    {
+      "name": "HIGH_GAP_SPRINT_BACKLOG_2026-05-25.md",
+      "sha256_prefix": "5448da112cc005e3",
+      "size_bytes": "6378",
+      "type": "report"
+    },
+    {
+      "name": "IMPLEMENTATION_PLAN_8_ITEMS_2026-05-25.md",
+      "sha256_prefix": "a2bba8ecae566251",
+      "size_bytes": "1274",
+      "type": "design"
+    },
+    {
+      "name": "IMPLEMENTATION_ROADMAP.md",
+      "sha256_prefix": "5880b98965dc4d56",
+      "size_bytes": "13630",
+      "type": "report"
+    },
+    {
+      "name": "IMPLEMENTATION_SUMMARY_v1_6_0.md",
+      "sha256_prefix": "5d58f1a550dced32",
+      "size_bytes": "10344",
+      "type": "session_summary"
+    },
+    {
+      "name": "INTEGRATION_CHECKLIST_2026-06-10.md",
+      "sha256_prefix": "64b3b7609d4b4fc5",
+      "size_bytes": "6268",
+      "type": "checklist"
+    },
+    {
+      "name": "INTELLISENSE_SCANNER_BEST_PRACTICE_2026-05-21.md",
+      "sha256_prefix": "2a17e015184a2279",
+      "size_bytes": "2636",
+      "type": "report"
+    },
+    {
+      "name": "ISSUE_SET_MISSING_IMPLEMENTIERUNGEN_2026-05-25.json",
+      "sha256_prefix": "79cc3ab60915c849",
+      "size_bytes": "3175",
+      "type": "json"
+    },
+    {
+      "name": "ISSUE_SET_MISSING_IMPLEMENTIERUNGEN_2026-05-25.md",
+      "sha256_prefix": "b2f6d4a1a554a225",
+      "size_bytes": "9582",
       "type": "report"
     },
     {
@@ -91,10 +373,22 @@
       "type": "design"
     },
     {
+      "name": "L0_scan_log.txt",
+      "sha256_prefix": "e3b0c44298fc1c14",
+      "size_bytes": "0",
+      "type": "report"
+    },
+    {
       "name": "LAUNCH_STATUS_SUMMARY.txt",
       "sha256_prefix": "cd4fba0bf35ca41e",
       "size_bytes": "10392",
       "type": "session_summary"
+    },
+    {
+      "name": "MASTER_MANIFEST.md",
+      "sha256_prefix": "ec5126d437bdac02",
+      "size_bytes": "962",
+      "type": "report"
     },
     {
       "name": "MCP_AUTHORIZATION_APPROVAL_COMMIT_FENCING_ISSUE_PACKET.md",
@@ -133,15 +427,99 @@
       "type": "report"
     },
     {
+      "name": "MODULE_DOCUMENTATION_GUIDE.md",
+      "sha256_prefix": "15f5ae94d324cba3",
+      "size_bytes": "10198",
+      "type": "report"
+    },
+    {
+      "name": "MODULE_GAPS_EXECUTION_PLAN_2026-06-08.md",
+      "sha256_prefix": "12160bed25661421",
+      "size_bytes": "4446",
+      "type": "design"
+    },
+    {
+      "name": "MODULE_SNAPSHOT_AGGREGATE_L2.md",
+      "sha256_prefix": "396f41116b34ae3a",
+      "size_bytes": "6519",
+      "type": "report"
+    },
+    {
+      "name": "NEXT_QUICKWINS_TODO_2026-05-31.md",
+      "sha256_prefix": "5bdab5b3deb52dc7",
+      "size_bytes": "60388",
+      "type": "report"
+    },
+    {
       "name": "PARALLEL_D_A_EXECUTION_PLAN.md",
       "sha256_prefix": "f097feffd0ad1534",
       "size_bytes": "11466",
       "type": "design"
     },
     {
+      "name": "PHASE11_FINAL_CLOSURE_2026-06-02.md",
+      "sha256_prefix": "54031f223f682101",
+      "size_bytes": "8049",
+      "type": "report"
+    },
+    {
+      "name": "PHASE11_INTEGRATION_SUMMARY_FOR_PR5461.md",
+      "sha256_prefix": "df952560cb0a9b7a",
+      "size_bytes": "8279",
+      "type": "session_summary"
+    },
+    {
+      "name": "PHASE12_ABORT_ANALYSIS.md",
+      "sha256_prefix": "7cb9f2c016e6faef",
+      "size_bytes": "6589",
+      "type": "report"
+    },
+    {
+      "name": "PHASE12_COMMIT_MESSAGE.md",
+      "sha256_prefix": "0dddd3f6a4857396",
+      "size_bytes": "4122",
+      "type": "report"
+    },
+    {
+      "name": "PHASE12_OPTIMIZATION_STRATEGY.md",
+      "sha256_prefix": "0eb3bcfeba22b51b",
+      "size_bytes": "8030",
+      "type": "report"
+    },
+    {
       "name": "PHASE1_BENCHMARK_AUDIT_REPORT.md",
       "sha256_prefix": "5f9329f38531a8a9",
       "size_bytes": "11611",
+      "type": "report"
+    },
+    {
+      "name": "PHASE1_COMPLETION_REPORT.md",
+      "sha256_prefix": "560eea58729050c3",
+      "size_bytes": "8580",
+      "type": "report"
+    },
+    {
+      "name": "PHASE1_IMPLEMENTATION_PLAN.md",
+      "sha256_prefix": "d771bfa6d82d632c",
+      "size_bytes": "8750",
+      "type": "design"
+    },
+    {
+      "name": "PHASE1_IMPLEMENTATION_PLAN_V2.md",
+      "sha256_prefix": "1c6f1f24b6287eff",
+      "size_bytes": "7498",
+      "type": "design"
+    },
+    {
+      "name": "PHASE1a_QUICKWINS_LOG.md",
+      "sha256_prefix": "6484b2471808fb59",
+      "size_bytes": "2178",
+      "type": "report"
+    },
+    {
+      "name": "PHASE1b_COREPATTERNS_LOG.md",
+      "sha256_prefix": "bdca4064b6a9b159",
+      "size_bytes": "5920",
       "type": "report"
     },
     {
@@ -151,10 +529,208 @@
       "type": "report"
     },
     {
+      "name": "PHASE2_HARDENING_ROADMAP_6WEEKS.md",
+      "sha256_prefix": "92ca532166ed66fe",
+      "size_bytes": "28806",
+      "type": "report"
+    },
+    {
+      "name": "PHASE3_CLEANUP_GUIDE.md",
+      "sha256_prefix": "b0e6b8a14b24327a",
+      "size_bytes": "2854",
+      "type": "report"
+    },
+    {
+      "name": "PHASE3_OLLAMA_SETUP.md",
+      "sha256_prefix": "ca8522968ccae930",
+      "size_bytes": "5027",
+      "type": "report"
+    },
+    {
+      "name": "PHASE3_ROADMAP.md",
+      "sha256_prefix": "e908105d738b5726",
+      "size_bytes": "9083",
+      "type": "report"
+    },
+    {
+      "name": "PHASE3_VALIDATION_CRITERIA.md",
+      "sha256_prefix": "bc76ac755bcfb434",
+      "size_bytes": "7463",
+      "type": "report"
+    },
+    {
+      "name": "PHASE3_VALIDATION_NEXT_STEPS.md",
+      "sha256_prefix": "469314af2a570fc0",
+      "size_bytes": "5483",
+      "type": "report"
+    },
+    {
+      "name": "PHASE4_QUERY_IMPORTERS_CACHE_PLAN.md",
+      "sha256_prefix": "5e9097b941cd9949",
+      "size_bytes": "13159",
+      "type": "design"
+    },
+    {
+      "name": "PHASE_11_COMPLETION_SUMMARY.md",
+      "sha256_prefix": "bedcceeb6e3ff83d",
+      "size_bytes": "10823",
+      "type": "session_summary"
+    },
+    {
+      "name": "PHASE_11_FINE_TUNING_RESULTS.md",
+      "sha256_prefix": "caf7fb5d95629e33",
+      "size_bytes": "10088",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_11_FP_ANALYSIS_REPORT.md",
+      "sha256_prefix": "1c29b66de5404a67",
+      "size_bytes": "7636",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_11_IMPLEMENTATION_LOG.md",
+      "sha256_prefix": "7176345d3cda5f15",
+      "size_bytes": "8022",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_11_SECURITY_HARDENING_SCANNERS.md",
+      "sha256_prefix": "d69803e0f573fb8a",
+      "size_bytes": "13215",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_1_4_IMPROVEMENTS.md",
+      "sha256_prefix": "ff34b6f5eda066da",
+      "size_bytes": "10593",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_2_2_AGENT1_RESULTS.md",
+      "sha256_prefix": "ffa7d642ca366e6b",
+      "size_bytes": "17526",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_2_2_AGENT2_RESULTS.md",
+      "sha256_prefix": "43a39e213bceae4d",
+      "size_bytes": "16848",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_2_2_DOCS_UPDATE.md",
+      "sha256_prefix": "90547058847fe309",
+      "size_bytes": "13323",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_2_3_ONTOLOGY_MANAGER_IMPLEMENTATION.md",
+      "sha256_prefix": "fb96ebe4ca307a52",
+      "size_bytes": "9060",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_2_4_COMPLETION_REPORT.md",
+      "sha256_prefix": "0a5e3d2345044fc0",
+      "size_bytes": "18157",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_2_4_IMPLEMENTATION_SUMMARY.txt",
+      "sha256_prefix": "d185bf8592e10979",
+      "size_bytes": "5374",
+      "type": "session_summary"
+    },
+    {
+      "name": "PHASE_2_4_INTEGRATION_VALIDATION_PLAN.md",
+      "sha256_prefix": "01cdc4ab120f5dc6",
+      "size_bytes": "11438",
+      "type": "design"
+    },
+    {
+      "name": "PHASE_5_IMPLEMENTATION_COMPLETE.md",
+      "sha256_prefix": "ef60cb4e68c1bb9a",
+      "size_bytes": "11681",
+      "type": "report"
+    },
+    {
+      "name": "PHASE_6_SCANNER_DESIGN.md",
+      "sha256_prefix": "1a89a31e581c8bf6",
+      "size_bytes": "19377",
+      "type": "design"
+    },
+    {
       "name": "PLAN_DOCS_DB_TINYLLAMA_ADALORA.md",
       "sha256_prefix": "4cd3be90f7f7a6d6",
       "size_bytes": "1780",
       "type": "design"
+    },
+    {
+      "name": "PROGRESSIVE_FILTER_RESULTS.md",
+      "sha256_prefix": "b317dcc42f751e99",
+      "size_bytes": "5471",
+      "type": "report"
+    },
+    {
+      "name": "PR_DESCRIPTION_COMPREHENSIVE_QW1_QW41_2026-06-02.md",
+      "sha256_prefix": "7fd1b4aca3c356d7",
+      "size_bytes": "16516",
+      "type": "report"
+    },
+    {
+      "name": "PR_DESCRIPTION_QUICKWINS_2026-05-31.md",
+      "sha256_prefix": "f976ebe5ccc79523",
+      "size_bytes": "3440",
+      "type": "report"
+    },
+    {
+      "name": "PR_ISSUE_LINKAGE_2026-05-25.md",
+      "sha256_prefix": "3d288d65dabacfa2",
+      "size_bytes": "4303",
+      "type": "report"
+    },
+    {
+      "name": "PR_UPDATE_PHASE12_REVERT.md",
+      "sha256_prefix": "8b06ce6cb08e3b47",
+      "size_bytes": "4633",
+      "type": "report"
+    },
+    {
+      "name": "Q3_2026_BATCH_1_2_COMPLETION_SUMMARY.txt",
+      "sha256_prefix": "90c8cb362946557c",
+      "size_bytes": "15228",
+      "type": "wave_report"
+    },
+    {
+      "name": "QUICKSTART.md",
+      "sha256_prefix": "46648e0e24323a1a",
+      "size_bytes": "6073",
+      "type": "report"
+    },
+    {
+      "name": "QUICKWINS_PR_PREP_2026-05-31.md",
+      "sha256_prefix": "f9034f402cf5c43a",
+      "size_bytes": "4498",
+      "type": "report"
+    },
+    {
+      "name": "QUICKWINS_QW28_QW36_DOCUMENTATION.md",
+      "sha256_prefix": "f247a5d5c12b9805",
+      "size_bytes": "21725",
+      "type": "report"
+    },
+    {
+      "name": "QUICK_START_SCANNERS.md",
+      "sha256_prefix": "b16d6cf983cafc28",
+      "size_bytes": "8122",
+      "type": "report"
+    },
+    {
+      "name": "README.md",
+      "sha256_prefix": "1d3cd389719d1aff",
+      "size_bytes": "2739",
+      "type": "report"
     },
     {
       "name": "README_WAVE10_PHASE1.md",
@@ -163,10 +739,232 @@
       "type": "wave_report"
     },
     {
+      "name": "ROOTCAUSE_ANALYSIS_FP_CATEGORIES.json",
+      "sha256_prefix": "3190fcccdc6b583d",
+      "size_bytes": "5718",
+      "type": "json"
+    },
+    {
+      "name": "ROOTCAUSE_ANALYSIS_MARKDOWN.md",
+      "sha256_prefix": "afc53a71ae15d2e4",
+      "size_bytes": "3680",
+      "type": "report"
+    },
+    {
+      "name": "SAMPLE_VALIDATION_TEMPLATE.md",
+      "sha256_prefix": "6c91876c47011b07",
+      "size_bytes": "64545",
+      "type": "report"
+    },
+    {
+      "name": "SAMPLE_VALIDATION_TEMPLATE_SRC.md",
+      "sha256_prefix": "51fd2abe659396c0",
+      "size_bytes": "14153",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_ARCHITECTURE_CONSOLIDATED.md",
+      "sha256_prefix": "18659e6cb2cff6a3",
+      "size_bytes": "12195",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_DOC_EVALUATION.json",
+      "sha256_prefix": "a3eca7e7b554226e",
+      "size_bytes": "11162",
+      "type": "json"
+    },
+    {
+      "name": "SCANNER_DOC_EVALUATION.md",
+      "sha256_prefix": "cfd4215c55662b0e",
+      "size_bytes": "1928",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_ENHANCEMENTS_ROADMAP.md",
+      "sha256_prefix": "c3de4ffb7d6bc883",
+      "size_bytes": "23203",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_FEEDBACK_REPORT.json",
+      "sha256_prefix": "ab83309eaa082e30",
+      "size_bytes": "32803",
+      "type": "json"
+    },
+    {
+      "name": "SCANNER_FEEDBACK_REPORT.md",
+      "sha256_prefix": "13a504033c4c87c1",
+      "size_bytes": "20089",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_IMPROVEMENT_TODO_2026-06-02.md",
+      "sha256_prefix": "86aa147cae50ae27",
+      "size_bytes": "14687",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_LANDSCAPE.txt",
+      "sha256_prefix": "3937b4f33f8c4012",
+      "size_bytes": "11148",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_LOGGING_ENHANCEMENT_2026-06-02.md",
+      "sha256_prefix": "ab5b79fbc495f000",
+      "size_bytes": "11182",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_PIPELINE_OOP_DESIGN.md",
+      "sha256_prefix": "cc6b18a90622d460",
+      "size_bytes": "23214",
+      "type": "design"
+    },
+    {
+      "name": "SCANNER_REFACTOR_PLAN_2026-05-21.md",
+      "sha256_prefix": "060295f4e35ced1e",
+      "size_bytes": "682",
+      "type": "design"
+    },
+    {
+      "name": "SCANNER_TOOLSET_OVERVIEW.md",
+      "sha256_prefix": "d1a0d1205efe78e1",
+      "size_bytes": "15494",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_TUNING_STRATEGY.md",
+      "sha256_prefix": "6cde3824c312848b",
+      "size_bytes": "11260",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_V2_IMPROVEMENTS.md",
+      "sha256_prefix": "c7ccf50dc454c34c",
+      "size_bytes": "11026",
+      "type": "report"
+    },
+    {
+      "name": "SCANNER_V3_QUICK_REFERENCE.md",
+      "sha256_prefix": "7c621a1d3a663077",
+      "size_bytes": "8102",
+      "type": "report"
+    },
+    {
+      "name": "SCAN_TOP20_ACTIONABLE_WAVE1.md",
+      "sha256_prefix": "cdc1bcad6cbd6105",
+      "size_bytes": "10422",
+      "type": "wave_report"
+    },
+    {
+      "name": "SECRETS_AUDIT_WEEK1.md",
+      "sha256_prefix": "6e3d301cb6f5e827",
+      "size_bytes": "13285",
+      "type": "report"
+    },
+    {
+      "name": "SECURITY_REMEDIATION_PHASE_5184_COMPLETE.md",
+      "sha256_prefix": "7fe511345bec0d67",
+      "size_bytes": "11351",
+      "type": "report"
+    },
+    {
+      "name": "SESSION_FINAL_SUMMARY_2026-06-02.md",
+      "sha256_prefix": "3d4f5c967e28d268",
+      "size_bytes": "7948",
+      "type": "session_summary"
+    },
+    {
+      "name": "SMART_HEADER_FORMAT_GUIDE.md",
+      "sha256_prefix": "3247692a1a2f0e2e",
+      "size_bytes": "10123",
+      "type": "report"
+    },
+    {
+      "name": "SOURCECODE_DOCUMENTATION_7PHASE_TEMPLATE.md",
+      "sha256_prefix": "fe15256f85c73252",
+      "size_bytes": "9006",
+      "type": "report"
+    },
+    {
+      "name": "SPRINT_BACKLOG_MISSING_IMPLEMENTIERUNGEN_2026-05-25.md",
+      "sha256_prefix": "659d1e84fbd55aa7",
+      "size_bytes": "6733",
+      "type": "report"
+    },
+    {
+      "name": "STATUS_UPDATE_HONEST_ASSESSMENT.md",
+      "sha256_prefix": "0cb01899fd9916fa",
+      "size_bytes": "7974",
+      "type": "report"
+    },
+    {
+      "name": "SYSTEM_OVERVIEW.md",
+      "sha256_prefix": "7510bf0c6280b257",
+      "size_bytes": "17440",
+      "type": "report"
+    },
+    {
       "name": "TENSOR_INTEGRATION_PLAN.md",
       "sha256_prefix": "1d467a50860f32f8",
       "size_bytes": "4828",
       "type": "design"
+    },
+    {
+      "name": "THEMISDB_COPILOT_GRAPH_RAG_ARCH_ANALYSIS_2026-06-10.md",
+      "sha256_prefix": "5d1026c9d81e8c0a",
+      "size_bytes": "926",
+      "type": "report"
+    },
+    {
+      "name": "THEMIS_CORE_QUICKWINS_KICKOFF_2026-06-09.md",
+      "sha256_prefix": "abbd51239e01562d",
+      "size_bytes": "7618",
+      "type": "report"
+    },
+    {
+      "name": "TODO_DEMO_RUNTIME_FIXES_2026-05-28.md",
+      "sha256_prefix": "cd0d80122367e163",
+      "size_bytes": "5706",
+      "type": "report"
+    },
+    {
+      "name": "TODO_MISSING_IMPLEMENTIERUNGEN_2026-05-25.md",
+      "sha256_prefix": "55576d96e3c9f975",
+      "size_bytes": "5066",
+      "type": "report"
+    },
+    {
+      "name": "TODO_TENSOR.md",
+      "sha256_prefix": "9403915301178f20",
+      "size_bytes": "4910",
+      "type": "report"
+    },
+    {
+      "name": "VALIDATION_ANALYSIS_REPORT.json",
+      "sha256_prefix": "f1dfb4e853c6a468",
+      "size_bytes": "18209",
+      "type": "json"
+    },
+    {
+      "name": "VALIDATION_ANALYSIS_SUMMARY.md",
+      "sha256_prefix": "c0c154227db4a0d1",
+      "size_bytes": "943",
+      "type": "session_summary"
+    },
+    {
+      "name": "VALIDATION_ASSESSMENT_GUIDE.md",
+      "sha256_prefix": "2eb7f5f2965ddf19",
+      "size_bytes": "5939",
+      "type": "report"
+    },
+    {
+      "name": "VOICE_DUPLICATE_SYMBOLS_ANALYSIS.md",
+      "sha256_prefix": "43d3c8c08ddbde58",
+      "size_bytes": "10954",
+      "type": "report"
     },
     {
       "name": "WAVE10_PHASE1_EXECUTIVE_SUMMARY.md",
@@ -175,10 +973,130 @@
       "type": "wave_report"
     },
     {
+      "name": "WAVE1_ISSUE_MAPPING_2026-05-25.md",
+      "sha256_prefix": "a4a1175245e79301",
+      "size_bytes": "441",
+      "type": "wave_report"
+    },
+    {
+      "name": "WAVE1_SERVER_LLM_TICKETS_2026-05-25.json",
+      "sha256_prefix": "aaed45dfa607f17d",
+      "size_bytes": "5616",
+      "type": "json"
+    },
+    {
+      "name": "WAVE1_SERVER_LLM_TICKETS_2026-05-25.md",
+      "sha256_prefix": "07ad984a0b34d9b8",
+      "size_bytes": "6533",
+      "type": "wave_report"
+    },
+    {
+      "name": "WAVE5_WAVE6_EXECUTION_REPORT.md",
+      "sha256_prefix": "1fe867eb442e1630",
+      "size_bytes": "4473",
+      "type": "wave_report"
+    },
+    {
+      "name": "WAVE5_WAVE6_FILTER_CEILING_ANALYSIS.md",
+      "sha256_prefix": "d28e7ff50b25a9ab",
+      "size_bytes": "8824",
+      "type": "wave_report"
+    },
+    {
+      "name": "WAVE_A_PHASE2_REPORT.md",
+      "sha256_prefix": "7085281e332fbd0a",
+      "size_bytes": "14010",
+      "type": "wave_report"
+    },
+    {
+      "name": "WAVE_A_REMAINING_WORK.md",
+      "sha256_prefix": "ea2cc956b0a8f270",
+      "size_bytes": "1390",
+      "type": "wave_report"
+    },
+    {
+      "name": "WEEK1_IMPLEMENTATION_STATUS.md",
+      "sha256_prefix": "e9e5a222436dc188",
+      "size_bytes": "9834",
+      "type": "report"
+    },
+    {
       "name": "WEEK2_KICKOFF_CHECKLIST.md",
       "sha256_prefix": "9edaa3c36e18a337",
       "size_bytes": "7739",
       "type": "checklist"
+    },
+    {
+      "name": "WORKFLOW_ACTIVATION_REPORT.md",
+      "sha256_prefix": "346933bd3116e452",
+      "size_bytes": "7539",
+      "type": "report"
+    },
+    {
+      "name": "WORKFLOW_COMPLETION_REPORT.md",
+      "sha256_prefix": "85a22bdaa581f1cf",
+      "size_bytes": "8940",
+      "type": "report"
+    },
+    {
+      "name": "_check_report_structure.py",
+      "sha256_prefix": "a5fff02f9352ad54",
+      "size_bytes": "1019",
+      "type": "unknown"
+    },
+    {
+      "name": "_cppcheck_2026-06-13.xml",
+      "sha256_prefix": "f033d272a6879502",
+      "size_bytes": "7303428",
+      "type": "unknown"
+    },
+    {
+      "name": "active_stubs.txt",
+      "sha256_prefix": "ebd06e27f1740332",
+      "size_bytes": "31289",
+      "type": "report"
+    },
+    {
+      "name": "adaptive_thinking_llama_inference_design_plan_v1_22_2026-05-29.md",
+      "sha256_prefix": "9a5f17fb440f559b",
+      "size_bytes": "8130",
+      "type": "design"
+    },
+    {
+      "name": "all_issues_created.json",
+      "sha256_prefix": "9050c8a59a952c12",
+      "size_bytes": "140",
+      "type": "json"
+    },
+    {
+      "name": "analyze_docs_module_alignment.py",
+      "sha256_prefix": "b62257ae3e40c64c",
+      "size_bytes": "11850",
+      "type": "unknown"
+    },
+    {
+      "name": "analyze_remaining.py",
+      "sha256_prefix": "d0ad18fdf19ebede",
+      "size_bytes": "3127",
+      "type": "unknown"
+    },
+    {
+      "name": "aql_enhancements_v1.6.0.md",
+      "sha256_prefix": "db8638efd58bd14e",
+      "size_bytes": "2208",
+      "type": "report"
+    },
+    {
+      "name": "automation_completion_report.json",
+      "sha256_prefix": "12071b0264434135",
+      "size_bytes": "2402",
+      "type": "json"
+    },
+    {
+      "name": "batch_creation_results.json",
+      "sha256_prefix": "4107010b27d4df31",
+      "size_bytes": "1433",
+      "type": "json"
     },
     {
       "name": "benchmark_audit_baseline.json",
@@ -199,10 +1117,52 @@
       "type": "json"
     },
     {
+      "name": "benchmark_module_regrouping_plan_2026-06-15.md",
+      "sha256_prefix": "c21ed7dccb5fe712",
+      "size_bytes": "883",
+      "type": "design"
+    },
+    {
       "name": "benchmark_target_mapping.json",
       "sha256_prefix": "c2c287cea9e41879",
       "size_bytes": "110964",
       "type": "json"
+    },
+    {
+      "name": "check_filters.py",
+      "sha256_prefix": "c91b8a242db510e6",
+      "size_bytes": "570",
+      "type": "unknown"
+    },
+    {
+      "name": "create_all_issues.py",
+      "sha256_prefix": "a92e5a7ccf7c16a5",
+      "size_bytes": "5310",
+      "type": "unknown"
+    },
+    {
+      "name": "create_github_issues.sh",
+      "sha256_prefix": "e3b0c44298fc1c14",
+      "size_bytes": "0",
+      "type": "unknown"
+    },
+    {
+      "name": "create_remaining_issues.py",
+      "sha256_prefix": "c5c4b0acff78e374",
+      "size_bytes": "10786",
+      "type": "unknown"
+    },
+    {
+      "name": "create_sample_issues.py",
+      "sha256_prefix": "efb362562dede48a",
+      "size_bytes": "6706",
+      "type": "unknown"
+    },
+    {
+      "name": "create_sample_issues_v2.py",
+      "sha256_prefix": "b4fc91d848ebad6c",
+      "size_bytes": "4532",
+      "type": "unknown"
     },
     {
       "name": "cross_shard_focused_baseline_fixes_20261130.md",
@@ -217,10 +1177,124 @@
       "type": "design"
     },
     {
+      "name": "ctest_2026-05-14_failure_batch_plan.md",
+      "sha256_prefix": "625de48241727322",
+      "size_bytes": "1321",
+      "type": "wave_report"
+    },
+    {
       "name": "dc02-dispatch-pool-plan.md",
       "sha256_prefix": "4fbf20aaaeaf9787",
       "size_bytes": "456",
       "type": "design"
+    },
+    {
+      "name": "delta_analysis_report.py",
+      "sha256_prefix": "ef495f71bbea179b",
+      "size_bytes": "3414",
+      "type": "unknown"
+    },
+    {
+      "name": "developer_docs_inventory.json",
+      "sha256_prefix": "f0baffad79b709a9",
+      "size_bytes": "320164",
+      "type": "json"
+    },
+    {
+      "name": "developer_docs_inventory_report.md",
+      "sha256_prefix": "471f9ae751dd1960",
+      "size_bytes": "78052",
+      "type": "report"
+    },
+    {
+      "name": "docs_module_alignment_report_2026-05-31.json",
+      "sha256_prefix": "cd21288b21e914db",
+      "size_bytes": "55478",
+      "type": "json"
+    },
+    {
+      "name": "docs_module_alignment_report_2026-05-31.md",
+      "sha256_prefix": "5b0c333e97f35c8c",
+      "size_bytes": "1155",
+      "type": "report"
+    },
+    {
+      "name": "final_issue_mapping_20260604.json",
+      "sha256_prefix": "94dfc502df3c6613",
+      "size_bytes": "5891",
+      "type": "json"
+    },
+    {
+      "name": "final_scan_summary.txt",
+      "sha256_prefix": "2c4a9a77f7e67295",
+      "size_bytes": "29",
+      "type": "session_summary"
+    },
+    {
+      "name": "fix_emoji.py",
+      "sha256_prefix": "2384129ed9350845",
+      "size_bytes": "980",
+      "type": "unknown"
+    },
+    {
+      "name": "fp_candidates_wave3.py",
+      "sha256_prefix": "45bcca56dab46e9c",
+      "size_bytes": "8377",
+      "type": "unknown"
+    },
+    {
+      "name": "fp_delta_wave2_report.json",
+      "sha256_prefix": "f48f30ea57224bc0",
+      "size_bytes": "19808",
+      "type": "json"
+    },
+    {
+      "name": "fp_delta_wave2_report.md",
+      "sha256_prefix": "28a00cc064c71a98",
+      "size_bytes": "4340",
+      "type": "wave_report"
+    },
+    {
+      "name": "fp_delta_wave2_runner.py",
+      "sha256_prefix": "98cac96b127e2976",
+      "size_bytes": "5356",
+      "type": "unknown"
+    },
+    {
+      "name": "fp_tuning_compare_runner.py",
+      "sha256_prefix": "06104dd79750b6a0",
+      "size_bytes": "2488",
+      "type": "unknown"
+    },
+    {
+      "name": "fp_tuning_delta_report.json",
+      "sha256_prefix": "38c6171da75df199",
+      "size_bytes": "7553",
+      "type": "json"
+    },
+    {
+      "name": "fp_tuning_delta_report.md",
+      "sha256_prefix": "41764a5a18f406ec",
+      "size_bytes": "2854",
+      "type": "report"
+    },
+    {
+      "name": "fp_tuning_delta_report.py",
+      "sha256_prefix": "ec8ba5078833d215",
+      "size_bytes": "5448",
+      "type": "unknown"
+    },
+    {
+      "name": "fp_wave2_top10_triage.json",
+      "sha256_prefix": "eaa270334360181b",
+      "size_bytes": "7366",
+      "type": "json"
+    },
+    {
+      "name": "fp_wave2_top10_triage.md",
+      "sha256_prefix": "6680941637e8000f",
+      "size_bytes": "3475",
+      "type": "wave_report"
     },
     {
       "name": "gap_scanner_verified_llm.json",
@@ -247,6 +1321,18 @@
       "type": "json"
     },
     {
+      "name": "gap_scope_breakdown_20260604.json",
+      "sha256_prefix": "3a09ebaf0a8e0ecd",
+      "size_bytes": "7715",
+      "type": "json"
+    },
+    {
+      "name": "gap_scope_breakdown_20260604.md",
+      "sha256_prefix": "21c551480ba91f1c",
+      "size_bytes": "3816",
+      "type": "report"
+    },
+    {
       "name": "gap_verifier_report_llm.md",
       "sha256_prefix": "7734e85d7d8c73de",
       "size_bytes": "19193",
@@ -271,16 +1357,772 @@
       "type": "report"
     },
     {
+      "name": "generate_developer_docs_inventory.py",
+      "sha256_prefix": "3eae892ae0152e5c",
+      "size_bytes": "26573",
+      "type": "unknown"
+    },
+    {
+      "name": "github_issues_batch.json",
+      "sha256_prefix": "e7a4636a7144aea6",
+      "size_bytes": "328935",
+      "type": "json"
+    },
+    {
+      "name": "github_issues_log.csv",
+      "sha256_prefix": "56d52a5576188874",
+      "size_bytes": "21",
+      "type": "unknown"
+    },
+    {
+      "name": "gpu_vector_index_search_indexbuild_tuning_plan_2026-05-17.md",
+      "sha256_prefix": "b17a8a3d24715840",
+      "size_bytes": "1291",
+      "type": "design"
+    },
+    {
+      "name": "header_mode_test.cpp",
+      "sha256_prefix": "5039d150f65ad908",
+      "size_bytes": "360",
+      "type": "unknown"
+    },
+    {
+      "name": "high_gap_focus_2026-05-25.json",
+      "sha256_prefix": "8c329095b7a449d8",
+      "size_bytes": "12555",
+      "type": "json"
+    },
+    {
+      "name": "inspect_gaps.py",
+      "sha256_prefix": "426d4fbe40ec9250",
+      "size_bytes": "1713",
+      "type": "unknown"
+    },
+    {
+      "name": "integration_pipeline_implementation_plan.txt",
+      "sha256_prefix": "731eb01cb969e9b8",
+      "size_bytes": "523",
+      "type": "design"
+    },
+    {
+      "name": "issue_scope_fields_20260604.json",
+      "sha256_prefix": "0e4cacb1d8764406",
+      "size_bytes": "13449",
+      "type": "json"
+    },
+    {
+      "name": "issues_standardization_complete.json",
+      "sha256_prefix": "3fd673e250803815",
+      "size_bytes": "1309",
+      "type": "json"
+    },
+    {
+      "name": "legacy_sustainable_migration_issue.md",
+      "sha256_prefix": "f3b8daf9e9c65515",
+      "size_bytes": "3950",
+      "type": "report"
+    },
+    {
       "name": "lora-forward-optimization-plan.md",
       "sha256_prefix": "f82a44684d283897",
       "size_bytes": "439",
       "type": "design"
     },
     {
+      "name": "maintenance_api_handler_hardening_plan_2026-05-18.md",
+      "sha256_prefix": "eeb3d770b87094a6",
+      "size_bytes": "577",
+      "type": "design"
+    },
+    {
+      "name": "mark_fp_batch.ps1",
+      "sha256_prefix": "9ffd1d33e0e93b91",
+      "size_bytes": "12954",
+      "type": "unknown"
+    },
+    {
+      "name": "ml_architecture_sharing_analysis.md",
+      "sha256_prefix": "0ebf4ae329fade0c",
+      "size_bytes": "28393",
+      "type": "report"
+    },
+    {
+      "name": "ml_module_analysis.md",
+      "sha256_prefix": "d73c862af59918c8",
+      "size_bytes": "12131",
+      "type": "report"
+    },
+    {
+      "name": "MODULE_GAPS_INDEX.md",
+      "sha256_prefix": "042550f40f9fcb5d",
+      "size_bytes": "4034",
+      "type": "report"
+    },
+    {
+      "name": "_unscoped_GAPS.md",
+      "sha256_prefix": "7e30607701b69a76",
+      "size_bytes": "8813",
+      "type": "report"
+    },
+    {
+      "name": "acceleration_GAPS.md",
+      "sha256_prefix": "69692a6fc7b2406f",
+      "size_bytes": "1044",
+      "type": "report"
+    },
+    {
+      "name": "ai_GAPS.md",
+      "sha256_prefix": "a250ddc5f6c610ef",
+      "size_bytes": "1024",
+      "type": "report"
+    },
+    {
+      "name": "ai_working_GAPS.md",
+      "sha256_prefix": "17f9ebe8423eaa93",
+      "size_bytes": "1040",
+      "type": "report"
+    },
+    {
+      "name": "analytics_GAPS.md",
+      "sha256_prefix": "c871226d9ca157b8",
+      "size_bytes": "1038",
+      "type": "report"
+    },
+    {
+      "name": "api_GAPS.md",
+      "sha256_prefix": "15d4b037ee55f5bb",
+      "size_bytes": "1026",
+      "type": "report"
+    },
+    {
+      "name": "aql_GAPS.md",
+      "sha256_prefix": "699fcddf5c40b30c",
+      "size_bytes": "1026",
+      "type": "report"
+    },
+    {
+      "name": "auth_GAPS.md",
+      "sha256_prefix": "e52704cdc47d5358",
+      "size_bytes": "1028",
+      "type": "report"
+    },
+    {
+      "name": "base_GAPS.md",
+      "sha256_prefix": "d69ec6db6f7d1a46",
+      "size_bytes": "1028",
+      "type": "report"
+    },
+    {
+      "name": "cache_GAPS.md",
+      "sha256_prefix": "6c0b369a19639caf",
+      "size_bytes": "1030",
+      "type": "report"
+    },
+    {
+      "name": "cdc_GAPS.md",
+      "sha256_prefix": "28800e23a0a71102",
+      "size_bytes": "1026",
+      "type": "report"
+    },
+    {
+      "name": "chaos_GAPS.md",
+      "sha256_prefix": "1af262d3cdc6c2d6",
+      "size_bytes": "1030",
+      "type": "report"
+    },
+    {
+      "name": "chimera_GAPS.md",
+      "sha256_prefix": "34085046e6138963",
+      "size_bytes": "1034",
+      "type": "report"
+    },
+    {
+      "name": "concerns_GAPS.md",
+      "sha256_prefix": "ff386ab7131e9a67",
+      "size_bytes": "26095",
+      "type": "report"
+    },
+    {
+      "name": "config_GAPS.md",
+      "sha256_prefix": "1f7305da00a7e8cc",
+      "size_bytes": "1032",
+      "type": "report"
+    },
+    {
+      "name": "content_GAPS.md",
+      "sha256_prefix": "b10585231a2ed899",
+      "size_bytes": "1034",
+      "type": "report"
+    },
+    {
+      "name": "core_GAPS.md",
+      "sha256_prefix": "fbc35f33ed74b362",
+      "size_bytes": "26087",
+      "type": "report"
+    },
+    {
+      "name": "distributed_knowledge_GAPS.md",
+      "sha256_prefix": "f823f8eaaed9ffdb",
+      "size_bytes": "1062",
+      "type": "report"
+    },
+    {
+      "name": "distributed_tensor_GAPS.md",
+      "sha256_prefix": "94ae606bb1d527b5",
+      "size_bytes": "1056",
+      "type": "report"
+    },
+    {
+      "name": "document_GAPS.md",
+      "sha256_prefix": "d0964bffca766483",
+      "size_bytes": "1036",
+      "type": "report"
+    },
+    {
+      "name": "ethics_ai_GAPS.md",
+      "sha256_prefix": "39d28c27730275a1",
+      "size_bytes": "1038",
+      "type": "report"
+    },
+    {
+      "name": "evaluation_GAPS.md",
+      "sha256_prefix": "c653f9a5ac788bba",
+      "size_bytes": "1040",
+      "type": "report"
+    },
+    {
+      "name": "exporters_GAPS.md",
+      "sha256_prefix": "0f4079d61b958713",
+      "size_bytes": "1038",
+      "type": "report"
+    },
+    {
+      "name": "failover_GAPS.md",
+      "sha256_prefix": "ea10538eaec13717",
+      "size_bytes": "1036",
+      "type": "report"
+    },
+    {
+      "name": "geo_GAPS.md",
+      "sha256_prefix": "6c35476b0c5e3581",
+      "size_bytes": "1026",
+      "type": "report"
+    },
+    {
+      "name": "governance_GAPS.md",
+      "sha256_prefix": "884521cb91c714c7",
+      "size_bytes": "1040",
+      "type": "report"
+    },
+    {
+      "name": "gpu_GAPS.md",
+      "sha256_prefix": "9b52604ed4bfd888",
+      "size_bytes": "1026",
+      "type": "report"
+    },
+    {
+      "name": "graph_GAPS.md",
+      "sha256_prefix": "692e7923d25dce95",
+      "size_bytes": "1030",
+      "type": "report"
+    },
+    {
+      "name": "importers_GAPS.md",
+      "sha256_prefix": "35742042e1b1806c",
+      "size_bytes": "1038",
+      "type": "report"
+    },
+    {
+      "name": "index_GAPS.md",
+      "sha256_prefix": "cdd4ce47e3e5d23b",
+      "size_bytes": "1030",
+      "type": "report"
+    },
+    {
+      "name": "ingestion_GAPS.md",
+      "sha256_prefix": "47e5269a15b63fe4",
+      "size_bytes": "1038",
+      "type": "report"
+    },
+    {
+      "name": "llama_cpp_GAPS.md",
+      "sha256_prefix": "140ab047334950e1",
+      "size_bytes": "1038",
+      "type": "report"
+    },
+    {
+      "name": "llm_GAPS.md",
+      "sha256_prefix": "fff510ce6caf17b4",
+      "size_bytes": "1026",
+      "type": "report"
+    },
+    {
+      "name": "maintenance_GAPS.md",
+      "sha256_prefix": "e3b7697bd1b47d20",
+      "size_bytes": "1042",
+      "type": "report"
+    },
+    {
+      "name": "metadata_GAPS.md",
+      "sha256_prefix": "89bbbace8c5f2e06",
+      "size_bytes": "1036",
+      "type": "report"
+    },
+    {
+      "name": "network_GAPS.md",
+      "sha256_prefix": "747e16d9ddf82c24",
+      "size_bytes": "1034",
+      "type": "report"
+    },
+    {
+      "name": "observability_GAPS.md",
+      "sha256_prefix": "0877e3e0b48b3641",
+      "size_bytes": "1046",
+      "type": "report"
+    },
+    {
+      "name": "onnx_clip_GAPS.md",
+      "sha256_prefix": "ced26d985445c345",
+      "size_bytes": "1038",
+      "type": "report"
+    },
+    {
+      "name": "performance_GAPS.md",
+      "sha256_prefix": "67c086b6ddafecfc",
+      "size_bytes": "1042",
+      "type": "report"
+    },
+    {
+      "name": "plugins_GAPS.md",
+      "sha256_prefix": "d00b391f9830ee9a",
+      "size_bytes": "1034",
+      "type": "report"
+    },
+    {
+      "name": "process_GAPS.md",
+      "sha256_prefix": "2fd024881cb58ee3",
+      "size_bytes": "1034",
+      "type": "report"
+    },
+    {
+      "name": "projects_GAPS.md",
+      "sha256_prefix": "075bf0db9d5882ac",
+      "size_bytes": "1036",
+      "type": "report"
+    },
+    {
+      "name": "prompt_engineering_GAPS.md",
+      "sha256_prefix": "f743b6f80538bc9a",
+      "size_bytes": "1056",
+      "type": "report"
+    },
+    {
+      "name": "query_GAPS.md",
+      "sha256_prefix": "a73c9dcdef31ac4b",
+      "size_bytes": "1030",
+      "type": "report"
+    },
+    {
+      "name": "rag_GAPS.md",
+      "sha256_prefix": "ed91aac08b7bc3b4",
+      "size_bytes": "1026",
+      "type": "report"
+    },
+    {
+      "name": "replication_GAPS.md",
+      "sha256_prefix": "44d7845d0b5da1a9",
+      "size_bytes": "1042",
+      "type": "report"
+    },
+    {
+      "name": "retrieval_GAPS.md",
+      "sha256_prefix": "0c58b7cb32d9bb12",
+      "size_bytes": "1038",
+      "type": "report"
+    },
+    {
+      "name": "rpc_grpc_GAPS.md",
+      "sha256_prefix": "ba431ccac44f4544",
+      "size_bytes": "1036",
+      "type": "report"
+    },
+    {
+      "name": "scheduler_GAPS.md",
+      "sha256_prefix": "7b7486d3bdca15a8",
+      "size_bytes": "1038",
+      "type": "report"
+    },
+    {
+      "name": "scraper_GAPS.md",
+      "sha256_prefix": "823a8723f5bb7959",
+      "size_bytes": "1034",
+      "type": "report"
+    },
+    {
+      "name": "search_GAPS.md",
+      "sha256_prefix": "4fa205b23fe52b4b",
+      "size_bytes": "1032",
+      "type": "report"
+    },
+    {
+      "name": "security_GAPS.md",
+      "sha256_prefix": "1302d68b5348b423",
+      "size_bytes": "1036",
+      "type": "report"
+    },
+    {
+      "name": "security_initialization.cpp_GAPS.md",
+      "sha256_prefix": "241e84aa2424daae",
+      "size_bytes": "8849",
+      "type": "report"
+    },
+    {
+      "name": "server_GAPS.md",
+      "sha256_prefix": "ec7f0ef78ab8be94",
+      "size_bytes": "1032",
+      "type": "report"
+    },
+    {
+      "name": "sharding_GAPS.md",
+      "sha256_prefix": "b7dbbdd0e405bfb5",
+      "size_bytes": "1036",
+      "type": "report"
+    },
+    {
+      "name": "stable_diffusion_GAPS.md",
+      "sha256_prefix": "18f1e05419efba50",
+      "size_bytes": "1052",
+      "type": "report"
+    },
+    {
+      "name": "storage_GAPS.md",
+      "sha256_prefix": "689a5d3df77cb82f",
+      "size_bytes": "1034",
+      "type": "report"
+    },
+    {
+      "name": "temporal_GAPS.md",
+      "sha256_prefix": "a47c1b6ba4b06b0c",
+      "size_bytes": "1036",
+      "type": "report"
+    },
+    {
+      "name": "tensor_GAPS.md",
+      "sha256_prefix": "a8d4afb2ebdf084c",
+      "size_bytes": "1032",
+      "type": "report"
+    },
+    {
+      "name": "themis_GAPS.md",
+      "sha256_prefix": "130b208729a23539",
+      "size_bytes": "1032",
+      "type": "report"
+    },
+    {
+      "name": "timeseries_GAPS.md",
+      "sha256_prefix": "95de0a2bcf929e7d",
+      "size_bytes": "1040",
+      "type": "report"
+    },
+    {
+      "name": "toolbox_GAPS.md",
+      "sha256_prefix": "2a47e705f93849c8",
+      "size_bytes": "1034",
+      "type": "report"
+    },
+    {
+      "name": "training_GAPS.md",
+      "sha256_prefix": "a2b6e4f3dd2ff29d",
+      "size_bytes": "1036",
+      "type": "report"
+    },
+    {
+      "name": "transaction_GAPS.md",
+      "sha256_prefix": "4d9d0bde54bc445e",
+      "size_bytes": "1042",
+      "type": "report"
+    },
+    {
+      "name": "updates_GAPS.md",
+      "sha256_prefix": "8bfb22fc6e86cd59",
+      "size_bytes": "1034",
+      "type": "report"
+    },
+    {
+      "name": "user_storage_encrypted_GAPS.md",
+      "sha256_prefix": "50d2457d0ae78087",
+      "size_bytes": "1064",
+      "type": "report"
+    },
+    {
+      "name": "utils_GAPS.md",
+      "sha256_prefix": "4d65b4f47fbc5a8d",
+      "size_bytes": "1030",
+      "type": "report"
+    },
+    {
+      "name": "voice_GAPS.md",
+      "sha256_prefix": "8368c3c2e8dd5b19",
+      "size_bytes": "1030",
+      "type": "report"
+    },
+    {
+      "name": "whisper_GAPS.md",
+      "sha256_prefix": "fc9f552dc82c270b",
+      "size_bytes": "1034",
+      "type": "report"
+    },
+    {
+      "name": "network_wire_protocol_server_gap_fix_plan_2026-06-08.md",
+      "sha256_prefix": "1a3b7ff3f5a2f856",
+      "size_bytes": "973",
+      "type": "design"
+    },
+    {
+      "name": "normalize_gap_issue_labels_milestones.ps1",
+      "sha256_prefix": "af6d69f51f417ed9",
+      "size_bytes": "3559",
+      "type": "unknown"
+    },
+    {
+      "name": "normalize_primary_sources.py",
+      "sha256_prefix": "b1f32b67382691c7",
+      "size_bytes": "4018",
+      "type": "unknown"
+    },
+    {
+      "name": "phase1_batch_categorization.py",
+      "sha256_prefix": "3ae601471e399d9b",
+      "size_bytes": "4127",
+      "type": "unknown"
+    },
+    {
+      "name": "phase1_batch_results.json",
+      "sha256_prefix": "66f6840b1638124e",
+      "size_bytes": "5570",
+      "type": "json"
+    },
+    {
+      "name": "phase1_report.json",
+      "sha256_prefix": "73376c21299e7f92",
+      "size_bytes": "260",
+      "type": "json"
+    },
+    {
+      "name": "phase1_report.md",
+      "sha256_prefix": "a3936a70e5e2c362",
+      "size_bytes": "286",
+      "type": "report"
+    },
+    {
+      "name": "phase2_batch_planning.py",
+      "sha256_prefix": "232c68eb07e3daf0",
+      "size_bytes": "8400",
+      "type": "unknown"
+    },
+    {
+      "name": "phase2_batch_results.json",
+      "sha256_prefix": "da5e78ab20697237",
+      "size_bytes": "97495",
+      "type": "json"
+    },
+    {
+      "name": "phase2_plan.md",
+      "sha256_prefix": "cd90a73b959507e8",
+      "size_bytes": "2449",
+      "type": "design"
+    },
+    {
+      "name": "pipeline_metrics.json",
+      "sha256_prefix": "0d4f7aec6debabfb",
+      "size_bytes": "181",
+      "type": "json"
+    },
+    {
+      "name": "pipeline_report.md",
+      "sha256_prefix": "8560cfa50fc3c229",
+      "size_bytes": "1258",
+      "type": "report"
+    },
+    {
+      "name": "plan_gemma_kv_override_20260517.md",
+      "sha256_prefix": "ce1f974e4cf773cf",
+      "size_bytes": "600",
+      "type": "design"
+    },
+    {
+      "name": "post_generation_validation_enhancement.md",
+      "sha256_prefix": "304965aca9fba3b1",
+      "size_bytes": "1586",
+      "type": "report"
+    },
+    {
+      "name": "query_engine_count_api_plan_2026-05-14.md",
+      "sha256_prefix": "2eded14e0eea147f",
+      "size_bytes": "724",
+      "type": "design"
+    },
+    {
+      "name": "quick_wins_scaling_results.json",
+      "sha256_prefix": "b33fc59137577ce8",
+      "size_bytes": "750",
+      "type": "json"
+    },
+    {
       "name": "raft-sigkill-investigation-plan.md",
       "sha256_prefix": "13bd4505f3a490f1",
       "size_bytes": "539",
       "type": "design"
+    },
+    {
+      "name": "rag_judge_model_registration_plan.md",
+      "sha256_prefix": "fe2e133fe32d84f1",
+      "size_bytes": "1220",
+      "type": "design"
+    },
+    {
+      "name": "remaining_modules_analysis.json",
+      "sha256_prefix": "4d7424b9be05a1c7",
+      "size_bytes": "3137",
+      "type": "json"
+    },
+    {
+      "name": "repair_aggregate.py",
+      "sha256_prefix": "3bd6dfc2442fa3d0",
+      "size_bytes": "3336",
+      "type": "unknown"
+    },
+    {
+      "name": "rewrite_gap_issue_bodies.py",
+      "sha256_prefix": "6e750e59c46424b2",
+      "size_bytes": "31434",
+      "type": "unknown"
+    },
+    {
+      "name": "sample_batch_results.json",
+      "sha256_prefix": "e32828af6731fada",
+      "size_bytes": "271",
+      "type": "json"
+    },
+    {
+      "name": "sample_validation_assessment_src.json",
+      "sha256_prefix": "3fadbdce41da032d",
+      "size_bytes": "58008",
+      "type": "json"
+    },
+    {
+      "name": "sample_validation_assessment_src.md",
+      "sha256_prefix": "9b3c7594d056c69c",
+      "size_bytes": "22854",
+      "type": "report"
+    },
+    {
+      "name": "sample_validation_metadata.json",
+      "sha256_prefix": "0ae0491b5b6f9886",
+      "size_bytes": "13969",
+      "type": "json"
+    },
+    {
+      "name": "sample_validation_metadata_src.json",
+      "sha256_prefix": "521ca6f8b1b01e84",
+      "size_bytes": "36875",
+      "type": "json"
+    },
+    {
+      "name": "scale_quick_wins.py",
+      "sha256_prefix": "98ec0e8ac6509ce9",
+      "size_bytes": "5910",
+      "type": "unknown"
+    },
+    {
+      "name": "scanner_improvements_implementation_summary.md",
+      "sha256_prefix": "d071e1f8ff309997",
+      "size_bytes": "10009",
+      "type": "session_summary"
+    },
+    {
+      "name": "scanner_improvements_mapping.md",
+      "sha256_prefix": "f854e4acfe595fb7",
+      "size_bytes": "5157",
+      "type": "report"
+    },
+    {
+      "name": "scanner_integration_guide.md",
+      "sha256_prefix": "1ccb13e17fc2aa0e",
+      "size_bytes": "7348",
+      "type": "report"
+    },
+    {
+      "name": "server_benchmark_module_regrouping_plan_2026-06-15.md",
+      "sha256_prefix": "92a33fa22176c925",
+      "size_bytes": "993",
+      "type": "design"
+    },
+    {
+      "name": "show_issues_summary.py",
+      "sha256_prefix": "475df5bd1fc6dd7b",
+      "size_bytes": "2364",
+      "type": "unknown"
+    },
+    {
+      "name": "show_top_modules.py",
+      "sha256_prefix": "345e8ac7cfc47a84",
+      "size_bytes": "431",
+      "type": "unknown"
+    },
+    {
+      "name": "summarize_phase01.py",
+      "sha256_prefix": "9d1f04cb60aee1e1",
+      "size_bytes": "5576",
+      "type": "unknown"
+    },
+    {
+      "name": "template_update_results.json",
+      "sha256_prefix": "5848ed984431e6dd",
+      "size_bytes": "94",
+      "type": "json"
+    },
+    {
+      "name": "tensor_graph_llama_e2e_plan_2026-06-07.md",
+      "sha256_prefix": "6c6ecc831ad84faa",
+      "size_bytes": "11114",
+      "type": "design"
+    },
+    {
+      "name": "test_direct_subprocess.py",
+      "sha256_prefix": "6bc8e64216a7f1f8",
+      "size_bytes": "1405",
+      "type": "unknown"
+    },
+    {
+      "name": "test_subprocess_imports.py",
+      "sha256_prefix": "8f70291e5afbe890",
+      "size_bytes": "489",
+      "type": "unknown"
+    },
+    {
+      "name": "tmp_acceleration_blueprint.md",
+      "sha256_prefix": "bdeee9c9555760ec",
+      "size_bytes": "994",
+      "type": "report"
+    },
+    {
+      "name": "tmp_ai_blueprint_4931.md",
+      "sha256_prefix": "c2d939b2ad9d7c90",
+      "size_bytes": "508",
+      "type": "report"
+    },
+    {
+      "name": "tmp_analytics_blueprint.md",
+      "sha256_prefix": "c82d01ccac728ce3",
+      "size_bytes": "930",
+      "type": "report"
+    },
+    {
+      "name": "tmp_api_blueprint.md",
+      "sha256_prefix": "c2d625d980526cd0",
+      "size_bytes": "252",
+      "type": "report"
     },
     {
       "name": "check_parse.py",
@@ -325,10 +2167,130 @@
       "type": "unknown"
     },
     {
+      "name": "tmp_review_audit_block.md",
+      "sha256_prefix": "120afc3090fee42e",
+      "size_bytes": "998",
+      "type": "report"
+    },
+    {
+      "name": "tmp_scraper_blueprint.md",
+      "sha256_prefix": "8016ea405e06a883",
+      "size_bytes": "556",
+      "type": "report"
+    },
+    {
+      "name": "tmp_tensor_blueprint.md",
+      "sha256_prefix": "ed11a653ca299067",
+      "size_bytes": "444",
+      "type": "report"
+    },
+    {
+      "name": "tmp_tracker_new_modules.md",
+      "sha256_prefix": "f15c88f17d593e39",
+      "size_bytes": "360",
+      "type": "report"
+    },
+    {
+      "name": "tmp_tracking_priorities_comment.md",
+      "sha256_prefix": "e1bd893e3475ba8b",
+      "size_bytes": "3051",
+      "type": "report"
+    },
+    {
+      "name": "tmp_tracking_stub_priorities.md",
+      "sha256_prefix": "abe1f55ce8a7e4b1",
+      "size_bytes": "4721",
+      "type": "report"
+    },
+    {
+      "name": "tmp_validate_doc_freshness.py",
+      "sha256_prefix": "9c8cee1b91fdbd3b",
+      "size_bytes": "669",
+      "type": "unknown"
+    },
+    {
+      "name": "update_issues_template.py",
+      "sha256_prefix": "d093a9bff6ffa31d",
+      "size_bytes": "13344",
+      "type": "unknown"
+    },
+    {
       "name": "gap_scan_results.json",
       "sha256_prefix": "0fabecc90e2b3e97",
       "size_bytes": "65117",
       "type": "json"
+    },
+    {
+      "name": "v1_6_0_implementation_checklist.md",
+      "sha256_prefix": "3ec8de349c9c4751",
+      "size_bytes": "4977",
+      "type": "checklist"
+    },
+    {
+      "name": "vcvars64-env.txt",
+      "sha256_prefix": "f74e5c152e3beb7c",
+      "size_bytes": "17621",
+      "type": "report"
+    },
+    {
+      "name": "verify_completion.py",
+      "sha256_prefix": "7aa66711cf9b376d",
+      "size_bytes": "6605",
+      "type": "unknown"
+    },
+    {
+      "name": "vsdevcmd-env.txt",
+      "sha256_prefix": "330e0883b109a78f",
+      "size_bytes": "7820",
+      "type": "report"
+    },
+    {
+      "name": "vulkan_detection_gpu_usage_fix_plan_2026-05-17.md",
+      "sha256_prefix": "c64ecff82322cf96",
+      "size_bytes": "972",
+      "type": "design"
+    },
+    {
+      "name": "vulkan_reference_pipeline_ann_llama_plan_2026-05-17.md",
+      "sha256_prefix": "3280012dc92986d4",
+      "size_bytes": "1381",
+      "type": "design"
+    },
+    {
+      "name": "w1-s13-plan.txt",
+      "sha256_prefix": "27a6a1e898e83b5a",
+      "size_bytes": "324",
+      "type": "design"
+    },
+    {
+      "name": "w5-index-batch-plan.txt",
+      "sha256_prefix": "e4a9bbee71982551",
+      "size_bytes": "861",
+      "type": "wave_report"
+    },
+    {
+      "name": "w5-sharding-plan.txt",
+      "sha256_prefix": "afa6e2e3d6da13ad",
+      "size_bytes": "489",
+      "type": "design"
+    },
+    {
+      "name": "w5_storage_batch_plan.txt",
+      "sha256_prefix": "43caf018f2d17969",
+      "size_bytes": "680",
+      "type": "wave_report"
+    },
+    {
+      "name": "wave1_remaining_findings_after_fp_tuning.json",
+      "sha256_prefix": "4f53cda18c2baa0c",
+      "size_bytes": "2",
+      "type": "json"
+    },
+    {
+      "name": "wave3_results.py",
+      "sha256_prefix": "204d2c52d8ecb368",
+      "size_bytes": "1428",
+      "type": "unknown"
     },
     {
       "name": "last_run.json",
@@ -910,22 +2872,22 @@
     ]
   },
   "developer_wiki": {
-    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-09\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `a6450150f1ccc21a`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
+    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-10\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `a6450150f1ccc21a`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
-    "source_count": 9636,
-    "wiki_generated_at": "2026-12-09T16:45:42+00:00",
-    "wiki_source_hash": "6b3aff1468c6434b7c3644d6f3e6065abbde6b0bacb67c1f8b2a6a0c2fca6680"
+    "source_count": 9695,
+    "wiki_generated_at": "2026-12-10T16:04:36+00:00",
+    "wiki_source_hash": "bc61e133de9ff6d0363607c80393b3a522c85d68e23a0a403feaa2e5bf5220ee"
   },
   "documentation_sources": [
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "3d870474845caec3"
+      "sha256_prefix": "347d6c4edb0d0be8"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "8b51c9ec0ce670c1"
+      "sha256_prefix": "3ca36b807773da52"
     },
     {
       "category": "governance",
@@ -989,6 +2951,11 @@
     },
     {
       "category": "docs",
+      "path": "docs/AUTH_P1_IMPLEMENTATION_SUMMARY.md",
+      "sha256_prefix": "a9e1fd6624fe18c1"
+    },
+    {
+      "category": "docs",
       "path": "docs/Audit/DOCS_INVENTORY_2026-Q3.md",
       "sha256_prefix": "4c6577d3c4c46546"
     },
@@ -1049,6 +3016,21 @@
     },
     {
       "category": "docs",
+      "path": "docs/CODE_MATURITY_BOOTSTRAP_GUIDE.md",
+      "sha256_prefix": "cf3d39d9c322b3ec"
+    },
+    {
+      "category": "docs",
+      "path": "docs/CODING_STANDARDS.md",
+      "sha256_prefix": "4a315d0983a22b07"
+    },
+    {
+      "category": "docs",
+      "path": "docs/COMPENDIUM_STATUS_V1.4.0.md",
+      "sha256_prefix": "052e346905eb8e84"
+    },
+    {
+      "category": "docs",
       "path": "docs/COMPLETE_CICD_STRATEGY.md",
       "sha256_prefix": "87a7644b3f43412b"
     },
@@ -1064,6 +3046,11 @@
     },
     {
       "category": "docs",
+      "path": "docs/CROSS_COMPILER_DEBUGGING_IMPLEMENTATION.md",
+      "sha256_prefix": "4c27d53026667644"
+    },
+    {
+      "category": "docs",
       "path": "docs/DEVELOPMENT_GUIDE.md",
       "sha256_prefix": "805223473a9b7ac0"
     },
@@ -1071,6 +3058,11 @@
       "category": "docs",
       "path": "docs/DISTRIBUTED_TRANSACTIONS.md",
       "sha256_prefix": "709c85821b0a950c"
+    },
+    {
+      "category": "docs",
+      "path": "docs/DOCS_ORGANIZATION_PLAN.md",
+      "sha256_prefix": "5beb04cb1e89c315"
     },
     {
       "category": "docs",
@@ -1089,8 +3081,33 @@
     },
     {
       "category": "docs",
+      "path": "docs/DOCUMENTATION_IMPROVEMENT_SUMMARY.md",
+      "sha256_prefix": "7f862b93e4fbb0c9"
+    },
+    {
+      "category": "docs",
       "path": "docs/DOCUMENTATION_MERGE_PROTOCOL.md",
       "sha256_prefix": "6c861fcc4b216649"
+    },
+    {
+      "category": "docs",
+      "path": "docs/DOCUMENTATION_REORGANIZATION_SUMMARY.md",
+      "sha256_prefix": "e67cdf37f2f573e5"
+    },
+    {
+      "category": "docs",
+      "path": "docs/DOCUMENTATION_REVIEW_GUIDELINES.md",
+      "sha256_prefix": "7ccf4e1c6b61d13a"
+    },
+    {
+      "category": "docs",
+      "path": "docs/DOCUMENTATION_UPDATE_APPROACH.md",
+      "sha256_prefix": "ad4049c8af989e38"
+    },
+    {
+      "category": "docs",
+      "path": "docs/DOCUMENTATION_UPDATE_PROGRESS.md",
+      "sha256_prefix": "3fb2516b8a057136"
     },
     {
       "category": "docs",
@@ -1101,6 +3118,11 @@
       "category": "docs",
       "path": "docs/EDITION_COMPARISON.md",
       "sha256_prefix": "36813c6cc3c2a922"
+    },
+    {
+      "category": "docs",
+      "path": "docs/ENHANCEMENT_SUMMARY.md",
+      "sha256_prefix": "56b078beb7f992cd"
     },
     {
       "category": "docs",
@@ -1119,8 +3141,28 @@
     },
     {
       "category": "docs",
+      "path": "docs/EPIC1_FEDERATED_SUMMARIES.md",
+      "sha256_prefix": "86494c1b8dfd92a2"
+    },
+    {
+      "category": "docs",
       "path": "docs/EPIC1_GRAPH_VALIDATION.md",
       "sha256_prefix": "7e402910de5adf46"
+    },
+    {
+      "category": "docs",
+      "path": "docs/EPIC1_LORA_ARTIFACTS.md",
+      "sha256_prefix": "4068b7ac2b46a44e"
+    },
+    {
+      "category": "docs",
+      "path": "docs/EPIC1_MODEL_SWITCH.md",
+      "sha256_prefix": "c88290c72adfb3b2"
+    },
+    {
+      "category": "docs",
+      "path": "docs/EPIC1_TENSOR_MIDLAYER.md",
+      "sha256_prefix": "0a9f80c9e38ded66"
     },
     {
       "category": "docs",
@@ -1131,6 +3173,16 @@
       "category": "docs",
       "path": "docs/EPIC2_ARCHITECTURE.md",
       "sha256_prefix": "8e5b5e0b486f87dd"
+    },
+    {
+      "category": "docs",
+      "path": "docs/EPIC2_ARTIFACT_LIFECYCLE.md",
+      "sha256_prefix": "b618afc2ed57738b"
+    },
+    {
+      "category": "docs",
+      "path": "docs/EPIC2_BENCHMARK_FRAMEWORK.md",
+      "sha256_prefix": "87c7009f3c44589b"
     },
     {
       "category": "docs",
@@ -1164,8 +3216,18 @@
     },
     {
       "category": "docs",
+      "path": "docs/EPIC3_INTEGRITY_MODEL.md",
+      "sha256_prefix": "d08bb31c367befb4"
+    },
+    {
+      "category": "docs",
       "path": "docs/EPIC3_MANIFEST_SCHEMA.md",
       "sha256_prefix": "2150d39c87f0d971"
+    },
+    {
+      "category": "docs",
+      "path": "docs/EPIC3_RECOVERY_STRATEGY.md",
+      "sha256_prefix": "d7d7ca1da4413ad0"
     },
     {
       "category": "docs",
@@ -1199,6 +3261,36 @@
     },
     {
       "category": "docs",
+      "path": "docs/FINAL_REPORT.md",
+      "sha256_prefix": "5be30bf53fde43a9"
+    },
+    {
+      "category": "docs",
+      "path": "docs/FINAL_SUMMARY.md",
+      "sha256_prefix": "cf1a297a1630930e"
+    },
+    {
+      "category": "docs",
+      "path": "docs/FUTURE_WORKS_IMPLEMENTATION.md",
+      "sha256_prefix": "80f32688e152b310"
+    },
+    {
+      "category": "docs",
+      "path": "docs/GENERAL_TRAVERSAL_FEATURE.md",
+      "sha256_prefix": "2afcb7066210c796"
+    },
+    {
+      "category": "docs",
+      "path": "docs/GENERIC_INSTALLER_FRAMEWORK_CONCEPT.md",
+      "sha256_prefix": "c1cd8e0611a00952"
+    },
+    {
+      "category": "docs",
+      "path": "docs/GEOSPATIAL_FUTURE_ENHANCEMENTS.md",
+      "sha256_prefix": "3e5944a9e0fc0848"
+    },
+    {
+      "category": "docs",
       "path": "docs/GITHUB_SETTINGS_CONFIGURATION.md",
       "sha256_prefix": "8d721eea08f6c63e"
     },
@@ -1219,6 +3311,11 @@
     },
     {
       "category": "docs",
+      "path": "docs/IMPLEMENTATION_COMPLETE.md",
+      "sha256_prefix": "b79f98b044d8524f"
+    },
+    {
+      "category": "docs",
       "path": "docs/IMPLEMENTATION_ROADMAP.md",
       "sha256_prefix": "6bcc312d2c2570c8"
     },
@@ -1231,6 +3328,11 @@
       "category": "docs",
       "path": "docs/ITRANSACTION_COORDINATOR.md",
       "sha256_prefix": "7137f305b03413c8"
+    },
+    {
+      "category": "docs",
+      "path": "docs/LEGAL_LORA_FINAL_SUMMARY.md",
+      "sha256_prefix": "a93033144c2f9a86"
     },
     {
       "category": "docs",
@@ -1269,6 +3371,16 @@
     },
     {
       "category": "docs",
+      "path": "docs/PHASE2.3.5_COMPLETE.md",
+      "sha256_prefix": "1751499e67e8949d"
+    },
+    {
+      "category": "docs",
+      "path": "docs/PHASE2_IMPLEMENTATION_GUIDE.md",
+      "sha256_prefix": "feb1a45b76fbad69"
+    },
+    {
+      "category": "docs",
       "path": "docs/PIPELINE_E2E_GUIDE.md",
       "sha256_prefix": "771e339d95452897"
     },
@@ -1284,6 +3396,11 @@
     },
     {
       "category": "docs",
+      "path": "docs/PROMETHEUS_INTEGRATION_COMPLETE.md",
+      "sha256_prefix": "5b4a0ccf436673ac"
+    },
+    {
+      "category": "docs",
       "path": "docs/PR_DOCUMENTATION_CHECKLIST.md",
       "sha256_prefix": "c5d6bc57d41f7e61"
     },
@@ -1296,6 +3413,11 @@
       "category": "docs",
       "path": "docs/QUICK_REFERENCE.md",
       "sha256_prefix": "092c2e1beee1f400"
+    },
+    {
+      "category": "docs",
+      "path": "docs/QUICK_START_PHASE_1.md",
+      "sha256_prefix": "c9792d381d697f44"
     },
     {
       "category": "docs",
@@ -1331,6 +3453,11 @@
       "category": "docs",
       "path": "docs/SOURCE_AUDIT_REPORT.md",
       "sha256_prefix": "1f4ca3228531776a"
+    },
+    {
+      "category": "docs",
+      "path": "docs/SYSTEMATISCHER_REVIEWPLAN.md",
+      "sha256_prefix": "dbf85d948beb6a8e"
     },
     {
       "category": "docs",
@@ -1401,6 +3528,11 @@
       "category": "docs",
       "path": "docs/_Footer.md",
       "sha256_prefix": "e37768e2eef0dc36"
+    },
+    {
+      "category": "docs",
+      "path": "docs/_Sidebar.md",
+      "sha256_prefix": "6001751953e4eaa5"
     },
     {
       "category": "docs",
@@ -2329,6 +4461,11 @@
     },
     {
       "category": "docs",
+      "path": "docs/bpmn-verification-report.md",
+      "sha256_prefix": "11bb31117bf4b131"
+    },
+    {
+      "category": "docs",
       "path": "docs/build/BUILD_CONFIGURATION_MATRIX.md",
       "sha256_prefix": "7091766a5c8ed3e5"
     },
@@ -2491,6 +4628,11 @@
       "category": "docs",
       "path": "docs/cache/ROADMAP.md",
       "sha256_prefix": "16772825bfb93968"
+    },
+    {
+      "category": "docs",
+      "path": "docs/cache_roadmap.md",
+      "sha256_prefix": "47d34170b993aeb6"
     },
     {
       "category": "docs",
@@ -2700,7 +4842,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "2187691742ee3be3"
+      "sha256_prefix": "f240bbf1eb3e8a9d"
     },
     {
       "category": "docs",
@@ -3869,6 +6011,11 @@
     },
     {
       "category": "docs",
+      "path": "docs/gpu_roadmap.md",
+      "sha256_prefix": "2cc546126e5b8340"
+    },
+    {
+      "category": "docs",
       "path": "docs/gpu_runbooks.md",
       "sha256_prefix": "90a33b6b48d75cae"
     },
@@ -4959,6 +7106,11 @@
     },
     {
       "category": "docs",
+      "path": "docs/llm_roadmap.md",
+      "sha256_prefix": "db2c653434496efb"
+    },
+    {
+      "category": "docs",
       "path": "docs/maintenance/MAINTENANCE_SCHEDULE.md",
       "sha256_prefix": "f58865c17b5dcf46"
     },
@@ -5165,7 +7317,7 @@
     {
       "category": "docs",
       "path": "docs/operability/RUNBOOK_DISTRIBUTED_TENSOR.md",
-      "sha256_prefix": "4e009ba418bc7c91"
+      "sha256_prefix": "7b1c46c85a7e1069"
     },
     {
       "category": "docs",
@@ -7218,7 +9370,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-09T16:51:58.891606+00:00",
+  "generated_at": "2026-12-10T16:19:14.492365+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -9153,19 +11305,19 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "3d870474845caec3",
+    "ARCHITECTURE.md": "347d6c4edb0d0be8",
     "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "8b51c9ec0ce670c1",
+    "ROADMAP.md": "3ca36b807773da52",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "be8e5ca6977b1212",
-    "ai_context/developer_llm_wiki/": "62fb801a5d33aa21",
-    "ai_working/": "f7887d3c8b1db940",
-    "docs/": "cf100768d87c1ed8"
+    "ai_context/developer_llm_wiki/": "a91319b7826c5edc",
+    "ai_working/": "915c8db74562b140",
+    "docs/": "9de97efcbd81b71b"
   },
   "statistics": {
-    "ai_working_artifact_count": 56,
-    "documentation_source_count": 1260,
+    "ai_working_artifact_count": 383,
+    "documentation_source_count": 1298,
     "isolated_module_count": 30,
     "modules_with_api_contracts": 6,
     "modules_with_private_plugin": 4,

@@ -17,6 +17,18 @@ Human_Author: "ThemisDB Team"
 Datum: 2026-12-11
 Status: Active
 
+## Linux packaged runtime prerequisites
+
+- `scripts/release/runtime-dependencies-ubuntu-24.04.txt` supplies the clean
+  Ubuntu packaged-runtime gate and Docker runtime images. It includes
+  `libgfortran5` to resolve the shipped binaries' `libgfortran.so.5` dependency.
+- `CMakeLists.txt` also declares `libgfortran5` for DEB and `libgfortran` for
+  RPM packages. TGZ deployments need the system runtime prerequisites installed
+  separately; archives do not install package-manager dependencies.
+- `tests/test_runtime_smoke_gate.py` checks these declarations remain aligned.
+  The runtime gate still rejects unresolved shared libraries; these declarations
+  are not evidence of a passing release run.
+
 ## Docker runtime base-package security
 
 - Docker's selected-source preflight requires quiet MODULE discovery for CURL,

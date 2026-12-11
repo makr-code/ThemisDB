@@ -240,6 +240,13 @@ else:
         self.assertRegex(cmake, r'CPACK_DEBIAN_PACKAGE_DEPENDS\s+"libatomic1,')
         self.assertRegex(cmake, r'CPACK_RPM_PACKAGE_REQUIRES\s+"libatomic,')
 
+    def test_linux_runtime_declares_fortran_dependency(self):
+        dependencies = (ROOT / "scripts/release/runtime-dependencies-ubuntu-24.04.txt").read_text()
+        self.assertIn("libgfortran5", dependencies.splitlines())
+        cmake = (ROOT / "CMakeLists.txt").read_text()
+        self.assertRegex(cmake, r'CPACK_DEBIAN_PACKAGE_DEPENDS\s+"[^"]*\blibgfortran5\b')
+        self.assertRegex(cmake, r'CPACK_RPM_PACKAGE_REQUIRES\s+"[^"]*\blibgfortran\b')
+
     @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
     def test_each_final_archive_is_started_independently(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -296,9 +303,79 @@ else:
             with self.assertRaisesRegex(ValueError, "log collection"):
                 GATE.validate_image("fixture", {}, 3, False)
         self.assertTrue(any(argv[1:3] == ["rm", "-f"] for argv in calls))
+        self.assertTrue(any(argv[1:3] == ["network", "rm"] for argv in calls))
         startup = next(argv for argv in calls if argv[1] == "create")
         self.assertEqual(startup[-1], "fixture")
         self.assertNotIn("--entrypoint", startup)
+
+    def test_image_smoke_allows_development_auth_only_on_local_port(self):
+        creates = []
+
+        def run(argv, **kwargs):
+            if argv[1] == "create":
+                creates.append(argv)
+            if argv[1] == "port":
+                return "127.0.0.1:18080"
+            if argv[1] == "inspect":
+                return "true"
+            if "--version" in argv:
+                return "1.2.3"
+            return ""
+
+        with mock.patch.object(GATE, "command", side_effect=run), mock.patch.object(
+            GATE, "wait_for_health", return_value={"endpoint": "fixture"}
+        ) as health:
+            GATE.validate_image("fixture", {}, 3, False)
+
+        self.assertEqual(len(creates), 1)
+        self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", creates[0])
+        self.assertIn("127.0.0.1::8080", creates[0])
+        self.assertEqual(creates[0][creates[0].index("--network") + 1],
+                         creates[0][creates[0].index("--name") + 1])
+        self.assertEqual(health.call_count, 1)
+
+    def test_monitoring_smoke_allows_development_auth_without_published_ports(self):
+        script = ROOT / "scripts/release/smoke-docker-monitoring.sh"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            functions = root / "functions"
+            functions.write_text("""
+docker() {
+    case "$1" in
+        run)
+            [[ "$2" == --rm ]] && return 1
+            printf '%s\\n' "$*" >> "$CALLS"
+            echo fixture
+            ;;
+        inspect)
+            if [[ "$*" == *State.ExitCode* ]]; then
+                [[ -f "$KILLED" ]] && echo 1 || echo 143
+            elif [[ -f "$KILLED" ]]; then echo false
+            else echo true
+            fi
+            ;;
+        exec)
+            [[ "$*" == *'/proc/'* ]] && touch "$KILLED"
+            return 0
+            ;;
+        *) return 0 ;;
+    esac
+}
+""")
+            result = subprocess.run(
+                ["bash", str(script), "fixture"],
+                env={**os.environ, "BASH_ENV": str(functions),
+                     "CALLS": str(root / "calls"), "KILLED": str(root / "killed")},
+                capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            launches = (root / "calls").read_text().splitlines()
+            self.assertEqual(len(launches), 2)
+            for launch in launches:
+                self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", launch.split())
+                self.assertIn("--network none", launch)
+                for option in ("-p", "-P", "--publish", "--publish-all"):
+                    self.assertNotIn(option, launch.split())
 
     def test_container_start_failure_is_reported_and_cleaned_up(self):
         calls = []
@@ -315,6 +392,25 @@ else:
             with self.assertRaisesRegex(ValueError, "start failed"):
                 GATE.validate_image("fixture", {}, 3, False)
         self.assertTrue(any(argv[1:3] == ["rm", "-f"] for argv in calls))
+        self.assertTrue(any(argv[1:3] == ["network", "rm"] for argv in calls))
+
+    def test_network_is_removed_when_container_creation_fails(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            if argv[1] == "create":
+                raise ValueError("create failed")
+            if "--version" in argv:
+                return "1.2.3"
+            return ""
+
+        with mock.patch.object(GATE, "command", side_effect=run):
+            with self.assertRaisesRegex(ValueError, "create failed"):
+                GATE.validate_image("fixture", {}, 3, False)
+        network_create = next(argv for argv in calls if argv[1:3] == ["network", "create"])
+        self.assertIn(["docker", "network", "rm", network_create[-1]], calls)
+        self.assertFalse(any(argv[1:3] == ["rm", "-f"] for argv in calls))
 
     def test_release_matrix_requires_isolated_runtime_gate(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-build-matrix.yml").read_text())
