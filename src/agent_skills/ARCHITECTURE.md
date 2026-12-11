@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # Agent Skills architecture
 
-## Provider and consumer boundary
+## Kontext
 
 The registry provides metadata discovery and explicit instruction/resource
 reads to a host. The host supplies trusted roots and limits, handles errors,
@@ -36,7 +36,7 @@ is the [public contract](../../include/agent_skills/skill_registry.h),
 [focused tests](../../tests/agent_skills/test_skill_registry.cpp), not the
 derived wiki. This is a source review, not runtime or performance evidence.
 
-## Components and actual composition
+## Komponenten
 
 - `SkillRegistry` owns immutable options and a shared metadata snapshot, not
   a database connection. Filesystem helpers and yaml-cpp remain local
@@ -75,7 +75,25 @@ derived wiki. This is a source review, not runtime or performance evidence.
   p95. The CTest smoke is `not_release_critical` until a storage and hardware
   profile is approved as a release baseline.
 
-## Three call and data flows
+## Schnittstellen
+
+## Datenfluss
+
+```mermaid
+flowchart LR
+    Host[Trusted host] --> Options[SkillRegistryOptions]
+    Options --> Refresh[refresh]
+    Refresh --> Roots[Trusted package roots]
+    Roots --> Manifest[SKILL.md]
+    Manifest --> Snapshot[Metadata snapshot]
+    Host --> Load[load/readResource]
+    Snapshot --> Load
+    Load --> Native[Validated native handle]
+```
+
+**Kurzinterpretation:** Discovery erzeugt ausschließlich einen atomisch publizierten
+Metadaten-Snapshot; tatsächliche Manifest- und Resource-Reads öffnen separat
+validierte native Handles.
 
 ### 1. Configured roots to published metadata
 
@@ -220,6 +238,48 @@ O(N log N). There is no configured-root-count, deadline, refresh-concurrency
 or aggregate concurrent-read memory limit. Candidate maps, old snapshots and
 caller copies can coexist. These are source-derived risks, not measured
 regressions or latency claims.
+
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+sequenceDiagram
+    participant Host
+    participant Registry as SkillRegistry
+    participant FS as Trusted filesystem
+    Host->>Registry: refresh()
+    Registry->>FS: scan roots and open manifests
+    FS-->>Registry: bounded manifest bytes
+    Registry-->>Host: snapshot count or typed error
+    Host->>Registry: load(name, revision)
+    Registry->>FS: no-follow native open
+    FS-->>Registry: validated manifest bytes
+    Registry-->>Host: document or typed error
+```
+
+**Kurzinterpretation:** Refresh und spätere Reads sind getrennte Operationen;
+ein fehlgeschlagener Refresh erhält den alten Snapshot, ein fehlgeschlagener
+Read liefert keinen success payload.
+
+## Fehlerpfade und Resilienz
+
+Refresh failures retain the prior snapshot. Missing/unreadable roots, invalid
+metadata, duplicate names, size/scan limits and unsafe paths return typed
+`ERR_LLM_SKILL_*` errors. Load/resource failures do not return success fields
+or instructions. Package replacement, FIFO/nonregular files and symlink paths
+fail closed.
+
+## Nicht-Ziele
+
+The registry does not execute package scripts, authorize database/tool effects,
+pin resources across calls or implement an atomic multi-file package revision.
+
+## Verweise
+
+- [Module README](README.md)
+- [Roadmap](ROADMAP.md)
+- [Public API](../../include/agent_skills/skill_registry.h)
+- [Implementation](skill_registry.cpp)
+- [Focused tests](../../tests/agent_skills/test_skill_registry.cpp)
 
 ## Target, missing context and non-goals
 
