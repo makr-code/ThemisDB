@@ -558,7 +558,8 @@ void AdapterRepository::forEachAdapterSnapshot(
                 throw std::runtime_error(
                     "AdapterRepository::loadAdaptersSnapshot: malformed adapter key");
             }
-            const std::string rest(key.substr(prefix.size()));
+            const std::string_view rest_view = key.substr(prefix.size());
+            const std::string rest(rest_view.data(), rest_view.size());
             const auto sep = adapterDomainSeparator(rest);
             if (sep == std::string::npos || sep == 0 || sep + 1 >= rest.size()) {
                 throw std::runtime_error(
@@ -589,7 +590,7 @@ void AdapterRepository::forEachAdapterSnapshot(
             }
 
             GgmlCoreDescriptor descriptor;
-            descriptor.adapter_key.assign(key);
+            descriptor.adapter_key.assign(key.data(), key.size());
             descriptor.tenant_id = tenant_id_;
             descriptor.domain = rest.substr(0, sep);
             descriptor.base_model_id = rest.substr(sep + 1);
