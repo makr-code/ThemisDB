@@ -79,6 +79,7 @@ foreach(_src IN LISTS TENSOR_MODULE_TEST_SOURCES)
     add_executable(${_target} "${_src}")
     if(MSVC)
         target_link_options(${_target} PRIVATE /OPT:NOREF)
+        target_compile_options(${_target} PRIVATE /Gy- /Zc:inline-)
     endif()
     themis_target_dream_manifest_schema(${_target})
     # Avoid linking collisions in the shared `bin/` by placing module test
