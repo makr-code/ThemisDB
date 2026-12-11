@@ -2,6 +2,7 @@
 
 #include "index/detail/graph_key_codec.h"
 #include "storage/rocksdb_wrapper.h"
+#include "utils/rocksdb_open_compat.h"
 
 #include <openssl/evp.h>
 #include <rocksdb/db.h>
@@ -225,7 +226,7 @@ public:
 
         std::vector<rocksdb::ColumnFamilyHandle*> handles;
         rocksdb::DB* db_raw = nullptr;
-        status = rocksdb::DB::OpenForReadOnly(
+        status = themis::storage::detail::openDbForReadOnlyWithColumnFamiliesCompat(
             db_options, path.string(), descriptors, &handles, &db_raw);
         std::unique_ptr<rocksdb::DB> db(db_raw);
         if (!status.ok()) {
