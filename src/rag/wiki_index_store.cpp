@@ -822,10 +822,10 @@ void WikiIndexStore::addVector(const std::string& doc_id,
     }
 
     // Resize the internal index if needed (hnswlib requires explicit reserve).
-    if (impl_->hnsw_index->getCurrentCount() + 1 >
-        impl_->hnsw_index->maxelements_) {
-        impl_->hnsw_index->resizeIndex(
-            impl_->hnsw_index->maxelements_ * 2);
+    const auto current_count = impl_->hnsw_index->getCurrentElementCount();
+    const auto max_elements = impl_->hnsw_index->getMaxElements();
+    if (current_count >= max_elements) {
+        impl_->hnsw_index->resizeIndex(max_elements * 2);
     }
 
     const size_t label = impl_->hnsw_next_id++;
@@ -876,11 +876,16 @@ std::vector<IndexResult> WikiIndexStore::searchHNSW(
     std::vector<IndexResult> results;
 
 #ifdef THEMIS_HNSW_ENABLED
-    if (!impl_->hnsw_index || impl_->hnsw_index->getCurrentCount() == 0) {
+    if (!impl_->hnsw_index) {
         THEMIS_WARN("WikiIndexStore::searchHNSW[hnswlib]: index empty");
         return {};
     }
-    const size_t k = std::min(top_k, static_cast<size_t>(impl_->hnsw_index->getCurrentCount()));
+    const auto current_count = impl_->hnsw_index->getCurrentElementCount();
+    if (current_count == 0) {
+        THEMIS_WARN("WikiIndexStore::searchHNSW[hnswlib]: index empty");
+        return {};
+    }
+    const size_t k = std::min(top_k, current_count);
     auto res = impl_->hnsw_index->searchKnn(q_unit.data(), k);
     results.reserve(res.size());
     while (!res.empty()) {

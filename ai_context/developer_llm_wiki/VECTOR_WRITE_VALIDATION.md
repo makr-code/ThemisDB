@@ -192,8 +192,12 @@ embedding. Snapshot save/restore, alternative ANN backends, and
 `incrementalReindex()` remain unsupported. Raw writers and other managers are
 not fenced, and the scoped manager is not wired into the gRPC provider.
 `test_vector_write_validation_IndexFocusedTests` passed 1/1 in the Windows
-Debug isolated build on 2026-12-11; HNSW-enabled runtime coverage remains
-pending.
+Debug isolated build on 2026-12-11. The optional CPU backend uses
+`THEMIS_ENABLE_HNSW=ON` (default OFF), maps to the vcpkg `hnsw` feature before
+toolchain installation, rejects GPU coexistence, and fails configuration if
+hnswlib is unavailable. The Windows Debug HNSW-isolated build compiled the
+focused target with `THEMIS_HNSW_ENABLED`; the same CTest passed 1/1, including
+scoped-manager HNSW activation assertions.
 
 This does not enable gRPC vector, filtered-vector or dense-hybrid calls:
 the RPC provider remains unscoped and does not bind candidate generation to

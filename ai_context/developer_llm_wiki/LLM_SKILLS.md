@@ -54,6 +54,15 @@ The standalone development install exports the relocatable
 `ThemisAgentSkills::themis_agent_skills` CMake target; dependencies and the
 shared error-registry implementation, when needed, remain the host's
 responsibility. This export does not apply to the root-build install.
+On 2026-12-11, a fresh Ubuntu/WSL2 Debug standalone build rebuilt the current
+library and passed both its focused registry suite and
+`agent_skills_installed_package_consumer` CTest (2/2), including relocation and
+host-supplied error-registry linkage for the current scan-limit contract.
+A fresh Windows/MSVC Debug standalone build passed the same two CTests after
+the package consumer harness was updated to propagate spdlog's transitive
+`fmt_DIR` and scope the vcpkg runtime DLL path for the nested CTest. The
+Ubuntu/WSL2 pair passed again after that change; production host activation
+and an exhaustive platform matrix remain open.
 
 The optional `registerSkillTools()` helper exposes `list_skills`, `load_skill`,
 and `read_skill_resource` through the existing `ToolRegistry`. Registration
@@ -143,7 +152,10 @@ still open. The count cap also limits the number of such sentinel reads per
 refresh. Path validation and opening are not atomic against concurrent
 filesystem replacement; configured roots, packages and parent directories
 must not be writable by untrusted users while the registry is in use.
-Discovery reads the bounded whole manifest, including its body.
+Concurrent refresh calls scan independently and publish complete snapshots in
+completion order; hosts requiring invocation order or latest-started-wins
+semantics must serialize calls externally. Discovery reads the bounded whole
+manifest, including its body.
 
 The CMake runtime install and ZIP staging include the complete `config/`
 directory, which contains these packages. Package presence does not make them
@@ -218,9 +230,56 @@ LLM target with pinned `llama.cpp` commit
 `5795cac5b0002c70e177dab685a0c979b82074c9`. Both
 `registry_AgentSkillsFocusedTests` and
 `test_skill_registry_LlmFocusedTests` passed (2/2); this closes the earlier
-post-correction rerun gap.
+post-correction rerun gap. The same build then passed the separate
+`test_ai_orchestrator_LlmFocusedTests` and
+`test_graph_bounded_bfs_GraphFocusedTests` CTests (2/2) after aligning their
+fixtures with current successful-response and fail-closed key-validation
+contracts. After the 2026-12-11 entry-count and aggregate-manifest limits were
+added, the same build rebuilt the registry target and passed
+`registry_AgentSkillsFocusedTests`; this verifies the boundary, retention and
+1,000-package fixtures without changing the existing performance-evidence
+limitations.
+On 2026-12-11, `AgentSkillsRegistryBenchmarkSmoke` passed in a fresh WSL2
+Release build. For 1,000 packages and 85,780 manifest bytes, 20 one-iteration
+repetitions reported nearest-rank p95 of 51.377 ms for refresh, 1.107 ms for
+list and 88.318 us for one selected load. This is local benchmark evidence on
+the F: Windows-mounted filesystem, not an approved release-CI storage profile
+or a qualified latency gate.
+On the active Windows/MSVC Debug build
+`F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-e2e`, direct CTest
+execution passed `registry_AgentSkillsFocusedTests` in 12.89 seconds on
+2026-12-11. This closes the Windows Registry rerun gap for the
+bounded-discovery change; it is not evidence for a Windows LLM focused build
+or a standalone installed-package consumer rerun.
+On the standalone WSL2/GCC build
+`F:\ThemisDB\build-agent-skills-standalone`, the 2026-12-11 rerun passed
+both `agent_skills_installed_package_consumer` (35.92 seconds) and
+`registry_AgentSkillsFocusedTests` (0.38 seconds), a combined 2/2 CTest
+result. This qualifies the standalone install/consumer path for this revision
+but not Windows consumer or release evidence.
+On 2026-12-11, the separate Windows LLM focused-target build in
+`F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-e2e` stopped with
+C1083/Permission denied on `vec_knn.cpp.obj`; Ninja stopped while the shared
+build directory was active. CMake reported no source diagnostic. This is a
+build-directory lock/environment blocker, not a test pass or source failure,
+and the Windows LLM rerun remains open.
+On 2026-12-11, the standalone WSL2/GCC Registry suite also passed a
+package-directory removal/recovery fixture. Load and resource reads returned
+NOT_FOUND while the package directory was absent and retained list metadata
+stayed visible; recreating the package and refreshing restored load and
+resource operations. This strengthens snapshot-lifetime coverage but does not
+establish an atomic replacement or untrusted-writer strategy.
+The optional tool adapter now rejects extra JSON fields in
+`list_skills`, `load_skill`, and `read_skill_resource` at runtime with
+`ERR_TOOL_INVALID_INPUT`, matching the schemas' `additionalProperties: false`.
+The 2026-12-11 WSL focused rebuild did not reach compiler/link execution;
+CMake remained in regeneration/configuration, so no post-change LLM CTest pass
+is claimed. A direct Ninja retry repeated CMake regeneration while the shared
+benchmark/build was active and was stopped without starting target
+compilation. Host identity association and production activation remain open.
 The shipped-package case includes `excerpt-knowledge-entity` and its checklist.
-The focused build does not verify the separate orchestrator or graph targets.
+The focused build does not establish production host activation or release
+qualification.
 
 ## Canonical sources
 

@@ -56,15 +56,29 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   finite vector and supported representation fields) before atomically
   publishing cache/HNSW state. No v1/unscoped fallback or HNSW snapshot restore
   is allowed.
+- [x] Persist and validate a versioned namespace descriptor binding tenant,
+  collection, logical index, dimension and metric; first initialization must
+  reject pre-existing scoped data without that descriptor. Focused reopen,
+  configuration-mismatch, missing-descriptor and rebuild-corruption regressions
+  pass in `test_vector_write_validation_IndexFocusedTests` with the
+  `vscode-windows-debug-isolated` preset on 2026-12-11. This descriptor is not a
+  content generation or backup/restore contract.
 - [x] `test_vector_write_validation_IndexFocusedTests` builds and passes 1/1
   in the Windows Debug isolated build on 2026-12-11, including isolation,
   restart, owner-corruption, and unsupported-representation cases.
-- [~] HNSW-enabled build/runtime coverage remains pending; the available
-  Windows configuration did not enable the HNSW implementation.
+- [x] HNSW-enabled runtime coverage is verified with the opt-in
+  `THEMIS_ENABLE_HNSW=ON` flag (default OFF). CMake requests the vcpkg `hnsw`
+  feature before toolchain installation, rejects GPU coexistence, and fails
+  configuration when hnswlib is unavailable. The Windows Debug HNSW-isolated
+  build compiled `module_index_test_vector_write_validation_focused` with
+  `THEMIS_HNSW_ENABLED`; `test_vector_write_validation_IndexFocusedTests`
+  passed 1/1 on 2026-12-11, including scoped-manager HNSW activation assertions.
 - [!] This is not gRPC readiness. Scoped mode currently rejects encryption,
   encoded/encrypted vector representations, alternative ANN backends, and
   snapshot save/restore; external/raw writers and concurrent managers are not
-  fenced. `incrementalReindex()` remains unsupported. No gRPC vector or
+  fenced. The descriptor only binds namespace configuration and does not
+  establish content generation, migration, backup/restore, or crash-safe
+  publication. `incrementalReindex()` remains unsupported. No gRPC vector or
   dense-hybrid handler is wired or enabled; those handlers remain fail-closed
   (`UNIMPLEMENTED`) pending the design's authorization, writer-coordination,
   generation, migration, backup/restore, and backend candidate-isolation gates.

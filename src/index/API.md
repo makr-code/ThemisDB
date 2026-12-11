@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-11"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -128,15 +128,19 @@ versioned `v2:vec:` physical key. This top-level prefix is disjoint from legacy
 aliases, and v1 `vec:<object>:<pk>` records are never read as fallback.
 Scoped direct and manager-owned batch writes require strict TVOWN v1 metadata
 whose tenant, collection and logical PK match the configured identity and
-entity. Startup and `rebuildFromStorage()` take one RocksDB snapshot and scan
-only the exact v2 prefix, validating all keys, entities, owner tuples,
-dimensions and finite vector values before publishing cache/HNSW state. A failed
-scan leaves the manager unavailable rather than exposing partial candidates.
+entity. A separate versioned namespace descriptor binds the tenant, collection,
+logical index, dimension and metric. First initialization creates it only when
+the exact scoped data prefix is empty; existing records without a descriptor
+are rejected. Startup and `rebuildFromStorage()` validate the descriptor and
+scan the exact v2 prefix from one RocksDB snapshot, checking all keys, entities,
+owner tuples, dimensions and finite vector values before publishing cache/HNSW
+state. A failed scan leaves the manager unavailable rather than exposing
+partial candidates.
 Point reads and deletes use the same physical namespace; deletes also validate
 the stored owner record. The cache and built-in HNSW are manager-local, so
 candidate generation begins within that one namespace. This API rejects
 encrypted storage, alternative ANN backends, and snapshot save/restore because
-their scoped generation contracts are not verified. Scoped
+the descriptor is not a content-generation or backup/restore contract. Scoped
 `incrementalReindex()` remains unsupported. Scoped rebuild does not coordinate
 concurrent raw writers or other managers; exclude them during recovery and
 mutation. A scoped manager cannot modify global vector/HNSW encryption

@@ -5,7 +5,9 @@
 #include "llm/skill_tool_adapter.h"
 #include "llm/ai_orchestrator.h"
 
+#include <algorithm>
 #include <array>
+#include <initializer_list>
 #include <stdexcept>
 
 namespace themis::llm {
@@ -17,6 +19,24 @@ using ::themis::errors::ErrorCode;
         {"error", error.message()},
         {"error_code", static_cast<int>(error.code())},
     };
+}
+
+[[nodiscard]] bool hasOnlyKeys(
+    const nlohmann::json& args,
+    std::initializer_list<std::string_view> allowed_keys) {
+    if (!args.is_object()) {
+        return false;
+    }
+    for (auto iterator = args.begin(); iterator != args.end(); ++iterator) {
+        if (std::none_of(
+                allowed_keys.begin(), allowed_keys.end(),
+                [&](std::string_view key) {
+                    return iterator.key() == key;
+                })) {
+            return false;
+        }
+    }
+    return true;
 }
 } // namespace
 
@@ -44,7 +64,12 @@ void registerSkillTools(ToolRegistry& tools,
         {"properties", json::object()},
         {"additionalProperties", false},
     };
-    tools.registerTool(list_spec, [skills](const json&, const ModeSpec&) {
+    tools.registerTool(list_spec, [skills](const json& args, const ModeSpec&) {
+        if (!hasOnlyKeys(args, {})) {
+            return toolError(::themis::Error(
+                ErrorCode::ERR_TOOL_INVALID_INPUT,
+                "list_skills requires an object with no properties"));
+        }
         auto result = skills->list();
         if (!result) {
             return toolError(result.error());
@@ -71,7 +96,8 @@ void registerSkillTools(ToolRegistry& tools,
         {"additionalProperties", false},
     };
     tools.registerTool(load_spec, [skills](const json& args, const ModeSpec&) {
-        if (!args.is_object() || !args.contains("name") ||
+        if (!hasOnlyKeys(args, {"name"}) || args.size() != 1 ||
+            !args.contains("name") ||
             !args["name"].is_string()) {
             return toolError(::themis::Error(
                 ErrorCode::ERR_TOOL_INVALID_INPUT, "load_skill requires a string name"));
@@ -104,7 +130,8 @@ void registerSkillTools(ToolRegistry& tools,
         {"additionalProperties", false},
     };
     tools.registerTool(resource_spec, [skills](const json& args, const ModeSpec&) {
-        if (!args.is_object() || !args.contains("name") ||
+        if (!hasOnlyKeys(args, {"name", "path"}) || args.size() != 2 ||
+            !args.contains("name") ||
             !args["name"].is_string() || !args.contains("path") ||
             !args["path"].is_string()) {
             return toolError(::themis::Error(

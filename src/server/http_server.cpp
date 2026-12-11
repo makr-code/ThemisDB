@@ -112,6 +112,7 @@
 // Now include http_server.h which has forward declarations
 #include "server/http_server.h"
 #include "server/http_shutdown_manager.h"
+#include "tensor/tensor_index_manager.h"
 #include "server/model_artifact_api_handler.h"
 #include "server/api_key_mgmt_handler.h"
 #include "server/pki_api_handler.h"
@@ -3657,6 +3658,8 @@ namespace {
     GraphCostModelImportPost,
     GraphQueryExplainPost,
         VectorSearchPost,
+    TensorIndexAddPost,
+    TensorIndexSearchPost,
     VectorBatchInsertPost,
     VectorDeleteByFilterDelete,
         ModelArtifactCollectionGet,
@@ -4256,6 +4259,14 @@ namespace {
     }
         if (target == "/vector/search" && method == http::verb::post) {
           return Route::VectorSearchPost;
+        }
+        if (path_only == "/api/v1/tensor/index/add" &&
+            method == http::verb::post) {
+          return Route::TensorIndexAddPost;
+        }
+        if (path_only == "/api/v1/tensor/index/search" &&
+            method == http::verb::post) {
+          return Route::TensorIndexSearchPost;
         }
         if (path_only == "/api/v1/ml/artifacts" && method == http::verb::get) {
           return Route::ModelArtifactCollectionGet;
@@ -5856,6 +5867,182 @@ http::response<http::string_body> HttpServer::handleMcpRequest(
     response.prepare_payload();
     return response;
 #endif
+}
+
+void HttpServer::setTensorIndexManager(
+    std::shared_ptr<themis::tensor::TensorIndexManager> manager) {
+    std::lock_guard<std::mutex> lock(tensor_index_manager_mutex_);
+    tensor_index_manager_ = std::move(manager);
+}
+
+http::response<http::string_body> HttpServer::handleTensorIndexRequest(
+    const http::request<http::string_body>& req, bool search) {
+    const auto bad_request = [&req](std::string message) {
+        return makeErrorResponse(http::status::bad_request, std::move(message), req);
+    };
+
+    json body;
+    try {
+        body = json::parse(req.body());
+    } catch (const json::exception&) {
+        return bad_request("Request body must be valid JSON");
+    }
+    if (!body.is_object()) {
+        return bad_request("Request body must be a JSON object");
+    }
+    if (body.contains("tenant_id")) {
+        return bad_request("tenant_id is derived from the authenticated request");
+    }
+
+    const auto collection_value = body.find("collection");
+    const auto field_value = body.find("field");
+    if (collection_value == body.end() || !collection_value->is_string() ||
+        field_value == body.end() || !field_value->is_string()) {
+        return bad_request("collection and field must be strings");
+    }
+    const auto collection = collection_value->get<std::string>();
+    const auto field = field_value->get<std::string>();
+    const auto has_unsafe_identifier_char = [](const std::string& value) {
+        return std::any_of(value.begin(), value.end(), [](unsigned char ch) {
+            return ch < 0x20 || ch == 0x7f || ch == '*' || ch == '?' ||
+                   ch == '/' || ch == '\\';
+        });
+    };
+    if (collection.empty() || collection.size() > 256 ||
+        field.empty() || field.size() > 256 ||
+        has_unsafe_identifier_char(collection) ||
+        has_unsafe_identifier_char(field)) {
+        return bad_request("collection and field must be bounded valid identifiers");
+    }
+
+    AuthContext identity;
+    const auto action = search ? std::string_view{"data.read"}
+                               : std::string_view{"data.write"};
+    const auto scope = search ? std::string_view{"data:read"}
+                              : std::string_view{"data:write"};
+    const auto resource = "collection:" + collection;
+    if (auto denied = requireAccess(req, scope, action, resource,
+                                    true, &identity)) {
+        return *denied;
+    }
+
+    auto tenant_id = identity.tenant_id;
+    if (tenant_id.empty()) {
+        tenant_id = config_.entity_tenant_id;
+    } else if (!config_.entity_tenant_id.empty() &&
+               tenant_id != config_.entity_tenant_id) {
+        return makeErrorResponse(http::status::forbidden,
+                                 "Authenticated tenant does not match this server",
+                                 req);
+    }
+    if (tenant_id.empty()) {
+        return makeErrorResponse(http::status::forbidden,
+                                 "A tenant-scoped identity is required", req);
+    }
+
+    std::shared_ptr<themis::tensor::TensorIndexManager> manager;
+    {
+        std::lock_guard<std::mutex> lock(tensor_index_manager_mutex_);
+        manager = tensor_index_manager_;
+    }
+    if (!manager) {
+        return makeErrorResponse(http::status::service_unavailable,
+                                 "Tensor index API is not configured", req);
+    }
+    auto* index = manager->getIndex(tenant_id, collection, field);
+    if (!index) {
+        return makeErrorResponse(http::status::not_found,
+                                 "Configured tensor index was not found", req);
+    }
+
+    const auto vector_value = body.find("vector");
+    const auto expected_dim = index->stats().dim;
+    if (vector_value == body.end() || !vector_value->is_array() ||
+        vector_value->empty() || vector_value->size() != expected_dim) {
+        return bad_request("vector must contain exactly the configured index dimension");
+    }
+    std::vector<float> vector;
+    vector.reserve(vector_value->size());
+    for (const auto& value : *vector_value) {
+        if (!value.is_number()) {
+            return bad_request("vector values must be finite numbers");
+        }
+        const auto numeric_value = value.get<double>();
+        if (!std::isfinite(numeric_value) ||
+            numeric_value > std::numeric_limits<float>::max() ||
+            numeric_value < -std::numeric_limits<float>::max()) {
+            return bad_request("vector values must be finite float32 values");
+        }
+        vector.push_back(static_cast<float>(numeric_value));
+    }
+
+    json response_body;
+    http::status response_status = http::status::ok;
+    if (!search) {
+        const auto id_value = body.find("id");
+        if (id_value == body.end() ||
+            (!id_value->is_number_integer() && !id_value->is_number_unsigned())) {
+            return bad_request("id must be a signed 64-bit integer");
+        }
+        int64_t id = 0;
+        if (id_value->is_number_unsigned()) {
+            const auto unsigned_id = id_value->get<uint64_t>();
+            if (unsigned_id > static_cast<uint64_t>(
+                                  std::numeric_limits<int64_t>::max())) {
+                return bad_request("id is outside the signed 64-bit range");
+            }
+            id = static_cast<int64_t>(unsigned_id);
+        } else {
+            id = id_value->get<int64_t>();
+        }
+        if (!index->addFlat(id, vector.data(), vector.size())) {
+            return makeErrorResponse(
+                http::status::conflict,
+                "Tensor index rejected the vector (duplicate id or invalid data)",
+                req);
+        }
+        response_status = http::status::created;
+        response_body = {{"id", id}, {"stored", true}};
+    } else {
+        int top_k = 10;
+        if (const auto top_k_value = body.find("top_k");
+            top_k_value != body.end()) {
+            if (!top_k_value->is_number_integer() &&
+                !top_k_value->is_number_unsigned()) {
+                return bad_request("top_k must be an integer from 1 to 1000");
+            }
+            if (top_k_value->is_number_unsigned()) {
+                const auto unsigned_top_k = top_k_value->get<uint64_t>();
+                if (unsigned_top_k == 0 || unsigned_top_k > 1000) {
+                    return bad_request("top_k must be an integer from 1 to 1000");
+                }
+                top_k = static_cast<int>(unsigned_top_k);
+            } else {
+                const auto signed_top_k = top_k_value->get<int64_t>();
+                if (signed_top_k < 1 || signed_top_k > 1000) {
+                    return bad_request("top_k must be an integer from 1 to 1000");
+                }
+                top_k = static_cast<int>(signed_top_k);
+            }
+        }
+        const auto results = index->searchFlat(vector.data(), vector.size(), top_k);
+        response_body["results"] = json::array();
+        for (const auto& result : results) {
+            response_body["results"].push_back({
+                {"id", result.id},
+                {"distance", result.distance},
+                {"tt_norm", result.tt_norm}
+            });
+        }
+        response_body["count"] = results.size();
+    }
+
+    http::response<http::string_body> response{response_status, req.version()};
+    response.set(http::field::content_type, "application/json");
+    response.keep_alive(req.keep_alive());
+    response.body() = response_body.dump();
+    response.prepare_payload();
+    return response;
 }
 
 /**
@@ -7997,6 +8184,12 @@ http::response<http::string_body> HttpServer::routeRequest(
                }
            }
             break;
+        case Route::TensorIndexAddPost:
+           response = handleTensorIndexRequest(req, false);
+           break;
+        case Route::TensorIndexSearchPost:
+           response = handleTensorIndexRequest(req, true);
+           break;
         case Route::VectorBatchInsertPost:
            {
                std::lock_guard<std::mutex> lock(api_handlers_mutex_);
@@ -17616,6 +17809,8 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
     endpoints.push_back({"POST", "/vector/search",            "Vector search"});
     endpoints.push_back({"POST", "/vector/batch_insert",      "Batch insert vectors"});
     endpoints.push_back({"DELETE", "/vector/by-filter",       "Delete vectors by filter"});
+    endpoints.push_back({"POST", "/api/v1/tensor/index/add",   "Insert into a configured tenant tensor index"});
+    endpoints.push_back({"POST", "/api/v1/tensor/index/search", "Search a configured tenant tensor index"});
     endpoints.push_back({"POST", "/vector/index/save",        "Save vector index"});
     endpoints.push_back({"POST", "/vector/index/load",        "Load vector index"});
     endpoints.push_back({"GET",  "/vector/index/config",      "Get vector index config"});

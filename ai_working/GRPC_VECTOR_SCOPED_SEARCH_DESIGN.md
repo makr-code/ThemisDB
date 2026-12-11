@@ -30,12 +30,21 @@ implemented and verified, those operations remain fail-closed.
   inject one `VectorIndexAdapter` over its configured `VectorIndexManager`.
 - A separate bounded index-core slice is implemented through
   `VectorIndexManager::initScoped()`: it uses length-prefixed `v2:vec:` keys,
-  requires matching TVOWN v1, and validates one exact-prefix RocksDB snapshot
-  before publishing manager-local cache and built-in ANN state. The focused
-  Windows Debug CTest passed 1/1, including scope isolation, reopen, corrupted
-  ownership and unsupported encoded-representation rejection. HNSW-enabled
-  runtime coverage remains open because `hnswlib` was unavailable in that
-  build. This core is not wired to the gRPC provider.
+  requires matching TVOWN v1, persists a versioned descriptor binding tenant,
+  collection, logical index, dimension and metric, and validates that descriptor
+  plus one exact-prefix RocksDB snapshot before publishing manager-local cache
+  and built-in ANN state. First initialization rejects pre-existing scoped data
+  without descriptor evidence. This descriptor is not a mutable content
+  generation, writer fence, or backup/restore contract. After adding focused
+  descriptor reopen, configuration-mismatch, missing-descriptor and
+  rebuild-corruption cases, `test_vector_write_validation_IndexFocusedTests`
+  passed 1/1 with the `vscode-windows-debug-isolated` preset on 2026-12-11;
+  that run also covered scope isolation, ownership corruption and unsupported
+  encoded representations. A separate HNSW-enabled Windows Debug isolated
+  build previously compiled the focused target with `THEMIS_HNSW_ENABLED` and
+  passed `test_vector_write_validation_IndexFocusedTests` 1/1 before the
+  descriptor regressions were added; it included scoped-manager HNSW activation
+  assertions. This core is not wired to the gRPC provider.
 - `KeySchema::makeVectorKey(object_name, pk)` persists
   `vec:<object_name>:<pk>`. The configured index name is not an authenticated
   tenant or collection, and the primary key is supplied by the writer.
@@ -62,13 +71,15 @@ implemented and verified, those operations remain fail-closed.
 - The legacy `vec:<object>:<pk>` key does not encode ownership, and the
   `IVectorIndex` interface still accepts an unscoped query. The scoped core
   keeps its own cache and candidate generation namespace-local, but cache/ANN
-  state is not a durable generation contract and raw/other-manager writers are
-  not fenced. Unscoped `rebuildFromStorage` and `incrementalReindex` reject
-  unverified inputs; scoped `rebuildFromStorage` validates only its exact v2
-  prefix from one snapshot, while scoped `incrementalReindex` remains
-  unsupported. Snapshot save/restore still requires generation evidence. The
-  unscoped empty-cache fallback now uses the canonical `vec:` prefix, but an
-  ad-hoc scan is not a recovery or completeness guarantee.
+  state is not a durable content-generation contract and raw/other-manager
+  writers are not fenced. The descriptor rejects configuration drift but does
+  not detect uncoordinated data changes. Unscoped `rebuildFromStorage` and
+  `incrementalReindex` reject unverified inputs; scoped `rebuildFromStorage`
+  validates only its exact v2 prefix from one snapshot, while scoped
+  `incrementalReindex` remains unsupported. Snapshot save/restore still
+  requires generation evidence. The unscoped empty-cache fallback now uses the
+  canonical `vec:` prefix, but an ad-hoc scan is not a recovery or completeness
+  guarantee.
 - Existing records without valid, trusted ownership cannot be assigned to a
   collection by parsing their keys or index names. The observed ingestion
   companion row alone cannot prove ownership; such records need an independent
@@ -131,6 +142,30 @@ implemented and verified, those operations remain fail-closed.
 - Every supported ANN backend proves namespace-local candidate generation.
   Performance targets must be set from a measured baseline before release;
   no numerical latency or throughput threshold is established by this draft.
+
+## Next bounded implementation slice — scoped writer lease (2026-12-11)
+
+Reserve the scoped vector data and descriptor keyspaces at the
+`RocksDBWrapper` mutation boundary. A scoped manager acquires one exclusive
+lease for its exact vector prefix and descriptor key before initialization and
+holds it until destruction. A second manager for that namespace is rejected.
+Generic writes through `put`, `del`, `putBatch`, `WriteBatchWrapper`,
+`WriteBatchWithIndexWrapper`, and `TransactionWrapper` must reject mutations
+that intersect an active lease, including batches staged before lease
+acquisition. Only the manager-held, non-forgeable lease may write keys inside
+its exact namespace.
+
+Acceptance: focused tests prove same-namespace manager exclusion; scoped
+manager-owned add/update/delete and batch operations still commit; direct,
+batch, indexed-batch, and transaction writers cannot modify the leased
+namespace; and a previously staged raw write cannot commit after lease
+acquisition. The existing storage-commit-before-cache/ANN-publication ordering
+is unchanged.
+
+This in-process wrapper lease does not authenticate entity ownership, provide
+a durable content generation, coordinate source-row transactions, or establish
+a backup/restore or migration contract. Those gates remain closed, and gRPC
+vector and dense-hybrid handlers stay `UNIMPLEMENTED`.
 
 ## Decisions required before implementation
 

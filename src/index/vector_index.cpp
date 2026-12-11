@@ -69,6 +69,7 @@
 #include <fstream>
 #include <initializer_list>
 #include <memory>
+#include <mutex>
 #include <unordered_set>
 #include <chrono>
 #include <nlohmann/json.hpp>
@@ -92,6 +93,8 @@ using detail::isFiniteVectorValue;
 using detail::validateVectorWrite;
 
 using VectorOwnership = index::detail::VectorOwnership;
+
+std::mutex scopedNamespaceInitMutex;
 
 bool validNamespaceComponent(std::string_view value) {
 	if (value.empty() || value.size() > VectorOwnership::kMaxComponentBytes) return false;
@@ -126,6 +129,52 @@ std::string makeScopedVectorKey(const VectorNamespaceIdentity& scope,
 	auto key = makeScopedVectorPrefix(scope, objectName);
 	appendLengthPrefixed(key, pk);
 	return key;
+}
+
+std::string makeScopedVectorManifestKey(const VectorNamespaceIdentity& scope,
+										std::string_view objectName) {
+	std::string key("v2:vec-meta:", 12);
+	appendLengthPrefixed(key, scope.tenant_id);
+	appendLengthPrefixed(key, scope.collection);
+	appendLengthPrefixed(key, objectName);
+	return key;
+}
+
+const char* scopedVectorMetricName(VectorIndexManager::Metric metric) noexcept {
+	switch (metric) {
+		case VectorIndexManager::Metric::L2:
+			return "L2";
+		case VectorIndexManager::Metric::COSINE:
+			return "COSINE";
+		case VectorIndexManager::Metric::DOT:
+			return "DOT";
+	}
+	return nullptr;
+}
+
+std::string makeScopedVectorManifestValue(const VectorNamespaceIdentity& scope,
+										  std::string_view objectName, int dim,
+										  const char* metric) {
+	return nlohmann::json{
+		{"format", "themis.scoped-vector-namespace"},
+		{"schema_version", 1},
+		{"tenant_id", scope.tenant_id},
+		{"collection", scope.collection},
+		{"logical_index", objectName},
+		{"dimension", dim},
+		{"metric", metric},
+	}.dump();
+}
+
+VectorIndexManager::Status validateScopedVectorManifest(
+	std::string_view value, const VectorNamespaceIdentity& scope,
+	std::string_view objectName, int dim, const char* metric) {
+	if (value != makeScopedVectorManifestValue(
+			scope, objectName, dim, metric)) {
+		return VectorIndexManager::Status::Error(
+			"scoped vector manifest is malformed or does not match the requested namespace contract");
+	}
+	return VectorIndexManager::Status::OK();
 }
 
 bool decodeScopedVectorKey(std::string_view key, std::string_view expectedPrefix,
@@ -1177,6 +1226,7 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 	Metric metric, int M, int efConstruction, int efSearch,
 	const std::string& savePath) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	std::lock_guard<std::mutex> namespaceInitLock(scopedNamespaceInitMutex);
 	if (!objectName_.empty() || scoped_namespace_) {
 		return Status::Error("initScoped: manager is already initialized");
 	}
@@ -1186,6 +1236,13 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 	}
 	if (objectName.empty() || !validNamespaceComponent(objectName)) {
 		return Status::Error("initScoped: logical index name must be a valid nonempty component");
+	}
+	if (dim <= 0 || M <= 0 || efConstruction <= 0 || efSearch <= 0) {
+		return Status::Error("initScoped: dimension and HNSW parameters must be positive");
+	}
+	const auto* metricName = scopedVectorMetricName(metric);
+	if (metricName == nullptr) {
+		return Status::Error("initScoped: unsupported distance metric");
 	}
 	if (!savePath.empty() || !savePath_.empty()) {
 		return Status::Error("initScoped: snapshot save/restore is unsupported without a verified generation contract");
@@ -1198,7 +1255,48 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 	if (encrypted) {
 		return Status::Error("initScoped: encrypted vector persistence is not supported");
 	}
+
+	const auto manifestKey = makeScopedVectorManifestKey(identity, objectName);
+	const auto vectorPrefix = makeScopedVectorPrefix(identity, objectName);
+	auto scopedWriteGuard =
+		db_.acquireScopedVectorWriteGuard(vectorPrefix, manifestKey);
+	if (!scopedWriteGuard) {
+		return Status::Error(
+			"initScoped: another manager already owns this scoped namespace");
+	}
+	const auto snapshot = db_.createSnapshot();
+	if (!snapshot) {
+		return Status::Error("initScoped: cannot inspect namespace metadata: " +
+		                     snapshot.error().message());
+	}
+	auto iteratorResult = db_.newSafeIterator(snapshot.value());
+	if (!iteratorResult) {
+		return Status::Error("initScoped: cannot inspect namespace metadata: " +
+		                     iteratorResult.error().message());
+	}
+	auto iterator = std::move(iteratorResult.value());
+	iterator.Seek(manifestKey);
+	if (iterator.Valid() && iterator.key() == manifestKey) {
+		if (auto status = validateScopedVectorManifest(
+				iterator.value(), identity, objectName, dim, metricName);
+			!status.ok) {
+			return status;
+		}
+	} else {
+		iterator.Seek(vectorPrefix);
+		if (iterator.Valid() && iterator.key().starts_with(vectorPrefix)) {
+			return Status::Error(
+				"initScoped: existing scoped records have no namespace manifest");
+		}
+		const auto manifestValue =
+			makeScopedVectorManifestValue(identity, objectName, dim, metricName);
+		if (!db_.putScopedVector(*scopedWriteGuard, manifestKey, manifestValue)) {
+			return Status::Error("initScoped: cannot persist namespace manifest");
+		}
+	}
+
 	scoped_namespace_ = identity;
+	scoped_write_guard_ = std::move(scopedWriteGuard);
 	const auto initialized = init(objectName, dim, metric, M, efConstruction, efSearch, "");
 	if (!initialized.ok) {
 		if (objectName_.empty()) scoped_namespace_.reset();
@@ -1250,6 +1348,19 @@ VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
 		                     iteratorResult.error().message());
 	}
 	auto iterator = std::move(iteratorResult.value());
+	const auto manifestKey =
+		makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
+	iterator.Seek(manifestKey);
+	if (!iterator.Valid() || iterator.key() != manifestKey) {
+		return Status::Error("scoped rebuild: namespace manifest is missing");
+	}
+	if (const auto status = validateScopedVectorManifest(
+			iterator.value(), *scoped_namespace_, objectName_, dim_,
+			scopedVectorMetricName(metric_));
+		!status.ok) {
+		return status;
+	}
+
 	iterator.Seek(prefix);
 	while (iterator.Valid() && iterator.key().starts_with(prefix)) {
 		const auto key = iterator.key();
@@ -1791,7 +1902,11 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 		// A later direct plaintext write must not be overwritten by an older
 		// encrypted write still buffered by this manager.
 		if (auto pending = flushEncBatch(); !pending.ok) return pending;
-		if (!db_.put(key, serialized)) {
+		const bool stored = scoped_namespace_
+			? scoped_write_guard_ &&
+				  db_.putScopedVector(*scoped_write_guard_, key, serialized)
+			: db_.put(key, serialized);
+		if (!stored) {
 			return Status::Error("addEntity: RocksDB put fehlgeschlagen");
 		}
 		storageCommitted = true;
@@ -1916,7 +2031,11 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk) {
 	if (auto pending = flushEncBatch(); !pending.ok) return pending;
 	// RocksDB löschen
 	std::string key = makeObjectKey(pk);
-	if (!db_.del(key)) {
+	const bool deleted = scoped_namespace_
+		? scoped_write_guard_ &&
+			  db_.delScopedVector(*scoped_write_guard_, key)
+		: db_.del(key);
+	if (!deleted) {
 		return Status::Error("removeByPk: RocksDB delete failed");
 	}
 
@@ -3824,7 +3943,12 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 	// - Commit failure: Error is checked immediately before scope exit (SAFE)
 	// - No manual connection management needed; RocksDB handles atomicity
 	// Gap A-6.1: WriteBatch lifecycle safety in vector index batch operations
-	auto batch = db_.createWriteBatch();
+	auto batch = scoped_namespace_
+		? (scoped_write_guard_
+			   ? db_.createScopedVectorWriteBatch(*scoped_write_guard_)
+			   : nullptr)
+		: db_.createWriteBatch();
+	if (!batch) return Status::Error("addBatch: failed to create write batch");
 	
 	for (size_t i = 0; i < batch_keys.size(); ++i) {
 		batch->put(batch_keys[i], batch_serialized[i]);
@@ -3930,7 +4054,12 @@ VectorIndexManager::Status VectorIndexManager::removeBatch(
 		encBatchCount_ = 0;
 		pendingVectorOwnership_.clear();
 	}
-	auto batch = db_.createWriteBatch();
+	auto batch = scoped_namespace_
+		? (scoped_write_guard_
+			   ? db_.createScopedVectorWriteBatch(*scoped_write_guard_)
+			   : nullptr)
+		: db_.createWriteBatch();
+	if (!batch) return Status::Error("removeBatch: failed to create write batch");
 	for (const auto& pk : pks) batch->del(makeObjectKey(pk));
 	if (!batch->commit()) {
 		return Status::Error("removeBatch: Failed to commit WriteBatch");

@@ -56,6 +56,7 @@
 #include "storage/base_entity.h"
 #include "security/encryption.h"
 #include "security/mock_key_provider.h"
+#include "tensor/tensor_index_manager.h"
 
 using json = nlohmann::json;
 namespace beast = boost::beast;
@@ -198,6 +199,7 @@ class ApiIntegrationTest : public ::testing::Test {
 protected:
     virtual bool enableWebSocket() const { return false; }
     virtual bool trustedSingleTenantCrud() const { return true; }
+    virtual std::string entityTenantId() const { return {}; }
     virtual rocksdb::Env* storageEnv() { return nullptr; }
     virtual std::string databasePath() const { return kDbPath; }
     virtual uint16_t serverPort() const { return kPort; }
@@ -235,6 +237,7 @@ protected:
         scfg.port        = serverPort();
         scfg.num_threads = 2;
         scfg.trusted_single_tenant_entity_crud = trustedSingleTenantCrud();
+        scfg.entity_tenant_id = entityTenantId();
         scfg.enable_websocket = enableWebSocket();
 
         server_ = std::make_unique<themis::server::HttpServer>(
@@ -508,6 +511,78 @@ protected:
     bool trustedSingleTenantCrud() const override { return false; }
 };
 
+class TensorIndexApiIntegrationTest : public ApiIntegrationTest {
+protected:
+    static constexpr size_t kDimension = 128;
+    static constexpr const char* kCollection = "tensor_api";
+    static constexpr const char* kField = "embedding";
+    static constexpr const char* kTenant = "tenant-tensor-api";
+
+    std::string entityTenantId() const override { return kTenant; }
+
+    void TearDown() override {
+        if (server_) {
+            server_->stop(
+                themis::server::HttpServer::StorageShutdownPolicy::DeferToHost);
+            server_.reset();
+        }
+        tensor_index_manager_.reset();
+        ApiIntegrationTest::TearDown();
+    }
+
+    void configureServer() override {
+        tensor_index_manager_ = themis::tensor::TensorIndexManager::create(storage_);
+        tensor_index_manager_->setDataDir(
+            (std::filesystem::path(databasePath()) / "tensor_indexes").string());
+        ASSERT_NE(tensor_index_manager_->createIndex(
+                      kTenant, kCollection, kField, kDimension),
+                  nullptr);
+        server_->setTensorIndexManager(tensor_index_manager_);
+    }
+
+    void restartWithReopenedStorage() {
+        server_->stop(themis::server::HttpServer::StorageShutdownPolicy::DeferToHost);
+        server_.reset();
+        ASSERT_EQ(tensor_index_manager_->flushAll(), 1u);
+        tensor_index_manager_.reset();
+
+        tx_manager_.reset();
+        vector_index_.reset();
+        graph_index_.reset();
+        secondary_index_.reset();
+        storage_->close();
+        storage_.reset();
+
+        themis::RocksDBWrapper::Config cfg;
+        cfg.db_path = databasePath();
+        cfg.memtable_size_mb = 64;
+        cfg.block_cache_size_mb = 128;
+        cfg.env = storageEnv();
+        storage_ = std::make_shared<themis::RocksDBWrapper>(cfg);
+        ASSERT_TRUE(storage_->open());
+        secondary_index_ = std::make_shared<themis::SecondaryIndexManager>(*storage_);
+        graph_index_ = std::make_shared<themis::GraphIndexManager>(*storage_);
+        vector_index_ = std::make_shared<themis::VectorIndexManager>(*storage_);
+        tx_manager_ = std::make_shared<themis::TransactionManager>(
+            *storage_, *secondary_index_, *graph_index_, *vector_index_);
+
+        themis::server::HttpServer::Config scfg;
+        scfg.host = kHost;
+        scfg.port = serverPort();
+        scfg.num_threads = 2;
+        scfg.trusted_single_tenant_entity_crud = trustedSingleTenantCrud();
+        scfg.entity_tenant_id = entityTenantId();
+        scfg.enable_websocket = enableWebSocket();
+        server_ = std::make_unique<themis::server::HttpServer>(
+            scfg, storage_, secondary_index_, graph_index_, vector_index_, tx_manager_);
+        configureServer();
+        server_->start();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+
+    std::shared_ptr<themis::tensor::TensorIndexManager> tensor_index_manager_;
+};
+
 class AuthenticatedApiIntegrationTest : public ApiIntegrationTest {
 protected:
     void SetUp() override {
@@ -534,6 +609,13 @@ protected:
                         "/api/v1/llm/lora/adapters/model-query/tensor",
                         "/api/v1/llm/lora/adapters/model-peer/tensor"
                     ],
+                    "effect": "allow"
+                },
+                {
+                    "id": "allow-tensor-index-read",
+                    "subjects": ["rag_reader", "readonly"],
+                    "actions": ["data.read"],
+                    "resources": ["collection:tensor_api"],
                     "effect": "allow"
                 }
             ])";
@@ -572,6 +654,47 @@ protected:
 private:
     std::filesystem::path policy_path_;
     std::vector<std::unique_ptr<ScopedEnvironmentVariable>> environment_;
+};
+
+class AuthenticatedTensorIndexApiIntegrationTest
+    : public AuthenticatedApiIntegrationTest {
+protected:
+    static constexpr size_t kDimension = 128;
+
+    void TearDown() override {
+        if (server_) {
+            server_->stop(
+                themis::server::HttpServer::StorageShutdownPolicy::DeferToHost);
+            server_.reset();
+        }
+        tensor_index_manager_.reset();
+        AuthenticatedApiIntegrationTest::TearDown();
+    }
+
+    void configureServer() override {
+        tensor_index_manager_ = themis::tensor::TensorIndexManager::create(storage_);
+        tensor_index_manager_->setDataDir(
+            (std::filesystem::path(databasePath()) / "tensor_indexes").string());
+        auto* index = tensor_index_manager_->createIndex(
+            "tenant-alpha", "tensor_api", "embedding", kDimension);
+        ASSERT_NE(index, nullptr);
+        std::vector<float> vector(kDimension);
+        for (size_t i = 0; i < vector.size(); ++i) {
+            vector[i] = static_cast<float>(i + 1);
+        }
+        ASSERT_TRUE(index->addFlat(42, vector.data(), vector.size()));
+        server_->setTensorIndexManager(tensor_index_manager_);
+    }
+
+    static json sampleVector() {
+        json vector = json::array();
+        for (size_t i = 0; i < kDimension; ++i) {
+            vector.push_back(static_cast<float>(i + 1));
+        }
+        return vector;
+    }
+
+    std::shared_ptr<themis::tensor::TensorIndexManager> tensor_index_manager_;
 };
 
 #ifdef THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER
@@ -644,6 +767,109 @@ TEST_F(ApiIntegrationTest, VersionEndpointReturnsValidJson) {
     json body;
     ASSERT_NO_THROW(body = json::parse(res.body()));
     EXPECT_TRUE(body.contains("version") || body.contains("api_version"));
+}
+
+TEST_F(TensorIndexApiIntegrationTest,
+       TensorIndexWriteSearchSurviveStorageRestart) {
+    json vector = json::array();
+    for (size_t i = 0; i < kDimension; ++i) {
+        vector.push_back(static_cast<float>(i + 1));
+    }
+
+    const auto write_response = post(
+        "/api/v1/tensor/index/add",
+        json{{"collection", kCollection},
+             {"field", kField},
+             {"id", 42},
+             {"vector", vector}});
+    ASSERT_EQ(write_response.result(), http::status::created)
+        << write_response.body();
+    EXPECT_EQ(json::parse(write_response.body()).value("id", int64_t{-1}), 42);
+
+    const json search_request{
+        {"collection", kCollection},
+        {"field", kField},
+        {"vector", vector},
+        {"top_k", 1}
+    };
+    const auto search_before_restart =
+        post("/api/v1/tensor/index/search", search_request);
+    ASSERT_EQ(search_before_restart.result(), http::status::ok)
+        << search_before_restart.body();
+    const auto before_body = json::parse(search_before_restart.body());
+    ASSERT_EQ(before_body.value("count", size_t{0}), 1u);
+    ASSERT_EQ(before_body.at("results").at(0).at("id").get<int64_t>(), 42);
+
+    restartWithReopenedStorage();
+
+    const auto search_after_restart =
+        post("/api/v1/tensor/index/search", search_request);
+    ASSERT_EQ(search_after_restart.result(), http::status::ok)
+        << search_after_restart.body();
+    const auto after_body = json::parse(search_after_restart.body());
+    ASSERT_EQ(after_body.value("count", size_t{0}), 1u);
+    EXPECT_EQ(after_body.at("results").at(0).at("id").get<int64_t>(), 42);
+}
+
+TEST_F(TensorIndexApiIntegrationTest,
+       TensorIndexRejectsTenantOverrideAndWrongDimension) {
+    json vector = json::array();
+    for (size_t i = 0; i < kDimension; ++i) {
+        vector.push_back(static_cast<float>(i + 1));
+    }
+    const auto tenant_override = post(
+        "/api/v1/tensor/index/add",
+        json{{"tenant_id", "attacker-tenant"},
+             {"collection", kCollection},
+             {"field", kField},
+             {"id", 7},
+             {"vector", vector}});
+    EXPECT_EQ(tenant_override.result(), http::status::bad_request)
+        << tenant_override.body();
+
+    vector.erase(vector.end() - 1);
+    const auto wrong_dimension = post(
+        "/api/v1/tensor/index/add",
+        json{{"collection", kCollection},
+             {"field", kField},
+             {"id", 7},
+             {"vector", vector}});
+    EXPECT_EQ(wrong_dimension.result(), http::status::bad_request)
+        << wrong_dimension.body();
+}
+
+TEST_F(AuthenticatedTensorIndexApiIntegrationTest,
+       TensorIndexUsesAuthenticatedTenantAndCollectionPolicy) {
+    const json search_request{
+        {"collection", "tensor_api"},
+        {"field", "embedding"},
+        {"vector", sampleVector()},
+        {"top_k", 1}
+    };
+
+    const auto same_tenant = post(
+        "/api/v1/tensor/index/search", search_request, "Bearer crud-llm-token");
+    ASSERT_EQ(same_tenant.result(), http::status::ok) << same_tenant.body();
+    const auto same_tenant_body = json::parse(same_tenant.body());
+    ASSERT_EQ(same_tenant_body.value("count", size_t{0}), 1u);
+    EXPECT_EQ(same_tenant_body.at("results").at(0).at("id").get<int64_t>(), 42);
+
+    const auto other_tenant = post(
+        "/api/v1/tensor/index/search",
+        search_request,
+        "Bearer crud-readonly-token");
+    EXPECT_EQ(other_tenant.result(), http::status::not_found)
+        << other_tenant.body();
+
+    const auto denied_write = post(
+        "/api/v1/tensor/index/add",
+        json{{"collection", "tensor_api"},
+             {"field", "embedding"},
+             {"id", 43},
+             {"vector", sampleVector()}},
+        "Bearer crud-llm-token");
+    EXPECT_EQ(denied_write.result(), http::status::forbidden)
+        << denied_write.body();
 }
 
 // ===========================================================================

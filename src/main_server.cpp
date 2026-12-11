@@ -2889,6 +2889,7 @@ int main(int argc, char* argv[]) {
             hash_ring,
             shard_topology
         );
+        g_server->setTensorIndexManager(tensor_index_mgr);
 #ifdef THEMIS_ENABLE_LLM
         g_server->setLoRAOrchestrator(lora_orchestrator);
         if (const char* tenant_env = std::getenv("THEMIS_LORA_TRAIN_TENANT")) {

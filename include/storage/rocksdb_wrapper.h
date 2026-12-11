@@ -21,6 +21,7 @@
 #include <mutex>
 #include <condition_variable>
 #include <string>
+#include <unordered_map>
 #include "utils/expected.h"
 #include "storage/nvme_manager.h"
 
@@ -115,8 +116,11 @@ StageResult stage(const StageOptions& options);
  *          initialization or teardown, not while other threads, MVCC stores,
  *          or pin registries are using the wrapper.
  */
+class VectorIndexManager;
+
 class RocksDBWrapper {
     class OperationGuard;
+    class ScopedVectorWriteGuard;
 
 public:
     struct Config {
@@ -440,13 +444,17 @@ public:
 
     private:
         WriteBatchWrapper(RocksDBWrapper* db, bool graph_writer);
+        WriteBatchWrapper(RocksDBWrapper* db, const ScopedVectorWriteGuard& vector_writer);
         void putGraph(std::string_view key, const std::vector<uint8_t>& value);
         void delGraph(std::string_view key);
 
         RocksDBWrapper* db_;
         std::unique_ptr<rocksdb::WriteBatch> batch_;
+        const ScopedVectorWriteGuard* scoped_vector_writer_ = nullptr;
+        std::vector<std::string> mutation_keys_;
         bool graph_writer_ = false;
         bool rejected_graph_write_ = false;
+        bool rejected_scoped_vector_write_ = false;
         friend class RocksDBWrapper;
         friend class SecondaryIndexManager;
         friend class GraphIndexManager;
@@ -491,7 +499,9 @@ public:
     private:
         RocksDBWrapper* db_;
         std::unique_ptr<rocksdb::WriteBatchWithIndex> batch_;
+        std::vector<std::string> mutation_keys_;
         bool rejected_graph_write_ = false;
+        bool rejected_scoped_vector_write_ = false;
         friend class RocksDBWrapper;
     };
 
@@ -646,7 +656,10 @@ public:
         State state_ = State::NotStarted;
         bool prepared_ = false;
         bool rejected_graph_write_ = false;
+        bool rejected_scoped_vector_write_ = false;
         bool graph_writer_ = false;
+        const ScopedVectorWriteGuard* scoped_vector_writer_ = nullptr;
+        std::vector<std::string> mutation_keys_;
         CommitFailureType last_commit_failure_type_ = CommitFailureType::None;
         friend class RocksDBWrapper;
         friend class SecondaryIndexManager;
@@ -1019,6 +1032,48 @@ private:
 
 private:
     /**
+     * @brief Internal capability for writes owned by one scoped vector manager.
+     *
+     * Generic storage mutation APIs are rejected for a leased scoped namespace.
+     * The capability is acquired only by VectorIndexManager and is valid only
+     * for the exact vector prefix and descriptor key captured at initialization.
+     */
+    class ScopedVectorWriteGuard {
+    public:
+        ~ScopedVectorWriteGuard();
+        ScopedVectorWriteGuard(const ScopedVectorWriteGuard&) = delete;
+        ScopedVectorWriteGuard& operator=(const ScopedVectorWriteGuard&) = delete;
+
+    private:
+        ScopedVectorWriteGuard(RocksDBWrapper& db, std::string vector_prefix,
+                               std::string manifest_key);
+        [[nodiscard]] bool ownsKey(std::string_view key) const noexcept;
+
+        RocksDBWrapper* db_;
+        std::string vector_prefix_;
+        std::string manifest_key_;
+        friend class RocksDBWrapper;
+        friend class WriteBatchWrapper;
+        friend class VectorIndexManager;
+    };
+
+    [[nodiscard]] std::unique_ptr<ScopedVectorWriteGuard>
+    acquireScopedVectorWriteGuard(std::string vector_prefix,
+                                  std::string manifest_key);
+    [[nodiscard]] std::unique_ptr<WriteBatchWrapper>
+    createScopedVectorWriteBatch(const ScopedVectorWriteGuard& guard);
+    [[nodiscard]] bool putScopedVector(
+        const ScopedVectorWriteGuard& guard, std::string_view key,
+        const std::vector<uint8_t>& value);
+    [[nodiscard]] bool delScopedVector(
+        const ScopedVectorWriteGuard& guard, std::string_view key);
+    [[nodiscard]] bool isScopedVectorWriteAllowedLocked(
+        std::string_view key, const ScopedVectorWriteGuard* guard) const;
+    [[nodiscard]] bool hasActiveScopedVectorWriteGuards() const;
+    void releaseScopedVectorWriteGuard(const std::string& manifest_key) noexcept;
+    static bool isScopedVectorStorageKey(std::string_view key) noexcept;
+
+    /**
      * @brief Exclusive capability for graph preflight/write/commit.
      *
      * The lock is intentionally not exposed to callers. Graph managers acquire
@@ -1078,6 +1133,8 @@ private:
     // prevents another process from opening the same path; this mutex orders
     // in-process graph preflight through commit.
     mutable std::mutex graph_write_mutex_;
+    mutable std::mutex scoped_vector_write_mutex_;
+    std::unordered_map<std::string, std::string> active_scoped_vector_leases_;
     // NVMe optimizations manager (null when enable_nvme_optimizations=false)
     std::unique_ptr<storage::NVMeManager> nvme_manager_;
     std::unique_ptr<SecondaryIndexMetadataCache> secondary_index_metadata_cache_;
@@ -1097,6 +1154,8 @@ private:
 
     void configureOptions();
     bool commitBatch(rocksdb::WriteBatch* batch);
+
+    friend class VectorIndexManager;
 };
 
 } // namespace themis

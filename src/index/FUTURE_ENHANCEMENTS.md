@@ -117,12 +117,15 @@ Exact model backend not verifiable from final document text alone.
   candidate-generation isolation. A separate `VectorIndexManager::initScoped()`
   slice now provides tenant/collection-local v2 storage keys, strict TVOWN
   checks, manager-local candidate generation, and fail-closed exact-prefix
-  startup/rebuild for the built-in plaintext HNSW/brute-force backends. It
+  startup/rebuild for the built-in plaintext HNSW/brute-force backends. A
+  versioned static namespace descriptor now binds scope, logical index,
+  dimension and metric, and rejects existing data without descriptor evidence;
+  this does not bind mutable content generations. The scoped slice
   rejects encrypted persistence and encrypted, SQ8, or lossless-compressed
   entity representations, as well as alternative ANN backends and snapshot
   save/restore; unscoped v1 keys remain invisible, and no global post-filter or
   dual-read path is used. It does not fence raw writers or other managers,
-  implement a generation/manifest, migrate legacy records, or support
+  implement a mutable generation manifest, migrate legacy records, or support
   `incrementalReindex()`. Do not enable collection-scoped gRPC ANN: its
   authorization, writer coordination, generation, migration, backup/restore,
   and backend eligibility gates remain open, and vector/dense-hybrid gRPC

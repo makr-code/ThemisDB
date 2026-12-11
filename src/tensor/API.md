@@ -151,6 +151,32 @@ Contract notes:
   bridge keeps pointers valid across index mutations, but cache eviction or
   manager destruction invalidates them.
 
+### Tensor index HTTP ingress
+
+When `tensor_index` is configured, `main_server.cpp` attaches the host-owned
+`TensorIndexManager` to `HttpServer`. The HTTP surface is intentionally limited
+to writes and searches on scopes already declared by `tensor_index.indexes`:
+
+- `POST /api/v1/tensor/index/add` accepts `{collection, field, id, vector}`.
+- `POST /api/v1/tensor/index/search` accepts
+  `{collection, field, vector, top_k?}`; `top_k` defaults to 10 and is bounded
+  to 1..1000.
+- `vector` must have exactly the index's configured dimension and contain
+  finite float32 values. `id` must fit signed 64-bit. Malformed input and
+  dimension mismatch return HTTP 400; duplicate/rejected writes return 409.
+- The tenant is derived from the validated authentication context. If that
+identity has no tenant, it comes from the server's configured
+`entity_tenant_id`.
+  The caller cannot select a tenant; `tenant_id` in the body is rejected.
+Authenticated non-admin requests require the matching data scope and an
+explicit collection-level policy.
+- An unattached manager returns 503 and an undeclared tenant/collection/field
+  scope returns 404. Creating and dropping indexes remain host lifecycle
+  operations, not HTTP operations.
+- Writes update the live in-memory index. The host persists them via
+  `TensorIndexManager::flushAll()` during clean shutdown; the API does not
+  promise write-through or power-loss durability.
+
 ### `TensorFingerprintGraph`
 
 Location: `include/tensor/tensor_fingerprint_graph.h`

@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 0
+- Changed: 4
 
 ## Added
 
@@ -33,4 +33,7 @@ Status: Active
 
 ## Changed
 
-- none
+- ai_context/developer_llm_wiki/LLM_SKILLS.md
+- src/agent_skills/ARCHITECTURE.md
+- src/agent_skills/ROADMAP.md
+- src/index/ROADMAP.md

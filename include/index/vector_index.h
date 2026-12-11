@@ -200,9 +200,11 @@ public:
     /// Scoped managers use a versioned, length-prefixed `v2:vec:` physical key
     /// containing tenant, collection, logical index name, and logical PK. Their
     /// cache and ANN structure contain only this namespace. Startup/rebuild
-    /// validates the complete exact-prefix scan and strict TVOWN v1 metadata
-    /// before making the manager queryable. Legacy `vec:` records and snapshots
-    /// are never read as fallback.
+    /// validates a persisted namespace descriptor and the complete exact-prefix
+    /// scan with strict TVOWN v1 metadata before making the manager queryable.
+    /// The descriptor binds schema version, identity, logical index, dimension,
+    /// and metric; existing records without a descriptor are rejected rather
+    /// than adopted. Legacy `vec:` records and snapshots are never read as fallback.
     ///
     /// Scoped storage currently supports plaintext `embedding` vectors and the
     /// built-in per-manager HNSW or brute-force backend. Encrypted/quantized
@@ -218,7 +220,11 @@ public:
     /// @param efSearch HNSW search parameter.
     /// @param savePath Optional snapshot directory; scoped snapshot restore is rejected.
     /// @return Error for invalid identity, unsupported storage/backend configuration,
-    ///         or any malformed, unowned, or mismatched persisted namespace record.
+    ///         a missing/malformed/mismatched namespace descriptor, or any
+    ///         malformed, unowned, or mismatched persisted namespace record.
+    /// @note The descriptor does not provide a content generation, multi-writer
+    ///       fencing, migration, or a backup/restore contract; scoped gRPC
+    ///       retrieval remains unavailable until those gates are satisfied.
     Status initScoped(const VectorNamespaceIdentity& identity,
                       std::string_view objectName, int dim,
                       Metric metric = Metric::COSINE, int M = 16,
@@ -242,8 +248,9 @@ public:
 
     /// @brief Rebuilds this manager's index from its supported storage namespace.
     /// @return For a manager initialized with initScoped(), returns success only
-    ///         after validating one exact-prefix RocksDB snapshot and atomically
-    ///         publishing the rebuilt cache/ANN state. On a scoped scan/build
+    ///         after validating its namespace descriptor and one exact-prefix
+    ///         RocksDB snapshot, then atomically publishing rebuilt cache/ANN
+    ///         state. On a scoped scan/build
     ///         failure, returns an error and leaves the manager unavailable
     ///         instead of exposing prior cache/ANN data as current. Unscoped
     ///         managers return an error because storage ownership/generation
@@ -898,6 +905,7 @@ private:
     RocksDBWrapper& db_;
     std::string objectName_;
     std::optional<VectorNamespaceIdentity> scoped_namespace_;
+    std::unique_ptr<RocksDBWrapper::ScopedVectorWriteGuard> scoped_write_guard_;
     int dim_ = 0;
     Metric metric_ = Metric::COSINE;
     int efSearch_ = 64;

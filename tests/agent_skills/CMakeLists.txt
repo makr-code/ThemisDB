@@ -17,6 +17,7 @@ if(CMAKE_SOURCE_DIR STREQUAL "${THEMIS_ROOT_DIR}/src/agent_skills" AND NOT CMAKE
             "-DSKILLS_CONFIG=$<CONFIG>"
             "-DSKILLS_YAML_DIR=${yaml-cpp_DIR}"
             "-DSKILLS_SPDLOG_DIR=${spdlog_DIR}"
+            "-DSKILLS_FMT_DIR=${fmt_DIR}"
             "-DSKILLS_JSON_DIR=${nlohmann_json_DIR}"
             "-DSKILLS_OPENSSL_ROOT=${OPENSSL_ROOT_DIR}"
             "-DSKILLS_OPENSSL_INCLUDE=${OPENSSL_INCLUDE_DIR}"
