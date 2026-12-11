@@ -303,6 +303,7 @@ else:
             with self.assertRaisesRegex(ValueError, "log collection"):
                 GATE.validate_image("fixture", {}, 3, False)
         self.assertTrue(any(argv[1:3] == ["rm", "-f"] for argv in calls))
+        self.assertTrue(any(argv[1:3] == ["network", "rm"] for argv in calls))
         startup = next(argv for argv in calls if argv[1] == "create")
         self.assertEqual(startup[-1], "fixture")
         self.assertNotIn("--entrypoint", startup)
@@ -329,6 +330,8 @@ else:
         self.assertEqual(len(creates), 1)
         self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", creates[0])
         self.assertIn("127.0.0.1::8080", creates[0])
+        self.assertEqual(creates[0][creates[0].index("--network") + 1],
+                         creates[0][creates[0].index("--name") + 1])
         self.assertEqual(health.call_count, 1)
 
     def test_monitoring_smoke_allows_development_auth_without_published_ports(self):
@@ -370,7 +373,8 @@ docker() {
             self.assertEqual(len(launches), 2)
             for launch in launches:
                 self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", launch.split())
-                for option in ("-p", "-P", "--publish", "--publish-all", "--network"):
+                self.assertIn("--network none", launch)
+                for option in ("-p", "-P", "--publish", "--publish-all"):
                     self.assertNotIn(option, launch.split())
 
     def test_container_start_failure_is_reported_and_cleaned_up(self):
@@ -388,6 +392,25 @@ docker() {
             with self.assertRaisesRegex(ValueError, "start failed"):
                 GATE.validate_image("fixture", {}, 3, False)
         self.assertTrue(any(argv[1:3] == ["rm", "-f"] for argv in calls))
+        self.assertTrue(any(argv[1:3] == ["network", "rm"] for argv in calls))
+
+    def test_network_is_removed_when_container_creation_fails(self):
+        calls = []
+
+        def run(argv, **kwargs):
+            calls.append(argv)
+            if argv[1] == "create":
+                raise ValueError("create failed")
+            if "--version" in argv:
+                return "1.2.3"
+            return ""
+
+        with mock.patch.object(GATE, "command", side_effect=run):
+            with self.assertRaisesRegex(ValueError, "create failed"):
+                GATE.validate_image("fixture", {}, 3, False)
+        network_create = next(argv for argv in calls if argv[1:3] == ["network", "create"])
+        self.assertIn(["docker", "network", "rm", network_create[-1]], calls)
+        self.assertFalse(any(argv[1:3] == ["rm", "-f"] for argv in calls))
 
     def test_release_matrix_requires_isolated_runtime_gate(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-build-matrix.yml").read_text())

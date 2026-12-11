@@ -15,8 +15,9 @@ if docker run --rm -e THEMIS_MONITORING_ENABLED=true "$image" --version >/dev/nu
     exit 1
 fi
 
-# These disposable development-mode containers do not publish ports.
+# These disposable development-mode containers need only loopback networking.
 container="$(docker run -d \
+    --network none \
     -e THEMIS_MONITORING_ENABLED=true \
     -e THEMIS_ALLOW_UNAUTHENTICATED=true \
     -e GF_SECURITY_ADMIN_PASSWORD=themis-monitoring-smoke-only \
@@ -60,6 +61,7 @@ if [[ "$exit_code" != 143 ]]; then
 fi
 docker rm -v "$container" >/dev/null
 container="$(docker run -d \
+    --network none \
     -e THEMIS_MONITORING_ENABLED=true \
     -e THEMIS_ALLOW_UNAUTHENTICATED=true \
     -e GF_SECURITY_ADMIN_PASSWORD=themis-monitoring-smoke-only \

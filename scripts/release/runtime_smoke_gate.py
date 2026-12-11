@@ -178,23 +178,27 @@ def validate_image(image, report, timeout, dependencies_only):
     if dependencies_only:
         return
     name = "themis-runtime-gate-" + uuid.uuid4().hex
-    # This disposable development-mode server is published only on runner loopback.
-    command(["docker", "create", "--name", name,
-             "-e", "THEMIS_ALLOW_UNAUTHENTICATED=true",
-             "-p", "127.0.0.1::8080", image])
+    command(["docker", "network", "create", name])
     try:
-        command(["docker", "start", name])
-        mapping = command(["docker", "port", name, "8080/tcp"]).strip()
-        report["health"] = wait_for_health(
-            "http://" + mapping,
-            lambda: command(["docker", "inspect", "-f", "{{.State.Running}}", name]).strip() == "true",
-            timeout,
-        )
-    finally:
+        # Isolate the development-mode server and publish only on runner loopback.
+        command(["docker", "create", "--name", name, "--network", name,
+                 "-e", "THEMIS_ALLOW_UNAUTHENTICATED=true",
+                 "-p", "127.0.0.1::8080", image])
         try:
-            report["server_log"] = command(["docker", "logs", name])
+            command(["docker", "start", name])
+            mapping = command(["docker", "port", name, "8080/tcp"]).strip()
+            report["health"] = wait_for_health(
+                "http://" + mapping,
+                lambda: command(["docker", "inspect", "-f", "{{.State.Running}}", name]).strip() == "true",
+                timeout,
+            )
         finally:
-            command(["docker", "rm", "-f", name])
+            try:
+                report["server_log"] = command(["docker", "logs", name])
+            finally:
+                command(["docker", "rm", "-f", name])
+    finally:
+        command(["docker", "network", "rm", name])
 
 
 def main():
