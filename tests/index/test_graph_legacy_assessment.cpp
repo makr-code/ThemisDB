@@ -275,6 +275,26 @@ TEST_F(GraphLegacyAssessmentTest, AssessmentIsDeterministicAndLeavesEveryCandida
     }
 }
 
+TEST_F(GraphLegacyAssessmentTest, AssessmentOpensAllColumnFamiliesButScansOnlyDefault) {
+    RocksDBWrapper::Config config;
+    config.db_path = sourcePath_.string();
+    RocksDBWrapper source(config);
+    ASSERT_TRUE(source.open());
+    rocksdb::ColumnFamilyHandle* extra = nullptr;
+    ASSERT_TRUE(source.getRawDB()->CreateColumnFamily(
+        rocksdb::ColumnFamilyOptions{}, "extra", &extra).ok());
+    const auto putStatus = source.getRawDB()->Put(
+        rocksdb::WriteOptions{}, extra, "node:extra", "ignored");
+    ASSERT_TRUE(source.getRawDB()->DestroyColumnFamilyHandle(extra).ok());
+    ASSERT_TRUE(putStatus.ok());
+    source.close();
+
+    const auto inventory = assess(sourcePath_);
+    EXPECT_EQ(inventory.at("graph_candidate_count"), 2);
+    EXPECT_EQ(inventory.at("records").size(), 2u);
+    EXPECT_EQ(assess(sourcePath_), inventory);
+}
+
 TEST_F(GraphLegacyAssessmentTest, ReviewedMappingStagesAtomicallyResumesAndPreservesSource) {
     const auto inventory = assess(sourcePath_);
     const auto inventoryPath = root_ / "inventory.json";
