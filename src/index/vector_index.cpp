@@ -1290,7 +1290,8 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 		}
 		const auto manifestValue =
 			makeScopedVectorManifestValue(identity, objectName, dim, metricName);
-		if (!db_.putScopedVector(*scopedWriteGuard, manifestKey, manifestValue)) {
+		const std::vector<uint8_t> manifestBytes(manifestValue.begin(), manifestValue.end());
+		if (!db_.putScopedVector(*scopedWriteGuard, manifestKey, manifestBytes)) {
 			return Status::Error("initScoped: cannot persist namespace manifest");
 		}
 	}
