@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-12-10T16:19:14.492365+00:00`
+> Generated: `2026-12-11T13:14:02.432510+00:00`
 
 ## Statistics
 
@@ -14,10 +14,10 @@
 | Modules with private plugin | 4 |
 | Modules with API contracts | 6 |
 | Documentation sources scanned | 1298 |
-| Developer Wiki source files | 9695 |
+| Developer Wiki source files | 9698 |
 | Developer Wiki module/API entries | 80 |
-| Developer Wiki generated | `2026-12-10T16:04:36+00:00` |
-| ai_working artifacts | 383 |
+| Developer Wiki generated | `2026-12-11T12:21:16+00:00` |
+| ai_working artifacts | 389 |
 
 ## Module Architecture Diagram
 
@@ -355,9 +355,9 @@ Isolated modules (no incoming/outgoing dependency): 30
 ## Knowledge Sources
 
 ### Developer Wiki
-- Generated at: `2026-12-10T16:04:36+00:00`
-- Source hash: `bc61e133de9ff6d0363607c80393b3a522c85d68e23a0a403feaa2e5bf5220ee`
-- Source file count: 9695
+- Generated at: `2026-12-11T12:21:16+00:00`
+- Source hash: `4409e6c14437595c56a3ae6e9ba9c001b6f24007794bad229c7198f1c02fbd82`
+- Source file count: 9698
 - Module/API entries indexed: 80
 
 ### ai_working Artifacts
@@ -371,12 +371,12 @@ JSON analysis artifacts: 42
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `347d6c4edb0d0be8` |
+| `ARCHITECTURE.md` | `7ae6896eab38afd1` |
 | `FUTURE_ENHANCEMENTS.md` | `04604948731bec24` |
-| `ROADMAP.md` | `3ca36b807773da52` |
+| `ROADMAP.md` | `bc08a16c5adfecd6` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
 | `ai_context/MODULES_AND_NAMESPACES.md` | `b76a31687665bacf` |
-| `ai_context/api_contracts/` | `be8e5ca6977b1212` |
-| `ai_context/developer_llm_wiki/` | `a91319b7826c5edc` |
-| `ai_working/` | `915c8db74562b140` |
-| `docs/` | `9de97efcbd81b71b` |
+| `ai_context/api_contracts/` | `817b1feb2f17d091` |
+| `ai_context/developer_llm_wiki/` | `648439bbc337e885` |
+| `ai_working/` | `ca467f8f621652b1` |
+| `docs/` | `b7a957145edc83c3` |
