@@ -127,6 +127,12 @@ TEST(AdapterRepositorySnapshot, GraphHydrationUsesBoundedAtomicSnapshot) {
     ASSERT_EQ(entry->exact_train.cores.size(), train.cores.size());
     EXPECT_EQ(entry->exact_train.cores.front().data, train.cores.front().data);
     EXPECT_EQ(entry->exact_train.serialize(), train.serialize());
+
+    const auto snapshot = repository.loadAdaptersSnapshot();
+    ASSERT_EQ(snapshot.size(), 1U);
+    EXPECT_EQ(snapshot.front().adapter_key, key);
+    EXPECT_EQ(snapshot.front().domain, "legal");
+    EXPECT_EQ(snapshot.front().base_model_id, "model-a");
 }
 
 TEST(AdapterRepositorySnapshot, NeverMixesAtomicUpdates) {
