@@ -437,7 +437,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/EXCERPT.md
 - Kategorie: governance_and_docs
-- Hash: `fcfd1cee783c1659`
+- Hash: `bdbbe819e87c62ac`
 - Titel: Excerpt module context
 - Auszug:
   - ---
@@ -482,7 +482,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `44acc62d215bf273`
+- Hash: `40efba56815bb453`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -671,7 +671,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/TENSOR.md
 - Kategorie: governance_and_docs
-- Hash: `8d876ef3bf1e0ad5`
+- Hash: `c2f99b1d903336cf`
 - Titel: Tensor Module Context
 - Auszug:
   - ---

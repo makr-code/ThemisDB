@@ -414,6 +414,24 @@ fallback or silent kind inference is authorized by this document.
 
 ## 5. Provider/consumer handoff
 
+The standalone Excerpt library now exposes a provider-owned
+`SourceRevisionResolution` contract and a bounded
+`SnapshotSourceRevisionProvider`. Exact source/revision and rights snapshots
+are resolved together; missing, duplicate or ambiguous records fail closed.
+`isUseAllowed()` requires both an exact revision and `SourceRightsStatus::Granted`.
+The snapshot adapter does not resolve an external source, establish ownership,
+authenticate origin, implement revocation, or authorize use. Concrete deployed
+source/admission providers remain mandatory.
+`admitSourceUse()` is the trusted-host primitive that combines an active
+`EntitySourceBinding` with an exact provider resolution. It rejects revoked
+bindings, revision mismatch, missing rights reference, unknown/revoked rights
+and duplicate provider snapshots before use.
+The standalone Windows Release package consumer was rebuilt and passed the
+relocated installed-package CTest on 2026-12-11, including
+`SnapshotSourceRevisionProvider` and `admitSourceUse()` from
+`ThemisExcerpt::themis_excerpt`. This proves package/export composition only,
+not a deployed source-rights provider or network ingress.
+
 The following is a **proposed logical contract**, not a concrete wire protocol,
 implemented executor or approved policy. Each provider owns its inputs and
 outputs; the host coordinates them without making `excerpt` depend on
@@ -585,7 +603,15 @@ complete. E01 remains a prerequisite of E02/E03. Runtime proof still requires
 broader race/revocation/recovery evidence and the separate G3-G6 evidence. The
 focused Windows Debug CTest
 `test_excerpt_entity_repository_server_FocusedTests` passed on 2026-12-11
-against the real RocksDB fixture.
+against the real RocksDB fixture. It registers eleven GTest cases after the
+Excerpt target removed unrelated GMock linkage, and the concurrent
+same-revision replacement case passed 20/20 direct repetitions. These checks
+cover between-request policy revocation and OCC winner/loser behavior, not
+in-flight revocation, production ingress, source-rights or power-loss recovery.
+A separate durable-state test resolves committed, no-commit, pending and
+corrupt `excerpt_operations` terminal records through `resolve()`.
+A separate cross-tenant fixture proves that read, create and operation-status
+resolution fail closed for another tenant even with the same entity key.
 E04 depends on all three and EXC-03; EXC-04 data migration consumes its outcome. EXC-S01 consumes
 E01/E02 for the entity-to-skill contract; skill execution additionally depends
 on E03. Real source changes require API-facing documentation and focused tests.

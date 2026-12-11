@@ -61,9 +61,15 @@ Status: Active
   strict matching TVOWN v1, and manager-local cache/candidate generation. Its
   startup and rebuild validate one exact-prefix RocksDB snapshot before
   publication. It accepts plaintext `embedding` only and rejects encrypted,
-  SQ8, and lossless-compression representation fields. It does not fence raw
-  writers or other managers, provide migration/generation/backup guarantees,
-  or enable gRPC; RPCs still do not resolve or use a scoped manager.
+  SQ8, and lossless-compression representation fields. Its scoped writer lease
+  fences overlapping mutations and same-namespace managers through the same
+  `RocksDBWrapper`, including pre-staged writes at commit. Separately, the
+  `.themis-rocksdb.lock` directory lease rejects a second `RocksDBWrapper`
+  opening the same directory, including across processes; the storage
+  ownership process regression passed 1/1. Direct access outside the wrapper
+  contract, path aliases, network/cluster filesystem semantics, source-row
+  transactions, and migration/generation/backup guarantees remain uncovered.
+  It does not enable gRPC; RPCs still do not resolve or use a scoped manager.
   The normal vector ingestion sink now requires explicit typed tenant and target-
   collection context and stores TVOWN v1 in the same vector entity using its
   actual logical PK. Never post-filter global ANN candidates or infer ownership
@@ -549,7 +555,7 @@ Status: Active
 
 ## include/agent_skills/skill_registry.h
 - Kategorie: modules_and_api
-- Hash: `8fa4ed6e9d2884c1`
+- Hash: `3b747068fb6b3f1a`
 - Titel: (binary or unreadable)
 
 ## include/ai/ai_plugin_generator.h

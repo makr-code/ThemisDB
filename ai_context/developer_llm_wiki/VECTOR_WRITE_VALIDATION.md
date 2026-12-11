@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "unknown"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
-Canonical_References: "include/index/vector_index.h; src/index/vector_index.cpp; src/index/detail/vector_write_validation.h; include/index/vector_auto_buffer.h; src/index/vector_auto_buffer.cpp; tests/index/test_vector_write_validation.cpp; include/index/ann_index.h; src/index/ann_index.cpp; include/ingestion/ingestion_manager.h; src/ingestion/ingestion_manager.cpp; include/ingestion/ingestion_sinks.h; src/ingestion/ingestion_sinks.cpp; src/ingestion/API.md; tests/ingestion/test_ingestion_filesystem_workflow_publication.cpp; tests/ingestion/test_ingestion_legal_domain.cpp; src/index/ROADMAP.md"
+Canonical_References: "include/index/vector_index.h; src/index/vector_index.cpp; src/index/detail/vector_write_validation.h; include/index/vector_auto_buffer.h; src/index/vector_auto_buffer.cpp; tests/index/test_vector_write_validation.cpp; include/index/ann_index.h; src/index/ann_index.cpp; include/ingestion/ingestion_manager.h; src/ingestion/ingestion_manager.cpp; include/ingestion/ingestion_sinks.h; src/ingestion/ingestion_sinks.cpp; src/ingestion/API.md; tests/ingestion/test_ingestion_filesystem_workflow_publication.cpp; tests/ingestion/test_ingestion_legal_domain.cpp; src/index/ROADMAP.md; include/storage/rocksdb_wrapper.h; src/storage/rocksdb_wrapper.cpp; src/storage/API.md"
 ---
 
 > Exact model backend not verifiable from final document text alone.
@@ -189,15 +189,44 @@ built-in HNSW state. Reads, deletes, and candidate generation use that manager's
 namespace. Writes and recovery reject encrypted, SQ8, or lossless-compression
 representation fields, including records that also contain a plaintext
 embedding. Snapshot save/restore, alternative ANN backends, and
-`incrementalReindex()` remain unsupported. Raw writers and other managers are
-not fenced, and the scoped manager is not wired into the gRPC provider.
-`test_vector_write_validation_IndexFocusedTests` passed 1/1 in the Windows
-Debug isolated build on 2026-12-11. The optional CPU backend uses
-`THEMIS_ENABLE_HNSW=ON` (default OFF), maps to the vcpkg `hnsw` feature before
-toolchain installation, rejects GPU coexistence, and fails configuration if
-hnswlib is unavailable. The Windows Debug HNSW-isolated build compiled the
-focused target with `THEMIS_HNSW_ENABLED`; the same CTest passed 1/1, including
-scoped-manager HNSW activation assertions.
+`incrementalReindex()` remain unsupported. A wrapper-local lease rejects
+overlapping raw writes, pre-staged mutations at commit, and a second manager
+for the same namespace through the same `RocksDBWrapper`; another wrapper or
+process does not acquire this namespace lease. Separately,
+`RocksDBWrapper::open()` acquires the `.themis-rocksdb.lock` directory lease;
+`RocksDBProcessOwnershipTests` verifies that a second process cannot open the
+same directory while a holder is active and passed 1/1 in Windows Debug.
+This covers cooperating wrappers on that directory, not direct access outside
+the wrapper contract, path aliases, network/cluster filesystem semantics, or
+source-row transaction atomicity. The versioned namespace descriptor is
+atomically created with a `:generation` sidecar at zero. Each successful direct
+mutation advances the counter in the same RocksDB transaction; each
+manager-owned batch advances it once in the same write batch, while empty
+batches and rejected writes leave it unchanged. Startup and rebuild read
+descriptor, generation and records from one snapshot; missing, malformed,
+unsupported, orphaned, and pre-existing descriptor-without-generation state
+fail closed. Existing descriptors are not silently migrated. The counter is
+not a content digest, entry count, model contract, ANN snapshot, or
+backup/restore guarantee. The scoped manager is not wired into the gRPC
+provider.
+
+The wrapper-local lease also prevents `close()`, reopen, checkpoint restore,
+and backup restore from replacing storage while a scoped manager is alive. A
+close attempt logs an error and leaves the database open; reopen and restore
+attempts return failure. Destroy the manager before retrying. This does not
+bind a backup to the vector generation.
+
+An earlier CTest pass used a stale executable with no linked GoogleTest cases
+and is not valid evidence. After adding fail-on-empty registration and
+correcting lease-incompatible fixture writes, direct execution of
+`module_index_test_vector_write_validation_focused.exe --gtest_brief=1` passed
+29 cases and skipped the one HNSW-only case in `build-e2e-local` Windows Debug;
+the corresponding focused CTest passed 1/1 on 2026-12-11. The generation-sidecar
+change was then verified in the Windows Debug HNSW-isolated build: direct
+execution passed all 31 cases and the focused CTest passed 1/1 on 2026-12-11.
+The optional CPU backend uses `THEMIS_ENABLE_HNSW=ON` (default OFF), maps to
+the vcpkg `hnsw` feature before toolchain installation, rejects GPU coexistence,
+and fails configuration if hnswlib is unavailable.
 
 This does not enable gRPC vector, filtered-vector or dense-hybrid calls:
 the RPC provider remains unscoped and does not bind candidate generation to
@@ -208,8 +237,9 @@ closes and reopens RocksDB, constructs a new manager, and verifies that a
 cross-owner overwrite is rejected without changing the stored entity while a
 same-owner overwrite remains accepted. This proves persisted metadata comparison
 only; it does not restore cache/ANN state, establish storage-generation
-completeness, or provide general restart/recovery guarantees. Migration and
-candidate-generation isolation remain unproved.
+completeness—the new epoch is only a counter—or provide general
+restart/recovery guarantees. Migration and candidate-generation isolation
+remain unproved.
 
 Unscoped non-HNSW rebuild and incremental reindex reject the operation without
 changing the cache. Scoped rebuild is separately supported only with exact

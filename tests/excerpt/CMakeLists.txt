@@ -2,11 +2,13 @@ add_executable(module_excerpt_knowledge_entity_focused
     test_knowledge_entity.cpp
     test_excerpt_draft.cpp
     test_source_binding.cpp
+    test_source_provider.cpp
     test_synthesis_draft.cpp
+    ${THEMIS_ROOT_DIR}/src/importers/wikipedia_excerpt_adapter.cpp
     ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
 )
 target_link_libraries(module_excerpt_knowledge_entity_focused PRIVATE
-    themis_excerpt GTest::gtest nlohmann_json::nlohmann_json
+    themis_excerpt GTest::gtest nlohmann_json::nlohmann_json OpenSSL::Crypto
 )
 if(COMMAND themis_register_module_focused_test)
     themis_register_module_focused_test(

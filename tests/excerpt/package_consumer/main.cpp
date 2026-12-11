@@ -1,6 +1,7 @@
 #include <excerpt/knowledge_entity.h>
 #include <excerpt/excerpt_draft.h>
 #include <excerpt/source_binding.h>
+#include <excerpt/source_provider.h>
 #include <excerpt/synthesis_draft.h>
 
 int main() {
@@ -60,6 +61,18 @@ int main() {
         "state": "active", "created_at_ms": 1760000000000
     })");
     if (!binding || binding->knowledge_entity_ref.knowledge_entity_id != "entity-1") {
+        return 1;
+    }
+    themis::excerpt::SnapshotSourceRevisionProvider provider(
+        {*source},
+        {themis::excerpt::SourceRightsRecord{
+            1,
+            "rights-1",
+            themis::excerpt::SourceRightsStatus::Granted,
+            1760000000000ULL}});
+    const auto resolution =
+        provider.resolve(source->source_id, source->source_revision_id);
+    if (!themis::excerpt::admitSourceUse(*binding, resolution)) {
         return 1;
     }
     const auto synthesis = themis::excerpt::decodeSynthesisDraft(R"({

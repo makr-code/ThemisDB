@@ -205,6 +205,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     if((_stem STREQUAL "test_api_integration"
         OR _stem STREQUAL "test_rag_collection_policy"
         OR _stem STREQUAL "test_lora_api_handler_focused"
+        OR _stem STREQUAL "test_excerpt_entity_repository"
         OR _stem MATCHES "^test_route_authorization_"
         OR _stem MATCHES "^test_mcp_")
        AND TEST_GMOCK_LIB)

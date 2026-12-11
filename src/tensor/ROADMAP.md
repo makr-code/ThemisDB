@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-07"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -103,6 +103,7 @@ source vectors; focused regression sources are present but not runtime-validated
 - [~] define and validate source-specific release guardrails for tensor fingerprint and dedup paths (Target: Q1 2027 — registered targets exist; representative evidence remains required)
 - [x] federated and cross-shard tensor summaries (Completed 2026-07-06, Issue #5427)
 - [x] phase-5+ tensor integration closure: durable fingerprint persistence, distributed training coordinator, CUDA compression/routing path, and workflow SLO observability (Completed 2026-07-22)
+- [~] startup-scoped HTTP write/search for configured tensor indexes (Target: Q4 2026). `main_server.cpp` attaches the host-owned manager; authenticated routes derive tenant scope and require collection policy. Source-level integration tests cover write/search across clean storage reopen and tenant isolation, but focused build/test execution remains pending. Dynamic create/list/drop routes are not part of this surface.
 
 ## Planned Features
 

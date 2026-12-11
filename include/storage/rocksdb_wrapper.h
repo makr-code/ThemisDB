@@ -322,12 +322,15 @@ public:
     RocksDBWrapper& operator=(RocksDBWrapper&&) noexcept;
 
     /// @brief Open the database.
-    /// @return true on success; false for unsupported read_only or other open failures.
+    /// @return true on success; false for unsupported read_only, active scoped
+    ///         vector managers preventing a safe reopen, or other open failures.
     /// @note A read_only request is rejected before closing an existing DB or
     ///       creating directories; it does not open a read-only database.
     bool open();
 
-    /// @brief Close the database.
+    /// @brief Close the database after all scoped vector managers have released their leases.
+    /// @note If a scoped vector lease is active, the database remains open and
+    ///       an error is logged; destroy those managers and retry close().
     void close();
 
     /// Check if database is open
@@ -934,6 +937,8 @@ public:
     /// @brief Restore the database from a previously created checkpoint directory.
     /// @param checkpoint_dir Checkpoint directory.
     /// @return true on success.
+    /// @note Restore fails without changing the database path while a scoped
+    ///       vector manager is active.
     bool restoreFromCheckpoint(const std::string& checkpoint_dir);
 
     // ===== v1.1.0: Advanced RocksDB Features =====
@@ -946,7 +951,10 @@ public:
 
     /// @brief Restore from the latest backup.
     /// @param backup_dir Directory containing backups.
-    /// @return true on success.
+    /// @return true on success; false if backup restore is unsupported, fails,
+    ///         or an active scoped vector manager prevents a safe restore.
+    /// @note Destroy scoped vector managers and retry; restore replaces the
+    ///       database contents and cannot run while their wrapper lease is held.
     bool restoreFromBackup(const std::string& backup_dir);
 
     /// @brief Get number of backups available.
@@ -1036,7 +1044,8 @@ private:
      *
      * Generic storage mutation APIs are rejected for a leased scoped namespace.
      * The capability is acquired only by VectorIndexManager and is valid only
-     * for the exact vector prefix and descriptor key captured at initialization.
+     * for the exact vector prefix, descriptor key and generation key captured
+     * at initialization.
      */
     class ScopedVectorWriteGuard {
     public:
@@ -1046,12 +1055,13 @@ private:
 
     private:
         ScopedVectorWriteGuard(RocksDBWrapper& db, std::string vector_prefix,
-                               std::string manifest_key);
+                               std::string manifest_key, std::string generation_key);
         [[nodiscard]] bool ownsKey(std::string_view key) const noexcept;
 
         RocksDBWrapper* db_;
         std::string vector_prefix_;
         std::string manifest_key_;
+        std::string generation_key_;
         friend class RocksDBWrapper;
         friend class WriteBatchWrapper;
         friend class VectorIndexManager;
@@ -1059,14 +1069,18 @@ private:
 
     [[nodiscard]] std::unique_ptr<ScopedVectorWriteGuard>
     acquireScopedVectorWriteGuard(std::string vector_prefix,
-                                  std::string manifest_key);
+                                  std::string manifest_key,
+                                  std::string generation_key);
     [[nodiscard]] std::unique_ptr<WriteBatchWrapper>
     createScopedVectorWriteBatch(const ScopedVectorWriteGuard& guard);
     [[nodiscard]] bool putScopedVector(
         const ScopedVectorWriteGuard& guard, std::string_view key,
-        const std::vector<uint8_t>& value);
+        const std::vector<uint8_t>& value, std::string_view generation_key,
+        const std::vector<uint8_t>& generation_value);
     [[nodiscard]] bool delScopedVector(
-        const ScopedVectorWriteGuard& guard, std::string_view key);
+        const ScopedVectorWriteGuard& guard, std::string_view key,
+        std::string_view generation_key,
+        const std::vector<uint8_t>& generation_value);
     [[nodiscard]] bool isScopedVectorWriteAllowedLocked(
         std::string_view key, const ScopedVectorWriteGuard* guard) const;
     [[nodiscard]] bool hasActiveScopedVectorWriteGuards() const;

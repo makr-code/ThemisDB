@@ -101,7 +101,9 @@ or an owned batch. The manager's external WriteBatch and MVCC add/update/delete
 overloads now return an error before staging because their wrappers have no
 commit-aware cache publication contract; the supplied batch/transaction and
 manager remain unchanged. `write_staged` is false for these rejected calls.
-This fail-closed boundary does not fence raw storage writers or other managers.
+This external-overload rejection does not fence raw storage writers or other
+unscoped manager instances. The separate `initScoped()` API has a
+`RocksDBWrapper`-local lease; it does not add fencing to unscoped namespaces.
 The direct overloads remain supported.
 Direct, rotated and non-empty owned batch adds/updates require the vector
 field name `embedding`; other names are rejected before mutation, including
@@ -128,27 +130,44 @@ versioned `v2:vec:` physical key. This top-level prefix is disjoint from legacy
 aliases, and v1 `vec:<object>:<pk>` records are never read as fallback.
 Scoped direct and manager-owned batch writes require strict TVOWN v1 metadata
 whose tenant, collection and logical PK match the configured identity and
-entity. A separate versioned namespace descriptor binds the tenant, collection,
-logical index, dimension and metric. First initialization creates it only when
-the exact scoped data prefix is empty; existing records without a descriptor
-are rejected. Startup and `rebuildFromStorage()` validate the descriptor and
-scan the exact v2 prefix from one RocksDB snapshot, checking all keys, entities,
-owner tuples, dimensions and finite vector values before publishing cache/HNSW
-state. A failed scan leaves the manager unavailable rather than exposing
-partial candidates.
+entity. A versioned namespace descriptor binds tenant, collection, logical
+index, dimension and metric. Its `:generation` sidecar is created atomically
+with the descriptor at generation zero; each successful scoped direct or
+manager-owned batch mutation advances it once in the same RocksDB transaction
+or write batch, while empty batches do not advance it. Existing scoped data
+without a descriptor and pre-existing descriptors without a valid generation
+are rejected rather than adopted or migrated. Startup and `rebuildFromStorage()`
+read descriptor, generation and the exact v2 prefix from one RocksDB snapshot,
+checking all keys, entities, owner tuples, dimensions and finite vector values
+before publishing cache/HNSW state. Rebuild also rejects a snapshot whose
+generation differs from the manager's last committed generation. A failed scan
+leaves the manager unavailable rather than exposing partial candidates.
 Point reads and deletes use the same physical namespace; deletes also validate
 the stored owner record. The cache and built-in HNSW are manager-local, so
-candidate generation begins within that one namespace. This API rejects
-encrypted storage, alternative ANN backends, and snapshot save/restore because
-the descriptor is not a content-generation or backup/restore contract. Scoped
-`incrementalReindex()` remains unsupported. Scoped rebuild does not coordinate
-concurrent raw writers or other managers; exclude them during recovery and
-mutation. A scoped manager cannot modify global vector/HNSW encryption
-settings. It accepts only plaintext `embedding` records; persisted encrypted,
-SQ8, or lossless-compression representation fields are rejected even if a
-plaintext embedding is also present. This API does not change `IVectorIndex`,
-gRPC vector search, or dense hybrid search; those RPC handlers remain
-`UNIMPLEMENTED`.
+candidate generation begins within that one namespace. One active manager holds
+an exclusive `RocksDBWrapper` lease for its exact vector prefix and descriptor
+key. Same-namespace managers are rejected, and overlapping generic writes
+through direct put/delete, ordinary/indexed batches, or transactions are
+rejected at staging or commit, including pre-staged mutations. Manager-owned
+scoped writes use a private capability. This keyspace lease is local to one
+wrapper. Separately, `RocksDBWrapper::open()` holds the storage directory
+ownership lock, which rejects a second wrapper opening the same database
+directory, including from another process; the storage ownership process test
+verifies this behavior. That evidence does not cover direct access that bypasses
+the wrapper contract, path aliases, network/cluster filesystem semantics, or
+source-row transaction atomicity. The generation is a commit counter, not a
+content digest, entry count, model contract, ANN snapshot, or backup/restore
+guarantee.
+Wrapper close/reopen and checkpoint restore are rejected while a lease is
+active. This API rejects encrypted storage, alternative ANN backends, and
+snapshot save/restore because the descriptor and commit counter are not a
+complete content-generation or backup/restore contract. Scoped
+`incrementalReindex()` remains unsupported. A
+scoped manager cannot modify global vector/HNSW encryption settings. It accepts
+only plaintext `embedding` records; persisted encrypted, SQ8, or
+lossless-compression representation fields are rejected even if a plaintext
+embedding is also present. This API does not change `IVectorIndex`, gRPC vector
+search, or dense hybrid search; those RPC handlers remain `UNIMPLEMENTED`.
 
 The exact distance/result semantics, preconditions, overloads, and defaults
 are declared in the header. Search filter forms differ: whitelist IDs,

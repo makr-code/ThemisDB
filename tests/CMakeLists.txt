@@ -9103,6 +9103,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/importer/test_wikipedia_ingestion_plugin.
         ../src/importers/wikipedia_project_process.cpp
         ../src/importers/wikipedia_checkpoint.cpp
         ../src/importers/wikipedia_validator.cpp
+        ../src/importers/wikipedia_excerpt_adapter.cpp
         ../src/plugins/plugin_registry.cpp
     )
 
@@ -9112,6 +9113,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/importer/test_wikipedia_ingestion_plugin.
 
     target_link_libraries(test_wikipedia_ingestion_plugin PRIVATE
         ${TEST_LIBS}
+        themis_excerpt
         nlohmann_json::nlohmann_json
         Threads::Threads
         ${CMAKE_DL_LIBS}

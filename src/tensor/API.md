@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -165,11 +165,10 @@ to writes and searches on scopes already declared by `tensor_index.indexes`:
   finite float32 values. `id` must fit signed 64-bit. Malformed input and
   dimension mismatch return HTTP 400; duplicate/rejected writes return 409.
 - The tenant is derived from the validated authentication context. If that
-identity has no tenant, it comes from the server's configured
-`entity_tenant_id`.
-  The caller cannot select a tenant; `tenant_id` in the body is rejected.
-Authenticated non-admin requests require the matching data scope and an
-explicit collection-level policy.
+  identity has no tenant, it comes from the server's configured
+  `entity_tenant_id`. The caller cannot select a tenant; `tenant_id` in the
+  body is rejected. Authenticated non-admin requests require the matching data
+  scope and an explicit collection-level policy.
 - An unattached manager returns 503 and an undeclared tenant/collection/field
   scope returns 404. Creating and dropping indexes remain host lifecycle
   operations, not HTTP operations.

@@ -814,13 +814,17 @@ TEST(SkillRegistryTest, UnicodeResourcePathIsReadable) {
     TemporaryDirectory temporary;
     const auto root = temporary.path() / "skills";
     const auto package = writeSkill(root, "docs");
-    writeFile(package / "references" / "日本語.md", "Unicode resource.\n");
+    const std::u8string unicode_name_u8 = u8"日本語.md";
+    const std::string unicode_name(
+        unicode_name_u8.begin(), unicode_name_u8.end());
+    writeFile(package / "references" / fs::path(unicode_name_u8),
+              "Unicode resource.\n");
 
     SkillRegistry registry(optionsFor(root));
     ASSERT_TRUE(registry.refresh());
     const auto resource =
-        registry.readResourceWithRevision("docs", "references/日本語.md");
-    ASSERT_TRUE(resource);
+        registry.readResourceWithRevision("docs", "references/" + unicode_name);
+    ASSERT_TRUE(resource) << resource.error().context();
     EXPECT_EQ(resource->content, "Unicode resource.\n");
 }
 

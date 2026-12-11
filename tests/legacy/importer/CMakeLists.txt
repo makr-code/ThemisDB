@@ -19,6 +19,7 @@ foreach(_src IN LISTS IMPORTER_MODULE_TEST_SOURCES)
         list(APPEND _target_sources
             ${THEMIS_ROOT_DIR}/src/importers/wikipedia_plugin.cpp
             ${THEMIS_ROOT_DIR}/src/importers/wikipedia_pipeline.cpp
+            ${THEMIS_ROOT_DIR}/src/importers/wikipedia_excerpt_adapter.cpp
             ${THEMIS_ROOT_DIR}/src/importers/wikipedia_dump_reader.cpp
             ${THEMIS_ROOT_DIR}/src/importers/wikipedia_xml_parser.cpp
             ${THEMIS_ROOT_DIR}/src/importers/wikipedia_transform.cpp
@@ -28,6 +29,7 @@ foreach(_src IN LISTS IMPORTER_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/importers/wikipedia_project_process.cpp
             ${THEMIS_ROOT_DIR}/src/importers/wikipedia_checkpoint.cpp
             ${THEMIS_ROOT_DIR}/src/importers/wikipedia_validator.cpp
+            ${THEMIS_ROOT_DIR}/src/importers/wikipedia_excerpt_adapter.cpp
             ${THEMIS_ROOT_DIR}/src/plugins/plugin_registry.cpp
         )
     endif()
@@ -40,6 +42,7 @@ foreach(_src IN LISTS IMPORTER_MODULE_TEST_SOURCES)
     target_link_libraries(${_target} PRIVATE
         ${TEST_LIBS}
         themis_core
+        themis_excerpt
         spdlog::spdlog
         Threads::Threads
     )

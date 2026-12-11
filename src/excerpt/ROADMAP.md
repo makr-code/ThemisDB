@@ -59,7 +59,13 @@ cutover evidence complete.
 - [~] EXC-E02 source-authority boundary: use source-specific providers for
   immutable revision identity, digest, origin/locator resolution and current
   rights-record lookup; the trusted host owns source admission and
-  per-operation entity authorization. This working topology was selected
+  per-operation entity authorization. A bounded
+  `SnapshotSourceRevisionProvider` now provides exact revision/right-snapshot
+  resolution and fail-closed behavior for missing, ambiguous, revoked, unknown
+  and duplicate rights. `admitSourceUse()` additionally requires an active
+  binding, exact source/revision identity, matching rights reference and
+  Granted rights. It is not a source-specific or authoritative rights
+  provider. This working topology was selected
   under the user's request to choose pragmatic defaults when unavailable; it
   does not name or verify any deployed provider. `SourceConfig`,
   `WikipediaRevisionRecord` and generic `IAuthorizationPolicy` do not
@@ -180,8 +186,14 @@ cutover evidence complete.
   and relocated package consumer passed 2/2 CTests in both Windows Debug and
   Release standalone builds on 2026-12-11.
 - [~] Add live persistent-store, restart and retry tests for the adapter using
-  real `TransactionManager`/RocksDB fixtures. Source-rights, race, revocation,
-  rollback fault-injection and broader recovery tests remain open.
+  real `TransactionManager`/RocksDB fixtures. Restart/retry, policy revocation,
+  cross-tenant read/mutation/status denial, and two concurrent replacements
+  with the same logical expected revisions are
+  covered on 2026-12-11; the parallel replacement case passed 20/20 direct
+  repetitions after the focused Windows Debug target was rebuilt with GTest-only
+  linkage. Durable terminal-state replay now covers committed, no-commit,
+  unresolved/pending and corrupt operation records in a real-RocksDB fixture.
+  Source-rights, rollback fault-injection and broader recovery tests remain open.
 
 ### Phase 5 — Performance / Hardening
 
@@ -204,7 +216,10 @@ cutover evidence complete.
   `ThemisExcerpt::themis_excerpt`. The relocated root development-package
   consumer built and passed 1/1 CTest, and the standalone installed-package
   consumer built and passed in the Debug and Release 2/2 standalone CTest runs
-  on 2026-12-11.
+  on 2026-12-11. On 2026-12-11, the standalone Windows Release package
+  consumer also passed after explicit MSVC/SDK environment setup and exercised
+  `SnapshotSourceRevisionProvider` plus `admitSourceUse()` through the
+  relocated public package.
 - [ ] Authoritative sources, rights and entity bindings are implemented.
 - [~] The bounded aggregate persistence, logical revision conflict and
   idempotency slice uses real RocksDB/TransactionManager transactions;

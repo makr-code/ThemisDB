@@ -205,6 +205,12 @@ public:
     /// The descriptor binds schema version, identity, logical index, dimension,
     /// and metric; existing records without a descriptor are rejected rather
     /// than adopted. Legacy `vec:` records and snapshots are never read as fallback.
+    /// A versioned `:generation` sidecar is initialized atomically with the
+    /// descriptor and advanced once in the same transaction/write batch as each
+    /// successful scoped mutation; empty batches do not advance it. Startup and
+    /// rebuild validate the generation with the descriptor and vector records
+    /// from one snapshot. Existing
+    /// descriptors without a valid generation are rejected, not migrated.
     ///
     /// Scoped storage currently supports plaintext `embedding` vectors and the
     /// built-in per-manager HNSW or brute-force backend. Encrypted/quantized
@@ -220,11 +226,20 @@ public:
     /// @param efSearch HNSW search parameter.
     /// @param savePath Optional snapshot directory; scoped snapshot restore is rejected.
     /// @return Error for invalid identity, unsupported storage/backend configuration,
-    ///         a missing/malformed/mismatched namespace descriptor, or any
-    ///         malformed, unowned, or mismatched persisted namespace record.
-    /// @note The descriptor does not provide a content generation, multi-writer
-    ///       fencing, migration, or a backup/restore contract; scoped gRPC
-    ///       retrieval remains unavailable until those gates are satisfied.
+    ///         a missing/malformed/unsupported/mismatched descriptor or
+    ///         generation, an orphaned generation, or any malformed, unowned,
+    ///         or mismatched persisted namespace record.
+    /// @note A successful manager holds an exclusive in-process RocksDBWrapper
+    ///       lease for this namespace until destruction. Generic overlapping
+    ///       writes and same-namespace managers are rejected. Separately,
+    ///       RocksDBWrapper::open() holds a directory ownership lock that rejects
+    ///       a second wrapper opening the same database directory, including
+    ///       across processes. This does not establish protection for access
+    ///       outside the wrapper contract, path aliases, network/cluster
+    ///       filesystems, or source-row transactions. The generation is a commit
+    ///       counter, not a complete content manifest or digest; migration and
+    ///       backup/restore remain unsupported. Scoped gRPC retrieval remains
+    ///       unavailable until its remaining gates are satisfied.
     Status initScoped(const VectorNamespaceIdentity& identity,
                       std::string_view objectName, int dim,
                       Metric metric = Metric::COSINE, int M = 16,
@@ -906,6 +921,7 @@ private:
     std::string objectName_;
     std::optional<VectorNamespaceIdentity> scoped_namespace_;
     std::unique_ptr<RocksDBWrapper::ScopedVectorWriteGuard> scoped_write_guard_;
+    uint64_t scoped_generation_ = 0;
     int dim_ = 0;
     Metric metric_ = Metric::COSINE;
     int efSearch_ = 64;

@@ -266,11 +266,12 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   contract reviewer. Files: `include/agent_skills/skill_registry.h`,
   `src/agent_skills/skill_registry.cpp`,
   `tests/agent_skills/test_skill_registry.cpp`.
-- **Source evidence / observed:** [publication](skill_registry.cpp) lines
-  436–592 retains the previous snapshot on failure; readers hold shared
+- **Source evidence / observed:** [publication](skill_registry.cpp) retains
+  the previous snapshot on failure; readers hold shared
   snapshots outside the lock. Concurrent refreshes publish on completion,
-  not invocation order. [Path checks](skill_registry.cpp) lines 348–407
-  precede open; root/package/parent replacement is not atomic. The existing
+  not invocation order. POSIX walks the absolute package path with
+  `openat`/`O_NOFOLLOW`; Windows rejects reparse components and compares each
+  opened handle's resolved path with the selected path before reading. The existing
   [concurrency fixture](../../tests/agent_skills/test_skill_registry.cpp)
   lines 163–209 does not mutate selected file bytes.
 - **Target / decision:** The refresh scheduling contract is now explicit:
@@ -303,7 +304,8 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   and resource operations. This closes package disappearance/recovery coverage,
   not multi-file package transaction identity.
   The 2026-12-11 full registry suites passed on Windows/MSVC and WSL2/GCC
-  after the handle-bound implementation. A dedicated resource replacement
+  after the handle-bound implementation, and both installed-package consumer
+  CTests passed with the resulting library. A dedicated resource replacement
   stress test alternated a regular file with an external symlink for 400
   replacements and 4,000 reads; the WSL2 run passed 10/10 repetitions without
   returning external content.
@@ -370,9 +372,9 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 ### Phase 4: Tests
 - [~] Run independent core tests and LLM adapter policy/failure integration tests.
 ### Phase 5: Performance / Hardening
-- [~] Measure 1,000-package discovery and loading; retain the untrusted-writer
-  restriction until an atomic filesystem strategy is implemented and tested
-  (SKILL-FUNC-02/03).
+- [~] Measure 1,000-package discovery and loading; retain roots as trusted
+  admission sources until package identity/source authorization is approved
+  (SKILL-FUNC-02/01/04).
 ### Phase 6: Documentation & Acceptance
 - [~] Record build, integration and benchmark evidence before closing extraction.
 

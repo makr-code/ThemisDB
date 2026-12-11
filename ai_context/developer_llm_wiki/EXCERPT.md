@@ -105,6 +105,18 @@ authorization uses exact derived tenant/collection grants and the existing
 credential, tenant-directory and policy commit fences. The adapter has no
 registered route or production host attachment; the host must authorize actual
 read disclosure.
+On 2026-12-11, the focused Windows Debug target was corrected to use GTest-only
+linkage for this GTest fixture. It now registers eleven Excerpt cases; the real-
+RocksDB CTest passed 1/1, and the concurrent same-logical-revision replacement
+case passed 20/20 direct repetitions. Policy revocation is covered between
+requests. In-flight revocation, network ingress, source rights and power-loss
+recovery remain absent.
+The rebuilt suite also registers a durable terminal-state replay case for
+committed, no-commit, unresolved/pending and corrupt `excerpt_operations`
+records. It verifies the public repository outcome classification rather than
+fabricating a source-rights or network-transport contract.
+It also contains a cross-tenant regression covering read, create and operation-
+status resolution; the foreign tenant receives no entity data or status.
 Source-revision admission, current rights, publication fencing, source
 ingestion and completed `llm_wiki` migration remain absent. Do not describe
 caller-supplied entity or binding snapshots as trusted host context.
@@ -134,6 +146,18 @@ component, which has no legacy Wiki JSON reader.
   reference checks to a future trusted host.
 - **Consumes:** explicit JSON inputs and caller-supplied reference snapshots;
   the module does not resolve them from authoritative storage.
+- **Source-provider contract:** `SourceRevisionResolution` and
+  `SnapshotSourceRevisionProvider` resolve exact revision/right snapshots and
+  fail closed for missing, ambiguous, revoked, unknown or duplicate records.
+  `isUseAllowed()` requires an exact revision plus granted rights. The adapter
+  is host-held/test snapshot logic, not an authoritative source or rights
+  provider and not evidence of deployed source admission.
+  `admitSourceUse()` combines an active binding with exact granted resolution
+  and rejects revoked, mismatched or missing/unknown rights snapshots.
+  On 2026-12-11, the standalone Windows Release package consumer passed from a
+  relocated install and exercised provider/admission composition through
+  `ThemisExcerpt::themis_excerpt`; this is package evidence, not deployed
+  source-rights or network-transport evidence.
 - **Trusted host:** must resolve identity and current source state, enforce
   admission and per-operation authorization, coordinate persistence and
   revisions, and control publication. The bounded base/profile adapter uses

@@ -3233,6 +3233,7 @@ set(THEMIS_CORE_SOURCES
     ../src/importers/mdm_metrics.cpp
     ../src/importers/postgres_importer_mdm.cpp
     ../src/importers/wikipedia_pipeline.cpp
+    ../src/importers/wikipedia_excerpt_adapter.cpp
     ../src/importers/wikipedia_dump_reader.cpp
     ../src/importers/wikipedia_xml_parser.cpp
     ../src/importers/wikipedia_transform.cpp

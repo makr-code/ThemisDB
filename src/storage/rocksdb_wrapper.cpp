@@ -827,6 +827,10 @@ bool RocksDBWrapper::open() {
     // If already open, close cleanly to avoid stale handles before reopen
     if (db_) {
         close();
+        if (db_) {
+            THEMIS_ERROR("RocksDBWrapper::open: cannot reopen while scoped vector managers are active");
+            return false;
+        }
     }
 
     // Ensure target directories exist when using relative paths and tests run from build dir
@@ -1015,20 +1019,17 @@ bool RocksDBWrapper::open() {
  * @details Calls: THEMIS_INFO(), lock(), store(), load(), std::this_thread::sleep_for(), std::chrono::milliseconds(), THEMIS_WARN(), size().
  */
 void RocksDBWrapper::close() {
-    if (secondary_index_metadata_cache_) {
-        secondary_index_metadata_cache_->clear();
-    }
     if (db_) {
-        THEMIS_INFO("Closing RocksDB");
-        
-        // RACE CONDITION FIX #3 + R-1: Set closing_ flag under db_lifecycle_mutex_ so
-        // that OperationGuard constructors observe it while holding the same lock and
-        // refuse to start new operations.  This eliminates the TOCTOU window where a
-        // new guard could start after the lock was released but before db_.reset().
         {
-            std::lock_guard<std::mutex> lock(db_lifecycle_mutex_);
+            std::lock_guard<std::mutex> scoped_lock(scoped_vector_write_mutex_);
+            if (!active_scoped_vector_leases_.empty()) {
+                THEMIS_ERROR("RocksDBWrapper::close: scoped vector managers are still active");
+                return;
+            }
+            std::lock_guard<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
             closing_.store(true, std::memory_order_release);
         }
+        THEMIS_INFO("Closing RocksDB");
         
         // no_timeout scanner alert: this wait is intentionally unbounded because
         // close() is a quiescence barrier; OperationGuard blocks new operations
@@ -1073,6 +1074,9 @@ void RocksDBWrapper::close() {
         }
         cf_handles_.clear();
         db_.reset();
+    }
+    if (secondary_index_metadata_cache_) {
+        secondary_index_metadata_cache_->clear();
     }
     ownership_lock_.reset();
 }
@@ -1788,6 +1792,10 @@ void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vec
         rejected_graph_write_ = true;
         return;
     }
+    if (graph_writer_ && RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        rejected_scoped_vector_write_ = true;
+        return;
+    }
     if (scoped_vector_writer_ && !scoped_vector_writer_->ownsKey(key)) {
         rejected_scoped_vector_write_ = true;
         return;
@@ -1814,6 +1822,10 @@ void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vec
 void RocksDBWrapper::WriteBatchWrapper::del(std::string_view key) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
+        return;
+    }
+    if (graph_writer_ && RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        rejected_scoped_vector_write_ = true;
         return;
     }
     if (scoped_vector_writer_ && !scoped_vector_writer_->ownsKey(key)) {
@@ -1915,10 +1927,12 @@ bool RocksDBWrapper::isScopedVectorStorageKey(std::string_view key) noexcept {
 }
 
 RocksDBWrapper::ScopedVectorWriteGuard::ScopedVectorWriteGuard(
-    RocksDBWrapper& db, std::string vector_prefix, std::string manifest_key)
+    RocksDBWrapper& db, std::string vector_prefix, std::string manifest_key,
+    std::string generation_key)
     : db_(&db),
       vector_prefix_(std::move(vector_prefix)),
-      manifest_key_(std::move(manifest_key)) {}
+      manifest_key_(std::move(manifest_key)),
+      generation_key_(std::move(generation_key)) {}
 
 RocksDBWrapper::ScopedVectorWriteGuard::~ScopedVectorWriteGuard() {
     if (db_) {
@@ -1928,18 +1942,24 @@ RocksDBWrapper::ScopedVectorWriteGuard::~ScopedVectorWriteGuard() {
 
 bool RocksDBWrapper::ScopedVectorWriteGuard::ownsKey(
     std::string_view key) const noexcept {
-    return key.starts_with(vector_prefix_) || key == manifest_key_;
+    return key.starts_with(vector_prefix_) || key == manifest_key_ ||
+           key == generation_key_;
 }
 
 std::unique_ptr<RocksDBWrapper::ScopedVectorWriteGuard>
 RocksDBWrapper::acquireScopedVectorWriteGuard(
-    std::string vector_prefix, std::string manifest_key) {
+    std::string vector_prefix, std::string manifest_key,
+    std::string generation_key) {
     if (!vector_prefix.starts_with("v2:vec:") ||
-        !manifest_key.starts_with("v2:vec-meta:")) {
+        !manifest_key.starts_with("v2:vec-meta:") ||
+        generation_key != manifest_key + ":generation") {
         return nullptr;
     }
 
     std::lock_guard<std::mutex> lock(scoped_vector_write_mutex_);
+    if (closing_.load(std::memory_order_acquire)) {
+        return nullptr;
+    }
     if (active_scoped_vector_leases_.contains(manifest_key)) {
         return nullptr;
     }
@@ -1948,7 +1968,8 @@ RocksDBWrapper::acquireScopedVectorWriteGuard(
     try {
         return std::unique_ptr<ScopedVectorWriteGuard>(
             new ScopedVectorWriteGuard(*this, std::move(vector_prefix),
-                                       std::move(manifest_key)));
+                                       std::move(manifest_key),
+                                       std::move(generation_key)));
     } catch (...) {
         active_scoped_vector_leases_.erase(lease_key);
         throw;
@@ -1968,8 +1989,10 @@ RocksDBWrapper::createScopedVectorWriteBatch(
 
 bool RocksDBWrapper::putScopedVector(
     const ScopedVectorWriteGuard& guard, std::string_view key,
-    const std::vector<uint8_t>& value) {
-    if (!guard.ownsKey(key)) {
+    const std::vector<uint8_t>& value, std::string_view generation_key,
+    const std::vector<uint8_t>& generation_value) {
+    if (!guard.ownsKey(key) || generation_key != guard.generation_key_ ||
+        !guard.ownsKey(generation_key)) {
         return false;
     }
     auto txn = beginTransaction();
@@ -1981,12 +2004,19 @@ bool RocksDBWrapper::putScopedVector(
         txn->rollback();
         return false;
     }
+    if (!txn->put(generation_key, generation_value)) {
+        txn->rollback();
+        return false;
+    }
     return txn->commit();
 }
 
 bool RocksDBWrapper::delScopedVector(
-    const ScopedVectorWriteGuard& guard, std::string_view key) {
-    if (!guard.ownsKey(key)) {
+    const ScopedVectorWriteGuard& guard, std::string_view key,
+    std::string_view generation_key,
+    const std::vector<uint8_t>& generation_value) {
+    if (!guard.ownsKey(key) || generation_key != guard.generation_key_ ||
+        !guard.ownsKey(generation_key)) {
         return false;
     }
     auto txn = beginTransaction();
@@ -1995,6 +2025,10 @@ bool RocksDBWrapper::delScopedVector(
     }
     txn->scoped_vector_writer_ = &guard;
     if (!txn->del(key)) {
+        txn->rollback();
+        return false;
+    }
+    if (!txn->put(generation_key, generation_value)) {
         txn->rollback();
         return false;
     }
@@ -3160,9 +3194,17 @@ bool RocksDBWrapper::restoreFromCheckpoint(const std::string& checkpoint_dir) {
             THEMIS_ERROR("restoreFromCheckpoint: checkpoint dir '{}' does not exist", checkpoint_dir);
             return false;
         }
+        if (hasActiveScopedVectorWriteGuards()) {
+            THEMIS_ERROR("restoreFromCheckpoint: scoped vector managers are still active");
+            return false;
+        }
         // Close DB if open
         if (db_) {
             close();
+            if (db_) {
+                THEMIS_ERROR("restoreFromCheckpoint: database could not be closed safely");
+                return false;
+            }
         }
         const auto& target = config_.db_path;
         std::error_code ec = {};
@@ -3356,6 +3398,11 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
     return false;
 #else
     try {
+        if (hasActiveScopedVectorWriteGuards()) {
+            THEMIS_ERROR("restoreFromBackup: scoped vector managers are still active");
+            return false;
+        }
+
         rocksdb::BackupEngineOptions backup_opts(backup_dir);
         rocksdb::BackupEngine* backup_engine_ptr = nullptr;
         rocksdb::Status s = rocksdb::BackupEngine::Open(
@@ -3374,6 +3421,10 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
         // Close current DB before restore
         if (db_) {
             close();
+            if (db_) {
+                THEMIS_ERROR("restoreFromBackup: database could not be closed safely");
+                return false;
+            }
         }
         
         // Restore from latest backup

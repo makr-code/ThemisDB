@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "importers/importer_plugin_api.h"
+#include "importers/wikipedia_excerpt_adapter.h"
 #include "importers/wikipedia_plugin.hpp"
 
 #include <filesystem>
@@ -47,6 +48,27 @@ TEST(WikipediaIngestionPluginTest, RegistersWithImporterRegistry) {
     auto plugin = themis::importers::ImporterPluginRegistry::instance().create("wikipedia_ingest");
     ASSERT_NE(nullptr, plugin);
     EXPECT_STREQ("wikipedia_ingest", plugin->getName());
+}
+
+TEST(WikipediaSourceExcerptAdapterTest, ResolvesRevisionWithUnknownRights) {
+    themis::importers::WikipediaDatasetSnapshot snapshot;
+    snapshot.pages.emplace(1, themis::importers::WikipediaPageRecord{
+        1, 0, "Alpha", 11, false, {}, "2026-01-01T00:00:00Z", "en", "checksum"});
+    snapshot.revisions.emplace(11, themis::importers::WikipediaRevisionRecord{
+        11, 1, "2026-01-01T00:00:00Z", "sha1", "[[Beta]]", "comment"});
+
+    themis::importers::WikipediaSourceRevisionProvider provider(
+        "mini-1", 1760000000000ULL, snapshot);
+    const auto resolved = provider.resolve("mini-1", "11");
+    ASSERT_TRUE(resolved.revision.has_value());
+    ASSERT_TRUE(resolved.rights.has_value());
+    EXPECT_EQ(resolved.revision->source_revision_id, "11");
+    EXPECT_EQ(resolved.revision->content_digest.size(), 64U);
+    EXPECT_EQ(resolved.rights->status,
+              themis::excerpt::SourceRightsStatus::Unknown);
+    EXPECT_FALSE(resolved.isUseAllowed());
+
+    EXPECT_FALSE(provider.resolve("mini-1", "missing").revision.has_value());
 }
 
 TEST(WikipediaIngestionPluginTest, FullImportIncrementalUpdateAndExportWork) {

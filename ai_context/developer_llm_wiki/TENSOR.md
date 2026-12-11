@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,22 @@ Human_Author: "ThemisDB Team"
 - Fallback compression is capped at eight non-null configured attempts. The
   cap bounds attempt count, not arbitrary custom-strategy wall time.
 
+## Tensor index HTTP boundary
+
+`main_server.cpp` attaches the host-owned `TensorIndexManager` when tensor
+indexes are configured. HTTP currently exposes only add and search on
+predeclared tenant/collection/field scopes; it does not create, list, or drop
+indexes. The routes derive tenant identity from validated authentication or the
+server's configured `entity_tenant_id`, enforce data scopes and collection
+policy, and validate vector dimension and finite float32 values.
+
+Writes update the live in-memory index and are persisted by the host's
+`flushAll()` during clean shutdown. This is not per-write or power-loss
+durability. `tests/server/test_api_integration.cpp` contains write/search
+coverage across storage reopen and authenticated tenant/policy cases, but those
+new tests have not executed: the focused Windows build stopped on an unrelated
+existing compile error in `src/index/vector_index.cpp`.
+
 ## Evidence and remaining gates
 
 Focused coverage is registered in `tests/tensor/` for malformed TT state,
@@ -43,7 +59,9 @@ are made, and reproducible release benchmark manifests.
 
 ## Canonical sources
 
+- `src/server/API.md`
 - `src/tensor/API.md`
+- `src/tensor/ROADMAP.md`
 - `src/tensor/OPERATIONS.md`
 - `src/tensor/ROADMAP.md`
 - `src/tensor/PERFORMANCE_EXPECTATIONS.md`

@@ -118,18 +118,30 @@ Exact model backend not verifiable from final document text alone.
   slice now provides tenant/collection-local v2 storage keys, strict TVOWN
   checks, manager-local candidate generation, and fail-closed exact-prefix
   startup/rebuild for the built-in plaintext HNSW/brute-force backends. A
-  versioned static namespace descriptor now binds scope, logical index,
-  dimension and metric, and rejects existing data without descriptor evidence;
-  this does not bind mutable content generations. The scoped slice
+  versioned namespace descriptor now binds scope, logical index, dimension and
+  metric and is atomically created with a versioned generation sidecar. Each
+  successful scoped write advances that commit counter in the same transaction
+  or batch, and startup/rebuild validate the descriptor, counter and exact
+  vector-prefix snapshot together. Missing, malformed or orphaned generation
+  state fails closed; descriptors created before this sidecar are not silently
+  adopted. The counter detects manager-observed committed mutations but is not
+  a content digest, entry count, model contract, ANN snapshot, or backup/restore
+  guarantee. The scoped slice
   rejects encrypted persistence and encrypted, SQ8, or lossless-compressed
   entity representations, as well as alternative ANN backends and snapshot
   save/restore; unscoped v1 keys remain invisible, and no global post-filter or
-  dual-read path is used. It does not fence raw writers or other managers,
-  implement a mutable generation manifest, migrate legacy records, or support
-  `incrementalReindex()`. Do not enable collection-scoped gRPC ANN: its
-  authorization, writer coordination, generation, migration, backup/restore,
-  and backend eligibility gates remain open, and vector/dense-hybrid gRPC
-  handlers must remain `UNIMPLEMENTED`.
+  dual-read path is used. A scoped writer lease now rejects overlapping generic
+  writes and a second manager through the same `RocksDBWrapper`, including
+  pre-staged writes at commit; manager-owned scoped writes use a private
+  capability. Separately, the existing RocksDB directory ownership lock
+  rejects a second wrapper/process opening the same database directory.
+  Direct access outside the wrapper contract, path aliases, network/cluster
+  filesystem semantics, source-row transactions, and legacy migration remain
+  uncovered; `incrementalReindex()` is unsupported. Do not enable collection-
+  scoped gRPC ANN: its authorization, remaining writer-boundary guarantees,
+  complete generation/manifest, migration,
+  backup/restore, and backend eligibility gates remain open, and vector/dense-
+  hybrid gRPC handlers must remain `UNIMPLEMENTED`.
 - Graph key-schema cutover requires namespace ownership and old-binary fencing,
   synchronized mutations across instances, all-reader/writer/delete conversion,
   and deterministic offline assessment and migration. Ambiguous inventories
@@ -148,7 +160,7 @@ Exact model backend not verifiable from final document text alone.
 
 - [ ] Embedding-/Index-Schema-Versionvertrag erzwingen (Target: Q1 2027)
   - Rationale: Ohne strikt versionierte Lifecycle-Regeln drohen stille Retrieval-Regressions bei Modellwechseln.
-  - Umsetzungsschritte: (1) `embedding_model_id`, `embedding_dim`, `chunking_profile`, `index_schema_version` verpflichtend persistieren, (2) Reindex-Trigger-Regeln implementieren, (3) dual-read migration path fuer Releases.
+  - Umsetzungsschritte: (1) `embedding_model_id`, `embedding_dim`, `chunking_profile`, `index_schema_version` verpflichtend persistieren, (2) Reindex-Trigger-Regeln implementieren, (3) offline bewerteten, expliziten Einweg-Cutover aus einer autoritativen Zuordnung oder Neu-Ingestion implementieren; kein Dual-Read- oder Key-Heuristik-Fallback.
   - Abhaengigkeiten: `src/llm/wiki_index_store.cpp`, `src/ingestion`, `src/storage`.
   - Messbares DoD: 100% neu geschriebener Vektor-Entitaeten tragen vollständige Version-Metadaten; Reindex-Entscheid deterministisch nachvollziehbar.
   - Current manager input validation is not a persisted model/dimension

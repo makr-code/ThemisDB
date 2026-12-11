@@ -34,17 +34,20 @@ implemented and verified, those operations remain fail-closed.
   collection, logical index, dimension and metric, and validates that descriptor
   plus one exact-prefix RocksDB snapshot before publishing manager-local cache
   and built-in ANN state. First initialization rejects pre-existing scoped data
-  without descriptor evidence. This descriptor is not a mutable content
-  generation, writer fence, or backup/restore contract. After adding focused
-  descriptor reopen, configuration-mismatch, missing-descriptor and
-  rebuild-corruption cases, `test_vector_write_validation_IndexFocusedTests`
-  passed 1/1 with the `vscode-windows-debug-isolated` preset on 2026-12-11;
-  that run also covered scope isolation, ownership corruption and unsupported
-  encoded representations. A separate HNSW-enabled Windows Debug isolated
-  build previously compiled the focused target with `THEMIS_HNSW_ENABLED` and
-  passed `test_vector_write_validation_IndexFocusedTests` 1/1 before the
-  descriptor regressions were added; it included scoped-manager HNSW activation
-  assertions. This core is not wired to the gRPC provider.
+  without descriptor evidence. A versioned `:generation` sidecar is created
+  atomically with the descriptor at zero and advanced once in the same
+  transaction/write batch as each successful scoped mutation. Startup and
+  rebuild validate the descriptor, generation and vector records from one
+  snapshot; missing, malformed, unsupported, orphaned or old-descriptor-without-
+  generation state fails closed. This commit counter is not a content digest,
+  entry count, model contract, ANN snapshot, or backup/restore contract. Direct
+  execution of `module_index_test_vector_write_validation_focused.exe
+  --gtest_brief=1` passed 29 cases and skipped the HNSW-only case in the
+  `build-e2e-local` Windows Debug build; the corresponding focused CTest passed
+  1/1 on 2026-12-11. The generation change was subsequently verified in the
+  Windows Debug HNSW-isolated build: direct execution passed all 31 cases and
+  the focused CTest passed 1/1 on 2026-12-11. This core is not wired to the gRPC
+  provider.
 - `KeySchema::makeVectorKey(object_name, pk)` persists
   `vec:<object_name>:<pk>`. The configured index name is not an authenticated
   tenant or collection, and the primary key is supplied by the writer.
@@ -71,9 +74,16 @@ implemented and verified, those operations remain fail-closed.
 - The legacy `vec:<object>:<pk>` key does not encode ownership, and the
   `IVectorIndex` interface still accepts an unscoped query. The scoped core
   keeps its own cache and candidate generation namespace-local, but cache/ANN
-  state is not a durable content-generation contract and raw/other-manager
-  writers are not fenced. The descriptor rejects configuration drift but does
-  not detect uncoordinated data changes. Unscoped `rebuildFromStorage` and
+  state is not a durable content-generation contract. A scoped manager now
+  holds an exclusive `RocksDBWrapper` lease that rejects overlapping writes
+  through that wrapper, including pre-staged batches/transactions, and another
+  manager for the same namespace. Separately, the directory ownership lease
+  in `RocksDBWrapper::open()` rejects a second cooperating wrapper opening the
+  same database directory, including across processes. The commit counter
+  detects manager-observed mutations and rebuild checks it against its
+  snapshot; it is not itself a writer fence. Direct access outside the wrapper
+  contract, path aliases, and network/cluster filesystem semantics remain
+  uncovered. Unscoped `rebuildFromStorage` and
   `incrementalReindex` reject unverified inputs; scoped `rebuildFromStorage`
   validates only its exact v2 prefix from one snapshot, while scoped
   `incrementalReindex` remains unsupported. Snapshot save/restore still
@@ -143,29 +153,79 @@ implemented and verified, those operations remain fail-closed.
   Performance targets must be set from a measured baseline before release;
   no numerical latency or throughput threshold is established by this draft.
 
-## Next bounded implementation slice — scoped writer lease (2026-12-11)
+## Scoped writer lease — implementation status (2026-12-11)
 
-Reserve the scoped vector data and descriptor keyspaces at the
-`RocksDBWrapper` mutation boundary. A scoped manager acquires one exclusive
+The scoped vector and descriptor keyspaces are reserved at the
+`RocksDBWrapper` mutation boundary. A scoped manager acquires an exclusive
 lease for its exact vector prefix and descriptor key before initialization and
-holds it until destruction. A second manager for that namespace is rejected.
-Generic writes through `put`, `del`, `putBatch`, `WriteBatchWrapper`,
-`WriteBatchWithIndexWrapper`, and `TransactionWrapper` must reject mutations
-that intersect an active lease, including batches staged before lease
-acquisition. Only the manager-held, non-forgeable lease may write keys inside
-its exact namespace.
+holds it until destruction. A second manager for the same namespace is
+rejected. Direct puts/deletes, `putBatch`, `WriteBatchWrapper`,
+`WriteBatchWithIndexWrapper`, and `TransactionWrapper` reject overlapping
+mutations, with commit-time rechecks for writes staged before lease acquisition.
+Only the manager-held private capability may write inside its exact namespace.
+`close()`, reopen, and checkpoint restore are also refused while a lease is
+active to prevent lifecycle operations from bypassing the mutation fence.
 
-Acceptance: focused tests prove same-namespace manager exclusion; scoped
-manager-owned add/update/delete and batch operations still commit; direct,
-batch, indexed-batch, and transaction writers cannot modify the leased
-namespace; and a previously staged raw write cannot commit after lease
-acquisition. The existing storage-commit-before-cache/ANN-publication ordering
-is unchanged.
+The focused regression covers duplicate-manager rejection, raw direct/batch/
+indexed-batch/transaction writes, pre-staged writes, manager-owned add/update/
+delete and batch operations, and close/reopen refusal. An earlier CTest pass
+used a stale executable with no linked GoogleTest cases and is not valid
+evidence. The test target now has a fail-on-empty guard and a Windows-specific
+main that preserves test registration. In `build-e2e-local`, a fresh target
+build followed by direct GoogleTest execution passed 29 cases and skipped one
+HNSW-only case; the focused CTest passed 1/1 on 2026-12-11.
+The subsequent Windows Debug HNSW-isolated build passed all 31 cases directly,
+and its focused CTest passed 1/1 on 2026-12-11.
 
-This in-process wrapper lease does not authenticate entity ownership, provide
-a durable content generation, coordinate source-row transactions, or establish
-a backup/restore or migration contract. Those gates remain closed, and gRPC
-vector and dense-hybrid handlers stay `UNIMPLEMENTED`.
+The vector-key lease itself is wrapper-local and does not authenticate entity
+ownership. Separately, `RocksDBWrapper::open()` holds the `.themis-rocksdb.lock`
+directory lease; `RocksDBProcessOwnershipTests` verifies that a child process
+cannot open the same directory until the holder exits. This covers cooperating
+wrappers on that directory, not direct access outside the wrapper contract,
+path aliases, network/cluster filesystem semantics, or source-row transactions.
+Backup/restore and migration contracts also remain open, so gRPC vector and
+dense-hybrid handlers stay `UNIMPLEMENTED`.
+
+## Scoped commit epoch — implementation status (2026-12-11)
+
+The wrapper lease owns and fences `manifest_key + ":generation"` together with
+the descriptor and exact vector prefix. Initial descriptor and generation-zero
+creation share one manager-owned RocksDB write batch. Direct add/update/delete
+advance the epoch atomically in the same transaction as the vector write;
+manager-owned add/update/remove batches advance it once per successful batch,
+and empty batches remain no-ops.
+
+Startup and rebuild read the descriptor, epoch and vector records from one
+RocksDB snapshot. Missing, malformed, unsupported or orphaned epoch state
+fails closed. Existing static descriptors without an epoch are not silently
+adopted or migrated. Rebuild rejects a snapshot whose epoch differs from the
+manager's last committed epoch. After releasing the manager lease, the focused
+regression closes and reopens RocksDB, reinitializes the manager from the
+persisted epoch, and verifies the recovered index.
+
+Focused tests verify epoch zero; no increment for invalid writes or empty
+batches; monotonic increments for direct add/update/delete and manager-owned
+batches; close/reopen recovery; malformed/missing epoch rejection; and raw
+generic-writer fencing of the sidecar. Test registration fails rather than
+passing when its executable contains zero GoogleTest cases.
+
+This epoch is a commit counter, not a complete content manifest: it does not
+bind model identity, entry count, content digest, ANN snapshot, or
+backup/restore. The directory lease prevents a second cooperating
+`RocksDBWrapper` from opening the same database directory, but the epoch cannot
+detect mutations through access paths outside that wrapper contract. Those
+remaining writer boundaries stay separate gates; the gRPC routes remain
+`UNIMPLEMENTED`.
+
+## Next bounded gates
+
+The next work requires the decisions below before closing the remaining writer
+boundaries or implementing migration. The directory lease and its process test
+cover cooperating wrappers using the same database directory; the counter
+cannot detect mutations through access paths outside that wrapper contract or
+make source-row writes atomic. Path aliases, network/cluster filesystem
+semantics, crash-at-every-publication-boundary recovery, migration, and
+backup/restore readiness are not established.
 
 ## Decisions required before implementation
 

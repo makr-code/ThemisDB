@@ -60,6 +60,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <charconv>
 #include <cstdio>
 #include <cstdint>
 #include <queue>
@@ -70,6 +71,7 @@
 #include <initializer_list>
 #include <memory>
 #include <mutex>
+#include <system_error>
 #include <unordered_set>
 #include <chrono>
 #include <nlohmann/json.hpp>
@@ -82,7 +84,6 @@
 #include <atomic>
 #include <bit>
 #include <cstdint>
-#include <system_error>
 #endif
 
 namespace themis {
@@ -138,6 +139,43 @@ std::string makeScopedVectorManifestKey(const VectorNamespaceIdentity& scope,
 	appendLengthPrefixed(key, scope.collection);
 	appendLengthPrefixed(key, objectName);
 	return key;
+}
+
+std::string makeScopedVectorGenerationKey(std::string_view manifestKey) {
+	std::string key(manifestKey);
+	key.append(":generation");
+	return key;
+}
+
+std::vector<uint8_t> encodeScopedVectorGeneration(uint64_t generation) {
+	const auto value =
+		std::string("themis.scoped-vector-generation:v1:") +
+		std::to_string(generation);
+	return std::vector<uint8_t>(value.begin(), value.end());
+}
+
+VectorIndexManager::Status decodeScopedVectorGeneration(
+	std::string_view value, uint64_t& generation) {
+	constexpr std::string_view prefix = "themis.scoped-vector-generation:v1:";
+	if (!value.starts_with(prefix)) {
+		return VectorIndexManager::Status::Error(
+			"scoped vector generation has an unsupported format");
+	}
+	const auto encoded = value.substr(prefix.size());
+	if (encoded.empty()) {
+		return VectorIndexManager::Status::Error(
+			"scoped vector generation is empty");
+	}
+	uint64_t parsed = 0;
+	const auto [end, error] = std::from_chars(
+		encoded.data(), encoded.data() + encoded.size(), parsed);
+	if (error != std::errc{} || end != encoded.data() + encoded.size() ||
+		std::to_string(parsed) != encoded) {
+		return VectorIndexManager::Status::Error(
+			"scoped vector generation is malformed");
+	}
+	generation = parsed;
+	return VectorIndexManager::Status::OK();
 }
 
 const char* scopedVectorMetricName(VectorIndexManager::Metric metric) noexcept {
@@ -1257,9 +1295,10 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 	}
 
 	const auto manifestKey = makeScopedVectorManifestKey(identity, objectName);
+	const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
 	const auto vectorPrefix = makeScopedVectorPrefix(identity, objectName);
 	auto scopedWriteGuard =
-		db_.acquireScopedVectorWriteGuard(vectorPrefix, manifestKey);
+		db_.acquireScopedVectorWriteGuard(vectorPrefix, manifestKey, generationKey);
 	if (!scopedWriteGuard) {
 		return Status::Error(
 			"initScoped: another manager already owns this scoped namespace");
@@ -1276,13 +1315,29 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 	}
 	auto iterator = std::move(iteratorResult.value());
 	iterator.Seek(manifestKey);
-	if (iterator.Valid() && iterator.key() == manifestKey) {
+	const bool manifestExists = iterator.Valid() && iterator.key() == manifestKey;
+	if (manifestExists) {
 		if (auto status = validateScopedVectorManifest(
 				iterator.value(), identity, objectName, dim, metricName);
 			!status.ok) {
 			return status;
 		}
+		iterator.Seek(generationKey);
+		if (!iterator.Valid() || iterator.key() != generationKey) {
+			return Status::Error(
+				"initScoped: namespace generation record is missing");
+		}
+		if (auto status = decodeScopedVectorGeneration(
+				iterator.value(), scoped_generation_);
+			!status.ok) {
+			return Status::Error("initScoped: " + status.message);
+		}
 	} else {
+		iterator.Seek(generationKey);
+		if (iterator.Valid() && iterator.key() == generationKey) {
+			return Status::Error(
+				"initScoped: generation record exists without a namespace manifest");
+		}
 		iterator.Seek(vectorPrefix);
 		if (iterator.Valid() && iterator.key().starts_with(vectorPrefix)) {
 			return Status::Error(
@@ -1290,9 +1345,19 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 		}
 		const auto manifestValue =
 			makeScopedVectorManifestValue(identity, objectName, dim, metricName);
-		if (!db_.putScopedVector(*scopedWriteGuard, manifestKey, manifestValue)) {
-			return Status::Error("initScoped: cannot persist namespace manifest");
+		const std::vector<uint8_t> manifestBytes(manifestValue.begin(),
+		                                          manifestValue.end());
+		const auto generationBytes = encodeScopedVectorGeneration(0);
+		auto batch = db_.createScopedVectorWriteBatch(*scopedWriteGuard);
+		if (!batch) {
+			return Status::Error("initScoped: cannot create namespace metadata batch");
 		}
+		batch->put(manifestKey, manifestBytes);
+		batch->put(generationKey, generationBytes);
+		if (!batch->commit()) {
+			return Status::Error("initScoped: cannot persist namespace metadata");
+		}
+		scoped_generation_ = 0;
 	}
 
 	scoped_namespace_ = identity;
@@ -1359,6 +1424,21 @@ VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
 			scopedVectorMetricName(metric_));
 		!status.ok) {
 		return status;
+	}
+	const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
+	iterator.Seek(generationKey);
+	if (!iterator.Valid() || iterator.key() != generationKey) {
+		return Status::Error("scoped rebuild: namespace generation is missing");
+	}
+	uint64_t snapshotGeneration = 0;
+	if (const auto status = decodeScopedVectorGeneration(
+			iterator.value(), snapshotGeneration);
+		!status.ok) {
+		return Status::Error("scoped rebuild: " + status.message);
+	}
+	if (snapshotGeneration != scoped_generation_) {
+		return Status::Error(
+			"scoped rebuild: namespace generation changed since manager initialization");
 	}
 
 	iterator.Seek(prefix);
@@ -1902,10 +1982,25 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 		// A later direct plaintext write must not be overwritten by an older
 		// encrypted write still buffered by this manager.
 		if (auto pending = flushEncBatch(); !pending.ok) return pending;
-		const bool stored = scoped_namespace_
-			? scoped_write_guard_ &&
-				  db_.putScopedVector(*scoped_write_guard_, key, serialized)
-			: db_.put(key, serialized);
+		bool stored = false;
+		if (scoped_namespace_) {
+			if (!scoped_write_guard_) {
+				return Status::Error("addEntity: scoped writer lease is unavailable");
+			}
+			if (scoped_generation_ == std::numeric_limits<uint64_t>::max()) {
+				return Status::Error("addEntity: scoped generation is exhausted");
+			}
+			const auto manifestKey =
+				makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
+			const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
+			const auto nextGeneration = scoped_generation_ + 1;
+			stored = db_.putScopedVector(
+				*scoped_write_guard_, key, serialized, generationKey,
+				encodeScopedVectorGeneration(nextGeneration));
+			if (stored) scoped_generation_ = nextGeneration;
+		} else {
+			stored = db_.put(key, serialized);
+		}
 		if (!stored) {
 			return Status::Error("addEntity: RocksDB put fehlgeschlagen");
 		}
@@ -2031,10 +2126,25 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk) {
 	if (auto pending = flushEncBatch(); !pending.ok) return pending;
 	// RocksDB löschen
 	std::string key = makeObjectKey(pk);
-	const bool deleted = scoped_namespace_
-		? scoped_write_guard_ &&
-			  db_.delScopedVector(*scoped_write_guard_, key)
-		: db_.del(key);
+	bool deleted = false;
+	if (scoped_namespace_) {
+		if (!scoped_write_guard_) {
+			return Status::Error("removeByPk: scoped writer lease is unavailable");
+		}
+		if (scoped_generation_ == std::numeric_limits<uint64_t>::max()) {
+			return Status::Error("removeByPk: scoped generation is exhausted");
+		}
+		const auto manifestKey =
+			makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
+		const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
+		const auto nextGeneration = scoped_generation_ + 1;
+		deleted = db_.delScopedVector(
+			*scoped_write_guard_, key, generationKey,
+			encodeScopedVectorGeneration(nextGeneration));
+		if (deleted) scoped_generation_ = nextGeneration;
+	} else {
+		deleted = db_.del(key);
+	}
 	if (!deleted) {
 		return Status::Error("removeByPk: RocksDB delete failed");
 	}
@@ -3934,6 +4044,16 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 		encBatchCount_ = 0;
 		pendingVectorOwnership_.clear();
 	}
+	std::optional<uint64_t> nextScopedGeneration;
+	if (scoped_namespace_) {
+		if (!scoped_write_guard_) {
+			return Status::Error("addBatch: scoped writer lease is unavailable");
+		}
+		if (scoped_generation_ == std::numeric_limits<uint64_t>::max()) {
+			return Status::Error("addBatch: scoped generation is exhausted");
+		}
+		nextScopedGeneration = scoped_generation_ + 1;
+	}
 
 	// Phase 3 A-6: WriteBatch RAII exception-safety documentation
 	// - db_.createWriteBatch() returns std::unique_ptr<WriteBatchWrapper>
@@ -3949,6 +4069,12 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 			   : nullptr)
 		: db_.createWriteBatch();
 	if (!batch) return Status::Error("addBatch: failed to create write batch");
+	if (nextScopedGeneration) {
+		const auto manifestKey =
+			makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
+		batch->put(makeScopedVectorGenerationKey(manifestKey),
+				   encodeScopedVectorGeneration(*nextScopedGeneration));
+	}
 	
 	for (size_t i = 0; i < batch_keys.size(); ++i) {
 		batch->put(batch_keys[i], batch_serialized[i]);
@@ -3958,6 +4084,7 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 	if (!batch->commit()) {
 		return Status::Error("addBatch: Failed to commit WriteBatch");
 	}
+	if (nextScopedGeneration) scoped_generation_ = *nextScopedGeneration;
 	cache_inconsistent_ = true;
 	if (useHnsw_) hnsw_inconsistent_ = true;
 	if (ann_backend_) ann_inconsistent_ = true;
@@ -4054,16 +4181,33 @@ VectorIndexManager::Status VectorIndexManager::removeBatch(
 		encBatchCount_ = 0;
 		pendingVectorOwnership_.clear();
 	}
+	std::optional<uint64_t> nextScopedGeneration;
+	if (scoped_namespace_) {
+		if (!scoped_write_guard_) {
+			return Status::Error("removeBatch: scoped writer lease is unavailable");
+		}
+		if (scoped_generation_ == std::numeric_limits<uint64_t>::max()) {
+			return Status::Error("removeBatch: scoped generation is exhausted");
+		}
+		nextScopedGeneration = scoped_generation_ + 1;
+	}
 	auto batch = scoped_namespace_
 		? (scoped_write_guard_
 			   ? db_.createScopedVectorWriteBatch(*scoped_write_guard_)
 			   : nullptr)
 		: db_.createWriteBatch();
 	if (!batch) return Status::Error("removeBatch: failed to create write batch");
+	if (nextScopedGeneration) {
+		const auto manifestKey =
+			makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
+		batch->put(makeScopedVectorGenerationKey(manifestKey),
+				   encodeScopedVectorGeneration(*nextScopedGeneration));
+	}
 	for (const auto& pk : pks) batch->del(makeObjectKey(pk));
 	if (!batch->commit()) {
 		return Status::Error("removeBatch: Failed to commit WriteBatch");
 	}
+	if (nextScopedGeneration) scoped_generation_ = *nextScopedGeneration;
 	cache_inconsistent_ = true;
 	if (useHnsw_) hnsw_inconsistent_ = true;
 	if (ann_backend_) ann_inconsistent_ = true;

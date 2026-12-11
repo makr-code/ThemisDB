@@ -6,12 +6,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     include(CTest)
     if(BUILD_TESTING)
         find_package(GTest CONFIG REQUIRED)
+        find_package(OpenSSL REQUIRED)
     endif()
 endif()
 
 add_library(themis_excerpt STATIC
     knowledge_entity.cpp
     source_binding.cpp
+    source_provider.cpp
     synthesis_draft.cpp
 )
 include(CMakePackageConfigHelpers)
@@ -43,6 +45,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     install(FILES "${THEMIS_ROOT_DIR}/include/excerpt/knowledge_entity.h"
                   "${THEMIS_ROOT_DIR}/include/excerpt/excerpt_draft.h"
                   "${THEMIS_ROOT_DIR}/include/excerpt/source_binding.h"
+                  "${THEMIS_ROOT_DIR}/include/excerpt/source_provider.h"
                   "${THEMIS_ROOT_DIR}/include/excerpt/synthesis_draft.h"
         DESTINATION include/excerpt COMPONENT development)
 endif()

@@ -14,8 +14,10 @@
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <openssl/evp.h>
 
 #include <barrier>
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <memory>
@@ -34,6 +36,43 @@ using themis::excerpt::PersonalEntityProfile;
 using themis::server::TenantEntityOperationService;
 using themis::server::TrustedExcerptEntityRepository;
 using themis::TransactionManager;
+
+std::optional<std::string> sha256Hex(std::string_view bytes) {
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(
+        EVP_MD_CTX_new(), &EVP_MD_CTX_free);
+    if (!context ||
+        EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr) != 1 ||
+        EVP_DigestUpdate(context.get(), bytes.data(), bytes.size()) != 1) {
+        return std::nullopt;
+    }
+
+    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+    unsigned int length = 0;
+    if (EVP_DigestFinal_ex(context.get(), digest.data(), &length) != 1) {
+        return std::nullopt;
+    }
+
+    constexpr char hex[] = "0123456789abcdef";
+    std::string encoded;
+    encoded.reserve(static_cast<std::size_t>(length) * 2);
+    for (unsigned int i = 0; i < length; ++i) {
+        encoded.push_back(hex[digest[i] >> 4]);
+        encoded.push_back(hex[digest[i] & 0x0f]);
+    }
+    return encoded;
+}
+
+std::optional<std::string> operationPrimaryKey(
+    TrustedExcerptEntityRepository::Operation operation,
+    std::string_view idempotency_key) {
+    std::string material =
+        operation == TrustedExcerptEntityRepository::Operation::Create
+            ? "create"
+            : "replace";
+    material.push_back('\0');
+    material.append(idempotency_key);
+    return sha256Hex(material);
+}
 
 KnowledgeEntityDocument makeDomainDocument(
     std::string tenant,
@@ -187,6 +226,40 @@ protected:
         policies_.setPolicies({std::move(policy)});
     }
 
+    bool replaceOperationRecord(
+        const std::string& idempotency_key,
+        const nlohmann::json& record) {
+        const auto primary_key =
+            operationPrimaryKey(
+                TrustedExcerptEntityRepository::Operation::Create,
+                idempotency_key);
+        if (!primary_key) {
+            return false;
+        }
+        const auto transaction_id = transactions_->beginTransaction(
+            tenant_id_, themis::IsolationLevel::SERIALIZABLE);
+        auto transaction = transactions_->getTransaction(transaction_id);
+        if (!transaction) {
+            return false;
+        }
+        const auto version =
+            transaction->getEntityVersion("excerpt_operations", *primary_key);
+        if (!version || *version == 0) {
+            (void)transactions_->rollbackTransactionOutcome(transaction_id);
+            return false;
+        }
+        const auto staged = transaction->optimisticPut(
+            "excerpt_operations",
+            themis::BaseEntity::fromJson(*primary_key, record.dump()),
+            *version);
+        if (!staged.ok) {
+            (void)transactions_->rollbackTransactionOutcome(transaction_id);
+            return false;
+        }
+        const auto committed = transactions_->commitTransaction(transaction_id);
+        return committed.ok;
+    }
+
     std::filesystem::path path_;
     std::string tenant_id_;
     bool tenant_created_ = false;
@@ -326,6 +399,59 @@ TEST_F(ExcerptEntityRepositoryTest, PolicyRevocationDeniesReadMutationAndOutcome
     EXPECT_EQ(current.document.base.owner_ref, "owner-1");
 }
 
+TEST_F(ExcerptEntityRepositoryTest, CrossTenantReferenceIsDeniedForReadMutationAndResolve) {
+    auto document = makeDomainDocument(tenant_id_, "cross-tenant-entity");
+    grantEntity(document.base.knowledge_entity_id);
+    ASSERT_EQ(repository_->create(identity_, document, "cross-tenant-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+
+    const std::string other_tenant =
+        tenant_id_ + "-other";
+    themis::TenantConfig tenant;
+    tenant.tenant_id = other_tenant;
+    tenant.display_name = other_tenant;
+    ASSERT_EQ(tenants_.createTenant(tenant),
+              themis::TenantManager::CreateResult::Success);
+
+    themis::AuthMiddleware::TokenConfig other_token;
+    other_token.token = "excerpt-repository-other-token";
+    other_token.user_id = "excerpt-other-user";
+    other_token.tenant_id = other_tenant;
+    other_token.scopes = {"data:read", "data:write"};
+    auth_->addToken(other_token);
+    const auto other_authorization =
+        auth_->authorize(other_token.token, "data:write");
+    ASSERT_TRUE(other_authorization.authorized);
+    ASSERT_FALSE(
+        other_authorization.credential_revision_handle.empty());
+    TenantEntityOperationService::Identity other_identity{
+        other_authorization.user_id,
+        other_authorization.tenant_id,
+        other_authorization.credential_revision_handle};
+
+    const KnowledgeEntityReference cross_tenant_reference{
+        other_tenant, document.base.knowledge_entity_id};
+    const auto denied_read =
+        repository_->read(other_identity, cross_tenant_reference);
+    EXPECT_EQ(denied_read.outcome,
+              TrustedExcerptEntityRepository::Outcome::Unauthorized);
+    EXPECT_FALSE(denied_read.has_document);
+
+    auto other_document =
+        makeDomainDocument(other_tenant, document.base.knowledge_entity_id);
+    EXPECT_EQ(repository_->create(
+                  other_identity, other_document,
+                  "cross-tenant-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Unauthorized);
+    EXPECT_EQ(repository_->resolve(
+                  other_identity, cross_tenant_reference,
+                  TrustedExcerptEntityRepository::Operation::Create,
+                  "cross-tenant-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Unauthorized);
+
+    EXPECT_TRUE(tenants_.deleteTenant(other_tenant));
+}
+
 TEST_F(ExcerptEntityRepositoryTest, CreateConflictIsDurablyResolved) {
     auto document = makeDomainDocument(tenant_id_, "unique-entity");
     grantEntity(document.base.knowledge_entity_id);
@@ -366,6 +492,61 @@ TEST_F(ExcerptEntityRepositoryTest, ReplaceUsesBothLogicalRevisions) {
     EXPECT_EQ(current.document.base.revision, 2U);
     EXPECT_EQ(current.document.base.owner_ref, "owner-2");
     EXPECT_EQ(std::get<DomainEntityProfile>(current.document.profile).profile_revision, 1U);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, ResolvesDurableTerminalAndCorruptOperationStates) {
+    auto document = makeDomainDocument(tenant_id_, "terminal-state-entity");
+    grantEntity(document.base.knowledge_entity_id);
+    ASSERT_EQ(repository_->create(identity_, document, "terminal-state-key").outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+
+    const KnowledgeEntityReference reference{
+        tenant_id_, document.base.knowledge_entity_id};
+    const std::string digest(64, 'a');
+
+    auto makeRecord = [&](std::string_view state) {
+        return nlohmann::json{
+            {"schema_version", 1},
+            {"operation", "create"},
+            {"state", std::string(state)},
+            {"entity_id", document.base.knowledge_entity_id},
+            {"request_digest", digest},
+            {"base_revision", 1},
+            {"profile_revision", 1}
+        };
+    };
+
+    ASSERT_TRUE(replaceOperationRecord(
+        "terminal-state-key", makeRecord("no_commit")));
+    EXPECT_EQ(repository_->resolve(
+                  identity_, reference,
+                  TrustedExcerptEntityRepository::Operation::Create,
+                  "terminal-state-key").outcome,
+              TrustedExcerptEntityRepository::Outcome::DefiniteNoCommit);
+
+    ASSERT_TRUE(replaceOperationRecord(
+        "terminal-state-key", makeRecord("pending")));
+    EXPECT_EQ(repository_->resolve(
+                  identity_, reference,
+                  TrustedExcerptEntityRepository::Operation::Create,
+                  "terminal-state-key").outcome,
+              TrustedExcerptEntityRepository::Outcome::OutcomeUnknown);
+
+    auto corrupt = makeRecord("unknown");
+    ASSERT_TRUE(replaceOperationRecord("terminal-state-key", corrupt));
+    EXPECT_EQ(repository_->resolve(
+                  identity_, reference,
+                  TrustedExcerptEntityRepository::Operation::Create,
+                  "terminal-state-key").outcome,
+              TrustedExcerptEntityRepository::Outcome::InvalidOrCorrupt);
+
+    ASSERT_TRUE(replaceOperationRecord(
+        "terminal-state-key", makeRecord("committed")));
+    EXPECT_EQ(repository_->resolve(
+                  identity_, reference,
+                  TrustedExcerptEntityRepository::Operation::Create,
+                  "terminal-state-key").outcome,
+              TrustedExcerptEntityRepository::Outcome::Replay);
 }
 
 TEST_F(

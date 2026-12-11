@@ -19,13 +19,13 @@ Status: Active
 
 ## Summary
 
-- Added: 0
+- Added: 1
 - Removed: 0
-- Changed: 4
+- Changed: 2
 
 ## Added
 
-- none
+- include/importers/wikipedia_excerpt_adapter.h
 
 ## Removed
 
@@ -33,7 +33,5 @@ Status: Active
 
 ## Changed
 
-- ai_context/developer_llm_wiki/LLM_SKILLS.md
-- src/agent_skills/ARCHITECTURE.md
+- include/index/vector_index.h
 - src/agent_skills/ROADMAP.md
-- src/index/ROADMAP.md

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Exact model backend not verifiable from final document text alone.
 Source level: 1
 SOT domain: api-contract
 Canonical references: `include/storage/base_entity.h`, `src/storage/base_entity.cpp`, `include/storage/key_schema.h`, `src/storage/key_schema.cpp`, `include/storage/storage_engine.h`, `include/core/storage_initialization.h`, `include/storage/mvcc_store.h`, `include/storage/history_manager.h`, `include/storage/hlc.h`, `include/storage/wal_storage.h`, `include/storage/streaming_ingest_manager.h`, `include/storage/rocksdb_wrapper.h`, `include/transaction/transaction_manager.h`, `src/storage/storage_engine.cpp`, `src/storage/wal_storage.cpp`, `src/storage/streaming_ingest_manager.cpp`, `src/storage/mvcc_store.cpp`, `src/storage/history_manager.cpp`, `src/storage/hlc.cpp`, `src/transaction/transaction_manager.cpp`, `src/transaction/ROADMAP.md`, `src/server/http_server.cpp`, `src/server/mvcc_api_handler.cpp`, `src/replication/replication_manager.cpp`, `tests/test_key_schema.cpp`, `tests/metadata/test_schema_manager.cpp`, `tests/storage/test_mvcc_range_export.cpp`, `tests/test_time_travel_queries.cpp`, `tests/test_mvcc_history.cpp`
-Additional canonical references: `include/storage/tensor_network_storage_engine.h`, `src/storage/tensor_network_storage_engine.cpp`, `include/tensor/adapter_repository.h`, `src/tensor/adapter_repository.cpp`, `tests/tensor/test_adapter_repository_snapshot.cpp`
+Additional canonical references: `include/storage/tensor_network_storage_engine.h`, `src/storage/tensor_network_storage_engine.cpp`, `include/tensor/adapter_repository.h`, `src/tensor/adapter_repository.cpp`, `tests/tensor/test_adapter_repository_snapshot.cpp`, `tests/index/test_vector_write_validation.cpp`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
 
@@ -50,6 +50,12 @@ Related milestone: DOC-WEEKLY-2026-W49
   a child holder blocks a probe and that graceful close or hard termination
   releases the lease; network/alias volume behavior and cluster-wide ownership
   remain open.
+- A `VectorIndexManager::initScoped()` manager holds a wrapper-local lease for
+  its namespace. While that lease is active, `close()` leaves the database open,
+  and `open()`, `restoreFromCheckpoint()`, and `restoreFromBackup()` fail rather
+  than replacing storage underneath the manager. Destroy the manager and retry
+  the lifecycle operation. This does not bind backups to a vector generation or
+  coordinate access that bypasses the wrapper.
 - `BaseEntity::getFieldAsVector()` returns a copy without first copying its
   variant-valued field. Allocation failure while making that copy propagates;
   malformed non-empty blobs cause lazy field access to throw

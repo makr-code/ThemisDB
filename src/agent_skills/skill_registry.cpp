@@ -309,7 +309,7 @@ private:
             ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
             "package parent resolved outside the selected path");
     }
-    return std::move(opened);
+    return opened;
 }
 #endif
 
@@ -410,7 +410,8 @@ private:
                 error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
                     ? ErrorCode::ERR_LLM_SKILL_NOT_FOUND
                     : ErrorCode::ERR_LLM_SKILL_IO_FAILED,
-                "cannot open a package file component");
+                "cannot open a package file component: " +
+                    std::to_string(error));
         }
         OpenedFile file_owner(file_handle);
         BY_HANDLE_FILE_INFORMATION information{};
@@ -433,7 +434,7 @@ private:
                 "package component resolved outside the selected path");
         }
         if (final_component) {
-            return std::move(file_owner);
+            return file_owner;
         }
     }
 #else
@@ -493,7 +494,7 @@ private:
                 ErrorCode::ERR_LLM_SKILL_IO_FAILED,
                 "package resource is not a regular file");
         }
-        return std::move(next_owner);
+        return next_owner;
     }
 #endif
     return skillError<OpenedFile>(
