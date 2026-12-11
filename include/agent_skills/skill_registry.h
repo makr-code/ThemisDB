@@ -25,13 +25,28 @@ namespace themis::llm {
  * A package is a child directory containing a `SKILL.md`. Discovery parses
  * bounded YAML frontmatter and reads the whole manifest, bounded by the sum of
  * the frontmatter and instruction limits, to compute its revision digest.
- * The instruction limit is also checked separately when loading.
+ * The instruction body must also fit its separate limit during discovery and
+ * loading. Each refresh also bounds immediate directory entries and aggregate
+ * manifest bytes across all configured roots.
  */
 struct SkillRegistryOptions {
     std::vector<std::filesystem::path> roots;
     std::size_t max_frontmatter_bytes = 16 * 1024;
     std::size_t max_instruction_bytes = 1024 * 1024;
     std::size_t max_resource_bytes = 1024 * 1024;
+    /**
+     * @brief Maximum immediate directory entries examined across all roots per
+     *        refresh; defaults to 4,096 and must be positive.
+     * @note Non-directory entries count toward this budget.
+     */
+    std::size_t max_entries_scanned = 4096;
+    /**
+     * @brief Maximum total bytes returned from SKILL.md reads per refresh
+     *        across all roots; defaults to 64 MiB and must be positive.
+     * @note A manifest that grows after its size check can consume one extra
+     *       overflow-detection byte.
+     */
+    std::size_t max_total_manifest_bytes = 64 * 1024 * 1024;
 };
 
 /**
@@ -77,7 +92,8 @@ public:
     /**
      * @brief Construct a registry with explicit package roots and read limits.
      * @param options Configured roots and maximum frontmatter/instruction/
-     *        resource sizes. Roots are not scanned until refresh() is called.
+     *        resource sizes, plus per-refresh entry and aggregate manifest
+     *        byte budgets. Roots are not scanned until refresh() is called.
      */
     explicit SkillRegistry(SkillRegistryOptions options);
 
@@ -85,12 +101,17 @@ public:
      * @brief Scan configured roots and atomically publish discovered metadata.
      * @return Number of discovered packages, or a typed error for invalid roots,
      *         invalid limits, malformed/ambiguous metadata, invalid UTF-8
-     *         frontmatter, size limits, duplicate names, unsafe paths, or
-     *         filesystem failures.
+     *         frontmatter, size or scan limits, duplicate names, unsafe paths,
+     *         or filesystem failures.
      * @note Limit validation, including overflow of the combined manifest
      *       limit, occurs even if the configured roots contain no packages.
      *       Each published descriptor's metadata and revision digest are
-     *       derived from the same bounded manifest read.
+     *       derived from the same bounded manifest read. A manifest is not
+     *       published if its instruction body exceeds max_instruction_bytes.
+     *       Entry and aggregate manifest-byte limits apply across all roots.
+     *       Exceeding either returns ERR_LLM_SKILL_SCAN_LIMIT without replacing
+     *       the previous snapshot. If a manifest grows after its size check,
+     *       the read may consume one extra overflow-detection byte.
      */
     [[nodiscard]] ::themis::Result<std::size_t> refresh();
 

@@ -113,7 +113,7 @@ TEST(RAGIngestionBridgeTest, RI07_GraphWriterInjected) {
 // RI-08 — indexDocument("") returns ok==false
 TEST(RAGIngestionBridgeTest, RI08_IndexEmptyTextFails) {
     RAGIngestionBridge bridge(makeToolbox());
-    auto result = bridge.indexDocument("");
+    auto result = bridge.indexDocument("", {"tenant-test", "test-coll"});
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.error.empty());
 }
@@ -121,14 +121,15 @@ TEST(RAGIngestionBridgeTest, RI08_IndexEmptyTextFails) {
 // RI-09 — indexDocument(text) without sinks succeeds
 TEST(RAGIngestionBridgeTest, RI09_IndexDocumentNoSinks) {
     RAGIngestionBridge bridge(makeToolbox());
-    auto result = bridge.indexDocument("This is a legal provision.", "test-coll");
+    auto result = bridge.indexDocument(
+        "This is a legal provision.", {"tenant-test", "test-coll"});
     EXPECT_TRUE(result.ok);
 }
 
 // RI-10 — indexDocument(text) returns non-empty doc_id
 TEST(RAGIngestionBridgeTest, RI10_IndexDocumentNonEmptyId) {
     RAGIngestionBridge bridge(makeToolbox());
-    auto result = bridge.indexDocument("Some document text.", "coll");
+    auto result = bridge.indexDocument("Some document text.", {"tenant-test", "coll"});
     EXPECT_TRUE(result.ok);
     EXPECT_FALSE(result.doc_id.empty());
 }
@@ -137,7 +138,7 @@ TEST(RAGIngestionBridgeTest, RI10_IndexDocumentNonEmptyId) {
 TEST(RAGIngestionBridgeTest, RI11_DocIdHasCollectionPrefix) {
     RAGIngestionBridge bridge(makeToolbox());
     const std::string coll = "my-collection";
-    auto result = bridge.indexDocument("Content here.", coll);
+    auto result = bridge.indexDocument("Content here.", {"tenant-test", coll});
     ASSERT_TRUE(result.ok);
     // doc_id should start with "<coll>/"
     EXPECT_EQ(result.doc_id.substr(0, coll.size() + 1), coll + "/");
@@ -148,8 +149,8 @@ TEST(RAGIngestionBridgeTest, RI11_DocIdHasCollectionPrefix) {
 TEST(RAGIngestionBridgeTest, RI12_StableDocHash) {
     RAGIngestionBridge bridge(makeToolbox());
     const std::string text = "Deterministic hash input text.";
-    auto r1 = bridge.indexDocument(text, "coll");
-    auto r2 = bridge.indexDocument(text, "coll");
+    auto r1 = bridge.indexDocument(text, {"tenant-test", "coll"});
+    auto r2 = bridge.indexDocument(text, {"tenant-test", "coll"});
     ASSERT_TRUE(r1.ok);
     ASSERT_TRUE(r2.ok);
     EXPECT_EQ(r1.doc_id, r2.doc_id);
@@ -158,8 +159,10 @@ TEST(RAGIngestionBridgeTest, RI12_StableDocHash) {
 // RI-13 — Different texts yield different doc_ids
 TEST(RAGIngestionBridgeTest, RI13_DifferentTextDifferentId) {
     RAGIngestionBridge bridge(makeToolbox());
-    auto r1 = bridge.indexDocument("Text A unique content.", "coll");
-    auto r2 = bridge.indexDocument("Text B different content.", "coll");
+    auto r1 = bridge.indexDocument(
+        "Text A unique content.", {"tenant-test", "coll"});
+    auto r2 = bridge.indexDocument(
+        "Text B different content.", {"tenant-test", "coll"});
     ASSERT_TRUE(r1.ok);
     ASSERT_TRUE(r2.ok);
     EXPECT_NE(r1.doc_id, r2.doc_id);
@@ -169,7 +172,8 @@ TEST(RAGIngestionBridgeTest, RI13_DifferentTextDifferentId) {
 TEST(RAGIngestionBridgeTest, RI14_IndexDocumentCallsVectorWriter) {
     auto vw = std::make_shared<InMemoryVectorWriter>();
     RAGIngestionBridge bridge(makeToolbox(), vw);
-    auto result = bridge.indexDocument("Legal text for vector indexing.", "vecs");
+    auto result = bridge.indexDocument(
+        "Legal text for vector indexing.", {"tenant-test", "vecs"});
     EXPECT_TRUE(result.ok);
     // Whether chunks were produced depends on the workflow profile loaded;
     // the key assertion is no crash and ok==true.
@@ -181,7 +185,8 @@ TEST(RAGIngestionBridgeTest, RI15_IndexDocumentCallsGraphWriter) {
     auto gw = std::make_shared<InMemoryGraphWriter>();
     RAGIngestionBridge bridge(makeToolbox(), nullptr, gw);
     EXPECT_NO_THROW({
-        auto result = bridge.indexDocument("Entity text for graph.", "graph");
+        auto result = bridge.indexDocument(
+            "Entity text for graph.", {"tenant-test", "graph"});
         EXPECT_TRUE(result.ok);
     });
 }
@@ -189,7 +194,7 @@ TEST(RAGIngestionBridgeTest, RI15_IndexDocumentCallsGraphWriter) {
 // RI-16 — indexDocument returns the collection name in the result
 TEST(RAGIngestionBridgeTest, RI16_CollectionInResult) {
     RAGIngestionBridge bridge(makeToolbox());
-    auto result = bridge.indexDocument("Sample.", "my-coll");
+    auto result = bridge.indexDocument("Sample.", {"tenant-test", "my-coll"});
     ASSERT_TRUE(result.ok);
     EXPECT_EQ(result.collection, "my-coll");
 }
@@ -413,7 +418,8 @@ TEST(RAGIngestionBridgeTest, RI33_IndexDocumentEmitsCanonicalChunkMetadata) {
     auto vw = std::make_shared<InMemoryVectorWriter>();
     RAGIngestionBridge bridge(makeToolbox(), vw);
 
-    auto result = bridge.indexDocument("Canonical chunk body for RAG retrieval.", "align-coll");
+    auto result = bridge.indexDocument(
+        "Canonical chunk body for RAG retrieval.", {"tenant-test", "align-coll"});
     ASSERT_TRUE(result.ok);
     ASSERT_GT(vw->vectorCount(), 0u);
 

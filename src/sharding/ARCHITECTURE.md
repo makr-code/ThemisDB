@@ -162,6 +162,9 @@ blocks every registered stream until strict reopen. Admission rejection before
 I/O does not count as a durable ACK and does not by itself poison the owner.
 Metadata raw-history reads use an inclusive LSN start and fail if that exact
 record was evicted; they must not silently return only the retained suffix.
+`TransactionWAL::readEntries()` has the same fail-closed principle for
+shared-owner health and payload/replay failures: exceptions propagate to the
+coordinator recovery path instead of appearing as successful empty history.
 Installed metadata and cached WAL reads are not atomically revoked by this
 physical-owner transition; consumers must use `hasCompleteRecoveryReplay()` or
 the next mutation acknowledgement to observe the unavailable durability state.
@@ -390,12 +393,25 @@ preserved while physical records from other streams are interleaved. This is
 dependency injection by the caller, not production replica startup wiring.
 `CrossShardTransactionConfig` now forwards its explicit owner and stream to
 that canonical coordinator and suppresses the derived dedicated coordinator
-directory in shared mode. Its separate transaction WAL/snapshot path remains
-controlled by `enable_persistence`; shared 2PC durability does not migrate or
-combine those records. The existing coordinator recovery adapter and
-participant/metadata facades remain separate consumers with their own protocol
-contracts. This facade wiring remains caller opt-in, not production replica
-startup integration.
+directory in shared mode. When `enable_persistence` is true, the same owner
+also needs `shared_transaction_wal_stream_id` for a separate
+`themis.transaction/v1` stream; the facade uses that stream without creating
+`data_dir/wal` and keeps snapshots at `data_dir/snapshots`. Global physical
+sequence gaps are valid across the two streams and are not used as evidence of
+lost transaction history. Snapshot anchors use the transaction stream's current
+physical tail without merging or replaying canonical 2PC records. `TransactionWAL`
+read failures propagate instead of being converted to empty recovery history.
+The existing coordinator recovery adapter and participant/metadata facades remain
+separate consumers with their own protocol contracts. This facade wiring remains
+caller opt-in, not production replica startup integration.
+`composeCrossShardWAL()` adds a narrow provider bundle for caller startup code:
+it validates and strictly opens the two-stream owner, but deliberately does not
+construct Raft, fencing, consensus, RPC, or HTTP components and does not claim
+quorum or DB apply. The caller remains responsible for provider lifetime and
+startup readiness; `/dtxn` migration remains a separate API decision.
+Its existing-manager overload obtains a decision store from
+`RaftShardManager::createTwoPhaseCommitDecisionStore()` and retains the caller's
+manager/snapshot lifetime. It neither initializes nor starts Raft.
 Windows Release evidence from 2026-12-06 is limited to the passing
 `TwoPhaseCommitFocusedTests` CTest (35.92 s): the coordinator cases used real
 files for strict close/reopen, proved isolated opposite decisions for the same

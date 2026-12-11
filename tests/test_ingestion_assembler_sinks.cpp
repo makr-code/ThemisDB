@@ -414,23 +414,24 @@ static VectorRecord makeVecRec(const std::string& chunk_id,
 
 TEST(InMemoryVectorWriter, VW01_WriteVectors_StoredByChunkId) {
     InMemoryVectorWriter vw;
-    vw.writeVectors({makeVecRec("chunk:1")});
+    vw.writeVectors({makeVecRec("chunk:1")}, {"tenant-test", "collection-test"});
     EXPECT_EQ(vw.vectorCount(), 1u);
 }
 
 TEST(InMemoryVectorWriter, VW02_Overwrite_DuplicateChunkId) {
     InMemoryVectorWriter vw;
-    vw.writeVectors({makeVecRec("chunk:1")});
+    vw.writeVectors({makeVecRec("chunk:1")}, {"tenant-test", "collection-test"});
     auto v2 = makeVecRec("chunk:1");
     v2.text_snippet = "updated";
-    vw.writeVectors({v2});
+    vw.writeVectors({v2}, {"tenant-test", "collection-test"});
     EXPECT_EQ(vw.vectorCount(), 1u);
     EXPECT_EQ(vw.findByChunkId("chunk:1")->text_snippet, "updated");
 }
 
 TEST(InMemoryVectorWriter, VW03_VectorCount) {
     InMemoryVectorWriter vw;
-    vw.writeVectors({makeVecRec("a"), makeVecRec("b"), makeVecRec("c")});
+    vw.writeVectors({makeVecRec("a"), makeVecRec("b"), makeVecRec("c")},
+                    {"tenant-test", "collection-test"});
     EXPECT_EQ(vw.vectorCount(), 3u);
 }
 
@@ -441,7 +442,7 @@ TEST(InMemoryVectorWriter, VW04_FindByChunkId_NotFound_ReturnsNullptr) {
 
 TEST(InMemoryVectorWriter, VW05_FindByChunkId_Found_ReturnsRecord) {
     InMemoryVectorWriter vw;
-    vw.writeVectors({makeVecRec("chunk:42")});
+    vw.writeVectors({makeVecRec("chunk:42")}, {"tenant-test", "collection-test"});
     const auto* rec = vw.findByChunkId("chunk:42");
     ASSERT_NE(rec, nullptr);
     EXPECT_EQ(rec->chunk_id, "chunk:42");
@@ -492,7 +493,7 @@ TEST(IngestionSinkBundle, SB01_WriteAll_CallsAllThreeSinks) {
     VectorRecord vr = makeVecRec("chunk:1");
     es.chunks.push_back(vr);
 
-    auto result = bundle.writeAll(es, "test");
+    auto result = bundle.writeAll(es, {"tenant-test", "test"});
     EXPECT_TRUE(result.has_value());
     EXPECT_EQ(gw->nodeCount(), 1u);
     EXPECT_EQ(vw->vectorCount(), 1u);
@@ -506,7 +507,7 @@ TEST(IngestionSinkBundle, SB02_NullSink_Skipped_NoError) {
     auto es = makeEntitySet("f1");
     es.nodes.push_back(makeEntity(EntityType::DATE, "2024", 1.0, "date:1"));
 
-    auto result = bundle.writeAll(es);
+    auto result = bundle.writeAll(es, {"tenant-test", "test"});
     EXPECT_TRUE(result.has_value());
     EXPECT_EQ(gw->nodeCount(), 1u);
 }
@@ -519,7 +520,7 @@ TEST(IngestionSinkBundle, SB03_EmptyChunks_NoVectorWrite) {
     auto es = makeEntitySet("f1");
     // No chunks in es
 
-    auto result = bundle.writeAll(es);
+    auto result = bundle.writeAll(es, {"tenant-test", "test"});
     EXPECT_TRUE(result.has_value());
     EXPECT_EQ(vw->vectorCount(), 0u); // no vectors written
 }

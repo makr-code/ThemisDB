@@ -19,6 +19,7 @@
 
 #include <array>
 #include <algorithm>
+#include <filesystem>
 #include <iomanip>
 #include <limits>
 #include <set>
@@ -1257,6 +1258,163 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
 RaftDbStateMachine::Result RaftDbStateMachine::getAppliedWatermark() const {
     std::lock_guard<std::mutex> lock(mutex_);
     return getAppliedWatermarkLocked();
+}
+
+RaftDbStateMachine::Result RaftDbStateMachine::createCheckpointAtRaftBoundary(
+    const RaftLog& raft_log,
+    uint64_t snapshot_index,
+    uint64_t snapshot_term,
+    const std::string& checkpoint_dir) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!raft_log.hasDurableJournal()) {
+        return makeResult(Status::REJECTED,
+                          "A durable Raft journal is required for a DB checkpoint");
+    }
+    if (!raft_log.isPersistenceHealthy()) {
+        return makeResult(Status::STORAGE_ERROR,
+                          "Raft journal is not healthy");
+    }
+    if (snapshot_index == 0 || snapshot_term == 0 || checkpoint_dir.empty()) {
+        return makeResult(Status::REJECTED,
+                          "Checkpoint boundary and destination must be non-empty");
+    }
+
+    const auto commit_index = raft_log.getCommitIndexChecked();
+    if (!commit_index) {
+        return makeResult(Status::STORAGE_ERROR,
+                          "Unable to read the Raft commit index");
+    }
+    if (snapshot_index > *commit_index) {
+        return makeResult(Status::REJECTED,
+                          "Checkpoint boundary is not committed");
+    }
+
+    std::optional<LogEntry> boundary_entry;
+    const auto installed_snapshot_index = raft_log.getSnapshotIndex();
+    const auto installed_snapshot_term = raft_log.getSnapshotTerm();
+    if (snapshot_index == installed_snapshot_index) {
+        if (snapshot_term != installed_snapshot_term) {
+            return makeResult(Status::REJECTED,
+                              "Checkpoint term does not match the installed Raft anchor");
+        }
+    } else if (snapshot_index > installed_snapshot_index) {
+        boundary_entry = raft_log.getEntry(snapshot_index);
+        if (!boundary_entry || boundary_entry->index != snapshot_index ||
+            boundary_entry->term != snapshot_term) {
+            return makeResult(Status::REJECTED,
+                              "Checkpoint boundary does not match a retained Raft entry");
+        }
+    } else {
+        return makeResult(Status::REJECTED,
+                          "Checkpoint boundary precedes the installed Raft anchor");
+    }
+
+    std::string command_digest;
+    const auto watermark_result = getAppliedWatermarkLocked(&command_digest);
+    if (!watermark_result.successful() || !watermark_result.watermark) {
+        return watermark_result;
+    }
+    const auto& watermark = *watermark_result.watermark;
+    if (watermark.index != snapshot_index || watermark.term != snapshot_term) {
+        return makeResult(Status::REJECTED,
+                          "DB watermark does not match the requested Raft boundary",
+                          watermark);
+    }
+    if (boundary_entry) {
+        try {
+            if (sha256Hex(boundary_entry->command) != command_digest) {
+                return makeResult(Status::REJECTED,
+                                  "DB watermark command digest does not match the Raft entry",
+                                  watermark);
+            }
+        } catch (const std::exception& error) {
+            return makeResult(Status::STORAGE_ERROR,
+                              "Unable to verify checkpoint command digest: " +
+                                  std::string(error.what()),
+                              watermark);
+        }
+    }
+
+    std::error_code filesystem_error;
+    const std::filesystem::path target_path(checkpoint_dir);
+    if (std::filesystem::exists(target_path, filesystem_error)) {
+        return makeResult(Status::REJECTED,
+                          "Checkpoint destination already exists",
+                          watermark);
+    }
+    if (filesystem_error) {
+        return makeResult(Status::STORAGE_ERROR,
+                          "Unable to inspect checkpoint destination: " +
+                              filesystem_error.message(),
+                          watermark);
+    }
+
+    filesystem_error.clear();
+    const auto database_path = std::filesystem::weakly_canonical(
+        storage_->getConfig().db_path, filesystem_error);
+    if (filesystem_error) {
+        return makeResult(Status::STORAGE_ERROR,
+                          "Unable to resolve live database path: " +
+                              filesystem_error.message(),
+                          watermark);
+    }
+    filesystem_error.clear();
+    const auto canonical_target = std::filesystem::weakly_canonical(
+        target_path, filesystem_error);
+    if (filesystem_error) {
+        return makeResult(Status::STORAGE_ERROR,
+                          "Unable to resolve checkpoint destination: " +
+                              filesystem_error.message(),
+                          watermark);
+    }
+
+    const auto is_within = [](const std::filesystem::path& base,
+                              const std::filesystem::path& candidate,
+                              std::error_code& error)
+        -> std::optional<bool> {
+        error.clear();
+        if (base.root_name() != candidate.root_name() ||
+            base.root_directory() != candidate.root_directory()) {
+            return false;
+        }
+        const auto relative = std::filesystem::relative(candidate, base, error);
+        if (error) {
+            return std::nullopt;
+        }
+        if (relative.empty()) {
+            return true;
+        }
+        const auto first = relative.begin();
+        return first == relative.end() || *first != "..";
+    };
+    const auto checkpoint_within_database =
+        is_within(database_path, canonical_target, filesystem_error);
+    if (!checkpoint_within_database) {
+        return makeResult(Status::STORAGE_ERROR,
+                          "Unable to compare checkpoint and database paths: " +
+                              filesystem_error.message(),
+                          watermark);
+    }
+    const auto database_within_checkpoint =
+        is_within(canonical_target, database_path, filesystem_error);
+    if (!database_within_checkpoint) {
+        return makeResult(Status::STORAGE_ERROR,
+                          "Unable to compare checkpoint and database paths: " +
+                              filesystem_error.message(),
+                          watermark);
+    }
+    if (*checkpoint_within_database || *database_within_checkpoint) {
+        return makeResult(Status::REJECTED,
+                          "Checkpoint destination overlaps the live database path",
+                          watermark);
+    }
+
+    if (!storage_->createCheckpoint(checkpoint_dir)) {
+        return makeResult(Status::STORAGE_ERROR,
+                          "RocksDB failed to create the requested checkpoint",
+                          watermark);
+    }
+    return makeResult(Status::READY, {}, watermark);
 }
 
 RaftDbStateMachine::TwoPhaseCommitReceiptReadResult

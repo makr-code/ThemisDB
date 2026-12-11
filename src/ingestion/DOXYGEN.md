@@ -2,38 +2,38 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-12-01
-Status: archived snapshot
+Last Updated: 2026-12-11
+Status: active
 AI_Used: true
-AI_Models: unknown
-AI_Contributor: GitHub Copilot
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot coding agent"
 Human_Review: false
-Human_Author: ThemisDB Team
+Human_Author: "ThemisDB Contributors"
+Source_Level: level1
+SOT_Domain: module-behavior
+Canonical_References: include/ingestion/; src/ingestion/; tests/ingestion/; benchmarks/ingestion/
+source: include/ingestion/; src/ingestion/; tests/ingestion/; benchmarks/ingestion/
+source_class: generated
+source_weight: 60
 
-> **Historical generated artifact:** this symbol inventory and its Windows
-> generation paths describe the Doxygen output produced on 2026-09-20. It was
-> not generally regenerated or revalidated for this documentation update;
-> the `IngestionSinkBundle::writeAll()` entry below was reconciled with the
-> current declaration. Do not otherwise use it as the current API/class/function
-> inventory; current declarations under `include/ingestion/` and
-> implementations/tests are authoritative.
->
 > Exact model backend not verifiable from final document text alone.
 
 ## Source
 - This file is generated from module-scoped Doxygen XML.
-- XML index: `C:\Projects\ThemisDB\.tmp\module_doxygen_global_e2e\ingestion\xml\index.xml`
-- Warnings log: `C:\Projects\ThemisDB\.tmp\module_doxygen_global_e2e\ingestion\doxygen-warnings.log`
+- XML index (relative to the artifact output root): `ingestion/xml/index.xml`
+- Warnings log (relative to the artifact output root): `ingestion/doxygen-warnings.log`
 
 ## Structure Metrics
-- C/C++ Files (scanned): 110
-- Compounds: 377
-- Classes/Structs: 210
-- Namespaces: 47
-- File Compounds: 110
+- C/C++ Files (scanned): 118
+- Compounds: 403
+- Classes/Structs: 226
+- Namespaces: 49
+- File Compounds: 118
 
 ## Namespaces
+- @053275026367156327313071342171356371255117054131
 - @057102000374021077060337061244104273127035171116
+- @073266053157053022334107205022213340374003162204
 - @106302043106256010054140157243057225360062344077
 - @205212375023141014205160355357163255126343175276
 - @210077011251070153372201252342263114266103363246
@@ -84,6 +84,7 @@ Human_Author: ThemisDB Team
 ## Types
 ### Classes
 - AllDimsFixture
+- CanaryDeploymentManagerTest
 - CheckpointTest
 - DeonticExtractionFixture
 - FSIngesterSchemaTest
@@ -96,6 +97,9 @@ Human_Author: ThemisDB Team
 - LegalLlmAdapterPhase1Test
 - LlmAdapterFixture
 - NullQualityObserver
+- RecordingDocWriter
+- RecordingGraphWriter
+- RecordingVectorWriter
 - RejectInvalidFalseTest
 - StubAvailableBackend
 - StubEmbeddingBackend
@@ -106,6 +110,7 @@ Human_Author: ThemisDB Team
 - themis::ingestion::BehoerdenMapper
 - themis::ingestion::BescheidExtractor
 - themis::ingestion::BoundedQueue
+- themis::ingestion::CanaryDeploymentManager
 - themis::ingestion::CdcConnector
 - themis::ingestion::CdcConnector::Impl
 - themis::ingestion::CheckpointStore
@@ -136,11 +141,13 @@ Human_Author: ThemisDB Team
 - themis::ingestion::IIngestionWorkerNode
 - themis::ingestion::ILeaderElection
 - themis::ingestion::IOAuthTokenManager
+- themis::ingestion::IPersistentVectorWriter
 - themis::ingestion::ISharedCheckpointStore
 - themis::ingestion::ISourceConnector
 - themis::ingestion::ITensorCoreBridge
 - themis::ingestion::ITensorDecompositionBackend
 - themis::ingestion::ITextGenerationBackend
+- themis::ingestion::ITextGenerationBackendAware
 - themis::ingestion::IVectorWriter
 - themis::ingestion::InMemoryDocWriter
 - themis::ingestion::InMemoryGraphWriter
@@ -171,6 +178,7 @@ Human_Author: ThemisDB Team
 - themis::ingestion::ObjectStorageConnector::Impl
 - themis::ingestion::RateLimiterPool
 - themis::ingestion::ReIngestionController
+- themis::ingestion::ReindexDecisionEngine
 - themis::ingestion::RelationBuilder
 - themis::ingestion::ResourceMonitor
 - themis::ingestion::S3Connector
@@ -216,12 +224,16 @@ Human_Author: ThemisDB Team
 - themis::ingestion::BescheidEntity
 - themis::ingestion::BinaryConverter
 - themis::ingestion::BoundedQueue::EnqueueResult
+- themis::ingestion::CanaryDeploymentManager::QueryRecord
+- themis::ingestion::CanaryMetrics
 - themis::ingestion::CdcConnector::CdcEvent
+- themis::ingestion::ChunkingMetadata
 - themis::ingestion::DeonticExtraction
 - themis::ingestion::DeonticObligation
 - themis::ingestion::DiagnosticIncident
 - themis::ingestion::DocumentValidationResult
 - themis::ingestion::DocumentValidationViolation
+- themis::ingestion::EmbeddingMetadata
 - themis::ingestion::EntityNormalizerConfig
 - themis::ingestion::EntityProvenance
 - themis::ingestion::EntityRelation
@@ -238,6 +250,7 @@ Human_Author: ThemisDB Team
 - themis::ingestion::GesetzHierarchy
 - themis::ingestion::GesetzNode
 - themis::ingestion::HttpResponse
+- themis::ingestion::IndexSchema
 - themis::ingestion::IngestionBuilder::Opts
 - themis::ingestion::IngestionCheckpoint
 - themis::ingestion::IngestionCoordinator::CoordinatorMetrics
@@ -246,6 +259,7 @@ Human_Author: ThemisDB Team
 - themis::ingestion::IngestionJudgeConfig
 - themis::ingestion::IngestionLineageRecord
 - themis::ingestion::IngestionManager::Impl::ByteWindowTracker
+- themis::ingestion::IngestionManager::Impl::FilesystemWorkflowPublication
 - themis::ingestion::IngestionMetrics
 - themis::ingestion::IngestionQualityReport
 - themis::ingestion::IngestionReport
@@ -275,6 +289,7 @@ Human_Author: ThemisDB Team
 - themis::ingestion::ReIngestionController::RunResult
 - themis::ingestion::ReferenceValidationReport
 - themis::ingestion::ReferenceValidationResult
+- themis::ingestion::ReindexDecision
 - themis::ingestion::RelationBuilderConfig
 - themis::ingestion::ResourceExhaustionAlert
 - themis::ingestion::RetryConfig
@@ -293,15 +308,17 @@ Human_Author: ThemisDB Team
 - themis::ingestion::TestItem
 - themis::ingestion::TextChunk
 - themis::ingestion::VectorRecord
+- themis::ingestion::VectorWriteContext
 - themis::ingestion::WorkStealingPool::WorkerDeque
 - themis::ingestion::WorkflowProfile
 
 ## Notes
 - This is a derived artifact. Do not manually edit semantic content.
-- Regenerate via scripts/generate_module_doxygen_xml.py --write-module-markdown.
+- Exact model backend is not verifiable from the generated document.
+- Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules ingestion --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 2008
+- Functions extracted: 2087
 
 ### AllDimsFixture
 
@@ -316,6 +333,13 @@ Human_Author: ThemisDB Team
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const benchmark::State &): n/a
+
+### CanaryDeploymentManagerTest
+
+#### `CanaryMetrics CreateBaselineMetrics()`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:23
+- Brief: n/a
+- Parameters: none
 
 ### CheckpointTest
 
@@ -463,6 +487,57 @@ Human_Author: ThemisDB Team
   - `attempt` (int): 1-based attempt counter.
   - `reasons` (const std::vector< std::string > &): Which dimension thresholds were not met.
 - Details: doc_id Document being re-ingested. attempt 1-based attempt counter. reasons Which dimension thresholds were not met.
+
+### RecordingDocWriter
+
+#### `RecordingDocWriter(bool fail=false)`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:146
+- Brief: n/a
+- Parameters:
+  - `fail` (bool): n/a
+
+#### `themis::Result< std::string > writeDocument(const BaseEntitySet &entity_set, const std::string &collection) override`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:148
+- Brief: Write Document.
+- Parameters:
+  - `entity_set` (const BaseEntitySet &): Input parameter.
+  - `collection` (const std::string &): Input parameter.
+- Return: Return value.
+- Details: entity_set Input parameter. collection Input parameter. Return value. Calls: lock(), std::to_string(), serializeEntitySet().
+
+### RecordingGraphWriter
+
+#### `RecordingGraphWriter(bool fail=false, std::string failure_message="injected graph failure")`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:102
+- Brief: n/a
+- Parameters:
+  - `fail` (bool): n/a
+  - `failure_message` (std::string): n/a
+
+#### `themis::Result< void > write(const BaseEntitySet &entity_set) override`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:107
+- Brief: Convenience method: write an entire BaseEntitySet.
+- Parameters:
+  - `entity_set` (const BaseEntitySet &): Input parameter.
+- Return: Return value.
+- Details: Write. Calls writeEntities() + writeRelations() in order. entity_set Input parameter. Return value. Calls: writeEntities(), writeRelations().
+
+### RecordingVectorWriter
+
+#### `RecordingVectorWriter(bool fail=false)`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:125
+- Brief: n/a
+- Parameters:
+  - `fail` (bool): n/a
+
+#### `themis::Result< void > writeVectors(const std::vector< VectorRecord > &records, const VectorWriteContext &context) override`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:127
+- Brief: Write Vectors.
+- Parameters:
+  - `records` (const std::vector< VectorRecord > &): Input parameter.
+  - `context` (const VectorWriteContext &): n/a
+- Return: Return value.
+- Details: records Input parameter. Return value. Calls: lock().
 
 ### RejectInvalidFalseTest
 
@@ -674,12 +749,19 @@ Human_Author: ThemisDB Team
 - Parameters:
   - `<unnamed>` (BM_DetectBinaryMimeType): n/a
 
-#### `BENCHMARK_F(DeonticExtractionFixture, BatchExtraction_Scaling)(benchmark`
+#### `BENCHMARK_DEFINE_F(DeonticExtractionFixture, BatchExtraction_Scaling)(benchmark`
 - Source: `benchmarks/ingestion/bench_ingestion_extraction.cpp`:135
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DeonticExtractionFixture): n/a
   - `<unnamed>` (BatchExtraction_Scaling): n/a
+
+#### `BENCHMARK_DEFINE_F(LlmAdapterFixture, ExtractorFn_Throughput)(benchmark`
+- Source: `benchmarks/ingestion/bench_ingestion_extraction.cpp`:225
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LlmAdapterFixture): n/a
+  - `<unnamed>` (ExtractorFn_Throughput): n/a
 
 #### `BENCHMARK_F(DeonticExtractionFixture, ExtractEntities_FullDocument)(benchmark`
 - Source: `benchmarks/ingestion/bench_ingestion_extraction.cpp`:174
@@ -723,13 +805,6 @@ Human_Author: ThemisDB Team
   - `<unnamed>` (LlmAdapterFixture): n/a
   - `<unnamed>` (BuildExtractor_Factory): n/a
 
-#### `BENCHMARK_F(LlmAdapterFixture, ExtractorFn_Throughput)(benchmark`
-- Source: `benchmarks/ingestion/bench_ingestion_extraction.cpp`:225
-- Brief: n/a
-- Parameters:
-  - `<unnamed>` (LlmAdapterFixture): n/a
-  - `<unnamed>` (ExtractorFn_Throughput): n/a
-
 #### `void BM_CheckpointStore(benchmark::State &state)`
 - Source: `benchmarks/ingestion/bench_ingestion_extraction.cpp`:277
 - Brief: n/a
@@ -755,7 +830,7 @@ Human_Author: ThemisDB Team
 ### bench_ingestion_kv.cpp
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/ingestion/bench_ingestion_kv.cpp`:105
+- Source: `benchmarks/ingestion/bench_ingestion_kv.cpp`:126
 - Brief: n/a
 - Parameters: none
 
@@ -912,226 +987,382 @@ Human_Author: ThemisDB Team
 - Brief: n/a
 - Parameters: none
 
+### test_canary_deployment_manager.cpp
+
+#### `TEST_F(CanaryDeploymentManagerTest, CANARY_01_StartPhaseAndRecordQueries)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:39
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (CANARY_01_StartPhaseAndRecordQueries): n/a
+- Details: TestCANARY-01: Start phase and record queries
+
+#### `TEST_F(CanaryDeploymentManagerTest, CANARY_02_QualityGatePasses)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:59
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (CANARY_02_QualityGatePasses): n/a
+- Details: TestCANARY-02: Quality gate passes for good metrics
+
+#### `TEST_F(CanaryDeploymentManagerTest, CANARY_03_QualityGateFailsRecallRegression)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:74
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (CANARY_03_QualityGateFailsRecallRegression): n/a
+- Details: TestCANARY-03: Quality gate fails for recall regression
+
+#### `TEST_F(CanaryDeploymentManagerTest, CANARY_04_CanProgressWhenReady)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:90
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (CANARY_04_CanProgressWhenReady): n/a
+- Details: TestCANARY-04: Can progress when ready
+
+#### `TEST_F(CanaryDeploymentManagerTest, CANARY_05_CannotProgressInsufficientQueries)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:111
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (CANARY_05_CannotProgressInsufficientQueries): n/a
+- Details: TestCANARY-05: Cannot progress with insufficient queries
+
+#### `TEST_F(CanaryDeploymentManagerTest, CANARY_06_ProgressionFailsQualityGate)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:126
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (CANARY_06_ProgressionFailsQualityGate): n/a
+- Details: TestCANARY-06: Progression fails when quality gate doesn't pass
+
+#### `TEST_F(CanaryDeploymentManagerTest, CANARY_07_RollbackSucceeds)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:142
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (CANARY_07_RollbackSucceeds): n/a
+- Details: TestCANARY-07: Rollback succeeds
+
+#### `TEST_F(CanaryDeploymentManagerTest, CANARY_08_TrafficPercentage)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:152
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (CANARY_08_TrafficPercentage): n/a
+- Details: TestCANARY-08: Traffic percentage for each phase
+
+#### `TEST_F(CanaryDeploymentManagerTest, CannotProgressFromProduction)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:227
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (CannotProgressFromProduction): n/a
+- Details: TestCannot progress from production phase
+
+#### `TEST_F(CanaryDeploymentManagerTest, MetricsAggregation)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:207
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (MetricsAggregation): n/a
+- Details: TestMetrics aggregation with mixed query results
+
+#### `TEST_F(CanaryDeploymentManagerTest, MinimumQueryCountPerPhase)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:263
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (MinimumQueryCountPerPhase): n/a
+- Details: TestMinimum query counts for phases
+
+#### `TEST_F(CanaryDeploymentManagerTest, PhaseHistoryTracking)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:241
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (PhaseHistoryTracking): n/a
+- Details: TestPhase history tracking
+
+#### `TEST_F(CanaryDeploymentManagerTest, QualityGateErrorRateIncrease)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:190
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (QualityGateErrorRateIncrease): n/a
+- Details: TestQuality gate with error rate increase
+
+#### `TEST_F(CanaryDeploymentManagerTest, QualityGateLatencyRegression)`
+- Source: `tests/ingestion/test_canary_deployment_manager.cpp`:174
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CanaryDeploymentManagerTest): n/a
+  - `<unnamed>` (QualityGateLatencyRegression): n/a
+- Details: TestQuality gate with latency regression
+
 ### test_ingestion_assembler_sinks.cpp
 
 #### `TEST(EntityNormalizer, EN01_ChunkEntity_CanonicalId)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:97
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:171
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EntityNormalizer): n/a
   - `<unnamed>` (EN01_ChunkEntity_CanonicalId): n/a
 
 #### `TEST(EntityNormalizer, EN02_LegalProvision_CanonicalId)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:109
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:183
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EntityNormalizer): n/a
   - `<unnamed>` (EN02_LegalProvision_CanonicalId): n/a
 
 #### `TEST(EntityNormalizer, EN03_Person_CanonicalId)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:126
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:200
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EntityNormalizer): n/a
   - `<unnamed>` (EN03_Person_CanonicalId): n/a
 
 #### `TEST(EntityNormalizer, EN04_Dedup_RemovesDuplicateById)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:136
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:210
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EntityNormalizer): n/a
   - `<unnamed>` (EN04_Dedup_RemovesDuplicateById): n/a
 
 #### `TEST(EntityNormalizer, EN05_Dedup_KeepsHigherConfidence)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:150
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:224
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EntityNormalizer): n/a
   - `<unnamed>` (EN05_Dedup_KeepsHigherConfidence): n/a
 
 #### `TEST(EntityNormalizer, EN06_MinConfidenceFilter)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:165
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:239
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EntityNormalizer): n/a
   - `<unnamed>` (EN06_MinConfidenceFilter): n/a
 
 #### `TEST(EntityNormalizer, EN07_SourceFileIdBackfilled)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:179
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:253
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EntityNormalizer): n/a
   - `<unnamed>` (EN07_SourceFileIdBackfilled): n/a
 
 #### `TEST(EntityNormalizer, EN08_Organization_CanonicalId)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:191
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:265
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (EntityNormalizer): n/a
   - `<unnamed>` (EN08_Organization_CanonicalId): n/a
 
 #### `TEST(InMemoryDocWriter, DW01_WriteDocument_ReturnsNonEmptyId)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:454
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:529
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryDocWriter): n/a
   - `<unnamed>` (DW01_WriteDocument_ReturnsNonEmptyId): n/a
 
 #### `TEST(InMemoryDocWriter, DW02_DocumentCount_Increments)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:462
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:537
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryDocWriter): n/a
   - `<unnamed>` (DW02_DocumentCount_Increments): n/a
 
 #### `TEST(InMemoryDocWriter, DW03_StoredDocument_ContainsSourceFileId)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:470
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:545
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryDocWriter): n/a
   - `<unnamed>` (DW03_StoredDocument_ContainsSourceFileId): n/a
 
 #### `TEST(InMemoryGraphWriter, GW01_WriteEntities_StoredById)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:345
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:419
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryGraphWriter): n/a
   - `<unnamed>` (GW01_WriteEntities_StoredById): n/a
 
 #### `TEST(InMemoryGraphWriter, GW02_WriteEntities_MergesPropertiesOnDuplicate)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:353
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:427
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryGraphWriter): n/a
   - `<unnamed>` (GW02_WriteEntities_MergesPropertiesOnDuplicate): n/a
 
 #### `TEST(InMemoryGraphWriter, GW03_WriteRelations_StoredEdges)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:367
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:441
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryGraphWriter): n/a
   - `<unnamed>` (GW03_WriteRelations_StoredEdges): n/a
 
 #### `TEST(InMemoryGraphWriter, GW04_NodeAndEdgeCount)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:375
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:449
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryGraphWriter): n/a
   - `<unnamed>` (GW04_NodeAndEdgeCount): n/a
 
 #### `TEST(InMemoryGraphWriter, GW05_WriteEntitySet_CallsBoth)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:387
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:461
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryGraphWriter): n/a
   - `<unnamed>` (GW05_WriteEntitySet_CallsBoth): n/a
 
 #### `TEST(InMemoryVectorWriter, VW01_WriteVectors_StoredByChunkId)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:415
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:489
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryVectorWriter): n/a
   - `<unnamed>` (VW01_WriteVectors_StoredByChunkId): n/a
 
 #### `TEST(InMemoryVectorWriter, VW02_Overwrite_DuplicateChunkId)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:421
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:495
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryVectorWriter): n/a
   - `<unnamed>` (VW02_Overwrite_DuplicateChunkId): n/a
 
 #### `TEST(InMemoryVectorWriter, VW03_VectorCount)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:431
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:505
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryVectorWriter): n/a
   - `<unnamed>` (VW03_VectorCount): n/a
 
 #### `TEST(InMemoryVectorWriter, VW04_FindByChunkId_NotFound_ReturnsNullptr)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:437
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:512
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryVectorWriter): n/a
   - `<unnamed>` (VW04_FindByChunkId_NotFound_ReturnsNullptr): n/a
 
 #### `TEST(InMemoryVectorWriter, VW05_FindByChunkId_Found_ReturnsRecord)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:442
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:517
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (InMemoryVectorWriter): n/a
   - `<unnamed>` (VW05_FindByChunkId_Found_ReturnsRecord): n/a
 
 #### `TEST(IngestionSinkBundle, SB01_WriteAll_CallsAllThreeSinks)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:483
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:558
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionSinkBundle): n/a
   - `<unnamed>` (SB01_WriteAll_CallsAllThreeSinks): n/a
 
 #### `TEST(IngestionSinkBundle, SB02_NullSink_Skipped_NoError)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:502
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:577
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionSinkBundle): n/a
   - `<unnamed>` (SB02_NullSink_Skipped_NoError): n/a
 
 #### `TEST(IngestionSinkBundle, SB03_EmptyChunks_NoVectorWrite)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:514
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:589
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionSinkBundle): n/a
   - `<unnamed>` (SB03_EmptyChunks_NoVectorWrite): n/a
 
+#### `TEST(IngestionSinkBundle, SB04_GraphFailure_StillWritesLaterSinks)`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:602
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionSinkBundle): n/a
+  - `<unnamed>` (SB04_GraphFailure_StillWritesLaterSinks): n/a
+
+#### `TEST(IngestionSinkBundle, SB05_VectorFailure_PreservesPriorAndWritesLaterSink)`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:626
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionSinkBundle): n/a
+  - `<unnamed>` (SB05_VectorFailure_PreservesPriorAndWritesLaterSink): n/a
+
+#### `TEST(IngestionSinkBundle, SB06_DocumentFailure_PreservesPriorWrites)`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:649
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionSinkBundle): n/a
+  - `<unnamed>` (SB06_DocumentFailure_PreservesPriorWrites): n/a
+
+#### `TEST(IngestionSinkBundle, SB07_MultipleFailures_AreAttemptedOnceAndAggregated)`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:672
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionSinkBundle): n/a
+  - `<unnamed>` (SB07_MultipleFailures_AreAttemptedOnceAndAggregated): n/a
+
+#### `TEST(IngestionSinkBundle, SB08_NoApplicableSink_FailsSafely)`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:692
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionSinkBundle): n/a
+  - `<unnamed>` (SB08_NoApplicableSink_FailsSafely): n/a
+
+#### `TEST(IngestionSinkBundle, SB09_AggregateFailureMessage_IsBounded)`
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:705
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionSinkBundle): n/a
+  - `<unnamed>` (SB09_AggregateFailureMessage_IsBounded): n/a
+
 #### `TEST(RelationBuilder, RB01_NormRefTarget_CITESEdge)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:205
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:279
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RelationBuilder): n/a
   - `<unnamed>` (RB01_NormRefTarget_CITESEdge): n/a
 
 #### `TEST(RelationBuilder, RB02_RelationHintAmends_AMENDSEdge)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:223
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:297
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RelationBuilder): n/a
   - `<unnamed>` (RB02_RelationHintAmends_AMENDSEdge): n/a
 
 #### `TEST(RelationBuilder, RB03_ParentSection_PARTOFEdge)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:240
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:314
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RelationBuilder): n/a
   - `<unnamed>` (RB03_ParentSection_PARTOFEdge): n/a
 
 #### `TEST(RelationBuilder, RB04_CoOccurrence_SameSection_Edges)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:266
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:340
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RelationBuilder): n/a
   - `<unnamed>` (RB04_CoOccurrence_SameSection_Edges): n/a
 
 #### `TEST(RelationBuilder, RB05_Idempotent_NoDuplicateEdges)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:301
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:375
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RelationBuilder): n/a
   - `<unnamed>` (RB05_Idempotent_NoDuplicateEdges): n/a
 
 #### `TEST(RelationBuilder, RB06_IssuedBy_LegalDecision_Authority)`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:315
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:389
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RelationBuilder): n/a
   - `<unnamed>` (RB06_IssuedBy_LegalDecision_Authority): n/a
 
 #### `ExtractionContext makeCtx(const std::string &file_id="sha256:test")`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:80
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:87
 - Brief: n/a
 - Parameters:
   - `file_id` (const std::string &): n/a
 
 #### `BaseEntity makeEntity(EntityType et, const std::string &text, double conf=1.0, const std::string &id="")`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:69
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:76
 - Brief: n/a
 - Parameters:
   - `et` (EntityType): n/a
@@ -1140,13 +1371,13 @@ Human_Author: ThemisDB Team
   - `id` (const std::string &): n/a
 
 #### `BaseEntitySet makeEntitySet(const std::string &file_id="sha256:test")`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:86
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:93
 - Brief: n/a
 - Parameters:
   - `file_id` (const std::string &): n/a
 
 #### `VectorRecord makeVecRec(const std::string &chunk_id, const std::string &file_id="f1")`
-- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:405
+- Source: `tests/ingestion/test_ingestion_assembler_sinks.cpp`:479
 - Brief: n/a
 - Parameters:
   - `chunk_id` (const std::string &): n/a
@@ -6367,6 +6598,88 @@ Human_Author: ThemisDB Team
   - `seed` (const std::string &): n/a
   - `opts` (std::unordered_map< std::string, std::string >): n/a
 
+### test_reindex_decision_engine.cpp
+
+#### `TEST(ReindexDecisionEngineTest, EmbeddingMetadataJsonRoundTrip)`
+- Source: `tests/ingestion/test_reindex_decision_engine.cpp`:235
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReindexDecisionEngineTest): n/a
+  - `<unnamed>` (EmbeddingMetadataJsonRoundTrip): n/a
+- Details: TestJSON serialization round-trip for EmbeddingMetadata
+
+#### `TEST(ReindexDecisionEngineTest, RINDEX_01_EmbeddingModelChange)`
+- Source: `tests/ingestion/test_reindex_decision_engine.cpp`:20
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReindexDecisionEngineTest): n/a
+  - `<unnamed>` (RINDEX_01_EmbeddingModelChange): n/a
+- Details: TestRINDEX-01: Embedding model ID change triggers reindex Example: Upgrade from all-minilm-l6-v2-0.9 to all-minilm-l6-v2-1.0
+
+#### `TEST(ReindexDecisionEngineTest, RINDEX_02_EmbeddingDimensionChange)`
+- Source: `tests/ingestion/test_reindex_decision_engine.cpp`:54
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReindexDecisionEngineTest): n/a
+  - `<unnamed>` (RINDEX_02_EmbeddingDimensionChange): n/a
+- Details: TestRINDEX-02: Embedding dimension change triggers reindex Example: Upgrade from 384-dim to 1024-dim model
+
+#### `TEST(ReindexDecisionEngineTest, RINDEX_03_ChunkingProfileChange)`
+- Source: `tests/ingestion/test_reindex_decision_engine.cpp`:85
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReindexDecisionEngineTest): n/a
+  - `<unnamed>` (RINDEX_03_ChunkingProfileChange): n/a
+- Details: TestRINDEX-03: Chunking profile change triggers reindex Example: Change from 256-byte chunks to 512-byte chunks
+
+#### `TEST(ReindexDecisionEngineTest, RINDEX_04_SchemaMajorVersionChange)`
+- Source: `tests/ingestion/test_reindex_decision_engine.cpp`:117
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReindexDecisionEngineTest): n/a
+  - `<unnamed>` (RINDEX_04_SchemaMajorVersionChange): n/a
+- Details: TestRINDEX-04: Index schema major version change triggers reindex Example: Upgrade from schema 1.x to 2.0 (hybrid BM25+HNSW)
+
+#### `TEST(ReindexDecisionEngineTest, RINDEX_05_NoChangeRequired)`
+- Source: `tests/ingestion/test_reindex_decision_engine.cpp`:148
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReindexDecisionEngineTest): n/a
+  - `<unnamed>` (RINDEX_05_NoChangeRequired): n/a
+- Details: TestRINDEX-05: No reindex needed when metadata unchanged
+
+#### `TEST(ReindexDecisionEngineTest, RINDEX_06_EmbeddingOnlyAPI)`
+- Source: `tests/ingestion/test_reindex_decision_engine.cpp`:175
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReindexDecisionEngineTest): n/a
+  - `<unnamed>` (RINDEX_06_EmbeddingOnlyAPI): n/a
+- Details: TestRINDEX-06: Simplified embedding-only API detects model change
+
+#### `TEST(ReindexDecisionEngineTest, RINDEX_07_ChunkingOnlyAPI)`
+- Source: `tests/ingestion/test_reindex_decision_engine.cpp`:195
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReindexDecisionEngineTest): n/a
+  - `<unnamed>` (RINDEX_07_ChunkingOnlyAPI): n/a
+- Details: TestRINDEX-07: Simplified chunking-only API detects profile change
+
+#### `TEST(ReindexDecisionEngineTest, RINDEX_08_SchemaOnlyAPI)`
+- Source: `tests/ingestion/test_reindex_decision_engine.cpp`:213
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReindexDecisionEngineTest): n/a
+  - `<unnamed>` (RINDEX_08_SchemaOnlyAPI): n/a
+- Details: TestRINDEX-08: Simplified schema-only API detects version change
+
+#### `TEST(ReindexDecisionEngineTest, SchemaMajorVersionExtraction)`
+- Source: `tests/ingestion/test_reindex_decision_engine.cpp`:255
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ReindexDecisionEngineTest): n/a
+  - `<unnamed>` (SchemaMajorVersionExtraction): n/a
+- Details: TestIndexSchema::major_version() correctly extracts version
+
 ### themis::bench::inrg
 
 #### `void BM_INRG01_SingleWriteThroughput(benchmark::State &state)`
@@ -6613,7 +6926,7 @@ Human_Author: ThemisDB Team
   - `c` (DeonticCategory): n/a
 
 #### `BinaryMimeType detectBinaryMimeType(const std::string &raw)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:41
+- Source: `src/ingestion/filesystem_ingester.cpp`:42
 - Brief: Detect the binary MIME type of a buffer via magic-byte inspection.
 - Parameters:
   - `raw` (const std::string &): Input parameter.
@@ -6653,7 +6966,7 @@ Human_Author: ThemisDB Team
 - Details: Is Backpressure Error. Backpressure errors indicate that the component cannot accept more work and should temporarily reduce input rate. code Error code to classify true if the error indicates backpressure code Input parameter. True when the operation succeeds. Implements isBackpressureError without additional internal calls.
 
 #### `bool isConverterSafe(const std::string &converter)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:77
+- Source: `src/ingestion/filesystem_ingester.cpp`:78
 - Brief: Check whether a converter program name/path is safe to use in a shell command.
 - Parameters:
   - `converter` (const std::string &): Input parameter.
@@ -6661,7 +6974,7 @@ Human_Author: ThemisDB Team
 - Details: ------------------------------------------------------------------------ Converter path safety validation (free function – implementation) ------------------------------------------------------------------------ Rejects any value that contains shell metacharacters (\|, ;, &, $, <, >, ` , !, newlines, or NUL) that could enable command injection through the popen() call used to invoke external converters. An empty string returns true because an empty converter path means conversion is disabled (the file is silently skipped without spawning any process). converter Converter name or path as stored in BinaryConverter true if safe to pass to popen(); false if dangerous characters found converter Input parameter. True when the operation succeeds. Calls: empty().
 
 #### `bool isPathTraversalSafe(const std::string &path)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:99
+- Source: `src/ingestion/filesystem_ingester.cpp`:100
 - Brief: Check whether a filesystem path is free of directory-traversal sequences.
 - Parameters:
   - `path` (const std::string &): Input parameter.
@@ -6704,6 +7017,14 @@ Human_Author: ThemisDB Team
 - Return: true if the error is transient
 - Details: Is Transient Error. Transient errors include network timeouts, temporary resource exhaustion, and temporary service unavailability. Retrying may succeed. code Error code to classify true if the error is transient code Input parameter. True when the operation succeeds. Implements isTransientError without additional internal calls.
 
+#### `bool isValidVectorWriteContext(const VectorWriteContext &context)`
+- Source: `src/ingestion/ingestion_sinks.cpp`:103
+- Brief: Validate the operation-level tenant and collection components.
+- Parameters:
+  - `context` (const VectorWriteContext &): Ownership context supplied by the ingestion host.
+- Return: True when both components satisfy the persisted TVOWN schema bounds.
+- Details: context Ownership context supplied by the ingestion host. True when both components satisfy the persisted TVOWN schema bounds. This validates structure only; it does not authenticate the caller.
+
 #### `RateLimitInfo parseRateLimitHeaders(const std::map< std::string, std::string > &response_headers)`
 - Source: `src/ingestion/adaptive_rate_limiter.cpp`:22
 - Brief: Parse rate limit information from HTTP response headers.
@@ -6713,7 +7034,7 @@ Human_Author: ThemisDB Team
 - Details: Attempts to parse common rate limit header formats: RateLimit-Limit, RateLimit-Remaining, RateLimit-Reset (standard) X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset (GitHub, etc.) Retry-After (standard; may be seconds or HTTP-date) response_headers Map of header name -> value pairs RateLimitInfo with is_rate_limited set based on headers found
 
 #### `std::unordered_map< std::string, std::string > sanitizeOptions(const std::unordered_map< std::string, std::string > &options)`
-- Source: `include/ingestion/ingestion_manager.h`:256
+- Source: `include/ingestion/ingestion_manager.h`:257
 - Brief: Return a copy of an options map with sensitive values redacted.
 - Parameters:
   - `options` (const std::unordered_map< std::string, std::string > &): Source options map (as stored in SourceConfig::options)
@@ -6996,7 +7317,7 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::BinaryConverter
 
 #### `BinaryConverter()=default`
-- Source: `include/ingestion/filesystem_ingester.h`:103
+- Source: `include/ingestion/filesystem_ingester.h`:105
 - Brief: n/a
 - Parameters: none
 
@@ -7016,24 +7337,24 @@ Human_Author: ThemisDB Team
 - Details: config Resource limit configuration
 
 #### `void clear()`
-- Source: `include/ingestion/bounded_queue.h`:396
+- Source: `include/ingestion/bounded_queue.h`:401
 - Brief: Clear all items from the queue.
 - Parameters: none
 
 #### `std::size_t currentMemoryBytes() const`
-- Source: `include/ingestion/bounded_queue.h`:388
+- Source: `include/ingestion/bounded_queue.h`:393
 - Brief: Get current memory usage in bytes.
 - Parameters: none
 
 #### `T dequeue()`
-- Source: `include/ingestion/bounded_queue.h`:327
+- Source: `include/ingestion/bounded_queue.h`:332
 - Brief: Dequeue an item (blocks indefinitely until available).
 - Parameters: none
 - Return: Item from the front of the queue
 - Details: Item from the front of the queue
 
 #### `std::optional< T > dequeueWithTimeout(std::chrono::milliseconds timeout)`
-- Source: `include/ingestion/bounded_queue.h`:308
+- Source: `include/ingestion/bounded_queue.h`:313
 - Brief: Dequeue an item with timeout.
 - Parameters:
   - `timeout` (std::chrono::milliseconds): Maximum time to wait
@@ -7041,7 +7362,7 @@ Human_Author: ThemisDB Team
 - Details: Blocks until an item is available or the timeout expires. timeout Maximum time to wait std::optional containing the item if available, std::nullopt on timeout
 
 #### `bool empty() const`
-- Source: `include/ingestion/bounded_queue.h`:380
+- Source: `include/ingestion/bounded_queue.h`:385
 - Brief: Check if queue is empty.
 - Parameters: none
 
@@ -7055,27 +7376,27 @@ Human_Author: ThemisDB Team
 - Details: item Item to enqueue allow_block If true, block until space is available (up to timeout). If false, return immediately on saturation. EnqueueResult describing success or failure
 
 #### `QueueResourceLimitConfig getConfig() const`
-- Source: `include/ingestion/bounded_queue.h`:409
+- Source: `include/ingestion/bounded_queue.h`:414
 - Brief: Get the resource limit configuration.
 - Parameters: none
 
 #### `QueueSaturationState getState() const`
-- Source: `include/ingestion/bounded_queue.h`:345
+- Source: `include/ingestion/bounded_queue.h`:350
 - Brief: Get current saturation state.
 - Parameters: none
 
 #### `QueueResourceStats getStats() const`
-- Source: `include/ingestion/bounded_queue.h`:337
+- Source: `include/ingestion/bounded_queue.h`:342
 - Brief: Get current queue and resource statistics.
 - Parameters: none
 
 #### `bool isSaturated() const`
-- Source: `include/ingestion/bounded_queue.h`:353
+- Source: `include/ingestion/bounded_queue.h`:358
 - Brief: Check if the queue is saturated.
 - Parameters: none
 
 #### `bool isWarningThresholdExceeded() const`
-- Source: `include/ingestion/bounded_queue.h`:362
+- Source: `include/ingestion/bounded_queue.h`:367
 - Brief: Check if saturation warning threshold is exceeded.
 - Parameters: none
 
@@ -7086,32 +7407,33 @@ Human_Author: ThemisDB Team
   - `<unnamed>` (const BoundedQueue &): n/a
 
 #### `void setConfig(const QueueResourceLimitConfig &new_config)`
-- Source: `include/ingestion/bounded_queue.h`:419
+- Source: `include/ingestion/bounded_queue.h`:424
 - Brief: Update the resource limit configuration.
 - Parameters:
   - `new_config` (const QueueResourceLimitConfig &): n/a
 - Details: Takes effect on the next enqueue operation.
 
 #### `std::size_t size() const`
-- Source: `include/ingestion/bounded_queue.h`:372
+- Source: `include/ingestion/bounded_queue.h`:377
 - Brief: Get current number of items in queue.
 - Parameters: none
 
 #### `std::optional< T > tryDequeue()`
-- Source: `include/ingestion/bounded_queue.h`:287
+- Source: `include/ingestion/bounded_queue.h`:292
 - Brief: Attempt to dequeue an item (non-blocking).
 - Parameters: none
 - Return: std::optional containing the item if available, std::nullopt otherwise
 - Details: std::optional containing the item if available, std::nullopt otherwise
 
-#### `void updateStats()`
-- Source: `include/ingestion/bounded_queue.h`:481
+#### `void updateStats(bool preserve_current_state=false)`
+- Source: `include/ingestion/bounded_queue.h`:486
 - Brief: Update current saturation state based on queue occupancy.
-- Parameters: none
+- Parameters:
+  - `preserve_current_state` (bool): n/a
 - Details: Called after enqueue or dequeue to recalculate the saturation state. Must be called while holding the lock.
 
 #### `EnqueueResult waitForSpace(std::unique_lock< std::mutex > &lock, T item, std::size_t item_size)`
-- Source: `include/ingestion/bounded_queue.h`:439
+- Source: `include/ingestion/bounded_queue.h`:444
 - Brief: Wait for space to become available in the queue.
 - Parameters:
   - `lock` (std::unique_lock< std::mutex > &): n/a
@@ -7124,6 +7446,159 @@ Human_Author: ThemisDB Team
 - Source: `include/ingestion/bounded_queue.h`:218
 - Brief: n/a
 - Parameters: none
+
+### themis::ingestion::CanaryDeploymentManager
+
+#### `bool CanProgressToNextPhase() const`
+- Source: `include/ingestion/canary_deployment_manager.h`:141
+- Brief: Check if ready to progress to next phase.
+- Parameters: none
+- Return: true if all progression criteria met
+- Details: Returns true if: Quality gate passed (metrics within tolerance) Minimum query count collected (e.g., 1000 queries) Phase duration completed (e.g., 1 hour per phase) true if all progression criteria met
+
+#### `CanaryDeploymentManager(const CanaryDeploymentManager &)=delete`
+- Source: `include/ingestion/canary_deployment_manager.h`:99
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const CanaryDeploymentManager &): n/a
+
+#### `CanaryDeploymentManager(uint32_t reindex_version, const std::string &index_path)`
+- Source: `include/ingestion/canary_deployment_manager.h`:94
+- Brief: Create a canary deployment manager.
+- Parameters:
+  - `reindex_version` (uint32_t): Version number being deployed (for tracking)
+  - `index_path` (const std::string &): Path to index being upgraded
+- Details: reindex_version Version number being deployed (for tracking) index_path Path to index being upgraded
+
+#### `bool CheckQualityGate()`
+- Source: `include/ingestion/canary_deployment_manager.h`:129
+- Brief: Check if phase metrics meet quality gates.
+- Parameters: none
+- Return: true if all metrics pass, false if regression detected
+- Details: true if all metrics pass, false if regression detected
+
+#### `CanaryMetrics ComputePhaseMetrics(const std::vector< QueryRecord > &records) const`
+- Source: `include/ingestion/canary_deployment_manager.h`:232
+- Brief: Compute aggregated metrics from query records.
+- Parameters:
+  - `records` (const std::vector< QueryRecord > &): Queries recorded for this phase
+- Return: Aggregated CanaryMetrics
+- Details: records Queries recorded for this phase Aggregated CanaryMetrics
+
+#### `void EmitOTLPEvent(const std::string &event_type, const std::string &details)`
+- Source: `include/ingestion/canary_deployment_manager.h`:207
+- Brief: Emit OTLP event for phase progression or rollback.
+- Parameters:
+  - `event_type` (const std::string &): Type of event (e.g., "canary_progress", "canary_rollback")
+  - `details` (const std::string &): Event details (JSON string)
+- Details: event_type Type of event (e.g., "canary_progress", "canary_rollback") details Event details (JSON string)
+
+#### `CanaryPhase GetCurrentPhase() const`
+- Source: `include/ingestion/canary_deployment_manager.h`:180
+- Brief: Get current phase.
+- Parameters: none
+- Return: Active canary phase
+- Details: Active canary phase
+
+#### `std::chrono::seconds GetMinPhaseDuration(CanaryPhase phase)`
+- Source: `include/ingestion/canary_deployment_manager.h`:174
+- Brief: Get the minimum required duration for a phase.
+- Parameters:
+  - `phase` (CanaryPhase): Target phase
+- Return: Minimum duration for the phase
+- Details: phase Target phase Minimum duration for the phase
+
+#### `size_t GetMinQueryCountForPhase(CanaryPhase phase)`
+- Source: `include/ingestion/canary_deployment_manager.h`:167
+- Brief: Get the minimum query count needed for a phase.
+- Parameters:
+  - `phase` (CanaryPhase): Target phase
+- Return: Required query volume for progression
+- Details: phase Target phase Required query volume for progression
+
+#### `std::vector< CanaryMetrics > GetPhaseHistory() const`
+- Source: `include/ingestion/canary_deployment_manager.h`:200
+- Brief: Get all phase metrics history.
+- Parameters: none
+- Return: Vector of CanaryMetrics for all completed phases
+- Details: Vector of CanaryMetrics for all completed phases
+
+#### `CanaryMetrics GetPhaseMetrics() const`
+- Source: `include/ingestion/canary_deployment_manager.h`:123
+- Brief: Get current phase metrics.
+- Parameters: none
+- Return: Aggregated metrics for current phase
+- Details: Aggregated metrics for current phase
+
+#### `std::chrono::system_clock::time_point GetPhaseStartTime() const`
+- Source: `include/ingestion/canary_deployment_manager.h`:186
+- Brief: Get phase start time.
+- Parameters: none
+- Return: Timestamp when current phase started
+- Details: Timestamp when current phase started
+
+#### `int GetTrafficPercentage() const`
+- Source: `include/ingestion/canary_deployment_manager.h`:194
+- Brief: Get traffic percentage for current phase.
+- Parameters: none
+- Return: Traffic allocation (5, 10, 25, 50, or 100)
+- Details: Traffic allocation (5, 10, 25, 50, or 100)
+
+#### `void ProgressToNextPhase()`
+- Source: `include/ingestion/canary_deployment_manager.h`:151
+- Brief: Progress to next phase.
+- Parameters: none
+- Throws:
+  - std::logic_error: if already at production phase or progression not ready
+- Details: Transitions from current phase to next (e.g., 5% → 10%). Updates traffic allocation and resets phase metrics. std::logic_error if already at production phase or progression not ready
+
+#### `void RecordQuery(const std::string &query_id, double latency_ms, bool success, double recall_at_10=0.0)`
+- Source: `include/ingestion/canary_deployment_manager.h`:116
+- Brief: Record a query execution result.
+- Parameters:
+  - `query_id` (const std::string &): Unique query identifier
+  - `latency_ms` (double): Query execution time in milliseconds
+  - `success` (bool): True if query succeeded, false if failed
+  - `recall_at_10` (double): Retrieved recall@10 for this query (if known)
+- Details: query_id Unique query identifier latency_ms Query execution time in milliseconds success True if query succeeded, false if failed recall_at_10 Retrieved recall@10 for this query (if known)
+
+#### `bool RollbackToPreviousVersion()`
+- Source: `include/ingestion/canary_deployment_manager.h`:160
+- Brief: Rollback to previous version.
+- Parameters: none
+- Return: true if rollback succeeded, false otherwise
+- Details: Restores previous index version and emits OTLP event. true if rollback succeeded, false otherwise
+
+#### `void StartPhase(CanaryPhase phase, const CanaryMetrics &baseline_metrics)`
+- Source: `include/ingestion/canary_deployment_manager.h`:107
+- Brief: Start a canary deployment phase.
+- Parameters:
+  - `phase` (CanaryPhase): Target phase (5%, 10%, 25%, 50%, or 100%)
+  - `baseline_metrics` (const CanaryMetrics &): Baseline metrics from previous phase (for comparison)
+- Details: phase Target phase (5%, 10%, 25%, 50%, or 100%) baseline_metrics Baseline metrics from previous phase (for comparison)
+
+#### `CanaryDeploymentManager & operator=(const CanaryDeploymentManager &)=delete`
+- Source: `include/ingestion/canary_deployment_manager.h`:100
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (const CanaryDeploymentManager &): n/a
+
+#### `~CanaryDeploymentManager()`
+- Source: `include/ingestion/canary_deployment_manager.h`:96
+- Brief: n/a
+- Parameters: none
+
+### themis::ingestion::CanaryMetrics
+
+#### `bool PassesQualityGate(const CanaryMetrics &baseline, double metric_tolerance_pp=2.0, double latency_tolerance_ms=100.0) const`
+- Source: `include/ingestion/canary_deployment_manager.h`:63
+- Brief: Check if metrics are within acceptable range.
+- Parameters:
+  - `baseline` (const CanaryMetrics &): Previous phase metrics
+  - `metric_tolerance_pp` (double): Tolerance in percentage points (default 2pp)
+  - `latency_tolerance_ms` (double): Tolerance for latency in ms (default 100ms)
+- Return: true if all metrics pass, false if regression detected
+- Details: baseline Previous phase metrics metric_tolerance_pp Tolerance in percentage points (default 2pp) latency_tolerance_ms Tolerance for latency in ms (default 100ms) true if all metrics pass, false if regression detected
 
 ### themis::ingestion::CdcConnector
 
@@ -7291,20 +7766,20 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::CheckpointStore
 
 #### `CheckpointStore(const std::string &checkpoint_dir)`
-- Source: `include/ingestion/ingestion_manager.h`:700
+- Source: `include/ingestion/ingestion_manager.h`:701
 - Brief: Construct a store rooted at the given directory.
 - Parameters:
   - `checkpoint_dir` (const std::string &): Directory where checkpoint files are persisted. The directory must already exist (this class does not create it).
 - Details: checkpoint_dir Directory where checkpoint files are persisted. The directory must already exist (this class does not create it).
 
 #### `std::string checkpointPath(const std::string &source_id) const`
-- Source: `include/ingestion/ingestion_manager.h`:728
+- Source: `include/ingestion/ingestion_manager.h`:729
 - Brief: n/a
 - Parameters:
   - `source_id` (const std::string &): n/a
 
 #### `bool clear(const std::string &source_id)`
-- Source: `include/ingestion/ingestion_manager.h`:720
+- Source: `include/ingestion/ingestion_manager.h`:721
 - Brief: Delete the checkpoint file for a source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -7312,13 +7787,13 @@ Human_Author: ThemisDB Team
 - Details: Clear. true if the file existed and was removed source_id Identifier of the source. True when the operation succeeds. Calls: lock(), std::filesystem::remove(), checkpointPath().
 
 #### `bool exists(const std::string &source_id) const`
-- Source: `include/ingestion/ingestion_manager.h`:725
+- Source: `include/ingestion/ingestion_manager.h`:726
 - Brief: Check whether a checkpoint exists for a source.
 - Parameters:
   - `source_id` (const std::string &): n/a
 
 #### `bool read(const std::string &source_id, IngestionCheckpoint &out) const`
-- Source: `include/ingestion/ingestion_manager.h`:714
+- Source: `include/ingestion/ingestion_manager.h`:715
 - Brief: Read the checkpoint for a source.
 - Parameters:
   - `source_id` (const std::string &): Source whose checkpoint to read
@@ -7327,22 +7802,39 @@ Human_Author: ThemisDB Team
 - Details: source_id Source whose checkpoint to read out Populated on success true if a checkpoint exists and was read successfully
 
 #### `bool write(const IngestionCheckpoint &cp)`
-- Source: `include/ingestion/ingestion_manager.h`:706
+- Source: `include/ingestion/ingestion_manager.h`:707
 - Brief: Write (or overwrite) a checkpoint to disk.
 - Parameters:
   - `cp` (const IngestionCheckpoint &): Input parameter.
 - Return: true on success
 - Details: Write. true on success cp Input parameter. True when the operation succeeds. Calls: lock(), f(), checkpointPath(), good().
 
+### themis::ingestion::ChunkingMetadata
+
+#### `ChunkingMetadata from_json(const nlohmann::json &j)`
+- Source: `include/ingestion/reindex_decision_engine.h`:78
+- Brief: Load from JSON.
+- Parameters:
+  - `j` (const nlohmann::json &): JSON object to parse.
+- Return: Deserialized ChunkingMetadata.
+- Details: j JSON object to parse. Deserialized ChunkingMetadata.
+
+#### `nlohmann::json to_json() const`
+- Source: `include/ingestion/reindex_decision_engine.h`:71
+- Brief: Convert to JSON.
+- Parameters: none
+- Return: JSON object with all ChunkingMetadata fields.
+- Details: JSON object with all ChunkingMetadata fields.
+
 ### themis::ingestion::ConnectorPluginRegistry
 
 #### `ConnectorPluginRegistry()=default`
-- Source: `include/ingestion/ingestion_manager.h`:1433
+- Source: `include/ingestion/ingestion_manager.h`:1466
 - Brief: n/a
 - Parameters: none
 
 #### `std::unique_ptr< ISourceConnector > create(const std::string &plugin_name) const`
-- Source: `include/ingestion/ingestion_manager.h`:1463
+- Source: `include/ingestion/ingestion_manager.h`:1496
 - Brief: Invoke the factory for plugin_name and return a new connector.
 - Parameters:
   - `plugin_name` (const std::string &): n/a
@@ -7350,18 +7842,18 @@ Human_Author: ThemisDB Team
 - Details: New connector instance, or nullptr if the name is not registered or the factory returns nullptr.
 
 #### `bool isRegistered(const std::string &plugin_name) const`
-- Source: `include/ingestion/ingestion_manager.h`:1455
+- Source: `include/ingestion/ingestion_manager.h`:1488
 - Brief: Check whether a factory is registered for plugin_name.
 - Parameters:
   - `plugin_name` (const std::string &): n/a
 
 #### `std::vector< std::string > listPlugins() const`
-- Source: `include/ingestion/ingestion_manager.h`:1468
+- Source: `include/ingestion/ingestion_manager.h`:1501
 - Brief: Return a sorted list of all registered plugin names.
 - Parameters: none
 
 #### `void registerFactory(const std::string &plugin_name, ConnectorFactory factory)`
-- Source: `include/ingestion/ingestion_manager.h`:1443
+- Source: `include/ingestion/ingestion_manager.h`:1476
 - Brief: Register a factory under the given plugin name.
 - Parameters:
   - `plugin_name` (const std::string &): Name of the plugin.
@@ -7369,7 +7861,7 @@ Human_Author: ThemisDB Team
 - Details: Register Factory. Re-registering an existing name silently replaces the previous factory. plugin_name Non-empty identifier for the plugin factory Zero-argument callable returning a new connector plugin_name Name of the plugin. factory Input parameter. Calls: lock(), std::move().
 
 #### `bool unregisterFactory(const std::string &plugin_name)`
-- Source: `include/ingestion/ingestion_manager.h`:1450
+- Source: `include/ingestion/ingestion_manager.h`:1483
 - Brief: Remove the factory registered under plugin_name.
 - Parameters:
   - `plugin_name` (const std::string &): Name of the plugin.
@@ -7803,7 +8295,7 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::DocumentStoreSinkAdapter
 
 #### `DocumentStoreSinkAdapter(std::shared_ptr< themis::document::IDocumentStore > store)`
-- Source: `include/ingestion/ingestion_sinks.h`:325
+- Source: `include/ingestion/ingestion_sinks.h`:389
 - Brief: Construct adapter around an existing IDocumentStore.
 - Parameters:
   - `store` (std::shared_ptr< themis::document::IDocumentStore >): Backing store (must not be nullptr).
@@ -7812,12 +8304,12 @@ Human_Author: ThemisDB Team
 - Details: store Backing store (must not be nullptr). std::invalid_argument when store is nullptr.
 
 #### `std::size_t documentCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:330
+- Source: `include/ingestion/ingestion_sinks.h`:394
 - Brief: Returns the number of documents written.
 - Parameters: none
 
 #### `nlohmann::json serialise(const BaseEntitySet &es)`
-- Source: `include/ingestion/ingestion_sinks.h`:341
+- Source: `include/ingestion/ingestion_sinks.h`:405
 - Brief: Serialise a BaseEntitySet to a JSON body for the document store.
 - Parameters:
   - `es` (const BaseEntitySet &): Input parameter.
@@ -7825,12 +8317,12 @@ Human_Author: ThemisDB Team
 - Details: Serialise. es Input parameter. Return value. Calls: nlohmann::json::array(), std::move(), push_back(), find(), end().
 
 #### `const themis::document::IDocumentStore & store() const`
-- Source: `include/ingestion/ingestion_sinks.h`:333
+- Source: `include/ingestion/ingestion_sinks.h`:397
 - Brief: Access the underlying store for inspection.
 - Parameters: none
 
 #### `Result< std::string > writeDocument(const BaseEntitySet &entity_set, const std::string &collection) override`
-- Source: `include/ingestion/ingestion_sinks.h`:328
+- Source: `include/ingestion/ingestion_sinks.h`:392
 - Brief: Write Document.
 - Parameters:
   - `entity_set` (const BaseEntitySet &): Input parameter.
@@ -7841,35 +8333,52 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::DocumentValidationResult
 
 #### `DocumentValidationResult()=default`
-- Source: `include/ingestion/ingestion_manager.h`:367
+- Source: `include/ingestion/ingestion_manager.h`:368
 - Brief: n/a
 - Parameters: none
 
 #### `void addViolation(const std::string &field, const std::string &message)`
-- Source: `include/ingestion/ingestion_manager.h`:370
+- Source: `include/ingestion/ingestion_manager.h`:371
 - Brief: Add a violation and mark the result invalid.
 - Parameters:
   - `field` (const std::string &): n/a
   - `message` (const std::string &): n/a
 
 #### `std::string summary() const`
-- Source: `include/ingestion/ingestion_manager.h`:376
+- Source: `include/ingestion/ingestion_manager.h`:377
 - Brief: Return all violation messages joined by "; ".
 - Parameters: none
 
 ### themis::ingestion::DocumentValidationViolation
 
 #### `DocumentValidationViolation()=default`
-- Source: `include/ingestion/ingestion_manager.h`:355
+- Source: `include/ingestion/ingestion_manager.h`:356
 - Brief: n/a
 - Parameters: none
 
 #### `DocumentValidationViolation(const std::string &f, const std::string &m)`
-- Source: `include/ingestion/ingestion_manager.h`:356
+- Source: `include/ingestion/ingestion_manager.h`:357
 - Brief: n/a
 - Parameters:
   - `f` (const std::string &): n/a
   - `m` (const std::string &): n/a
+
+### themis::ingestion::EmbeddingMetadata
+
+#### `EmbeddingMetadata from_json(const nlohmann::json &j)`
+- Source: `include/ingestion/reindex_decision_engine.h`:48
+- Brief: Load from JSON for RocksDB retrieval.
+- Parameters:
+  - `j` (const nlohmann::json &): JSON object to parse.
+- Return: Deserialized EmbeddingMetadata.
+- Details: j JSON object to parse. Deserialized EmbeddingMetadata.
+
+#### `nlohmann::json to_json() const`
+- Source: `include/ingestion/reindex_decision_engine.h`:41
+- Brief: Convert to JSON for RocksDB persistence.
+- Parameters: none
+- Return: JSON object with all EmbeddingMetadata fields.
+- Details: JSON object with all EmbeddingMetadata fields.
 
 ### themis::ingestion::EntityNormalizer
 
@@ -7997,7 +8506,7 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::FileFilter
 
 #### `FileFilter()=default`
-- Source: `include/ingestion/filesystem_ingester.h`:128
+- Source: `include/ingestion/filesystem_ingester.h`:130
 - Brief: n/a
 - Parameters: none
 
@@ -8032,25 +8541,25 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::FileSystemIngester
 
 #### `FileSystemIngester()`
-- Source: `include/ingestion/filesystem_ingester.h`:165
+- Source: `include/ingestion/filesystem_ingester.h`:180
 - Brief: Construct filesystem ingester.
 - Parameters: none
 
 #### `FileSystemIngester(const FileSystemIngester &)=delete`
-- Source: `include/ingestion/filesystem_ingester.h`:170
+- Source: `include/ingestion/filesystem_ingester.h`:185
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const FileSystemIngester &): n/a
 
 #### `size_t getDocumentCount() const override`
-- Source: `include/ingestion/filesystem_ingester.h`:195
+- Source: `include/ingestion/filesystem_ingester.h`:210
 - Brief: Get total number of documents matching filter.
 - Parameters: none
 - Return: Document count
 - Details: Document count
 
 #### `IngestionStats ingest(const std::string &target_collection, ProgressCallback progress_callback) override`
-- Source: `include/ingestion/filesystem_ingester.h`:203
+- Source: `include/ingestion/filesystem_ingester.h`:218
 - Brief: Ingest documents from filesystem.
 - Parameters:
   - `target_collection` (const std::string &): Input parameter.
@@ -8059,7 +8568,7 @@ Human_Author: ThemisDB Team
 - Details: Ingest. target_collection Target collection in ThemisDB progress_callback Optional progress callback Ingestion statistics target_collection Input parameter. progress_callback Input parameter. Return value. Implements ingest without additional internal calls.
 
 #### `bool initialize(const SourceConfig &config) override`
-- Source: `include/ingestion/filesystem_ingester.h`:183
+- Source: `include/ingestion/filesystem_ingester.h`:198
 - Brief: Initialize ingester with configuration.
 - Parameters:
   - `config` (const SourceConfig &): Input parameter.
@@ -8067,89 +8576,98 @@ Human_Author: ThemisDB Team
 - Details: Initialize. config Source configuration with: location: filesystem path (directory or file) options["format"]: file format (auto/pdf/docx/txt/html/xml/json) options["ocr_enabled"]: "true" to enable OCR options["ocr_language"]: Tesseract language codes options["recursive"]: "true" to scan subdirectories true if initialization successful config Input parameter. True when the operation succeeds. Implements initialize without additional internal calls.
 
 #### `bool isAvailable() const override`
-- Source: `include/ingestion/filesystem_ingester.h`:189
+- Source: `include/ingestion/filesystem_ingester.h`:204
 - Brief: Check if filesystem path is accessible.
 - Parameters: none
 - Return: true if path exists and is readable
 - Details: true if path exists and is readable
 
 #### `FileSystemIngester & operator=(const FileSystemIngester &)=delete`
-- Source: `include/ingestion/filesystem_ingester.h`:171
+- Source: `include/ingestion/filesystem_ingester.h`:186
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const FileSystemIngester &): n/a
 
 #### `void setBinaryConverter(const BinaryConverter &config)`
-- Source: `include/ingestion/filesystem_ingester.h`:239
+- Source: `include/ingestion/filesystem_ingester.h`:254
 - Brief: Set external binary-format converter paths.
 - Parameters:
   - `config` (const BinaryConverter &): Input parameter.
 - Details: Set Binary Converter. When configured, PDF and DOCX files are converted to plain text by spawning the specified command-line tools. An empty converter path disables conversion for that format and the file is silently skipped. config Converter paths and detection settings config Input parameter. Implements setBinaryConverter without additional internal calls.
 
 #### `void setDocumentValidator(DocumentValidatorFn validator) override`
-- Source: `include/ingestion/filesystem_ingester.h`:250
+- Source: `include/ingestion/filesystem_ingester.h`:265
 - Brief: Inject a per-document validator called before each write.
 - Parameters:
   - `validator` (DocumentValidatorFn): Input parameter.
 - Details: Set Document Validator. When set, the validator is called for every extracted document. Documents that fail validation are counted as failed (not processed). Pass an empty DocumentValidatorFn to remove a previously set validator. validator Validator callback; empty = disable validator Input parameter. Calls: std::move().
 
+#### `void setExtractedDocumentPublisher(ExtractedDocumentPublisher publisher)`
+- Source: `include/ingestion/filesystem_ingester.h`:278
+- Brief: Inject workflow-and-sink publication for extracted documents.
+- Parameters:
+  - `publisher` (ExtractedDocumentPublisher): Synchronous item publisher; empty disables publication.
+- Details: When configured, each non-empty extracted item is counted as processed only after the handler succeeds. Empty extraction and handler failure become per-file failures. An empty handler restores the connector's existing standalone counting behavior; manager-owned publication configuration must never use that mode. publisher Synchronous item publisher; empty disables publication.
+
 #### `void setFileFilter(const FileFilter &filter)`
-- Source: `include/ingestion/filesystem_ingester.h`:216
+- Source: `include/ingestion/filesystem_ingester.h`:231
 - Brief: Set file filter.
 - Parameters:
   - `filter` (const FileFilter &): Input parameter.
 - Details: Set File Filter. filter File filter settings filter Input parameter. Implements setFileFilter without additional internal calls.
 
 #### `void setFileFormat(FileFormat format)`
-- Source: `include/ingestion/filesystem_ingester.h`:222
+- Source: `include/ingestion/filesystem_ingester.h`:237
 - Brief: Set file format for processing.
 - Parameters:
   - `format` (FileFormat): Input parameter.
 - Details: Set File Format. format Target file format (AUTO = auto-detect) format Input parameter. Implements setFileFormat without additional internal calls.
 
 #### `void setMetadataExtraction(bool enabled)`
-- Source: `include/ingestion/filesystem_ingester.h`:228
+- Source: `include/ingestion/filesystem_ingester.h`:243
 - Brief: Enable/disable metadata extraction.
 - Parameters:
   - `enabled` (bool): Input parameter.
 - Details: Set Metadata Extraction. enabled Whether to extract file metadata (author, date, etc.) enabled Input parameter. Implements setMetadataExtraction without additional internal calls.
 
 #### `void setOCRConfig(const OCRConfig &config)`
-- Source: `include/ingestion/filesystem_ingester.h`:210
+- Source: `include/ingestion/filesystem_ingester.h`:225
 - Brief: Set OCR configuration.
 - Parameters:
   - `config` (const OCRConfig &): Input parameter.
 - Details: Set OCRConfig. config OCR settings config Input parameter. Implements setOCRConfig without additional internal calls.
 
 #### `~FileSystemIngester() override`
-- Source: `include/ingestion/filesystem_ingester.h`:167
+- Source: `include/ingestion/filesystem_ingester.h`:182
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::FileSystemIngester::Impl
 
 #### `Impl()`
-- Source: `src/ingestion/filesystem_ingester.cpp`:366
+- Source: `src/ingestion/filesystem_ingester.cpp`:367
 - Brief: n/a
 - Parameters: none
 
-#### `std::string extractTextFromFile(const fs::path &file_path)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:657
+#### `std::string extractTextFromFile(const fs::path &file_path, std::string &source_file_id, std::uint64_t &raw_size_bytes)`
+- Source: `src/ingestion/filesystem_ingester.cpp`:694
 - Brief: Helper: Extract text from file based on format/extension and MIME detection.
 - Parameters:
   - `file_path` (const fs::path &): Path to the file.
+  - `source_file_id` (std::string &): n/a
+  - `raw_size_bytes` (std::uint64_t &): n/a
 - Return: Return value.
 - Throws:
   - std::runtime_error: if an error occurs.
 - Details: file_path Path to the file. Return value. std::runtime_error if an error occurs. Calls: extension(), string(), std::tolower(), file(), std::strerror(), detectBinaryMimeType(), extractPdfWithConverter(), extractDocxWithConverter().
 
 #### `size_t getDocumentCount() const`
-- Source: `src/ingestion/filesystem_ingester.cpp`:447
+- Source: `src/ingestion/filesystem_ingester.cpp`:448
 - Brief: n/a
 - Parameters: none
 
 #### `IngestionStats ingest(const std::string &target_collection, ProgressCallback progress_callback)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:488
+- Source: `src/ingestion/filesystem_ingester.cpp`:489
 - Brief: Ingest.
 - Parameters:
   - `target_collection` (const std::string &): Input parameter.
@@ -8158,7 +8676,7 @@ Human_Author: ThemisDB Team
 - Details: target_collection Input parameter. progress_callback Input parameter. Return value. Calls: std::chrono::steady_clock::now(), fs::exists(), addError(), fs::canonical(), fs::is_regular_file(), parent_path(), fs::absolute(), matchesFilter().
 
 #### `bool initialize(const SourceConfig &config)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:379
+- Source: `src/ingestion/filesystem_ingester.cpp`:380
 - Brief: Initialize.
 - Parameters:
   - `config` (const SourceConfig &): Input parameter.
@@ -8166,60 +8684,67 @@ Human_Author: ThemisDB Team
 - Details: config Input parameter. True when the operation succeeds. Calls: isPathTraversalSafe(), find(), end(), fs::exists().
 
 #### `bool isAvailable() const`
-- Source: `src/ingestion/filesystem_ingester.cpp`:443
+- Source: `src/ingestion/filesystem_ingester.cpp`:444
 - Brief: n/a
 - Parameters: none
 
 #### `bool matchesFilter(const fs::path &file_path) const`
-- Source: `src/ingestion/filesystem_ingester.cpp`:784
+- Source: `src/ingestion/filesystem_ingester.cpp`:840
 - Brief: n/a
 - Parameters:
   - `file_path` (const fs::path &): n/a
 
 #### `void setBinaryConverter(const BinaryConverter &config)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:770
+- Source: `src/ingestion/filesystem_ingester.cpp`:817
 - Brief: Set Binary Converter.
 - Parameters:
   - `config` (const BinaryConverter &): Input parameter.
 - Details: config Input parameter. Implements setBinaryConverter without additional internal calls.
 
 #### `void setDocumentValidator(DocumentValidatorFn validator)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:779
+- Source: `src/ingestion/filesystem_ingester.cpp`:826
 - Brief: Set Document Validator.
 - Parameters:
   - `validator` (DocumentValidatorFn): Input parameter.
 - Details: validator Input parameter. Calls: std::move().
 
+#### `void setExtractedDocumentPublisher(FileSystemIngester::ExtractedDocumentPublisher publisher)`
+- Source: `src/ingestion/filesystem_ingester.cpp`:834
+- Brief: Set Extracted Document Publisher.
+- Parameters:
+  - `publisher` (FileSystemIngester::ExtractedDocumentPublisher): Synchronous workflow/sink callback.
+- Details: publisher Synchronous workflow/sink callback.
+
 #### `void setFileFilter(const FileFilter &filter)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:743
+- Source: `src/ingestion/filesystem_ingester.cpp`:790
 - Brief: Set File Filter.
 - Parameters:
   - `filter` (const FileFilter &): Input parameter.
 - Details: filter Input parameter. Implements setFileFilter without additional internal calls.
 
 #### `void setFileFormat(FileFormat format)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:752
+- Source: `src/ingestion/filesystem_ingester.cpp`:799
 - Brief: Set File Format.
 - Parameters:
   - `format` (FileFormat): Input parameter.
 - Details: format Input parameter. Implements setFileFormat without additional internal calls.
 
 #### `void setMetadataExtraction(bool enabled)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:761
+- Source: `src/ingestion/filesystem_ingester.cpp`:808
 - Brief: Set Metadata Extraction.
 - Parameters:
   - `enabled` (bool): Input parameter.
 - Details: enabled Input parameter. Implements setMetadataExtraction without additional internal calls.
 
 #### `void setOCRConfig(const OCRConfig &config)`
-- Source: `src/ingestion/filesystem_ingester.cpp`:734
+- Source: `src/ingestion/filesystem_ingester.cpp`:781
 - Brief: Set OCRConfig.
 - Parameters:
   - `config` (const OCRConfig &): Input parameter.
 - Details: config Input parameter. Implements setOCRConfig without additional internal calls.
 
 #### `~Impl()=default`
-- Source: `src/ingestion/filesystem_ingester.cpp`:371
+- Source: `src/ingestion/filesystem_ingester.cpp`:372
 - Brief: n/a
 - Parameters: none
 
@@ -8525,7 +9050,7 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::GraphStoreSinkAdapter
 
 #### `GraphStoreSinkAdapter(std::shared_ptr< themis::RocksDBWrapper > db, std::shared_ptr< themis::GraphIndexManager > graph_index, std::string node_key_prefix="ingestion:graph:node:")`
-- Source: `include/ingestion/ingestion_sinks.h`:352
+- Source: `include/ingestion/ingestion_sinks.h`:416
 - Brief: n/a
 - Parameters:
   - `db` (std::shared_ptr< themis::RocksDBWrapper >): n/a
@@ -8533,17 +9058,17 @@ Human_Author: ThemisDB Team
   - `node_key_prefix` (std::string): n/a
 
 #### `std::size_t edgeCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:359
+- Source: `include/ingestion/ingestion_sinks.h`:423
 - Brief: Returns the number of edges currently stored.
 - Parameters: none
 
 #### `std::size_t nodeCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:358
+- Source: `include/ingestion/ingestion_sinks.h`:422
 - Brief: Returns the number of nodes currently stored.
 - Parameters: none
 
 #### `Result< void > writeEntities(const std::vector< BaseEntity > &nodes) override`
-- Source: `include/ingestion/ingestion_sinks.h`:356
+- Source: `include/ingestion/ingestion_sinks.h`:420
 - Brief: Write Entities.
 - Parameters:
   - `nodes` (const std::vector< BaseEntity > &): Input parameter.
@@ -8551,7 +9076,7 @@ Human_Author: ThemisDB Team
 - Details: nodes Input parameter. Return value. Calls: lock(), toStorageNode(), put(), serialize(), tl::make_unexpected(), Error(), insert().
 
 #### `Result< void > writeRelations(const std::vector< EntityRelation > &edges) override`
-- Source: `include/ingestion/ingestion_sinks.h`:357
+- Source: `include/ingestion/ingestion_sinks.h`:421
 - Brief: Write Relations.
 - Parameters:
   - `edges` (const std::vector< EntityRelation > &): Input parameter.
@@ -8849,12 +9374,12 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::IDocWriter
 
 #### `std::size_t documentCount() const =0`
-- Source: `include/ingestion/ingestion_sinks.h`:162
+- Source: `include/ingestion/ingestion_sinks.h`:205
 - Brief: Returns the number of documents written.
 - Parameters: none
 
 #### `Result< std::string > writeDocument(const BaseEntitySet &entity_set, const std::string &collection="ingested")=0`
-- Source: `include/ingestion/ingestion_sinks.h`:156
+- Source: `include/ingestion/ingestion_sinks.h`:199
 - Brief: Store the entity set as a document.
 - Parameters:
   - `entity_set` (const BaseEntitySet &): Assembled entity set to persist.
@@ -8863,25 +9388,25 @@ Human_Author: ThemisDB Team
 - Details: entity_set Assembled entity set to persist. collection Target collection name in the document store. Assigned document ID on success, or an error.
 
 #### `~IDocWriter()=default`
-- Source: `include/ingestion/ingestion_sinks.h`:147
+- Source: `include/ingestion/ingestion_sinks.h`:190
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::IEmbeddingBackend
 
 #### `std::string description() const =0`
-- Source: `include/ingestion/inference_backend.h`:238
+- Source: `include/ingestion/inference_backend.h`:256
 - Brief: Human-readable backend description for logging.
 - Parameters: none
 - Details: Example: "multilingual-E5-base ONNX (768-d)"
 
 #### `int dimensions() const =0`
-- Source: `include/ingestion/inference_backend.h`:226
+- Source: `include/ingestion/inference_backend.h`:244
 - Brief: Number of dimensions in the embedding vector.
 - Parameters: none
 
 #### `std::vector< float > embed(const std::string &text)=0`
-- Source: `include/ingestion/inference_backend.h`:221
+- Source: `include/ingestion/inference_backend.h`:239
 - Brief: Compute a dense embedding for text.
 - Parameters:
   - `text` (const std::string &): Input text snippet (UTF-8).
@@ -8889,12 +9414,12 @@ Human_Author: ThemisDB Team
 - Details: text Input text snippet (UTF-8). Dense embedding vector of dimensions() floats. Returns an empty vector on error; callers should check isAvailable() before calling.
 
 #### `bool isAvailable() const =0`
-- Source: `include/ingestion/inference_backend.h`:231
+- Source: `include/ingestion/inference_backend.h`:249
 - Brief: Return true when the backend is ready for inference.
 - Parameters: none
 
 #### `~IEmbeddingBackend()=default`
-- Source: `include/ingestion/inference_backend.h`:211
+- Source: `include/ingestion/inference_backend.h`:229
 - Brief: n/a
 - Parameters: none
 
@@ -8958,17 +9483,17 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::IGraphWriter
 
 #### `std::size_t edgeCount() const =0`
-- Source: `include/ingestion/ingestion_sinks.h`:89
+- Source: `include/ingestion/ingestion_sinks.h`:90
 - Brief: Returns the number of edges currently stored.
 - Parameters: none
 
 #### `std::size_t nodeCount() const =0`
-- Source: `include/ingestion/ingestion_sinks.h`:84
+- Source: `include/ingestion/ingestion_sinks.h`:85
 - Brief: Returns the number of nodes currently stored.
 - Parameters: none
 
 #### `Result< void > write(const BaseEntitySet &entity_set)`
-- Source: `include/ingestion/ingestion_sinks.h`:79
+- Source: `include/ingestion/ingestion_sinks.h`:80
 - Brief: Convenience method: write an entire BaseEntitySet.
 - Parameters:
   - `entity_set` (const BaseEntitySet &): Input parameter.
@@ -8976,7 +9501,7 @@ Human_Author: ThemisDB Team
 - Details: Write. Calls writeEntities() + writeRelations() in order. entity_set Input parameter. Return value. Calls: writeEntities(), writeRelations().
 
 #### `Result< void > writeEntities(const std::vector< BaseEntity > &nodes)=0`
-- Source: `include/ingestion/ingestion_sinks.h`:61
+- Source: `include/ingestion/ingestion_sinks.h`:62
 - Brief: Upsert a batch of BaseEntity nodes.
 - Parameters:
   - `nodes` (const std::vector< BaseEntity > &): Entities to write as graph nodes.
@@ -8984,7 +9509,7 @@ Human_Author: ThemisDB Team
 - Details: Nodes are keyed by BaseEntity::id; an existing node with the same ID is updated with any new/changed properties. nodes Entities to write as graph nodes. Error on persistent I/O failure.
 
 #### `Result< void > writeRelations(const std::vector< EntityRelation > &edges)=0`
-- Source: `include/ingestion/ingestion_sinks.h`:72
+- Source: `include/ingestion/ingestion_sinks.h`:73
 - Brief: Upsert a batch of EntityRelation edges.
 - Parameters:
   - `edges` (const std::vector< EntityRelation > &): Relations to write as graph edges.
@@ -8992,7 +9517,7 @@ Human_Author: ThemisDB Team
 - Details: An edge is identified by (from_id, to_id, relation_type); duplicate edges with the same key are merged (properties updated). edges Relations to write as graph edges. Error on persistent I/O failure.
 
 #### `~IGraphWriter()=default`
-- Source: `include/ingestion/ingestion_sinks.h`:50
+- Source: `include/ingestion/ingestion_sinks.h`:51
 - Brief: n/a
 - Parameters: none
 
@@ -9149,6 +9674,13 @@ Human_Author: ThemisDB Team
 - Brief: n/a
 - Parameters: none
 
+### themis::ingestion::IPersistentVectorWriter
+
+#### `~IPersistentVectorWriter() override=default`
+- Source: `include/ingestion/ingestion_sinks.h`:173
+- Brief: n/a
+- Parameters: none
+
 ### themis::ingestion::ISharedCheckpointStore
 
 #### `bool clear(const std::string &source_id)=0`
@@ -9190,14 +9722,14 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::ISourceConnector
 
 #### `size_t getDocumentCount() const =0`
-- Source: `include/ingestion/ingestion_manager.h`:1374
+- Source: `include/ingestion/ingestion_manager.h`:1407
 - Brief: Get total number of documents available.
 - Parameters: none
 - Return: Document count (0 if unknown)
 - Details: Document count (0 if unknown)
 
 #### `IngestionStats ingest(const std::string &target_collection, ProgressCallback progress_callback)=0`
-- Source: `include/ingestion/ingestion_manager.h`:1382
+- Source: `include/ingestion/ingestion_manager.h`:1415
 - Brief: Ingest documents from source.
 - Parameters:
   - `target_collection` (const std::string &): Target collection name
@@ -9206,7 +9738,7 @@ Human_Author: ThemisDB Team
 - Details: target_collection Target collection name progress_callback Progress callback Ingestion statistics
 
 #### `bool initialize(const SourceConfig &config)=0`
-- Source: `include/ingestion/ingestion_manager.h`:1362
+- Source: `include/ingestion/ingestion_manager.h`:1395
 - Brief: Initialize the connector.
 - Parameters:
   - `config` (const SourceConfig &): Source configuration
@@ -9214,28 +9746,28 @@ Human_Author: ThemisDB Team
 - Details: config Source configuration true if initialization successful
 
 #### `bool isAvailable() const =0`
-- Source: `include/ingestion/ingestion_manager.h`:1368
+- Source: `include/ingestion/ingestion_manager.h`:1401
 - Brief: Check if source is available.
 - Parameters: none
 - Return: true if source can be accessed
 - Details: true if source can be accessed
 
 #### `void setDocumentValidator(DocumentValidatorFn validator)`
-- Source: `include/ingestion/ingestion_manager.h`:1399
+- Source: `include/ingestion/ingestion_manager.h`:1432
 - Brief: Inject a per-document validator that is called before writing.
 - Parameters:
   - `validator` (DocumentValidatorFn): Callback to invoke per document; empty fn = disable
 - Details: When set, the connector calls validator(content) for each document before counting it as processed. If the result is invalid and the source's SchemaConfig::reject_invalid flag is true, the document is counted as failed instead of processed. The default implementation is a no-op (validators are opt-in per connector). Concrete connectors that support field-level document validation should override this method. validator Callback to invoke per document; empty fn = disable
 
 #### `~ISourceConnector()=default`
-- Source: `include/ingestion/ingestion_manager.h`:1355
+- Source: `include/ingestion/ingestion_manager.h`:1388
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::ITensorCoreBridge
 
 #### `Result< void > write(const TensorCoreRecord &record, const std::string &tenant_id)=0`
-- Source: `include/ingestion/ingestion_sinks.h`:428
+- Source: `include/ingestion/ingestion_sinks.h`:521
 - Brief: Persist one Tensor-Train core record.
 - Parameters:
   - `record` (const TensorCoreRecord &): Pre-computed TensorCoreRecord from the decompose step.
@@ -9244,19 +9776,19 @@ Human_Author: ThemisDB Team
 - Details: record Pre-computed TensorCoreRecord from the decompose step. tenant_id Tenant scope for isolation (validated: non-empty, no '/'). Error on invalid input or I/O failure.
 
 #### `std::size_t writeCount() const =0`
-- Source: `include/ingestion/ingestion_sinks.h`:434
+- Source: `include/ingestion/ingestion_sinks.h`:527
 - Brief: Number of records successfully written since construction.
 - Parameters: none
 
 #### `~ITensorCoreBridge()=default`
-- Source: `include/ingestion/ingestion_sinks.h`:419
+- Source: `include/ingestion/ingestion_sinks.h`:512
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::ITensorDecompositionBackend
 
 #### `TensorCoreRecord decompose(const std::vector< float > &embedding, const std::string &chunk_id, const std::string &source_file_id, double epsilon=0.01, std::size_t max_rank=0)=0`
-- Source: `include/ingestion/inference_backend.h`:412
+- Source: `include/ingestion/inference_backend.h`:430
 - Brief: Decompose a dense embedding vector into TT-format.
 - Parameters:
   - `embedding` (const std::vector< float > &): Dense float32 embedding from a prior chunk_embed step.
@@ -9268,18 +9800,18 @@ Human_Author: ThemisDB Team
 - Details: embedding Dense float32 embedding from a prior chunk_embed step. chunk_id Identifier linking result to the originating chunk. source_file_id SHA-256 digest of the originating file. epsilon Relative reconstruction error tolerance ε ∈ (0, 1]. Passed directly to TensorTrainDecomposer. max_rank Hard bond-dimension cap (0 = no cap). Populated TensorCoreRecord. On error, returns a record with empty serialized_train so callers can degrade gracefully.
 
 #### `std::string description() const =0`
-- Source: `include/ingestion/inference_backend.h`:443
+- Source: `include/ingestion/inference_backend.h`:461
 - Brief: Human-readable description of the backend for logging.
 - Parameters: none
 - Details: Example: "TensorIngestionBridge → TensorTrainDecomposer (ε=0.01)"
 
 #### `bool isAvailable() const =0`
-- Source: `include/ingestion/inference_backend.h`:436
+- Source: `include/ingestion/inference_backend.h`:454
 - Brief: Return true when the backend is configured and operational.
 - Parameters: none
 
 #### `bool shouldDecompose(const std::vector< float > &embedding, double min_kappa=1.3) const =0`
-- Source: `include/ingestion/inference_backend.h`:429
+- Source: `include/ingestion/inference_backend.h`:447
 - Brief: κ-gate: estimate whether decomposition is worthwhile.
 - Parameters:
   - `embedding` (const std::vector< float > &): The dense vector to probe.
@@ -9287,20 +9819,20 @@ Human_Author: ThemisDB Team
 - Details: Returns true when the pilot compressibility estimate κ ≥ min_kappa. Implementations are permitted to use a randomised approximation. embedding The dense vector to probe. min_kappa Minimum compression ratio to justify decomposition. Default: 1.3 (boundary from TT boundary analysis).
 
 #### `~ITensorDecompositionBackend()=default`
-- Source: `include/ingestion/inference_backend.h`:398
+- Source: `include/ingestion/inference_backend.h`:416
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::ITextGenerationBackend
 
 #### `std::string description() const =0`
-- Source: `include/ingestion/inference_backend.h`:96
+- Source: `include/ingestion/inference_backend.h`:97
 - Brief: Human-readable description of the backend for logging.
 - Parameters: none
 - Details: Example: "llama.cpp/mistral-7b-Q4_K_M + legal-lora-v2"
 
 #### `std::string generate(const std::string &prompt, int max_tokens=512, double temperature=0.1, const std::string &lora_adapter="")=0`
-- Source: `include/ingestion/inference_backend.h`:77
+- Source: `include/ingestion/inference_backend.h`:78
 - Brief: Generate text from a prompt.
 - Parameters:
   - `prompt` (const std::string &): The full prompt string (already assembled by caller).
@@ -9311,64 +9843,81 @@ Human_Author: ThemisDB Team
 - Details: prompt The full prompt string (already assembled by caller). max_tokens Maximum number of tokens to generate. temperature Sampling temperature (lower = more deterministic). lora_adapter Optional LoRA adapter identifier / path. Empty string means no adapter. Generated text. On unrecoverable error, implementations SHOULD return an empty string rather than throwing, so the ingestion pipeline can degrade gracefully. Exceptions are caught and wrapped by LegalLlmAdapter.
 
 #### `bool isAvailable() const =0`
-- Source: `include/ingestion/inference_backend.h`:89
+- Source: `include/ingestion/inference_backend.h`:90
 - Brief: Check whether a real backend is available at this moment.
 - Parameters: none
 - Details: Returns true when the underlying backend is configured and ready for inference (e.g. model loaded, GPU memory available). Returns false during warm-up or when the model has not been configured.
 
 #### `~ITextGenerationBackend()=default`
-- Source: `include/ingestion/inference_backend.h`:62
+- Source: `include/ingestion/inference_backend.h`:63
+- Brief: n/a
+- Parameters: none
+
+### themis::ingestion::ITextGenerationBackendAware
+
+#### `void setTextGenerationBackend(std::shared_ptr< ITextGenerationBackend > backend)=0`
+- Source: `include/ingestion/inference_backend.h`:113
+- Brief: Replace the backend used by future step executions.
+- Parameters:
+  - `backend` (std::shared_ptr< ITextGenerationBackend >): n/a
+
+#### `~ITextGenerationBackendAware()=default`
+- Source: `include/ingestion/inference_backend.h`:110
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::IVectorWriter
 
 #### `const VectorRecord * findByChunkId(const std::string &chunk_id) const =0`
-- Source: `include/ingestion/ingestion_sinks.h`:130
+- Source: `include/ingestion/ingestion_sinks.h`:161
 - Brief: Retrieve a stored vector record by chunk_id.
 - Parameters:
   - `chunk_id` (const std::string &): n/a
 - Details: Returns nullptr when not found.
 
 #### `std::size_t vectorCount() const =0`
-- Source: `include/ingestion/ingestion_sinks.h`:123
+- Source: `include/ingestion/ingestion_sinks.h`:154
 - Brief: Returns the number of vectors currently indexed.
 - Parameters: none
+- Throws:
+  - std::runtime_error: if the backing vector cache is inconsistent.
+- Details: std::runtime_error if the backing vector cache is inconsistent.
 
-#### `Result< void > writeVectors(const std::vector< VectorRecord > &records)=0`
-- Source: `include/ingestion/ingestion_sinks.h`:118
+#### `Result< void > writeVectors(const std::vector< VectorRecord > &records, const VectorWriteContext &context)=0`
+- Source: `include/ingestion/ingestion_sinks.h`:146
 - Brief: Insert or update a batch of VectorRecord entries.
 - Parameters:
   - `records` (const std::vector< VectorRecord > &): Vector records to upsert.
+  - `context` (const VectorWriteContext &): Authoritative tenant and target collection for this operation; never inferred from record fields.
 - Return: Error on capacity overflow or I/O failure.
-- Details: Records are keyed by VectorRecord::chunk_id; an existing record is replaced when a new record with the same key is written. records Vector records to upsert. Error on capacity overflow or I/O failure.
+- Details: Records are keyed by VectorRecord::chunk_id; an existing record is replaced when a new record with the same key is written. Persistent implementations must persist the validated tenant/collection/logical-PK ownership value in the same entity as the vector. records Vector records to upsert. context Authoritative tenant and target collection for this operation; never inferred from record fields. Error on capacity overflow or I/O failure.
 
 #### `~IVectorWriter()=default`
-- Source: `include/ingestion/ingestion_sinks.h`:107
+- Source: `include/ingestion/ingestion_sinks.h`:131
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::InMemoryDocWriter
 
 #### `void clear()`
-- Source: `include/ingestion/ingestion_sinks.h`:269
+- Source: `include/ingestion/ingestion_sinks.h`:313
 - Brief: Clear all stored data.
 - Parameters: none
 - Details: Clear. Calls: lock().
 
 #### `std::size_t documentCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:263
+- Source: `include/ingestion/ingestion_sinks.h`:307
 - Brief: Returns the number of documents written.
 - Parameters: none
 
 #### `std::string getDocument(const std::string &doc_id) const`
-- Source: `include/ingestion/ingestion_sinks.h`:266
+- Source: `include/ingestion/ingestion_sinks.h`:310
 - Brief: Return stored JSON for a given document ID (empty string if not found).
 - Parameters:
   - `doc_id` (const std::string &): n/a
 
 #### `Result< std::string > writeDocument(const BaseEntitySet &entity_set, const std::string &collection) override`
-- Source: `include/ingestion/ingestion_sinks.h`:261
+- Source: `include/ingestion/ingestion_sinks.h`:305
 - Brief: Write Document.
 - Parameters:
   - `entity_set` (const BaseEntitySet &): Input parameter.
@@ -9379,33 +9928,33 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::InMemoryGraphWriter
 
 #### `void clear()`
-- Source: `include/ingestion/ingestion_sinks.h`:196
+- Source: `include/ingestion/ingestion_sinks.h`:239
 - Brief: Clear all stored data.
 - Parameters: none
 - Details: Clear. Calls: lock().
 
 #### `std::size_t edgeCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:189
+- Source: `include/ingestion/ingestion_sinks.h`:232
 - Brief: Returns the number of edges currently stored.
 - Parameters: none
 
 #### `const std::vector< EntityRelation > & edges() const`
-- Source: `include/ingestion/ingestion_sinks.h`:193
+- Source: `include/ingestion/ingestion_sinks.h`:236
 - Brief: n/a
 - Parameters: none
 
 #### `std::size_t nodeCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:188
+- Source: `include/ingestion/ingestion_sinks.h`:231
 - Brief: Returns the number of nodes currently stored.
 - Parameters: none
 
 #### `const std::unordered_map< std::string, BaseEntity > & nodes() const`
-- Source: `include/ingestion/ingestion_sinks.h`:192
+- Source: `include/ingestion/ingestion_sinks.h`:235
 - Brief: Direct read access for test assertions.
 - Parameters: none
 
 #### `Result< void > writeEntities(const std::vector< BaseEntity > &nodes) override`
-- Source: `include/ingestion/ingestion_sinks.h`:186
+- Source: `include/ingestion/ingestion_sinks.h`:229
 - Brief: Write Entities.
 - Parameters:
   - `nodes` (const std::vector< BaseEntity > &): Input parameter.
@@ -9413,7 +9962,7 @@ Human_Author: ThemisDB Team
 - Details: nodes Input parameter. Return value. Calls: lock(), find(), end(), emplace(), empty().
 
 #### `Result< void > writeRelations(const std::vector< EntityRelation > &edges) override`
-- Source: `include/ingestion/ingestion_sinks.h`:187
+- Source: `include/ingestion/ingestion_sinks.h`:230
 - Brief: Write Relations.
 - Parameters:
   - `edges` (const std::vector< EntityRelation > &): Input parameter.
@@ -9463,20 +10012,20 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::InMemoryTensorCoreBridge
 
 #### `void clear()`
-- Source: `include/ingestion/ingestion_sinks.h`:470
+- Source: `include/ingestion/ingestion_sinks.h`:563
 - Brief: Remove all records (for test cleanup).
 - Parameters: none
 - Details: Clear. Calls: lk().
 
 #### `const TensorCoreRecord * find(const std::string &tenant_id, const std::string &chunk_id) const`
-- Source: `include/ingestion/ingestion_sinks.h`:466
+- Source: `include/ingestion/ingestion_sinks.h`:559
 - Brief: Retrieve a record by tenant_id + chunk_id (returns nullptr if absent).
 - Parameters:
   - `tenant_id` (const std::string &): n/a
   - `chunk_id` (const std::string &): n/a
 
 #### `std::string makeKey(const std::string &tenant_id, const std::string &chunk_id)`
-- Source: `include/ingestion/ingestion_sinks.h`:477
+- Source: `include/ingestion/ingestion_sinks.h`:570
 - Brief: Make Key.
 - Parameters:
   - `tenant_id` (const std::string &): Identifier of the tenant.
@@ -9485,12 +10034,12 @@ Human_Author: ThemisDB Team
 - Details: tenant_id Identifier of the tenant. chunk_id Identifier of the chunk. Return value. Implements makeKey without additional internal calls.
 
 #### `const std::unordered_map< std::string, TensorCoreRecord > & records() const`
-- Source: `include/ingestion/ingestion_sinks.h`:463
+- Source: `include/ingestion/ingestion_sinks.h`:556
 - Brief: Return all stored records (keyed by <tenant>:<chunk_id>).
 - Parameters: none
 
 #### `Result< void > write(const TensorCoreRecord &record, const std::string &tenant_id) override`
-- Source: `include/ingestion/ingestion_sinks.h`:457
+- Source: `include/ingestion/ingestion_sinks.h`:550
 - Brief: Write.
 - Parameters:
   - `record` (const TensorCoreRecord &): Input parameter.
@@ -9499,40 +10048,44 @@ Human_Author: ThemisDB Team
 - Details: record Input parameter. tenant_id Identifier of the tenant. Return value. Calls: empty(), ErrVoid(), find(), std::any_of(), begin(), end(), lk(), makeKey().
 
 #### `std::size_t writeCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:460
+- Source: `include/ingestion/ingestion_sinks.h`:553
 - Brief: Number of records successfully written since construction.
 - Parameters: none
 
 ### themis::ingestion::InMemoryVectorWriter
 
 #### `void clear()`
-- Source: `include/ingestion/ingestion_sinks.h`:232
+- Source: `include/ingestion/ingestion_sinks.h`:276
 - Brief: Clear all stored data.
 - Parameters: none
 - Details: Clear. Calls: lock().
 
 #### `const VectorRecord * findByChunkId(const std::string &chunk_id) const override`
-- Source: `include/ingestion/ingestion_sinks.h`:224
+- Source: `include/ingestion/ingestion_sinks.h`:268
 - Brief: Retrieve a stored vector record by chunk_id.
 - Parameters:
   - `chunk_id` (const std::string &): n/a
 - Details: Returns nullptr when not found.
 
 #### `const std::unordered_map< std::string, VectorRecord > & records() const`
-- Source: `include/ingestion/ingestion_sinks.h`:227
+- Source: `include/ingestion/ingestion_sinks.h`:271
 - Brief: Direct read access for test assertions.
 - Parameters: none
 
 #### `std::size_t vectorCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:223
+- Source: `include/ingestion/ingestion_sinks.h`:267
 - Brief: Returns the number of vectors currently indexed.
 - Parameters: none
+- Throws:
+  - std::runtime_error: if the backing vector cache is inconsistent.
+- Details: std::runtime_error if the backing vector cache is inconsistent.
 
-#### `Result< void > writeVectors(const std::vector< VectorRecord > &records) override`
-- Source: `include/ingestion/ingestion_sinks.h`:222
+#### `Result< void > writeVectors(const std::vector< VectorRecord > &records, const VectorWriteContext &context) override`
+- Source: `include/ingestion/ingestion_sinks.h`:265
 - Brief: Write Vectors.
 - Parameters:
   - `records` (const std::vector< VectorRecord > &): Input parameter.
+  - `context` (const VectorWriteContext &): n/a
 - Return: Return value.
 - Details: records Input parameter. Return value. Calls: lock().
 
@@ -9589,23 +10142,47 @@ Human_Author: ThemisDB Team
 - Brief: Return this node's unique identifier.
 - Parameters: none
 
+### themis::ingestion::IndexSchema
+
+#### `IndexSchema from_json(const nlohmann::json &j)`
+- Source: `include/ingestion/reindex_decision_engine.h`:122
+- Brief: Load from JSON.
+- Parameters:
+  - `j` (const nlohmann::json &): JSON object to parse.
+- Return: Deserialized IndexSchema.
+- Details: j JSON object to parse. Deserialized IndexSchema.
+
+#### `int major_version() const`
+- Source: `include/ingestion/reindex_decision_engine.h`:109
+- Brief: Extract major version (e.g., "2.0" -> 2).
+- Parameters: none
+- Return: Major version component
+- Details: Major version component
+
+#### `nlohmann::json to_json() const`
+- Source: `include/ingestion/reindex_decision_engine.h`:115
+- Brief: Convert to JSON.
+- Parameters: none
+- Return: JSON object with all IndexSchema fields.
+- Details: JSON object with all IndexSchema fields.
+
 ### themis::ingestion::IngestionAdminApi
 
 #### `IngestionAdminApi(IngestionManager &manager)`
-- Source: `include/ingestion/ingestion_manager.h`:1933
+- Source: `include/ingestion/ingestion_manager.h`:1966
 - Brief: Construct admin API around an existing IngestionManager.
 - Parameters:
   - `manager` (IngestionManager &): Reference to the manager to control (must outlive this object)
 - Details: manager Reference to the manager to control (must outlive this object)
 
 #### `IngestionAdminApi(const IngestionAdminApi &)=delete`
-- Source: `include/ingestion/ingestion_manager.h`:1937
+- Source: `include/ingestion/ingestion_manager.h`:1970
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const IngestionAdminApi &): n/a
 
 #### `bool dismissQuarantineItem(const std::string &item_path)`
-- Source: `include/ingestion/ingestion_manager.h`:2019
+- Source: `include/ingestion/ingestion_manager.h`:2052
 - Brief: Dismiss (permanently delete) a quarantined item.
 - Parameters:
   - `item_path` (const std::string &): Path to the item.
@@ -9613,30 +10190,30 @@ Human_Author: ThemisDB Team
 - Details: Dismiss Quarantine Item. true if the item was found and removed item_path Path to the item. True when the operation succeeds. Implements dismissQuarantineItem without additional internal calls.
 
 #### `std::string healthJson() const`
-- Source: `include/ingestion/ingestion_manager.h`:2034
+- Source: `include/ingestion/ingestion_manager.h`:2067
 - Brief: Get a JSON-like health summary string.
 - Parameters: none
 - Return: JSON string (UTF-8, no trailing newline)
 - Details: Returns a compact JSON object with ingestion module health indicators: status: "healthy" \| "degraded" \| "unhealthy" registered_sources: total registered source count enabled_sources: enabled source count quarantine_size: number of quarantined items JSON string (UTF-8, no trailing newline)
 
 #### `std::vector< QuarantineEntry > listQuarantine() const`
-- Source: `include/ingestion/ingestion_manager.h`:1984
+- Source: `include/ingestion/ingestion_manager.h`:2017
 - Brief: List all items currently in quarantine.
 - Parameters: none
 
 #### `std::vector< SourceStatus > listSources() const`
-- Source: `include/ingestion/ingestion_manager.h`:1945
+- Source: `include/ingestion/ingestion_manager.h`:1978
 - Brief: List all registered sources with availability and document counts.
 - Parameters: none
 
 #### `IngestionAdminApi & operator=(const IngestionAdminApi &)=delete`
-- Source: `include/ingestion/ingestion_manager.h`:1938
+- Source: `include/ingestion/ingestion_manager.h`:1971
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const IngestionAdminApi &): n/a
 
 #### `bool pauseSource(const std::string &source_id)`
-- Source: `include/ingestion/ingestion_manager.h`:1957
+- Source: `include/ingestion/ingestion_manager.h`:1990
 - Brief: Disable a source so it is skipped in future ingestAll() runs.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -9644,7 +10221,7 @@ Human_Author: ThemisDB Team
 - Details: Pause Source. true if source was found and disabled source_id Identifier of the source. True when the operation succeeds. Implements pauseSource without additional internal calls.
 
 #### `bool reconfigureSource(const std::string &source_id, const SourceConfig &new_config)`
-- Source: `include/ingestion/ingestion_manager.h`:1976
+- Source: `include/ingestion/ingestion_manager.h`:2009
 - Brief: Update the configuration of an already-registered source at runtime.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -9653,7 +10230,7 @@ Human_Author: ThemisDB Team
 - Details: Reconfigure Source. Delegates to IngestionManager::reconfigureSource(). The change takes effect on the next ingestion run – no restart required. source_id Identifier of the source to update new_config New configuration to apply true if the source was found and its configuration replaced false if no source with source_id is registered source_id Identifier of the source. new_config Input parameter. True when the operation succeeds. Implements reconfigureSource without additional internal calls.
 
 #### `bool resumeSource(const std::string &source_id)`
-- Source: `include/ingestion/ingestion_manager.h`:1963
+- Source: `include/ingestion/ingestion_manager.h`:1996
 - Brief: Re-enable a previously paused source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -9661,14 +10238,14 @@ Human_Author: ThemisDB Team
 - Details: Resume Source. true if source was found and re-enabled source_id Identifier of the source. True when the operation succeeds. Implements resumeSource without additional internal calls.
 
 #### `size_t retryAllQuarantine()`
-- Source: `include/ingestion/ingestion_manager.h`:2013
+- Source: `include/ingestion/ingestion_manager.h`:2046
 - Brief: Retry all quarantined items that are not permanently failed.
 - Parameters: none
 - Return: Number of items that were successfully re-ingested
 - Details: Retry All Quarantine. Iterates the quarantine list and calls retryQuarantineItem() for every entry whose permanently_failed flag is false. Number of items that were successfully re-ingested Return value. Calls: getQuarantineItems(), retryQuarantineItem().
 
 #### `bool retryQuarantineItem(const std::string &item_path)`
-- Source: `include/ingestion/ingestion_manager.h`:2003
+- Source: `include/ingestion/ingestion_manager.h`:2036
 - Brief: Retry a single quarantined item with exponential back-off.
 - Parameters:
   - `item_path` (const std::string &): Path to the item.
@@ -9676,7 +10253,7 @@ Human_Author: ThemisDB Team
 - Details: Retry Quarantine Item. When the entry has a raw_payload, the document is written directly without re-running the whole source. On each failed attempt the back-off delay is doubled (capped at RetryConfig::max_delay_ms). If retry_count reaches RetryConfig::max_quarantine_retries the entry is marked permanently_failed and excluded from future retries. If raw_payload is empty (legacy entry) the method falls back to re-running the originating source from the last checkpoint. item_path The quarantined item path/URL true if the item was successfully re-ingested and removed from quarantine; false if not found, permanently failed, or all retry attempts were exhausted item_path Path to the item. True when the operation succeeds. Calls: getQuarantineItems(), std::find_if(), begin(), end(), getRetryConfig(), empty(), std::max(), getDocumentWriteFn().
 
 #### `IngestionStats startSource(const std::string &source_id)`
-- Source: `include/ingestion/ingestion_manager.h`:1951
+- Source: `include/ingestion/ingestion_manager.h`:1984
 - Brief: Trigger an immediate ingestion run for a single source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -9684,52 +10261,52 @@ Human_Author: ThemisDB Team
 - Details: Start Source. Ingestion statistics from the run source_id Identifier of the source. Return value. Calls: ingestSource().
 
 #### `~IngestionAdminApi()=default`
-- Source: `include/ingestion/ingestion_manager.h`:1934
+- Source: `include/ingestion/ingestion_manager.h`:1967
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::IngestionBuilder
 
 #### `IngestionBuilder(IngestionBuilder &&) noexcept`
-- Source: `include/ingestion/ingestion_manager.h`:1567
+- Source: `include/ingestion/ingestion_manager.h`:1600
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionBuilder &&): n/a
 
 #### `IngestionBuilder(const IngestionBuilder &)=delete`
-- Source: `include/ingestion/ingestion_manager.h`:1565
+- Source: `include/ingestion/ingestion_manager.h`:1598
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const IngestionBuilder &): n/a
 
 #### `IngestionBuilder(const std::string &db_connection)`
-- Source: `include/ingestion/ingestion_manager.h`:1560
+- Source: `include/ingestion/ingestion_manager.h`:1593
 - Brief: Construct builder targeting the specified database connection.
 - Parameters:
   - `db_connection` (const std::string &): Database connection string or handle
 - Details: db_connection Database connection string or handle
 
 #### `std::unique_ptr< IngestionManager > build()`
-- Source: `include/ingestion/ingestion_manager.h`:1869
+- Source: `include/ingestion/ingestion_manager.h`:1902
 - Brief: Build and return the configured IngestionManager.
 - Parameters: none
 - Return: Unique pointer to the fully configured manager
 - Details: Build. Unique pointer to the fully configured manager Return value. Calls: setRetryConfig(), setRateLimitConfig(), setParallelProcessing(), setTargetCollection(), setDryRun(), registerSource(), setSchemaConfig(), setLegalIngestionConfig().
 
 #### `IngestionBuilder & operator=(IngestionBuilder &&) noexcept`
-- Source: `include/ingestion/ingestion_manager.h`:1568
+- Source: `include/ingestion/ingestion_manager.h`:1601
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionBuilder &&): n/a
 
 #### `IngestionBuilder & operator=(const IngestionBuilder &)=delete`
-- Source: `include/ingestion/ingestion_manager.h`:1566
+- Source: `include/ingestion/ingestion_manager.h`:1599
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const IngestionBuilder &): n/a
 
 #### `IngestionBuilder & withApiSource(const std::string &source_id, const std::string &endpoint, std::unordered_map< std::string, std::string > options={}, int priority=5)`
-- Source: `include/ingestion/ingestion_manager.h`:1620
+- Source: `include/ingestion/ingestion_manager.h`:1653
 - Brief: Register a REST API source (supports cursor and offset/limit pagination).
 - Parameters:
   - `source_id` (const std::string &): Unique source identifier
@@ -9740,7 +10317,7 @@ Human_Author: ThemisDB Team
 - Details: Registers a GenericApiConnector source. Pagination behaviour is controlled through the options map: Key Description Default api_key Bearer token for Authorization: Bearer <token> (none) page_size Items per page 100 pagination_mode "offset" (numeric) or "cursor" (opaque token) "offset" cursor_param Query-parameter name for the cursor / offset "offset" cursor_response_field JSON key in response containing the next cursor "next_cursor" text_field JSON key whose value is the document text "text" max_pages Maximum pages to fetch (0 = unlimited) 0 source_id Unique source identifier endpoint Base URL of the REST API endpoint options Optional key/value options (see table above) priority Source priority (default 5) *this for chaining
 
 #### `IngestionBuilder & withCdcSource(const std::string &source_id, const std::string &connection_url, std::unordered_map< std::string, std::string > options={}, int priority=5)`
-- Source: `include/ingestion/ingestion_manager.h`:1764
+- Source: `include/ingestion/ingestion_manager.h`:1797
 - Brief: Register a CDC (Change-Data-Capture) source for live database streams.
 - Parameters:
   - `source_id` (const std::string &): Unique source identifier
@@ -9751,7 +10328,7 @@ Human_Author: ThemisDB Team
 - Details: Registers a CdcConnector source that consumes change events from a live database replication stream (PostgreSQL logical replication, MySQL binlog, or compatible CDC source) and ingests each event as a document. Supported options keys: Key Description Default slot_name Replication slot name (PostgreSQL) or equivalent themis_cdc table_filter Comma-separated table names to capture (empty = all) (all tables) operations Comma-separated ops to capture: INSERT,UPDATE,DELETE INSERT,UPDATE,DELETE text_columns Comma-separated columns to use as document text (full event JSON) batch_size Events per fetch batch 500 max_events Maximum events to consume (0 = unlimited) 0 poll_timeout_ms Poll timeout waiting for new events (milliseconds) 1000 from_lsn Start from this LSN / binlog position (empty = start) (from beginning) source_id Unique source identifier connection_url Database connection URL (e.g. postgresql://host:5432/db) options Optional key/value options (see table above) priority Source priority (default 5) *this for chaining
 
 #### `IngestionBuilder & withConnectorPlugin(const std::string &plugin_name, ConnectorFactory factory)`
-- Source: `include/ingestion/ingestion_manager.h`:1802
+- Source: `include/ingestion/ingestion_manager.h`:1835
 - Brief: Register a connector factory with the builder.
 - Parameters:
   - `plugin_name` (const std::string &): Name of the plugin.
@@ -9760,7 +10337,7 @@ Human_Author: ThemisDB Team
 - Details: With Connector Plugin. The factory is transferred to the IngestionManager produced by build(). Call this method once per plugin before withPluginSource(). plugin_name Non-empty identifier for the plugin factory Zero-argument callable returning a new connector *this for chaining plugin_name Name of the plugin. factory Input parameter. Return value. Calls: std::move().
 
 #### `IngestionBuilder & withDatabaseSource(const std::string &source_id, const std::string &jdbc_url, std::unordered_map< std::string, std::string > options={}, int priority=5)`
-- Source: `include/ingestion/ingestion_manager.h`:1705
+- Source: `include/ingestion/ingestion_manager.h`:1738
 - Brief: Register a JDBC-compatible database source.
 - Parameters:
   - `source_id` (const std::string &): Unique source identifier
@@ -9771,7 +10348,7 @@ Human_Author: ThemisDB Team
 - Details: Registers a DatabaseConnector source backed by ODBC. Behaviour is controlled through the options map: Key Description Default query SQL SELECT statement to execute SELECT * FROM <table> table Table name used when query is not set (required if no query) text_columns Comma-separated column names to use as document text (all columns as JSON) batch_size Rows per iteration 500 max_rows Maximum total rows (0 = unlimited) 0 username Database user (never logged) (from DSN) password Database password (never logged) (from DSN) driver ODBC driver name override (inferred from URL) timeout_s Login and query timeout in seconds 30 source_id Unique source identifier jdbc_url JDBC connection URL (e.g. jdbc:postgresql://host:5432/db) options Optional key/value options (see table above) priority Source priority (default 5) *this for chaining
 
 #### `IngestionBuilder & withDryRun(bool enabled=true)`
-- Source: `include/ingestion/ingestion_manager.h`:1836
+- Source: `include/ingestion/ingestion_manager.h`:1869
 - Brief: Enable dry-run mode (no actual writes).
 - Parameters:
   - `enabled` (bool): n/a
@@ -9779,7 +10356,7 @@ Human_Author: ThemisDB Team
 - Details: *this for chaining
 
 #### `IngestionBuilder & withFilesystemSource(const std::string &source_id, const std::string &path, std::unordered_map< std::string, std::string > options={}, int priority=5)`
-- Source: `include/ingestion/ingestion_manager.h`:1592
+- Source: `include/ingestion/ingestion_manager.h`:1625
 - Brief: Register a filesystem source.
 - Parameters:
   - `source_id` (const std::string &): Unique source identifier
@@ -9790,7 +10367,7 @@ Human_Author: ThemisDB Team
 - Details: source_id Unique source identifier path Filesystem path (file or directory) options Optional key/value options (recursive, format, …) priority Source priority (default 5) *this for chaining
 
 #### `IngestionBuilder & withHuggingFaceSource(const std::string &source_id, const std::string &dataset, std::unordered_map< std::string, std::string > options={}, int priority=5)`
-- Source: `include/ingestion/ingestion_manager.h`:1578
+- Source: `include/ingestion/ingestion_manager.h`:1611
 - Brief: Register a HuggingFace dataset source.
 - Parameters:
   - `source_id` (const std::string &): Unique source identifier
@@ -9801,7 +10378,7 @@ Human_Author: ThemisDB Team
 - Details: source_id Unique source identifier dataset Dataset name (e.g., "lexlms/ger_legal_data") options Optional key/value options (split, streaming, token, …) priority Source priority (default 5) *this for chaining
 
 #### `IngestionBuilder & withKafkaSource(const std::string &source_id, const std::string &brokers, const std::string &topic, std::unordered_map< std::string, std::string > options={}, int priority=5)`
-- Source: `include/ingestion/ingestion_manager.h`:1651
+- Source: `include/ingestion/ingestion_manager.h`:1684
 - Brief: Register a Kafka consumer source.
 - Parameters:
   - `source_id` (const std::string &): Unique source identifier
@@ -9813,7 +10390,7 @@ Human_Author: ThemisDB Team
 - Details: Registers a KafkaConnector source. Behaviour is controlled through the options map: Key Description Default consumer_group Consumer group ID themis-ingestion message_format "json" (default) or "avro" json text_field JSON key whose value is the document text text schema_registry_url Avro Schema Registry URL (avro format only) (none) poll_timeout_ms Per-poll timeout in milliseconds 1000 max_messages Maximum messages per run (0 = unlimited) 0 session_timeout_ms Consumer session timeout in milliseconds 10000 security_protocol Security protocol plaintext auto_offset_reset Start offset when no committed offset: "earliest", "latest", "none" earliest source_id Unique source identifier brokers Comma-separated broker list (e.g. "host:9092") topic Kafka topic name to subscribe to options Optional key/value options (see table above) priority Source priority (default 5) *this for chaining
 
 #### `IngestionBuilder & withLegalIngestionConfig(const std::string &source_id, const LegalIngestionConfig &config)`
-- Source: `include/ingestion/ingestion_manager.h`:1862
+- Source: `include/ingestion/ingestion_manager.h`:1895
 - Brief: Register a legal ingestion pipeline configuration for a source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -9822,7 +10399,7 @@ Human_Author: ThemisDB Team
 - Details: With Legal Ingestion Config. Equivalent to calling IngestionManager::setLegalIngestionConfig(source_id, config) after build(). source_id Source whose documents the legal pipeline should process config Legal ingestion configuration *this for chaining source_id Identifier of the source. config Input parameter. Return value. Implements withLegalIngestionConfig without additional internal calls.
 
 #### `IngestionBuilder & withObjectStorageSource(const std::string &source_id, const std::string &bucket, std::unordered_map< std::string, std::string > options={}, int priority=5)`
-- Source: `include/ingestion/ingestion_manager.h`:1675
+- Source: `include/ingestion/ingestion_manager.h`:1708
 - Brief: Register an object-storage source (S3, GCS, or Azure Blob).
 - Parameters:
   - `source_id` (const std::string &): Unique source identifier
@@ -9833,7 +10410,7 @@ Human_Author: ThemisDB Team
 - Details: Supported options keys — see ObjectStorageConnector documentation for the full table. Key options: Key Description Default provider "s3", "gcs", or "azure" s3 prefix Object key prefix filter (none) max_keys Max objects to process (0=all) 0 source_id Unique source identifier bucket Bucket or container name options Optional key/value options priority Source priority (default 5) *this for chaining
 
 #### `IngestionBuilder & withParallelProcessing(bool enabled, size_t max_threads=0)`
-- Source: `include/ingestion/ingestion_manager.h`:1823
+- Source: `include/ingestion/ingestion_manager.h`:1856
 - Brief: Enable parallel processing.
 - Parameters:
   - `enabled` (bool): Input parameter.
@@ -9842,7 +10419,7 @@ Human_Author: ThemisDB Team
 - Details: With Parallel Processing. enabled Whether to use parallel ingestion max_threads Max concurrent sources (0 = hardware_concurrency) *this for chaining enabled Input parameter. max_threads Input parameter. Return value. Implements withParallelProcessing without additional internal calls.
 
 #### `IngestionBuilder & withPluginSource(const std::string &source_id, const std::string &plugin_name, const std::string &location="", std::unordered_map< std::string, std::string > options={}, int priority=5)`
-- Source: `include/ingestion/ingestion_manager.h`:1785
+- Source: `include/ingestion/ingestion_manager.h`:1818
 - Brief: Register a plugin-backed source connector.
 - Parameters:
   - `source_id` (const std::string &): Unique source identifier
@@ -9854,7 +10431,7 @@ Human_Author: ThemisDB Team
 - Details: The source will be driven by a connector instance produced by the factory previously registered under plugin_name (via withConnectorPlugin() or IngestionManager::registerConnectorPlugin()). source_id Unique source identifier plugin_name Name of the registered plugin factory location Optional location string passed to the connector via SourceConfig::location options Optional key/value options forwarded to the connector priority Source priority (default 5) *this for chaining
 
 #### `IngestionBuilder & withRateLimitConfig(const RateLimitConfig &config)`
-- Source: `include/ingestion/ingestion_manager.h`:1815
+- Source: `include/ingestion/ingestion_manager.h`:1848
 - Brief: Set rate-limit configuration.
 - Parameters:
   - `config` (const RateLimitConfig &): Input parameter.
@@ -9862,7 +10439,7 @@ Human_Author: ThemisDB Team
 - Details: With Rate Limit Config. *this for chaining config Input parameter. Return value. Implements withRateLimitConfig without additional internal calls.
 
 #### `IngestionBuilder & withRetryConfig(const RetryConfig &config)`
-- Source: `include/ingestion/ingestion_manager.h`:1809
+- Source: `include/ingestion/ingestion_manager.h`:1842
 - Brief: Set retry configuration.
 - Parameters:
   - `config` (const RetryConfig &): Input parameter.
@@ -9870,7 +10447,7 @@ Human_Author: ThemisDB Team
 - Details: With Retry Config. *this for chaining config Input parameter. Return value. Implements withRetryConfig without additional internal calls.
 
 #### `IngestionBuilder & withSchemaValidation(const std::string &source_id, const SchemaConfig &config)`
-- Source: `include/ingestion/ingestion_manager.h`:1849
+- Source: `include/ingestion/ingestion_manager.h`:1882
 - Brief: Register a per-source schema validation configuration.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -9879,7 +10456,7 @@ Human_Author: ThemisDB Team
 - Details: With Schema Validation. Equivalent to calling IngestionManager::setSchemaConfig(source_id, config) after build(). Multiple calls with different source_id values are supported; they accumulate independently. source_id Source whose documents the schema should validate config Schema rules to enforce before each write *this for chaining source_id Identifier of the source. config Input parameter. Return value. Implements withSchemaValidation without additional internal calls.
 
 #### `IngestionBuilder & withTargetCollection(const std::string &collection)`
-- Source: `include/ingestion/ingestion_manager.h`:1830
+- Source: `include/ingestion/ingestion_manager.h`:1863
 - Brief: Set the target collection name.
 - Parameters:
   - `collection` (const std::string &): Input parameter.
@@ -9887,7 +10464,7 @@ Human_Author: ThemisDB Team
 - Details: With Target Collection. *this for chaining collection Input parameter. Return value. Implements withTargetCollection without additional internal calls.
 
 #### `IngestionBuilder & withWebCrawlerSource(const std::string &source_id, const std::string &seed_url, std::unordered_map< std::string, std::string > options={}, int priority=5)`
-- Source: `include/ingestion/ingestion_manager.h`:1732
+- Source: `include/ingestion/ingestion_manager.h`:1765
 - Brief: Register a web crawler and sitemap source.
 - Parameters:
   - `source_id` (const std::string &): Unique source identifier
@@ -9898,14 +10475,14 @@ Human_Author: ThemisDB Team
 - Details: Registers a WebCrawlerConnector source. Behaviour is controlled through the options map: Key Description Default max_depth Maximum crawl depth (0 = seed URL only) 3 max_pages Maximum pages to crawl (0 = unlimited) 0 user_agent HTTP User-Agent header value ThemisDB-Crawler/1.0 follow_sitemaps Parse XML sitemap at /sitemap.xml automatically true respect_robots Honour robots.txt disallow rules true same_domain_only Follow only URLs on the same domain as the seed true source_id Unique source identifier seed_url Starting URL (or sitemap URL when follow_sitemaps=true) options Optional key/value options (see table above) priority Source priority (default 5) *this for chaining
 
 #### `~IngestionBuilder()`
-- Source: `include/ingestion/ingestion_manager.h`:1562
+- Source: `include/ingestion/ingestion_manager.h`:1595
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::IngestionCheckpoint
 
 #### `IngestionCheckpoint()=default`
-- Source: `include/ingestion/ingestion_manager.h`:672
+- Source: `include/ingestion/ingestion_manager.h`:673
 - Brief: n/a
 - Parameters: none
 
@@ -10050,12 +10627,12 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::IngestionError
 
 #### `IngestionError()=default`
-- Source: `include/ingestion/ingestion_manager.h`:136
+- Source: `include/ingestion/ingestion_manager.h`:137
 - Brief: n/a
 - Parameters: none
 
 #### `IngestionError(IngestionErrorCode c, IngestionErrorSeverity sev, const std::string &msg, const std::string &sid="", const std::string &det="")`
-- Source: `include/ingestion/ingestion_manager.h`:138
+- Source: `include/ingestion/ingestion_manager.h`:139
 - Brief: n/a
 - Parameters:
   - `c` (IngestionErrorCode): n/a
@@ -10065,96 +10642,96 @@ Human_Author: ThemisDB Team
   - `det` (const std::string &): n/a
 
 #### `bool isFatal() const`
-- Source: `include/ingestion/ingestion_manager.h`:144
+- Source: `include/ingestion/ingestion_manager.h`:145
 - Brief: n/a
 - Parameters: none
 
 #### `bool isOk() const`
-- Source: `include/ingestion/ingestion_manager.h`:143
+- Source: `include/ingestion/ingestion_manager.h`:144
 - Brief: n/a
 - Parameters: none
 
 #### `bool isRetryable() const`
-- Source: `include/ingestion/ingestion_manager.h`:148
+- Source: `include/ingestion/ingestion_manager.h`:149
 - Brief: Returns true for codes that should trigger a retry.
 - Parameters: none
 
 #### `bool isWarning() const`
-- Source: `include/ingestion/ingestion_manager.h`:145
+- Source: `include/ingestion/ingestion_manager.h`:146
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::IngestionLineageRecord
 
 #### `IngestionLineageRecord()=default`
-- Source: `include/ingestion/ingestion_manager.h`:586
+- Source: `include/ingestion/ingestion_manager.h`:587
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::IngestionLineageStore
 
 #### `IngestionLineageStore()=default`
-- Source: `include/ingestion/ingestion_manager.h`:601
+- Source: `include/ingestion/ingestion_manager.h`:602
 - Brief: n/a
 - Parameters: none
 
 #### `void clear()`
-- Source: `include/ingestion/ingestion_manager.h`:642
+- Source: `include/ingestion/ingestion_manager.h`:643
 - Brief: Remove all records (thread-safe).
 - Parameters: none
 
 #### `std::vector< IngestionLineageRecord > getAll() const`
-- Source: `include/ingestion/ingestion_manager.h`:636
+- Source: `include/ingestion/ingestion_manager.h`:637
 - Brief: Return a copy of all stored records (thread-safe).
 - Parameters: none
 
 #### `std::vector< IngestionLineageRecord > getByCorrelationId(const std::string &run_id) const`
-- Source: `include/ingestion/ingestion_manager.h`:623
+- Source: `include/ingestion/ingestion_manager.h`:624
 - Brief: Return all records whose run_correlation_id matches (thread-safe).
 - Parameters:
   - `run_id` (const std::string &): n/a
 
 #### `std::vector< IngestionLineageRecord > getBySource(const std::string &source_id) const`
-- Source: `include/ingestion/ingestion_manager.h`:610
+- Source: `include/ingestion/ingestion_manager.h`:611
 - Brief: Return all records whose source_id matches (thread-safe).
 - Parameters:
   - `source_id` (const std::string &): n/a
 
 #### `void record(IngestionLineageRecord r)`
-- Source: `include/ingestion/ingestion_manager.h`:604
+- Source: `include/ingestion/ingestion_manager.h`:605
 - Brief: Append a lineage record (thread-safe).
 - Parameters:
   - `r` (IngestionLineageRecord): n/a
 
 #### `size_t size() const`
-- Source: `include/ingestion/ingestion_manager.h`:648
+- Source: `include/ingestion/ingestion_manager.h`:649
 - Brief: Number of records currently stored (thread-safe).
 - Parameters: none
 
 ### themis::ingestion::IngestionManager
 
 #### `IngestionManager(const IngestionManager &)=delete`
-- Source: `include/ingestion/ingestion_manager.h`:818
+- Source: `include/ingestion/ingestion_manager.h`:819
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const IngestionManager &): n/a
 
 #### `IngestionManager(const std::string &db_connection)`
-- Source: `include/ingestion/ingestion_manager.h`:813
+- Source: `include/ingestion/ingestion_manager.h`:814
 - Brief: Construct ingestion manager.
 - Parameters:
   - `db_connection` (const std::string &): Database connection string or handle
 - Details: db_connection Database connection string or handle
 
 #### `void addToQuarantine(QuarantineEntry entry)`
-- Source: `include/ingestion/ingestion_manager.h`:973
+- Source: `include/ingestion/ingestion_manager.h`:1006
 - Brief: Directly inject an entry into the quarantine list.
 - Parameters:
   - `entry` (QuarantineEntry): Input parameter.
 - Details: Add To Quarantine. Allows callers (e.g. external importers, unit tests) to queue a document for retry without going through a full ingestion run. entry The entry to add entry Input parameter. Calls: std::move().
 
 #### `bool clearCheckpoint(const std::string &source_id)`
-- Source: `include/ingestion/ingestion_manager.h`:1092
+- Source: `include/ingestion/ingestion_manager.h`:1125
 - Brief: Delete the stored checkpoint for a source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10162,19 +10739,29 @@ Human_Author: ThemisDB Team
 - Details: Clear Checkpoint. Call this to force a full re-ingest on the next run. true if a checkpoint existed and was removed source_id Identifier of the source. True when the operation succeeds. Implements clearCheckpoint without additional internal calls.
 
 #### `void clearLineageRecords()`
-- Source: `include/ingestion/ingestion_manager.h`:1200
+- Source: `include/ingestion/ingestion_manager.h`:1233
 - Brief: Remove all stored lineage records.
 - Parameters: none
 - Details: Clear Lineage Records. Implements clearLineageRecords without additional internal calls.
 
 #### `void clearQuarantine()`
-- Source: `include/ingestion/ingestion_manager.h`:951
+- Source: `include/ingestion/ingestion_manager.h`:984
 - Brief: Clear the entire quarantine list.
 - Parameters: none
 - Details: Clear Quarantine. Implements clearQuarantine without additional internal calls.
 
+#### `Result< void > configureFilesystemWorkflowPublication(std::shared_ptr< WorkflowEngine > engine, IngestionSinkBundle sinks, VectorWriteContext context)`
+- Source: `include/ingestion/ingestion_manager.h`:910
+- Brief: Configure acknowledged filesystem workflow publication.
+- Parameters:
+  - `engine` (std::shared_ptr< WorkflowEngine >): Configured workflow engine; must not be null.
+  - `sinks` (IngestionSinkBundle): Sink bundle containing an IPersistentVectorWriter. Non-persistent writers are rejected. Other sinks are optional and retain the bundle's partial-write semantics.
+  - `context` (VectorWriteContext): Ownership supplied by the trusted host; tenant and collection must satisfy the TVOWN schema and collection must match setTargetCollection()/builder configuration.
+- Return: Success when the configuration is accepted. Invalid or missing configuration returns an error and leaves filesystem workflow publication fail-closed until a valid configuration is supplied.
+- Details: Filesystem sources use the configured workflow to process connector- extracted text and publish the resulting vector records through the supplied sink bundle. A vector sink and valid host-supplied ownership context are mandatory. The context collection must exactly match the manager's current target collection; neither value is inferred from a source or vector record. engine Configured workflow engine; must not be null. sinks Sink bundle containing an IPersistentVectorWriter. Non-persistent writers are rejected. Other sinks are optional and retain the bundle's partial-write semantics. context Ownership supplied by the trusted host; tenant and collection must satisfy the TVOWN schema and collection must match setTargetCollection()/builder configuration. Success when the configuration is accepted. Invalid or missing configuration returns an error and leaves filesystem workflow publication fail-closed until a valid configuration is supplied. A successful item count is reported only after non-empty vector output is accepted by the configured sinks. Sink bundles are not cross-sink transactions; failures can leave partial effects.
+
 #### `bool dismissQuarantineItem(const std::string &item_path)`
-- Source: `include/ingestion/ingestion_manager.h`:946
+- Source: `include/ingestion/ingestion_manager.h`:979
 - Brief: Remove a specific item from the quarantine list.
 - Parameters:
   - `item_path` (const std::string &): Path to the item.
@@ -10182,26 +10769,26 @@ Human_Author: ThemisDB Team
 - Details: Dismiss Quarantine Item. item_path Path or URL of the quarantined item true if the item was found and removed item_path Path to the item. True when the operation succeeds. Implements dismissQuarantineItem without additional internal calls.
 
 #### `void enableIncrementalMode(bool enabled)`
-- Source: `include/ingestion/ingestion_manager.h`:1069
+- Source: `include/ingestion/ingestion_manager.h`:1102
 - Brief: Enable or disable incremental (resume-on-restart) mode.
 - Parameters:
   - `enabled` (bool): true to enable incremental mode
 - Details: When enabled and a checkpoint directory has been set, ingestion of a source skips documents up to the stored processed_count offset and resumes from there. A new checkpoint is written after each successful source run. enabled true to enable incremental mode
 
 #### `void enableLineageTracking(bool enabled)`
-- Source: `include/ingestion/ingestion_manager.h`:1167
+- Source: `include/ingestion/ingestion_manager.h`:1200
 - Brief: Enable or disable end-to-end ingestion lineage tracking.
 - Parameters:
   - `enabled` (bool): true to enable, false to disable
 - Details: When enabled, each call to ingestSource() appends one or more IngestionLineageRecord objects to the internal IngestionLineageStore: Successful batch: one record with status = SUCCESS covering all documents written in that run. Each quarantined item: one record with status = QUARANTINED carrying the item's path as doc_id. Dry-run: one record with status = DRY_RUN; no writes occurred. Lineage tracking is disabled by default to avoid overhead when not needed. enabled true to enable, false to disable
 
 #### `std::vector< IngestionLineageRecord > getAllLineageRecords() const`
-- Source: `include/ingestion/ingestion_manager.h`:1195
+- Source: `include/ingestion/ingestion_manager.h`:1228
 - Brief: Return all lineage records accumulated since the last clear.
 - Parameters: none
 
 #### `bool getCheckpoint(const std::string &source_id, IngestionCheckpoint &out) const`
-- Source: `include/ingestion/ingestion_manager.h`:1083
+- Source: `include/ingestion/ingestion_manager.h`:1116
 - Brief: Read the current checkpoint for a source (if any).
 - Parameters:
   - `source_id` (const std::string &): Source to query
@@ -10210,13 +10797,13 @@ Human_Author: ThemisDB Team
 - Details: source_id Source to query out Populated on success true if a checkpoint exists and was read
 
 #### `DocumentWriteFn getDocumentWriteFn() const`
-- Source: `include/ingestion/ingestion_manager.h`:986
+- Source: `include/ingestion/ingestion_manager.h`:1019
 - Brief: Return the currently installed document write function (may be empty).
 - Parameters: none
 - Details: Used internally by IngestionAdminApi::retryQuarantineItem() to obtain the injectable write function without exposing the Impl directly.
 
 #### `bool getLegalIngestionConfig(const std::string &source_id, LegalIngestionConfig &out) const`
-- Source: `include/ingestion/ingestion_manager.h`:1225
+- Source: `include/ingestion/ingestion_manager.h`:1258
 - Brief: Retrieve the legal ingestion configuration for a source.
 - Parameters:
   - `source_id` (const std::string &): Source identifier
@@ -10225,7 +10812,7 @@ Human_Author: ThemisDB Team
 - Details: source_id Source identifier out Populated with the stored config on success true if a legal ingestion config exists for source_id
 
 #### `std::vector< IngestionLineageRecord > getLineageRecords(const std::string &source_id) const`
-- Source: `include/ingestion/ingestion_manager.h`:1180
+- Source: `include/ingestion/ingestion_manager.h`:1213
 - Brief: Return all lineage records for a specific source.
 - Parameters:
   - `source_id` (const std::string &): Source to query
@@ -10233,7 +10820,7 @@ Human_Author: ThemisDB Team
 - Details: source_id Source to query Vector of lineage records (may be empty)
 
 #### `std::vector< IngestionLineageRecord > getLineageRecordsByRun(const std::string &run_correlation_id) const`
-- Source: `include/ingestion/ingestion_manager.h`:1189
+- Source: `include/ingestion/ingestion_manager.h`:1222
 - Brief: Return all lineage records associated with an ingestion run.
 - Parameters:
   - `run_correlation_id` (const std::string &): Correlation ID from IngestionStats::correlation_id
@@ -10241,37 +10828,37 @@ Human_Author: ThemisDB Team
 - Details: run_correlation_id Correlation ID from IngestionStats::correlation_id Vector of lineage records (may be empty)
 
 #### `std::vector< QuarantineEntry > getQuarantineItems() const`
-- Source: `include/ingestion/ingestion_manager.h`:939
+- Source: `include/ingestion/ingestion_manager.h`:972
 - Brief: Get all quarantined items accumulated across ingestion runs.
 - Parameters: none
 - Return: Vector of quarantine entries
 - Details: Vector of quarantine entries
 
 #### `size_t getQuarantineRetrySuccessCount() const`
-- Source: `include/ingestion/ingestion_manager.h`:994
+- Source: `include/ingestion/ingestion_manager.h`:1027
 - Brief: Return the cumulative count of successful quarantine retries.
 - Parameters: none
 - Details: Counts every call to IngestionAdminApi::retryQuarantineItem() that resulted in a successful re-write and removal from quarantine.
 
 #### `std::shared_ptr< ReIngestionController > getReIngestionController() const`
-- Source: `include/ingestion/ingestion_manager.h`:1341
+- Source: `include/ingestion/ingestion_manager.h`:1374
 - Brief: Return the active ReIngestionController, or nullptr when unset.
 - Parameters: none
 
 #### `std::vector< SourceConfig > getRegisteredSources() const`
-- Source: `include/ingestion/ingestion_manager.h`:874
+- Source: `include/ingestion/ingestion_manager.h`:875
 - Brief: Get list of registered sources.
 - Parameters: none
 - Return: Vector of source configurations
 - Details: Vector of source configurations
 
 #### `RetryConfig getRetryConfig() const`
-- Source: `include/ingestion/ingestion_manager.h`:978
+- Source: `include/ingestion/ingestion_manager.h`:1011
 - Brief: Return the current retry / back-off configuration.
 - Parameters: none
 
 #### `bool getSchemaConfig(const std::string &source_id, SchemaConfig &out) const`
-- Source: `include/ingestion/ingestion_manager.h`:919
+- Source: `include/ingestion/ingestion_manager.h`:952
 - Brief: Retrieve the schema configuration registered for a source.
 - Parameters:
   - `source_id` (const std::string &): Source identifier
@@ -10280,24 +10867,24 @@ Human_Author: ThemisDB Team
 - Details: source_id Source identifier out Populated with the stored config on success true if a schema config exists for source_id
 
 #### `std::shared_ptr< ITextGenerationBackend > getTextGenerationBackend() const`
-- Source: `include/ingestion/ingestion_manager.h`:1289
+- Source: `include/ingestion/ingestion_manager.h`:1322
 - Brief: Return the currently configured text-generation backend.
 - Parameters: none
 - Details: Never returns null: if no backend has been set the result is a NullTextGenerationBackend.
 
 #### `std::shared_ptr<::themis::ingestion::WorkflowEngine > getWorkflowEngine() const`
-- Source: `include/ingestion/ingestion_manager.h`:1316
+- Source: `include/ingestion/ingestion_manager.h`:1349
 - Brief: Return the currently configured workflow engine, or nullptr.
 - Parameters: none
 
 #### `void incrementQuarantineRetrySuccess()`
-- Source: `include/ingestion/ingestion_manager.h`:1004
+- Source: `include/ingestion/ingestion_manager.h`:1037
 - Brief: Increment the quarantine retry success counter by one.
 - Parameters: none
 - Details: Increment Quarantine Retry Success. Called by IngestionAdminApi::retryQuarantineItem() on each successful per-document retry. Exposed as a public method so that external callers (e.g. admin REST handlers) can maintain accurate metrics when invoking the retry logic directly. Implements incrementQuarantineRetrySuccess without additional internal calls.
 
 #### `IngestionReport ingestAll(ProgressCallback progress_callback=nullptr)`
-- Source: `include/ingestion/ingestion_manager.h`:868
+- Source: `include/ingestion/ingestion_manager.h`:869
 - Brief: Ingest data from all registered sources.
 - Parameters:
   - `progress_callback` (ProgressCallback): Optional progress callback
@@ -10305,7 +10892,7 @@ Human_Author: ThemisDB Team
 - Details: progress_callback Optional progress callback Overall ingestion report
 
 #### `IngestionStats ingestSource(const std::string &source_id, ProgressCallback progress_callback=nullptr)`
-- Source: `include/ingestion/ingestion_manager.h`:860
+- Source: `include/ingestion/ingestion_manager.h`:861
 - Brief: Ingest data from a specific source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10314,35 +10901,35 @@ Human_Author: ThemisDB Team
 - Details: Ingest Source. source_id Source identifier progress_callback Optional progress callback Ingestion statistics source_id Identifier of the source. progress_callback Input parameter. Return value. Implements ingestSource without additional internal calls.
 
 #### `bool isDryRun() const`
-- Source: `include/ingestion/ingestion_manager.h`:933
+- Source: `include/ingestion/ingestion_manager.h`:966
 - Brief: Check whether dry-run mode is active.
 - Parameters: none
 
 #### `bool isIncrementalMode() const`
-- Source: `include/ingestion/ingestion_manager.h`:1074
+- Source: `include/ingestion/ingestion_manager.h`:1107
 - Brief: Check whether incremental mode is active.
 - Parameters: none
 
 #### `bool isLineageTrackingEnabled() const`
-- Source: `include/ingestion/ingestion_manager.h`:1172
+- Source: `include/ingestion/ingestion_manager.h`:1205
 - Brief: Return whether lineage tracking is currently active.
 - Parameters: none
 
 #### `std::vector< std::string > listConnectorPlugins() const`
-- Source: `include/ingestion/ingestion_manager.h`:1146
+- Source: `include/ingestion/ingestion_manager.h`:1179
 - Brief: List the names of all registered plugin connectors.
 - Parameters: none
 - Return: Sorted vector of plugin names
 - Details: Sorted vector of plugin names
 
 #### `IngestionManager & operator=(const IngestionManager &)=delete`
-- Source: `include/ingestion/ingestion_manager.h`:819
+- Source: `include/ingestion/ingestion_manager.h`:820
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const IngestionManager &): n/a
 
 #### `bool pauseSource(const std::string &source_id)`
-- Source: `include/ingestion/ingestion_manager.h`:1037
+- Source: `include/ingestion/ingestion_manager.h`:1070
 - Brief: Disable a registered source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10350,7 +10937,7 @@ Human_Author: ThemisDB Team
 - Details: Pause Source. Disabled sources are skipped in future ingestAll() calls. source_id Source to disable true if source was found and disabled source_id Identifier of the source. True when the operation succeeds. Implements pauseSource without additional internal calls.
 
 #### `SourcePreview previewSource(const std::string &source_id, size_t max_documents=5) const`
-- Source: `include/ingestion/ingestion_manager.h`:1027
+- Source: `include/ingestion/ingestion_manager.h`:1060
 - Brief: Preview a source – fetch the first N documents without writing.
 - Parameters:
   - `source_id` (const std::string &): Source to preview
@@ -10359,7 +10946,7 @@ Human_Author: ThemisDB Team
 - Details: Useful for validating source configuration, inspecting content quality, or estimating ingestion size before committing to a full run. source_id Source to preview max_documents Maximum number of document contents to return (capped at 100 to avoid memory exhaustion) SourcePreview containing sample documents and total count
 
 #### `bool reconfigureSource(const std::string &source_id, const SourceConfig &new_config)`
-- Source: `include/ingestion/ingestion_manager.h`:851
+- Source: `include/ingestion/ingestion_manager.h`:852
 - Brief: Update the configuration of an already-registered source at runtime.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10368,7 +10955,7 @@ Human_Author: ThemisDB Team
 - Details: Reconfigure Source. Atomically replaces the stored SourceConfig for source_id with new_config. The change takes effect on the next call to ingestSource() or ingestAll() – no restart required. The new_config.source_id field is ignored; the source is always identified by the source_id parameter so callers cannot accidentally reassign an entry to a different key. source_id Identifier of the source to update new_config New configuration to apply true if the source was found and its configuration replaced false if no source with source_id is registered source_id Identifier of the source. new_config Input parameter. True when the operation succeeds. Implements reconfigureSource without additional internal calls.
 
 #### `void registerConnectorPlugin(const std::string &plugin_name, ConnectorFactory factory)`
-- Source: `include/ingestion/ingestion_manager.h`:1130
+- Source: `include/ingestion/ingestion_manager.h`:1163
 - Brief: Register a third-party connector factory under a plugin name.
 - Parameters:
   - `plugin_name` (const std::string &): Name of the plugin.
@@ -10376,7 +10963,7 @@ Human_Author: ThemisDB Team
 - Details: Register Connector Plugin. The factory is stored in this manager's plugin registry. Once registered, a source with type == SourceType::PLUGIN and options["plugin_name"] == plugin_name will be backed by a connector created by invoking factory(). Re-registering an existing name overwrites the previous factory. plugin_name Unique name identifying the plugin (e.g. "my_plugin") factory Zero-argument callable returning a new connector plugin_name Name of the plugin. factory Input parameter. Calls: std::move().
 
 #### `bool registerSource(const SourceConfig &config)`
-- Source: `include/ingestion/ingestion_manager.h`:826
+- Source: `include/ingestion/ingestion_manager.h`:827
 - Brief: Register a data source for ingestion.
 - Parameters:
   - `config` (const SourceConfig &): Input parameter.
@@ -10384,7 +10971,7 @@ Human_Author: ThemisDB Team
 - Details: Register Source. config Source configuration true if registration successful config Input parameter. True when the operation succeeds. Implements registerSource without additional internal calls.
 
 #### `bool resumeSource(const std::string &source_id)`
-- Source: `include/ingestion/ingestion_manager.h`:1044
+- Source: `include/ingestion/ingestion_manager.h`:1077
 - Brief: Re-enable a previously disabled source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10392,7 +10979,7 @@ Human_Author: ThemisDB Team
 - Details: Resume Source. source_id Source to re-enable true if source was found and re-enabled source_id Identifier of the source. True when the operation succeeds. Implements resumeSource without additional internal calls.
 
 #### `LegalExtractionResult runLegalExtraction(const std::string &document_id, const std::string &text, const LegalIngestionConfig &config) const`
-- Source: `include/ingestion/ingestion_manager.h`:1244
+- Source: `include/ingestion/ingestion_manager.h`:1277
 - Brief: Run the legal extraction pipeline on a single document text.
 - Parameters:
   - `document_id` (const std::string &): Identifier for the document (used in result)
@@ -10402,35 +10989,35 @@ Human_Author: ThemisDB Team
 - Details: Applies deontic extraction, semantic validation, and (when LegalIngestionConfig::validate_references is true) reference validation to the supplied text. The result is independent of any registered source. Useful for ad-hoc extraction or testing the pipeline without triggering a full ingestion run. document_id Identifier for the document (used in result) text Raw legal document text config Pipeline configuration to apply LegalExtractionResult with provisions and quality scores
 
 #### `void setApiHttpGetForTesting(ApiHttpGetFn fn)`
-- Source: `include/ingestion/ingestion_manager.h`:1102
+- Source: `include/ingestion/ingestion_manager.h`:1135
 - Brief: Inject a mock HTTP GET function for all HTTP-based connectors (testing only).
 - Parameters:
   - `fn` (ApiHttpGetFn): Input parameter.
 - Details: Set Api Http Get For Testing. When set, every GenericApiConnector and HuggingFaceConnector created by this manager will have the supplied function installed via setHttpGetForTesting() before its first use. Pass an empty ApiHttpGetFn{} to restore real HTTP. fn Input parameter. Calls: std::move().
 
 #### `void setCheckpointDir(const std::string &checkpoint_dir)`
-- Source: `include/ingestion/ingestion_manager.h`:1057
+- Source: `include/ingestion/ingestion_manager.h`:1090
 - Brief: Configure the directory used for persistent checkpoints.
 - Parameters:
   - `checkpoint_dir` (const std::string &): Input parameter.
 - Details: Set Checkpoint Dir. When set, ingestSource() and ingestAll() automatically read/write checkpoint files so that runs can be resumed after interruption. The directory must already exist. checkpoint_dir Absolute path to an existing directory checkpoint_dir Input parameter. Implements setCheckpointDir without additional internal calls.
 
 #### `void setDocumentWriteForTesting(DocumentWriteFn fn)`
-- Source: `include/ingestion/ingestion_manager.h`:1113
+- Source: `include/ingestion/ingestion_manager.h`:1146
 - Brief: Inject a mock document write function for quarantine retry tests (testing only).
 - Parameters:
   - `fn` (DocumentWriteFn): Input parameter.
 - Details: Set Document Write For Testing. When set, IngestionAdminApi::retryQuarantineItem() calls this function instead of assuming that every write succeeds. This allows tests to exercise both the success and failure code paths of the quarantine retry loop. Pass an empty DocumentWriteFn{} to restore the default behaviour (always succeed). fn Input parameter. Calls: std::move().
 
 #### `void setDryRun(bool enabled)`
-- Source: `include/ingestion/ingestion_manager.h`:928
+- Source: `include/ingestion/ingestion_manager.h`:961
 - Brief: Enable dry-run mode (scan only, no actual insertion).
 - Parameters:
   - `enabled` (bool): true to enable dry-run mode
 - Details: In dry-run mode ingestAll() / ingestSource() scan sources and count documents but do not write anything to the target collection. enabled true to enable dry-run mode
 
 #### `void setLegalIngestionConfig(const std::string &source_id, const LegalIngestionConfig &config)`
-- Source: `include/ingestion/ingestion_manager.h`:1215
+- Source: `include/ingestion/ingestion_manager.h`:1248
 - Brief: Register a legal ingestion configuration for a source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10438,7 +11025,7 @@ Human_Author: ThemisDB Team
 - Details: Set Legal Ingestion Config. When enabled, documents ingested from source_id are run through the semantic extraction pipeline (deontic extraction + semantic validation + optional reference validation). The pipeline results are recorded in the ingestion lineage as transformation steps. source_id Source to configure config Legal ingestion configuration source_id Identifier of the source. config Input parameter. Implements setLegalIngestionConfig without additional internal calls.
 
 #### `void setParallelProcessing(bool enabled, size_t max_threads=0)`
-- Source: `include/ingestion/ingestion_manager.h`:887
+- Source: `include/ingestion/ingestion_manager.h`:920
 - Brief: Enable/disable parallel ingestion.
 - Parameters:
   - `enabled` (bool): Input parameter.
@@ -10446,28 +11033,28 @@ Human_Author: ThemisDB Team
 - Details: Set Parallel Processing. enabled Whether to enable parallel processing max_threads Maximum number of threads (0 = auto) enabled Input parameter. max_threads Input parameter. Implements setParallelProcessing without additional internal calls.
 
 #### `void setRateLimitConfig(const RateLimitConfig &config)`
-- Source: `include/ingestion/ingestion_manager.h`:1014
+- Source: `include/ingestion/ingestion_manager.h`:1047
 - Brief: Configure per-source rate limiting.
 - Parameters:
   - `config` (const RateLimitConfig &): Input parameter.
 - Details: Set Rate Limit Config. config Rate-limit settings (requests/sec, bytes/hour) When enabled, connectors are throttled to the configured rate. Excess requests are delayed (blocking back-pressure). Byte-hour quota violations emit a QUOTA_EXCEEDED error. config Input parameter. Implements setRateLimitConfig without additional internal calls.
 
 #### `void setReIngestionController(std::shared_ptr< ReIngestionController > controller)`
-- Source: `include/ingestion/ingestion_manager.h`:1336
+- Source: `include/ingestion/ingestion_manager.h`:1369
 - Brief: Attach a ReIngestionController for runtime quality control.
 - Parameters:
   - `controller` (std::shared_ptr< ReIngestionController >): Input parameter.
 - Details: - LLM-as-judge re-ingestion quality control (v2. When set, every call to ingestFile() (or the equivalent workflow- engine path) is wrapped in the quality-judge feedback loop: Run WorkflowEngine on the document. Evaluate extraction quality via the injected IngestionQualityJudge. If quality fails and attempts remain, re-run with targeted hints. Persist the best-quality extraction context. Pass nullptr to disable the quality-control loop and fall back to a single-pass ingestion (legacy behaviour). controller Configured ReIngestionController instance, or nullptr. controller Input parameter. 1) ----------------- Calls: lock(), std::move().
 
 #### `void setRetryConfig(const RetryConfig &config)`
-- Source: `include/ingestion/ingestion_manager.h`:893
+- Source: `include/ingestion/ingestion_manager.h`:926
 - Brief: Configure retry behaviour for connectors.
 - Parameters:
   - `config` (const RetryConfig &): Input parameter.
 - Details: Set Retry Config. config Retry and timeout settings config Input parameter. Implements setRetryConfig without additional internal calls.
 
 #### `void setSchemaConfig(const std::string &source_id, const SchemaConfig &config)`
-- Source: `include/ingestion/ingestion_manager.h`:910
+- Source: `include/ingestion/ingestion_manager.h`:943
 - Brief: Register a per-source schema that is applied before each write.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10475,28 +11062,28 @@ Human_Author: ThemisDB Team
 - Details: Set Schema Config. When a schema is set for source_id, every document produced by that source is validated via DocumentValidatorFn before being written to the target collection. Documents that fail validation are counted as failures; when SchemaConfig::reject_invalid is true (the default) they are also added to the quarantine queue. Call with a default-constructed SchemaConfig (or SchemaConfig{} with isEnabled() == false) to remove validation for a source. source_id Source whose documents the schema applies to config Schema rules to enforce source_id Identifier of the source. config Input parameter. Implements setSchemaConfig without additional internal calls.
 
 #### `void setTargetCollection(const std::string &collection_name)`
-- Source: `include/ingestion/ingestion_manager.h`:880
+- Source: `include/ingestion/ingestion_manager.h`:884
 - Brief: Set target collection for ingested documents.
 - Parameters:
   - `collection_name` (const std::string &): Name of the collection.
-- Details: Set Target Collection. collection_name Name of target collection collection_name Name of the collection. Implements setTargetCollection without additional internal calls.
+- Details: Set Target Collection. collection_name Name of target collection A configured filesystem vector publication captures an explicit VectorWriteContext; changing this target to a different collection makes subsequent filesystem publication fail closed. collection_name Name of the collection. Implements setTargetCollection without additional internal calls.
 
 #### `void setTextGenerationBackend(std::shared_ptr< ITextGenerationBackend > backend)`
-- Source: `include/ingestion/ingestion_manager.h`:1280
+- Source: `include/ingestion/ingestion_manager.h`:1313
 - Brief: Inject a text-generation backend into the ingestion pipeline.
 - Parameters:
   - `backend` (std::shared_ptr< ITextGenerationBackend >): Input parameter.
 - Details: Set Text Generation Backend. When set, runLegalExtraction() builds a LegalLlmAdapter backed by this backend and injects it into the SemanticValidator so deontic extraction uses LLM inference instead of regex. The ingestion module never sees a concrete LLM class — it only depends on ITextGenerationBackend (defined in ingestion/inference_backend.h). The LlmIngestionBridge (in llm/) is the only binding between the two modules and is provided by wiring code (main / server bootstrap). Passing nullptr (or not calling this method) resets to the default NullTextGenerationBackend, which falls back to regex extraction. Thread-safety: the backend pointer is stored once at startup; concurrent calls to runLegalExtraction() are safe as long as the backend itself is thread-safe (required by ITextGenerationBackend contract). Example (wiring code): #include"llm/llm_ingestion_bridge.h" autobridge=std::make_shared<LlmIngestionBridge>(); mgr.setTextGenerationBackend(bridge); backend Shared pointer to any ITextGenerationBackend. Pass nullptr to fall back to NullTextGenerationBackend. backend Input parameter. Calls: lock(), std::move().
 
 #### `void setWorkflowEngine(std::shared_ptr<::themis::ingestion::WorkflowEngine > engine)`
-- Source: `include/ingestion/ingestion_manager.h`:1311
+- Source: `include/ingestion/ingestion_manager.h`:1344
 - Brief: Inject the workflow orchestration engine.
 - Parameters:
   - `engine` (std::shared_ptr<::themis::ingestion::WorkflowEngine >): Input parameter.
-- Details: Set Workflow Engine. When a WorkflowEngine is set, calls to ingestFile() route through the YAML-driven pipeline (Stage 1–5 as described in ARCHITECTURE.md) instead of the legacy FileSystemIngester / runLegalExtraction() path. The legacy path remains fully functional when no WorkflowEngine is set (backward compatibility). Passing nullptr disables the workflow engine and reverts to the legacy path. Thread-safety: the engine pointer is stored once at startup; concurrent calls to ingestFile() are safe as long as the engine itself is thread-safe (guaranteed by WorkflowEngine). engine Shared pointer to a configured WorkflowEngine. Pass nullptr to revert to legacy mode. engine Input parameter. Calls: lock(), std::move().
+- Details: Set Workflow Engine. This setting retains workflow routing for source types which explicitly opt into the existing manager workflow path. For a filesystem source it is not a publication configuration: a non-dry-run filesystem run with this engine but without configureFilesystemWorkflowPublication() fails before connector processing rather than reporting count-only success. Configure the workflow, persistent vector sink, explicit owner context, and matching target collection together through that API. Thread-safety: the engine pointer is stored once at startup; concurrent workflow calls are safe as long as the engine itself is thread-safe (guaranteed by WorkflowEngine). engine Shared pointer to a configured WorkflowEngine. Passing nullptr disables this standalone workflow setting; it does not clear a separately configured filesystem publication route. engine Input parameter. Calls: lock(), std::move().
 
 #### `bool unregisterConnectorPlugin(const std::string &plugin_name)`
-- Source: `include/ingestion/ingestion_manager.h`:1139
+- Source: `include/ingestion/ingestion_manager.h`:1172
 - Brief: Remove a previously registered plugin factory.
 - Parameters:
   - `plugin_name` (const std::string &): Name of the plugin.
@@ -10504,7 +11091,7 @@ Human_Author: ThemisDB Team
 - Details: Unregister Connector Plugin. plugin_name Name of the plugin to remove true if the plugin existed and was removed plugin_name Name of the plugin. True when the operation succeeds. Implements unregisterConnectorPlugin without additional internal calls.
 
 #### `bool unregisterSource(const std::string &source_id)`
-- Source: `include/ingestion/ingestion_manager.h`:833
+- Source: `include/ingestion/ingestion_manager.h`:834
 - Brief: Remove a registered source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10512,7 +11099,7 @@ Human_Author: ThemisDB Team
 - Details: Unregister Source. source_id Source identifier true if source was found and removed source_id Identifier of the source. True when the operation succeeds. Implements unregisterSource without additional internal calls.
 
 #### `bool updateQuarantineEntry(const QuarantineEntry &updated)`
-- Source: `include/ingestion/ingestion_manager.h`:963
+- Source: `include/ingestion/ingestion_manager.h`:996
 - Brief: Update an existing quarantine entry in-place.
 - Parameters:
   - `updated` (const QuarantineEntry &): Input parameter.
@@ -10520,14 +11107,14 @@ Human_Author: ThemisDB Team
 - Details: Update Quarantine Entry. Finds the entry whose item_path matches updated.item_path and replaces it with the supplied value. Used by the retry mechanism to persist incremented retry counts and permanently_failed flags. updated Entry with the new field values true if a matching entry was found and updated updated Input parameter. True when the operation succeeds. Implements updateQuarantineEntry without additional internal calls.
 
 #### `~IngestionManager()`
-- Source: `include/ingestion/ingestion_manager.h`:815
+- Source: `include/ingestion/ingestion_manager.h`:816
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::IngestionManager::Impl
 
 #### `Impl(const std::string &db_connection)`
-- Source: `src/ingestion/ingestion_manager.cpp`:617
+- Source: `src/ingestion/ingestion_manager.cpp`:623
 - Brief: Impl.
 - Parameters:
   - `db_connection` (const std::string &): Input parameter.
@@ -10535,14 +11122,14 @@ Human_Author: ThemisDB Team
 - Details: db_connection Input parameter. Return value.
 
 #### `void addToQuarantine(QuarantineEntry entry)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1432
+- Source: `src/ingestion/ingestion_manager.cpp`:1581
 - Brief: Add To Quarantine.
 - Parameters:
   - `entry` (QuarantineEntry): Input parameter.
 - Details: entry Input parameter. Calls: lock(), push_back(), std::move().
 
 #### `bool checkRateLimit(const std::string &source_id, size_t bytes_this_call, IngestionStats &stats)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1742
+- Source: `src/ingestion/ingestion_manager.cpp`:1891
 - Brief: Check whether a user exceeds the current rate limit.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10552,7 +11139,7 @@ Human_Author: ThemisDB Team
 - Details: source_id Identifier of the source. bytes_this_call Input parameter. stats Input/output parameter. True when the user remains within the configured limit. Calls: lock(), find(), end(), emplace(), consume(), std::chrono::steady_clock::now(), count(), addError().
 
 #### `bool clearCheckpoint(const std::string &source_id)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1615
+- Source: `src/ingestion/ingestion_manager.cpp`:1764
 - Brief: Clear Checkpoint.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10560,19 +11147,27 @@ Human_Author: ThemisDB Team
 - Details: source_id Identifier of the source. True when the operation succeeds. Calls: lock(), clear().
 
 #### `void clearLineageRecords()`
-- Source: `src/ingestion/ingestion_manager.cpp`:1728
+- Source: `src/ingestion/ingestion_manager.cpp`:1877
 - Brief: Clear Lineage Records.
 - Parameters: none
 - Details: Calls: lock(), clear().
 
 #### `void clearQuarantine()`
-- Source: `src/ingestion/ingestion_manager.cpp`:1403
+- Source: `src/ingestion/ingestion_manager.cpp`:1552
 - Brief: Clear Quarantine.
 - Parameters: none
 - Details: Calls: lock(), clear().
 
-#### `bool dismissQuarantineItem(const std::string &item_path)`
+#### `Result< void > configureFilesystemWorkflowPublication(std::shared_ptr< WorkflowEngine > engine, IngestionSinkBundle sinks, VectorWriteContext context)`
 - Source: `src/ingestion/ingestion_manager.cpp`:1386
+- Brief: n/a
+- Parameters:
+  - `engine` (std::shared_ptr< WorkflowEngine >): n/a
+  - `sinks` (IngestionSinkBundle): n/a
+  - `context` (VectorWriteContext): n/a
+
+#### `bool dismissQuarantineItem(const std::string &item_path)`
+- Source: `src/ingestion/ingestion_manager.cpp`:1535
 - Brief: Dismiss Quarantine Item.
 - Parameters:
   - `item_path` (const std::string &): Path to the item.
@@ -10580,88 +11175,88 @@ Human_Author: ThemisDB Team
 - Details: item_path Path to the item. True when the operation succeeds. Calls: lock(), std::find_if(), begin(), end(), erase().
 
 #### `void enableIncrementalMode(bool enabled)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1585
+- Source: `src/ingestion/ingestion_manager.cpp`:1734
 - Brief: n/a
 - Parameters:
   - `enabled` (bool): n/a
 
 #### `std::vector< IngestionLineageRecord > getAllLineageRecords() const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1714
+- Source: `src/ingestion/ingestion_manager.cpp`:1863
 - Brief: n/a
 - Parameters: none
 
 #### `bool getCheckpoint(const std::string &source_id, IngestionCheckpoint &out) const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1591
+- Source: `src/ingestion/ingestion_manager.cpp`:1740
 - Brief: n/a
 - Parameters:
   - `source_id` (const std::string &): n/a
   - `out` (IngestionCheckpoint &): n/a
 
 #### `DocumentWriteFn getDocumentWriteFn() const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1441
+- Source: `src/ingestion/ingestion_manager.cpp`:1590
 - Brief: n/a
 - Parameters: none
 
 #### `bool getLegalIngestionConfig(const std::string &source_id, LegalIngestionConfig &out) const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1340
+- Source: `src/ingestion/ingestion_manager.cpp`:1489
 - Brief: n/a
 - Parameters:
   - `source_id` (const std::string &): n/a
   - `out` (LegalIngestionConfig &): n/a
 
 #### `std::vector< IngestionLineageRecord > getLineageRecords(const std::string &source_id) const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1692
+- Source: `src/ingestion/ingestion_manager.cpp`:1841
 - Brief: n/a
 - Parameters:
   - `source_id` (const std::string &): n/a
 
 #### `std::vector< IngestionLineageRecord > getLineageRecordsByRun(const std::string &run_correlation_id) const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1703
+- Source: `src/ingestion/ingestion_manager.cpp`:1852
 - Brief: n/a
 - Parameters:
   - `run_correlation_id` (const std::string &): n/a
 
 #### `std::vector< QuarantineEntry > getQuarantineItems() const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1370
+- Source: `src/ingestion/ingestion_manager.cpp`:1519
 - Brief: n/a
 - Parameters: none
 
 #### `size_t getQuarantineRetrySuccessCount() const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1451
+- Source: `src/ingestion/ingestion_manager.cpp`:1600
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< SourceConfig > getRegisteredSources() const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1248
+- Source: `src/ingestion/ingestion_manager.cpp`:1361
 - Brief: n/a
 - Parameters: none
 
 #### `RetryConfig getRetryConfig() const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1437
+- Source: `src/ingestion/ingestion_manager.cpp`:1586
 - Brief: n/a
 - Parameters: none
 
 #### `bool getSchemaConfig(const std::string &source_id, SchemaConfig &out) const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1309
+- Source: `src/ingestion/ingestion_manager.cpp`:1458
 - Brief: n/a
 - Parameters:
   - `source_id` (const std::string &): n/a
   - `out` (SchemaConfig &): n/a
 
 #### `void incrementQuarantineRetrySuccess()`
-- Source: `src/ingestion/ingestion_manager.cpp`:1459
+- Source: `src/ingestion/ingestion_manager.cpp`:1608
 - Brief: Increment Quarantine Retry Success.
 - Parameters: none
 - Details: Calls: fetch_add().
 
 #### `IngestionReport ingestAll(ProgressCallback progress_callback)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1147
+- Source: `src/ingestion/ingestion_manager.cpp`:1260
 - Brief: n/a
 - Parameters:
   - `progress_callback` (ProgressCallback): n/a
 
 #### `IngestionStats ingestFilesystemViaWorkflowEngine(const SourceConfig &config, WorkflowEngine &engine, ProgressCallback progress_callback)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1828
+- Source: `src/ingestion/ingestion_manager.cpp`:1977
 - Brief: Ingest Filesystem Via Workflow Engine.
 - Parameters:
   - `config` (const SourceConfig &): Input parameter.
@@ -10671,7 +11266,7 @@ Human_Author: ThemisDB Team
 - Details: config Input parameter. engine Input/output parameter. progress_callback Input parameter. Return value. Calls: source_path(), std::filesystem::exists(), addError(), optionEnabled(), std::filesystem::is_regular_file(), push_back(), std::filesystem::is_directory(), std::filesystem::recursive_directory_iterator().
 
 #### `IngestionStats ingestSource(const std::string &source_id, ProgressCallback progress_callback)`
-- Source: `src/ingestion/ingestion_manager.cpp`:681
+- Source: `src/ingestion/ingestion_manager.cpp`:687
 - Brief: Ingest Source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10680,27 +11275,27 @@ Human_Author: ThemisDB Team
 - Details: source_id Identifier of the source. progress_callback Input parameter. Return value. Calls: generateCorrelationId(), std::chrono::steady_clock::now(), lock(), find(), end(), addError(), optionLower(), optionEnabled().
 
 #### `bool isDryRun() const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1357
+- Source: `src/ingestion/ingestion_manager.cpp`:1506
 - Brief: n/a
 - Parameters: none
 
 #### `bool isIncrementalMode() const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1589
+- Source: `src/ingestion/ingestion_manager.cpp`:1738
 - Brief: n/a
 - Parameters: none
 
 #### `bool isLineageTrackingEnabled() const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1682
+- Source: `src/ingestion/ingestion_manager.cpp`:1831
 - Brief: n/a
 - Parameters: none
 
 #### `std::vector< std::string > listConnectorPlugins() const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1668
+- Source: `src/ingestion/ingestion_manager.cpp`:1817
 - Brief: n/a
 - Parameters: none
 
 #### `bool pauseSource(const std::string &source_id)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1469
+- Source: `src/ingestion/ingestion_manager.cpp`:1618
 - Brief: Pause Source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10708,14 +11303,14 @@ Human_Author: ThemisDB Team
 - Details: source_id Identifier of the source. True when the operation succeeds. Calls: lock(), find(), end().
 
 #### `SourcePreview previewSource(const std::string &source_id, size_t max_documents) const`
-- Source: `src/ingestion/ingestion_manager.cpp`:1495
+- Source: `src/ingestion/ingestion_manager.cpp`:1644
 - Brief: n/a
 - Parameters:
   - `source_id` (const std::string &): n/a
   - `max_documents` (size_t): n/a
 
 #### `void quarantineFailures(const IngestionStats &stats, const std::string &source_id)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1801
+- Source: `src/ingestion/ingestion_manager.cpp`:1950
 - Brief: Quarantine Failures.
 - Parameters:
   - `stats` (const IngestionStats &): Input parameter.
@@ -10723,7 +11318,7 @@ Human_Author: ThemisDB Team
 - Details: stats Input parameter. source_id Identifier of the source. Calls: isFatal(), empty(), lock(), push_back(), std::move().
 
 #### `bool reconfigureSource(const std::string &source_id, const SourceConfig &new_config)`
-- Source: `src/ingestion/ingestion_manager.cpp`:660
+- Source: `src/ingestion/ingestion_manager.cpp`:666
 - Brief: Reconfigure Source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10732,7 +11327,7 @@ Human_Author: ThemisDB Team
 - Details: source_id Identifier of the source. new_config Input parameter. True when the operation succeeds. Calls: lock(), find(), end(), std::move().
 
 #### `void registerConnectorPlugin(const std::string &plugin_name, ConnectorFactory factory)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1653
+- Source: `src/ingestion/ingestion_manager.cpp`:1802
 - Brief: Register Connector Plugin.
 - Parameters:
   - `plugin_name` (const std::string &): Name of the plugin.
@@ -10740,7 +11335,7 @@ Human_Author: ThemisDB Team
 - Details: plugin_name Name of the plugin. factory Input parameter. Calls: registerFactory(), std::move().
 
 #### `bool registerSource(const SourceConfig &config)`
-- Source: `src/ingestion/ingestion_manager.cpp`:633
+- Source: `src/ingestion/ingestion_manager.cpp`:639
 - Brief: Register Source.
 - Parameters:
   - `config` (const SourceConfig &): Input parameter.
@@ -10748,7 +11343,7 @@ Human_Author: ThemisDB Team
 - Details: config Input parameter. True when the operation succeeds. Calls: lock(), find(), end().
 
 #### `bool resumeSource(const std::string &source_id)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1485
+- Source: `src/ingestion/ingestion_manager.cpp`:1634
 - Brief: Resume Source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10756,34 +11351,34 @@ Human_Author: ThemisDB Team
 - Details: source_id Identifier of the source. True when the operation succeeds. Calls: lock(), find(), end().
 
 #### `void setApiHttpGetForTesting(ApiHttpGetFn fn)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1632
+- Source: `src/ingestion/ingestion_manager.cpp`:1781
 - Brief: Set Api Http Get For Testing.
 - Parameters:
   - `fn` (ApiHttpGetFn): Input parameter.
 - Details: fn Input parameter. Calls: lock(), std::move().
 
 #### `void setCheckpointDir(const std::string &dir)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1577
+- Source: `src/ingestion/ingestion_manager.cpp`:1726
 - Brief: ── Checkpoint / incremental ingestion ───────────────────────────────────
 - Parameters:
   - `dir` (const std::string &): Input parameter.
 - Details: dir Input parameter. Calls: lock(), std::move().
 
 #### `void setDocumentWriteForTesting(DocumentWriteFn fn)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1642
+- Source: `src/ingestion/ingestion_manager.cpp`:1791
 - Brief: Set Document Write For Testing.
 - Parameters:
   - `fn` (DocumentWriteFn): Input parameter.
 - Details: fn Input parameter. Calls: lock(), std::move().
 
 #### `void setDryRun(bool enabled)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1356
+- Source: `src/ingestion/ingestion_manager.cpp`:1505
 - Brief: n/a
 - Parameters:
   - `enabled` (bool): n/a
 
 #### `void setLegalIngestionConfig(const std::string &source_id, const LegalIngestionConfig &config)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1330
+- Source: `src/ingestion/ingestion_manager.cpp`:1479
 - Brief: Set Legal Ingestion Config.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10791,13 +11386,13 @@ Human_Author: ThemisDB Team
 - Details: source_id Identifier of the source. config Input parameter. Calls: lock(), isEnabled(), erase().
 
 #### `void setLineageTrackingEnabled(bool enabled)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1672
+- Source: `src/ingestion/ingestion_manager.cpp`:1821
 - Brief: n/a
 - Parameters:
   - `enabled` (bool): n/a
 
 #### `void setParallelProcessing(bool enabled, size_t max_threads)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1278
+- Source: `src/ingestion/ingestion_manager.cpp`:1427
 - Brief: Set Parallel Processing.
 - Parameters:
   - `enabled` (bool): Input parameter.
@@ -10805,21 +11400,21 @@ Human_Author: ThemisDB Team
 - Details: enabled Input parameter. max_threads Input parameter. Implements setParallelProcessing without additional internal calls.
 
 #### `void setRateLimitConfig(const RateLimitConfig &config)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1364
+- Source: `src/ingestion/ingestion_manager.cpp`:1513
 - Brief: Set Rate Limit Config.
 - Parameters:
   - `config` (const RateLimitConfig &): Input parameter.
 - Details: config Input parameter. Calls: clear().
 
 #### `void setRetryConfig(const RetryConfig &config)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1290
+- Source: `src/ingestion/ingestion_manager.cpp`:1439
 - Brief: Set Retry Config.
 - Parameters:
   - `config` (const RetryConfig &): Input parameter.
 - Details: config Input parameter. Implements setRetryConfig without additional internal calls.
 
 #### `void setSchemaConfig(const std::string &source_id, const SchemaConfig &config)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1300
+- Source: `src/ingestion/ingestion_manager.cpp`:1449
 - Brief: Set Schema Config.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10827,14 +11422,14 @@ Human_Author: ThemisDB Team
 - Details: source_id Identifier of the source. config Input parameter. Calls: lock(), isEnabled(), erase().
 
 #### `void setTargetCollection(const std::string &collection_name)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1268
+- Source: `src/ingestion/ingestion_manager.cpp`:1381
 - Brief: Set Target Collection.
 - Parameters:
   - `collection_name` (const std::string &): Name of the collection.
 - Details: collection_name Name of the collection. Implements setTargetCollection without additional internal calls.
 
 #### `bool unregisterConnectorPlugin(const std::string &plugin_name)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1664
+- Source: `src/ingestion/ingestion_manager.cpp`:1813
 - Brief: Unregister Connector Plugin.
 - Parameters:
   - `plugin_name` (const std::string &): Name of the plugin.
@@ -10842,7 +11437,7 @@ Human_Author: ThemisDB Team
 - Details: plugin_name Name of the plugin. True when the operation succeeds. Calls: unregisterFactory().
 
 #### `bool unregisterSource(const std::string &source_id)`
-- Source: `src/ingestion/ingestion_manager.cpp`:648
+- Source: `src/ingestion/ingestion_manager.cpp`:654
 - Brief: Unregister Source.
 - Parameters:
   - `source_id` (const std::string &): Identifier of the source.
@@ -10850,7 +11445,7 @@ Human_Author: ThemisDB Team
 - Details: source_id Identifier of the source. True when the operation succeeds. Calls: lock(), erase().
 
 #### `bool updateQuarantineEntry(const QuarantineEntry &updated)`
-- Source: `src/ingestion/ingestion_manager.cpp`:1414
+- Source: `src/ingestion/ingestion_manager.cpp`:1563
 - Brief: Update Quarantine Entry.
 - Parameters:
   - `updated` (const QuarantineEntry &): Input parameter.
@@ -10858,26 +11453,26 @@ Human_Author: ThemisDB Team
 - Details: updated Input parameter. True when the operation succeeds. Calls: lock(), std::find_if(), begin(), end().
 
 #### `~Impl()=default`
-- Source: `src/ingestion/ingestion_manager.cpp`:625
+- Source: `src/ingestion/ingestion_manager.cpp`:631
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::IngestionMetrics
 
 #### `IngestionMetrics()=default`
-- Source: `include/ingestion/ingestion_manager.h`:218
+- Source: `include/ingestion/ingestion_manager.h`:219
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::IngestionMetricsExporter
 
 #### `IngestionMetricsExporter()=default`
-- Source: `include/ingestion/ingestion_manager.h`:1495
+- Source: `include/ingestion/ingestion_manager.h`:1528
 - Brief: n/a
 - Parameters: none
 
 #### `std::string exportText(const IngestionReport &report) const`
-- Source: `include/ingestion/ingestion_manager.h`:1507
+- Source: `include/ingestion/ingestion_manager.h`:1540
 - Brief: Export an IngestionReport as Prometheus text.
 - Parameters:
   - `report` (const IngestionReport &): The report to export
@@ -10885,7 +11480,7 @@ Human_Author: ThemisDB Team
 - Details: report The report to export Prometheus text exposition format string
 
 #### `std::string exportText(const IngestionStats &stats, const std::string &source_id, const std::string &source_type="") const`
-- Source: `include/ingestion/ingestion_manager.h`:1521
+- Source: `include/ingestion/ingestion_manager.h`:1554
 - Brief: Export a single IngestionStats as Prometheus text.
 - Parameters:
   - `stats` (const IngestionStats &): The stats to export
@@ -10895,7 +11490,7 @@ Human_Author: ThemisDB Team
 - Details: Labels included: source_id, source_type (if provided). Error breakdown by code emitted as errors_by_code_total. stats The stats to export source_id Label value for the source_id label source_type Optional label value for the source_type label (e.g., "FILESYSTEM", "HUGGINGFACE") Prometheus text exposition format string
 
 #### `void setPrefix(const std::string &prefix)`
-- Source: `include/ingestion/ingestion_manager.h`:1500
+- Source: `include/ingestion/ingestion_manager.h`:1533
 - Brief: Set the metric name prefix (default: "themis_ingestion").
 - Parameters:
   - `prefix` (const std::string &): n/a
@@ -11033,35 +11628,30 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::IngestionReport
 
 #### `IngestionReport()=default`
-- Source: `include/ingestion/ingestion_manager.h`:537
+- Source: `include/ingestion/ingestion_manager.h`:538
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::IngestionSinkBundle
 
-#### `Result< void > writeAll(const BaseEntitySet &entity_set, const std::string &collection="ingested") const`
-- Source: `include/ingestion/ingestion_sinks.h`:298
+#### `Result< void > writeAll(const BaseEntitySet &entity_set, const VectorWriteContext &context) const`
+- Source: `include/ingestion/ingestion_sinks.h`:361
 - Brief: Write entity_set to all configured (non-null) sinks.
 - Parameters:
-  - `entity_set` (const BaseEntitySet &): n/a
-  - `collection` (const std::string &): n/a
-- Return: Success only when every applicable sink succeeds. Failures retain the
-  first sink error code and report bounded outcomes for all configured sinks;
-  successful writes are not rolled back. No applicable sink is an error.
-- Details: Attempts each configured sink at most once in graph, vector, and
-  document order; vector is skipped for empty chunks. Backend error text is
-  truncated to 256 bytes per sink. The operation is not a cross-sink
-  transaction and does not compensate, roll back, or retry internally.
+  - `entity_set` (const BaseEntitySet &): Assembled entities, vectors, and source identity to publish.
+  - `context` (const VectorWriteContext &): Authoritative tenant and target collection for the operation. The same target collection is passed to the document sink; persistent vector writers require a valid owner context.
+- Return: Success only when every applicable sink succeeds. On partial failure, the result contains the first sink's error code and a bounded, per-sink outcome summary (at most 256 bytes per backend error message); successful writes remain effective unless the concrete backend provides its own rollback. A bundle with no applicable sink returns an error instead of reporting a successful no-op.
+- Details: Each configured sink is attempted at most once, in graph, vector, document order. Empty vector chunks skip the vector sink. A failure does not prevent later sinks from being attempted and does not roll back writes already completed by another sink. entity_set Assembled entities, vectors, and source identity to publish. context Authoritative tenant and target collection for the operation. The same target collection is passed to the document sink; persistent vector writers require a valid owner context. Success only when every applicable sink succeeds. On partial failure, the result contains the first sink's error code and a bounded, per-sink outcome summary (at most 256 bytes per backend error message); successful writes remain effective unless the concrete backend provides its own rollback. A bundle with no applicable sink returns an error instead of reporting a successful no-op. IngestionSinkBundle is not a cross-sink transaction. Callers must treat an error as a potentially partial commit and reconcile by the documented source/chunk/document identities.
 
 ### themis::ingestion::IngestionStats
 
 #### `IngestionStats()=default`
-- Source: `include/ingestion/ingestion_manager.h`:489
+- Source: `include/ingestion/ingestion_manager.h`:490
 - Brief: n/a
 - Parameters: none
 
 #### `void addError(IngestionErrorCode code, IngestionErrorSeverity severity, const std::string &message, const std::string &source_id="", const std::string &details="")`
-- Source: `include/ingestion/ingestion_manager.h`:492
+- Source: `include/ingestion/ingestion_manager.h`:493
 - Brief: Record a structured error and update backward-compat field.
 - Parameters:
   - `code` (IngestionErrorCode): n/a
@@ -11319,12 +11909,12 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::LegalIngestionConfig
 
 #### `LegalIngestionConfig()=default`
-- Source: `include/ingestion/ingestion_manager.h`:783
+- Source: `include/ingestion/ingestion_manager.h`:784
 - Brief: n/a
 - Parameters: none
 
 #### `bool isEnabled() const`
-- Source: `include/ingestion/ingestion_manager.h`:786
+- Source: `include/ingestion/ingestion_manager.h`:787
 - Brief: Returns true when the pipeline is active.
 - Parameters: none
 
@@ -11494,34 +12084,34 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::NullEmbeddingBackend
 
 #### `NullEmbeddingBackend(int dims=768)`
-- Source: `include/ingestion/inference_backend.h`:271
+- Source: `include/ingestion/inference_backend.h`:289
 - Brief: Construct with embedding dimensionality (default: 768).
 - Parameters:
   - `dims` (int): n/a
 
 #### `std::mutex & availabilityFnMutex()`
-- Source: `include/ingestion/inference_backend.h`:318
+- Source: `include/ingestion/inference_backend.h`:336
 - Brief: n/a
 - Parameters: none
 
 #### `AvailabilityFn & availabilityFnStorage()`
-- Source: `include/ingestion/inference_backend.h`:322
+- Source: `include/ingestion/inference_backend.h`:340
 - Brief: n/a
 - Parameters: none
 
 #### `std::string description() const override`
-- Source: `include/ingestion/inference_backend.h`:305
+- Source: `include/ingestion/inference_backend.h`:323
 - Brief: Human-readable backend description for logging.
 - Parameters: none
 - Details: Example: "multilingual-E5-base ONNX (768-d)"
 
 #### `int dimensions() const override`
-- Source: `include/ingestion/inference_backend.h`:289
+- Source: `include/ingestion/inference_backend.h`:307
 - Brief: Number of dimensions in the embedding vector.
 - Parameters: none
 
 #### `std::vector< float > embed(const std::string &text) override`
-- Source: `include/ingestion/inference_backend.h`:273
+- Source: `include/ingestion/inference_backend.h`:291
 - Brief: Compute a dense embedding for text.
 - Parameters:
   - `text` (const std::string &): Input text snippet (UTF-8).
@@ -11529,28 +12119,28 @@ Human_Author: ThemisDB Team
 - Details: text Input text snippet (UTF-8). Dense embedding vector of dimensions() floats. Returns an empty vector on error; callers should check isAvailable() before calling.
 
 #### `std::mutex & embedFnMutex()`
-- Source: `include/ingestion/inference_backend.h`:310
+- Source: `include/ingestion/inference_backend.h`:328
 - Brief: n/a
 - Parameters: none
 
 #### `EmbedFn & embedFnStorage()`
-- Source: `include/ingestion/inference_backend.h`:314
+- Source: `include/ingestion/inference_backend.h`:332
 - Brief: n/a
 - Parameters: none
 
 #### `bool isAvailable() const override`
-- Source: `include/ingestion/inference_backend.h`:290
+- Source: `include/ingestion/inference_backend.h`:308
 - Brief: Return true when the backend is ready for inference.
 - Parameters: none
 
 #### `void setAvailabilityFn(AvailabilityFn fn)`
-- Source: `include/ingestion/inference_backend.h`:265
+- Source: `include/ingestion/inference_backend.h`:283
 - Brief: n/a
 - Parameters:
   - `fn` (AvailabilityFn): n/a
 
 #### `void setEmbedFn(EmbedFn fn)`
-- Source: `include/ingestion/inference_backend.h`:261
+- Source: `include/ingestion/inference_backend.h`:279
 - Brief: n/a
 - Parameters:
   - `fn` (EmbedFn): n/a
@@ -11558,7 +12148,7 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::NullTensorDecompositionBackend
 
 #### `TensorCoreRecord decompose(const std::vector< float > &, const std::string &chunk_id, const std::string &source_file_id, double, std::size_t) override`
-- Source: `include/ingestion/inference_backend.h`:467
+- Source: `include/ingestion/inference_backend.h`:485
 - Brief: Decompose a dense embedding vector into TT-format.
 - Parameters:
   - `embedding` (const std::vector< float > &): Dense float32 embedding from a prior chunk_embed step.
@@ -11570,18 +12160,18 @@ Human_Author: ThemisDB Team
 - Details: embedding Dense float32 embedding from a prior chunk_embed step. chunk_id Identifier linking result to the originating chunk. source_file_id SHA-256 digest of the originating file. epsilon Relative reconstruction error tolerance ε ∈ (0, 1]. Passed directly to TensorTrainDecomposer. max_rank Hard bond-dimension cap (0 = no cap). Populated TensorCoreRecord. On error, returns a record with empty serialized_train so callers can degrade gracefully.
 
 #### `std::string description() const override`
-- Source: `include/ingestion/inference_backend.h`:486
+- Source: `include/ingestion/inference_backend.h`:504
 - Brief: Human-readable description of the backend for logging.
 - Parameters: none
 - Details: Example: "TensorIngestionBridge → TensorTrainDecomposer (ε=0.01)"
 
 #### `bool isAvailable() const override`
-- Source: `include/ingestion/inference_backend.h`:485
+- Source: `include/ingestion/inference_backend.h`:503
 - Brief: Return true when the backend is configured and operational.
 - Parameters: none
 
 #### `bool shouldDecompose(const std::vector< float > &, double) const override`
-- Source: `include/ingestion/inference_backend.h`:480
+- Source: `include/ingestion/inference_backend.h`:498
 - Brief: κ-gate: estimate whether decomposition is worthwhile.
 - Parameters:
   - `embedding` (const std::vector< float > &): The dense vector to probe.
@@ -11591,23 +12181,23 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::NullTextGenerationBackend
 
 #### `std::mutex & availabilityFnMutex()`
-- Source: `include/ingestion/inference_backend.h`:185
+- Source: `include/ingestion/inference_backend.h`:203
 - Brief: n/a
 - Parameters: none
 
 #### `AvailabilityFn & availabilityFnStorage()`
-- Source: `include/ingestion/inference_backend.h`:189
+- Source: `include/ingestion/inference_backend.h`:207
 - Brief: n/a
 - Parameters: none
 
 #### `std::string description() const override`
-- Source: `include/ingestion/inference_backend.h`:174
+- Source: `include/ingestion/inference_backend.h`:192
 - Brief: Human-readable description of the backend for logging.
 - Parameters: none
 - Details: Example: "llama.cpp/mistral-7b-Q4_K_M + legal-lora-v2"
 
 #### `std::string generate(const std::string &prompt, int max_tokens, double temperature, const std::string &lora_adapter) override`
-- Source: `include/ingestion/inference_backend.h`:140
+- Source: `include/ingestion/inference_backend.h`:158
 - Brief: Generate text from a prompt.
 - Parameters:
   - `prompt` (const std::string &): The full prompt string (already assembled by caller).
@@ -11618,29 +12208,29 @@ Human_Author: ThemisDB Team
 - Details: prompt The full prompt string (already assembled by caller). max_tokens Maximum number of tokens to generate. temperature Sampling temperature (lower = more deterministic). lora_adapter Optional LoRA adapter identifier / path. Empty string means no adapter. Generated text. On unrecoverable error, implementations SHOULD return an empty string rather than throwing, so the ingestion pipeline can degrade gracefully. Exceptions are caught and wrapped by LegalLlmAdapter.
 
 #### `std::mutex & generateFnMutex()`
-- Source: `include/ingestion/inference_backend.h`:177
+- Source: `include/ingestion/inference_backend.h`:195
 - Brief: n/a
 - Parameters: none
 
 #### `GenerateFn & generateFnStorage()`
-- Source: `include/ingestion/inference_backend.h`:181
+- Source: `include/ingestion/inference_backend.h`:199
 - Brief: n/a
 - Parameters: none
 
 #### `bool isAvailable() const override`
-- Source: `include/ingestion/inference_backend.h`:159
+- Source: `include/ingestion/inference_backend.h`:177
 - Brief: Check whether a real backend is available at this moment.
 - Parameters: none
 - Details: Returns true when the underlying backend is configured and ready for inference (e.g. model loaded, GPU memory available). Returns false during warm-up or when the model has not been configured.
 
 #### `void setAvailabilityFn(AvailabilityFn fn)`
-- Source: `include/ingestion/inference_backend.h`:135
+- Source: `include/ingestion/inference_backend.h`:153
 - Brief: n/a
 - Parameters:
   - `fn` (AvailabilityFn): n/a
 
 #### `void setGenerateFn(GenerateFn fn)`
-- Source: `include/ingestion/inference_backend.h`:131
+- Source: `include/ingestion/inference_backend.h`:149
 - Brief: n/a
 - Parameters:
   - `fn` (GenerateFn): n/a
@@ -11684,12 +12274,12 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::OAuthConfig
 
 #### `OAuthConfig()=default`
-- Source: `include/ingestion/ingestion_manager.h`:468
+- Source: `include/ingestion/ingestion_manager.h`:469
 - Brief: n/a
 - Parameters: none
 
 #### `bool isRefreshable() const`
-- Source: `include/ingestion/ingestion_manager.h`:471
+- Source: `include/ingestion/ingestion_manager.h`:472
 - Brief: Returns true when a token refresh can be attempted.
 - Parameters: none
 
@@ -11791,7 +12381,7 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::OCRConfig
 
 #### `OCRConfig()=default`
-- Source: `include/ingestion/filesystem_ingester.h`:115
+- Source: `include/ingestion/filesystem_ingester.h`:117
 - Brief: n/a
 - Parameters: none
 
@@ -11998,7 +12588,7 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::QuarantineEntry
 
 #### `QuarantineEntry()`
-- Source: `include/ingestion/ingestion_manager.h`:522
+- Source: `include/ingestion/ingestion_manager.h`:523
 - Brief: n/a
 - Parameters: none
 
@@ -12030,7 +12620,7 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::RateLimitConfig
 
 #### `RateLimitConfig()=default`
-- Source: `include/ingestion/ingestion_manager.h`:189
+- Source: `include/ingestion/ingestion_manager.h`:190
 - Brief: n/a
 - Parameters: none
 
@@ -12188,6 +12778,57 @@ Human_Author: ThemisDB Team
   - `found_` (bool): n/a
   - `conf` (double): n/a
   - `msg` (std::string): n/a
+
+### themis::ingestion::ReindexDecision
+
+#### `nlohmann::json to_json() const`
+- Source: `include/ingestion/reindex_decision_engine.h`:142
+- Brief: Convert to JSON for logging/audit trail.
+- Parameters: none
+- Return: JSON object with all ReindexDecision fields.
+- Details: JSON object with all ReindexDecision fields.
+
+### themis::ingestion::ReindexDecisionEngine
+
+#### `ReindexDecision decide_reindex(const EmbeddingMetadata &old_metadata, const EmbeddingMetadata &new_metadata, const ChunkingMetadata &old_chunking, const ChunkingMetadata &new_chunking, const IndexSchema &old_schema, const IndexSchema &new_schema) const`
+- Source: `include/ingestion/reindex_decision_engine.h`:194
+- Brief: Determine if reindex is required.
+- Parameters:
+  - `old_metadata` (const EmbeddingMetadata &): Current index embedding metadata
+  - `new_metadata` (const EmbeddingMetadata &): Proposed embedding model
+  - `old_chunking` (const ChunkingMetadata &): Current chunking profile (optional for first 3 triggers)
+  - `new_chunking` (const ChunkingMetadata &): Proposed chunking profile
+  - `old_schema` (const IndexSchema &): Current index schema (optional)
+  - `new_schema` (const IndexSchema &): Proposed index schema
+- Return: ReindexDecision with result
+- Details: Checks 4 trigger conditions in order: Embedding model ID change (e.g., 0.9 -> 1.0) Embedding dimensionality change (e.g., 384 -> 1024) Chunking profile change (e.g., chunk_size 256 -> 512) Index schema major version change (e.g., 1.x -> 2.0) old_metadata Current index embedding metadata new_metadata Proposed embedding model old_chunking Current chunking profile (optional for first 3 triggers) new_chunking Proposed chunking profile old_schema Current index schema (optional) new_schema Proposed index schema ReindexDecision with result This function returns immediately on first trigger match. If no triggers match, returns {false, "no_reindex_needed", 0.0, true}.
+
+#### `ReindexDecision decide_reindex_chunking_only(const ChunkingMetadata &old_chunking, const ChunkingMetadata &new_chunking) const`
+- Source: `include/ingestion/reindex_decision_engine.h`:225
+- Brief: Simplified API for chunking-only reindex decision.
+- Parameters:
+  - `old_chunking` (const ChunkingMetadata &): Current chunking profile
+  - `new_chunking` (const ChunkingMetadata &): Proposed chunking profile
+- Return: ReindexDecision
+- Details: Used when only chunking profile change is relevant. old_chunking Current chunking profile new_chunking Proposed chunking profile ReindexDecision
+
+#### `ReindexDecision decide_reindex_embedding_only(const EmbeddingMetadata &old_metadata, const EmbeddingMetadata &new_metadata) const`
+- Source: `include/ingestion/reindex_decision_engine.h`:212
+- Brief: Simplified API for embedding-only reindex decision.
+- Parameters:
+  - `old_metadata` (const EmbeddingMetadata &): Current embedding metadata
+  - `new_metadata` (const EmbeddingMetadata &): Proposed embedding metadata
+- Return: ReindexDecision
+- Details: Used when only embedding model/dimension change is relevant. Ignores chunking and schema for faster path. old_metadata Current embedding metadata new_metadata Proposed embedding metadata ReindexDecision
+
+#### `ReindexDecision decide_reindex_schema_only(const IndexSchema &old_schema, const IndexSchema &new_schema) const`
+- Source: `include/ingestion/reindex_decision_engine.h`:238
+- Brief: Simplified API for schema-only reindex decision.
+- Parameters:
+  - `old_schema` (const IndexSchema &): Current index schema
+  - `new_schema` (const IndexSchema &): Proposed index schema
+- Return: ReindexDecision
+- Details: Used when only schema version change is relevant. old_schema Current index schema new_schema Proposed index schema ReindexDecision
 
 ### themis::ingestion::RelationBuilder
 
@@ -12393,7 +13034,7 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::RetryConfig
 
 #### `RetryConfig()=default`
-- Source: `include/ingestion/ingestion_manager.h`:173
+- Source: `include/ingestion/ingestion_manager.h`:174
 - Brief: n/a
 - Parameters: none
 
@@ -12612,19 +13253,19 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::SchemaConfig
 
 #### `SchemaConfig()=default`
-- Source: `include/ingestion/ingestion_manager.h`:337
+- Source: `include/ingestion/ingestion_manager.h`:338
 - Brief: n/a
 - Parameters: none
 
 #### `bool isEnabled() const`
-- Source: `include/ingestion/ingestion_manager.h`:340
+- Source: `include/ingestion/ingestion_manager.h`:341
 - Brief: Returns true when at least one validation rule is set.
 - Parameters: none
 
 ### themis::ingestion::SchemaFieldRule
 
 #### `SchemaFieldRule()=default`
-- Source: `include/ingestion/ingestion_manager.h`:300
+- Source: `include/ingestion/ingestion_manager.h`:301
 - Brief: n/a
 - Parameters: none
 
@@ -12720,14 +13361,14 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::SourcePreview
 
 #### `SourcePreview()=default`
-- Source: `include/ingestion/ingestion_manager.h`:204
+- Source: `include/ingestion/ingestion_manager.h`:205
 - Brief: n/a
 - Parameters: none
 
 ### themis::ingestion::SourceStatus
 
 #### `SourceStatus()=default`
-- Source: `include/ingestion/ingestion_manager.h`:1904
+- Source: `include/ingestion/ingestion_manager.h`:1937
 - Brief: n/a
 - Parameters: none
 
@@ -12908,39 +13549,48 @@ Human_Author: ThemisDB Team
 
 ### themis::ingestion::VectorIndexSinkAdapter
 
-#### `VectorIndexSinkAdapter(std::shared_ptr< themis::VectorIndexManager > vector_index, std::string object_name, std::size_t dimension, std::string vector_field="embedding")`
-- Source: `include/ingestion/ingestion_sinks.h`:375
-- Brief: n/a
+#### `VectorIndexSinkAdapter(std::shared_ptr< themis::VectorIndexManager > vector_index, std::shared_ptr< themis::SecondaryIndexManager > source_index, std::string object_name, std::size_t dimension, std::string vector_field="embedding")`
+- Source: `include/ingestion/ingestion_sinks.h`:452
+- Brief: Create a persistent vector sink with authoritative source materialization.
 - Parameters:
-  - `vector_index` (std::shared_ptr< themis::VectorIndexManager >): n/a
-  - `object_name` (std::string): n/a
-  - `dimension` (std::size_t): n/a
-  - `vector_field` (std::string): n/a
+  - `vector_index` (std::shared_ptr< themis::VectorIndexManager >): RocksDB-backed index; must be non-null.
+  - `source_index` (std::shared_ptr< themis::SecondaryIndexManager >): Secondary index manager sharing the retrieval storage; must be non-null and is used to persist source text records.
+  - `object_name` (std::string): Namespace that must match an already initialized index, or is used to initialize an empty index.
+  - `dimension` (std::size_t): Positive embedding dimension.
+  - `vector_field` (std::string): Indexed entity field containing the embedding.
+- Throws:
+  - std::invalid_argument: for null indexes, an empty namespace, or zero dimension.
+- Details: vector_index RocksDB-backed index; must be non-null. source_index Secondary index manager sharing the retrieval storage; must be non-null and is used to persist source text records. object_name Namespace that must match an already initialized index, or is used to initialize an empty index. dimension Positive embedding dimension. vector_field Indexed entity field containing the embedding. std::invalid_argument for null indexes, an empty namespace, or zero dimension. Writes the source row before the vector entity. A vector write failure can leave an unreferenced source row, but retrieval never returns it without a vector.
 
 #### `Result< void > ensureInitialized() const`
-- Source: `include/ingestion/ingestion_sinks.h`:385
+- Source: `include/ingestion/ingestion_sinks.h`:477
 - Brief: n/a
 - Parameters: none
 
 #### `const VectorRecord * findByChunkId(const std::string &chunk_id) const override`
-- Source: `include/ingestion/ingestion_sinks.h`:382
+- Source: `include/ingestion/ingestion_sinks.h`:474
 - Brief: Retrieve a stored vector record by chunk_id.
 - Parameters:
   - `chunk_id` (const std::string &): n/a
 - Details: Returns nullptr when not found.
 
 #### `std::size_t vectorCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:381
-- Brief: Returns the number of vectors currently indexed.
+- Source: `include/ingestion/ingestion_sinks.h`:473
+- Brief: Returns the vector manager's current count.
 - Parameters: none
+- Return: Number of vectors represented by the manager.
+- Throws:
+  - std::runtime_error: if its cache is inconsistent.
+- Details: Number of vectors represented by the manager. std::runtime_error if its cache is inconsistent.
 
-#### `Result< void > writeVectors(const std::vector< VectorRecord > &records) override`
-- Source: `include/ingestion/ingestion_sinks.h`:380
-- Brief: Write Vectors.
+#### `Result< void > writeVectors(const std::vector< VectorRecord > &records, const VectorWriteContext &context) override`
+- Source: `include/ingestion/ingestion_sinks.h`:468
+- Brief: Persist vector records with their trusted operation owner.
 - Parameters:
   - `records` (const std::vector< VectorRecord > &): Input parameter.
-- Return: Return value.
-- Details: records Input parameter. Return value. Calls: ensureInitialized(), lock(), size(), tl::make_unexpected(), Error(), addEntity(), toVectorEntity().
+  - `context` (const VectorWriteContext &): Required authoritative tenant and target collection.
+- Return: Error if ownership, record data, source persistence, or vector manager persistence fails. Missing/invalid ownership is rejected before any source or vector write.
+- Details: Write Vectors. records Records to write; each logical PK is the entity's actual PK. context Required authoritative tenant and target collection. Error if ownership, record data, source persistence, or vector manager persistence fails. Missing/invalid ownership is rejected before any source or vector write. TVOWN v1 is stored in the same serialized entity as the embedding; this does not enable collection-scoped candidate generation. records Input parameter. Return value. Calls: ensureInitialized(), lock(), size(), tl::make_unexpected(), Error(), addEntity(), toVectorEntity().
 
 ### themis::ingestion::WebCrawlerConnector
 
@@ -13274,7 +13924,7 @@ Human_Author: ThemisDB Team
 - Details: Create Legal Reference Extractor Step. Wraps AgenticReferenceValidator as a workflow step. Operates on ctx.raw_text; results are stored in: ctx.extra["legal_refs.extracted_count"] — total references found ctx.extra["legal_refs.dangling_count"] — unresolved references ctx.extra["legal_refs.warnings_json"] — JSON array of warning strings Dangling references also produce ctx.warnings entries for operator visibility. Config keys (all optional): known_laws array of strings Pre-populated law IDs (e.g. ["BImSchG","StGB"]) Return value. Implements createLegalReferenceExtractorStep without additional internal calls.
 
 #### `std::shared_ptr< IIngestionStep > createLlmExtractStep(std::shared_ptr< ITextGenerationBackend > backend=nullptr)`
-- Source: `src/ingestion/steps/llm_extract_step.cpp`:246
+- Source: `src/ingestion/steps/llm_extract_step.cpp`:247
 - Brief: Create a builtin.llm_extract step instance.
 - Parameters:
   - `backend` (std::shared_ptr< ITextGenerationBackend >): Input parameter.
@@ -13282,7 +13932,7 @@ Human_Author: ThemisDB Team
 - Details: Create Llm Extract Step. backend Optional ITextGenerationBackend. Pass nullptr to use the default NullTextGenerationBackend. backend Input parameter. Return value. Calls: std::move().
 
 #### `std::shared_ptr< IIngestionStep > createNerDeStep(std::shared_ptr< ITextGenerationBackend > backend=nullptr)`
-- Source: `src/ingestion/steps/ner_step.cpp`:318
+- Source: `src/ingestion/steps/ner_step.cpp`:319
 - Brief: Create a builtin.ner_de step instance.
 - Parameters:
   - `backend` (std::shared_ptr< ITextGenerationBackend >): Input parameter.
@@ -13352,13 +14002,13 @@ Human_Author: ThemisDB Team
 - Details: argv_vec Input parameter. True when the operation succeeds. Calls: defined(), push_back(), fork(), execvp(), data(), _exit(), waitpid(), WIFEXITED().
 
 #### `bool setStepBackend(IIngestionStep *step, std::shared_ptr< ITextGenerationBackend > backend)`
-- Source: `src/ingestion/steps/ner_step.cpp`:330
+- Source: `src/ingestion/steps/ner_step.cpp`:331
 - Brief: Set the ITextGenerationBackend on a step created by the factories above.
 - Parameters:
   - `step` (IIngestionStep *): Input/output parameter.
   - `backend` (std::shared_ptr< ITextGenerationBackend >): Input parameter.
 - Return: True when the operation succeeds.
-- Details: Set Step Backend. Both NerDeStep and LlmExtractStep expose a setBackend() member. This helper casts the base pointer and calls it, enabling tests and the IngestionManager to inject a backend after the step has been registered. Returns false when the step does not support backend injection (e.g. steps from third-party DLL plugins). step Input/output parameter. backend Input parameter. True when the operation succeeds. Calls: setBackend(), std::move().
+- Details: Set Step Backend. Both NerDeStep and LlmExtractStep expose a setBackend() member. This helper casts the base pointer and calls it, enabling tests and the IngestionManager to inject a backend after the step has been registered. Returns false when the step does not support backend injection (e.g. steps from third-party DLL plugins). step Input/output parameter. backend Input parameter. True when the operation succeeds. Calls: ITextGenerationBackendAware::setTextGenerationBackend().
 
 #### `IIngestionStep * themis_create_step_parse_text()`
 - Source: `src/ingestion/steps/parse_text_step.cpp`:86
@@ -13918,7 +14568,7 @@ Human_Author: ThemisDB Team
 - Details: Default: returns true when supportedMimeTypes() is empty (all MIMEs accepted) or when ctx.manifest.detected_mime matches any entry in supportedMimeTypes(). Override for custom capability checks (e.g. "only run if raw_text is empty", "only run for files < 10 MB").
 
 #### `EntityType entityTypeFromStr(const std::string &s)`
-- Source: `src/ingestion/steps/llm_extract_step.cpp`:147
+- Source: `src/ingestion/steps/llm_extract_step.cpp`:148
 - Brief: Entity Type From Str.
 - Parameters:
   - `s` (const std::string &): Input parameter.
@@ -13926,7 +14576,7 @@ Human_Author: ThemisDB Team
 - Details: s Input parameter. Return value. Implements entityTypeFromStr without additional internal calls.
 
 #### `Result< void > execute(ExtractionContext &ctx, const StepConfig &cfg) override`
-- Source: `src/ingestion/steps/llm_extract_step.cpp`:62
+- Source: `src/ingestion/steps/llm_extract_step.cpp`:63
 - Brief: Execute the step, enriching ctx in-place.
 - Parameters:
   - `ctx` (ExtractionContext &): Shared pipeline context — modified in-place.
@@ -13961,7 +14611,7 @@ Human_Author: ThemisDB Team
   - `<unnamed>` (const char *): n/a
 
 #### `void parseAndAppendEntities(ExtractionContext &ctx, const std::string &response, const std::string &default_etype, const std::string &step_name, double min_conf)`
-- Source: `src/ingestion/steps/llm_extract_step.cpp`:187
+- Source: `src/ingestion/steps/llm_extract_step.cpp`:188
 - Brief: Parse And Append Entities.
 - Parameters:
   - `ctx` (ExtractionContext &): Input/output parameter.
@@ -13972,7 +14622,7 @@ Human_Author: ThemisDB Team
 - Details: ctx Input/output parameter. response Input parameter. default_etype Input parameter. step_name Name of the step. min_conf Input parameter. Calls: json::parse(), is_array(), value(), empty(), entityTypeFromStr(), std::to_string(), push_back(), std::move().
 
 #### `std::string replaceAll(std::string str, const std::string &from, const std::string &to)`
-- Source: `src/ingestion/steps/llm_extract_step.cpp`:130
+- Source: `src/ingestion/steps/llm_extract_step.cpp`:131
 - Brief: Replace All.
 - Parameters:
   - `str` (std::string): Input parameter.
@@ -13981,7 +14631,7 @@ Human_Author: ThemisDB Team
 - Return: Return value.
 - Details: str Input parameter. from Input parameter. to Input parameter. Return value. Calls: find(), replace(), size().
 
-#### `void setBackend(std::shared_ptr< ITextGenerationBackend > b)`
+#### `void setTextGenerationBackend(std::shared_ptr< ITextGenerationBackend > b) override`
 - Source: `src/ingestion/steps/llm_extract_step.cpp`:58
 - Brief: Set Backend.
 - Parameters:
@@ -14008,7 +14658,7 @@ Human_Author: ThemisDB Team
   - `backend` (std::shared_ptr< ITextGenerationBackend >): n/a
 
 #### `void appendEntity(ExtractionContext &ctx, const std::string &text, const std::string &etype_str, const std::string &section_ref, double confidence, const std::string &source_tag) const`
-- Source: `src/ingestion/steps/ner_step.cpp`:272
+- Source: `src/ingestion/steps/ner_step.cpp`:273
 - Brief: n/a
 - Parameters:
   - `ctx` (ExtractionContext &): n/a
@@ -14019,7 +14669,7 @@ Human_Author: ThemisDB Team
   - `source_tag` (const std::string &): n/a
 
 #### `Result< void > execute(ExtractionContext &ctx, const StepConfig &cfg) override`
-- Source: `src/ingestion/steps/ner_step.cpp`:206
+- Source: `src/ingestion/steps/ner_step.cpp`:207
 - Brief: Execute the step, enriching ctx in-place.
 - Parameters:
   - `ctx` (ExtractionContext &): Shared pipeline context — modified in-place.
@@ -14053,7 +14703,7 @@ Human_Author: ThemisDB Team
 - Parameters:
   - `<unnamed>` (const char *): n/a
 
-#### `void setBackend(std::shared_ptr< ITextGenerationBackend > b)`
+#### `void setTextGenerationBackend(std::shared_ptr< ITextGenerationBackend > b) override`
 - Source: `src/ingestion/steps/ner_step.cpp`:202
 - Brief: Inject backend after construction (used by WorkflowEngine / IngestionManager).
 - Parameters:
@@ -14180,179 +14830,193 @@ Human_Author: ThemisDB Team
 ### themis::ingestion::test
 
 #### `TEST(LegalDomainTests, DS01_WriteDocumentStoresEntitySet)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:106
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:109
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (DS01_WriteDocumentStoresEntitySet): n/a
 
 #### `TEST(LegalDomainTests, DS02_DocumentCountIncrements)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:124
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:127
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (DS02_DocumentCountIncrements): n/a
 
 #### `TEST(LegalDomainTests, DS03_DuplicateSourceIdTriggersUpdate)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:135
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:138
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (DS03_DuplicateSourceIdTriggersUpdate): n/a
 
 #### `TEST(LegalDomainTests, DS04_NullStoreThrows)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:148
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:151
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (DS04_NullStoreThrows): n/a
 
 #### `TEST(LegalDomainTests, DS05_SinkBundleWriteAllRoutesToAdapter)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:152
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:155
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (DS05_SinkBundleWriteAllRoutesToAdapter): n/a
 
 #### `TEST(LegalDomainTests, GS01_GraphStoreSinkAdapterPersistsNodesAndEdges)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:165
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:168
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (GS01_GraphStoreSinkAdapterPersistsNodesAndEdges): n/a
 
 #### `TEST(LegalDomainTests, LD01_GesetzParserExtractsParagraphs)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:235
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:327
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD01_GesetzParserExtractsParagraphs): n/a
 
 #### `TEST(LegalDomainTests, LD02_ExtractParagraphsReturnsParagraphNodes)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:253
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:345
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD02_ExtractParagraphsReturnsParagraphNodes): n/a
 
 #### `TEST(LegalDomainTests, LD03_ToEntitiesProducesCanonicalIds)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:263
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:355
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD03_ToEntitiesProducesCanonicalIds): n/a
 
 #### `TEST(LegalDomainTests, LD04_ParseEmptyTextReturnsError)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:278
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:370
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD04_ParseEmptyTextReturnsError): n/a
 
 #### `TEST(LegalDomainTests, LD05_ExtractFindsDMYDate)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:288
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:380
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD05_ExtractFindsDMYDate): n/a
 
 #### `TEST(LegalDomainTests, LD06_NormaliseDateGermanMonthName)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:297
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:389
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD06_NormaliseDateGermanMonthName): n/a
 
 #### `TEST(LegalDomainTests, LD07_MergeGivesMetadataPrecedence)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:303
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:395
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD07_MergeGivesMetadataPrecedence): n/a
 
 #### `TEST(LegalDomainTests, LD08_LookupBuiltinAuthority)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:318
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:410
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD08_LookupBuiltinAuthority): n/a
 
 #### `TEST(LegalDomainTests, LD09_AddMappingAndFallback)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:325
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:417
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD09_AddMappingAndFallback): n/a
 
 #### `TEST(LegalDomainTests, LD10_BescheidExtractorFindsFields)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:358
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:450
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD10_BescheidExtractorFindsFields): n/a
 
 #### `TEST(LegalDomainTests, LD11_BescheidToEntityHasCanonicalId)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:367
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:459
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD11_BescheidToEntityHasCanonicalId): n/a
 
 #### `TEST(LegalDomainTests, LD12_LinkDocumentsCreatesCitesEdge)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:396
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:488
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD12_LinkDocumentsCreatesCitesEdge): n/a
 
 #### `TEST(LegalDomainTests, LD13_LinkDocumentBatchAggregates)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:411
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:503
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD13_LinkDocumentBatchAggregates): n/a
 
 #### `TEST(LegalDomainTests, LD14_ExportJsonLdHasContextAndGraph)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:460
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:552
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD14_ExportJsonLdHasContextAndGraph): n/a
 
 #### `TEST(LegalDomainTests, LD15_ExportRdfTurtleStartsWithBase)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:471
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:563
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD15_ExportRdfTurtleStartsWithBase): n/a
 
+#### `TEST(LegalDomainTests, SamePrimaryKeyUsesDistinctCollectionOwnershipEncoding)`
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:268
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LegalDomainTests): n/a
+  - `<unnamed>` (SamePrimaryKeyUsesDistinctCollectionOwnershipEncoding): n/a
+
 #### `TEST(LegalDomainTests, VS01_VectorIndexSinkAdapterPersistsVectors)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:192
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:195
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (VS01_VectorIndexSinkAdapterPersistsVectors): n/a
 
+#### `TEST(LegalDomainTests, VectorSinkRejectsMissingOwnerBeforeAnyWrite)`
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:240
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LegalDomainTests): n/a
+  - `<unnamed>` (VectorSinkRejectsMissingOwnerBeforeAnyWrite): n/a
+
 #### `ExtractionContext makeCtx(const std::string &path, const std::vector< std::pair< std::string, EntityType > > &entities_id_type)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:380
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:472
 - Brief: n/a
 - Parameters:
   - `path` (const std::string &): n/a
   - `entities_id_type` (const std::vector< std::pair< std::string, EntityType > > &): n/a
 
 #### `BaseEntitySet makeEntitySet(const std::string &file_id="abc123")`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:74
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:77
 - Brief: Build a minimal BaseEntitySet for sink tests.
 - Parameters:
   - `file_id` (const std::string &): n/a
 
 #### `BaseEntitySet makeExportSet()`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:432
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:524
 - Brief: n/a
 - Parameters: none
 
 #### `std::string makeTempDbPath(const std::string &stem)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:66
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:69
 - Brief: n/a
 - Parameters:
   - `stem` (const std::string &): n/a

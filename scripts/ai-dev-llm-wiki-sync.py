@@ -372,24 +372,39 @@ def _render_section(repo_root: Path, entries: Sequence[SourceEntry], title: str,
     return lines
 
 
-def _curated_mcp_context(repo_root: Path) -> List[str]:
+def _curated_module_context(repo_root: Path, heading: str) -> List[str]:
     modules_path = repo_root / MODULES_MD
     if not modules_path.is_file():
         return []
 
     lines = read_text_safe(modules_path).splitlines()
-    heading = "### MCP runtime and interoperability"
     start = next((index for index, line in enumerate(lines) if line == heading), None)
     if start is None:
         return []
 
     end = next(
-        (index for index in range(start + 1, len(lines)) if lines[index].startswith("## ")),
+        (
+            index
+            for index in range(start + 1, len(lines))
+            if lines[index].startswith(("## ", "### "))
+        ),
         len(lines),
     )
     while end > start and not lines[end - 1]:
         end -= 1
     return lines[start:end]
+
+
+def _curated_mcp_context(repo_root: Path) -> List[str]:
+    return _curated_module_context(
+        repo_root, "### MCP runtime and interoperability"
+    )
+
+
+def _curated_grpc_context(repo_root: Path) -> List[str]:
+    return _curated_module_context(
+        repo_root, "### Built-in gRPC query/search authorization"
+    )
 
 
 def render_modules_and_apis(repo_root: Path, entries: Sequence[SourceEntry]) -> str:
@@ -435,6 +450,8 @@ def render_modules_and_apis(repo_root: Path, entries: Sequence[SourceEntry]) -> 
             "- [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.",
             "- [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.",
             "- [Metadata module context](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits.",
+            "",
+            *_curated_grpc_context(repo_root),
             "",
             *_curated_mcp_context(repo_root),
             "",

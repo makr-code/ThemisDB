@@ -1162,6 +1162,7 @@ set(THEMIS_SHARDING_SOURCES
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
     ../src/sharding/raft_db_state_machine.cpp
+    ../src/sharding/recovery_set_activation_journal.cpp
     ../src/sharding/adapter_manifest_state_machine.cpp
     ../src/sharding/raft_shard_manager.cpp
     ../src/sharding/quorum_manager.cpp
@@ -1968,6 +1969,7 @@ set(THEMIS_NETWORK_SOURCES
     ../src/server/timeseries_api_handler.cpp
     ../src/server/entity_api_handler.cpp
     ../src/server/tenant_entity_operation_service.cpp
+    ../src/server/excerpt_entity_repository.cpp
     $<$<AND:$<BOOL:${THEMIS_ENABLE_CONTENT}>,$<BOOL:${THEMIS_MODULE_CONTENT}>>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp
     ../src/server/wal_api_handler.cpp

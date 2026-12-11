@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-02-21"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -275,7 +275,9 @@ qualification remain open.
   vector/embedding selection, or introduce a general agent graph runtime.
 - Discovery roots are explicit configuration. Reject ambiguous package names
   and paths that escape a canonical package root; bound metadata and resource
-  sizes before reading them.
+  sizes before reading them. The registry also bounds each refresh to 4,096
+  immediate entries and 64 MiB of aggregate manifest bytes by default, across
+  all configured roots; hosts may explicitly choose different limits.
 - Keep the planned `agent_skills` core independent of LLM, ToolRegistry and
   Excerpt headers/libraries. Put tool registration in the one-way LLM adapter;
   entity bindings and execution grants remain host concerns.
@@ -345,8 +347,13 @@ handlers, and a legacy call rejects delegated handlers.
   Listing returns sorted metadata; frontmatter, instructions, and resources
   enforce UTF-8 and configured byte limits.
 - Discovery parses frontmatter and reads the whole manifest under the combined
-  frontmatter/instruction limit to compute its digest. It does not read
-  reference files during discovery; do not claim zero instruction-body I/O.
+  frontmatter/instruction limit and remaining aggregate manifest-byte budget
+  to compute its digest; it separately rejects an instruction body exceeding
+  `max_instruction_bytes` before publication. It counts every immediate root
+  entry toward `max_entries_scanned`, including non-directories. Exceeding an
+  entry or aggregate-byte budget returns `ERR_LLM_SKILL_SCAN_LIMIT` and retains
+  the last successful snapshot. A manifest is read once, but its instruction
+  body is included in that read; do not claim zero instruction-body I/O.
 - Resource path arguments must be UTF-8 package-relative strings without NUL
   bytes; invalid encoding, absolute paths, and traversal are rejected before
   filesystem resolution.
@@ -372,6 +379,9 @@ handlers, and a legacy call rejects delegated handlers.
   I/O design requires an explicit revision-identity decision.
 - Cover valid/invalid frontmatter, missing required fields, unsupported format,
   duplicate names, missing files, non-UTF-8 input, and each size limit.
+- Exercise exact and cap+1 entry/aggregate budgets across multiple roots;
+  assert a failed refresh reports `ERR_LLM_SKILL_SCAN_LIMIT` and preserves the
+  previous snapshot.
 - Test `..` traversal, absolute paths, invalid-UTF-8/NUL paths, symlink escapes,
   and root replacement. Add race-safe file-opening coverage before treating
   paths as secure against a concurrent untrusted filesystem writer.

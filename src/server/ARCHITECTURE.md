@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -138,6 +138,10 @@ Canonical_References:
   - "../../include/index/secondary_index.h"
   - "../../src/index/secondary_index.cpp"
   - "../../tests/network/test_http_range_index.cpp"
+  - "../../src/server/excerpt_entity_repository.h"
+  - "../../src/server/excerpt_entity_repository.cpp"
+  - "../../include/server/tenant_entity_operation_service.h"
+  - "../../docs/architecture/EXCERPT_DATA_CONTRACTS.md"
 Related_Milestone: "DOC-WEEKLY-2026-W49"
 ---
 
@@ -202,13 +206,33 @@ index manager. MCP AQL instead uses the separate manager created by
 and pagination are direct scans only in the `ThemisRPCService` JSON-RPC
 helper; no production host registration/call site was found. The gRPC service
 is registered by `main_server` when enabled. The host injects an AQL engine
-adapter but passes no `IVectorIndex`, so vector and filtered-vector RPCs remain
-`UNIMPLEMENTED`; hybrid search has only its sparse AQL path. Document CRUD and
-batch methods use the injected bearer-auth middleware, while query/search RPCs
-do not call the document authorization helper and lack source-established
-tenant/collection policy. Focused service tests do not prove the full host
-composition. See the [API contract](../api/ARCHITECTURE.md) for transport and
-authorization limits.
+adapter and, when the configured vector manager initializes, a global
+`IVectorIndex` adapter. Vector and filtered-vector RPCs remain
+`UNIMPLEMENTED` before provider execution because that adapter is unscoped.
+The separate manager-bound `VectorIndexManager::initScoped()` core provides
+namespace-local candidate generation but is not resolved or injected for RPC
+requests; hybrid search therefore has only its sparse AQL path. Document CRUD
+and batch methods use the injected bearer-auth middleware. Query/search RPCs
+use their own bearer and exact tenant/collection policy gates rather than the
+document authorization helper; those gates do not route vector searches to the
+scoped core. Focused service tests do not prove the full host composition. See
+the [API contract](../api/ARCHITECTURE.md) for transport and authorization
+limits.
+
+### Excerpt trusted-server persistence
+
+`TrustedExcerptEntityRepository` is an internal server-side consumer of
+`TenantEntityOperationService` and `TransactionManager`. It stores one
+version-1 base/profile aggregate row and durable idempotency outcomes, using
+OCC for create and expected-revision replacement. It reuses exact
+tenant/collection grants and credential, tenant-directory, and policy commit
+fences. This is a bounded RocksDB-backed persistence slice, not a
+backend-neutral repository API. No Excerpt route or production host attachment
+is registered; the host must authorize actual read disclosure. Source-binding
+persistence, source rights/currentness, lifecycle operations, and broader
+recovery guarantees remain outside this adapter. See the
+[Excerpt data contract](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md#proposed-entity-repository-contract)
+and [module architecture](../excerpt/ARCHITECTURE.md).
 
 The default MCP tool set also contains none of the Group 4 operations:
 `health_check`, `metrics_snapshot`, `shard_status`, `compaction_trigger` or

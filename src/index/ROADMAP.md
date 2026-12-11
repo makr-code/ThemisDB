@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-11"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -39,6 +39,35 @@ Production index runtime exists across vector/secondary/spatial/graph indexing, 
 **ANN Frontdoor formalized** (issue #5424): `AnnFrontdoor` is the single universal retrieval gate for all
 ANN queries. All six artifact classes — Document, Chunk, Entity, Adapter, Package, ShardSummary — are
 registered as first-class `AnnScopeKind` values with hot/cold routing and observability.
+
+### Bounded scoped vector-manager slice (2026-12-11)
+
+- [x] Add `VectorNamespaceIdentity` and `VectorIndexManager::initScoped()` with
+  `v2:vec:` length-prefixed physical keys that bind tenant, collection, the separate
+  logical index name, and logical PK. Existing unscoped callers retain
+  `vec:<object>:<pk>`.
+- [x] Scoped direct/owned-batch writes require strict TVOWN v1 metadata for
+  the configured tenant/collection and entity PK. Reads, deletes, cache state,
+  and built-in HNSW candidate generation are manager-local; scoped deletes
+  validate stored ownership. External batch/transaction mutation APIs remain
+  rejected as before.
+- [x] Scoped startup and `rebuildFromStorage()` validate the complete exact
+  `v2:vec:` prefix from one RocksDB snapshot (key, entity, owner, dimension,
+  finite vector and supported representation fields) before atomically
+  publishing cache/HNSW state. No v1/unscoped fallback or HNSW snapshot restore
+  is allowed.
+- [x] `test_vector_write_validation_IndexFocusedTests` builds and passes 1/1
+  in the Windows Debug isolated build on 2026-12-11, including isolation,
+  restart, owner-corruption, and unsupported-representation cases.
+- [~] HNSW-enabled build/runtime coverage remains pending; the available
+  Windows configuration did not enable the HNSW implementation.
+- [!] This is not gRPC readiness. Scoped mode currently rejects encryption,
+  encoded/encrypted vector representations, alternative ANN backends, and
+  snapshot save/restore; external/raw writers and concurrent managers are not
+  fenced. `incrementalReindex()` remains unsupported. No gRPC vector or
+  dense-hybrid handler is wired or enabled; those handlers remain fail-closed
+  (`UNIMPLEMENTED`) pending the design's authorization, writer-coordination,
+  generation, migration, backup/restore, and backend candidate-isolation gates.
 
 ## In Progress
 
@@ -384,6 +413,42 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
     vector writes require `embedding`; legacy custom-field records are not
     migrated. This does not resolve partial caches, conflicting serialized
     vector representations, or missing generation ownership.
+  - gRPC collection-bounded ANN remains blocked on trusted persisted ownership.
+    `VectorIndexManager` writes `KeySchema::makeVectorKey(objectName_, pk)`;
+    `objectName_` is the configured index name, and `pk` is supplied by each
+    caller. Index names and key spelling do not establish collection identity.
+    A strict version-1 codec now exists in
+    `src/index/detail/vector_ownership_schema.h` for
+    `(tenant_id, collection, logical_pk)` metadata and rejects absent/legacy
+    values, malformed records and unknown versions. The bounded normal
+    ingestion path now passes a required typed tenant/collection context through
+    RAG, content-toolbox and `IngestionSinkBundle` writers. The production
+    `VectorIndexSinkAdapter` validates that context, takes only the logical PK
+    from the entity's actual primary key, and attaches the encoded value before
+    `VectorIndexManager::addEntity` serializes and stores that single entity.
+    Focused RocksDB ingestion tests exercise no-write rejection and decode of
+    the persisted field. `IngestionManager::target_collection_` still only
+    reaches connectors; this manager does not construct the sink, and no
+    tenant context reaches it automatically. Generic
+    `VectorIndexManager::addEntity`, `addBatch`, rotation/buffering writers and
+    `IndexManager`'s `IVectorIndex::insert(pk, vector)` adapter do not require
+    this owner. `removeByPk`, cache/PK-label search state and `searchKnn*`
+    candidate readers have no owner predicate. `rebuildFromStorage` and
+    incremental reindex cannot establish a trusted owner; save/load snapshots
+    are not bound to an owner generation. External `WriteBatchWrapper` and
+    MVCC mutation overloads reject before staging because they cannot publish
+    commit-safely, while raw RocksDB writes bypass manager hooks. Each of these
+    paths needs a source-backed ownership and publication contract before the
+    schema can be used to scope candidates.
+    Existing ANN/whitelist candidate search therefore cannot prove collection
+    membership from keys or index namespace, and post-filtering global ANN
+    candidates is not an authorization boundary. Keep built-in gRPC vector,
+    filtered-vector, and dense-hybrid searches fail-closed until a versioned
+    tenant/collection/PK schema is enforced across every writer,
+    reader, rebuild, persistence, and ANN backend. Migration must derive
+    ownership from authoritative source records, reject unowned legacy vectors
+    (no dual-read or key parsing), and prove same-PK/cross-collection candidate,
+    score, and document non-interference before enabling candidates.
   - Transactional cache publication remains open. A correct design must tie
     committed storage and all search-visible cache/HNSW/ANN state to a shared,
     namespace-safe generation or equivalent ordering mechanism, across manager

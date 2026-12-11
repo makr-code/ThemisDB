@@ -27,6 +27,7 @@
 #include "ingestion/semantic_validator.h"
 #include "ingestion/inference_backend.h"
 #include "ingestion/ingestion_quality_judge.h"
+#include "ingestion/ingestion_sinks.h"
 #include "ingestion/workflow_engine.h"
 
 namespace themis {
@@ -876,8 +877,40 @@ public:
     /**
      * @brief Set target collection for ingested documents
      * @param collection_name Name of target collection
+     * @note A configured filesystem vector publication captures an explicit
+     *       `VectorWriteContext`; changing this target to a different
+     *       collection makes subsequent filesystem publication fail closed.
      */
     void setTargetCollection(const std::string& collection_name);
+
+    /**
+     * @brief Configure acknowledged filesystem workflow publication.
+     *
+     * Filesystem sources use the configured workflow to process connector-
+     * extracted text and publish the resulting vector records through the
+     * supplied sink bundle. A vector sink and valid host-supplied ownership
+     * context are mandatory. The context collection must exactly match the
+     * manager's current target collection; neither value is inferred from a
+     * source or vector record.
+     *
+     * @param engine Configured workflow engine; must not be null.
+     * @param sinks Sink bundle containing an `IPersistentVectorWriter`.
+     *              Non-persistent writers are rejected. Other sinks are
+     *              optional and retain the bundle's partial-write semantics.
+     * @param context Ownership supplied by the trusted host; tenant and
+     *                collection must satisfy the TVOWN schema and collection
+     *                must match `setTargetCollection()`/builder configuration.
+     * @return Success when the configuration is accepted. Invalid or missing
+     *         configuration returns an error and leaves filesystem workflow
+     *         publication fail-closed until a valid configuration is supplied.
+     * @note A successful item count is reported only after non-empty vector
+     *       output is accepted by the configured sinks. Sink bundles are not
+     *       cross-sink transactions; failures can leave partial effects.
+     */
+    [[nodiscard]] Result<void> configureFilesystemWorkflowPublication(
+        std::shared_ptr<WorkflowEngine> engine,
+        IngestionSinkBundle sinks,
+        VectorWriteContext context);
     
     /**
      * @brief Enable/disable parallel ingestion
@@ -1291,22 +1324,22 @@ public:
     /**
      * @brief Inject the workflow orchestration engine.
      *
-     * When a `WorkflowEngine` is set, calls to `ingestFile()` route through
-     * the YAML-driven pipeline (Stage 1–5 as described in ARCHITECTURE.md)
-     * instead of the legacy `FileSystemIngester` / `runLegalExtraction()` path.
-     *
-     * The legacy path remains fully functional when no `WorkflowEngine` is
-     * set (backward compatibility).
-     *
-     * Passing `nullptr` disables the workflow engine and reverts to the legacy
-     * path.
+     * This setting retains workflow routing for source types which explicitly
+     * opt into the existing manager workflow path. For a filesystem source it
+     * is not a publication configuration: a non-dry-run filesystem run with
+     * this engine but without `configureFilesystemWorkflowPublication()` fails
+     * before connector processing rather than reporting count-only success.
+     * Configure the workflow, persistent vector sink, explicit owner context,
+     * and matching target collection together through that API.
      *
      * Thread-safety: the engine pointer is stored once at startup; concurrent
-     * calls to `ingestFile()` are safe as long as the engine itself is
-     * thread-safe (guaranteed by `WorkflowEngine`).
+     * workflow calls are safe as long as the engine itself is thread-safe
+     * (guaranteed by `WorkflowEngine`).
      *
      * @param engine  Shared pointer to a configured `WorkflowEngine`.
-     *                Pass `nullptr` to revert to legacy mode.
+     *                Passing `nullptr` disables this standalone workflow
+     *                setting; it does not clear a separately configured
+     *                filesystem publication route.
      */
     void setWorkflowEngine(std::shared_ptr<::themis::ingestion::WorkflowEngine> engine);
 

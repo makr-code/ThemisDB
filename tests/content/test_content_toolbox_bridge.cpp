@@ -385,7 +385,7 @@ TEST(ContentToolboxBridgeTest, CTB06_EmptyInputHasExplicitDegradedState) {
     TestDatabase db;
     ContentToolboxBridge bridge(
         IngestionToolbox::createDefault(), db.content_manager);
-    auto result = bridge.ingest({}, "empty.bin");
+    auto result = bridge.ingest({}, "empty.bin", {"tenant-test", "collection-test"});
     EXPECT_FALSE(result.ok);
     EXPECT_TRUE(result.degraded);
     EXPECT_FALSE(result.complete());
@@ -400,8 +400,9 @@ TEST(ContentToolboxBridgeTest, CTB07_EmptyCollectionFailsBeforeIngest) {
     ContentToolboxBridge bridge(
         IngestionToolbox::createDefault(), db.content_manager);
     const std::byte input{0x41};
-    auto result = bridge.ingest(std::span<const std::byte>(&input, 1), "x.txt",
-                                "text/plain", "");
+    auto result = bridge.ingest(
+        std::span<const std::byte>(&input, 1), "x.txt",
+        {"tenant-test", ""}, "text/plain");
     EXPECT_FALSE(result.ok);
     EXPECT_TRUE(result.degraded);
     EXPECT_NE(result.error.find("collection"), std::string::npos);

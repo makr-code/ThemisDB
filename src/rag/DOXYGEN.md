@@ -2,20 +2,33 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-09-20
+Last Updated: 2026-12-11
 Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot coding agent
+Human_Review: false
+Human_Author: ThemisDB Contributors
+Source_Level: level1
+SOT_Domain: module-behavior
+Canonical_References: include/rag/; src/rag/; tests/rag/; benchmarks/rag/
+source: include/rag/; src/rag/; tests/rag/; benchmarks/rag/
+source_class: generated
+source_weight: 60
+
+> Exact model backend not verifiable from final document text alone.
 
 ## Source
 - This file is generated from module-scoped Doxygen XML.
-- XML index: `C:\Projects\ThemisDB\.tmp\module_doxygen_global_e2e\rag\xml\index.xml`
-- Warnings log: `C:\Projects\ThemisDB\.tmp\module_doxygen_global_e2e\rag\doxygen-warnings.log`
+- XML index (relative to the artifact output root): `rag/xml/index.xml`
+- Warnings log (relative to the artifact output root): `rag/doxygen-warnings.log`
 
 ## Structure Metrics
-- C/C++ Files (scanned): 200
-- Compounds: 729
-- Classes/Structs: 445
-- Namespaces: 73
-- File Compounds: 200
+- C/C++ Files (scanned): 290
+- Compounds: 992
+- Classes/Structs: 596
+- Namespaces: 95
+- File Compounds: 290
 
 ## Namespaces
 - @026321210061075300366071135372075224375105061362
@@ -29,6 +42,7 @@ Status: active
 - @314142154223265046162125044074372333320367367062
 - @326306376322025265322104113110032076353000276376
 - @362154044260101035253143342174310112304141244060
+- std
 - std::chrono_literals
 - testing
 - themis
@@ -47,20 +61,32 @@ Status: active
 - themis::query::fts::@257252374265044260234157307105052127042242047030
 - themis::rag
 - themis::rag::@026142177344142113362302275067377373360136375341
+- themis::rag::@043346047050236031114145374060013203013336216176
+- themis::rag::@065165035141302252237027250310241005056016217353
 - themis::rag::@070243060001150244057316044367014155344146254101
+- themis::rag::@072237254113357222265036154360107067066146231205
 - themis::rag::@075367114172322036350017240311361101174007116156
+- themis::rag::@114154056161127217202110342213345162237267275374
 - themis::rag::@135023203316111351340244346244022064173134126172
 - themis::rag::@150377353174336070063126133356251270174166240214
 - themis::rag::@164375265341361057244223124260336230243266154144
+- themis::rag::@165050004112346330211301073124305007310327154374
 - themis::rag::@172237020151322244216125145127231333073011251371
 - themis::rag::@207175124333303017356234244345024327323214227325
 - themis::rag::@212104206115216050347347002056235333347251132275
 - themis::rag::@220263303151137172313323324314307354160162370142
+- themis::rag::@234205345043275347274321160242200002033351344363
 - themis::rag::@247227245117331302151310224154071321111022126317
 - themis::rag::@250220024243340245246110025114221272016043363267
+- themis::rag::@255324202363310166027204123226064200232135152316
+- themis::rag::@303066151063007316261162363317212302050137064205
 - themis::rag::@307066202015233011004023351275211133145252370164
+- themis::rag::@315222225000017216115245034011337011100013123070
+- themis::rag::@316074060210266177034342246207173237177011002345
+- themis::rag::@317104231141162237027167016127037024336276067067
 - themis::rag::@344120152000206215270222047224130067320361311200
 - themis::rag::@356121023331041052246005247103054015265267130026
+- themis::rag::@362163367214336120302042364014264213070063025240
 - themis::rag::adversarial
 - themis::rag::adversarial::@156156266055041050147306151103007343031315050051
 - themis::rag::agentic
@@ -79,14 +105,23 @@ Status: active
 - themis::rag::kg::@273235035163041326203243166334373075004175256104
 - themis::rag::knowledge_gap
 - themis::rag::learning
+- themis::rag::learning::ABTestProductionRouter
+- themis::rag::learning::ABTestPromotionEngine
+- themis::rag::learning::ABTestRollbackAutomator
+- themis::rag::lifecycle
+- themis::rag::lifecycle::@235233125372246146213076316266307344217101365261
+- themis::rag::lifecycle::@326376365154114315232106062150211250375146077032
 - themis::rag::multi_hop
 - themis::rag::multi_hop::@005116073303060031112314267174152277105200066122
 - themis::rag::multimodal
 - themis::rag::multimodal::@253271306325362137006157166131104033071161334173
+- themis::rag::optimization
+- themis::rag::quality
 - themis::rag::security
 - themis::rag::security::@306164323343276244051124345042237254137151326060
 - themis::rag::streaming
 - themis::rag::streaming::@324032175234020000140013017314330155371234363304
+- themis::rag::testing
 - themis::rag::training
 - themis::rag::training::@342352260222317041004205252045036166246214240310
 - themis::toolbox
@@ -134,6 +169,7 @@ Status: active
 - RAGEthicsTest
 - RAGJudgeIntegrationTest
 - RAGJudgeTest
+- RAGProviderTest
 - RagIngestionBridgeIntegrationTests
 - RelevanceEvaluatorTest
 - RerankerRerankTest
@@ -148,11 +184,20 @@ Status: active
 - StressChunkIndex
 - StubJudgeCachePressure
 - TestVectorizer
+- themis::rag::AdaptiveHybridRouter
+- themis::rag::AdaptiveHybridRouterTest
 - themis::rag::AdaptiveRetrieval
+- themis::rag::BenchmarkSuite
 - themis::rag::CitationHighlighter
 - themis::rag::CitationHighlighterFactory
 - themis::rag::ClaimExtractor
+- themis::rag::CostAttributionTracker
+- themis::rag::CostAttributionTrackerTest
+- themis::rag::CostModelBuilder
+- themis::rag::CostModelBuilder::CostModel
 - themis::rag::CrossEncoderFactory
+- themis::rag::CrossEncoderOrchestrator
+- themis::rag::CrossEncoderOrchestratorTest
 - themis::rag::CrossEncoderReranker
 - themis::rag::DPRVectorizer
 - themis::rag::DPRVectorizer::Impl
@@ -160,11 +205,15 @@ Status: active
 - themis::rag::DocumentSplitterFactory
 - themis::rag::DocumentSummarizer
 - themis::rag::DocumentSummarizerFactory
+- themis::rag::EvaluationResultStore
 - themis::rag::ExplainabilityReasonBuilder
 - themis::rag::FairnessDetector
 - themis::rag::FairnessDetector::Impl
 - themis::rag::FederatedAIDecisionAuditor
 - themis::rag::FlareRetrieval
+- themis::rag::FreshnessSLAEnforcer
+- themis::rag::FreshnessSLAEnforcerTest
+- themis::rag::GradientDescentOptimizer
 - themis::rag::GraphTruthValidator
 - themis::rag::HeuristicLLMScorer
 - themis::rag::HeuristicLoRAScorer
@@ -173,24 +222,46 @@ Status: active
 - themis::rag::ILLMScorer
 - themis::rag::ILoRAScorer
 - themis::rag::IVectorizer
+- themis::rag::IndexRefreshScheduler
+- themis::rag::IndexRefreshSchedulerTest
+- themis::rag::IngestionLatencyMonitor
+- themis::rag::IngestionLatencyMonitorTest
 - themis::rag::LLMIntegration
 - themis::rag::LLMMetaAnalyzer
 - themis::rag::LoRAEnhancedRetriever
 - themis::rag::LoRAEnhancedRetrieverFactory
+- themis::rag::MetricComputer
 - themis::rag::ModularRAGPipeline
 - themis::rag::MultiStepRAGFactory
 - themis::rag::MultiStepRAGOrchestrator
+- themis::rag::OTELSpanEmitter
+- themis::rag::OTELSpanEmitter::Span
 - themis::rag::OntologyAwareRetriever
 - themis::rag::OntologyAwareRetrieverFactory
+- themis::rag::OptimizationRecommendationEngine
+- themis::rag::OptimizationRecommendationEngineTest
 - themis::rag::PromptLibrary
+- themis::rag::QueryIntentClassifier
+- themis::rag::QueryIntentClassifierTest
 - themis::rag::RAGContextAssembler
 - themis::rag::RAGIngestionBridge
+- themis::rag::RAGProvider
 - themis::rag::RagQualityMonitor
+- themis::rag::RealtimeSLOTracker
+- themis::rag::RealtimeSLOTrackerTest
 - themis::rag::ReplugRetriever
 - themis::rag::ReplugRetrieverFactory
+- themis::rag::RerankerBudgetGate
+- themis::rag::RerankerBudgetGateTest
+- themis::rag::RerankerCostAnalyzer
+- themis::rag::RerankerCostAnalyzerTest
 - themis::rag::RetrievalGuardrail
+- themis::rag::RouterPolicyStore
+- themis::rag::RouterPolicyStoreTest
 - themis::rag::SelfConsistencyEvaluator
 - themis::rag::SelfRAGController
+- themis::rag::StalenessAwareRouter
+- themis::rag::StalenessAwareRouterTest
 - themis::rag::TARGRetrieval
 - themis::rag::TARGRetrieval::ScopedFullEntropyFnOverride
 - themis::rag::TensorRAGPipeline
@@ -256,13 +327,31 @@ Status: active
 - themis::rag::learning::BayesianOptimizer
 - themis::rag::learning::ContinuousLearningOrchestrator
 - themis::rag::learning::LearningMetrics
+- themis::rag::lifecycle::ModelEvaluator
+- themis::rag::lifecycle::ModelPromoter
+- themis::rag::lifecycle::ModelRegistry
+- themis::rag::lifecycle::RetariningScheduler
 - themis::rag::multi_hop::MultiHopReasoner
 - themis::rag::multimodal::MultiModalRAG
 - themis::rag::multimodal::MultiModalRAGFactory
+- themis::rag::optimization::BudgetAllocator
+- themis::rag::optimization::CostForecastor
+- themis::rag::optimization::MultiModelSelector
+- themis::rag::optimization::QueryPlanner
+- themis::rag::quality::DeploymentGateController
+- themis::rag::quality::MetricsReporter
+- themis::rag::quality::QualityAlertManager
+- themis::rag::quality::QualityMetricsCollector
 - themis::rag::security::PromptInjectionDetector
 - themis::rag::security::PromptInjectionSanitizer
 - themis::rag::streaming::ContextWindowFiller
 - themis::rag::streaming::StreamingRetriever
+- themis::rag::testing::BenchmarkSuiteTest
+- themis::rag::testing::CostModelBuilderTest
+- themis::rag::testing::EvaluationResultStoreTest
+- themis::rag::testing::GradientDescentOptimizerTest
+- themis::rag::testing::MetricComputationTest
+- themis::rag::testing::OTELSpanEmitterTest
 - themis::rag::training::HeuristicAIJudge
 - themis::rag::training::IAIJudge
 - themis::rag::training::RLAIFTrainer
@@ -271,26 +360,47 @@ Status: active
 ### Structs
 - StressChunk
 - themis::rag::AIDecisionRecord
+- themis::rag::AdaptiveHybridRouter::QueryContext
+- themis::rag::AdaptiveHybridRouter::RoutingDecision
 - themis::rag::AdaptiveRetrievalConfig
 - themis::rag::AdaptiveRetrievalFactory
 - themis::rag::AdaptiveRetrievalParams
 - themis::rag::AssembledContext
+- themis::rag::BenchmarkSuite::BenchmarkQuery
+- themis::rag::BenchmarkSuite::DatasetConfig
+- themis::rag::BenchmarkSuite::ExecutionResult
 - themis::rag::CitationHighlightResult
 - themis::rag::CitationHighlighter::Impl
 - themis::rag::CitationHighlighterConfig
 - themis::rag::Claim
 - themis::rag::ClaimVerificationResult
 - themis::rag::ComplexityAnalysis
+- themis::rag::CostAttributionTracker::BudgetAlert
+- themis::rag::CostAttributionTracker::CostForecast
+- themis::rag::CostAttributionTracker::CostMetrics
+- themis::rag::CostAttributionTracker::CostRecord
 - themis::rag::CostEstimate
+- themis::rag::CostModelBuilder::DataPoint
 - themis::rag::CrossEncoderConfig
+- themis::rag::CrossEncoderOrchestrator::CacheEntry
+- themis::rag::CrossEncoderOrchestrator::CacheStats
+- themis::rag::CrossEncoderOrchestrator::ModelImpl
+- themis::rag::CrossEncoderOrchestrator::RerankedResults
+- themis::rag::CrossEncoderOrchestrator::RerankerConfig
+- themis::rag::CrossEncoderOrchestrator::RerankerQuery
 - themis::rag::CrossEncoderReranker::Impl
 - themis::rag::DPRVectorizerConfig
+- themis::rag::Document
 - themis::rag::DocumentChunk
 - themis::rag::DocumentSplitter::Impl
 - themis::rag::DocumentSplitterConfig
 - themis::rag::DocumentSummarizer::Impl
 - themis::rag::DocumentSummarizerConfig
 - themis::rag::DocumentSummary
+- themis::rag::EvaluationResultStore::BenchmarkRun
+- themis::rag::EvaluationResultStore::ComparisonResult
+- themis::rag::EvaluationResultStore::QueryResult
+- themis::rag::EvaluationResultStore::Trend
 - themis::rag::ExplainabilityReasonBuilder::CausalChain
 - themis::rag::ExplainabilityReasonBuilder::TemplateEntry
 - themis::rag::FairnessDetectorConfig
@@ -299,6 +409,11 @@ Status: active
 - themis::rag::FlareDecision
 - themis::rag::FlareRetrieval::FlareStats
 - themis::rag::FlareRetrieval::TokenEntry
+- themis::rag::FreshnessSLAEnforcer::ComplianceStatus
+- themis::rag::FreshnessSLAEnforcer::SLAEvent
+- themis::rag::GradientDescentOptimizer::OptimizationResult
+- themis::rag::GradientDescentOptimizer::ParameterConfig
+- themis::rag::GraphRetrievalQuery
 - themis::rag::GraphTruthEvidence
 - themis::rag::GraphTruthValidationResult
 - themis::rag::GraphTruthValidatorConfig
@@ -307,7 +422,10 @@ Status: active
 - themis::rag::HybridRetrieverConfig
 - themis::rag::HybridScore
 - themis::rag::IComplexityScorer
+- themis::rag::IndexRefreshScheduler::RefreshResult
 - themis::rag::IndexResult
+- themis::rag::IngestionLatencyMonitor::LatencyPercentiles
+- themis::rag::IngestionLatencyMonitor::ShardStatus
 - themis::rag::LLMEvaluationResponse
 - themis::rag::LLMGenerationOptions
 - themis::rag::LLMMetaAnalyzer::AnalysisConfig
@@ -315,27 +433,51 @@ Status: active
 - themis::rag::LLMMetaAnalyzer::Impl
 - themis::rag::LayerQualityMetrics
 - themis::rag::LoRARetrieverConfig
+- themis::rag::MetricComputer::MetricResult
 - themis::rag::ModularRAGContext
 - themis::rag::ModularRAGPipelineConfig
 - themis::rag::ModularRAGResult
 - themis::rag::MultiDocumentSummary
 - themis::rag::MultiStepRAGConfig
 - themis::rag::MultiStepRAGResult
+- themis::rag::OTELSpanEmitter::SpanBuffer
+- themis::rag::OTELSpanEmitter::SpanContext
 - themis::rag::OntologyRetrievalResult
 - themis::rag::OntologyRetrieverConfig
+- themis::rag::OptimizationRecommendationEngine::Context
+- themis::rag::OptimizationRecommendationEngine::Recommendation
 - themis::rag::PromptTemplate
+- themis::rag::QueryIntentClassifier::ClassificationResult
+- themis::rag::QueryIntentClassifier::Impl
+- themis::rag::QueryIntentClassifier::RoutingHints
 - themis::rag::RAGCandidate
 - themis::rag::RAGContextAssemblerConfig
 - themis::rag::RAGDecision
+- themis::rag::RAGSourceReference
 - themis::rag::RagQualityMonitor::Stats
 - themis::rag::RatedDocument
+- themis::rag::RealtimeSLOTracker::ComplianceEvent
+- themis::rag::RealtimeSLOTracker::ComplianceSnapshot
+- themis::rag::RealtimeSLOTracker::SLOTarget
 - themis::rag::RefinementRoundStats
 - themis::rag::ReplugConfig
 - themis::rag::ReplugFusionResult
 - themis::rag::ReplugScore
 - themis::rag::RerankResult
 - themis::rag::RerankScore
+- themis::rag::RerankerBudgetGate::BudgetContext
+- themis::rag::RerankerBudgetGate::BudgetStatus
+- themis::rag::RerankerBudgetGate::RankingROI
+- themis::rag::RerankerCostAnalyzer::CostMetrics
+- themis::rag::RerankerCostAnalyzer::CostRecord
+- themis::rag::RerankerCostAnalyzer::TenantCostAllocation
+- themis::rag::RetrievalExecutionContext
 - themis::rag::RetrievalGuardrailConfig
+- themis::rag::RetrievalRequest
+- themis::rag::RetrievalResult
+- themis::rag::RouterPolicyStore::HistoryEntry
+- themis::rag::RouterPolicyStore::MetricsSnapshot
+- themis::rag::RouterPolicyStore::PolicySpec
 - themis::rag::SelfConsistencyEvaluator::ConsistencyResult
 - themis::rag::SelfRAGConfig
 - themis::rag::SelfRAGDocument
@@ -344,6 +486,8 @@ Status: active
 - themis::rag::SentenceCitationMapping::SecondarySource
 - themis::rag::SourceChunk
 - themis::rag::StageResult
+- themis::rag::StalenessAwareRouter::RoutingDecision
+- themis::rag::StalenessAwareRouter::StalenessMetadata
 - themis::rag::TARGConfig
 - themis::rag::TARGDecision
 - themis::rag::TARGRetrieval::GateStats
@@ -489,7 +633,10 @@ Status: active
 - themis::rag::knowledge_gap::RetrievedDocument
 - themis::rag::learning::ABTestConfig
 - themis::rag::learning::ABTestInfo
+- themis::rag::learning::ABTestProductionRouter::Impl
+- themis::rag::learning::ABTestPromotionEngine::Impl
 - themis::rag::learning::ABTestResult
+- themis::rag::learning::ABTestRollbackAutomator::Impl
 - themis::rag::learning::ABTestingFramework::Impl
 - themis::rag::learning::BayesianOptimizer::Impl
 - themis::rag::learning::ComponentInfo
@@ -511,6 +658,14 @@ Status: active
 - themis::rag::learning::RetrievalParams
 - themis::rag::learning::RetrievedDocument
 - themis::rag::learning::TestData
+- themis::rag::lifecycle::EvaluationDecision
+- themis::rag::lifecycle::MetricEvaluationResult
+- themis::rag::lifecycle::ModelEvaluator::Impl
+- themis::rag::lifecycle::ModelMetadata
+- themis::rag::lifecycle::ModelPromoter::Impl
+- themis::rag::lifecycle::ModelRegistry::Impl
+- themis::rag::lifecycle::RetariningScheduler::Impl
+- themis::rag::lifecycle::TrafficSplitDecision
 - themis::rag::multi_hop::HopRecord
 - themis::rag::multi_hop::MultiHopConfig
 - themis::rag::multi_hop::MultiHopReasonerFactory
@@ -521,6 +676,37 @@ Status: active
 - themis::rag::multimodal::MultiModalRAGConfig
 - themis::rag::multimodal::MultiModalRAGResult
 - themis::rag::multimodal::MultiModalSource
+- themis::rag::optimization::AlertThreshold
+- themis::rag::optimization::AnomalyDetectionResult
+- themis::rag::optimization::BudgetAllocator::Impl
+- themis::rag::optimization::BudgetAllocator::Impl::Reservation
+- themis::rag::optimization::BudgetStatus
+- themis::rag::optimization::CostForecastor::Impl
+- themis::rag::optimization::CostForecastor::Statistics
+- themis::rag::optimization::ForecastPoint
+- themis::rag::optimization::ModelStats
+- themis::rag::optimization::MultiModelSelector::Impl
+- themis::rag::optimization::ParetoPoint
+- themis::rag::optimization::QueryComplexity
+- themis::rag::optimization::QueryPlanner::Impl
+- themis::rag::optimization::TenantBudget
+- themis::rag::optimization::TenantBudgetState
+- themis::rag::quality::AggregatedMetrics
+- themis::rag::quality::Alert
+- themis::rag::quality::AlertSLA
+- themis::rag::quality::ComparativeReport
+- themis::rag::quality::DeploymentGateController::GateConfig
+- themis::rag::quality::DeploymentGateController::Impl
+- themis::rag::quality::GateDecision
+- themis::rag::quality::MetricAnomaly
+- themis::rag::quality::MetricsReporter::Impl
+- themis::rag::quality::QualityAlertManager::AlertTrend
+- themis::rag::quality::QualityAlertManager::Impl
+- themis::rag::quality::QualityMetrics
+- themis::rag::quality::QualityMetricsCollector::Impl
+- themis::rag::quality::QualityMetricsCollector::RegressionAnalysis
+- themis::rag::quality::TimeSeriesPoint
+- themis::rag::quality::Trend
 - themis::rag::security::DetectorConfig
 - themis::rag::security::InjectionFinding
 - themis::rag::security::InjectionScanResult
@@ -544,10 +730,11 @@ Status: active
 
 ## Notes
 - This is a derived artifact. Do not manually edit semantic content.
-- Regenerate via scripts/generate_module_doxygen_xml.py --write-module-markdown.
+- Exact model backend is not verifiable from the generated document.
+- Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules rag --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 2704
+- Functions extracted: 3314
 
 ### AdversarialFullRunTest
 
@@ -874,6 +1061,34 @@ Status: active
 - Source: `tests/rag/test_rag_judge.cpp`:30
 - Brief: n/a
 - Parameters: none
+
+### RAGProviderTest
+
+#### `void SetUp() override`
+- Source: `tests/rag/test_rag_provider.cpp`:26
+- Brief: n/a
+- Parameters: none
+
+#### `void TearDown() override`
+- Source: `tests/rag/test_rag_provider.cpp`:44
+- Brief: n/a
+- Parameters: none
+
+#### `void storeDocument(const std::string &id, const std::string &text)`
+- Source: `tests/rag/test_rag_provider.cpp`:54
+- Brief: n/a
+- Parameters:
+  - `id` (const std::string &): n/a
+  - `text` (const std::string &): n/a
+
+#### `void storeTenantDocument(const std::string &id, const std::string &text, const std::string &tenant_id, std::vector< float > embedding={1.0f, 0.0f})`
+- Source: `tests/rag/test_rag_provider.cpp`:63
+- Brief: n/a
+- Parameters:
+  - `id` (const std::string &): n/a
+  - `text` (const std::string &): n/a
+  - `tenant_id` (const std::string &): n/a
+  - `embedding` (std::vector< float >): n/a
 
 ### SentenceSplitterTest
 
@@ -6061,175 +6276,175 @@ Status: active
   - `<unnamed>` (RI09_IndexDocumentNoSinks): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI10_IndexDocumentNonEmptyId)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:129
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:130
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI10_IndexDocumentNonEmptyId): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI11_DocIdHasCollectionPrefix)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:137
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:138
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI11_DocIdHasCollectionPrefix): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI12_StableDocHash)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:148
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:149
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI12_StableDocHash): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI13_DifferentTextDifferentId)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:159
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:160
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI13_DifferentTextDifferentId): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI14_IndexDocumentCallsVectorWriter)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:169
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:172
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI14_IndexDocumentCallsVectorWriter): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI15_IndexDocumentCallsGraphWriter)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:180
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:184
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI15_IndexDocumentCallsGraphWriter): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI16_CollectionInResult)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:190
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:195
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI16_CollectionInResult): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI17_ExtractEmptyText)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:198
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:203
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI17_ExtractEmptyText): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI18_ExtractTextNoCrash)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:205
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:210
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI18_ExtractTextNoCrash): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI19_BuildContextEmpty)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:215
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:220
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI19_BuildContextEmpty): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI20_BuildContextPrefix)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:221
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:226
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI20_BuildContextPrefix): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI21_BuildContextSeparator)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:231
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:236
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI21_BuildContextSeparator): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI22_EnrichEmptyList)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:241
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:246
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI22_EnrichEmptyList): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI23_EnrichSkipsEmptyContent)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:251
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:256
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI23_EnrichSkipsEmptyContent): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI24_EnrichReturnsCount)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:265
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:270
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI24_EnrichReturnsCount): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI25_EnrichAppendsMetadata)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:281
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:286
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI25_EnrichAppendsMetadata): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI26_MoveConstruct)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:304
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:309
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI26_MoveConstruct): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI27_MoveAssign)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:312
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:317
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI27_MoveAssign): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI28_EnrichSkipsMissingId)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:321
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:326
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI28_EnrichSkipsMissingId): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI29_EnrichBackfillsSourceMetadata)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:336
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:341
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI29_EnrichBackfillsSourceMetadata): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI30_EnrichBackfillsContentMetadata)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:353
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:358
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI30_EnrichBackfillsContentMetadata): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI31_EnrichBackfillsWhitespaceMetadata)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:370
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:375
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI31_EnrichBackfillsWhitespaceMetadata): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI32_EnrichFailClosedOnWhitespaceIdOrContent)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:389
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:394
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI32_EnrichFailClosedOnWhitespaceIdOrContent): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI33_IndexDocumentEmitsCanonicalChunkMetadata)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:412
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:417
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
   - `<unnamed>` (RI33_IndexDocumentEmitsCanonicalChunkMetadata): n/a
 
 #### `TEST(RAGIngestionBridgeTest, RI34_BuildContextTrimsEntityIds)`
-- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:439
+- Source: `tests/rag/test_rag_ingestion_bridge.cpp`:445
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridgeTest): n/a
@@ -6251,133 +6466,189 @@ Status: active
 ### test_rag_ingestion_bridge_hardening_focused.cpp
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, A1_RejectedIfNullToolbox)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:65
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:221
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (A1_RejectedIfNullToolbox): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, A2_EmptyDocumentHandledSafely)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:76
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:232
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (A2_EmptyDocumentHandledSafely): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, A3_ExcessivelyLargeDocumentRejected)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:93
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:249
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (A3_ExcessivelyLargeDocumentRejected): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, A4_InvalidCollectionNameHandledFailClosed)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:106
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:263
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (A4_InvalidCollectionNameHandledFailClosed): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, B1_MissingSourceDocIDHandledGracefully)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:124
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:283
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (B1_MissingSourceDocIDHandledGracefully): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, B2_NullMetadataValuesBoundedSafely)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:145
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:305
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (B2_NullMetadataValuesBoundedSafely): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, B3_ControlCharactersInMetadataDetected)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:163
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:323
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (B3_ControlCharactersInMetadataDetected): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, C1_EmptyRetrievalResultsHandledCorrectly)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:181
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:343
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (C1_EmptyRetrievalResultsHandledCorrectly): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, C2_MissingChunkContentNotCrashing)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:191
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:353
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (C2_MissingChunkContentNotCrashing): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, C3_AllChunksTruncatedStillUsable)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:203
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:365
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (C3_AllChunksTruncatedStillUsable): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, D1_SameInputProducesDeterministicID)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:224
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:386
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (D1_SameInputProducesDeterministicID): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, D2_EntityExtractionDeterministic)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:237
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:399
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (D2_EntityExtractionDeterministic): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, D3_VectorChunkOrderingDeterministic)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:249
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:411
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (D3_VectorChunkOrderingDeterministic): n/a
 
+#### `TEST(RagIngestionBridgeHardeningFocusedTests, D4_WorkflowChunkIdsAreUniqueAcrossDocuments)`
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:429
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
+  - `<unnamed>` (D4_WorkflowChunkIdsAreUniqueAcrossDocuments): n/a
+
+#### `TEST(RagIngestionBridgeHardeningFocusedTests, D5_ShortFallbackDocumentsUseDistinctSha256Ids)`
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:451
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
+  - `<unnamed>` (D5_ShortFallbackDocumentsUseDistinctSha256Ids): n/a
+
+#### `TEST(RagIngestionBridgeHardeningFocusedTests, E10_GraphEntityFailureWithoutOtherSinkIsPartial)`
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:602
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
+  - `<unnamed>` (E10_GraphEntityFailureWithoutOtherSinkIsPartial): n/a
+
+#### `TEST(RagIngestionBridgeHardeningFocusedTests, E11_GraphEntityBatchFailureCanBePartial)`
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:617
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
+  - `<unnamed>` (E11_GraphEntityBatchFailureCanBePartial): n/a
+
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, E1_InvalidMimeReturnedAsError)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:271
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:474
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (E1_InvalidMimeReturnedAsError): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, E2_InvalidFilenameReturnedAsError)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:280
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:484
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (E2_InvalidFilenameReturnedAsError): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, E3_RejectedInputDoesNotWritePartialState)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:293
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:497
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (E3_RejectedInputDoesNotWritePartialState): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, E4_RecoveryPathOptionalGraphWriter)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:307
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:511
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (E4_RecoveryPathOptionalGraphWriter): n/a
 
 #### `TEST(RagIngestionBridgeHardeningFocusedTests, E5_ErrorMessageNotEmpty)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:318
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:523
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
   - `<unnamed>` (E5_ErrorMessageNotEmpty): n/a
 
+#### `TEST(RagIngestionBridgeHardeningFocusedTests, E6_VectorWriteFailureIsPartialAndObservable)`
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:533
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
+  - `<unnamed>` (E6_VectorWriteFailureIsPartialAndObservable): n/a
+
+#### `TEST(RagIngestionBridgeHardeningFocusedTests, E7_GraphEntityFailureIsReportedAndRelationsSkipped)`
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:553
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
+  - `<unnamed>` (E7_GraphEntityFailureIsReportedAndRelationsSkipped): n/a
+
+#### `TEST(RagIngestionBridgeHardeningFocusedTests, E8_GraphRelationFailureIsReported)`
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:571
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
+  - `<unnamed>` (E8_GraphRelationFailureIsReported): n/a
+
+#### `TEST(RagIngestionBridgeHardeningFocusedTests, E9_VectorFailureWithoutOtherSinkIsPartial)`
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:588
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RagIngestionBridgeHardeningFocusedTests): n/a
+  - `<unnamed>` (E9_VectorFailureWithoutOtherSinkIsPartial): n/a
+
 #### `TEST_F(RagIngestionBridgeIntegrationTests, IntegrationA_FullIndexingWorkflow)`
-- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:341
+- Source: `tests/rag/test_rag_ingestion_bridge_hardening_focused.cpp`:645
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RagIngestionBridgeIntegrationTests): n/a
@@ -8201,133 +8472,140 @@ Status: active
 ### test_rag_prompt_builder.cpp
 
 #### `TEST(RAGPromptBuilderTest, BuildEmptyChunksReplacesPlaceholderWithEmpty)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:190
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:201
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (BuildEmptyChunksReplacesPlaceholderWithEmpty): n/a
 
 #### `TEST(RAGPromptBuilderTest, BuildInjectsContextAndQuery)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:165
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:176
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (BuildInjectsContextAndQuery): n/a
 
 #### `TEST(RAGPromptBuilderTest, BuildNoQueryPlaceholderLeavesQueryUnchanged)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:179
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:190
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (BuildNoQueryPlaceholderLeavesQueryUnchanged): n/a
 
 #### `TEST(RAGPromptBuilderTest, ContextSectionContainsChunkContent)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:54
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:65
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (ContextSectionContainsChunkContent): n/a
 
 #### `TEST(RAGPromptBuilderTest, ContextSectionCustomHeader)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:86
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:97
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (ContextSectionCustomHeader): n/a
 
 #### `TEST(RAGPromptBuilderTest, ContextSectionEmptyChunks)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:49
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:60
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (ContextSectionEmptyChunks): n/a
 
 #### `TEST(RAGPromptBuilderTest, ContextSectionIncludesHeader)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:63
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:74
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (ContextSectionIncludesHeader): n/a
 
 #### `TEST(RAGPromptBuilderTest, ContextSectionIncludesSourceCitation)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:70
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:81
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (ContextSectionIncludesSourceCitation): n/a
 
 #### `TEST(RAGPromptBuilderTest, ContextSectionNoCitationsWhenDisabled)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:77
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:88
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (ContextSectionNoCitationsWhenDisabled): n/a
 
 #### `TEST(RAGPromptBuilderTest, DefaultConfigIsAccessible)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:28
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:39
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (DefaultConfigIsAccessible): n/a
 
+#### `TEST(RAGPromptBuilderTest, ExpandsOnlyOriginalTemplatePlaceholders)`
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:6
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGPromptBuilderTest): n/a
+  - `<unnamed>` (ExpandsOnlyOriginalTemplatePlaceholders): n/a
+
 #### `TEST(RAGPromptBuilderTest, FullPromptContainsSystemInstructionAndQuery)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:203
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:214
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (FullPromptContainsSystemInstructionAndQuery): n/a
 
 #### `TEST(RAGPromptBuilderTest, FullPromptEmptySystemInstruction)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:225
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:236
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (FullPromptEmptySystemInstruction): n/a
 
 #### `TEST(RAGPromptBuilderTest, FullPromptNoChunksStillProducesValidPrompt)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:216
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:227
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (FullPromptNoChunksStillProducesValidPrompt): n/a
 
 #### `TEST(RAGPromptBuilderTest, SelectChunksPreservesOrderWhenSortingDisabled)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:144
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:155
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (SelectChunksPreservesOrderWhenSortingDisabled): n/a
 
 #### `TEST(RAGPromptBuilderTest, SelectChunksRespectsBudget)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:106
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:117
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (SelectChunksRespectsBudget): n/a
 
 #### `TEST(RAGPromptBuilderTest, SelectChunksReturnsAllWhenBudgetLarge)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:99
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:110
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (SelectChunksReturnsAllWhenBudgetLarge): n/a
 
 #### `TEST(RAGPromptBuilderTest, SelectChunksSortsByRelevance)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:127
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:138
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (SelectChunksSortsByRelevance): n/a
 
 #### `TEST(RAGPromptBuilderTest, SetConfigReplaces)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:37
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:48
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGPromptBuilderTest): n/a
   - `<unnamed>` (SetConfigReplaces): n/a
 
 #### `std::vector< RetrievedChunk > makeChunks(size_t n=3)`
-- Source: `tests/rag/test_rag_prompt_builder.cpp`:10
+- Source: `tests/rag/test_rag_prompt_builder.cpp`:21
 - Brief: n/a
 - Parameters:
   - `n` (size_t): n/a
@@ -8563,6 +8841,246 @@ Status: active
 - Brief: n/a
 - Parameters:
   - `doc_contents` (const std::vector< std::string > &): n/a
+
+### test_rag_provider.cpp
+
+#### `TEST_F(RAGProviderTest, ContentManagerChunkSourceCanMaterializeWithoutVectorText)`
+- Source: `tests/rag/test_rag_provider.cpp`:526
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (ContentManagerChunkSourceCanMaterializeWithoutVectorText): n/a
+
+#### `TEST_F(RAGProviderTest, ContentManagerChunkVectorPreservesTextAndSourceIdentity)`
+- Source: `tests/rag/test_rag_provider.cpp`:411
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (ContentManagerChunkVectorPreservesTextAndSourceIdentity): n/a
+
+#### `TEST_F(RAGProviderTest, ContentManagerVectorRejectsChunkFromDifferentContent)`
+- Source: `tests/rag/test_rag_provider.cpp`:564
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (ContentManagerVectorRejectsChunkFromDifferentContent): n/a
+
+#### `TEST_F(RAGProviderTest, ContentManagerVectorRejectsMissingAndCorruptChunkSources)`
+- Source: `tests/rag/test_rag_provider.cpp`:472
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (ContentManagerVectorRejectsMissingAndCorruptChunkSources): n/a
+
+#### `TEST_F(RAGProviderTest, DoesNotTurnNoMatchesIntoFabricatedEvidence)`
+- Source: `tests/rag/test_rag_provider.cpp`:912
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (DoesNotTurnNoMatchesIntoFabricatedEvidence): n/a
+
+#### `TEST_F(RAGProviderTest, EnforcesContentBudgetWithoutPartialSuccess)`
+- Source: `tests/rag/test_rag_provider.cpp`:937
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (EnforcesContentBudgetWithoutPartialSuccess): n/a
+
+#### `TEST_F(RAGProviderTest, GraphMaterializesCanonicalNodeStorage)`
+- Source: `tests/rag/test_rag_provider.cpp`:646
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (GraphMaterializesCanonicalNodeStorage): n/a
+
+#### `TEST_F(RAGProviderTest, GraphReferencesCanMaterializeCanonicalRelationalDocuments)`
+- Source: `tests/rag/test_rag_provider.cpp`:899
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (GraphReferencesCanMaterializeCanonicalRelationalDocuments): n/a
+
+#### `TEST_F(RAGProviderTest, HonorsCancellationAndExpiredDeadlines)`
+- Source: `tests/rag/test_rag_provider.cpp`:963
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (HonorsCancellationAndExpiredDeadlines): n/a
+
+#### `TEST_F(RAGProviderTest, PropagatesCollectionDenialForRelationalVectorAndGraph)`
+- Source: `tests/rag/test_rag_provider.cpp`:662
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (PropagatesCollectionDenialForRelationalVectorAndGraph): n/a
+
+#### `TEST_F(RAGProviderTest, RejectsPrimaryKeyQueriesThatWouldIgnoreHardPredicates)`
+- Source: `tests/rag/test_rag_provider.cpp`:950
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (RejectsPrimaryKeyQueriesThatWouldIgnoreHardPredicates): n/a
+
+#### `TEST_F(RAGProviderTest, RejectsZeroAndNonFiniteEmbeddings)`
+- Source: `tests/rag/test_rag_provider.cpp`:923
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (RejectsZeroAndNonFiniteEmbeddings): n/a
+
+#### `TEST_F(RAGProviderTest, RequestScopedAuthorizationExceptionsFailClosed)`
+- Source: `tests/rag/test_rag_provider.cpp`:778
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (RequestScopedAuthorizationExceptionsFailClosed): n/a
+
+#### `TEST_F(RAGProviderTest, RequestScopedAuthorizationIsolatedAcrossConcurrentRetrievals)`
+- Source: `tests/rag/test_rag_provider.cpp`:709
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (RequestScopedAuthorizationIsolatedAcrossConcurrentRetrievals): n/a
+
+#### `TEST_F(RAGProviderTest, RequestScopedCollectionCheckerAllowsOnlyAuthorizedCollection)`
+- Source: `tests/rag/test_rag_provider.cpp`:682
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (RequestScopedCollectionCheckerAllowsOnlyAuthorizedCollection): n/a
+
+#### `TEST_F(RAGProviderTest, RequestScopedGraphAuthorizationPrecedesCrossCollectionVertexRead)`
+- Source: `tests/rag/test_rag_provider.cpp`:793
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (RequestScopedGraphAuthorizationPrecedesCrossCollectionVertexRead): n/a
+
+#### `TEST_F(RAGProviderTest, RetrievesBinaryEntitiesThroughTheRelationalContract)`
+- Source: `tests/rag/test_rag_provider.cpp`:86
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (RetrievesBinaryEntitiesThroughTheRelationalContract): n/a
+
+#### `TEST_F(RAGProviderTest, StopsAfterBlockingQueryEngineCallExceedsDeadline)`
+- Source: `tests/rag/test_rag_provider.cpp`:982
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (StopsAfterBlockingQueryEngineCallExceedsDeadline): n/a
+
+#### `TEST_F(RAGProviderTest, StopsAfterBlockingQueryEngineCallExceedsDeadlineWithNoMatches)`
+- Source: `tests/rag/test_rag_provider.cpp`:1007
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (StopsAfterBlockingQueryEngineCallExceedsDeadlineWithNoMatches): n/a
+
+#### `TEST_F(RAGProviderTest, StopsAfterCancellationDuringBlockingQueryEngineCallWithNoMatches)`
+- Source: `tests/rag/test_rag_provider.cpp`:1031
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (StopsAfterCancellationDuringBlockingQueryEngineCallWithNoMatches): n/a
+
+#### `TEST_F(RAGProviderTest, TenantScopedGraphRetrievalAllowsSameTenantVertices)`
+- Source: `tests/rag/test_rag_provider.cpp`:817
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (TenantScopedGraphRetrievalAllowsSameTenantVertices): n/a
+
+#### `TEST_F(RAGProviderTest, TenantScopedGraphRetrievalDeniesForeignVertexBeforeExpansion)`
+- Source: `tests/rag/test_rag_provider.cpp`:846
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (TenantScopedGraphRetrievalDeniesForeignVertexBeforeExpansion): n/a
+
+#### `TEST_F(RAGProviderTest, TenantScopedGraphRetrievalDeniesVertexWithoutTenant)`
+- Source: `tests/rag/test_rag_provider.cpp`:873
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (TenantScopedGraphRetrievalDeniesVertexWithoutTenant): n/a
+
+#### `TEST_F(RAGProviderTest, TrustedTenantContextFiltersVectorQueryAndPreservesTopK)`
+- Source: `tests/rag/test_rag_provider.cpp`:114
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (TrustedTenantContextFiltersVectorQueryAndPreservesTopK): n/a
+
+#### `TEST_F(RAGProviderTest, TrustedTenantContextRejectsForeignRelationalEvidence)`
+- Source: `tests/rag/test_rag_provider.cpp`:141
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (TrustedTenantContextRejectsForeignRelationalEvidence): n/a
+
+#### `TEST_F(RAGProviderTest, TrustedTenantContextsStayIsolatedAcrossConcurrentRetrievals)`
+- Source: `tests/rag/test_rag_provider.cpp`:741
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (TrustedTenantContextsStayIsolatedAcrossConcurrentRetrievals): n/a
+
+#### `TEST_F(RAGProviderTest, VectorIndexMaterializesCanonicalBinaryStorage)`
+- Source: `tests/rag/test_rag_provider.cpp`:100
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (VectorIndexMaterializesCanonicalBinaryStorage): n/a
+
+#### `TEST_F(RAGProviderTest, VectorIngestionRejectsIncompletePersistedSourceRecord)`
+- Source: `tests/rag/test_rag_provider.cpp`:359
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (VectorIngestionRejectsIncompletePersistedSourceRecord): n/a
+
+#### `TEST_F(RAGProviderTest, VectorIngestionRejectsMalformedPersistedSourceRecord)`
+- Source: `tests/rag/test_rag_provider.cpp`:267
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (VectorIngestionRejectsMalformedPersistedSourceRecord): n/a
+
+#### `TEST_F(RAGProviderTest, VectorIngestionRejectsMissingOrMismatchedSourceRecords)`
+- Source: `tests/rag/test_rag_provider.cpp`:226
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (VectorIngestionRejectsMissingOrMismatchedSourceRecords): n/a
+
+#### `TEST_F(RAGProviderTest, VectorIngestionRejectsNonStringPersistedSourceFields)`
+- Source: `tests/rag/test_rag_provider.cpp`:383
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (VectorIngestionRejectsNonStringPersistedSourceFields): n/a
+
+#### `TEST_F(RAGProviderTest, VectorIngestionSinkMaterializesPersistedSourceText)`
+- Source: `tests/rag/test_rag_provider.cpp`:158
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (VectorIngestionSinkMaterializesPersistedSourceText): n/a
+
+#### `TEST_F(RAGProviderTest, VectorIngestionSinkRetrievesSourceWithoutAdditionalWrites)`
+- Source: `tests/rag/test_rag_provider.cpp`:199
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (VectorIngestionSinkRetrievesSourceWithoutAdditionalWrites): n/a
+
+#### `TEST_F(RAGProviderTest, VectorOnlyMetadataIsNotMaterializedAsEvidence)`
+- Source: `tests/rag/test_rag_provider.cpp`:627
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGProviderTest): n/a
+  - `<unnamed>` (VectorOnlyMetadataIsNotMaterializedAsEvidence): n/a
 
 ### test_rag_replug_retriever.cpp
 
@@ -9084,6 +9602,36 @@ Status: active
 - Brief: n/a
 - Parameters:
   - `id_content` (const std::vector< std::pair< std::string, std::string > > &): n/a
+
+### test_rag_retrieval_helpers.cpp
+
+#### `TEST(RAGRetrievalHelpers, ExtractsUsableTextWithoutInventingContent)`
+- Source: `tests/rag/test_rag_retrieval_helpers.cpp`:9
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGRetrievalHelpers): n/a
+  - `<unnamed>` (ExtractsUsableTextWithoutInventingContent): n/a
+
+#### `TEST(RAGRetrievalHelpers, LLMConversionPreservesIdentityAndProvenance)`
+- Source: `tests/rag/test_rag_retrieval_helpers.cpp`:49
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGRetrievalHelpers): n/a
+  - `<unnamed>` (LLMConversionPreservesIdentityAndProvenance): n/a
+
+#### `TEST(RAGRetrievalHelpers, RejectsInvalidIdentityAndScores)`
+- Source: `tests/rag/test_rag_retrieval_helpers.cpp`:39
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGRetrievalHelpers): n/a
+  - `<unnamed>` (RejectsInvalidIdentityAndScores): n/a
+
+#### `TEST(RAGRetrievalHelpers, SerializesRealStructuredRows)`
+- Source: `tests/rag/test_rag_retrieval_helpers.cpp`:18
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RAGRetrievalHelpers): n/a
+  - `<unnamed>` (SerializesRealStructuredRows): n/a
 
 ### test_rag_rlaif_trainer.cpp
 
@@ -9825,35 +10373,35 @@ Status: active
 ### test_self_rag_alce.cpp
 
 #### `TEST(SelfRAGALCETest, ALCE_01_LatencyRatioWithinBound)`
-- Source: `tests/rag/test_self_rag_alce.cpp`:183
+- Source: `tests/rag/test_self_rag_alce.cpp`:192
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SelfRAGALCETest): n/a
   - `<unnamed>` (ALCE_01_LatencyRatioWithinBound): n/a
 
 #### `TEST(SelfRAGALCETest, ALCE_02_PrecisionAtKGoldenDocs)`
-- Source: `tests/rag/test_self_rag_alce.cpp`:244
+- Source: `tests/rag/test_self_rag_alce.cpp`:253
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SelfRAGALCETest): n/a
   - `<unnamed>` (ALCE_02_PrecisionAtKGoldenDocs): n/a
 
 #### `TEST(SelfRAGALCETest, ALCE_03_PerfectCriticAllRelevant)`
-- Source: `tests/rag/test_self_rag_alce.cpp`:283
+- Source: `tests/rag/test_self_rag_alce.cpp`:292
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SelfRAGALCETest): n/a
   - `<unnamed>` (ALCE_03_PerfectCriticAllRelevant): n/a
 
 #### `TEST(SelfRAGALCETest, ALCE_04_FilterIrrelevantPassages)`
-- Source: `tests/rag/test_self_rag_alce.cpp`:305
+- Source: `tests/rag/test_self_rag_alce.cpp`:314
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SelfRAGALCETest): n/a
   - `<unnamed>` (ALCE_04_FilterIrrelevantPassages): n/a
 
 #### `TEST(SelfRAGALCETest, ALCE_05_TerminatesOnExhaustion)`
-- Source: `tests/rag/test_self_rag_alce.cpp`:342
+- Source: `tests/rag/test_self_rag_alce.cpp`:351
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (SelfRAGALCETest): n/a
@@ -10360,8 +10908,813 @@ Status: active
 
 ### themis::rag
 
-#### `std::vector< std::vector< knowledge_gap::RetrievedDocument > > batchConvertToRetrievedDocuments(const std::vector< std::string > &queries, VectorIndexManager &vector_mgr, RocksDBWrapper &db, const EmbeddingFunction &embed_fn, size_t k=10, VectorIndexManager::Metric metric=VectorIndexManager::Metric::COSINE)`
-- Source: `include/rag/rag_integration_helpers.h`:196
+#### `TEST_F(AdaptiveHybridRouterTest, FallbackWeightsAreValid)`
+- Source: `tests/rag/test_adaptive_hybrid_router.cpp`:100
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaptiveHybridRouterTest): n/a
+  - `<unnamed>` (FallbackWeightsAreValid): n/a
+
+#### `TEST_F(AdaptiveHybridRouterTest, InvalidStoredPolicyFallsBack)`
+- Source: `tests/rag/test_adaptive_hybrid_router.cpp`:67
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaptiveHybridRouterTest): n/a
+  - `<unnamed>` (InvalidStoredPolicyFallsBack): n/a
+
+#### `TEST_F(AdaptiveHybridRouterTest, RetrieveAdaptiveReturnsStablePlaceholder)`
+- Source: `tests/rag/test_adaptive_hybrid_router.cpp`:87
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaptiveHybridRouterTest): n/a
+  - `<unnamed>` (RetrieveAdaptiveReturnsStablePlaceholder): n/a
+
+#### `TEST_F(AdaptiveHybridRouterTest, RouteAndRetrieveEndToEnd)`
+- Source: `tests/rag/test_adaptive_hybrid_router.cpp`:94
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaptiveHybridRouterTest): n/a
+  - `<unnamed>` (RouteAndRetrieveEndToEnd): n/a
+
+#### `TEST_F(AdaptiveHybridRouterTest, RouteWithFallbackWeightsWhenNoPolicy)`
+- Source: `tests/rag/test_adaptive_hybrid_router.cpp`:37
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaptiveHybridRouterTest): n/a
+  - `<unnamed>` (RouteWithFallbackWeightsWhenNoPolicy): n/a
+
+#### `TEST_F(AdaptiveHybridRouterTest, RouteWithStoredPolicy)`
+- Source: `tests/rag/test_adaptive_hybrid_router.cpp`:47
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (AdaptiveHybridRouterTest): n/a
+  - `<unnamed>` (RouteWithStoredPolicy): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, BudgetAlert)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:69
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (BudgetAlert): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, CostByOperation)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:60
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (CostByOperation): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, CostWithAttributes)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:92
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (CostWithAttributes): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, ForecastCost)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:78
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (ForecastCost): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, ForecastVarianceMatchesActual)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:109
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (ForecastVarianceMatchesActual): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, GetBudgetAlerts)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:52
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (GetBudgetAlerts): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, InitializeCreatesPersistenceDirectory)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:40
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (InitializeCreatesPersistenceDirectory): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, MultiTenantIsolation)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:32
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (MultiTenantIsolation): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, MultipleCosts)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:23
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (MultipleCosts): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, NoReserveViolation)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:100
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (NoReserveViolation): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, RecordCost)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:18
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (RecordCost): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, SetTenantBudget)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:47
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (SetTenantBudget): n/a
+
+#### `TEST_F(CostAttributionTrackerTest, ZeroCostAllowed)`
+- Source: `tests/rag/test_cost_attribution_tracker.cpp`:87
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostAttributionTrackerTest): n/a
+  - `<unnamed>` (ZeroCostAllowed): n/a
+
+#### `TEST_F(CrossEncoderOrchestratorTest, BatchRerankingProducesCorrectSize)`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:86
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CrossEncoderOrchestratorTest): n/a
+  - `<unnamed>` (BatchRerankingProducesCorrectSize): n/a
+
+#### `TEST_F(CrossEncoderOrchestratorTest, CacheStatsInitialization)`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:106
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CrossEncoderOrchestratorTest): n/a
+  - `<unnamed>` (CacheStatsInitialization): n/a
+
+#### `TEST_F(CrossEncoderOrchestratorTest, ClearCacheResetsStats)`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:114
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CrossEncoderOrchestratorTest): n/a
+  - `<unnamed>` (ClearCacheResetsStats): n/a
+
+#### `TEST_F(CrossEncoderOrchestratorTest, InitializeWithValidConfig)`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:25
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CrossEncoderOrchestratorTest): n/a
+  - `<unnamed>` (InitializeWithValidConfig): n/a
+
+#### `TEST_F(CrossEncoderOrchestratorTest, ModelLoadingState)`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:125
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CrossEncoderOrchestratorTest): n/a
+  - `<unnamed>` (ModelLoadingState): n/a
+
+#### `TEST_F(CrossEncoderOrchestratorTest, RerankReturnsTopK)`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:52
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CrossEncoderOrchestratorTest): n/a
+  - `<unnamed>` (RerankReturnsTopK): n/a
+
+#### `TEST_F(CrossEncoderOrchestratorTest, RerankWithFewDocuments)`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:74
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CrossEncoderOrchestratorTest): n/a
+  - `<unnamed>` (RerankWithFewDocuments): n/a
+
+#### `TEST_F(CrossEncoderOrchestratorTest, ThrowOnEmptyModelName)`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:34
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CrossEncoderOrchestratorTest): n/a
+  - `<unnamed>` (ThrowOnEmptyModelName): n/a
+
+#### `TEST_F(CrossEncoderOrchestratorTest, ThrowOnZeroBatchSize)`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:43
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CrossEncoderOrchestratorTest): n/a
+  - `<unnamed>` (ThrowOnZeroBatchSize): n/a
+
+#### `TEST_F(CrossEncoderOrchestratorTest, TokenCounting)`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:138
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CrossEncoderOrchestratorTest): n/a
+  - `<unnamed>` (TokenCounting): n/a
+
+#### `TEST_F(FreshnessSLAEnforcerTest, BreachWhenStale)`
+- Source: `tests/rag/test_freshness_sla_enforcer.cpp`:35
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (FreshnessSLAEnforcerTest): n/a
+  - `<unnamed>` (BreachWhenStale): n/a
+
+#### `TEST_F(FreshnessSLAEnforcerTest, ComplianceWhenHealthy)`
+- Source: `tests/rag/test_freshness_sla_enforcer.cpp`:25
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (FreshnessSLAEnforcerTest): n/a
+  - `<unnamed>` (ComplianceWhenHealthy): n/a
+
+#### `TEST_F(FreshnessSLAEnforcerTest, FallbackShards)`
+- Source: `tests/rag/test_freshness_sla_enforcer.cpp`:68
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (FreshnessSLAEnforcerTest): n/a
+  - `<unnamed>` (FallbackShards): n/a
+
+#### `TEST_F(FreshnessSLAEnforcerTest, GetComplianceStatus)`
+- Source: `tests/rag/test_freshness_sla_enforcer.cpp`:45
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (FreshnessSLAEnforcerTest): n/a
+  - `<unnamed>` (GetComplianceStatus): n/a
+
+#### `TEST_F(FreshnessSLAEnforcerTest, GetStalenessNotice)`
+- Source: `tests/rag/test_freshness_sla_enforcer.cpp`:95
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (FreshnessSLAEnforcerTest): n/a
+  - `<unnamed>` (GetStalenessNotice): n/a
+
+#### `TEST_F(FreshnessSLAEnforcerTest, SetTarget)`
+- Source: `tests/rag/test_freshness_sla_enforcer.cpp`:88
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (FreshnessSLAEnforcerTest): n/a
+  - `<unnamed>` (SetTarget): n/a
+
+#### `TEST_F(FreshnessSLAEnforcerTest, TriggerEmergencyRefresh)`
+- Source: `tests/rag/test_freshness_sla_enforcer.cpp`:59
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (FreshnessSLAEnforcerTest): n/a
+  - `<unnamed>` (TriggerEmergencyRefresh): n/a
+
+#### `TEST_F(FreshnessSLAEnforcerTest, UnregisterFallbackShard)`
+- Source: `tests/rag/test_freshness_sla_enforcer.cpp`:77
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (FreshnessSLAEnforcerTest): n/a
+  - `<unnamed>` (UnregisterFallbackShard): n/a
+
+#### `TEST_F(FreshnessSLAEnforcerTest, UpdateComplianceDetectsBreach)`
+- Source: `tests/rag/test_freshness_sla_enforcer.cpp`:107
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (FreshnessSLAEnforcerTest): n/a
+  - `<unnamed>` (UpdateComplianceDetectsBreach): n/a
+
+#### `TEST_F(IndexRefreshSchedulerTest, CancelRefresh)`
+- Source: `tests/rag/test_index_refresh_scheduler.cpp`:50
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IndexRefreshSchedulerTest): n/a
+  - `<unnamed>` (CancelRefresh): n/a
+
+#### `TEST_F(IndexRefreshSchedulerTest, DuplicateRefreshBlocked)`
+- Source: `tests/rag/test_index_refresh_scheduler.cpp`:25
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IndexRefreshSchedulerTest): n/a
+  - `<unnamed>` (DuplicateRefreshBlocked): n/a
+
+#### `TEST_F(IndexRefreshSchedulerTest, EmergencyRefreshBypassesRateLimit)`
+- Source: `tests/rag/test_index_refresh_scheduler.cpp`:34
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IndexRefreshSchedulerTest): n/a
+  - `<unnamed>` (EmergencyRefreshBypassesRateLimit): n/a
+
+#### `TEST_F(IndexRefreshSchedulerTest, GetPendingRefreshes)`
+- Source: `tests/rag/test_index_refresh_scheduler.cpp`:42
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IndexRefreshSchedulerTest): n/a
+  - `<unnamed>` (GetPendingRefreshes): n/a
+
+#### `TEST_F(IndexRefreshSchedulerTest, GetStats)`
+- Source: `tests/rag/test_index_refresh_scheduler.cpp`:71
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IndexRefreshSchedulerTest): n/a
+  - `<unnamed>` (GetStats): n/a
+
+#### `TEST_F(IndexRefreshSchedulerTest, ProcessScheduledRefreshes)`
+- Source: `tests/rag/test_index_refresh_scheduler.cpp`:60
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IndexRefreshSchedulerTest): n/a
+  - `<unnamed>` (ProcessScheduledRefreshes): n/a
+
+#### `TEST_F(IndexRefreshSchedulerTest, ScheduleRefresh)`
+- Source: `tests/rag/test_index_refresh_scheduler.cpp`:17
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IndexRefreshSchedulerTest): n/a
+  - `<unnamed>` (ScheduleRefresh): n/a
+
+#### `TEST_F(IndexRefreshSchedulerTest, SetMaxConcurrentRefreshes)`
+- Source: `tests/rag/test_index_refresh_scheduler.cpp`:82
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IndexRefreshSchedulerTest): n/a
+  - `<unnamed>` (SetMaxConcurrentRefreshes): n/a
+
+#### `TEST_F(IngestionLatencyMonitorTest, ComplianceBreach)`
+- Source: `tests/rag/test_ingestion_latency_monitor.cpp`:52
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionLatencyMonitorTest): n/a
+  - `<unnamed>` (ComplianceBreach): n/a
+
+#### `TEST_F(IngestionLatencyMonitorTest, ComplianceCheck)`
+- Source: `tests/rag/test_ingestion_latency_monitor.cpp`:41
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionLatencyMonitorTest): n/a
+  - `<unnamed>` (ComplianceCheck): n/a
+
+#### `TEST_F(IngestionLatencyMonitorTest, GetCriticalShards)`
+- Source: `tests/rag/test_ingestion_latency_monitor.cpp`:78
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionLatencyMonitorTest): n/a
+  - `<unnamed>` (GetCriticalShards): n/a
+
+#### `TEST_F(IngestionLatencyMonitorTest, GetShardStatuses)`
+- Source: `tests/rag/test_ingestion_latency_monitor.cpp`:63
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionLatencyMonitorTest): n/a
+  - `<unnamed>` (GetShardStatuses): n/a
+
+#### `TEST_F(IngestionLatencyMonitorTest, RecordAndRetrievePercentiles)`
+- Source: `tests/rag/test_ingestion_latency_monitor.cpp`:22
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionLatencyMonitorTest): n/a
+  - `<unnamed>` (RecordAndRetrievePercentiles): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, ExportReport)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:139
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (ExportReport): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, GenerateRecommendations)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:46
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (GenerateRecommendations): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, GetRationale)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:123
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (GetRationale): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, GetRecommendationsByCategory)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:79
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (GetRecommendationsByCategory): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, HighROIRecommendations)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:162
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (HighROIRecommendations): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, LoadCostData)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:29
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (LoadCostData): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, RecommendationCost)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:177
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (RecommendationCost): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, RecommendationPriority)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:60
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (RecommendationPriority): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, SetConstraints)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:38
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (SetConstraints): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, SetContext)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:18
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (SetContext): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, SimulateCombined)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:108
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (SimulateCombined): n/a
+
+#### `TEST_F(OptimizationRecommendationEngineTest, SimulateRecommendation)`
+- Source: `tests/rag/test_recommendation_engine.cpp`:92
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OptimizationRecommendationEngineTest): n/a
+  - `<unnamed>` (SimulateRecommendation): n/a
+
+#### `TEST_F(QueryIntentClassifierTest, BatchClassificationDeterministic)`
+- Source: `tests/rag/test_query_intent_classifier.cpp`:54
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (QueryIntentClassifierTest): n/a
+  - `<unnamed>` (BatchClassificationDeterministic): n/a
+
+#### `TEST_F(QueryIntentClassifierTest, ClassifyComparisonIntent)`
+- Source: `tests/rag/test_query_intent_classifier.cpp`:33
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (QueryIntentClassifierTest): n/a
+  - `<unnamed>` (ClassifyComparisonIntent): n/a
+
+#### `TEST_F(QueryIntentClassifierTest, ClassifyFactualIntent)`
+- Source: `tests/rag/test_query_intent_classifier.cpp`:15
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (QueryIntentClassifierTest): n/a
+  - `<unnamed>` (ClassifyFactualIntent): n/a
+
+#### `TEST_F(QueryIntentClassifierTest, ClassifyMultiHopIntent)`
+- Source: `tests/rag/test_query_intent_classifier.cpp`:27
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (QueryIntentClassifierTest): n/a
+  - `<unnamed>` (ClassifyMultiHopIntent): n/a
+
+#### `TEST_F(QueryIntentClassifierTest, ClassifyTemporalIntent)`
+- Source: `tests/rag/test_query_intent_classifier.cpp`:21
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (QueryIntentClassifierTest): n/a
+  - `<unnamed>` (ClassifyTemporalIntent): n/a
+
+#### `TEST_F(QueryIntentClassifierTest, ConfidenceScoreSumToOne)`
+- Source: `tests/rag/test_query_intent_classifier.cpp`:39
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (QueryIntentClassifierTest): n/a
+  - `<unnamed>` (ConfidenceScoreSumToOne): n/a
+
+#### `TEST_F(QueryIntentClassifierTest, GetRoutingHints)`
+- Source: `tests/rag/test_query_intent_classifier.cpp`:70
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (QueryIntentClassifierTest): n/a
+  - `<unnamed>` (GetRoutingHints): n/a
+
+#### `TEST_F(QueryIntentClassifierTest, IntentToString)`
+- Source: `tests/rag/test_query_intent_classifier.cpp`:94
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (QueryIntentClassifierTest): n/a
+  - `<unnamed>` (IntentToString): n/a
+
+#### `TEST_F(QueryIntentClassifierTest, LowConfidenceFallsBackToFactual)`
+- Source: `tests/rag/test_query_intent_classifier.cpp`:48
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (QueryIntentClassifierTest): n/a
+  - `<unnamed>` (LowConfidenceFallsBackToFactual): n/a
+
+#### `TEST_F(RealtimeSLOTrackerTest, ComplianceSnapshot)`
+- Source: `tests/rag/test_realtime_slo_tracker.cpp`:51
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RealtimeSLOTrackerTest): n/a
+  - `<unnamed>` (ComplianceSnapshot): n/a
+
+#### `TEST_F(RealtimeSLOTrackerTest, ComplianceWindow5Min)`
+- Source: `tests/rag/test_realtime_slo_tracker.cpp`:92
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RealtimeSLOTrackerTest): n/a
+  - `<unnamed>` (ComplianceWindow5Min): n/a
+
+#### `TEST_F(RealtimeSLOTrackerTest, EmptyTrackerCompliant)`
+- Source: `tests/rag/test_realtime_slo_tracker.cpp`:108
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RealtimeSLOTrackerTest): n/a
+  - `<unnamed>` (EmptyTrackerCompliant): n/a
+
+#### `TEST_F(RealtimeSLOTrackerTest, FailureTracking)`
+- Source: `tests/rag/test_realtime_slo_tracker.cpp`:63
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RealtimeSLOTrackerTest): n/a
+  - `<unnamed>` (FailureTracking): n/a
+
+#### `TEST_F(RealtimeSLOTrackerTest, HealthScore)`
+- Source: `tests/rag/test_realtime_slo_tracker.cpp`:82
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RealtimeSLOTrackerTest): n/a
+  - `<unnamed>` (HealthScore): n/a
+
+#### `TEST_F(RealtimeSLOTrackerTest, IsCompliantWithinBudget)`
+- Source: `tests/rag/test_realtime_slo_tracker.cpp`:31
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RealtimeSLOTrackerTest): n/a
+  - `<unnamed>` (IsCompliantWithinBudget): n/a
+
+#### `TEST_F(RealtimeSLOTrackerTest, IsNotCompliantBeyondBudget)`
+- Source: `tests/rag/test_realtime_slo_tracker.cpp`:42
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RealtimeSLOTrackerTest): n/a
+  - `<unnamed>` (IsNotCompliantBeyondBudget): n/a
+
+#### `TEST_F(RealtimeSLOTrackerTest, MultipleMetrics)`
+- Source: `tests/rag/test_realtime_slo_tracker.cpp`:73
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RealtimeSLOTrackerTest): n/a
+  - `<unnamed>` (MultipleMetrics): n/a
+
+#### `TEST_F(RealtimeSLOTrackerTest, RecordQuerySuccess)`
+- Source: `tests/rag/test_realtime_slo_tracker.cpp`:17
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RealtimeSLOTrackerTest): n/a
+  - `<unnamed>` (RecordQuerySuccess): n/a
+
+#### `TEST_F(RealtimeSLOTrackerTest, UpdateComplianceThresholds)`
+- Source: `tests/rag/test_realtime_slo_tracker.cpp`:99
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RealtimeSLOTrackerTest): n/a
+  - `<unnamed>` (UpdateComplianceThresholds): n/a
+
+#### `TEST_F(RerankerBudgetGateTest, BudgetCeilingEnforcement)`
+- Source: `tests/rag/test_reranker_budget_gate.cpp`:90
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerBudgetGateTest): n/a
+  - `<unnamed>` (BudgetCeilingEnforcement): n/a
+
+#### `TEST_F(RerankerBudgetGateTest, ConsumeBudgetAndTrack)`
+- Source: `tests/rag/test_reranker_budget_gate.cpp`:79
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerBudgetGateTest): n/a
+  - `<unnamed>` (ConsumeBudgetAndTrack): n/a
+
+#### `TEST_F(RerankerBudgetGateTest, GetTenantBudgetStatus)`
+- Source: `tests/rag/test_reranker_budget_gate.cpp`:69
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerBudgetGateTest): n/a
+  - `<unnamed>` (GetTenantBudgetStatus): n/a
+
+#### `TEST_F(RerankerBudgetGateTest, HardCapEnforcement)`
+- Source: `tests/rag/test_reranker_budget_gate.cpp`:43
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerBudgetGateTest): n/a
+  - `<unnamed>` (HardCapEnforcement): n/a
+
+#### `TEST_F(RerankerBudgetGateTest, InsufficientBudgetRejection)`
+- Source: `tests/rag/test_reranker_budget_gate.cpp`:56
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerBudgetGateTest): n/a
+  - `<unnamed>` (InsufficientBudgetRejection): n/a
+
+#### `TEST_F(RerankerBudgetGateTest, MultiTenantBudgetIsolation)`
+- Source: `tests/rag/test_reranker_budget_gate.cpp`:105
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerBudgetGateTest): n/a
+  - `<unnamed>` (MultiTenantBudgetIsolation): n/a
+
+#### `TEST_F(RerankerBudgetGateTest, ROIEstimation)`
+- Source: `tests/rag/test_reranker_budget_gate.cpp`:15
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerBudgetGateTest): n/a
+  - `<unnamed>` (ROIEstimation): n/a
+
+#### `TEST_F(RerankerBudgetGateTest, ResetBudget)`
+- Source: `tests/rag/test_reranker_budget_gate.cpp`:121
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerBudgetGateTest): n/a
+  - `<unnamed>` (ResetBudget): n/a
+
+#### `TEST_F(RerankerBudgetGateTest, SetROIThreshold)`
+- Source: `tests/rag/test_reranker_budget_gate.cpp`:132
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerBudgetGateTest): n/a
+  - `<unnamed>` (SetROIThreshold): n/a
+
+#### `TEST_F(RerankerBudgetGateTest, ShouldRerankedWhenROIFavorable)`
+- Source: `tests/rag/test_reranker_budget_gate.cpp`:28
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerBudgetGateTest): n/a
+  - `<unnamed>` (ShouldRerankedWhenROIFavorable): n/a
+
+#### `TEST_F(RerankerCostAnalyzerTest, BeneficialRateThreshold)`
+- Source: `tests/rag/test_reranker_cost_analyzer.cpp`:98
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerCostAnalyzerTest): n/a
+  - `<unnamed>` (BeneficialRateThreshold): n/a
+
+#### `TEST_F(RerankerCostAnalyzerTest, EmptyMetricsForUnknownTenant)`
+- Source: `tests/rag/test_reranker_cost_analyzer.cpp`:172
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerCostAnalyzerTest): n/a
+  - `<unnamed>` (EmptyMetricsForUnknownTenant): n/a
+
+#### `TEST_F(RerankerCostAnalyzerTest, ExportCostRecordsAsJSON)`
+- Source: `tests/rag/test_reranker_cost_analyzer.cpp`:127
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerCostAnalyzerTest): n/a
+  - `<unnamed>` (ExportCostRecordsAsJSON): n/a
+
+#### `TEST_F(RerankerCostAnalyzerTest, GetCostComponentBreakdown)`
+- Source: `tests/rag/test_reranker_cost_analyzer.cpp`:117
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerCostAnalyzerTest): n/a
+  - `<unnamed>` (GetCostComponentBreakdown): n/a
+
+#### `TEST_F(RerankerCostAnalyzerTest, GetCostTrendsPerHour)`
+- Source: `tests/rag/test_reranker_cost_analyzer.cpp`:153
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerCostAnalyzerTest): n/a
+  - `<unnamed>` (GetCostTrendsPerHour): n/a
+
+#### `TEST_F(RerankerCostAnalyzerTest, GetTenantAllocations)`
+- Source: `tests/rag/test_reranker_cost_analyzer.cpp`:89
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerCostAnalyzerTest): n/a
+  - `<unnamed>` (GetTenantAllocations): n/a
+
+#### `TEST_F(RerankerCostAnalyzerTest, MultipleRecordsPerTenant)`
+- Source: `tests/rag/test_reranker_cost_analyzer.cpp`:49
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerCostAnalyzerTest): n/a
+  - `<unnamed>` (MultipleRecordsPerTenant): n/a
+
+#### `TEST_F(RerankerCostAnalyzerTest, PercentileCalculation)`
+- Source: `tests/rag/test_reranker_cost_analyzer.cpp`:67
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerCostAnalyzerTest): n/a
+  - `<unnamed>` (PercentileCalculation): n/a
+
+#### `TEST_F(RerankerCostAnalyzerTest, RecordCostAndRetrieve)`
+- Source: `tests/rag/test_reranker_cost_analyzer.cpp`:39
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerCostAnalyzerTest): n/a
+  - `<unnamed>` (RecordCostAndRetrieve): n/a
+
+#### `TEST_F(RerankerCostAnalyzerTest, TimeWindowFiltering)`
+- Source: `tests/rag/test_reranker_cost_analyzer.cpp`:178
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RerankerCostAnalyzerTest): n/a
+  - `<unnamed>` (TimeWindowFiltering): n/a
+
+#### `TEST_F(RouterPolicyStoreTest, GetCurrentPolicyReturnsDefault)`
+- Source: `tests/rag/test_router_policy_store.cpp`:40
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RouterPolicyStoreTest): n/a
+  - `<unnamed>` (GetCurrentPolicyReturnsDefault): n/a
+
+#### `TEST_F(RouterPolicyStoreTest, GetPolicyHistory)`
+- Source: `tests/rag/test_router_policy_store.cpp`:117
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RouterPolicyStoreTest): n/a
+  - `<unnamed>` (GetPolicyHistory): n/a
+
+#### `TEST_F(RouterPolicyStoreTest, MultiIntentPolicies)`
+- Source: `tests/rag/test_router_policy_store.cpp`:149
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RouterPolicyStoreTest): n/a
+  - `<unnamed>` (MultiIntentPolicies): n/a
+
+#### `TEST_F(RouterPolicyStoreTest, PolicyVersionIncrement)`
+- Source: `tests/rag/test_router_policy_store.cpp`:66
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RouterPolicyStoreTest): n/a
+  - `<unnamed>` (PolicyVersionIncrement): n/a
+
+#### `TEST_F(RouterPolicyStoreTest, RecordMetrics)`
+- Source: `tests/rag/test_router_policy_store.cpp`:137
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RouterPolicyStoreTest): n/a
+  - `<unnamed>` (RecordMetrics): n/a
+
+#### `TEST_F(RouterPolicyStoreTest, RollbackPolicy)`
+- Source: `tests/rag/test_router_policy_store.cpp`:91
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RouterPolicyStoreTest): n/a
+  - `<unnamed>` (RollbackPolicy): n/a
+
+#### `TEST_F(RouterPolicyStoreTest, UpdatePolicyAndRetrieve)`
+- Source: `tests/rag/test_router_policy_store.cpp`:50
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (RouterPolicyStoreTest): n/a
+  - `<unnamed>` (UpdatePolicyAndRetrieve): n/a
+
+#### `TEST_F(StalenessAwareRouterTest, CriticalPrimaryFallback)`
+- Source: `tests/rag/test_staleness_aware_router.cpp`:54
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StalenessAwareRouterTest): n/a
+  - `<unnamed>` (CriticalPrimaryFallback): n/a
+
+#### `TEST_F(StalenessAwareRouterTest, DegradedPrimaryRouting)`
+- Source: `tests/rag/test_staleness_aware_router.cpp`:40
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StalenessAwareRouterTest): n/a
+  - `<unnamed>` (DegradedPrimaryRouting): n/a
+
+#### `TEST_F(StalenessAwareRouterTest, GetStalenessMetadata)`
+- Source: `tests/rag/test_staleness_aware_router.cpp`:84
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StalenessAwareRouterTest): n/a
+  - `<unnamed>` (GetStalenessMetadata): n/a
+
+#### `TEST_F(StalenessAwareRouterTest, HealthCheckMethods)`
+- Source: `tests/rag/test_staleness_aware_router.cpp`:97
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StalenessAwareRouterTest): n/a
+  - `<unnamed>` (HealthCheckMethods): n/a
+
+#### `TEST_F(StalenessAwareRouterTest, HealthyPrimaryRouting)`
+- Source: `tests/rag/test_staleness_aware_router.cpp`:25
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StalenessAwareRouterTest): n/a
+  - `<unnamed>` (HealthyPrimaryRouting): n/a
+
+#### `TEST_F(StalenessAwareRouterTest, RouteWithExplicitFallback)`
+- Source: `tests/rag/test_staleness_aware_router.cpp`:68
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (StalenessAwareRouterTest): n/a
+  - `<unnamed>` (RouteWithExplicitFallback): n/a
+
+#### `std::vector< std::vector< knowledge_gap::RetrievedDocument > > batchConvertToRetrievedDocuments(const std::vector< std::string > &queries, VectorIndexManager &vector_mgr, RocksDBWrapper &db, const EmbeddingFunction &embed_fn, size_t k=10, VectorIndexManager::Metric metric=VectorIndexManager::Metric::COSINE, const std::string &collection={})`
+- Source: `include/rag/rag_integration_helpers.h`:201
 - Brief: Batch conversion for multiple queries.
 - Parameters:
   - `queries` (const std::vector< std::string > &): Vector of query strings to process.
@@ -10370,11 +11723,14 @@ Status: active
   - `embed_fn` (const EmbeddingFunction &): Function that converts a query string to a float embedding. Called sequentially from a single thread; no concurrency guarantees are required of the provided callable.
   - `k` (size_t): Number of nearest neighbours to retrieve per query.
   - `metric` (VectorIndexManager::Metric): Distance metric used for similarity conversion.
-- Return: Vector of document lists — one per input query (same order). An empty inner list indicates that either embedding generation failed or the K-NN search returned no results for that query.
-- Details: For each query string the provided embed_fn generates a dense embedding, which is then used for a K-NN search via vector_mgr. Resulting VectorIndexManager::Result lists are converted to RetrievedDocument vectors using convertToRetrievedDocuments(). queries Vector of query strings to process. vector_mgr VectorIndexManager instance (must outlive this call). db Database wrapper for entity content retrieval. embed_fn Function that converts a query string to a float embedding. Called sequentially from a single thread; no concurrency guarantees are required of the provided callable. k Number of nearest neighbours to retrieve per query. metric Distance metric used for similarity conversion. Vector of document lists — one per input query (same order). An empty inner list indicates that either embedding generation failed or the K-NN search returned no results for that query. This function processes queries sequentially. Parallel execution requires a thread-safe VectorIndexManager implementation.
+  - `collection` (const std::string &): Source collection, or fully qualified storage keys when empty.
+- Return: Vector of document lists — one per input query (same order). An empty inner list indicates a successful search with no matches.
+- Throws:
+  - std::runtime_error: if embedding, search or materialization fails.
+- Details: For each query string the provided embed_fn generates a dense embedding, which is then used for a K-NN search via vector_mgr. Resulting VectorIndexManager::Result lists are converted to RetrievedDocument vectors using convertToRetrievedDocuments(). queries Vector of query strings to process. vector_mgr VectorIndexManager instance (must outlive this call). db Database wrapper for entity content retrieval. embed_fn Function that converts a query string to a float embedding. Called sequentially from a single thread; no concurrency guarantees are required of the provided callable. k Number of nearest neighbours to retrieve per query. metric Distance metric used for similarity conversion. collection Source collection, or fully qualified storage keys when empty. Vector of document lists — one per input query (same order). An empty inner list indicates a successful search with no matches. std::runtime_error if embedding, search or materialization fails. This function processes queries sequentially. Parallel execution requires a thread-safe VectorIndexManager implementation.
 
 #### `float bm25PlusScore(const std::vector< std::string > &query_terms, const std::string &doc_text, float avg_doc_len, const std::unordered_map< std::string, float > &idf_map)`
-- Source: `src/rag/wiki_index_store.cpp`:88
+- Source: `src/rag/wiki_index_store.cpp`:89
 - Brief: Compute BM25+ score for a single document against a set of query terms.
 - Parameters:
   - `query_terms` (const std::vector< std::string > &): Tokenised query terms (duplicates are summed).
@@ -10393,7 +11749,7 @@ Status: active
 - Details: logits Input parameter. Return value. Calls: std::max_element(), begin(), end(), std::exp(), std::isfinite(), std::log().
 
 #### `float computePositionalBM25Score(const std::vector< std::string > &query_terms, const std::string &doc_id, const std::string &doc_text, float avg_len, const std::unordered_map< std::string, float > &idf_cache, const std::unordered_map< std::string, std::unordered_map< std::string, std::vector< size_t > > > &pos_idx, size_t window_size=8)`
-- Source: `src/rag/wiki_index_store.cpp`:574
+- Source: `src/rag/wiki_index_store.cpp`:575
 - Brief: n/a
 - Parameters:
   - `query_terms` (const std::vector< std::string > &): n/a
@@ -10404,15 +11760,26 @@ Status: active
   - `pos_idx` (const std::unordered_map< std::string, std::unordered_map< std::string, std::vector< size_t > > > &): n/a
   - `window_size` (size_t): n/a
 
-#### `std::vector< knowledge_gap::RetrievedDocument > convertToRetrievedDocuments(const std::vector< VectorIndexManager::Result > &search_results, RocksDBWrapper &db, VectorIndexManager::Metric metric=VectorIndexManager::Metric::COSINE)`
-- Source: `include/rag/rag_integration_helpers.h`:37
-- Brief: Convert VectorIndexManager search results to RetrievedDocuments.
+#### `std::vector< knowledge_gap::RetrievedDocument > convertToRetrievedDocuments(const std::vector< RAGCandidate > &candidates)`
+- Source: `include/rag/rag_integration_helpers.h`:32
+- Brief: Pure conversion from common-provider evidence to knowledge-gap input.
+- Parameters:
+  - `candidates` (const std::vector< RAGCandidate > &): Owned evidence returned by RAGProvider.
+- Return: Documents preserving identity, source collection and retrieval score.
+- Details: candidates Owned evidence returned by RAGProvider. Documents preserving identity, source collection and retrieval score. Scores retain their retrieval semantics; they are not probabilities.
+
+#### `std::vector< knowledge_gap::RetrievedDocument > convertToRetrievedDocuments(const std::vector< VectorIndexManager::Result > &search_results, RocksDBWrapper &db, VectorIndexManager::Metric metric=VectorIndexManager::Metric::COSINE, const std::string &collection={})`
+- Source: `include/rag/rag_integration_helpers.h`:68
+- Brief: Legacy acquisition adapter; new consumers use RAGProvider and the pure overload.
 - Parameters:
   - `search_results` (const std::vector< VectorIndexManager::Result > &): Vector of search results from VectorIndexManager
   - `db` (RocksDBWrapper &): Database wrapper to retrieve full entity content
   - `metric` (VectorIndexManager::Metric): Distance metric used (affects similarity conversion)
+  - `collection` (const std::string &): Explicit source collection; empty requires fully qualified storage keys in search_results. No collection is guessed.
 - Return: Vector of RetrievedDocument structures
-- Details: This helper converts search results from VectorIndexManager::searchKnn() into the format expected by KnowledgeGapDetector. search_results Vector of search results from VectorIndexManager db Database wrapper to retrieve full entity content metric Distance metric used (affects similarity conversion) Vector of RetrievedDocument structures For COSINE metric: similarity = 1 - distance For L2 metric: similarity = 1 / (1 + distance) For DOT metric: similarity = distance (assuming normalized vectors)
+- Throws:
+  - std::runtime_error: if storage or usable content is unavailable.
+- Details: This helper converts search results from VectorIndexManager::searchKnn() into the format expected by KnowledgeGapDetector. search_results Vector of search results from VectorIndexManager db Database wrapper to retrieve full entity content metric Distance metric used (affects similarity conversion) collection Explicit source collection; empty requires fully qualified storage keys in search_results. No collection is guessed. Vector of RetrievedDocument structures For COSINE metric: similarity = 1 - distance For L2 metric: similarity = 1 / (1 + distance) For DOT metric: similarity = distance (assuming normalized vectors) std::runtime_error if storage or usable content is unavailable. This compatibility overload performs I/O and belongs to provider-side acquisition, not to the pure helper contract.
 
 #### `std::mutex & embeddingQueryFnMutex()`
 - Source: `src/rag/flare_retrieval.cpp`:32
@@ -10442,6 +11809,18 @@ Status: active
 - Return: Return value.
 - Details: Return value. Implements fullEntropyFnStorage without additional internal calls.
 
+#### `std::optional< RAGCandidate > makeRAGCandidate(const std::string &id, const std::string &collection, const nlohmann::json &entity, float score, const std::string &provenance)`
+- Source: `include/rag/rag_retrieval_helpers.h`:25
+- Brief: Convert an already materialized entity to evidence without performing I/O.
+- Parameters:
+  - `id` (const std::string &): Stable entity key; empty identifiers are rejected.
+  - `collection` (const std::string &): Source collection used with the key as evidence identity.
+  - `entity` (const nlohmann::json &): Materialized object; content/text/body is preferred, otherwise real structured fields are serialized. Empty or identifier-only objects are rejected.
+  - `score` (float): Finite, higher-is-better score; not necessarily normalized.
+  - `provenance` (const std::string &): Retrieval method annotation.
+- Return: Owned evidence, or nullopt for unusable materialized input.
+- Details: id Stable entity key; empty identifiers are rejected. collection Source collection used with the key as evidence identity. entity Materialized object; content/text/body is preferred, otherwise real structured fields are serialized. Empty or identifier-only objects are rejected. score Finite, higher-is-better score; not necessarily normalized. provenance Retrieval method annotation. Owned evidence, or nullopt for unusable materialized input. Pure transformation; no storage access, logging, model calls, or retries.
+
 #### `std::mutex & pipelineEmbedFnMutex()`
 - Source: `src/rag/tensor_rag_pipeline.cpp`:34
 - Brief: Pipeline Embed Fn Mutex.
@@ -10457,7 +11836,7 @@ Status: active
 - Details: Return value. Implements pipelineEmbedFnStorage without additional internal calls.
 
 #### `const char * ragStageIdName(RAGStageId id) noexcept`
-- Source: `include/rag/modular_rag_pipeline.h`:74
+- Source: `include/rag/modular_rag_pipeline.h`:75
 - Brief: n/a
 - Parameters:
   - `id` (RAGStageId): n/a
@@ -10465,7 +11844,7 @@ Status: active
 - Details: Human-readable stage name for logging.
 
 #### `std::vector< IndexResult > rrfFusion(const std::vector< std::vector< std::string > > &ranked_lists, int k=60)`
-- Source: `src/rag/wiki_index_store.cpp`:147
+- Source: `src/rag/wiki_index_store.cpp`:148
 - Brief: Fuse multiple ranked lists using Reciprocal Rank Fusion (RRF).
 - Parameters:
   - `ranked_lists` (const std::vector< std::vector< std::string > > &): Input parameter.
@@ -10474,7 +11853,7 @@ Status: active
 - Details: Rrf Fusion. RRF(d) = Σ_r [ 1 / (k + rank_r(d)) ] where k = 60 (default). ranked_lists Each inner vector is an ordered list of doc_ids (most relevant first). k RRF constant (higher k reduces the penalty for low ranks). Merged list sorted by descending RRF score. ranked_lists Input parameter. k Input parameter. Return value.
 
 #### `bool termsWithinWindow(const std::vector< std::string > &query_terms, const std::string &doc_id, const std::unordered_map< std::string, std::unordered_map< std::string, std::vector< size_t > > > &pos_idx, size_t window_size)`
-- Source: `src/rag/wiki_index_store.cpp`:531
+- Source: `src/rag/wiki_index_store.cpp`:532
 - Brief: n/a
 - Parameters:
   - `query_terms` (const std::vector< std::string > &): n/a
@@ -10488,6 +11867,83 @@ Status: active
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Implements threadLocalFullEntropyFnStack without additional internal calls.
+
+### themis::rag::AdaptiveHybridRouter
+
+#### `AdaptiveHybridRouter(std::shared_ptr< RouterPolicyStore > policy_store)`
+- Source: `include/rag/adaptive_hybrid_router.h`:53
+- Brief: Constructor.
+- Parameters:
+  - `policy_store` (std::shared_ptr< RouterPolicyStore >): Shared PolicyStore for weight lookups.
+- Details: policy_store Shared PolicyStore for weight lookups.
+
+#### `void EmitRoutingSpan(const QueryContext &context, const RoutingDecision &decision)`
+- Source: `include/rag/adaptive_hybrid_router.h`:115
+- Brief: n/a
+- Parameters:
+  - `context` (const QueryContext &): n/a
+  - `decision` (const RoutingDecision &): n/a
+
+#### `RoutingDecision GetFallbackWeights()`
+- Source: `include/rag/adaptive_hybrid_router.h`:100
+- Brief: Get current fallback weights (used on policy miss).
+- Parameters: none
+- Return: Static default weights.
+- Details: Static default weights.
+
+#### `std::vector< Document > RetrieveAdaptive(const QueryContext &context, const RoutingDecision &decision)`
+- Source: `include/rag/adaptive_hybrid_router.h`:84
+- Brief: Execute hybrid retrieval with adaptive weights.
+- Parameters:
+  - `context` (const QueryContext &): Query context.
+  - `decision` (const RoutingDecision &): Routing decision from Route().
+- Return: Top-10 fused results using RRF with allocated weights.
+- Details: context Query context. decision Routing decision from Route(). Top-10 fused results using RRF with allocated weights. Calls BM25 retriever (k=50) with lexical_weight Calls HNSW retriever (k=50) with dense_weight Calls graph retriever (k=50) with graph_weight Fuses via Reciprocal Rank Fusion (RRF): score = Σ (weight / rank) Returns top-10 by fused score Emits telemetry span: "rag.hybrid_retrieval"
+
+#### `RoutingDecision Route(const QueryContext &context)`
+- Source: `include/rag/adaptive_hybrid_router.h`:69
+- Brief: Compute routing decision for query.
+- Parameters:
+  - `context` (const QueryContext &): Query context with intent classification result.
+- Return: RoutingDecision with weight allocation and policy version.
+- Details: context Query context with intent classification result. RoutingDecision with weight allocation and policy version. Looks up current policy for intent from RouterPolicyStore Validates weights sum to 1.0 ± 0.01 Emits OpenTelemetry span: "rag.routing_decision" On policy miss: uses static fallback defaults
+
+#### `std::vector< Document > RouteAndRetrieve(const QueryContext &context)`
+- Source: `include/rag/adaptive_hybrid_router.h`:95
+- Brief: Combined: Route + Retrieve in one call.
+- Parameters:
+  - `context` (const QueryContext &): Query context.
+- Return: Top-10 results using adaptive routing decision.
+- Details: context Query context. Top-10 results using adaptive routing decision. Convenience method: calls Route() then RetrieveAdaptive().
+
+#### `bool ValidateWeights(const RoutingDecision &decision, float tolerance=0.01f)`
+- Source: `include/rag/adaptive_hybrid_router.h`:107
+- Brief: Validate weights sum to 1.0 ± tolerance.
+- Parameters:
+  - `decision` (const RoutingDecision &): Routing decision to validate.
+  - `tolerance` (float): Maximum absolute deviation from 1.0 (default 0.01).
+- Return: true if weights are valid, false otherwise.
+- Details: decision Routing decision to validate. tolerance Maximum absolute deviation from 1.0 (default 0.01). true if weights are valid, false otherwise.
+
+#### `~AdaptiveHybridRouter()=default`
+- Source: `include/rag/adaptive_hybrid_router.h`:57
+- Brief: Destructor.
+- Parameters: none
+
+### themis::rag::AdaptiveHybridRouterTest
+
+#### `AdaptiveHybridRouterTest()`
+- Source: `tests/rag/test_adaptive_hybrid_router.cpp`:15
+- Brief: n/a
+- Parameters: none
+
+#### `AdaptiveHybridRouter::QueryContext MakeContext(const std::string &qid, const std::string &text, QueryIntentClassifier::Intent intent)`
+- Source: `tests/rag/test_adaptive_hybrid_router.cpp`:19
+- Brief: n/a
+- Parameters:
+  - `qid` (const std::string &): n/a
+  - `text` (const std::string &): n/a
+  - `intent` (QueryIntentClassifier::Intent): n/a
 
 ### themis::rag::AdaptiveRetrieval
 
@@ -10593,6 +12049,109 @@ Status: active
 - Parameters: none
 - Return: Return value.
 - Details: Create Lightweight. Return value.
+
+### themis::rag::BenchmarkSuite
+
+#### `BenchmarkSuite(const std::string &dataset_name)`
+- Source: `include/rag/benchmark_suite.h`:89
+- Brief: Constructor.
+- Parameters:
+  - `dataset_name` (const std::string &): Dataset identifier.
+- Details: dataset_name Dataset identifier.
+
+#### `bool ExportResults(const std::string &output_path)`
+- Source: `include/rag/benchmark_suite.h`:144
+- Brief: Export results to file.
+- Parameters:
+  - `output_path` (const std::string &): Output file path (JSON or CSV).
+- Return: true if exported successfully.
+- Details: output_path Output file path (JSON or CSV). true if exported successfully.
+
+#### `DatasetConfig GetDatasetConfig()`
+- Source: `include/rag/benchmark_suite.h`:102
+- Brief: Get dataset info.
+- Parameters: none
+- Return: Dataset configuration.
+- Details: Dataset configuration.
+
+#### `std::vector< BenchmarkQuery > GetQueries()`
+- Source: `include/rag/benchmark_suite.h`:122
+- Brief: Get all queries.
+- Parameters: none
+- Return: Vector of benchmark queries.
+- Details: Vector of benchmark queries.
+
+#### `std::optional< BenchmarkQuery > GetQuery(const std::string &query_id)`
+- Source: `include/rag/benchmark_suite.h`:153
+- Brief: Get query by ID.
+- Parameters:
+  - `query_id` (const std::string &): Query identifier.
+- Return: Query or nullopt if not found.
+- Details: query_id Query identifier. Query or nullopt if not found.
+
+#### `uint32_t GetQueryCount()`
+- Source: `include/rag/benchmark_suite.h`:148
+- Brief: Get query count.
+- Parameters: none
+- Return: Number of queries in dataset.
+- Details: Number of queries in dataset.
+
+#### `std::vector< ExecutionResult > GetResults(const std::string &scenario)`
+- Source: `include/rag/benchmark_suite.h`:139
+- Brief: Get stored results.
+- Parameters:
+  - `scenario` (const std::string &): Scenario name.
+- Return: Stored results (empty if not run).
+- Details: scenario Scenario name. Stored results (empty if not run).
+
+#### `std::vector< BenchmarkQuery > GetSample(uint32_t size)`
+- Source: `include/rag/benchmark_suite.h`:127
+- Brief: Get sample of queries.
+- Parameters:
+  - `size` (uint32_t): Number of queries to sample.
+- Return: Random sample of queries.
+- Details: size Number of queries to sample. Random sample of queries.
+
+#### `void LoadCustomQueries(const std::vector< BenchmarkQuery > &queries)`
+- Source: `include/rag/benchmark_suite.h`:98
+- Brief: Load custom queries.
+- Parameters:
+  - `queries` (const std::vector< BenchmarkQuery > &): Vector of benchmark queries.
+- Details: queries Vector of benchmark queries.
+
+#### `bool LoadDataset(const std::string &file_path)`
+- Source: `include/rag/benchmark_suite.h`:94
+- Brief: Load dataset from file.
+- Parameters:
+  - `file_path` (const std::string &): Path to dataset (TSV or JSON).
+- Return: true if loaded successfully.
+- Details: file_path Path to dataset (TSV or JSON). true if loaded successfully.
+
+#### `std::vector< ExecutionResult > Run(const std::string &scenario, const std::string &mode="offline")`
+- Source: `include/rag/benchmark_suite.h`:108
+- Brief: Run benchmark scenario.
+- Parameters:
+  - `scenario` (const std::string &): Scenario name ("baseline", "simple_rag", "adaptive_rag", etc).
+  - `mode` (const std::string &): Execution mode ("offline", "canary", "shadow").
+- Return: List of execution results.
+- Details: scenario Scenario name ("baseline", "simple_rag", "adaptive_rag", etc). mode Execution mode ("offline", "canary", "shadow"). List of execution results.
+
+#### `std::optional< ExecutionResult > RunQuery(const std::string &query_id, const std::string &scenario)`
+- Source: `include/rag/benchmark_suite.h`:116
+- Brief: Run single query.
+- Parameters:
+  - `query_id` (const std::string &): Query identifier.
+  - `scenario` (const std::string &): Scenario name.
+- Return: Execution result.
+- Details: query_id Query identifier. scenario Scenario name. Execution result.
+
+#### `void StoreResults(const std::string &scenario, const std::vector< ExecutionResult > &results)`
+- Source: `include/rag/benchmark_suite.h`:132
+- Brief: Store results for scenario.
+- Parameters:
+  - `scenario` (const std::string &): Scenario name.
+  - `results` (const std::vector< ExecutionResult > &): Execution results.
+- Details: scenario Scenario name. results Execution results.
 
 ### themis::rag::CitationHighlighter
 
@@ -10730,6 +12289,263 @@ Status: active
 - Return: Vector of verification results
 - Details: Verify All. text Generated text containing claims documents Source documents Vector of verification results text Input parameter. documents Input parameter. Return value. Calls: THEMIS_DEBUG(), extract(), reserve(), size(), push_back(), verify().
 
+### themis::rag::CostAttributionTracker
+
+#### `CostAttributionTracker()`
+- Source: `include/rag/cost_attribution_tracker.h`:102
+- Brief: Constructor.
+- Parameters: none
+
+#### `CostForecast ForecastTenantCost(const std::string &tenant_id, uint32_t days)`
+- Source: `include/rag/cost_attribution_tracker.h`:151
+- Brief: Forecast tenant cost.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `days` (uint32_t): Days to forecast.
+- Return: Forecast with confidence intervals.
+- Details: tenant_id Tenant identifier. days Days to forecast. Forecast with confidence intervals.
+
+#### `std::map< std::string, CostMetrics > GetAttributionReport(const std::string &window_duration)`
+- Source: `include/rag/cost_attribution_tracker.h`:175
+- Brief: Get cost attribution report.
+- Parameters:
+  - `window_duration` (const std::string &): Time window.
+- Return: Map of tenant_id → CostMetrics.
+- Details: window_duration Time window. Map of tenant_id → CostMetrics.
+
+#### `std::vector< BudgetAlert > GetBudgetAlerts()`
+- Source: `include/rag/cost_attribution_tracker.h`:160
+- Brief: Get active budget alerts.
+- Parameters: none
+- Return: List of alerts.
+- Details: List of alerts.
+
+#### `float GetForecastVariance(const std::string &tenant_id)`
+- Source: `include/rag/cost_attribution_tracker.h`:181
+- Brief: Compare cost with forecast.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+- Return: Variance percentage (actual vs forecast).
+- Details: tenant_id Tenant identifier. Variance percentage (actual vs forecast).
+
+#### `float GetOperationCost(const std::string &tenant_id, const std::string &operation_type, const std::string &window_duration)`
+- Source: `include/rag/cost_attribution_tracker.h`:142
+- Brief: Get cost by operation type.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `operation_type` (const std::string &): Operation to query.
+  - `window_duration` (const std::string &): Time window.
+- Return: Cost for operation.
+- Details: tenant_id Tenant identifier. operation_type Operation to query. window_duration Time window. Cost for operation.
+
+#### `std::vector< CostRecord > GetRecentRecords(const std::string &tenant_id, uint32_t hours, uint32_t limit=1000)`
+- Source: `include/rag/cost_attribution_tracker.h`:167
+- Brief: Get recent cost records (for audit).
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `hours` (uint32_t): Hours to look back.
+  - `limit` (uint32_t): Max records to return.
+- Return: Recent cost records.
+- Details: tenant_id Tenant identifier. hours Hours to look back. limit Max records to return. Recent cost records.
+
+#### `CostMetrics GetTenantCost(const std::string &tenant_id, const std::string &window_duration)`
+- Source: `include/rag/cost_attribution_tracker.h`:133
+- Brief: Get tenant cost for time window.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `window_duration` (const std::string &): "1h", "1d", "30d", etc.
+- Return: Cost metrics.
+- Details: tenant_id Tenant identifier. window_duration "1h", "1d", "30d", etc. Cost metrics.
+
+#### `bool Initialize(const std::string &db_path="")`
+- Source: `include/rag/cost_attribution_tracker.h`:110
+- Brief: Initialize with optional RocksDB persistence.
+- Parameters:
+  - `db_path` (const std::string &): Path to RocksDB database (optional).
+- Return: true if initialization successful (or not using persistence).
+- Details: db_path Path to RocksDB database (optional). true if initialization successful (or not using persistence). If db_path is empty, cost tracking uses in-memory storage. If db_path is provided but RocksDB unavailable, falls back to in-memory and returns false (non-fatal).
+
+#### `bool IsPersistentStorageAvailable() const`
+- Source: `include/rag/cost_attribution_tracker.h`:114
+- Brief: Check if persistent storage is available.
+- Parameters: none
+- Return: true if RocksDB is initialized and available.
+- Details: true if RocksDB is initialized and available.
+
+#### `void RecordCost(const std::string &tenant_id, const std::string &operation_type, float cost_usd, const std::string &model_id="", const std::map< std::string, std::string > &attributes={})`
+- Source: `include/rag/cost_attribution_tracker.h`:122
+- Brief: Record cost event.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `operation_type` (const std::string &): Operation type.
+  - `cost_usd` (float): Cost in USD.
+  - `model_id` (const std::string &): Model identifier (optional).
+  - `attributes` (const std::map< std::string, std::string > &): Custom tags (optional).
+- Details: tenant_id Tenant identifier. operation_type Operation type. cost_usd Cost in USD. model_id Model identifier (optional). attributes Custom tags (optional).
+
+#### `void SetTenantBudget(const std::string &tenant_id, float budget_usd)`
+- Source: `include/rag/cost_attribution_tracker.h`:156
+- Brief: Set tenant budget.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `budget_usd` (float): Monthly budget.
+- Details: tenant_id Tenant identifier. budget_usd Monthly budget.
+
+### themis::rag::CostModelBuilder
+
+#### `void AddTrainingData(const DataPoint &data_point)`
+- Source: `include/rag/cost_model_builder.h`:141
+- Brief: Add training data point.
+- Parameters:
+  - `data_point` (const DataPoint &): Data point (features + cost).
+- Details: data_point Data point (features + cost).
+
+#### `void AddTrainingData(const std::vector< DataPoint > &data_points)`
+- Source: `include/rag/cost_model_builder.h`:145
+- Brief: Add batch of training data.
+- Parameters:
+  - `data_points` (const std::vector< DataPoint > &): Vector of data points.
+- Details: data_points Vector of data points.
+
+#### `std::unique_ptr< CostModel > BuildModel(const std::string &model_type="linear", float regularization_alpha=0.01f)`
+- Source: `include/rag/cost_model_builder.h`:151
+- Brief: Build cost model.
+- Parameters:
+  - `model_type` (const std::string &): Model type ("linear", "polynomial", "ridge", "kernel").
+  - `regularization_alpha` (float): L2 regularization coefficient.
+- Return: Fitted cost model.
+- Details: model_type Model type ("linear", "polynomial", "ridge", "kernel"). regularization_alpha L2 regularization coefficient. Fitted cost model.
+
+#### `CostModelBuilder()`
+- Source: `include/rag/cost_model_builder.h`:109
+- Brief: Constructor.
+- Parameters: none
+
+#### `std::vector< std::pair< std::vector< DataPoint >, std::vector< DataPoint > > > CrossValidationSplit(uint32_t num_folds=5)`
+- Source: `include/rag/cost_model_builder.h`:159
+- Brief: Split data for cross-validation.
+- Parameters:
+  - `num_folds` (uint32_t): Number of folds.
+- Return: Vector of (train_data, validation_data) pairs.
+- Details: num_folds Number of folds. Vector of (train_data, validation_data) pairs.
+
+#### `void EnableAutoRetraining(bool enabled, uint32_t check_interval_sec=3600, float drift_threshold=0.15f)`
+- Source: `include/rag/cost_model_builder.h`:115
+- Brief: Enable automatic retraining.
+- Parameters:
+  - `enabled` (bool): true to enable automatic retraining.
+  - `check_interval_sec` (uint32_t): Interval between drift checks (default: 3600s = 1 hour).
+  - `drift_threshold` (float): RMSE increase threshold to trigger retraining (default: 0.15 = 15%).
+- Details: enabled true to enable automatic retraining. check_interval_sec Interval between drift checks (default: 3600s = 1 hour). drift_threshold RMSE increase threshold to trigger retraining (default: 0.15 = 15%).
+
+#### `std::map< std::string, float > GetDatasetStats()`
+- Source: `include/rag/cost_model_builder.h`:163
+- Brief: Get training data statistics.
+- Parameters: none
+- Return: Map of stat_name -> value (min, max, mean, std).
+- Details: Map of stat_name -> value (min, max, mean, std).
+
+#### `std::map< std::string, float > GetFeatureImportance(const CostModel &model)`
+- Source: `include/rag/cost_model_builder.h`:168
+- Brief: Get feature importance.
+- Parameters:
+  - `model` (const CostModel &): Fitted model.
+- Return: Map of variable_name -> importance score.
+- Details: model Fitted model. Map of variable_name -> importance score.
+
+#### `std::map< std::string, float > GetModelHealth()`
+- Source: `include/rag/cost_model_builder.h`:127
+- Brief: Get model age and performance metrics.
+- Parameters: none
+- Return: Map containing: model_age_sec, last_rmse, current_rmse, drift_ratio.
+- Details: Map containing: model_age_sec, last_rmse, current_rmse, drift_ratio.
+
+#### `std::map< std::string, uint64_t > GetModelMetadata()`
+- Source: `include/rag/cost_model_builder.h`:137
+- Brief: Get model version and build timestamp.
+- Parameters: none
+- Return: Map containing: version, built_at_sec, retrains_count.
+- Details: Map containing: version, built_at_sec, retrains_count.
+
+#### `bool IsModelDriftDetected(const std::vector< DataPoint > &new_test_data)`
+- Source: `include/rag/cost_model_builder.h`:123
+- Brief: Check if model drift detected.
+- Parameters:
+  - `new_test_data` (const std::vector< DataPoint > &): Recent test data to check drift against current model.
+- Return: true if drift detected (RMSE degradation exceeded threshold).
+- Details: new_test_data Recent test data to check drift against current model. true if drift detected (RMSE degradation exceeded threshold).
+
+#### `std::unique_ptr< CostModel > RebuildModelWithNewData(const std::vector< DataPoint > &new_data_points)`
+- Source: `include/rag/cost_model_builder.h`:132
+- Brief: Rebuild cost model with incremental training data.
+- Parameters:
+  - `new_data_points` (const std::vector< DataPoint > &): New data points to include in retraining.
+- Return: Updated cost model.
+- Details: new_data_points New data points to include in retraining. Updated cost model.
+
+#### `std::vector< std::string > ValidateData()`
+- Source: `include/rag/cost_model_builder.h`:172
+- Brief: Validate training data quality.
+- Parameters: none
+- Return: List of data quality issues (empty if OK).
+- Details: List of data quality issues (empty if OK).
+
+### themis::rag::CostModelBuilder::CostModel
+
+#### `float Evaluate(const std::vector< DataPoint > &test_data)`
+- Source: `include/rag/cost_model_builder.h`:78
+- Brief: Evaluate on test data.
+- Parameters:
+  - `test_data` (const std::vector< DataPoint > &): Test data points.
+- Return: RMSE (root mean squared error).
+- Details: test_data Test data points. RMSE (root mean squared error).
+
+#### `bool ExportToJSON(const std::string &output_path)`
+- Source: `include/rag/cost_model_builder.h`:92
+- Brief: Export model to JSON.
+- Parameters:
+  - `output_path` (const std::string &): File path.
+- Return: true if exported successfully.
+- Details: output_path File path. true if exported successfully.
+
+#### `std::map< std::string, float > GetCoefficients() const`
+- Source: `include/rag/cost_model_builder.h`:73
+- Brief: Get model coefficients.
+- Parameters: none
+- Return: Map of variable_name -> coefficient.
+- Details: Map of variable_name -> coefficient.
+
+#### `std::map< std::string, float > GetMetrics()`
+- Source: `include/rag/cost_model_builder.h`:82
+- Brief: Get model quality metrics.
+- Parameters: none
+- Return: Map of metric_name -> value (R^2, RMSE, MAE, etc).
+- Details: Map of metric_name -> value (R^2, RMSE, MAE, etc).
+
+#### `std::vector< float > GetResiduals(const std::vector< DataPoint > &data)`
+- Source: `include/rag/cost_model_builder.h`:87
+- Brief: Compute residuals.
+- Parameters:
+  - `data` (const std::vector< DataPoint > &): Test data.
+- Return: Prediction residuals (actual - predicted).
+- Details: data Test data. Prediction residuals (actual - predicted).
+
+#### `bool LoadFromJSON(const std::string &input_path)`
+- Source: `include/rag/cost_model_builder.h`:97
+- Brief: Load model from JSON.
+- Parameters:
+  - `input_path` (const std::string &): File path.
+- Return: true if loaded successfully.
+- Details: input_path File path. true if loaded successfully.
+
+#### `float Predict(const std::map< std::string, float > &features)`
+- Source: `include/rag/cost_model_builder.h`:69
+- Brief: Predict cost for given variables.
+- Parameters:
+  - `features` (const std::map< std::string, float > &): Feature map (variable_name -> value).
+- Return: Predicted cost in USD.
+- Details: features Feature map (variable_name -> value). Predicted cost in USD.
+
 ### themis::rag::CrossEncoderFactory
 
 #### `std::unique_ptr< CrossEncoderReranker > createAccurate(const std::string &model_path="")`
@@ -10754,6 +12570,87 @@ Status: active
 - Parameters: none
 - Return: Return value.
 - Details: Create Fast. Return value. Implements createFast without additional internal calls.
+
+### themis::rag::CrossEncoderOrchestrator
+
+#### `void ClearCache()`
+- Source: `include/rag/cross_encoder_orchestrator.h`:114
+- Brief: Clear embedding cache (typically called daily).
+- Parameters: none
+
+#### `CrossEncoderOrchestrator(const RerankerConfig &config)`
+- Source: `include/rag/cross_encoder_orchestrator.h`:67
+- Brief: Constructor.
+- Parameters:
+  - `config` (const RerankerConfig &): Reranker configuration (model name, batch size, etc.).
+- Throws:
+  - std::invalid_argument: if config is invalid.
+- Details: config Reranker configuration (model name, batch size, etc.). std::invalid_argument if config is invalid.
+
+#### `bool EnsureModelLoaded()`
+- Source: `include/rag/cross_encoder_orchestrator.h`:148
+- Brief: n/a
+- Parameters: none
+
+#### `void EvictStaleEntries()`
+- Source: `include/rag/cross_encoder_orchestrator.h`:151
+- Brief: n/a
+- Parameters: none
+
+#### `CacheStats GetCacheStats() const`
+- Source: `include/rag/cross_encoder_orchestrator.h`:111
+- Brief: Get cache statistics.
+- Parameters: none
+- Return: Current cache performance metrics.
+- Details: Current cache performance metrics.
+
+#### `std::string GetModelName() const`
+- Source: `include/rag/cross_encoder_orchestrator.h`:127
+- Brief: Get model name currently configured.
+- Parameters: none
+- Return: Model name string.
+- Details: Model name string.
+
+#### `bool IsModelLoaded() const`
+- Source: `include/rag/cross_encoder_orchestrator.h`:119
+- Brief: Model loading status.
+- Parameters: none
+- Return: true if model is loaded in memory.
+- Details: true if model is loaded in memory.
+
+#### `std::vector< RerankedResults > ReankBatch(const std::vector< RerankerQuery > &queries)`
+- Source: `include/rag/cross_encoder_orchestrator.h`:97
+- Brief: Batch re-rank (more efficient than sequential calls).
+- Parameters:
+  - `queries` (const std::vector< RerankerQuery > &): Vector of queries to rerank.
+- Return: Results in same order as input.
+- Details: queries Vector of queries to rerank. Results in same order as input. Batches inference through cross-encoder model Encodes all queries + documents together Returns results in original request order Each result has independent latency tracking
+
+#### `RerankedResults Rerank(const std::string &query_text, const std::vector< Document > &docs)`
+- Source: `include/rag/cross_encoder_orchestrator.h`:84
+- Brief: Re-rank single query.
+- Parameters:
+  - `query_text` (const std::string &): Query text.
+  - `docs` (const std::vector< Document > &): Documents to rerank (k=50).
+- Return: Top-k re-ranked results with scores.
+- Details: query_text Query text. docs Documents to rerank (k=50). Top-k re-ranked results with scores. Encodes query and documents Computes cross-encoder scores Filters by confidence_threshold Returns top-10 (default k=10) Caches embeddings for future use
+
+#### `void UnloadModel()`
+- Source: `include/rag/cross_encoder_orchestrator.h`:122
+- Brief: Unload model from memory (frees resources).
+- Parameters: none
+
+#### `~CrossEncoderOrchestrator()`
+- Source: `include/rag/cross_encoder_orchestrator.h`:70
+- Brief: Destructor (unloads model if loaded).
+- Parameters: none
+
+### themis::rag::CrossEncoderOrchestratorTest
+
+#### `CrossEncoderOrchestratorTest()`
+- Source: `tests/rag/test_cross_encoder_orchestrator.cpp`:14
+- Brief: n/a
+- Parameters: none
 
 ### themis::rag::CrossEncoderReranker
 
@@ -11257,6 +13154,94 @@ Status: active
 - Return: Return value.
 - Details: Create Extractive. max_sentences Maximum sentences extracted per document max_sentences Input parameter. Return value.
 
+### themis::rag::EvaluationResultStore
+
+#### `ComparisonResult Compare(const std::string &baseline_run_id, const std::string &candidate_run_id)`
+- Source: `include/rag/evaluation_result_store.h`:140
+- Brief: Compare two benchmark runs.
+- Parameters:
+  - `baseline_run_id` (const std::string &): Baseline run ID.
+  - `candidate_run_id` (const std::string &): Candidate run ID.
+- Return: Comparison result with significance testing.
+- Details: baseline_run_id Baseline run ID. candidate_run_id Candidate run ID. Comparison result with significance testing.
+
+#### `EvaluationResultStore()`
+- Source: `include/rag/evaluation_result_store.h`:111
+- Brief: Constructor.
+- Parameters: none
+
+#### `bool ExportRun(const std::string &run_id, const std::string &output_path)`
+- Source: `include/rag/evaluation_result_store.h`:168
+- Brief: Export run to file.
+- Parameters:
+  - `run_id` (const std::string &): Run ID to export.
+  - `output_path` (const std::string &): Output file path.
+- Return: true if exported successfully.
+- Details: run_id Run ID to export. output_path Output file path. true if exported successfully.
+
+#### `std::string GenerateReport(const std::string &baseline_run_id, const std::string &candidate_run_id, const std::string &format="markdown")`
+- Source: `include/rag/evaluation_result_store.h`:159
+- Brief: Generate comparison report (markdown/JSON).
+- Parameters:
+  - `baseline_run_id` (const std::string &): Baseline run ID.
+  - `candidate_run_id` (const std::string &): Candidate run ID.
+  - `format` (const std::string &): "markdown" or "json".
+- Return: Report string.
+- Details: baseline_run_id Baseline run ID. candidate_run_id Candidate run ID. format "markdown" or "json". Report string.
+
+#### `std::map< std::string, float > GetRunStats(const std::string &run_id)`
+- Source: `include/rag/evaluation_result_store.h`:178
+- Brief: Get run statistics.
+- Parameters:
+  - `run_id` (const std::string &): Run ID.
+- Return: Map of stat_name → value.
+- Details: run_id Run ID. Map of stat_name → value.
+
+#### `Trend GetTrend(const std::string &dataset_name, const std::string &scenario_name, const std::string &metric_name)`
+- Source: `include/rag/evaluation_result_store.h`:149
+- Brief: Get trend over time.
+- Parameters:
+  - `dataset_name` (const std::string &): Dataset identifier.
+  - `scenario_name` (const std::string &): Scenario name.
+  - `metric_name` (const std::string &): Metric to track.
+- Return: Time-series trend.
+- Details: dataset_name Dataset identifier. scenario_name Scenario name. metric_name Metric to track. Time-series trend.
+
+#### `std::vector< std::string > GetVersions(const std::string &dataset_name, const std::string &scenario_name)`
+- Source: `include/rag/evaluation_result_store.h`:132
+- Brief: Get all versions for scenario.
+- Parameters:
+  - `dataset_name` (const std::string &): Dataset identifier.
+  - `scenario_name` (const std::string &): Scenario name.
+- Return: List of versions (newest first).
+- Details: dataset_name Dataset identifier. scenario_name Scenario name. List of versions (newest first).
+
+#### `std::optional< BenchmarkRun > LoadResults(const std::string &dataset_name, const std::string &scenario_name, const std::string &version)`
+- Source: `include/rag/evaluation_result_store.h`:123
+- Brief: Load results for scenario.
+- Parameters:
+  - `dataset_name` (const std::string &): Dataset identifier.
+  - `scenario_name` (const std::string &): Scenario name.
+  - `version` (const std::string &): Version/timestamp.
+- Return: Benchmark run (empty if not found).
+- Details: dataset_name Dataset identifier. scenario_name Scenario name. version Version/timestamp. Benchmark run (empty if not found).
+
+#### `uint32_t PruneOldRuns(uint32_t days_to_keep)`
+- Source: `include/rag/evaluation_result_store.h`:173
+- Brief: Delete old runs (retention policy).
+- Parameters:
+  - `days_to_keep` (uint32_t): Keep runs from last N days.
+- Return: Number of runs deleted.
+- Details: days_to_keep Keep runs from last N days. Number of runs deleted.
+
+#### `std::string StoreRun(const BenchmarkRun &run)`
+- Source: `include/rag/evaluation_result_store.h`:116
+- Brief: Store benchmark run.
+- Parameters:
+  - `run` (const BenchmarkRun &): Benchmark run with results.
+- Return: Run ID.
+- Details: run Benchmark run with results. Run ID.
+
 ### themis::rag::ExplainabilityReasonBuilder
 
 #### `ExplainabilityReasonBuilder()=default`
@@ -11628,6 +13613,191 @@ Status: active
 - Brief: Fraction of tokens that triggered retrieval.
 - Parameters: none
 
+### themis::rag::FreshnessSLAEnforcer
+
+#### `FreshnessSLAEnforcer(std::shared_ptr< IngestionLatencyMonitor > monitor, const std::string &sla_name, uint64_t target_p95_ms=300000)`
+- Source: `include/rag/freshness_sla_enforcer.h`:87
+- Brief: Constructor.
+- Parameters:
+  - `monitor` (std::shared_ptr< IngestionLatencyMonitor >): Shared latency monitor.
+  - `sla_name` (const std::string &): SLA identifier (e.g., "default", "premium").
+  - `target_p95_ms` (uint64_t): Target p95 staleness in milliseconds.
+- Details: monitor Shared latency monitor. sla_name SLA identifier (e.g., "default", "premium"). target_p95_ms Target p95 staleness in milliseconds.
+
+#### `ComplianceStatus GetComplianceStatus()`
+- Source: `include/rag/freshness_sla_enforcer.h`:98
+- Brief: Get detailed compliance status.
+- Parameters: none
+- Return: Compliance snapshot.
+- Details: Compliance snapshot.
+
+#### `std::vector< std::string > GetFallbackShards()`
+- Source: `include/rag/freshness_sla_enforcer.h`:106
+- Brief: Fallback to replica routing.
+- Parameters: none
+- Return: List of fallback shards (replicas).
+- Details: List of fallback shards (replicas).
+
+#### `std::vector< SLAEvent > GetRecentEvents(uint32_t hours)`
+- Source: `include/rag/freshness_sla_enforcer.h`:115
+- Brief: Get recent SLA events.
+- Parameters:
+  - `hours` (uint32_t): Hours to look back.
+- Return: List of events (recent first).
+- Details: hours Hours to look back. List of events (recent first).
+
+#### `std::string GetStalenessNotice()`
+- Source: `include/rag/freshness_sla_enforcer.h`:119
+- Brief: Notify user of staleness (attach to response).
+- Parameters: none
+- Return: Message to include in response metadata (empty if healthy).
+- Details: Message to include in response metadata (empty if healthy).
+
+#### `bool IsCompliant()`
+- Source: `include/rag/freshness_sla_enforcer.h`:94
+- Brief: Check if currently compliant.
+- Parameters: none
+- Return: true if p95 ≤ target.
+- Details: true if p95 ≤ target.
+
+#### `bool IsFallbackActive()`
+- Source: `include/rag/freshness_sla_enforcer.h`:110
+- Brief: Check if fallback is active.
+- Parameters: none
+- Return: true if primary is too stale, use replicas.
+- Details: true if primary is too stale, use replicas.
+
+#### `void RegisterFallbackShard(const std::string &shard_id)`
+- Source: `include/rag/freshness_sla_enforcer.h`:127
+- Brief: Register fallback shard (replica).
+- Parameters:
+  - `shard_id` (const std::string &): Replica shard ID.
+- Details: shard_id Replica shard ID.
+
+#### `void SetCriticalThreshold(float multiplier)`
+- Source: `include/rag/freshness_sla_enforcer.h`:135
+- Brief: Set critical threshold (p99 > N * target).
+- Parameters:
+  - `multiplier` (float): Threshold multiplier (default 3.0).
+- Details: multiplier Threshold multiplier (default 3.0).
+
+#### `void SetTarget(uint64_t target_ms)`
+- Source: `include/rag/freshness_sla_enforcer.h`:123
+- Brief: Set SLA target.
+- Parameters:
+  - `target_ms` (uint64_t): Target p95 staleness (ms).
+- Details: target_ms Target p95 staleness (ms).
+
+#### `bool TriggerEmergencyRefresh()`
+- Source: `include/rag/freshness_sla_enforcer.h`:102
+- Brief: Trigger emergency refresh on breach.
+- Parameters: none
+- Return: true if emergency refresh scheduled.
+- Details: true if emergency refresh scheduled.
+
+#### `void UnregisterFallbackShard(const std::string &shard_id)`
+- Source: `include/rag/freshness_sla_enforcer.h`:131
+- Brief: Unregister fallback shard.
+- Parameters:
+  - `shard_id` (const std::string &): Replica to remove.
+- Details: shard_id Replica to remove.
+
+#### `bool UpdateCompliance()`
+- Source: `include/rag/freshness_sla_enforcer.h`:139
+- Brief: Process compliance check (call periodically).
+- Parameters: none
+- Return: true if any change in state.
+- Details: true if any change in state.
+
+### themis::rag::FreshnessSLAEnforcerTest
+
+#### `void SetUp() override`
+- Source: `tests/rag/test_freshness_sla_enforcer.cpp`:16
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::GradientDescentOptimizer
+
+#### `void AddConstraint(const std::string &param_name, ConstraintType type, float value)`
+- Source: `include/rag/gradient_descent_optimizer.h`:105
+- Brief: Add constraint on parameter.
+- Parameters:
+  - `param_name` (const std::string &): Parameter to constrain.
+  - `type` (ConstraintType): Constraint type.
+  - `value` (float): Constraint value.
+- Details: param_name Parameter to constrain. type Constraint type. value Constraint value.
+
+#### `float ComputeLoss(const std::map< std::string, float > &params)`
+- Source: `include/rag/gradient_descent_optimizer.h`:141
+- Brief: n/a
+- Parameters:
+  - `params` (const std::map< std::string, float > &): n/a
+
+#### `std::map< std::string, float > EstimateGradient(const std::map< std::string, float > &params)`
+- Source: `include/rag/gradient_descent_optimizer.h`:142
+- Brief: n/a
+- Parameters:
+  - `params` (const std::map< std::string, float > &): n/a
+
+#### `std::map< std::string, float > GetProgress()`
+- Source: `include/rag/gradient_descent_optimizer.h`:129
+- Brief: Get optimization progress (mid-run).
+- Parameters: none
+- Return: Map of stat_name → value.
+- Details: Map of stat_name → value.
+
+#### `GradientDescentOptimizer(float learning_rate=0.01f, uint32_t max_iterations=1000, float convergence_epsilon=1e-6f)`
+- Source: `include/rag/gradient_descent_optimizer.h`:88
+- Brief: Constructor.
+- Parameters:
+  - `learning_rate` (float): Initial learning rate.
+  - `max_iterations` (uint32_t): Max iterations before stopping.
+  - `convergence_epsilon` (float): Convergence threshold.
+- Details: learning_rate Initial learning rate. max_iterations Max iterations before stopping. convergence_epsilon Convergence threshold.
+
+#### `OptimizationResult Optimize(const std::map< std::string, float > &initial_params)`
+- Source: `include/rag/gradient_descent_optimizer.h`:113
+- Brief: Run optimization.
+- Parameters:
+  - `initial_params` (const std::map< std::string, float > &): Starting parameter values.
+- Return: Optimization result with optimal parameters.
+- Details: initial_params Starting parameter values. Optimization result with optimal parameters.
+
+#### `void RegisterParameter(const ParameterConfig &config)`
+- Source: `include/rag/gradient_descent_optimizer.h`:99
+- Brief: Register parameter to optimize.
+- Parameters:
+  - `config` (const ParameterConfig &): Parameter configuration.
+- Details: config Parameter configuration.
+
+#### `void SetGradientEstimation(const std::string &method)`
+- Source: `include/rag/gradient_descent_optimizer.h`:125
+- Brief: Set gradient estimation method.
+- Parameters:
+  - `method` (const std::string &): "finite_diff" or "monte_carlo".
+- Details: method "finite_diff" or "monte_carlo".
+
+#### `void SetLearningRate(float lr)`
+- Source: `include/rag/gradient_descent_optimizer.h`:117
+- Brief: Set learning rate.
+- Parameters:
+  - `lr` (float): Learning rate.
+- Details: lr Learning rate.
+
+#### `void SetLearningRateDecay(float decay)`
+- Source: `include/rag/gradient_descent_optimizer.h`:121
+- Brief: Set learning rate decay.
+- Parameters:
+  - `decay` (float): Decay rate per iteration (typically 0.999).
+- Details: decay Decay rate per iteration (typically 0.999).
+
+#### `void SetObjective(std::function< float(const std::map< std::string, float > &)> loss_fn)`
+- Source: `include/rag/gradient_descent_optimizer.h`:95
+- Brief: Set objective function (loss to minimize).
+- Parameters:
+  - `loss_fn` (std::function< float(const std::map< std::string, float > &)>): Function: params -> loss value.
+- Details: loss_fn Function: params -> loss value.
+
 ### themis::rag::GraphTruthValidator
 
 #### `GraphTruthValidator()=default`
@@ -11990,6 +14160,184 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
+### themis::rag::IndexRefreshScheduler
+
+#### `bool CancelRefresh(const std::string &shard_id)`
+- Source: `include/rag/index_refresh_scheduler.h`:106
+- Brief: Cancel pending refresh.
+- Parameters:
+  - `shard_id` (const std::string &): Shard to cancel.
+- Return: true if cancelled, false if not pending.
+- Details: shard_id Shard to cancel. true if cancelled, false if not pending.
+
+#### `std::vector< RefreshResult > GetInProgressRefreshes()`
+- Source: `include/rag/index_refresh_scheduler.h`:101
+- Brief: Get in-progress refreshes.
+- Parameters: none
+- Return: List of currently refreshing shards.
+- Details: List of currently refreshing shards.
+
+#### `std::optional< RefreshResult > GetLastRefreshResult(const std::string &shard_id)`
+- Source: `include/rag/index_refresh_scheduler.h`:93
+- Brief: Get latest refresh result.
+- Parameters:
+  - `shard_id` (const std::string &): Shard identifier.
+- Return: Result or std::nullopt if never refreshed.
+- Details: shard_id Shard identifier. Result or std::nullopt if never refreshed.
+
+#### `std::vector< RefreshResult > GetPendingRefreshes()`
+- Source: `include/rag/index_refresh_scheduler.h`:97
+- Brief: Get pending refresh queue.
+- Parameters: none
+- Return: List of pending refresh jobs.
+- Details: List of pending refresh jobs.
+
+#### `RefreshStatus GetRefreshStatus(const std::string &shard_id)`
+- Source: `include/rag/index_refresh_scheduler.h`:88
+- Brief: Get refresh status for shard.
+- Parameters:
+  - `shard_id` (const std::string &): Shard identifier.
+- Return: Current status.
+- Details: shard_id Shard identifier. Current status.
+
+#### `std::map< std::string, int64_t > GetStats()`
+- Source: `include/rag/index_refresh_scheduler.h`:126
+- Brief: Get scheduler health/stats.
+- Parameters: none
+- Return: Map of stat_name → value.
+- Details: Map of stat_name → value.
+
+#### `IndexRefreshScheduler(uint64_t background_interval_sec=3600)`
+- Source: `include/rag/index_refresh_scheduler.h`:72
+- Brief: Constructor.
+- Parameters:
+  - `background_interval_sec` (uint64_t): Interval between background refreshes.
+- Details: background_interval_sec Interval between background refreshes.
+
+#### `uint32_t ProcessScheduledRefreshes()`
+- Source: `include/rag/index_refresh_scheduler.h`:122
+- Brief: Process scheduled refreshes (called by background task).
+- Parameters: none
+- Return: Number of refreshes started.
+- Details: Number of refreshes started.
+
+#### `bool ScheduleEmergencyRefresh(const std::string &shard_id, int priority_level)`
+- Source: `include/rag/index_refresh_scheduler.h`:83
+- Brief: Trigger emergency refresh (higher priority).
+- Parameters:
+  - `shard_id` (const std::string &): Shard to refresh.
+  - `priority_level` (int): 1-10 (10 = highest priority).
+- Return: true if emergency refresh triggered.
+- Details: shard_id Shard to refresh. priority_level 1-10 (10 = highest priority). true if emergency refresh triggered.
+
+#### `bool ScheduleRefresh(const std::string &shard_id)`
+- Source: `include/rag/index_refresh_scheduler.h`:77
+- Brief: Trigger refresh immediately (background).
+- Parameters:
+  - `shard_id` (const std::string &): Shard to refresh.
+- Return: true if scheduled, false if rate-limited.
+- Details: shard_id Shard to refresh. true if scheduled, false if rate-limited.
+
+#### `void SetBackgroundInterval(uint64_t interval_sec)`
+- Source: `include/rag/index_refresh_scheduler.h`:110
+- Brief: Set background refresh interval.
+- Parameters:
+  - `interval_sec` (uint64_t): Seconds between refreshes.
+- Details: interval_sec Seconds between refreshes.
+
+#### `void SetEmergencyRefreshDelay(uint64_t delay_sec)`
+- Source: `include/rag/index_refresh_scheduler.h`:114
+- Brief: Set emergency refresh delay.
+- Parameters:
+  - `delay_sec` (uint64_t): Delay before emergency refresh (adaptive).
+- Details: delay_sec Delay before emergency refresh (adaptive).
+
+#### `void SetMaxConcurrentRefreshes(uint32_t max_concurrent)`
+- Source: `include/rag/index_refresh_scheduler.h`:118
+- Brief: Set max concurrent refreshes.
+- Parameters:
+  - `max_concurrent` (uint32_t): Maximum number of parallel refreshes.
+- Details: max_concurrent Maximum number of parallel refreshes.
+
+### themis::rag::IndexRefreshSchedulerTest
+
+#### `void SetUp() override`
+- Source: `tests/rag/test_index_refresh_scheduler.cpp`:12
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::IngestionLatencyMonitor
+
+#### `std::vector< ShardStatus > GetCriticalShards()`
+- Source: `include/rag/ingestion_latency_monitor.h`:88
+- Brief: Get shards exceeding critical threshold (2x target).
+- Parameters: none
+- Return: List of critical shards.
+- Details: List of critical shards.
+
+#### `LatencyPercentiles GetPercentiles()`
+- Source: `include/rag/ingestion_latency_monitor.h`:76
+- Brief: Get current percentile snapshot.
+- Parameters: none
+- Return: Computed percentiles across all shards.
+- Details: Computed percentiles across all shards.
+
+#### `std::map< std::string, ShardStatus > GetShardStatuses()`
+- Source: `include/rag/ingestion_latency_monitor.h`:80
+- Brief: Get per-shard status.
+- Parameters: none
+- Return: Map of shard_id → ShardStatus.
+- Details: Map of shard_id → ShardStatus.
+
+#### `std::vector< LatencyPercentiles > GetTrendData(uint32_t hours)`
+- Source: `include/rag/ingestion_latency_monitor.h`:97
+- Brief: Get historical trend (last N hours).
+- Parameters:
+  - `hours` (uint32_t): Number of hours to retrieve.
+- Return: Vector of percentile snapshots (oldest first).
+- Details: hours Number of hours to retrieve. Vector of percentile snapshots (oldest first).
+
+#### `IngestionLatencyMonitor(double target_p95_min=5.0)`
+- Source: `include/rag/ingestion_latency_monitor.h`:67
+- Brief: Constructor with target SLA.
+- Parameters:
+  - `target_p95_min` (double): Target p95 staleness in minutes.
+- Details: target_p95_min Target p95 staleness in minutes.
+
+#### `bool IsCompliant()`
+- Source: `include/rag/ingestion_latency_monitor.h`:84
+- Brief: Check SLA compliance.
+- Parameters: none
+- Return: true if p95 ≤ target, false if breach.
+- Details: true if p95 ≤ target, false if breach.
+
+#### `void RecordIngestionTime(const std::string &shard_id, int64_t ingestion_time_us)`
+- Source: `include/rag/ingestion_latency_monitor.h`:72
+- Brief: Record ingestion completion for a shard.
+- Parameters:
+  - `shard_id` (const std::string &): Shard identifier.
+  - `ingestion_time_us` (int64_t): Ingestion completion timestamp (UTC microseconds).
+- Details: shard_id Shard identifier. ingestion_time_us Ingestion completion timestamp (UTC microseconds).
+
+#### `void Reset()`
+- Source: `include/rag/ingestion_latency_monitor.h`:100
+- Brief: Reset monitoring state.
+- Parameters: none
+
+#### `void RotateHourlyAggregate(int64_t hour_bucket)`
+- Source: `include/rag/ingestion_latency_monitor.h`:92
+- Brief: Rotate hourly aggregate (called by background task).
+- Parameters:
+  - `hour_bucket` (int64_t): Hour identifier for archival.
+- Details: hour_bucket Hour identifier for archival.
+
+### themis::rag::IngestionLatencyMonitorTest
+
+#### `void SetUp() override`
+- Source: `tests/rag/test_ingestion_latency_monitor.cpp`:15
+- Brief: n/a
+- Parameters: none
+
 ### themis::rag::LLMIntegration
 
 #### `double calculatePerplexity(const std::vector< double > &token_probs)`
@@ -12265,10 +14613,104 @@ Status: active
 - Brief: Lightweight: top-20 re-rank, low LoRA weight (0.2), no domain.
 - Parameters: none
 
+### themis::rag::MetricComputer
+
+#### `MetricResult ComputeAll(const std::vector< std::string > &ranked_doc_ids, const std::map< std::string, uint32_t > &relevance_judgments)`
+- Source: `include/rag/metric_computation.h`:141
+- Brief: Compute all metrics.
+- Parameters:
+  - `ranked_doc_ids` (const std::vector< std::string > &): Ranked document IDs.
+  - `relevance_judgments` (const std::map< std::string, uint32_t > &): Relevance map.
+- Return: Struct with all metric values.
+- Details: ranked_doc_ids Ranked document IDs. relevance_judgments Relevance map. Struct with all metric values.
+
+#### `float ComputeDCG(const std::vector< std::string > &ranked_doc_ids, const std::map< std::string, uint32_t > &relevance_judgments, uint32_t k)`
+- Source: `include/rag/metric_computation.h`:159
+- Brief: n/a
+- Parameters:
+  - `ranked_doc_ids` (const std::vector< std::string > &): n/a
+  - `relevance_judgments` (const std::map< std::string, uint32_t > &): n/a
+  - `k` (uint32_t): n/a
+
+#### `float ComputeIdealDCG(const std::map< std::string, uint32_t > &relevance_judgments, uint32_t k)`
+- Source: `include/rag/metric_computation.h`:154
+- Brief: Compute idear DCG (for NDCG normalization).
+- Parameters:
+  - `relevance_judgments` (const std::map< std::string, uint32_t > &): All relevant documents with grades.
+  - `k` (uint32_t): Cutoff.
+- Return: Ideal DCG@K.
+- Details: relevance_judgments All relevant documents with grades. k Cutoff. Ideal DCG@K.
+
+#### `float ComputeMAP(const std::vector< std::string > &ranked_doc_ids, const std::map< std::string, uint32_t > &relevance_judgments, uint32_t k)`
+- Source: `include/rag/metric_computation.h`:112
+- Brief: Compute MAP@K.
+- Parameters:
+  - `ranked_doc_ids` (const std::vector< std::string > &): Ranked document IDs.
+  - `relevance_judgments` (const std::map< std::string, uint32_t > &): Relevance map.
+  - `k` (uint32_t): Cutoff.
+- Return: MAP@K score [0, 1].
+- Details: ranked_doc_ids Ranked document IDs. relevance_judgments Relevance map. k Cutoff. MAP@K score [0, 1].
+
+#### `float ComputeMRR(const std::vector< std::string > &ranked_doc_ids, const std::map< std::string, uint32_t > &relevance_judgments, uint32_t k)`
+- Source: `include/rag/metric_computation.h`:102
+- Brief: Compute MRR@K.
+- Parameters:
+  - `ranked_doc_ids` (const std::vector< std::string > &): Ranked document IDs.
+  - `relevance_judgments` (const std::map< std::string, uint32_t > &): Relevance map.
+  - `k` (uint32_t): Cutoff.
+- Return: MRR@K score [0, 1].
+- Details: ranked_doc_ids Ranked document IDs. relevance_judgments Relevance map. k Cutoff. MRR@K score [0, 1].
+
+#### `float ComputeNDCG(const std::vector< std::string > &ranked_doc_ids, const std::map< std::string, uint32_t > &relevance_judgments, uint32_t k)`
+- Source: `include/rag/metric_computation.h`:92
+- Brief: Compute NDCG@K.
+- Parameters:
+  - `ranked_doc_ids` (const std::vector< std::string > &): Ranked document IDs (best to worst).
+  - `relevance_judgments` (const std::map< std::string, uint32_t > &): Map of doc_id → relevance grade.
+  - `k` (uint32_t): Cutoff (typically 10 or 100).
+- Return: NDCG@K score [0, 1].
+- Details: ranked_doc_ids Ranked document IDs (best to worst). relevance_judgments Map of doc_id → relevance grade. k Cutoff (typically 10 or 100). NDCG@K score [0, 1].
+
+#### `float ComputePrecision(const std::vector< std::string > &ranked_doc_ids, const std::map< std::string, uint32_t > &relevance_judgments, uint32_t k)`
+- Source: `include/rag/metric_computation.h`:122
+- Brief: Compute Precision@K.
+- Parameters:
+  - `ranked_doc_ids` (const std::vector< std::string > &): Ranked document IDs.
+  - `relevance_judgments` (const std::map< std::string, uint32_t > &): Relevance map.
+  - `k` (uint32_t): Cutoff.
+- Return: Precision@K score [0, 1].
+- Details: ranked_doc_ids Ranked document IDs. relevance_judgments Relevance map. k Cutoff. Precision@K score [0, 1].
+
+#### `float ComputeRecall(const std::vector< std::string > &ranked_doc_ids, const std::map< std::string, uint32_t > &relevance_judgments, uint32_t k)`
+- Source: `include/rag/metric_computation.h`:132
+- Brief: Compute Recall@K.
+- Parameters:
+  - `ranked_doc_ids` (const std::vector< std::string > &): Ranked document IDs.
+  - `relevance_judgments` (const std::map< std::string, uint32_t > &): Relevance map.
+  - `k` (uint32_t): Cutoff.
+- Return: Recall@K score [0, 1].
+- Details: ranked_doc_ids Ranked document IDs. relevance_judgments Relevance map. k Cutoff. Recall@K score [0, 1].
+
+#### `MetricComputer(RelevanceModel model=RelevanceModel::Graded, uint32_t min_grade=0, uint32_t max_grade=3)`
+- Source: `include/rag/metric_computation.h`:82
+- Brief: Constructor.
+- Parameters:
+  - `model` (RelevanceModel): Relevance model type.
+  - `min_grade` (uint32_t): Minimum grade (for graded model).
+  - `max_grade` (uint32_t): Maximum grade (for graded model).
+- Details: model Relevance model type. min_grade Minimum grade (for graded model). max_grade Maximum grade (for graded model).
+
+#### `void SetCustomRelevanceFunction(std::function< uint32_t(const std::string &, const std::string &)> fn)`
+- Source: `include/rag/metric_computation.h`:147
+- Brief: Set custom relevance function.
+- Parameters:
+  - `fn` (std::function< uint32_t(const std::string &, const std::string &)>): Function: doc_id, doc_content -> relevance grade.
+- Details: fn Function: doc_id, doc_content -> relevance grade.
+
 ### themis::rag::ModularRAGContext
 
 #### `void addProvenance(RAGStageId stage, std::string note)`
-- Source: `include/rag/modular_rag_pipeline.h`:191
+- Source: `include/rag/modular_rag_pipeline.h`:177
 - Brief: Append a provenance annotation.
 - Parameters:
   - `stage` (RAGStageId): Stage that produced this annotation.
@@ -12276,7 +14718,7 @@ Status: active
 - Details: stage Stage that produced this annotation. note Short human-readable note.
 
 #### `std::chrono::microseconds totalElapsed() const noexcept`
-- Source: `include/rag/modular_rag_pipeline.h`:181
+- Source: `include/rag/modular_rag_pipeline.h`:167
 - Brief: n/a
 - Parameters: none
 - Return: Total elapsed time since pipeline_start.
@@ -12285,13 +14727,13 @@ Status: active
 ### themis::rag::ModularRAGPipeline
 
 #### `ModularRAGPipeline(ModularRAGPipeline &&) noexcept=default`
-- Source: `include/rag/modular_rag_pipeline.h`:324
+- Source: `include/rag/modular_rag_pipeline.h`:310
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModularRAGPipeline &&): n/a
 
 #### `ModularRAGPipeline(ModularRAGPipelineConfig config)`
-- Source: `include/rag/modular_rag_pipeline.h`:302
+- Source: `include/rag/modular_rag_pipeline.h`:288
 - Brief: Construct a pipeline with the given configuration.
 - Parameters:
   - `config` (ModularRAGPipelineConfig): n/a
@@ -12300,45 +14742,45 @@ Status: active
 - Details: std::invalid_argument if any stage handler is null.
 
 #### `ModularRAGPipeline(const ModularRAGPipeline &)=delete`
-- Source: `include/rag/modular_rag_pipeline.h`:322
+- Source: `include/rag/modular_rag_pipeline.h`:308
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ModularRAGPipeline &): n/a
 
 #### `ModularRAGResult buildFailedResult(const ModularRAGContext &ctx, const std::string &diagnostic) noexcept`
-- Source: `include/rag/modular_rag_pipeline.h`:423
+- Source: `include/rag/modular_rag_pipeline.h`:409
 - Brief: n/a
 - Parameters:
   - `ctx` (const ModularRAGContext &): n/a
   - `diagnostic` (const std::string &): n/a
 
 #### `ModularRAGResult buildSuccessResult(const ModularRAGContext &ctx) noexcept`
-- Source: `include/rag/modular_rag_pipeline.h`:400
+- Source: `include/rag/modular_rag_pipeline.h`:386
 - Brief: n/a
 - Parameters:
   - `ctx` (const ModularRAGContext &): n/a
 
 #### `const ModularRAGPipelineConfig & config() const noexcept`
-- Source: `include/rag/modular_rag_pipeline.h`:393
+- Source: `include/rag/modular_rag_pipeline.h`:379
 - Brief: n/a
 - Parameters: none
 - Return: The configuration this pipeline was constructed with.
 - Details: The configuration this pipeline was constructed with.
 
 #### `ModularRAGPipeline & operator=(ModularRAGPipeline &&) noexcept=default`
-- Source: `include/rag/modular_rag_pipeline.h`:325
+- Source: `include/rag/modular_rag_pipeline.h`:311
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ModularRAGPipeline &&): n/a
 
 #### `ModularRAGPipeline & operator=(const ModularRAGPipeline &)=delete`
-- Source: `include/rag/modular_rag_pipeline.h`:323
+- Source: `include/rag/modular_rag_pipeline.h`:309
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ModularRAGPipeline &): n/a
 
 #### `ModularRAGResult run(const std::string &query, const std::string &tenant_id, llm::LLMCorrelationContext correlation={}) const`
-- Source: `include/rag/modular_rag_pipeline.h`:336
+- Source: `include/rag/modular_rag_pipeline.h`:322
 - Brief: Execute the full pipeline for a single query.
 - Parameters:
   - `query` (const std::string &): User query text.
@@ -12348,7 +14790,7 @@ Status: active
 - Details: query User query text. tenant_id Tenant identifier for isolation. correlation W3C trace context (auto-generated if invalid). Final result after all stages.
 
 #### `~ModularRAGPipeline()=default`
-- Source: `include/rag/modular_rag_pipeline.h`:326
+- Source: `include/rag/modular_rag_pipeline.h`:312
 - Brief: n/a
 - Parameters: none
 
@@ -12455,6 +14897,134 @@ Status: active
   - `value` (const std::string &): Input parameter.
 - Return: Return value.
 - Details: Substitute. tmpl Input parameter. key Input parameter. value Input parameter. Return value.
+
+### themis::rag::OTELSpanEmitter
+
+#### `void EmitSpan(Span *span)`
+- Source: `include/rag/otel_span_emitter.h`:182
+- Brief: Emit single span to buffer for batched export.
+- Parameters:
+  - `span` (Span *): n/a
+
+#### `bool ExportSpans()`
+- Source: `include/rag/otel_span_emitter.h`:186
+- Brief: Export buffered spans to OTLP collector.
+- Parameters: none
+- Return: true if export successful.
+- Details: true if export successful.
+
+#### `bool Flush()`
+- Source: `include/rag/otel_span_emitter.h`:148
+- Brief: Flush pending spans to OTLP.
+- Parameters: none
+- Return: true if flush successful.
+- Details: true if flush successful.
+
+#### `std::string GetBaggage()`
+- Source: `include/rag/otel_span_emitter.h`:136
+- Brief: Get current W3C baggage.
+- Parameters: none
+- Return: Current baggage header.
+- Details: Current baggage header.
+
+#### `std::map< std::string, uint64_t > GetStats()`
+- Source: `include/rag/otel_span_emitter.h`:152
+- Brief: Get telemetry stats.
+- Parameters: none
+- Return: Map of stat_name → count.
+- Details: Map of stat_name → count.
+
+#### `OTELSpanEmitter(const std::string &service_name, const std::string &otlp_endpoint="localhost:4317")`
+- Source: `include/rag/otel_span_emitter.h`:118
+- Brief: Constructor.
+- Parameters:
+  - `service_name` (const std::string &): Service name (e.g., "RAG").
+  - `otlp_endpoint` (const std::string &): OTLP exporter endpoint (default: localhost:4317).
+- Details: service_name Service name (e.g., "RAG"). otlp_endpoint OTLP exporter endpoint (default: localhost:4317).
+
+#### `void SetBaggage(const std::string &baggage)`
+- Source: `include/rag/otel_span_emitter.h`:132
+- Brief: Set W3C baggage.
+- Parameters:
+  - `baggage` (const std::string &): W3C baggage header value.
+- Details: baggage W3C baggage header value.
+
+#### `void SetBatchExportEnabled(bool enabled)`
+- Source: `include/rag/otel_span_emitter.h`:140
+- Brief: Enable/disable batch export.
+- Parameters:
+  - `enabled` (bool): true to batch spans before export.
+- Details: enabled true to batch spans before export.
+
+#### `void SetBatchExportSize(uint32_t batch_size)`
+- Source: `include/rag/otel_span_emitter.h`:144
+- Brief: Set batch export size.
+- Parameters:
+  - `batch_size` (uint32_t): Export after this many spans.
+- Details: batch_size Export after this many spans.
+
+#### `std::shared_ptr< Span > StartSpan(const std::string &span_name, const std::optional< SpanContext > &parent_context=std::nullopt)`
+- Source: `include/rag/otel_span_emitter.h`:126
+- Brief: Start new span.
+- Parameters:
+  - `span_name` (const std::string &): Span type (e.g., "rag.query").
+  - `parent_context` (const std::optional< SpanContext > &): Parent span context (optional).
+- Return: Span handle for recording attributes/events.
+- Details: span_name Span type (e.g., "rag.query"). parent_context Parent span context (optional). Span handle for recording attributes/events.
+
+### themis::rag::OTELSpanEmitter::Span
+
+#### `void EndSpan()`
+- Source: `include/rag/otel_span_emitter.h`:88
+- Brief: End span and emit to OTLP.
+- Parameters: none
+
+#### `void EndSpanWithError(const std::string &error_type, const std::string &message)`
+- Source: `include/rag/otel_span_emitter.h`:93
+- Brief: End span with error.
+- Parameters:
+  - `error_type` (const std::string &): Short error type label.
+  - `message` (const std::string &): Detailed error message to attach to the span.
+- Details: error_type Short error type label. message Detailed error message to attach to the span.
+
+#### `void RecordEvent(const std::string &event_name, const std::map< std::string, std::string > &attributes={})`
+- Source: `include/rag/otel_span_emitter.h`:83
+- Brief: Record event with attributes.
+- Parameters:
+  - `event_name` (const std::string &): n/a
+  - `attributes` (const std::map< std::string, std::string > &): n/a
+
+#### `void SetAttribute(const std::string &key, bool value)`
+- Source: `include/rag/otel_span_emitter.h`:80
+- Brief: Set boolean attribute.
+- Parameters:
+  - `key` (const std::string &): Attribute name.
+  - `value` (bool): Boolean value to set.
+- Details: key Attribute name. value Boolean value to set.
+
+#### `void SetAttribute(const std::string &key, const std::string &value)`
+- Source: `include/rag/otel_span_emitter.h`:70
+- Brief: Set string attribute.
+- Parameters:
+  - `key` (const std::string &): Attribute name.
+  - `value` (const std::string &): String value to set.
+- Details: key Attribute name. value String value to set.
+
+#### `void SetAttribute(const std::string &key, uint64_t value)`
+- Source: `include/rag/otel_span_emitter.h`:75
+- Brief: Set numeric attribute.
+- Parameters:
+  - `key` (const std::string &): Attribute name.
+  - `value` (uint64_t): Numeric value to set.
+- Details: key Attribute name. value Numeric value to set.
+
+#### `Span(const std::string &span_name, OTELSpanEmitter *emitter)`
+- Source: `include/rag/otel_span_emitter.h`:98
+- Brief: Constructor.
+- Parameters:
+  - `span_name` (const std::string &): Name identifying this span.
+  - `emitter` (OTELSpanEmitter *): Parent OTELSpanEmitter that owns this span.
+- Details: span_name Name identifying this span. emitter Parent OTELSpanEmitter that owns this span.
 
 ### themis::rag::OntologyAwareRetriever
 
@@ -12585,6 +15155,103 @@ Status: active
   - `graph` (std::shared_ptr< kg::IKnowledgeGraph >): n/a
   - `ontology` (const graph::OntologyManager &): n/a
 
+### themis::rag::OptimizationRecommendationEngine
+
+#### `bool ExportReport(const std::vector< Recommendation > &recommendations, const std::string &output_path)`
+- Source: `include/rag/recommendation_engine.h`:151
+- Brief: Export recommendations to report.
+- Parameters:
+  - `recommendations` (const std::vector< Recommendation > &): Recommendations to export.
+  - `output_path` (const std::string &): Output file path (JSON or markdown).
+- Return: true if exported successfully.
+- Details: recommendations Recommendations to export. output_path Output file path (JSON or markdown). true if exported successfully.
+
+#### `std::vector< Recommendation > GenerateBudgetRecommendations()`
+- Source: `include/rag/recommendation_engine.h`:163
+- Brief: n/a
+- Parameters: none
+
+#### `std::vector< Recommendation > GenerateConfigRecommendations()`
+- Source: `include/rag/recommendation_engine.h`:160
+- Brief: n/a
+- Parameters: none
+
+#### `std::vector< Recommendation > GenerateRecommendations(uint32_t num_recommendations=10)`
+- Source: `include/rag/recommendation_engine.h`:124
+- Brief: Generate recommendations.
+- Parameters:
+  - `num_recommendations` (uint32_t): Max recommendations to return.
+- Return: Ranked recommendations (highest ROI first).
+- Details: num_recommendations Max recommendations to return. Ranked recommendations (highest ROI first).
+
+#### `std::vector< Recommendation > GenerateRefreshRecommendations()`
+- Source: `include/rag/recommendation_engine.h`:161
+- Brief: n/a
+- Parameters: none
+
+#### `std::vector< Recommendation > GenerateRoutingRecommendations()`
+- Source: `include/rag/recommendation_engine.h`:162
+- Brief: n/a
+- Parameters: none
+
+#### `std::string GetRationale(const Recommendation &recommendation)`
+- Source: `include/rag/recommendation_engine.h`:145
+- Brief: Get recommendation rationale.
+- Parameters:
+  - `recommendation` (const Recommendation &): Recommendation to explain.
+- Return: Detailed explanation for recommendation.
+- Details: recommendation Recommendation to explain. Detailed explanation for recommendation.
+
+#### `std::vector< Recommendation > GetRecommendationsForCategory(const std::string &category)`
+- Source: `include/rag/recommendation_engine.h`:129
+- Brief: Get recommendation for specific category.
+- Parameters:
+  - `category` (const std::string &): Category filter (e.g., "retrieval", "reranking").
+- Return: Top recommendations in category.
+- Details: category Category filter (e.g., "retrieval", "reranking"). Top recommendations in category.
+
+#### `void LoadCostData(const std::vector< std::map< std::string, float > > &cost_data)`
+- Source: `include/rag/recommendation_engine.h`:115
+- Brief: Load historical cost data.
+- Parameters:
+  - `cost_data` (const std::vector< std::map< std::string, float > > &): Cost records for model training.
+- Details: cost_data Cost records for model training.
+
+#### `OptimizationRecommendationEngine()`
+- Source: `include/rag/recommendation_engine.h`:107
+- Brief: Constructor.
+- Parameters: none
+
+#### `void SetConstraints(const std::map< std::string, float > &constraints)`
+- Source: `include/rag/recommendation_engine.h`:119
+- Brief: Set quality constraints.
+- Parameters:
+  - `constraints` (const std::map< std::string, float > &): Map of constraint_name -> threshold value.
+- Details: constraints Map of constraint_name -> threshold value.
+
+#### `void SetContext(const Context &context)`
+- Source: `include/rag/recommendation_engine.h`:111
+- Brief: Set optimization context.
+- Parameters:
+  - `context` (const Context &): Current system context.
+- Details: context Current system context.
+
+#### `std::map< std::string, float > SimulateCombined(const std::vector< Recommendation > &recommendations)`
+- Source: `include/rag/recommendation_engine.h`:139
+- Brief: Estimate combined impact of multiple recommendations.
+- Parameters:
+  - `recommendations` (const std::vector< Recommendation > &): Recommendations to simulate together.
+- Return: Combined outcome.
+- Details: recommendations Recommendations to simulate together. Combined outcome.
+
+#### `std::map< std::string, float > SimulateRecommendation(const Recommendation &recommendation)`
+- Source: `include/rag/recommendation_engine.h`:134
+- Brief: Simulate recommendation impact.
+- Parameters:
+  - `recommendation` (const Recommendation &): Recommendation to simulate.
+- Return: Simulated outcome (cost, latency, quality).
+- Details: recommendation Recommendation to simulate. Simulated outcome (cost, latency, quality).
+
 ### themis::rag::PromptLibrary
 
 #### `PromptTemplate getClaimVerificationPrompt()`
@@ -12653,6 +15320,50 @@ Status: active
 - Return: Formatted prompt string
 - Details: variables Map of variable names to values Formatted prompt string
 
+### themis::rag::QueryIntentClassifier
+
+#### `ClassificationResult Classify(const std::string &query_text)`
+- Source: `include/rag/query_intent_classifier.h`:64
+- Brief: Classify a single query.
+- Parameters:
+  - `query_text` (const std::string &): The query text to classify.
+- Return: ClassificationResult with intent, confidence, and per-intent scores.
+- Details: query_text The query text to classify. ClassificationResult with intent, confidence, and per-intent scores. Tokenizes query using word-level tokenization Encodes with pre-trained embeddings Computes softmax over intent logits Confidence below 0.7 returns Intent::Factual (safest fallback)
+
+#### `std::vector< ClassificationResult > ClassifyBatch(const std::vector< std::string > &queries)`
+- Source: `include/rag/query_intent_classifier.h`:75
+- Brief: Classify a batch of queries (more efficient than sequential calls).
+- Parameters:
+  - `queries` (const std::vector< std::string > &): Vector of query texts.
+- Return: Vector of ClassificationResult in same order as input.
+- Details: queries Vector of query texts. Vector of ClassificationResult in same order as input. Batches inference through NLP model (typically 32-query batches) Reduces overhead vs sequential classification Deterministic ordering: results[i] corresponds to queries[i]
+
+#### `RoutingHints GetRoutingHints(Intent intent)`
+- Source: `include/rag/query_intent_classifier.h`:105
+- Brief: Get routing hints for a classified intent.
+- Parameters:
+  - `intent` (Intent): Classified query intent.
+- Return: RoutingHints with suggested weights for retrieval strategy selection.
+- Details: intent Classified query intent. RoutingHints with suggested weights for retrieval strategy selection.
+
+#### `std::string IntentToString(Intent intent)`
+- Source: `include/rag/query_intent_classifier.h`:82
+- Brief: Get human-readable label for intent.
+- Parameters:
+  - `intent` (Intent): The intent to label.
+- Return: String label: "factual", "temporal", "multi_hop", "comparison".
+- Details: intent The intent to label. String label: "factual", "temporal", "multi_hop", "comparison".
+
+#### `QueryIntentClassifier()`
+- Source: `include/rag/query_intent_classifier.h`:49
+- Brief: Default constructor; initializes NLP model from disk.
+- Parameters: none
+
+#### `~QueryIntentClassifier()`
+- Source: `include/rag/query_intent_classifier.h`:52
+- Brief: Destructor.
+- Parameters: none
+
 ### themis::rag::RAGContextAssembler
 
 #### `RAGContextAssembler(const RAGContextAssemblerConfig &cfg={})`
@@ -12702,19 +15413,19 @@ Status: active
 ### themis::rag::RAGIngestionBridge
 
 #### `RAGIngestionBridge(RAGIngestionBridge &&) noexcept`
-- Source: `include/rag/rag_ingestion_bridge.h`:139
+- Source: `include/rag/rag_ingestion_bridge.h`:160
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridge &&): n/a
 
 #### `RAGIngestionBridge(const RAGIngestionBridge &)=delete`
-- Source: `include/rag/rag_ingestion_bridge.h`:137
+- Source: `include/rag/rag_ingestion_bridge.h`:158
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RAGIngestionBridge &): n/a
 
 #### `RAGIngestionBridge(std::shared_ptr< toolbox::IngestionToolbox > toolbox, std::shared_ptr< ingestion::IVectorWriter > vector_writer=nullptr, std::shared_ptr< ingestion::IGraphWriter > graph_writer=nullptr)`
-- Source: `include/rag/rag_ingestion_bridge.h`:128
+- Source: `include/rag/rag_ingestion_bridge.h`:149
 - Brief: Construct a bridge backed by toolbox.
 - Parameters:
   - `toolbox` (std::shared_ptr< toolbox::IngestionToolbox >): Shared toolbox instance; must not be null.
@@ -12723,7 +15434,7 @@ Status: active
 - Details: toolbox Shared toolbox instance; must not be null. vector_writer Optional vector-store sink. When provided, indexDocument() writes extracted vector chunks to the vector index. Pass nullptr to skip vector writes (useful for pure NER use-cases). graph_writer Optional graph-store sink. When provided, indexDocument() writes extracted entities and relations to the graph store.
 
 #### `std::string buildEntityContext(const std::vector< ingestion::BaseEntity > &entities)`
-- Source: `include/rag/rag_ingestion_bridge.h`:329
+- Source: `include/rag/rag_ingestion_bridge.h`:361
 - Brief: Build a compact LLM context string from a list of entities.
 - Parameters:
   - `entities` (const std::vector< ingestion::BaseEntity > &): Input parameter.
@@ -12731,15 +15442,15 @@ Status: active
 - Details: Build Entity Context. Formats the entity list as a single line for injection into an LLM prompt. Each entity is formatted as TYPE display_name:entity_id. Format Example"Extractedentities:LEGAL_PROVISIONlaw:BGB:§823\|ORGANIZATIONorg:abc12" Behavior Empty entity list returns empty string (no "Extracted entities:" prefix) Single entity: prefix + entity Multiple entities: prefix + entity1 \| entity2 \| ... Used by downstream re-rankers and prompt builders Complexity Time: O(n) where n = entities.size() Space: O(n) for output string entities Entities to summarise. Empty vector returns empty string. Formatted context string suitable for LLM prompt injection; empty string when entities is empty or contains no displayable entities. Complexity: O(n) where n = entities.size() Stateless function (no mutable state) Thread-safe: pure function, no concurrency issues Fail-closed: malformed entities result in skipping that entity, not error enrichRetrievedDocuments() uses this to populate metadata["_entities"] extractEntitiesForContext() to extract entities before calling this entities Input parameter. Return value.
 
 #### `std::string computeDocHash(const std::string &text)`
-- Source: `include/rag/rag_ingestion_bridge.h`:356
-- Brief: Compute a stable 16-character hex doc hash from text.
+- Source: `include/rag/rag_ingestion_bridge.h`:393
+- Brief: Compute a stable 64-character SHA-256 hex digest from text.
 - Parameters:
   - `text` (const std::string &): Input parameter.
 - Return: Return value.
-- Details: Compute Doc Hash. text Input parameter. Return value. Calls: size(), substr(), std::setfill(), std::setw(), str().
+- Details: Compute Doc Hash. text Input parameter. Return value. Computes a full SHA-256 digest so document IDs remain stable across processes and have substantially lower collision risk than truncated hashes.
 
 #### `std::size_t enrichRetrievedDocuments(std::vector< judge::RetrievedDocument > &docs)`
-- Source: `include/rag/rag_ingestion_bridge.h`:267
+- Source: `include/rag/rag_ingestion_bridge.h`:299
 - Brief: Enrich a list of retrieved documents with NER entity context.
 - Parameters:
   - `docs` (std::vector< judge::RetrievedDocument > &): Input/output parameter.
@@ -12747,7 +15458,7 @@ Status: active
 - Details: Enrich Retrieved Documents. ProcessingFor each document in docs: Canonicalizes retrieval metadata: Sets metadata["content"] from RetrievedDocument::content (if empty) Sets metadata["source"] from RetrievedDocument::id (if empty) Runs extractEntitiesForContext() on the document content If entities are found, appends a compact entity context string to metadata["_entities"] for downstream re-rankers and prompt builders Failure Handling (Fail-Closed)Documents without content or stable id are skipped (not modified). Documents that yield no entities still retain the canonical content/source metadata backfill. This operation is safe to call on an empty vector (no-op). Complexity Time: O(d * e) where d = docs.size(), e = entity extraction overhead Space: O(1) auxiliary (modifies docs in-place) docs Retrieved documents to enrich (modified in-place). Safe to pass empty vector (no-op). Number of documents that received at least one entity. (Note: all documents may still be enriched with content/source metadata) docs not null (vector, not pointer) docs[i].metadata["content"] is set if previously empty docs[i].metadata["source"] is set if previously empty docs[i].metadata["_entities"] is set if entities were found Complexity: O(d * e) where d = docs.size(), e = extraction overhead Thread-safe: each document processed independently Fail-closed: documents without content/id are silently skipped docs Input/output parameter. Return value.
 
 #### `std::string entityTypeName(ingestion::EntityType et)`
-- Source: `include/rag/rag_ingestion_bridge.h`:359
+- Source: `include/rag/rag_ingestion_bridge.h`:396
 - Brief: Map an EntityType enum value to a short display string.
 - Parameters:
   - `et` (ingestion::EntityType): Input parameter.
@@ -12755,7 +15466,7 @@ Status: active
 - Details: Entity Type Name. et Input parameter. Return value. Implements entityTypeName without additional internal calls.
 
 #### `std::vector< ingestion::BaseEntity > extractEntitiesForContext(const std::string &text)`
-- Source: `include/rag/rag_ingestion_bridge.h`:291
+- Source: `include/rag/rag_ingestion_bridge.h`:323
 - Brief: Extract entities from text for use as RAG prompt context.
 - Parameters:
   - `text` (const std::string &): UTF-8 text to process. Empty text is handled gracefully and returns an empty vector (no error).
@@ -12763,58 +15474,82 @@ Status: active
 - Details: Thin wrapper around IngestionToolbox::extractEntities(). Runs Named Entity Recognition on the text and returns normalized entity nodes. text UTF-8 text to process. Empty text is handled gracefully and returns an empty vector (no error). Extracted and normalised entity nodes; empty vector when: text is empty extraction yields no results extraction fails (fail-closed) Complexity: O(t) where t = text.size() Thread-safe: stateless delegation to IngestionToolbox Fail-closed: extraction failures return empty vector, not exception buildEntityContext() to format entities into LLM prompt context
 
 #### `std::shared_ptr< ingestion::IGraphWriter > graphWriter() const`
-- Source: `include/rag/rag_ingestion_bridge.h`:348
+- Source: `include/rag/rag_ingestion_bridge.h`:385
 - Brief: Return the configured graph-writer sink (may be null).
 - Parameters: none
+- Return: Shared ownership of the configured sink, or null if none is configured or this bridge was moved from.
+- Details: Shared ownership of the configured sink, or null if none is configured or this bridge was moved from.
 
-#### `IndexResult indexDocument(const std::string &text, const std::string &collection="default", const std::string &mime="text/plain", const std::string &filename="document.txt")`
-- Source: `include/rag/rag_ingestion_bridge.h`:201
+#### `IndexResult indexDocument(const std::string &text, const ingestion::VectorWriteContext &context, const std::string &mime="text/plain", const std::string &filename="document.txt")`
+- Source: `include/rag/rag_ingestion_bridge.h`:232
 - Brief: Index a document by running the full ingestion workflow and writing extracted chunks and entities to the configured sinks.
 - Parameters:
   - `text` (const std::string &): Input parameter.
-  - `collection` (const std::string &): Input parameter.
+  - `context` (const ingestion::VectorWriteContext &): Trusted tenant and target collection for this operation.
   - `mime` (const std::string &): Input parameter.
   - `filename` (const std::string &): Input parameter.
-- Return: IndexResult with: ok: true on success, false on failure (validation, I/O, etc.) doc_id: assigned document identifier (format: "<collection>/<hash>") collection: echoed collection name entity_count: number of NER entities extracted vector_count: number of vector chunks written error: human-readable error message when ok == false
-- Details: Thread-Safe: captures local copies of member pointers before use. Workflow Validates input size (text <= kMaxDocumentChars, collection <= kMaxCollectionChars). Runs WorkflowEngine::execute() on the text to produce a BaseEntitySet (NER nodes, vector chunks, quality score). If workflow execution is unavailable or fails, a minimal fallback entity set is generated from direct entity extraction plus one canonical retrieval chunk so indexing remains usable. Writes all VectorRecord chunks to the IVectorWriter sink (if configured). Writes all BaseEntity nodes and EntityRelation edges to the IGraphWriter sink (if configured). Returns an IndexResult describing the outcome. IdempotencyThe returned doc_id has the form "<collection>/<doc_hash>" where doc_hash is a stable 16-character hex digest of the input text. Re-indexing the same text produces the same doc_id and overwrite previous records in the vector and graph sinks. text UTF-8 text to index. Empty text is rejected with IndexResult{.ok=false, .error="empty input"}. Text larger than kMaxDocumentChars (5 MiB) is rejected. collection Logical collection name (e.g. "legal-docs", "default"). Must be <= kMaxCollectionChars (256 chars). Default: "default". mime MIME type hint for workflow routing (e.g. "text/plain", "text/html"). Default: "text/plain". filename Filename hint for workflow routing (e.g. "document.txt"). Default: "document.txt". IndexResult with: ok: true on success, false on failure (validation, I/O, etc.) doc_id: assigned document identifier (format: "<collection>/<hash>") collection: echoed collection name entity_count: number of NER entities extracted vector_count: number of vector chunks written error: human-readable error message when ok == false toolbox must not be null (checked in constructor) text.size() <= kMaxDocumentChars (5 MiB) collection.size() <= kMaxCollectionChars (256 chars) if ok == true: doc_id is non-empty and deterministic from text if ok == false: error message is non-empty and human-readable vector_count reflects records written to vector_writer (0 if null) entity_count reflects records written to graph_writer (0 if null) Does not throw: empty text returns IndexResult{ok=false, error="empty input"} Complexity: O(m * e) where m = text.size(), e = extraction overhead Thread-safe: no mutable shared state modified Fail-closed: malformed input returns IndexResult.ok=false, not exception text Input parameter. collection Input parameter. mime Input parameter. filename Input parameter. Return value. Complexity: O(m * e) where m = text.size(), e = entity extraction overhead Failure modes handled (all return ok=false with descriptive error): - Empty text: rejected with error="empty input" - Text > kMaxDocumentChars (5 MiB): rejected with error="input too large" - Invalid collection name (empty, >256 chars, control chars): rejected - Invalid mime type (empty, >128 chars, control chars): rejected - Invalid filename (empty, >512 chars, control chars): rejected - Workflow engine unavailable: falls back to direct entity extraction (fail-open) - Vector writer failure: logged, partial result returned (vector_count=0) - Graph writer failure: logged, indexing continues without graph writes All validation errors are logged at WARN level; I/O errors at WARN level. Doc ID is deterministic from text hash (idempotent re-indexing). Fallback workflow ensures partial indexing succeeds even without full pipeline.
+- Return: IndexResult with: status: COMPLETE, DEGRADED, PARTIAL, or FAILED ok: true only for COMPLETE or DEGRADED used_fallback: whether workflow fallback ran doc_id: assigned document identifier (format: "<collection>/<hash>") collection: echoed collection name entity_count: number of entities extracted, whether or not a graph sink is configured vector_count, graph_entity_count, graph_relation_count: records confirmed written by successful sink operations error: failed stage(s); a successful fallback is labeled DEGRADED
+- Details: Thread-Safe: captures local copies of member pointers before use. Workflow Validates input size (text <= kMaxDocumentChars, collection <= kMaxCollectionChars). Runs WorkflowEngine::execute() on the text to produce a BaseEntitySet (NER nodes, vector chunks, quality score). If the workflow is unavailable or returns an error, a minimal fallback entity set is generated and used_fallback is set. When its attempted sink writes succeed the status is DEGRADED; sink failures instead produce PARTIAL or FAILED. Writes vector chunks and graph entities/relations to configured sinks. A sink error is returned as PARTIAL when another write succeeded, or FAILED when no write was confirmed. Graph relations are not written after a graph-entity write failure. Returns an IndexResult describing the outcome and confirmed writes. IdempotencyThe returned doc_id has the form "<collection>/<doc_hash>" where doc_hash is the 64-character lowercase SHA-256 hex digest of the input text. Re-indexing the same text produces the same doc_id and overwrite previous records in the vector and graph sinks. Existing identifiers produced by the former truncated hash are not preserved; callers should rebuild binary consumers and reindex/clean old records during the v3 migration. text UTF-8 text to index. Empty text is rejected with IndexResult{.ok=false, .error="empty input"}. Text larger than kMaxDocumentChars (5 MiB) is rejected. context Trusted operation ownership from the host's authenticated tenant and explicitly selected target collection. Neither component is read from document fields or vector metadata. No default tenant or collection is supplied. mime MIME type hint for workflow routing (e.g. "text/plain", "text/html"). Default: "text/plain". filename Filename hint for workflow routing (e.g. "document.txt"). Default: "document.txt". IndexResult with: status: COMPLETE, DEGRADED, PARTIAL, or FAILED ok: true only for COMPLETE or DEGRADED used_fallback: whether workflow fallback ran doc_id: assigned document identifier (format: "<collection>/<hash>") collection: echoed collection name entity_count: number of entities extracted, whether or not a graph sink is configured vector_count, graph_entity_count, graph_relation_count: records confirmed written by successful sink operations error: failed stage(s); a successful fallback is labeled DEGRADED toolbox must not be null (checked in constructor) text.size() <= kMaxDocumentChars (5 MiB) context.collection.size() <= kMaxCollectionChars (256 chars) if ok == true: doc_id is non-empty and deterministic from text if ok == false: error message is non-empty and human-readable write counts include only records confirmed by successful sink calls ok == false for validation errors and failed or partial sink writes Does not throw: empty text returns IndexResult{ok=false, error="empty input"} Complexity: O(m * e) where m = text.size(), e = extraction overhead Thread-safe: no mutable shared state modified Fail-closed: malformed input returns IndexResult.ok=false, not exception text Input parameter. context Trusted tenant and target collection for this operation. mime Input parameter. filename Input parameter. Return value. Workflow fallback is reported as DEGRADED. Configured sink failures return PARTIAL or FAILED, never ok=true; unconfirmed write outcomes are conservatively reported as PARTIAL. IDs use a full SHA-256 text digest.
 
-#### `IndexResult indexOptimizerLog(const std::string &query_id, const std::string &plan_json, double latency_ms, const std::string &collection="optimizer-logs")`
-- Source: `include/rag/rag_ingestion_bridge.h`:224
+#### `IndexResult indexOptimizerLog(const std::string &query_id, const std::string &plan_json, double latency_ms, const ingestion::VectorWriteContext &context)`
+- Source: `include/rag/rag_ingestion_bridge.h`:256
 - Brief: Index an optimizer-log entry from a query execution for RAG retrieval.
 - Parameters:
   - `query_id` (const std::string &): Identifier of the query.
   - `plan_json` (const std::string &): Input parameter.
   - `latency_ms` (double): Input parameter.
-  - `collection` (const std::string &): Input parameter.
+  - `context` (const ingestion::VectorWriteContext &): Trusted tenant and target collection for this operation.
 - Return: IndexResult from the underlying indexDocument() call.
-- Details: ───────────────────────────────────────────────────────────────────────────── RAGIngestionBridge::indexOptimizerLog (IMPL-A2 Phase 2) ───────────────────────────────────────────────────────────────────────────── Formats the optimizer-log entry as a structured text document and passes it through indexDocument() so that the RAG pipeline can retrieve past optimizer decisions during Loop 1–3 context assembly. The formatted document contains: query_id, latency_ms, and the explain_plan_json snippet (first 2 048 chars to stay within chunk budget). query_id Stable query fingerprint / request-id. plan_json JSON-serialised EXPLAIN / BaoOptimizer plan. latency_ms Observed end-to-end query latency in milliseconds. collection Target collection (default: "optimizer-logs"). IndexResult from the underlying indexDocument() call. query_id Identifier of the query. plan_json Input parameter. latency_ms Input parameter. collection Input parameter. Return value.
+- Details: ───────────────────────────────────────────────────────────────────────────── RAGIngestionBridge::indexOptimizerLog (IMPL-A2 Phase 2) ───────────────────────────────────────────────────────────────────────────── Formats the optimizer-log entry as a structured text document and passes it through indexDocument() so that the RAG pipeline can retrieve past optimizer decisions during Loop 1–3 context assembly. The formatted document contains: query_id, latency_ms, and the explain_plan_json snippet (first 2 048 chars to stay within chunk budget). query_id Stable query fingerprint / request-id. plan_json JSON-serialised EXPLAIN / BaoOptimizer plan. latency_ms Observed end-to-end query latency in milliseconds. context Trusted tenant and explicit target collection for this operation; neither value is inferred. IndexResult from the underlying indexDocument() call. query_id Identifier of the query. plan_json Input parameter. latency_ms Input parameter. context Trusted tenant and target collection for this operation. Return value.
 
 #### `RAGIngestionBridge & operator=(RAGIngestionBridge &&) noexcept`
-- Source: `include/rag/rag_ingestion_bridge.h`:140
+- Source: `include/rag/rag_ingestion_bridge.h`:161
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (RAGIngestionBridge &&): n/a
 
 #### `RAGIngestionBridge & operator=(const RAGIngestionBridge &)=delete`
-- Source: `include/rag/rag_ingestion_bridge.h`:138
+- Source: `include/rag/rag_ingestion_bridge.h`:159
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const RAGIngestionBridge &): n/a
 
 #### `std::shared_ptr< toolbox::IngestionToolbox > toolbox() const`
-- Source: `include/rag/rag_ingestion_bridge.h`:338
+- Source: `include/rag/rag_ingestion_bridge.h`:371
 - Brief: Return the backing IngestionToolbox.
 - Parameters: none
+- Return: Shared ownership of the backing toolbox; null if this bridge was moved from.
+- Details: Shared ownership of the backing toolbox; null if this bridge was moved from.
 
 #### `std::shared_ptr< ingestion::IVectorWriter > vectorWriter() const`
-- Source: `include/rag/rag_ingestion_bridge.h`:343
+- Source: `include/rag/rag_ingestion_bridge.h`:378
 - Brief: Return the configured vector-writer sink (may be null).
 - Parameters: none
+- Return: Shared ownership of the configured sink, or null if none is configured or this bridge was moved from.
+- Details: Shared ownership of the configured sink, or null if none is configured or this bridge was moved from.
 
 #### `~RAGIngestionBridge() noexcept`
-- Source: `include/rag/rag_ingestion_bridge.h`:134
+- Source: `include/rag/rag_ingestion_bridge.h`:155
 - Brief: n/a
 - Parameters: none
+
+### themis::rag::RAGProvider
+
+#### `RAGProvider(query::QueryEngine &engine)`
+- Source: `include/rag/rag_provider.h`:87
+- Brief: Borrow an existing engine; no storage or index ownership is transferred.
+- Parameters:
+  - `engine` (query::QueryEngine &): Query engine with the required index capabilities and access policy.
+- Details: engine Query engine with the required index capabilities and access policy.
+
+#### `Result< RetrievalResult > retrieve(const RetrievalRequest &request, const RetrievalExecutionContext &context={}) const`
+- Source: `include/rag/rag_provider.h`:103
+- Brief: Execute a typed query and materialize reusable, sourced evidence.
+- Parameters:
+  - `request` (const RetrievalRequest &): Query with 1..1000 candidates and 1..1 MiB content budget.
+  - `context` (const RetrievalExecutionContext &): Optional trusted authorization, cancellation, deadline, and tenant scope. Never populate authorization or tenant data from query or YAML input; an empty tenant_id preserves unscoped behavior.
+- Return: Evidence (possibly empty for no matches), or the original query error, invalid-input, access-denied, cancellation, timeout, or content-budget error. Missing content is counted as rejected, never replaced with an identifier or error message.
+- Details: request Query with 1..1000 candidates and 1..1 MiB content budget. context Optional trusted authorization, cancellation, deadline, and tenant scope. Never populate authorization or tenant data from query or YAML input; an empty tenant_id preserves unscoped behavior. Evidence (possibly empty for no matches), or the original query error, invalid-input, access-denied, cancellation, timeout, or content-budget error. Missing content is counted as rejected, never replaced with an identifier or error message. Thread safety follows the borrowed engine and its configured backends. The optional authorization predicate may be called more than once. Allocation and backend exceptions propagate to the consumer's error boundary.
 
 ### themis::rag::RagQualityMonitor
 
@@ -12848,6 +15583,82 @@ Status: active
 - Parameters:
   - `m` (const LayerQualityMetrics &): Input parameter.
 - Details: Record Metrics. If the buffer already holds kWindowSize samples the oldest entry is evicted (FIFO). Thread-safe. m Metrics sample to record. m Input parameter.
+
+### themis::rag::RealtimeSLOTracker
+
+#### `ComplianceSnapshot GetComplianceSnapshot()`
+- Source: `include/rag/realtime_slo_tracker.h`:130
+- Brief: Get compliance snapshot (5-min window).
+- Parameters: none
+- Return: Snapshot of current compliance.
+- Details: Snapshot of current compliance.
+
+#### `ComplianceState GetComplianceState()`
+- Source: `include/rag/realtime_slo_tracker.h`:126
+- Brief: Get current compliance state.
+- Parameters: none
+- Return: State enum.
+- Details: State enum.
+
+#### `std::map< std::string, uint64_t > GetCurrentMetrics()`
+- Source: `include/rag/realtime_slo_tracker.h`:147
+- Brief: Get detailed metrics for dashboard.
+- Parameters: none
+- Return: Map of metric_name → current_value.
+- Details: Map of metric_name → current_value.
+
+#### `float GetHealthScore()`
+- Source: `include/rag/realtime_slo_tracker.h`:143
+- Brief: Get health score [0, 100].
+- Parameters: none
+- Return: Composite health metric.
+- Details: Composite health metric.
+
+#### `std::vector< ComplianceEvent > GetRecentEvents(uint32_t hours)`
+- Source: `include/rag/realtime_slo_tracker.h`:135
+- Brief: Get recent compliance events.
+- Parameters:
+  - `hours` (uint32_t): Hours to look back.
+- Return: List of events.
+- Details: hours Hours to look back. List of events.
+
+#### `bool IsCompliant()`
+- Source: `include/rag/realtime_slo_tracker.h`:122
+- Brief: Check if currently compliant.
+- Parameters: none
+- Return: true if all metrics within targets.
+- Details: true if all metrics within targets.
+
+#### `RealtimeSLOTracker()`
+- Source: `include/rag/realtime_slo_tracker.h`:98
+- Brief: Constructor.
+- Parameters: none
+
+#### `void RecordQuery(uint64_t latency_ms, bool rerank_success, float ndcg_score, float cost_usd)`
+- Source: `include/rag/realtime_slo_tracker.h`:114
+- Brief: Record query execution metrics.
+- Parameters:
+  - `latency_ms` (uint64_t): Query latency in milliseconds.
+  - `rerank_success` (bool): true if reranking succeeded.
+  - `ndcg_score` (float): Retrieved NDCG score.
+  - `cost_usd` (float): Query cost.
+- Details: latency_ms Query latency in milliseconds. rerank_success true if reranking succeeded. ndcg_score Retrieved NDCG score. cost_usd Query cost.
+
+#### `void SetTarget(const std::string &metric_name, uint64_t threshold, float percentage=99.5f)`
+- Source: `include/rag/realtime_slo_tracker.h`:104
+- Brief: Set SLO target for metric.
+- Parameters:
+  - `metric_name` (const std::string &): Metric identifier (e.g., "p95_latency_ms").
+  - `threshold` (uint64_t): Threshold value (must be within reasonable range).
+  - `percentage` (float): % of time metric must be in compliance (default 99.5).
+- Details: metric_name Metric identifier (e.g., "p95_latency_ms"). threshold Threshold value (must be within reasonable range). percentage % of time metric must be in compliance (default 99.5).
+
+#### `bool UpdateCompliance()`
+- Source: `include/rag/realtime_slo_tracker.h`:139
+- Brief: Update compliance check (call periodically).
+- Parameters: none
+- Return: true if state changed.
+- Details: true if state changed.
 
 ### themis::rag::ReplugRetriever
 
@@ -13028,6 +15839,166 @@ Status: active
 - Return: Return value.
 - Details: Create Retrieval Dominant. scorer Optional LLM scorer; nullptr uses heuristic. top_k Result list length. scorer Input parameter. top_k Input parameter. Return value. Calls: ReplugRetriever(), std::move().
 
+### themis::rag::RerankerBudgetGate
+
+#### `float ComputeQueryComplexityFactor(const std::string &query_text)`
+- Source: `include/rag/reranker_budget_gate.h`:133
+- Brief: n/a
+- Parameters:
+  - `query_text` (const std::string &): n/a
+
+#### `float ComputeResultUncertainty(const std::vector< Document > &results)`
+- Source: `include/rag/reranker_budget_gate.h`:134
+- Brief: n/a
+- Parameters:
+  - `results` (const std::vector< Document > &): n/a
+
+#### `bool ConsumeBudget(const std::string &tenant_id, float cost)`
+- Source: `include/rag/reranker_budget_gate.h`:106
+- Brief: Enforce budget ceiling: consume credits if reranking proceeds.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `cost` (float): Cost to charge (ms or credits).
+- Return: true if cost applied, false if budget exceeded.
+- Details: tenant_id Tenant identifier. cost Cost to charge (ms or credits). true if cost applied, false if budget exceeded. Checks if cost would exceed 90% ceiling Atomically deducts cost if under limit Returns false if deduction would violate ceiling
+
+#### `float EstimateModelLatency(uint32_t context_tokens)`
+- Source: `include/rag/reranker_budget_gate.h`:135
+- Brief: n/a
+- Parameters:
+  - `context_tokens` (uint32_t): n/a
+
+#### `RankingROI EstimateROI(const BudgetContext &context)`
+- Source: `include/rag/reranker_budget_gate.h`:88
+- Brief: Estimate ROI and decide whether to rerank.
+- Parameters:
+  - `context` (const BudgetContext &): Budget context with query and results.
+- Return: RankingROI with decision and rationale.
+- Details: context Budget context with query and results. RankingROI with decision and rationale. Analyzes query length and complexity Computes result uncertainty (variance in top-5 scores) Estimates quality gain based on uncertainty Estimates cost (model latency + token cost) Computes ROI = gain / cost Checks budget availability Respects hard caps (100ms, 10% reserve)
+
+#### `BudgetStatus GetTenantBudgetStatus(const std::string &tenant_id)`
+- Source: `include/rag/reranker_budget_gate.h`:94
+- Brief: Get tenant budget status.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+- Return: Budget usage information.
+- Details: tenant_id Tenant identifier. Budget usage information.
+
+#### `RerankerBudgetGate(float roi_threshold=0.1f, float max_cost_per_query=100.0f)`
+- Source: `include/rag/reranker_budget_gate.h`:69
+- Brief: Constructor.
+- Parameters:
+  - `roi_threshold` (float): ROI threshold for reranking decision (default 0.1).
+  - `max_cost_per_query` (float): Hard ceiling on single-query cost (default 100ms).
+- Details: roi_threshold ROI threshold for reranking decision (default 0.1). max_cost_per_query Hard ceiling on single-query cost (default 100ms).
+
+#### `void ResetTenantBudget(const std::string &tenant_id)`
+- Source: `include/rag/reranker_budget_gate.h`:117
+- Brief: Reset tenant daily budget (typically called at 00:00 UTC).
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+- Details: tenant_id Tenant identifier.
+
+#### `void SetROIThreshold(float threshold)`
+- Source: `include/rag/reranker_budget_gate.h`:122
+- Brief: Set ROI threshold.
+- Parameters:
+  - `threshold` (float): New threshold (higher = more selective).
+- Details: threshold New threshold (higher = more selective).
+
+#### `void SetTenantBudget(const std::string &tenant_id, float daily_budget)`
+- Source: `include/rag/reranker_budget_gate.h`:112
+- Brief: Set per-tenant budget.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `daily_budget` (float): Daily budget in credits or ms.
+- Details: tenant_id Tenant identifier. daily_budget Daily budget in credits or ms.
+
+#### `~RerankerBudgetGate()=default`
+- Source: `include/rag/reranker_budget_gate.h`:73
+- Brief: Destructor.
+- Parameters: none
+
+### themis::rag::RerankerCostAnalyzer
+
+#### `void AggregateHourly()`
+- Source: `include/rag/reranker_cost_analyzer.h`:168
+- Brief: n/a
+- Parameters: none
+
+#### `std::string ExportCostRecordsAsJSON(const std::string &tenant_id)`
+- Source: `include/rag/reranker_cost_analyzer.h`:153
+- Brief: Export all cost records for audit trail.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+- Return: JSON string with all records.
+- Details: tenant_id Tenant identifier. JSON string with all records.
+
+#### `std::map< std::string, float > GetCostComponentBreakdown(const std::string &tenant_id)`
+- Source: `include/rag/reranker_cost_analyzer.h`:146
+- Brief: Get hourly cost breakdown by component.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+- Return: Map: component_name → mean cost (tokens + latency).
+- Details: tenant_id Tenant identifier. Map: component_name → mean cost (tokens + latency). Tokens: token_count * $0.001 per 1000 tokens Latency: inference_time * $0.01 per ms Helpful for identifying cost drivers
+
+#### `std::optional< CostMetrics > GetCostMetrics(const std::string &tenant_id, const std::optional< std::chrono::system_clock::time_point > &since=std::nullopt)`
+- Source: `include/rag/reranker_cost_analyzer.h`:98
+- Brief: Get aggregated cost metrics for time window.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `since` (const std::optional< std::chrono::system_clock::time_point > &): Time window start (if nullopt, last 1 hour).
+- Return: CostMetrics with p50/p95/p99 and quality stats.
+- Details: tenant_id Tenant identifier. since Time window start (if nullopt, last 1 hour). CostMetrics with p50/p95/p99 and quality stats. Aggregates all records in window Computes percentile metrics (p50/p95/p99) Calculates beneficial rate Returns std::nullopt if no records in window
+
+#### `std::vector< CostMetrics > GetCostTrends(const std::string &tenant_id, uint32_t num_hours=24)`
+- Source: `include/rag/reranker_cost_analyzer.h`:124
+- Brief: Get cost trends over multiple periods.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `num_hours` (uint32_t): Number of hourly buckets to return (default 24 for daily view).
+- Return: Vector of CostMetrics sorted by time (oldest first).
+- Details: tenant_id Tenant identifier. num_hours Number of hourly buckets to return (default 24 for daily view). Vector of CostMetrics sorted by time (oldest first). Returns hourly-aggregated metrics Useful for dashboard trend visualization Shows cost improving/degrading over time
+
+#### `std::vector< TenantCostAllocation > GetTenantAllocations()`
+- Source: `include/rag/reranker_cost_analyzer.h`:112
+- Brief: Get tenant cost allocation and forecast.
+- Parameters: none
+- Return: Vector of TenantCostAllocation for all active tenants.
+- Details: Vector of TenantCostAllocation for all active tenants. Queries current consumption for today Computes trend line (linear regression on hourly data) Forecasts total consumption by midnight Flags as at_risk if forecast > 80% of budget
+
+#### `bool IsBeneficialRateAboveThreshold(const std::string &tenant_id, float threshold=0.75f)`
+- Source: `include/rag/reranker_cost_analyzer.h`:133
+- Brief: Beneficial rate alert: check if below threshold.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant identifier.
+  - `threshold` (float): Beneficial rate threshold (default 0.75 = 75%).
+- Return: true if beneficial rate is below threshold, indicating cost waste.
+- Details: tenant_id Tenant identifier. threshold Beneficial rate threshold (default 0.75 = 75%). true if beneficial rate is below threshold, indicating cost waste.
+
+#### `void RecordCostAndQuality(const CostRecord &record)`
+- Source: `include/rag/reranker_cost_analyzer.h`:85
+- Brief: Record cost and quality outcome for a reranking operation.
+- Parameters:
+  - `record` (const CostRecord &): Cost record with all metrics.
+- Details: record Cost record with all metrics. Stores record with timestamp Aggregates into hourly buckets Updates beneficial rate tracking Checks if tenant budget forecast indicates risk
+
+#### `RerankerCostAnalyzer()`
+- Source: `include/rag/reranker_cost_analyzer.h`:71
+- Brief: Constructor.
+- Parameters: none
+
+#### `void UpdateTenantForecast(const std::string &tenant_id)`
+- Source: `include/rag/reranker_cost_analyzer.h`:169
+- Brief: n/a
+- Parameters:
+  - `tenant_id` (const std::string &): n/a
+
+#### `~RerankerCostAnalyzer()=default`
+- Source: `include/rag/reranker_cost_analyzer.h`:74
+- Brief: Destructor.
+- Parameters: none
+
 ### themis::rag::RetrievalGuardrail
 
 #### `RetrievalGuardrail(const TensorRagCostModel &cost_model, const RetrievalGuardrailConfig &config={}) noexcept`
@@ -13046,6 +16017,132 @@ Status: active
   - `plan` (const FederatedQueryPlan &): Federated plan to evaluate.
 - Return: GuardrailDecision describing the allow/deny outcome.
 - Details: Steps: If the guardrail is disabled, return allow unconditionally. Derive effective cost: use plan.estimated_cost_ms when non-zero, otherwise call TensorRagCostModel::estimate() with default config adapted to plan.num_chunks. Select threshold: max_cross_dc_cost_ms for cross-DC plans, max_cost_ms otherwise. Deny with structured reason and THEMIS_WARN when cost > threshold. query The raw query string (UTF-8). plan Federated plan to evaluate. GuardrailDecision describing the allow/deny outcome.
+
+### themis::rag::RouterPolicyStore
+
+#### `std::map< QueryIntentClassifier::Intent, PolicySpec > GetAllPolicies()`
+- Source: `include/rag/router_policy_store.h`:155
+- Brief: Get all active policies.
+- Parameters: none
+- Return: Map of intent → current PolicySpec.
+- Details: Map of intent → current PolicySpec.
+
+#### `std::optional< PolicySpec > GetCurrentPolicy(QueryIntentClassifier::Intent intent)`
+- Source: `include/rag/router_policy_store.h`:76
+- Brief: Get the currently active policy for an intent.
+- Parameters:
+  - `intent` (QueryIntentClassifier::Intent): Intent category.
+- Return: Current PolicySpec if one is active; otherwise the default policy for the intent is returned when no persisted policy exists.
+- Details: intent Intent category. Current PolicySpec if one is active; otherwise the default policy for the intent is returned when no persisted policy exists.
+
+#### `std::vector< HistoryEntry > GetHistory(QueryIntentClassifier::Intent intent)`
+- Source: `include/rag/router_policy_store.h`:149
+- Brief: Get full version history for an intent.
+- Parameters:
+  - `intent` (QueryIntentClassifier::Intent): Intent category.
+- Return: Vector of HistoryEntry sorted by timestamp (oldest first). Each entry includes the decision label, metrics delta, and rollback reason persisted in RocksDB.
+- Details: intent Intent category. Vector of HistoryEntry sorted by timestamp (oldest first). Each entry includes the decision label, metrics delta, and rollback reason persisted in RocksDB.
+
+#### `std::optional< MetricsSnapshot > GetMetrics(QueryIntentClassifier::Intent intent, const std::optional< std::chrono::system_clock::time_point > &since_time=std::nullopt)`
+- Source: `include/rag/router_policy_store.h`:138
+- Brief: Get aggregated metrics for a policy and intent.
+- Parameters:
+  - `intent` (QueryIntentClassifier::Intent): Intent category.
+  - `since_time` (const std::optional< std::chrono::system_clock::time_point > &): Optional minimum time cutoff used to restrict the recent history window.
+- Return: MetricsSnapshot or std::nullopt if no metrics are present for the requested window.
+- Details: intent Intent category. since_time Optional minimum time cutoff used to restrict the recent history window. MetricsSnapshot or std::nullopt if no metrics are present for the requested window.
+
+#### `std::optional< PolicySpec > GetPolicyByVersion(QueryIntentClassifier::Intent intent, uint32_t version)`
+- Source: `include/rag/router_policy_store.h`:84
+- Brief: Get a specific policy version.
+- Parameters:
+  - `intent` (QueryIntentClassifier::Intent): Intent category.
+  - `version` (uint32_t): Policy version number to recover.
+- Return: PolicySpec or std::nullopt if the version is not present.
+- Details: intent Intent category. version Policy version number to recover. PolicySpec or std::nullopt if the version is not present.
+
+#### `bool IsHealthy() const`
+- Source: `include/rag/router_policy_store.h`:167
+- Brief: Health check: verify DB connectivity.
+- Parameters: none
+- Return: true if DB is accessible.
+- Details: true if DB is accessible.
+
+#### `bool Load()`
+- Source: `include/rag/router_policy_store.h`:162
+- Brief: Restore persisted state from RocksDB.
+- Parameters: none
+- Return: true when the store could reopen successfully or when no persisted state exists. The state is rehydrated from the on-disk keys used to store active policy versions, policy history, and metrics aggregates.
+- Details: true when the store could reopen successfully or when no persisted state exists. The state is rehydrated from the on-disk keys used to store active policy versions, policy history, and metrics aggregates.
+
+#### `std::string MakeHistoryKey(int64_t timestamp_us)`
+- Source: `include/rag/router_policy_store.h`:181
+- Brief: n/a
+- Parameters:
+  - `timestamp_us` (int64_t): n/a
+
+#### `std::string MakeMetricsKey(QueryIntentClassifier::Intent intent)`
+- Source: `include/rag/router_policy_store.h`:180
+- Brief: n/a
+- Parameters:
+  - `intent` (QueryIntentClassifier::Intent): n/a
+
+#### `std::string MakePolicyKey(QueryIntentClassifier::Intent intent, uint32_t version)`
+- Source: `include/rag/router_policy_store.h`:178
+- Brief: n/a
+- Parameters:
+  - `intent` (QueryIntentClassifier::Intent): n/a
+  - `version` (uint32_t): n/a
+
+#### `bool RecordMetrics(const std::string &decision_id, QueryIntentClassifier::Intent intent, float ndcg_at_10, float latency_ms, float cost_usd)`
+- Source: `include/rag/router_policy_store.h`:124
+- Brief: Record a query-level routing metric for a decision.
+- Parameters:
+  - `decision_id` (const std::string &): Unique routing decision ID used to correlate the record.
+  - `intent` (QueryIntentClassifier::Intent): Intent that was routed.
+  - `ndcg_at_10` (float): Observed nDCG@10 for the decision.
+  - `latency_ms` (float): Query latency in milliseconds.
+  - `cost_usd` (float): Query cost in USD.
+- Return: true when the point-in-time metric and aggregate update were both durably written; false on write failure or invalid inputs.
+- Details: decision_id Unique routing decision ID used to correlate the record. intent Intent that was routed. ndcg_at_10 Observed nDCG@10 for the decision. latency_ms Query latency in milliseconds. cost_usd Query cost in USD. true when the point-in-time metric and aggregate update were both durably written; false on write failure or invalid inputs. A persistent decision record is written under the intent-specific metrics namespace, and the active policy aggregate is updated in place.
+
+#### `bool RollbackPolicy(QueryIntentClassifier::Intent intent, uint32_t target_version)`
+- Source: `include/rag/router_policy_store.h`:110
+- Brief: Rollback policy to previous version.
+- Parameters:
+  - `intent` (QueryIntentClassifier::Intent): Intent to rollback.
+  - `target_version` (uint32_t): Version to restore to (must be < current).
+- Return: true if successful, false on error or version not found.
+- Details: intent Intent to rollback. target_version Version to restore to (must be < current). true if successful, false on error or version not found. Reads target_version from policy_history Sets as new "active_policy_version" Appends rollback entry to history
+
+#### `RouterPolicyStore(const std::string &db_path)`
+- Source: `include/rag/router_policy_store.h`:66
+- Brief: Constructor.
+- Parameters:
+  - `db_path` (const std::string &): Path to RocksDB directory. If empty, the store remains non-persistent and only keeps in-memory state for the current process lifetime.
+- Throws:
+  - std::runtime_error: if a non-empty database path cannot be opened.
+- Details: db_path Path to RocksDB directory. If empty, the store remains non-persistent and only keeps in-memory state for the current process lifetime. std::runtime_error if a non-empty database path cannot be opened.
+
+#### `bool UpdatePolicy(const PolicySpec &new_policy)`
+- Source: `include/rag/router_policy_store.h`:98
+- Brief: Create or update policy for intent (new version).
+- Parameters:
+  - `new_policy` (const PolicySpec &): Policy specification to persist.
+- Return: true if successful, false on write error.
+- Details: new_policy Policy specification to persist. true if successful, false on write error. Increments version number automatically Previous policy remains accessible via GetPolicyByVersion() Updates "active_policy_version" atomic record Appends to policy_history for audit trail
+
+#### `~RouterPolicyStore()`
+- Source: `include/rag/router_policy_store.h`:69
+- Brief: Destructor flushes any buffered state before closing RocksDB.
+- Parameters: none
+
+### themis::rag::RouterPolicyStoreTest
+
+#### `RouterPolicyStoreTest()`
+- Source: `tests/rag/test_router_policy_store.cpp`:35
+- Brief: n/a
+- Parameters: none
 
 ### themis::rag::SelfConsistencyEvaluator
 
@@ -13076,81 +16173,157 @@ Status: active
 ### themis::rag::SelfRAGController
 
 #### `SelfRAGController(SelfRAGConfig cfg={})`
-- Source: `include/rag/self_rag.h`:142
-- Brief: n/a
+- Source: `include/rag/self_rag.h`:194
+- Brief: Construct a Self-RAG controller with optional configuration.
 - Parameters:
-  - `cfg` (SelfRAGConfig): n/a
+  - `cfg` (SelfRAGConfig): Configuration struct with thresholds, round limits, and target document counts. If omitted, defaults are used (see SelfRAGConfig).
+- Details: cfg Configuration struct with thresholds, round limits, and target document counts. If omitted, defaults are used (see SelfRAGConfig). The controller is not thread-safe; each inference thread should own its own instance, or callers must serialize externally. setRetrievalCallback() must be called before runRefinementLoop(), or runRefinementLoop() will throw std::runtime_error.
 
 #### `const SelfRAGConfig & config() const noexcept`
-- Source: `include/rag/self_rag.h`:223
+- Source: `include/rag/self_rag.h`:379
 - Brief: Return the active configuration.
 - Parameters: none
+- Return: Const reference to the SelfRAGConfig struct passed at construction time. The configuration is immutable after construction and remains valid for the lifetime of the controller.
+- Details: Const reference to the SelfRAGConfig struct passed at construction time. The configuration is immutable after construction and remains valid for the lifetime of the controller.
 
 #### `std::vector< RatedDocument > criticDocuments(const std::string &query, const std::vector< SelfRAGDocument > &documents) const`
-- Source: `include/rag/self_rag.h`:196
+- Source: `include/rag/self_rag.h`:316
 - Brief: Grade a set of retrieved documents for the given query.
 - Parameters:
-  - `query` (const std::string &): The retrieval query.
-  - `documents` (const std::vector< SelfRAGDocument > &): Candidate passages.
-- Return: Vector of rated documents in the same order as documents.
-- Details: Applies the critic callback (or retrieval-score proxy) to each document and assigns a CriticVerdict. query The retrieval query. documents Candidate passages. Vector of rated documents in the same order as documents.
+  - `query` (const std::string &): The retrieval query (used to compute relevance scores).
+  - `documents` (const std::vector< SelfRAGDocument > &): Candidate passages to critic (may be empty; returns empty vector if so).
+- Return: Vector of RatedDocument entries with verdicts, in the same order as documents. Each entry contains the original document plus its verdict and continuous score.
+- Details: Applies the critic callback (or retrieval-score proxy heuristic) to each document and assigns a CriticVerdict (Relevant, Partial, or Irrelevant) based on the configured thresholds. Algorithm: For each document, compute a relevance score (via critic callback or heuristic). Assign verdict: if score >= relevant_threshold → Relevant; else if score >= partial_threshold → Partial; else → Irrelevant. Return a vector of RatedDocument in the same order as input documents. query The retrieval query (used to compute relevance scores). documents Candidate passages to critic (may be empty; returns empty vector if so). Vector of RatedDocument entries with verdicts, in the same order as documents. Each entry contains the original document plus its verdict and continuous score. The output vector preserves the order of input documents; no sorting or filtering occurs. Edge cases: Empty input → returns empty output (no error). Empty query string → critic still attempts to score (may result in low/zero scores). Missing critic callback → uses lexical overlap heuristic (see setCriticCallback()). criticDocuments()
 
 #### `std::vector< SelfRAGDocument > deduplicate(std::vector< SelfRAGDocument > candidates) const`
-- Source: `include/rag/self_rag.h`:236
+- Source: `include/rag/self_rag.h`:403
 - Brief: n/a
 - Parameters:
   - `candidates` (std::vector< SelfRAGDocument >): n/a
 
 #### `void reset()`
-- Source: `include/rag/self_rag.h`:226
-- Brief: Reset internal round state (for reuse across queries).
+- Source: `include/rag/self_rag.h`:393
+- Brief: Reset internal round state for reuse across queries.
 - Parameters: none
-- Details: Reset the modification detection flag. Calls: clear().
+- Details: Reset the modification detection flag. Clears the internal deduplication set (seen_ids_) and round counters, allowing the controller to process a new query as if it were freshly constructed. The configuration and callbacks remain unchanged. Call this between consecutive queries to ensure clean deduplication boundaries if you want to reuse a single controller instance. If you do not call reset() between queries, deduplication continues across queries (documents retrieved in prior queries are not retrieved again). Calls: clear().
 
 #### `SelfRAGResult runRefinementLoop(const std::string &query, double query_confidence=0.0)`
-- Source: `include/rag/self_rag.h`:215
+- Source: `include/rag/self_rag.h`:365
 - Brief: Run the full Self-RAG refinement loop for a query.
 - Parameters:
   - `query` (const std::string &): Input parameter.
   - `query_confidence` (double): Input parameter.
-- Return: SelfRAGResult with graded passages and per-round stats.
+- Return: SelfRAGResult with: retrieval_triggered: true if shouldRetrieve() returned true. relevant_docs, partial_docs: graded passages, deduplicated across rounds. round_stats: per-round metrics for diagnostics. total_rounds_used: number of rounds executed (1 to max_rounds).
 - Throws:
-  - std::runtime_error: if no retrieval callback has been set.
-- Details: Run Refinement Loop. Algorithm: Call shouldRetrieve(). If false, return early with empty result. Retrieve top_k documents via the retrieval callback. Critic all retrieved documents. If target_relevant_docs Relevant passages found → stop. Otherwise increment round counter and re-retrieve (up to max_rounds). query Natural-language query. query_confidence Confidence override passed to shouldRetrieve(). SelfRAGResult with graded passages and per-round stats. std::runtime_error if no retrieval callback has been set. query Input parameter. query_confidence Input parameter. Return value.
+  - std::runtime_error: if no retrieval callback has been set via setRetrievalCallback().
+- Details: Run Refinement Loop. Orchestrates the Self-RAG pipeline: retrieve-critic-refine loop that iteratively fetches and grades passages until sufficient [Relevant] documents are found or the maximum number of rounds is exhausted. Algorithm: Call shouldRetrieve(query, query_confidence). If false, return early with empty result. For each round (up to max_rounds): a. Retrieve top_k documents via the retrieval callback. b. Deduplicate: exclude documents already seen in prior rounds. c. Critic each document (assign Relevant / Partial / Irrelevant verdict). d. Collect statistics (retrieved count, verdict distribution). e. If collected >= target_relevant_docs [Relevant] docs → stop and return result. Return aggregated SelfRAGResult with all graded documents and per-round stats. query The natural-language query. query_confidence Confidence in the query (range [0, 1]); passed to shouldRetrieve(). Default 0.0 means "low confidence, always retrieve". SelfRAGResult with: retrieval_triggered: true if shouldRetrieve() returned true. relevant_docs, partial_docs: graded passages, deduplicated across rounds. round_stats: per-round metrics for diagnostics. total_rounds_used: number of rounds executed (1 to max_rounds). std::runtime_error if no retrieval callback has been set via setRetrievalCallback(). Thread-safety: This controller instance is not thread-safe. Callers must serialize concurrent calls to runRefinementLoop() or use separate controller instances. Deduplication state: Internal seen_ids_ persists across calls. To reset deduplication for a new query, call reset() before calling runRefinementLoop(). Edge cases: Retrieval callback returns empty → no documents graded, loop attempts next round (up to max_rounds). No [Relevant] documents found across all rounds → returns partial_docs and irrelevant (if critic was injected) or empty result (if using heuristic). query_confidence >= retrieval_confidence_threshold → skips retrieval, returns empty result (shouldRetrieve() returns false). shouldRetrieve() criticDocuments() reset() query Input parameter. query_confidence Input parameter. Return value.
 
 #### `void setCriticCallback(CriticCallback cb)`
-- Source: `include/rag/self_rag.h`:164
+- Source: `include/rag/self_rag.h`:251
 - Brief: Inject an optional critic scoring function.
 - Parameters:
   - `cb` (CriticCallback): Input parameter.
-- Details: Set Critic Callback. When not set the controller uses a blended retrieval-score/lexical overlap heuristic as proxy critic confidence. cb Critic function (see CriticCallback). cb Input parameter. Calls: std::move().
+- Details: Set Critic Callback. Sets the callback that rates the relevance of each retrieved document for the query. When not set, the controller uses a blended heuristic combining retrieval score and lexical query-document overlap to estimate relevance. cb Critic function (see CriticCallback). The callback receives the query string and a candidate document, and must return a score in [0, 1] where higher indicates more relevant. This callback is optional. If not set, a built-in lexical-overlap heuristic is used (65% weight on retrieval score, 35% weight on normalized query-document overlap). If set, the critic callback takes precedence over the lexical heuristic; the configuration thresholds (relevant_threshold, partial_threshold) are still applied to the critic's scores. The callback is copied and stored internally; the caller retains ownership of the original callback function. criticDocuments() cb Input parameter. Calls: std::move().
 
 #### `void setRetrievalCallback(RetrievalCallback cb)`
-- Source: `include/rag/self_rag.h`:155
+- Source: `include/rag/self_rag.h`:228
 - Brief: Inject the retrieval backend.
 - Parameters:
   - `cb` (RetrievalCallback): Input parameter.
-- Details: Set Retrieval Callback. Must be set before calling runRefinementLoop(). cb Retrieval function (see RetrievalCallback). cb Input parameter. Calls: std::move().
+- Details: Set Retrieval Callback. Sets the callback function that will be invoked to retrieve candidate passages for each round of the refinement loop. cb Retrieval function (see RetrievalCallback). The callback receives the query string and top_k count, and must return a vector of SelfRAGDocument instances. The vector may be empty if no passages match the query. This callback must be set before calling runRefinementLoop(), or runRefinementLoop() will throw std::runtime_error("Retrieval callback not set"). The callback is copied and stored internally; the caller retains ownership of the original callback function. The callback should be idempotent and thread-safe if the same controller instance is shared across threads (though this is not recommended). runRefinementLoop() cb Input parameter. Calls: std::move().
 
 #### `bool shouldRetrieve(const std::string &query, double query_confidence=0.0) const`
-- Source: `include/rag/self_rag.h`:183
+- Source: `include/rag/self_rag.h`:286
 - Brief: Decide whether retrieval is needed for the given query context.
 - Parameters:
-  - `query` (const std::string &): The natural-language query.
-  - `query_confidence` (double): Caller-supplied confidence in [0, 1]. When omitted the controller defaults to a low value (always retrieves).
-- Return: true if retrieval should be triggered.
-- Details: Returns true (retrieve) when the controller estimates that the query requires external evidence. The heuristic compares query_confidence against cfg_.retrieval_confidence_threshold. query The natural-language query. query_confidence Caller-supplied confidence in [0, 1]. When omitted the controller defaults to a low value (always retrieves). true if retrieval should be triggered.
+  - `query` (const std::string &): The natural-language query (used for observation only; not directly used in the decision logic).
+  - `query_confidence` (double): Caller-supplied confidence in [0, 1] that the query can be answered without external evidence. Default 0.0 means "assume low confidence; always retrieve".
+- Return: true if retrieval should be triggered; false if caller believes query can be answered without retrieval.
+- Details: Returns true (retrieve) when the controller estimates that the query requires external evidence. The heuristic compares query_confidence against cfg_.retrieval_confidence_threshold. Behavior: If query_confidence < retrieval_confidence_threshold → return true (retrieve) Otherwise → return false (do not retrieve) query The natural-language query (used for observation only; not directly used in the decision logic). query_confidence Caller-supplied confidence in [0, 1] that the query can be answered without external evidence. Default 0.0 means "assume low confidence; always retrieve". true if retrieval should be triggered; false if caller believes query can be answered without retrieval. This method does not access any internal state; it is a pure heuristic based on the provided confidence score. Edge cases: query_confidence == retrieval_confidence_threshold → returns false (does not retrieve). Negative query_confidence or out-of-range values: behavior is undefined; callers should ensure values are in [0, 1]. The query parameter is provided for future extension (e.g., LLM-based confidence estimation); it is not used in the default heuristic.
 
 #### `~SelfRAGController()`
-- Source: `include/rag/self_rag.h`:143
-- Brief: n/a
+- Source: `include/rag/self_rag.h`:202
+- Brief: Destructor.
 - Parameters: none
+- Details: Releases internal state and callbacks. After destruction, the controller must not be used.
 
 ### themis::rag::SentenceCitationMapping
 
 #### `bool has_citation() const`
 - Source: `include/rag/citation_highlighter.h`:60
 - Brief: True when at least one chunk exceeded the minimum similarity threshold.
+- Parameters: none
+
+### themis::rag::StalenessAwareRouter
+
+#### `StalenessMetadata GetStalenessMetadata()`
+- Source: `include/rag/staleness_aware_router.h`:88
+- Brief: Get staleness metadata for response.
+- Parameters: none
+- Return: Metadata to include in response envelope.
+- Details: Metadata to include in response envelope.
+
+#### `bool IsPrimaryCritical()`
+- Source: `include/rag/staleness_aware_router.h`:100
+- Brief: Check if primary is "critical" (>2x target).
+- Parameters: none
+- Return: true if primary should be avoided.
+- Details: true if primary should be avoided.
+
+#### `bool IsPrimaryDegraded()`
+- Source: `include/rag/staleness_aware_router.h`:96
+- Brief: Check if primary is "degraded" (1x-2x target).
+- Parameters: none
+- Return: true if staleness significant but not critical.
+- Details: true if staleness significant but not critical.
+
+#### `bool IsPrimaryHealthy()`
+- Source: `include/rag/staleness_aware_router.h`:92
+- Brief: Check if primary is "healthy" (below target).
+- Parameters: none
+- Return: true if all primaries within SLA.
+- Details: true if all primaries within SLA.
+
+#### `RoutingDecision Route(const std::string &query_text, const std::vector< std::string > &available_shards)`
+- Source: `include/rag/staleness_aware_router.h`:72
+- Brief: Route query based on freshness.
+- Parameters:
+  - `query_text` (const std::string &): User query (for logging).
+  - `available_shards` (const std::vector< std::string > &): Available primary shard IDs.
+- Return: Routing decision with staleness context.
+- Details: query_text User query (for logging). available_shards Available primary shard IDs. Routing decision with staleness context.
+
+#### `RoutingDecision RouteWithFallback(const std::string &query_text, const std::vector< std::string > &primary_shards, const std::vector< std::string > &fallback_shards)`
+- Source: `include/rag/staleness_aware_router.h`:81
+- Brief: Route with explicit replica list.
+- Parameters:
+  - `query_text` (const std::string &): User query.
+  - `primary_shards` (const std::vector< std::string > &): Primary replica IDs.
+  - `fallback_shards` (const std::vector< std::string > &): Fallback replica IDs (if primary too stale).
+- Return: Routing decision.
+- Details: query_text User query. primary_shards Primary replica IDs. fallback_shards Fallback replica IDs (if primary too stale). Routing decision.
+
+#### `void SetStalenessThresholds(uint64_t target_ms, uint64_t degraded_threshold_ms, uint64_t critical_threshold_ms)`
+- Source: `include/rag/staleness_aware_router.h`:106
+- Brief: Set staleness thresholds (default from monitor target).
+- Parameters:
+  - `target_ms` (uint64_t): Target staleness (ms).
+  - `degraded_threshold_ms` (uint64_t): Degraded threshold (ms).
+  - `critical_threshold_ms` (uint64_t): Critical threshold (ms).
+- Details: target_ms Target staleness (ms). degraded_threshold_ms Degraded threshold (ms). critical_threshold_ms Critical threshold (ms).
+
+#### `StalenessAwareRouter(std::shared_ptr< IngestionLatencyMonitor > monitor)`
+- Source: `include/rag/staleness_aware_router.h`:65
+- Brief: Constructor with monitor.
+- Parameters:
+  - `monitor` (std::shared_ptr< IngestionLatencyMonitor >): Shared latency monitor instance.
+- Details: monitor Shared latency monitor instance.
+
+### themis::rag::StalenessAwareRouterTest
+
+#### `void SetUp() override`
+- Source: `tests/rag/test_staleness_aware_router.cpp`:16
+- Brief: n/a
 - Parameters: none
 
 ### themis::rag::TARGRetrieval
@@ -13260,74 +16433,76 @@ Status: active
 ### themis::rag::TensorRAGPipeline
 
 #### `TensorRAGPipeline(TensorRAGPipelineConfig cfg={})`
-- Source: `include/rag/tensor_rag_pipeline.h`:302
+- Source: `include/rag/tensor_rag_pipeline.h`:315
 - Brief: Construct a pipeline with the given configuration.
 - Parameters:
   - `cfg` (TensorRAGPipelineConfig): Pipeline configuration.
 - Details: The FLARE and TARG sub-gates are initialised from cfg.flare_config and cfg.targ_config respectively. cfg Pipeline configuration.
 
 #### `const TensorRAGPipelineConfig & config() const noexcept`
-- Source: `include/rag/tensor_rag_pipeline.h`:431
+- Source: `include/rag/tensor_rag_pipeline.h`:448
 - Brief: Return the configuration this pipeline was constructed with.
 - Parameters: none
 
 #### `const FlareRetrieval & flare() const noexcept`
-- Source: `include/rag/tensor_rag_pipeline.h`:393
+- Source: `include/rag/tensor_rag_pipeline.h`:410
 - Brief: n/a
 - Parameters: none
 
 #### `FlareRetrieval & flare() noexcept`
-- Source: `include/rag/tensor_rag_pipeline.h`:392
+- Source: `include/rag/tensor_rag_pipeline.h`:409
 - Brief: Access the underlying FLARE gate for advanced inspection.
 - Parameters: none
 
 #### `void notifyRetrievalDone()`
-- Source: `include/rag/tensor_rag_pipeline.h`:377
+- Source: `include/rag/tensor_rag_pipeline.h`:394
 - Brief: Notify the pipeline that retrieval was successfully executed.
 - Parameters: none
 - Details: Notify Retrieval Done. Propagates notifyRetrievalExecuted() / notifyRetrievalDone() to both sub-gates and increments the combined retrieval counter. Call this immediately after completing the retrieval action (before regenerating the uncertain span).
 
 #### `void reset()`
-- Source: `include/rag/tensor_rag_pipeline.h`:385
+- Source: `include/rag/tensor_rag_pipeline.h`:402
 - Brief: Reset all session state in both sub-gates.
 - Parameters: none
 - Details: Reset the modification detection flag. Use between independent generation requests on the same pipeline instance. Does not alter the configuration.
 
 #### `void setEmbeddingQueryFn(EmbeddingQueryFn fn)`
-- Source: `include/rag/tensor_rag_pipeline.h`:344
+- Source: `include/rag/tensor_rag_pipeline.h`:361
 - Brief: Inject an embedding backend (thread-safe, process-global).
 - Parameters:
   - `fn` (EmbeddingQueryFn): Input parameter.
 - Details: static Once set, step() will call fn on the FLARE query string and store the result in RAGDecision::flare_query_embedding. Pass a null fn to revert to the no-embedding fallback. fn Embedding function, e.g. wrapping a quantised SBERT encoder. fn Input parameter. Calls: lk(), pipelineEmbedFnMutex(), pipelineEmbedFnStorage(), std::move().
 
 #### `void setFinalLayerOrchestrator(std::shared_ptr< llm::FinalLayerOrchestrator > final_layer_orchestrator)`
-- Source: `include/rag/tensor_rag_pipeline.h`:320
+- Source: `include/rag/tensor_rag_pipeline.h`:337
 - Brief: Attach the final LLM/LoRA orchestration layer.
 - Parameters:
   - `final_layer_orchestrator` (std::shared_ptr< llm::FinalLayerOrchestrator >): Input parameter.
 - Details: Set Final Layer Orchestrator. final_layer_orchestrator Input parameter. Calls: std::move().
 
 #### `void setGraphTruthValidator(std::shared_ptr< GraphTruthValidator > graph_truth_validator)`
-- Source: `include/rag/tensor_rag_pipeline.h`:315
+- Source: `include/rag/tensor_rag_pipeline.h`:332
 - Brief: Attach a GraphTruthValidator used after tensor mid-layer summarization.
 - Parameters:
   - `graph_truth_validator` (std::shared_ptr< GraphTruthValidator >): Input parameter.
 - Details: Set Graph Truth Validator. graph_truth_validator Input parameter. Calls: std::move().
 
 #### `void setTensorMidLayer(std::shared_ptr< tensor::TensorMidLayer > tensor_mid_layer)`
-- Source: `include/rag/tensor_rag_pipeline.h`:310
+- Source: `include/rag/tensor_rag_pipeline.h`:327
 - Brief: Attach a TensorMidLayer used for higher-layer retrieval summaries.
 - Parameters:
   - `tensor_mid_layer` (std::shared_ptr< tensor::TensorMidLayer >): Input parameter.
-- Details: Set Tensor Mid Layer. When set, step() derives a tensor-layer summary after FLARE/TARG triggers and exposes it through RAGDecision. tensor_mid_layer Input parameter. Calls: std::move().
+- Throws:
+  - std::invalid_argument: if attaching a mid-layer without both an authorized tenant and scope in the pipeline configuration.
+- Details: Set Tensor Mid Layer. When set, step() derives a tensor-layer summary after FLARE/TARG triggers and exposes it through RAGDecision. tensor_mid_layer Shared mid-layer, or null to detach it. std::invalid_argument if attaching a mid-layer without both an authorized tenant and scope in the pipeline configuration. The caller remains responsible for authorization. tensor_mid_layer Input parameter. Calls: std::move().
 
 #### `PipelineStats stats() const noexcept`
-- Source: `include/rag/tensor_rag_pipeline.h`:426
+- Source: `include/rag/tensor_rag_pipeline.h`:443
 - Brief: Return a snapshot of accumulated statistics.
 - Parameters: none
 
 #### `RAGDecision step(const std::string &token_text, float log_prob, const std::vector< float > &logits)`
-- Source: `include/rag/tensor_rag_pipeline.h`:364
+- Source: `include/rag/tensor_rag_pipeline.h`:381
 - Brief: Evaluate both gates for a newly emitted token.
 - Parameters:
   - `token_text` (const std::string &): Input parameter.
@@ -13337,19 +16512,19 @@ Status: active
 - Details: ============================================================================ step() — core per-token evaluation ============================================================================ Must be called once per generated token in the generation loop. Order of evaluation: TARG first (logit-gap), then FLARE (log-prob window update and decision). token_text Surface form of the emitted token. Used by FLARE's buildQuery() for the sliding window. log_prob Natural-log probability of this token: log(p(token)). Must be ≤ 0. Used by FLARE only. logits Raw (un-softmaxed) model logits over the vocabulary. Must have at least 2 elements. Used by TARG only. RAGDecision with combined gating result and per-gate details. token_text Input parameter. log_prob Input parameter. logits Input parameter. Return value.
 
 #### `const TARGRetrieval & targ() const noexcept`
-- Source: `include/rag/tensor_rag_pipeline.h`:399
+- Source: `include/rag/tensor_rag_pipeline.h`:416
 - Brief: n/a
 - Parameters: none
 
 #### `TARGRetrieval & targ() noexcept`
-- Source: `include/rag/tensor_rag_pipeline.h`:398
+- Source: `include/rag/tensor_rag_pipeline.h`:415
 - Brief: Access the underlying TARG gate for advanced inspection.
 - Parameters: none
 
 ### themis::rag::TensorRAGPipeline::PipelineStats
 
 #### `double anyTriggerRate() const noexcept`
-- Source: `include/rag/tensor_rag_pipeline.h`:414
+- Source: `include/rag/tensor_rag_pipeline.h`:431
 - Brief: Fraction of tokens that triggered at least one gate.
 - Parameters: none
 
@@ -13514,13 +16689,13 @@ Status: active
 ### themis::rag::WikiIndexStore::Impl
 
 #### `Impl(Config cfg)`
-- Source: `src/rag/wiki_index_store.cpp`:205
+- Source: `src/rag/wiki_index_store.cpp`:206
 - Brief: n/a
 - Parameters:
   - `cfg` (Config): n/a
 
 #### `void cacheInsert(const std::string &key, std::vector< float > emb)`
-- Source: `src/rag/wiki_index_store.cpp`:443
+- Source: `src/rag/wiki_index_store.cpp`:444
 - Brief: Cache Insert.
 - Parameters:
   - `key` (const std::string &): Input parameter.
@@ -13528,12 +16703,12 @@ Status: active
 - Details: key Input parameter. emb Input parameter. Calls: find(), end(), remove(), size(), erase(), back(), pop_back(), push_front().
 
 #### `float computeAvgDocLen() const`
-- Source: `src/rag/wiki_index_store.cpp`:252
+- Source: `src/rag/wiki_index_store.cpp`:253
 - Brief: n/a
 - Parameters: none
 
 #### `float cosineSim(const std::vector< float > &a, const std::vector< float > &b)`
-- Source: `src/rag/wiki_index_store.cpp`:292
+- Source: `src/rag/wiki_index_store.cpp`:293
 - Brief: Cosine Sim.
 - Parameters:
   - `a` (const std::vector< float > &): Input parameter.
@@ -13542,19 +16717,19 @@ Status: active
 - Details: a Input parameter. b Input parameter. Return value. Calls: size().
 
 #### `void rebuildIDF()`
-- Source: `src/rag/wiki_index_store.cpp`:211
+- Source: `src/rag/wiki_index_store.cpp`:212
 - Brief: Rebuild IDF.
 - Parameters: none
 - Details: Calls: tokenise(), size(), clear(), std::log().
 
 #### `void rebuildPositionalIndex()`
-- Source: `src/rag/wiki_index_store.cpp`:242
+- Source: `src/rag/wiki_index_store.cpp`:243
 - Brief: Rebuild Positional Index.
 - Parameters: none
 - Details: Calls: clear(), tokenise(), size(), push_back().
 
 #### `std::string sha256Hex(const std::string &input)`
-- Source: `src/rag/wiki_index_store.cpp`:421
+- Source: `src/rag/wiki_index_store.cpp`:422
 - Brief: Sha256 Hex.
 - Parameters:
   - `input` (const std::string &): Input parameter.
@@ -13562,7 +16737,7 @@ Status: active
 - Details: input Input parameter. Return value. Calls: EVP_Digest(), data(), size(), EVP_sha256(), std::string(), std::setfill(), std::setw(), str().
 
 #### `std::vector< float > unitNorm(const std::vector< float > &v)`
-- Source: `src/rag/wiki_index_store.cpp`:308
+- Source: `src/rag/wiki_index_store.cpp`:309
 - Brief: Unit Norm.
 - Parameters:
   - `v` (const std::vector< float > &): Input parameter.
@@ -13570,7 +16745,7 @@ Status: active
 - Details: v Input parameter. Return value. Calls: std::sqrt(), reserve(), size(), push_back().
 
 #### `~Impl()`
-- Source: `src/rag/wiki_index_store.cpp`:459
+- Source: `src/rag/wiki_index_store.cpp`:460
 - Brief: n/a
 - Parameters: none
 
@@ -15968,7 +19143,7 @@ Status: active
 ### themis::rag::judge::HTTPMetricsClient::Impl
 
 #### `Impl(const std::string &, const HTTPMetricsClientConfig &)`
-- Source: `src/rag/http_metrics_client.cpp`:53
+- Source: `src/rag/http_metrics_client.cpp`:54
 - Brief: Impl.
 - Parameters:
   - `<unnamed>` (const std::string &): n/a
@@ -18310,19 +21485,19 @@ Status: active
 ### themis::rag::knowledge_gap::KnowledgeGapDetector
 
 #### `KnowledgeGapDetector()`
-- Source: `include/rag/knowledge_gap_detector.h`:237
+- Source: `include/rag/knowledge_gap_detector.h`:242
 - Brief: Construct detector with default configuration.
 - Parameters: none
 
 #### `KnowledgeGapDetector(const KnowledgeGapConfig &config)`
-- Source: `include/rag/knowledge_gap_detector.h`:243
+- Source: `include/rag/knowledge_gap_detector.h`:248
 - Brief: Construct detector with custom configuration.
 - Parameters:
   - `config` (const KnowledgeGapConfig &): Detection configuration parameters
 - Details: config Detection configuration parameters
 
 #### `double calculateAverageSimilarity(const std::vector< RetrievedDocument > &docs)`
-- Source: `include/rag/knowledge_gap_detector.h`:404
+- Source: `include/rag/knowledge_gap_detector.h`:409
 - Brief: Calculate Average Similarity.
 - Parameters:
   - `docs` (const std::vector< RetrievedDocument > &): Input parameter.
@@ -18330,7 +21505,7 @@ Status: active
 - Details: docs Input parameter. Return value. Calls: empty(), std::accumulate(), begin(), end(), size(), std::clamp().
 
 #### `double calculateConfidenceScore(const std::vector< double > &token_probs)`
-- Source: `include/rag/knowledge_gap_detector.h`:421
+- Source: `include/rag/knowledge_gap_detector.h`:426
 - Brief: Calculate Confidence Score.
 - Parameters:
   - `token_probs` (const std::vector< double > &): Input parameter.
@@ -18338,7 +21513,7 @@ Status: active
 - Details: token_probs Input parameter. Return value. Calls: empty(), snapshotConfig(), removeOutlierTokens(), std::log(), std::exp(), size(), std::clamp().
 
 #### `double calculateConsistencyScore(const std::vector< std::string > &samples)`
-- Source: `include/rag/knowledge_gap_detector.h`:433
+- Source: `include/rag/knowledge_gap_detector.h`:438
 - Brief: Calculate Consistency Score.
 - Parameters:
   - `samples` (const std::vector< std::string > &): Input parameter.
@@ -18346,7 +21521,7 @@ Status: active
 - Details: samples Input parameter. Return value. Calls: size(), calculateSemanticSimilarity().
 
 #### `double calculateMovingAverage(const std::vector< double > &values, size_t window_size)`
-- Source: `include/rag/knowledge_gap_detector.h`:424
+- Source: `include/rag/knowledge_gap_detector.h`:429
 - Brief: Calculate Moving Average.
 - Parameters:
   - `values` (const std::vector< double > &): Input parameter.
@@ -18355,7 +21530,7 @@ Status: active
 - Details: values Input parameter. window_size Input parameter. Return value. Calls: empty(), size(), push_back(), std::accumulate(), begin(), end().
 
 #### `double calculatePerplexity(const std::vector< double > &token_probs)`
-- Source: `include/rag/knowledge_gap_detector.h`:417
+- Source: `include/rag/knowledge_gap_detector.h`:422
 - Brief: ============================================================================ Phase 2: Token Probability & Perplexity Methods ============================================================================
 - Parameters:
   - `token_probs` (const std::vector< double > &): Input parameter.
@@ -18363,7 +21538,7 @@ Status: active
 - Details: token_probs Input parameter. Return value. Calls: empty(), std::log(), std::exp().
 
 #### `double calculatePerspectiveDiversity(const std::vector< RetrievedDocument > &docs)`
-- Source: `include/rag/knowledge_gap_detector.h`:447
+- Source: `include/rag/knowledge_gap_detector.h`:452
 - Brief: Calculate Perspective Diversity.
 - Parameters:
   - `docs` (const std::vector< RetrievedDocument > &): Input parameter.
@@ -18371,7 +21546,7 @@ Status: active
 - Details: docs Input parameter. Return value. Calls: empty(), countEthicalPerspectives(), std::min(), std::transform(), begin(), end(), find(), size().
 
 #### `double calculateQueryCoverage(const std::string &query, const std::vector< RetrievedDocument > &docs)`
-- Source: `include/rag/knowledge_gap_detector.h`:405
+- Source: `include/rag/knowledge_gap_detector.h`:410
 - Brief: Calculate Query Coverage.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18380,7 +21555,7 @@ Status: active
 - Details: query Input parameter. docs Input parameter. Return value. Calls: empty(), calculateAverageSimilarity(), std::exp(), size(), length(), std::min().
 
 #### `double calculateSemanticSimilarity(const std::string &text1, const std::string &text2)`
-- Source: `include/rag/knowledge_gap_detector.h`:432
+- Source: `include/rag/knowledge_gap_detector.h`:437
 - Brief: Calculate Semantic Similarity.
 - Parameters:
   - `text1` (const std::string &): Input parameter.
@@ -18389,7 +21564,7 @@ Status: active
 - Details: text1 Input parameter. text2 Input parameter. Return value. Calls: empty(), std::isalnum(), std::tolower(), length(), insert(), clear(), extractWords(), count().
 
 #### `double calculateSlidingWindowPerplexity(const std::vector< double > &token_probs, size_t window_size)`
-- Source: `include/rag/knowledge_gap_detector.h`:418
+- Source: `include/rag/knowledge_gap_detector.h`:423
 - Brief: Calculate Sliding Window Perplexity.
 - Parameters:
   - `token_probs` (const std::vector< double > &): Input parameter.
@@ -18398,7 +21573,7 @@ Status: active
 - Details: token_probs Input parameter. window_size Input parameter. Return value. Calls: empty(), size(), window(), begin(), calculatePerplexity(), std::max().
 
 #### `bool checkSelfConsistency(const std::string &query, const std::vector< RetrievedDocument > &docs)`
-- Source: `include/rag/knowledge_gap_detector.h`:427
+- Source: `include/rag/knowledge_gap_detector.h`:432
 - Brief: Check Self Consistency.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18407,7 +21582,7 @@ Status: active
 - Details: query Input parameter. docs Input parameter. True when the operation succeeds. Calls: snapshotConfig(), generateMultipleSamples(), size(), calculateConsistencyScore(), THEMIS_DEBUG(), detectContradiction().
 
 #### `int countEthicalPerspectives(const std::vector< RetrievedDocument > &docs)`
-- Source: `include/rag/knowledge_gap_detector.h`:446
+- Source: `include/rag/knowledge_gap_detector.h`:451
 - Brief: Count Ethical Perspectives.
 - Parameters:
   - `docs` (const std::vector< RetrievedDocument > &): Input parameter.
@@ -18415,7 +21590,7 @@ Status: active
 - Details: docs Input parameter. Return value. Calls: std::transform(), begin(), end(), find(), std::isalnum(), length(), insert(), size().
 
 #### `bool detectContradiction(const std::string &text1, const std::string &text2)`
-- Source: `include/rag/knowledge_gap_detector.h`:434
+- Source: `include/rag/knowledge_gap_detector.h`:439
 - Brief: Detect Contradiction.
 - Parameters:
   - `text1` (const std::string &): Input parameter.
@@ -18424,7 +21599,7 @@ Status: active
 - Details: text1 Input parameter. text2 Input parameter. True when the operation succeeds. Calls: calculateSemanticSimilarity(), std::transform(), begin(), end(), std::tolower(), find(), hasNegation().
 
 #### `DetectionResult detectDuringGeneration(const std::string &query, const std::vector< RetrievedDocument > &documents, const GenerationContext &context)`
-- Source: `include/rag/knowledge_gap_detector.h`:268
+- Source: `include/rag/knowledge_gap_detector.h`:273
 - Brief: Detect knowledge gap during generation.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18434,7 +21609,7 @@ Status: active
 - Details: Detect During Generation. query User query string documents Retrieved documents context Generation context with probabilities Detection result with recommendations query Input parameter. documents Input parameter. context Input parameter. Return value. Calls: THEMIS_DEBUG(), snapshotConfig(), size(), calculateAverageSimilarity(), empty(), calculateConfidenceScore(), std::to_string(), calculateSlidingWindowPerplexity().
 
 #### `DetectionResult detectEthicalPerspectiveGap(const std::string &query, const std::vector< RetrievedDocument > &documents)`
-- Source: `include/rag/knowledge_gap_detector.h`:394
+- Source: `include/rag/knowledge_gap_detector.h`:399
 - Brief: Detect ethical perspective gap.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18443,7 +21618,7 @@ Status: active
 - Details: Detect Ethical Perspective Gap. query User query string documents Retrieved documents Detection result for ethical perspective gap query Input parameter. documents Input parameter. Return value. Calls: THEMIS_DEBUG(), snapshotConfig(), size(), calculateAverageSimilarity(), isEthicalQuery(), countEthicalPerspectives(), calculatePerspectiveDiversity(), str().
 
 #### `DetectionResult detectGap(const std::string &query, const std::vector< RetrievedDocument > &documents, const std::string &generated_answer)`
-- Source: `include/rag/knowledge_gap_detector.h`:294
+- Source: `include/rag/knowledge_gap_detector.h`:299
 - Brief: Comprehensive detection (all levels).
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18453,7 +21628,7 @@ Status: active
 - Details: Detect Gap. query User query string documents Retrieved documents generated_answer The generated answer Combined detection result query Input parameter. documents Input parameter. generated_answer Input parameter. Return value. Implements detectGap without additional internal calls.
 
 #### `DetectionResult detectGap(const std::string &query, const std::vector< RetrievedDocument > &documents, const std::string &generated_answer, const GenerationContext &context)`
-- Source: `include/rag/knowledge_gap_detector.h`:307
+- Source: `include/rag/knowledge_gap_detector.h`:312
 - Brief: Comprehensive detection (all levels).
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18464,7 +21639,7 @@ Status: active
 - Details: Detect Gap. query User query string documents Retrieved documents generated_answer The generated answer context Optional generation context Combined detection result query Input parameter. documents Input parameter. generated_answer Input parameter. context Input parameter. Return value. Calls: snapshotConfig(), snapshotGapCallback(), detectEthicalPerspectiveGap(), gap_callback(), detectPreGeneration(), detectDuringGeneration(), empty(), detectPostGeneration().
 
 #### `bool detectPerplexityAnomaly(double perplexity, double threshold)`
-- Source: `include/rag/knowledge_gap_detector.h`:420
+- Source: `include/rag/knowledge_gap_detector.h`:425
 - Brief: Detect Perplexity Anomaly.
 - Parameters:
   - `perplexity` (double): Input parameter.
@@ -18473,7 +21648,7 @@ Status: active
 - Details: perplexity Input parameter. threshold Input parameter. True when the operation succeeds. Implements detectPerplexityAnomaly without additional internal calls.
 
 #### `DetectionResult detectPostGeneration(const std::string &query, const std::vector< RetrievedDocument > &documents, const std::string &generated_answer)`
-- Source: `include/rag/knowledge_gap_detector.h`:281
+- Source: `include/rag/knowledge_gap_detector.h`:286
 - Brief: Detect knowledge gap after generation.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18483,7 +21658,7 @@ Status: active
 - Details: Detect Post Generation. query User query string documents Retrieved documents generated_answer The generated answer Detection result with recommendations query Input parameter. documents Input parameter. generated_answer Input parameter. Return value. Calls: THEMIS_DEBUG(), snapshotConfig(), size(), calculateAverageSimilarity(), extractClaims(), verifyClaim(), checkSelfConsistency().
 
 #### `DetectionResult detectPreGeneration(const std::string &query, const std::vector< RetrievedDocument > &documents)`
-- Source: `include/rag/knowledge_gap_detector.h`:256
+- Source: `include/rag/knowledge_gap_detector.h`:261
 - Brief: Detect knowledge gap before generation.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18492,7 +21667,7 @@ Status: active
 - Details: Detect Pre Generation. query User query string documents Retrieved documents Detection result with recommendations query Input parameter. documents Input parameter. Return value. Calls: THEMIS_DEBUG(), snapshotConfig(), size(), std::to_string(), find(), end(), empty(), length().
 
 #### `DetectionResult detectWithActiveRetrieval(const std::string &query, std::vector< RetrievedDocument > &initial_documents, const std::string &tenant_id={})`
-- Source: `include/rag/knowledge_gap_detector.h`:324
+- Source: `include/rag/knowledge_gap_detector.h`:329
 - Brief: FLARE-style forward-looking active retrieval.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18502,7 +21677,7 @@ Status: active
 - Details: Detect With Active Retrieval. query User query string initial_documents Initial retrieved documents tenant_id Optional tenant scope for FLARE re-retrieval. Detection result after iterative retrieval Generates answer sentence-by-sentence, monitoring confidence and dynamically retrieving more documents when confidence drops. query Input parameter. initial_documents Input/output parameter. tenant_id Identifier of the tenant. Return value. Calls: snapshotConfig(), detectPreGeneration(), THEMIS_DEBUG(), size(), calculateQueryCoverage(), calculateAverageSimilarity(), std::to_string(), findMissingAspects().
 
 #### `std::vector< std::string > extractClaims(const std::string &answer)`
-- Source: `include/rag/knowledge_gap_detector.h`:412
+- Source: `include/rag/knowledge_gap_detector.h`:417
 - Brief: Extract Claims.
 - Parameters:
   - `answer` (const std::string &): Input parameter.
@@ -18510,7 +21685,7 @@ Status: active
 - Details: answer Input parameter. Return value. Calls: empty(), length(), std::isspace(), find_first_not_of(), find_last_not_of(), substr(), push_back(), clear().
 
 #### `std::vector< std::string > extractQueryAspects(const std::string &query)`
-- Source: `include/rag/knowledge_gap_detector.h`:407
+- Source: `include/rag/knowledge_gap_detector.h`:412
 - Brief: Extract Query Aspects.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18518,7 +21693,7 @@ Status: active
 - Details: query Input parameter. Return value. Calls: empty(), std::isalnum(), length(), push_back(), clear(), std::sort(), begin(), end().
 
 #### `std::vector< std::string > findMissingAspects(const std::string &query, const std::vector< RetrievedDocument > &docs)`
-- Source: `include/rag/knowledge_gap_detector.h`:408
+- Source: `include/rag/knowledge_gap_detector.h`:413
 - Brief: Find Missing Aspects.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18527,7 +21702,7 @@ Status: active
 - Details: query Input parameter. docs Input parameter. Return value. Calls: extractQueryAspects(), empty(), std::transform(), begin(), end(), std::tolower(), find(), push_back().
 
 #### `std::vector< std::string > generateMultipleSamples(const std::string &query, const std::vector< RetrievedDocument > &docs, size_t num_samples)`
-- Source: `include/rag/knowledge_gap_detector.h`:429
+- Source: `include/rag/knowledge_gap_detector.h`:434
 - Brief: ============================================================================ Phase 2: Self-Consistency Check Methods ============================================================================
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18537,14 +21712,14 @@ Status: active
 - Details: query Input parameter. docs Input parameter. num_samples Input parameter. Return value. Calls: snapshotLlmSampleFn(), llm_sample_fn(), empty(), size(), std::isspace(), find_first_not_of(), push_back(), substr().
 
 #### `KnowledgeGapConfig getConfig() const`
-- Source: `include/rag/knowledge_gap_detector.h`:340
+- Source: `include/rag/knowledge_gap_detector.h`:345
 - Brief: Get current configuration.
 - Parameters: none
 - Return: Current configuration
 - Details: Current configuration
 
 #### `bool isEthicalQuery(const std::string &query)`
-- Source: `include/rag/knowledge_gap_detector.h`:445
+- Source: `include/rag/knowledge_gap_detector.h`:450
 - Brief: Is Ethical Query.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18552,7 +21727,7 @@ Status: active
 - Details: query Input parameter. True when the operation succeeds. Calls: snapshotConfig(), std::transform(), begin(), end(), stream(), empty(), back(), pop_back().
 
 #### `double monitorSentenceConfidence(const std::string &sentence, const std::vector< RetrievedDocument > &docs)`
-- Source: `include/rag/knowledge_gap_detector.h`:438
+- Source: `include/rag/knowledge_gap_detector.h`:443
 - Brief: Monitor Sentence Confidence.
 - Parameters:
   - `sentence` (const std::string &): Input parameter.
@@ -18561,7 +21736,7 @@ Status: active
 - Details: sentence Input parameter. docs Input parameter. Return value. Calls: empty(), std::isalnum(), std::tolower(), length(), push_back(), clear(), term_set(), begin().
 
 #### `std::vector< RetrievedDocument > performDynamicRetrieval(const std::string &query, const std::string &tenant_id={})`
-- Source: `include/rag/knowledge_gap_detector.h`:442
+- Source: `include/rag/knowledge_gap_detector.h`:447
 - Brief: Perform Dynamic Retrieval.
 - Parameters:
   - `query` (const std::string &): Input parameter.
@@ -18570,7 +21745,7 @@ Status: active
 - Details: query Input parameter. tenant_id Identifier of the tenant. Return value. Calls: THEMIS_DEBUG(), snapshotRetrievalCallback(), snapshotConfig(), std::max(), empty(), THEMIS_WARN(), retrieval_fn(), what().
 
 #### `std::string reformulateQuery(const std::string &original_query, const std::string &missing_info)`
-- Source: `include/rag/knowledge_gap_detector.h`:440
+- Source: `include/rag/knowledge_gap_detector.h`:445
 - Brief: Reformulate Query.
 - Parameters:
   - `original_query` (const std::string &): Input parameter.
@@ -18579,7 +21754,7 @@ Status: active
 - Details: original_query Input parameter. missing_info Input parameter. Return value. Calls: empty().
 
 #### `std::vector< double > removeOutlierTokens(const std::vector< double > &token_probs, double zscore_threshold)`
-- Source: `include/rag/knowledge_gap_detector.h`:422
+- Source: `include/rag/knowledge_gap_detector.h`:427
 - Brief: Remove Outlier Tokens.
 - Parameters:
   - `token_probs` (const std::vector< double > &): Input parameter.
@@ -18588,42 +21763,42 @@ Status: active
 - Details: token_probs Input parameter. zscore_threshold Input parameter. Return value. Calls: size(), std::accumulate(), begin(), end(), std::sqrt(), std::abs(), push_back().
 
 #### `void setClaimVerificationFn(ClaimVerificationFn fn)`
-- Source: `include/rag/knowledge_gap_detector.h`:386
+- Source: `include/rag/knowledge_gap_detector.h`:391
 - Brief: Inject a runtime claim verifier for C1 groundedness checks.
 - Parameters:
   - `fn` (ClaimVerificationFn): Input parameter.
 - Details: Set Claim Verification Fn. When set, claim verification in detectPostGeneration() delegates to this function. Pass an empty function to restore the built-in heuristic path. fn ClaimVerificationFn — receives (claim, docs) and returns verified/not verified. fn Input parameter. Calls: std::move().
 
 #### `void setConfig(const KnowledgeGapConfig &config)`
-- Source: `include/rag/knowledge_gap_detector.h`:334
+- Source: `include/rag/knowledge_gap_detector.h`:339
 - Brief: Update configuration.
 - Parameters:
   - `config` (const KnowledgeGapConfig &): Input parameter.
 - Details: Set Config. config New configuration config Input parameter. Implements setConfig without additional internal calls.
 
 #### `void setGapDetectionCallback(std::function< void(const DetectionResult &)> callback)`
-- Source: `include/rag/knowledge_gap_detector.h`:346
+- Source: `include/rag/knowledge_gap_detector.h`:351
 - Brief: Set callback for when gaps are detected.
 - Parameters:
   - `callback` (std::function< void(const DetectionResult &)>): Function to call on gap detection
 - Details: callback Function to call on gap detection
 
 #### `void setLlmSampleFn(LlmSampleFn fn)`
-- Source: `include/rag/knowledge_gap_detector.h`:376
+- Source: `include/rag/knowledge_gap_detector.h`:381
 - Brief: Inject an LLM-based sample generator for the self-consistency check.
 - Parameters:
   - `fn` (LlmSampleFn): Input parameter.
 - Details: Set Llm Sample Fn. When set, checkSelfConsistency() calls this function to obtain answer candidates instead of cycling document sentences. Pass an empty (default-constructed) function to revert to the heuristic path. fn LlmSampleFn — receives (query, num_samples) and returns candidates. fn Input parameter. Calls: std::move().
 
 #### `void setRetrievalCallback(RetrievalCallback fn)`
-- Source: `include/rag/knowledge_gap_detector.h`:365
+- Source: `include/rag/knowledge_gap_detector.h`:370
 - Brief: Set the retrieval callback used by the FLARE active-retrieval loop.
 - Parameters:
   - `fn` (RetrievalCallback): Input parameter.
 - Details: Set Retrieval Callback. When set, detectWithActiveRetrieval() calls this function each time the current document set does not provide sufficient coverage and a reformulated sub-query is available. The callback must be thread-safe with respect to the surrounding context but does not need to be re-entrant. Passing a default-constructed (empty) function disables dynamic retrieval; the FLARE loop will then exit after the initial document set check without attempting further searches. fn RetrievalCallback — receives (query, k) and returns documents. fn Input parameter. Calls: std::move().
 
 #### `std::vector< std::string > splitIntoSentences(const std::string &text)`
-- Source: `include/rag/knowledge_gap_detector.h`:437
+- Source: `include/rag/knowledge_gap_detector.h`:442
 - Brief: ============================================================================ Phase 2: FLARE Active Retrieval Methods ============================================================================
 - Parameters:
   - `text` (const std::string &): Input parameter.
@@ -18631,7 +21806,7 @@ Status: active
 - Details: text Input parameter. Return value. Calls: empty(), length(), std::isspace(), find_first_not_of(), substr(), push_back(), clear().
 
 #### `bool verifyClaim(const std::string &claim, const std::vector< RetrievedDocument > &docs)`
-- Source: `include/rag/knowledge_gap_detector.h`:413
+- Source: `include/rag/knowledge_gap_detector.h`:418
 - Brief: Verify Claim.
 - Parameters:
   - `claim` (const std::string &): Input parameter.
@@ -18640,7 +21815,7 @@ Status: active
 - Details: claim Input parameter. docs Input parameter. True when the operation succeeds. Calls: snapshotClaimVerificationFn(), claim_verification_fn(), THEMIS_WARN(), what(), empty(), std::isalnum(), std::tolower(), length().
 
 #### `~KnowledgeGapDetector()`
-- Source: `include/rag/knowledge_gap_detector.h`:248
+- Source: `include/rag/knowledge_gap_detector.h`:253
 - Brief: Destructor.
 - Parameters: none
 
@@ -18708,7 +21883,7 @@ Status: active
 ### themis::rag::knowledge_gap::KnowledgeGapDetectorFactory
 
 #### `std::unique_ptr< KnowledgeGapDetector > create(const KnowledgeGapConfig &config)`
-- Source: `include/rag/knowledge_gap_detector.h`:473
+- Source: `include/rag/knowledge_gap_detector.h`:478
 - Brief: Create a custom configured detector.
 - Parameters:
   - `config` (const KnowledgeGapConfig &): Input parameter.
@@ -18716,35 +21891,35 @@ Status: active
 - Details: Create. config Input parameter. Return value. Implements create without additional internal calls.
 
 #### `std::unique_ptr< KnowledgeGapDetector > createBalanced()`
-- Source: `include/rag/knowledge_gap_detector.h`:463
+- Source: `include/rag/knowledge_gap_detector.h`:468
 - Brief: Create a balanced detector (pre + during generation).
 - Parameters: none
 - Return: Return value.
 - Details: Create Balanced. Return value. Implements createBalanced without additional internal calls.
 
 #### `std::unique_ptr< KnowledgeGapDetector > createFast()`
-- Source: `include/rag/knowledge_gap_detector.h`:458
+- Source: `include/rag/knowledge_gap_detector.h`:463
 - Brief: Create a fast detector (pre-generation only).
 - Parameters: none
 - Return: Return value.
 - Details: Create Fast. Return value. Implements createFast without additional internal calls.
 
 #### `std::unique_ptr< KnowledgeGapDetector > createLegacy()`
-- Source: `include/rag/knowledge_gap_detector.h`:490
+- Source: `include/rag/knowledge_gap_detector.h`:495
 - Brief: Create a legacy-compatible detector with FLARE disabled.
 - Parameters: none
 - Return: Return value.
 - Details: Create Legacy. Provides backward compatibility with v1.3.x behaviour where FLARE was disabled. Use this factory when migrating from v1.3 or when FLARE must be explicitly opted out. Return value. Calls: THEMIS_DEBUG().
 
 #### `std::unique_ptr< KnowledgeGapDetector > createProductionReady()`
-- Source: `include/rag/knowledge_gap_detector.h`:481
+- Source: `include/rag/knowledge_gap_detector.h`:486
 - Brief: Create a production-ready detector with FLARE enabled (v1.4.0+).
 - Parameters: none
 - Return: Return value.
 - Details: Create Production Ready. FLARE (Feedback Loop Active Retrieval) with Token Perplexity Threshold gating is enabled by default. Use this factory for new deployments. Return value. Calls: THEMIS_DEBUG().
 
 #### `std::unique_ptr< KnowledgeGapDetector > createThorough()`
-- Source: `include/rag/knowledge_gap_detector.h`:468
+- Source: `include/rag/knowledge_gap_detector.h`:473
 - Brief: Create a thorough detector (all detection levels).
 - Parameters: none
 - Return: Return value.
@@ -19291,6 +22466,432 @@ Status: active
 - Brief: n/a
 - Parameters: none
 
+### themis::rag::lifecycle
+
+#### `std::string PhaseToString(CanaryPhase phase)`
+- Source: `src/rag/model_promoter.cpp`:20
+- Brief: Convert CanaryPhase to string.
+- Parameters:
+  - `phase` (CanaryPhase): n/a
+
+#### `std::string StatusToString(ModelStatus status)`
+- Source: `src/rag/model_registry.cpp`:74
+- Brief: Convert ModelStatus to string representation.
+- Parameters:
+  - `status` (ModelStatus): n/a
+
+#### `std::optional< ModelStatus > StringToStatus(const std::string &status_str)`
+- Source: `src/rag/model_registry.cpp`:92
+- Brief: Parse string to ModelStatus.
+- Parameters:
+  - `status_str` (const std::string &): n/a
+
+#### `std::string TriggerToString(RetariningTrigger trigger)`
+- Source: `src/rag/retraining_scheduler.cpp`:19
+- Brief: Convert RetariningTrigger to string.
+- Parameters:
+  - `trigger` (RetariningTrigger): n/a
+
+### themis::rag::lifecycle::ModelEvaluator
+
+#### `EvaluationDecision Evaluate(uint32_t candidate_version, const std::string &baseline_metrics_json, const std::string &baseline_cost_json)`
+- Source: `include/rag/model_evaluator.h`:85
+- Brief: Evaluate a candidate model against baseline.
+- Parameters:
+  - `candidate_version` (uint32_t): Version of model to evaluate
+  - `baseline_metrics_json` (const std::string &): Quality metrics JSON for baseline (e.g., {"ndcg@10": 0.75, ...})
+  - `baseline_cost_json` (const std::string &): Cost metrics JSON for baseline (e.g., {"latency_ms": 42.5, ...})
+- Return: Evaluation decision with per-metric results
+- Details: Compares the candidate model (identified by version) against the currently deployed baseline model using metrics from Phase 9 and cost stats from Phase 10. candidate_version Version of model to evaluate baseline_metrics_json Quality metrics JSON for baseline (e.g., {"ndcg@10": 0.75, ...}) baseline_cost_json Cost metrics JSON for baseline (e.g., {"latency_ms": 42.5, ...}) Evaluation decision with per-metric results
+
+#### `EvaluationDecision EvaluateVsDeployed(uint32_t candidate_version)`
+- Source: `include/rag/model_evaluator.h`:98
+- Brief: Evaluate using currently deployed model as baseline.
+- Parameters:
+  - `candidate_version` (uint32_t): Version of model to evaluate
+- Return: Evaluation decision, or decision.approved=false if no deployed baseline exists
+- Details: Convenience method that retrieves deployed model from registry and uses its metrics as baseline for comparison. candidate_version Version of model to evaluate Evaluation decision, or decision.approved=false if no deployed baseline exists
+
+#### `double GetMinImprovementThreshold() const`
+- Source: `include/rag/model_evaluator.h`:114
+- Brief: Get minimum improvement threshold.
+- Parameters: none
+- Return: Minimum required improvement ratio for model promotion.
+- Details: Minimum required improvement ratio for model promotion.
+
+#### `ModelEvaluator(ModelRegistry &model_registry, double min_improvement_threshold=0.02, bool enable_statistical_tests=true, double cost_weight=0.3)`
+- Source: `include/rag/model_evaluator.h`:69
+- Brief: Constructor.
+- Parameters:
+  - `model_registry` (ModelRegistry &): Reference to model lifecycle manager
+  - `min_improvement_threshold` (double): Minimum improvement % required (e.g., 0.02 for 2%)
+  - `enable_statistical_tests` (bool): true to run t-test/KS-test on metrics
+  - `cost_weight` (double): Weight of cost metrics vs quality metrics (0.0-1.0)
+- Details: model_registry Reference to model lifecycle manager min_improvement_threshold Minimum improvement % required (e.g., 0.02 for 2%) enable_statistical_tests true to run t-test/KS-test on metrics cost_weight Weight of cost metrics vs quality metrics (0.0-1.0)
+
+#### `void SetCostWeight(double weight)`
+- Source: `include/rag/model_evaluator.h`:124
+- Brief: Set cost weight in overall score calculation.
+- Parameters:
+  - `weight` (double): Cost weight 0.0-1.0 (default 0.3, quality-focused)
+- Details: Controls balance between cost optimization and quality optimization. Higher weight (closer to 1.0) prioritizes cost improvements. weight Cost weight 0.0-1.0 (default 0.3, quality-focused)
+
+#### `void SetMinImprovementThreshold(double threshold)`
+- Source: `include/rag/model_evaluator.h`:108
+- Brief: Update minimum improvement threshold.
+- Parameters:
+  - `threshold` (double): New minimum improvement as fraction (e.g., 0.05 for 5%)
+- Details: Changes the threshold for what counts as a successful improvement. Applied to new evaluations only; existing evaluations unaffected. threshold New minimum improvement as fraction (e.g., 0.05 for 5%)
+
+#### `~ModelEvaluator()`
+- Source: `include/rag/model_evaluator.h`:71
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::lifecycle::ModelEvaluator::Impl
+
+#### `double ComputePValue(double baseline, double candidate, int sample_count=30)`
+- Source: `src/rag/model_evaluator.cpp`:38
+- Brief: n/a
+- Parameters:
+  - `baseline` (double): n/a
+  - `candidate` (double): n/a
+  - `sample_count` (int): n/a
+
+#### `uint64_t GetCurrentTimestampUs() const`
+- Source: `src/rag/model_evaluator.cpp`:30
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::lifecycle::ModelPromoter
+
+#### `bool AdvancePhase()`
+- Source: `include/rag/model_promoter.h`:122
+- Brief: Advance to next canary phase.
+- Parameters: none
+- Return: true if advanced to next phase, false if already fully deployed
+- Details: Manually triggers progression to next phase (e.g., shadow→5→10%). Called automatically on schedule, but can be forced for manual control. true if advanced to next phase, false if already fully deployed
+
+#### `bool FinalizeDeployment()`
+- Source: `include/rag/model_promoter.h`:183
+- Brief: Finalize canary and promote to deployed.
+- Parameters: none
+- Return: true if promotion succeeded, false if validation failed
+- Details: Called after successful progression through all canary phases. Updates model registry to mark new model as deployed and archives old one. true if promotion succeeded, false if validation failed
+
+#### `uint64_t GetCanaryStartTimeUs() const`
+- Source: `include/rag/model_promoter.h`:173
+- Brief: Get canary deployment start time (microseconds since epoch).
+- Parameters: none
+- Return: 0 if no canary active
+- Details: 0 if no canary active
+
+#### `CanaryPhase GetCurrentPhase() const`
+- Source: `include/rag/model_promoter.h`:160
+- Brief: Get current canary phase.
+- Parameters: none
+- Return: Active CanaryPhase enum value.
+- Details: Active CanaryPhase enum value.
+
+#### `TrafficSplitDecision GetTrafficSplit() const`
+- Source: `include/rag/model_promoter.h`:112
+- Brief: Get current traffic split decision.
+- Parameters: none
+- Return: TrafficSplitDecision with current phase and traffic split
+- Details: Returns routing instruction for current request. Tells caller which model to use (baseline or canary) and what percentage of traffic should use canary. TrafficSplitDecision with current phase and traffic split
+
+#### `bool IsCanaryActive() const`
+- Source: `include/rag/model_promoter.h`:166
+- Brief: Check if canary deployment is active.
+- Parameters: none
+- Return: true if a canary deployment is currently in progress.
+- Details: true if a canary deployment is currently in progress.
+
+#### `ModelPromoter(ModelRegistry &model_registry, ModelEvaluator &model_evaluator, double quality_regression_threshold_pct=0.05, uint32_t canary_phase_duration_hours=1)`
+- Source: `include/rag/model_promoter.h`:88
+- Brief: Constructor.
+- Parameters:
+  - `model_registry` (ModelRegistry &): Reference to model lifecycle manager
+  - `model_evaluator` (ModelEvaluator &): Reference to evaluation service
+  - `quality_regression_threshold_pct` (double): Rollback if metric degrades by % (default 5%)
+  - `canary_phase_duration_hours` (uint32_t): Duration to run each phase (1-24 recommended)
+- Details: model_registry Reference to model lifecycle manager model_evaluator Reference to evaluation service quality_regression_threshold_pct Rollback if metric degrades by % (default 5%) canary_phase_duration_hours Duration to run each phase (1-24 recommended)
+
+#### `bool ReportMetric(const std::string &metric_name, double current_value, double baseline_value)`
+- Source: `include/rag/model_promoter.h`:146
+- Brief: Report quality metric observation during canary.
+- Parameters:
+  - `metric_name` (const std::string &): Metric identifier (e.g., "ndcg@10")
+  - `current_value` (double): Current observed value
+  - `baseline_value` (double): Baseline value from deployed model
+- Return: true if metric passes threshold, false if below threshold (may trigger rollback)
+- Details: Called by observability stack to report metrics observed during canary. Triggers automatic rollback if metric falls below threshold. metric_name Metric identifier (e.g., "ndcg@10") current_value Current observed value baseline_value Baseline value from deployed model true if metric passes threshold, false if below threshold (may trigger rollback)
+
+#### `bool Rollback(const std::string &reason="")`
+- Source: `include/rag/model_promoter.h`:133
+- Brief: Rollback to baseline model.
+- Parameters:
+  - `reason` (const std::string &): Human-readable reason for rollback
+- Return: true if rollback succeeded, false if no canary in progress
+- Details: Immediately stops canary and reverts to previously deployed model. Triggered automatically on quality regression if enabled. reason Human-readable reason for rollback true if rollback succeeded, false if no canary in progress
+
+#### `void SetQualityRegressionCallback(const QualityRegressionCallback &callback)`
+- Source: `include/rag/model_promoter.h`:154
+- Brief: Register callback for quality regression events.
+- Parameters:
+  - `callback` (const QualityRegressionCallback &): Function to invoke when regression detected
+- Details: callback Function to invoke when regression detected
+
+#### `bool StartCanary(uint32_t candidate_version)`
+- Source: `include/rag/model_promoter.h`:102
+- Brief: Start canary deployment for a candidate model.
+- Parameters:
+  - `candidate_version` (uint32_t): Model version to deploy
+- Return: true if canary started, false if already running or invalid version
+- Details: Begins shadow mode (0% traffic) and schedules progression through canary phases based on configured duration and quality metrics. candidate_version Model version to deploy true if canary started, false if already running or invalid version
+
+#### `~ModelPromoter()`
+- Source: `include/rag/model_promoter.h`:91
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::lifecycle::ModelPromoter::Impl
+
+#### `uint64_t GetCurrentTimestampUs() const`
+- Source: `src/rag/model_promoter.cpp`:77
+- Brief: n/a
+- Parameters: none
+
+#### `CanaryPhase GetNextPhase(CanaryPhase current)`
+- Source: `src/rag/model_promoter.cpp`:84
+- Brief: n/a
+- Parameters:
+  - `current` (CanaryPhase): n/a
+
+#### `double GetTrafficPercentage(CanaryPhase phase)`
+- Source: `src/rag/model_promoter.cpp`:104
+- Brief: n/a
+- Parameters:
+  - `phase` (CanaryPhase): n/a
+
+#### `bool Rollback(const std::string &reason, uint32_t expected_canary_version=0)`
+- Source: `src/rag/model_promoter.cpp`:59
+- Brief: n/a
+- Parameters:
+  - `reason` (const std::string &): n/a
+  - `expected_canary_version` (uint32_t): n/a
+
+### themis::rag::lifecycle::ModelRegistry
+
+#### `uint32_t Count() const`
+- Source: `include/rag/model_registry.h`:199
+- Brief: Get total number of registered models.
+- Parameters: none
+- Return: Count of models stored in this registry.
+- Details: Count of models stored in this registry.
+
+#### `bool Exists(uint32_t version) const`
+- Source: `include/rag/model_registry.h`:193
+- Brief: Check if model exists.
+- Parameters:
+  - `version` (uint32_t): Model version
+- Return: true if model registered, false otherwise
+- Details: version Model version true if model registered, false otherwise
+
+#### `std::vector< ModelMetadata > GetByStatus(ModelStatus status) const`
+- Source: `include/rag/model_registry.h`:175
+- Brief: Get all models in a given status.
+- Parameters:
+  - `status` (ModelStatus): Target status to filter by
+- Return: List of matching model metadata
+- Details: status Target status to filter by List of matching model metadata
+
+#### `std::optional< ModelMetadata > GetByVersion(uint32_t version) const`
+- Source: `include/rag/model_registry.h`:158
+- Brief: Get model by version number.
+- Parameters:
+  - `version` (uint32_t): Target version
+- Return: Model metadata if version exists, std::nullopt otherwise
+- Details: version Target version Model metadata if version exists, std::nullopt otherwise
+
+#### `std::optional< ModelMetadata > GetDeployedModel() const`
+- Source: `include/rag/model_registry.h`:150
+- Brief: Get the latest deployed model.
+- Parameters: none
+- Return: Latest deployed model metadata, or std::nullopt
+- Details: Returns metadata for the model currently serving production traffic, or std::nullopt if no deployed model exists. Latest deployed model metadata, or std::nullopt
+
+#### `std::optional< ModelMetadata > GetLatest() const`
+- Source: `include/rag/model_registry.h`:167
+- Brief: Get latest model (any status).
+- Parameters: none
+- Return: Latest model metadata
+- Details: Returns the most recently created model regardless of deployment status. Latest model metadata
+
+#### `std::vector< ModelMetadata > GetLineage(uint32_t version) const`
+- Source: `include/rag/model_registry.h`:185
+- Brief: Get model lineage (ancestry chain).
+- Parameters:
+  - `version` (uint32_t): Starting version
+- Return: List of metadata from given version back to root, newest first
+- Details: Traces parent versions back to the root model. version Starting version List of metadata from given version back to root, newest first
+
+#### `bool Load()`
+- Source: `include/rag/model_registry.h`:219
+- Brief: Load registry from disk.
+- Parameters: none
+- Return: true if load succeeded, false on I/O error or corrupt file
+- Details: Called automatically in constructor. Can be used to reload if external changes to persistence file are expected. true if load succeeded, false on I/O error or corrupt file
+
+#### `ModelRegistry(const std::string &persistence_path)`
+- Source: `include/rag/model_registry.h`:104
+- Brief: Constructor.
+- Parameters:
+  - `persistence_path` (const std::string &): Path to store model registry (JSON or SQLite)
+- Details: persistence_path Path to store model registry (JSON or SQLite)
+
+#### `bool Persist() const`
+- Source: `include/rag/model_registry.h`:209
+- Brief: Persist registry to disk (JSON or SQLite backend).
+- Parameters: none
+- Return: true if persistence succeeded, false on I/O error
+- Details: Automatically called on model registration, but can be invoked manually for safety if needed. true if persistence succeeded, false on I/O error
+
+#### `uint32_t RegisterModel(const std::string &model_id, const std::string &training_dataset_id, const std::string &metrics_json, const std::string &cost_stats_json, const std::string &model_location, uint32_t parent_version=0)`
+- Source: `include/rag/model_registry.h`:121
+- Brief: Register a newly trained model.
+- Parameters:
+  - `model_id` (const std::string &): Human-readable model identifier
+  - `training_dataset_id` (const std::string &): ID of dataset used for training
+  - `metrics_json` (const std::string &): Performance metrics in JSON format
+  - `cost_stats_json` (const std::string &): Cost and latency statistics in JSON format
+  - `model_location` (const std::string &): Path or URI where trained model is stored
+  - `parent_version` (uint32_t): Previous version (for lineage tracking), 0 if root
+- Return: Newly assigned version number
+- Details: Creates a new model version in draft status. Model must pass validation before it can be deployed. model_id Human-readable model identifier training_dataset_id ID of dataset used for training metrics_json Performance metrics in JSON format cost_stats_json Cost and latency statistics in JSON format model_location Path or URI where trained model is stored parent_version Previous version (for lineage tracking), 0 if root Newly assigned version number
+
+#### `std::string ToJson() const`
+- Source: `include/rag/model_registry.h`:226
+- Brief: Get registry as JSON for export/reporting.
+- Parameters: none
+- Return: JSON string representation of entire registry
+- Details: JSON string representation of entire registry
+
+#### `bool UpdateModelStatus(uint32_t version, ModelStatus new_status, const std::string &notes="")`
+- Source: `include/rag/model_registry.h`:139
+- Brief: Update model status.
+- Parameters:
+  - `version` (uint32_t): Model version to update
+  - `new_status` (ModelStatus): Target status
+  - `notes` (const std::string &): Optional notes on state transition (validation results, deployment blockers)
+- Return: true if transition succeeded, false if invalid transition
+- Details: Transitions model through lifecycle states: draft → validated → candidate → deployed → retired. Automatically records status change timestamp. version Model version to update new_status Target status notes Optional notes on state transition (validation results, deployment blockers) true if transition succeeded, false if invalid transition
+
+#### `~ModelRegistry()`
+- Source: `include/rag/model_registry.h`:105
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::lifecycle::ModelRegistry::Impl
+
+#### `uint64_t GetCurrentTimestampUs() const`
+- Source: `src/rag/model_registry.cpp`:108
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::lifecycle::RetariningScheduler
+
+#### `uint64_t GetLastRetariningRequestTimeUs() const`
+- Source: `include/rag/retraining_scheduler.h`:159
+- Brief: Get timestamp of last retraining trigger (microseconds since epoch).
+- Parameters: none
+- Return: 0 if no retraining has been triggered yet
+- Details: 0 if no retraining has been triggered yet
+
+#### `std::pair< RetariningTrigger, std::string > GetLastTriggerReason() const`
+- Source: `include/rag/retraining_scheduler.h`:152
+- Brief: Get last retraining trigger reason.
+- Parameters: none
+- Return: Tuple of (trigger_type, reason_string)
+- Details: Tuple of (trigger_type, reason_string)
+
+#### `bool IsRetariningInProgress() const`
+- Source: `include/rag/retraining_scheduler.h`:111
+- Brief: Check if retraining is currently in progress.
+- Parameters: none
+- Return: true if a retraining task has been triggered and not yet completed
+- Details: true if a retraining task has been triggered and not yet completed
+
+#### `void ReportCostModelDrift(double current_rmse, double baseline_rmse)`
+- Source: `include/rag/retraining_scheduler.h`:132
+- Brief: Report cost model drift detection.
+- Parameters:
+  - `current_rmse` (double): Current model RMSE
+  - `baseline_rmse` (double): Previous model RMSE (for comparison)
+- Details: Called by CostModelBuilder when it detects drift. Scheduler may trigger retraining if drift exceeds configured threshold. current_rmse Current model RMSE baseline_rmse Previous model RMSE (for comparison)
+
+#### `void ReportQualityRegression(const std::string &metric_name, double current_value, double baseline_value)`
+- Source: `include/rag/retraining_scheduler.h`:144
+- Brief: Report quality metric regression.
+- Parameters:
+  - `metric_name` (const std::string &): Name of degraded metric (e.g., "ndcg@10", "recall@10")
+  - `current_value` (double): Current metric value
+  - `baseline_value` (double): Baseline value (for comparison)
+- Details: Called by observability stack when production metrics degrade. Scheduler may trigger retraining if regression exceeds configured threshold. metric_name Name of degraded metric (e.g., "ndcg@10", "recall@10") current_value Current metric value baseline_value Baseline value (for comparison)
+
+#### `bool RequestRetraining()`
+- Source: `include/rag/retraining_scheduler.h`:121
+- Brief: Manually request retraining.
+- Parameters: none
+- Return: true if request was queued, false if a limit was hit
+- Details: Triggers retraining via kManualRequest trigger regardless of other conditions. If retraining is already in progress, request is queued. true if request was queued, false if a limit was hit
+
+#### `RetariningScheduler(ModelRegistry &model_registry, uint32_t retraining_interval_hours=24, double drift_threshold_rmse=0.15, double quality_regression_threshold_pct=0.05)`
+- Source: `include/rag/retraining_scheduler.h`:72
+- Brief: Constructor.
+- Parameters:
+  - `model_registry` (ModelRegistry &): Reference to model lifecycle manager
+  - `retraining_interval_hours` (uint32_t): Base schedule interval (1-168 hours recommended)
+  - `drift_threshold_rmse` (double): Trigger retraining if cost model RMSE increases by this % (e.g., 0.10 for 10%)
+  - `quality_regression_threshold_pct` (double): Trigger if quality metrics degrade by % (e.g., 0.05 for 5%)
+- Details: model_registry Reference to model lifecycle manager retraining_interval_hours Base schedule interval (1-168 hours recommended) drift_threshold_rmse Trigger retraining if cost model RMSE increases by this % (e.g., 0.10 for 10%) quality_regression_threshold_pct Trigger if quality metrics degrade by % (e.g., 0.05 for 5%)
+
+#### `void SetRetariningCallback(const RetariningCallback &callback)`
+- Source: `include/rag/retraining_scheduler.h`:86
+- Brief: Register callback to be invoked when retraining should occur.
+- Parameters:
+  - `callback` (const RetariningCallback &): Function to invoke on trigger (must be thread-safe)
+- Details: Only one callback can be registered at a time. Registering a new callback replaces any existing callback. callback Function to invoke on trigger (must be thread-safe)
+
+#### `void Start()`
+- Source: `include/rag/retraining_scheduler.h`:96
+- Brief: Start the background monitoring loop.
+- Parameters: none
+- Details: Launches a background thread that periodically checks all trigger conditions and invokes the registered callback if conditions are met. Should be called once at startup. Multiple calls are safe but have no effect.
+
+#### `void Stop()`
+- Source: `include/rag/retraining_scheduler.h`:104
+- Brief: Stop the background monitoring loop.
+- Parameters: none
+- Details: Stops monitoring and waits for any in-flight retraining to complete. Safe to call multiple times.
+
+#### `~RetariningScheduler()`
+- Source: `include/rag/retraining_scheduler.h`:76
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::lifecycle::RetariningScheduler::Impl
+
+#### `uint64_t GetCurrentTimestampUs() const`
+- Source: `src/rag/retraining_scheduler.cpp`:61
+- Brief: n/a
+- Parameters: none
+
+#### `void MonitoringLoop()`
+- Source: `src/rag/retraining_scheduler.cpp`:68
+- Brief: n/a
+- Parameters: none
+
 ### themis::rag::multi_hop::MultiHopReasoner
 
 #### `MultiHopReasoner()=default`
@@ -19503,6 +23104,681 @@ Status: active
 - Parameters: none
 - Return: Return value.
 - Details: Create Text Only. Suitable as a drop-in for standard RAG pipelines that need multi-modal support in the future. Return value. Implements createTextOnly without additional internal calls.
+
+### themis::rag::optimization::BudgetAllocator
+
+#### `BudgetAllocator(bool enable_fair_queuing=true, uint32_t max_queue_depth=100)`
+- Source: `include/rag/budget_allocator.h`:78
+- Brief: Constructor.
+- Parameters:
+  - `enable_fair_queuing` (bool): true to enable queue-based fairness under overload
+  - `max_queue_depth` (uint32_t): Maximum pending queries per tenant (default 100)
+- Details: enable_fair_queuing true to enable queue-based fairness under overload max_queue_depth Maximum pending queries per tenant (default 100)
+
+#### `bool CanExecuteQuery(const std::string &tenant_id, double estimated_cost, double estimated_latency_ms)`
+- Source: `include/rag/budget_allocator.h`:102
+- Brief: Check if query is allowed under budget constraints.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant making the query
+  - `estimated_cost` (double): Estimated cost from Phase 10 cost model
+  - `estimated_latency_ms` (double): Estimated latency from Phase 12 QueryPlanner
+- Return: true if query can proceed, false if rejected
+- Details: Returns decision based on: Hard limits (daily/hourly cost, max latency) Available queue depth Current load and fair share calculation tenant_id Tenant making the query estimated_cost Estimated cost from Phase 10 cost model estimated_latency_ms Estimated latency from Phase 12 QueryPlanner true if query can proceed, false if rejected
+
+#### `void ConfirmBudget(uint64_t reservation_id, double actual_cost, double actual_latency_ms)`
+- Source: `include/rag/budget_allocator.h`:128
+- Brief: Confirm query execution and charge budget.
+- Parameters:
+  - `reservation_id` (uint64_t): ID from ReserveBudget()
+  - `actual_cost` (double): Actual cost incurred
+  - `actual_latency_ms` (double): Actual latency observed
+- Details: Called after query completes to deduct actual cost from budget. reservation_id ID from ReserveBudget() actual_cost Actual cost incurred actual_latency_ms Actual latency observed
+
+#### `BudgetStatus GetBudgetStatus(const std::string &tenant_id) const`
+- Source: `include/rag/budget_allocator.h`:145
+- Brief: Get current budget status.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant to check
+- Return: Current utilization and remaining budget
+- Details: tenant_id Tenant to check Current utilization and remaining budget
+
+#### `uint32_t GetQueueDepth(const std::string &tenant_id) const`
+- Source: `include/rag/budget_allocator.h`:165
+- Brief: Get queue depth for tenant.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant to check
+- Return: Queue depth
+- Details: Returns number of pending queries in fair queue. tenant_id Tenant to check Queue depth
+
+#### `bool RegisterTenant(const TenantBudget &budget)`
+- Source: `include/rag/budget_allocator.h`:87
+- Brief: Register a tenant with budget configuration.
+- Parameters:
+  - `budget` (const TenantBudget &): Tenant budget settings
+- Return: true if registered, false if tenant already exists
+- Details: budget Tenant budget settings true if registered, false if tenant already exists
+
+#### `void ReleaseBudget(uint64_t reservation_id)`
+- Source: `include/rag/budget_allocator.h`:137
+- Brief: Release reservation without charging.
+- Parameters:
+  - `reservation_id` (uint64_t): ID from ReserveBudget()
+- Details: Called if query fails or is cancelled before completion. reservation_id ID from ReserveBudget()
+
+#### `uint64_t ReserveBudget(const std::string &tenant_id, double estimated_cost, double estimated_latency_ms)`
+- Source: `include/rag/budget_allocator.h`:116
+- Brief: Reserve budget for query execution.
+- Parameters:
+  - `tenant_id` (const std::string &): Tenant making the query
+  - `estimated_cost` (double): Estimated cost
+  - `estimated_latency_ms` (double): Estimated latency
+- Return: Reservation ID (>0) if reserved, 0 if failed
+- Details: Called before query starts to lock in budget allocation. Returns reservation ID for later confirmation. tenant_id Tenant making the query estimated_cost Estimated cost estimated_latency_ms Estimated latency Reservation ID (>0) if reserved, 0 if failed
+
+#### `void ResetHourlyBudgets()`
+- Source: `include/rag/budget_allocator.h`:173
+- Brief: Reset hourly budget counters.
+- Parameters: none
+- Details: Called hourly to reset counters for new budget window. Automatically called internally on hour boundaries.
+
+#### `bool UpdateTenantBudget(const TenantBudget &budget)`
+- Source: `include/rag/budget_allocator.h`:155
+- Brief: Update tenant budget configuration.
+- Parameters:
+  - `budget` (const TenantBudget &): Updated budget settings
+- Return: true if updated, false if tenant not found
+- Details: Can be called at runtime to adjust budgets based on usage patterns. budget Updated budget settings true if updated, false if tenant not found
+
+#### `~BudgetAllocator()`
+- Source: `include/rag/budget_allocator.h`:79
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::optimization::CostForecastor
+
+#### `CostForecastor(uint32_t lookback_days=14, double alpha=0.3)`
+- Source: `include/rag/cost_forecaster.h`:69
+- Brief: Constructor.
+- Parameters:
+  - `lookback_days` (uint32_t): Historical window for pattern detection (default 14)
+  - `alpha` (double): Exponential smoothing factor (0-1, default 0.3)
+- Details: lookback_days Historical window for pattern detection (default 14) alpha Exponential smoothing factor (0-1, default 0.3)
+
+#### `AnomalyDetectionResult DetectAnomaly(double current_cost, uint32_t current_volume) const`
+- Source: `include/rag/cost_forecaster.h`:114
+- Brief: Detect anomaly in current metrics.
+- Parameters:
+  - `current_cost` (double): Current hourly cost
+  - `current_volume` (uint32_t): Current query volume
+- Return: Anomaly detection result with reason
+- Details: Checks if current cost/volume is anomalously high or low. Uses Z-score test against historical baseline. current_cost Current hourly cost current_volume Current query volume Anomaly detection result with reason
+
+#### `std::vector< ForecastPoint > ForecastNext24Hours() const`
+- Source: `include/rag/cost_forecaster.h`:95
+- Brief: Forecast next 24 hours of cost.
+- Parameters: none
+- Return: List of 24 hourly forecast points
+- Details: Returns hourly cost predictions for next 24 hours. Forecast incorporates: Time-of-day pattern (peak hours, off-peak) Day-of-week pattern (weekday vs weekend) Trend (increasing/decreasing load) List of 24 hourly forecast points
+
+#### `double ForecastWeeklyCost() const`
+- Source: `include/rag/cost_forecaster.h`:102
+- Brief: Forecast weekly cost.
+- Parameters: none
+- Return: Estimated total cost for next 7 days
+- Details: Estimated total cost for next 7 days
+
+#### `Statistics GetHistoricalStats() const`
+- Source: `include/rag/cost_forecaster.h`:146
+- Brief: Get historical latency statistics for this forecaster.
+- Parameters: none
+- Return: Statistics struct with mean, stddev, min, max, and sample count.
+- Details: Statistics struct with mean, stddev, min, max, and sample count.
+
+#### `void ReportHourlyCost(double hourly_cost, uint32_t query_volume, const std::string &tenant_id="")`
+- Source: `include/rag/cost_forecaster.h`:81
+- Brief: Report hourly cost observed.
+- Parameters:
+  - `hourly_cost` (double): USD spent in this hour
+  - `query_volume` (uint32_t): Queries processed
+  - `tenant_id` (const std::string &): Optional: report per-tenant, or "" for system-wide
+- Details: Called at end of each hour to record actual cost and query volume. hourly_cost USD spent in this hour query_volume Queries processed tenant_id Optional: report per-tenant, or "" for system-wide
+
+#### `void Reset()`
+- Source: `include/rag/cost_forecaster.h`:160
+- Brief: Reset forecaster state.
+- Parameters: none
+- Details: Clears all historical data (e.g., for testing or after deployment).
+
+#### `void SetAlertThreshold(const AlertThreshold &threshold)`
+- Source: `include/rag/cost_forecaster.h`:153
+- Brief: Set alert thresholds.
+- Parameters:
+  - `threshold` (const AlertThreshold &): Alert configuration
+- Details: threshold Alert configuration
+
+#### `bool ShouldAlert(double current_cost, uint32_t current_volume, const AlertThreshold &threshold) const`
+- Source: `include/rag/cost_forecaster.h`:126
+- Brief: Check alert conditions.
+- Parameters:
+  - `current_cost` (double): Current cost observation
+  - `current_volume` (uint32_t): Current volume
+  - `threshold` (const AlertThreshold &): Alert configuration
+- Return: true if alert should be triggered
+- Details: Returns true if any alert threshold is breached. current_cost Current cost observation current_volume Current volume threshold Alert configuration true if alert should be triggered
+
+#### `~CostForecastor()`
+- Source: `include/rag/cost_forecaster.h`:70
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::optimization::MultiModelSelector
+
+#### `std::vector< ParetoPoint > ComputeParetoFrontier() const`
+- Source: `include/rag/multi_model_selector.h`:137
+- Brief: Compute Pareto frontier.
+- Parameters: none
+- Return: List of Pareto-optimal models
+- Details: Returns all models that are not dominated on cost-quality tradeoff. A model is dominated if another model has both lower cost and higher quality. List of Pareto-optimal models
+
+#### `std::vector< uint32_t > GetFallbackChain() const`
+- Source: `include/rag/multi_model_selector.h`:149
+- Brief: Get suggested fallback chain.
+- Parameters: none
+- Return: Model versions in fallback order
+- Details: Returns list of models ordered by reliability for graceful degradation. Primary: current best model Secondary: previous best model Tertiary: baseline (most stable) Model versions in fallback order
+
+#### `ModelStats GetModelStats(uint32_t model_version) const`
+- Source: `include/rag/multi_model_selector.h`:105
+- Brief: Get statistics for a model.
+- Parameters:
+  - `model_version` (uint32_t): Model to query
+- Return: Current statistics, or empty stats if version not found
+- Details: model_version Model to query Current statistics, or empty stats if version not found
+
+#### `bool IsStatisticallySignificantWinner(double confidence_threshold=0.95) const`
+- Source: `include/rag/multi_model_selector.h`:127
+- Brief: Check if model is statistically significant winner.
+- Parameters:
+  - `confidence_threshold` (double): Minimum confidence needed (default 0.95)
+- Return: true if statistical winner found, false if more data needed
+- Details: Uses t-test to check if best model is significantly better than baseline. Returns true only if p-value < 0.05 AND minimum samples collected. confidence_threshold Minimum confidence needed (default 0.95) true if statistical winner found, false if more data needed
+
+#### `MultiModelSelector(uint32_t num_models=5, uint32_t min_samples_for_decision=100)`
+- Source: `include/rag/multi_model_selector.h`:72
+- Brief: Constructor.
+- Parameters:
+  - `num_models` (uint32_t): Expected number of models to track
+  - `min_samples_for_decision` (uint32_t): Minimum queries per model before declaring winner (default 100)
+- Details: num_models Expected number of models to track min_samples_for_decision Minimum queries per model before declaring winner (default 100)
+
+#### `uint32_t RegisterModel(uint32_t model_version, const std::string &model_id, bool is_baseline=false)`
+- Source: `include/rag/multi_model_selector.h`:83
+- Brief: Register a model for tracking.
+- Parameters:
+  - `model_version` (uint32_t): Version ID from Phase 11 ModelRegistry
+  - `model_id` (const std::string &): Human-readable name
+  - `is_baseline` (bool): true if this is the currently deployed baseline
+- Return: Model index for metric reporting
+- Details: model_version Version ID from Phase 11 ModelRegistry model_id Human-readable name is_baseline true if this is the currently deployed baseline Model index for metric reporting
+
+#### `void ReportQueryMetrics(uint32_t model_version, double latency_ms, double quality_score, uint32_t cost_tokens=0)`
+- Source: `include/rag/multi_model_selector.h`:96
+- Brief: Report query execution metrics.
+- Parameters:
+  - `model_version` (uint32_t): Model that handled query
+  - `latency_ms` (double): Execution latency
+  - `quality_score` (double): Quality metric (NDCG, recall, or combined 0-1)
+  - `cost_tokens` (uint32_t): Tokens consumed (for cost tracking)
+- Details: Called after query completes to update model statistics. model_version Model that handled query latency_ms Execution latency quality_score Quality metric (NDCG, recall, or combined 0-1) cost_tokens Tokens consumed (for cost tracking)
+
+#### `uint32_t SelectBestModel(double cost_weight=0.3) const`
+- Source: `include/rag/multi_model_selector.h`:116
+- Brief: Select best model based on current data.
+- Parameters:
+  - `cost_weight` (double): Balance between quality (0.0) and cost (1.0), default 0.3
+- Return: Best model version, or 0 if insufficient data
+- Details: Returns model_version with highest composite score. Composite = (1 - cost_weight) * quality + cost_weight * (-cost) cost_weight Balance between quality (0.0) and cost (1.0), default 0.3 Best model version, or 0 if insufficient data
+
+#### `void SetConfidenceLevel(double confidence_level)`
+- Source: `include/rag/multi_model_selector.h`:156
+- Brief: Configure confidence interval parameters.
+- Parameters:
+  - `confidence_level` (double): (e.g., 0.95 for 95% CI)
+- Details: confidence_level (e.g., 0.95 for 95% CI)
+
+#### `~MultiModelSelector()`
+- Source: `include/rag/multi_model_selector.h`:73
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::optimization::QueryPlanner
+
+#### `uint32_t AllocateRerankerBudget(double available_latency_ms, const std::string &query, uint32_t default_k=10)`
+- Source: `include/rag/query_planner.h`:97
+- Brief: Allocate re-ranking budget based on cost model.
+- Parameters:
+  - `available_latency_ms` (double): Latency budget in milliseconds
+  - `query` (const std::string &): Query text for complexity assessment
+  - `default_k` (uint32_t): Default number of docs to retrieve
+- Return: Recommended number of docs to re-rank
+- Details: Determines how many candidate documents to re-rank based on: Available latency budget Re-ranker cost (from Phase 10) Query importance (tenant SLO) available_latency_ms Latency budget in milliseconds query Query text for complexity assessment default_k Default number of docs to retrieve Recommended number of docs to re-rank
+
+#### `QueryComplexity AnalyzeQuery(const std::string &query, const std::vector< std::string > &available_strategies)`
+- Source: `include/rag/query_planner.h`:67
+- Brief: Analyze query and recommend retrieval strategy.
+- Parameters:
+  - `query` (const std::string &): User query text
+  - `available_strategies` (const std::vector< std::string > &): List of enabled strategies (e.g., {"lexical", "dense", "hybrid"})
+- Return: Complexity assessment with strategy recommendation
+- Details: Determines query complexity and selects optimal retrieval approach: Lexical: BM25 for factual questions ("Who is X?") Dense: Embeddings for semantic similarity ("Similar to X") Hybrid: Fusion for complex queries requiring multiple signals query User query text available_strategies List of enabled strategies (e.g., {"lexical", "dense", "hybrid"}) Complexity assessment with strategy recommendation
+
+#### `double EstimateLatency(const std::string &query, const std::string &strategy, const std::string &generation_model="medium")`
+- Source: `include/rag/query_planner.h`:81
+- Brief: Estimate end-to-end latency for query.
+- Parameters:
+  - `query` (const std::string &): Query text
+  - `strategy` (const std::string &): Selected retrieval strategy
+  - `generation_model` (const std::string &): LLM model size ("small", "medium", "large")
+- Return: Estimated latency in milliseconds
+- Details: Predicts latency across retrieval → re-ranking → generation pipeline. Uses cost model from Phase 10 for per-stage estimates. query Query text strategy Selected retrieval strategy generation_model LLM model size ("small", "medium", "large") Estimated latency in milliseconds
+
+#### `QueryPlanner(bool enable_adaptive_budget=true)`
+- Source: `include/rag/query_planner.h`:52
+- Brief: Constructor.
+- Parameters:
+  - `enable_adaptive_budget` (bool): true to enable dynamic budget adjustment
+- Details: enable_adaptive_budget true to enable dynamic budget adjustment
+
+#### `void SetComplexityThresholds(double simple_threshold, double moderate_threshold)`
+- Source: `include/rag/query_planner.h`:124
+- Brief: Set complexity thresholds.
+- Parameters:
+  - `simple_threshold` (double): Max complexity for "simple" queries (default 0.3)
+  - `moderate_threshold` (double): Max complexity for "moderate" queries (default 0.7)
+- Details: Configures where kSimple/kModerate/kComplex boundaries are. simple_threshold Max complexity for "simple" queries (default 0.3) moderate_threshold Max complexity for "moderate" queries (default 0.7)
+
+#### `void SetCostPredictor(const CostPredictor &predictor)`
+- Source: `include/rag/query_planner.h`:114
+- Brief: Set the cost model predictor callback.
+- Parameters:
+  - `predictor` (const CostPredictor &): Callback: (operation, params) -> estimated_ms
+- Details: predictor Callback: (operation, params) -> estimated_ms
+
+#### `~QueryPlanner()`
+- Source: `include/rag/query_planner.h`:53
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::quality::DeploymentGateController
+
+#### `DeploymentGateController(double hard_regression_threshold=5.0, double soft_regression_threshold=2.0)`
+- Source: `include/rag/deployment_gate_controller.h`:55
+- Brief: Constructor.
+- Parameters:
+  - `hard_regression_threshold` (double): Hard gate: deny if regression > this % (default 5%)
+  - `soft_regression_threshold` (double): Soft gate: warn if regression > this % (default 2%)
+- Details: hard_regression_threshold Hard gate: deny if regression > this % (default 5%) soft_regression_threshold Soft gate: warn if regression > this % (default 2%)
+
+#### `GateDecision EvaluateCandidate(uint32_t candidate_model, uint32_t baseline_model, const struct AggregatedMetrics &candidate_metrics, const struct AggregatedMetrics &baseline_metrics)`
+- Source: `include/rag/deployment_gate_controller.h`:71
+- Brief: Evaluate whether candidate model meets quality gates.
+- Parameters:
+  - `candidate_model` (uint32_t): Model version attempting deployment
+  - `baseline_model` (uint32_t): Currently deployed model (comparison target)
+  - `candidate_metrics` (const struct AggregatedMetrics &): Metrics from candidate model evaluation
+  - `baseline_metrics` (const struct AggregatedMetrics &): Metrics from baseline model
+- Return: Gate decision with reasoning
+- Details: Checks candidate against baseline across all quality metrics. Returns allow/warn/deny decision with detailed rationale. candidate_model Model version attempting deployment baseline_model Currently deployed model (comparison target) candidate_metrics Metrics from candidate model evaluation baseline_metrics Metrics from baseline model Gate decision with reasoning
+
+#### `GateConfig GetGateConfig() const`
+- Source: `include/rag/deployment_gate_controller.h`:113
+- Brief: Get the current gate configuration.
+- Parameters: none
+- Return: GateConfig struct with thresholds, enabled metrics, and metric ranges.
+- Details: GateConfig struct with thresholds, enabled metrics, and metric ranges.
+
+#### `void SetMetricEnabled(const std::string &metric_name, bool enabled)`
+- Source: `include/rag/deployment_gate_controller.h`:95
+- Brief: Check if metric is enabled for gating.
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `enabled` (bool): true to gate on this metric, false to monitor only
+- Details: Some metrics may be monitored but not gate deployment. metric_name enabled true to gate on this metric, false to monitor only
+
+#### `void SetMetricThreshold(const std::string &metric_name, double hard_threshold, double soft_threshold)`
+- Source: `include/rag/deployment_gate_controller.h`:84
+- Brief: Set per-metric thresholds.
+- Parameters:
+  - `metric_name` (const std::string &): (e.g., "recall_10", "ndcg_10", "mrr")
+  - `hard_threshold` (double): Regression % that triggers kDeny
+  - `soft_threshold` (double): Regression % that triggers kWarn
+- Details: Allow customization of which metrics trigger gates and at what thresholds. metric_name (e.g., "recall_10", "ndcg_10", "mrr") hard_threshold Regression % that triggers kDeny soft_threshold Regression % that triggers kWarn
+
+#### `GateDecision SimulateDecision(uint32_t candidate_model, uint32_t baseline_model, const struct AggregatedMetrics &candidate_metrics, const struct AggregatedMetrics &baseline_metrics)`
+- Source: `include/rag/deployment_gate_controller.h`:127
+- Brief: Simulate gate decision.
+- Parameters:
+  - `candidate_model` (uint32_t): n/a
+  - `baseline_model` (uint32_t): n/a
+  - `candidate_metrics` (const struct AggregatedMetrics &): n/a
+  - `baseline_metrics` (const struct AggregatedMetrics &): n/a
+- Return: What would be decided (for analysis only)
+- Details: Dry-run evaluation without recording. Useful for dashboards showing "would this model be allowed?" analysis. candidate_model baseline_model candidate_metrics baseline_metrics What would be decided (for analysis only)
+
+#### `~DeploymentGateController()`
+- Source: `include/rag/deployment_gate_controller.h`:57
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::quality::DeploymentGateController::Impl
+
+#### `Impl()`
+- Source: `src/rag/deployment_gate_controller.cpp`:31
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::quality::MetricsReporter
+
+#### `Trend AnalyzeTrend(const std::string &metric_name, std::chrono::system_clock::duration window)`
+- Source: `include/rag/metrics_reporter.h`:144
+- Brief: Analyze trend for a metric.
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `window` (std::chrono::system_clock::duration): Time window to analyze
+- Return: Trend analysis
+- Details: Uses linear regression to fit trend; computes velocity and acceleration. metric_name window Time window to analyze Trend analysis
+
+#### `ComparativeReport CompareModels(const std::string &metric_name, uint32_t model_a_version, uint32_t model_b_version, std::chrono::system_clock::duration period)`
+- Source: `include/rag/metrics_reporter.h`:158
+- Brief: Compare two models.
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `model_a_version` (uint32_t): n/a
+  - `model_b_version` (uint32_t): n/a
+  - `period` (std::chrono::system_clock::duration): Time period to analyze
+- Return: Comparative report
+- Details: Computes mean/p95 for each metric, performs t-test to check significance. metric_name model_a_version model_b_version period Time period to analyze Comparative report
+
+#### `ComparativeReport ComparePeriods(const std::string &metric_name, std::chrono::system_clock::time_point period_a_start, std::chrono::system_clock::time_point period_a_end, std::chrono::system_clock::time_point period_b_start, std::chrono::system_clock::time_point period_b_end)`
+- Source: `include/rag/metrics_reporter.h`:174
+- Brief: Compare two time periods.
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `period_a_start` (std::chrono::system_clock::time_point): Period A start time
+  - `period_a_end` (std::chrono::system_clock::time_point): Period A end time
+  - `period_b_start` (std::chrono::system_clock::time_point): Period B start time
+  - `period_b_end` (std::chrono::system_clock::time_point): Period B end time
+- Return: Comparative report
+- Details: E.g., "this week vs last week", "this month vs baseline month". metric_name period_a_start Period A start time period_a_end Period A end time period_b_start Period B start time period_b_end Period B end time Comparative report
+
+#### `std::vector< MetricAnomaly > DetectAnomalies(const std::string &metric_name, double z_score_threshold=3.0)`
+- Source: `include/rag/metrics_reporter.h`:189
+- Brief: Detect anomalies in recent metric data.
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `z_score_threshold` (double): Anomaly threshold (default 3.0 = 99.7% CI)
+- Return: List of detected anomalies
+- Details: Uses Z-score test to identify unusual values. metric_name z_score_threshold Anomaly threshold (default 3.0 = 99.7% CI) List of detected anomalies
+
+#### `std::vector< TimeSeriesPoint > ExportTimeSeries(const std::string &metric_name, std::chrono::system_clock::time_point start, std::chrono::system_clock::time_point end)`
+- Source: `include/rag/metrics_reporter.h`:107
+- Brief: Export time-series data for a metric.
+- Parameters:
+  - `metric_name` (const std::string &): (e.g., "recall_10", "ndcg_10", "mrr")
+  - `start` (std::chrono::system_clock::time_point): Start of time range
+  - `end` (std::chrono::system_clock::time_point): End of time range
+- Return: Time-series data points
+- Details: Returns raw data points suitable for graphing (JSON, CSV, etc.). metric_name (e.g., "recall_10", "ndcg_10", "mrr") start Start of time range end End of time range Time-series data points
+
+#### `std::string ExportToCSV(const std::vector< std::string > &metric_names, std::chrono::system_clock::time_point start, std::chrono::system_clock::time_point end)`
+- Source: `include/rag/metrics_reporter.h`:131
+- Brief: Export to CSV format (for analysis).
+- Parameters:
+  - `metric_names` (const std::vector< std::string > &): Multiple metrics to export
+  - `start` (std::chrono::system_clock::time_point): n/a
+  - `end` (std::chrono::system_clock::time_point): n/a
+- Return: CSV string
+- Details: metric_names Multiple metrics to export start end CSV string
+
+#### `std::string ExportToJSON(const std::string &metric_name, std::chrono::system_clock::time_point start, std::chrono::system_clock::time_point end)`
+- Source: `include/rag/metrics_reporter.h`:119
+- Brief: Export to JSON format (for dashboards).
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `start` (std::chrono::system_clock::time_point): n/a
+  - `end` (std::chrono::system_clock::time_point): n/a
+- Return: JSON string with time-series data
+- Details: metric_name start end JSON string with time-series data
+
+#### `std::string GenerateDashboardSummary()`
+- Source: `include/rag/metrics_reporter.h`:200
+- Brief: Get summary report for operator dashboard.
+- Parameters: none
+- Return: JSON summary suitable for dashboard display
+- Details: Returns high-level summary of key metrics: current values, trends, anomalies, alerts. JSON summary suitable for dashboard display
+
+#### `MetricsReporter(uint32_t historical_window_days=30)`
+- Source: `include/rag/metrics_reporter.h`:94
+- Brief: Constructor.
+- Parameters:
+  - `historical_window_days` (uint32_t): Keep this much historical data (default 30 days)
+- Details: historical_window_days Keep this much historical data (default 30 days)
+
+#### `void RecordMetricPoint(const std::string &metric_name, double value, std::chrono::system_clock::time_point timestamp, uint32_t model_version=0)`
+- Source: `include/rag/metrics_reporter.h`:212
+- Brief: Record metric data point.
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `value` (double): n/a
+  - `timestamp` (std::chrono::system_clock::time_point): n/a
+  - `model_version` (uint32_t): Optional model version
+- Details: Called to add data for export/analysis. metric_name value timestamp model_version Optional model version
+
+#### `~MetricsReporter()`
+- Source: `include/rag/metrics_reporter.h`:95
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::quality::MetricsReporter::Impl
+
+#### `double ComputeRSquared(const std::vector< std::pair< double, double > > &points, double slope, double intercept)`
+- Source: `src/rag/metrics_reporter.cpp`:45
+- Brief: n/a
+- Parameters:
+  - `points` (const std::vector< std::pair< double, double > > &): n/a
+  - `slope` (double): n/a
+  - `intercept` (double): n/a
+
+#### `std::pair< double, double > LinearRegression(const std::vector< std::pair< double, double > > &points)`
+- Source: `src/rag/metrics_reporter.cpp`:25
+- Brief: n/a
+- Parameters:
+  - `points` (const std::vector< std::pair< double, double > > &): n/a
+
+### themis::rag::quality::QualityAlertManager
+
+#### `AlertTrend GetAlertTrend(const std::string &metric_name, uint32_t days=7)`
+- Source: `include/rag/quality_alert_manager.h`:164
+- Brief: n/a
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `days` (uint32_t): n/a
+
+#### `std::vector< Alert > GetAlertsForMetric(const std::string &metric_name, std::chrono::system_clock::duration time_range)`
+- Source: `include/rag/quality_alert_manager.h`:127
+- Brief: Get alerts for specific metric.
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `time_range` (std::chrono::system_clock::duration): Look back this far in history
+- Return: Alerts for this metric
+- Details: metric_name time_range Look back this far in history Alerts for this metric
+
+#### `std::vector< Alert > GetRecentAlerts(uint32_t max_count=100)`
+- Source: `include/rag/quality_alert_manager.h`:118
+- Brief: Get recent alerts.
+- Parameters:
+  - `max_count` (uint32_t): Maximum alerts to return (most recent first)
+- Return: List of recent alerts
+- Details: max_count Maximum alerts to return (most recent first) List of recent alerts
+
+#### `AlertSLA GetSLAStatus(AlertSeverity severity)`
+- Source: `include/rag/quality_alert_manager.h`:138
+- Brief: Get alert SLA status.
+- Parameters:
+  - `severity` (AlertSeverity): n/a
+- Return: SLA status including response time performance
+- Details: Tracks whether alerts are being responded to in time. severity SLA status including response time performance
+
+#### `QualityAlertManager()`
+- Source: `include/rag/quality_alert_manager.h`:73
+- Brief: Constructor.
+- Parameters: none
+
+#### `std::vector< Alert > ReportMetric(const std::string &metric_name, double current_value, double warning_threshold, double critical_threshold, uint32_t model_version=0)`
+- Source: `include/rag/quality_alert_manager.h`:89
+- Brief: Report metric value and check alert triggers.
+- Parameters:
+  - `metric_name` (const std::string &): (e.g., "recall_10", "ndcg_10", "mrr")
+  - `current_value` (double): Current metric value
+  - `warning_threshold` (double): Trigger warning alert if < this
+  - `critical_threshold` (double): Trigger critical alert if < this
+  - `model_version` (uint32_t): Model this metric is for
+- Return: Generated alerts (may be empty if no threshold breach)
+- Details: Called with updated metric value. Automatically determines alert level based on thresholds and generates alerts as needed. metric_name (e.g., "recall_10", "ndcg_10", "mrr") current_value Current metric value warning_threshold Trigger warning alert if < this critical_threshold Trigger critical alert if < this model_version Model this metric is for Generated alerts (may be empty if no threshold breach)
+
+#### `void Reset()`
+- Source: `include/rag/quality_alert_manager.h`:171
+- Brief: Clear alert history.
+- Parameters: none
+- Details: Useful for testing.
+
+#### `void ResolveAlert(const std::string &alert_id, const std::string &resolution_note)`
+- Source: `include/rag/quality_alert_manager.h`:148
+- Brief: Mark alert as resolved.
+- Parameters:
+  - `alert_id` (const std::string &): n/a
+  - `resolution_note` (const std::string &): Description of resolution
+- Details: Called when alert is acknowledged/fixed. alert_id resolution_note Description of resolution
+
+#### `void SetAlertThresholds(const std::string &metric_name, double warning_threshold, double critical_threshold)`
+- Source: `include/rag/quality_alert_manager.h`:100
+- Brief: Configure alert thresholds for a metric.
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `warning_threshold` (double): Alert level for warning
+  - `critical_threshold` (double): Alert level for critical
+- Details: metric_name warning_threshold Alert level for warning critical_threshold Alert level for critical
+
+#### `void SetDeduplicationWindow(std::chrono::system_clock::duration duration)`
+- Source: `include/rag/quality_alert_manager.h`:110
+- Brief: Configure deduplication window.
+- Parameters:
+  - `duration` (std::chrono::system_clock::duration): Deduplication window (default 5 minutes)
+- Details: Alerts with same metric_name within this time window are treated as duplicates. duration Deduplication window (default 5 minutes)
+
+#### `~QualityAlertManager()`
+- Source: `include/rag/quality_alert_manager.h`:74
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::quality::QualityAlertManager::Impl
+
+#### `std::string GenerateAlertId()`
+- Source: `src/rag/quality_alert_manager.cpp`:25
+- Brief: n/a
+- Parameters: none
+
+#### `bool IsDuplicate(const std::string &metric_name, const std::deque< Alert > &history)`
+- Source: `src/rag/quality_alert_manager.cpp`:29
+- Brief: n/a
+- Parameters:
+  - `metric_name` (const std::string &): n/a
+  - `history` (const std::deque< Alert > &): n/a
+
+### themis::rag::quality::QualityMetricsCollector
+
+#### `RegressionAnalysis CompareToBaseline(const AggregatedMetrics &current, const AggregatedMetrics &baseline)`
+- Source: `include/rag/quality_metrics_collector.h`:140
+- Brief: Compare current metrics against a saved baseline.
+- Parameters:
+  - `current` (const AggregatedMetrics &): Aggregated metrics from the current evaluation window.
+  - `baseline` (const AggregatedMetrics &): Reference baseline to compare against.
+- Return: RegressionAnalysis with delta percentages and regression flag.
+- Details: current Aggregated metrics from the current evaluation window. baseline Reference baseline to compare against. RegressionAnalysis with delta percentages and regression flag.
+
+#### `AggregatedMetrics GetAggregatedMetrics(std::chrono::system_clock::duration window_duration=std::chrono::hours(1))`
+- Source: `include/rag/quality_metrics_collector.h`:104
+- Brief: Get aggregated metrics for current time window.
+- Parameters:
+  - `window_duration` (std::chrono::system_clock::duration): Duration to aggregate (e.g., 1 hour)
+- Return: Aggregated metrics with percentiles
+- Details: Computes percentiles (p50, p75, p95) and mean for all collected metrics. Window is typically 1-hour or 1-day based on configuration. window_duration Duration to aggregate (e.g., 1 hour) Aggregated metrics with percentiles
+
+#### `uint64_t GetMetricsCount() const`
+- Source: `include/rag/quality_metrics_collector.h`:165
+- Brief: Get total number of metrics collected.
+- Parameters: none
+- Return: Cumulative count of reported metrics
+- Details: Cumulative count of reported metrics
+
+#### `AggregatedMetrics GetMetricsForModel(uint32_t model_version, std::chrono::system_clock::duration window_duration)`
+- Source: `include/rag/quality_metrics_collector.h`:150
+- Brief: Get metrics for specific model version.
+- Parameters:
+  - `model_version` (uint32_t): Model version from Phase 11
+  - `window_duration` (std::chrono::system_clock::duration): Time window to aggregate
+- Return: Model-specific aggregated metrics
+- Details: model_version Model version from Phase 11 window_duration Time window to aggregate Model-specific aggregated metrics
+
+#### `AggregatedMetrics GetMetricsForRange(std::chrono::system_clock::time_point start, std::chrono::system_clock::time_point end)`
+- Source: `include/rag/quality_metrics_collector.h`:114
+- Brief: Get metrics for specific time range.
+- Parameters:
+  - `start` (std::chrono::system_clock::time_point): Start of time range
+  - `end` (std::chrono::system_clock::time_point): End of time range
+- Return: Aggregated metrics for that period
+- Details: start Start of time range end End of time range Aggregated metrics for that period
+
+#### `QualityMetricsCollector(uint32_t max_samples_per_window=10000)`
+- Source: `include/rag/quality_metrics_collector.h`:83
+- Brief: Constructor.
+- Parameters:
+  - `max_samples_per_window` (uint32_t): Maximum metrics to buffer before aggregation (default 10000)
+- Details: max_samples_per_window Maximum metrics to buffer before aggregation (default 10000)
+
+#### `void ReportMetrics(const QualityMetrics &metrics)`
+- Source: `include/rag/quality_metrics_collector.h`:93
+- Brief: Report query evaluation metrics.
+- Parameters:
+  - `metrics` (const QualityMetrics &): Query evaluation results
+- Details: Called after evaluation to record metrics for this query. metrics Query evaluation results
+
+#### `void Reset()`
+- Source: `include/rag/quality_metrics_collector.h`:158
+- Brief: Clear historical data.
+- Parameters: none
+- Details: Useful for testing or restarting collection.
+
+#### `~QualityMetricsCollector()`
+- Source: `include/rag/quality_metrics_collector.h`:84
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::quality::QualityMetricsCollector::Impl
+
+#### `double ComputePercentile(std::vector< double > &values, double p)`
+- Source: `src/rag/quality_metrics_collector.cpp`:23
+- Brief: n/a
+- Parameters:
+  - `values` (std::vector< double > &): n/a
+  - `p` (double): n/a
+
+#### `double ComputeRegression(double current, double baseline)`
+- Source: `src/rag/quality_metrics_collector.cpp`:33
+- Brief: n/a
+- Parameters:
+  - `current` (double): n/a
+  - `baseline` (double): n/a
 
 ### themis::rag::security::InjectionScanResult
 
@@ -19779,6 +24055,502 @@ Status: active
 - Parameters:
   - `candidate` (const StreamedDocument &): n/a
   - `selected` (const std::vector< StreamedDocument > &): n/a
+
+### themis::rag::testing
+
+#### `TEST_F(BenchmarkSuiteTest, EmptyDatasetHandling)`
+- Source: `tests/rag/test_benchmark_suite.cpp`:97
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkSuiteTest): n/a
+  - `<unnamed>` (EmptyDatasetHandling): n/a
+
+#### `TEST_F(BenchmarkSuiteTest, ExportResults)`
+- Source: `tests/rag/test_benchmark_suite.cpp`:79
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkSuiteTest): n/a
+  - `<unnamed>` (ExportResults): n/a
+
+#### `TEST_F(BenchmarkSuiteTest, GetQueryById)`
+- Source: `tests/rag/test_benchmark_suite.cpp`:56
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkSuiteTest): n/a
+  - `<unnamed>` (GetQueryById): n/a
+
+#### `TEST_F(BenchmarkSuiteTest, LoadCustomQueriesUpdatesCount)`
+- Source: `tests/rag/test_benchmark_suite.cpp`:40
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkSuiteTest): n/a
+  - `<unnamed>` (LoadCustomQueriesUpdatesCount): n/a
+
+#### `TEST_F(BenchmarkSuiteTest, LoadDataset)`
+- Source: `tests/rag/test_benchmark_suite.cpp`:31
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkSuiteTest): n/a
+  - `<unnamed>` (LoadDataset): n/a
+
+#### `TEST_F(BenchmarkSuiteTest, QueryExecutionTime)`
+- Source: `tests/rag/test_benchmark_suite.cpp`:102
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkSuiteTest): n/a
+  - `<unnamed>` (QueryExecutionTime): n/a
+
+#### `TEST_F(BenchmarkSuiteTest, RetrievedDocuments)`
+- Source: `tests/rag/test_benchmark_suite.cpp`:109
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkSuiteTest): n/a
+  - `<unnamed>` (RetrievedDocuments): n/a
+
+#### `TEST_F(BenchmarkSuiteTest, RunQuery)`
+- Source: `tests/rag/test_benchmark_suite.cpp`:48
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkSuiteTest): n/a
+  - `<unnamed>` (RunQuery): n/a
+
+#### `TEST_F(BenchmarkSuiteTest, StoreAndGetResultsByScenario)`
+- Source: `tests/rag/test_benchmark_suite.cpp`:63
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (BenchmarkSuiteTest): n/a
+  - `<unnamed>` (StoreAndGetResultsByScenario): n/a
+
+#### `TEST_F(CostModelBuilderTest, AddMultipleDataPoints)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:29
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (AddMultipleDataPoints): n/a
+
+#### `TEST_F(CostModelBuilderTest, AddTrainingData)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:18
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (AddTrainingData): n/a
+
+#### `TEST_F(CostModelBuilderTest, BuildLinearModel)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:44
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (BuildLinearModel): n/a
+
+#### `TEST_F(CostModelBuilderTest, CostModelJsonRoundTripPreservesState)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:173
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (CostModelJsonRoundTripPreservesState): n/a
+
+#### `TEST_F(CostModelBuilderTest, CrossValidationSplit)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:93
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (CrossValidationSplit): n/a
+
+#### `TEST_F(CostModelBuilderTest, DatasetStats)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:108
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (DatasetStats): n/a
+
+#### `TEST_F(CostModelBuilderTest, FeatureImportance)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:125
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (FeatureImportance): n/a
+
+#### `TEST_F(CostModelBuilderTest, ModelEvaluation)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:77
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (ModelEvaluation): n/a
+
+#### `TEST_F(CostModelBuilderTest, ModelPrediction)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:61
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (ModelPrediction): n/a
+
+#### `TEST_F(CostModelBuilderTest, MultipleFeatures)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:156
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (MultipleFeatures): n/a
+
+#### `TEST_F(CostModelBuilderTest, ValidateData)`
+- Source: `tests/rag/test_cost_model_builder.cpp`:141
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (CostModelBuilderTest): n/a
+  - `<unnamed>` (ValidateData): n/a
+
+#### `TEST_F(EvaluationResultStoreTest, CompareResults)`
+- Source: `tests/rag/test_evaluation_result_store.cpp`:74
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (EvaluationResultStoreTest): n/a
+  - `<unnamed>` (CompareResults): n/a
+
+#### `TEST_F(EvaluationResultStoreTest, ExportRun)`
+- Source: `tests/rag/test_evaluation_result_store.cpp`:91
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (EvaluationResultStoreTest): n/a
+  - `<unnamed>` (ExportRun): n/a
+
+#### `TEST_F(EvaluationResultStoreTest, GenerateJsonReportIncludesStructuredPayload)`
+- Source: `tests/rag/test_evaluation_result_store.cpp`:104
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (EvaluationResultStoreTest): n/a
+  - `<unnamed>` (GenerateJsonReportIncludesStructuredPayload): n/a
+
+#### `TEST_F(EvaluationResultStoreTest, GetRunStats)`
+- Source: `tests/rag/test_evaluation_result_store.cpp`:117
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (EvaluationResultStoreTest): n/a
+  - `<unnamed>` (GetRunStats): n/a
+
+#### `TEST_F(EvaluationResultStoreTest, GetTrend)`
+- Source: `tests/rag/test_evaluation_result_store.cpp`:82
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (EvaluationResultStoreTest): n/a
+  - `<unnamed>` (GetTrend): n/a
+
+#### `TEST_F(EvaluationResultStoreTest, GetVersionsNewestFirst)`
+- Source: `tests/rag/test_evaluation_result_store.cpp`:64
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (EvaluationResultStoreTest): n/a
+  - `<unnamed>` (GetVersionsNewestFirst): n/a
+
+#### `TEST_F(EvaluationResultStoreTest, PruneOldRunsKeepsRecent)`
+- Source: `tests/rag/test_evaluation_result_store.cpp`:124
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (EvaluationResultStoreTest): n/a
+  - `<unnamed>` (PruneOldRunsKeepsRecent): n/a
+
+#### `TEST_F(EvaluationResultStoreTest, StoreAndLoadRun)`
+- Source: `tests/rag/test_evaluation_result_store.cpp`:54
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (EvaluationResultStoreTest): n/a
+  - `<unnamed>` (StoreAndLoadRun): n/a
+
+#### `TEST_F(GradientDescentOptimizerTest, ConstraintPenalty)`
+- Source: `tests/rag/test_gradient_descent_optimizer.cpp`:78
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GradientDescentOptimizerTest): n/a
+  - `<unnamed>` (ConstraintPenalty): n/a
+
+#### `TEST_F(GradientDescentOptimizerTest, ConvergenceDetection)`
+- Source: `tests/rag/test_gradient_descent_optimizer.cpp`:107
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GradientDescentOptimizerTest): n/a
+  - `<unnamed>` (ConvergenceDetection): n/a
+
+#### `TEST_F(GradientDescentOptimizerTest, GetProgress)`
+- Source: `tests/rag/test_gradient_descent_optimizer.cpp`:102
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GradientDescentOptimizerTest): n/a
+  - `<unnamed>` (GetProgress): n/a
+
+#### `TEST_F(GradientDescentOptimizerTest, LossHistory)`
+- Source: `tests/rag/test_gradient_descent_optimizer.cpp`:63
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GradientDescentOptimizerTest): n/a
+  - `<unnamed>` (LossHistory): n/a
+
+#### `TEST_F(GradientDescentOptimizerTest, MaxIterations)`
+- Source: `tests/rag/test_gradient_descent_optimizer.cpp`:120
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GradientDescentOptimizerTest): n/a
+  - `<unnamed>` (MaxIterations): n/a
+
+#### `TEST_F(GradientDescentOptimizerTest, MultiVariableOptimization)`
+- Source: `tests/rag/test_gradient_descent_optimizer.cpp`:32
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GradientDescentOptimizerTest): n/a
+  - `<unnamed>` (MultiVariableOptimization): n/a
+
+#### `TEST_F(GradientDescentOptimizerTest, ParameterBounds)`
+- Source: `tests/rag/test_gradient_descent_optimizer.cpp`:49
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GradientDescentOptimizerTest): n/a
+  - `<unnamed>` (ParameterBounds): n/a
+
+#### `TEST_F(GradientDescentOptimizerTest, SetLearningRate)`
+- Source: `tests/rag/test_gradient_descent_optimizer.cpp`:92
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GradientDescentOptimizerTest): n/a
+  - `<unnamed>` (SetLearningRate): n/a
+
+#### `TEST_F(GradientDescentOptimizerTest, SetLearningRateDecay)`
+- Source: `tests/rag/test_gradient_descent_optimizer.cpp`:97
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GradientDescentOptimizerTest): n/a
+  - `<unnamed>` (SetLearningRateDecay): n/a
+
+#### `TEST_F(GradientDescentOptimizerTest, SimpleLinearOptimization)`
+- Source: `tests/rag/test_gradient_descent_optimizer.cpp`:17
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (GradientDescentOptimizerTest): n/a
+  - `<unnamed>` (SimpleLinearOptimization): n/a
+
+#### `TEST_F(MetricComputationTest, BinaryRelevance)`
+- Source: `tests/rag/test_metric_computation.cpp`:89
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (BinaryRelevance): n/a
+
+#### `TEST_F(MetricComputationTest, ComputeAllMetrics)`
+- Source: `tests/rag/test_metric_computation.cpp`:104
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (ComputeAllMetrics): n/a
+
+#### `TEST_F(MetricComputationTest, ComputeMAP)`
+- Source: `tests/rag/test_metric_computation.cpp`:38
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (ComputeMAP): n/a
+
+#### `TEST_F(MetricComputationTest, ComputeMRR)`
+- Source: `tests/rag/test_metric_computation.cpp`:31
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (ComputeMRR): n/a
+
+#### `TEST_F(MetricComputationTest, ComputeNDCG)`
+- Source: `tests/rag/test_metric_computation.cpp`:26
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (ComputeNDCG): n/a
+
+#### `TEST_F(MetricComputationTest, ComputePrecision)`
+- Source: `tests/rag/test_metric_computation.cpp`:46
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (ComputePrecision): n/a
+
+#### `TEST_F(MetricComputationTest, ComputeRecall)`
+- Source: `tests/rag/test_metric_computation.cpp`:53
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (ComputeRecall): n/a
+
+#### `TEST_F(MetricComputationTest, GradedRelevance)`
+- Source: `tests/rag/test_metric_computation.cpp`:96
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (GradedRelevance): n/a
+
+#### `TEST_F(MetricComputationTest, NoRelevantDocs)`
+- Source: `tests/rag/test_metric_computation.cpp`:82
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (NoRelevantDocs): n/a
+
+#### `TEST_F(MetricComputationTest, PerfectRanking)`
+- Source: `tests/rag/test_metric_computation.cpp`:61
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (PerfectRanking): n/a
+
+#### `TEST_F(MetricComputationTest, SingleRelevantDoc)`
+- Source: `tests/rag/test_metric_computation.cpp`:75
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (SingleRelevantDoc): n/a
+
+#### `TEST_F(MetricComputationTest, WorstRanking)`
+- Source: `tests/rag/test_metric_computation.cpp`:68
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (MetricComputationTest): n/a
+  - `<unnamed>` (WorstRanking): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, BatchExportEnabled)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:75
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (BatchExportEnabled): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, BatchExportSize)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:80
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (BatchExportSize): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, CreateSpan)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:18
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (CreateSpan): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, EndSpan)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:44
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (EndSpan): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, EndSpanWithError)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:49
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (EndSpanWithError): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, Flush)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:85
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (Flush): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, GetBaggage)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:69
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (GetBaggage): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, GetStats)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:93
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (GetStats): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, MultipleSpans)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:54
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (MultipleSpans): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, RecordEvent)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:38
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (RecordEvent): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, SetBaggage)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:65
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (SetBaggage): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, SetBooleanAttribute)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:33
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (SetBooleanAttribute): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, SetNumericAttribute)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:28
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (SetNumericAttribute): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, SetStringAttribute)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:23
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (SetStringAttribute): n/a
+
+#### `TEST_F(OTELSpanEmitterTest, SpanWithAttributes)`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:100
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (OTELSpanEmitterTest): n/a
+  - `<unnamed>` (SpanWithAttributes): n/a
+
+### themis::rag::testing::BenchmarkSuiteTest
+
+#### `BenchmarkSuite::BenchmarkQuery MakeQuery(const std::string &id, const std::string &text)`
+- Source: `tests/rag/test_benchmark_suite.cpp`:19
+- Brief: n/a
+- Parameters:
+  - `id` (const std::string &): n/a
+  - `text` (const std::string &): n/a
+
+### themis::rag::testing::EvaluationResultStoreTest
+
+#### `EvaluationResultStore::BenchmarkRun MakeRun(const std::string &run_id, const std::string &version, float ndcg10, float latency_ms)`
+- Source: `tests/rag/test_evaluation_result_store.cpp`:18
+- Brief: n/a
+- Parameters:
+  - `run_id` (const std::string &): n/a
+  - `version` (const std::string &): n/a
+  - `ndcg10` (float): n/a
+  - `latency_ms` (float): n/a
+
+### themis::rag::testing::MetricComputationTest
+
+#### `std::vector< std::string > Ranked()`
+- Source: `tests/rag/test_metric_computation.cpp`:17
+- Brief: n/a
+- Parameters: none
+
+#### `std::map< std::string, uint32_t > Relevance()`
+- Source: `tests/rag/test_metric_computation.cpp`:21
+- Brief: n/a
+- Parameters: none
+
+### themis::rag::testing::OTELSpanEmitterTest
+
+#### `OTELSpanEmitterTest()`
+- Source: `tests/rag/test_otel_span_emitter.cpp`:12
+- Brief: n/a
+- Parameters: none
 
 ### themis::rag::training::HeuristicAIJudge
 
@@ -20114,4 +24886,3 @@ Status: active
   - `config` (const RLAIFConfig &): Input parameter.
 - Return: Return value.
 - Details: Create With Judge. judge AI judge implementation. config Training configuration. judge Input parameter. config Input parameter. Return value. Calls: trainer(), std::move(), getPrinciples(), empty(), loadDefaultPrinciples().
-

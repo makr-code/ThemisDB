@@ -179,7 +179,8 @@ public:
      * @param[in] principal Authenticated principal; empty values are rejected.
      * @param[in] tenant_id Trusted tenant identifier; caller-provided identity is not accepted.
      * @param[in] collection Logical collection name; empty names, control bytes and ':' are rejected.
-     * @param[in] action Server-selected action, restricted to read, write or delete.
+     * @param[in] action Server-selected action, restricted to `read`, `write`,
+     *                   `delete` or `approve`.
      * @return An allowed decision with its policy generation, or a fail-closed denial.
      * @note Subject and resource matching are exact. Wildcard subjects/resources,
      *       empty policy sets, and configured external evaluators are denied.

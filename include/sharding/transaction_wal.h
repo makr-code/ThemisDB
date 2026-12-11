@@ -223,10 +223,13 @@ public:
                       const nlohmann::json& compensation_data);
 
     /**
-     * Read WAL entries starting from a given LSN
-     * 
-     * @param start_lsn Starting LSN (0 = from beginning)
-     * @return Vector of WAL entries
+     * @brief Read transaction WAL entries starting from a given LSN.
+     * @param start_lsn Starting LSN; LSN(0, 0) requests replay from the beginning.
+     * @return Entries in physical replay order within the serving cache.
+     * @throws std::runtime_error when the manager is unavailable, owner health
+     *         is lost, replay is incomplete, or an entry cannot be decoded.
+     * @note Recovery callers must treat this exception as fail-closed and keep
+     *       the service unavailable rather than assuming an empty result.
      */
     std::vector<TransactionWALEntry> readEntries(LSN start_lsn = LSN(0, 0));
 

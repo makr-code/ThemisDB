@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,7 +29,11 @@ allowlist checks; it does not activate tools or authorize database access.
 
 `refresh()` atomically replaces metadata only after a successful scan;
 `load()` and `readResource()` return content on request, subject to configured
-limits. Discovery reads each whole bounded manifest to compute its SHA-256;
+limits. Each refresh defaults to at most 4,096 immediate entries and 64 MiB of
+manifest bytes across all configured roots; raising these explicit limits is
+the host's responsibility. These defaults reject larger catalogs with
+`ERR_LLM_SKILL_SCAN_LIMIT`; recompiled callers can raise the limits explicitly.
+Discovery reads each whole bounded manifest once to compute its SHA-256;
 load and resource reads reject a manifest whose digest changed since discovery.
 Resource reads hash the bytes returned, but do not pin resource contents across
 calls. Path checks and
@@ -53,5 +57,7 @@ target_link_libraries(my_target PRIVATE ThemisAgentSkills::themis_agent_skills)
 
 The package locates its dependencies but does not install them or provide a
 version file. Consumers using `themis::Error::message()` must also link the
-shared error-registry implementation provided by the host. This package export
-is specific to the standalone install; root-build installation is unchanged.
+shared error-registry implementation provided by the host and keep its error
+registrations aligned, including `ERR_LLM_SKILL_SCAN_LIMIT`. This package
+export is specific to the standalone install; root-build installation is
+unchanged.

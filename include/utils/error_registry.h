@@ -70,6 +70,7 @@ enum class ErrorCode {
     ERR_LLM_SKILL_IO_FAILED = 2018,
     ERR_LLM_SKILL_REGISTRY_NOT_INITIALIZED = 2019,
     ERR_LLM_SKILL_INVALID_CONTENT = 2020,
+    ERR_LLM_SKILL_SCAN_LIMIT = 2021, ///< Configured per-refresh discovery budget was exceeded
     
     // LoRA Errors (2100-2199)
     ERR_LORA_NOT_LOADED = 2100,

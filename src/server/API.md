@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,33 @@ Additional canonical references for transaction rollback outcomes: `include/serv
 # Server API contract
 
 ## Public surfaces
+
+### Built-in gRPC query/search resource authorization
+
+The host passes the server-owned `PolicyEngine` and configured
+`entity_tenant_id` into `ThemisDBGrpcService`; the policy pointer is borrowed
+and remains owned by `HttpServer`. All six gRPC query/search RPCs first verify
+one bearer credential and `data:read`, then enforce an exact `read` grant for
+the verified principal, configured tenant, and collection. The credential
+tenant must exactly match the configured tenant. Caller metadata never selects
+the tenant. Missing policy/tenant, tenant mismatch, invalid collection, and
+missing exact grants fail before query or search provider work.
+
+`ExecuteAQL` and `StreamAQL` currently admit only the simple read form
+`FOR <var> IN <collection> RETURN <var>`. Nested/subquery, graph, CTE,
+mutation, dynamic collection, and other forms fail before execution. This is a
+deliberately restricted gRPC surface, not complete QueryEngine authorization.
+`FullTextSearch` and sparse-only `HybridSearch` apply the exact grant to their
+requested collection. `VectorSearch`, `FilteredVectorSearch`, and dense
+`HybridSearch` fail with `UNIMPLEMENTED` after authorization but before the
+global vector index because the `IVectorIndex` provider injected by
+`main_server` remains unscoped. The separate manager-bound
+`VectorIndexManager::initScoped()` core now supplies namespace-local keys and
+candidate generation, but the host does not resolve or route RPC requests to
+it, and its raw-writer, migration, generation and backup/restore gates remain
+open. A policy check or post-filter is not a substitute for collection-bounded
+candidate generation. TLS/mTLS and certificate-to-principal mapping are
+separate and do not grant application scopes or collection access.
 
 ### Standalone `APIGateway` / `DistributedGateway`: removal target
 

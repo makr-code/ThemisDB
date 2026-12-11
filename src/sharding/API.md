@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,6 +16,7 @@ Source level: 1
 SOT domain: api-contract
 Canonical references: `include/sharding/sharding_api_contract.h`, `include/sharding/shard_router.h`, `include/sharding/consistent_hash.h`, `include/sharding/epoch_fencing.h`, `include/sharding/raft_consensus.h`, `include/sharding/raft_shard_manager.h`, `include/sharding/raft_state.h`, `include/sharding/raft_log.h`, `include/sharding/raft_two_phase_commit_decision_store.h`, `include/sharding/two_phase_commit_coordinator.h`, `include/sharding/two_phase_commit_participant.h`, `include/sharding/shard_rpc_client.h`, `include/sharding/shard_rpc_server.h`, `include/sharding/shard_artifact_fragment_store.h`, `include/sharding/shard_rpc_client_adapter.h`, `proto/sharding/shard_rpc.proto`, `include/sharding/distributed_transaction.h`, `include/sharding/cross_shard_transaction.h`, `include/sharding/mtls_client.h`, `include/sharding/remote_executor.h`, `include/storage/mvcc_store.h`, `include/storage/rocksdb_wrapper.h`, `src/sharding/consistent_hash.cpp`, `src/storage/mvcc_store.cpp`, `src/sharding/mtls_client.cpp`, `src/sharding/remote_executor.cpp`, `src/sharding/raft_consensus.cpp`, `src/sharding/raft_shard_manager.cpp`, `src/sharding/raft_state.cpp`, `src/sharding/raft_log.cpp`, `src/sharding/raft_two_phase_commit_decision_store.cpp`, `tests/sharding/test_dis03_routing_contract_focused.cpp`, `tests/storage/test_mvcc_range_export.cpp`, `tests/sharding/test_mtls_client_cancellation.cpp`, `tests/test_raft_persistence_focused.cpp`, `tests/test_two_phase_commit.cpp`, `src/sharding/epoch_fencing.cpp`, `src/sharding/two_phase_commit_coordinator.cpp`, `src/sharding/two_phase_commit_participant.cpp`, `src/sharding/shard_rpc_client.cpp`, `src/sharding/shard_rpc_server.cpp`, `src/sharding/shard_artifact_fragment_store.cpp`, `src/main_server.cpp`, `src/sharding/distributed_transaction.cpp`, `src/sharding/cross_shard_transaction.cpp`, `tests/test_epoch_fencing.cpp`
 Additional canonical references for DB apply: `include/sharding/raft_db_state_machine.h`, `src/sharding/raft_db_state_machine.cpp`, `tests/sharding/test_raft_db_state_machine.cpp`, `tests/sharding/CMakeLists.txt`
+Additional canonical references for local recovery-set activation: `include/sharding/recovery_set_activation_journal.h`, `src/sharding/recovery_set_activation_journal.cpp`, `tests/sharding/test_recovery_set_activation_journal.cpp`
 Additional canonical references for membership validation: `include/sharding/raft_configuration.h`, `src/sharding/raft_configuration.cpp`, `include/sharding/raft_consensus_adapter.h`, `src/sharding/raft_consensus_adapter.cpp`, `tests/test_raft_configuration.cpp`, `tests/test_raft_consensus_adapter.cpp`
 Additional canonical references for AdaLoRA manifest RPC: `include/llm/lora_framework/adapter_manifest_state_machine.h`, `src/sharding/adapter_manifest_state_machine.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`
 Related issues: #7093, #7167
@@ -92,6 +93,10 @@ before returning their bounded cached history. Calls beginning after owner
 poison fail with `std::runtime_error` until strict reopen; a read that observed
 the healthy owner before a concurrent poison may complete before that
 invalidation takes effect. Dedicated-store reads are unchanged.
+`TransactionWAL::readEntries()` propagates owner-health, replay, and payload
+decoding failures instead of converting them to an empty result. Recovery
+callers must treat these exceptions as fail-closed and keep the affected
+service unavailable rather than replaying from an assumed-empty prefix.
 Participant records are decoded and state-validated in physical stream order
 before shared append acknowledgement and during strict owner reopen. The
 owner and dedicated consumer use the same canonical transition evaluator:
@@ -663,6 +668,52 @@ per-shard DB mapping with stable generation identity, startup committed-prefix
 replay, and readiness gating until recovery completes. Coordinated DB/Raft/2PC
 snapshot activation and crash-atomic recovery, multi-process recovery evidence,
 and RAID/Raft writes remain open; `enable_raft_consensus` stays fail-closed.
+`RaftDbStateMachine::createCheckpointAtRaftBoundary()` is a local DB-capture
+primitive: it requires a healthy durable journal, a positive committed boundary,
+and an exact match between the configured DB watermark and the requested
+index/term. For retained entries it also compares the persisted command digest.
+It writes only to a new checkpoint directory that does not overlap the live DB
+path. It does not create or install the Raft snapshot, capture the decision-store
+extension or participant recovery state, compact the log, or publish an
+activation decision. The caller must serialize compaction, out-of-band DB
+writers, RocksDB close/move, and destination reservation; a failed RocksDB
+checkpoint may leave an unusable partial staging directory. The coordinated
+DB/Raft/2PC recovery-set and crash-atomic activation gate therefore remains open.
+The caller must supply the matching shard's verified journal/anchor; this
+primitive cannot establish group ownership or prove complete DB/history
+consistency from one watermark and last-entry digest.
+
+`RecoverySetActivationJournal` is a local, opt-in selector for a fully staged
+recovery set. Its manifest is scoped to one configured Raft group and DB
+generation, records the DB watermark index/term/command digest, and requires
+that the index/term match the Raft snapshot boundary. It also requires exactly
+one DB checkpoint, Raft snapshot, 2PC decision state, and participant
+recovery-state artifact. Paths are canonical relative
+paths under a configured artifact root; symbolic links and Windows reparse
+points are rejected. Files and directory trees are SHA-256-verified before
+append and whenever the selected set is read. The
+journal uses strict `WALStorage` recovery, rejects incomplete tails, fsyncs
+each activation append, retains all activation history, and accepts only
+consecutive activation epochs with strictly advancing snapshot indices and
+non-regressing terms. If the latest selected artifacts are missing or changed,
+the journal fails closed and never falls back to an earlier set. An empty
+journal does not authorize genesis.
+
+The journal validates the declared DB watermark fields, but does not parse the
+checkpoint to prove that they match its contents. The producer must compare the
+checkpoint's persisted watermark to the Raft boundary and any retained Raft
+entry digest before activation.
+
+The caller remains responsible for syncing every staged artifact and parent
+directory entry before activation and for preventing changes while capture,
+validation, and publication run. SHA-256 provides content-integrity checking,
+not artifact authenticity, external anti-rollback authority, cross-device
+atomicity, or proof that the caller completed those barriers. In particular,
+the primitive does not upgrade the documented Windows power-loss limitation
+for newly created WAL segment directory entries. It is not connected to the
+production snapshot installer, startup resolver, DB/participant restore, or
+readiness path; coordinated DB/Raft/2PC recovery and RAID/Raft gates remain
+open.
 The repository source contains no normal-server construction of
 `RaftDbStateMachine` and no production wiring of a
 `TwoPhaseCommitParticipant` ApplyOperationsCallback to its committed Raft batch.
@@ -1171,12 +1222,17 @@ SSI handling and other protocols remain distinct. With persistence enabled and
 no shared owner, the canonical log lives under `data_dir/2pc-coordinator-wal`,
 separate from `data_dir/wal`. `CrossShardTransactionConfig` can instead supply
 both `shared_wal_owner` and `shared_wal_stream_id`; the registered
-`COORDINATOR_2PC` stream must be bound to `coordinator_id`. The facade forwards
-that caller-owned owner to the canonical coordinator and does not also create
-the dedicated coordinator directory. The facade retains a shared owner
-reference. Strict reopen requires destroying the facade and releasing other
-owner handles. Shared mode provides local WAL durability only, not quorum
-acknowledgement or DB apply.
+`COORDINATOR_2PC` stream must be bound to `coordinator_id`. With facade
+persistence enabled, it also requires `shared_transaction_wal_stream_id`,
+registered for `themis.transaction/v1` and bound to `coordinator_id`. The facade
+forwards the caller-owned owner to the canonical coordinator and creates
+`TransactionWAL` against the separate transaction stream. It does not create
+`data_dir/wal` or `data_dir/2pc-coordinator-wal` in shared mode. Snapshots
+remain at `data_dir/snapshots`. Shared physical LSN gaps are valid across
+streams and are not treated as lost transaction history; missing bounded cache
+history and owner/codec/replay failures remain fail-closed. Strict reopen
+requires destroying the facade and releasing other owner handles. Shared mode
+provides local WAL durability only, not quorum acknowledgement or DB apply.
 `enable_persistence` still controls the separate facade transaction WAL and
 snapshots under `data_dir`; when enabled it still requires a non-empty
 `data_dir`. A shared owner can supply canonical 2PC durability when that flag
@@ -1192,6 +1248,18 @@ in use; without a resolver, initial registration retains the default RPC setting
 During endpoint-backed WAL replay, the resolved endpoint must exactly match the recorded endpoint;
 missing resolvers or entries and mismatches fail recovery before phase-two RPCs.
 Previously registered participants remain usable under their registration contract.
+
+`composeCrossShardWAL()` is the add-only provider composition entry for a
+caller-owned owner and CrossShard config. It requires persistence, absolute
+paths, synchronous shared writes, distinct coordinator/transaction stream
+registrations, a Raft decision store, fencing provider, consensus provider,
+and trusted participant endpoint resolver. It opens the owner strictly and
+returns a bundle without constructing the coordinator, switching `/dtxn`,
+creating Raft/fencing/RPC providers, or claiming quorum or DB apply.
+The overload taking an existing `RaftShardManager` and `RaftSnapshotManager`
+obtains the Raft decision store for a named group while preserving caller-owned
+manager/snapshot lifetime. It does not initialize or start Raft and does not
+prove quorum or DB apply.
 Missing endpoints or
 unresolved older CrossShard 2PC records block recovery rather than guessing a
 decision. There is no automatic WAL migration or coordinator API removal.

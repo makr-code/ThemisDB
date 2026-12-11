@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -49,32 +49,71 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   transport tests must assert both RPC response and resulting storage/
   transaction outcome, including a stop during multi-item work and an
   indeterminate rollback. The source declares cancellation cases for
-  query/search, but the Windows Debug focused CTest target currently fails
-  because the executable links no test cases; do not count those source cases
-  as executed evidence. No CRUD or batch cancellation tests were found. Verify policy
+  query/search. The Windows Debug focused CTest target passes its current
+  query/search cases. No CRUD or batch cancellation tests were found. Verify policy
   parity and protocol-specific behavior on real enabled transports, including
   built-in gRPC and its distinct plugin-hosted RPC counterpart. Existing
   optional or unwired adapters must remain explicitly unavailable until their
-  own gates pass. For built-in gRPC, `main_server` now constructs a host-owned
-  `QueryEngine` adapter and injects it into `ThemisDBGrpcService`; the host
-  passes an empty `IVectorIndex`, so vector and filtered-vector RPCs remain
-  `UNIMPLEMENTED` and hybrid search has only its sparse AQL path. The host
-  conditionally injects `AuthMiddleware`, but query/search RPCs do not invoke
-  the document authorization helper and have no source-established
-  principal/tenant/collection policy. The remaining provider/authorization
-  gate is real gRPC E2E and query/search policy evidence; provider construction
-  alone is not authorization or sustained-load evidence. Wire the intended provider set through the actual host
-  composition or report those capabilities as unavailable; factory existence
-  and direct service tests are not runtime evidence. Acceptance: exercise each
-  advertised method through an enabled host/listener with real RocksDB,
-  assert provider-absent status behavior, returned rows/hits and backend
-  failures, and cover deadline/cancellation and authorization without storage
-  access on denial. Coordinate AQL authorization and host execution evidence
-  with [server roadmap](../server/ROADMAP.md#in-progress).
-  `test_api_grpc_search_cancellation.cpp` also contains a static host-wiring
-  assertion for a `vector_index` constructor argument that the current
-  `main_server` source does not pass. Together with the no-tests-linked CTest
-  failure, this source test is not valid evidence for current host wiring.
+  own gates pass. For built-in gRPC, `main_server` constructs a host-owned
+  `QueryEngine` adapter and injects it into `ThemisDBGrpcService`. After a
+  configured vector index initializes successfully, it also wraps that same
+  `VectorIndexManager` in the internal `VectorIndexAdapter` and injects the
+  resulting `IVectorIndex`. `ThemisDBGrpcService` receives the HTTP server's
+  borrowed `PolicyEngine` and configured entity tenant. All six query/search
+  RPCs first preserve the verified bearer `data:read` gate, then require an
+  exact read grant for verified principal, configured tenant, and collection;
+  token tenant mismatch, absent policy/tenant, and ungranted resources fail
+  closed. `ExecuteAQL`/`StreamAQL` currently admit only the single static
+  `FOR var IN collection RETURN var` form, rejecting nested, graph, CTE,
+  mutation, dynamic and unenumerable forms before engine execution.
+  `FullTextSearch` and sparse-only `HybridSearch` authorize their exact
+  collection. Vector and filtered-vector calls return `UNIMPLEMENTED` after
+  authorization but before the global vector provider, because the injected
+  `IVectorIndex` adapter remains unscoped. A separate
+  `VectorIndexManager::initScoped()` core now uses `v2:vec:` keys and
+  manager-local candidate generation, but the host does not resolve or inject
+  it for RPC requests; its raw-writer, migration, generation and
+  backup/restore gates also remain open. Dense hybrid therefore still fails
+  closed. This boundary is source-backed: the wired `VectorIndexManager` persists
+  under configured `objectName` plus caller-supplied primary key, while
+  ingestion writes `chunk_id` as that key without a trusted tenant/collection
+  owner. Index namespaces and key spelling therefore cannot establish a
+  requested collection. `src/index/detail/vector_ownership_schema.h` defines
+  and tests a strict version-1 binary ownership value for
+  `(tenant_id, collection, logical_pk)`. The normal ingestion vector sink now
+  requires explicit typed operation context and stores that value in the same
+  entity as the vector; focused RocksDB ingestion tests verify stored decode.
+  Separately, `VectorIndexManager` add/update and manager-owned batch writes
+  compare incoming TVOWN with stored or pending ownership for the same key and
+  reject malformed metadata, ownership changes/removal and adoption of an
+  existing unowned record. The guard is per-manager and does not authenticate
+  an owner, require TVOWN on an unowned first insert, coordinate concurrent
+  managers/raw writers, or scope readers, rebuild/restore, deletes, caches or
+  ANN candidates. The configured filesystem workflow can wire the vector sink
+  with host-supplied `VectorWriteContext`; this bounded, non-transactional path
+  does not establish ownership for other connectors or external writes.
+  External transactional writes still cannot publish cache/ANN state
+  commit-safely. Require authoritative migration/rebuild and namespace-bounded
+  candidate generation across every writer and reader before enabling provider
+  access. Never dual-read, infer owners from keys, or post-filter global ANN
+  candidates.
+  Focused direct-service tests cover explicit grants/denials, zero provider
+  calls on denial, unsupported AQL isolation, tenant mismatch, and concurrent
+  principals with different grants. The process CTest now starts
+  `themis_server`, checks anonymous denial for all six methods, performs an
+  authenticated exact-grant AQL read after a real write, and rejects
+  ungranted collection reads. The current additive process-test extension also
+  exercises authorized `StreamAQL`, `FullTextSearch`, and sparse-only
+  `HybridSearch` through the listener, with exact-grant denial checks. The
+  focused service and process tests pass 2/2 in
+  `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-isolated`. The process
+  fixture prepares a real RocksDB full-text index and data, then verifies
+  listener results; it does not establish tenant-isolated storage.
+  TLS/mTLS, provider-present collection-scoped vector search, and listener
+  deadline/cancellation coverage remain open. Coordinate broader AQL execution
+  authorization with [server roadmap](../server/ROADMAP.md#in-progress);
+  this gRPC narrow parser does not close QueryEngine's general authorization
+  contract.
 - [ ] **P1: Make GraphQL AQL provider, schema/runtime contract, and result semantics explicit (API-FUNC-01)**
   (Target: DOC-WEEKLY-2026-W49; proposed release impact: v2.5.0).
   - **Scope / files:** `src/server/http_server.cpp`,
@@ -201,20 +240,22 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   mutations publish events and that failed/rolled-back work publishes none;
   otherwise report CDC capture as unsupported for that operation.
 - [~] **P0: Propagate gRPC search document resolution failures**
-  (Target: v2.5.0). Vector, filtered-vector, and hybrid search must not treat a
-  failed storage read or corrupt serialized entity as an absent document.
-  Preserve current NotFound behavior: fetch-docs hits remain without an
-  attached body, while attribute filters exclude missing documents. On storage
-  or deserialization failure, return non-OK `INTERNAL`, `success=false`, and no
-  partial hits. `tests/api/test_api_grpc_search_cancellation.cpp` declares
-  real loopback cases for closed storage, corrupt entities, and missing-body
-  behavior, but the Windows Debug focused CTest target currently fails because
-  its executable links no test cases. Its static host-wiring assertion also
-  expects a vector provider that the host does not currently inject. Align
-  that assertion with the supported host contract and execute the target before
-  claiming this coverage. This is separate from the owner-agreement keyspace
-  reconciliation above; do not change document identity or fallback behavior
-  here.
+  (Target: v2.5.0). Supported search paths must distinguish a missing document
+  from a failed storage read or corrupt serialized entity. Preserve NotFound
+  behavior where applicable; on storage or deserialization failure, return
+  non-OK `INTERNAL`, `success=false`, and no partial hits. The built-in
+  `VectorSearch`, `FilteredVectorSearch`, and dense `HybridSearch` currently
+  return `UNIMPLEMENTED` before index or document access because the wired
+  provider does not use the manager-bound scoped index core, and that core does
+  not yet cover the full host and persistence lifecycle. Tests that assert
+  these RPCs do not touch global index/storage do not verify document-resolution
+  error semantics.
+  Sparse-only `HybridSearch` remains available, but its `fetch_docs` success,
+  missing-document, closed-storage, and corrupt-entity cases still need
+  focused coverage. Resume the vector/filtered-vector document-resolution
+  cases only after a safe collection-scoped candidate path is implemented.
+  This is separate from owner-agreement keyspace reconciliation; do not change
+  document identity or fallback behavior here.
 - [~] **P0: Bind built-in gRPC document calls to verified application identity**
   (Target: v2.5.0). Document CRUD and batch now verify bearer static-token/JWT
   identity with injected `AuthMiddleware`, enforce `data:read`/`data:write`,

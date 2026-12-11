@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-26"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-11"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -13,6 +13,80 @@ Human_Author: "ThemisDB Team"
 # E2E plan: AdaLoRA training → Raft-committed shard distribution → Multi-LoRA serving
 
 Exact model backend not verifiable from final document text alone.
+
+## Execution update (2026-12-11 — F: manifest and explicit-model rerun)
+
+The focused manifest codec target built in the F:-backed Debug tree with
+`cmake --build F:\CopilotSessionBuilds\ThemisDB\clean-worktree\build\adalora-windows-debug --target module_llm_test_adapter_manifest_command_focused --parallel 6`.
+`ctest --test-dir F:\CopilotSessionBuilds\ThemisDB\clean-worktree\build\adalora-windows-debug -R '^test_adapter_manifest_command_LlmFocusedTests$' --output-on-failure`
+passed 1/1 in 1.86 seconds. The selected CTest registration covers the manifest
+codec only; no Raft state-machine or distributed-publication test was run.
+
+The registered `adalora_training_pipeline` CTest wrapper returned 1/1 in
+24.81 seconds but emitted no case-level evidence and was not given a model
+path, so it is not counted as model-backed validation. With
+`THEMIS_TEST_MODEL_PATH=C:\Projects\ThemisDB\models\default.gguf` and
+`TEMP`/`TMP` directed to the F: build's test-temp directory, the direct
+`TrainsFromAqlAndServesTwoAdaptersWithoutImplicitActivation` GoogleTest passed
+1/1 in 205.477 seconds. The individually registered CTest case then passed
+1/1 in 204.74 seconds with the same explicit model and F: temp paths. This
+confirms local CPU training/export and sequential explicit adapter-ID routing
+for two resident adapters; it does not establish concurrent safety, held-out
+quality, admission, Raft publication, or cross-shard serving. No production
+code changed.
+
+## Execution update (2026-12-11 — trained GGUF runtime interoperability)
+
+In an isolated F:-backed Debug build using the repository-pinned llama.cpp
+submodule, the `module_training_test_adalora_training_pipeline_focused` target
+built successfully. Running its GoogleTest executable with
+`THEMIS_TEST_MODEL_PATH` explicitly set to the TinyLlama
+`models/default.gguf` fixture passed all 7/7 cases (748.50 seconds; no model
+dependent cases skipped). The AQL training case now additionally proves that
+training leaves the serving registry empty, then explicitly loads the exported
+GGUF into `LlamaWrapper`, performs a one-token inference with the adapter ID,
+checks successful response and `lora_used`, and unloads the adapter before
+checkpoint-resume verification.
+
+This closes local CPU artifact-load/inference interoperability for the tested
+GGUF and base model. The executable was run directly because the active
+CMake-Tools test panel was configured for a different build tree; this is not a
+CTest-run result. It does not establish signed artifact admission, Raft
+publication, replica reconciliation, authorized cross-shard activation,
+Multi-LoRA concurrency, or held-out task quality. Those acceptance gates and
+WP-T2 remain open.
+
+## Execution update (2026-12-11 — two trained adapters with explicit routing)
+
+The focused model-backed AdaLoRA test was extended and rebuilt in the isolated
+F:-backed Debug tree. It trains the AQL-backed adapter and a second adapter
+from an independent sample provider with a separate checkpoint, verifies both
+share the loaded base-model fingerprint, and registers both GGUF artifacts in
+one `LlamaWrapper`. Sequential one-token requests explicitly select each
+adapter ID and verify `lora_used`; both slots are then unloaded. The filtered
+GoogleTest case passed 1/1 in 184.66 seconds against the configured TinyLlama
+fixture.
+
+This proves local same-process multi-adapter residency and sequential
+ID-selective routing only. It does not prove concurrent request isolation,
+signed artifact admission, Raft publication, replica reconciliation,
+cross-shard activation, or held-out task quality. WP-T2 and distributed E2E
+gates remain open. Wiki synchronization remains deferred because the generated
+wiki artifacts already have worktree changes, `MODULES_AND_APIS.md` has no
+curated training/AdaLoRA or Raft LoRA-manifest entry, and `WIKI_STATUS.json`
+predates this update.
+
+## Execution update (2026-12-11 — concurrent caller experiment)
+
+An experiment submitted the two adapter-specific requests through separate
+`std::async` callers on one `LlamaWrapper`. The focused target built, but the
+model-backed process exited with Windows status `0xC0000005` after logging the
+second adapter as applied; no stack trace was available. The experiment was
+removed, the sequential two-adapter test was rebuilt, and that filtered case
+passed 1/1 in 173.85 seconds. `LlamaWrapper::generate()` takes the wrapper
+mutex, so requests are serialized in this path; the crash cause is not
+localized and no concurrency-safety claim is made. No production code was
+changed.
 
 ## Execution update (2026-12-10 — model-backed AdaLoRA pipeline)
 
@@ -1410,18 +1484,39 @@ Limits:
 - `ProposeLoRAManifestCommand(LoRAManifestCommandProto) returns (LoRAManifestCommandAck)`:
   - Leader only. Returns `NOT_LEADER` with a leader hint otherwise.
   - The ack carries `{committed_index, applied_version, rejected_reason}`.
+  - Add the typed method to the existing `ShardRPCClient` transport, which already implements
+    `getLoRAManifestState`. Resolve endpoints with a publisher-specific, verified mTLS
+    configuration; `RaftShardManager::raft_peer_config_resolver` creates member clients for
+    AppendEntries/vote callbacks and is not an implicit publisher route or authorization.
   - Authorization at RPC admission (a cheap pre-check; the authoritative checks run at apply,
     see §3.3):
-    - `publish` / `begin_activation` / `activate` / `abort_activation` / `retire` / `purge`
-      require the trainer/admin mTLS identity allowlist. The leader's own activation driver
+    - `publish` requires an exact mTLS publisher binding to principal, tenant, domain,
+      base-model digest, and configured owner shard; every command field must match that
+      binding. A generic trainer allowlist is insufficient.
+    - `follow` is not a publisher RPC operation; reject it on the network write endpoint. The
+      leader-only `DomainFollower` on each configured consumer group reads the owner's
+      authenticated projection, verifies that the referenced owner version is ACTIVE, matches
+      the alias's active version, and has the exact manifest payload, digest and response cursor,
+      then calls the local `RaftShardManager` proposal/apply-proof method.
+      Define `owner_committed_index` as that verified projection's `cursor_index`: the current
+      version record does not retain a stable per-version publish index. Do not trust caller-
+      supplied owner fields or add a network lookup to deterministic state-machine apply.
+    - `begin_activation` / `activate` / `abort_activation` / `retire` / `purge` require an
+      exact tenant/domain/adapter authorization binding. The leader's own activation driver
       bypasses the network.
     - `receipt` requires `node_id == mTLS peer id`.
-- `GetLoRAManifestState(tenant_id, shard_id, adapter_id, version?) returns (LoRAManifestStateProto)`:
-  - Served by any group member from its applied state. The response includes `applied_index`
-    the static voter set and configuration digest for the version, and receipts of the open round.
-  - Used by job aggregation and by consumer-shard `DomainFollower`s polling the owner.
-  - Authorization: admin/trainer allowlist, group members, or voters of a configured consumer
-    shard of the alias's `DomainKey`.
+- `GetLoRAManifestState(shard_id)`:
+  - **Current source differs:** the request contains only `shard_id`; the response contains
+    `{shard_id, cursor_index, cursor_term, canonical_projection, projection_sha256}`. The
+    server binds an exact X.509 identity to a shard, requires a READY projection, and checks its
+    cursor against the local Raft commit boundary and term.
+  - The response is the full shard projection, not a tenant/domain-filtered record. Grant read
+    access only to dedicated service identities that are permitted to see that shard's complete
+    manifest state; do not treat it as a user-scoped API.
+  - A local committed-prefix response is not a leader/linearizability guarantee. Job aggregation
+    and consumer `DomainFollower`s must validate the shard, projection digest, cursor, and exact
+    owner version/payload they rely on; the consumer follow cursor uses the verified
+    `cursor_index`.
 - `TransferBlob(BlobTransferRequest) returns (stream BlobChunk)`: the existing, unimplemented
   declaration is **reshaped** into a content-addressed pull.
   - Request: `{tenant_id, shard_id, sha256, start_chunk, max_chunks, correlation_id}`.
@@ -1739,6 +1834,18 @@ GGUF saver, bypass Safetensors admission, or add a parallel serializer/signing
 path. Resolve one canonical artifact and optimizer-state contract before
 implementing WP-T2.
 
+**Source recheck (2026-12-11):** the native pipeline still writes only GGUF;
+its `AdaLoRATrainingConfig` does not expose all backend schedule fields
+(`tinit`, `tfinal`, `beta1`, `beta2`, `orth_reg_weight`) and it returns no
+holdout or baseline evaluation. `SafetensorsPackageValidator` is read-only;
+the existing PEFT producer uses the Python `safetensors` library and emits
+`adapter_model.safetensors` plus `adapter_config.json`. The orchestrator
+validates that package, signs/re-writes its metadata when configured, and
+regenerates GGUF through the existing converter. A backend wrapper alone
+cannot bridge these differences; no direct-GGUF or checkpoint-as-package
+fallback is acceptable. Keep WP-T2 blocked until the shared artifact-writer
+and optimizer/checkpoint ownership contract is explicitly settled.
+
 - [?] Adapt the existing native pipeline to `ILoRATrainingBackend::train(request, progress, cancel)` (Target: Q1 2027):
   - consumes the orchestrator's existing bounded snapshot/provider input;
   - reuses the established native model/training lifecycle and verifies the configured base-model fingerprint;
@@ -1769,11 +1876,48 @@ implementing WP-T2.
   Do not sign a separately-authored GGUF metadata schema or run a second admission implementation.
   Any ordering change must preserve the existing invariant: **safetensors metadata is signed
   before GGUF conversion; the generated GGUF is verified against that provenance.**
+
+**Source recheck (2026-12-11 — Raft publisher boundary):** the canonical
+`AdapterManifestCommand`, durable `AdapterManifestStateMachine`, and
+`RaftShardManager::proposeAndVerifyAdapterManifest()` local proposal/apply
+proof exist. That manager method requires local leadership, quorum, and a
+registered local consumer; it does not route to a remote leader, authorize a
+publisher, transfer blobs, or prove cross-shard membership. The shard RPC
+surface and `ShardRPCClient` already provide an authenticated
+`GetLoRAManifestState` read, but no manifest proposal RPC or client method.
+`RaftShardManager::raft_peer_config_resolver` creates mTLS clients for its
+AppendEntries/vote callbacks, keyed to `local_node_id` and
+`expected_peer_node_id`; it is not exposed as a publisher route and must not be
+implicitly reused with Raft-member credentials. No `IAdapterPublisher` or
+`RaftAdapterPublisher` implementation exists. `AdapterBlobStore::PublicationGrant`
+retains verified CAS content but explicitly is not request authorization.
+Therefore direct invocation from the training host is not a safe substitute
+for the planned publisher. The missing write path must bind authenticated
+publisher identity to tenant/domain authority, verify the local grant and CAS
+digests, route idempotently to the group leader through a publisher-authorized
+transport, then return a locally applied commit proof. A pre-commit failure may
+release the grant; after owner commit,
+retain it until the owner/consumer receipt barrier, committed abort/retire, or
+bounded retention policy permits release. Keep these as distinct gates rather
+than claiming the local state-machine tests establish distribution.
+
 - [ ] `RaftAdapterPublisher : IAdapterPublisher` (Target: Q1 2027):
   - creates the `PublicationGrant` before proposing;
-  - `ProposeLoRAManifestCommand(publish)` per target shard (leader routing; retry with the same `request_id`);
-  - returns per-shard `{committed_index, version}`.
-  - A publish failure fails the job and releases the grant; this replaces `registered=false`.
+  - proposes `publish` once to the configured owner shard's leader and returns its verified
+    `{committed_index, version}`;
+  - preserve the owner publish `request_id` across leader-routing retries; consumer follow is
+    WP-F2, not a publisher call. Each consumer leader's `DomainFollower` verifies and locally
+    proposes the owner's ACTIVE version; there is no publisher-to-consumer follow RPC;
+  - a dedicated internal job-aggregator identity reports owner and consumer outcomes
+    independently via `GetLoRAManifestState`; each local follow preserves its own `request_id`
+    across retries;
+  - releases the grant after a pre-commit failure, after every required owner/consumer voter
+    reports `stored|loaded` for its open round, or after committed abort/retire or the bounded
+    source-retention policy permits release. Once owner `publish` commits, a consumer `follow`
+    failure is resumable partial progress and must not discard the source grant or report a clean
+    rollback.
+  - This replaces `registered=false`; it does not claim that owner publication alone means
+    consumer distribution or activation succeeded.
 - [ ] Job phases from §3.5 plus aggregation of per-shard and per-node receipts via `GetLoRAManifestState` (the trainer may not be a group member). `adalora_strategy_config.h` supplies the defaults (Target: Q1 2027)
 
 **WP-S1: Server wiring** (`src/main_server.cpp`, `src/server/http_server.cpp`, `include/server/http_server.h`)
@@ -1966,6 +2110,7 @@ The following must stay in sync:
 - **Server and LoRA docs:** the server API docs and OpenAPI. Rewrite `docs/en/lora/LORA_RAFT_DISTRIBUTION.md` and delete `LORA_CROSS_SHARD_SYNC.md`, `LORA_CROSS_SHARD_TRANSFER.md` and `docs/de/implementation/IMPLEMENTATION_SUMMARY_LORA_TRANSFER.md`.
 - **Root SOT:** `ROADMAP.md`, `FUTURE_ENHANCEMENTS.md` (native full-layer training via `llama_opt`; Q1) and `CHANGELOG.md` (breaking).
 - **AI context:** `ai_context/developer_llm_wiki/MODULES_AND_APIS.md` and `ai_context/api_contracts/LORA_DISTRIBUTION_CONTRACT.md`.
+- **Wiki gap:** `ai_context/developer_llm_wiki/MODULES_AND_APIS.md` currently has no AdaLoRA/Raft-manifest source-backed entry. Synchronize it after the write and follow-proof contracts are finalized; do not treat this plan as implemented behavior.
 - **Doxygen** on all new public headers: ownership, thread safety and failure semantics.
 - **Generated docs:** regenerate `DOXYGEN.md` and `MODULE_GAPS.md` after the removals.
 

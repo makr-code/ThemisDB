@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-08"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -1442,22 +1442,41 @@ and storage closes exactly once.
   (Target: Q1 2027). `proto/themisdb.proto` declares `ExecuteAQL` and
   `StreamAQL`, and `main_server` registers `ThemisDBGrpcService` when gRPC is
   enabled. The host now injects a host-owned `MainServerQueryEngineAdapter`
-  and `AuthMiddleware` when HTTP is enabled, but passes an empty
-  `IVectorIndex`; vector and filtered-vector methods remain `UNIMPLEMENTED`,
-  while hybrid search can use only its sparse AQL path. AQL and search methods
-  do not call the document bearer-scope helper and have no
-  source-established principal/tenant/collection policy. If gRPC AQL/search is
-  supported, bind verified identity and collection policy before execution;
-  either inject the supported vector provider or report those methods
-  unavailable. If these operations are unsupported, align the published
-  contract and availability reporting.
-  Acceptance: test through the configured host/listener against real RocksDB,
-  verifying rows, provider-absent statuses, backend errors, deadlines,
-  cancellation and denied requests with zero storage/index reads. The focused
-  search test source currently expects a vector-provider argument absent from
-  `main_server`, and its Windows Debug CTest executable links no test cases;
-  reconcile and execute it before counting coverage. Proto declarations and
-  direct service tests alone do not prove host wiring.
+  and `AuthMiddleware` when HTTP is enabled. After configured vector-index
+  initialization succeeds, it injects an adapter over that same
+  `VectorIndexManager`; vector-only methods remain `UNIMPLEMENTED` when no
+  configured index initializes, while hybrid search can use its sparse AQL
+  path. All six gRPC query/search methods preserve verified bearer `data:read`
+  checks, then require an exact `PolicyEngine::authorizeTenantCollection`
+  grant using the verified principal, server-configured entity tenant and
+  exact collection. Missing policy/tenant and token-tenant mismatch fail
+  closed; client tenant metadata is ignored. AQL RPCs currently accept only a
+  single static `FOR var IN collection RETURN var` read and reject nested,
+  graph, CTE, mutation, dynamic and otherwise unenumerable forms before engine
+  execution. `FullTextSearch` and sparse-only `HybridSearch` enforce the exact
+  collection. Vector and filtered-vector methods return `UNIMPLEMENTED` before
+  provider access because the wired global `IVectorIndex` adapter remains
+  unscoped; dense hybrid fails closed as well. A separate
+  `VectorIndexManager::initScoped()` core now provides namespace-local keys
+  and candidate generation, but the host does not resolve or route requests to
+  it, and writer, migration, generation and backup/restore gates remain open.
+  Do not infer scope from key naming, post-filtering or document fetch.
+  Focused direct-service tests cover grant/deny, pre-provider denial, AQL
+  isolation, tenant mismatch and concurrent independent grants. The process
+  CTest exercises anonymous denial for all six methods, exact-grant
+  `ExecuteAQL`/`StreamAQL` reads, indexed `FullTextSearch` and sparse-only
+  `HybridSearch`, plus denial of ungranted resources. Authorized listener
+  coverage now includes every currently supported query/search path; the
+  vector, filtered-vector and dense-hybrid methods remain unavailable until
+  the scoped core is integrated at the host boundary and its lifecycle gates
+  are proven. TLS/mTLS, certificate-to-principal mapping, tenant-isolated
+  storage, provider-present scoped vector search, and listener
+  deadline/cancellation remain separate acceptance gates. The
+  isolated Windows Debug build of the focused service target plus
+  `themis_server` succeeded; the focused direct-service and process CTests
+  passed 2/2.
+  Proto declarations and direct service tests alone do not prove
+  production-listener behavior.
 
 - [ ] **SVR-MCP-DML-01: Define transactional mutation behavior for MCP**
   (Target: v2.5.0). The production query tool supplies no mutation

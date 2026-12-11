@@ -81,9 +81,13 @@ control-plane procedures for actions that mutate persistent state.
 - Check each returned `VectorIndexManager::Status` and
   `IncrementalReindexStats`; distinguish a failed operation from successful
   reconciliation or a full rebuild trigger.
-- Preserve RocksDB records and authoritative source data. `rebuildFromStorage()`
-  and `incrementalReindex()` currently reject all backends because namespace
-  ownership and generation cannot be verified; retrying will not recover them.
+- Preserve RocksDB records and authoritative source data. Unscoped
+  `rebuildFromStorage()` and `incrementalReindex()` reject legacy records
+  because namespace ownership and generation cannot be verified. For a manager
+  initialized with `initScoped()`, `rebuildFromStorage()` scans one snapshot
+  of only the exact v2 namespace prefix and fails closed on any invalid record;
+  scoped `incrementalReindex()` remains unsupported. Do not retry until the
+  cause is understood and any raw or concurrent writers are excluded.
 - Escalate to the index owners for a verified migration and recovery procedure.
   Do not reinterpret ambiguous stored keys or declare the index recovered from
   point reads or a nonzero count alone.

@@ -198,23 +198,32 @@ TEST(SkillRegistryTest, ResourceRevisionIsReportedForOpenedBytes) {
     EXPECT_EQ(changed->manifest_sha256, selected->manifest_sha256);
 }
 
-TEST(SkillRegistryTest, DiscoveryDoesNotApplyInstructionBodyLimit) {
+TEST(SkillRegistryTest, DiscoveryRejectsOversizedInstructionBodyAndRetainsSnapshot) {
     TemporaryDirectory temporary;
-    writeSkill(temporary.path() / "skills", "large-body",
-               std::string(64, 'x'));
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "bounded-body", std::string(8, 'x'));
 
-    auto options = optionsFor(temporary.path() / "skills");
+    auto options = optionsFor(root);
     options.max_instruction_bytes = 8;
     SkillRegistry registry(std::move(options));
 
-    const auto refreshed = registry.refresh();
-    ASSERT_TRUE(refreshed);
-    EXPECT_EQ(*refreshed, 1u);
-    ASSERT_TRUE(registry.list());
+    ASSERT_TRUE(registry.refresh());
+    const auto previous_snapshot = registry.list();
+    ASSERT_TRUE(previous_snapshot);
+    ASSERT_EQ(previous_snapshot->size(), 1u);
 
-    const auto document = registry.load("large-body");
-    ASSERT_FALSE(document);
-    EXPECT_EQ(document.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+    writeFile(package / "SKILL.md",
+              "---\nname: bounded-body\ndescription: Skill bounded body.\n---\n" +
+                  std::string(9, 'x'));
+    const auto refreshed = registry.refresh();
+    ASSERT_FALSE(refreshed);
+    EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+
+    const auto retained_snapshot = registry.list();
+    ASSERT_TRUE(retained_snapshot);
+    ASSERT_EQ(retained_snapshot->size(), 1u);
+    EXPECT_EQ(retained_snapshot->front().revision_sha256,
+              previous_snapshot->front().revision_sha256);
 }
 
 TEST(SkillRegistryTest, DiscoveryRejectsManifestExceedingCombinedLimit) {
@@ -229,6 +238,105 @@ TEST(SkillRegistryTest, DiscoveryRejectsManifestExceedingCombinedLimit) {
 
     ASSERT_FALSE(refreshed);
     EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+}
+
+TEST(SkillRegistryTest, DiscoveryEntryBudgetSpansRootsAndRetainsSnapshot) {
+    TemporaryDirectory temporary;
+    const auto first_root = temporary.path() / "first";
+    const auto second_root = temporary.path() / "second";
+    writeSkill(first_root, "alpha");
+    writeSkill(second_root, "bravo");
+
+    auto options = optionsFor(first_root);
+    options.roots.push_back(second_root);
+    options.max_entries_scanned = 2;
+    SkillRegistry registry(std::move(options));
+    const auto initial_refresh = registry.refresh();
+    ASSERT_TRUE(initial_refresh);
+    ASSERT_EQ(*initial_refresh, 2u);
+    const auto previous_snapshot = registry.list();
+    ASSERT_TRUE(previous_snapshot);
+    ASSERT_EQ(previous_snapshot->size(), 2u);
+
+    writeFile(second_root / "not-a-package.txt", "entry budget includes files\n");
+    const auto over_budget_refresh = registry.refresh();
+    ASSERT_FALSE(over_budget_refresh);
+    EXPECT_EQ(over_budget_refresh.error().code(),
+              ErrorCode::ERR_LLM_SKILL_SCAN_LIMIT);
+
+    const auto retained_snapshot = registry.list();
+    ASSERT_TRUE(retained_snapshot);
+    ASSERT_EQ(retained_snapshot->size(), previous_snapshot->size());
+    EXPECT_EQ((*retained_snapshot)[0].revision_sha256,
+              (*previous_snapshot)[0].revision_sha256);
+    EXPECT_EQ((*retained_snapshot)[1].revision_sha256,
+              (*previous_snapshot)[1].revision_sha256);
+}
+
+TEST(SkillRegistryTest, AggregateManifestBudgetAcceptsLimitAndRejectsLimitPlusOne) {
+    TemporaryDirectory exact_temporary;
+    const auto exact_first_root = exact_temporary.path() / "first";
+    const auto exact_second_root = exact_temporary.path() / "second";
+    writeSkill(exact_first_root, "alpha", "Same.\n");
+    writeSkill(exact_second_root, "bravo", "Same.\n");
+    const auto manifest_size = static_cast<std::size_t>(
+        fs::file_size(exact_first_root / "alpha" / "SKILL.md"));
+    ASSERT_EQ(fs::file_size(exact_second_root / "bravo" / "SKILL.md"), manifest_size);
+
+    auto exact_options = optionsFor(exact_first_root);
+    exact_options.roots.push_back(exact_second_root);
+    exact_options.max_total_manifest_bytes = manifest_size * 2;
+    SkillRegistry exact_registry(std::move(exact_options));
+    const auto exact_refresh = exact_registry.refresh();
+    ASSERT_TRUE(exact_refresh);
+    EXPECT_EQ(*exact_refresh, 2u);
+
+    TemporaryDirectory limited_temporary;
+    const auto limited_first_root = limited_temporary.path() / "first";
+    const auto limited_second_root = limited_temporary.path() / "second";
+    writeSkill(limited_first_root, "alpha", "Same.\n");
+    fs::create_directories(limited_second_root);
+    auto limited_options = optionsFor(limited_first_root);
+    limited_options.roots.push_back(limited_second_root);
+    limited_options.max_total_manifest_bytes = manifest_size * 2 - 1;
+    SkillRegistry limited_registry(std::move(limited_options));
+    ASSERT_TRUE(limited_registry.refresh());
+    const auto previous_snapshot = limited_registry.list();
+    ASSERT_TRUE(previous_snapshot);
+    ASSERT_EQ(previous_snapshot->size(), 1u);
+
+    writeSkill(limited_second_root, "bravo", "Same.\n");
+    const auto over_budget_refresh = limited_registry.refresh();
+    ASSERT_FALSE(over_budget_refresh);
+    EXPECT_EQ(over_budget_refresh.error().code(),
+              ErrorCode::ERR_LLM_SKILL_SCAN_LIMIT);
+
+    const auto retained_snapshot = limited_registry.list();
+    ASSERT_TRUE(retained_snapshot);
+    ASSERT_EQ(retained_snapshot->size(), previous_snapshot->size());
+    EXPECT_EQ(retained_snapshot->front().revision_sha256,
+              previous_snapshot->front().revision_sha256);
+}
+
+TEST(SkillRegistryTest, RejectsZeroDiscoveryBudgets) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    fs::create_directories(root);
+
+    for (const bool zero_entry_limit : {true, false}) {
+        SCOPED_TRACE(zero_entry_limit);
+        auto options = optionsFor(root);
+        if (zero_entry_limit) {
+            options.max_entries_scanned = 0;
+        } else {
+            options.max_total_manifest_bytes = 0;
+        }
+        SkillRegistry registry(std::move(options));
+        const auto refreshed = registry.refresh();
+        ASSERT_FALSE(refreshed);
+        EXPECT_EQ(refreshed.error().code(), ErrorCode::ERR_UTIL_INVALID_ARGUMENT);
+        EXPECT_FALSE(registry.list());
+    }
 }
 
 TEST(SkillRegistryTest, FrontmatterLimitIncludesClosingDelimiter) {
@@ -278,12 +386,13 @@ TEST(SkillRegistryTest, ManifestAndInstructionByteLimitsRespectBoundaries) {
 
         options.max_frontmatter_bytes += 10;
         SkillRegistry relaxed_manifest(std::move(options));
-        ASSERT_TRUE(relaxed_manifest.refresh());
-        const auto document = relaxed_manifest.load("docs");
         if (length > 8) {
-            ASSERT_FALSE(document);
-            EXPECT_EQ(document.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+            const auto relaxed_refresh = relaxed_manifest.refresh();
+            ASSERT_FALSE(relaxed_refresh);
+            EXPECT_EQ(relaxed_refresh.error().code(), ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
         } else {
+            ASSERT_TRUE(relaxed_manifest.refresh());
+            const auto document = relaxed_manifest.load("docs");
             ASSERT_TRUE(document);
             EXPECT_EQ(document->instructions, std::string(length, 'x'));
         }

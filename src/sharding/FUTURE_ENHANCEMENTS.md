@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-10
+Last Updated: 2026-12-11
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -16,6 +16,8 @@ Canonical_References:
   - ../../include/sharding/raft_shard_manager.h
   - ../../include/sharding/raft_state.h
   - ../../include/sharding/raft_db_state_machine.h
+  - ../../include/sharding/recovery_set_activation_journal.h
+  - ../../src/sharding/recovery_set_activation_journal.cpp
   - ../../src/sharding/raft_shard_manager.cpp
   - ../../src/sharding/raft_consensus.cpp
   - ../../src/sharding/raft_state.cpp
@@ -25,6 +27,7 @@ Canonical_References:
   - ../../docker/hyperscaler/docker-compose.hyperscaler-sharding.yml
   - ../../deployment/kubernetes/crds/themisdb.vcc.io_themisdbs.yaml
   - ../../tests/sharding/test_raft_db_state_machine.cpp
+  - ../../tests/sharding/test_recovery_set_activation_journal.cpp
   - ../../tests/sharding/CMakeLists.txt
   - ../../benchmarks/sharding/CMakeLists.txt
 Related_Issue: "#7381, #7493"
@@ -179,6 +182,45 @@ watermark's term and command digest to match its retained Raft entry; it fails
 closed if that entry is missing or compacted. A coordinated snapshot proof
 and recovery mechanism is still required to reopen compacted DB boundaries.
 This last-entry check does not prove complete DB/history consistency.
+`RaftDbStateMachine::createCheckpointAtRaftBoundary()` now provides a local
+RocksDB staging checkpoint when the healthy durable Raft boundary and persisted
+DB watermark/generation agree; a retained entry's term and command digest are
+also verified. The checkpoint preserves the DB projection, primary MVCC state,
+indexes, and receipts at one RocksDB sequence. It is not coordinated with the
+Raft snapshot file, 2PC decision extension, or participant recovery state and
+does not provide crash-atomic activation.
+`RecoverySetActivationJournal` is a local persistence primitive for selecting a
+fully staged set: the manifest binds four required artifacts to one configured
+Raft group and DB generation, and requires the DB watermark index/term to equal
+the monotonically advancing snapshot boundary. The watermark's command digest
+is also recorded; the selector validates these declared fields but does not
+parse the DB checkpoint to prove its contents match them.
+Strict WAL replay, incomplete-tail rejection, synchronous append, immutable
+relative paths, and SHA-256 revalidation fail closed without selecting an
+older set. The caller must durably stage all artifacts first; this journal
+cannot establish that barrier, authenticate the manifest, or prove
+anti-rollback, multi-device/power-loss durability, or server startup wiring.
+The distributed installer, generation/ownership authority, restore ordering,
+and readiness gate remain required before this primitive can close the
+coordinated recovery item. The first Windows Debug execution of the registered
+`RaftDbStateMachineTests` suite passed on 2026-12-11 (1/1 CTest, 105 GoogleTest
+cases, 49.23 seconds), including the exact-boundary checkpoint restore and
+invalid-boundary rejection tests. The checkpoint test verifies the restored
+2PC receipt, primary MVCC version, secondary-index entry, and exclusion of a
+later live write. This execution validates the local staging primitive only;
+it does not close coordinated activation, ownership, readiness, or RAID gates.
+The registered Windows Debug `RecoverySetActivationJournalTests` CTest also
+passed on 2026-12-11 (1/1, 1.40 seconds; 7 GoogleTest cases), covering strict
+reopen, monotonic boundaries, damaged-artifact rejection, and incomplete
+WAL-tail rejection. This validates only local selector behavior.
+The planned non-Windows strict-batch revalidation was attempted under WSL2 on
+2026-12-11 using `F:\ThemisDB\build-community-debug-grpc-tests`; CMake
+regeneration from the C:-drive source tree did not finish within 17 minutes,
+so the build and test did not run. Cross-platform evidence remains open.
+A later build attempt reached 808/1038 actions but was stopped before the
+peer-test binary or CTest result because another Ninja target was concurrently
+using the same F:-drive tree and archiving a large module through WSL's 9p
+mount. No Linux pass is claimed; retry only with an isolated, idle build tree.
 `themisdb.db.2pc-batch.v1` is now an available, bounded local apply foundation:
 it atomically stages multiple PUT/DELETE operations, a durable coordinator/
 transaction receipt, and the Raft DB watermark. Identical canonical payloads

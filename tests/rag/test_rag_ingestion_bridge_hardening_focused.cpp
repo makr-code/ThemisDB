@@ -115,7 +115,8 @@ public:
 class FailingVectorWriter final : public IVectorWriter
 {
 public:
-    Result<void> writeVectors(const std::vector<VectorRecord>&) override
+    Result<void> writeVectors(const std::vector<VectorRecord>&,
+                              const VectorWriteContext&) override
     {
         return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                        "injected vector failure");
@@ -233,7 +234,7 @@ TEST(RagIngestionBridgeHardeningFocusedTests, A2_EmptyDocumentHandledSafely) {
     auto graph_writer = std::make_shared<InMemoryGraphWriter>();
     RAGIngestionBridge bridge(makeToolbox(), vector_writer, graph_writer);
 
-    const auto result = bridge.indexDocument("", "test-coll");
+    const auto result = bridge.indexDocument("", {"tenant-test", "test-coll"});
 
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.error, "empty input");
@@ -250,7 +251,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, A3_ExcessivelyLargeDocumentRejecte
     RAGIngestionBridge bridge(makeToolbox(), vector_writer);
 
     const auto result =
-        bridge.indexDocument(std::string(kMaxDocumentChars + 1u, 'x'), "oversized-coll");
+        bridge.indexDocument(std::string(kMaxDocumentChars + 1u, 'x'),
+                             {"tenant-test", "oversized-coll"});
 
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.error, "input too large");
@@ -262,12 +264,14 @@ TEST(RagIngestionBridgeHardeningFocusedTests, A4_InvalidCollectionNameHandledFai
     RAGIngestionBridge bridge(makeToolbox());
 
     const auto too_long =
-        bridge.indexDocument("valid text", std::string(kMaxCollectionChars + 1u, 'c'));
+        bridge.indexDocument("valid text",
+                             {"tenant-test", std::string(kMaxCollectionChars + 1u, 'c')});
     EXPECT_FALSE(too_long.ok);
     EXPECT_EQ(too_long.error, "invalid collection");
 
     const auto with_control =
-        bridge.indexDocument("valid text", std::string("bad\001collection", 14));
+        bridge.indexDocument("valid text",
+                             {"tenant-test", std::string("bad\001collection", 14)});
     EXPECT_FALSE(with_control.ok);
     EXPECT_EQ(with_control.error, "invalid collection");
 }
@@ -280,7 +284,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, B1_MissingSourceDocIDHandledGracef
     auto vector_writer = std::make_shared<InMemoryVectorWriter>();
     RAGIngestionBridge bridge(makeToolbox(), vector_writer);
 
-    const auto result = bridge.indexDocument("Canonical retrieval body", "canonical-coll");
+    const auto result = bridge.indexDocument(
+        "Canonical retrieval body", {"tenant-test", "canonical-coll"});
 
     ASSERT_TRUE(result.ok);
     ASSERT_GT(vector_writer->vectorCount(), 0u);
@@ -319,12 +324,14 @@ TEST(RagIngestionBridgeHardeningFocusedTests, B3_ControlCharactersInMetadataDete
     RAGIngestionBridge bridge(makeToolbox());
 
     const auto invalid_mime =
-        bridge.indexDocument("valid text", "valid-coll", std::string("text/\001plain", 11));
+        bridge.indexDocument("valid text", {"tenant-test", "valid-coll"},
+                             std::string("text/\001plain", 11));
     EXPECT_FALSE(invalid_mime.ok);
     EXPECT_EQ(invalid_mime.error, "invalid mime");
 
     const auto invalid_filename =
-        bridge.indexDocument("valid text", "valid-coll", "text/plain", std::string("bad\001name.txt", 12));
+        bridge.indexDocument("valid text", {"tenant-test", "valid-coll"},
+                             "text/plain", std::string("bad\001name.txt", 12));
     EXPECT_FALSE(invalid_filename.ok);
     EXPECT_EQ(invalid_filename.error, "invalid filename");
 }
@@ -360,7 +367,7 @@ TEST(RagIngestionBridgeHardeningFocusedTests, C3_AllChunksTruncatedStillUsable) 
     RAGIngestionBridge bridge(makeToolbox(), vector_writer);
 
     const std::string text(200'000u, 'x');
-    const auto result = bridge.indexDocument(text, "bounded-coll");
+    const auto result = bridge.indexDocument(text, {"tenant-test", "bounded-coll"});
 
     ASSERT_TRUE(result.ok);
     ASSERT_GT(vector_writer->vectorCount(), 0u);
@@ -380,8 +387,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, D1_SameInputProducesDeterministicI
     RAGIngestionBridge bridge(makeToolbox());
     const std::string text = "Deterministic input for document hashing";
 
-    const auto first = bridge.indexDocument(text, "deterministic-coll");
-    const auto second = bridge.indexDocument(text, "deterministic-coll");
+    const auto first = bridge.indexDocument(text, {"tenant-test", "deterministic-coll"});
+    const auto second = bridge.indexDocument(text, {"tenant-test", "deterministic-coll"});
 
     ASSERT_TRUE(first.ok);
     ASSERT_TRUE(second.ok);
@@ -410,8 +417,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, D3_VectorChunkOrderingDeterministi
     const std::string text =
         "Stable chunk ordering matters for repeatable retrieval hydration checks.";
 
-    const auto first = first_bridge.indexDocument(text, "order-coll");
-    const auto second = second_bridge.indexDocument(text, "order-coll");
+    const auto first = first_bridge.indexDocument(text, {"tenant-test", "order-coll"});
+    const auto second = second_bridge.indexDocument(text, {"tenant-test", "order-coll"});
 
     ASSERT_TRUE(first.ok);
     ASSERT_TRUE(second.ok);
@@ -423,8 +430,10 @@ TEST(RagIngestionBridgeHardeningFocusedTests, D4_WorkflowChunkIdsAreUniqueAcross
     auto vector_writer = std::make_shared<InMemoryVectorWriter>();
     RAGIngestionBridge bridge(makeWorkflowToolbox(), vector_writer);
 
-    const auto first = bridge.indexDocument("first workflow document", "workflow-coll");
-    const auto second = bridge.indexDocument("second workflow document", "workflow-coll");
+    const auto first = bridge.indexDocument(
+        "first workflow document", {"tenant-test", "workflow-coll"});
+    const auto second = bridge.indexDocument(
+        "second workflow document", {"tenant-test", "workflow-coll"});
 
     ASSERT_TRUE(first.ok);
     ASSERT_TRUE(second.ok);
@@ -443,8 +452,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, D5_ShortFallbackDocumentsUseDistin
     auto vector_writer = std::make_shared<InMemoryVectorWriter>();
     RAGIngestionBridge bridge(makeToolbox(), vector_writer);
 
-    const auto first = bridge.indexDocument("short A", "fallback-coll");
-    const auto second = bridge.indexDocument("short B", "fallback-coll");
+    const auto first = bridge.indexDocument("short A", {"tenant-test", "fallback-coll"});
+    const auto second = bridge.indexDocument("short B", {"tenant-test", "fallback-coll"});
 
     ASSERT_TRUE(first.ok);
     ASSERT_TRUE(second.ok);
@@ -465,7 +474,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, D5_ShortFallbackDocumentsUseDistin
 TEST(RagIngestionBridgeHardeningFocusedTests, E1_InvalidMimeReturnedAsError) {
     RAGIngestionBridge bridge(makeToolbox());
 
-    const auto result = bridge.indexDocument("valid text", "diag-coll", "");
+    const auto result = bridge.indexDocument(
+        "valid text", {"tenant-test", "diag-coll"}, "");
 
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.error, "invalid mime");
@@ -476,7 +486,7 @@ TEST(RagIngestionBridgeHardeningFocusedTests, E2_InvalidFilenameReturnedAsError)
 
     const auto result = bridge.indexDocument(
         "valid text",
-        "diag-coll",
+        {"tenant-test", "diag-coll"},
         "text/plain",
         std::string(kMaxFilenameChars + 1u, 'f'));
 
@@ -489,7 +499,7 @@ TEST(RagIngestionBridgeHardeningFocusedTests, E3_RejectedInputDoesNotWritePartia
     auto graph_writer = std::make_shared<InMemoryGraphWriter>();
     RAGIngestionBridge bridge(makeToolbox(), vector_writer, graph_writer);
 
-    const auto result = bridge.indexDocument("valid text", " \t ");
+    const auto result = bridge.indexDocument("valid text", {"tenant-test", " \t "});
 
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.error, "invalid collection");
@@ -502,7 +512,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, E4_RecoveryPathOptionalGraphWriter
     auto vector_writer = std::make_shared<InMemoryVectorWriter>();
     RAGIngestionBridge bridge(makeToolbox(), vector_writer, nullptr);
 
-    const auto result = bridge.indexDocument("Vector-only indexing remains supported.", "vector-only");
+    const auto result = bridge.indexDocument(
+        "Vector-only indexing remains supported.", {"tenant-test", "vector-only"});
 
     ASSERT_TRUE(result.ok);
     EXPECT_GT(vector_writer->vectorCount(), 0u);
@@ -512,7 +523,7 @@ TEST(RagIngestionBridgeHardeningFocusedTests, E4_RecoveryPathOptionalGraphWriter
 TEST(RagIngestionBridgeHardeningFocusedTests, E5_ErrorMessageNotEmpty) {
     RAGIngestionBridge bridge(makeToolbox());
 
-    const auto result = bridge.indexDocument("");
+    const auto result = bridge.indexDocument("", {"tenant-test", "test-coll"});
 
     EXPECT_FALSE(result.ok);
     EXPECT_FALSE(result.error.empty());
@@ -526,7 +537,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, E6_VectorWriteFailureIsPartialAndO
         std::make_shared<FailingVectorWriter>(),
         graph_writer);
 
-    const auto result = bridge.indexDocument("vector write failure", "failure-coll");
+    const auto result = bridge.indexDocument(
+        "vector write failure", {"tenant-test", "failure-coll"});
 
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.status, IndexStatus::PARTIAL);
@@ -543,7 +555,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, E7_GraphEntityFailureIsReportedAnd
     auto graph_writer = std::make_shared<FaultInjectingGraphWriter>(true, false);
     RAGIngestionBridge bridge(makeWorkflowToolbox(), vector_writer, graph_writer);
 
-    const auto result = bridge.indexDocument("graph entity write failure", "failure-coll");
+    const auto result = bridge.indexDocument(
+        "graph entity write failure", {"tenant-test", "failure-coll"});
 
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.status, IndexStatus::PARTIAL);
@@ -560,7 +573,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, E8_GraphRelationFailureIsReported)
     auto graph_writer = std::make_shared<FaultInjectingGraphWriter>(false, true);
     RAGIngestionBridge bridge(makeWorkflowToolbox(), vector_writer, graph_writer);
 
-    const auto result = bridge.indexDocument("graph relation write failure", "failure-coll");
+    const auto result = bridge.indexDocument(
+        "graph relation write failure", {"tenant-test", "failure-coll"});
 
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.status, IndexStatus::PARTIAL);
@@ -576,7 +590,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, E9_VectorFailureWithoutOtherSinkIs
         makeWorkflowToolbox(),
         std::make_shared<FailingVectorWriter>());
 
-    const auto result = bridge.indexDocument("unconfirmed vector write", "failure-coll");
+    const auto result = bridge.indexDocument(
+        "unconfirmed vector write", {"tenant-test", "failure-coll"});
 
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.status, IndexStatus::PARTIAL);
@@ -588,7 +603,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, E10_GraphEntityFailureWithoutOther
     auto graph_writer = std::make_shared<FaultInjectingGraphWriter>(true, false);
     RAGIngestionBridge bridge(makeWorkflowToolbox(), nullptr, graph_writer);
 
-    const auto result = bridge.indexDocument("unconfirmed graph write", "failure-coll");
+    const auto result = bridge.indexDocument(
+        "unconfirmed graph write", {"tenant-test", "failure-coll"});
 
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.status, IndexStatus::PARTIAL);
@@ -602,7 +618,8 @@ TEST(RagIngestionBridgeHardeningFocusedTests, E11_GraphEntityBatchFailureCanBePa
     auto graph_writer = std::make_shared<FaultInjectingGraphWriter>(true, false, 1);
     RAGIngestionBridge bridge(makeWorkflowToolbox(), nullptr, graph_writer);
 
-    const auto result = bridge.indexDocument("partially persisted graph batch", "failure-coll");
+    const auto result = bridge.indexDocument(
+        "partially persisted graph batch", {"tenant-test", "failure-coll"});
 
     EXPECT_FALSE(result.ok);
     EXPECT_EQ(result.status, IndexStatus::PARTIAL);
@@ -630,7 +647,7 @@ TEST_F(RagIngestionBridgeIntegrationTests, IntegrationA_FullIndexingWorkflow) {
 
     const auto result = bridge.indexDocument(
         "ACME signed a supply agreement with Berlin Logistics GmbH.",
-        "integration-coll");
+        {"tenant-test", "integration-coll"});
 
     ASSERT_TRUE(result.ok);
     EXPECT_FALSE(result.doc_id.empty());

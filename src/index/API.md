@@ -111,14 +111,40 @@ compression mode. If configuration changes to a custom field while writes are
 queued, flush retains them until a supported configuration is restored; removes
 remain independent of the field. This guard does not repair previously stored
 custom-field records or establish complete search visibility after restart.
-Empty-cache full-scan KNN currently scans a prefix that does not match vector
-keys; partial caches can also omit stored vectors.
+Unscoped empty-cache full-scan KNN uses the canonical `vec:<object>:` storage
+prefix. Scoped managers do not use an ad-hoc storage scan for query candidates.
 Radius-count estimation reports a count or sampling failure instead of
 returning an empty estimate.
 HTTP batch insert uses a manager-owned batch instead of external staging.
-`rebuildFromStorage()` and `incrementalReindex()` currently return an error
-for every backend without modifying the index: the stored key format cannot
-prove namespace ownership or a coordinated generation.
+For unscoped managers, `rebuildFromStorage()` and `incrementalReindex()`
+currently return an error without modifying the index: the legacy stored key
+format cannot prove namespace ownership or a coordinated generation.
+
+`initScoped(identity, objectName, ...)` is a separate, manager-bound API for
+tenant/collection isolation. It encodes `tenant_id`, `collection`, the separate
+logical index name, and logical PK as length-prefixed components in a
+versioned `v2:vec:` physical key. This top-level prefix is disjoint from legacy
+`vec:<object>:<pk>` keys. Delimiter bytes therefore do not create
+aliases, and v1 `vec:<object>:<pk>` records are never read as fallback.
+Scoped direct and manager-owned batch writes require strict TVOWN v1 metadata
+whose tenant, collection and logical PK match the configured identity and
+entity. Startup and `rebuildFromStorage()` take one RocksDB snapshot and scan
+only the exact v2 prefix, validating all keys, entities, owner tuples,
+dimensions and finite vector values before publishing cache/HNSW state. A failed
+scan leaves the manager unavailable rather than exposing partial candidates.
+Point reads and deletes use the same physical namespace; deletes also validate
+the stored owner record. The cache and built-in HNSW are manager-local, so
+candidate generation begins within that one namespace. This API rejects
+encrypted storage, alternative ANN backends, and snapshot save/restore because
+their scoped generation contracts are not verified. Scoped
+`incrementalReindex()` remains unsupported. Scoped rebuild does not coordinate
+concurrent raw writers or other managers; exclude them during recovery and
+mutation. A scoped manager cannot modify global vector/HNSW encryption
+settings. It accepts only plaintext `embedding` records; persisted encrypted,
+SQ8, or lossless-compression representation fields are rejected even if a
+plaintext embedding is also present. This API does not change `IVectorIndex`,
+gRPC vector search, or dense hybrid search; those RPC handlers remain
+`UNIMPLEMENTED`.
 
 The exact distance/result semantics, preconditions, overloads, and defaults
 are declared in the header. Search filter forms differ: whitelist IDs,

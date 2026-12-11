@@ -1,5 +1,6 @@
 #include <excerpt/knowledge_entity.h>
 #include <excerpt/excerpt_draft.h>
+#include <excerpt/source_binding.h>
 #include <excerpt/synthesis_draft.h>
 
 int main() {
@@ -36,6 +37,29 @@ int main() {
         "annotations": []
     })");
     if (!draft || draft->entries.size() != 1) {
+        return 1;
+    }
+    const auto source = themis::excerpt::decodeSourceRevision(R"({
+        "schema_version": 1, "source_id": "source-1",
+        "source_revision_id": "revision-1",
+        "content_digest_algorithm": "sha256",
+        "content_digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "origin_ref": "origin-1", "captured_at_ms": 1760000000000,
+        "rights_record_ref": "rights-1"
+    })");
+    if (!source || source->source_revision_id != "revision-1") {
+        return 1;
+    }
+    const auto binding = themis::excerpt::decodeEntitySourceBinding(R"({
+        "schema_version": 1, "binding_id": "binding-1",
+        "knowledge_entity_ref": {
+            "tenant_id": "tenant-1", "knowledge_entity_id": "entity-1"
+        },
+        "binding_revision": 1, "source_id": "source-1",
+        "source_revision_id": "revision-1", "binding_policy_ref": "policy-1",
+        "state": "active", "created_at_ms": 1760000000000
+    })");
+    if (!binding || binding->knowledge_entity_ref.knowledge_entity_id != "entity-1") {
         return 1;
     }
     const auto synthesis = themis::excerpt::decodeSynthesisDraft(R"({

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -322,6 +322,79 @@ approved by this roadmap.
 - **Validation:** threat-model review, access-control and key-rotation tests at
   the integrating service boundary, storage migration/recovery tests, audit
   evidence review, and human governance sign-off.
+
+### Collection-bounded candidate prerequisite (security boundary)
+
+The built-in gRPC `VectorSearch`, `FilteredVectorSearch`, and dense
+`HybridSearch` remain fail-closed after exact tenant/collection authorization.
+The shared manager's persisted vector key is formed from configured index
+`objectName` and caller-supplied primary key; neither is authoritative
+collection identity. The ingestion sink uses `chunk_id` as the primary key and
+does not infer tenant or collection from it. The bounded normal ingestion sink
+now requires a typed tenant/target-collection context and stores TVOWN v1 in the
+same entity as its vector. This is not a candidate-generation boundary. Do not
+add a global ANN search followed by filtering, or parse collection identity
+from key names.
+
+The separate manager-bound `VectorIndexManager::initScoped()` core now uses
+length-prefixed `v2:vec:` keys, requires matching TVOWN v1, and validates an
+exact-prefix RocksDB snapshot before publishing namespace-local cache and
+built-in ANN state. This core is not wired to the gRPC provider and does not
+fence raw or other-manager writers, migrate legacy vectors, or provide
+generation-bound backup/restore. HNSW-enabled runtime coverage remains open.
+
+Before enabling these RPCs, complete a durable tenant/collection/PK ownership
+migration and rebuild from authoritative records, and update every direct,
+batch, transactional, buffered, rotation, restore, rebuild, delete, and ANN
+publication/search path. The schema is specified in
+`src/index/detail/vector_ownership_schema.h`: version 1 encodes
+the exact `(tenant_id, collection, logical_pk)` tuple in a strict `TVOWN`
+binary value, and the codec rejects absent/legacy values and unknown versions.
+The production `VectorIndexSinkAdapter` persists it from explicit operation
+context. `VectorIndexManager` direct and manager-owned batch add/update paths
+now reject a same-key overwrite when either version has ownership metadata,
+unless both values decode as strict TVOWN v1 and the exact
+`(tenant_id, collection, logical_pk)` tuple is unchanged. Corrupt metadata,
+unowned-to-owned adoption, and owned-to-unowned downgrade are rejected before
+the attempted entity is committed or published; unowned-to-unowned replacement
+remains supported. Pending encrypted writes participate in the comparison.
+The guard is serialized within one manager instance; it does not fence other
+manager instances or raw storage writers.
+This is an overwrite guard, not proof that arbitrary manager callers supplied
+trusted owner context or a system-wide durable ownership contract. Focused
+RocksDB tests cover the adapter and manager outcomes. `IngestionManager`'s
+connector-only target restore/rebuild/delete, raw storage writers, other
+manager instances and non-scoped readers remain outside this boundary.
+The bounded filesystem workflow route now wires an explicit host-supplied
+tenant/collection context and configured persistent sink through
+`IngestionManager`; connector-only use remains extraction-only, and other
+connectors and raw adapter invocations do not inherit that guarantee.
+The adapter now performs the guarded vector write before its source-row write,
+so an ownership rejection leaves both prior values unchanged. These are
+separate storage writes: a later source-row storage failure is reported but
+does not roll back an already committed vector. The change neither migrates existing vectors nor provides general
+persistence/recovery guarantees. The focused
+`VectorBatchEncryption.PersistedOwnershipGuardRejectsCrossOwnerOverwriteAfterReopen`
+test closes and reopens RocksDB, constructs a new manager, and proves that a
+cross-owner overwrite is rejected without changing the serialized entity while
+a same-owner overwrite remains accepted. This verifies only that the overwrite
+guard reads persisted ownership metadata; it does not restore vector cache/ANN
+state, prove storage-generation completeness, or provide candidate isolation.
+External batch/MVCC paths remain unavailable for mutation publication until
+commit-aware cache/ANN ordering is implemented; raw RocksDB writers also bypass
+manager hooks. Legacy ownership that cannot be proven must remain unavailable,
+with no dual-read, key parsing, or global ANN post-filter.
+
+The scoped index core provides candidate generation inside its manager-bound
+namespace, but the gRPC host/provider path is not routed through that core.
+Acceptance still requires same-PK/similar-vector cross-collection tests to
+prove no unauthorized candidate, score, or document can affect output,
+including provider-not-called on denials, and coverage for all identity
+sources, writers, readers, persistence, deletes and recovery paths. Until that
+host and lifecycle boundary is complete, the RPCs return `UNIMPLEMENTED`
+before vector provider execution. Process E2E must not claim authorized
+vector/dense-hybrid support before then; preserve the existing AQL, FullText
+and sparse-only Hybrid E2E.
 
 ## Open Assumptions and Knowledge Gaps
 

@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-10
+Datum: 2026-12-11
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `3ca36b807773da52`
+- Hash: `bc08a16c5adfecd6`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -311,7 +311,7 @@ Status: Active
 
 ## ai_context/api_contracts/api.md
 - Kategorie: governance_and_docs
-- Hash: `6a270650f4cd5a86`
+- Hash: `efbe4c5f53a91dcb`
 - Titel: API Module Contract
 - Auszug:
   - ---
@@ -320,7 +320,7 @@ Status: Active
 
 ## ai_context/api_contracts/auth.md
 - Kategorie: governance_and_docs
-- Hash: `7ab94c2fea92a0f2`
+- Hash: `c50ebcb8e1e1ef61`
 - Titel: Auth Module Contract
 - Auszug:
   - ---
@@ -329,7 +329,7 @@ Status: Active
 
 ## ai_context/api_contracts/excerpt_api_contracts.md
 - Kategorie: governance_and_docs
-- Hash: `b0f74bcd9a1e075d`
+- Hash: `d499f78b201b7c2d`
 - Titel: Excerpt API contracts
 - Auszug:
   - ---
@@ -338,7 +338,7 @@ Status: Active
 
 ## ai_context/api_contracts/index.md
 - Kategorie: governance_and_docs
-- Hash: `cc1eb2ce4c672ffe`
+- Hash: `7932e86a08b2743d`
 - Titel: Index Module Contract
 - Auszug:
   - Datum: 2026-10-29
@@ -347,7 +347,7 @@ Status: Active
 
 ## ai_context/api_contracts/llm.md
 - Kategorie: governance_and_docs
-- Hash: `d6fa871e37fd3f62`
+- Hash: `401a16551d921613`
 - Titel: LLM Module Contract
 - Auszug:
   - ---
@@ -437,7 +437,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/EXCERPT.md
 - Kategorie: governance_and_docs
-- Hash: `66226e7a89100ef7`
+- Hash: `fcfd1cee783c1659`
 - Titel: Excerpt module context
 - Auszug:
   - ---
@@ -482,7 +482,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `fa969396a27b1597`
+- Hash: `ce2673ca037030a0`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---

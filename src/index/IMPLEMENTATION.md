@@ -63,9 +63,14 @@ prescription to add behavior to an unrelated storage or embedding subsystem.
 3. Add/update/remove entity vectors through direct operations or their
    `WriteBatchWrapper`/`TransactionWrapper` overloads when the caller owns a
    transaction boundary. Check every returned `Status`.
-4. `incrementalReindex()` and `rebuildFromStorage()` return an error for all
-   backends without changing the index: existing storage keys cannot establish
-   namespace ownership or a coordinated generation.
+4. For the legacy unscoped API, `incrementalReindex()` and
+   `rebuildFromStorage()` return an error without changing the index because
+   legacy keys cannot establish namespace ownership or a coordinated
+   generation. A manager initialized with `initScoped()` is the bounded
+   exception: it takes one RocksDB snapshot, scans only the exact v2 key
+   prefix, validates every record and TVOWN tuple, then atomically replaces
+   its manager-local cache and built-in HNSW state. A failed scan leaves the
+   manager unavailable.
 5. HNSW `saveIndex()` and `loadIndex()` return an error without writing or
    replacing the index until generation- and contract-bound persistence exists.
    HNSW initialization also rejects existing vectors and unbound snapshot
@@ -78,6 +83,19 @@ prescription to add behavior to an unrelated storage or embedding subsystem.
    vector data are rejected. Exclude concurrent direct writes by other managers
    during save/load. Snapshot replacement is not a power-loss durability or
    backup guarantee. Auto-save is not a substitute for validating storage.
+
+`initScoped(VectorNamespaceIdentity, logical_index_name, ...)` keeps tenant,
+collection, logical index name, and logical PK as separately length-prefixed
+physical key components. It never reads legacy `vec:` records. Scoped writes
+require exact TVOWN v1 ownership and plaintext embedding data; encrypted,
+SQ8, and lossless-compression representation fields are rejected even when a
+plaintext embedding is also present. Encrypted persistence, alternative ANN
+backends, and snapshot save/restore are rejected until they have a verified
+scoped lifecycle contract. The manager-local cache/HNSW keeps candidate
+generation namespace-bounded, but does not fence other managers or raw storage
+writers. Scoped managers cannot mutate global vector/HNSW encryption settings.
+This slice does not enable gRPC VectorSearch, FilteredVectorSearch, or dense
+HybridSearch; they remain `UNIMPLEMENTED`.
 
 For KNN and radius search, a supplied empty allowlist matches nothing;
 `nullptr` means unrestricted. HNSW candidate growth replaces earlier partial

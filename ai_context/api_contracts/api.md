@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-11-18"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,10 +40,51 @@ version, and missing Content-Type; it does not create every taxonomy class.
 
 - gRPC and WebSocket surfaces are build-gated by `THEMIS_ENABLE_GRPC` and
   `THEMIS_ENABLE_WEBSOCKET`; their presence in headers or source does not prove availability in a
-  running build. gRPC service methods can return `UNIMPLEMENTED` when required collaborators are
-  not wired.
+  running build. `main_server` injects its query-engine adapter and wraps its
+  configured `VectorIndexManager` through the internal `VectorIndexAdapter`
+  only after successful initialization. Without an initialized vector index,
+  vector-only gRPC methods remain unavailable. Sparse-only `HybridSearch`
+  requires a wired AQL engine; without one it returns `UNIMPLEMENTED` even if
+  a vector provider is present. Service methods can return `UNIMPLEMENTED`
+  when required collaborators are not wired. `FullTextSearch`, `VectorSearch`,
+  `FilteredVectorSearch`, `HybridSearch`, `ExecuteAQL`, and `StreamAQL` require
+  a verified bearer `data:read` scope before any provider access; absent auth
+  middleware or invalid credentials fail closed. It then requires an exact
+  `PolicyEngine::authorizeTenantCollection` read grant for the verified
+  principal, server-configured entity tenant, and collection. Token tenant
+  mismatch, absent policy, or absent configured tenant fails closed; caller
+  tenant metadata is ignored. AQL RPCs accept only one static
+  `FOR var IN collection RETURN var` read form and reject nested, graph, CTE,
+  mutation, dynamic and otherwise unsupported forms before query execution.
 - The main HTTP listener and general route/middleware installation live in `src/server/`. API
-  helper tests do not establish that production routes install the intended policy or auth chain.
+  helper tests do not establish production policy wiring. A process-level gRPC smoke test starts
+  `themis_server` and verifies bearer denial for all six query/search RPCs, an
+  authenticated `ExecuteAQL`/`StreamAQL` storage roundtrip with an exact grant,
+  listener-backed `FullTextSearch` and sparse-only `HybridSearch`, and denial
+  of ungranted collections. The focused service and process CTests pass 2/2.
+  Vector and filtered-vector RPCs require a grant but
+  return `UNIMPLEMENTED` before index access because the current `IVectorIndex`
+  adapter remains unscoped. The separate manager-bound
+  `VectorIndexManager::initScoped()` core now provides `v2:vec:` storage keys
+  and namespace-local candidate generation, but the service does not resolve
+  or inject scoped managers. Dense hybrid search is also unavailable, while
+  sparse-only hybrid uses its generated collection-bound AQL query only when
+  the AQL engine is wired; otherwise it returns `UNIMPLEMENTED`. The wired
+  manager's vector key contains index name and caller PK, while
+  ingestion writes `chunk_id` without authoritative collection ownership; do
+  not infer scope from key naming or post-filter global ANN results. TLS/mTLS
+  and tenant-isolated storage are not established by this process test.
+  `src/index/detail/vector_ownership_schema.h` defines a strict version-1
+  binary value for exact `(tenant_id, collection, logical_pk)` ownership; the
+  normal ingestion sink persists it with the vector entity, and manager writes
+  compare it for same-key overwrite validation. The scoped index core requires
+  exact TVOWN ownership and validates one exact-prefix RocksDB snapshot before
+  publishing its manager-local state. It rejects encrypted, SQ8, and
+  lossless-compression representations, and does not fence raw writers or other
+  managers, migrate legacy rows, or provide generation-bound backup/restore.
+  The scoped API is not wired to gRPC. Keep vector and dense-hybrid RPCs
+  unavailable until host-side scope resolution and every writer, reader,
+  migration, recovery and backend candidate-generation path meet the contract.
 - `WsChangeHandler::validate()` returns an upgrade decision; the server's HTTP adapter performs
   the actual WebSocket protocol upgrade. CDC authorization is checked by that handler before it
   returns an upgrade decision.

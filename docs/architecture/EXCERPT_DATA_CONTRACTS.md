@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-11"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,10 +19,18 @@ Exact model backend not verifiable from final document text alone.
 This is the data-contract specification for the
 [entity/skill ADR](ADR-excerpt-knowledge-entities.md). A separate
 `KnowledgeBaseEntity`, its bounded version-1 JSON codec and separate excerpt
-and synthesis draft codecs are implemented as the slices described below; endpoints,
-persistence, authorization and the remaining contracts are proposals. The user authorized continuation on
-2026-11-30; this does not establish the remaining contract details or the gate
-evidence described in the [ADR](ADR-excerpt-knowledge-entities.md#proceeding-authorization-and-baseline).
+and synthesis draft codecs are implemented as the slices described below. The
+versioned source-revision and entity-binding DTO codecs are now in-tree. A
+trusted-server adapter also persists the version-1 base and exactly one
+matching profile as one JSON aggregate row through `TransactionManager` OCC,
+with exact tenant-collection authorization and commit fences from
+`TenantEntityOperationService`. It implements create, coherent read,
+expected-logical-revision replacement, and durable operation records. It is
+not wired to a production ingress. Source admission/current rights,
+publication, migration, deployment and G3-G6 release evidence remain open.
+The user accepted G1/G2 on 2026-12-11; this implementation is only the bounded
+entity-persistence slice, not completion of those gates. See the
+[ADR](ADR-excerpt-knowledge-entities.md#proceeding-authorization-and-baseline).
 
 The existing [storage `themis::BaseEntity`](../../include/storage/base_entity.h)
 is a generic storage unit. The existing
@@ -109,10 +117,11 @@ and personal fields cannot be combined in a permissive catch-all object.
 delegated maintenance require explicit policy, not implicit account ownership.
 
 Creation must publish the base and matching profile together, or leave neither
-usable; physical transaction/commit implementation is still open. Neither a
-base without its required profile nor a mismatched/foreign-tenant profile is
-a ready entity. A base/profile transfer or kind change is a separately
-authorized migration, not an ordinary profile update.
+usable; the bounded server adapter stores them in one aggregate JSON row and
+commits that row with its terminal idempotency outcome. Neither a base without
+its required profile nor a mismatched/foreign-tenant profile is a ready entity.
+A base/profile transfer or kind change is a separately authorized migration,
+not an ordinary profile update.
 
 ### Implemented version-1 shape
 
@@ -166,8 +175,10 @@ The decoded objects are caller-owned, mutable values. This is shape validation
 only: it cannot establish unique or non-reused identities, monotonic revisions,
 trusted timestamps or ownership, authorization, atomic persistence, lifecycle
 transitions or access to evidence. It does not expose a server endpoint or
-integrate the old Wiki, RAG, storage or Agent Skills. Host/storage integration
-remains EXC-E03; skill and migration gates remain open.
+integrate the old Wiki, RAG, storage or Agent Skills. The separate trusted
+server adapter implements only the initial base/profile persistence slice;
+production ingress, source rights, lifecycle and the remaining EXC-E03
+integration remain open. Skill and migration gates remain open.
 
 [`encodeKnowledgeEntity`](../../include/excerpt/knowledge_entity.h) validates
 the current mutable object against the same rules before producing UTF-8 JSON.
@@ -178,17 +189,22 @@ authority or persist the result.
 The focused CMake target uses the repository's test registration and an
 explicit test main. It was configured and run in an isolated MSVC Release
 harness against `src/excerpt/CMakeLists.txt` and `tests/excerpt/CMakeLists.txt`;
-the original seven base/profile tests passed with strict empty/skip detection. A separately configured
-full project (Windows MSVC, Release, COMMUNITY, modular, LLM disabled) also
-built and ran this focused target. Standalone installation exports
+the original seven base/profile tests passed with strict empty/skip detection.
+A separately configured full project (Windows MSVC, Release, COMMUNITY,
+modular, LLM disabled) also built and ran this focused target. Standalone and
+root-project development installations export
 `ThemisExcerpt::themis_excerpt` through `find_package(ThemisExcerpt CONFIG)`
-and requires a discoverable `nlohmann_json` CMake package. The native
+and require a discoverable `nlohmann_json` CMake package. The native
 standalone CTest installs and relocates that package, then configures, builds
 and runs a separate consumer without repository headers or Core. The
-root-project installation does not yet export this package, and no package
+root CMake configuration also generates the same target export. A build-free
+configure/install regression relocates that package and configures a consumer;
+it does not compile the library or compile/run a C++ consumer. No package
 version or ABI stability is claimed.
 These checks do not establish a full project build, plugin packaging
-compatibility or a G2 pass.
+compatibility, runtime integration or G3-G6 cutover evidence. G1/G2 acceptance
+authorizes continued implementation; it is not evidence that the remaining
+contract slices have been built or tested.
 
 ## 3. Evidence and skill contracts
 
@@ -223,8 +239,9 @@ versions, kinds, references or indices, and non-draft states are rejected.
 These are syntactic draft records, not validated or accepted quotations.
 Neither the source and revision IDs nor the locator establish existence,
 precision, source fidelity, rights or authorization. The host must resolve and
-check each separately before any review or publication. Full source and
-skill-binding schemas, publication and persistent storage remain open.
+check each separately before any review or publication. The accepted
+source-revision and entity-binding baseline follows; skill-binding schemas,
+publication and persistent storage remain open.
 
 [`checkExcerptDraftBindings`](../../include/excerpt/excerpt_draft.h) checks an
 excerpt draft against a bounded caller-supplied snapshot of
@@ -240,6 +257,47 @@ responsible for source resolution and rights checks.
 The standalone CTest and the configured Community project focused target ran
 six draft cases alongside the seven base/profile cases. The standalone CTest
 also compiled and ran the installed, relocated package consumer.
+
+#### Accepted source-revision and entity-binding baseline
+
+The user accepted G1/G2 on 2026-12-11. The following versioned baseline
+separates immutable source identity from the per-entity decision to use that
+source. `decodeSourceRevision` / `encodeSourceRevision` and
+`decodeEntitySourceBinding` / `encodeEntitySourceBinding` implement the bounded
+JSON shapes; they do not implement a source provider, admission, persistence
+or rights enforcement.
+
+| Record | Required fields | Contract |
+|---|---|---|
+| `SourceRevision` | Independent `schema_version`; stable `source_id` and non-reused `source_revision_id`; `content_digest_algorithm: "sha256"`; 64 lowercase hexadecimal `content_digest`; opaque `origin_ref`; positive host-captured Unix-millisecond `captured_at_ms`; mandatory `rights_record_ref` | Immutable once admitted. All identifiers/references are opaque, case-sensitive, 1–256 UTF-8 bytes with no ASCII whitespace or controls. A change to source bytes or the source's version identity creates a new revision. The digest detects byte changes only; it does not prove origin, authenticity, ownership or permission. `origin_ref` resolves through the registered source provider and must not be interpreted as a filesystem path or URL grant. |
+| `EntitySourceBinding` | Independent `schema_version`; non-reused `binding_id`; exact `knowledge_entity_ref`; positive, strictly increasing `binding_revision` per binding; exact `source_id` / `source_revision_id`; host-owned `binding_policy_ref`; `state` (`active` or `revoked`); positive host-captured Unix-millisecond `created_at_ms` | Uses the same bounded identifier rules as `SourceRevision`. Binds exactly one admitted source revision to exactly one knowledge entity. Each revision is immutable. A source-revision or policy change creates the next binding revision; revocation creates the next revision with `state: "revoked"`, terminal for that `binding_id`. Re-admission creates a new binding ID. The host resolves the latest revision for use, so an older active snapshot cannot bypass revocation. A binding grants no cross-entity access and cannot carry credentials or caller-authored authorization. |
+
+Both top-level JSON records use a closed version-1 shape, are limited to
+65536 bytes and 32 nesting levels, and reject duplicate, unknown or missing
+fields. The source codec fixes the digest algorithm to SHA-256 in version 1;
+the binding codec accepts only `active` and `revoked`. The codecs validate
+record shape, not referential existence, source immutability, revision
+monotonicity, host provenance or storage state.
+
+`rights_record_ref` is an opaque handle to the trusted source-rights authority's
+record/currentness lookup; it is not an allow flag or a frozen authorization
+decision. Before admission, ingestion, review,
+publication and disclosure, the host must resolve that reference against
+current rights and the operation's entity policy. Missing, stale, unavailable
+or ambiguous rights state fails closed. An `active` binding or successful
+snapshot match is not permission by itself. Shared use requires a distinct
+explicit grant; neither storage co-location nor a source license label grants
+entity access.
+
+The source provider owns revision identity, digest calculation, origin
+resolution, locator interpretation and the current rights-record lookup. The
+trusted host owns source admission and per-operation authorization. Excerpt
+owns the versioned binding/evidence shapes and exact reference checks, but
+does not decide legal rights. Existing importer callbacks are not this
+provider: they are optional and only check `("import", "write")`.
+`ExcerptSourceBindingSnapshot` remains a bounded consistency input and must be
+constructed from the authoritative provider; it does not persist, admit or
+authorize a binding.
 
 #### Version-1 synthesis draft slice
 
@@ -372,6 +430,79 @@ none establishes a principal or grants access.
 | Excerpt reader → RAG adapter → application | Authorized evidence, source revision/locator, record revision and completeness/freshness information for each supported result. | Preserve scope and provenance through retrieval, caching and response. Distinguish an authorized empty result from a denied, unavailable or partial one; never silently substitute unscoped retrieval or publish a generated answer. |
 | Executor → host → Excerpt | Proposed draft content plus source/record and actual skill revision references, execution outcome and expected entity/evidence revisions. | Validate references and separately authorize the draft write. Review and publication are distinct actions with a fence covering the full contributing dependency set; a run record or successful model response is not approval. |
 
+### Proposed entity repository contract
+
+This is the backend-neutral first-slice contract for entity base/profile
+storage. The in-tree implementation is a trusted-server adapter backed by
+`TransactionManager` and RocksDB; it does not claim a backend-neutral C++
+interface or support for other storage engines. It is a persistence boundary:
+trusted identity, tenant policy and commit fencing are provided by the
+existing server entity-operation service. The adapter does not decide source
+rights or grant entity access.
+
+| Operation | Required semantics |
+|---|---|
+| Create entity | Accept one base and exactly one kind-matching profile under an expected-absent `(tenant_id, knowledge_entity_id)` key. The initial base and profile revisions are `1`. The in-tree adapter stores the aggregate in one entity row and commits that write with its terminal idempotency outcome; neither record may become usable alone. |
+| Read entity | Return the base and matching profile from one coherent snapshot. Return not-found only when neither exists; an incomplete pair, wrong kind, mismatched reference or foreign tenant is an explicit integrity failure, never an empty/default entity. |
+| Replace entity | Accept the complete base/profile pair plus both expected revisions. Compare both revisions and commit the aggregate row and idempotency outcome atomically. Tenant, entity ID and kind are immutable in this operation. Each changed record advances by exactly one; an unchanged record retains its revision. A stale expected revision returns conflict without aggregate mutation. |
+| Resolve operation | Read the durable status for the same tenant-scoped idempotency key and operation. It must distinguish confirmed commit, confirmed no-commit, conflict and unresolved outcome. The repository cannot infer commit success from a lost acknowledgement or a subsequent entity read. |
+
+Every mutating request carries an idempotency key scoped to tenant and
+operation, plus a SHA-256 request digest covering its operation, entity
+reference, payload and expected revisions. The adapter first commits a durable
+`pending` key/digest reservation; it then stores the terminal result in the
+same transaction as the aggregate mutation (or in a no-mutation transaction
+for a conflict). Repeating the same key and digest replays that terminal
+outcome; reusing the key with a different digest or entity is a conflict.
+Records are retained indefinitely in this slice, including unresolved
+`pending` records. A confirmed rollback is recorded as `no_commit` in a
+follow-up transaction where storage and authorization remain available. The
+adapter returns definite no-commit only when that terminal state is committed;
+otherwise it returns `outcome_unknown` (or authorization failure) until the
+pending record can be reconciled. An ambiguous mutation commit returns
+`outcome_unknown`; the host must resolve or retry only with the same key and
+must not report success or issue a new-key replay. There is no expiry/cleanup
+policy in this slice.
+
+The proposed host authorization mapping reuses the existing exact
+tenant/collection policy seam without treating a caller-supplied identifier
+as authority:
+
+1. The authenticated principal and tenant come only from trusted host
+   authentication and tenant resolution. The entity ID selects a resource;
+   it does not establish ownership or a grant.
+2. Derive the logical collection as `excerpt_` followed by lowercase
+   hexadecimal encoding of the exact UTF-8 bytes of
+   `knowledge_entity_id`. With the version-1 ID limit of 256 bytes this is at
+   most 520 ASCII bytes, contains no colon, and is injective over the
+   byte-exact opaque ID. The policy engine then canonicalizes the exact tenant
+   and collection pair. The entity's `policy_ref` is not itself a grant.
+3. Map read/query/disclosure to `read`; create/update/source binding/draft
+   writes to `write`; review/publication to `approve`; and archive/revoke/
+   delete to `delete`. The host selects the action; request payloads cannot
+   select a weaker action.
+4. Require an explicit exact grant; empty or unavailable policy state denies.
+   Hold the host's applicable credential, tenant and policy fences through an
+   atomic mutation commit. Recheck authorization at the disclosure boundary
+   for reads. This mapping does not resolve source usage rights, which remain
+   a separate current-rights check by the source provider.
+
+The entity create/read/replace adapter applies the `read` and `write` portions
+of this mapping through
+[`TenantEntityOperationService`](../../include/server/tenant_entity_operation_service.h):
+it derives the collection as `excerpt_<lowercase-hex-id>`, requires explicit
+grants, and holds the service's credential, tenant and policy fences through
+transaction completion. No Excerpt route or production service attachment is
+registered. The trusted host must still enforce authorization at the actual
+read-disclosure boundary. The mapping is compatible with the current
+[`PolicyEngine::authorizeTenantCollection`](../../include/server/policy_engine.h)
+collection constraints. This adapter does not itself provide a source-rights
+fence or make a read safe for direct network disclosure. Until an actual host
+attaches it and enforces the disclosure boundary, no Excerpt ingress is
+available. The initial repository covers only the entity base/profile pair;
+source-binding persistence requires a separate append-only revision and
+current-rights fence contract.
+
 ### Results, failures and lifecycle
 
 - Each boundary returns a distinguishable success, empty success, partial
@@ -425,30 +556,36 @@ and executor path rather than schema-only tests:
    transmit content externally; each effect requires its own authorization
    and is denied when not independently permitted.
 
-Resource identifier encoding, manifest format, errors, transport mappings,
-authorization/disclosure consistency, budget scope and cancellation semantics
-are review decisions under G2; no name or example above establishes a shipped
-API. Unknown deployed consumers and current RAG ingress behavior remain
-inventory and test obligations.
+The entity-resource encoding and `read`/`write` action mapping are implemented
+only by the internal server adapter and existing tenant entity service. They
+are not a shipped transport authorization path. Manifest format, transport
+mapping, read-disclosure consistency, budget scope and cancellation semantics
+remain open. Unknown deployed consumers and current RAG ingress behavior
+remain inventory and test obligations.
 
 ## 6. Contract acceptance and implementation packets
 
-The [module backlog](../../src/llm_wiki/ROADMAP.md#excerpt-migration-proposal)
-owns these tasks. The codec above is implemented; integrated entity
-lifecycle and runtime behavior remain open.
+The [Excerpt module roadmap](../../src/excerpt/ROADMAP.md) owns target-module
+delivery; the
+[`llm_wiki` migration backlog](../../src/llm_wiki/ROADMAP.md#excerpt-migration-proposal)
+owns legacy consumer replacement and cutover tasks. The codec above is
+implemented; integrated entity lifecycle and runtime behavior remain open.
 
 | Package | Acceptance requirement |
 |---|---|
 | EXC-E01: base/profile contracts | Dedicated typed base and separate domain/personal contracts; reject mixed fields, wrong kinds, unknown versions and missing/mismatched profiles. |
 | EXC-E02: evidence/binding contracts | Separate source/excerpt/synthesis and skill-binding DTOs, revisions and validators; reject record/base identity substitution and skill-body/grant fields in evidence or base records. |
-| EXC-E03: host/storage boundaries | Explicit mapping to generic storage plus host-only execution context; test forged tenant/owner/grants, cross-entity references, revision conflicts and atomic base/profile creation. |
+| EXC-E03: host/storage boundaries | Apply the proposed backend-neutral entity repository and exact tenant/entity policy mapping; test forged tenant/owner/grants, cross-entity references, revision conflicts, idempotent recovery and atomic base/profile creation. |
 | EXC-E04: versioned migration | Preserve record IDs, map knowledge identities and profiles explicitly, quarantine unmapped data; prove restart/reindex/restore without automatic legacy fallback. |
 
-E01 contract design depends on EXC-01 and is reviewed alongside EXC-02 at G2.
-User authorization permitted the narrow contract slice while other G2 evidence
-remains outstanding. E01 completion remains
-a prerequisite of E02/E03. EXC-02 needs the E01 contract design, not completed
-implementation.
+The user accepted G1/G2 on 2026-12-11. E01 version-1 codecs and the initial
+E03 trusted-server entity-persistence adapter are implemented; source rights,
+production ingress wiring, migration and the remainder of E02/E03 are not
+complete. E01 remains a prerequisite of E02/E03. Runtime proof still requires
+broader race/revocation/recovery evidence and the separate G3-G6 evidence. The
+focused Windows Debug CTest
+`test_excerpt_entity_repository_server_FocusedTests` passed on 2026-12-11
+against the real RocksDB fixture.
 E04 depends on all three and EXC-03; EXC-04 data migration consumes its outcome. EXC-S01 consumes
 E01/E02 for the entity-to-skill contract; skill execution additionally depends
 on E03. Real source changes require API-facing documentation and focused tests.
@@ -457,7 +594,11 @@ and real skill/RAG ingress evidence.
 
 ## Open design approvals
 
-The separate base-entity direction is required. Beyond the codec's version-1
-shape, identity allocation, revision enforcement and atomicity strategy,
-lifecycle transitions, ownership/subject rules, loaded skill revision format
-and physical storage layout remain proposals.
+The separate base-entity direction is required. G1/G2 acceptance authorized
+the initial adapter semantics documented above. The implementation is limited
+to the existing RocksDB `TransactionManager` path and is not production
+ingress wiring or a backend-neutral repository. Identity allocation,
+lifecycle transitions, ownership/subject rules, loaded skill revision format,
+retention/cleanup policy and broader recovery evidence remain open; current
+source providers also lack the rights/currentness contract required for source
+bindings.

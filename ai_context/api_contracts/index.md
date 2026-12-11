@@ -71,6 +71,57 @@ Datum: 2026-10-29
 | Search result order | Guaranteed stable | Part of public contract |
 | Cost estimator | Internal | Heuristic-based; accuracy improves over time |
 
+## VectorIndexManager Ownership Overwrite Guard (internal behavior)
+
+`VectorIndexManager` direct and manager-owned batch add/update operations keep
+the configured object-name plus primary-key storage key unchanged. Before an
+overwrite, if either the existing/pending or incoming entity contains
+`vector_ownership`, both values must decode as strict TVOWN v1 metadata and
+match exactly on `(tenant_id, collection, logical_pk)`. Malformed or unknown
+metadata, adoption of an existing unowned/legacy entity, and removal of
+ownership are rejected before the attempted write is committed or published.
+Unowned-to-unowned replacement remains supported. The check is serialized by
+the manager state lock, includes its pending encrypted writes, and reports
+storage read errors instead of treating them as absence. The lock is local to
+one manager instance and does not fence another manager or raw database writer.
+
+That overwrite guard is not trusted-context authentication, a scoped storage
+key scheme, a migration/recovery guarantee, or ANN candidate isolation.
+The ingestion adapter performs its guarded vector write before its source-row
+write; those writes are not cross-store transactional. Built-in vector and
+dense-hybrid gRPC search paths remain fail-closed (`UNIMPLEMENTED`).
+
+## Manager-bound scoped vector API
+
+`VectorIndexManager::initScoped(VectorNamespaceIdentity, logical_index_name, …)`
+is a distinct public API. The typed identity contains tenant and collection;
+the logical index name remains separate. It uses a versioned, legacy-disjoint
+`v2:vec:` physical key with length-prefixed tenant, collection, index name, and logical
+PK components, so delimiter-containing values cannot alias. Existing
+unscoped callers keep the legacy `vec:<object>:<pk>` key format.
+
+Scoped writes require strict TVOWN v1 metadata matching the manager's tenant
+and collection and the entity logical PK. Scoped startup/rebuild scans one
+RocksDB snapshot at only the exact v2 prefix, checking every physical key,
+deserialized entity, owner
+tuple, embedding dimension, and finite vector, then publishes the cache and
+built-in HNSW state only after validation completes. The manager's cache and
+ANN state are instance-local; point reads, deletes, and searches use only that
+namespace. A failed scan leaves the manager unavailable. There is no v1
+fallback, key-parsing migration shim, or global ANN post-filter.
+
+Scoped mode accepts only plaintext `embedding` records and rejects encrypted,
+SQ8, or lossless-compression representation fields even if a plaintext
+embedding is present. It also rejects encrypted persistence, alternative ANN
+backends, and snapshot save/restore; external WriteBatch/transaction mutation
+overloads remain rejected, and `incrementalReindex()` remains unsupported.
+The scope is not a caller authorization credential and this API does not fence
+raw storage writers or other managers. It does not enable gRPC
+`VectorSearch`, `FilteredVectorSearch`, or dense `HybridSearch`; handlers
+remain fail-closed (`UNIMPLEMENTED`) until the remaining authorization,
+writer coordination, generation, migration, backup/restore, and backend gates
+are proven.
+
 ---
 
-**Zuletzt geprueft (Index contracts):** 2026-08-03
+**Zuletzt geprueft (Index contracts):** 2026-12-11

@@ -565,7 +565,7 @@ TEST(AdaLoRATrainingPipelineTest, ValidatesCheckpointShardLayoutBeforeWarmStart)
     EXPECT_TRUE(std::filesystem::is_regular_file(config.adapter_output_path));
 }
 
-TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlExportsTinyLlamaArtifactWithoutActivation) {
+TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlAndServesTwoAdaptersWithoutImplicitActivation) {
     const char* model_path_env = std::getenv("THEMIS_TEST_MODEL_PATH");
     if (!model_path_env || !std::filesystem::is_regular_file(model_path_env)) {
         GTEST_SKIP() << "Set THEMIS_TEST_MODEL_PATH to a TinyLlama GGUF model";
@@ -657,17 +657,42 @@ TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlExportsTinyLlamaArtifactWithoutAc
     EXPECT_TRUE(model.listLoRAs().empty())
         << "training must not bypass artifact admission by loading directly into serving";
 
+    auto second_training_config = training_config;
+    second_training_config.adapter_id = "tinyllama_docs_e2e_second";
+    second_training_config.adapter_output_path = (root / "tinyllama_docs_second.gguf").string();
+    second_training_config.checkpoint_path = (root / "tinyllama_docs_second.adalora").string();
+    SingleSampleProvider second_provider;
+    const auto second_result = themis::training::AdaLoRATrainingPipeline::trainFromProvider(
+        second_provider, model, second_training_config);
+    ASSERT_TRUE(second_result.success) << second_result.error_message;
+    EXPECT_EQ(second_result.model_fingerprint, result.model_fingerprint);
+    EXPECT_TRUE(std::filesystem::is_regular_file(second_training_config.adapter_output_path));
+    EXPECT_TRUE(std::filesystem::is_regular_file(second_training_config.checkpoint_path));
+
     // Explicit loading here validates GGUF interoperability; training itself remains artifact-only.
     ASSERT_TRUE(model.loadLoRA(training_config.adapter_id, adapter_path.string()));
+    ASSERT_TRUE(model.loadLoRA(second_training_config.adapter_id,
+                               second_training_config.adapter_output_path));
+    ASSERT_EQ(model.listLoRAs().size(), 2u);
+
     themis::llm::InferenceRequest inference_request;
     inference_request.prompt = "What stores ThemisDB documents?";
     inference_request.max_tokens = 1;
     inference_request.lora_adapter_id = training_config.adapter_id;
-    const auto inference_response = model.generate(inference_request);
-    ASSERT_TRUE(inference_response.success) << inference_response.error_message;
-    ASSERT_TRUE(inference_response.lora_used.has_value());
-    EXPECT_EQ(*inference_response.lora_used, training_config.adapter_id);
+    const auto first_inference_response = model.generate(inference_request);
+    ASSERT_TRUE(first_inference_response.success) << first_inference_response.error_message;
+    ASSERT_TRUE(first_inference_response.lora_used.has_value());
+    EXPECT_EQ(*first_inference_response.lora_used, training_config.adapter_id);
+
+    inference_request.lora_adapter_id = second_training_config.adapter_id;
+    const auto second_inference_response = model.generate(inference_request);
+    ASSERT_TRUE(second_inference_response.success) << second_inference_response.error_message;
+    ASSERT_TRUE(second_inference_response.lora_used.has_value());
+    EXPECT_EQ(*second_inference_response.lora_used, second_training_config.adapter_id);
+
+    ASSERT_TRUE(model.unloadLoRA(second_training_config.adapter_id));
     ASSERT_TRUE(model.unloadLoRA(training_config.adapter_id));
+    EXPECT_TRUE(model.listLoRAs().empty());
 
     training_config.adapter_output_path = (root / "tinyllama_docs_resumed.gguf").string();
     SingleSampleProvider resume_provider;

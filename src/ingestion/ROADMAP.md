@@ -13,7 +13,7 @@
 **AI_Contributor:** GitHub Copilot
 **Human_Review:** false
 **Human_Author:** ThemisDB Team
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-11
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -24,9 +24,10 @@ creation; earlier evidence dates and planning history remain below.
 
 ### Functional pipeline contracts (proposed refinements)
 
-These are source-review findings, not implemented fixes or runtime results; they
-refine Waves 1, 3–5 and 7–8 below rather than create a separate framework. See
-the [traced paths](ARCHITECTURE.md#functional-data-paths-and-acknowledgement-boundaries).
+These contracts refine Waves 1, 3–5 and 7–8 below rather than create a
+separate framework. Status distinguishes delivered bounded slices from the
+broader implementation and acceptance gates. See the
+[traced paths](ARCHITECTURE.md#functional-data-paths-and-acknowledgement-boundaries).
 
 - [x] **ING-SINK-01 — Explicit bounded cross-sink failure semantics**
   (Owner: ingestion; files: `ingestion_sinks.cpp`,
@@ -40,21 +41,56 @@ the [traced paths](ARCHITECTURE.md#functional-data-paths-and-acknowledgement-bou
   diagnostics. Backend-specific compensation,
   idempotency, and durable restart guarantees remain follow-up scope.
 
-- [ ] **ING-FLOW-01 — Filesystem extraction to an acknowledged sink**
+- [x] **ING-VECTOR-OWN-01 — Persist explicit owner on the normal vector sink**
+  (Owner: ingestion/index; Delivered: 2026-12-11). RAG and content-toolbox
+  vector writes, plus `IngestionSinkBundle`, now require a typed operation
+  context with tenant and target collection. The RocksDB-backed
+  `VectorIndexSinkAdapter` rejects missing/invalid context before writes,
+  derives only the logical PK from the constructed entity, and persists the
+  strict TVOWN v1 value in that same entity as the embedding through
+  `VectorIndexManager::addEntity`. Record metadata, chunk-ID spelling, and
+  vector-index names do not supply tenant or collection. Focused RocksDB tests
+  cover no-write rejection, entity-storage decode, and distinct collection
+  encodings for the same PK. The bounded filesystem manager wiring is tracked
+  separately under ING-FLOW-01; other connectors and raw adapter invocations
+  are not thereby supplied a tenant context. Source-row writes remain a
+  separate preceding operation.
+  Raw RocksDB, external batch/MVCC, rotation/buffering, restore/rebuild,
+  deletion and ANN candidate paths remain blockers; gRPC vector,
+  filtered-vector and dense-hybrid methods stay fail-closed.
+
+- [~] **ING-FLOW-01 — Filesystem extraction to an acknowledged sink**
   (Owner: ingestion; files: `ingestion_manager.cpp`,
   `filesystem_ingester.cpp`, `workflow_engine.cpp`, `ingestion_sinks.cpp`,
-  `include/ingestion/ingestion_manager.h`; Target: proposed v2.5.0, Wave 1).
-  Choose and inject the actual typed sink, explicitly map source/collection,
-  schema, content and stable revision identity, and report a successful item
-  only after the selected sink confirms its declared commit boundary. Cover
-  both connector and workflow routes, not only the latter; missing sink,
-  skipped/empty extraction and validation warning/failure must be distinct.
-  Preserve partial results without asserting cross-sink atomicity. Bound and
-  expose enumeration, bytes, in-flight work and cancellation using configurable
-  budgets. **Acceptance:** actual adapter integration plus empty/invalid input,
-  mid-batch failure, duplicate/revised source, restart/replay, sink unavailable,
-  cancellation and concurrent same-source runs; verify persisted records and
-  outcomes, not just callbacks or counts.
+  `include/ingestion/ingestion_manager.h`,
+  `include/ingestion/filesystem_ingester.h`; Target: proposed v2.5.0, Wave 1).
+  **Delivered bounded first slice (2026-12-11):** an explicit manager
+  configuration accepts a workflow, a vector-bearing `IngestionSinkBundle`,
+  and host-supplied `VectorWriteContext`; invalid/missing context, missing
+  vector sink, or target-collection mismatch rejects configuration and leaves
+  the filesystem publication route fail-closed. The real filesystem connector
+  passes extracted text and the raw-file SHA-256 identity through the workflow,
+  then publishes non-empty vector output through the configured bundle.
+  Processed counts advance only after sink success; empty extraction, no vector
+  output, workflow errors, and sink errors fail the item. Focused integration
+  tests exercise a real filesystem source and RocksDB-backed
+  `VectorIndexSinkAdapter` with a deterministic test embedding backend.
+  **Not complete:** connector-only filesystem use remains count/extraction
+  only and must not be interpreted as persistence; this slice does not wire
+  other connectors. TVOWN ownership metadata is not storage-key isolation.
+  The per-manager write guard rejects same-key owner changes and adoption of a
+  previously unowned record, but it does not require ownership on first
+  generic writes or coordinate concurrent managers/raw writers; the physical
+  key still contains only index name and primary key. Do not share that
+  namespace across tenant/collection contexts until scoped keying and
+  restart/recovery behavior are provided. Full acceptance still requires
+  consistent document/
+  schema/revision outcomes, missing-sink/validation distinctions across routes,
+  bounded enumeration/bytes/in-flight work and cancellation, and empty/invalid
+  input, mid-batch failure, duplicate/revised source, restart/replay, sink
+  unavailable, cancellation and concurrent same-source tests with persisted
+  readback. The bundle remains non-transactional; partial writes are reported,
+  not rolled back.
 - [ ] **ING-FLOW-02 — Kafka acknowledged prefix and recovery**
   (Owner: ingestion, with Kafka and storage owners; files:
   `kafka_connector.cpp`, `ingestion_manager.cpp`,

@@ -149,6 +149,23 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
             TIMEOUT 60
         )
     endif()
+    if(_stem STREQUAL "test_api_grpc_search_cancellation" AND
+       TARGET themis_server AND Python3_Interpreter_FOUND)
+        add_dependencies(${_target} themis_server)
+        add_test(
+            NAME grpc_main_server_query_process_e2e
+            COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/test_grpc_query_process_e2e.py"
+                --binary "$<TARGET_FILE:themis_server>"
+                --client "$<TARGET_FILE:${_target}>"
+                --scratch-root "${CMAKE_BINARY_DIR}/grpc-query-process-e2e"
+        )
+        set_tests_properties(grpc_main_server_query_process_e2e PROPERTIES
+            LABELS "api;grpc;server;process;e2e"
+            RUN_SERIAL TRUE
+            TIMEOUT 240
+        )
+    endif()
     if(_aql_windows_focus)
         set_tests_properties(${_ctest} PROPERTIES
             FAIL_REGULAR_EXPRESSION "registered no test cases")

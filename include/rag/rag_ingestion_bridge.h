@@ -123,7 +123,9 @@ struct IndexResult {
  * auto bridge  = std::make_shared<RAGIngestionBridge>(toolbox, vector_writer);
  *
  * // Index a document
- * auto result = bridge->indexDocument("This is the document text.", "legal-docs");
+ * auto result = bridge->indexDocument(
+ *     "This is the document text.",
+ *     ingestion::VectorWriteContext{"tenant-from-auth-context", "legal-docs"});
  * if (!result.ok) { LOG_ERROR("index failed: {}", result.error); }
  *
  * // Enrich retrieved documents before re-ranking
@@ -190,9 +192,11 @@ public:
      * @param text        UTF-8 text to index.  Empty text is rejected with
      *                    `IndexResult{.ok=false, .error="empty input"}`.
      *                    Text larger than kMaxDocumentChars (5 MiB) is rejected.
-     * @param collection  Logical collection name (e.g. "legal-docs", "default").
-     *                    Must be <= kMaxCollectionChars (256 chars).
-     *                    Default: "default".
+     * @param context     Trusted operation ownership from the host's
+     *                    authenticated tenant and explicitly selected target
+     *                    collection. Neither component is read from document
+     *                    fields or vector metadata. No default tenant or
+     *                    collection is supplied.
      * @param mime        MIME type hint for workflow routing (e.g. "text/plain", "text/html").
      *                    Default: "text/plain".
      * @param filename    Filename hint for workflow routing (e.g. "document.txt").
@@ -212,7 +216,7 @@ public:
      *
      * @pre toolbox must not be null (checked in constructor)
      * @pre text.size() <= kMaxDocumentChars (5 MiB)
-     * @pre collection.size() <= kMaxCollectionChars (256 chars)
+     * @pre context.collection.size() <= kMaxCollectionChars (256 chars)
      *
      * @post if ok == true: doc_id is non-empty and deterministic from text
      * @post if ok == false: error message is non-empty and human-readable
@@ -227,7 +231,7 @@ public:
      */
     [[nodiscard]] IndexResult indexDocument(
         const std::string& text,
-        const std::string& collection = "default",
+        const ingestion::VectorWriteContext& context,
         const std::string& mime       = "text/plain",
         const std::string& filename   = "document.txt"
     );
@@ -245,14 +249,15 @@ public:
      * @param query_id      Stable query fingerprint / request-id.
      * @param plan_json     JSON-serialised EXPLAIN / BaoOptimizer plan.
      * @param latency_ms    Observed end-to-end query latency in milliseconds.
-     * @param collection    Target collection (default: `"optimizer-logs"`).
+     * @param context       Trusted tenant and explicit target collection for
+     *                      this operation; neither value is inferred.
      * @return `IndexResult` from the underlying `indexDocument()` call.
      */
     IndexResult indexOptimizerLog(
         const std::string& query_id,
         const std::string& plan_json,
         double             latency_ms,
-        const std::string& collection = "optimizer-logs"
+        const ingestion::VectorWriteContext& context
     );
 
     /**

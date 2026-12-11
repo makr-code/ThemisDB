@@ -20,6 +20,8 @@ class TransactionManager;
 
 namespace server {
 
+class TrustedExcerptEntityRepository;
+
 /**
  * @brief Performs exact-grant entity operations in a tenant-mapped transaction.
  *
@@ -144,6 +146,14 @@ public:
         std::string_view primary_key) const;
 
 private:
+    friend class TrustedExcerptEntityRepository;
+
+    enum class CommitOutcome {
+        DefiniteNoCommit,
+        Committed,
+        Unknown
+    };
+
     struct Authorization {
         std::vector<PolicyEngine::TenantCollectionGrant> grants;
         TenantDirectorySnapshot tenant_snapshot;
@@ -172,7 +182,8 @@ private:
 
     [[nodiscard]] Result complete(
         std::uint64_t transaction_id,
-        const Authorization& authorization) const;
+        const Authorization& authorization,
+        CommitOutcome* outcome = nullptr) const;
 
     std::shared_ptr<TransactionManager> transactions_;
     std::shared_ptr<AuthMiddleware> auth_;

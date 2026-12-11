@@ -343,7 +343,9 @@ TEST_F(BoundedBfsTest, IncomingPreflightSharesSnapshotAndObeysBudget) {
 }
 
 TEST_F(BoundedBfsTest, IncomingPreflightRejectsAmbiguousNamespaceAndOversizedValue) {
-    addEdge("link", "root", "target", "TYPE", "assets:foreign");
+    const std::string source = "root";
+    ASSERT_TRUE(rawPut("graph:in:assets:foreign:target:link",
+                       std::vector<uint8_t>(source.begin(), source.end())));
     const auto [ambiguousStatus, ambiguous] = graph_->boundedBfs(
         "root", "assets", 1, 8, 8, std::chrono::seconds(2));
     EXPECT_FALSE(ambiguousStatus.ok);

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,7 +24,7 @@ implementation details in `src/ingestion/` may change independently.
 | Interface | Header | Contract |
 |---|---|---|
 | `IngestionBuilder` | [`ingestion_manager.h`](../../include/ingestion/ingestion_manager.h) | Configure sources and manager options, then call `build()`. |
-| `IngestionManager` | same | Register/reconfigure sources, run `ingestSource()` or `ingestAll()`, configure validation, retries, rate limits, dry-run, checkpoints, and workflow/backend injection. |
+| `IngestionManager` | same | Register/reconfigure sources, run `ingestSource()` or `ingestAll()`, configure validation, retries, rate limits, dry-run, checkpoints, and filesystem workflow publication. |
 | `ISourceConnector` | same | Initialize, report availability/count, ingest to a collection, and optionally accept a document validator. |
 | `IngestionAdminApi` | same | In-process source status/control and quarantine management; it does not itself provide an HTTP server or authorization layer. |
 | `WorkflowEngine` | [`workflow_engine.h`](../../include/ingestion/workflow_engine.h) | Load profiles and execute ordered steps against `ExtractionContext`. |
@@ -52,13 +52,50 @@ backend-specific source, chunk, and document identities.
 
 `VectorIndexSinkAdapter` requires both a `VectorIndexManager` and a
 `SecondaryIndexManager` backed by the same RocksDB database used by retrieval.
+Every write requires a `VectorWriteContext` carrying the operation's
+authoritative tenant and explicit target collection. RAG, content-toolbox, and
+`IngestionSinkBundle` paths pass this context separately from record metadata;
+the persistent adapter rejects missing or invalid context before source or
+vector writes. It encodes the existing TVOWN v1 tuple with the actual
+`BaseEntity` primary key and stores it in the `vector_ownership` field of the
+same entity blob as the embedding. This guarantees atomic value-level
+persistence for this adapter path, not collection-bounded ANN search.
+The ownership value does not namespace the storage key: the adapter uses its
+configured vector-index object name plus `VectorRecord::chunk_id`. Reusing that
+same object name and chunk ID for another tenant or collection can replace the
+existing vector entity and source row. Do not share one vector namespace across
+owner contexts until scoped keying and restart/recovery behavior are provided.
+
 Each vector write first upserts its non-empty chunk text and source-file SHA-256
 under the exact `VectorRecord::chunk_id` in `ingestion_sources`, then writes the
 vector entity with a typed reference to that row. A source write failure aborts
 the batch at that record; a later vector write failure may leave an unreferenced
 source row. Retrieval rejects missing or source-identity-mismatched rows. This
-changes the adapter constructor, so callers must rebuild and supply the shared
-secondary index manager.
+requires the adapter to use the shared secondary index manager and pass the
+operation context on every vector write.
+
+For filesystem sources, the manager can be explicitly configured with
+`configureFilesystemWorkflowPublication(engine, sinks, context)`. It passes
+the connector's extracted text and raw-file SHA-256 identity into the workflow,
+then publishes the resulting non-empty vector records through the configured
+`IngestionSinkBundle`. A configured vector route requires an
+`IPersistentVectorWriter`; non-persistent writers such as
+`InMemoryVectorWriter` are rejected. Dry-run mode scans and extracts without
+invoking the workflow publication callback or writing to configured sinks.
+The route also requires
+a structurally valid host-supplied tenant and collection, and an exact match
+between `context.collection` and the manager target collection. Missing/invalid
+configuration fails closed; it is not reconstructed from `SourceConfig`,
+source IDs, file paths, chunk IDs, vector index names, or defaults. Empty
+extraction, workflow output without vectors, and sink failure do not increment
+the processed count. Sink failure can still leave partial writes from other
+configured sinks because the bundle is not transactional.
+
+The generic connector-only filesystem route remains extraction/counting only;
+it must not be interpreted as persisted data. Other connector types are not
+wired to this publication API in this bounded slice. The vector adapter itself
+does not read owner values from `VectorRecord::metadata`, `chunk_id`, or the
+vector index name.
 
 ## Inputs, outputs, and defaults
 
@@ -106,9 +143,9 @@ Preserve the error context and source ID when translating errors.
 - Keep secrets out of source option dumps; use `sanitizeOptions()` when logging
   options (see [`TRUST.md`](./TRUST.md)).
 - Verify that the chosen path actually invokes a sink before treating a
-  successful report as persisted data. The filesystem workflow manager path
-  currently records successful processing without handing the result to a sink;
-  see [`IMPLEMENTATION.md`](./IMPLEMENTATION.md).
+  successful report as persisted data. The generic connector-only filesystem
+  route reports extraction/counting only; sink publication requires explicit
+  `configureFilesystemWorkflowPublication()` configuration.
 - Set finite connector limits where the relevant connector uses `0` as unlimited
   (`max_pages`, `max_messages`, or `max_keys`).
 - For shared or multi-host resume behavior, inject durable shared checkpoint and

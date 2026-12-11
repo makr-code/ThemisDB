@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -64,11 +64,17 @@ Exact model backend not verifiable from final document text alone.
 
 **Current:** API components provide protocol parsing, mapping and policy
 surfaces to hosts; `GraphQLAQLResolver` consumes query execution and
-`ThemisDBGrpcService` consumes transaction operations. WebSocket handlers
-consume changefeed/auth dependencies. Each host owns registration and
-dependency lifetime; a component or test fixture is not proof of a live
-route. Errors, authorization and callback shutdown remain transport-specific
-as described below and in [ROADMAP.md](ROADMAP.md).
+`ThemisDBGrpcService` consumes transaction operations, a query-engine adapter,
+and an optional vector-index adapter. `main_server` wraps its configured
+`VectorIndexManager` with the internal `VectorIndexAdapter` only after
+successful index initialization. Without a configured, initialized vector
+index, vector-only RPCs remain unavailable; hybrid search uses its sparse query
+path only when an AQL engine is wired. WebSocket handlers consume
+changefeed/auth dependencies.
+Each host owns registration and dependency lifetime; a component or test
+fixture is not proof of a live route. Errors, authorization and callback
+shutdown remain transport-specific as described below and in
+[ROADMAP.md](ROADMAP.md).
 
 With `THEMIS_HAS_PROMETHEUS`, `main_server` passes its process registry to
 `ThemisDBGrpcService`. The service registers `grpc_requests_total` and its
@@ -251,28 +257,48 @@ message ceiling. `BatchRead` builds the complete response before serialization;
 `BatchWrite` runs its item loops without polling cancellation or deadline. A
 client stop can therefore be followed by an autocommit batch completing,
 while an explicit transactional batch may continue staging until it finishes or
-hits an item error. The source declares gRPC query/search cancellation tests,
-but the Windows Debug focused CTest target failed with “This test program does
-NOT link in any test case”; those cases are not executed evidence in that
-configuration. No CRUD or batch cancellation tests were found. Bound
-bytes/work and define cancellation/finalization semantics before treating
-these methods as cancellation-aware.
+hits an item error. The Windows Debug focused CTest passes gRPC query/search
+cancellation and authorization cases. These loopback tests use
+injected test providers and storage fixtures, not the production listener. No
+CRUD or batch cancellation tests were found. Bound bytes/work and define
+cancellation/finalization semantics before treating these methods as
+cancellation-aware. The separate process-level gRPC smoke test does not cover
+batch methods or cancellation through the production listener.
 
 `ThemisDBGrpcServiceFactory` can inject `IQueryEngine` and `IVectorIndex`.
 `main_server` constructs a host-owned `QueryEngine` adapter and injects it into
-the registered service. It passes an empty `IVectorIndex` shared pointer, so
-the host's `VectorSearch` and `FilteredVectorSearch` methods return
-`UNIMPLEMENTED`; `HybridSearch` can use its sparse AQL path but has no dense
-provider in this composition. When HTTP is enabled, the host also injects its
-`AuthMiddleware`; otherwise it passes null and document calls fail closed.
-Document CRUD/batch methods validate bearer credentials and read/write scopes.
-The query/search RPC implementations do not call `authorizeDocument()` and
-receive no equivalent principal/tenant/collection policy, so wiring the AQL
-provider does not make those operations authorized. Real host/listener E2E,
-query/search authorization and a host-owned vector provider remain open under
-the API roadmap. Direct service tests are not host-composition evidence.
-[server roadmap](../server/ROADMAP.md#in-progress) tracks host AQL authorization
-and end-to-end execution.
+the registered service. The host also passes the HTTP server's
+`AuthMiddleware`, borrowed `PolicyEngine`, and configured entity tenant; an
+absent HTTP server leaves query/search calls fail-closed. All six query/search
+RPCs preserve bearer `data:read` checks and then require an exact
+tenant/collection read grant for the verified principal and configured tenant.
+The verified token tenant must match that configured tenant; caller metadata
+does not select it.
+
+`ExecuteAQL` and `StreamAQL` currently admit only one statically enumerable
+`FOR var IN collection RETURN var` read. Nested/subquery, graph, CTE, mutation,
+dynamic-collection and unsupported forms are rejected before engine
+execution. `FullTextSearch` and sparse-only `HybridSearch` authorize their
+requested collection. The `IVectorIndex` adapter injected by `main_server` still searches
+an unscoped global index, so `VectorSearch`, `FilteredVectorSearch`, and dense
+hybrid return `UNIMPLEMENTED` before index access even when a policy grant
+exists. `VectorIndexManager::initScoped()` now provides a separate
+manager-bound key/cache/ANN core, but the host does not resolve or inject it for
+requests and it does not cover all writers, migration, generation recovery, or
+backup/restore. No collection isolation is inferred from post-filtering or
+document retrieval.
+The manager's TVOWN write guard only compares ownership for the same key within
+that manager; it is not caller authentication, cross-manager coordination or
+read/candidate isolation. Generic vector writes can still create an unowned
+first record.
+The direct-service suite covers explicit grants/denials, pre-provider denial,
+AQL isolation, tenant mismatch and concurrent independent grants. The
+process-level test verifies anonymous denial for all six query/search RPCs, an
+exact-grant authenticated AQL read, and denial for an ungranted resource.
+Provider-present scoped vector search, full authorized listener coverage,
+tenant data-plane isolation and TLS/mTLS remain open gates; transport
+encryption does not grant application scope or collection access. See the
+[server roadmap](../server/ROADMAP.md#in-progress) for remaining boundaries.
 
 All gRPC document mutations now use the transaction entity/index/OCC path;
 autocommit owns its transaction and explicit transactions only stage changes.

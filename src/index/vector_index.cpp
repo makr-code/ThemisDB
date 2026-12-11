@@ -13,6 +13,7 @@
 
 #include "index/vector_index.h"
 #include "index/detail/vector_write_validation.h"
+#include "index/detail/vector_ownership_schema.h"
 #include "themis/base/interfaces/query_interface.h"
 #include <stdexcept>
 #include "index/advanced_vector_index.h"
@@ -89,6 +90,100 @@ namespace {
 
 using detail::isFiniteVectorValue;
 using detail::validateVectorWrite;
+
+using VectorOwnership = index::detail::VectorOwnership;
+
+bool validNamespaceComponent(std::string_view value) {
+	if (value.empty() || value.size() > VectorOwnership::kMaxComponentBytes) return false;
+	for (const unsigned char byte : value) {
+		if (byte == 0 || byte < 0x20 || byte == 0x7f) return false;
+	}
+	return true;
+}
+
+void appendLengthPrefixed(std::string& output, std::string_view value) {
+	const auto length = static_cast<std::uint32_t>(value.size());
+	output.push_back(static_cast<char>((length >> 24) & 0xff));
+	output.push_back(static_cast<char>((length >> 16) & 0xff));
+	output.push_back(static_cast<char>((length >> 8) & 0xff));
+	output.push_back(static_cast<char>(length & 0xff));
+	output.append(value.data(), value.size());
+}
+
+std::string makeScopedVectorPrefix(const VectorNamespaceIdentity& scope,
+								   std::string_view objectName) {
+	// Deliberately use a top-level domain distinct from legacy `vec:<name>:`
+	// keys; a legacy object named "v2" must not alias this keyspace.
+	std::string prefix("v2:vec:", 7);
+	appendLengthPrefixed(prefix, scope.tenant_id);
+	appendLengthPrefixed(prefix, scope.collection);
+	appendLengthPrefixed(prefix, objectName);
+	return prefix;
+}
+
+std::string makeScopedVectorKey(const VectorNamespaceIdentity& scope,
+								std::string_view objectName, std::string_view pk) {
+	auto key = makeScopedVectorPrefix(scope, objectName);
+	appendLengthPrefixed(key, pk);
+	return key;
+}
+
+bool decodeScopedVectorKey(std::string_view key, std::string_view expectedPrefix,
+						   std::string& pk) {
+	if (!key.starts_with(expectedPrefix) || key.size() - expectedPrefix.size() < 4) return false;
+	std::size_t offset = expectedPrefix.size();
+	const auto length =
+		(static_cast<std::uint32_t>(static_cast<unsigned char>(key[offset])) << 24) |
+		(static_cast<std::uint32_t>(static_cast<unsigned char>(key[offset + 1])) << 16) |
+		(static_cast<std::uint32_t>(static_cast<unsigned char>(key[offset + 2])) << 8) |
+		static_cast<std::uint32_t>(static_cast<unsigned char>(key[offset + 3]));
+	offset += 4;
+	if (length == 0 || key.size() - offset != length) return false;
+	pk.assign(key.data() + offset, length);
+	return validNamespaceComponent(pk);
+}
+
+VectorIndexManager::Status decodeEntityOwnership(
+	const BaseEntity& entity, std::string_view expectedPk,
+	std::optional<VectorOwnership>& ownership) {
+	ownership.reset();
+	if (!entity.hasField("vector_ownership")) return VectorIndexManager::Status::OK();
+
+	const auto encoded = entity.getFieldAsString("vector_ownership");
+	if (!encoded) {
+		return VectorIndexManager::Status::Error(
+			"vector ownership guard: ownership metadata is not a string");
+	}
+	const auto decoded = index::detail::decodeVectorOwnership(*encoded);
+	if (!decoded) {
+		return VectorIndexManager::Status::Error(
+			"vector ownership guard: malformed or unsupported ownership metadata");
+	}
+	if (decoded.value->logical_pk != expectedPk) {
+		return VectorIndexManager::Status::Error(
+			"vector ownership guard: logical primary key does not match entity key");
+	}
+	ownership = *decoded.value;
+	return VectorIndexManager::Status::OK();
+}
+
+VectorIndexManager::Status compareEntityOwnership(
+	bool existingRecord,
+	const std::optional<VectorOwnership>& existing,
+	const std::optional<VectorOwnership>& incoming) {
+	if (!existingRecord || (!existing && !incoming)) {
+		return VectorIndexManager::Status::OK();
+	}
+	if (!existing || !incoming) {
+		return VectorIndexManager::Status::Error(
+			"vector ownership guard: cannot adopt an unowned record or remove existing ownership");
+	}
+	if (*existing != *incoming) {
+		return VectorIndexManager::Status::Error(
+			"vector ownership guard: primary key is already owned by a different identity");
+	}
+	return VectorIndexManager::Status::OK();
+}
 
 VectorIndexManager::Status serializeSq8(
 	const BaseEntity& entity, std::string_view field, const std::vector<float>& vector,
@@ -695,6 +790,9 @@ void VectorIndexManager::releaseHnswResources_() noexcept {
  */
 void VectorIndexManager::setAutoSavePath(const std::string& savePath, bool autoSave) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (scoped_namespace_ && (!savePath.empty() || autoSave)) {
+		throw std::runtime_error("setAutoSavePath: scoped snapshot persistence is unsupported");
+	}
 #ifdef THEMIS_HNSW_ENABLED
 	if (!savePath.empty() && (useHnsw_ || (objectName_.empty() && !advanced_config_.enabled))) {
 		bool found = false;
@@ -763,6 +861,9 @@ bool VectorIndexManager::isVectorEncryptionEnabled() const {
 
 void VectorIndexManager::setVectorEncryptionEnabled(bool enabled) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (scoped_namespace_) {
+		throw std::runtime_error("setVectorEncryptionEnabled: global encryption settings cannot be changed by a scoped manager");
+	}
 	nlohmann::json config;
 	if (auto status = readVectorConfig(db_, config); !status.ok)
 		throw std::runtime_error("setVectorEncryptionEnabled: " + status.message);
@@ -789,6 +890,9 @@ bool VectorIndexManager::isHnswEncryptionEnabled() const {
 }
 
 void VectorIndexManager::setHnswEncryptionEnabled([[maybe_unused]] bool enabled) {
+	if (scoped_namespace_) {
+		throw std::runtime_error("setHnswEncryptionEnabled: global HNSW settings cannot be changed by a scoped manager");
+	}
 	try {
 		nlohmann::json j;
 		// Read existing config if present
@@ -967,7 +1071,276 @@ float VectorIndexManager::distance(const std::vector<float>& a, const std::vecto
 }
 
 std::string VectorIndexManager::makeObjectKey(std::string_view pk) const {
+	if (scoped_namespace_) {
+		return makeScopedVectorKey(*scoped_namespace_, objectName_, pk);
+	}
 	return KeySchema::makeVectorKey(objectName_, pk);
+}
+
+VectorIndexManager::Status VectorIndexManager::validateScopedEntity_(
+	const BaseEntity& entity, std::string_view pk,
+	std::optional<std::vector<float>>& vector) const {
+	vector.reset();
+	if (!scoped_namespace_) return Status::OK();
+	if (entity.getPrimaryKey() != pk) {
+		return Status::Error("scoped vector namespace: entity primary key does not match physical key");
+	}
+	std::optional<VectorOwnership> ownership;
+	if (auto status = decodeEntityOwnership(entity, pk, ownership); !status.ok) return status;
+	if (!ownership ||
+		ownership->tenant_id != scoped_namespace_->tenant_id ||
+		ownership->collection != scoped_namespace_->collection ||
+		ownership->logical_pk != pk) {
+		return Status::Error("scoped vector namespace: missing or mismatched TVOWN v1 ownership");
+	}
+	if (entity.hasField("embedding_encrypted") ||
+		entity.hasField("embedding_q") ||
+		entity.hasField("embedding_scale") ||
+		entity.hasField("compression_method") ||
+		entity.hasField("embedding_csr") ||
+		entity.hasField("embedding_varint") ||
+		entity.hasField("embedding_dict") ||
+		entity.hasField("embedding_dict_indices")) {
+		return Status::Error(
+			"scoped vector namespace: encoded vector representations are unsupported");
+	}
+	vector = entity.extractVector("embedding");
+	if (!vector || vector->size() != static_cast<size_t>(dim_)) {
+		return Status::Error("scoped vector namespace: missing or invalid embedding dimension");
+	}
+	for (const float value : *vector) {
+		if (!isFiniteVectorValue(value)) {
+			return Status::Error("scoped vector namespace: embedding contains a non-finite value");
+		}
+	}
+	return Status::OK();
+}
+
+VectorIndexManager::Status VectorIndexManager::validateOwnershipWrite_(
+	const BaseEntity& entity, std::string_view pk) const {
+	std::optional<VectorOwnership> incoming;
+	if (auto status = decodeEntityOwnership(entity, pk, incoming); !status.ok) {
+		return status;
+	}
+	if (scoped_namespace_ &&
+		(!incoming ||
+		 incoming->tenant_id != scoped_namespace_->tenant_id ||
+		 incoming->collection != scoped_namespace_->collection)) {
+		return Status::Error("scoped vector namespace: write requires matching TVOWN v1 ownership");
+	}
+
+	std::optional<VectorOwnership> existing;
+	bool existingRecord = false;
+	const auto pending = pendingVectorOwnership_.find(std::string(pk));
+	if (pending != pendingVectorOwnership_.end()) {
+		existingRecord = true;
+		if (pending->second) {
+			const auto decoded = index::detail::decodeVectorOwnership(*pending->second);
+			if (!decoded || decoded.value->logical_pk != pk) {
+				return Status::Error(
+					"vector ownership guard: pending ownership metadata is invalid");
+			}
+			existing = *decoded.value;
+		}
+	} else {
+		const auto stored = db_.getWithStatus(makeObjectKey(pk));
+		if (!stored) {
+			return Status::Error(
+				"vector ownership guard: storage read failed: " +
+				stored.error().message());
+		}
+		if (stored.value()) {
+			existingRecord = true;
+			try {
+				const auto storedEntity = BaseEntity::deserialize(
+					std::string(pk), *stored.value());
+				if (auto status = decodeEntityOwnership(
+						storedEntity, pk, existing);
+					!status.ok) {
+					return status;
+				}
+			} catch (const std::exception& ex) {
+				return Status::Error(
+					"vector ownership guard: stored entity cannot be decoded: " +
+					std::string(ex.what()));
+			} catch (...) {
+				return Status::Error(
+					"vector ownership guard: stored entity cannot be decoded");
+			}
+		}
+	}
+	return compareEntityOwnership(existingRecord, existing, incoming);
+}
+
+VectorIndexManager::Status VectorIndexManager::initScoped(
+	const VectorNamespaceIdentity& identity, std::string_view objectName, int dim,
+	Metric metric, int M, int efConstruction, int efSearch,
+	const std::string& savePath) {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (!objectName_.empty() || scoped_namespace_) {
+		return Status::Error("initScoped: manager is already initialized");
+	}
+	if (!validNamespaceComponent(identity.tenant_id) ||
+		!validNamespaceComponent(identity.collection)) {
+		return Status::Error("initScoped: tenant and collection must be valid nonempty components");
+	}
+	if (objectName.empty() || !validNamespaceComponent(objectName)) {
+		return Status::Error("initScoped: logical index name must be a valid nonempty component");
+	}
+	if (!savePath.empty() || !savePath_.empty()) {
+		return Status::Error("initScoped: snapshot save/restore is unsupported without a verified generation contract");
+	}
+	if (advanced_config_.enabled) {
+		return Status::Error("initScoped: alternative ANN backends are not supported");
+	}
+	bool encrypted = false;
+	if (auto status = readVectorEncryptionSetting(encrypted); !status.ok) return status;
+	if (encrypted) {
+		return Status::Error("initScoped: encrypted vector persistence is not supported");
+	}
+	scoped_namespace_ = identity;
+	const auto initialized = init(objectName, dim, metric, M, efConstruction, efSearch, "");
+	if (!initialized.ok) {
+		if (objectName_.empty()) scoped_namespace_.reset();
+		return initialized;
+	}
+	try {
+		const auto rebuilt = rebuildScopedFromStorage_();
+		if (!rebuilt.ok) {
+			cache_inconsistent_ = true;
+			ann_inconsistent_ = true;
+			hnsw_inconsistent_ = true;
+			return rebuilt;
+		}
+	} catch (const std::exception& ex) {
+		cache_inconsistent_ = true;
+		ann_inconsistent_ = true;
+		hnsw_inconsistent_ = true;
+		return Status::Error(std::string("initScoped: scoped recovery failed: ") + ex.what());
+	} catch (...) {
+		cache_inconsistent_ = true;
+		ann_inconsistent_ = true;
+		hnsw_inconsistent_ = true;
+		return Status::Error("initScoped: scoped recovery failed");
+	}
+	return Status::OK();
+}
+
+VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
+	if (!scoped_namespace_ || objectName_.empty() || dim_ <= 0) {
+		return Status::Error("scoped rebuild: manager is not initialized");
+	}
+	// Any scan or candidate-build failure leaves the scoped manager unavailable;
+	// prior cache/ANN data is not exposed as if it represented current storage.
+	cache_inconsistent_ = true;
+	ann_inconsistent_ = true;
+	hnsw_inconsistent_ = true;
+
+	const auto prefix = makeScopedVectorPrefix(*scoped_namespace_, objectName_);
+	std::unordered_map<std::string, std::vector<float>> loaded;
+	std::string scanError;
+	const auto snapshot = db_.createSnapshot();
+	if (!snapshot) {
+		return Status::Error("scoped rebuild: cannot create storage snapshot: " +
+		                     snapshot.error().message());
+	}
+	auto iteratorResult = db_.newSafeIterator(snapshot.value());
+	if (!iteratorResult) {
+		return Status::Error("scoped rebuild: cannot create snapshot iterator: " +
+		                     iteratorResult.error().message());
+	}
+	auto iterator = std::move(iteratorResult.value());
+	iterator.Seek(prefix);
+	while (iterator.Valid() && iterator.key().starts_with(prefix)) {
+		const auto key = iterator.key();
+		const auto value = iterator.value();
+		std::string pk;
+		if (!decodeScopedVectorKey(key, prefix, pk)) {
+			scanError = "scoped rebuild: malformed or ambiguous physical key";
+			break;
+		}
+		try {
+			const std::vector<uint8_t> bytes(value.begin(), value.end());
+			const auto entity = BaseEntity::deserialize(pk, bytes);
+			std::optional<std::vector<float>> vector;
+			if (auto status = validateScopedEntity_(entity, pk, vector); !status.ok) {
+				scanError = status.message;
+				break;
+			}
+			if (!loaded.emplace(pk, std::move(*vector)).second) {
+				scanError = "scoped rebuild: duplicate logical primary key";
+				break;
+			}
+		} catch (const std::exception& ex) {
+			scanError = std::string("scoped rebuild: invalid entity: ") + ex.what();
+			break;
+		} catch (...) {
+			scanError = "scoped rebuild: invalid entity";
+			break;
+		}
+		iterator.Next();
+	}
+	if (scanError.empty()) {
+		if (const auto error = iterator.statusMessage(); !error.empty()) {
+			return Status::Error("scoped rebuild: storage scan failed: " + error);
+		}
+	}
+	if (!scanError.empty()) return Status::Error(std::move(scanError));
+
+	std::unordered_map<std::string, std::vector<float>> candidateCache;
+	std::unordered_map<std::string, size_t> candidatePkToId;
+	std::vector<std::string> candidateIdToPk;
+	candidateCache.reserve(loaded.size());
+	candidatePkToId.reserve(loaded.size());
+	candidateIdToPk.reserve(loaded.size());
+	std::vector<std::vector<float>> vectorsByLabel;
+	vectorsByLabel.reserve(loaded.size());
+	for (auto& [pk, vector] : loaded) {
+		if (metric_ == Metric::COSINE) normalizeL2(vector);
+		const size_t id = candidateIdToPk.size();
+		candidatePkToId.emplace(pk, id);
+		candidateIdToPk.push_back(pk);
+		candidateCache.emplace(pk, vector);
+		vectorsByLabel.push_back(std::move(vector));
+	}
+
+#ifdef THEMIS_HNSW_ENABLED
+	std::unique_ptr<hnswlib::SpaceInterface<float>> candidateSpace;
+	std::unique_ptr<hnswlib::HierarchicalNSW<float>> candidateIndex;
+	if (useHnsw_) {
+		const auto labelLimit =
+			static_cast<size_t>(std::numeric_limits<hnswlib::tableint>::max());
+		if (loaded.size() >= labelLimit) {
+			return Status::Error("scoped rebuild: vector count exceeds HNSW label capacity");
+		}
+		if (metric_ == Metric::L2) candidateSpace = std::make_unique<hnswlib::L2Space>(dim_);
+		else candidateSpace = std::make_unique<hnswlib::InnerProductSpace>(dim_);
+		candidateIndex = std::make_unique<hnswlib::HierarchicalNSW<float>>(
+			candidateSpace.get(), std::max<size_t>(1000, loaded.size()), m_, efConstruction_);
+		candidateIndex->ef_ = efSearch_;
+		for (size_t id = 0; id < vectorsByLabel.size(); ++id) {
+			candidateIndex->addPoint(vectorsByLabel[id].data(), id);
+		}
+	}
+#endif
+
+	cache_.swap(candidateCache);
+	pkToId_.swap(candidatePkToId);
+	idToPk_.swap(candidateIdToPk);
+#ifdef THEMIS_HNSW_ENABLED
+	if (useHnsw_) {
+		auto* oldIndex = static_cast<hnswlib::HierarchicalNSW<float>*>(hnswIndex_);
+		auto* oldSpace = static_cast<hnswlib::SpaceInterface<float>*>(hnswSpace_);
+		hnswIndex_ = candidateIndex.release();
+		hnswSpace_ = candidateSpace.release();
+		delete oldIndex;
+		delete oldSpace;
+	}
+#endif
+	cache_inconsistent_ = false;
+	ann_inconsistent_ = false;
+	hnsw_inconsistent_ = false;
+	return Status::OK();
 }
 
 /**
@@ -986,6 +1359,9 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 													int M, int efConstruction, int efSearch,
 													const std::string& savePath) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (scoped_namespace_ && !objectName_.empty()) {
+		return Status::Error("init: scoped manager is already initialized");
+	}
 	if (cache_inconsistent_) return Status::Error("init: vector cache is inconsistent");
 	if (ann_inconsistent_) return Status::Error("init: ANN state is inconsistent");
 	if (hnsw_inconsistent_) return Status::Error("init: HNSW state is inconsistent");
@@ -1004,7 +1380,9 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 		if (const auto status = inspectSnapshotPath(candidatePath, {"ann_backend.bin", "ann_backend.bin.tmp"},
 		                                            "ScaNN", found); !status.ok) return status;
 		if (found) return Status::Error("init: ScaNN restore requires a verified database generation, model and label mapping");
-		if (const auto status = requireEmptyIndexStorage(db_, objectName, "ScaNN"); !status.ok) return status;
+		if (!scoped_namespace_) {
+			if (const auto status = requireEmptyIndexStorage(db_, objectName, "ScaNN"); !status.ok) return status;
+		}
 	}
 #ifdef THEMIS_HNSW_ENABLED
 	if (!advanced_config_.enabled) {
@@ -1012,7 +1390,9 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 		const auto& candidatePath = savePath.empty() ? savePath_ : savePath;
 		if (const auto status = inspectHnswSnapshotPath(candidatePath, found); !status.ok) return status;
 		if (found) return Status::Error("init: HNSW restore requires a verified database generation and index contract");
-		if (const auto status = requireEmptyIndexStorage(db_, objectName, "HNSW"); !status.ok) return status;
+		if (!scoped_namespace_) {
+			if (const auto status = requireEmptyIndexStorage(db_, objectName, "HNSW"); !status.ok) return status;
+		}
 	}
 #endif
 	objectName_ = std::string(objectName);
@@ -1151,14 +1531,16 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 			hnsw_inconsistent_ = true;
 			return status.ok ? Status::Error("init: HNSW restore requires a verified database generation and index contract") : status;
 		}
-		if (const auto empty = requireEmptyIndexStorage(db_, objectName_, "HNSW"); !empty.ok) {
+		if (!scoped_namespace_) {
+			if (const auto empty = requireEmptyIndexStorage(db_, objectName_, "HNSW"); !empty.ok) {
 			hnsw_inconsistent_ = true;
 			return empty;
+			}
 		}
 	}
 #endif
 	// Versuche Index zu laden, falls vorhanden (savePath kann aus Param oder vorheriger Konfiguration stammen)
-	if (!savePath_.empty()) {
+	if (!scoped_namespace_ && !savePath_.empty()) {
 		namespace fs = std::filesystem;
 		if (fs::exists(fs::path(savePath_) / "meta.txt")) {
 			THEMIS_INFO("VectorIndexManager::init - Found existing index at '{}', loading...", savePath_);
@@ -1237,6 +1619,15 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
  */
 VectorIndexManager::Status VectorIndexManager::rebuildFromStorage() {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (scoped_namespace_) {
+		try {
+			return rebuildScopedFromStorage_();
+		} catch (const std::exception& ex) {
+			return Status::Error(std::string("rebuildFromStorage: scoped recovery failed: ") + ex.what());
+		} catch (...) {
+			return Status::Error("rebuildFromStorage: scoped recovery failed");
+		}
+	}
 	if (ann_inconsistent_) return Status::Error("rebuildFromStorage: ANN state is inconsistent");
 	if (objectName_.empty() || dim_ <= 0) {
 	  return Status::Error("rebuildFromStorage: Manager nicht initialisiert");
@@ -1280,17 +1671,27 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 	if (!v) {
 	  return Status::Error("addEntity: Vektor-Feld fehlt oder hat falsches Format");
 	}
+	if (auto ownership = validateOwnershipWrite_(e, pk); !ownership.ok) {
+		return ownership;
+	}
+	if (scoped_namespace_) {
+		std::optional<std::vector<float>> scopedVector;
+		if (auto status = validateScopedEntity_(e, pk, scopedVector); !status.ok) return status;
+	}
 	
 	// Phase 1: Check if encryption is enabled
 	bool encryptVectors = false;
 	if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return config;
+	if (scoped_namespace_ && encryptVectors) {
+		return Status::Error("addEntity: encrypted vector persistence is unsupported in scoped mode");
+	}
 	
 	// EXPERIMENTAL: Try lossless compression first (if enabled)
 	// NOTE: Scientific experiment - may be rolled back
 	// Priority: Encryption > Lossless > SQ8 > Raw storage
 	// Skip lossless compression attempt when encryption is enabled to reduce overhead
 	std::optional<std::vector<uint8_t>> losslessCompressed;
-	if (!encryptVectors) {
+	if (!encryptVectors && !scoped_namespace_) {
 		losslessCompressed = experimental::VectorCompressionHelper::tryLosslessCompression(e, *v, db_);
 		if (!losslessCompressed.has_value()) {
 			THEMIS_DEBUG("VectorIndexManager: Lossless compression not applicable for pk={}, falling back", pk);
@@ -1302,6 +1703,7 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 	// If encryption is enabled, quantization is disabled (they are mutually exclusive)
 	// If lossless compression succeeded, this code path is skipped
 	auto shouldQuantize = [&]() -> bool {
+		if (scoped_namespace_) return false;
 		if (encryptVectors) return false; // Disable quantization when encryption is enabled
 		if (losslessCompressed.has_value()) return false; // Lossless takes precedence
 		
@@ -1377,6 +1779,11 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 				encBatch_ = db_.createWriteBatch();
 				encBatchCount_ = 0;
 			}
+			const auto encodedOwnership =
+				e.hasField("vector_ownership")
+					? e.getFieldAsString("vector_ownership")
+					: std::optional<std::string>{};
+			pendingVectorOwnership_[pk] = encodedOwnership;
 			encBatch_->put(key, serialized);
 			++encBatchCount_;
 		}
@@ -1489,6 +1896,22 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk) {
 	if (ann_inconsistent_) return Status::Error("removeByPk: ANN state is inconsistent");
 	if (hnsw_inconsistent_) return Status::Error("removeByPk: HNSW state is inconsistent");
 	if (auto status = validateAnnRemoval_(pk); !status.ok) return status;
+	if (scoped_namespace_) {
+		auto stored = db_.getWithStatus(makeObjectKey(pk));
+		if (!stored) return Status::Error("removeByPk: scoped storage read failed: " + stored.error().message());
+		if (stored.value()) {
+			try {
+				const std::vector<uint8_t> bytes(stored.value()->begin(), stored.value()->end());
+				const auto entity = BaseEntity::deserialize(std::string(pk), bytes);
+				std::optional<std::vector<float>> vector;
+				if (auto status = validateScopedEntity_(entity, pk, vector); !status.ok) return status;
+			} catch (const std::exception& ex) {
+				return Status::Error(std::string("removeByPk: invalid scoped entity: ") + ex.what());
+			} catch (...) {
+				return Status::Error("removeByPk: invalid scoped entity");
+			}
+		}
+	}
 	// Preserve call order: a pending encrypted add must not resurrect this key.
 	if (auto pending = flushEncBatch(); !pending.ok) return pending;
 	// RocksDB löschen
@@ -1564,7 +1987,9 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 
 	const size_t expected_dim = static_cast<size_t>(dim_);
 	const size_t cache_size = cache_.size();
-	const std::string object_prefix = objectName_ + ':';
+	const std::string object_prefix = scoped_namespace_
+		? makeScopedVectorPrefix(*scoped_namespace_, objectName_)
+		: KeySchema::makeVectorKey(objectName_, "");
 	// Cache-aware optimized implementation with prefetching and partial sort
 	// Cache Optimization: Cache-blocking for 1536D vectors
 	// - Block size: 8 vectors (~48KB) to fit in L1 cache
@@ -1623,9 +2048,15 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 		// If cache is empty (e.g., after restart and only HNSW was loaded),
 		// fall back to scanning storage to build candidates on-the-fly.
 		if (cache_.empty()) {
+				if (scoped_namespace_) {
+					// Scoped managers publish only a completely validated namespace
+					// generation. Never use an ad-hoc storage scan as query fallback.
+					return {};
+				}
 			const std::string& prefix = object_prefix;
 			size_t scanned = 0;
-			db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
+			std::string scanFailure;
+			const auto scan = db_.scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) {
 				if ((scanned++ % 64) == 0 && stopRequested()) {
 					return false;
 				}
@@ -1679,6 +2110,10 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 				}
 				return true;
 			});
+			if (!scan) {
+				if (error) *error = Status::Error("vector search storage scan failed: " + scan.error().message());
+				return {};
+			}
 			if (stopRequested()) {
 				return {};
 			}
@@ -2994,6 +3429,7 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 	VectorIndexManager::Status VectorIndexManager::saveIndex(const std::string& directory) const {
 		namespace fs = std::filesystem;
 		std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+		if (scoped_namespace_) return Status::Error("saveIndex: scoped snapshots are unsupported");
 		if (cache_inconsistent_) return Status::Error("saveIndex: vector cache is inconsistent");
 		if (ann_inconsistent_) return Status::Error("saveIndex: ANN state is inconsistent");
 		if (hnsw_inconsistent_) return Status::Error("saveIndex: HNSW state is inconsistent");
@@ -3072,6 +3508,7 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 	VectorIndexManager::Status VectorIndexManager::loadIndex(const std::string& directory) {
 		namespace fs = std::filesystem;
 		std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+		if (scoped_namespace_) return Status::Error("loadIndex: scoped snapshot restore is unsupported");
 		if (cache_inconsistent_) return Status::Error("loadIndex: vector cache is inconsistent");
 		if (ann_inconsistent_) return Status::Error("loadIndex: ANN state is inconsistent");
 		if (hnsw_inconsistent_) return Status::Error("loadIndex: HNSW state is inconsistent");
@@ -3191,6 +3628,7 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 		}
 		encBatch_.reset();
 		encBatchCount_ = 0;
+		pendingVectorOwnership_.clear();
 		return Status::OK();
 	}
 
@@ -3275,8 +3713,34 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 	for (const auto& entity : entities) {
 		if (auto validation = validateVectorWrite(entity, vectorField, dim_); !validation.ok) return validation;
 	}
+	std::unordered_map<std::string, std::optional<VectorOwnership>> batchOwners;
+	for (const auto& entity : entities) {
+		const auto& pk = entity.getPrimaryKey();
+		if (auto ownership = validateOwnershipWrite_(entity, pk); !ownership.ok) {
+			return ownership;
+		}
+		if (scoped_namespace_) {
+			std::optional<std::vector<float>> scopedVector;
+			if (auto status = validateScopedEntity_(entity, pk, scopedVector); !status.ok) return status;
+		}
+		std::optional<VectorOwnership> incoming;
+		if (auto status = decodeEntityOwnership(entity, pk, incoming); !status.ok) {
+			return status;
+		}
+		const auto previous = batchOwners.find(pk);
+		if (previous != batchOwners.end()) {
+			if (auto status = compareEntityOwnership(true, previous->second, incoming);
+				!status.ok) {
+				return status;
+			}
+		}
+		batchOwners[pk] = std::move(incoming);
+	}
 	bool encryptVectors = false;
 	if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return config;
+	if (scoped_namespace_ && encryptVectors) {
+		return Status::Error("addBatch: encrypted vector persistence is unsupported in scoped mode");
+	}
 
 	// Batch Write Optimization: Pre-compute quantization before WriteBatch
 	// This avoids inline computation during Put operations
@@ -3302,6 +3766,8 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 	} catch (...) {}
 	
 	if (encryptVectors) {
+		shouldQuantize = false;
+	} else if (scoped_namespace_) {
 		shouldQuantize = false;
 	} else if (quantMode == "sq8") {
 		shouldQuantize = true;
@@ -3347,6 +3813,7 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 		if (!encBatch_->commit()) return Status::Error("addBatch: pending encrypted write commit failed");
 		encBatch_.reset();
 		encBatchCount_ = 0;
+		pendingVectorOwnership_.clear();
 	}
 
 	// Phase 3 A-6: WriteBatch RAII exception-safety documentation
@@ -3439,12 +3906,29 @@ VectorIndexManager::Status VectorIndexManager::removeBatch(
 	if (objectName_.empty()) return Status::Error("removeBatch: manager not initialized");
 	for (const auto& pk : pks) {
 		if (auto status = validateAnnRemoval_(pk); !status.ok) return status;
+		if (scoped_namespace_) {
+			auto stored = db_.getWithStatus(makeObjectKey(pk));
+			if (!stored) return Status::Error("removeBatch: scoped storage read failed: " + stored.error().message());
+			if (stored.value()) {
+				try {
+					const std::vector<uint8_t> bytes(stored.value()->begin(), stored.value()->end());
+					const auto entity = BaseEntity::deserialize(pk, bytes);
+					std::optional<std::vector<float>> vector;
+					if (auto status = validateScopedEntity_(entity, pk, vector); !status.ok) return status;
+				} catch (const std::exception& ex) {
+					return Status::Error(std::string("removeBatch: invalid scoped entity: ") + ex.what());
+				} catch (...) {
+					return Status::Error("removeBatch: invalid scoped entity");
+				}
+			}
+		}
 	}
 	// A later flush of an earlier direct encrypted add must not resurrect a key.
 	if (encBatch_) {
 		if (!encBatch_->commit()) return Status::Error("removeBatch: pending encrypted write commit failed");
 		encBatch_.reset();
 		encBatchCount_ = 0;
+		pendingVectorOwnership_.clear();
 	}
 	auto batch = db_.createWriteBatch();
 	for (const auto& pk : pks) batch->del(makeObjectKey(pk));
@@ -4126,6 +4610,13 @@ VectorIndexManager::readVectorByPk_(std::string_view pk) const {
 
 	try {
 		BaseEntity e = BaseEntity::deserialize(pkStr, *read.value());
+		if (scoped_namespace_) {
+			std::optional<std::vector<float>> scopedVector;
+			if (auto scopedStatus = validateScopedEntity_(e, pkStr, scopedVector);
+				!scopedStatus.ok) {
+				return {scopedStatus, std::nullopt};
+			}
+		}
 		std::optional<std::vector<float>> vec;
 		if (auto encrypted = e.getField("embedding_encrypted")) {
 			const auto* encoded = std::get_if<std::string>(&*encrypted);

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-10
+Datum: 2026-12-11
 Status: Active
 
 ## Curated module contexts
@@ -40,6 +40,60 @@ Status: Active
 - [ai_working module context](AI_WORKING.md) — no runtime API; artifact lifecycle, structural checks, compactor failure behavior, test limits, and workflow evidence.
 - [Vector write validation](VECTOR_WRITE_VALIDATION.md) — manager-owned publication guarantees, rejected external writes, and remaining cache-coordination limits.
 - [Metadata module context](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits.
+
+### Built-in gRPC query/search authorization
+
+- The built-in `src/api/` service preserves verified bearer `data:read` checks,
+  then requires an exact tenant/collection read grant before query execution.
+  Its AQL RPCs currently accept only one static collection scan.
+- `ExecuteAQL` and `StreamAQL` have authorized listener tests; the additive
+  process test also exercises collection-bound `FullTextSearch` and
+  sparse-only `HybridSearch`. The focused service and process CTests pass 2/2
+  in the Windows Debug isolated tree. Denied collection requests are covered
+  before query-provider execution.
+- Sparse-only `HybridSearch` requires a wired AQL engine. Without one it
+  returns `UNIMPLEMENTED`, even when a vector provider is present.
+- Keep `VectorSearch`, `FilteredVectorSearch`, and dense `HybridSearch`
+  fail-closed. The unscoped vector manager used by the current RPC path keys by
+  configured index name plus caller PK; ingestion does not infer trusted
+  collection identity from `chunk_id`. A separate manager-bound C++ API,
+  `VectorIndexManager::initScoped()`, now uses length-prefixed `v2:vec:` keys,
+  strict matching TVOWN v1, and manager-local cache/candidate generation. Its
+  startup and rebuild validate one exact-prefix RocksDB snapshot before
+  publication. It accepts plaintext `embedding` only and rejects encrypted,
+  SQ8, and lossless-compression representation fields. It does not fence raw
+  writers or other managers, provide migration/generation/backup guarantees,
+  or enable gRPC; RPCs still do not resolve or use a scoped manager.
+  The normal vector ingestion sink now requires explicit typed tenant and target-
+  collection context and stores TVOWN v1 in the same vector entity using its
+  actual logical PK. Never post-filter global ANN candidates or infer ownership
+  from a key prefix.
+  `src/index/detail/vector_ownership_schema.h` now defines a strict version-1
+  binary tuple `(tenant_id, collection, logical_pk)` codec; it rejects absent/
+  legacy values and unknown versions. The bounded filesystem workflow route
+  now wires a configured vector sink and explicit host-supplied tenant/
+  collection context through `IngestionManager`; connector-only use remains
+  extraction-only, and other connectors and raw adapter invocations do not
+  inherit this guarantee. `VectorIndexManager` add/update and manager-owned
+  batch writes also compare TVOWN for the same key, rejecting malformed
+  metadata, owner changes, ownership removal and adoption of an existing
+  unowned record. This guard does not require ownership on an unowned first
+  insert, authenticate the supplied owner, coordinate concurrent managers or
+  raw writers, or scope reads, rebuild/restore, delete, cache or ANN candidate
+  generation. Existing vectors are not migrated. Publication is
+  non-transactional, and the unscoped gRPC physical key remains index name plus
+  primary key. Concurrent manager/raw writes and separate source-row
+  publication are not a collection-isolation boundary. External batches/MVCC,
+  rotation, restore,
+  rebuild, delete, and ANN candidate generation remain uncovered. Enabling
+  vector RPCs still requires migration/rebuild across all writers, readers,
+  persistence and ANN paths, with candidate-generation isolation proven before
+  provider access. External transaction writes remain unavailable until
+  commit-safe publication is established.
+- [Scoped-vector search design](../../ai_working/GRPC_VECTOR_SCOPED_SEARCH_DESIGN.md) — implemented index-core slice and remaining host, migration, generation and recovery gates.
+- This listener test does not establish tenant-isolated storage or TLS/mTLS.
+  See the source-of-truth [API contract](../../src/api/API.md) and
+  [API roadmap](../../src/api/ROADMAP.md).
 
 ### MCP runtime and interoperability
 
@@ -261,103 +315,6 @@ Status: Active
   empty zero-cost plan. The separate schema-version/diff and AQL explain APIs
   are not connected. See
   [SVR-MCP-SCHEMA-01](../../src/server/ROADMAP.md#short-term-3-6-months).
-
-### Index and process full-text path trace (2026-12-04)
-
-The normal entity transaction path updates the relational row and
-`SecondaryIndexManager` full-text postings, term frequencies and document
-length in one RocksDB transaction. However, `createFulltextIndex()` refuses
-populated tables rather than backfilling, and drop/recreate leaves scoring
-keys behind. HTTP `POST /search/fulltext` and AQL `FULLTEXT()` call
-`scanFulltextWithScores()` directly; neither uses `src/search/HybridSearch`.
-The BM25 posting scans are checked, but metadata and per-key score reads are
-statusless; all candidates are materialized and sorted before the output limit
-is applied. Corpus size and average document length are query-token-union
-estimates, not global statistics.
-
-`ProcessModelManager` can optionally consume a separate `InvertedIndex`.
-`setInvertedIndex()` creates metadata without backfill; save logs FTS failures
-but can still succeed, search ignores the returned status, and archiving
-deindexes before the save path indexes the archived model again. No production
-host call to the optional setter was established in this trace. The standalone
-index shares `ftidx:`/`fttf:`/`ftdlen:` keys with `SecondaryIndexManager` but
-has its own `ftrev:` lifecycle and non-transactional mutations. The relevant
-index lifecycle/read/rebuild work, HTTP request/resource budgets, and process
-model lifecycle criteria are tracked in the linked module roadmaps above.
-
-This is source evidence, not executed test, benchmark, host-wiring or
-cross-tenant-isolation evidence. `WIKI_STATUS.json` was refreshed by the
-2026-12-04 full sync; it now catalogs 9,618 sources.
-
-### Secondary-index DDL and query availability (2026-12-04)
-
-Regular, composite, sparse and range index creation backfills existing
-relational entities with checked scans and publishes entries plus metadata and
-active state in one RocksDB `WriteBatch`; unique builds check duplicates.
-Geo, partial and full-text creation reject populated tables. This batch commit
-does not fence concurrent writes across the preceding scan. Equality,
-composite/partial, range and geo result scans return checked iterator errors
-without partial keys, and QueryEngine propagates equality-scan errors; it does
-not use the missing-index fallback after a scan error. Statusless metadata and
-entity hydration reads, writer coordination, drop cleanup, rebuild recovery,
-and O(N) build memory remain gaps.
-
-The HTTP `POST /index/create` schema requires `field`, while
-`IndexApiHandler` consumes `table` and `column`/`columns`; the route validates
-before dispatch. The schema declares `options`, while full-text configuration
-is read from `config`. It directly calls `SecondaryIndexManager`, maps all
-create failures to HTTP 400, and has no verified table/tenant resource context
-beyond the `index:write` route scope. Tests using table/column bodies are
-source expectations, not evidence of a passing integration run. See
-[`src/index/ARCHITECTURE.md`](../../src/index/ARCHITECTURE.md),
-[`src/query/ARCHITECTURE.md`](../../src/query/ARCHITECTURE.md),
-[`src/server/ARCHITECTURE.md`](../../src/server/ARCHITECTURE.md) and the
-corresponding module roadmaps for acceptance criteria.
-
-The same HTTP lifecycle is incomplete after creation: `/index/drop` exposes
-only regular and range drop dispatch, while other type values call regular
-drop; `/index/rebuild` calls void APIs and returns success plus statusless
-stats even when the operation returns early. Manager-level drops leave some
-index entries behind, and offline rebuild can leave a partial active index.
-These are source findings, not executed HTTP or concurrency tests.
-
-Index DDL is not a shared provider contract across transports. The local MCP
-tool handlers call `SecondaryIndexManager`, but `HttpServer` unregisters
-`create_index`/`drop_index` from network MCP. RPC create/drop only write/delete
-`_idx_meta:` descriptors, which `get_index_operations` lists; no queryable
-secondary index is installed by those RPC methods. The generic `IndexManager`
-facade is separate and its adapter can overwrite/delete whole entities, hide
-scan errors as empty results, and drop non-partial typed indexes through the
-regular drop path. No production call to its secondary-index creator was found.
-See the linked index and server architectures and roadmaps for the provider
-map and required real-RocksDB parity evidence.
-
-The query-consumer trace adds an important distinction: HTTP `IndexApiHandler`
-and `QueryApiHandler` receive the same manager, while MCP AQL creates a
-separate manager and `QueryEngine` over the same `RocksDBWrapper`; that wrapper
-owns the shared secondary-index metadata cache, which DDL invalidates. RPC
-`query`/`search`/`paginated_query` instead iterate collection keys and filter
-directly. Its AQL-only fallback currently reports success with empty results
-and a note rather than executing AQL. This is static source evidence only;
-real-RocksDB cross-route DDL-to-query E2E verification remains open. See
-[`src/server/API.md`](../../src/server/API.md#index-ddl-provider-boundary-across-transports)
-and [`src/query/ARCHITECTURE.md`](../../src/query/ARCHITECTURE.md).
-
-The HTTP-hosted MCP dispatcher passes a verified user ID into tool dispatch,
-but the MCP `QueryEngine` is created without a collection access checker.
-Network authorization for `mcp.request` therefore does not prove access to
-the collection named by an AQL query (or SQL/Cypher transpiled to AQL).
-Tenant-scoped identities are rejected; collection-scoped grants and denied
-queries with zero backend reads remain acceptance gaps. See
-[`src/server/ROADMAP.md`](../../src/server/ROADMAP.md#in-progress).
-
-The ordinary HTTP query routes also have only route-level `data:read` gating:
-`QueryApiHandler` constructs its engines without the optional collection
-checker, and the query SSE endpoint delegates to the AQL handler. Its local
-`requireAccess()` does not evaluate collection/resource policy. HTTP RAG
-retrieval is a contrasting path that authorizes the requested collection and
-installs a matching checker. The server and query roadmaps now separate
-consumer wiring from core checker-coverage acceptance.
 
 
 ## include/acceleration/ai_hardware_dispatcher.h
@@ -592,7 +549,7 @@ consumer wiring from core checker-coverage acceptance.
 
 ## include/agent_skills/skill_registry.h
 - Kategorie: modules_and_api
-- Hash: `b84d0565e4a1bf68`
+- Hash: `511fa84bee831ba8`
 - Titel: (binary or unreadable)
 
 ## include/ai/ai_plugin_generator.h

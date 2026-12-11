@@ -95,13 +95,36 @@ public:
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * @brief Trusted operation ownership supplied by the ingestion host.
+ *
+ * This context is separate from document metadata and vector-index naming.
+ * The host must populate it from the operation's authenticated tenant and
+ * explicitly selected target collection; empty or invalid components are
+ * rejected by persistent vector writers.
+ */
+struct VectorWriteContext final {
+    std::string tenant_id;
+    std::string collection;
+};
+
+/**
+ * @brief Validate the operation-level tenant and collection components.
+ * @param context Ownership context supplied by the ingestion host.
+ * @return True when both components satisfy the persisted TVOWN schema bounds.
+ * @note This validates structure only; it does not authenticate the caller.
+ */
+[[nodiscard]] bool isValidVectorWriteContext(const VectorWriteContext& context);
+
+/**
  * @brief Abstract interface for writing `VectorRecord` entries to a vector index.
  *
  * Implementations:
  *  - ThemisDB HNSW vector index (production)
  *  - In-memory linear-scan index (tests / development)
  *
- * Thread-safety: `writeVectors()` MUST be thread-safe.
+ * Thread-safety: `writeVectors()` MUST be thread-safe. Every call carries a
+ * trusted operation ownership context; implementations must not derive its
+ * tenant or collection from vector records.
  */
 class IVectorWriter {
 public:
@@ -111,12 +134,18 @@ public:
      * @brief Insert or update a batch of `VectorRecord` entries.
      *
      * Records are keyed by `VectorRecord::chunk_id`; an existing record is
-     * replaced when a new record with the same key is written.
+     * replaced when a new record with the same key is written. Persistent
+     * implementations must persist the validated tenant/collection/logical-PK
+     * ownership value in the same entity as the vector.
      *
      * @param records  Vector records to upsert.
+     * @param context  Authoritative tenant and target collection for this
+     *                 operation; never inferred from record fields.
      * @return Error on capacity overflow or I/O failure.
      */
-    virtual Result<void> writeVectors(const std::vector<VectorRecord>& records) = 0;
+    virtual Result<void> writeVectors(
+        const std::vector<VectorRecord>& records,
+        const VectorWriteContext& context) = 0;
 
     /**
      * @brief Returns the number of vectors currently indexed.
@@ -130,6 +159,18 @@ public:
      * Returns nullptr when not found.
      */
     virtual const VectorRecord* findByChunkId(const std::string& chunk_id) const = 0;
+};
+
+/**
+ * @brief Capability marker for vector writers backed by persistent storage.
+ *
+ * Implementations must only inherit this interface when successful writes
+ * reach their declared persistent commit boundary. This marker does not imply
+ * cross-sink atomicity or a particular fsync/replication guarantee.
+ */
+class IPersistentVectorWriter : public IVectorWriter {
+public:
+    ~IPersistentVectorWriter() override = default;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -221,7 +262,8 @@ private:
  */
 class InMemoryVectorWriter : public IVectorWriter {
 public:
-    Result<void>       writeVectors(const std::vector<VectorRecord>& records) override;
+    Result<void>       writeVectors(const std::vector<VectorRecord>& records,
+                                    const VectorWriteContext& context) override;
     std::size_t        vectorCount() const override;
     const VectorRecord* findByChunkId(const std::string& chunk_id) const override;
 
@@ -302,7 +344,9 @@ struct IngestionSinkBundle {
      *
      * @param entity_set Assembled entities, vectors, and source identity to
      *        publish.
-     * @param collection Target collection for the document sink.
+     * @param context Authoritative tenant and target collection for the
+     *        operation. The same target collection is passed to the document
+     *        sink; persistent vector writers require a valid owner context.
      * @return Success only when every applicable sink succeeds. On partial
      *         failure, the result contains the first sink's error code and a
      *         bounded, per-sink outcome summary (at most 256 bytes per backend
@@ -316,7 +360,7 @@ struct IngestionSinkBundle {
      */
     [[nodiscard]] Result<void> writeAll(
         const BaseEntitySet& entity_set,
-        const std::string& collection = "ingested") const;
+        const VectorWriteContext& context) const;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -390,7 +434,7 @@ private:
 /**
  * @brief Production `IVectorWriter` backed by `VectorIndexManager`.
  */
-class VectorIndexSinkAdapter : public IVectorWriter {
+class VectorIndexSinkAdapter : public IPersistentVectorWriter {
 public:
     /**
      * @brief Create a persistent vector sink with authoritative source materialization.
@@ -411,7 +455,18 @@ public:
                            std::size_t dimension,
                            std::string vector_field = "embedding");
 
-    Result<void> writeVectors(const std::vector<VectorRecord>& records) override;
+    /**
+     * @brief Persist vector records with their trusted operation owner.
+     * @param records Records to write; each logical PK is the entity's actual PK.
+     * @param context Required authoritative tenant and target collection.
+     * @return Error if ownership, record data, source persistence, or vector
+     *         manager persistence fails. Missing/invalid ownership is rejected
+     *         before any source or vector write.
+     * @note TVOWN v1 is stored in the same serialized entity as the embedding;
+     *       this does not enable collection-scoped candidate generation.
+     */
+    Result<void> writeVectors(const std::vector<VectorRecord>& records,
+                              const VectorWriteContext& context) override;
     /// @brief Returns the vector manager's current count.
     /// @return Number of vectors represented by the manager.
     /// @throws std::runtime_error if its cache is inconsistent.

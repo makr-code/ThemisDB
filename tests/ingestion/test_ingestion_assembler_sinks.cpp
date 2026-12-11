@@ -124,13 +124,15 @@ class RecordingVectorWriter : public InMemoryVectorWriter {
 public:
     explicit RecordingVectorWriter(bool fail = false) : fail_(fail) {}
 
-    themis::Result<void> writeVectors(const std::vector<VectorRecord>& records) override {
+    themis::Result<void> writeVectors(
+        const std::vector<VectorRecord>& records,
+        const VectorWriteContext& context) override {
         ++write_calls;
         if (fail_) {
             return themis::ErrVoid(themis::errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
                                    "injected vector failure");
         }
-        return InMemoryVectorWriter::writeVectors(records);
+        return InMemoryVectorWriter::writeVectors(records, context);
     }
 
     std::size_t write_calls{0};
@@ -486,23 +488,24 @@ static VectorRecord makeVecRec(const std::string& chunk_id,
 
 TEST(InMemoryVectorWriter, VW01_WriteVectors_StoredByChunkId) {
     InMemoryVectorWriter vw;
-    vw.writeVectors({makeVecRec("chunk:1")});
+    vw.writeVectors({makeVecRec("chunk:1")}, {"tenant-test", "collection-test"});
     EXPECT_EQ(vw.vectorCount(), 1u);
 }
 
 TEST(InMemoryVectorWriter, VW02_Overwrite_DuplicateChunkId) {
     InMemoryVectorWriter vw;
-    vw.writeVectors({makeVecRec("chunk:1")});
+    vw.writeVectors({makeVecRec("chunk:1")}, {"tenant-test", "collection-test"});
     auto v2 = makeVecRec("chunk:1");
     v2.text_snippet = "updated";
-    vw.writeVectors({v2});
+    vw.writeVectors({v2}, {"tenant-test", "collection-test"});
     EXPECT_EQ(vw.vectorCount(), 1u);
     EXPECT_EQ(vw.findByChunkId("chunk:1")->text_snippet, "updated");
 }
 
 TEST(InMemoryVectorWriter, VW03_VectorCount) {
     InMemoryVectorWriter vw;
-    vw.writeVectors({makeVecRec("a"), makeVecRec("b"), makeVecRec("c")});
+    vw.writeVectors({makeVecRec("a"), makeVecRec("b"), makeVecRec("c")},
+                    {"tenant-test", "collection-test"});
     EXPECT_EQ(vw.vectorCount(), 3u);
 }
 
@@ -513,7 +516,7 @@ TEST(InMemoryVectorWriter, VW04_FindByChunkId_NotFound_ReturnsNullptr) {
 
 TEST(InMemoryVectorWriter, VW05_FindByChunkId_Found_ReturnsRecord) {
     InMemoryVectorWriter vw;
-    vw.writeVectors({makeVecRec("chunk:42")});
+    vw.writeVectors({makeVecRec("chunk:42")}, {"tenant-test", "collection-test"});
     const auto* rec = vw.findByChunkId("chunk:42");
     ASSERT_NE(rec, nullptr);
     EXPECT_EQ(rec->chunk_id, "chunk:42");
@@ -564,7 +567,7 @@ TEST(IngestionSinkBundle, SB01_WriteAll_CallsAllThreeSinks) {
     VectorRecord vr = makeVecRec("chunk:1");
     es.chunks.push_back(vr);
 
-    auto result = bundle.writeAll(es, "test");
+    auto result = bundle.writeAll(es, {"tenant-test", "test"});
     EXPECT_TRUE(result.has_value());
     EXPECT_EQ(gw->nodeCount(), 1u);
     EXPECT_EQ(vw->vectorCount(), 1u);
@@ -578,7 +581,7 @@ TEST(IngestionSinkBundle, SB02_NullSink_Skipped_NoError) {
     auto es = makeEntitySet("f1");
     es.nodes.push_back(makeEntity(EntityType::DATE, "2024", 1.0, "date:1"));
 
-    auto result = bundle.writeAll(es);
+    auto result = bundle.writeAll(es, {"tenant-test", "test"});
     EXPECT_TRUE(result.has_value());
     EXPECT_EQ(gw->nodeCount(), 1u);
 }
@@ -591,7 +594,7 @@ TEST(IngestionSinkBundle, SB03_EmptyChunks_NoVectorWrite) {
     auto es = makeEntitySet("f1");
     // No chunks in es
 
-    auto result = bundle.writeAll(es);
+    auto result = bundle.writeAll(es, {"tenant-test", "test"});
     EXPECT_TRUE(result.has_value());
     EXPECT_EQ(vw->vectorCount(), 0u); // no vectors written
 }
@@ -604,7 +607,7 @@ TEST(IngestionSinkBundle, SB04_GraphFailure_StillWritesLaterSinks) {
     auto es = makeEntitySet("graph-failure");
     es.chunks.push_back(makeVecRec("chunk:graph-failure"));
 
-    const auto result = bundle.writeAll(es);
+    const auto result = bundle.writeAll(es, {"tenant-test", "test"});
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(gw->write_calls, 1u);
@@ -629,7 +632,7 @@ TEST(IngestionSinkBundle, SB05_VectorFailure_PreservesPriorAndWritesLaterSink) {
     es.nodes.push_back(makeEntity(EntityType::PERSON, "A", 1.0, "person:a"));
     es.chunks.push_back(makeVecRec("chunk:vector-failure"));
 
-    const auto result = bundle.writeAll(es);
+    const auto result = bundle.writeAll(es, {"tenant-test", "test"});
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(gw->write_calls, 1u);
@@ -652,7 +655,7 @@ TEST(IngestionSinkBundle, SB06_DocumentFailure_PreservesPriorWrites) {
     es.nodes.push_back(makeEntity(EntityType::PERSON, "B", 1.0, "person:b"));
     es.chunks.push_back(makeVecRec("chunk:document-failure"));
 
-    const auto result = bundle.writeAll(es);
+    const auto result = bundle.writeAll(es, {"tenant-test", "test"});
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(gw->nodeCount(), 1u);
@@ -674,7 +677,7 @@ TEST(IngestionSinkBundle, SB07_MultipleFailures_AreAttemptedOnceAndAggregated) {
     auto es = makeEntitySet("all-fail");
     es.chunks.push_back(makeVecRec("chunk:all-fail"));
 
-    const auto result = bundle.writeAll(es);
+    const auto result = bundle.writeAll(es, {"tenant-test", "test"});
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(gw->write_calls, 1u);
@@ -689,7 +692,8 @@ TEST(IngestionSinkBundle, SB07_MultipleFailures_AreAttemptedOnceAndAggregated) {
 TEST(IngestionSinkBundle, SB08_NoApplicableSink_FailsSafely) {
     IngestionSinkBundle bundle{nullptr, nullptr, nullptr};
 
-    const auto result = bundle.writeAll(makeEntitySet("no-sink"));
+    const auto result = bundle.writeAll(
+        makeEntitySet("no-sink"), {"tenant-test", "test"});
 
     ASSERT_FALSE(result.has_value());
     EXPECT_EQ(result.error().code(),
@@ -703,7 +707,8 @@ TEST(IngestionSinkBundle, SB09_AggregateFailureMessage_IsBounded) {
         true, std::string(1024, 'x'));
     IngestionSinkBundle bundle{gw, nullptr, nullptr};
 
-    const auto result = bundle.writeAll(makeEntitySet("long-error"));
+    const auto result = bundle.writeAll(
+        makeEntitySet("long-error"), {"tenant-test", "test"});
 
     ASSERT_FALSE(result.has_value());
     EXPECT_LT(result.error().context().size(), 400u);

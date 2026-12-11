@@ -36,6 +36,11 @@ class TwoPhaseCommitCoordinator;
 class RaftTwoPhaseCommitDecisionStore;
 }
 
+namespace themisdb::sharding {
+class RaftShardManager;
+class RaftSnapshotManager;
+}
+
 namespace sharding {
 enum class TransactionProtocol;
 enum class TransactionWALEntryType;
@@ -175,9 +180,11 @@ struct CrossShardTransaction {
  * @note In shared mode, the registered stream shard identity must equal
  *       coordinator_id. The facade retains a shared owner reference; strict
  *       reopen requires destroying the facade and releasing other owner
- *       references. Shared mode does not migrate the separate facade
- *       transaction WAL or snapshots and does not imply quorum or database
- *       apply.
+ *       references. When enable_persistence is true, shared mode also requires
+ *       shared_transaction_wal_stream_id for a separate themis.transaction/v1
+ *       stream bound to coordinator_id. It creates no data_dir/wal and keeps
+ *       snapshots at data_dir/snapshots. Shared mode does not imply quorum or
+ *       database apply.
  * @throws std::invalid_argument from coordinator construction when shared-WAL
  *         owner/stream settings are incomplete or inconsistent.
  */
@@ -293,7 +300,66 @@ struct CrossShardTransactionConfig {
      *       fails coordinator construction rather than inferring a stream.
      */
     std::string shared_wal_stream_id;
+
+    /**
+     * @brief Stable registered stream identity for non-2PC TransactionWAL records.
+     * @note Required with shared_wal_owner when enable_persistence is true.
+     *       It must be registered with the themis.transaction/v1 codec and bound
+     *       to coordinator_id. It is independent from shared_wal_stream_id.
+     * @throws std::invalid_argument from coordinator construction when the
+     *         binding is incomplete or inconsistent.
+     */
+    std::string shared_transaction_wal_stream_id;
 };
+
+/**
+ * @brief Add-only provider bundle for a caller-owned CrossShard shared WAL owner.
+ * @note This bundle proves configuration and strict owner recovery only. It
+ *       does not prove Raft quorum, database apply, fencing authority, or
+ *       production HTTP admission. Those remain explicit external provider
+ *       responsibilities.
+ */
+struct CrossShardWALComposition {
+    std::shared_ptr<themis::sharding::WALManagerSharedOwner> wal_owner;
+    CrossShardTransactionConfig config;
+    std::shared_ptr<ConsensusModule> consensus;
+};
+
+/**
+ * @brief Validate and compose a CrossShard shared-owner configuration.
+ * @param owner_config Complete physical shared-WAL manifest and directory policy.
+ * @param config CrossShard configuration to complete with shared owner bindings.
+ * @param consensus Explicit consensus dependency for the CrossShard facade.
+ * @return Strictly opened owner and completed config, or an invalid/storage error.
+ * @throws std::invalid_argument only through owner manifest validation if the
+ *         caller supplies an invalid stream registration set.
+ * @note This helper does not create or initialize CrossShardTransactionCoordinator,
+ *       does not construct Raft/fencing/endpoint providers, and does not switch
+ *       /dtxn or imply quorum or DB apply.
+ */
+[[nodiscard]] themis::Result<CrossShardWALComposition>
+composeCrossShardWAL(
+    const themis::sharding::WALManagerSharedConfig& owner_config,
+    CrossShardTransactionConfig config,
+    std::shared_ptr<ConsensusModule> consensus);
+
+/**
+ * @brief Compose CrossShard shared WAL using an existing RaftShardManager.
+ * @param raft_manager Existing started/owned Raft shard manager.
+ * @param snapshot_manager Existing snapshot manager used to restore 2PC authority.
+ * @param raft_shard_id Registered shard/Raft group identifier.
+ * @return Same provider bundle contract as composeCrossShardWAL().
+ * @note This overload only obtains the store from existing provider lifetimes.
+ *       It does not initialize, start, stop, or destroy RaftShardManager.
+ */
+[[nodiscard]] themis::Result<CrossShardWALComposition>
+composeCrossShardWAL(
+    const themis::sharding::WALManagerSharedConfig& owner_config,
+    CrossShardTransactionConfig config,
+    std::shared_ptr<ConsensusModule> consensus,
+    themisdb::sharding::RaftShardManager& raft_manager,
+    const themisdb::sharding::RaftSnapshotManager& snapshot_manager,
+    const std::string& raft_shard_id);
 
 struct BackendRecoveryStats {
     uint64_t pending_transactions = 0;

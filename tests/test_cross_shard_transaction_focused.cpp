@@ -7,6 +7,10 @@
 
 #include "sharding/consensus_module.h"
 #include "sharding/cross_shard_transaction.h"
+#include "sharding/raft_consensus.h"
+#include "sharding/raft_log.h"
+#include "sharding/raft_shard_manager.h"
+#include "sharding/raft_two_phase_commit_decision_store.h"
 #include "sharding/transaction_wal.h"
 #include "sharding/wal_manager.h"
 
@@ -447,6 +451,10 @@ TEST_F(CrossShardTransactionCoordinatorTest, CanonicalPrepareResumesWithoutSecon
     config.wal_directory = (directory_ / "canonical").string();
     config.sync_wal_writes = false;
     config.fencing_token_provider = config_.fencing_token_provider;
+    config.commit_timestamp_provider =
+        [](const std::string&) -> std::optional<int64_t> {
+            return 424242;
+        };
     themis::sharding::TwoPhaseCommitCoordinator coordinator("coord-1", config);
     RecordingTwoPhaseParticipant participant;
     coordinator.registerParticipant("shard-1", &participant);
@@ -584,15 +592,18 @@ TEST_F(CrossShardTransactionCoordinatorTest,
     themis::sharding::WALManagerSharedConfig shared_config;
     shared_config.wal_directory =
         (directory_ / "shared-coordinator-wal").string();
-    shared_config.streams = {{
-        "coord-1",
-        std::string(themis::sharding::kCoordinator2PCSharedWALCodec),
-        "coord-1"
-    }};
+    shared_config.streams = {
+        {"coord-1",
+         std::string(themis::sharding::kCoordinator2PCSharedWALCodec),
+         "coord-1"},
+        {"transaction-1",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coord-1"}};
     auto opened = themis::sharding::WALManagerSharedOwner::open(shared_config);
     ASSERT_TRUE(opened);
     config_.shared_wal_owner = std::move(*opened);
     config_.shared_wal_stream_id = "coord-1";
+    config_.shared_transaction_wal_stream_id = "transaction-1";
 
     {
         auto coordinator = createCoordinator();
@@ -647,6 +658,200 @@ TEST_F(CrossShardTransactionCoordinatorTest,
               TransactionState::ACTIVE);
     EXPECT_FALSE(std::filesystem::exists(
         directory_ / "2pc-coordinator-wal"));
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest,
+       SharedTwoStreamOwnerReplaysTransactionFacadeWithoutDedicatedWAL) {
+    themis::sharding::WALManagerSharedConfig shared_config;
+    shared_config.wal_directory =
+        (directory_ / "shared-two-stream-wal").string();
+    shared_config.streams = {
+        {"coord-1",
+         std::string(themis::sharding::kCoordinator2PCSharedWALCodec),
+         "coord-1"},
+        {"transaction-1",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coord-1"}};
+
+    auto opened = themis::sharding::WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(opened);
+    config_.shared_wal_owner = std::move(*opened);
+    config_.shared_wal_stream_id = "coord-1";
+    config_.shared_transaction_wal_stream_id = "transaction-1";
+
+    {
+        auto coordinator = createCoordinator();
+        ASSERT_TRUE(coordinator->beginTransaction(
+            "shared-saga-reopen",
+            TransactionProtocol::SAGA));
+        EXPECT_EQ(coordinator->getTransactionState("shared-saga-reopen"),
+                  TransactionState::ACTIVE);
+    }
+
+    config_.shared_wal_owner.reset();
+    auto reopened = themis::sharding::WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(reopened);
+    config_.shared_wal_owner = std::move(*reopened);
+
+    auto coordinator = createCoordinator();
+    EXPECT_EQ(coordinator->getTransactionState("shared-saga-reopen"),
+              TransactionState::ACTIVE);
+    EXPECT_FALSE(std::filesystem::exists(directory_ / "wal"));
+    EXPECT_FALSE(std::filesystem::exists(directory_ / "2pc-coordinator-wal"));
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest,
+       SharedWALCompositionRejectsMissingProvidersAndBindings) {
+    themis::sharding::WALManagerSharedConfig owner_config;
+    owner_config.wal_directory =
+        (directory_ / "composition-missing-provider").string();
+    owner_config.sync_on_write = true;
+    owner_config.streams = {
+        {"coord-1",
+         std::string(themis::sharding::kCoordinator2PCSharedWALCodec),
+         "coord-1"},
+        {"transaction-1",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coord-1"}};
+
+    CrossShardTransactionConfig composition_config;
+    composition_config.enable_persistence = true;
+    composition_config.data_dir = directory_.string();
+    composition_config.transaction_log_path =
+        (directory_ / "transactions.jsonl").string();
+    composition_config.coordinator_id = "coord-1";
+    composition_config.shared_wal_stream_id = "coord-1";
+    composition_config.shared_transaction_wal_stream_id = "transaction-1";
+    composition_config.fencing_token_provider =
+        [](const std::string& shard) -> std::optional<themis::sharding::EpochToken> {
+            themis::sharding::EpochToken token;
+            token.epoch = 1;
+            token.issuer = "coord-1";
+            token.shard_id = shard;
+            token.issued_at = std::chrono::system_clock::now();
+            return token;
+        };
+    composition_config.participant_endpoint_resolver =
+        [](const std::string& shard) -> std::optional<
+            themis::sharding::ShardRPCClient::Config> {
+            themis::sharding::ShardRPCClient::Config config;
+            config.shard_id = shard;
+            config.endpoint = "inproc://" + shard;
+            return config;
+        };
+
+    auto missing_consensus =
+        composeCrossShardWAL(owner_config, composition_config, nullptr);
+    EXPECT_FALSE(missing_consensus);
+    EXPECT_TRUE(missing_consensus.error().message().find("consensus") !=
+                std::string::npos);
+
+    themisdb::sharding::RaftConsensus::Config raft_config;
+    raft_config.raft_config.node_id = "coord-1";
+    raft_config.raft_config.cluster_members = {"coord-1"};
+    raft_config.raft_config.persistence_path =
+        (directory_ / "raft-composition.journal").string();
+    raft_config.enable_partition_detection = false;
+    auto raft = std::make_shared<themisdb::sharding::RaftConsensus>(raft_config);
+    composition_config.raft_decision_store =
+        std::make_shared<themis::sharding::RaftTwoPhaseCommitDecisionStore>(
+            raft, "decision-group");
+
+    auto result =
+        composeCrossShardWAL(owner_config, composition_config, consensus_);
+    ASSERT_TRUE(result);
+    ASSERT_TRUE(result->wal_owner);
+    EXPECT_EQ(result->config.shared_wal_stream_id, "coord-1");
+    EXPECT_EQ(result->config.shared_transaction_wal_stream_id,
+              "transaction-1");
+    EXPECT_EQ(result->wal_owner->lastSequence(), 1u);
+    EXPECT_FALSE(std::filesystem::exists(directory_ / "wal"));
+    EXPECT_FALSE(std::filesystem::exists(directory_ / "2pc-coordinator-wal"));
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest,
+       SharedWALCompositionUsesExistingRaftManagerAndSnapshot) {
+    themisdb::sharding::RaftShardManager::Config manager_config;
+    manager_config.raft_config.raft_config.node_id = "coord-1";
+    manager_config.raft_config.raft_config.cluster_members = {"coord-1"};
+    manager_config.raft_config.raft_config.persistence_path =
+        (directory_ / "composition-rafter.journal").string();
+    manager_config.raft_config.enable_partition_detection = false;
+    manager_config.replication_factor = 1;
+    manager_config.enable_auto_start = false;
+    themisdb::sharding::RaftShardManager manager(manager_config);
+    ASSERT_TRUE(manager.initializeShard(
+        "coord-cross", {"coord-1"}));
+
+    themisdb::sharding::RaftSnapshotManager::Config snapshot_config;
+    snapshot_config.snapshot_directory =
+        (directory_ / "composition-rafter-snapshots").string();
+    themisdb::sharding::RaftSnapshotManager snapshots(snapshot_config);
+
+    themis::sharding::WALManagerSharedConfig owner_config;
+    owner_config.wal_directory =
+        (directory_ / "composition-manager-owner").string();
+    owner_config.sync_on_write = true;
+    owner_config.streams = {
+        {"coord-1",
+         std::string(themis::sharding::kCoordinator2PCSharedWALCodec),
+         "coord-1"},
+        {"transaction-1",
+         std::string(themis::sharding::kTransactionSharedWALCodec),
+         "coord-1"}};
+
+    CrossShardTransactionConfig composition_config;
+    composition_config.enable_persistence = true;
+    composition_config.data_dir = directory_.string();
+    composition_config.transaction_log_path =
+        (directory_ / "transactions-manager.jsonl").string();
+    composition_config.coordinator_id = "coord-1";
+    composition_config.shared_wal_stream_id = "coord-1";
+    composition_config.shared_transaction_wal_stream_id = "transaction-1";
+    composition_config.fencing_token_provider =
+        [](const std::string& shard) -> std::optional<themis::sharding::EpochToken> {
+            themis::sharding::EpochToken token;
+            token.epoch = 1;
+            token.issuer = "coord-1";
+            token.shard_id = shard;
+            token.issued_at = std::chrono::system_clock::now();
+            return token;
+        };
+    composition_config.participant_endpoint_resolver =
+        [](const std::string& shard) -> std::optional<
+            themis::sharding::ShardRPCClient::Config> {
+            themis::sharding::ShardRPCClient::Config config;
+            config.shard_id = shard;
+            config.endpoint = "inproc://" + shard;
+            return config;
+        };
+
+    auto result = composeCrossShardWAL(
+        owner_config, composition_config, consensus_,
+        manager, snapshots, "coord-cross");
+    ASSERT_TRUE(result);
+    ASSERT_TRUE(result->config.raft_decision_store);
+}
+
+TEST_F(CrossShardTransactionCoordinatorTest,
+       SharedTransactionStreamWithoutBindingFailsClosed) {
+    themis::sharding::WALManagerSharedConfig shared_config;
+    shared_config.wal_directory =
+        (directory_ / "shared-missing-transaction-stream").string();
+    shared_config.streams = {
+        {"coord-1",
+         std::string(themis::sharding::kCoordinator2PCSharedWALCodec),
+         "coord-1"}};
+    auto opened = themis::sharding::WALManagerSharedOwner::open(shared_config);
+    ASSERT_TRUE(opened);
+    config_.shared_wal_owner = std::move(*opened);
+    config_.shared_wal_stream_id = "coord-1";
+
+    EXPECT_THROW(
+        static_cast<void>(
+            std::make_unique<CrossShardTransactionCoordinator>(
+                config_, consensus_, nullptr)),
+        std::invalid_argument);
 }
 
 TEST_F(CrossShardTransactionCoordinatorTest,

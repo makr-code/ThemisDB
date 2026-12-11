@@ -48,6 +48,7 @@ public:
         InferenceResponse resp;
         resp.request_id       = request.request_id;
         resp.model_id         = "echo";
+        resp.success          = true;
         // Return the raw prompt so that tests can control result.text by
         // setting ctx.query to the desired tool-call JSON.
         resp.text             = request.prompt;

@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <functional>
+#include <cstdint>
 
 namespace themis {
 namespace ingestion {
@@ -160,6 +162,19 @@ struct FileFilter {
 class FileSystemIngester : public ISourceConnector {
 public:
     /**
+     * @brief Handler for publishing a successfully extracted filesystem item.
+     *
+     * Arguments are the file path, extracted text, stable raw-file SHA-256 ID,
+     * and original byte count. The handler must return an error unless its
+     * selected workflow and sink have completed the requested publication.
+     */
+    using ExtractedDocumentPublisher = std::function<themis::Result<void>(
+        const std::string& file_path,
+        const std::string& extracted_text,
+        const std::string& source_file_id,
+        std::uint64_t raw_size_bytes)>;
+
+    /**
      * @brief Construct filesystem ingester
      */
     FileSystemIngester();
@@ -248,6 +263,19 @@ public:
      * @param validator Validator callback; empty = disable
      */
     void setDocumentValidator(DocumentValidatorFn validator) override;
+
+    /**
+     * @brief Inject workflow-and-sink publication for extracted documents.
+     *
+     * When configured, each non-empty extracted item is counted as processed
+     * only after the handler succeeds. Empty extraction and handler failure
+     * become per-file failures. An empty handler restores the connector's
+     * existing standalone counting behavior; manager-owned publication
+     * configuration must never use that mode.
+     *
+     * @param publisher Synchronous item publisher; empty disables publication.
+     */
+    void setExtractedDocumentPublisher(ExtractedDocumentPublisher publisher);
 
 private:
     class Impl;

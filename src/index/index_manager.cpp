@@ -12,6 +12,7 @@
 #include "index/graph_index.h"
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
+#include "index/vector_index_adapter.h"
 #include "index/connection_guard.h"  // Phase 3 A-6: Connection leak prevention
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -22,6 +23,7 @@
 #include <fmt/format.h>
 
 #include <optional>
+#include <stdexcept>
 
 namespace themis {
 
@@ -254,6 +256,15 @@ private:
 };
 
 } // anonymous namespace
+
+std::unique_ptr<IVectorIndex> detail::createVectorIndexAdapter(
+    std::shared_ptr<VectorIndexManager> manager,
+    std::string name) {
+    if (!manager) {
+        throw std::invalid_argument("VectorIndexAdapter requires a manager");
+    }
+    return std::make_unique<VectorIndexAdapter>(std::move(manager), std::move(name));
+}
 
 namespace {
 
@@ -642,7 +653,7 @@ Result<IVectorIndex*> IndexManager::createVectorIndex(
     }
 
     // Wrap the manager in an adapter and register it
-    auto adapter = std::make_unique<VectorIndexAdapter>(std::move(per_index_manager), name_str);
+    auto adapter = detail::createVectorIndexAdapter(std::move(per_index_manager), name_str);
     IVectorIndex* raw_ptr = adapter.get();
     owned_vector_adapters_[name_str] = std::move(adapter);
     vector_indices_[name_str] = raw_ptr;

@@ -183,7 +183,21 @@ foreach(_src IN LISTS TENSOR_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/tensor/dream_promotion_controller.cpp
         )
     endif()
-    set(_tensor_test_libs ${TEST_LIBS})
+    if(WIN32)
+        target_sources(${_target} PRIVATE
+            "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp"
+        )
+        set(_tensor_test_libs ${TEST_LIBS})
+        list(REMOVE_ITEM _tensor_test_libs GTest::gtest_main)
+        if(TARGET GTest::gmock)
+            list(REMOVE_ITEM _tensor_test_libs GTest::gmock)
+        endif()
+        if(TARGET GTest::gtest)
+            list(APPEND _tensor_test_libs GTest::gtest)
+        endif()
+    else()
+        set(_tensor_test_libs ${TEST_LIBS})
+    endif()
     if("${_stem}" STREQUAL "test_adapter_repository_snapshot" AND TEST_GMOCK_LIB)
         # GMock is unused here and can shadow GTest's shared test registry.
         list(REMOVE_ITEM _tensor_test_libs ${TEST_GMOCK_LIB})

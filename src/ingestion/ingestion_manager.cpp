@@ -609,6 +609,12 @@ private:
 // ============================================================================
 class IngestionManager::Impl {
 public:
+    struct FilesystemWorkflowPublication {
+        std::shared_ptr<WorkflowEngine> engine;
+        IngestionSinkBundle sinks;
+        VectorWriteContext context;
+    };
+
     /**
      * @brief Impl.
      * @param[in] db_connection Input parameter.
@@ -686,6 +692,11 @@ public:
         
         // Find source configuration
         SourceConfig config;
+        std::string target_collection;
+        bool dry_run = false;
+        std::shared_ptr<WorkflowEngine> workflow_engine;
+        std::optional<FilesystemWorkflowPublication> filesystem_publication;
+        std::string filesystem_publication_error;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             auto it = sources_.find(source_id);
@@ -696,6 +707,11 @@ public:
                 return stats;
             }
             config = it->second;
+            target_collection = target_collection_;
+            dry_run = dry_run_;
+            workflow_engine = workflow_engine_;
+            filesystem_publication = filesystem_workflow_publication_;
+            filesystem_publication_error = filesystem_workflow_configuration_error_;
         }
         
         if (!config.enabled) {
@@ -718,12 +734,39 @@ public:
             !optionEnabled(config.options, "workflow_engine_disable", false) &&
             (config.type == SourceType::FILESYSTEM || workflow_explicit_enable);
 
-        std::shared_ptr<WorkflowEngine> workflow_engine;
-        {
-            std::lock_guard<std::mutex> lock(mutex_);
-            workflow_engine = workflow_engine_;
+        if (!dry_run && config.type == SourceType::FILESYSTEM) {
+            if (!filesystem_publication_error.empty()) {
+                stats.documents_failed = 1;
+                stats.addError(
+                    IngestionErrorCode::CONNECTOR_INIT_FAILED,
+                    IngestionErrorSeverity::FAILURE,
+                    "Filesystem workflow publication configuration is invalid: " +
+                        filesystem_publication_error,
+                    source_id);
+                return stats;
+            }
+            if (workflow_engine && !filesystem_publication) {
+                stats.documents_failed = 1;
+                stats.addError(
+                    IngestionErrorCode::CONNECTOR_INIT_FAILED,
+                    IngestionErrorSeverity::FAILURE,
+                    "Filesystem workflow requires an acknowledged sink bundle and explicit owner context",
+                    source_id);
+                return stats;
+            }
+            if (filesystem_publication &&
+                filesystem_publication->context.collection != target_collection) {
+                stats.documents_failed = 1;
+                stats.addError(
+                    IngestionErrorCode::CONNECTOR_INIT_FAILED,
+                    IngestionErrorSeverity::FAILURE,
+                    "Filesystem vector owner collection does not match the manager target collection",
+                    source_id);
+                return stats;
+            }
         }
-        if (!dry_run_ && should_use_workflow && !workflow_engine &&
+
+        if (!dry_run && should_use_workflow && !workflow_engine &&
             optionEnabled(config.options, "workflow_engine_required", false)) {
             stats.addError(IngestionErrorCode::CONNECTOR_INIT_FAILED,
                            IngestionErrorSeverity::FAILURE,
@@ -731,7 +774,8 @@ public:
                            source_id);
             return stats;
         }
-        if (!dry_run_ && should_use_workflow && workflow_engine) {
+        if (!dry_run && should_use_workflow && workflow_engine &&
+            config.type != SourceType::FILESYSTEM) {
             auto stats = ingestFilesystemViaWorkflowEngine(config, *workflow_engine, progress_callback);
             auto end_time = std::chrono::steady_clock::now();
             stats.elapsed_seconds = std::chrono::duration<double>(end_time - start_time).count();
@@ -772,12 +816,81 @@ public:
                 
                 case SourceType::FILESYSTEM: {
                     auto fs_ingester = std::make_unique<FileSystemIngester>();
-                    if (!fs_ingester->initialize(config) && !dry_run_) {
+                    if (!fs_ingester->initialize(config) && !dry_run) {
                         stats.addError(IngestionErrorCode::CONNECTOR_INIT_FAILED,
                                        IngestionErrorSeverity::FAILURE,
                                        "Failed to initialize filesystem ingester",
                                        source_id);
                         return stats;
+                    }
+                    if (filesystem_publication && !dry_run) {
+                        const auto publication = *filesystem_publication;
+                        const auto profile_it =
+                            config.options.find("workflow_profile");
+                        const std::string profile_name =
+                            profile_it == config.options.end()
+                                ? std::string{}
+                                : profile_it->second;
+                        fs_ingester->setExtractedDocumentPublisher(
+                            [publication, profile_name](
+                                const std::string& file_path,
+                                const std::string& extracted_text,
+                                const std::string& source_file_id,
+                                std::uint64_t raw_size_bytes) -> Result<void> {
+                                ExtractionContext extraction;
+                                extraction.manifest.original_path = file_path;
+                                extraction.manifest.file_id = source_file_id;
+                                const std::filesystem::path path(file_path);
+                                extraction.manifest.filename_stem =
+                                    path.stem().string();
+                                extraction.manifest.extension =
+                                    path.extension().string();
+                                extraction.manifest.detected_mime =
+                                    detectMimeFromExtension(
+                                        extraction.manifest.extension);
+                                extraction.manifest.detected_format =
+                                    detectFormatFromExtension(
+                                        extraction.manifest.extension);
+                                extraction.manifest.file_size_bytes =
+                                    raw_size_bytes;
+                                extraction.raw_text = extracted_text;
+
+                                auto workflow_result = profile_name.empty()
+                                    ? publication.engine->execute(extraction)
+                                    : publication.engine->executeWithProfile(
+                                          profile_name, extraction);
+                                if (!workflow_result) {
+                                    return ErrVoid(
+                                        errors::ErrorCode::
+                                            ERR_WORKFLOW_STEP_EXECUTION_FAILED,
+                                        workflow_result.error().message());
+                                }
+
+                                auto entity_set =
+                                    std::move(workflow_result.value());
+                                if (entity_set.chunks.empty()) {
+                                    return ErrVoid(
+                                        errors::ErrorCode::ERR_WORKFLOW_SINK_FAILED,
+                                        "workflow produced no vector records");
+                                }
+                                if (entity_set.source_file_id != source_file_id) {
+                                    return ErrVoid(
+                                        errors::ErrorCode::
+                                            ERR_DOC_INVALID_ARGUMENT,
+                                        "workflow output source identity does not match the raw file SHA-256");
+                                }
+                                for (const auto& record : entity_set.chunks) {
+                                    if (record.source_file_id != source_file_id) {
+                                        return ErrVoid(
+                                            errors::ErrorCode::
+                                                ERR_DOC_INVALID_ARGUMENT,
+                                            "vector source identity does not match the raw file SHA-256");
+                                    }
+                                }
+
+                                return publication.sinks.writeAll(
+                                    entity_set, publication.context);
+                            });
                     }
                     connector = std::move(fs_ingester);
                     break;
@@ -955,7 +1068,7 @@ public:
             // Check availability for real ingestion runs. Dry-run mode is allowed
             // to inspect source metadata or report zero-count previews without
             // requiring the backing source to be currently reachable.
-            if (!dry_run_ && !connector->isAvailable()) {
+            if (!dry_run && !connector->isAvailable()) {
                 stats.addError(IngestionErrorCode::SOURCE_UNAVAILABLE,
                                IngestionErrorSeverity::FAILURE,
                                "Source not available: " + source_id, source_id);
@@ -979,7 +1092,7 @@ public:
                 }
             }
 
-            if (dry_run_) {
+            if (dry_run) {
                 stats.documents_processed = connector->getDocumentCount();
                 stats.documents_failed    = 0;
             } else {
@@ -1010,7 +1123,7 @@ public:
                 // Preserve the correlation_id assigned at the start of this run;
                 // ingest() returns a fresh IngestionStats that doesn't carry it.
                 const std::string corr_id = stats.correlation_id;
-                stats = connector->ingest(target_collection_, progress_callback);
+                stats = connector->ingest(target_collection, progress_callback);
                 stats.correlation_id = corr_id;
                 quarantineFailures(stats, source_id);
 
@@ -1266,7 +1379,43 @@ public:
      * @details Implements setTargetCollection without additional internal calls.
      */
     void setTargetCollection(const std::string& collection_name) {
+        std::lock_guard<std::mutex> lock(mutex_);
         target_collection_ = collection_name;
+    }
+
+    Result<void> configureFilesystemWorkflowPublication(
+        std::shared_ptr<WorkflowEngine> engine,
+        IngestionSinkBundle sinks,
+        VectorWriteContext context) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto reject = [this](const std::string& message) {
+            filesystem_workflow_publication_.reset();
+            filesystem_workflow_configuration_error_ = message;
+            return ErrVoid(errors::ErrorCode::ERR_DOC_INVALID_ARGUMENT,
+                           message);
+        };
+
+        if (!engine) {
+            return reject("filesystem workflow engine is required");
+        }
+        if (!sinks.vector) {
+            return reject("filesystem workflow publication requires a vector sink");
+        }
+        if (!std::dynamic_pointer_cast<IPersistentVectorWriter>(sinks.vector)) {
+            return reject(
+                "filesystem workflow publication requires a persistent vector sink");
+        }
+        if (!isValidVectorWriteContext(context)) {
+            return reject("filesystem workflow requires valid explicit tenant and collection context");
+        }
+        if (context.collection != target_collection_) {
+            return reject("vector owner collection must exactly match the manager target collection");
+        }
+
+        filesystem_workflow_publication_ = FilesystemWorkflowPublication{
+            std::move(engine), std::move(sinks), std::move(context)};
+        filesystem_workflow_configuration_error_.clear();
+        return {};
     }
     
     /**
@@ -1940,6 +2089,8 @@ public:
     bool lineage_enabled_ = false;            ///< Lineage tracking on/off
     std::shared_ptr<ITextGenerationBackend> text_gen_backend_; ///< injected AI backend (SoC)
     std::shared_ptr<WorkflowEngine> workflow_engine_; ///< injected workflow orchestrator (v2.0)
+    std::optional<FilesystemWorkflowPublication> filesystem_workflow_publication_;
+    std::string filesystem_workflow_configuration_error_;
     std::shared_ptr<ReIngestionController> reingestion_controller_; ///< LLM-as-judge loop (v2.1)
     mutable std::mutex mutex_;
 };
@@ -2081,6 +2232,14 @@ std::vector<SourceConfig> IngestionManager::getRegisteredSources() const {
  */
 void IngestionManager::setTargetCollection(const std::string& collection_name) {
     impl_->setTargetCollection(collection_name);
+}
+
+Result<void> IngestionManager::configureFilesystemWorkflowPublication(
+    std::shared_ptr<WorkflowEngine> engine,
+    IngestionSinkBundle sinks,
+    VectorWriteContext context) {
+    return impl_->configureFilesystemWorkflowPublication(
+        std::move(engine), std::move(sinks), std::move(context));
 }
 
 /**

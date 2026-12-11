@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,6 +28,41 @@ exercised AQL and read-only docs.db training, GGUF/checkpoint output, and
 checkpoint resume. This is local CPU artifact-production evidence only; it
 does not establish held-out quality, backend/orchestrator integration, signed
 admission, Raft distribution, or serving activation.
+
+On 2026-12-11, the same seven-case AdaLoRA pipeline executable passed in an
+isolated F:-backed Debug build against the pinned llama.cpp submodule, with
+TinyLlama explicitly configured and no model-dependent skips. The AQL export
+case now explicitly loads the produced GGUF, runs one-token inference through
+`LlamaWrapper`, verifies `lora_used`, and unloads the adapter; training itself
+still leaves serving unchanged. This direct GoogleTest executable run adds
+local artifact/runtime interoperability evidence, not CTest, signed admission,
+Raft publication, replica reconciliation, Multi-LoRA concurrency, or
+production activation evidence.
+
+The focused model-backed case was then extended to train a second adapter from
+an independent sample provider and checkpoint, keep both adapters resident in
+one `LlamaWrapper`, and route sequential inference requests by explicit
+adapter ID. Both responses reported the requested `lora_used`, and both slots
+were unloaded. This verifies same-process multi-adapter residency and
+sequential ID-selective routing only; concurrent request isolation, signed
+admission, Raft distribution, replica reconciliation, and production
+activation remain unverified.
+
+On 2026-12-11, the exact two-adapter model-backed case was rerun from the F:-
+backed Debug build with the TinyLlama fixture explicitly selected and temporary
+test files directed to F:. The direct GoogleTest passed 1/1 in 205.477 seconds,
+and its individually registered CTest case passed 1/1 in 204.74 seconds. The
+aggregate `adalora_training_pipeline` wrapper also returned 1/1, but did not
+expose case-level output and had no model path configured; it is not used as
+model-backed evidence. The model-backed pass remains local CPU and sequential
+routing evidence only.
+
+An attempted test of two `std::async` callers against the same wrapper built
+but terminated with Windows status `0xC0000005` after adapter binding; no
+stack trace or root cause was captured. The experiment was removed, and the
+restored sequential test passed 1/1 in 173.85 seconds. Since `generate()`
+serializes on the wrapper mutex, this does not prove a production concurrency
+path; concurrent caller safety remains an open runtime investigation.
 
 The standalone native `AdaLoRAAdapter` now implements P·Λ·Q training state,
 sensitivity EMA, cubic rank budgeting/masking, orthogonality regularization,

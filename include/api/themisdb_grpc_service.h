@@ -15,6 +15,7 @@
 
 #include <functional>
 #include <memory>
+#include <string>
 
 #ifdef THEMIS_HAS_PROMETHEUS
 #include <prometheus/registry.h>
@@ -25,6 +26,7 @@ namespace themis {
 class RocksDBWrapper;
 class TransactionManager;
 class AuthMiddleware;
+class PolicyEngine;
 } // namespace themis
 
 // Interface forward declarations (always available without proto stubs)
@@ -62,15 +64,19 @@ public:
      * @param aql_engine Shared query engine, optionally absent.
      * @param vector_index Shared vector index, optionally absent.
      * @param auth Shared application validator; null denies document calls.
-     * @note Configure dependencies before publishing service(); query/search
-     *       authorization is outside the document adapter's scope.
+     * @param policy_engine Borrowed server-owned exact resource policy engine.
+     * @param entity_tenant_id Server-configured tenant for the database.
+     * @note The policy engine must outlive the service. Missing policy/tenant
+     *       configuration fails closed for query/search RPCs.
      */
     ThemisDBGrpcService(
         std::shared_ptr<RocksDBWrapper>          db,
         std::shared_ptr<TransactionManager>      txn_mgr,
         std::shared_ptr<themis::IQueryEngine>    aql_engine,
         std::shared_ptr<themis::IVectorIndex>    vector_index,
-        std::shared_ptr<AuthMiddleware> auth = {}
+        std::shared_ptr<AuthMiddleware> auth = {},
+        themis::PolicyEngine* policy_engine = nullptr,
+        std::string entity_tenant_id = {}
     );
 
     ~ThemisDBGrpcService();
@@ -101,6 +107,8 @@ private:
     std::shared_ptr<AuthMiddleware>             auth_;
     std::shared_ptr<themis::IQueryEngine>       aql_engine_;
     std::shared_ptr<themis::IVectorIndex>       vector_index_;
+    themis::PolicyEngine*                       policy_engine_ = nullptr; // borrowed
+    std::string                                 entity_tenant_id_;
 
     void* service_ptr_ = nullptr;
 

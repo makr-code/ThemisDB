@@ -10,6 +10,7 @@
 
 
 #include "ingestion/filesystem_ingester.h"
+#include "core/concerns/adapter_signing.h"
 #include <filesystem>
 #include <stdexcept>
 #include <fstream>
@@ -546,9 +547,21 @@ public:
             for (const auto& file_path : files_to_process) {
                 try {
                     // Extract text from file
-                    std::string content = extractTextFromFile(file_path);
+                    std::string source_file_id;
+                    std::uint64_t raw_size_bytes = 0;
+                    std::string content =
+                        extractTextFromFile(file_path, source_file_id, raw_size_bytes);
                     
-                    if (!content.empty()) {
+                    if (content.empty() && document_publisher_) {
+                        stats.documents_failed++;
+                        stats.addError(
+                            IngestionErrorCode::PARSING_FAILED,
+                            IngestionErrorSeverity::FAILURE,
+                            "Empty extraction cannot be published: " +
+                                file_path.string(),
+                            config_.source_id,
+                            file_path.string());
+                    } else if (!content.empty()) {
                         // Validate against schema if a validator is set
                         if (document_validator_) {
                             std::string validation_payload = content;
@@ -604,9 +617,31 @@ public:
                                     file_path.string());
                             }
                         }
-                        // In production: Insert into target_collection
-                        stats.documents_processed++;
-                        stats.bytes_processed += content.size();
+
+                        if (document_publisher_) {
+                            const auto publish_result = document_publisher_(
+                                file_path.string(), content, source_file_id,
+                                raw_size_bytes);
+                            if (!publish_result) {
+                                stats.documents_failed++;
+                                stats.addError(
+                                    IngestionErrorCode::PROCESSING_FAILED,
+                                    IngestionErrorSeverity::FAILURE,
+                                    "Workflow publication failed for: " +
+                                        file_path.string(),
+                                    config_.source_id,
+                                    publish_result.error().message());
+                            } else {
+                                stats.documents_processed++;
+                                stats.bytes_processed += content.size();
+                            }
+                        } else {
+                            // Standalone connector mode reports extraction
+                            // counts only. Manager-owned publication installs
+                            // a handler and counts success only after its sink.
+                            stats.documents_processed++;
+                            stats.bytes_processed += content.size();
+                        }
                     }
                     
                     processed++;
@@ -623,7 +658,9 @@ public:
                 } catch (const std::exception& e) {
                     stats.documents_failed++;
                     stats.addError(IngestionErrorCode::PROCESSING_FAILED,
-                                   IngestionErrorSeverity::WARNING,
+                                   document_publisher_
+                                       ? IngestionErrorSeverity::FAILURE
+                                       : IngestionErrorSeverity::WARNING,
                                    "Failed to process file: " + file_path.string(),
                                    config_.source_id,
                                    e.what());
@@ -654,7 +691,9 @@ private:
      * @throws std::runtime_error if an error occurs.
      * @details Calls: extension(), string(), std::tolower(), file(), std::strerror(), detectBinaryMimeType(), extractPdfWithConverter(), extractDocxWithConverter().
      */
-    std::string extractTextFromFile(const fs::path& file_path) {
+    std::string extractTextFromFile(const fs::path& file_path,
+                                    std::string& source_file_id,
+                                    std::uint64_t& raw_size_bytes) {
         auto ext = file_path.extension().string();
         // Normalise extension to lower-case for comparisons
         for (auto& ch : ext) {
@@ -672,6 +711,14 @@ private:
         }
         std::string raw{std::istreambuf_iterator<char>(file),
                         std::istreambuf_iterator<char>()};
+        raw_size_bytes = static_cast<std::uint64_t>(raw.size());
+        const auto digest =
+            themis::core::concerns::SignedAdapterValidator::sha256Hex(raw);
+        if (digest.empty()) {
+            throw std::runtime_error(
+                "Unable to compute source file SHA-256: " + file_path.string());
+        }
+        source_file_id = "sha256:" + digest;
 
         // Optionally detect binary MIME type from magic bytes before extension dispatch.
         // This ensures that binary files are handled correctly even if misnamed.
@@ -780,6 +827,15 @@ public:
         document_validator_ = std::move(validator);
     }
 
+    /**
+     * @brief Set Extracted Document Publisher.
+     * @param publisher Synchronous workflow/sink callback.
+     */
+    void setExtractedDocumentPublisher(
+        FileSystemIngester::ExtractedDocumentPublisher publisher) {
+        document_publisher_ = std::move(publisher);
+    }
+
 private:
     bool matchesFilter(const fs::path& file_path) const {
         // Check extension
@@ -829,6 +885,7 @@ private:
     BinaryConverter binary_converter_;
     bool metadata_extraction_;
     DocumentValidatorFn document_validator_; ///< Optional per-document validator
+    FileSystemIngester::ExtractedDocumentPublisher document_publisher_;
 };
 
 // Public API implementation
@@ -920,6 +977,11 @@ void FileSystemIngester::setBinaryConverter(const BinaryConverter& config) {
  */
 void FileSystemIngester::setDocumentValidator(DocumentValidatorFn validator) {
     impl_->setDocumentValidator(std::move(validator));
+}
+
+void FileSystemIngester::setExtractedDocumentPublisher(
+    ExtractedDocumentPublisher publisher) {
+    impl_->setExtractedDocumentPublisher(std::move(publisher));
 }
 
 } // namespace ingestion

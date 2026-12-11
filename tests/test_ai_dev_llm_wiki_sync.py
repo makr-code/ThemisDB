@@ -133,7 +133,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
             rendered.index("## .github/workflows/example.yml"),
         )
 
-    def test_module_render_preserves_curated_mcp_context(self):
+    def test_module_render_preserves_curated_grpc_and_mcp_contexts(self):
         wiki_sync = _load_module()
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -147,12 +147,17 @@ class CuratedModuleIndexTests(unittest.TestCase):
                         "",
                         "## Curated module contexts",
                         "",
+                        "### Built-in gRPC query/search authorization",
+                        "",
+                        "Current gRPC evidence must survive regeneration.",
+                        "",
                         "### MCP runtime and interoperability",
                         "",
                         "Current MCP evidence must survive regeneration.",
                         "",
                         "## include/example.h",
                         "- Kategorie: modules_and_api",
+                        "- Stale generated content must not be copied as curated context.",
                         "",
                     ]
                 ),
@@ -167,13 +172,32 @@ class CuratedModuleIndexTests(unittest.TestCase):
             )
 
             rendered = wiki_sync.render_modules_and_apis(repo_root, [entry])
+            modules_path.write_text(rendered, encoding="utf-8")
+            rerendered = wiki_sync.render_modules_and_apis(repo_root, [entry])
 
         self.assertIn("### MCP runtime and interoperability", rendered)
         self.assertIn("Current MCP evidence must survive regeneration.", rendered)
+        self.assertIn(
+            "### Built-in gRPC query/search authorization", rendered
+        )
+        self.assertIn(
+            "Current gRPC evidence must survive regeneration.", rendered
+        )
         self.assertLess(
             rendered.index("Current MCP evidence must survive regeneration."),
             rendered.index("## include/example.h"),
         )
+        self.assertLess(
+            rendered.index("Current gRPC evidence must survive regeneration."),
+            rendered.index("## include/example.h"),
+        )
+        self.assertEqual(rendered.count("## include/example.h"), 1)
+        self.assertNotIn(
+            "Stale generated content must not be copied as curated context.",
+            rendered,
+        )
+        self.assertEqual(rendered.count("### MCP runtime and interoperability"), 1)
+        self.assertEqual(rendered, rerendered)
 
     def test_output_link_validation_ignores_markdown_fragments(self):
         wiki_sync = _load_module()

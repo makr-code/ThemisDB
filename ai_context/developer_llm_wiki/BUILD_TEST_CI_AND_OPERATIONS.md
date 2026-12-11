@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-10
+Datum: 2026-12-11
 Status: Active
 
 ## Docker runtime base-package security
@@ -91,6 +91,12 @@ wiring is not a substitute for a green workflow run on the target commit.
   avoiding a competing exclusive WAL lock. Sync-boundary interruption tests
   process-crash atomicity only; OS page-cache/host/power-loss durability and
   overall 2PC/Raft/DB production readiness remain unproven.
+  On 2026-12-10, the three crash cases passed again as direct GoogleTest runs
+  from fixture directories on WSL `/mnt/f` (9p mount, 81.689 s) and `/tmp`
+  (ext4, 11.027 s), 3/3 on each path. The CMake Tools attempt did not reach
+  test execution because the active Windows profile failed on the unrelated
+  `src/tensor/adapter_repository.cpp:561` string-view conversion error. These
+  reruns are process-crash evidence, not power-loss or new CTest evidence.
 
 - The reusable Linux PR components gate explicitly builds
   `module_utils_test_utils_audit_logger_hardening_focused` and runs

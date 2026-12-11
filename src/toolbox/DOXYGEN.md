@@ -1,41 +1,39 @@
----
-Author: "ThemisDB Contributors"
-Created: "2026-09-20"
-Last Updated: "2026-10-31"
-Status: "review"
-AI_Used: true
-AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
-Human_Review: false
-Human_Author: "ThemisDB Team"
----
-
 # TOOLBOX DOXYGEN
 
-> **Staleness notice (2026-10-31):** This generated report includes old source paths and symbols from its XML snapshot; do not use its metrics/type list as the current API or implementation inventory. The semantic body is intentionally unchanged. Regenerate it from current Doxygen XML using the documented generator before publication; public headers and source remain authoritative.
->
-> Exact model backend not verifiable from final document text alone.
-
 Author: ThemisDB Contributors
-Created: 2026-09-20
-Last Updated: 2026-10-31
-Status: review
+Created: "2026-09-20"
+Last Updated: 2026-12-11
+Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot coding agent
+Human_Review: false
+Human_Author: ThemisDB Contributors
+Source_Level: level1
+SOT_Domain: module-behavior
+Canonical_References: include/toolbox/; src/toolbox/; tests/toolbox/; benchmarks/toolbox/
+source: include/toolbox/; src/toolbox/; tests/toolbox/; benchmarks/toolbox/
+source_class: generated
+source_weight: 60
+
+> Exact model backend not verifiable from final document text alone.
 
 ## Source
 - This file is generated from module-scoped Doxygen XML.
-- XML index: `C:\Projects\ThemisDB\.tmp\module_doxygen_global_e2e\toolbox\xml\index.xml`
-- Warnings log: `C:\Projects\ThemisDB\.tmp\module_doxygen_global_e2e\toolbox\doxygen-warnings.log`
+- XML index (relative to the artifact output root): `toolbox/xml/index.xml`
+- Warnings log (relative to the artifact output root): `toolbox/doxygen-warnings.log`
 
 ## Structure Metrics
-- C/C++ Files (scanned): 31
-- Compounds: 87
+- C/C++ Files (scanned): 32
+- Compounds: 90
 - Classes/Structs: 30
-- Namespaces: 17
-- File Compounds: 31
+- Namespaces: 19
+- File Compounds: 32
 
 ## Namespaces
 - @000262052006073163261222040224331143074352027311
 - @155022305267366232067334347227133271366115135017
+- @250254131014314102211163242317002015302132346237
 - @276257272141142262075212213167072021316013215130
 - testing
 - themis
@@ -46,6 +44,7 @@ Status: review
 - themis::rag
 - themis::toolbox
 - themis::toolbox::@054324037053145107206252221027274213302275020312
+- themis::toolbox::@135103241172050100200265322032365117306141226026
 - themis::toolbox::@212141334176235243327256313017147227227204045247
 - themis::toolbox::@246205220117321375041150055307051206251210050146
 - themis::toolbox::@257066257343253224110024101355102107132227347275
@@ -89,10 +88,11 @@ Status: review
 
 ## Notes
 - This is a derived artifact. Do not manually edit semantic content.
-- Regenerate via scripts/generate_module_doxygen_xml.py --write-module-markdown.
+- Exact model backend is not verifiable from the generated document.
+- Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules toolbox --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 268
+- Functions extracted: 277
 
 ### IngestionToolbox
 
@@ -114,14 +114,23 @@ Status: review
   - `<unnamed>` (const IngestionToolbox &): n/a
 
 #### `std::shared_ptr< IngestionToolbox > createDefault()`
-- Source: `include/toolbox/ingestion_toolbox.h`:96
+- Source: `include/toolbox/ingestion_toolbox.h`:99
 - Brief: Create an IngestionToolbox pre-configured with all built-in steps and a NullTextGenerationBackend.
 - Parameters: none
-- Return: Return value.
-- Details: ── Factory ────────────────────────────────────────────────────────────────── The returned toolbox is ready for immediate use. Inject a real ITextGenerationBackend via setTextBackend() to enable LLM-backed NER and entity extraction. Return value. Calls: stepRegistry(), registerStep(), ingestion::builtin::createNerDeStep(), textBackend(), ingestion::builtin::createLlmExtractStep(), ingestion::builtin::createChunkTtDecomposeStep(), ingestion::builtin::createTensorCoreBridgeStep().
+- Return: A ready-to-use toolbox with built-in steps and the default null text-generation backend.
+- Details: ── Factory ────────────────────────────────────────────────────────────────── The returned toolbox is ready for immediate use. Inject a real ITextGenerationBackend via setTextBackend() to enable LLM-backed NER and entity extraction. A ready-to-use toolbox with built-in steps and the default null text-generation backend. Return value. Calls: stepRegistry(), registerStep(), ingestion::builtin::createNerDeStep(), textBackend(), ingestion::builtin::createLlmExtractStep(), ingestion::builtin::createChunkTtDecomposeStep(), ingestion::builtin::createTensorCoreBridgeStep().
+
+#### `std::shared_ptr< IngestionToolbox > createDefault(std::shared_ptr< ingestion::ITensorDecompositionBackend > tensor_backend, std::shared_ptr< ingestion::ITensorCoreBridge > tensor_sink)`
+- Source: `include/toolbox/ingestion_toolbox.h`:114
+- Brief: Create the default toolbox with injected tensor pipeline steps.
+- Parameters:
+  - `tensor_backend` (std::shared_ptr< ingestion::ITensorDecompositionBackend >): Backend for builtin.chunk_tt_decompose; null keeps the unavailable no-op backend.
+  - `tensor_sink` (std::shared_ptr< ingestion::ITensorCoreBridge >): Sink for builtin.tensor_core_bridge; null keeps the default in-memory sink.
+- Return: A ready-to-use toolbox with the configured tensor steps.
+- Details: The supplied dependencies are registered directly during construction, replacing the null decomposition and in-memory core-sink defaults. Either dependency may be null to retain its respective default. tensor_backend Backend for builtin.chunk_tt_decompose; null keeps the unavailable no-op backend. tensor_sink Sink for builtin.tensor_core_bridge; null keeps the default in-memory sink. A ready-to-use toolbox with the configured tensor steps.
 
 #### `std::vector< ingestion::BaseEntity > extractEntities(const std::string &text, const std::string &mime="text/plain", const std::string &filename="input.txt")`
-- Source: `include/toolbox/ingestion_toolbox.h`:159
+- Source: `include/toolbox/ingestion_toolbox.h`:179
 - Brief: Extract entities from a plain text string.
 - Parameters:
   - `text` (const std::string &): Input parameter.
@@ -131,7 +140,7 @@ Status: review
 - Details: Extract Entities. Constructs a minimal ExtractionContext from text, selects the best matching workflow profile (using MIME type mime and filename hint filename), runs the workflow, and returns the assembled entity nodes. This is the primary entry point for consumers that need entity extraction without managing ExtractionContext directly. text UTF-8 text to process (may be empty — returns {}). mime Detected MIME type hint (default: "text/plain"). filename Filename hint used for profile selection (default: "input.txt"). Extracted and normalised entity nodes; empty on workflow failure (failure details are logged at warn level). text Input parameter. mime Input parameter. filename Input parameter. Return value.
 
 #### `ingestion::BaseEntitySet extractEntitySet(const std::string &text, const std::string &mime="text/plain", const std::string &filename="input.txt")`
-- Source: `include/toolbox/ingestion_toolbox.h`:180
+- Source: `include/toolbox/ingestion_toolbox.h`:200
 - Brief: Extract the full BaseEntitySet from a plain text string.
 - Parameters:
   - `text` (const std::string &): Input parameter.
@@ -140,8 +149,22 @@ Status: review
 - Return: Full assembled entity set; empty BaseEntitySet on failure.
 - Details: Extract Entity Set. Like extractEntities() but returns the complete BaseEntitySet including nodes, edges, and chunks (vector index entries). Consumers that need both the graph entities and the embedding chunks (e.g. ContentToolboxBridge for BridgeResult::vectors) should call this method instead of extractEntities(). text UTF-8 text to process (may be empty — returns {}). mime Detected MIME type hint (default: "text/plain"). filename Filename hint used for profile selection (default: "input.txt"). Full assembled entity set; empty BaseEntitySet on failure. text Input parameter. mime Input parameter. filename Input parameter. Return value.
 
+#### `Result< ingestion::BaseEntitySet > extractEntitySetResult(const std::string &text, const std::string &mime="text/plain", const std::string &filename="input.txt", const std::string &source_file_id="", uint64_t source_size_bytes=0)`
+- Source: `include/toolbox/ingestion_toolbox.h`:221
+- Brief: Extract a full entity set while preserving workflow failure details.
+- Parameters:
+  - `text` (const std::string &): UTF-8 text to process; empty input is a successful no-op.
+  - `mime` (const std::string &): MIME hint used for workflow selection.
+  - `filename` (const std::string &): Filename hint used for workflow selection.
+  - `source_file_id` (const std::string &): Stable raw-content identity. Empty when unavailable.
+  - `source_size_bytes` (uint64_t): Raw byte count; zero when unavailable.
+- Return: Extracted entity set, or the exact workflow error.
+- Throws:
+  - Exceptions: from a configured step are not suppressed.
+- Details: Unlike extractEntitySet(), a workflow failure is returned as an error instead of being collapsed into an empty BaseEntitySet. Empty input is a successful empty result. text UTF-8 text to process; empty input is a successful no-op. mime MIME hint used for workflow selection. filename Filename hint used for workflow selection. source_file_id Stable raw-content identity. Empty when unavailable. source_size_bytes Raw byte count; zero when unavailable. Extracted entity set, or the exact workflow error. Exceptions from a configured step are not suppressed.
+
 #### `std::string getMetricsText() const`
-- Source: `include/toolbox/ingestion_toolbox.h`:216
+- Source: `include/toolbox/ingestion_toolbox.h`:259
 - Brief: Produce Prometheus text-format metrics.
 - Parameters: none
 - Return: Prometheus text payload, or "" if unused.
@@ -160,7 +183,7 @@ Status: review
   - `<unnamed>` (const IngestionToolbox &): n/a
 
 #### `void recordExtraction(std::size_t entity_count, uint64_t latency_ms, bool success) noexcept`
-- Source: `include/toolbox/ingestion_toolbox.h`:199
+- Source: `include/toolbox/ingestion_toolbox.h`:242
 - Brief: Record one completed extractEntities() call in the metrics counters.
 - Parameters:
   - `entity_count` (std::size_t): Number of entities returned (0 on failure).
@@ -169,35 +192,35 @@ Status: review
 - Details: Call this after every extractEntities() / extractEntitySet() invocation (including error paths). Thread-safe; uses std::atomic. entity_count Number of entities returned (0 on failure). latency_ms Wall-clock latency of the call in milliseconds. success Whether the workflow completed without error.
 
 #### `void setTextBackend(std::shared_ptr< ingestion::ITextGenerationBackend > backend)`
-- Source: `include/toolbox/ingestion_toolbox.h`:114
+- Source: `include/toolbox/ingestion_toolbox.h`:134
 - Brief: Inject or replace the text-generation backend.
 - Parameters:
   - `backend` (std::shared_ptr< ingestion::ITextGenerationBackend >): Input parameter.
 - Details: Set Text Backend. When backend is nullptr, a NullTextGenerationBackend is reinstated. The new backend is propagated to all NER/LLM steps that have been registered in the StepRegistry. backend Input parameter.
 
 #### `void setWorkflowEngine(std::shared_ptr< ingestion::WorkflowEngine > engine)`
-- Source: `include/toolbox/ingestion_toolbox.h`:105
+- Source: `include/toolbox/ingestion_toolbox.h`:125
 - Brief: Replace the WorkflowEngine.
 - Parameters:
   - `engine` (std::shared_ptr< ingestion::WorkflowEngine >): Input parameter.
 - Details: ── Dependency injection ────────────────────────────────────────────────────── engine Must not be null. engine Input parameter.
 
 #### `ingestion::StepRegistry & stepRegistry()`
-- Source: `include/toolbox/ingestion_toolbox.h`:130
+- Source: `include/toolbox/ingestion_toolbox.h`:150
 - Brief: Access the StepRegistry for custom step registration.
 - Parameters: none
 - Return: Reference to the registry owned by workflowEngine().
 - Details: Step Registry. Reference to the registry owned by workflowEngine(). Return value. Implements stepRegistry without additional internal calls.
 
 #### `std::shared_ptr< ingestion::ITextGenerationBackend > textBackend() const`
-- Source: `include/toolbox/ingestion_toolbox.h`:137
+- Source: `include/toolbox/ingestion_toolbox.h`:157
 - Brief: Access the currently active text-generation backend.
 - Parameters: none
 - Return: Always non-null (falls back to NullTextGenerationBackend).
 - Details: Always non-null (falls back to NullTextGenerationBackend).
 
 #### `std::shared_ptr< ingestion::WorkflowEngine > workflowEngine() const`
-- Source: `include/toolbox/ingestion_toolbox.h`:123
+- Source: `include/toolbox/ingestion_toolbox.h`:143
 - Brief: Access the WorkflowEngine for profile loading and execution.
 - Parameters: none
 - Return: Always non-null.
@@ -246,12 +269,12 @@ Status: review
 ### ToolboxRegistryTest
 
 #### `void SetUp() override`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:210
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:211
 - Brief: n/a
 - Parameters: none
 
 #### `void TearDown() override`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:211
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:212
 - Brief: n/a
 - Parameters: none
 
@@ -265,24 +288,24 @@ Status: review
 ### bench_toolbox_native_workloads.cpp
 
 #### `BENCHMARK_MAIN()`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:256
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:266
 - Brief: n/a
 - Parameters: none
 
 #### `void BM_BridgeProxy_EntitySetLatency(benchmark::State &state)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:199
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:209
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ContentFingerprinting_Throughput(benchmark::State &state)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:173
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:178
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_EmptyExtraction_Throughput(benchmark::State &state)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:218
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:228
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
@@ -294,49 +317,49 @@ Status: review
   - `state` (benchmark::State &): n/a
 
 #### `void BM_ExtractEntitySet_Latency(benchmark::State &state)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:105
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:110
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_LanguageDetection_Latency(benchmark::State &state)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:151
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:156
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_MetricsGeneration(benchmark::State &state)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:236
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:246
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `void BM_TextNormalization_Latency(benchmark::State &state)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:129
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:134
 - Brief: n/a
 - Parameters:
   - `state` (benchmark::State &): n/a
 
 #### `Iterations(100) -> Repetitions(5) ->ReportAggregatesOnly(true) ->Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:96
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:101
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (100): n/a
 
 #### `Iterations(1000) -> Repetitions(5) ->ReportAggregatesOnly(true) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:142
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:147
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (1000): n/a
 
 #### `Iterations(10000) -> Repetitions(5) ->ReportAggregatesOnly(true) ->Unit(benchmark::kMicrosecond)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:227
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:237
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (10000): n/a
 
 #### `Iterations(50) -> Repetitions(5) ->ReportAggregatesOnly(true) ->Unit(benchmark::kMillisecond)`
-- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:120
+- Source: `benchmarks/toolbox/bench_toolbox_native_workloads.cpp`:125
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (50): n/a
@@ -462,6 +485,13 @@ Status: review
   - `<unnamed>` (IT20_EmptyInputEdgeCases): n/a
 - Details: TestIT-20: Empty input edge cases Verifies that all toolbox entry points handle empty input gracefully (empty strings, empty spans, empty collections). Pass condition: Empty input does not cause crashes Appropriate errors are returned (not silently ignored) Metrics track empty-input cases No undefined behavior or buffer access
 
+#### `TEST_F(ToolboxContractTest, IT21_BridgeResultRequiresExplicitCompleteStages)`
+- Source: `tests/toolbox/test_toolbox_contract_hardening_focused.cpp`:288
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (ToolboxContractTest): n/a
+  - `<unnamed>` (IT21_BridgeResultRequiresExplicitCompleteStages): n/a
+
 #### `TEST_F(ToolboxContractTest, TBX01_ErrorCodesUnique)`
 - Source: `tests/toolbox/test_toolbox_contract_hardening_focused.cpp`:26
 - Brief: n/a
@@ -544,203 +574,224 @@ Status: review
 ### test_toolbox_ingestion.cpp
 
 #### `TEST(AQLIngestionBridge, AB01_ConstructWithValidToolbox)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:161
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:277
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLIngestionBridge): n/a
   - `<unnamed>` (AB01_ConstructWithValidToolbox): n/a
 
 #### `TEST(AQLIngestionBridge, AB02_ConstructWithNullToolboxThrows)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:166
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:282
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLIngestionBridge): n/a
   - `<unnamed>` (AB02_ConstructWithNullToolboxThrows): n/a
 
 #### `TEST(AQLIngestionBridge, AB03_ToolboxAccessor)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:170
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:286
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLIngestionBridge): n/a
   - `<unnamed>` (AB03_ToolboxAccessor): n/a
 
 #### `TEST(AQLIngestionBridge, AB04_GraphWriterNullByDefault)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:176
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:292
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLIngestionBridge): n/a
   - `<unnamed>` (AB04_GraphWriterNullByDefault): n/a
 
 #### `TEST(AQLIngestionBridge, AB05_EnrichNonObjectIsNoop)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:182
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:298
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLIngestionBridge): n/a
   - `<unnamed>` (AB05_EnrichNonObjectIsNoop): n/a
 
 #### `TEST(AQLIngestionBridge, AB06_EnrichObjectWithoutTextField)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:192
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:308
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLIngestionBridge): n/a
   - `<unnamed>` (AB06_EnrichObjectWithoutTextField): n/a
 
 #### `TEST(AQLIngestionBridge, AB07_EnrichObjectWithTextFieldNoCrash)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:202
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:318
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLIngestionBridge): n/a
   - `<unnamed>` (AB07_EnrichObjectWithTextFieldNoCrash): n/a
 
 #### `TEST(AQLIngestionBridge, AB08_ExtractEntitiesForContextEmpty)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:212
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:328
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLIngestionBridge): n/a
   - `<unnamed>` (AB08_ExtractEntitiesForContextEmpty): n/a
 
 #### `TEST(AQLIngestionBridge, AB09_BuildEntityContextEmpty)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:219
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:335
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLIngestionBridge): n/a
   - `<unnamed>` (AB09_BuildEntityContextEmpty): n/a
 
 #### `TEST(AQLIngestionBridge, AB10_BuildEntityContextNonEmpty)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:224
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:340
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLIngestionBridge): n/a
   - `<unnamed>` (AB10_BuildEntityContextNonEmpty): n/a
 
 #### `TEST(AQLQueryBuilderEnrichment, QB01_DefaultFalse)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:241
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:357
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLQueryBuilderEnrichment): n/a
   - `<unnamed>` (QB01_DefaultFalse): n/a
 
 #### `TEST(AQLQueryBuilderEnrichment, QB02_SetTrue)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:246
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:362
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLQueryBuilderEnrichment): n/a
   - `<unnamed>` (QB02_SetTrue): n/a
 
 #### `TEST(AQLQueryBuilderEnrichment, QB03_SetFalse)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:252
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:368
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLQueryBuilderEnrichment): n/a
   - `<unnamed>` (QB03_SetFalse): n/a
 
 #### `TEST(AQLQueryBuilderEnrichment, QB04_Fluent)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:259
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:375
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (AQLQueryBuilderEnrichment): n/a
   - `<unnamed>` (QB04_Fluent): n/a
 
 #### `TEST(IngestionToolbox, IT01_DefaultConstruct)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:55
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:108
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT01_DefaultConstruct): n/a
 
 #### `TEST(IngestionToolbox, IT02_CreateDefault)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:60
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:113
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT02_CreateDefault): n/a
 
 #### `TEST(IngestionToolbox, IT03_WorkflowEngineNeverNull)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:66
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:119
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT03_WorkflowEngineNeverNull): n/a
 
 #### `TEST(IngestionToolbox, IT04_DefaultTextBackendIsNull)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:71
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:124
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT04_DefaultTextBackendIsNull): n/a
 
 #### `TEST(IngestionToolbox, IT05_SetTextBackendNullReinstatesNull)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:79
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:132
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT05_SetTextBackendNullReinstatesNull): n/a
 
 #### `TEST(IngestionToolbox, IT06_SetWorkflowEngineNullThrows)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:88
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:141
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT06_SetWorkflowEngineNullThrows): n/a
 
 #### `TEST(IngestionToolbox, IT07_SetWorkflowEngineReplaces)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:93
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:146
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT07_SetWorkflowEngineReplaces): n/a
 
 #### `TEST(IngestionToolbox, IT08_StepRegistryAccessible)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:102
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:155
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT08_StepRegistryAccessible): n/a
 
 #### `TEST(IngestionToolbox, IT09_ExtractEntitiesEmptyTextReturnsEmpty)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:110
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:163
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT09_ExtractEntitiesEmptyTextReturnsEmpty): n/a
 
 #### `TEST(IngestionToolbox, IT10_ExtractEntitiesTextNoCrash)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:116
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:169
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT10_ExtractEntitiesTextNoCrash): n/a
 
 #### `TEST(IngestionToolbox, IT11_MetricsTrackEmptyExtractions)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:125
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:178
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT11_MetricsTrackEmptyExtractions): n/a
 
 #### `TEST(IngestionToolbox, IT12_ExtractEntitySetWithEmptyText)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:138
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:191
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (IngestionToolbox): n/a
   - `<unnamed>` (IT12_ExtractEntitySetWithEmptyText): n/a
 
+#### `TEST(IngestionToolbox, IT13_SetTextBackendPropagatesToRegisteredSteps)`
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:204
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionToolbox): n/a
+  - `<unnamed>` (IT13_SetTextBackendPropagatesToRegisteredSteps): n/a
+
+#### `TEST(IngestionToolbox, IT14_DetailedExtractionPreservesWorkflowFailure)`
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:221
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionToolbox): n/a
+  - `<unnamed>` (IT14_DetailedExtractionPreservesWorkflowFailure): n/a
+
+#### `TEST(IngestionToolbox, IT15_DetailedExtractionPreservesSourceIdentity)`
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:228
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (IngestionToolbox): n/a
+  - `<unnamed>` (IT15_DetailedExtractionPreservesSourceIdentity): n/a
+
 #### `TEST(LLMAQLHandlerBridge, LH01_SetNullBridgeAccepted)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:270
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:386
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerBridge): n/a
   - `<unnamed>` (LH01_SetNullBridgeAccepted): n/a
 
 #### `TEST(LLMAQLHandlerBridge, LH02_BridgeNullByDefault)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:275
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:391
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerBridge): n/a
   - `<unnamed>` (LH02_BridgeNullByDefault): n/a
 
 #### `TEST(LLMAQLHandlerBridge, LH03_SetBridgeStoredAndRetrievable)`
-- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:280
+- Source: `tests/toolbox/test_toolbox_ingestion.cpp`:396
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LLMAQLHandlerBridge): n/a
@@ -812,119 +863,119 @@ Status: review
   - `<unnamed>` (VEC03_VectorWriterCalledWhenBridgeResultHasVectors): n/a
 
 #### `TEST_F(DegradedPathFixture, STRESS05_NullBackendSoftFail)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:369
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:370
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DegradedPathFixture): n/a
   - `<unnamed>` (STRESS05_NullBackendSoftFail): n/a
 
 #### `TEST_F(DegradedPathFixture, STRESS06_EmptyTextHandling)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:377
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:378
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DegradedPathFixture): n/a
   - `<unnamed>` (STRESS06_EmptyTextHandling): n/a
 
 #### `TEST_F(DegradedPathFixture, STRESS07_WhitespaceOnlyHandling)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:387
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:388
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (DegradedPathFixture): n/a
   - `<unnamed>` (STRESS07_WhitespaceOnlyHandling): n/a
 
 #### `TEST_F(HighConcurrencyFixture, STRESS01_ConcurrentExtractionWithMetricsConsistency)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:299
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:300
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (HighConcurrencyFixture): n/a
   - `<unnamed>` (STRESS01_ConcurrentExtractionWithMetricsConsistency): n/a
 
 #### `TEST_F(LongRunStressFixture, STRESS08_LongRunStabilityWithDeterministicSeeding)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:402
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:403
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LongRunStressFixture): n/a
   - `<unnamed>` (STRESS08_LongRunStabilityWithDeterministicSeeding): n/a
 
 #### `TEST_F(LongRunStressFixture, STRESS09_MetricsConsistencyUnderLongRun)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:433
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:434
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LongRunStressFixture): n/a
   - `<unnamed>` (STRESS09_MetricsConsistencyUnderLongRun): n/a
 
 #### `TEST_F(MixedContentFixture, STRESS02_TextOnlyScenario)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:342
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:343
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MixedContentFixture): n/a
   - `<unnamed>` (STRESS02_TextOnlyScenario): n/a
 
 #### `TEST_F(MixedContentFixture, STRESS03_BinaryWithMetadataScenario)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:349
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:350
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MixedContentFixture): n/a
   - `<unnamed>` (STRESS03_BinaryWithMetadataScenario): n/a
 
 #### `TEST_F(MixedContentFixture, STRESS04_MalformedContentScenario)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:356
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:357
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (MixedContentFixture): n/a
   - `<unnamed>` (STRESS04_MalformedContentScenario): n/a
 
 #### `TEST_F(ToolboxRegistryTest, REG01_InstanceThrowsBeforeInitialize)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:214
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:215
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolboxRegistryTest): n/a
   - `<unnamed>` (REG01_InstanceThrowsBeforeInitialize): n/a
 
 #### `TEST_F(ToolboxRegistryTest, REG02_InitializeAndInstanceRoundTrip)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:219
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:220
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolboxRegistryTest): n/a
   - `<unnamed>` (REG02_InitializeAndInstanceRoundTrip): n/a
 
 #### `TEST_F(ToolboxRegistryTest, REG03_IsInitializedReflectsState)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:229
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:230
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolboxRegistryTest): n/a
   - `<unnamed>` (REG03_IsInitializedReflectsState): n/a
 
 #### `TEST_F(ToolboxRegistryTest, REG04_GlobalToolboxFreeFunction)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:236
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:237
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolboxRegistryTest): n/a
   - `<unnamed>` (REG04_GlobalToolboxFreeFunction): n/a
 
 #### `TEST_F(ToolboxRegistryTest, REG05_ExtractEntitiesFreeFunctionDelegatesToRegistry)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:244
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:245
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolboxRegistryTest): n/a
   - `<unnamed>` (REG05_ExtractEntitiesFreeFunctionDelegatesToRegistry): n/a
 
 #### `TEST_F(ToolboxRegistryTest, REG06_GetMetricsTextFreeFunctionDelegatesToRegistry)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:257
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:258
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolboxRegistryTest): n/a
   - `<unnamed>` (REG06_GetMetricsTextFreeFunctionDelegatesToRegistry): n/a
 
 #### `TEST_F(ToolboxRegistryTest, REG07_InitializeWithNullThrows)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:268
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:269
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolboxRegistryTest): n/a
   - `<unnamed>` (REG07_InitializeWithNullThrows): n/a
 
 #### `TEST_F(ToolboxRegistryTest, REG08_ResetClearsRegistry)`
-- Source: `tests/toolbox/test_toolbox_phase5.cpp`:274
+- Source: `tests/toolbox/test_toolbox_phase5.cpp`:275
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ToolboxRegistryTest): n/a
@@ -1082,7 +1133,7 @@ Status: review
 - Details: Extract Entity Set. Delegates to ToolboxRegistry::instance()->extractEntitySet(text, mime, filename). text UTF-8 text to process. mime MIME type hint (default: "text/plain"). filename Filename hint (default: "input.txt"). Full entity set including nodes, edges, and vector chunks. std::logic_error when the registry is not initialised. text Input parameter. mime Input parameter. filename Input parameter. Return value.
 
 #### `ContentFingerprint fingerprint(std::string_view text)`
-- Source: `src/toolbox/content_fingerprinter.cpp`:106
+- Source: `src/toolbox/content_fingerprinter.cpp`:112
 - Brief: Compute a content fingerprint for text.
 - Parameters:
   - `text` (std::string_view): Input parameter.
@@ -1141,14 +1192,16 @@ Status: review
 - Return: Normalised UTF-8 string (umlaut-folded to ASCII equivalents).
 - Details: Normalize Text. Convenience free function that delegates to utils::Normalizer::normalizeUmlauts. text UTF-8 input text. Normalised UTF-8 string (umlaut-folded to ASCII equivalents). text Input parameter. Return value. Calls: utils::Normalizer::normalizeUmlauts().
 
-#### `ingestion::BaseEntitySet runWorkflow(const std::shared_ptr< ingestion::WorkflowEngine > &engine, const std::string &text, const std::string &mime, const std::string &filename)`
-- Source: `src/toolbox/ingestion_toolbox.cpp`:172
+#### `Result< ingestion::BaseEntitySet > runWorkflow(const std::shared_ptr< ingestion::WorkflowEngine > &engine, const std::string &text, const std::string &mime, const std::string &filename, const std::string &source_file_id, uint64_t source_size_bytes)`
+- Source: `src/toolbox/ingestion_toolbox.cpp`:198
 - Brief: Shared helper: build an ExtractionContext and run the workflow.
 - Parameters:
   - `engine` (const std::shared_ptr< ingestion::WorkflowEngine > &): Input parameter.
   - `text` (const std::string &): Input parameter.
   - `mime` (const std::string &): Input parameter.
   - `filename` (const std::string &): Input parameter.
+  - `source_file_id` (const std::string &): n/a
+  - `source_size_bytes` (uint64_t): n/a
 - Return: Return value.
 - Details: engine Input parameter. text Input parameter. mime Input parameter. filename Input parameter. Return value. Returns the BaseEntitySet on success, empty set on failure.
 
@@ -1195,13 +1248,15 @@ Status: review
   - `<unnamed>` (const ContentFingerprinter &): n/a
 
 #### `ContentFingerprint compute(const unsigned char *data, std::size_t len) const`
-- Source: `include/toolbox/content_fingerprinter.h`:94
+- Source: `include/toolbox/content_fingerprinter.h`:97
 - Brief: Compute a ContentFingerprint for the given raw bytes.
 - Parameters:
   - `data` (const unsigned char *): Pointer to the first byte.
   - `len` (std::size_t): Number of bytes.
-- Return: Populated fingerprint.
-- Details: data Pointer to the first byte. len Number of bytes. Populated fingerprint.
+- Return: Populated fingerprint. A zero length produces an invalid fingerprint, including when data is nullptr.
+- Throws:
+  - std::invalid_argument: when data is nullptr and len is greater than zero.
+- Details: data Pointer to the first byte. len Number of bytes. Populated fingerprint. A zero length produces an invalid fingerprint, including when data is nullptr. std::invalid_argument when data is nullptr and len is greater than zero.
 
 #### `ContentFingerprint compute(std::string_view text) const`
 - Source: `include/toolbox/content_fingerprinter.h`:85
@@ -1225,19 +1280,19 @@ Status: review
 ### themis::toolbox::ContentToolboxBridge
 
 #### `ContentToolboxBridge(ContentToolboxBridge &&) noexcept`
-- Source: `include/toolbox/content_toolbox_bridge.h`:110
+- Source: `include/toolbox/content_toolbox_bridge.h`:121
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ContentToolboxBridge &&): n/a
 
 #### `ContentToolboxBridge(const ContentToolboxBridge &)=delete`
-- Source: `include/toolbox/content_toolbox_bridge.h`:108
+- Source: `include/toolbox/content_toolbox_bridge.h`:119
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ContentToolboxBridge &): n/a
 
 #### `ContentToolboxBridge(std::shared_ptr< IngestionToolbox > toolbox, std::shared_ptr< content::ContentManager > content_manager, std::shared_ptr< ingestion::IGraphWriter > graph_writer=nullptr, std::shared_ptr< ingestion::IVectorWriter > vector_writer=nullptr)`
-- Source: `include/toolbox/content_toolbox_bridge.h`:98
+- Source: `include/toolbox/content_toolbox_bridge.h`:109
 - Brief: Construct the bridge.
 - Parameters:
   - `toolbox` (std::shared_ptr< IngestionToolbox >): Configured IngestionToolbox for enrichment. Must not be null.
@@ -1247,98 +1302,107 @@ Status: review
 - Details: toolbox Configured IngestionToolbox for enrichment. Must not be null. content_manager Initialised ContentManager for storage. Must not be null. graph_writer Optional sink for NER graph entities. vector_writer Optional sink for embedding vectors.
 
 #### `std::shared_ptr< content::ContentManager > contentManager() const`
-- Source: `include/toolbox/content_toolbox_bridge.h`:196
+- Source: `include/toolbox/content_toolbox_bridge.h`:230
 - Brief: n/a
 - Parameters: none
 
-#### `BridgeResult enrichExisting(const std::string &content_id, const std::string &collection="default")`
-- Source: `include/toolbox/content_toolbox_bridge.h`:186
+#### `BridgeResult enrichExisting(const std::string &content_id, const ingestion::VectorWriteContext &context)`
+- Source: `include/toolbox/content_toolbox_bridge.h`:220
 - Brief: Run the enrichment pipeline for content already stored in ContentManager (re-enrichment path).
 - Parameters:
   - `content_id` (const std::string &): Identifier of the content.
-  - `collection` (const std::string &): Input parameter.
-- Return: BridgeResult with entities, vectors, and ok/error. content_id in the result is set to the input content_id.
-- Details: Enrich Existing. Retrieves the extracted text for content_id from ContentManager, runs the Toolbox enrichment pipeline, and writes to the sinks. Does NOT re-ingest the raw blob (no security re-scan, no dedup check). content_id ID previously returned by ingest() or an earlier ContentManager::ingestRawBlob() call. collection Target collection for the document store sink. BridgeResult with entities, vectors, and ok/error. content_id in the result is set to the input content_id. content_id Identifier of the content. collection Input parameter. Return value.
+  - `context` (const ingestion::VectorWriteContext &): Trusted tenant and explicit target collection.
+- Return: BridgeResult with explicit partial/degraded state and per-sink outcomes. Repeated calls may repeat upserts. content_id in the result is set to the input content_id.
+- Details: Enrich Existing. Retrieves the extracted text for content_id from ContentManager, runs the Toolbox enrichment pipeline, and writes to the sinks. Does NOT re-ingest the raw blob (no security re-scan, no dedup check). content_id ID previously returned by ingest() or an earlier ContentManager::ingestRawBlob() call. context Trusted tenant and explicit target collection for re-enrichment; neither value is inferred. BridgeResult with explicit partial/degraded state and per-sink outcomes. Repeated calls may repeat upserts. content_id in the result is set to the input content_id. This operation does not perform security re-scan or provide exactly-once persistence across independent stores. content_id Identifier of the content. context Trusted tenant and explicit target collection. Return value.
 
 #### `uint64_t failuresTotal() const noexcept`
-- Source: `include/toolbox/content_toolbox_bridge.h`:212
+- Source: `include/toolbox/content_toolbox_bridge.h`:246
 - Brief: Return cumulative count of bridge ingest/enrichment failures.
 - Parameters: none
 - Details: Used for Prometheus metric toolbox_bridge_failures_total. Incremented on ContentManager failures, null checks, or other bridge-level errors. Does not count individual sink write failures (those are tracked separately).
 
 #### `std::string getMetricsText() const`
-- Source: `include/toolbox/content_toolbox_bridge.h`:238
+- Source: `include/toolbox/content_toolbox_bridge.h`:272
 - Brief: Export all bridge metrics in Prometheus text format.
 - Parameters: none
 - Details: Returns empty string if no operations have been recorded yet. Includes failure counters and latency histogram buckets.
 
 #### `uint64_t graphWriteFailuresTotal() const noexcept`
-- Source: `include/toolbox/content_toolbox_bridge.h`:221
+- Source: `include/toolbox/content_toolbox_bridge.h`:255
 - Brief: Return cumulative count of graph writer failures.
 - Parameters: none
 - Details: Used for Prometheus metric toolbox_bridge_graph_write_failures_total. Incremented when an entity write to the graph sink fails, but the bridge continues processing (soft-fail behavior).
 
 #### `std::shared_ptr< ingestion::IGraphWriter > graphWriter() const`
-- Source: `include/toolbox/content_toolbox_bridge.h`:197
+- Source: `include/toolbox/content_toolbox_bridge.h`:231
 - Brief: n/a
 - Parameters: none
 
-#### `BridgeResult ingest(std::span< const std::byte > data, const std::string &filename, const std::string &mime_type="", const std::string &collection="default", const std::string &user_context="")`
-- Source: `include/toolbox/content_toolbox_bridge.h`:164
+#### `BridgeResult ingest(std::span< const std::byte > data, const std::string &filename, const ingestion::VectorWriteContext &context, const std::string &mime_type="", const std::string &user_context="")`
+- Source: `include/toolbox/content_toolbox_bridge.h`:194
 - Brief: Ingest raw bytes through both ContentManager and IngestionToolbox.
 - Parameters:
   - `data` (std::span< const std::byte >): Input parameter.
   - `filename` (const std::string &): Input parameter.
+  - `context` (const ingestion::VectorWriteContext &): Trusted tenant and explicit target collection.
   - `mime_type` (const std::string &): Input parameter.
-  - `collection` (const std::string &): Input parameter.
   - `user_context` (const std::string &): Input parameter.
-- Return: BridgeResult with content_id, entities, vectors, and ok/error.
-- Details: Ingest. Steps performed in order: ContentManager::ingestRawBlob() — security scan, dedup, store blob, generate chunks + embeddings. Retrieve extracted text from ContentManager result. IngestionToolbox::extractEntities() — NER/deontic/graph assembly. Write entities to graph_writer if set. Write vector records to vector_writer if set. Return combined BridgeResult. data Raw binary content to ingest (any format). filename Original filename hint (used for MIME detection and archive member naming), e.g. "report.pdf". mime_type Optional MIME type override. When empty, ContentManager auto-detects via magic bytes + extension. collection Target collection name for the document store sink. Default: "default". user_context User context string forwarded to ContentManager for per-user encryption and access control. BridgeResult with content_id, entities, vectors, and ok/error. data Input parameter. filename Input parameter. mime_type Input parameter. collection Input parameter. user_context Input parameter. Return value.
+- Return: Result containing explicit extraction and per-sink states. A successful core ingest may have ok=true and degraded=true; callers must not interpret that as complete sink durability.
+- Details: Ingest. Steps performed in order: ContentManager::ingestRawBlob() — security scan, dedup, store blob, generate chunks + embeddings. Retrieve extracted text from ContentManager result. IngestionToolbox::extractEntitySetResult() — preserve workflow failure details during NER/deontic/graph assembly. Write entities and relations to graph_writer if set. Write vector records to vector_writer if set. Return combined BridgeResult. data Raw binary content to ingest (any format). filename Original filename hint (used for MIME detection and archive member naming), e.g. "report.pdf". mime_type Optional MIME type override. When empty, ContentManager auto-detects via magic bytes + extension. context Trusted operation tenant and explicit target collection. Persistent vector writes require both; neither is inferred from content or user_context. user_context User context string forwarded to ContentManager for per-user encryption and access control. Result containing explicit extraction and per-sink states. A successful core ingest may have ok=true and degraded=true; callers must not interpret that as complete sink durability. There is no retry loop or cross-sink rollback. A failed optional sink may follow a successful content or graph write; reconcile by stable IDs rather than blindly retrying the entire operation. data Input parameter. filename Input parameter. mime_type Input parameter. context Trusted tenant and explicit target collection. user_context Input parameter. Return value.
 
 #### `ContentToolboxBridge & operator=(ContentToolboxBridge &&) noexcept`
-- Source: `include/toolbox/content_toolbox_bridge.h`:111
+- Source: `include/toolbox/content_toolbox_bridge.h`:122
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (ContentToolboxBridge &&): n/a
 
 #### `ContentToolboxBridge & operator=(const ContentToolboxBridge &)=delete`
-- Source: `include/toolbox/content_toolbox_bridge.h`:109
+- Source: `include/toolbox/content_toolbox_bridge.h`:120
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const ContentToolboxBridge &): n/a
 
 #### `void recordLatency(uint64_t latency_ms) noexcept`
-- Source: `include/toolbox/content_toolbox_bridge.h`:250
+- Source: `include/toolbox/content_toolbox_bridge.h`:284
 - Brief: Record operation latency for metrics histogram.
 - Parameters:
   - `latency_ms` (uint64_t): Operation latency in milliseconds
 - Details: Used internally by ingest() and enrichExisting() to populate latency buckets. latency_ms Operation latency in milliseconds
 
 #### `std::shared_ptr< IngestionToolbox > toolbox() const`
-- Source: `include/toolbox/content_toolbox_bridge.h`:195
+- Source: `include/toolbox/content_toolbox_bridge.h`:229
 - Brief: n/a
 - Parameters: none
 
 #### `uint64_t vectorWriteFailuresTotal() const noexcept`
-- Source: `include/toolbox/content_toolbox_bridge.h`:230
+- Source: `include/toolbox/content_toolbox_bridge.h`:264
 - Brief: Return cumulative count of vector writer failures.
 - Parameters: none
 - Details: Used for Prometheus metric toolbox_bridge_vector_write_failures_total. Incremented when a vector record write to the vector sink fails, but the bridge continues processing (soft-fail behavior).
 
 #### `std::shared_ptr< ingestion::IVectorWriter > vectorWriter() const`
-- Source: `include/toolbox/content_toolbox_bridge.h`:198
+- Source: `include/toolbox/content_toolbox_bridge.h`:232
 - Brief: n/a
 - Parameters: none
 
 #### `~ContentToolboxBridge()`
-- Source: `include/toolbox/content_toolbox_bridge.h`:105
+- Source: `include/toolbox/content_toolbox_bridge.h`:116
 - Brief: n/a
 - Parameters: none
+
+### themis::toolbox::ContentToolboxBridge::BridgeResult
+
+#### `bool complete() const noexcept`
+- Source: `include/toolbox/content_toolbox_bridge.h`:157
+- Brief: n/a
+- Parameters: none
+- Return: True when no attempted configured stage failed and extraction and every applicable sink completed.
+- Details: True when no attempted configured stage failed and extraction and every applicable sink completed.
 
 ### themis::toolbox::ContentToolboxBridge::Impl
 
 #### `Impl(std::shared_ptr< IngestionToolbox > toolbox, std::shared_ptr< content::ContentManager > content_manager, std::shared_ptr< ingestion::IGraphWriter > graph_writer, std::shared_ptr< ingestion::IVectorWriter > vector_writer)`
-- Source: `src/toolbox/content_toolbox_bridge.cpp`:30
+- Source: `src/toolbox/content_toolbox_bridge.cpp`:55
 - Brief: n/a
 - Parameters:
   - `toolbox` (std::shared_ptr< IngestionToolbox >): n/a
@@ -1420,14 +1484,23 @@ Status: review
   - `<unnamed>` (const IngestionToolbox &): n/a
 
 #### `std::shared_ptr< IngestionToolbox > createDefault()`
-- Source: `include/toolbox/ingestion_toolbox.h`:96
+- Source: `include/toolbox/ingestion_toolbox.h`:99
 - Brief: Create an IngestionToolbox pre-configured with all built-in steps and a NullTextGenerationBackend.
 - Parameters: none
-- Return: Return value.
-- Details: ── Factory ────────────────────────────────────────────────────────────────── The returned toolbox is ready for immediate use. Inject a real ITextGenerationBackend via setTextBackend() to enable LLM-backed NER and entity extraction. Return value. Calls: stepRegistry(), registerStep(), ingestion::builtin::createNerDeStep(), textBackend(), ingestion::builtin::createLlmExtractStep(), ingestion::builtin::createChunkTtDecomposeStep(), ingestion::builtin::createTensorCoreBridgeStep().
+- Return: A ready-to-use toolbox with built-in steps and the default null text-generation backend.
+- Details: ── Factory ────────────────────────────────────────────────────────────────── The returned toolbox is ready for immediate use. Inject a real ITextGenerationBackend via setTextBackend() to enable LLM-backed NER and entity extraction. A ready-to-use toolbox with built-in steps and the default null text-generation backend. Return value. Calls: stepRegistry(), registerStep(), ingestion::builtin::createNerDeStep(), textBackend(), ingestion::builtin::createLlmExtractStep(), ingestion::builtin::createChunkTtDecomposeStep(), ingestion::builtin::createTensorCoreBridgeStep().
+
+#### `std::shared_ptr< IngestionToolbox > createDefault(std::shared_ptr< ingestion::ITensorDecompositionBackend > tensor_backend, std::shared_ptr< ingestion::ITensorCoreBridge > tensor_sink)`
+- Source: `include/toolbox/ingestion_toolbox.h`:114
+- Brief: Create the default toolbox with injected tensor pipeline steps.
+- Parameters:
+  - `tensor_backend` (std::shared_ptr< ingestion::ITensorDecompositionBackend >): Backend for builtin.chunk_tt_decompose; null keeps the unavailable no-op backend.
+  - `tensor_sink` (std::shared_ptr< ingestion::ITensorCoreBridge >): Sink for builtin.tensor_core_bridge; null keeps the default in-memory sink.
+- Return: A ready-to-use toolbox with the configured tensor steps.
+- Details: The supplied dependencies are registered directly during construction, replacing the null decomposition and in-memory core-sink defaults. Either dependency may be null to retain its respective default. tensor_backend Backend for builtin.chunk_tt_decompose; null keeps the unavailable no-op backend. tensor_sink Sink for builtin.tensor_core_bridge; null keeps the default in-memory sink. A ready-to-use toolbox with the configured tensor steps.
 
 #### `std::vector< ingestion::BaseEntity > extractEntities(const std::string &text, const std::string &mime="text/plain", const std::string &filename="input.txt")`
-- Source: `include/toolbox/ingestion_toolbox.h`:159
+- Source: `include/toolbox/ingestion_toolbox.h`:179
 - Brief: Extract entities from a plain text string.
 - Parameters:
   - `text` (const std::string &): Input parameter.
@@ -1437,7 +1510,7 @@ Status: review
 - Details: Extract Entities. Constructs a minimal ExtractionContext from text, selects the best matching workflow profile (using MIME type mime and filename hint filename), runs the workflow, and returns the assembled entity nodes. This is the primary entry point for consumers that need entity extraction without managing ExtractionContext directly. text UTF-8 text to process (may be empty — returns {}). mime Detected MIME type hint (default: "text/plain"). filename Filename hint used for profile selection (default: "input.txt"). Extracted and normalised entity nodes; empty on workflow failure (failure details are logged at warn level). text Input parameter. mime Input parameter. filename Input parameter. Return value.
 
 #### `ingestion::BaseEntitySet extractEntitySet(const std::string &text, const std::string &mime="text/plain", const std::string &filename="input.txt")`
-- Source: `include/toolbox/ingestion_toolbox.h`:180
+- Source: `include/toolbox/ingestion_toolbox.h`:200
 - Brief: Extract the full BaseEntitySet from a plain text string.
 - Parameters:
   - `text` (const std::string &): Input parameter.
@@ -1446,8 +1519,22 @@ Status: review
 - Return: Full assembled entity set; empty BaseEntitySet on failure.
 - Details: Extract Entity Set. Like extractEntities() but returns the complete BaseEntitySet including nodes, edges, and chunks (vector index entries). Consumers that need both the graph entities and the embedding chunks (e.g. ContentToolboxBridge for BridgeResult::vectors) should call this method instead of extractEntities(). text UTF-8 text to process (may be empty — returns {}). mime Detected MIME type hint (default: "text/plain"). filename Filename hint used for profile selection (default: "input.txt"). Full assembled entity set; empty BaseEntitySet on failure. text Input parameter. mime Input parameter. filename Input parameter. Return value.
 
+#### `Result< ingestion::BaseEntitySet > extractEntitySetResult(const std::string &text, const std::string &mime="text/plain", const std::string &filename="input.txt", const std::string &source_file_id="", uint64_t source_size_bytes=0)`
+- Source: `include/toolbox/ingestion_toolbox.h`:221
+- Brief: Extract a full entity set while preserving workflow failure details.
+- Parameters:
+  - `text` (const std::string &): UTF-8 text to process; empty input is a successful no-op.
+  - `mime` (const std::string &): MIME hint used for workflow selection.
+  - `filename` (const std::string &): Filename hint used for workflow selection.
+  - `source_file_id` (const std::string &): Stable raw-content identity. Empty when unavailable.
+  - `source_size_bytes` (uint64_t): Raw byte count; zero when unavailable.
+- Return: Extracted entity set, or the exact workflow error.
+- Throws:
+  - Exceptions: from a configured step are not suppressed.
+- Details: Unlike extractEntitySet(), a workflow failure is returned as an error instead of being collapsed into an empty BaseEntitySet. Empty input is a successful empty result. text UTF-8 text to process; empty input is a successful no-op. mime MIME hint used for workflow selection. filename Filename hint used for workflow selection. source_file_id Stable raw-content identity. Empty when unavailable. source_size_bytes Raw byte count; zero when unavailable. Extracted entity set, or the exact workflow error. Exceptions from a configured step are not suppressed.
+
 #### `std::string getMetricsText() const`
-- Source: `include/toolbox/ingestion_toolbox.h`:216
+- Source: `include/toolbox/ingestion_toolbox.h`:259
 - Brief: Produce Prometheus text-format metrics.
 - Parameters: none
 - Return: Prometheus text payload, or "" if unused.
@@ -1466,7 +1553,7 @@ Status: review
   - `<unnamed>` (const IngestionToolbox &): n/a
 
 #### `void recordExtraction(std::size_t entity_count, uint64_t latency_ms, bool success) noexcept`
-- Source: `include/toolbox/ingestion_toolbox.h`:199
+- Source: `include/toolbox/ingestion_toolbox.h`:242
 - Brief: Record one completed extractEntities() call in the metrics counters.
 - Parameters:
   - `entity_count` (std::size_t): Number of entities returned (0 on failure).
@@ -1475,35 +1562,35 @@ Status: review
 - Details: Call this after every extractEntities() / extractEntitySet() invocation (including error paths). Thread-safe; uses std::atomic. entity_count Number of entities returned (0 on failure). latency_ms Wall-clock latency of the call in milliseconds. success Whether the workflow completed without error.
 
 #### `void setTextBackend(std::shared_ptr< ingestion::ITextGenerationBackend > backend)`
-- Source: `include/toolbox/ingestion_toolbox.h`:114
+- Source: `include/toolbox/ingestion_toolbox.h`:134
 - Brief: Inject or replace the text-generation backend.
 - Parameters:
   - `backend` (std::shared_ptr< ingestion::ITextGenerationBackend >): Input parameter.
 - Details: Set Text Backend. When backend is nullptr, a NullTextGenerationBackend is reinstated. The new backend is propagated to all NER/LLM steps that have been registered in the StepRegistry. backend Input parameter.
 
 #### `void setWorkflowEngine(std::shared_ptr< ingestion::WorkflowEngine > engine)`
-- Source: `include/toolbox/ingestion_toolbox.h`:105
+- Source: `include/toolbox/ingestion_toolbox.h`:125
 - Brief: Replace the WorkflowEngine.
 - Parameters:
   - `engine` (std::shared_ptr< ingestion::WorkflowEngine >): Input parameter.
 - Details: ── Dependency injection ────────────────────────────────────────────────────── engine Must not be null. engine Input parameter.
 
 #### `ingestion::StepRegistry & stepRegistry()`
-- Source: `include/toolbox/ingestion_toolbox.h`:130
+- Source: `include/toolbox/ingestion_toolbox.h`:150
 - Brief: Access the StepRegistry for custom step registration.
 - Parameters: none
 - Return: Reference to the registry owned by workflowEngine().
 - Details: Step Registry. Reference to the registry owned by workflowEngine(). Return value. Implements stepRegistry without additional internal calls.
 
 #### `std::shared_ptr< ingestion::ITextGenerationBackend > textBackend() const`
-- Source: `include/toolbox/ingestion_toolbox.h`:137
+- Source: `include/toolbox/ingestion_toolbox.h`:157
 - Brief: Access the currently active text-generation backend.
 - Parameters: none
 - Return: Always non-null (falls back to NullTextGenerationBackend).
 - Details: Always non-null (falls back to NullTextGenerationBackend).
 
 #### `std::shared_ptr< ingestion::WorkflowEngine > workflowEngine() const`
-- Source: `include/toolbox/ingestion_toolbox.h`:123
+- Source: `include/toolbox/ingestion_toolbox.h`:143
 - Brief: Access the WorkflowEngine for profile loading and execution.
 - Parameters: none
 - Return: Always non-null.
@@ -1688,28 +1775,32 @@ Status: review
   - `<unnamed>` (const ToolboxBuilder &): n/a
 
 #### `std::shared_ptr< IngestionToolbox > build()`
-- Source: `include/toolbox/toolbox_builder.h`:247
+- Source: `include/toolbox/toolbox_builder.h`:253
 - Brief: Construct and return a fully configured IngestionToolbox.
 - Parameters: none
 - Return: Fully configured shared_ptr<IngestionToolbox>.
 - Throws:
   - std::logic_error: if build() has already been called on this builder instance.
+  - std::logic_error: if an explicitly configured tensor step cannot be registered in a caller-supplied workflow engine.
+  - std::logic_error: on duplicate or otherwise invalid format-step registration.
+  - std::runtime_error: when an explicitly requested profile cannot be loaded or validated.
   - std::logic_error: if an error occurs.
   - std::invalid_argument: if an error occurs.
-- Details: Build. Steps performed in order: Create or reuse a WorkflowEngine (from withWorkflowEngine() or via IngestionToolbox::createDefault()). Load each workflow profile added via withWorkflowProfile(). Inject the text-generation backend if one was provided. Return the configured toolbox instance. Profile load failures are logged at warn level; all loadable profiles are applied and the toolbox is returned even when some profiles fail. Fully configured shared_ptr<IngestionToolbox>. std::logic_error if build() has already been called on this builder instance. Return value. std::logic_error if an error occurs. std::invalid_argument if an error occurs. Calls: empty(), IngestionToolbox::createDefault(), setWorkflowEngine(), stepRegistry(), supportedMimeTypes(), front(), ingestion::builtin::createParsePdfStep(), registerStep().
+- Details: Build. Steps performed in order: Create a toolbox with the configured tensor steps and use the supplied workflow engine when present. Load each workflow profile added via withWorkflowProfile(). Inject the text-generation backend if one was provided. Return the configured toolbox instance. Profile load and format-step registration failures abort the build. Earlier profiles and registrations are not rolled back. Fully configured shared_ptr<IngestionToolbox>. std::logic_error if build() has already been called on this builder instance. std::logic_error if an explicitly configured tensor step cannot be registered in a caller-supplied workflow engine. std::logic_error on duplicate or otherwise invalid format-step registration. std::runtime_error when an explicitly requested profile cannot be loaded or validated. Return value. std::logic_error if an error occurs. std::invalid_argument if an error occurs. Calls: empty(), IngestionToolbox::createDefault(), setWorkflowEngine(), stepRegistry(), supportedMimeTypes(), front(), ingestion::builtin::createParsePdfStep(), registerStep().
 
 #### `BuiltToolbox buildWithBridges()`
-- Source: `include/toolbox/toolbox_builder.h`:264
+- Source: `include/toolbox/toolbox_builder.h`:273
 - Brief: Construct the toolbox and auto-wire AQLIngestionBridge and RAGIngestionBridge from the registered sinks.
 - Parameters: none
 - Return: BuiltToolbox with all applicable fields populated.
 - Throws:
   - std::logic_error: if build() or buildWithBridges() has already been called on this builder instance.
+  - Exceptions: from a bridge constructor are propagated. A configured bridge is never silently omitted after a failed construction.
   - std::logic_error: if an error occurs.
-- Details: ── buildWithBridges() ──────────────────────────────────────────────────────── Performs the same steps as build(), then creates: AQLIngestionBridge(toolbox, graph_writer) when a graph-writer has been set via withGraphWriter(). RAGIngestionBridge(toolbox, vector_writer, graph_writer) when a vector-writer or graph-writer has been set. BuiltToolbox with all applicable fields populated. std::logic_error if build() or buildWithBridges() has already been called on this builder instance. Return value. std::logic_error if an error occurs. Calls: build(), THEMIS_WARN(), what().
+- Details: ── buildWithBridges() ──────────────────────────────────────────────────────── Performs the same steps as build(), then creates: AQLIngestionBridge(toolbox, graph_writer) when a graph-writer has been set via withGraphWriter(). RAGIngestionBridge(toolbox, vector_writer, graph_writer) when a vector-writer or graph-writer has been set. BuiltToolbox with all applicable fields populated. std::logic_error if build() or buildWithBridges() has already been called on this builder instance. Exceptions from a bridge constructor are propagated. A configured bridge is never silently omitted after a failed construction. Return value. std::logic_error if an error occurs. Calls: build(), THEMIS_WARN(), what().
 
 #### `std::shared_ptr< ingestion::IGraphWriter > graphWriter() const`
-- Source: `include/toolbox/toolbox_builder.h`:272
+- Source: `include/toolbox/toolbox_builder.h`:281
 - Brief: Return the graph-writer that was set via withGraphWriter(). May return null if no writer was configured.
 - Parameters: none
 
@@ -1726,12 +1817,12 @@ Status: review
   - `<unnamed>` (const ToolboxBuilder &): n/a
 
 #### `std::size_t profileCount() const noexcept`
-- Source: `include/toolbox/toolbox_builder.h`:283
+- Source: `include/toolbox/toolbox_builder.h`:292
 - Brief: Return the number of profile paths registered.
 - Parameters: none
 
 #### `std::shared_ptr< ingestion::IVectorWriter > vectorWriter() const`
-- Source: `include/toolbox/toolbox_builder.h`:278
+- Source: `include/toolbox/toolbox_builder.h`:287
 - Brief: Return the vector-writer that was set via withVectorWriter(). May return null if no writer was configured.
 - Parameters: none
 
@@ -1762,20 +1853,20 @@ Status: review
 - Details: With Graph Writer. When set, the AQLIngestionBridge and RAGIngestionBridge that wrap this toolbox will write extracted entity nodes and relation edges to the provided sink. writer Graph-store sink. May be null to clear a previously set writer. *this for chaining. writer Input parameter. Return value.
 
 #### `ToolboxBuilder & withTensorCoreSink(std::shared_ptr< ingestion::ITensorCoreBridge > sink)`
-- Source: `include/toolbox/toolbox_builder.h`:308
-- Brief: Inject a real ITensorCoreBridge for durable TT-core storage.
+- Source: `include/toolbox/toolbox_builder.h`:315
+- Brief: Configure the builtin.tensor_core_bridge dependency.
 - Parameters:
   - `sink` (std::shared_ptr< ingestion::ITensorCoreBridge >): Input parameter.
 - Return: *this for chaining.
-- Details: With Tensor Core Sink. Re-registers the builtin.tensor_core_bridge step with the supplied sink, replacing the default no-op fallback. Pass nullptr to restore the no-op fallback. sink A TensorCoreStorageBridge (or any custom implementation). *this for chaining. sink Input parameter. Return value.
+- Details: With Tensor Core Sink. The sink is installed when build() constructs the toolbox. Passing nullptr keeps the default in-memory sink. sink A TensorCoreStorageBridge (or any custom implementation). *this for chaining. sink Input parameter. Return value.
 
 #### `ToolboxBuilder & withTensorDecompositionBackend(std::shared_ptr< ingestion::ITensorDecompositionBackend > backend)`
-- Source: `include/toolbox/toolbox_builder.h`:295
-- Brief: Inject a real ITensorDecompositionBackend for TT-core production.
+- Source: `include/toolbox/toolbox_builder.h`:303
+- Brief: Configure the builtin.chunk_tt_decompose dependency.
 - Parameters:
   - `backend` (std::shared_ptr< ingestion::ITensorDecompositionBackend >): Input parameter.
 - Return: *this for chaining.
-- Details: With Tensor Decomposition Backend. Re-registers the builtin.chunk_tt_decompose step with the supplied backend, replacing the default NullTensorDecompositionBackend. Pass nullptr to restore the no-op fallback. backend A TensorIngestionBridge (or any custom implementation). *this for chaining. backend Input parameter. Return value.
+- Details: With Tensor Decomposition Backend. The backend is installed when build() constructs the toolbox. Passing nullptr keeps the default unavailable backend. backend A TensorIngestionBridge (or any custom implementation). *this for chaining. backend Input parameter. Return value.
 
 #### `ToolboxBuilder & withTextBackend(std::shared_ptr< ingestion::ITextGenerationBackend > backend)`
 - Source: `include/toolbox/toolbox_builder.h`:173

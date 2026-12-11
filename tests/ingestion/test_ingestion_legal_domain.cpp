@@ -46,6 +46,8 @@
 #include "index/graph_index.h"
 #include "index/vector_index.h"
 #include "index/secondary_index.h"
+#include "index/detail/vector_ownership_schema.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 
 #include <filesystem>
@@ -158,7 +160,7 @@ TEST(LegalDomainTests, DS05_SinkBundleWriteAllRoutesToAdapter) {
     bundle.doc = adapter;
 
     const auto es = makeEntitySet("bundle-file");
-    auto r = bundle.writeAll(es, "bundle-col");
+    auto r = bundle.writeAll(es, {"tenant-test", "bundle-col"});
     ASSERT_TRUE(r.has_value()) << r.error().message();
     EXPECT_EQ(adapter->documentCount(), 1u);
 }
@@ -204,13 +206,282 @@ TEST(LegalDomainTests, VS01_VectorIndexSinkAdapterPersistsVectors) {
 
     auto es = makeEntitySet("vector-file");
     es.chunks.front().embedding = {0.1f};
-    auto result = adapter.writeVectors(es.chunks);
+    es.chunks.front().metadata["tenant_id"] = "untrusted-metadata-tenant";
+    es.chunks.front().metadata["collection"] = "untrusted-metadata-collection";
+    const VectorWriteContext context{"tenant-authoritative", "collection-authoritative"};
+    auto result = adapter.writeVectors(es.chunks, context);
     ASSERT_TRUE(result.has_value()) << result.error().message();
 
     EXPECT_EQ(adapter.vectorCount(), 1u);
     ASSERT_NE(adapter.findByChunkId(es.chunks.front().chunk_id), nullptr);
     EXPECT_EQ(adapter.findByChunkId(es.chunks.front().chunk_id)->source_file_id,
               es.chunks.front().source_file_id);
+
+    const auto stored = db->get(KeySchema::makeVectorKey(
+        "ingestion_chunks", es.chunks.front().chunk_id));
+    ASSERT_TRUE(stored);
+    const auto entity = themis::BaseEntity::deserialize(
+        es.chunks.front().chunk_id, *stored);
+    EXPECT_EQ(entity.extractVector("embedding"), es.chunks.front().embedding);
+    const auto encoded = entity.getFieldAsString("vector_ownership");
+    ASSERT_TRUE(encoded);
+    const auto owner = themis::index::detail::decodeVectorOwnership(*encoded);
+    ASSERT_TRUE(owner);
+    EXPECT_EQ(owner.value->tenant_id, context.tenant_id);
+    EXPECT_EQ(owner.value->collection, context.collection);
+    EXPECT_EQ(owner.value->logical_pk, es.chunks.front().chunk_id);
+
+    db->close();
+    std::error_code ec = {};
+    fs::remove_all(db_path, ec);
+    EXPECT_FALSE(ec) << ec.message();
+}
+
+TEST(LegalDomainTests, VectorSinkRejectsMissingOwnerBeforeAnyWrite) {
+    const auto db_path = makeTempDbPath("vector-sink-missing-owner");
+    RocksDBWrapper::Config cfg;
+    cfg.db_path = db_path;
+    cfg.enable_blobdb = false;
+    auto db = std::make_shared<RocksDBWrapper>(cfg);
+    ASSERT_TRUE(db->open());
+
+    auto vector_index = std::make_shared<VectorIndexManager>(*db);
+    auto source_index = std::make_shared<SecondaryIndexManager>(*db);
+    VectorIndexSinkAdapter adapter(vector_index, source_index, "ingestion_chunks", 1);
+    auto es = makeEntitySet("missing-owner-file");
+    es.chunks.front().embedding = {0.1f};
+
+    const auto result = adapter.writeVectors(es.chunks, {});
+    EXPECT_FALSE(result);
+    EXPECT_FALSE(db->get(KeySchema::makeRelationalKey(
+        "ingestion_sources", es.chunks.front().chunk_id)));
+    EXPECT_FALSE(db->get(KeySchema::makeVectorKey(
+        "ingestion_chunks", es.chunks.front().chunk_id)));
+    EXPECT_TRUE(vector_index->getObjectName().empty());
+
+    db->close();
+    std::error_code ec = {};
+    fs::remove_all(db_path, ec);
+    EXPECT_FALSE(ec) << ec.message();
+}
+
+TEST(LegalDomainTests, SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrite) {
+    const auto db_path = makeTempDbPath("vector-sink-distinct-collection-owner");
+    RocksDBWrapper::Config cfg;
+    cfg.db_path = db_path;
+    cfg.enable_blobdb = false;
+    auto db = std::make_shared<RocksDBWrapper>(cfg);
+    ASSERT_TRUE(db->open());
+
+    auto vector_index = std::make_shared<VectorIndexManager>(*db);
+    auto source_index = std::make_shared<SecondaryIndexManager>(*db);
+    VectorIndexSinkAdapter adapter(vector_index, source_index, "ingestion_chunks", 1);
+    auto es = makeEntitySet("same-logical-pk");
+    es.chunks.front().embedding = {0.1f};
+
+    ASSERT_TRUE(adapter.writeVectors(es.chunks, {"tenant-a", "collection-a"}));
+    const auto key = KeySchema::makeVectorKey(
+        "ingestion_chunks", es.chunks.front().chunk_id);
+    const auto first_stored = db->getWithStatus(key);
+    ASSERT_TRUE(first_stored);
+    ASSERT_TRUE(first_stored.value());
+    const auto first_entity = themis::BaseEntity::deserialize(
+        es.chunks.front().chunk_id, *first_stored.value());
+    const auto first_owner = first_entity.getFieldAsString("vector_ownership");
+    ASSERT_TRUE(first_owner);
+    const auto source_key = KeySchema::makeRelationalKey(
+        "ingestion_sources", es.chunks.front().chunk_id);
+    const auto original_source_bytes = db->getWithStatus(source_key);
+    ASSERT_TRUE(original_source_bytes);
+    ASSERT_TRUE(original_source_bytes.value());
+
+    auto other_owner_record = es.chunks.front();
+    other_owner_record.embedding = {0.9f};
+    other_owner_record.source_file_id = "other-owner-source";
+    other_owner_record.text_snippet = "must not replace the original source";
+    const auto rejected = adapter.writeVectors(
+        {other_owner_record}, {"tenant-a", "collection-b"});
+    ASSERT_FALSE(rejected);
+    EXPECT_NE(rejected.error().message().find("ownership guard"),
+              std::string::npos);
+
+    const auto retained_vector_bytes = db->getWithStatus(key);
+    ASSERT_TRUE(retained_vector_bytes);
+    ASSERT_TRUE(retained_vector_bytes.value());
+    const auto retained_vector = themis::BaseEntity::deserialize(
+        es.chunks.front().chunk_id, *retained_vector_bytes.value());
+    EXPECT_EQ(retained_vector.extractVector("embedding"),
+              es.chunks.front().embedding);
+    EXPECT_EQ(retained_vector.getFieldAsString("vector_ownership"), first_owner);
+    const auto retained_source_bytes = db->getWithStatus(source_key);
+    ASSERT_TRUE(retained_source_bytes);
+    ASSERT_TRUE(retained_source_bytes.value());
+    EXPECT_EQ(*retained_source_bytes.value(), *original_source_bytes.value());
+    const auto retained_source = themis::BaseEntity::deserialize(
+        es.chunks.front().chunk_id, *retained_source_bytes.value());
+    EXPECT_EQ(retained_source.getFieldAsString("source_file_id"),
+              es.chunks.front().source_file_id);
+    EXPECT_EQ(retained_source.getFieldAsString("content"),
+              es.chunks.front().text_snippet);
+
+    auto same_owner_record = es.chunks.front();
+    same_owner_record.embedding = {0.4f};
+    same_owner_record.source_file_id = "same-owner-updated-source";
+    same_owner_record.text_snippet = "same owner update";
+    ASSERT_TRUE(adapter.writeVectors(
+        {same_owner_record}, {"tenant-a", "collection-a"}));
+    const auto updated_vector_bytes = db->getWithStatus(key);
+    ASSERT_TRUE(updated_vector_bytes);
+    ASSERT_TRUE(updated_vector_bytes.value());
+    const auto updated_vector = themis::BaseEntity::deserialize(
+        es.chunks.front().chunk_id, *updated_vector_bytes.value());
+    EXPECT_EQ(updated_vector.extractVector("embedding"),
+              same_owner_record.embedding);
+    EXPECT_EQ(updated_vector.getFieldAsString("vector_ownership"), first_owner);
+    const auto updated_source_bytes = db->getWithStatus(source_key);
+    ASSERT_TRUE(updated_source_bytes);
+    ASSERT_TRUE(updated_source_bytes.value());
+    const auto updated_source = themis::BaseEntity::deserialize(
+        es.chunks.front().chunk_id, *updated_source_bytes.value());
+    EXPECT_EQ(updated_source.getFieldAsString("source_file_id"),
+              same_owner_record.source_file_id);
+    EXPECT_EQ(updated_source.getFieldAsString("content"),
+              same_owner_record.text_snippet);
+
+    auto fresh_owner_record = same_owner_record;
+    fresh_owner_record.chunk_id = "fresh-primary-key";
+    fresh_owner_record.embedding = {0.7f};
+    fresh_owner_record.source_file_id = "collection-b-source";
+    ASSERT_TRUE(adapter.writeVectors(
+        {fresh_owner_record}, {"tenant-a", "collection-b"}));
+    const auto fresh_vector = db->getWithStatus(KeySchema::makeVectorKey(
+        "ingestion_chunks", fresh_owner_record.chunk_id));
+    ASSERT_TRUE(fresh_vector);
+    ASSERT_TRUE(fresh_vector.value());
+    const auto fresh_entity = themis::BaseEntity::deserialize(
+        fresh_owner_record.chunk_id, *fresh_vector.value());
+    EXPECT_EQ(fresh_entity.extractVector("embedding"),
+              fresh_owner_record.embedding);
+    const auto fresh_owner = fresh_entity.getFieldAsString("vector_ownership");
+    ASSERT_TRUE(fresh_owner);
+    const auto decoded_fresh_owner =
+        themis::index::detail::decodeVectorOwnership(*fresh_owner);
+    ASSERT_TRUE(decoded_fresh_owner);
+    EXPECT_EQ(decoded_fresh_owner.value->collection, "collection-b");
+
+    db->close();
+    std::error_code ec = {};
+    fs::remove_all(db_path, ec);
+    EXPECT_FALSE(ec) << ec.message();
+}
+
+TEST(LegalDomainTests, OwnedVectorManagerRejectsLegacyAdoptionAndOwnershipDowngrade) {
+    const auto db_path = makeTempDbPath("vector-owner-legacy-and-downgrade");
+    RocksDBWrapper::Config cfg;
+    cfg.db_path = db_path;
+    cfg.enable_blobdb = false;
+    auto db = std::make_shared<RocksDBWrapper>(cfg);
+    ASSERT_TRUE(db->open());
+
+    constexpr std::string_view object_name = "owned_vectors";
+    constexpr std::string_view pk = "legacy-pk";
+    constexpr std::string_view owned_pk = "owned-pk";
+    auto manager = std::make_shared<VectorIndexManager>(*db);
+    ASSERT_TRUE(manager->init(object_name, 1).ok);
+
+    const auto legacy = themis::BaseEntity::fromFields(std::string(pk), {
+        {"embedding", std::vector<float>{0.2f}},
+        {"description", std::string("legacy value")}
+    });
+    ASSERT_TRUE(manager->addEntity(legacy).ok);
+    const auto legacy_key = KeySchema::makeVectorKey(object_name, pk);
+    const auto legacy_before = db->getWithStatus(legacy_key);
+    ASSERT_TRUE(legacy_before);
+    ASSERT_TRUE(legacy_before.value());
+
+    auto adoption = themis::BaseEntity::fromFields(std::string(pk), {
+        {"embedding", std::vector<float>{0.8f}},
+        {"vector_ownership",
+         *themis::index::detail::encodeVectorOwnership({
+             themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
+             "tenant-a", "collection-a", std::string(pk)})}
+    });
+    const auto adoption_status = manager->addEntity(adoption);
+    EXPECT_FALSE(adoption_status.ok);
+    EXPECT_NE(adoption_status.message.find("ownership guard"), std::string::npos);
+    const auto legacy_after = db->getWithStatus(legacy_key);
+    ASSERT_TRUE(legacy_after);
+    EXPECT_EQ(legacy_after.value(), legacy_before.value());
+
+    const auto owned = themis::BaseEntity::fromFields(std::string(owned_pk), {
+        {"embedding", std::vector<float>{0.3f}},
+        {"vector_ownership",
+         *themis::index::detail::encodeVectorOwnership({
+             themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
+             "tenant-a", "collection-a", std::string(owned_pk)})},
+        {"description", std::string("owned value")}
+    });
+    ASSERT_TRUE(manager->addEntity(owned).ok);
+    const auto owned_key = KeySchema::makeVectorKey(object_name, owned_pk);
+    const auto owned_before = db->getWithStatus(owned_key);
+    ASSERT_TRUE(owned_before);
+    ASSERT_TRUE(owned_before.value());
+
+    const auto unowned_add = themis::BaseEntity::fromFields(std::string(owned_pk), {
+        {"embedding", std::vector<float>{0.9f}},
+        {"description", std::string("downgrade attempt")}
+    });
+    const auto add_status = manager->addEntity(unowned_add);
+    EXPECT_FALSE(add_status.ok);
+    const auto update_status = manager->updateEntity(unowned_add);
+    EXPECT_FALSE(update_status.ok);
+    const auto owned_after = db->getWithStatus(owned_key);
+    ASSERT_TRUE(owned_after);
+    EXPECT_EQ(owned_after.value(), owned_before.value());
+
+    const auto different_owner = themis::index::detail::encodeVectorOwnership({
+        themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
+        "tenant-a", "collection-b", std::string(owned_pk)});
+    ASSERT_TRUE(different_owner);
+    const auto changed_owner = themis::BaseEntity::fromFields(
+        std::string(owned_pk), {
+            {"embedding", std::vector<float>{0.7f}},
+            {"vector_ownership", *different_owner}
+        });
+    const auto batch_status = manager->addBatch({changed_owner});
+    EXPECT_FALSE(batch_status.ok);
+    EXPECT_NE(batch_status.message.find("ownership guard"), std::string::npos);
+    const auto downgrade_batch_status = manager->updateBatch({unowned_add});
+    EXPECT_FALSE(downgrade_batch_status.ok);
+    EXPECT_NE(downgrade_batch_status.message.find("ownership guard"),
+              std::string::npos);
+    const auto after_batch_rejections = db->getWithStatus(owned_key);
+    ASSERT_TRUE(after_batch_rejections);
+    EXPECT_EQ(after_batch_rejections.value(), owned_before.value());
+    EXPECT_EQ(manager->getVectorByPk(owned_pk),
+              (std::vector<float>{0.3f}));
+
+    constexpr std::string_view corrupt_pk = "corrupt-pk";
+    const auto corrupt_entity = themis::BaseEntity::fromFields(
+        std::string(corrupt_pk), {
+            {"embedding", std::vector<float>{0.5f}},
+            {"vector_ownership", std::string("TVOWN\0\2", 7)}
+        });
+    const auto corrupt_key = KeySchema::makeVectorKey(object_name, corrupt_pk);
+    ASSERT_TRUE(db->put(corrupt_key, corrupt_entity.serialize()));
+    const auto corrupt_before = db->getWithStatus(corrupt_key);
+    ASSERT_TRUE(corrupt_before);
+    ASSERT_TRUE(corrupt_before.value());
+    const auto corrupt_update = themis::BaseEntity::fromFields(
+        std::string(corrupt_pk), {
+            {"embedding", std::vector<float>{0.6f}}
+        });
+    const auto corrupt_status = manager->addEntity(corrupt_update);
+    EXPECT_FALSE(corrupt_status.ok);
+    EXPECT_NE(corrupt_status.message.find("ownership guard"), std::string::npos);
+    const auto corrupt_after = db->getWithStatus(corrupt_key);
+    ASSERT_TRUE(corrupt_after);
+    EXPECT_EQ(corrupt_after.value(), corrupt_before.value());
 
     db->close();
     std::error_code ec = {};

@@ -45,6 +45,7 @@
 #include "document/document_store.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
+#include "index/secondary_index.h"
 #include "storage/rocksdb_wrapper.h"
 
 #include <filesystem>
@@ -157,7 +158,7 @@ TEST(LegalDomainTests, DS05_SinkBundleWriteAllRoutesToAdapter) {
     bundle.doc = adapter;
 
     const auto es = makeEntitySet("bundle-file");
-    auto r = bundle.writeAll(es, "bundle-col");
+    auto r = bundle.writeAll(es, {"tenant-test", "bundle-col"});
     ASSERT_TRUE(r.has_value()) << r.error().message();
     EXPECT_EQ(adapter->documentCount(), 1u);
 }
@@ -198,11 +199,12 @@ TEST(LegalDomainTests, VS01_VectorIndexSinkAdapterPersistsVectors) {
     ASSERT_TRUE(db->open());
 
     auto vector_index = std::make_shared<VectorIndexManager>(*db);
-    VectorIndexSinkAdapter adapter(vector_index, "ingestion_chunks", 1);
+    auto source_index = std::make_shared<SecondaryIndexManager>(*db);
+    VectorIndexSinkAdapter adapter(vector_index, source_index, "ingestion_chunks", 1);
 
     auto es = makeEntitySet("vector-file");
     es.chunks.front().embedding = {0.1f};
-    auto result = adapter.writeVectors(es.chunks);
+    auto result = adapter.writeVectors(es.chunks, {"tenant-test", "target-collection"});
     ASSERT_TRUE(result.has_value()) << result.error().message();
 
     EXPECT_EQ(adapter.vectorCount(), 1u);

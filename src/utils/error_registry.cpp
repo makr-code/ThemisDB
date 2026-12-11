@@ -553,6 +553,17 @@ void ErrorRegistry::registerDefaultErrors() {
     });
 
     registerError({
+        ErrorCode::ERR_LLM_SKILL_SCAN_LIMIT,
+        "LLM",
+        "Error",
+        "Agent Skill discovery exceeded its configured scan budget",
+        "A refresh examined too many directory entries or read too many aggregate manifest bytes.",
+        "Reduce the number or size of packages, or raise the explicit SkillRegistry scan budget after review.",
+        {"/src/llm/FUTURE_ENHANCEMENTS.md"},
+        {"llm", "skill", "discovery", "scan", "limit"}
+    });
+
+    registerError({
         ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
         "LLM",
         "Critical",

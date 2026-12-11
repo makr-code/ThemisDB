@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -71,6 +71,28 @@ System dependencies were reused and Make reported clock-skew warnings on the
 Windows-mounted build directory. This is not a clean product build or broader
 Linux/platform qualification.
 
+On 2026-12-11, a fresh Ubuntu/WSL2 Debug modular build under
+`/mnt/f/ThemisDB/build-agent-skills-llm-integration` completed the
+`module_llm_test_skill_registry_focused` target with pinned `llama.cpp`
+commit `5795cac5b0002c70e177dab685a0c979b82074c9`. The registered
+`test_skill_registry_LlmFocusedTests` CTest passed, as did the separate
+`registry_AgentSkillsFocusedTests`; the combined focused run passed 2/2
+tests. This closes the earlier post-correction rerun gap, but it is not
+evidence for a clean full-product build, production host activation, the
+separate orchestrator/graph targets, or release qualification.
+
+On 2026-12-11, the per-refresh entry and aggregate manifest-byte limits and
+their boundary regressions were added. The Windows/MSVC Debug
+`module_agent_skills_registry_focused` target compiled successfully. CMake
+Tools listed only an unrelated test and rejected two direct requests for
+`registry_AgentSkillsFocusedTests` before test execution, although the test is
+registered in the generated CTest file; no test pass is claimed for this
+change. The attempted `module_llm_test_skill_registry_focused` build compiled
+the updated `src/utils/error_registry.cpp` object, then stopped at link with
+LNK1104 because `bin/themis_base.dll` could not be opened. CMake diagnostics
+reported no source diagnostics; the LLM test and installed-package consumer
+remain unverified for this change.
+
 The standalone development install now exports a relocatable
 `ThemisAgentSkills::themis_agent_skills` CMake target with dependency
 discovery. The host still supplies the error-registry implementation, and
@@ -137,33 +159,47 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 
 ### SKILL-FUNC-02 — Bounded discovery and read cost
 
-- [ ] **Status / owner / scope:** open; Agent Skills core/performance maintainer.
+- [~] **Status / owner / scope:** partial; Agent Skills core/performance maintainer.
   Files: `include/agent_skills/skill_registry.h`,
   `src/agent_skills/skill_registry.cpp`,
   `tests/agent_skills/test_skill_registry.cpp`.
 - **Source evidence / observed:** [read helpers](skill_registry.cpp) lines
-  131–240, [refresh/list](skill_registry.cpp) lines 468–597. Defaults are
+  162–208, [refresh/list](skill_registry.cpp) lines 436–612. Defaults are
   16 KiB/1 MiB/1 MiB frontmatter/body/resource; discovery reads the whole
-  manifest under the combined limit and can accept a body that load rejects
-  under its separate limit. Whole-file reads use
-  4,096-byte chunks, checking before append, not before physical consumption.
-  `{roots:[R]}` has no entry-count/aggregate-byte/deadline bound; list copies
-  and sorts every descriptor. Old/candidate snapshots and read copies coexist.
+  manifest under the combined limit and now also enforces the separate
+  instruction-body limit before publishing a descriptor. Refresh now also
+  defaults to 4,096 immediate entries and 64 MiB of aggregate manifest bytes
+  across all roots; both limits are configurable. Every immediate child entry,
+  including non-directories, consumes the entry budget. Each whole manifest is
+  read once, under both the per-manifest combined limit and remaining aggregate
+  allowance, and the same bytes provide metadata and the revision digest.
+  Exceeding either scan budget fails the refresh without replacing the prior
+  snapshot. Whole-file reads use chunks up to 4,096 bytes and cap each request
+  at the remaining allowance plus a one-byte overflow sentinel. Thus a file
+  that grows after its size preflight can add at most one consumed byte per
+  manifest read; instrumented read accounting is still needed to verify
+  physical bytes. There is no deadline or configured-root-count limit; list
+  copies and sorts every descriptor, and old/candidate snapshots coexist.
 - **Target / decision:** Refine the existing 1,000-package performance task:
   distinguish accepted-content, logical-read and physical-read budgets.
-  Choose count/aggregate scan and simultaneous-read/refresh bounds with host
-  ownership before promising bounded total work. Zero instruction-body I/O
-  is a proposal, not current behavior; use direct helpers, not an I/O facade.
+  The entry and aggregate manifest defaults are now explicit starting
+  ceilings, not calibrated timing or release guarantees. Choose any
+  simultaneous-read/refresh bound with host ownership before promising
+  bounded total work. Zero instruction-body I/O is a proposal, not current
+  behavior; use direct helpers, not an I/O facade.
 - **Validation / acceptance:** The focused suite exercises limit−1, limit and
   limit+1 for frontmatter, combined manifest, instructions and resources,
-  overflow rejection during refresh even with an empty root, and 1,000
-  generated packages. If caps are approved,
-  cap+1 must return the documented error and preserve old metadata, not
-  truncate silently. Use the same focused CTest command as SKILL-FUNC-01.
+  overflow rejection during refresh even with an empty root, exactly-at-limit
+  and cap+1 entry/aggregate budgets across roots, failed-refresh snapshot
+  retention, and 1,000 generated packages. Cap+1 returns
+  `ERR_LLM_SKILL_SCAN_LIMIT`; results are never silently truncated. Use the
+  same focused CTest command as SKILL-FUNC-01.
   Separately record discovery/list/load time, bytes and peak memory with
   environment and fixture sizes; no latency threshold or result is invented.
   Instrumented read accounting must distinguish read-ahead from returned
-  bytes; timing alone cannot prove zero body I/O.
+  bytes; timing alone cannot prove zero body I/O. The 1,000-package fixture
+  remains below both defaults; this is functional coverage, not performance
+  evidence.
 
 ### SKILL-FUNC-03 — Snapshot lifetime and trusted-root replacement
 
@@ -172,9 +208,9 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   `src/agent_skills/skill_registry.cpp`,
   `tests/agent_skills/test_skill_registry.cpp`.
 - **Source evidence / observed:** [publication](skill_registry.cpp) lines
-  463–575 retains the previous snapshot on failure; readers hold shared
+  436–592 retains the previous snapshot on failure; readers hold shared
   snapshots outside the lock. Concurrent refreshes publish on completion,
-  not invocation order. [Path checks](skill_registry.cpp) lines 379–446
+  not invocation order. [Path checks](skill_registry.cpp) lines 348–407
   precede open; root/package/parent replacement is not atomic. The existing
   [concurrency fixture](../../tests/agent_skills/test_skill_registry.cpp)
   lines 163–209 does not mutate selected file bytes.

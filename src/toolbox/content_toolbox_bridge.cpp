@@ -178,24 +178,24 @@ void ContentToolboxBridge::recordLatency(uint64_t latency_ms) noexcept {
  * @param[in] data Input parameter.
  * @param[in] filename Input parameter.
  * @param[in] mime_type Input parameter.
- * @param[in] collection Input parameter.
+ * @param[in] context Trusted tenant and explicit target collection.
  * @param[in] user_context Input parameter.
  * @return Return value.
  */
 ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
     std::span<const std::byte> data,
     const std::string& filename,
+    const ingestion::VectorWriteContext& context,
     const std::string& mime_type,
-    const std::string& collection,
     const std::string& user_context)
 {
     OperationLatencyGuard latency_guard(
         [this](uint64_t latency_ms) { recordLatency(latency_ms); });
     BridgeResult out;
 
-    if (collection.empty()) {
+    if (!ingestion::isValidVectorWriteContext(context)) {
         out.degraded = true;
-        out.error = "ingest: collection must not be empty";
+        out.error = "ingest: ownership context is missing or invalid";
         impl_->bridge_failures_total_.fetch_add(1);
         return out;
     }
@@ -344,7 +344,7 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
     } else if (out.vectors.empty()) {
         out.vector_write = StageState::kNoData;
     } else {
-        auto res = impl_->vector_writer_->writeVectors(out.vectors);
+        auto res = impl_->vector_writer_->writeVectors(out.vectors, context);
         if (!res) {
             impl_->vector_write_failures_total_.fetch_add(1);
             out.vector_write = StageState::kFailed;
@@ -374,21 +374,21 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::ingest(
 /**
  * @brief Enrich Existing.
  * @param[in] content_id Identifier of the content.
- * @param[in] collection Input parameter.
+ * @param[in] context Trusted tenant and explicit target collection.
  * @return Return value.
  */
 ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
     const std::string& content_id,
-    const std::string& collection)
+    const ingestion::VectorWriteContext& context)
 {
     OperationLatencyGuard latency_guard(
         [this](uint64_t latency_ms) { recordLatency(latency_ms); });
     BridgeResult out;
     out.content_id = content_id;
 
-    if (collection.empty()) {
+    if (!ingestion::isValidVectorWriteContext(context)) {
         out.degraded = true;
-        out.error = "enrichExisting: collection must not be empty";
+        out.error = "enrichExisting: ownership context is missing or invalid";
         impl_->bridge_failures_total_.fetch_add(1);
         return out;
     }
@@ -519,7 +519,7 @@ ContentToolboxBridge::BridgeResult ContentToolboxBridge::enrichExisting(
     } else if (out.vectors.empty()) {
         out.vector_write = StageState::kNoData;
     } else {
-        auto res = impl_->vector_writer_->writeVectors(out.vectors);
+        auto res = impl_->vector_writer_->writeVectors(out.vectors, context);
         if (!res) {
             impl_->vector_write_failures_total_.fetch_add(1);
             out.vector_write = StageState::kFailed;

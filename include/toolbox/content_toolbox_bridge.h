@@ -79,7 +79,8 @@ namespace toolbox {
  *     vector_writer      // optional — writes embeddings to vector index
  * );
  *
- * auto result = bridge->ingest(raw_bytes, meta, "legal-docs");
+ * auto result = bridge->ingest(
+ *     raw_bytes, meta, ingestion::VectorWriteContext{"tenant-from-auth-context", "legal-docs"});
  * if (!result.ok) { LOG_ERROR("ingest failed: {}", result.error); }
  * if (result.degraded) { LOG_WARN("ingest incomplete: {}", result.error); }
  * @endcode
@@ -178,9 +179,9 @@ public:
      *                     archive member naming), e.g. "report.pdf".
      * @param mime_type    Optional MIME type override.  When empty, ContentManager
      *                     auto-detects via magic bytes + extension.
-     * @param collection   Required non-empty compatibility argument. The
-     *                     current bridge does not forward it to a document
-     *                     writer because none is owned by this class.
+     * @param context      Trusted operation tenant and explicit target
+     *                     collection. Persistent vector writes require both;
+     *                     neither is inferred from content or user_context.
      * @param user_context User context string forwarded to ContentManager for
      *                     per-user encryption and access control.
      * @return Result containing explicit extraction and per-sink states. A
@@ -193,8 +194,8 @@ public:
     BridgeResult ingest(
         std::span<const std::byte> data,
         const std::string& filename,
+        const ingestion::VectorWriteContext& context,
         const std::string& mime_type    = "",
-        const std::string& collection   = "default",
         const std::string& user_context = ""
     );
 
@@ -208,8 +209,8 @@ public:
      *
      * @param content_id    ID previously returned by `ingest()` or an earlier
      *                      `ContentManager::ingestRawBlob()` call.
-     * @param collection    Required non-empty compatibility argument. It is
-     *                      not forwarded by the current bridge.
+     * @param context       Trusted tenant and explicit target collection for
+     *                      re-enrichment; neither value is inferred.
      * @return BridgeResult with explicit partial/degraded state and per-sink
      *         outcomes. Repeated calls may repeat upserts.
      *         `content_id` in the result is set to the input @p content_id.
@@ -218,7 +219,7 @@ public:
      */
     BridgeResult enrichExisting(
         const std::string& content_id,
-        const std::string& collection = "default"
+        const ingestion::VectorWriteContext& context
     );
 
     // ─────────────────────────────────────────────────────────────────────────

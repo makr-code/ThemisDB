@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -35,16 +35,53 @@ Related issues: #7093, #7167
   are described in [architecture](ARCHITECTURE.md) and [roadmap](ROADMAP.md).
 - GraphQL and other protocol APIs are defined in their matching `include/api/` headers; confirm the declaration before relying on behavior not listed here.
 
-## gRPC search cancellation
+## gRPC query/search authorization and cancellation
 
-- `VectorSearch`, `FilteredVectorSearch`, and `HybridSearch` map the gRPC
-  deadline to the query request context and poll `ServerContext::IsCancelled()`
-  without creating a watcher thread.
-- These RPCs use the cancellation-aware `IVectorIndex::search` overload.
-  Existing implementations use its checkpoint-only default (before/after the
-  legacy synchronous call); in-flight interruption requires an implementation
-  that polls the request context. An observed stop returns gRPC `CANCELLED` or
-  `DEADLINE_EXCEEDED`, with no partial hit list returned.
+- `main_server` injects its query-engine adapter and passes the server-owned
+  `PolicyEngine` plus configured entity tenant into the gRPC service. The
+  borrowed policy engine remains owned by `HttpServer` and must outlive the
+  service.
+- `FullTextSearch`, `VectorSearch`, `FilteredVectorSearch`, `HybridSearch`,
+  `ExecuteAQL`, and `StreamAQL` require exactly one verified bearer credential
+  with `data:read`. Missing middleware or missing, duplicate, or invalid
+  credentials fail with `UNAUTHENTICATED`; insufficient scope fails with
+  `PERMISSION_DENIED`; validator outages fail closed with `UNAVAILABLE`. After
+  scope verification, each collection-bearing operation requires an exact
+  `PolicyEngine::authorizeTenantCollection(principal, configured_tenant,
+  collection, "read")` grant. The verified token tenant must equal the
+  server-configured entity tenant; caller-supplied tenant metadata is ignored.
+  Missing policy/tenant configuration and tenant mismatch fail closed before
+  provider execution.
+- `ExecuteAQL` and `StreamAQL` currently accept only one static
+  `FOR <var> IN <collection> RETURN <var>` read form. Nested/subquery, graph,
+  CTE, mutation, dynamic/bind collection, and other query forms are rejected
+  before engine execution; this narrow gRPC parser is not a general AQL
+  authorization solution. `FullTextSearch` and sparse-only `HybridSearch`
+  authorize their server-built query's exact requested collection.
+- `VectorSearch` and `FilteredVectorSearch` require the exact collection grant
+  but return `UNIMPLEMENTED` before touching the vector index: the wired
+  `IVectorIndex` adapter searches an unscoped global index and exposes no
+  collection-bounded candidate operation. A separate manager-bound
+  `VectorIndexManager::initScoped()` core now provides length-prefixed `v2:vec:`
+  keys and per-manager candidate isolation, but `main_server` does not resolve
+  or inject it for RPC requests. The current adapter's persisted namespace
+  remains configured vector index name plus caller-supplied primary key. The
+  normal ingestion vector adapter requires explicit tenant/target-collection
+  context and stores TVOWN with that entity, but other writers/readers,
+  cross-manager coordination, migration, generation and backup/restore are not
+  covered by the scoped core. Vector and dense-hybrid RPCs therefore remain
+  fail-closed.
+  Sparse-only hybrid search may execute its generated collection-bound AQL
+  query only when an AQL engine is wired; otherwise it returns `UNIMPLEMENTED`
+  even if a vector provider is present. Do not infer collection isolation from
+  post-filtering, key naming, or storage document fetches.
+- The process-level test starts `themis_server`, verifies anonymous denial for
+  all six RPCs, performs authenticated `ExecuteAQL` and `StreamAQL` reads with
+  an exact grant, exercises listener-backed `FullTextSearch` and sparse-only
+  `HybridSearch`, and verifies ungranted collection reads are denied.
+  Provider-present collection-scoped vector retrieval remains unavailable;
+  TLS/mTLS, certificate mapping, tenant-isolated storage, and listener
+  deadline/cancellation coverage are not established by this test.
 - `FullTextSearch` and the sparse AQL stage of `HybridSearch` call
   `IQueryEngine::execute(query, bind_vars_json, RequestContext, StopReason&)`.
   The default implementation is checkpoint-only (check before/after the legacy
@@ -52,7 +89,8 @@ Related issues: #7093, #7167
   do not override it cannot be interrupted mid-call. Cooperative in-flight
   cancellation requires an override that polls `RequestContext::shouldStop()`.
   Any observed stop returns `CANCELLED`/`DEADLINE_EXCEEDED`, `success=false`
-  and no hits; for `HybridSearch`, hits from the dense stage are cleared too.
+  and no hits. This cancellation behavior applies to sparse-only
+  `HybridSearch`; dense hybrid and vector stages do not enter the global index.
 - Unary `ExecuteAQL` and server-streaming `StreamAQL` build a request context
   from the gRPC `ServerContext` (polled synchronously, no worker thread) and call
   the same context-aware `IQueryEngine::execute`. Order: transaction/empty-query/
@@ -66,22 +104,38 @@ Related issues: #7093, #7167
   checkpoint-only: a running call is not interrupted, only its result is
   discarded when a stop is observed afterwards. Bind variables are still not
   forwarded (`"{}"`), as before.
-- HTTP search routes and other gRPC search methods do not yet bind a request
-  context; see the QRY-07 status in `src/search/ROADMAP.md`.
+- HTTP search routes do not yet bind this gRPC request context; see the QRY-07
+  status in `src/search/ROADMAP.md`.
 
-## gRPC search document resolution
+## gRPC collection-bounded search availability
 
-- `VectorSearch`, `FilteredVectorSearch`, and the document-fetching stages of
-  `HybridSearch` distinguish an absent document from a failed storage read.
-  With `fetch_docs=true`, a genuinely missing document keeps its search hit and
-  leaves its document field unset. A storage read error or corrupt serialized
-  entity returns a non-OK `INTERNAL` status, `success=false`, and no hits.
-- Attribute-based `FilteredVectorSearch` continues to exclude a genuinely
-  missing document because it cannot satisfy the filter; a storage or entity
-  deserialization failure instead fails the RPC with `INTERNAL` and no hits.
-- This behavior does not reconcile the gRPC direct-key and entity keyspaces
-  with HTTP or transactional document paths; that remains owner-agreement work
-  in the [roadmap](ROADMAP.md#in-progress).
+The vector and filtered-vector RPCs do not currently run candidate search or
+document resolution. Their previous post-search fetch behavior is not a
+collection-isolation boundary and is not an available contract. The
+manager-bound scoped index core exists, but it is not connected to the gRPC
+provider. Re-enable these paths only after host-side scope resolution, every
+writer/reader lifecycle, migration, generation recovery, and backend candidate
+isolation are verified; see
+[`SVR-GRPC-AQL-01`](../server/ROADMAP.md#in-progress).
+
+The index now contains a strict version-1 ownership value codec at
+`src/index/detail/vector_ownership_schema.h`. It encodes the exact
+`(tenant_id, collection, logical_pk)` tuple as `TVOWN`, a big-endian schema
+version, and length-prefixed components; missing, malformed, and unsupported
+versions are rejected by the codec. The production `VectorIndexSinkAdapter`
+now stores this value in `vector_ownership` with the vector entity using an
+explicit operation context; focused RocksDB ingestion tests exercise storage
+decode. Separately, `VectorIndexManager` add/update and manager-owned batch
+writes compare incoming ownership with stored or pending ownership for the
+same key, rejecting malformed metadata, owner changes, ownership removal and
+adoption of a previously unowned record. This is a per-manager write guard:
+it does not authenticate a first owner, coordinate concurrent managers or raw
+writers, require ownership on an unowned first insert, or scope reads, restore,
+rebuild, delete, cache or ANN candidate generation. Existing records are not
+classified or migrated. Existing vector RPC behavior remains `UNIMPLEMENTED`
+before provider execution, and dense hybrid search remains unavailable. The
+separate `initScoped()` index core provides an exact-prefix snapshot-rebuild
+path, but does not satisfy the host integration or full lifecycle gates.
 
 ## Transactional gRPC `BatchWrite`
 

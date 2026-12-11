@@ -193,7 +193,8 @@ TEST(IngestionToolboxVectors, VEC03_VectorWriterCalledWhenBridgeResultHasVectors
 
     // Simulate what ContentToolboxBridge does with the chunks
     auto vec_writer = std::make_shared<InMemoryVectorWriter>();
-    auto res = vec_writer->writeVectors(entity_set.chunks);
+    auto res = vec_writer->writeVectors(
+        entity_set.chunks, {"tenant-test", "collection-test"});
     EXPECT_TRUE(res.has_value()) << "writeVectors should succeed";
 
     EXPECT_EQ(vec_writer->vectorCount(), 1u);

@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -202,7 +203,9 @@ TEST_F(WALTypeDomainTest, ParticipantDomainRejectsSemanticallyForeignWrites) {
     WALManager manager(
         managerConfig(domainPath("participant-foreign")),
         WALTypeDomain::PARTICIPANT_2PC);
-    for (const uint8_t foreign : {1, 2, 3, 4, 110, 120, 130}) {
+    for (const uint8_t foreign : {uint8_t{1}, uint8_t{2}, uint8_t{3},
+                                  uint8_t{4}, uint8_t{110}, uint8_t{120},
+                                  uint8_t{130}}) {
         EXPECT_THROW(manager.append(rawEntry(foreign)), std::runtime_error);
     }
 }
@@ -655,6 +658,49 @@ TEST_F(WALTypeDomainTest,
     }
     first_config.shared_wal_owner.reset();
     reopened_owner.reset();
+}
+
+TEST_F(WALTypeDomainTest,
+       SharedTransactionReadThrowsAfterOwnerPublicationPoison) {
+    const auto directory = domainPath("shared-transaction-poison-read");
+    WALManagerSharedConfig shared;
+    shared.wal_directory = directory.string();
+    shared.streams = {{
+        "transaction/a",
+        std::string(themis::sharding::kTransactionSharedWALCodec),
+        "coordinator-a"}};
+
+    auto opened = WALManagerSharedOwner::open(shared);
+    ASSERT_TRUE(opened);
+    auto owner = std::move(*opened);
+
+    sharding::TransactionWALConfig config;
+    config.snapshot_directory =
+        (directory / "snapshots").string();
+    config.shared_wal_owner = owner;
+    config.shared_wal_stream_id = "transaction/a";
+    config.shared_wal_shard_id = "coordinator-a";
+    sharding::TransactionWAL wal(config);
+    ASSERT_TRUE(wal.initialize());
+    #if defined(_WIN32)
+    ASSERT_EQ(_putenv_s(
+                  "THEMIS_TEST_WAL_THROW_AFTER_SHARED_MANAGER_APPEND_ONCE",
+                  "1"),
+              0);
+    #else
+    ASSERT_EQ(setenv(
+                  "THEMIS_TEST_WAL_THROW_AFTER_SHARED_MANAGER_APPEND_ONCE",
+                  "1", 1),
+              0);
+    #endif
+    EXPECT_THROW(
+        (void)wal.logBegin(
+            "txn-poison", sharding::TransactionProtocol::SAGA, {"worker-a"}),
+        std::runtime_error);
+
+    EXPECT_THROW(
+        (void)wal.readEntries(LSN(0, 0)),
+        std::runtime_error);
 }
 
 TEST_F(WALTypeDomainTest,

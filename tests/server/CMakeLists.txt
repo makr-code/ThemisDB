@@ -176,6 +176,18 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         message(STATUS "Skipping ${_target}: THEMIS_ENABLE_WEBSOCKET is unavailable")
         continue()
     endif()
+    if(_stem STREQUAL "test_excerpt_entity_repository" AND
+       NOT TARGET themis_network AND NOT TARGET themis_server AND
+       (THEMIS_BUILD_MODULAR OR NOT TARGET themis_core))
+        message(STATUS "Skipping ${_target}: no trusted server target is available")
+        continue()
+    endif()
+    if(_stem STREQUAL "test_excerpt_entity_repository" AND
+       (NOT DEFINED THEMIS_ROCKSDB_TARGET OR
+        "${THEMIS_ROCKSDB_TARGET}" STREQUAL ""))
+        message(STATUS "Skipping ${_target}: no RocksDB backend is available")
+        continue()
+    endif()
 
     add_executable(${_target} "${_src}")
     if(_stem STREQUAL "test_api_gateway_enhancements")
@@ -203,6 +215,13 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         # This matrix exercises real authentication, not the storage/query/server
         # composition. Keep its focused build independent of unrelated modules.
         set(_server_production_test_lib themis_security)
+    elseif(_stem STREQUAL "test_excerpt_entity_repository" AND TARGET themis_network)
+        set(_server_production_test_lib themis_network)
+    elseif(_stem STREQUAL "test_excerpt_entity_repository" AND TARGET themis_server)
+        set(_server_production_test_lib themis_server)
+    elseif(_stem STREQUAL "test_excerpt_entity_repository" AND
+           NOT THEMIS_BUILD_MODULAR AND TARGET themis_core)
+        set(_server_production_test_lib themis_core)
     endif()
     target_link_libraries(${_target} PRIVATE
         ${_server_test_libs}
@@ -211,6 +230,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem STREQUAL "test_excerpt_entity_repository")
+        target_link_libraries(${_target} PRIVATE themis_excerpt)
+    endif()
     if(_stem STREQUAL "test_aql_automl_inference")
         if(TARGET themis_query)
             target_link_libraries(${_target} PRIVATE themis_query)
@@ -334,6 +356,15 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIER unit
             TIMEOUT 120
             LABELS release_critical server phase3 compat
+        )
+    elseif(_stem STREQUAL "test_excerpt_entity_repository")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER integration
+            TIMEOUT 180
+            LABELS server excerpt transaction storage rocksdb
         )
     elseif(_stem STREQUAL "test_server_phase2_focused")
         themis_register_module_focused_test(

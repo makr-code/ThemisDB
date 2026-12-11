@@ -203,7 +203,7 @@ query builds candidates from IDs/scores without reloading stored chunk text.
 silent partial index failure from a complete result. Treat this as a
 source-observed contract gap, not an assurance of usable citations or
 entity-scoped authorization. The [architecture](ARCHITECTURE.md#wiki-index-to-rag-source-traced-boundary)
-and [roadmap](ROADMAP.md#wiki-secondary-index--phase-a-2026-07-27) distinguish
+and [roadmap](ROADMAP.md#wiki-secondary-index-phase-a-2026-07-27) distinguish
 this separate reader path from the current Wiki plugin query.
 
 ## `InferenceRequest` tenant, trace, and cancellation context

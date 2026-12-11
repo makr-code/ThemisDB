@@ -171,7 +171,7 @@ template <typename T>
             ErrorCode::ERR_LLM_SKILL_IO_FAILED, "cannot inspect a package file");
     }
     if (file_size > maximum_bytes) {
-        return skillError<std::string>(size_error, "configured file size limit exceeded");
+        return skillError<std::string>(size_error, "configured file read limit exceeded");
     }
 
     std::ifstream input(path, std::ios::binary);
@@ -184,15 +184,18 @@ template <typename T>
     contents.reserve(static_cast<std::size_t>(file_size));
     std::array<char, 4096> buffer{};
     while (input) {
-        input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+        const auto remaining_bytes = maximum_bytes - contents.size();
+        const auto requested_bytes =
+            remaining_bytes < buffer.size() ? remaining_bytes + 1 : buffer.size();
+        input.read(buffer.data(), static_cast<std::streamsize>(requested_bytes));
         const auto read_count = input.gcount();
         if (read_count <= 0) {
             break;
         }
         const auto count = static_cast<std::size_t>(read_count);
-        if (count > maximum_bytes - contents.size()) {
+        if (count > remaining_bytes) {
             return skillError<std::string>(
-                size_error, "configured file size limit exceeded");
+                size_error, "configured file read limit exceeded");
         }
         contents.append(buffer.data(), count);
     }
@@ -205,72 +208,6 @@ template <typename T>
             ErrorCode::ERR_LLM_SKILL_INVALID_CONTENT, "package content is not valid UTF-8");
     }
     return contents;
-}
-
-[[nodiscard]] ::themis::Result<std::string> readFrontmatter(
-    const fs::path& path,
-    std::size_t maximum_bytes) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input.is_open()) {
-        return skillError<std::string>(
-            ErrorCode::ERR_LLM_SKILL_IO_FAILED, "cannot open SKILL.md");
-    }
-
-    std::string header;
-    std::string line;
-    std::size_t bytes_read = 0;
-    bool first_line = true;
-    char character = '\0';
-
-    while (input.get(character)) {
-        ++bytes_read;
-        if (bytes_read > maximum_bytes) {
-            return skillError<std::string>(
-                ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT, "frontmatter size limit exceeded");
-        }
-        if (character != '\n') {
-            line.push_back(character);
-            continue;
-        }
-
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        if (first_line && line != "---") {
-            return skillError<std::string>(
-                ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
-                "SKILL.md must start with YAML frontmatter");
-        }
-        first_line = false;
-        header.append(line);
-        header.push_back('\n');
-        if (line == "---" && header.size() > 4) {
-            return header;
-        }
-        line.clear();
-    }
-
-    if (input.bad()) {
-        return skillError<std::string>(
-            ErrorCode::ERR_LLM_SKILL_IO_FAILED, "failed while reading SKILL.md frontmatter");
-    }
-    if (!line.empty()) {
-        if (line.back() == '\r') {
-            line.pop_back();
-        }
-        if (first_line && line != "---") {
-            return skillError<std::string>(
-                ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
-                "SKILL.md must start with YAML frontmatter");
-        }
-        if (line == "---" && !first_line) {
-            header.append(line);
-            return header;
-        }
-    }
-    return skillError<std::string>(
-        ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
-        "SKILL.md frontmatter closing delimiter is missing");
 }
 
 struct ParsedFrontmatter {
@@ -404,7 +341,7 @@ struct ParsedFrontmatter {
     }
 
     return ParsedFrontmatter{
-        SkillDescriptor{std::move(name), std::move(description), package_root},
+        SkillDescriptor{std::move(name), std::move(description), package_root, {}},
         offset,
     };
 }
@@ -499,10 +436,12 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
 
 ::themis::Result<std::size_t> SkillRegistry::refresh() {
     if (options_.roots.empty() || options_.max_frontmatter_bytes == 0 ||
-        options_.max_instruction_bytes == 0 || options_.max_resource_bytes == 0) {
+        options_.max_instruction_bytes == 0 || options_.max_resource_bytes == 0 ||
+        options_.max_entries_scanned == 0 ||
+        options_.max_total_manifest_bytes == 0) {
         return skillError<std::size_t>(
             ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
-            "at least one root and positive file-size limits are required");
+            "at least one root and positive file-size and discovery limits are required");
     }
     if (options_.max_instruction_bytes >
         std::numeric_limits<std::size_t>::max() - options_.max_frontmatter_bytes) {
@@ -513,6 +452,8 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
         options_.max_frontmatter_bytes + options_.max_instruction_bytes;
 
     std::map<std::string, SkillDescriptor> discovered;
+    std::size_t entries_scanned = 0;
+    std::size_t manifest_bytes_read = 0;
     for (const auto& configured_root : options_.roots) {
         std::error_code filesystem_error;
         const auto root = fs::canonical(configured_root, filesystem_error);
@@ -530,6 +471,12 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
         }
         const fs::directory_iterator end;
         while (iterator != end) {
+            if (entries_scanned >= options_.max_entries_scanned) {
+                return skillError<std::size_t>(
+                    ErrorCode::ERR_LLM_SKILL_SCAN_LIMIT,
+                    "configured discovery entry limit exceeded");
+            }
+            ++entries_scanned;
             const auto entry = *iterator;
             const auto entry_status = entry.symlink_status(filesystem_error);
             if (filesystem_error) {
@@ -572,27 +519,40 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
                             "SKILL.md resolves outside its package directory");
                     }
 
-                    auto header = readFrontmatter(
-                        canonical_manifest, options_.max_frontmatter_bytes);
-                    if (!header) {
-                        return ::tl::unexpected(header.error());
-                    }
-                    auto preliminary = parseFrontmatter(
-                        *header, package_root, options_.max_frontmatter_bytes);
-                    if (!preliminary) {
-                        return ::tl::unexpected(preliminary.error());
-                    }
+                    const auto remaining_manifest_bytes =
+                        options_.max_total_manifest_bytes - manifest_bytes_read;
+                    const auto manifest_read_limit =
+                        remaining_manifest_bytes < maximum_manifest_bytes
+                            ? remaining_manifest_bytes
+                            : maximum_manifest_bytes;
+                    const auto manifest_limit_error =
+                        remaining_manifest_bytes <= maximum_manifest_bytes
+                            ? ErrorCode::ERR_LLM_SKILL_SCAN_LIMIT
+                            : ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT;
                     auto manifest_contents = readLimitedFile(
                         canonical_manifest,
-                        maximum_manifest_bytes,
-                        ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+                        manifest_read_limit,
+                        manifest_limit_error);
                     if (!manifest_contents) {
                         return ::tl::unexpected(manifest_contents.error());
                     }
+                    if (manifest_contents->size() > remaining_manifest_bytes) {
+                        return skillError<std::size_t>(
+                            ErrorCode::ERR_LLM_SKILL_SCAN_LIMIT,
+                            "configured aggregate manifest-byte limit exceeded");
+                    }
+                    manifest_bytes_read += manifest_contents->size();
                     auto parsed = parseFrontmatter(
                         *manifest_contents, package_root, options_.max_frontmatter_bytes);
                     if (!parsed) {
                         return ::tl::unexpected(parsed.error());
+                    }
+                    const auto instruction_size =
+                        manifest_contents->size() - parsed->body_offset;
+                    if (instruction_size > options_.max_instruction_bytes) {
+                        return skillError<std::size_t>(
+                            ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT,
+                            "instruction size limit exceeded");
                     }
                     auto revision = sha256Hex(*manifest_contents);
                     if (!revision) {

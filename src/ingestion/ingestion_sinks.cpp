@@ -10,6 +10,7 @@
 
 
 #include "ingestion/ingestion_sinks.h"
+#include "index/detail/vector_ownership_schema.h"
 #include "index/graph_index.h"
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
@@ -98,6 +99,16 @@ themis::BaseEntity toVectorEntity(const VectorRecord& record, const std::string&
 }
 
 } // namespace
+
+bool isValidVectorWriteContext(const VectorWriteContext& context) {
+    const themis::index::detail::VectorOwnership probe{
+        themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
+        context.tenant_id,
+        context.collection,
+        "ownership-context-validation"
+    };
+    return themis::index::detail::isValidVectorOwnership(probe);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // IGraphWriter — default write() implementation
@@ -219,7 +230,9 @@ void InMemoryGraphWriter::clear() {
  * @return Return value.
  * @details Calls: lock().
  */
-Result<void> InMemoryVectorWriter::writeVectors(const std::vector<VectorRecord>& records) {
+Result<void> InMemoryVectorWriter::writeVectors(
+    const std::vector<VectorRecord>& records,
+    const VectorWriteContext& /*context*/) {
     std::lock_guard<std::mutex> lock(mtx_);
     for (const auto& rec : records) {
         records_[rec.chunk_id] = rec;
@@ -356,8 +369,15 @@ void InMemoryDocWriter::clear() {
 // IngestionSinkBundle
 // ─────────────────────────────────────────────────────────────────────────────
 
-Result<void> IngestionSinkBundle::writeAll(const BaseEntitySet& entity_set,
-                                            const std::string& collection) const {
+Result<void> IngestionSinkBundle::writeAll(
+    const BaseEntitySet& entity_set,
+    const VectorWriteContext& context) const {
+    if (vector && !entity_set.chunks.empty() &&
+        !isValidVectorWriteContext(context)) {
+        return ErrVoid(errors::ErrorCode::ERR_DOC_INVALID_ARGUMENT,
+                       "IngestionSinkBundle::writeAll: vector ownership context is missing or invalid");
+    }
+
     std::string outcomes;
     Error first_error;
     bool failed = false;
@@ -400,7 +420,7 @@ Result<void> IngestionSinkBundle::writeAll(const BaseEntitySet& entity_set,
 
     if (vector && !entity_set.chunks.empty()) {
         attempted_any = true;
-        const auto r = vector->writeVectors(entity_set.chunks);
+        const auto r = vector->writeVectors(entity_set.chunks, context);
         if (r) {
             append_outcome("vector=succeeded");
         } else {
@@ -414,7 +434,7 @@ Result<void> IngestionSinkBundle::writeAll(const BaseEntitySet& entity_set,
 
     if (doc) {
         attempted_any = true;
-        const auto r = doc->writeDocument(entity_set, collection);
+        const auto r = doc->writeDocument(entity_set, context.collection);
         if (r) {
             append_outcome("document=succeeded");
         } else {
@@ -724,7 +744,15 @@ Result<void> VectorIndexSinkAdapter::ensureInitialized() const {
  * @return Return value.
  * @details Calls: ensureInitialized(), lock(), size(), tl::make_unexpected(), Error(), addEntity(), toVectorEntity().
  */
-Result<void> VectorIndexSinkAdapter::writeVectors(const std::vector<VectorRecord>& records) {
+Result<void> VectorIndexSinkAdapter::writeVectors(
+    const std::vector<VectorRecord>& records,
+    const VectorWriteContext& context) {
+    if (!isValidVectorWriteContext(context)) {
+        return tl::make_unexpected(
+            Error(errors::ErrorCode::ERR_DOC_INVALID_ARGUMENT,
+                  "vector ownership context is missing or invalid"));
+    }
+
     auto init_result = ensureInitialized();
     if (!init_result) {
         return init_result;
@@ -743,21 +771,38 @@ Result<void> VectorIndexSinkAdapter::writeVectors(const std::vector<VectorRecord
                 Error(errors::ErrorCode::ERR_INDEX_INVALID_TYPE,
                       "chunk '" + record.chunk_id + "' embedding dimension mismatch"));
         }
+        auto vector_entity = toVectorEntity(record, object_name_);
+        const themis::index::detail::VectorOwnership ownership{
+            themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
+            context.tenant_id,
+            context.collection,
+            vector_entity.getPrimaryKey()
+        };
+        const auto encoded_ownership =
+            themis::index::detail::encodeVectorOwnership(ownership);
+        if (!encoded_ownership) {
+            return tl::make_unexpected(
+                Error(errors::ErrorCode::ERR_DOC_INVALID_ARGUMENT,
+                      "vector entity primary key cannot be encoded as trusted ownership"));
+        }
+        vector_entity.setField("vector_ownership", *encoded_ownership);
+
         const auto source = themis::BaseEntity::fromFields(record.chunk_id, {
             {"source_file_id", record.source_file_id},
             {"content", record.text_snippet}
         });
+        const auto status = vector_index_->addEntity(vector_entity, vector_field_);
+        if (!status.ok) {
+            return tl::make_unexpected(
+                Error(errors::ErrorCode::ERR_INDEX_CREATION_FAILED, status.message));
+        }
+
         const auto source_status = source_index_->put("ingestion_sources", source);
         if (!source_status.ok) {
             return tl::make_unexpected(
                 Error(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-                      "failed to persist ingestion source '" + record.chunk_id +
+                      "vector persisted but failed to persist ingestion source '" + record.chunk_id +
                       "': " + source_status.message));
-        }
-        const auto status = vector_index_->addEntity(toVectorEntity(record, object_name_), vector_field_);
-        if (!status.ok) {
-            return tl::make_unexpected(
-                Error(errors::ErrorCode::ERR_INDEX_CREATION_FAILED, status.message));
         }
         last_written_records_[record.chunk_id] = record;
     }

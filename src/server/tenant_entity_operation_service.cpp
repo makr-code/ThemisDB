@@ -133,7 +133,8 @@ TenantEntityOperationService::authorize(
 
 TenantEntityOperationService::Result TenantEntityOperationService::complete(
     std::uint64_t transaction_id,
-    const Authorization& authorization) const {
+    const Authorization& authorization,
+    CommitOutcome* outcome) const {
     using Fences = std::tuple<
         PolicyEngine::AuthorizationCommitFence,
         AuthMiddleware::CredentialCommitFence,
@@ -167,6 +168,24 @@ TenantEntityOperationService::Result TenantEntityOperationService::complete(
 
     const auto status =
         transactions_->commitTransactionWithFence(transaction_id, acquire_fences);
+    if (outcome != nullptr) {
+        switch (status.finalization_outcome) {
+            case TransactionManager::FinalizationOutcome::Committed:
+            case TransactionManager::FinalizationOutcome::RecoveryRecordPending:
+            case TransactionManager::FinalizationOutcome::RecoveryRecordUnknown:
+                *outcome = CommitOutcome::Committed;
+                break;
+            case TransactionManager::FinalizationOutcome::RolledBack:
+            case TransactionManager::FinalizationOutcome::CommitFailedRolledBack:
+                *outcome = CommitOutcome::DefiniteNoCommit;
+                break;
+            default:
+                *outcome = status.ok
+                    ? CommitOutcome::Committed
+                    : CommitOutcome::Unknown;
+                break;
+        }
+    }
     if (!status.ok) {
         return {Failure::TransactionFailure,
                 "Tenant entity transaction failed or authorization changed",

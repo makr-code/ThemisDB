@@ -225,6 +225,29 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_raft_db_state_machine.cpp")
         LABELS raft state-machine persistence fail-closed)
 endif()
 
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_recovery_set_activation_journal.cpp")
+    add_executable(test_recovery_set_activation_journal
+        test_recovery_set_activation_journal.cpp)
+    target_include_directories(test_recovery_set_activation_journal PRIVATE
+        ${THEMIS_ROOT_DIR}/include)
+    target_link_libraries(test_recovery_set_activation_journal PRIVATE
+        GTest::gtest GTest::gtest_main themis_core OpenSSL::Crypto
+        nlohmann_json::nlohmann_json Threads::Threads)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        target_link_libraries(test_recovery_set_activation_journal PRIVATE
+            themis_sharding)
+    endif()
+    target_compile_definitions(test_recovery_set_activation_journal PRIVATE
+        THEMIS_TEST_BUILD=1)
+    themis_register_module_focused_test(
+        MODULE sharding
+        NAME RecoverySetActivationJournalTests
+        TARGET test_recovery_set_activation_journal
+        TIER unit
+        TIMEOUT 60
+        LABELS raft recovery journal fail-closed)
+endif()
+
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/../test_raft_consensus_adapter.cpp")
     add_executable(test_raft_consensus_adapter_focused
         ../test_raft_consensus_adapter.cpp)

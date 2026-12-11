@@ -127,7 +127,7 @@ RAGIngestionBridge& RAGIngestionBridge::operator=(RAGIngestionBridge&&) noexcept
 /**
  * @brief Thread-Safe: captures local copies of member pointers before use.
  * @param[in] text Input parameter.
- * @param[in] collection Input parameter.
+ * @param[in] context Trusted tenant and target collection for this operation.
  * @param[in] mime Input parameter.
  * @param[in] filename Input parameter.
  * @return Return value.
@@ -138,7 +138,7 @@ RAGIngestionBridge& RAGIngestionBridge::operator=(RAGIngestionBridge&&) noexcept
 
 IndexResult RAGIngestionBridge::indexDocument(
     const std::string& text,
-    const std::string& collection,
+    const ingestion::VectorWriteContext& context,
     const std::string& mime,
     const std::string& filename)
 {
@@ -149,7 +149,9 @@ IndexResult RAGIngestionBridge::indexDocument(
     bool write_started = false;
 
     try {
-        const std::string trimmed_collection = trimCopy(collection);
+        const std::string trimmed_collection = trimCopy(context.collection);
+        const ingestion::VectorWriteContext vector_context{
+            context.tenant_id, trimmed_collection};
         const std::string trimmed_mime = trimCopy(mime);
         const std::string trimmed_filename = trimCopy(filename);
 
@@ -185,6 +187,13 @@ IndexResult RAGIngestionBridge::indexDocument(
         spdlog::warn("RAGIngestionBridge::indexDocument rejected: invalid collection");
         IndexResult invalid_result;
         invalid_result.error = "invalid collection";
+        return invalid_result;
+    }
+    if (!ingestion::isValidVectorWriteContext(
+            {context.tenant_id, trimmed_collection})) {
+        spdlog::warn("RAGIngestionBridge::indexDocument rejected: invalid ownership context");
+        IndexResult invalid_result;
+        invalid_result.error = "invalid ownership context";
         return invalid_result;
     }
     // MIME type validation: must be non-empty, <= 128 chars, no control chars
@@ -326,7 +335,7 @@ IndexResult RAGIngestionBridge::indexDocument(
         }
 
         write_started = true;
-        auto write_result = vector_writer->writeVectors(stamped_chunks);
+        auto write_result = vector_writer->writeVectors(stamped_chunks, vector_context);
         if (write_result) {
             outcome.vector_count = stamped_chunks.size();
             spdlog::debug(
@@ -613,7 +622,7 @@ RAGIngestionBridge::graphWriter() const {
  * @param[in] query_id Identifier of the query.
  * @param[in] plan_json Input parameter.
  * @param[in] latency_ms Input parameter.
- * @param[in] collection Input parameter.
+ * @param[in] context Trusted tenant and target collection for this operation.
  * @return Return value.
  */
 
@@ -621,7 +630,7 @@ IndexResult RAGIngestionBridge::indexOptimizerLog(
     const std::string& query_id,
     const std::string& plan_json,
     double             latency_ms,
-    const std::string& collection)
+    const ingestion::VectorWriteContext& context)
 {
     // Build a structured text document from the optimizer-log entry.
     // The plan_json is capped at 2 048 chars to stay within the chunk budget.
@@ -635,7 +644,7 @@ IndexResult RAGIngestionBridge::indexOptimizerLog(
         << "plan: " << plan_snippet << "\n";
 
     const std::string filename = "optimizer-log-" + query_id + ".txt";
-    return indexDocument(doc.str(), collection, "text/plain", filename);
+    return indexDocument(doc.str(), context, "text/plain", filename);
 }
 
 } // namespace rag

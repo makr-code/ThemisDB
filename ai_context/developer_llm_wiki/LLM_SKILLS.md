@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -35,10 +35,21 @@ of an explicitly configured root containing a `SKILL.md` with YAML frontmatter.
 `refresh()` validates package metadata and atomically publishes a snapshot;
 `list()` returns sorted metadata including the manifest digest, while `load(name)` and
 `readResource(name, relative_path)` return selected content only on request.
-Discovery reads the bounded whole manifest and records its SHA-256; load and
-resource reads reject a changed manifest. `readResourceWithRevision()` also
-returns the manifest and resource hashes for the bytes read. Resource bytes
-can change independently, so this is not an atomic package revision.
+Discovery reads the bounded whole manifest, enforces the separate configured
+instruction-body limit, and records its SHA-256; it reads each manifest once.
+Each refresh defaults to 4,096 immediate entries and 64 MiB of aggregate
+manifest bytes across all roots; both budgets can be explicitly configured and
+non-directory entries count toward the entry budget. Exceeding either budget
+returns `ERR_LLM_SKILL_SCAN_LIMIT` and preserves the prior metadata snapshot.
+The aggregate read includes instruction bodies; zero body-byte I/O is not
+provided. These public option fields are appended for source compatibility,
+but prebuilt consumers must be rebuilt because the struct layout changes.
+Existing catalogs above either default now fail refresh unless the host raises
+the relevant budget explicitly. Hosts supplying the shared error registry must
+register the new scan-limit code. Load and resource reads reject a changed manifest.
+`readResourceWithRevision()` also returns the manifest and resource hashes for
+the bytes read. Resource bytes can change independently, so this is not an
+atomic package revision.
 The standalone development install exports the relocatable
 `ThemisAgentSkills::themis_agent_skills` CMake target; dependencies and the
 shared error-registry implementation, when needed, remain the host's
@@ -124,10 +135,15 @@ graph operations. Any retrieval or executor tool must be separately configured
 and enforce caller scope, read-only policy, and resource limits itself.
 
 The registry validates paths and content, including symlinks, path escapes,
-UTF-8 and configured size limits. Path validation and opening are not atomic
-against concurrent filesystem replacement; configured roots, packages and
-parent directories must not be writable by untrusted users while the registry
-is in use. Discovery reads the bounded whole manifest, including its body.
+UTF-8 and configured size limits. Discovery rejects an instruction body above
+its separate configured limit before publishing its descriptor. If a file
+grows after its size preflight, each read is capped at the remaining allowance
+plus one overflow-detection byte; instrumented physical-read accounting is
+still open. The count cap also limits the number of such sentinel reads per
+refresh. Path validation and opening are not atomic against concurrent
+filesystem replacement; configured roots, packages and parent directories
+must not be writable by untrusted users while the registry is in use.
+Discovery reads the bounded whole manifest, including its body.
 
 The CMake runtime install and ZIP staging include the complete `config/`
 directory, which contains these packages. Package presence does not make them
@@ -196,7 +212,13 @@ registered as `test_graph_bounded_bfs_GraphFocusedTests`.
 `tests/llm/test_skill_registry.cpp` also covers delegated asset-impact grants,
 shared candidate/content exhaustion, and metering of compressed TSStore chunks;
 the CPU-only modular LLM build ran 14 cases with 13 passing before the JSON
-round-trip correction. A post-correction integration rerun is still pending.
+round-trip correction. On 2026-12-11, a fresh Ubuntu/WSL2 Debug modular build
+under `/mnt/f/ThemisDB/build-agent-skills-llm-integration` completed the focused
+LLM target with pinned `llama.cpp` commit
+`5795cac5b0002c70e177dab685a0c979b82074c9`. Both
+`registry_AgentSkillsFocusedTests` and
+`test_skill_registry_LlmFocusedTests` passed (2/2); this closes the earlier
+post-correction rerun gap.
 The shipped-package case includes `excerpt-knowledge-entity` and its checklist.
 The focused build does not verify the separate orchestrator or graph targets.
 

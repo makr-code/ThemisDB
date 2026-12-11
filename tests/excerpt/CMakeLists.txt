@@ -1,6 +1,7 @@
 add_executable(module_excerpt_knowledge_entity_focused
     test_knowledge_entity.cpp
     test_excerpt_draft.cpp
+    test_source_binding.cpp
     test_synthesis_draft.cpp
     ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
 )

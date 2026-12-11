@@ -468,6 +468,26 @@ public:
         return auth_;
     }
 
+    /**
+     * @brief Borrow the exact tenant/collection policy engine owned by this server.
+     * @return Non-owning pointer to the configured engine, or nullptr when no
+     *         policy engine is available.
+     * @note The pointer remains valid only while this HttpServer instance lives.
+     *       Callers must not retain it beyond the server lifetime.
+     */
+    [[nodiscard]] themis::PolicyEngine* getPolicyEngine() const noexcept {
+        return policy_engine_.get();
+    }
+
+    /**
+     * @brief Return the tenant configured for this database's entity namespace.
+     * @return Reference to the configured tenant ID; it may be empty when no
+     *         tenant is configured and remains valid only while this server lives.
+     */
+    [[nodiscard]] const std::string& getEntityTenantId() const noexcept {
+        return config_.entity_tenant_id;
+    }
+
     std::shared_ptr<themis::utils::AuditLogger> getAuditLogger() const {
         return audit_logger_;
     }

@@ -18,6 +18,78 @@ RUNTIME_LAYOUT = REPO_ROOT / "cmake" / "packaging" / "RuntimeLayout.cmake"
 
 @unittest.skipUnless(shutil.which("cmake"), "CMake is required for packaging regression tests")
 class RuntimePluginPackageBoundaryTests(unittest.TestCase):
+    def test_private_wiki_plugin_is_rejected_for_community_and_minimal(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="themis-private-plugin-") as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source"
+            (source / "plugins" / "themisdb_llm_wiki").mkdir(parents=True)
+            (source / "plugins" / "themisdb_llm_wiki" / "CMakeLists.txt").write_text(
+                "install(FILES \"${CMAKE_CURRENT_SOURCE_DIR}/plugin-artifact.txt\" "
+                "DESTINATION plugins)\n",
+                encoding="utf-8",
+            )
+            (source / "plugins" / "themisdb_llm_wiki" / "plugin-artifact.txt").write_text(
+                "private plugin fixture\n",
+                encoding="utf-8",
+            )
+            (source / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(private_plugin_fixture NONE)\n"
+                f'include("{REPO_ROOT.as_posix()}/cmake/PrivatePlugins.cmake")\n'
+                "set(WITH_PRIVATE_LLM_WIKI ON)\n"
+                "themis_register_private_plugins(\"${CMAKE_CURRENT_SOURCE_DIR}/plugins\")\n",
+                encoding="utf-8",
+            )
+
+            for edition in ("COMMUNITY", "MINIMAL"):
+                result = subprocess.run(
+                    [
+                        "cmake",
+                        "-S",
+                        str(source),
+                        "-B",
+                        str(root / "build" / edition),
+                        f"-DTHEMIS_EDITION={edition}",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                with self.subTest(edition=edition):
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("WITH_PRIVATE_LLM_WIKI is not available", result.stderr)
+
+            enterprise_build = root / "build" / "ENTERPRISE"
+            subprocess.run(
+                [
+                    "cmake",
+                    "-S",
+                    str(source),
+                    "-B",
+                    str(enterprise_build),
+                    "-DTHEMIS_EDITION=ENTERPRISE",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            install_prefix = root / "install" / "ENTERPRISE"
+            subprocess.run(
+                [
+                    "cmake",
+                    "--install",
+                    str(enterprise_build),
+                    "--prefix",
+                    str(install_prefix),
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertTrue(
+                (install_prefix / "plugins" / "plugin-artifact.txt").is_file()
+            )
+
     def test_community_and_minimal_runtime_zips_exclude_wiki_source(self) -> None:
         with tempfile.TemporaryDirectory(prefix="themis-runtime-package-") as temp_dir:
             root = Path(temp_dir)

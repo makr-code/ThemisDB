@@ -1,25 +1,18 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-10T16:04:36+00:00",
+  "generated_at": "2026-12-11T12:21:16+00:00",
   "mode": "incremental",
-  "source_count": 9695,
-  "source_hash": "bc61e133de9ff6d0363607c80393b3a522c85d68e23a0a403feaa2e5bf5220ee",
+  "source_count": 9698,
+  "source_hash": "4409e6c14437595c56a3ae6e9ba9c001b6f24007794bad229c7198f1c02fbd82",
   "delta": {
     "added_count": 0,
     "removed_count": 0,
-    "changed_count": 6,
+    "changed_count": 0,
     "added_preview": [],
     "removed_preview": [],
-    "changed_preview": [
-      "ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md",
-      "src/distributed_tensor/ARCHITECTURE.md",
-      "src/distributed_tensor/CHANGELOG.md",
-      "src/distributed_tensor/PRODUCTION_ENABLE_GATES.md",
-      "src/distributed_tensor/README.md",
-      "src/distributed_tensor/ROADMAP.md"
-    ]
+    "changed_preview": []
   },
   "manifest_path": "ai_context/developer_llm_wiki/SOURCE_MANIFEST.json",
-  "manifest_sha256": "66a6e3953512259d4d46d87df964780d02ba9b3308269404bb9e45b14a2c73e2"
+  "manifest_sha256": "b1499fb39d596356c3090866e0210778b1b4ace49518acdb601b5a13dc9f1cd4"
 }

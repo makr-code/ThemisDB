@@ -3,7 +3,14 @@
 #include "api/themisdb_grpc_service.h"
 #include "themis/base/interfaces/index_interface.h"
 #include "themis/base/interfaces/query_interface.h"
+#include "index/graph_index.h"
+#include "index/secondary_index.h"
+#include "query/aql_runner.h"
+#include "query/query_engine.h"
+#include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
+#include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 
 #include <grpcpp/grpcpp.h>
 #include "themisdb.grpc.pb.h"
@@ -11,6 +18,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -76,6 +84,7 @@ public:
         const std::vector<float>&,
         uint32_t,
         const themis::IExpressionEvaluator*) const override {
+        ++search_calls;
         return {themis::VectorSearchResult("result", 0.25f)};
     }
 
@@ -89,6 +98,8 @@ public:
     [[nodiscard]] std::string getName() const override { return "static"; }
     [[nodiscard]] uint32_t getDimension() const override { return 1; }
     [[nodiscard]] std::string getStatistics() const override { return "{}"; }
+
+    mutable std::atomic<unsigned int> search_calls{0};
 };
 
 /// Query engine used to exercise the AQL stages of FullTextSearch/HybridSearch.
@@ -110,6 +121,7 @@ public:
         const std::string& bind_vars_json,
         const themis::query::RequestContext& request,
         themis::query::StopReason& stop_reason) override {
+        ++execute_calls;
         if (!cooperative_) {
             return themis::IQueryEngine::execute(query, bind_vars_json, request, stop_reason);
         }
@@ -137,6 +149,7 @@ public:
 
     std::atomic<unsigned int> legacy_calls{0};
     std::atomic<unsigned int> cooperative_calls{0};
+    std::atomic<unsigned int> execute_calls{0};
     std::atomic<bool> entered{false};
 
 private:
@@ -173,16 +186,55 @@ void setValidVector(themis::api::Vector* vector) {
     vector->add_values(0.0f);
 }
 
+std::shared_ptr<themis::AuthMiddleware> configuredSearchAuth() {
+    auto auth = std::make_shared<themis::AuthMiddleware>();
+    auth->addToken({"test-reader", "reader", "tenant-test", {"data:read"}});
+    auth->addToken({"test-writer", "writer", "tenant-test", {"data:write"}});
+    return auth;
+}
+
+themis::PolicyEngine::Policy exactReadGrant(
+    std::string principal, std::string collection, bool allow = true) {
+    themis::PolicyEngine::Policy policy;
+    policy.id = principal + "-" + collection;
+    policy.subjects.insert(std::move(principal));
+    policy.actions.insert("read");
+    const auto resource = themis::PolicyEngine::canonicalTenantCollectionResource(
+        "tenant-test", collection);
+    if (resource) policy.resources.push_back(*resource);
+    policy.effect_allow = allow;
+    return policy;
+}
+
+std::unique_ptr<themis::PolicyEngine> configuredSearchPolicy() {
+    auto policies = std::make_unique<themis::PolicyEngine>();
+    policies->setPolicies({exactReadGrant("reader", "docs")});
+    return policies;
+}
+
+void setReaderCredential(grpc::ClientContext& context) {
+    context.AddMetadata("authorization", "Bearer test-reader");
+}
+
 class RunningSearchServer {
 public:
     explicit RunningSearchServer(std::shared_ptr<CooperativeVectorIndex> index,
-                                 std::shared_ptr<themis::IQueryEngine> engine = nullptr)
-        : RunningSearchServer(std::move(index), std::move(engine), nullptr) {}
+                                 std::shared_ptr<themis::IQueryEngine> engine = nullptr,
+                                 std::shared_ptr<themis::AuthMiddleware> auth =
+                                     configuredSearchAuth())
+        : RunningSearchServer(std::move(index), std::move(engine), nullptr,
+                              std::move(auth)) {}
 
     explicit RunningSearchServer(std::shared_ptr<themis::IVectorIndex> index,
                                  std::shared_ptr<themis::IQueryEngine> engine,
-                                 std::shared_ptr<themis::RocksDBWrapper> db)
-        : owner_(std::move(db), nullptr, std::move(engine), std::move(index)) {
+                                 std::shared_ptr<themis::RocksDBWrapper> db,
+                                 std::shared_ptr<themis::AuthMiddleware> auth =
+                                     configuredSearchAuth(),
+                                 bool policy_enabled = true,
+                                 std::string tenant = "tenant-test")
+        : owner_(std::move(db), nullptr, std::move(engine), std::move(index),
+                 std::move(auth), policy_enabled ? policies_.get() : nullptr,
+                 std::move(tenant)) {
         grpc::ServerBuilder builder;
         builder.AddListeningPort("127.0.0.1:0",
                                  grpc::InsecureServerCredentials(),
@@ -206,7 +258,12 @@ public:
         return *stub_;
     }
 
+    void setPolicies(std::vector<themis::PolicyEngine::Policy> policies) {
+        policies_->setPolicies(std::move(policies));
+    }
+
 private:
+    std::unique_ptr<themis::PolicyEngine> policies_{configuredSearchPolicy()};
     themis::api::ThemisDBGrpcService owner_;
     int port_{0};
     std::unique_ptr<grpc::Server> server_;
@@ -242,6 +299,7 @@ void expectCooperativeCancellationInFlight(
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     grpc::Status status;
     std::thread rpc_thread([&] {
         status = rpc(server.stub(), context, request, response);
@@ -265,7 +323,7 @@ void expectCooperativeCancellationInFlight(
 
 } // namespace
 
-TEST(GrpcSearchDocumentResolution, ClosedStorageFailsVectorFetchDocsWithoutHits) {
+TEST(GrpcSearchAuthorization, VectorFetchFailsClosedBeforeIndexOrStorage) {
     const auto path = makeSearchStoragePath();
     auto db = openSearchStorage(path);
     ASSERT_NE(db, nullptr);
@@ -277,6 +335,7 @@ TEST(GrpcSearchDocumentResolution, ClosedStorageFailsVectorFetchDocsWithoutHits)
         ASSERT_TRUE(server.ready());
 
         grpc::ClientContext context;
+        setReaderCredential(context);
         themis::api::VectorSearchRequest request;
         request.set_collection("docs");
         request.set_fetch_docs(true);
@@ -284,17 +343,17 @@ TEST(GrpcSearchDocumentResolution, ClosedStorageFailsVectorFetchDocsWithoutHits)
         themis::api::VectorSearchResponse response;
         const auto status = server.stub().VectorSearch(&context, request, &response);
 
-        EXPECT_EQ(status.error_code(), grpc::StatusCode::INTERNAL);
-        EXPECT_NE(status.error_message().find("storage read failed"), std::string::npos);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
         EXPECT_FALSE(response.success());
         EXPECT_EQ(response.hits_size(), 0);
+        EXPECT_EQ(index->search_calls.load(), 0u);
     }
 
     std::error_code cleanup_error;
     std::filesystem::remove_all(path, cleanup_error);
 }
 
-TEST(GrpcSearchDocumentResolution, CorruptEntityFailsVectorFetchDocsWithoutHits) {
+TEST(GrpcSearchAuthorization, VectorFetchDoesNotReadCorruptEntityBeforeScopedIndexExists) {
     const auto path = makeSearchStoragePath();
     auto db = openSearchStorage(path);
     ASSERT_NE(db, nullptr);
@@ -306,6 +365,7 @@ TEST(GrpcSearchDocumentResolution, CorruptEntityFailsVectorFetchDocsWithoutHits)
         ASSERT_TRUE(server.ready());
 
         grpc::ClientContext context;
+        setReaderCredential(context);
         themis::api::VectorSearchRequest request;
         request.set_collection("docs");
         request.set_fetch_docs(true);
@@ -313,10 +373,10 @@ TEST(GrpcSearchDocumentResolution, CorruptEntityFailsVectorFetchDocsWithoutHits)
         themis::api::VectorSearchResponse response;
         const auto status = server.stub().VectorSearch(&context, request, &response);
 
-        EXPECT_EQ(status.error_code(), grpc::StatusCode::INTERNAL);
-        EXPECT_NE(status.error_message().find("entity deserialization failed"), std::string::npos);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
         EXPECT_FALSE(response.success());
         EXPECT_EQ(response.hits_size(), 0);
+        EXPECT_EQ(index->search_calls.load(), 0u);
     }
 
     db->close();
@@ -324,7 +384,7 @@ TEST(GrpcSearchDocumentResolution, CorruptEntityFailsVectorFetchDocsWithoutHits)
     std::filesystem::remove_all(path, cleanup_error);
 }
 
-TEST(GrpcSearchDocumentResolution, ClosedStorageFailsHybridFetchDocsWithoutHits) {
+TEST(GrpcSearchAuthorization, DenseHybridFailsClosedBeforeIndexOrStorage) {
     const auto path = makeSearchStoragePath();
     auto db = openSearchStorage(path);
     ASSERT_NE(db, nullptr);
@@ -336,6 +396,7 @@ TEST(GrpcSearchDocumentResolution, ClosedStorageFailsHybridFetchDocsWithoutHits)
         ASSERT_TRUE(server.ready());
 
         grpc::ClientContext context;
+        setReaderCredential(context);
         themis::api::HybridSearchRequest request;
         request.set_collection("docs");
         request.set_fetch_docs(true);
@@ -343,17 +404,36 @@ TEST(GrpcSearchDocumentResolution, ClosedStorageFailsHybridFetchDocsWithoutHits)
         themis::api::HybridSearchResponse response;
         const auto status = server.stub().HybridSearch(&context, request, &response);
 
-        EXPECT_EQ(status.error_code(), grpc::StatusCode::INTERNAL);
-        EXPECT_NE(status.error_message().find("storage read failed"), std::string::npos);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
         EXPECT_FALSE(response.success());
         EXPECT_EQ(response.hits_size(), 0);
+        EXPECT_EQ(index->search_calls.load(), 0u);
     }
 
     std::error_code cleanup_error;
     std::filesystem::remove_all(path, cleanup_error);
 }
 
-TEST(GrpcSearchDocumentResolution, MissingDocumentKeepsVectorHitWithoutBody) {
+TEST(GrpcSearchAuthorization, SparseHybridRequiresAqlEvenWhenVectorIndexIsWired) {
+    auto index = std::make_shared<StaticVectorIndex>();
+    RunningSearchServer server(index, nullptr, nullptr);
+    ASSERT_TRUE(server.ready());
+
+    grpc::ClientContext context;
+    setReaderCredential(context);
+    themis::api::HybridSearchRequest request;
+    request.set_collection("docs");
+    request.set_sparse_query("term");
+    themis::api::HybridSearchResponse response;
+    const auto status = server.stub().HybridSearch(&context, request, &response);
+
+    EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+    EXPECT_FALSE(response.success());
+    EXPECT_EQ(response.hits_size(), 0);
+    EXPECT_EQ(index->search_calls.load(), 0u);
+}
+
+TEST(GrpcSearchAuthorization, VectorCannotExposeGlobalIndexCandidateWithoutCollectionScope) {
     const auto path = makeSearchStoragePath();
     auto db = openSearchStorage(path);
     ASSERT_NE(db, nullptr);
@@ -364,6 +444,7 @@ TEST(GrpcSearchDocumentResolution, MissingDocumentKeepsVectorHitWithoutBody) {
         ASSERT_TRUE(server.ready());
 
         grpc::ClientContext context;
+        setReaderCredential(context);
         themis::api::VectorSearchRequest request;
         request.set_collection("docs");
         request.set_fetch_docs(true);
@@ -371,11 +452,10 @@ TEST(GrpcSearchDocumentResolution, MissingDocumentKeepsVectorHitWithoutBody) {
         themis::api::VectorSearchResponse response;
         const auto status = server.stub().VectorSearch(&context, request, &response);
 
-        EXPECT_TRUE(status.ok());
-        EXPECT_TRUE(response.success());
-        ASSERT_EQ(response.hits_size(), 1);
-        EXPECT_EQ(response.hits(0).key(), "result");
-        EXPECT_TRUE(response.hits(0).document().empty());
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+        EXPECT_EQ(index->search_calls.load(), 0u);
     }
 
     db->close();
@@ -383,7 +463,7 @@ TEST(GrpcSearchDocumentResolution, MissingDocumentKeepsVectorHitWithoutBody) {
     std::filesystem::remove_all(path, cleanup_error);
 }
 
-TEST(GrpcSearchDocumentResolution, ClosedStorageFailsFilteredAttributeLookup) {
+TEST(GrpcSearchAuthorization, FilteredVectorFailsClosedBeforeIndexOrStorage) {
     const auto path = makeSearchStoragePath();
     auto db = openSearchStorage(path);
     ASSERT_NE(db, nullptr);
@@ -395,6 +475,7 @@ TEST(GrpcSearchDocumentResolution, ClosedStorageFailsFilteredAttributeLookup) {
         ASSERT_TRUE(server.ready());
 
         grpc::ClientContext context;
+        setReaderCredential(context);
         themis::api::FilteredVectorSearchRequest request;
         request.set_collection("docs");
         setValidVector(request.mutable_query_vector());
@@ -405,14 +486,294 @@ TEST(GrpcSearchDocumentResolution, ClosedStorageFailsFilteredAttributeLookup) {
         themis::api::VectorSearchResponse response;
         const auto status = server.stub().FilteredVectorSearch(&context, request, &response);
 
-        EXPECT_EQ(status.error_code(), grpc::StatusCode::INTERNAL);
-        EXPECT_NE(status.error_message().find("storage read failed"), std::string::npos);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
         EXPECT_FALSE(response.success());
         EXPECT_EQ(response.hits_size(), 0);
+        EXPECT_EQ(index->search_calls.load(), 0u);
     }
 
     std::error_code cleanup_error;
     std::filesystem::remove_all(path, cleanup_error);
+}
+
+TEST(GrpcSearchAuthorization, DenialsPrecedeEveryQueryAndVectorProvider) {
+    const auto verify_denied_calls = [](
+        std::shared_ptr<themis::AuthMiddleware> auth,
+        const auto& add_metadata,
+        grpc::StatusCode expected) {
+        auto index = std::make_shared<StaticVectorIndex>();
+        auto engine = std::make_shared<StubQueryEngine>(false);
+        RunningSearchServer server(index, engine, nullptr, std::move(auth));
+        ASSERT_TRUE(server.ready());
+
+        const auto expect_denied = [&](auto invoke) {
+            grpc::ClientContext context;
+            add_metadata(context);
+            const auto status = invoke(context);
+            EXPECT_EQ(status.error_code(), expected);
+        };
+
+        expect_denied([&](auto& context) {
+            themis::api::FullTextSearchRequest request;
+            request.set_query("term");
+            request.set_collection("docs");
+            themis::api::FullTextSearchResponse response;
+            return server.stub().FullTextSearch(&context, request, &response);
+        });
+        expect_denied([&](auto& context) {
+            themis::api::VectorSearchRequest request;
+            setValidVector(request.mutable_query_vector());
+            themis::api::VectorSearchResponse response;
+            return server.stub().VectorSearch(&context, request, &response);
+        });
+        expect_denied([&](auto& context) {
+            themis::api::FilteredVectorSearchRequest request;
+            setValidVector(request.mutable_query_vector());
+            themis::api::VectorSearchResponse response;
+            return server.stub().FilteredVectorSearch(&context, request, &response);
+        });
+        expect_denied([&](auto& context) {
+            themis::api::HybridSearchRequest request;
+            request.set_collection("docs");
+            request.set_sparse_query("term");
+            setValidVector(request.mutable_dense_vector());
+            themis::api::HybridSearchResponse response;
+            return server.stub().HybridSearch(&context, request, &response);
+        });
+        expect_denied([&](auto& context) {
+            themis::api::AQLQueryRequest request;
+            request.set_query("FOR d IN docs RETURN d");
+            themis::api::AQLQueryResponse response;
+            return server.stub().ExecuteAQL(&context, request, &response);
+        });
+        expect_denied([&](auto& context) {
+            themis::api::AQLQueryRequest request;
+            request.set_query("FOR d IN docs RETURN d");
+            auto reader = server.stub().StreamAQL(&context, request);
+            themis::api::AQLRow row;
+            while (reader->Read(&row)) {}
+            return reader->Finish();
+        });
+
+        EXPECT_EQ(index->search_calls.load(), 0u);
+        EXPECT_EQ(engine->execute_calls.load(), 0u);
+        EXPECT_EQ(engine->legacy_calls.load(), 0u);
+    };
+
+    const auto valid_bearer = [](grpc::ClientContext& context) {
+        context.AddMetadata("authorization", "Bearer test-reader");
+    };
+    const auto no_metadata = [](grpc::ClientContext&) {};
+    const auto invalid_bearer = [](grpc::ClientContext& context) {
+        context.AddMetadata("authorization", "Bearer unknown");
+    };
+    const auto duplicate_bearer = [](grpc::ClientContext& context) {
+        context.AddMetadata("authorization", "Bearer test-reader");
+        context.AddMetadata("authorization", "Bearer test-reader");
+    };
+    const auto insufficient_scope = [](grpc::ClientContext& context) {
+        context.AddMetadata("authorization", "Bearer test-writer");
+    };
+
+    verify_denied_calls(nullptr, valid_bearer, grpc::StatusCode::UNAUTHENTICATED);
+    verify_denied_calls(configuredSearchAuth(), no_metadata,
+                        grpc::StatusCode::UNAUTHENTICATED);
+    verify_denied_calls(configuredSearchAuth(), invalid_bearer,
+                        grpc::StatusCode::UNAUTHENTICATED);
+    verify_denied_calls(configuredSearchAuth(), duplicate_bearer,
+                        grpc::StatusCode::UNAUTHENTICATED);
+    verify_denied_calls(configuredSearchAuth(), insufficient_scope,
+                        grpc::StatusCode::PERMISSION_DENIED);
+}
+
+TEST(GrpcSearchAuthorization, ExactGrantAllowsFullTextAndDenialPrecedesEngine) {
+    auto engine = std::make_shared<StubQueryEngine>(false);
+    RunningSearchServer server(std::shared_ptr<themis::IVectorIndex>{},
+                               engine, nullptr);
+    server.setPolicies({
+        exactReadGrant("reader", "docs"),
+        exactReadGrant("reader", "private_docs", false),
+    });
+    ASSERT_TRUE(server.ready());
+
+    {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::FullTextSearchRequest request;
+        request.set_collection("docs");
+        request.set_query("term");
+        themis::api::FullTextSearchResponse response;
+        const auto status = server.stub().FullTextSearch(&context, request, &response);
+        EXPECT_TRUE(status.ok()) << status.error_message();
+        EXPECT_EQ(engine->execute_calls.load(), 1u);
+    }
+
+    {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::FullTextSearchRequest request;
+        request.set_collection("private_docs");
+        request.set_query("term");
+        themis::api::FullTextSearchResponse response;
+        const auto status = server.stub().FullTextSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_EQ(engine->execute_calls.load(), 1u);
+    }
+
+    {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::HybridSearchRequest request;
+        request.set_collection("private_docs");
+        request.set_sparse_query("term");
+        themis::api::HybridSearchResponse response;
+        const auto status = server.stub().HybridSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_EQ(engine->execute_calls.load(), 1u);
+    }
+
+    {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR d IN private_docs RETURN d");
+        auto reader = server.stub().StreamAQL(&context, request);
+        themis::api::AQLRow row;
+        EXPECT_FALSE(reader->Read(&row));
+        EXPECT_EQ(reader->Finish().error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_EQ(engine->execute_calls.load(), 1u);
+    }
+}
+
+TEST(GrpcSearchAuthorization, AqlRejectsUnenumerableAndUnauthorizedReadsBeforeEngine) {
+    auto engine = std::make_shared<StubQueryEngine>(false);
+    RunningSearchServer server(std::shared_ptr<themis::IVectorIndex>{},
+                               engine, nullptr);
+    ASSERT_TRUE(server.ready());
+
+    const auto execute = [&](const std::string& query) {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::AQLQueryRequest request;
+        request.set_query(query);
+        themis::api::AQLQueryResponse response;
+        const auto status = server.stub().ExecuteAQL(&context, request, &response);
+        return status.error_code();
+    };
+
+    EXPECT_EQ(execute("FOR d IN docs RETURN d"), grpc::StatusCode::OK);
+    EXPECT_EQ(engine->execute_calls.load(), 1u);
+    EXPECT_EQ(execute("FOR d IN private_docs RETURN d"),
+              grpc::StatusCode::PERMISSION_DENIED);
+    EXPECT_EQ(execute("FOR d IN docs RETURN (FOR x IN private_docs RETURN x)"),
+              grpc::StatusCode::INVALID_ARGUMENT);
+    EXPECT_EQ(execute("FOR d IN docs INSERT d INTO private_docs"),
+              grpc::StatusCode::INVALID_ARGUMENT);
+    EXPECT_EQ(engine->execute_calls.load(), 1u);
+
+    grpc::ClientContext stream_context;
+    setReaderCredential(stream_context);
+    themis::api::AQLQueryRequest stream_request;
+    stream_request.set_query("FOR d IN docs RETURN (FOR x IN private_docs RETURN x)");
+    auto reader = server.stub().StreamAQL(&stream_context, stream_request);
+    themis::api::AQLRow row;
+    while (reader->Read(&row)) {}
+    EXPECT_EQ(reader->Finish().error_code(), grpc::StatusCode::INVALID_ARGUMENT);
+    EXPECT_EQ(engine->execute_calls.load(), 1u);
+}
+
+TEST(GrpcSearchAuthorization, MissingPolicyAndTenantMismatchFailClosed) {
+    auto engine = std::make_shared<StubQueryEngine>(false);
+    {
+        RunningSearchServer server(nullptr, engine, nullptr,
+                                   configuredSearchAuth(), false);
+        ASSERT_TRUE(server.ready());
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::FullTextSearchRequest request;
+        request.set_collection("docs");
+        request.set_query("term");
+        themis::api::FullTextSearchResponse response;
+        const auto status = server.stub().FullTextSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::FAILED_PRECONDITION);
+        EXPECT_EQ(engine->execute_calls.load(), 0u);
+    }
+
+    auto mismatched_auth = configuredSearchAuth();
+    mismatched_auth->addToken(
+        {"wrong-tenant", "reader", "tenant-other", {"data:read"}});
+    {
+        RunningSearchServer server(nullptr, engine, nullptr, mismatched_auth);
+        ASSERT_TRUE(server.ready());
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", "Bearer wrong-tenant");
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR d IN docs RETURN d");
+        themis::api::AQLQueryResponse response;
+        const auto status = server.stub().ExecuteAQL(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_EQ(engine->execute_calls.load(), 0u);
+    }
+
+    {
+        RunningSearchServer server(nullptr, engine, nullptr,
+                                   configuredSearchAuth(), true, "");
+        ASSERT_TRUE(server.ready());
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR d IN docs RETURN d");
+        themis::api::AQLQueryResponse response;
+        const auto status = server.stub().ExecuteAQL(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::FAILED_PRECONDITION);
+        EXPECT_EQ(engine->execute_calls.load(), 0u);
+    }
+}
+
+TEST(GrpcSearchAuthorization, ConcurrentAqlRequestsUseTheirOwnExactGrants) {
+    auto auth = configuredSearchAuth();
+    auth->addToken({"test-analyst", "analyst", "tenant-test", {"data:read"}});
+    auto engine = std::make_shared<StubQueryEngine>(false);
+    RunningSearchServer server(nullptr, engine, nullptr, auth);
+    server.setPolicies({
+        exactReadGrant("reader", "docs"),
+        exactReadGrant("analyst", "private_docs"),
+    });
+    ASSERT_TRUE(server.ready());
+
+    grpc::Status reader_status;
+    grpc::Status analyst_status;
+    std::thread reader_thread([&] {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR d IN docs RETURN d");
+        themis::api::AQLQueryResponse response;
+        reader_status = server.stub().ExecuteAQL(&context, request, &response);
+    });
+    std::thread analyst_thread([&] {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", "Bearer test-analyst");
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR d IN private_docs RETURN d");
+        themis::api::AQLQueryResponse response;
+        analyst_status = server.stub().ExecuteAQL(&context, request, &response);
+    });
+    reader_thread.join();
+    analyst_thread.join();
+    EXPECT_TRUE(reader_status.ok()) << reader_status.error_message();
+    EXPECT_TRUE(analyst_status.ok()) << analyst_status.error_message();
+    EXPECT_EQ(engine->execute_calls.load(), 2u);
+
+    grpc::ClientContext denied_context;
+    setReaderCredential(denied_context);
+    themis::api::AQLQueryRequest denied_request;
+    denied_request.set_query("FOR d IN private_docs RETURN d");
+    themis::api::AQLQueryResponse denied_response;
+    EXPECT_EQ(server.stub().ExecuteAQL(
+                  &denied_context, denied_request, &denied_response).error_code(),
+              grpc::StatusCode::PERMISSION_DENIED);
+    EXPECT_EQ(engine->execute_calls.load(), 2u);
 }
 
 TEST(GrpcSearchCancellation, AlreadyCancelledCallsReturnCancelledForAllVectorRoutes) {
@@ -421,6 +782,7 @@ TEST(GrpcSearchCancellation, AlreadyCancelledCallsReturnCancelledForAllVectorRou
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext vector_context;
+    setReaderCredential(vector_context);
     vector_context.TryCancel();
     themis::api::VectorSearchRequest vector_request;
     setValidVector(vector_request.mutable_query_vector());
@@ -432,6 +794,7 @@ TEST(GrpcSearchCancellation, AlreadyCancelledCallsReturnCancelledForAllVectorRou
     EXPECT_EQ(vector_response.hits_size(), 0);
 
     grpc::ClientContext filtered_context;
+    setReaderCredential(filtered_context);
     filtered_context.TryCancel();
     themis::api::FilteredVectorSearchRequest filtered_request;
     setValidVector(filtered_request.mutable_query_vector());
@@ -443,6 +806,7 @@ TEST(GrpcSearchCancellation, AlreadyCancelledCallsReturnCancelledForAllVectorRou
     EXPECT_EQ(filtered_response.hits_size(), 0);
 
     grpc::ClientContext hybrid_context;
+    setReaderCredential(hybrid_context);
     hybrid_context.TryCancel();
     themis::api::HybridSearchRequest hybrid_request;
     setValidVector(hybrid_request.mutable_dense_vector());
@@ -461,8 +825,9 @@ TEST(GrpcSearchCancellation, ExpiredDeadlineReturnsDeadlineExceededForAllVectorR
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext vector_context;
+    setReaderCredential(vector_context);
     vector_context.set_deadline(std::chrono::system_clock::now() -
-                                std::chrono::milliseconds{1});
+                                std::chrono::seconds{1});
     themis::api::VectorSearchRequest vector_request;
     setValidVector(vector_request.mutable_query_vector());
     themis::api::VectorSearchResponse vector_response;
@@ -472,8 +837,9 @@ TEST(GrpcSearchCancellation, ExpiredDeadlineReturnsDeadlineExceededForAllVectorR
     EXPECT_FALSE(vector_response.success());
 
     grpc::ClientContext filtered_context;
+    setReaderCredential(filtered_context);
     filtered_context.set_deadline(std::chrono::system_clock::now() -
-                                  std::chrono::milliseconds{1});
+                                  std::chrono::seconds{1});
     themis::api::FilteredVectorSearchRequest filtered_request;
     setValidVector(filtered_request.mutable_query_vector());
     themis::api::VectorSearchResponse filtered_response;
@@ -483,8 +849,9 @@ TEST(GrpcSearchCancellation, ExpiredDeadlineReturnsDeadlineExceededForAllVectorR
     EXPECT_FALSE(filtered_response.success());
 
     grpc::ClientContext hybrid_context;
+    setReaderCredential(hybrid_context);
     hybrid_context.set_deadline(std::chrono::system_clock::now() -
-                                std::chrono::milliseconds{1});
+                                std::chrono::seconds{1});
     themis::api::HybridSearchRequest hybrid_request;
     setValidVector(hybrid_request.mutable_dense_vector());
     themis::api::HybridSearchResponse hybrid_response;
@@ -495,58 +862,156 @@ TEST(GrpcSearchCancellation, ExpiredDeadlineReturnsDeadlineExceededForAllVectorR
     EXPECT_EQ(index->cooperative_search_calls.load(), 0u);
 }
 
-TEST(GrpcSearchCancellation, CooperativeIndexObservesCancellationInFlight) {
-    auto index = std::make_shared<CooperativeVectorIndex>();
-    themis::api::VectorSearchRequest request;
-    setValidVector(request.mutable_query_vector());
-    themis::api::VectorSearchResponse response;
-    expectCooperativeCancellationInFlight(
-        index, std::move(request), std::move(response),
-        [](auto& stub, auto& context, auto& req, auto& resp) {
-            return stub.VectorSearch(&context, req, &resp);
-        });
-}
-
-TEST(GrpcSearchCancellation, CooperativeIndexObservesCancellationInFilteredSearch) {
-    auto index = std::make_shared<CooperativeVectorIndex>();
-    themis::api::FilteredVectorSearchRequest request;
-    setValidVector(request.mutable_query_vector());
-    themis::api::VectorSearchResponse response;
-    expectCooperativeCancellationInFlight(
-        index, std::move(request), std::move(response),
-        [](auto& stub, auto& context, auto& req, auto& resp) {
-            return stub.FilteredVectorSearch(&context, req, &resp);
-        });
-}
-
-TEST(GrpcSearchCancellation, CooperativeIndexObservesCancellationInHybridSearch) {
-    auto index = std::make_shared<CooperativeVectorIndex>();
-    themis::api::HybridSearchRequest request;
-    setValidVector(request.mutable_dense_vector());
-    themis::api::HybridSearchResponse response;
-    expectCooperativeCancellationInFlight(
-        index, std::move(request), std::move(response),
-        [](auto& stub, auto& context, auto& req, auto& resp) {
-            return stub.HybridSearch(&context, req, &resp);
-        });
-}
-
-TEST(GrpcSearchCancellation, CooperativeIndexObservesDeadlineInFlight) {
+TEST(GrpcSearchAuthorization, VectorSearchNeverEntersGlobalIndex) {
     auto index = std::make_shared<CooperativeVectorIndex>();
     RunningSearchServer server(index);
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
+    themis::api::VectorSearchRequest request;
+    request.set_collection("docs");
+    setValidVector(request.mutable_query_vector());
+    themis::api::VectorSearchResponse response;
+    const auto status = server.stub().VectorSearch(&context, request, &response);
+    EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+    EXPECT_EQ(index->cooperative_search_calls.load(), 0u);
+}
+
+TEST(GrpcSearchAuthorization, FilteredVectorSearchNeverEntersGlobalIndex) {
+    auto index = std::make_shared<CooperativeVectorIndex>();
+    RunningSearchServer server(index);
+    ASSERT_TRUE(server.ready());
+
+    grpc::ClientContext context;
+    setReaderCredential(context);
+    themis::api::FilteredVectorSearchRequest request;
+    request.set_collection("docs");
+    setValidVector(request.mutable_query_vector());
+    themis::api::VectorSearchResponse response;
+    const auto status =
+        server.stub().FilteredVectorSearch(&context, request, &response);
+    EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+    EXPECT_EQ(index->cooperative_search_calls.load(), 0u);
+}
+
+TEST(GrpcSearchAuthorization, EmptyVectorRequestsAreRejectedBeforeGlobalIndex) {
+    auto index = std::make_shared<CooperativeVectorIndex>();
+    RunningSearchServer server(index);
+    ASSERT_TRUE(server.ready());
+
+    {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::VectorSearchRequest request;
+        request.set_collection("docs");
+        themis::api::VectorSearchResponse response;
+        const auto status = server.stub().VectorSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::INVALID_ARGUMENT);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::FilteredVectorSearchRequest request;
+        request.set_collection("docs");
+        themis::api::VectorSearchResponse response;
+        const auto status =
+            server.stub().FilteredVectorSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::INVALID_ARGUMENT);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    EXPECT_EQ(index->cooperative_search_calls.load(), 0u);
+}
+
+TEST(GrpcSearchAuthorization, UngrantedVectorCollectionNeverEntersGlobalIndex) {
+    auto index = std::make_shared<CooperativeVectorIndex>();
+    auto engine = std::make_shared<StubQueryEngine>(false);
+    RunningSearchServer server(index, engine);
+    ASSERT_TRUE(server.ready());
+
+    {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::VectorSearchRequest request;
+        request.set_collection("private_docs");
+        setValidVector(request.mutable_query_vector());
+        themis::api::VectorSearchResponse response;
+        const auto status = server.stub().VectorSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::FilteredVectorSearchRequest request;
+        request.set_collection("private_docs");
+        setValidVector(request.mutable_query_vector());
+        themis::api::VectorSearchResponse response;
+        const auto status =
+            server.stub().FilteredVectorSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    {
+        grpc::ClientContext context;
+        setReaderCredential(context);
+        themis::api::HybridSearchRequest request;
+        request.set_collection("private_docs");
+        setValidVector(request.mutable_dense_vector());
+        themis::api::HybridSearchResponse response;
+        const auto status = server.stub().HybridSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    EXPECT_EQ(index->cooperative_search_calls.load(), 0u);
+    EXPECT_EQ(engine->execute_calls.load(), 0u);
+}
+
+TEST(GrpcSearchAuthorization, DenseHybridSearchNeverEntersGlobalIndex) {
+    auto index = std::make_shared<CooperativeVectorIndex>();
+    RunningSearchServer server(index);
+    ASSERT_TRUE(server.ready());
+
+    grpc::ClientContext context;
+    setReaderCredential(context);
+    themis::api::HybridSearchRequest request;
+    request.set_collection("docs");
+    setValidVector(request.mutable_dense_vector());
+    themis::api::HybridSearchResponse response;
+    const auto status = server.stub().HybridSearch(&context, request, &response);
+    EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+    EXPECT_EQ(index->cooperative_search_calls.load(), 0u);
+}
+
+TEST(GrpcSearchAuthorization, VectorSearchDoesNotEnterIndexBeforeDeadline) {
+    auto index = std::make_shared<CooperativeVectorIndex>();
+    RunningSearchServer server(index);
+    ASSERT_TRUE(server.ready());
+
+    grpc::ClientContext context;
+    setReaderCredential(context);
     context.set_deadline(std::chrono::system_clock::now() +
                          std::chrono::seconds{1});
     themis::api::VectorSearchRequest request;
+    request.set_collection("docs");
     setValidVector(request.mutable_query_vector());
     themis::api::VectorSearchResponse response;
 
     const auto status = server.stub().VectorSearch(&context, request, &response);
 
-    EXPECT_EQ(status.error_code(), grpc::StatusCode::DEADLINE_EXCEEDED);
-    EXPECT_EQ(index->cooperative_search_calls.load(), 1u);
+    EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+    EXPECT_EQ(index->cooperative_search_calls.load(), 0u);
     EXPECT_FALSE(response.success());
     EXPECT_EQ(response.hits_size(), 0);
 }
@@ -557,6 +1022,7 @@ TEST(GrpcSearchCancellation, FullTextAlreadyCancelledDoesNotInvokeEngine) {
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     context.TryCancel();
     themis::api::FullTextSearchRequest request;
     request.set_query("term");
@@ -576,8 +1042,9 @@ TEST(GrpcSearchCancellation, FullTextExpiredDeadlineDoesNotInvokeEngine) {
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     context.set_deadline(std::chrono::system_clock::now() -
-                         std::chrono::milliseconds{1});
+                         std::chrono::seconds{1});
     themis::api::FullTextSearchRequest request;
     request.set_query("term");
     request.set_collection("docs");
@@ -596,6 +1063,7 @@ TEST(GrpcSearchCancellation, FullTextCooperativeEngineObservesCancellationInFlig
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     themis::api::FullTextSearchRequest request;
     request.set_query("term");
     request.set_collection("docs");
@@ -625,6 +1093,7 @@ TEST(GrpcSearchCancellation, FullTextCooperativeEngineObservesDeadlineInFlight) 
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{1});
     themis::api::FullTextSearchRequest request;
     request.set_query("term");
@@ -646,6 +1115,7 @@ TEST(GrpcSearchCancellation, FullTextNonOverridingEngineDiscardsResultAfterStop)
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     themis::api::FullTextSearchRequest request;
     request.set_query("term");
     request.set_collection("docs");
@@ -679,6 +1149,7 @@ TEST(GrpcSearchCancellation, HybridSparseStageCooperativeCancellationClearsParti
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     themis::api::HybridSearchRequest request;
     request.set_collection("docs");
     request.set_sparse_query("term");  // no dense vector: only sparse AQL stage runs
@@ -753,6 +1224,7 @@ TEST(GrpcAqlCancellation, ExecuteAqlAlreadyCancelledDoesNotInvokeEngine) {
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     context.TryCancel();
     themis::api::AQLQueryRequest request;
     request.set_query("FOR d IN docs RETURN d");
@@ -772,6 +1244,7 @@ TEST(GrpcAqlCancellation, ExecuteAqlCooperativeEngineObservesCancellationInFligh
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     themis::api::AQLQueryRequest request;
     request.set_query("FOR d IN docs RETURN d");
     themis::api::AQLQueryResponse response;
@@ -796,6 +1269,7 @@ TEST(GrpcAqlCancellation, ExecuteAqlCooperativeEngineObservesDeadlineInFlight) {
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{1});
     themis::api::AQLQueryRequest request;
     request.set_query("FOR d IN docs RETURN d");
@@ -816,6 +1290,7 @@ TEST(GrpcAqlCancellation, ExecuteAqlLegacyEngineDiscardsResultAfterStop) {
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     themis::api::AQLQueryRequest request;
     request.set_query("FOR d IN docs RETURN d");
     themis::api::AQLQueryResponse response;
@@ -842,6 +1317,7 @@ TEST(GrpcAqlCancellation, StreamAqlAlreadyCancelledDoesNotInvokeEngine) {
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     context.TryCancel();
     themis::api::AQLQueryRequest request;
     request.set_query("FOR d IN docs RETURN d");
@@ -862,6 +1338,7 @@ TEST(GrpcAqlCancellation, StreamAqlCooperativeEngineObservesCancellationInFlight
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     themis::api::AQLQueryRequest request;
     request.set_query("FOR d IN docs RETURN d");
     auto reader = server.stub().StreamAQL(&context, request);
@@ -884,6 +1361,7 @@ TEST(GrpcAqlCancellation, StreamAqlCooperativeEngineObservesDeadlineInFlight) {
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{1});
     themis::api::AQLQueryRequest request;
     request.set_query("FOR d IN docs RETURN d");
@@ -907,6 +1385,7 @@ TEST(GrpcAqlCancellation, StreamAqlStopsEmittingRowsAfterClientCancel) {
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     themis::api::AQLQueryRequest request;
     request.set_query("FOR d IN docs RETURN d");
     auto reader = server.stub().StreamAQL(&context, request);
@@ -931,6 +1410,7 @@ TEST(GrpcAqlCancellation, StreamAqlUncancelledStreamsAllRows) {
     ASSERT_TRUE(server.ready());
 
     grpc::ClientContext context;
+    setReaderCredential(context);
     themis::api::AQLQueryRequest request;
     request.set_query("FOR d IN docs RETURN d");
     auto reader = server.stub().StreamAQL(&context, request);
@@ -960,6 +1440,350 @@ TEST(GrpcHostWiring, MainServerWiresQueryAndVectorProviders) {
         text.find("g_themisdb_grpc_service ="),
         std::string::npos);
     EXPECT_NE(
-        text.find("db, tx_manager, aql_engine, vector_index"),
+        text.find("createVectorIndexAdapter(vector_index, object_name)"),
         std::string::npos);
+    EXPECT_NE(
+        text.find("aql_engine,\n                grpc_vector_index"),
+        std::string::npos);
+}
+
+TEST(GrpcMainServerProcessE2E, AuthenticatedAqlReadAndMissingVectorProvider) {
+    const char* endpoint = std::getenv("THEMIS_GRPC_PROCESS_ENDPOINT");
+    if (endpoint == nullptr || *endpoint == '\0') {
+        GTEST_SKIP() << "run through grpc_main_server_query_process_e2e";
+    }
+
+    const char* admin_token = std::getenv("THEMIS_GRPC_PROCESS_ADMIN_TOKEN");
+    const char* read_token = std::getenv("THEMIS_GRPC_PROCESS_READ_TOKEN");
+    ASSERT_NE(admin_token, nullptr);
+    ASSERT_NE(read_token, nullptr);
+    ASSERT_STRNE(admin_token, "");
+    ASSERT_STRNE(read_token, "");
+
+    const char* db_path = std::getenv("THEMIS_GRPC_PROCESS_DB_PATH");
+    ASSERT_NE(db_path, nullptr);
+    ASSERT_STRNE(db_path, "");
+
+    auto channel = grpc::CreateChannel(endpoint, grpc::InsecureChannelCredentials());
+    ASSERT_TRUE(channel->WaitForConnected(
+        std::chrono::system_clock::now() + std::chrono::seconds{10}));
+    auto stub = themis::api::ThemisDBService::NewStub(channel);
+
+    constexpr char collection[] = "grpc_process_e2e";
+    constexpr char key[] = "auth_read_roundtrip";
+    constexpr char search_key[] = "fulltext_index_fixture";
+    constexpr char search_term[] = "grpcscopedsearchterm";
+    const auto expect_unauthenticated = [&](auto invoke) {
+        grpc::ClientContext context;
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{10});
+        EXPECT_EQ(invoke(context), grpc::StatusCode::UNAUTHENTICATED);
+    };
+    expect_unauthenticated([&](grpc::ClientContext& context) {
+        themis::api::FullTextSearchRequest request;
+        request.set_collection(collection);
+        request.set_query(search_term);
+        themis::api::FullTextSearchResponse response;
+        return stub->FullTextSearch(&context, request, &response).error_code();
+    });
+    expect_unauthenticated([&](grpc::ClientContext& context) {
+        themis::api::VectorSearchRequest request;
+        request.set_collection(collection);
+        setValidVector(request.mutable_query_vector());
+        themis::api::VectorSearchResponse response;
+        return stub->VectorSearch(&context, request, &response).error_code();
+    });
+    expect_unauthenticated([&](grpc::ClientContext& context) {
+        themis::api::FilteredVectorSearchRequest request;
+        request.set_collection(collection);
+        setValidVector(request.mutable_query_vector());
+        themis::api::VectorSearchResponse response;
+        return stub->FilteredVectorSearch(&context, request, &response).error_code();
+    });
+    expect_unauthenticated([&](grpc::ClientContext& context) {
+        themis::api::HybridSearchRequest request;
+        request.set_collection(collection);
+        request.set_sparse_query(search_term);
+        setValidVector(request.mutable_dense_vector());
+        themis::api::HybridSearchResponse response;
+        return stub->HybridSearch(&context, request, &response).error_code();
+    });
+    expect_unauthenticated([&](grpc::ClientContext& context) {
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR doc IN grpc_process_e2e RETURN doc");
+        themis::api::AQLQueryResponse response;
+        return stub->ExecuteAQL(&context, request, &response).error_code();
+    });
+    expect_unauthenticated([&](grpc::ClientContext& context) {
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR doc IN grpc_process_e2e RETURN doc");
+        auto reader = stub->StreamAQL(&context, request);
+        themis::api::AQLRow row;
+        while (reader->Read(&row)) {}
+        return reader->Finish().error_code();
+    });
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + admin_token);
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{10});
+        themis::api::CreateDocumentRequest request;
+        auto* document = request.mutable_document();
+        document->set_collection(collection);
+        document->set_key(key);
+        document->set_body(
+            R"({"source":"grpc-process-e2e","text":"grpcscopedsearchterm authorized listener search"})");
+        themis::api::CreateDocumentResponse response;
+        const auto status = stub->CreateDocument(&context, request, &response);
+
+        ASSERT_TRUE(status.ok()) << status.error_message();
+        ASSERT_TRUE(response.success()) << response.error().message();
+    }
+
+    {
+        grpc::ClientContext context;
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{10});
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR doc IN grpc_process_e2e RETURN doc");
+        themis::api::AQLQueryResponse response;
+        const auto status = stub->ExecuteAQL(&context, request, &response);
+
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::UNAUTHENTICATED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.rows_size(), 0);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{10});
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR doc IN grpc_process_e2e RETURN doc");
+        themis::api::AQLQueryResponse response;
+        const auto status = stub->ExecuteAQL(&context, request, &response);
+
+        ASSERT_TRUE(status.ok()) << status.error_message();
+        ASSERT_TRUE(response.success()) << response.error().message();
+        ASSERT_GT(response.rows_size(), 0);
+        bool found_written_document = false;
+        for (const auto& result_row : response.rows()) {
+            const std::string row{
+                result_row.data().begin(), result_row.data().end()};
+            found_written_document =
+                found_written_document ||
+                (row.find(key) != std::string::npos &&
+                 row.find("grpc-process-e2e") != std::string::npos);
+        }
+        EXPECT_TRUE(found_written_document);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{10});
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR doc IN grpc_process_e2e RETURN doc");
+        auto reader = stub->StreamAQL(&context, request);
+        themis::api::AQLRow row;
+        std::size_t rows = 0;
+        bool found_written_document = false;
+        while (reader->Read(&row)) {
+            ++rows;
+            const std::string streamed_row{row.data().begin(), row.data().end()};
+            found_written_document =
+                found_written_document ||
+                (streamed_row.find(key) != std::string::npos &&
+                 streamed_row.find(search_term) != std::string::npos);
+        }
+        const auto status = reader->Finish();
+
+        ASSERT_TRUE(status.ok()) << status.error_message();
+        ASSERT_GT(rows, 0u);
+        EXPECT_TRUE(found_written_document);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{10});
+        themis::api::FullTextSearchRequest request;
+        request.set_collection(collection);
+        request.set_query(search_term);
+        request.set_max_results(10);
+        themis::api::FullTextSearchResponse response;
+        const auto status = stub->FullTextSearch(&context, request, &response);
+
+        ASSERT_TRUE(status.ok()) << status.error_message();
+        ASSERT_TRUE(response.success()) << response.error().message();
+        ASSERT_EQ(response.hits_size(), 2);
+        bool found_fixture = false;
+        bool found_written_document = false;
+        for (const auto& hit : response.hits()) {
+            EXPECT_EQ(hit.collection(), collection);
+            found_fixture = found_fixture || hit.key() == search_key;
+            found_written_document = found_written_document || hit.key() == key;
+        }
+        EXPECT_TRUE(found_fixture);
+        EXPECT_TRUE(found_written_document);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{10});
+        themis::api::HybridSearchRequest request;
+        request.set_collection(collection);
+        request.set_sparse_query(search_term);
+        request.set_k(10);
+        themis::api::HybridSearchResponse response;
+        const auto status = stub->HybridSearch(&context, request, &response);
+
+        ASSERT_TRUE(status.ok()) << status.error_message();
+        ASSERT_TRUE(response.success()) << response.error().message();
+        ASSERT_EQ(response.hits_size(), 2);
+        bool found_fixture = false;
+        bool found_written_document = false;
+        for (const auto& hit : response.hits()) {
+            EXPECT_EQ(hit.collection(), collection);
+            found_fixture = found_fixture || hit.key() == search_key;
+            found_written_document = found_written_document || hit.key() == key;
+        }
+        EXPECT_TRUE(found_fixture);
+        EXPECT_TRUE(found_written_document);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        themis::api::AQLQueryRequest request;
+        request.set_query("FOR doc IN private_docs RETURN doc");
+        themis::api::AQLQueryResponse response;
+        const auto status = stub->ExecuteAQL(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.rows_size(), 0);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        themis::api::FullTextSearchRequest request;
+        request.set_collection("private_docs");
+        request.set_query(search_term);
+        themis::api::FullTextSearchResponse response;
+        const auto status = stub->FullTextSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        themis::api::HybridSearchRequest request;
+        request.set_collection("private_docs");
+        request.set_sparse_query(search_term);
+        themis::api::HybridSearchResponse response;
+        const auto status = stub->HybridSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        themis::api::VectorSearchRequest request;
+        request.set_collection("private_docs");
+        setValidVector(request.mutable_query_vector());
+        themis::api::VectorSearchResponse response;
+        const auto status = stub->VectorSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::PERMISSION_DENIED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        themis::api::FilteredVectorSearchRequest request;
+        request.set_collection(collection);
+        setValidVector(request.mutable_query_vector());
+        themis::api::VectorSearchResponse response;
+        const auto status = stub->FilteredVectorSearch(&context, request, &response);
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{10});
+        themis::api::HybridSearchRequest request;
+        request.set_collection(collection);
+        request.set_sparse_query(search_term);
+        setValidVector(request.mutable_dense_vector());
+        request.set_k(10);
+        themis::api::HybridSearchResponse response;
+        const auto status = stub->HybridSearch(&context, request, &response);
+
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+        EXPECT_FALSE(response.success());
+        EXPECT_EQ(response.hits_size(), 0);
+    }
+
+    {
+        grpc::ClientContext context;
+        context.AddMetadata("authorization", std::string("Bearer ") + read_token);
+        context.set_deadline(std::chrono::system_clock::now() + std::chrono::seconds{10});
+        themis::api::VectorSearchRequest request;
+        request.set_collection(collection);
+        setValidVector(request.mutable_query_vector());
+        themis::api::VectorSearchResponse response;
+        const auto status = stub->VectorSearch(&context, request, &response);
+
+        EXPECT_EQ(status.error_code(), grpc::StatusCode::UNIMPLEMENTED);
+        EXPECT_FALSE(response.success());
+    }
+}
+
+TEST(GrpcMainServerProcessE2E, PrepareCollectionFullTextIndex) {
+    const char* db_path = std::getenv("THEMIS_GRPC_PROCESS_DB_PATH");
+    if (db_path == nullptr || *db_path == '\0') {
+        GTEST_SKIP() << "run through grpc_main_server_query_process_e2e";
+    }
+
+    themis::RocksDBWrapper::Config config;
+    config.db_path = db_path;
+    auto db = std::make_shared<themis::RocksDBWrapper>(config);
+    ASSERT_TRUE(db->open()) << "could not open process E2E RocksDB";
+
+    themis::SecondaryIndexManager secondary_index(*db);
+    const auto status =
+        secondary_index.createFulltextIndex("grpc_process_e2e", "text");
+    ASSERT_TRUE(status.ok) << status.message;
+
+    themis::BaseEntity indexed_document("fulltext_index_fixture");
+    indexed_document.setField("text", "grpcscopedsearchterm authorized listener search");
+    const auto put_status =
+        secondary_index.put("grpc_process_e2e", indexed_document);
+    ASSERT_TRUE(put_status.ok) << put_status.message;
+    const auto [search_status, indexed_results] =
+        secondary_index.scanFulltextWithScores(
+            "grpc_process_e2e", "text", "grpcscopedsearchterm", 10);
+    ASSERT_TRUE(search_status.ok) << search_status.message;
+    ASSERT_EQ(indexed_results.size(), 1u);
+    EXPECT_EQ(indexed_results.front().pk, "fulltext_index_fixture");
+
+    themis::GraphIndexManager graph_index(*db);
+    themis::query::QueryEngine query_engine(*db, secondary_index, graph_index);
+    const auto aql_result = themis::executeAql(
+        "FOR doc IN grpc_process_e2e FILTER FULLTEXT(doc.text, "
+        "\"grpcscopedsearchterm\") LIMIT 10 RETURN doc",
+        query_engine);
+    ASSERT_TRUE(aql_result.has_value()) << aql_result.error().message();
+    ASSERT_TRUE(aql_result.value().is_object()) << aql_result.value().dump();
+    ASSERT_TRUE(aql_result.value().contains("results")) << aql_result.value().dump();
+    ASSERT_TRUE(aql_result.value()["results"].is_array());
+    ASSERT_EQ(aql_result.value()["results"].size(), 1u);
 }

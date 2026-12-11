@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -164,11 +164,18 @@ The resulting `TenantCollectionGrant` is only a local policy snapshot.
 policy lease, so policy revocation waits for a mutation that already acquired
 the lease. This lease does not independently cover `AuthMiddleware` credential
 revocation, tenant-directory state, or an external OPA provider. It does not
-authorize an administrator shortcut. The partially transferred
-`TenantEntityOperationService` is not wired into the entity handler and depends
-on a missing transaction commit-fence API. Its policy, credential and directory
-lease composition is therefore not an established HTTP or MCP mutation contract.
-MCP network dispatch and REST approval remain fail-closed.
+authorize an administrator shortcut. [`TenantEntityOperationService`](../../src/server/tenant_entity_operation_service.cpp)
+now uses
+[`TransactionManager::commitTransactionWithFence()`](../../include/transaction/transaction_manager.h)
+and composes policy,
+credential-revision and tenant-directory leases through synchronous commit or
+abort. This is an implemented transaction seam, not a missing API. The service
+is not wired into the HTTP entity handler. [`McpServer`](../../src/server/mcp_server.cpp) routes `put_entity` and
+`delete_entity` through it only when attached; the attachment call is present in
+a test fixture, but no production host attachment was found in this checkout.
+`get_entity` remains disabled. Thus the source contains an injectable MCP
+mutation path, but production wiring and a general HTTP/MCP entity contract are
+not established; absent service or trusted identity fails closed.
 
 `AuthMiddleware::acquireCredentialCommitFence()` separately revalidates one or
 more trusted requester/approver revisions, exact principal and tenant bindings,
@@ -185,9 +192,10 @@ or abort; do not reenter the middleware while holding the lease. The middleware
 must outlive the lease. Lock waits are unbounded and block other middleware
 authentication. The ordering is local to this middleware instance; other
 instances, processes and external revocation systems do not participate.
-The intended entity path binds grants to the trusted principal and tenant and
-acquires leases in policy/credential/directory order. Its transaction and
-side-effect contracts are not yet integrated or validated. The standalone
+The current limited service binds grants to the trusted principal and tenant
+and acquires leases in policy/credential/directory order. Its integration into
+the production host, HTTP handlers, entity-specific policy and wider
+storage-side-effect contracts are not established. The standalone
 `JWTValidator` can check a JTI
 blacklist and revoked-KID state during validation when directly configured, but
 `AuthMiddleware` exposes no blacklist wiring, issues no JWT revision handle,
@@ -199,6 +207,7 @@ revocation, but `AuthMiddleware` exposes no revocation mutation or trusted role
 grants, and has no commit fence. These providers, expiring API keys,
 USB-protected scopes, and external providers fail closed for the commit lease.
 It does not fence external policy, token-independent identity changes, or side
-effects outside the transaction. REST approval remains HTTP 503 and network MCP
-handlers remain disabled. End-to-end and production-profile validation remain
-open.
+effects outside the transaction. REST approval remains HTTP 503. In the current
+checkout, MCP entity writes and deletes fail closed unless the tenant service is
+attached, no production attachment call was found, and entity reads remain
+disabled. End-to-end and production-profile validation remain open.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-06"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: unknown
@@ -448,7 +448,13 @@ benchmark execution, or release acceptance.
 
 ### Q4 2026 — Advanced Retrieval + LLM-Judge + Evaluation
 
-#### WikiIndexStore Phase B (gate: `THEMIS_WIKI_PHASE_B`)
+#### LLM module WikiIndexStore Phase B (cross-module; gate: `THEMIS_WIKI_PHASE_B`)
+
+The status and evidence below refer to `themis::llm::WikiIndexStore` in
+`src/llm/wiki_index_store.cpp`, not the distinct generic
+`themis::rag::WikiIndexStore` in `src/rag/wiki_index_store.cpp`. The RAG store
+does not read the legacy Wiki JSON workspace or `mvp-1` index artifact.
+
 - [x] BM25+ scorer (Robertson & Zaragoza 2009, δ=0.5, k1=1.5, b=0.75) in `WikiIndexStore::query()`; replaces TF-IDF Phase A scorer. (Target: Q4 2026)
   - **Evidence**: `src/llm/wiki_index_store.cpp` — `scanFulltextWithScores` + `applyBm25PlusFloor(score, config_.bm25_delta)`; parameters `bm25_k1=1.5`, `bm25_b=0.75`, `bm25_delta=0.5` in `WikiIndexConfig`. Gate `THEMIS_WIKI_PHASE_B` defaults ON in `cmake/features/LLMFeatures.cmake`.
 - [x] HNSW index (M=16, ef_construction=200) for dense embeddings alongside BM25+. (Target: Q4 2026)
@@ -943,12 +949,12 @@ implemented behavior or a release commitment.
 
 ---
 
-## Q4 2026 — Advanced Retrieval & WikiIndexStore Phase B Plan
+## Q4 2026 — Advanced Retrieval & LLM WikiIndexStore Phase B Plan
 
 > All items below are hard acceptance gates for the Q4 2026 (~83%) milestone.
 > Format: §2.2 — every task is a checkbox with measurable acceptance criteria.
 
-### WikiIndexStore Phase B — RocksDB-Native Backend
+### LLM WikiIndexStore Phase B — RocksDB-Native Backend
 
 - [x] **[Wiki Phase B — BM25+ + HNSW + RRF]** Implement `WikiIndexStore` Phase B backend with RocksDB-native BM25+ scoring column family, HNSW approximate nearest-neighbor index, and RRF (Reciprocal Rank Fusion) result merger; gate behind CMake option `THEMIS_WIKI_PHASE_B` (Target: Q4 2026)
   - **Evidence**: `src/llm/wiki_index_store.cpp` — full production implementation. Gate ON by default in `cmake/features/LLMFeatures.cmake:46`.

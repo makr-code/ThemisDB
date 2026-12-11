@@ -165,7 +165,7 @@ TEST_F(RAGProviderTest, VectorIngestionSinkMaterializesPersistedSourceText) {
     record.source_file_id = "source-1";
     record.text_snippet = "authoritative persisted source text";
     record.embedding = {1.0f, 0.0f};
-    ASSERT_TRUE(sink.writeVectors({record}));
+    ASSERT_TRUE(sink.writeVectors({record}, {"tenant-test", "docs"}));
 
     const auto stale_vector = BaseEntity::fromFields(record.chunk_id, {
         {"chunk_id", record.chunk_id},
@@ -203,7 +203,7 @@ TEST_F(RAGProviderTest, VectorIngestionSinkRetrievesSourceWithoutAdditionalWrite
     record.source_file_id = "source-clean";
     record.text_snippet = "source persisted by the ingestion sink";
     record.embedding = {1.0f, 0.0f};
-    ASSERT_TRUE(sink.writeVectors({record}));
+    ASSERT_TRUE(sink.writeVectors({record}, {"tenant-test", "docs"}));
 
     query::VectorGeoQuery query;
     query.table = "docs";
@@ -230,7 +230,7 @@ TEST_F(RAGProviderTest, VectorIngestionRejectsMissingOrMismatchedSourceRecords) 
     record.source_file_id = "source-2";
     record.text_snippet = "copied vector snippet";
     record.embedding = {1.0f, 0.0f};
-    ASSERT_TRUE(sink.writeVectors({record}));
+    ASSERT_TRUE(sink.writeVectors({record}, {"tenant-test", "docs"}));
 
     ASSERT_TRUE(secondary_->erase("ingestion_sources", record.chunk_id).ok);
     query::VectorGeoQuery query;
@@ -271,7 +271,7 @@ TEST_F(RAGProviderTest, VectorIngestionRejectsMalformedPersistedSourceRecord) {
     record.source_file_id = "source-corrupt";
     record.text_snippet = "copied vector snippet";
     record.embedding = {1.0f, 0.0f};
-    ASSERT_TRUE(sink.writeVectors({record}));
+    ASSERT_TRUE(sink.writeVectors({record}, {"tenant-test", "docs"}));
 
     const auto source_key = KeySchema::makeRelationalKey(
         "ingestion_sources", record.chunk_id);
@@ -363,7 +363,7 @@ TEST_F(RAGProviderTest, VectorIngestionRejectsIncompletePersistedSourceRecord) {
     record.source_file_id = "source-incomplete";
     record.text_snippet = "copied vector snippet";
     record.embedding = {1.0f, 0.0f};
-    ASSERT_TRUE(sink.writeVectors({record}));
+    ASSERT_TRUE(sink.writeVectors({record}, {"tenant-test", "docs"}));
 
     const auto source_key = KeySchema::makeRelationalKey(
         "ingestion_sources", record.chunk_id);
@@ -387,7 +387,7 @@ TEST_F(RAGProviderTest, VectorIngestionRejectsNonStringPersistedSourceFields) {
     record.source_file_id = "source-types";
     record.text_snippet = "copied vector snippet";
     record.embedding = {1.0f, 0.0f};
-    ASSERT_TRUE(sink.writeVectors({record}));
+    ASSERT_TRUE(sink.writeVectors({record}, {"tenant-test", "docs"}));
 
     const auto source_key = KeySchema::makeRelationalKey(
         "ingestion_sources", record.chunk_id);

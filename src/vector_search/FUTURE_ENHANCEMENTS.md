@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -65,6 +65,14 @@ Exact model backend not verifiable from final document text alone.
 - Keep the flat-index stress/soak fixtures labeled as fixture-level evidence.
 - Add or identify integration coverage that exercises `VectorIndexManager`
   against RocksDB for lifecycle, search, persistence, and recovery.
+- Add RocksDB-backed ownership tests for same-PK vectors in different
+  collections, same-collection authorization, provider-not-called on denials,
+  candidate/score/document non-interference, legacy/unowned rejection, and
+  authoritative migration. `VectorBatchEncryption.PersistedOwnershipGuardRejectsCrossOwnerOverwriteAfterReopen`
+  now verifies that the metadata overwrite guard survives a RocksDB and manager
+  reopen, but it does not establish cache/ANN recovery or migration. The codec
+  unit test covers only tuple identity and binary encoding; neither test proves
+  candidate-generation isolation.
 - Add or identify tests that distinguish manager-owned direct/batch validation
   from rejected external `WriteBatchWrapper` and MVCC writes, and exercise
   field-specific routing if implemented.
@@ -85,6 +93,39 @@ Exact model backend not verifiable from final document text alone.
 
 ## Security / Reliability
 
+- Collection-scoped callers must not use a global ANN result followed by
+  key/document post-filtering as an authorization boundary. The strict
+  version-1 ownership value contract is defined in
+  `src/index/detail/vector_ownership_schema.h` as the exact
+  `(tenant_id, collection, logical_pk)` tuple. Its standalone codec rejects
+  unowned/legacy metadata and unknown versions. The normal ingestion
+  `VectorIndexSinkAdapter` requires explicit tenant/target-collection context
+  and stores the value with the vector entity using its actual primary key.
+  `VectorIndexManager` direct and manager-owned batch add/update paths now
+  reject a same-key overwrite if either side has ownership metadata unless
+  both decode as strict TVOWN v1 values with the exact same tuple. Malformed
+  metadata, adoption of an existing unowned/legacy record, and ownership
+  downgrade are rejected before the attempted entity commits or reaches
+  cache/ANN publication; unowned-to-unowned replacement remains supported.
+  Pending encrypted writes participate. This checks metadata equality only; it
+  is local to one manager instance, does not fence another manager or raw
+  storage writer, and does not authenticate arbitrary caller context or
+  establish system-wide ownership. Reads, deletes, rebuild/restore and ANN
+  candidate generation remain outside this guard, and no legacy records are
+  migrated. The bounded filesystem workflow route now
+  wires a configured vector sink and explicit host-supplied tenant/collection
+  context through `IngestionManager`; connector-only use remains
+  extraction-only, and other connectors and raw adapter invocations do not
+  inherit this guarantee. The adapter writes the vector before its source row,
+  so rejected ownership changes do not replace the source row. These writes
+  are not cross-store transactional: a source write failure is reported but
+  cannot roll back an already committed vector. Do not treat these bounded
+  writer paths as a completed migration. Enforce the authorized namespace
+  before candidate generation; migrate/rebuild only from authoritative records
+  and reject legacy vectors whose owner cannot be proved. No dual-read,
+  key-name parsing, or global ANN post-filter is allowed. The built-in gRPC
+  vector, filtered-vector, and dense-hybrid methods remain fail-closed as
+  `UNIMPLEMENTED`; this guard does not prove scoped candidate generation.
 - Preserve input-dimension and backend-configuration failure reporting through
   the public status contract.
 - Keep encryption key material outside module documentation and logs; document

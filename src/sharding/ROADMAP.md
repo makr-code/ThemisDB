@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-10
+Last Updated: 2026-12-11
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -20,6 +20,8 @@ Canonical_References:
   - ../../include/sharding/raft_shard_manager.h
   - ../../include/sharding/raft_state.h
   - ../../include/sharding/raft_db_state_machine.h
+  - ../../include/sharding/recovery_set_activation_journal.h
+  - ../../src/sharding/recovery_set_activation_journal.cpp
   - ../../include/sharding/raft_two_phase_commit_decision_store.h
   - ../../include/sharding/two_phase_commit_coordinator.h
   - ../../audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md
@@ -55,6 +57,7 @@ Canonical_References:
   - ../../tests/test_two_phase_commit.cpp
   - ../../tests/sharding/test_dis03_routing_contract_focused.cpp
   - ../../tests/sharding/test_raft_db_state_machine.cpp
+  - ../../tests/sharding/test_recovery_set_activation_journal.cpp
   - ../../tests/storage/test_mvcc_range_export.cpp
   - ../../tests/sharding/CMakeLists.txt
   - ../../benchmarks/sharding/CMakeLists.txt
@@ -286,6 +289,11 @@ A source scan found no production `RaftDbStateMachine` construction or
 or normal server modules. The Raft DB resolver and Participant callback remain
 opt-in composition seams; they do not become a production bridge by source
 presence alone.
+On 2026-12-11, the Windows Debug `CrossShardTransactionFocusedTests` CTest
+passed (1/1, 9.57 seconds). This W2-S04 unit suite uses `FakeConsensusModule`
+and in-process RPC responses to exercise coordinator preconditions and local
+recovery snapshots; it is not evidence of real transport, Raft quorum, DB
+apply, multi-process recovery, or RAID writes.
 The batch contract's additional open gates are:
 
 - [ ] Wire Participant/server COMMIT data to the batch command without changing
@@ -304,9 +312,12 @@ The batch contract's additional open gates are:
   recovery observes either the complete old batch state or the complete new
   batch state. This is process-crash evidence, not host/power-loss evidence;
   the broader crash matrix remains open.
-- [ ] Define and test a coordinated snapshot boundary containing receipt state,
+- [~] Define and test a coordinated snapshot boundary containing receipt state,
   application DB state, and the matching Raft watermark; a Raft index/term pair
   alone is insufficient.
+  - The local DB checkpoint primitive is a staging component only; the Raft
+    snapshot, decision extension, participant recovery state, and one durable
+    activation decision are still required.
 - [ ] Revalidate the strict batch suite on supported non-Windows platforms.
 
 For the Linux Participant-Crash gate, portable
@@ -345,6 +356,73 @@ crash cases once (1/1 CTest, 32.46 seconds); the new storage-publication case
 also passed three direct GTest repetitions. This controlled process interruption
 does not simulate loss of the host or OS page cache, so it does not establish
 power-failure durability.
+On 2026-12-10, all three Participant DB/receipt crash cases were rerun from the
+same F:-drive Linux executable with fixture directories on both WSL `/mnt/f`
+(9p-mounted) and `/tmp` (ext4): 3/3 passed on each path (81.689 s and
+11.027 s, respectively). These direct GoogleTest runs compare process-crash
+recovery on the two mounted filesystems only; they do not establish device,
+host-reset, or page-cache-loss durability. The CMake Tools CTest attempt used
+the active Windows profile and failed before test execution on the unrelated
+`src/tensor/adapter_repository.cpp:561` `string_view`-to-`string` compile
+error, so these reruns are not new CTest evidence.
+
+On 2026-12-11, `RaftDbStateMachine::createCheckpointAtRaftBoundary()` was added
+to capture a local RocksDB checkpoint only when a healthy durable journal's
+committed entry (or
+installed anchor) matches the requested term and the persisted DB watermark
+matches the same index, term, and configured generation. Retained entries must
+also match the watermark command digest. The added focused test asserts the
+watermark, 2PC receipt, primary MVCC version, secondary-index entry, and
+exclusion of a later live write. This is only DB staging; coordinated Raft
+snapshot/decision/participant state capture, activation, and crash-atomic
+recovery remain open. The caller must bind the log to this group and provide a
+verified installed anchor; the helper does not establish ownership or
+complete DB/history consistency. On 2026-12-11, both changed C++ translation
+units compiled in the F:-drive Linux build context. The expanded GoogleTest
+binary could not be linked because this build tree lacks
+`libthemis_network.a`, `libthemis_content.so`, `libthemis_ingestion.so`, and
+`libthemis_training.a`; CMake regeneration on the source's C: mount exceeded
+16 minutes. A narrow F:-drive runtime smoke binary passed checkpoint capture,
+restore, watermark/entity validation, and volatile-journal rejection. The
+initial Linux build attempt did not execute the receipt/MVCC/index assertions.
+This was superseded by the Windows Debug validation on 2026-12-11: the target
+rebuilt at `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-isolated` and
+the registered `RaftDbStateMachineTests` CTest passed (1/1, 49.23 seconds;
+105 GoogleTest cases). That run executed the checkpoint receipt, primary MVCC,
+secondary-index, exact-watermark, and post-checkpoint-write-exclusion checks.
+The suite also verifies that a malformed entity preimage is rejected without
+changing the corrupt bytes or advancing the watermark. This is local Windows
+Debug evidence only; it does not establish coordinated recovery, process-crash
+activation, or host/power-loss durability.
+The planned non-Windows strict-batch revalidation was retried on 2026-12-11
+using the F:-drive WSL2 build tree
+`F:\ThemisDB\build-community-debug-grpc-tests`. The command
+`cmake --build /mnt/f/ThemisDB/build-community-debug-grpc-tests --target test_raft_db_state_machine --parallel 8`
+entered CMake regeneration against the C:-drive source tree and had not
+completed after 17 minutes; the build was stopped. The target did not build and
+no Linux tests ran, so non-Windows validation remains open.
+After that reconfigure completed, a subsequent target-build attempt reached
+808/1038 Ninja actions but did not produce the peer-test binary or run CTest.
+The same F:-drive WSL tree was also being used by a separate
+`module_llm_test_skill_registry_focused` Ninja job, which was archiving
+`libthemis_llm.a` through the 9p mount. The peer-target attempt was stopped to
+avoid further shared-build-tree interference; no result from that run is
+counted. Linux validation remains open.
+
+The local `RecoverySetActivationJournal` adds a strict, append-only selector
+for a fully staged set, with path-bound SHA-256 validation, monotonic activation
+epochs/Raft boundaries, declared DB watermark-to-Raft-boundary matching, and no
+fallback when the selected artifacts are damaged. It does not parse the
+checkpoint to prove the watermark matches its contents. It is not wired to
+snapshot capture/installation, participant or DB startup selection, or
+readiness. The coordinated recovery boundary and crash-atomic activation item
+above remain open; process-crash tests of this
+local primitive do not establish host/power-loss or cross-device durability.
+On 2026-12-11, the registered Windows Debug `RecoverySetActivationJournalTests`
+CTest passed (1/1, 1.40 seconds; 7 GoogleTest cases), including strict
+reopen/hash validation, non-monotonic activation rejection, Windows path-alias
+rejection, damaged-set fail-closed behavior, and incomplete-tail rejection.
+This validates only the local selector.
 
 On 2026-12-05, Windows Release strict `RaftDbStateMachineTests` passed in
 43.23 seconds. The focused result covers local real-RocksDB apply, reopen,
@@ -1219,6 +1297,34 @@ open/in-progress work here.
   on 2026-12-07. This includes the poisoned-owner read regression and the
   mixed-stream process recovery across multiple segments. This guard does not
   revoke state already installed in higher-level consumers.
+  `TransactionWAL::readEntries()` now propagates owner-health, replay, and
+  payload decoding exceptions instead of returning an empty vector. A focused
+  real-file test poisons shared-owner publication and requires reads to throw.
+  The `windows-debug-isolated` F-drive build completed and both focused targets
+  passed on 2026-12-11:
+  `ShardingWALTypeDomainsFocusedTests` 1/1 in 3.98 seconds and
+  `ShardingTransactionWALFocusedTests` 1/1 in 0.33 seconds. The tracked
+  `plugins/saga/plugin.json.in` manifest template is present; no substitute
+  or compatibility fallback was introduced.
+  `CrossShardTransactionConfig` now also accepts
+  `shared_transaction_wal_stream_id` for non-2PC lifecycle records. In shared
+  persistence mode CrossShard wires `themis.transaction/v1` to that stream,
+  keeps snapshots at `data_dir/snapshots`, and creates neither
+  `data_dir/wal` nor `data_dir/2pc-coordinator-wal`. Shared global LSN gaps
+  do not block replay; owner/replay/payload failures remain fail-closed.
+  `CrossShardTransactionFocusedTests` passed 47/47 on 2026-12-11:
+  the suite passed in 8.23 seconds, including two-stream close/reopen,
+  missing transaction binding, direct provider composition, and an existing
+  `RaftShardManager`/`RaftSnapshotManager` overload. The manager/snapshot
+  composition test passed directly in 24.60 seconds.
+  Replica production startup composition remains open. Source trace found no
+  production `WALManagerSharedOwner::open()` or CrossShard startup construction
+  in `main_server.cpp`/`HttpServer`; `/dtxn` remains concrete-bound to
+  `DistributedTransactionCoordinator`. No production Raft decision-store,
+  fencing provider, trusted participant endpoint resolver, mTLS apply transport,
+  or CrossShard admission/quiescence provider is wired. Do not add an owner
+  or HTTP switch merely as dead composition; this would imply no missing
+  quorum/DB-apply authority.
   The single-manifest, live-capacity, shard-binding, concurrent-append,
   post-I/O exception, cache-publication exception and Reopen tests are
   platform-independent source cases. The 2026-12-05 Windows test-enabled
@@ -1254,14 +1360,12 @@ open/in-progress work here.
   2PC terminal-decision transitions; those remain the canonical coordinator
   stream's responsibility. The focused real-file tests cover lifecycle entry
   types, interleaved stream LSN gaps, close/reopen, binding failures, malformed
-  append/reopen rejection, and idempotent initialization. This remains an
-  opt-in consumer pilot, not production startup wiring. The F-drive compile
-  database replay compiled `wal_manager.cpp`, `transaction_wal.cpp`, and
-  `test_wal_type_domains.cpp`; this was compile-only, with no link or CTest
-  result. The focused CMake target build was stopped after Windows Debug
-  reconfiguration began installing 150 vcpkg packages while the separate
-  `windows-debug-isolated` dependency build was still active. Focused CTest
-  evidence remains pending; WAL-U1 is not complete.
+  append/reopen rejection, and idempotent initialization. In the completed
+  `windows-debug-isolated` F-drive build, both focused targets linked and
+  CTest passed 2/2 on 2026-12-10:
+  `ShardingWALTypeDomainsFocusedTests` 1/1 in 2.48 seconds and
+  `ShardingTransactionWALFocusedTests` 1/1 in 0.07 seconds. This remains an
+  opt-in consumer pilot, not production startup wiring; WAL-U1 is not complete.
 - [~] Restore domain-specific WAL replay without weakening fail-closed
   recovery (Target: WAL-U1 / v3.0.0). `PaxosWAL`, `MetadataWAL` and
   `TransactionWAL` write type values outside the generic
@@ -1725,11 +1829,16 @@ pending deterministic parity commands and separately specified recovery. Keep
     collisions or reassignment. Direct Windows Debug
     `test_raft_db_state_machine` evidence passed 3/3 focused ownership cases
     and 94/94 tests overall on 2026-12-07. On 2026-12-08, the focused journal
-    and DB-isolation/restart filter passed 7/7. The full executable ran 99
-    tests: 98 passed and the pre-existing
-    `CommittedPutReplacesMalformedEntityValue` failure reproduced separately;
-    rerunning all other tests passed 98/98. The failure is outside this change
-    and also reproduces when run alone.
+    and DB-isolation/restart filter passed 7/7. The full executable then ran 99
+    tests: 98 passed and the test `CommittedPutReplacesMalformedEntityValue`
+    failed because it expected a committed PUT to replace a structurally
+    malformed preimage. This expectation contradicted the documented
+    fail-closed `SecondaryIndexManager::put(..., txn)` contract. On 2026-12-11,
+    the test was changed to assert rejection, preservation of the corrupt
+    bytes, and an unchanged index/term watermark; rebuilding the F:-drive
+    Windows Debug target and running the registered `RaftDbStateMachineTests`
+    CTest passed (1/1, 49.23 s; the executable contains 105 GTests). No
+    production index-repair behavior was introduced.
     These guards do not reserve roots across processes or hosts, bind a
     cluster-wide topology owner, or establish coordinated
     snapshot/readiness/2PC activation.
@@ -1805,6 +1914,26 @@ docs stabilize.
 
 ## Known Issues and Limitations
 
+- [ ] Add the authenticated owner-publish RPC and consumer-local follow path (Target: Q1 2027):
+  - Extend `proto/sharding/shard_rpc.proto`, `ShardRPCServer`, `ShardRPCClient`, and the
+    consumer `DomainFollower`; use `raft_peer_config_resolver` only for Raft AppendEntries/vote
+    callbacks, not as an implicit publisher route.
+  - Bind `publish` to the exact principal, tenant, domain, base-model digest, and owner shard.
+    Reject network `follow`; only the consumer-group leader's `DomainFollower` may verify the
+    owner projection's ACTIVE version, exact payload and cursor, then call
+    `RaftShardManager::proposeAndVerifyAdapterManifest()` locally.
+  - The read RPC currently returns a full shard projection and binds readers only to a shard,
+    not a tenant/domain. Limit it to dedicated service identities authorized for that full
+    projection; add tenant/domain filtering before granting narrower read access.
+  - The state machine checks configured consumer ownership and monotonic owner version/index but
+    does not verify the referenced owner publication. The version record has no stable
+    per-version publish index; set `owner_committed_index` to the verified owner projection's
+    `cursor_index` and validate the exact version/payload there. Caller-supplied owner fields
+    are not proof; keep the remote read outside deterministic apply.
+  - Tests: reject mTLS identity/tenant/domain/shard mismatches and network `follow`; reject
+    inactive or mismatched owner versions; validate owner cursor/version/payload before a
+    consumer-local proposal; verify owner leader routing, retry idempotency, and commit/apply
+    proof.
 - runtime behavior depends on topology size, quorum profile, and migration pressure.
 - selected failure and topology-churn edge scenarios need continued hardening.
 - benchmark depth should continue expanding for advanced distributed workloads.

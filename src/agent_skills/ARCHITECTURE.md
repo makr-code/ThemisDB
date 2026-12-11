@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -76,8 +76,11 @@ derived wiki. This is a source review, not runtime or performance evidence.
 Host input `SkillRegistryOptions{roots=[R], limits=...}` is copied/moved into
 the registry; construction performs no scan. `refresh()` canonicalizes each
 root, scans immediate children (not recursively), ignores non-directories
-and directories without a manifest, and rejects symlinked entries. It reads
-`R/weather/SKILL.md` frontmatter, parses YAML and validates unique scalar
+and directories without a manifest, and rejects symlinked entries. The
+default budget is 4,096 immediate entries and 64 MiB of aggregate manifest
+bytes per refresh across all roots; both are configurable and must be positive.
+Every immediate entry, including non-directories, counts toward the entry
+budget. It reads `R/weather/SKILL.md`, parses YAML and validates unique scalar
 keys, a 1–64-byte lowercase alphanumeric/hyphen name matching the directory,
 and a nonempty UTF-8 description of at most 1,024 bytes. Non-ASCII package
 directory names do not match valid skill names and return a metadata error;
@@ -85,16 +88,22 @@ comparison does not depend on the host's narrow-character code page. Unknown
 metadata fields are not execution declarations or validated dependency contracts.
 Output is `Result<size_t>{count}` and a published map of
 `SkillDescriptor{name, description, canonical package_root, revision_sha256}`.
-Discovery separately reads the entire manifest within the combined
-frontmatter/instruction byte limit, then derives both published metadata and
-the digest from that same read. This does not make file opening or concurrent
+Each manifest is read once, bounded by the combined frontmatter/instruction
+limit and the remaining aggregate byte budget; the same bytes provide parsed
+metadata and the digest. If either per-refresh budget is exceeded, refresh
+returns `ERR_LLM_SKILL_SCAN_LIMIT` and preserves the previous snapshot. If a
+manifest grows after its size preflight, a read may consume one extra
+overflow-detection byte. This does not make file opening or concurrent
 filesystem replacement atomic.
 See the [parser and refresh implementation](skill_registry.cpp).
 
 The candidate is built outside the mutex and published under an exclusive
-lock only after every root succeeds. Invalid roots, duplicate names, malformed
-metadata, size/encoding/path or I/O errors return an error without replacing
-the old snapshot. Before any successful refresh, reads return
+lock only after every root succeeds. Discovery enforces both the combined
+manifest byte limit and the separate instruction-body limit, so it cannot
+publish a descriptor that `load()` will reject solely because its body exceeds
+that limit. Invalid roots, duplicate names, malformed metadata,
+size/scan/encoding/path or I/O errors return an error without replacing the
+old snapshot. Before any successful refresh, reads return
 `ERR_LLM_SKILL_REGISTRY_NOT_INITIALIZED`. A successful empty scan publishes an
 empty snapshot. `list()` copies descriptors and sorts by name; it returns no
 instructions. Failure preserves metadata, not availability of the old files.
@@ -172,7 +181,7 @@ in the [roadmap](ROADMAP.md).
 
 ### Lifetime, concurrent reads and resource costs
 
-[Snapshot acquisition](skill_registry.cpp) lines 463–466 holds a shared lock
+[Snapshot acquisition](skill_registry.cpp) lines 431–434 holds a shared lock
 only while copying the shared pointer. A reader retains its selected snapshot
 through its operation; returned values are copies. Concurrent refreshes may
 scan concurrently and publish in completion order, with no generation token
@@ -180,20 +189,24 @@ or multi-call list/load consistency guarantee. Existing
 [concurrency coverage](../../tests/agent_skills/test_skill_registry.cpp)
 lines 163–209 uses stable package bytes, not concurrent filesystem mutation.
 
-Default limits are 16 KiB frontmatter, 1 MiB instructions and 1 MiB resources
-([options](../../include/agent_skills/skill_registry.h) lines 29–34).
-Discovery bounds frontmatter parsing and reads the entire manifest under the
-combined frontmatter/body limit; it does not separately apply the body limit.
-[Whole-file reads](skill_registry.cpp) lines 131–175 check file size, then use
-4,096-byte reads and check before appending. A growth/overflowing read can
-consume bytes past the accepted-content budget; this is not a strict physical
-read cap. Load checks frontmatter-plus-instruction addition for overflow,
+Default limits are 16 KiB frontmatter, 1 MiB instructions and 1 MiB resources;
+each refresh also defaults to 4,096 immediate entries and 64 MiB of aggregate
+manifest bytes across all roots
+([options](../../include/agent_skills/skill_registry.h) lines 29–41).
+Discovery bounds frontmatter parsing and the whole manifest by both its
+combined frontmatter/body limit and the remaining aggregate budget, and
+separately applies the body limit. [Whole-file reads](skill_registry.cpp)
+lines 162–208 check file size, then use 4,096-byte reads and cap each request
+at the remaining allowance plus one overflow-detection byte. A manifest that
+grows after its size check can consume one such sentinel byte; the entry cap
+bounds how many manifest reads may do so, but physical reads are not
+instrumented. Load checks frontmatter-plus-instruction addition for overflow,
 then separately checks body size. UTF-8 validation and parsing scan buffered
 content; load also copies the body. `list()` copies N descriptors and sorts
-O(N log N). There is no package/entry count, aggregate scan-byte, deadline,
-refresh-concurrency or aggregate concurrent-read memory limit. Candidate
-maps, old snapshots and caller copies can coexist. These are source-derived
-risks, not measured regressions or latency claims.
+O(N log N). There is no configured-root-count, deadline, refresh-concurrency
+or aggregate concurrent-read memory limit. Candidate maps, old snapshots and
+caller copies can coexist. These are source-derived risks, not measured
+regressions or latency claims.
 
 ## Target, missing context and non-goals
 
@@ -201,8 +214,9 @@ Preserve flat composition: host -> typed `SkillRegistry`, optionally host ->
 existing `ToolRegistry` adapter. Keep parser/path helpers internal and policy
 decisions host-owned; do not introduce a universal provider/result/facade,
 service locator or another delegation mechanism. Revision identity, atomic
-filesystem strategy, aggregate budgets and host activation remain decisions
-with acceptance work in [SKILL-FUNC-01–04](ROADMAP.md#priority-action-packets).
+filesystem strategy, remaining concurrency/performance bounds and host
+activation remain decisions with acceptance work in
+[SKILL-FUNC-01–04](ROADMAP.md#priority-action-packets).
 
 This new module directory currently contains three Markdown documents,
 `CMakeLists.txt` and one implementation source. There are no module-local

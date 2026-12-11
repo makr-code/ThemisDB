@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-24"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -10,7 +10,7 @@ Human_Review: false
 Human_Author: "unknown"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
-Canonical_References: "include/index/vector_index.h; src/index/vector_index.cpp; src/index/detail/vector_write_validation.h; include/index/vector_auto_buffer.h; src/index/vector_auto_buffer.cpp; tests/index/test_vector_write_validation.cpp; include/index/ann_index.h; src/index/ann_index.cpp; src/index/ROADMAP.md"
+Canonical_References: "include/index/vector_index.h; src/index/vector_index.cpp; src/index/detail/vector_write_validation.h; include/index/vector_auto_buffer.h; src/index/vector_auto_buffer.cpp; tests/index/test_vector_write_validation.cpp; include/index/ann_index.h; src/index/ann_index.cpp; include/ingestion/ingestion_manager.h; src/ingestion/ingestion_manager.cpp; include/ingestion/ingestion_sinks.h; src/ingestion/ingestion_sinks.cpp; src/ingestion/API.md; tests/ingestion/test_ingestion_filesystem_workflow_publication.cpp; tests/ingestion/test_ingestion_legal_domain.cpp; src/index/ROADMAP.md"
 ---
 
 > Exact model backend not verifiable from final document text alone.
@@ -78,10 +78,11 @@ loads leave the old state intact. Load validation does not bind the snapshot to
 storage or model identity, and loaded searches do not use PQ codes. The manager rejects zero ScaNN leaf
 counts, zero PQ subspaces and PQ bit counts outside 1–8.
 ScaNN manager initialization refuses existing matching storage or unbound
-snapshot artifacts; no verified ScaNN manager restore is available. Storage
-rebuild and incremental reindex are rejected for every backend.
-Prefix ambiguity may reject nested namespaces, and neither check fences other
-managers or raw writers.
+snapshot artifacts; no verified ScaNN manager restore is available. Unscoped
+storage rebuild and incremental reindex are rejected for every backend.
+`initScoped()` supports exact-prefix snapshot rebuild only; scoped incremental
+reindex remains unsupported. Prefix ambiguity may reject nested namespaces,
+and neither check fences other managers or raw writers.
 SQ8 writes replace the selected vector field, preserving other fields, and
 `BaseEntity` decodes the resulting binary payload. This does not resolve the
 separate cache and restore limitations described below.
@@ -96,10 +97,13 @@ transactional visibility or namespace ownership.
 HNSW publication failures invalidate this manager's HNSW state and subsequent
 searches and aggregate statistics fail rather than use that state; point
 lookup logs the error and returns no vector. External vector mutations are
-rejected before staging and therefore do not invalidate HNSW. HNSW initialization
-rejects existing vectors and unbound snapshot artifacts; HNSW save, load and
-reindex return errors until a verified generation and storage contract exist.
-These guards do not fence other managers or raw writers.
+rejected before staging and therefore do not invalidate HNSW. Unscoped HNSW
+initialization rejects existing matching vectors and unbound snapshot
+artifacts; unscoped save, load, rebuild, and reindex remain rejected until a
+verified generation and storage contract exist. The separate scoped manager
+path accepts only its exact v2 namespace and validates it from a snapshot
+before publishing state. These guards do not fence other managers or raw
+writers.
 
 Non-HNSW allowlist KNN and radius searches use checked point reads for cache
 misses, including encrypted and SQ8 payloads. Missing keys are skipped; read
@@ -144,15 +148,74 @@ reindex do not establish protected
 generations. Do not adopt or relabel unknown stored vectors as a migration.
 See `src/index/ROADMAP.md` and `tests/index/test_vector_write_validation.cpp`.
 
-Non-HNSW rebuild and incremental reindex now reject the operation without
-changing the cache. Fixing the old scan prefix alone is unsafe for ambiguous
-colon-containing namespace/key combinations. Alternative ANN rebuild/restore consistency
-remains unverified.
+The normal ingestion `VectorIndexSinkAdapter` additionally requires an
+explicit typed tenant and target-collection context. It takes the logical PK
+from the constructed vector entity, encodes the existing TVOWN v1 tuple, and
+sets `vector_ownership` on that same entity before manager persistence. Focused
+RocksDB-backed ingestion tests reject missing context before writes, decode the
+stored field, and distinguish two collection encodings for the same PK. This
+is used by the bounded filesystem workflow publication route only when the
+host explicitly configures a persistent vector sink and matching owner context;
+dry-run bypasses publication. Connector-only filesystem ingestion remains
+extraction/counting only, and other connector types are not wired to this
+route. No default tenant source is provided. This does not cover
+`VectorIndexManager` direct and manager-owned batch add/update paths enforce a
+same-key overwrite guard: if either stored/pending or incoming entity has
+`vector_ownership`, both must decode as valid TVOWN v1 values and have the exact
+same `(tenant_id, collection, logical_pk)` identity. Corrupt/unknown values,
+legacy/unowned-to-owned adoption, and owned-to-unowned downgrade are rejected
+before the attempted write reaches storage/cache/ANN publication; unowned to
+unowned replacement remains supported. Pending encrypted writes are included
+in the check. This compares metadata; it neither proves arbitrary callers'
+owner context is trusted nor establishes durable system-wide isolation. The
+check is local to one manager instance and does not fence another manager or
+raw storage writer.
+Restore, rebuild, delete, raw storage writes, readers and ANN candidate
+generation remain outside this guard, and no existing entities are migrated.
+The adapter writes the vector before its source row, so a rejected ownership
+change leaves the old source row untouched. The two storage writes are not
+transactional: a source write failure is reported but does not roll back an
+already committed vector.
 
-The field guard does not address conflicting `embedding_encrypted`,
-`embedding_q`, or lossless compression metadata supplied in an entity: read
-paths can prefer those fields over the plaintext `embedding`. Nor does it fix
-partial-cache search after writes following restart. Empty-cache full-scan KNN
-uses `objectName + ":"`, whereas vector keys start with `vec:`, so it may miss
-stored vectors after reopen. Fixing the prefix alone is unsafe without namespace
-ownership and generation guarantees. These remain unresolved.
+## Bounded scoped vector-manager slice
+
+`VectorIndexManager::initScoped()` binds a manager to typed tenant and
+collection identity plus a separate logical index name. It stores keys under
+the versioned, length-prefixed `v2:vec:` namespace; existing unscoped `vec:`
+records are never adopted or read as fallback. Scoped writes require exact
+TVOWN v1 ownership. Startup and `rebuildFromStorage()` validate the exact
+namespace from one RocksDB snapshot before replacing manager-local cache and
+built-in HNSW state. Reads, deletes, and candidate generation use that manager's
+namespace. Writes and recovery reject encrypted, SQ8, or lossless-compression
+representation fields, including records that also contain a plaintext
+embedding. Snapshot save/restore, alternative ANN backends, and
+`incrementalReindex()` remain unsupported. Raw writers and other managers are
+not fenced, and the scoped manager is not wired into the gRPC provider.
+`test_vector_write_validation_IndexFocusedTests` passed 1/1 in the Windows
+Debug isolated build on 2026-12-11; HNSW-enabled runtime coverage remains
+pending.
+
+This does not enable gRPC vector, filtered-vector or dense-hybrid calls:
+the RPC provider remains unscoped and does not bind candidate generation to
+the authenticated collection. TVOWN alone is metadata, not candidate
+isolation; the separate scoped API is not wired to these RPCs.
+`VectorBatchEncryption.PersistedOwnershipGuardRejectsCrossOwnerOverwriteAfterReopen`
+closes and reopens RocksDB, constructs a new manager, and verifies that a
+cross-owner overwrite is rejected without changing the stored entity while a
+same-owner overwrite remains accepted. This proves persisted metadata comparison
+only; it does not restore cache/ANN state, establish storage-generation
+completeness, or provide general restart/recovery guarantees. Migration and
+candidate-generation isolation remain unproved.
+
+Unscoped non-HNSW rebuild and incremental reindex reject the operation without
+changing the cache. Scoped rebuild is separately supported only with exact
+namespace ownership and snapshot validation. Fixing the old scan prefix alone
+is unsafe for ambiguous colon-containing namespace/key combinations.
+Alternative ANN rebuild/restore consistency remains unverified.
+
+For unscoped managers, the overwrite guard does not address conflicting
+`embedding_encrypted`, `embedding_q`, or lossless-compression metadata supplied
+in an entity; read paths can prefer those fields over plaintext `embedding`.
+Scoped managers reject those representation fields. Unscoped empty-cache KNN
+uses the canonical `vec:<object>:` prefix, but an ad-hoc scan does not establish
+a coordinated storage generation or fence raw writers and other managers.

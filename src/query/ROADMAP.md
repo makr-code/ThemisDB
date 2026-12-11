@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -548,7 +548,7 @@ Performance and scalability optimization with measurable, gated performance impr
 
 ### Phase 1: Safety and Access Hardening
 - [ ] Keep parser/translation safety checks complete for edge-case query inputs (Target: Q3 2026)
-- [ ] **QRY-AUTH-01: Define consistent QueryEngine collection-check semantics** (Target: Q1 2027). `setCollectionAccessChecker()` is optional, and the engine contains checks at several execution boundaries; callers that omit it receive no collection decision from QueryEngine. Inventory every public execution entry point, including structured, AQL, fallback, full-text, join, and request-aware paths, and prove that an installed checker runs before storage/index reads. Preserve trusted caller identity through nested LET/function evaluation and avoid shared mutable identity between requests. Test allow/deny behavior per execution family, zero backend reads on denial, and concurrent request isolation. Existing RAG provider cases cover configured relational/vector/graph denials but do not establish HTTP or MCP caller wiring; coordinate those consumers with [SVR-QUERY-AUTH-01](../server/ROADMAP.md#in-progress).
+- [ ] **QRY-AUTH-01: Define consistent QueryEngine collection-check semantics** (Target: Q1 2027). `setCollectionAccessChecker()` is optional, and the engine contains checks at several execution boundaries; callers that omit it receive no collection decision from QueryEngine. Inventory every public execution entry point, including structured, AQL, fallback, full-text, join, and request-aware paths, and prove that an installed checker runs before storage/index reads. Preserve trusted caller identity through nested LET/function evaluation and avoid shared mutable identity between requests. Test allow/deny behavior per execution family, zero backend reads on denial, and concurrent request isolation. The built-in gRPC adapter now applies exact server-policy grants before provider execution and restricts its AQL RPCs to a single statically enumerable `FOR var IN collection RETURN var` form; this transport-specific gate does not install a shared checker or complete the QueryEngine contract. Unsupported AQL forms fail before execution, and global-index vector/hybrid paths remain unavailable until a truly collection-bounded candidate mechanism exists. Existing RAG provider cases cover configured relational/vector/graph denials but do not establish HTTP or MCP caller wiring; coordinate those consumers with [SVR-QUERY-AUTH-01](../server/ROADMAP.md#in-progress).
 
 ### Phase 2: Optimizer and Planning Hardening
 - [ ] Improve plan-selection robustness under stale or partial statistics (Target: Q4 2026)

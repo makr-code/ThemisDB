@@ -16,6 +16,7 @@
 #include "storage/base_entity.h"
 #include "transaction/transaction_manager.h"
 #include "server/auth_middleware.h"
+#include "server/policy_engine.h"
 #include "utils/logger.h"
 
 // IQueryEngine and IVectorIndex live in the base interface headers.
@@ -57,6 +58,7 @@
 #include <iterator>
 #include <mutex>
 #include <optional>
+#include <regex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -84,6 +86,22 @@ std::mutex g_api_grpc_service_fn_mutex;
 
 [[maybe_unused]] inline bool isValidCollectionName(const std::string& name) {
     return isValidAqlIdentifier(name);
+}
+
+/// Accept only one statically enumerable, read-only FOR/RETURN collection scan.
+/// Nested queries, bind/dynamic collection names, joins, graph and mutation forms
+/// are intentionally rejected before the query engine is entered.
+std::optional<std::string> aqlReadCollection(const std::string& query) {
+    static const std::regex simple_read(
+        R"(^\s*FOR\s+([A-Za-z_][A-Za-z0-9_]*)\s+IN\s+([A-Za-z_][A-Za-z0-9_]*)\s+RETURN\s+([A-Za-z_][A-Za-z0-9_]*)\s*;?\s*$)",
+        std::regex_constants::icase | std::regex_constants::ECMAScript);
+    std::smatch match;
+    if (!std::regex_match(query, match, simple_read) ||
+        match[1].str() != match[3].str() ||
+        !isValidCollectionName(match[2].str())) {
+        return std::nullopt;
+    }
+    return match[2].str();
 }
 
 [[maybe_unused]] inline std::string versionKey(const std::string& storage_key) {
@@ -336,9 +354,12 @@ public:
          std::shared_ptr<TransactionManager>             txn_mgr,
          std::shared_ptr<themis::IQueryEngine>     aql_engine,
          std::shared_ptr<themis::IVectorIndex>     vector_index,
-         std::shared_ptr<AuthMiddleware> auth)
+         std::shared_ptr<AuthMiddleware> auth,
+         themis::PolicyEngine* policy_engine,
+         std::string entity_tenant_id)
         : service_(std::move(db), std::move(txn_mgr),
-                   std::move(aql_engine), std::move(vector_index), std::move(auth)) {}
+                   std::move(aql_engine), std::move(vector_index), std::move(auth),
+                   policy_engine, std::move(entity_tenant_id)) {}
 
     /**
      * @brief Get.
@@ -369,12 +390,16 @@ private:
                     std::shared_ptr<TransactionManager>            txn_mgr,
                     std::shared_ptr<themis::IQueryEngine>    aql_engine,
                     std::shared_ptr<themis::IVectorIndex>    vector_index,
-                    std::shared_ptr<AuthMiddleware> auth)
+                    std::shared_ptr<AuthMiddleware> auth,
+                    themis::PolicyEngine* policy_engine,
+                    std::string entity_tenant_id)
             : db_(std::move(db))
             , txn_mgr_(std::move(txn_mgr))
             , auth_(std::move(auth))
             , aql_engine_(std::move(aql_engine))
             , vector_index_(std::move(vector_index))
+            , policy_engine_(policy_engine)
+            , entity_tenant_id_(std::move(entity_tenant_id))
             , start_time_(std::chrono::steady_clock::now()) {}
 
         grpc::Status authorizeDocument(
@@ -427,6 +452,37 @@ private:
             const std::shared_ptr<TransactionManager::Transaction>& txn) const {
             if (txn && txn->getTenantId() != identity.tenant_id) {
                 return {grpc::StatusCode::PERMISSION_DENIED, "Transaction tenant mismatch"};
+            }
+            return grpc::Status::OK;
+        }
+
+        grpc::Status authorizeCollectionRead(
+            const AuthMiddleware::VerifiedIdentity& identity,
+            std::string_view collection) const {
+            if (!policy_engine_ || entity_tenant_id_.empty()) {
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "Tenant collection policy is not configured"};
+            }
+            if (identity.tenant_id.empty() ||
+                identity.tenant_id != entity_tenant_id_) {
+                return {grpc::StatusCode::PERMISSION_DENIED,
+                        "Credential tenant does not match the configured database tenant"};
+            }
+            if (!isValidCollectionName(std::string(collection)) ||
+                !themis::PolicyEngine::canonicalTenantCollectionResource(
+                    entity_tenant_id_, collection)) {
+                return {grpc::StatusCode::INVALID_ARGUMENT,
+                        "A valid collection is required"};
+            }
+            const auto decision = policy_engine_->authorizeTenantCollection(
+                identity.subject, entity_tenant_id_, collection, "read");
+            if (!decision.allowed || !decision.grant ||
+                decision.grant->principal != identity.subject ||
+                decision.grant->tenant_id != entity_tenant_id_ ||
+                decision.grant->collection != collection ||
+                decision.grant->action != "read") {
+                return {grpc::StatusCode::PERMISSION_DENIED,
+                        "Exact tenant collection read grant denied"};
             }
             return grpc::Status::OK;
         }
@@ -1173,6 +1229,37 @@ private:
             AQLQueryResponse*          resp
         ) override {
             return withRpcMetrics("ExecuteAQL", [&]() -> grpc::Status {
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:read", identity);
+            if (!auth_status.ok()) {
+                resp->set_success(false);
+                return auth_status;
+            }
+            if (req->query().empty()) {
+                resp->set_success(false);
+                auto* err = resp->mutable_error();
+                err->set_code(400);
+                err->set_message("query string is required");
+                return grpc::Status::OK;
+            }
+
+            const auto collection = aqlReadCollection(req->query());
+            if (!collection) {
+                resp->set_success(false);
+                auto* err = resp->mutable_error();
+                err->set_code(static_cast<int>(grpc::StatusCode::INVALID_ARGUMENT));
+                err->set_message(
+                    "AQL gRPC reads currently accept only FOR <var> IN <collection> RETURN <var>");
+                return {grpc::StatusCode::INVALID_ARGUMENT,
+                        "AQL collection references cannot be safely enumerated"};
+            }
+            const auto resource_status =
+                authorizeCollectionRead(identity, *collection);
+            if (!resource_status.ok()) {
+                resp->set_success(false);
+                return resource_status;
+            }
+
             const auto txn_status = resolveActiveTransaction(req->transaction_id(), nullptr);
             if (!txn_status.ok()) {
                 resp->set_success(false);
@@ -1180,14 +1267,6 @@ private:
                 err->set_code(static_cast<int>(txn_status.error_code()));
                 err->set_message(txn_status.error_message());
                 return txn_status;
-            }
-
-            if (req->query().empty()) {
-                resp->set_success(false);
-                auto* err = resp->mutable_error();
-                err->set_code(400);
-                err->set_message("query string is required");
-                return grpc::Status::OK;
             }
 
             if (!aql_engine_) {
@@ -1279,14 +1358,30 @@ private:
             grpc::ServerWriter<AQLRow>*           writer
         ) override {
             return withRpcMetrics("StreamAQL", [&]() -> grpc::Status {
-            const auto txn_status = resolveActiveTransaction(req->transaction_id(), nullptr);
-            if (!txn_status.ok()) {
-                return txn_status;
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:read", identity);
+            if (!auth_status.ok()) {
+                return auth_status;
             }
-
             if (req->query().empty()) {
                 return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                                     "query string is required");
+            }
+
+            const auto collection = aqlReadCollection(req->query());
+            if (!collection) {
+                return {grpc::StatusCode::INVALID_ARGUMENT,
+                        "AQL collection references cannot be safely enumerated"};
+            }
+            const auto resource_status =
+                authorizeCollectionRead(identity, *collection);
+            if (!resource_status.ok()) {
+                return resource_status;
+            }
+
+            const auto txn_status = resolveActiveTransaction(req->transaction_id(), nullptr);
+            if (!txn_status.ok()) {
+                return txn_status;
             }
 
             if (!aql_engine_) {
@@ -1374,86 +1469,44 @@ private:
             VectorSearchResponse*          resp
         ) override {
             return withRpcMetrics("VectorSearch", [&]() -> grpc::Status {
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:read", identity);
+            if (!auth_status.ok()) {
+                resp->set_success(false);
+                return auth_status;
+            }
             const auto request_context = makeRequestContext(ctx);
             if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
                 return stop;
             }
 
-            if (!vector_index_) {
+            const auto resource_status =
+                authorizeCollectionRead(identity, req->collection());
+            if (!resource_status.ok()) {
                 resp->set_success(false);
-                auto* err = resp->mutable_error();
-                err->set_code(501);
-                err->set_message("vector search requires a VectorIndex; "
-                                 "wire one in via ThemisDBGrpcServiceFactory");
-                return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
-                                    "VectorIndex not wired into this service instance");
+                return resource_status;
             }
 
-            if (!req->has_query_vector() || req->query_vector().values_size() == 0) {
+            if (!req->has_query_vector() ||
+                req->query_vector().values_size() == 0) {
                 resp->set_success(false);
                 auto* err = resp->mutable_error();
-                err->set_code(400);
+                err->set_code(static_cast<int>(grpc::StatusCode::INVALID_ARGUMENT));
                 err->set_message("query_vector is required");
-                return grpc::Status::OK;
+                return {grpc::StatusCode::INVALID_ARGUMENT,
+                        "query_vector is required"};
             }
 
-            const std::vector<float> embedding(
-                req->query_vector().values().begin(),
-                req->query_vector().values().end());
-            const uint32_t k = req->k() > 0 ? static_cast<uint32_t>(req->k()) : 10;
-
-            if (req->fetch_docs() && !db_) {
-                resp->set_success(false);
-                auto* err = resp->mutable_error();
-                err->set_code(501);
-                err->set_message("fetch_docs requires storage backend wiring");
-                return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
-                                    "storage backend not wired into this service instance");
-            }
-
-            const auto search = vector_index_->search(
-                embedding, k, nullptr, request_context);
-            if (auto stop = stopGrpcSearch(search.stop_reason, resp); !stop.ok()) {
-                return stop;
-            }
-            if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
-                return stop;
-            }
-
-            resp->set_success(true);
-            const auto fail_document_read = [&](const grpc::Status& status) {
-                resp->set_success(false);
-                resp->clear_hits();
-                auto* error = resp->mutable_error();
-                error->set_code(static_cast<int>(status.error_code()));
-                error->set_message(status.error_message());
-                return status;
-            };
-            for (const auto& hit : search.results) {
-                if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
-                    return stop;
-                }
-                auto* h = resp->add_hits();
-                h->set_collection(req->collection());
-                h->set_key(hit.primary_key);
-                h->set_score(hit.distance);
-                if (req->fetch_docs()) {
-                    std::string body = {};
-                    bool found = false;
-                    const auto read_status =
-                        resolveDocumentBody(req->collection(), hit.primary_key, body, found);
-                    if (!read_status.ok()) {
-                        return fail_document_read(read_status);
-                    }
-                    if (found) {
-                        h->set_document(body.data(),body.size());
-                    }
-                }
-            }
-            if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
-                return stop;
-            }
-            return grpc::Status::OK;
+            // The currently wired VectorIndexAdapter searches a global index and
+            // exposes no verified collection-bounded candidate operation. A
+            // policy grant alone cannot scope candidates, keys, or scores.
+            resp->set_success(false);
+            auto* unavailable = resp->mutable_error();
+            unavailable->set_code(static_cast<int>(grpc::StatusCode::UNIMPLEMENTED));
+            unavailable->set_message(
+                "collection-bounded vector search is not available");
+            return {grpc::StatusCode::UNIMPLEMENTED,
+                    "VectorIndex has no collection-bounded search operation"};
             });
         }
 
@@ -1463,592 +1516,43 @@ private:
             VectorSearchResponse*                 resp
         ) override {
             return withRpcMetrics("FilteredVectorSearch", [&]() -> grpc::Status {
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:read", identity);
+            if (!auth_status.ok()) {
+                resp->set_success(false);
+                return auth_status;
+            }
             const auto request_context = makeRequestContext(ctx);
             if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
                 return stop;
             }
 
-            if (!vector_index_) {
+            const auto resource_status =
+                authorizeCollectionRead(identity, req->collection());
+            if (!resource_status.ok()) {
                 resp->set_success(false);
-                auto* err = resp->mutable_error();
-                err->set_code(501);
-                err->set_message("filtered vector search requires a VectorIndex; "
-                                 "wire one in via ThemisDBGrpcServiceFactory");
-                return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
-                                    "VectorIndex not wired into this service instance");
+                return resource_status;
             }
 
-            if (!req->has_query_vector() || req->query_vector().values_size() == 0) {
+            if (!req->has_query_vector() ||
+                req->query_vector().values_size() == 0) {
                 resp->set_success(false);
                 auto* err = resp->mutable_error();
-                err->set_code(400);
+                err->set_code(static_cast<int>(grpc::StatusCode::INVALID_ARGUMENT));
                 err->set_message("query_vector is required");
-                return grpc::Status::OK;
+                return {grpc::StatusCode::INVALID_ARGUMENT,
+                        "query_vector is required"};
             }
 
-            const std::vector<float> embedding(
-                req->query_vector().values().begin(),
-                req->query_vector().values().end());
-            const uint32_t k = req->k() > 0 ? static_cast<uint32_t>(req->k()) : 10;
-
-            if (req->fetch_docs() && !db_) {
-                resp->set_success(false);
-                auto* err = resp->mutable_error();
-                err->set_code(501);
-                err->set_message("fetch_docs requires storage backend wiring");
-                return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
-                                    "storage backend not wired into this service instance");
-            }
-
-            struct KeyFilterClause {
-                enum class Type { Eq, Ne, In, Gt, Gte, Lt, Lte };
-                enum class Field { Key, Id, Attribute };
-                Field field{Field::Key};
-                Type type;
-                std::string attribute_name;
-                std::string scalar = {};
-                std::vector<std::string> set;
-                bool has_numeric_scalar{false};
-                double numeric_scalar{0.0};
-                bool has_numeric_set{false};
-                std::vector<double> numeric_set;
-            };
-
-            std::vector<KeyFilterClause> key_filters;
-            bool has_unsupported_filters = false;
-
-            const auto parseDoubleStrict = [](const std::string& raw, double* out) -> bool {
-                if (!out) {
-                    return false;
-                }
-                try {
-                    size_t consumed = 0;
-                    const double value = std::stod(raw, &consumed);
-                    if (consumed != raw.size()) {
-                        return false;
-                    }
-                    *out = value;
-                    return true;
-                } catch (const std::exception&) {
-                    return false;
-                }
-            };
-
-            const auto nearlyEqual = [](double lhs, double rhs) -> bool {
-                constexpr double kRelEpsilon = 1e-9;
-                const double diff = std::fabs(lhs - rhs);
-                const double scale = std::max(1.0, std::max(std::fabs(lhs), std::fabs(rhs)));
-                return diff <= (kRelEpsilon * scale);
-            };
-
-            for (const auto& filter : req->filters()) {
-                KeyFilterClause::Field field = KeyFilterClause::Field::Key;
-                if (filter.field() == "_key") {
-                    field = KeyFilterClause::Field::Key;
-                } else if (filter.field() == "_id") {
-                    field = KeyFilterClause::Field::Id;
-                } else {
-                    field = KeyFilterClause::Field::Attribute;
-                    if (!db_) {
-                        has_unsupported_filters = true;
-                        continue;
-                    }
-                }
-
-                std::string op = filter.operator_();
-                std::transform(op.begin(), op.end(), op.begin(),
-                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-                if (op == "eq" || op == "ne") {
-                    std::string scalar = filter.value();
-                    bool has_numeric_scalar = false;
-                    double numeric_scalar = 0.0;
-#if THEMIS_HAS_JSON
-                    try {
-                        const auto parsed = nlohmann::json::parse(filter.value());
-                        if (parsed.is_string()) {
-                            scalar = parsed.get<std::string>();
-                            has_numeric_scalar = parseDoubleStrict(scalar, &numeric_scalar);
-                        } else if (parsed.is_number()) {
-                            has_numeric_scalar = true;
-                            numeric_scalar = parsed.get<double>();
-                        }
-                    } catch (const nlohmann::json::exception&) {
-                        // Keep raw scalar when filter value is not JSON-encoded.
-                        has_numeric_scalar = parseDoubleStrict(scalar, &numeric_scalar);
-                    }
-#else
-                    has_numeric_scalar = parseDoubleStrict(scalar, &numeric_scalar);
-#endif
-                    KeyFilterClause clause;
-                    clause.field = field;
-                    clause.type = op == "eq" ? KeyFilterClause::Type::Eq : KeyFilterClause::Type::Ne;
-                    clause.attribute_name = field == KeyFilterClause::Field::Attribute ? filter.field() : "";
-                    clause.scalar = std::move(scalar);
-                    clause.has_numeric_scalar = has_numeric_scalar;
-                    clause.numeric_scalar = numeric_scalar;
-                    key_filters.push_back(std::move(clause));
-                    continue;
-                }
-
-                if (op == "in") {
-#if THEMIS_HAS_JSON
-                    try {
-                        const auto parsed = nlohmann::json::parse(filter.value());
-                        if (!parsed.is_array()) {
-                            has_unsupported_filters = true;
-                            continue;
-                        }
-
-                        KeyFilterClause clause{field,
-                                               KeyFilterClause::Type::In,
-                                               field == KeyFilterClause::Field::Attribute ? filter.field() : "",
-                                               {},
-                                               {}};
-                        bool saw_string = false;
-                        bool saw_number = false;
-                        bool saw_unsupported_item = false;
-                        for (const auto& item : parsed) {
-                            if (item.is_string()) {
-                                saw_string = true;
-                                clause.set.push_back(item.get<std::string>());
-                            } else if (field == KeyFilterClause::Field::Attribute && item.is_number()) {
-                                saw_number = true;
-                                clause.has_numeric_set = true;
-                                clause.numeric_set.push_back(item.get<double>());
-                            } else {
-                                saw_unsupported_item = true;
-                            }
-                        }
-
-                        const bool mixed_scalar_types = saw_string && saw_number;
-                        if (mixed_scalar_types || saw_unsupported_item ||
-                            (clause.set.empty() && clause.numeric_set.empty())) {
-                            has_unsupported_filters = true;
-                            continue;
-                        }
-
-                        if (!clause.numeric_set.empty() && !clause.set.empty()) {
-                            has_unsupported_filters = true;
-                            continue;
-                        }
-
-                        key_filters.push_back(std::move(clause));
-                    } catch (const nlohmann::json::exception&) {
-                        has_unsupported_filters = true;
-                    }
-#else
-                    has_unsupported_filters = true;
-#endif
-                    continue;
-                }
-
-                if (op == "gt" || op == "gte" || op == "lt" || op == "lte") {
-                    if (field != KeyFilterClause::Field::Attribute) {
-                        has_unsupported_filters = true;
-                        continue;
-                    }
-
-                    double numeric_scalar = 0.0;
-                    bool parsed_number = false;
-#if THEMIS_HAS_JSON
-                    try {
-                        const auto parsed = nlohmann::json::parse(filter.value());
-                        if (parsed.is_number()) {
-                            numeric_scalar = parsed.get<double>();
-                            parsed_number = true;
-                        } else if (parsed.is_string()) {
-                            parsed_number = parseDoubleStrict(parsed.get<std::string>(), &numeric_scalar);
-                        }
-                    } catch (const nlohmann::json::exception&) {
-                        parsed_number = parseDoubleStrict(filter.value(), &numeric_scalar);
-                    }
-#else
-                    parsed_number = parseDoubleStrict(filter.value(), &numeric_scalar);
-#endif
-
-                    if (!parsed_number) {
-                        has_unsupported_filters = true;
-                        continue;
-                    }
-
-                    KeyFilterClause clause;
-                    clause.field = field;
-                    clause.attribute_name = filter.field();
-                    clause.has_numeric_scalar = true;
-                    clause.numeric_scalar = numeric_scalar;
-                    if (op == "gt") {
-                        clause.type = KeyFilterClause::Type::Gt;
-                    } else if (op == "gte") {
-                        clause.type = KeyFilterClause::Type::Gte;
-                    } else if (op == "lt") {
-                        clause.type = KeyFilterClause::Type::Lt;
-                    } else {
-                        clause.type = KeyFilterClause::Type::Lte;
-                    }
-                    key_filters.push_back(std::move(clause));
-                    continue;
-                }
-
-                has_unsupported_filters = true;
-            }
-
-            if (has_unsupported_filters) {
-                THEMIS_WARN("ThemisDBGrpcService: FilteredVectorSearch – "
-                            "only supported filters (_key/_id and top-level attributes with eq/ne/in/gt/gte/lt/lte) are applied; "
-                            "other filters are ignored");
-            }
-
-#if THEMIS_HAS_JSON
-            class JsonClauseFilterEvaluator final : public themis::IExpressionEvaluator {
-            public:
-                JsonClauseFilterEvaluator(std::vector<KeyFilterClause> clauses,
-                                          std::string collection)
-                    : clauses_(std::move(clauses)),
-                      collection_(std::move(collection)) {}
-
-                bool evaluate(const std::string& /*expression*/, const void* context) const override {
-                    if (!context) {
-                        return false;
-                    }
-
-                    const auto* doc = static_cast<const nlohmann::json*>(context);
-                    if (!doc || !doc->is_object()) {
-                        return false;
-                    }
-
-                    const std::string key = doc->value("_key", std::string{});
-                    const std::string id = collection_ + "/" + key;
-
-                    for (const auto& clause : clauses_) {
-                        std::string candidate = {};
-                        bool has_numeric_candidate = false;
-                        double numeric_candidate = 0.0;
-
-                        if (clause.field == KeyFilterClause::Field::Key) {
-                            candidate = key;
-                        } else if (clause.field == KeyFilterClause::Field::Id) {
-                            candidate = id;
-                        } else {
-                            if (!doc->contains(clause.attribute_name)) {
-                                return false;
-                            }
-                            const auto& field_value = (*doc)[clause.attribute_name];
-                            if (field_value.is_string()) {
-                                candidate = field_value.get<std::string>();
-                                if (clause.type == KeyFilterClause::Type::Eq ||
-                                    clause.type == KeyFilterClause::Type::Ne) {
-                                    has_numeric_candidate =
-                                        parseDoubleStrict(candidate, &numeric_candidate);
-                                }
-                            } else if (field_value.is_number()) {
-                                has_numeric_candidate = true;
-                                numeric_candidate = field_value.get<double>();
-                            } else {
-                                return false;
-                            }
-                        }
-
-                        switch (clause.type) {
-                            case KeyFilterClause::Type::Eq:
-                                if (clause.has_numeric_scalar) {
-                                    if (!has_numeric_candidate ||
-                                        !nearlyEqual(numeric_candidate, clause.numeric_scalar)) {
-                                        return false;
-                                    }
-                                } else if (candidate != clause.scalar) {
-                                    return false;
-                                }
-                                break;
-                            case KeyFilterClause::Type::Ne:
-                                if (clause.has_numeric_scalar) {
-                                    if (!has_numeric_candidate ||
-                                        nearlyEqual(numeric_candidate, clause.numeric_scalar)) {
-                                        return false;
-                                    }
-                                } else if (candidate == clause.scalar) {
-                                    return false;
-                                }
-                                break;
-                            case KeyFilterClause::Type::In:
-                                if (clause.has_numeric_set) {
-                                    const bool matches_numeric_set = has_numeric_candidate &&
-                                        std::any_of(clause.numeric_set.begin(), clause.numeric_set.end(),
-                                                    [&](double item) {
-                                                        return nearlyEqual(numeric_candidate, item);
-                                                    });
-                                    if (!matches_numeric_set) {
-                                        return false;
-                                    }
-                                } else if (std::find(clause.set.begin(), clause.set.end(), candidate) ==
-                                           clause.set.end()) {
-                                    return false;
-                                }
-                                break;
-                            case KeyFilterClause::Type::Gt:
-                                if (!has_numeric_candidate || !clause.has_numeric_scalar ||
-                                    !(numeric_candidate > clause.numeric_scalar)) {
-                                    return false;
-                                }
-                                break;
-                            case KeyFilterClause::Type::Gte:
-                                if (!has_numeric_candidate || !clause.has_numeric_scalar ||
-                                    !(numeric_candidate >= clause.numeric_scalar)) {
-                                    return false;
-                                }
-                                break;
-                            case KeyFilterClause::Type::Lt:
-                                if (!has_numeric_candidate || !clause.has_numeric_scalar ||
-                                    !(numeric_candidate < clause.numeric_scalar)) {
-                                    return false;
-                                }
-                                break;
-                            case KeyFilterClause::Type::Lte:
-                                if (!has_numeric_candidate || !clause.has_numeric_scalar ||
-                                    !(numeric_candidate <= clause.numeric_scalar)) {
-                                    return false;
-                                }
-                                break;
-                        }
-                    }
-
-                    return true;
-                }
-
-                std::string get_expression_type() const override {
-                    return "themis_json_context_v1";
-                }
-
-            private:
-                /**
-                 * @brief Parse Double Strict.
-                 * @param[in] raw Input parameter.
-                 * @param[in,out] out Input/output parameter.
-                 * @return True when the operation succeeds.
-                 * @details Calls: std::stod(), size().
-                 */
-                static bool parseDoubleStrict(const std::string& raw, double* out) {
-                    if (!out) {
-                        return false;
-                    }
-                    try {
-                        size_t consumed = 0;
-                        const double value = std::stod(raw, &consumed);
-                        if (consumed != raw.size()) {
-                            return false;
-                        }
-                        *out = value;
-                        return true;
-                    } catch (const std::exception&) {
-                        return false;
-                    }
-                }
-
-                /**
-                 * @brief Nearly Equal.
-                 * @param[in] lhs Input parameter.
-                 * @param[in] rhs Input parameter.
-                 * @return True when the operation succeeds.
-                 * @details Calls: std::fabs(), std::max().
-                 */
-                static bool nearlyEqual(double lhs, double rhs) {
-                    constexpr double kRelEpsilon = 1e-9;
-                    const double diff = std::fabs(lhs - rhs);
-                    const double scale = std::max(1.0, std::max(std::fabs(lhs), std::fabs(rhs)));
-                    return diff <= (kRelEpsilon * scale);
-                }
-
-                std::vector<KeyFilterClause> clauses_;
-                std::string collection_ = {};
-            };
-
-            std::unique_ptr<themis::IExpressionEvaluator> vector_filter_evaluator = {};
-
-            if (!key_filters.empty()) {
-                vector_filter_evaluator =
-                    std::make_unique<JsonClauseFilterEvaluator>(key_filters, req->collection());
-            }
-            const auto search = vector_index_->search(
-                embedding, k, vector_filter_evaluator.get(), request_context);
-#else
-            const auto search = vector_index_->search(
-                embedding, k, nullptr, request_context);
-#endif
-            if (auto stop = stopGrpcSearch(search.stop_reason, resp); !stop.ok()) {
-                return stop;
-            }
-            if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
-                return stop;
-            }
-
-            resp->set_success(true);
-            const auto fail_document_read = [&](const grpc::Status& status) {
-                resp->set_success(false);
-                resp->clear_hits();
-                auto* error = resp->mutable_error();
-                error->set_code(static_cast<int>(status.error_code()));
-                error->set_message(status.error_message());
-                return status;
-            };
-            for (const auto& hit : search.results) {
-                if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
-                    return stop;
-                }
-                bool include_hit = true;
-                std::string doc_body = {};
-                bool has_doc_body = false;
-#if THEMIS_HAS_JSON
-                nlohmann::json doc_json;
-                bool has_doc_json = false;
-#endif
-                for (const auto& clause : key_filters) {
-                    std::string candidate = {};
-                    bool has_numeric_candidate = false;
-                    double numeric_candidate = 0.0;
-                    if (clause.field == KeyFilterClause::Field::Key) {
-                        candidate = hit.primary_key;
-                    } else if (clause.field == KeyFilterClause::Field::Id) {
-                        candidate = req->collection() + "/" + hit.primary_key;
-                    } else {
-                        if (!has_doc_body) {
-                            bool found = false;
-                            const auto read_status = resolveDocumentBody(
-                                req->collection(), hit.primary_key, doc_body, found);
-                            if (!read_status.ok()) {
-                                return fail_document_read(read_status);
-                            }
-                            has_doc_body = found;
-                        }
-                        if (!has_doc_body) {
-                            include_hit = false;
-                            break;
-                        }
-#if THEMIS_HAS_JSON
-                        if (!has_doc_json) {
-                            try {
-                                doc_json = nlohmann::json::parse(doc_body);
-                                has_doc_json = true;
-                            } catch (const nlohmann::json::exception&) {
-                                include_hit = false;
-                                break;
-                            }
-                        }
-
-                        if (!doc_json.is_object() || !doc_json.contains(clause.attribute_name)) {
-                            include_hit = false;
-                            break;
-                        }
-
-                        const auto& field_value = doc_json[clause.attribute_name];
-                        if (field_value.is_string()) {
-                            candidate = field_value.get<std::string>();
-                            if (clause.type == KeyFilterClause::Type::Eq || clause.type == KeyFilterClause::Type::Ne) {
-                                has_numeric_candidate = parseDoubleStrict(candidate, &numeric_candidate);
-                            }
-                        } else if (field_value.is_number()) {
-                            has_numeric_candidate = true;
-                            numeric_candidate = field_value.get<double>();
-                        } else {
-                            include_hit = false;
-                            break;
-                        }
-#else
-                        include_hit = false;
-                        break;
-#endif
-                    }
-
-                    switch (clause.type) {
-                        case KeyFilterClause::Type::Eq:
-                            if (clause.has_numeric_scalar) {
-                                if (!has_numeric_candidate ||
-                                    !nearlyEqual(numeric_candidate, clause.numeric_scalar)) {
-                                    include_hit = false;
-                                }
-                            } else if (candidate != clause.scalar) {
-                                include_hit = false;
-                            }
-                            break;
-                        case KeyFilterClause::Type::Ne:
-                            if (clause.has_numeric_scalar) {
-                                if (!has_numeric_candidate ||
-                                    nearlyEqual(numeric_candidate, clause.numeric_scalar)) {
-                                    include_hit = false;
-                                }
-                            } else if (candidate == clause.scalar) {
-                                include_hit = false;
-                            }
-                            break;
-                        case KeyFilterClause::Type::In:
-                            if (clause.has_numeric_set) {
-                                const bool matches_numeric_set = has_numeric_candidate &&
-                                    std::any_of(clause.numeric_set.begin(), clause.numeric_set.end(),
-                                                [&](double item) {
-                                                    return nearlyEqual(numeric_candidate, item);
-                                                });
-                                if (!matches_numeric_set) {
-                                    include_hit = false;
-                                }
-                            } else if (std::find(clause.set.begin(), clause.set.end(),
-                                                 candidate) == clause.set.end()) {
-                                include_hit = false;
-                            }
-                            break;
-                        case KeyFilterClause::Type::Gt:
-                            if (!has_numeric_candidate || !clause.has_numeric_scalar ||
-                                !(numeric_candidate > clause.numeric_scalar)) {
-                                include_hit = false;
-                            }
-                            break;
-                        case KeyFilterClause::Type::Gte:
-                            if (!has_numeric_candidate || !clause.has_numeric_scalar ||
-                                !(numeric_candidate >= clause.numeric_scalar)) {
-                                include_hit = false;
-                            }
-                            break;
-                        case KeyFilterClause::Type::Lt:
-                            if (!has_numeric_candidate || !clause.has_numeric_scalar ||
-                                !(numeric_candidate < clause.numeric_scalar)) {
-                                include_hit = false;
-                            }
-                            break;
-                        case KeyFilterClause::Type::Lte:
-                            if (!has_numeric_candidate || !clause.has_numeric_scalar ||
-                                !(numeric_candidate <= clause.numeric_scalar)) {
-                                include_hit = false;
-                            }
-                            break;
-                    }
-                    if (!include_hit) {
-                        break;
-                    }
-                }
-
-                if (!include_hit) {
-                    continue;
-                }
-
-                auto* h = resp->add_hits();
-                h->set_collection(req->collection());
-                h->set_key(hit.primary_key);
-                h->set_score(hit.distance);
-                if (req->fetch_docs()) {
-                    std::string body = {};
-                    bool found = false;
-                    const auto read_status =
-                        resolveDocumentBody(req->collection(), hit.primary_key, body, found);
-                    if (!read_status.ok()) {
-                        return fail_document_read(read_status);
-                    }
-                    if (found) {
-                        h->set_document(body.data(),body.size());
-                    }
-                }
-            }
-            if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
-                return stop;
-            }
-            return grpc::Status::OK;
+            // Applying filters after global ANN candidate generation cannot
+            // prevent cross-collection candidates from affecting results.
+            resp->set_success(false);
+            auto* unavailable = resp->mutable_error();
+            unavailable->set_code(static_cast<int>(grpc::StatusCode::UNIMPLEMENTED));
+            unavailable->set_message(
+                "collection-bounded filtered vector search is not available");
+            return {grpc::StatusCode::UNIMPLEMENTED,
+                    "VectorIndex has no collection-bounded search operation"};
             });
         }
 
@@ -2058,26 +1562,48 @@ private:
             HybridSearchResponse*      resp
         ) override {
             return withRpcMetrics("HybridSearch", [&]() -> grpc::Status {
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:read", identity);
+            if (!auth_status.ok()) {
+                resp->set_success(false);
+                return auth_status;
+            }
             const auto request_context = makeRequestContext(ctx);
             if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
                 return stop;
             }
 
-            // Hybrid search combines dense vector + sparse BM25 text search.
-            // Implementation strategy when an AQL engine is wired:
-            //   1. Execute a FULLTEXT AQL query for the sparse component.
-            //   2. Execute a VECTOR AQL query for the dense component.
-            //   3. Merge and rerank by alpha-weighted reciprocal-rank fusion.
-            // For now, delegate to VectorSearch when a vector index is available
-            // and fall through to AQL when only an engine is available.
-            if (!vector_index_ && !aql_engine_) {
+            const auto resource_status =
+                authorizeCollectionRead(identity, req->collection());
+            if (!resource_status.ok()) {
+                resp->set_success(false);
+                return resource_status;
+            }
+
+            // Dense/hybrid ANN cannot be safely scoped with the current global
+            // index. Sparse-only hybrid is retained below because its generated
+            // AQL names exactly the authorized collection.
+            if (req->has_dense_vector() &&
+                req->dense_vector().values_size() > 0) {
+                resp->set_success(false);
+                auto* unavailable = resp->mutable_error();
+                unavailable->set_code(
+                    static_cast<int>(grpc::StatusCode::UNIMPLEMENTED));
+                unavailable->set_message(
+                    "collection-bounded hybrid vector search is not available");
+                return {grpc::StatusCode::UNIMPLEMENTED,
+                        "HybridSearch dense stage has no collection-bounded index"};
+            }
+
+            // Dense requests are rejected above; this path executes only the
+            // sparse AQL search for the authorized collection.
+            if (!aql_engine_) {
                 resp->set_success(false);
                 auto* err = resp->mutable_error();
-                err->set_code(501);
-                err->set_message("hybrid search requires a VectorIndex or AQL engine; "
-                                 "wire via ThemisDBGrpcServiceFactory");
-                return grpc::Status(grpc::StatusCode::UNIMPLEMENTED,
-                                    "neither VectorIndex nor AQL engine wired");
+                err->set_code(static_cast<int>(grpc::StatusCode::UNIMPLEMENTED));
+                err->set_message("sparse hybrid search requires an AQL engine");
+                return {grpc::StatusCode::UNIMPLEMENTED,
+                        "AQL engine not wired for sparse hybrid search"};
             }
 
             // Validate the collection name used as an AQL identifier.
@@ -2128,42 +1654,13 @@ private:
 
             resp->set_success(true);
 
-            // Dense component (vector index)
-            if (vector_index_ && req->has_dense_vector() &&
-                req->dense_vector().values_size() > 0) {
-                const std::vector<float> embedding(
-                    req->dense_vector().values().begin(),
-                    req->dense_vector().values().end());
-                const auto dense_search = vector_index_->search(
-                    embedding, k, nullptr, request_context);
-                if (auto stop = stopGrpcSearch(dense_search.stop_reason, resp); !stop.ok()) {
-                    return stop;
-                }
-                if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
-                    return stop;
-                }
-                for (const auto& hit : dense_search.results) {
-                    if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
-                        return stop;
-                    }
-                    auto* h = resp->add_hits();
-                    h->set_collection(req->collection());
-                    h->set_key(hit.primary_key);
-                    h->set_score(hit.distance * alpha);
-                    const auto read_status = maybeAttachDoc(h);
-                    if (!read_status.ok()) {
-                        return fail_document_read(read_status);
-                    }
-                }
-            }
-
             // Sparse component (AQL full-text via engine).
             // Collection name is an AQL identifier (validated above); the query
             // string is embedded inside a single-quoted literal (escaped below).
             if (aql_engine_ && !req->sparse_query().empty()) {
                 const std::string aql =
                     "FOR doc IN " + req->collection() +
-                    " FILTER FULLTEXT(doc, 'text', '" + aqlEscape(req->sparse_query()) + "')"
+                    " FILTER FULLTEXT(doc.text, '" + aqlEscape(req->sparse_query()) + "')"
                     " LIMIT " + std::to_string(k) + " RETURN doc";
                 themis::query::StopReason sparse_stop = themis::query::StopReason::None;
                 auto result = aql_engine_->execute(aql, "{}", request_context, sparse_stop);
@@ -2178,8 +1675,17 @@ private:
 #if THEMIS_HAS_JSON
                     try {
                         const auto json = nlohmann::json::parse(*result);
+                        const nlohmann::json* rows = nullptr;
                         if (json.is_array()) {
-                            for (const auto& element : json) {
+                            rows = &json;
+                        } else if (json.is_object()) {
+                            const auto rows_it = json.find("results");
+                            if (rows_it != json.end() && rows_it->is_array()) {
+                                rows = &*rows_it;
+                            }
+                        }
+                        if (rows != nullptr) {
+                            for (const auto& element : *rows) {
                                 if (!element.is_object()) {
                                   continue;
                                 }
@@ -2222,6 +1728,12 @@ private:
             FullTextSearchResponse*        resp
         ) override {
             return withRpcMetrics("FullTextSearch", [&]() -> grpc::Status {
+            AuthMiddleware::VerifiedIdentity identity;
+            const auto auth_status = authorizeDocument(ctx, "data:read", identity);
+            if (!auth_status.ok()) {
+                resp->set_success(false);
+                return auth_status;
+            }
             const auto request_context = makeRequestContext(ctx);
             if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
                 return stop;
@@ -2253,12 +1765,19 @@ private:
                 return grpc::Status::OK;
             }
 
+            const auto resource_status =
+                authorizeCollectionRead(identity, req->collection());
+            if (!resource_status.ok()) {
+                resp->set_success(false);
+                return resource_status;
+            }
+
             const int limit = req->max_results() > 0 ? req->max_results() : 10;
             // Collection name is a validated AQL identifier; query is embedded
             // inside a single-quoted AQL literal and escaped accordingly.
             const std::string aql =
                 "FOR doc IN " + req->collection() +
-                " FILTER FULLTEXT(doc, 'text', '" + aqlEscape(req->query()) + "')"
+                " FILTER FULLTEXT(doc.text, '" + aqlEscape(req->query()) + "')"
                 " LIMIT " + std::to_string(limit) + " RETURN doc";
 
             themis::query::StopReason stop_reason = themis::query::StopReason::None;
@@ -2282,8 +1801,17 @@ private:
 #if THEMIS_HAS_JSON
             try {
                 const auto json = nlohmann::json::parse(*result);
+                const nlohmann::json* rows = nullptr;
                 if (json.is_array()) {
-                    for (const auto& element : json) {
+                    rows = &json;
+                } else if (json.is_object()) {
+                    const auto rows_it = json.find("results");
+                    if (rows_it != json.end() && rows_it->is_array()) {
+                        rows = &*rows_it;
+                    }
+                }
+                if (rows != nullptr) {
+                    for (const auto& element : *rows) {
                         if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
                             return stop;
                         }
@@ -2346,6 +1874,8 @@ private:
         std::shared_ptr<AuthMiddleware>              auth_;
         std::shared_ptr<themis::IQueryEngine>  aql_engine_;
         std::shared_ptr<themis::IVectorIndex>  vector_index_;
+        themis::PolicyEngine*                         policy_engine_; // borrowed
+        std::string                                   entity_tenant_id_;
         std::chrono::steady_clock::time_point        start_time_;
 
 #ifdef THEMIS_HAS_PROMETHEUS
@@ -2381,12 +1911,16 @@ ThemisDBGrpcService::ThemisDBGrpcService(
     std::shared_ptr<TransactionManager>              txn_mgr,
     std::shared_ptr<themis::IQueryEngine>      aql_engine,
     std::shared_ptr<themis::IVectorIndex>      vector_index,
-    std::shared_ptr<AuthMiddleware> auth)
+    std::shared_ptr<AuthMiddleware> auth,
+    themis::PolicyEngine* policy_engine,
+    std::string entity_tenant_id)
     : db_(std::move(db))
     , txn_mgr_(std::move(txn_mgr))
     , auth_(std::move(auth))
     , aql_engine_(std::move(aql_engine))
     , vector_index_(std::move(vector_index))
+    , policy_engine_(policy_engine)
+    , entity_tenant_id_(std::move(entity_tenant_id))
 {
     buildImpl();
 }
@@ -2397,7 +1931,9 @@ ThemisDBGrpcService::ThemisDBGrpcService(
  */
 void ThemisDBGrpcService::buildImpl() {
 #if THEMIS_HAS_API_GRPC
-    impl_ = std::make_unique<Impl>(db_, txn_mgr_, aql_engine_, vector_index_, auth_);
+    impl_ = std::make_unique<Impl>(
+        db_, txn_mgr_, aql_engine_, vector_index_, auth_,
+        policy_engine_, entity_tenant_id_);
 #else
     // STUB/SIMULATION NOTE:
     // Purpose: Allow ThemisDBGrpcService to be constructed and linked without

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -83,8 +83,8 @@ requires a dedicated knowledge aggregate root, not changes to storage
 `BaseEntity` or reuse of the Wiki record discriminator. Track its foundations
 before the coordinated rename or runtime integration:
 
-- [~] EXC-E01: Implement `KnowledgeBaseEntity` and separate domain/personal profile contracts with independent version rules, reference identity and strict validation; reject missing/mixed/wrong-kind profiles. The user authorized a version-1 codec slice; its focused target passed in an isolated Community project configuration. Other configurations and remaining G2 evidence are open. (Target: entity implementation gate)
-- [~] EXC-E02: Define separate source/excerpt/synthesis and entity-skill-binding data contracts; preserve distinct record/base/skill identities and prohibit shared content/grant property bags. Bounded draft-only excerpt and synthesis codecs, exact same-entity excerpt reference checks and an entity-scoped source-binding snapshot check are implemented; authoritative source resolution, admission, rights, trusted-host checks and gate evidence remain open. Depends on EXC-E01. (Target: evidence/binding contract gate; prerequisite of EXC-S01)
+- [~] EXC-E01: Implement `KnowledgeBaseEntity` and separate domain/personal profile contracts with independent version rules, reference identity and strict validation; reject missing/mixed/wrong-kind profiles. The user authorized a version-1 codec slice; the isolated Community target and standalone Windows Debug and Release focused targets pass. Other supported configurations and remaining G2 evidence are open. (Target: entity implementation gate)
+- [~] EXC-E02: Define separate source/excerpt/synthesis and entity-skill-binding data contracts; preserve distinct record/base/skill identities and prohibit shared content/grant property bags. Bounded excerpt/synthesis codecs, exact same-entity reference checks, source-binding snapshot checks, and version-1 `SourceRevision`/`EntitySourceBinding` DTO codecs are implemented. The Windows Debug Community target passed 1/1 CTest, the relocated root package consumer passed 1/1, and the standalone focused suite plus relocated consumer passed 2/2 CTests in both Windows Debug and Release on 2026-12-11. Authoritative source resolution, admission, rights and trusted-host checks remain open. Depends on EXC-E01. (Target: evidence/binding contract gate; prerequisite of EXC-S01)
 - [?] EXC-E03: Implement trusted host context and explicit generic-storage mapping, with atomic base/profile readiness and revision conflict handling; test forged authority and cross-entity references. Blocked until the integration owner selects the canonical host identity/policy provider and storage transaction contract. `IStorageEngine` has no atomic compare-and-write API; `RocksDBWrapper::TransactionWrapper` is backend-specific and is not an approved generic adapter. Caller-supplied context must not be represented as trusted authority. Depends on EXC-E01. (Target: entity integration gate; prerequisite of EXC-S03)
 - [ ] EXC-E04: Map installed records to base/profile/evidence identities through a rehearsed versioned migration with quarantine, reindex and restore. Depends on EXC-E01, EXC-E02, EXC-E03 and EXC-03. (Target: entity migration gate; prerequisite of EXC-04)
   - Classify actual writer and format, preserve the captured source snapshot,
@@ -109,12 +109,42 @@ before the coordinated rename or runtime integration:
     while its implementation header describes `plugins/private/...` and the
     architecture diagram places it under that path. The source-archive script,
     CPack source configuration, runtime install and ZIP staging exclude this
-    tracked plugin tree from Community/Minimal packages; edition behavior is
-    covered by isolated archive/package probes, not published packages.
-  - The C++ language-service workspace index currently returns zero references
-    for selected legacy symbols and the Excerpt control symbol. Treat it as
-    incomplete; use tracked source/build/test inventory and keep external or
-    deployed consumers unresolved until owners provide evidence.
+    tracked plugin tree from Community/Minimal packages. Private-plugin
+    registration rejects `WITH_PRIVATE_LLM_WIKI=ON` in those editions, so
+    explicit plugin install rules cannot bypass the directory filter. Edition
+    behavior is covered by isolated archive/package probes, not published
+    packages.
+  - The root build adds static `themis_llm_wiki` whenever its source directory
+    exists, but it is absent from `THEMIS_ALL_MODULES`; tracked CMake shows no
+    product link declaration beyond test wiring. Treat it as an in-tree build
+    target, not proof of a shipped runtime or SDK library. A lexical source
+    search found no literal `PluginManager::load("llm_wiki")` call outside the
+    public-header example; dynamic configuration and external consumers remain
+    unverified.
+  - The standalone
+    [`llm_wiki_mvp.py`](../../scripts/llm_wiki_mvp.py) CLI is another in-tree
+    workspace writer: it emits `wiki-mvp-2` state and separate `mvp-1` index
+    artifacts containing chunk text, source locations and embeddings. Its
+    documented commands and tests establish repository surfaces, not actual
+    deployments or owner/entity mappings. Classify it as Developer Wiki
+    tooling or product data before retirement or migration. The Excerpt
+    inventory can hash and shape-check a standalone `mvp-1` artifact without
+    emitting its content; this still does not establish actual deployment,
+    source rights or ownership.
+  - A separate retrieval consumer exists in `src/llm`: `JsonWikiIndexReader`
+    accepts a top-level `chunks` envelope, reads chunk text and source
+    locations, and ignores stored vectors; `WikiRagSource` adapts its results
+    to RAG candidates. In monorepo mode, the private-plugin target compiles
+    these sources, but the [LLM roadmap](../llm/ROADMAP.md)
+    explicitly says the core plugin is not connected to this index. Track it
+    as a source-backed consumer, not an Excerpt entity/rights provider; direct
+    MVP-writer integration, runtime wiring and deployed use remain unverified.
+  - A targeted source search found `retrieveFromWiki` invocations only in the
+    API example and tests. C++ language-service reference queries remained at
+    "Parsing is still underway", so this is not complete semantic caller
+    coverage or proof of no dynamic/external callers. Combine successful
+    symbol references with tracked source/build/test evidence, and keep
+    external or deployed consumers unresolved until owners provide evidence.
 - [~] EXC-02: Define supported operations, trusted entity context, publication/revocation, errors, lifecycle and schema mapping; separately record core/plugin test source and linkage per configuration and retain the real baseline. The operation crosswalk is drafted but not owner-approved. Depends on EXC-01 and the EXC-E01 contract design, not its implementation. (Target: contract gate G2)
   - Review and approve the operation-by-operation crosswalk in the
     [ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md#legacy-api-operation-crosswalk-g1g2):
@@ -124,8 +154,17 @@ before the coordinated rename or runtime integration:
     rename alone.
   - Record the authoritative implementation and selected translation units
     for both the root static target and private-plugin build in each supported
-    configuration; existing focused tests currently reference both source
-    trees and do not establish deployment equivalence.
+    configuration. Source registration now shows that `tests/llm_wiki`
+    compiles root `src/llm_wiki` sources, with its runtime-hardening target
+    also compiling the root plugin implementation/workspace orchestrator;
+    `tests/llm` links `themis_llm_wiki` or compiles root fallback sources.
+    Its provenance-focused target conditionally links
+    `themisdb_llm_wiki_cpp` or compiles the plugin workspace source alongside
+    the root implementation, while Phase B integration uses self-contained
+    mock types. The plugin CMake test option points to an absent `tests/`
+    subdirectory in this checkout. These are source-list observations, not
+    build/run evidence or proof of deployment equivalence. See the
+    [ADR test-ownership row](../../docs/architecture/ADR-excerpt-knowledge-entities.md#build-plugin-and-test-ownership-observed-snapshot).
   - Specify retry identity, scope and retention, including rejection of changed
     payloads under the same identity and resolution of an ambiguous commit
     after restart; report per-source partial-ingest outcomes without duplicate
@@ -143,7 +182,13 @@ before the coordinated rename or runtime integration:
     changed-payload retries, lost commit acknowledgments, crash/reopen and
     revocation during reads produce the specified durable outcomes without
     duplicate publication or unqualified completeness claims.
-- [ ] EXC-03: Create the standalone `excerpt` public/internal/test layout and `themis_excerpt` target; coordinate source/header/namespace/SDK/factory/configuration renames and all proven consumers without reusing the `llm_wiki` target. Migrate architecture-model Developer Wiki metadata independently of the product name. Depends on EXC-02. (Target: cutover gate G3)
+- [ ] EXC-03: Create the standalone `excerpt` public/internal/test layout and
+  `themis_excerpt` target; coordinate source/header/namespace/SDK/factory/
+  configuration renames and all proven consumers without reusing the
+  `llm_wiki` target. The in-repository architecture-model metadata migration
+  to `developer_wiki` is already complete at schema version `2.0.0`; classify
+  external generated-JSON consumers under G1 and do not repeat this as a
+  product-cutover deliverable. Depends on EXC-02. (Target: cutover gate G3)
 - [ ] EXC-04: Rehearse offline migration with explicit entity/owner mapping, quarantine of unverified records, reference checks, reindex and tested restore; no silent legacy fallback. Depends on EXC-02, EXC-03 and EXC-E04. (Target: data gate G4)
 - [ ] EXC-05: Deliver real entity-bound source ingestion, excerpts, review/publication, authorized retrieval and RAG integration with restart, revocation, cancellation and isolation evidence. The skill-enabled slice depends on EXC-04, EXC-S02 and EXC-S03. (Target: functional gate G5)
 - [ ] EXC-06: Retain configured test results, representative measurements, operator procedures and human acceptance; update canonical docs and derived Developer Wiki without claiming implementation from documentation. Depends on EXC-05 and EXC-S04. (Target: acceptance gate G6)

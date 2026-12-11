@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-10 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, and Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence)
+**Last Updated:** 2026-12-11 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, and the LLM/RAG WikiIndexStore namespace boundary)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -32,7 +32,7 @@ Exact model backend not verifiable from final document text alone.
 >
 > Cross-module architecture evidence:
 > - [Modular server and provider/consumer rollout](src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md) — proposed, not implemented; module-local roadmaps own execution.
-> - [Separate Agent Skills and Excerpt module boundaries](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries) — planning decision; host integration, migrations, and implementation evidence remain pending.
+> - [Separate Agent Skills and Excerpt module boundaries](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries) — the version-1 standalone contract library and initial trusted-server RocksDB/TransactionManager base-profile adapter are implemented; production ingress wiring, source rights, migration, and G3-G6 evidence remain pending.
 > - `docs/architecture/MODULE_ARCHITECTURE.md`
 > - `docs/architecture/MODULE_INTEGRATION_CONTRACTS.md`
 > - `docs/architecture/DATA_FLOW_PATHS.md`
@@ -1345,13 +1345,32 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
     decision transitions. Dedicated TransactionWAL behavior remains separate.
     Focused real-file tests cover all lifecycle types, interleaved stream LSN
     gaps, strict reopen, invalid bindings and malformed payload rejection;
-    the F-drive compile database replay compiled `wal_manager.cpp`,
-    `transaction_wal.cpp`, and `test_wal_type_domains.cpp`, but did not link or
-    run CTest. The focused Windows Debug CMake target build was stopped after
-    reconfiguration began installing 150 vcpkg packages while the separate
-    `windows-debug-isolated` dependency build remained active. Focused CTest
-    evidence is pending. This does not wire a replica-wide owner into
-    production startup and does not complete WAL-U1.
+    in the completed `windows-debug-isolated` F-drive build, both focused
+    targets linked and CTest passed 2/2 on 2026-12-10:
+    `ShardingWALTypeDomainsFocusedTests` 1/1 in 2.48 seconds and
+    `ShardingTransactionWALFocusedTests` 1/1 in 0.07 seconds. This verifies
+    real-file lifecycle payloads and strict replay for this bounded consumer,
+    but no replica-wide owner, startup composition or RocksDB/quorum integration
+    was added. 2026-12-11 also changed `TransactionWAL::readEntries()` to
+    propagate owner/replay/payload failures instead of returning empty history;
+    a real-file owner-poison regression is registered. On 2026-12-11 both
+    focused targets passed in `windows-debug-isolated`: the transaction
+    type-domain suite in 3.98 seconds and the TransactionWAL facade suite in
+    0.33 seconds. The tracked Saga manifest template is present; no substitute
+    or compatibility fallback was introduced. CrossShard shared persistence now
+    has an explicit transaction stream field and uses
+    `themis.transaction/v1` without a separate `data_dir/wal`; shared LSN gaps
+    are replay-safe while owner/replay/payload errors remain fail-closed.
+    `CrossShardTransactionFocusedTests` passed 47/47 in 8.23 seconds.
+    The existing-Raft-manager/snapshot composition test passed directly in
+    24.60 seconds. Replica
+    production startup composition, consensus/fencing/endpoint providers,
+    `/dtxn` migration and RocksDB/quorum/DB-apply boundaries remain open; WAL-U1
+    remains open. Source inspection found no production owner/CrossShard startup
+    call in `main_server.cpp` or `HttpServer`; `/dtxn` remains concrete-bound to
+    the separate `DistributedTransactionCoordinator`. No Raft decision-store,
+    fencing manager, trusted resolver, or participant mTLS/apply path is wired,
+    so no dead startup-only owner is authorized.
   - **Phase 3 — recovery and migration:** design explicit offline,
     crash-resumable migration with source/target identity and integrity checks,
     write fencing, durable cutover and operator-controlled rollback. Unknown
@@ -1520,7 +1539,7 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 
 **Scope:** `src/rag/`, `src/llm/`, `plugins/themisdb_llm_wiki/`, `src/importers/`
 
-- [x] WikiIndexStore Phase B activation (gate: `THEMIS_WIKI_PHASE_B`): BM25+ scorer, HNSW index initialization, RRF fusion, automatic Phase A→B migration, and persistent embedding cache are implemented in `src/llm/wiki_index_store.cpp`; remaining work is representative-hardware performance proof and production gate evidence. (Target: Q4 2026)
+- [x] `themis::llm::WikiIndexStore` Phase B activation (gate: `THEMIS_WIKI_PHASE_B`): BM25+ scorer, HNSW index initialization, RRF fusion, automatic Phase A→B migration, and persistent embedding cache are implemented in `src/llm/wiki_index_store.cpp`; this is distinct from the generic `themis::rag::WikiIndexStore` in `src/rag/wiki_index_store.cpp`, which does not read legacy Wiki JSON. Remaining work is representative-hardware performance proof and production gate evidence. (Target: Q4 2026)
 - [ ] Perf target for Phase B: ≥2× query throughput vs Phase A at 50K chunks; p95 < 100ms on representative hardware. (Target: Q4 2026)
 - [ ] `ingestWikipediaDump()` ABI wiring: sub-feature gate `"llm_wiki_wikipedia"` check at runtime; `ILLMWikiPlugin::Status::PermissionDenied` in Community/Minimal editions; test `LWP-WIKI-01` (enterprise smoke) + `LWP-WIKI-02` (community gate). (Target: Q4 2026)
 - [ ] FTS enhancement gate: phrase/proximity query path is implemented; remaining work is the ≤100ms p95 benchmark gate on 100K documents. (Target: Q4 2026)

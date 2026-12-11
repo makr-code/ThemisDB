@@ -2,6 +2,7 @@
 
 #include "index/ann_index.h"
 #include "index/vector_index.h"
+#include "index/detail/vector_ownership_schema.h"
 #include "query/request_context.h"
 #include "security/encryption.h"
 #include "security/mock_key_provider.h"
@@ -875,10 +876,21 @@ TEST_F(VectorBatchEncryption, EncryptsEntireBatchBeforeCommitAndSurvivesReopen) 
     expectEncrypted("two", "embedding", {0, 1, 0});
 }
 
-TEST_F(VectorBatchEncryption, SupportsCustomVectorField) {
-    ASSERT_TRUE(index->addBatch({vectorEntity("custom", {0, 0, 1}, "features")},
-                                "features").ok);
-    expectEncrypted("custom", "features", {0, 0, 1});
+TEST_F(VectorBatchEncryption, RejectsCustomVectorFieldBeforeWrite) {
+    const auto custom = vectorEntity("custom", {0, 0, 1}, "features");
+    const auto batch_status = index->addBatch({custom}, "features");
+    EXPECT_FALSE(batch_status.ok);
+    EXPECT_NE(batch_status.message.find("only the embedding field"),
+              std::string::npos);
+    EXPECT_FALSE(stored("custom"));
+    EXPECT_EQ(index->getVectorCount(), 0u);
+
+    const auto direct_status = index->addEntity(custom, "features");
+    EXPECT_FALSE(direct_status.ok);
+    EXPECT_NE(direct_status.message.find("only the embedding field"),
+              std::string::npos);
+    EXPECT_FALSE(stored("custom"));
+    EXPECT_EQ(index->getVectorCount(), 0u);
 }
 
 TEST_F(VectorBatchEncryption, EncryptionErrorDoesNotWriteOrPublishBatch) {
@@ -989,6 +1001,89 @@ TEST_F(VectorBatchEncryption, FailedOwnedCommitsDoNotChangeCacheOrStorage) {
     ASSERT_TRUE(db->open());
     EXPECT_EQ(stored("one"), one);
     EXPECT_EQ(stored("two"), two);
+}
+
+TEST_F(VectorBatchEncryption, PendingOwnedWriteRejectsOwnerChangeBeforeFlush) {
+    const auto ownerA = themis::index::detail::encodeVectorOwnership({
+        themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
+        "tenant-a", "collection-a", "pending-owned"});
+    const auto ownerB = themis::index::detail::encodeVectorOwnership({
+        themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
+        "tenant-a", "collection-b", "pending-owned"});
+    ASSERT_TRUE(ownerA);
+    ASSERT_TRUE(ownerB);
+
+    auto first = vectorEntity("pending-owned", {1, 0, 0});
+    first.setField("vector_ownership", *ownerA);
+    const auto firstStatus = index->addEntity(first);
+    ASSERT_TRUE(firstStatus.ok) << firstStatus.message;
+    EXPECT_FALSE(stored("pending-owned"));
+
+    auto changedOwner = vectorEntity("pending-owned", {0, 1, 0});
+    changedOwner.setField("vector_ownership", *ownerB);
+    const auto rejected = index->addEntity(changedOwner);
+    EXPECT_FALSE(rejected.ok);
+    EXPECT_NE(rejected.message.find("ownership guard"), std::string::npos);
+    EXPECT_EQ(index->getVectorByPk("pending-owned"),
+              (std::vector<float>{1, 0, 0}));
+    EXPECT_FALSE(stored("pending-owned"));
+
+    auto sameOwnerUpdate = vectorEntity("pending-owned", {0, 0, 1});
+    sameOwnerUpdate.setField("vector_ownership", *ownerA);
+    ASSERT_TRUE(index->updateEntity(sameOwnerUpdate).ok);
+    ASSERT_NO_THROW(index->flushEncryptedWrites());
+    const auto committed = stored("pending-owned");
+    ASSERT_TRUE(committed);
+    const auto persisted = BaseEntity::deserialize("pending-owned", *committed);
+    EXPECT_EQ(persisted.getFieldAsString("vector_ownership"), ownerA);
+    expectEncrypted("pending-owned", "embedding", {0, 0, 1});
+}
+
+TEST_F(VectorBatchEncryption, PersistedOwnershipGuardRejectsCrossOwnerOverwriteAfterReopen) {
+    const auto owner_a = themis::index::detail::encodeVectorOwnership({
+        themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
+        "tenant-a", "collection-a", "reopened-owned"});
+    const auto owner_b = themis::index::detail::encodeVectorOwnership({
+        themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
+        "tenant-a", "collection-b", "reopened-owned"});
+    ASSERT_TRUE(owner_a);
+    ASSERT_TRUE(owner_b);
+
+    auto original = vectorEntity("reopened-owned", {1, 0, 0});
+    original.setField("vector_ownership", *owner_a);
+    ASSERT_TRUE(index->addEntity(original).ok);
+    ASSERT_NO_THROW(index->flushEncryptedWrites());
+    const auto original_bytes = stored("reopened-owned");
+    ASSERT_TRUE(original_bytes);
+
+    index.reset();
+    db->close();
+    db.reset();
+
+    RocksDBWrapper::Config config;
+    config.db_path = path.string();
+    db = std::make_unique<RocksDBWrapper>(config);
+    ASSERT_TRUE(db->open());
+    index = std::make_unique<VectorIndexManager>(*db);
+    ASSERT_TRUE(index->init("docs", 3, VectorIndexManager::Metric::L2).ok);
+    index->setVectorEncryptionEnabled(true);
+
+    auto changed_owner = vectorEntity("reopened-owned", {0, 1, 0});
+    changed_owner.setField("vector_ownership", *owner_b);
+    const auto rejected = index->addEntity(changed_owner);
+    EXPECT_FALSE(rejected.ok);
+    EXPECT_NE(rejected.message.find("ownership guard"), std::string::npos);
+    EXPECT_EQ(stored("reopened-owned"), original_bytes);
+
+    auto same_owner = vectorEntity("reopened-owned", {0, 0, 1});
+    same_owner.setField("vector_ownership", *owner_a);
+    ASSERT_TRUE(index->addEntity(same_owner).ok);
+    ASSERT_NO_THROW(index->flushEncryptedWrites());
+    const auto updated_bytes = stored("reopened-owned");
+    ASSERT_TRUE(updated_bytes);
+    const auto updated = BaseEntity::deserialize("reopened-owned", *updated_bytes);
+    EXPECT_EQ(updated.getFieldAsString("vector_ownership"), owner_a.value());
+    expectEncrypted("reopened-owned", "embedding", {0, 0, 1});
 }
 
 TEST_F(VectorBatchEncryption, PendingDirectAddsCannotOverwriteOwnedUpdateOrRemoval) {
@@ -1502,30 +1597,32 @@ TEST_F(VectorBatchEncryption, EncryptedCosineRanksConstantQueryByAngle) {
     EXPECT_EQ(hits.front().pk, "doc99");
 }
 
-TEST_F(VectorBatchEncryption, QuantizationReplacesOnlyTheSelectedFieldAcrossWritePaths) {
+TEST_F(VectorBatchEncryption, QuantizationPreservesOtherFieldsAcrossSupportedWritePaths) {
     const std::string config = R"({"encryption_enabled":false,"quantization":"sq8"})";
     ASSERT_TRUE(db->put("config:vector", std::vector<uint8_t>(config.begin(), config.end())));
     const auto entity = [](const char* pk) {
-        auto value = vectorEntity(pk, {1, 2, 3}, "custom");
-        value.setField("embedding", std::vector<float>{4, 5, 6});
+        auto value = vectorEntity(pk, {1, 2, 3});
+        value.setField("custom", std::vector<float>{4, 5, 6});
         return value;
     };
-    ASSERT_TRUE(index->addBatch({entity("owned")}, "custom").ok);
-    ASSERT_TRUE(index->addEntity(entity("direct"), "custom").ok);
+    ASSERT_TRUE(index->addBatch({entity("owned")}).ok);
+    ASSERT_TRUE(index->addEntity(entity("direct")).ok);
     auto batch = db->createWriteBatch();
-    EXPECT_FALSE(index->addEntity(entity("external"), *batch, "custom").ok);
+    EXPECT_FALSE(index->addEntity(entity("external"), *batch).ok);
     ASSERT_TRUE(batch->commit());
     auto transaction = db->beginTransaction();
     ASSERT_TRUE(transaction->isActive());
-    EXPECT_FALSE(index->addEntity(entity("transaction"), *transaction, "custom").ok);
+    EXPECT_FALSE(index->addEntity(entity("transaction"), *transaction).ok);
     ASSERT_TRUE(transaction->commit());
     for (const char* pk : {"owned", "direct"}) {
         SCOPED_TRACE(pk);
         auto bytes = stored(pk);
         ASSERT_TRUE(bytes);
         const auto saved = BaseEntity::deserialize(pk, *bytes);
-        EXPECT_FALSE(saved.hasField("custom"));
-        EXPECT_TRUE(saved.hasField("embedding"));
+        EXPECT_TRUE(saved.hasField("custom"));
+        EXPECT_EQ(saved.extractVector("custom"),
+                  (std::vector<float>{4, 5, 6}));
+        EXPECT_FALSE(saved.hasField("embedding"));
         EXPECT_TRUE(saved.hasField("embedding_q"));
         EXPECT_TRUE(saved.hasField("embedding_scale"));
     }
@@ -1747,12 +1844,11 @@ TEST_F(VectorBatchEncryption, FlatReindexRejectsUnverifiedStorageWithoutChanging
 }
 
 TEST_F(VectorBatchEncryption, PointReadsDecodeEncryptedAndQuantizedVectorsAfterReopen) {
-    ASSERT_TRUE(index->addBatch({vectorEntity("encrypted", {1, 2, 3}, "custom")}, "custom").ok);
+    ASSERT_TRUE(index->addBatch({vectorEntity("encrypted", {1, 2, 3})}).ok);
     const std::string config = R"({"encryption_enabled":false,"quantization":"sq8"})";
     ASSERT_TRUE(db->put("config:vector", std::vector<uint8_t>(config.begin(), config.end())));
-    auto quantized = vectorEntity("quantized", {-1, 2, -3}, "custom");
-    quantized.setField("embedding", std::vector<float>{9, 9, 9});
-    ASSERT_TRUE(index->addBatch({quantized}, "custom").ok);
+    const auto quantized = vectorEntity("quantized", {-1, 2, -3});
+    ASSERT_TRUE(index->addBatch({quantized}).ok);
 
     index.reset();
     db->close();

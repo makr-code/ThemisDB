@@ -26,6 +26,7 @@
 #include "sharding/cross_shard_transaction.h"
 #include "sharding/two_phase_commit_coordinator.h"
 #include "sharding/raft_two_phase_commit_decision_store.h"
+#include "sharding/raft_shard_manager.h"
 #include "sharding/detail/two_phase_commit_contract.h"
 #include <stdexcept>
 #include "sharding/shard_rpc_client.h"
@@ -33,6 +34,7 @@
 #include "sharding/transaction_wal.h"
 #include "sharding/transaction_snapshot.h"
 #include "utils/thread_join_utils.h"
+#include "utils/expected.h"
 #include <spdlog/spdlog.h>
 #include <algorithm>
 #include <iterator>
@@ -195,6 +197,154 @@ std::unordered_set<std::string> collectCycleNodes(
 }
 }  // namespace
 
+themis::Result<CrossShardWALComposition>
+composeCrossShardWAL(
+    const themis::sharding::WALManagerSharedConfig& owner_config,
+    CrossShardTransactionConfig config,
+    std::shared_ptr<ConsensusModule> consensus
+) {
+    if (!consensus) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires a consensus provider");
+    }
+    if (!config.enable_persistence) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires enable_persistence=true");
+    }
+    if (config.shared_wal_owner) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition rejects a preconfigured shared owner");
+    }
+    if (config.coordinator_id.empty()) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires coordinator_id");
+    }
+    if (config.shared_wal_stream_id.empty() ||
+        config.shared_transaction_wal_stream_id.empty()) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires coordinator and transaction stream IDs");
+    }
+    if (config.shared_wal_stream_id ==
+        config.shared_transaction_wal_stream_id) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard coordinator and transaction stream IDs must differ");
+    }
+    if (!config.raft_decision_store) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires a Raft decision store");
+    }
+    if (!config.fencing_token_provider) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires a fencing token provider");
+    }
+    if (!config.participant_endpoint_resolver) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires a trusted participant endpoint resolver");
+    }
+    if (config.data_dir.empty() ||
+        !std::filesystem::path(config.data_dir).is_absolute()) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires an absolute data_dir");
+    }
+    if (config.transaction_log_path.empty() ||
+        !std::filesystem::path(config.transaction_log_path).is_absolute()) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires an absolute transaction_log_path");
+    }
+    if (!owner_config.sync_on_write) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires synchronous shared writes");
+    }
+    if (owner_config.wal_directory.empty()) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires an exclusive owner directory");
+    }
+
+    bool coordinator_registered = false;
+    bool transaction_registered = false;
+    for (const auto& stream : owner_config.streams) {
+        if (stream.stream_id == config.shared_wal_stream_id) {
+            coordinator_registered =
+                stream.codec_id ==
+                    std::string(themis::sharding::kCoordinator2PCSharedWALCodec) &&
+                stream.shard_id == config.coordinator_id;
+        }
+        if (stream.stream_id == config.shared_transaction_wal_stream_id) {
+            transaction_registered =
+                stream.codec_id ==
+                    std::string(themis::sharding::kTransactionSharedWALCodec) &&
+                stream.shard_id == config.coordinator_id;
+        }
+    }
+    if (!coordinator_registered || !transaction_registered) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard owner manifest lacks exact coordinator/transaction codec and shard bindings");
+    }
+
+    auto opened = themis::sharding::WALManagerSharedOwner::open(owner_config);
+    if (!opened) {
+        return themis::Err<CrossShardWALComposition>(
+            opened.error().code(),
+            "cannot strictly open CrossShard shared WAL owner: " +
+                opened.error().message());
+    }
+
+    config.shared_wal_owner = *opened;
+    return CrossShardWALComposition{
+        .wal_owner = *opened,
+        .config = std::move(config),
+        .consensus = std::move(consensus)};
+}
+
+themis::Result<CrossShardWALComposition>
+composeCrossShardWAL(
+    const themis::sharding::WALManagerSharedConfig& owner_config,
+    CrossShardTransactionConfig config,
+    std::shared_ptr<ConsensusModule> consensus,
+    themisdb::sharding::RaftShardManager& raft_manager,
+    const themisdb::sharding::RaftSnapshotManager& snapshot_manager,
+    const std::string& raft_shard_id
+) {
+    if (raft_shard_id.empty()) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard WAL composition requires a Raft shard ID");
+    }
+
+    try {
+        config.raft_decision_store =
+            raft_manager.createTwoPhaseCommitDecisionStore(
+                raft_shard_id, snapshot_manager);
+    } catch (const std::exception& error) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "cannot create CrossShard Raft decision store: " +
+                std::string(error.what()));
+    }
+    if (!config.raft_decision_store) {
+        return themis::Err<CrossShardWALComposition>(
+            themis::errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "CrossShard Raft decision store creation returned null");
+    }
+
+    return composeCrossShardWAL(owner_config, std::move(config),
+                                std::move(consensus));
+}
+
 CrossShardTransactionCoordinator::CrossShardTransactionCoordinator(
     const CrossShardTransactionConfig& config,
     std::shared_ptr<ConsensusModule> consensus,
@@ -301,19 +451,32 @@ CrossShardTransactionCoordinator::CrossShardTransactionCoordinator(
     // Phase 2.3.3: Initialize WAL and Snapshot if persistence enabled
     if (config_.enable_persistence) {
         if (config_.data_dir.empty()) {
-            spdlog::warn("Persistence enabled but data_dir not configured, disabling persistence");
-            return;
+            throw std::invalid_argument(
+                "CrossShardTransactionCoordinator: enable_persistence requires data_dir");
+        }
+        if (config_.shared_wal_owner &&
+            config_.shared_transaction_wal_stream_id.empty()) {
+            throw std::invalid_argument(
+                "CrossShardTransactionCoordinator: shared transaction persistence "
+                "requires shared_transaction_wal_stream_id");
         }
         
         try {
             // Initialize Transaction WAL
             ::sharding::TransactionWALConfig wal_config;
-            wal_config.wal_directory = config_.data_dir + "/wal";
             wal_config.snapshot_directory = config_.data_dir + "/snapshots";
             wal_config.segment_size = 16 * 1024 * 1024;  // 16 MB
             wal_config.snapshot_interval = config_.snapshot_interval;
             wal_config.max_snapshots = config_.max_snapshots;
             wal_config.sync_on_write = true;
+            if (config_.shared_wal_owner) {
+                wal_config.shared_wal_owner = config_.shared_wal_owner;
+                wal_config.shared_wal_stream_id =
+                    config_.shared_transaction_wal_stream_id;
+                wal_config.shared_wal_shard_id = config_.coordinator_id;
+            } else {
+                wal_config.wal_directory = config_.data_dir + "/wal";
+            }
             
             transaction_wal_ = std::make_unique<TransactionWAL>(wal_config);
             
@@ -837,15 +1000,20 @@ bool CrossShardTransactionCoordinator::beginTransaction(
     if (transaction_wal_ && protocol != TransactionProtocol::TWO_PHASE_COMMIT) {
         try {
             std::vector<std::string> participants;  // Empty at begin, will add later
-            transaction_wal_->logBegin(
+            last_applied_lsn_ = transaction_wal_->logBegin(
                 transaction_id,
                 static_cast<::sharding::TransactionProtocol>(protocol),
                 participants
             );
             operations_since_snapshot_++;
         } catch (const std::exception& e) {
-            spdlog::warn("Failed to log BEGIN to WAL: {}", e.what());
-            // Continue without WAL (graceful degradation)
+            spdlog::error("Failed to log BEGIN to WAL; refusing transaction start: {}",
+                          e.what());
+            transactions_.erase(transaction_id);
+            if (total_transactions_.load() > 0) {
+                total_transactions_--;
+            }
+            return false;
         }
     }
     
@@ -3457,19 +3625,20 @@ bool CrossShardTransactionCoordinator::recoverFromWAL(
     // Step 2: Replay WAL from last_applied_lsn
     try {
         auto wal_entries = transaction_wal_->readEntries(last_applied_lsn_);
-        const auto first_required = last_applied_lsn_.offset == 0
-            ? LSN{1, 1} : LSN{last_applied_lsn_.segment, last_applied_lsn_.offset + 1};
-        const auto current = transaction_wal_->getCurrentLSN();
-        if ((!wal_entries.empty() && wal_entries.front().lsn > first_required) ||
-            (wal_entries.empty() && current > first_required)) {
-            // TransactionWAL exposes a bounded serving cache, not a streaming
-            // replay API. Missing history cannot prove that old 2PC is resolved.
-            legacy_two_phase_recovery_blocked_ = true;
-            spdlog::error(
-                "Lifecycle WAL history has a gap after {}; operator reconciliation "
-                "is required before canonical 2PC can accept work",
-                last_applied_lsn_.toString());
-            return false;
+        if (!config_.shared_wal_owner) {
+            const auto first_required = last_applied_lsn_.offset == 0
+                ? LSN{1, 1}
+                : LSN{last_applied_lsn_.segment, last_applied_lsn_.offset + 1};
+            const auto current = transaction_wal_->getCurrentLSN();
+            if ((!wal_entries.empty() && wal_entries.front().lsn > first_required) ||
+                (wal_entries.empty() && current > first_required)) {
+                legacy_two_phase_recovery_blocked_ = true;
+                spdlog::error(
+                    "Lifecycle WAL history has a gap after {}; operator reconciliation "
+                    "is required before canonical 2PC can accept work",
+                    last_applied_lsn_.toString());
+                return false;
+            }
         }
         if (stats) {
             stats->wal_entries_replayed = wal_entries.size();
@@ -3832,9 +4001,13 @@ void CrossShardTransactionCoordinator::createPeriodicSnapshot() {
         }
         
         // Create snapshot
+        auto snapshot_lsn = transaction_wal_->getCurrentLSN();
+        if (snapshot_lsn.offset > 0) {
+            snapshot_lsn.offset--;
+        }
         auto snapshot_id = snapshot_manager_->createSnapshot(
             config_.coordinator_id.empty() ? "unknown-coordinator" : config_.coordinator_id,
-            last_applied_lsn_,
+            snapshot_lsn,
             active_txns
         );
         

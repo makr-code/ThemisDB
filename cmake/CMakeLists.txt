@@ -2391,6 +2391,7 @@ set(THEMIS_CORE_SOURCES
     ../src/server/timeseries_api_handler.cpp
     ../src/server/entity_api_handler.cpp
     ../src/server/tenant_entity_operation_service.cpp
+    ../src/server/excerpt_entity_repository.cpp
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp
     ../src/server/chunked_response_writer.cpp
@@ -2978,6 +2979,7 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
     ../src/sharding/raft_db_state_machine.cpp
+    ../src/sharding/recovery_set_activation_journal.cpp
     ../src/sharding/adapter_manifest_state_machine.cpp
     ../src/sharding/raft_shard_manager.cpp
     ../src/sharding/static_federation_config.cpp
@@ -5824,6 +5826,15 @@ endif()
 if(NOT TARGET themis_excerpt)
     add_subdirectory(${THEMIS_ROOT_DIR}/src/excerpt
                      ${CMAKE_CURRENT_BINARY_DIR}/src/excerpt)
+endif()
+if(TARGET themis_network)
+    target_link_libraries(themis_network PRIVATE themis_excerpt)
+endif()
+if(TARGET themis_server)
+    target_link_libraries(themis_server PRIVATE themis_excerpt)
+endif()
+if(TARGET themis_core AND NOT THEMIS_BUILD_MODULAR)
+    target_link_libraries(themis_core PRIVATE themis_excerpt)
 endif()
 
 # Tensor is an in-tree runtime module, not an enterprise plugin. Register it

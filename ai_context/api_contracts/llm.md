@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-11"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -73,7 +73,18 @@ the manifest digest. `load(name)` reads one `SKILL.md` instruction body; `readRe
 reads a package-relative UTF-8 text file. Metadata, instructions and resources
 are bounded by explicit `SkillRegistryOptions` limits. Refresh returns metadata
 only but reads the whole manifest under the combined frontmatter and instruction
-limit and records its SHA-256. Load and resource reads reject a changed manifest.
+limit and records its SHA-256. Per refresh, `max_entries_scanned` defaults to
+4,096 immediate entries and `max_total_manifest_bytes` to 64 MiB across all
+roots; non-directory entries count toward the former. Both are configurable.
+Exceeding either returns `ERR_LLM_SKILL_SCAN_LIMIT` and preserves the previous
+snapshot. A manifest is read once, including its body; zero body-byte I/O is
+not provided. The new fields are appended to `SkillRegistryOptions`, so
+existing aggregate initializers may omit them after recompilation; prebuilt
+consumers must be rebuilt because the public struct layout changes. Existing
+catalogs above either default now fail refresh unless the host explicitly
+raises the relevant budget. Hosts supplying the shared error-registry
+implementation must register the new scan-limit code as well. Load and
+resource reads reject a changed manifest.
 `readResourceWithRevision()` returns manifest and resource digests for the bytes
 read; resource contents are not pinned across calls. Refresh publishes a
 complete snapshot atomically; failed refresh preserves the last successful
@@ -94,7 +105,8 @@ use these distinct codes: `ERR_LLM_SKILL_NOT_FOUND`,
 `ERR_LLM_SKILL_INVALID_METADATA`, `ERR_LLM_SKILL_DUPLICATE_NAME`,
 `ERR_LLM_SKILL_SIZE_LIMIT`, `ERR_LLM_SKILL_PATH_ESCAPE`,
 `ERR_LLM_SKILL_IO_FAILED`, `ERR_LLM_SKILL_REGISTRY_NOT_INITIALIZED`, and
-`ERR_LLM_SKILL_INVALID_CONTENT`.
+`ERR_LLM_SKILL_INVALID_CONTENT`. Discovery entry or aggregate manifest-byte
+budget exhaustion uses `ERR_LLM_SKILL_SCAN_LIMIT`.
 
 ### Host-side skill permission attenuation
 

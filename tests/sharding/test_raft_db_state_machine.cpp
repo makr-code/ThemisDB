@@ -1286,7 +1286,8 @@ TEST_F(RaftDbStateMachineTest, GenesisRetryRejectsExtraKeysWithoutMutatingDataba
               RaftDbStateMachine::Status::READY);
 }
 
-TEST_F(RaftDbStateMachineTest, CommittedPutReplacesMalformedEntityValue) {
+TEST_F(RaftDbStateMachineTest,
+       CommittedPutRejectsMalformedEntityValueWithoutAdvancingWatermark) {
     ASSERT_EQ(machine_->initializeEmptyDatabase().status,
               RaftDbStateMachine::Status::READY);
     const auto key = entityKey("users", "alice");
@@ -1297,15 +1298,16 @@ TEST_F(RaftDbStateMachineTest, CommittedPutReplacesMalformedEntityValue) {
         "users", "alice", R"({"name":"Alice"})");
     const auto result = machine_->applyCommittedEntry(LogEntry{1, 1, command});
 
-    ASSERT_EQ(result.status, RaftDbStateMachine::Status::APPLIED) << result.error;
+    EXPECT_EQ(result.status, RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(result.error.empty());
     const auto persisted = storage_->get(key);
     ASSERT_TRUE(persisted.has_value());
-    EXPECT_EQ(std::string(persisted->begin(), persisted->end()),
-              R"({"name":"Alice"})");
+    EXPECT_EQ(*persisted, corrupt_payload);
     const auto watermark = machine_->getAppliedWatermark();
     ASSERT_EQ(watermark.status, RaftDbStateMachine::Status::READY);
     ASSERT_TRUE(watermark.watermark.has_value());
-    EXPECT_EQ(watermark.watermark->index, 1);
+    EXPECT_EQ(watermark.watermark->index, 0U);
+    EXPECT_EQ(watermark.watermark->term, 0U);
 }
 
 TEST_F(RaftDbStateMachineTest, RejectsAmbiguousEntityCommandWithoutDbChanges) {
@@ -1481,6 +1483,157 @@ TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchIsAtomicAndPersistentAcrossReo
     ASSERT_TRUE(reopened_tombstone.has_value());
     EXPECT_TRUE(reopened_tombstone->empty());
     reopened_mvcc_read->rollback();
+}
+
+TEST_F(RaftDbStateMachineTest,
+       CheckpointCapturesExactCommittedBoundaryAndRestoresTwoPhaseCommitState) {
+    using Operation = RaftDbStateMachine::TwoPhaseCommitBatchOperation;
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    ASSERT_TRUE(secondary_index_->createIndex("users", "email", true).ok);
+
+    RaftLog raft_log((database_directory_ / "snapshot-checkpoint.wal").string());
+    raft_log.persistHardState(1, {});
+    const auto batch_command =
+        RaftDbStateMachine::encodeTwoPhaseCommitBatchCommand(
+            "coordinator-a", "snapshot-transaction", 123,
+            {{Operation::Type::PUT, "users", "snapshot-user",
+              R"({"email":"snapshot@example.test","name":"Snapshot"})"}});
+    ASSERT_EQ(raft_log.append(LogEntry{1, 1, batch_command}), 1U);
+    raft_log.setCommitIndex(1);
+    const auto batch_applied = machine_->applyCommittedEntries(raft_log);
+    ASSERT_EQ(batch_applied.status, RaftDbStateMachine::Status::APPLIED)
+        << batch_applied.error;
+
+    const auto checkpoint_path = database_directory_ / "db-checkpoint";
+    const auto checkpoint = machine_->createCheckpointAtRaftBoundary(
+        raft_log, 1, 1, checkpoint_path.string());
+    ASSERT_EQ(checkpoint.status, RaftDbStateMachine::Status::READY)
+        << checkpoint.error;
+    ASSERT_TRUE(checkpoint.watermark.has_value());
+    EXPECT_EQ(checkpoint.watermark->index, 1U);
+    EXPECT_EQ(checkpoint.watermark->term, 1U);
+
+    const auto later_command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "later-user", R"({"email":"later@example.test"})");
+    ASSERT_EQ(raft_log.append(LogEntry{1, 2, later_command}), 2U);
+    raft_log.setCommitIndex(2);
+    const auto later_applied = machine_->applyCommittedEntries(raft_log);
+    ASSERT_EQ(later_applied.status, RaftDbStateMachine::Status::APPLIED)
+        << later_applied.error;
+    ASSERT_TRUE(storage_->get(entityKey("users", "later-user")).has_value());
+
+    themis::RocksDBWrapper::Config restored_config;
+    restored_config.db_path = (database_directory_ / "restored-db").string();
+    auto restored_storage =
+        std::make_shared<themis::RocksDBWrapper>(restored_config);
+    ASSERT_TRUE(restored_storage->restoreFromCheckpoint(checkpoint_path.string()));
+    auto restored_index =
+        std::make_shared<themis::SecondaryIndexManager>(*restored_storage);
+    RaftDbStateMachine restored_machine(
+        restored_storage, restored_index,
+        RaftDbStateMachine::Config{"group-a", "generation-a"});
+
+    const auto restored_watermark = restored_machine.getAppliedWatermark();
+    ASSERT_EQ(restored_watermark.status, RaftDbStateMachine::Status::READY)
+        << restored_watermark.error;
+    ASSERT_TRUE(restored_watermark.watermark.has_value());
+    EXPECT_EQ(restored_watermark.watermark->index, 1U);
+    EXPECT_EQ(restored_watermark.watermark->term, 1U);
+    EXPECT_EQ(restored_watermark.watermark->database_generation, "generation-a");
+
+    const std::string snapshot_json =
+        R"({"email":"snapshot@example.test","name":"Snapshot"})";
+    const std::vector<uint8_t> snapshot_bytes(
+        snapshot_json.begin(), snapshot_json.end());
+    EXPECT_EQ(restored_storage->get(entityKey("users", "snapshot-user")),
+              std::optional<std::vector<uint8_t>>(snapshot_bytes));
+    EXPECT_FALSE(
+        restored_storage->get(entityKey("users", "later-user")).has_value());
+
+    const auto receipt = restored_machine.getTwoPhaseCommitReceipt(
+        "coordinator-a", "snapshot-transaction");
+    ASSERT_EQ(receipt.status, RaftDbStateMachine::Status::READY) << receipt.error;
+    ASSERT_TRUE(receipt.receipt.has_value());
+    EXPECT_EQ(receipt.receipt->first_index, 1U);
+    EXPECT_EQ(receipt.receipt->first_term, 1U);
+
+    const auto indexed = restored_index->scanKeysEqual(
+        "users", "email", "snapshot@example.test");
+    ASSERT_TRUE(indexed.first.ok) << indexed.first.message;
+    ASSERT_EQ(indexed.second.size(), 1U);
+    EXPECT_EQ(indexed.second.front(), "snapshot-user");
+
+    themis::MVCCStore restored_mvcc(restored_storage);
+    auto mvcc_read = restored_storage->beginTransaction();
+    ASSERT_TRUE(mvcc_read);
+    const auto snapshot_version = restored_mvcc.getVersionInTxn(
+        *mvcc_read, entityKey("users", "snapshot-user"),
+        themis::HLCTimestamp::fromUnixNanoseconds(123),
+        themis::MVCCStore::VersionIdentity{
+            "coordinator-a", "snapshot-transaction"});
+    EXPECT_EQ(snapshot_version,
+              std::optional<std::vector<uint8_t>>(snapshot_bytes));
+    mvcc_read->rollback();
+}
+
+TEST_F(RaftDbStateMachineTest,
+       CheckpointRejectsInvalidBoundaryAndDoesNotReplaceExistingDestination) {
+    ASSERT_EQ(machine_->initializeEmptyDatabase().status,
+              RaftDbStateMachine::Status::READY);
+    const auto command = RaftDbStateMachine::encodeEntityPutCommand(
+        "users", "checkpoint-user", R"({"name":"Checkpoint"})");
+    RaftLog raft_log((database_directory_ / "checkpoint-validation.wal").string());
+    raft_log.persistHardState(1, {});
+    ASSERT_EQ(raft_log.append(LogEntry{1, 1, command}), 1U);
+
+    const auto checkpoint_path = database_directory_ / "must-not-exist";
+    EXPECT_EQ(machine_->createCheckpointAtRaftBoundary(
+                  raft_log, 1, 1, checkpoint_path.string()).status,
+              RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(std::filesystem::exists(checkpoint_path));
+
+    raft_log.setCommitIndex(1);
+    EXPECT_EQ(machine_->createCheckpointAtRaftBoundary(
+                  raft_log, 1, 1, checkpoint_path.string()).status,
+              RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(std::filesystem::exists(checkpoint_path));
+
+    const auto applied = machine_->applyCommittedEntries(raft_log);
+    ASSERT_EQ(applied.status, RaftDbStateMachine::Status::APPLIED) << applied.error;
+    EXPECT_EQ(machine_->createCheckpointAtRaftBoundary(
+                  raft_log, 1, 2, checkpoint_path.string()).status,
+              RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(std::filesystem::exists(checkpoint_path));
+
+    const auto nested_path =
+        std::filesystem::path(storage_->getConfig().db_path) /
+        "nested-checkpoint";
+    EXPECT_EQ(machine_->createCheckpointAtRaftBoundary(
+                  raft_log, 1, 1, nested_path.string()).status,
+              RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(std::filesystem::exists(nested_path));
+
+    ASSERT_TRUE(std::filesystem::create_directory(checkpoint_path));
+    const auto sentinel_path = checkpoint_path / "do-not-remove";
+    {
+        std::ofstream sentinel(sentinel_path);
+        ASSERT_TRUE(sentinel.is_open());
+        sentinel << "preserve";
+    }
+    EXPECT_EQ(machine_->createCheckpointAtRaftBoundary(
+                  raft_log, 1, 1, checkpoint_path.string()).status,
+              RaftDbStateMachine::Status::REJECTED);
+    EXPECT_TRUE(std::filesystem::exists(sentinel_path));
+
+    RaftLog volatile_log;
+    ASSERT_EQ(volatile_log.append(LogEntry{1, 1, command}), 1U);
+    volatile_log.setCommitIndex(1);
+    const auto volatile_checkpoint = database_directory_ / "volatile-checkpoint";
+    EXPECT_EQ(machine_->createCheckpointAtRaftBoundary(
+                  volatile_log, 1, 1, volatile_checkpoint.string()).status,
+              RaftDbStateMachine::Status::REJECTED);
+    EXPECT_FALSE(std::filesystem::exists(volatile_checkpoint));
 }
 
 TEST_F(RaftDbStateMachineTest, TwoPhaseCommitBatchRollsBackAllMutationsOnFailure) {
@@ -3193,7 +3346,7 @@ TEST_F(RaftDbStateMachineTest,
                     std::chrono::system_clock::now()}};
         };
     coordinator_config.commit_timestamp_provider =
-        [](const std::string&) {
+        [kCommitTimestampNs](const std::string&) {
             return std::optional<int64_t>{kCommitTimestampNs};
         };
 

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-02-10"
+Last Updated: "2026-12-11"
+Status: "current"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Index Module - Future Enhancements
 
 <!-- Status: current | validated: 2026-09-24 -->
@@ -65,6 +79,54 @@
 
 ## Security / Reliability
 
+- Do not enable collection-scoped gRPC ANN by parsing existing vector keys,
+  treating index names as collections, or filtering global ANN results after
+  candidate generation. The schema prerequisite is now defined by
+  `src/index/detail/vector_ownership_schema.h`: version 1 encodes the exact
+  `(tenant_id, collection, logical_pk)` tuple in a strict `TVOWN` binary value;
+  its decoder rejects absent/legacy values and unknown versions. This codec is
+  now persisted in the same vector entity by the normal ingestion
+  `VectorIndexSinkAdapter`, using required explicit tenant/target-collection
+  context and the entity's actual primary key. This bounded writer path has
+  RocksDB-backed ingestion tests. Direct and manager-owned batch vector
+  add/update operations now reject same-key replacement if either entity has
+  ownership metadata unless both decode as strict TVOWN v1 values with the
+  exact same `(tenant_id, collection, logical_pk)` tuple. Malformed metadata,
+  adopting an unowned/legacy entity, and removing ownership are rejected
+  before the attempted entity commits or reaches cache/ANN publication;
+  unowned-to-unowned replacement remains unchanged. Pending encrypted writes
+  are checked too. The focused
+  `VectorBatchEncryption.PersistedOwnershipGuardRejectsCrossOwnerOverwriteAfterReopen`
+  test closes and reopens RocksDB, constructs a new manager, and verifies that a
+  different owner is rejected without changing the stored entity while a
+  same-owner overwrite remains accepted. This proves persisted metadata comparison
+  only; it does not restore cache/ANN state or establish a storage generation,
+  complete recovery, or namespace isolation. The guard is local to one manager
+  instance; it does not
+  fence another manager or raw storage writer, authenticate arbitrary callers'
+  metadata, or make ownership a system-wide durable contract. Restore, rebuild,
+  delete, raw storage writes, readers and ANN candidate generation remain
+  outside it, and it does not migrate existing data. The bounded filesystem workflow route now
+  wires a configured vector sink and explicit host-supplied tenant/collection
+  context through `IngestionManager`; connector-only use remains extraction-
+  only, and other connectors and raw adapter invocations do not inherit that
+  guarantee. The adapter writes the vector before its source row; this prevents
+  a rejected owner change from replacing the source, but the two stores are not
+  transactional and a source-write failure does not roll back the committed
+  vector. Do not treat either bounded writer path as system-wide ownership or
+  candidate-generation isolation. A separate `VectorIndexManager::initScoped()`
+  slice now provides tenant/collection-local v2 storage keys, strict TVOWN
+  checks, manager-local candidate generation, and fail-closed exact-prefix
+  startup/rebuild for the built-in plaintext HNSW/brute-force backends. It
+  rejects encrypted persistence and encrypted, SQ8, or lossless-compressed
+  entity representations, as well as alternative ANN backends and snapshot
+  save/restore; unscoped v1 keys remain invisible, and no global post-filter or
+  dual-read path is used. It does not fence raw writers or other managers,
+  implement a generation/manifest, migrate legacy records, or support
+  `incrementalReindex()`. Do not enable collection-scoped gRPC ANN: its
+  authorization, writer coordination, generation, migration, backup/restore,
+  and backend eligibility gates remain open, and vector/dense-hybrid gRPC
+  handlers must remain `UNIMPLEMENTED`.
 - Graph key-schema cutover requires namespace ownership and old-binary fencing,
   synchronized mutations across instances, all-reader/writer/delete conversion,
   and deterministic offline assessment and migration. Ambiguous inventories

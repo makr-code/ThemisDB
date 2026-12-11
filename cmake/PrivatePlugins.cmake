@@ -62,6 +62,11 @@ function(themis_register_private_plugins plugins_root)
 
     # llm_wiki plugin — enterprise aggregrate repo
     if(WITH_PRIVATE_LLM_WIKI)
+        if(THEMIS_EDITION MATCHES "^(MINIMAL|COMMUNITY)$")
+            message(FATAL_ERROR
+                "WITH_PRIVATE_LLM_WIKI is not available in ${THEMIS_EDITION}; "
+                "the private Wiki plugin requires an enterprise edition.")
+        endif()
         _themis_add_optional_private_plugin_dir("Private plugin: LLM Wiki"
             "${plugins_root}/themisdb_llm_wiki"
             "${CMAKE_CURRENT_BINARY_DIR}/private_llm_wiki")

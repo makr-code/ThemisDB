@@ -266,6 +266,31 @@ public:
         const RaftLog& raft_log);
 
     /**
+     * @brief Capture a DB checkpoint at one committed Raft boundary.
+     * @param raft_log Durable, healthy journal for this state machine's group.
+     * @param snapshot_index Positive committed index equal to the current DB watermark.
+     * @param snapshot_term Non-zero term matching the retained entry or installed anchor.
+     * @param checkpoint_dir New staging directory outside and non-overlapping with
+     *        the live database path; it must not already exist.
+     * @return READY with the verified DB watermark used for capture;
+     *         REJECTED for an invalid, uncommitted, mismatched, or unsafe boundary/path;
+     *         STORAGE_ERROR for journal, filesystem, or RocksDB failures.
+     * @note This captures only the RocksDB state. It does not create/install a Raft
+     *       snapshot, capture 2PC decision or participant state, compact the log,
+     *       or provide an activation decision. Callers must externally serialize
+     *       Raft compaction, out-of-band DB writers, RocksDB close/move, and
+     *       reservation of the destination path, and must supply a verified
+     *       installed anchor. This method cannot establish group ownership or
+     *       complete DB/history consistency. A failed RocksDB checkpoint may
+     *       leave an incomplete staging directory; never activate it.
+     */
+    [[nodiscard]] Result createCheckpointAtRaftBoundary(
+        const RaftLog& raft_log,
+        uint64_t snapshot_index,
+        uint64_t snapshot_term,
+        const std::string& checkpoint_dir);
+
+    /**
      * @brief Read the persisted database applied watermark.
      * @return READY with the watermark, REJECTED if genesis is absent or the
      *         configured generation differs, or STORAGE_ERROR for corrupt or

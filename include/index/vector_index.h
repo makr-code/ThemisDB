@@ -40,12 +40,25 @@ namespace utils {
     class AuditLogger;
 }
 
+/// @brief Typed tenant/collection identity for one manager-bound vector namespace.
+///
+/// The logical object/index name remains a separate `initScoped()` argument.
+/// Values are byte-exact and are encoded into physical keys with the v2
+/// length-prefixed key schema; they are not authorization credentials.
+struct VectorNamespaceIdentity final {
+    std::string tenant_id;
+    std::string collection;
+
+    [[nodiscard]] bool operator==(const VectorNamespaceIdentity&) const = default;
+};
+
 /// @brief Manages a vector index namespace backed by RocksDB with optional HNSW ANN acceleration.
 ///
 /// VectorIndexManager supports:
 /// - Optional HNSWlib-Unterstützung (compile-time)
 /// - Fallback: Brute-Force (L2/Cosine) über in-memory Cache oder RocksDB-Scan
-/// - Persistenz: Vektoren liegen in RocksDB unter Namespace objectName:pk als BaseEntity
+/// - Unscoped persistence keeps the legacy RocksDB key `vec:<objectName>:<pk>`.
+/// - `initScoped()` uses a separate versioned, length-prefixed tenant/collection/index/PK keyspace.
 /// - Atomare Operationen via WriteBatch (analog zu Secondary/Graph-Indizes)
 /// - In-Memory Cache für schnellen Zugriff, optional HNSW-Index für ANN
 /// - Optional: Audit Logging für Vector-Operationen (Phase 1 Knowledge Graph Protection)
@@ -182,6 +195,36 @@ public:
                 int M = 16, int efConstruction = 200, int efSearch = 64,
                 const std::string& savePath = "");
 
+    /// @brief Initializes an isolated vector manager for one tenant and collection.
+    ///
+    /// Scoped managers use a versioned, length-prefixed `v2:vec:` physical key
+    /// containing tenant, collection, logical index name, and logical PK. Their
+    /// cache and ANN structure contain only this namespace. Startup/rebuild
+    /// validates the complete exact-prefix scan and strict TVOWN v1 metadata
+    /// before making the manager queryable. Legacy `vec:` records and snapshots
+    /// are never read as fallback.
+    ///
+    /// Scoped storage currently supports plaintext `embedding` vectors and the
+    /// built-in per-manager HNSW or brute-force backend. Encrypted/quantized
+    /// storage and alternative ANN backends are rejected because a verified
+    /// scoped recovery contract is not established for them.
+    ///
+    /// @param identity Immutable tenant and collection identity for this manager.
+    /// @param objectName Logical vector index/object name, separate from identity.
+    /// @param dim Vector dimension.
+    /// @param metric Distance metric.
+    /// @param M HNSW M parameter.
+    /// @param efConstruction HNSW construction parameter.
+    /// @param efSearch HNSW search parameter.
+    /// @param savePath Optional snapshot directory; scoped snapshot restore is rejected.
+    /// @return Error for invalid identity, unsupported storage/backend configuration,
+    ///         or any malformed, unowned, or mismatched persisted namespace record.
+    Status initScoped(const VectorNamespaceIdentity& identity,
+                      std::string_view objectName, int dim,
+                      Metric metric = Metric::COSINE, int M = 16,
+                      int efConstruction = 200, int efSearch = 64,
+                      const std::string& savePath = "");
+
     /// @brief Sets the auto-save path and enables or disables automatic saving on shutdown.
     /// @param savePath Directory path for index persistence.
     /// @param autoSave When true, the index is saved automatically during shutdown().
@@ -197,9 +240,16 @@ public:
     /// @param efSearch New efSearch value; larger values improve recall at the cost of speed.
     Status setEfSearch(int efSearch);
 
-    /// @brief Rebuilds the index from storage.
-    /// @return Error without modifying the index: storage namespace ownership
-    ///         and generation cannot currently be verified for any backend.
+    /// @brief Rebuilds this manager's index from its supported storage namespace.
+    /// @return For a manager initialized with initScoped(), returns success only
+    ///         after validating one exact-prefix RocksDB snapshot and atomically
+    ///         publishing the rebuilt cache/ANN state. On a scoped scan/build
+    ///         failure, returns an error and leaves the manager unavailable
+    ///         instead of exposing prior cache/ANN data as current. Unscoped
+    ///         managers return an error because storage ownership/generation
+    ///         is unverified.
+    /// @note Scoped rebuild does not coordinate raw writers or other managers;
+    ///       exclude concurrent external writes while recovery runs.
     Status rebuildFromStorage();
 
     // ===== Incremental Re-indexing =====
@@ -217,8 +267,9 @@ public:
     /// @brief Requests synchronization of the index with stored vectors.
     /// @param rebuild_threshold Reserved deleted-label rebuild threshold; currently unused.
     /// @param vectorField Reserved vector field name; currently unused.
-    /// @return Error and zero statistics without changing the index: storage
-    ///         namespace ownership and generation cannot currently be verified.
+    /// @return Currently returns an error and zero statistics without changing
+    ///         the index for initialized managers; incremental reconciliation is
+    ///         unsupported until storage ownership and generation can be verified.
     std::pair<Status, IncrementalReindexStats> incrementalReindex(
         float rebuild_threshold = 0.20f,
         std::string_view vectorField = "embedding");
@@ -268,12 +319,20 @@ public:
     ///       Alternative ANN direct writes require ScaNN with L2. Encrypted
     ///       writes commit before ANN publication; a publication failure makes
     ///       this manager reject searches and ANN snapshot saves.
+    ///       If either an existing/pending record or the incoming entity has
+    ///       `vector_ownership`, both must decode as strict TVOWN v1 metadata
+    ///       for the exact same `(tenant_id, collection, logical_pk)` tuple;
+    ///       malformed metadata, legacy adoption, and ownership removal return
+    ///       an error before the attempted write is staged or committed.
+    ///       Unowned-to-unowned replacement remains supported. This comparison
+    ///       is not caller authorization or collection-scoped search.
     /// @param e Entity whose vector field is indexed.
     /// @param vectorField Must be "embedding" (the default); other names are rejected.
     Status addEntity(const BaseEntity& e, std::string_view vectorField = "embedding");
     /// @brief Replaces an entity using a single put; encrypted puts may be buffered.
     /// @note Invalid vectors are rejected before mutation. The direct add's
-    ///       ScaNN metric, commit and publication-failure rules also apply.
+    ///       ScaNN metric, commit, ownership-guard and publication-failure
+    ///       rules also apply.
     /// @param e Entity with updated vector data.
     /// @param vectorField Must be "embedding"; other names are rejected.
     Status updateEntity(const BaseEntity& e, std::string_view vectorField = "embedding");
@@ -560,6 +619,13 @@ public:
     ///       this manager rejects subsequent searches and ANN snapshot saves.
     ///       Owned alternative ANN batches currently require ScaNN and L2;
     ///       other backends and metrics are rejected before this batch commits.
+    ///       If an existing/pending or incoming entity has `vector_ownership`,
+    ///       both must contain valid TVOWN v1 metadata for the exact same
+    ///       `(tenant_id, collection, logical_pk)` tuple. Malformed metadata,
+    ///       legacy adoption, and ownership removal reject the entire batch
+    ///       before pending writes are flushed or this batch is committed.
+    ///       Unowned-to-unowned replacement remains supported; this comparison
+    ///       does not authenticate owner context or scope search.
     ///       Non-empty batches require vectorField "embedding".
     Status addBatch(const std::vector<BaseEntity>& entities, std::string_view vectorField = "embedding");
     
@@ -567,6 +633,8 @@ public:
     /// @note Storage is committed before the cache and backend publication.
     ///       Pending encrypted direct writes are committed first. Backend
     ///       publication is not transactional and does not guarantee alternative ANN consistency.
+    ///       The same TVOWN ownership guard as addBatch() is applied before
+    ///       pending writes are flushed or this batch is committed.
     ///       A backend publication error explicitly reports that storage committed;
     ///       retry is not guaranteed to be safe.
     ///       Non-empty batches require vectorField "embedding".
@@ -641,6 +709,10 @@ public:
 
     /// @brief Returns the index namespace (object name).
     const std::string& getObjectName() const { return objectName_; }
+    /// @brief Returns the manager-bound tenant/collection identity when scoped.
+    const std::optional<VectorNamespaceIdentity>& getNamespaceIdentity() const {
+        return scoped_namespace_;
+    }
     /// @brief Returns the vector dimension.
     int getDimension() const { return dim_; }
     /// @brief Returns the configured distance metric.
@@ -686,7 +758,8 @@ public:
     bool isVectorEncryptionEnabled() const;
     /// @brief Enables or disables per-vector encryption.
     /// @throws std::runtime_error if config:vector is unreadable, invalid, or
-    ///         cannot be written. Other managers/raw writers are not synchronized.
+    ///         cannot be written, or if called by a scoped manager (global
+    ///         encryption settings cannot be changed through that manager).
     /// @note Changing this setting does not migrate existing stored vectors.
     void setVectorEncryptionEnabled(bool enabled);
     /// @brief Returns the key ID used for vector encryption.
@@ -697,6 +770,8 @@ public:
     /// @brief Returns true when HNSW index encryption is enabled.
     bool isHnswEncryptionEnabled() const;
     /// @brief Enables or disables HNSW index encryption.
+    /// @throws std::runtime_error when called by a scoped manager; global HNSW
+    ///         settings cannot be changed through a scoped manager.
     void setHnswEncryptionEnabled(bool enabled);
     /// @brief Returns the key ID used for HNSW index encryption.
     const std::string& getHnswKeyId() const { return hnswKeyId_; }
@@ -822,6 +897,7 @@ public:
 private:
     RocksDBWrapper& db_;
     std::string objectName_;
+    std::optional<VectorNamespaceIdentity> scoped_namespace_;
     int dim_ = 0;
     Metric metric_ = Metric::COSINE;
     int efSearch_ = 64;
@@ -868,6 +944,13 @@ private:
     Status checkHnswReadable_() const;
     void publishHnswAdd_(const std::string& pk, const std::vector<float>& vector);
     void publishHnswRemove_(const std::string& pk);
+    /// @brief Validates an incoming owner tuple against the stored or pending key.
+    /// @note Caller must hold `index_state_mutex_`; this is an overwrite guard,
+    ///       not authorization or a system-wide storage fence.
+    /// @return Error for unreadable storage, malformed metadata, legacy adoption,
+    ///         or any change to an existing owner tuple.
+    [[nodiscard]] Status validateOwnershipWrite_(
+        const BaseEntity& entity, std::string_view pk) const;
     Status validateAnnRemoval_(std::string_view pk) const;
     void publishAnnRemove_(const std::string& pk);
     const std::string& hnswLabelPk_(size_t id) const;
@@ -881,6 +964,10 @@ private:
 
     // Storage Keys
     std::string makeObjectKey(std::string_view pk) const;
+    [[nodiscard]] Status validateScopedEntity_(
+        const BaseEntity& entity, std::string_view pk,
+        std::optional<std::vector<float>>& vector) const;
+    [[nodiscard]] Status rebuildScopedFromStorage_();
     std::pair<Status, std::optional<std::vector<float>>> readVectorByPk_(std::string_view pk) const;
 
     // Interne Suche
@@ -910,6 +997,10 @@ private:
     // Encryption insert batching (Phase 1): reduce per-vector DB commit overhead
     mutable std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> encBatch_;
     mutable size_t encBatchCount_ = 0;
+    // Ownership metadata for encrypted writes not yet committed. Protected by
+    // index_state_mutex_ and cleared only after their batch commits.
+    mutable std::unordered_map<std::string, std::optional<std::string>>
+        pendingVectorOwnership_;
     size_t encBatchSize_ = 256; // commit every N encrypted inserts
     [[nodiscard]] Status flushEncBatch() const;
     [[nodiscard]] Status readVectorEncryptionSetting(bool& enabled) const;
