@@ -36,9 +36,11 @@ the host's responsibility. These defaults reject larger catalogs with
 Discovery reads each whole bounded manifest once to compute its SHA-256;
 load and resource reads reject a manifest whose digest changed since discovery.
 Resource reads hash the bytes returned, but do not pin resource contents across
-calls. Path checks and
-opens are not atomic against replacement; configured roots, package contents
-and their parents must not be writable by untrusted users.
+calls. Selected manifests and resources are opened component-by-component
+without following POSIX symlinks or Windows reparse points and are read through
+the validated native handle. Separate manifest/resource calls still do not form
+one atomic package revision, and configured roots remain trusted admission
+sources.
 
 Package names are not immutable revision identities. An atomic package revision,
 host-side provenance, performance evidence and entity binding remain open;

@@ -149,9 +149,10 @@ its separate configured limit before publishing its descriptor. If a file
 grows after its size preflight, each read is capped at the remaining allowance
 plus one overflow-detection byte; instrumented physical-read accounting is
 still open. The count cap also limits the number of such sentinel reads per
-refresh. Path validation and opening are not atomic against concurrent
-filesystem replacement; configured roots, packages and parent directories
-must not be writable by untrusted users while the registry is in use.
+refresh. Each selected manifest or resource is opened component-by-component
+without following POSIX symlinks or Windows reparse points and is read through
+the validated native handle. Separate files still do not form one atomic
+package revision, so configured roots remain trusted admission sources.
 Concurrent refresh calls scan independently and publish complete snapshots in
 completion order; hosts requiring invocation order or latest-started-wins
 semantics must serialize calls externally. Discovery reads the bounded whole
@@ -257,13 +258,18 @@ both `agent_skills_installed_package_consumer` (35.92 seconds) and
 `registry_AgentSkillsFocusedTests` (0.38 seconds), a combined 2/2 CTest
 result. This qualifies the standalone install/consumer path for this revision
 but not Windows consumer or release evidence.
+The repeat standalone run after the host-handoff change passed
+`agent_skills_installed_package_consumer` in 169.17 seconds and
+`registry_AgentSkillsFocusedTests` in 0.53 seconds, combined 2/2. The repeat
+Windows/MSVC Registry CTest passed in 27.74 seconds. These are functional
+repeat results, not latency or release benchmarks.
 On 2026-12-11, the separate Windows LLM focused-target build in
 `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-e2e` stopped with
 C1083/Permission denied on `vec_knn.cpp.obj`; Ninja stopped while the shared
 build directory was active. CMake reported no source diagnostic. This is a
 build-directory lock/environment blocker, not a test pass or source failure,
 and the Windows LLM rerun remains open.
-On 2026-12-11, the standalone WSL2/GCC Registry suite also passed a
+On 2026-12-11, the standalone WSL2/GCC and Windows/MSVC Registry suites passed a
 package-directory removal/recovery fixture. Load and resource reads returned
 NOT_FOUND while the package directory was absent and retained list metadata
 stayed visible; recreating the package and refreshing restored load and
@@ -272,14 +278,34 @@ establish an atomic replacement or untrusted-writer strategy.
 The optional tool adapter now rejects extra JSON fields in
 `list_skills`, `load_skill`, and `read_skill_resource` at runtime with
 `ERR_TOOL_INVALID_INPUT`, matching the schemas' `additionalProperties: false`.
-The 2026-12-11 WSL focused rebuild did not reach compiler/link execution;
-CMake remained in regeneration/configuration, so no post-change LLM CTest pass
-is claimed. A direct Ninja retry repeated CMake regeneration while the shared
-benchmark/build was active and was stopped without starting target
-compilation. Host identity association and production activation remain open.
+The 2026-12-11 WSL focused rebuild completed after fixing a shared
+`HttpServer` lambda capture that blocked the network dependency. The adapter
+fixtures now pass explicit `json::object()` values to `list_skills`, matching
+its object schema; `test_skill_registry_LlmFocusedTests` passed with all 18
+GTest cases (1/1 CTest). Host identity association and production activation
+remain open. A fresh bounded search of production `src/`, `include/` and
+`examples/` found no registry construction or `registerSkillTools()` call;
+therefore activation remains an explicit host-implementation decision rather
+than an incomplete automatic wiring path.
+After the shared build became idle on 2026-12-11, Ninja reported no work to
+do and the post-change `test_skill_registry_LlmFocusedTests` rerun passed 1/1
+in 6.11 seconds. This closes the immediate cache/build rerun gap for the
+extra-field fixture, not Windows build-matrix or production activation.
+Additive pinned overloads now bind `load()` and resource reads to an exact
+manifest SHA-256; malformed, mismatched and stale pins fail without success
+payload fields. The standalone WSL2/GCC 35-test Registry suite and Windows/MSVC
+Registry CTest pass the revision-pin and race coverage. Resource reads remain
+per-read identities and do not promise atomic package/resource revision.
 The shipped-package case includes `excerpt-knowledge-entity` and its checklist.
 The focused build does not establish production host activation or release
 qualification.
+
+`SKILL-OPEN-01` is implemented: POSIX uses a full `openat`/`O_NOFOLLOW` chain,
+Windows rejects reparse components and validates each opened handle against
+the expected final path, and the cross-platform registry suites pass. The
+remaining human approval gate is `SKILL-HOST-01`: a concrete serving host,
+lifecycle, policy and selected-identity handoff, with a test showing that skill
+loading itself neither executes nor publishes an operation.
 
 ## Canonical sources
 

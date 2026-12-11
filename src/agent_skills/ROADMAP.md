@@ -109,6 +109,12 @@ On the standalone WSL2/GCC build
 result verifies the standalone install/consumer path and Registry suite for
 this revision; it is not Windows consumer evidence or clean release/build
 qualification.
+The repeat standalone run after the host-handoff change passed both CTests
+again: `agent_skills_installed_package_consumer` in 169.17 seconds and
+`registry_AgentSkillsFocusedTests` in 0.53 seconds, combined 2/2. The repeat
+Windows/MSVC Registry CTest passed in 27.74 seconds. These timings are
+repeat-evidence for the current worktree; they are not calibrated latency
+targets or release benchmarks.
 The separate 2026-12-11 Windows LLM focused-target build did not complete:
 the shared `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-e2e` build
 reported C1083/Permission denied for
@@ -184,8 +190,10 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   metadata, avoiding mismatched metadata and digest from separate reads.
   An isolated, test-only instrumented probe deterministically replaced the
   manifest between reads: the previous implementation failed its consistency
-  check and the revised implementation passed. The repository's focused suite
-  does not yet include deterministic replacement-window coverage.
+  check and the revised implementation passed. Additive pinned overloads now
+  accept `load(name, revision_sha256)` and
+  `readResourceWithRevision(name, path, revision_sha256)`; malformed or stale
+  pins fail with `ERR_LLM_SKILL_INVALID_METADATA`.
   Resource reads return a digest of current bytes but do not pin resource
   contents across calls or establish an atomic package revision.
 - **Target / decision:** Refine the existing immutable revision task beyond
@@ -254,7 +262,7 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 
 ### SKILL-FUNC-03 — Snapshot lifetime and trusted-root replacement
 
-- [~] **Status / owner / scope:** partial; Agent Skills core maintainer, filesystem
+- [x] **Status / owner / scope:** implemented; Agent Skills core maintainer, filesystem
   contract reviewer. Files: `include/agent_skills/skill_registry.h`,
   `src/agent_skills/skill_registry.cpp`,
   `tests/agent_skills/test_skill_registry.cpp`.
@@ -268,11 +276,13 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 - **Target / decision:** The refresh scheduling contract is now explicit:
   concurrent calls publish complete snapshots in completion order; hosts that
   require invocation order or latest-started-wins semantics must serialize
-  calls externally. Refine the remaining path-race and trusted-root task,
-  retaining the prohibition on untrusted writers until an approved
-  handle-relative/atomic-open strategy is implemented and tested. Define
-  host lifetime responsibility, not an invented package transaction. Keep metadata publication distinct from file
-  availability and revision work in SKILL-FUNC-01.
+  calls externally. Selected manifest/resource paths now use handle-bound
+  reads: POSIX walks from `/` through `openat`/`O_NOFOLLOW`, and Windows opens
+  each component with `FILE_FLAG_OPEN_REPARSE_POINT`, validates the handle type
+  and compares its final resolved path with the expected path. Configured roots
+  remain trusted admission sources; the prior TOCTOU writer restriction is no
+  longer the reason for that trust. Keep metadata publication distinct from
+  file availability and revision work in SKILL-FUNC-01.
 - **Validation / acceptance:** With bounded fixture iterations and barriers,
   prove complete old/new list outputs, failure-retained metadata after a bad
   second root/duplicate name, and errors rather than content when selected
@@ -286,16 +296,21 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   replacement-window coverage for the approved strategy before relaxing the
   writer restriction. Run the core focused CTest under its existing
   120-second timeout; no crash or partial publication is acceptable.
-  On 2026-12-11, the standalone WSL2/GCC suite passed after adding a
+  On 2026-12-11, the standalone WSL2/GCC and Windows/MSVC suites passed a
   deterministic package-directory removal/recovery fixture. Removing the
   package returned NOT_FOUND for load and resource reads while preserving the
   existing list snapshot; recreating the package and refreshing recovered load
   and resource operations. This closes package disappearance/recovery coverage,
-  not approved atomic replacement or untrusted-writer handling.
+  not multi-file package transaction identity.
+  The 2026-12-11 full registry suites passed on Windows/MSVC and WSL2/GCC
+  after the handle-bound implementation. A dedicated resource replacement
+  stress test alternated a regular file with an external symlink for 400
+  replacements and 4,000 reads; the WSL2 run passed 10/10 repetitions without
+  returning external content.
 
 ### SKILL-FUNC-04 — Direct composition and explicit host handoff
 
-- [ ] **Status / owner / scope:** open; Agent Skills build owner with LLM
+- [~] **Status / owner / scope:** partial; Agent Skills build owner with LLM
   adapter/host maintainers. Known files: `src/agent_skills/CMakeLists.txt`,
   `tests/agent_skills/CMakeLists.txt`, `cmake/CMakeLists.txt`,
   `cmake/ModularBuild.cmake`, `include/llm/skill_tool_adapter.h`,
@@ -335,12 +350,12 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   Runtime validation now rejects extra JSON fields for `list_skills`,
   `load_skill`, and `read_skill_resource` with `ERR_TOOL_INVALID_INPUT`;
   valid calls and no-success-fields-on-error behavior remain unchanged.
-  On 2026-12-11, the WSL LLM focused rebuild for this runtime-validation
-  revision was stopped after CMake remained in regeneration/configuration
-  without reaching the target compiler/link step; a direct Ninja retry repeated
-  the regeneration under active benchmark/shared-build disk activity. No
-  post-change LLM CTest pass is claimed; callback lifetime and loading without
-  effect-tool invocation remain existing source-level coverage.
+  On 2026-12-11, the WSL LLM focused rebuild completed after a shared
+  `HttpServer` lambda capture was corrected. The adapter fixtures use explicit
+  `json::object()` values for `list_skills`, matching its object schema;
+  all 18 GTest cases passed as `test_skill_registry_LlmFocusedTests` (1/1
+  CTest). Callback lifetime and loading without effect-tool invocation are
+  covered by that suite; production host identity association remains open.
 
 ## Implementation Phases
 
@@ -359,18 +374,35 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   restriction until an atomic filesystem strategy is implemented and tested
   (SKILL-FUNC-02/03).
 ### Phase 6: Documentation & Acceptance
-- [ ] Record build, integration and benchmark evidence before closing extraction.
+- [~] Record build, integration and benchmark evidence before closing extraction.
 
 ## Production Readiness Checklist
 
 - [ ] Validate modular and monolithic build/link paths and installed headers.
-- [ ] Confirm mode authorization and error propagation through the LLM adapter.
+- [x] Confirm mode authorization and error propagation through the LLM adapter.
 - [ ] Review package revision and host authorization contracts.
+
+## Human Approval Gates
+
+- [x] **SKILL-OPEN-01 — approved atomic-open strategy and owner.** Selected
+  one reviewed, cross-platform strategy that binds path validation to the file
+  handle, rejects symlink/reparse replacement, and supplies deterministic
+  replacement fixtures. Windows/MSVC and WSL2/GCC registry suites and the WSL
+  replacement stress test pass. The trusted-root rule remains only as a
+  source-admission invariant and can be replaced independently by a reviewed
+  package-admission/identity policy under `SKILL-HOST-01`.
+- [?] **SKILL-HOST-01 — approve the production host activation site.** Name
+  the owner and concrete serving component, registry-root source, refresh and
+  shutdown lifecycle, mode/tool policy, principal/tenant propagation, selected
+  name/root/path/bytes identity, and failure behavior. Acceptance requires a
+  host-level test proving that `load_skill` does not itself execute or publish
+  an operation and that every later authorized action is separately admitted.
 
 ## Known Issues & Limitations
 
-There is no immutable package revision, atomic path-open protection against
-concurrent untrusted writers, or automatic authorization from skill text.
+There is no immutable multi-file package revision or automatic authorization
+from skill text. Individual selected-file reads are handle-bound and reject
+symlink/reparse redirection.
 The corrected Asset Impact scenario passed a focused mixed-artifact integration
 run; clean full-build and broader platform qualification remain open.
 Module-local supplementary docs and generated module evidence are missing;

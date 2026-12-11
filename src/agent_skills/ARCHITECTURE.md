@@ -133,13 +133,17 @@ It returns only `Result<string>{"Use Celsius.\n"}`; the companion
 `readResourceWithRevision()` also returns the manifest and resource hashes.
 Resource bytes can change independently and are hashed when read; neither
 operation pins resources across calls. A missing or changed manifest fails.
-`canonicalPackageFile()` rejects empty/absolute/rooted paths, dot/traversal
-components, symlinks, nonregular files and out-of-root resolution; malformed
-UTF-8/NUL paths fail before conversion. Missing files produce NOT_FOUND,
-other filesystem failures IO_FAILED, invalid content INVALID_CONTENT and
-oversize SIZE_LIMIT (all with the `ERR_LLM_SKILL_` prefix).
-See [path checks and resource read](skill_registry.cpp). Neither operation
-pins opened bytes to the earlier path validation.
+`openPackageFile()` rejects empty/absolute/rooted paths and dot/traversal
+components before opening. POSIX traverses from a pinned root directory with
+`openat`/`O_NOFOLLOW`; Windows rejects reparse components and verifies the
+opened handle's final path. The selected bytes are then read through that same
+native handle, so replacement after validation cannot redirect the read.
+Malformed UTF-8/NUL paths fail before conversion. Missing files produce
+NOT_FOUND, other filesystem failures IO_FAILED, invalid content INVALID_CONTENT
+and oversize SIZE_LIMIT (all with the `ERR_LLM_SKILL_` prefix).
+See [path checks and resource read](skill_registry.cpp). This hardens each
+individual read; separate manifest and resource calls still are not one
+atomic package revision.
 
 ### 3. Optional tools to explicit host handoff
 
@@ -178,12 +182,13 @@ their selected paths and bounded content, returning structured errors. The
 snapshot is not an immutable package revision, and resource files are not
 pinned to a revision.
 
-Registry content is untrusted. Configured roots, package contents and parents
-must be protected against untrusted modification because validation and open
-are not atomic. Discovery reads the bounded whole manifest. Neither discovery nor
-loading runs scripts, authorizes tools or persists package state in ThemisDB.
-Revision pinning, path race mitigation and end-to-end authorization are tracked
-in the [roadmap](ROADMAP.md).
+Registry content is untrusted. Configured roots remain trusted admission
+sources: refresh may publish newly admitted valid packages, but selected-file
+validation and read are now bound to no-follow native handles. Discovery reads
+the bounded whole manifest. Neither discovery nor loading runs scripts,
+authorizes tools or persists package state in ThemisDB. Immutable package
+revisions, multi-file transaction identity and end-to-end authorization remain
+tracked in the [roadmap](ROADMAP.md).
 
 ### Lifetime, concurrent reads and resource costs
 
@@ -204,8 +209,8 @@ manifest bytes across all roots
 Discovery bounds frontmatter parsing and the whole manifest by both its
 combined frontmatter/body limit and the remaining aggregate budget, and
 separately applies the body limit. [Whole-file reads](skill_registry.cpp)
-lines 162–208 check file size, then use 4,096-byte reads and cap each request
-at the remaining allowance plus one overflow-detection byte. A manifest that
+open a validated native handle, inspect its file size and use 4,096-byte reads
+capped at the remaining allowance plus one overflow-detection byte. A manifest that
 grows after its size check can consume one such sentinel byte; the entry cap
 bounds how many manifest reads may do so, but physical reads are not
 instrumented. Load checks frontmatter-plus-instruction addition for overflow,

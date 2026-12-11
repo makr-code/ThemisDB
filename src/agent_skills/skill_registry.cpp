@@ -11,8 +11,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cctype>
-#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -22,6 +22,22 @@
 #include <sstream>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#ifndef O_NOFOLLOW
+#error "Agent Skill safe file opening requires POSIX O_NOFOLLOW support"
+#endif
+#endif
 
 namespace themis::llm {
 namespace {
@@ -160,36 +176,394 @@ template <typename T>
     return true;
 }
 
+[[nodiscard]] bool isValidRevisionSha256(std::string_view revision) {
+    if (revision.size() != 64) {
+        return false;
+    }
+    for (const unsigned char character : revision) {
+        if (!((character >= static_cast<unsigned char>('0') &&
+               character <= static_cast<unsigned char>('9')) ||
+              (character >= static_cast<unsigned char>('a') &&
+               character <= static_cast<unsigned char>('f')))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+class OpenedFile final {
+public:
+#ifdef _WIN32
+    using Handle = HANDLE;
+    static constexpr Handle kInvalidHandle = INVALID_HANDLE_VALUE;
+#else
+    using Handle = int;
+    static constexpr Handle kInvalidHandle = -1;
+#endif
+
+    explicit OpenedFile(Handle handle) noexcept : handle_(handle) {}
+    ~OpenedFile() { reset(); }
+
+    OpenedFile(const OpenedFile&) = delete;
+    OpenedFile& operator=(const OpenedFile&) = delete;
+
+    OpenedFile(OpenedFile&& other) noexcept
+        : handle_(std::exchange(other.handle_, kInvalidHandle)) {}
+    OpenedFile& operator=(OpenedFile&& other) noexcept {
+        if (this != &other) {
+            reset();
+            handle_ = std::exchange(other.handle_, kInvalidHandle);
+        }
+        return *this;
+    }
+
+    [[nodiscard]] Handle get() const noexcept { return handle_; }
+
+private:
+    void reset() noexcept {
+#ifdef _WIN32
+        if (handle_ != kInvalidHandle) {
+            ::CloseHandle(handle_);
+        }
+#else
+        if (handle_ != kInvalidHandle) {
+            ::close(handle_);
+        }
+#endif
+        handle_ = kInvalidHandle;
+    }
+
+    Handle handle_;
+};
+
+#ifdef _WIN32
+[[nodiscard]] bool openedHandleMatchesPath(
+    HANDLE handle,
+    const fs::path& expected_path) {
+    const auto required = ::GetFinalPathNameByHandleW(
+        handle, nullptr, 0, VOLUME_NAME_DOS);
+    if (required == 0) {
+        return false;
+    }
+    std::vector<wchar_t> resolved(required + 1);
+    const auto written = ::GetFinalPathNameByHandleW(
+        handle, resolved.data(), static_cast<DWORD>(resolved.size()),
+        VOLUME_NAME_DOS);
+    if (written == 0 || written >= resolved.size()) {
+        return false;
+    }
+    std::wstring actual(resolved.data(), written);
+    std::wstring expected(expected_path.native());
+    constexpr std::wstring_view kExtendedPrefix = L"\\\\?\\";
+    constexpr std::wstring_view kExtendedUncPrefix = L"\\\\?\\UNC\\";
+    if (actual.rfind(kExtendedUncPrefix, 0) == 0) {
+        actual = L"\\\\" + actual.substr(kExtendedUncPrefix.size());
+    } else if (actual.rfind(kExtendedPrefix, 0) == 0) {
+        actual.erase(0, kExtendedPrefix.size());
+    }
+    if (expected.rfind(kExtendedUncPrefix, 0) == 0) {
+        expected = L"\\\\" + expected.substr(kExtendedUncPrefix.size());
+    } else if (expected.rfind(kExtendedPrefix, 0) == 0) {
+        expected.erase(0, kExtendedPrefix.size());
+    }
+    return ::CompareStringOrdinal(
+               actual.c_str(), static_cast<int>(actual.size()),
+               expected.c_str(), static_cast<int>(expected.size()), TRUE) ==
+           CSTR_EQUAL;
+}
+
+[[nodiscard]] ::themis::Result<OpenedFile> openWindowsDirectory(
+    const fs::path& path) {
+    HANDLE handle = ::CreateFileW(
+        path.native().c_str(),
+        GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr,
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS |
+            FILE_FLAG_OPEN_REPARSE_POINT,
+        nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        const auto error = ::GetLastError();
+        return skillError<OpenedFile>(
+            error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
+                ? ErrorCode::ERR_LLM_SKILL_NOT_FOUND
+                : ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+            "cannot open a package parent directory");
+    }
+    OpenedFile opened(handle);
+    BY_HANDLE_FILE_INFORMATION information{};
+    if (!::GetFileInformationByHandle(handle, &information)) {
+        return skillError<OpenedFile>(
+            ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+            "cannot inspect a package parent directory");
+    }
+    if ((information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+        (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        return skillError<OpenedFile>(
+            ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
+            "package parent is not a regular directory");
+    }
+    if (!openedHandleMatchesPath(handle, path)) {
+        return skillError<OpenedFile>(
+            ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
+            "package parent resolved outside the selected path");
+    }
+    return std::move(opened);
+}
+#endif
+
+[[nodiscard]] ErrorCode posixOpenError(
+#ifndef _WIN32
+    int directory,
+    const char* component,
+#endif
+    int error) noexcept {
+#ifdef _WIN32
+    (void)error;
+    return ErrorCode::ERR_LLM_SKILL_IO_FAILED;
+#else
+    if (error == ELOOP) {
+        return ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE;
+    }
+    if (error == ENOENT || error == ENOTDIR) {
+        struct stat link_information {};
+        if (::fstatat(
+                directory, component, &link_information,
+                AT_SYMLINK_NOFOLLOW) == 0 &&
+            S_ISLNK(link_information.st_mode)) {
+            return ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE;
+        }
+        return ErrorCode::ERR_LLM_SKILL_NOT_FOUND;
+    }
+    return ErrorCode::ERR_LLM_SKILL_IO_FAILED;
+#endif
+}
+
+[[nodiscard]] ::themis::Result<OpenedFile> openPackageFile(
+    const fs::path& package_root,
+    const fs::path& relative_path) {
+    if (relative_path.empty() || relative_path.is_absolute() ||
+        relative_path.has_root_name() || relative_path.has_root_directory()) {
+        return skillError<OpenedFile>(
+            ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
+            "resource path must be package-relative");
+    }
+    std::vector<std::string> components;
+    for (const auto& component : relative_path) {
+        if (component.empty() || component == "." || component == "..") {
+            return skillError<OpenedFile>(
+                ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
+                "resource path contains an invalid component");
+        }
+        components.push_back(component.string());
+    }
+    if (components.empty()) {
+        return skillError<OpenedFile>(
+            ErrorCode::ERR_LLM_SKILL_NOT_FOUND, "package file path is empty");
+    }
+
+    fs::path current_component;
+    for (const auto& component : package_root) {
+        current_component /= component;
+        std::error_code filesystem_error;
+        const auto status = fs::symlink_status(current_component, filesystem_error);
+        if (filesystem_error) {
+            if (isMissingPathError(filesystem_error)) {
+                return skillError<OpenedFile>(
+                    ErrorCode::ERR_LLM_SKILL_NOT_FOUND,
+                    "package directory component does not exist");
+            }
+            return skillError<OpenedFile>(
+                ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+                "cannot inspect a package directory component");
+        }
+        if (fs::is_symlink(status)) {
+            return skillError<OpenedFile>(
+                ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
+                "package directory component cannot be a symlink");
+        }
+    }
+
+#ifdef _WIN32
+    auto package_handle = openWindowsDirectory(package_root);
+    if (!package_handle) {
+        return ::tl::unexpected(package_handle.error());
+    }
+
+    fs::path candidate = package_root;
+    for (std::size_t index = 0; index < components.size(); ++index) {
+        const bool final_component = index + 1 == components.size();
+        candidate /= components[index];
+        HANDLE file_handle = ::CreateFileW(
+            candidate.native().c_str(),
+            GENERIC_READ,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT |
+                (final_component ? 0 : FILE_FLAG_BACKUP_SEMANTICS),
+            nullptr);
+        if (file_handle == INVALID_HANDLE_VALUE) {
+            const auto error = ::GetLastError();
+            return skillError<OpenedFile>(
+                error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND
+                    ? ErrorCode::ERR_LLM_SKILL_NOT_FOUND
+                    : ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+                "cannot open a package file component");
+        }
+        OpenedFile file_owner(file_handle);
+        BY_HANDLE_FILE_INFORMATION information{};
+        if (!::GetFileInformationByHandle(file_handle, &information)) {
+            return skillError<OpenedFile>(
+                ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+                "cannot inspect a package file component");
+        }
+        const bool is_directory =
+            (information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if ((information.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+            is_directory == final_component) {
+            return skillError<OpenedFile>(
+                ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
+                "package path component is a reparse point or has an invalid type");
+        }
+        if (!openedHandleMatchesPath(file_handle, candidate)) {
+            return skillError<OpenedFile>(
+                ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
+                "package component resolved outside the selected path");
+        }
+        if (final_component) {
+            return std::move(file_owner);
+        }
+    }
+#else
+    constexpr int directory_flags =
+        O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW;
+    if (!package_root.is_absolute()) {
+        return skillError<OpenedFile>(
+            ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+            "package root is not canonical");
+    }
+    int current_directory = ::open("/", directory_flags);
+    if (current_directory < 0) {
+        return skillError<OpenedFile>(
+            ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+            "cannot open the filesystem root");
+    }
+    OpenedFile directory_owner(current_directory);
+    for (const auto& root_component : package_root.relative_path()) {
+        const int next_directory = ::openat(
+            directory_owner.get(), root_component.c_str(), directory_flags);
+        if (next_directory < 0) {
+            const int error = errno;
+            return skillError<OpenedFile>(
+                posixOpenError(
+                    directory_owner.get(), root_component.c_str(), error),
+                "cannot open a package root component");
+        }
+        directory_owner = OpenedFile(next_directory);
+    }
+    for (std::size_t index = 0; index < components.size(); ++index) {
+        const bool final_component = index + 1 == components.size();
+        const int flags =
+            O_RDONLY | O_CLOEXEC | O_NOFOLLOW |
+            (final_component ? 0 : O_DIRECTORY);
+        const int next = ::openat(
+            directory_owner.get(), components[index].c_str(), flags);
+        if (next < 0) {
+            const int error = errno;
+            return skillError<OpenedFile>(
+                posixOpenError(
+                    directory_owner.get(), components[index].c_str(), error),
+                "cannot open a package file component");
+        }
+        OpenedFile next_owner(next);
+        if (!final_component) {
+            directory_owner = std::move(next_owner);
+            continue;
+        }
+        struct stat information {};
+        if (::fstat(next, &information) != 0) {
+            return skillError<OpenedFile>(
+                ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+                "cannot inspect a package file");
+        }
+        if (!S_ISREG(information.st_mode)) {
+            return skillError<OpenedFile>(
+                ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+                "package resource is not a regular file");
+        }
+        return std::move(next_owner);
+    }
+#endif
+    return skillError<OpenedFile>(
+        ErrorCode::ERR_LLM_SKILL_NOT_FOUND, "package file is missing");
+}
+
 [[nodiscard]] ::themis::Result<std::string> readLimitedFile(
-    const fs::path& path,
+    const fs::path& package_root,
+    const fs::path& relative_path,
     std::size_t maximum_bytes,
     ErrorCode size_error) {
-    std::error_code filesystem_error;
-    const auto file_size = fs::file_size(path, filesystem_error);
-    if (filesystem_error) {
+    auto opened = openPackageFile(package_root, relative_path);
+    if (!opened) {
+        return ::tl::unexpected(opened.error());
+    }
+
+#ifdef _WIN32
+    LARGE_INTEGER file_size{};
+    if (!::GetFileSizeEx(opened->get(), &file_size)) {
         return skillError<std::string>(
             ErrorCode::ERR_LLM_SKILL_IO_FAILED, "cannot inspect a package file");
     }
-    if (file_size > maximum_bytes) {
-        return skillError<std::string>(size_error, "configured file read limit exceeded");
-    }
-
-    std::ifstream input(path, std::ios::binary);
-    if (!input.is_open()) {
+    if (file_size.QuadPart < 0 ||
+        static_cast<unsigned long long>(file_size.QuadPart) > maximum_bytes) {
         return skillError<std::string>(
-            ErrorCode::ERR_LLM_SKILL_IO_FAILED, "cannot open a package file");
+            size_error, "configured file read limit exceeded");
     }
+    const auto initial_size = static_cast<std::size_t>(file_size.QuadPart);
+#else
+    struct stat information {};
+    if (::fstat(opened->get(), &information) != 0) {
+        return skillError<std::string>(
+            ErrorCode::ERR_LLM_SKILL_IO_FAILED, "cannot inspect a package file");
+    }
+    if (information.st_size < 0 ||
+        static_cast<unsigned long long>(information.st_size) > maximum_bytes) {
+        return skillError<std::string>(
+            size_error, "configured file read limit exceeded");
+    }
+    const auto initial_size = static_cast<std::size_t>(information.st_size);
+#endif
 
     std::string contents;
-    contents.reserve(static_cast<std::size_t>(file_size));
+    contents.reserve(initial_size);
     std::array<char, 4096> buffer{};
-    while (input) {
+    while (true) {
         const auto remaining_bytes = maximum_bytes - contents.size();
         const auto requested_bytes =
             remaining_bytes < buffer.size() ? remaining_bytes + 1 : buffer.size();
-        input.read(buffer.data(), static_cast<std::streamsize>(requested_bytes));
-        const auto read_count = input.gcount();
-        if (read_count <= 0) {
+#ifdef _WIN32
+        DWORD read_count = 0;
+        if (!::ReadFile(
+                opened->get(), buffer.data(),
+                static_cast<DWORD>(requested_bytes), &read_count, nullptr)) {
+            return skillError<std::string>(
+                ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+                "failed while reading a package file");
+        }
+#else
+        ssize_t read_count;
+        do {
+            read_count = ::read(opened->get(), buffer.data(), requested_bytes);
+        } while (read_count < 0 && errno == EINTR);
+        if (read_count < 0) {
+            return skillError<std::string>(
+                ErrorCode::ERR_LLM_SKILL_IO_FAILED,
+                "failed while reading a package file");
+        }
+#endif
+        if (read_count == 0) {
             break;
         }
         const auto count = static_cast<std::size_t>(read_count);
@@ -198,10 +572,6 @@ template <typename T>
                 size_error, "configured file read limit exceeded");
         }
         contents.append(buffer.data(), count);
-    }
-    if (input.bad()) {
-        return skillError<std::string>(
-            ErrorCode::ERR_LLM_SKILL_IO_FAILED, "failed while reading a package file");
     }
     if (!isValidUtf8(contents)) {
         return skillError<std::string>(
@@ -346,68 +716,6 @@ struct ParsedFrontmatter {
     };
 }
 
-[[nodiscard]] ::themis::Result<fs::path> canonicalPackageFile(
-    const fs::path& package_root,
-    const fs::path& relative_path) {
-    if (relative_path.empty() || relative_path.is_absolute() ||
-        relative_path.has_root_name() || relative_path.has_root_directory()) {
-        return skillError<fs::path>(
-            ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE, "resource path must be package-relative");
-    }
-
-    fs::path candidate = package_root;
-    std::error_code filesystem_error;
-    for (const auto& component : relative_path) {
-        if (component.empty() || component == "." || component == "..") {
-            return skillError<fs::path>(
-                ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
-                "resource path contains an invalid component");
-        }
-        candidate /= component;
-        const auto status = fs::symlink_status(candidate, filesystem_error);
-        if (filesystem_error) {
-            if (isMissingPathError(filesystem_error)) {
-                return skillError<fs::path>(
-                    ErrorCode::ERR_LLM_SKILL_NOT_FOUND,
-                    "package resource does not exist");
-            }
-            return skillError<fs::path>(
-                ErrorCode::ERR_LLM_SKILL_IO_FAILED, "cannot inspect a package resource");
-        }
-        if (status.type() == fs::file_type::not_found) {
-            return skillError<fs::path>(
-                ErrorCode::ERR_LLM_SKILL_NOT_FOUND,
-                "package resource does not exist");
-        }
-        if (fs::is_symlink(status)) {
-            return skillError<fs::path>(
-                ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE, "package resources cannot be symlinks");
-        }
-    }
-
-    const auto canonical_candidate = fs::canonical(candidate, filesystem_error);
-    if (filesystem_error) {
-        if (!isMissingPathError(filesystem_error)) {
-            return skillError<fs::path>(
-                ErrorCode::ERR_LLM_SKILL_IO_FAILED,
-                "cannot resolve a package resource");
-        }
-        return skillError<fs::path>(
-            ErrorCode::ERR_LLM_SKILL_NOT_FOUND, "package resource does not exist");
-    }
-    if (!isWithinRoot(canonical_candidate, package_root)) {
-        return skillError<fs::path>(
-            ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
-            "resolved resource is outside its package root");
-    }
-    if (!fs::is_regular_file(canonical_candidate, filesystem_error) ||
-        filesystem_error) {
-        return skillError<fs::path>(
-            ErrorCode::ERR_LLM_SKILL_IO_FAILED, "package resource is not a regular file");
-    }
-    return canonical_candidate;
-}
-
 [[nodiscard]] ::themis::Result<SkillDescriptor> findSkill(
     const std::unordered_map<std::string, SkillDescriptor>& skills,
     std::string_view name) {
@@ -530,7 +838,8 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
                             ? ErrorCode::ERR_LLM_SKILL_SCAN_LIMIT
                             : ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT;
                     auto manifest_contents = readLimitedFile(
-                        canonical_manifest,
+                        package_root,
+                        fs::path(kSkillFileName),
                         manifest_read_limit,
                         manifest_limit_error);
                     if (!manifest_contents) {
@@ -624,11 +933,6 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
         return ::tl::unexpected(descriptor.error());
     }
 
-    auto manifest = canonicalPackageFile(
-        descriptor->package_root, fs::path("SKILL.md"));
-    if (!manifest) {
-        return ::tl::unexpected(manifest.error());
-    }
     if (options_.max_instruction_bytes >
         std::numeric_limits<std::size_t>::max() - options_.max_frontmatter_bytes) {
         return skillError<SkillDocument>(
@@ -637,7 +941,10 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
     const auto maximum_bytes =
         options_.max_frontmatter_bytes + options_.max_instruction_bytes;
     auto contents = readLimitedFile(
-        *manifest, maximum_bytes, ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+        descriptor->package_root,
+        fs::path(kSkillFileName),
+        maximum_bytes,
+        ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
     if (!contents) {
         return ::tl::unexpected(contents.error());
     }
@@ -674,6 +981,27 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
     };
 }
 
+::themis::Result<SkillDocument> SkillRegistry::load(
+    std::string_view name,
+    std::string_view revision_sha256) const {
+    if (!isValidRevisionSha256(revision_sha256)) {
+        return skillError<SkillDocument>(
+            ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
+            "revision SHA-256 must be 64 lowercase hexadecimal characters");
+    }
+
+    auto document = load(name);
+    if (!document) {
+        return ::tl::unexpected(document.error());
+    }
+    if (document->descriptor.revision_sha256 != revision_sha256) {
+        return skillError<SkillDocument>(
+            ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
+            "selected skill revision no longer matches the current manifest");
+    }
+    return document;
+}
+
 ::themis::Result<std::string> SkillRegistry::readResource(
     std::string_view name,
     std::string_view relative_path) const {
@@ -707,20 +1035,12 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
 
     fs::path requested_path;
     try {
-        requested_path = fs::u8path(relative_path.begin(), relative_path.end());
+        requested_path =
+            fs::path(std::u8string(relative_path.begin(), relative_path.end()));
     } catch (const std::range_error&) {
         return skillError<SkillResource>(
             ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE,
             "resource path cannot be represented by the filesystem");
-    }
-    auto safe_path = canonicalPackageFile(descriptor->package_root, requested_path);
-    if (!safe_path) {
-        return ::tl::unexpected(safe_path.error());
-    }
-    const auto manifest_path = canonicalPackageFile(
-        descriptor->package_root, fs::path("SKILL.md"));
-    if (!manifest_path) {
-        return ::tl::unexpected(manifest_path.error());
     }
     if (options_.max_instruction_bytes >
         std::numeric_limits<std::size_t>::max() -
@@ -732,7 +1052,10 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
     const auto manifest_max =
         options_.max_frontmatter_bytes + options_.max_instruction_bytes;
     auto manifest = readLimitedFile(
-        *manifest_path, manifest_max, ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+        descriptor->package_root,
+        fs::path(kSkillFileName),
+        manifest_max,
+        ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
     if (!manifest) {
         return ::tl::unexpected(manifest.error());
     }
@@ -746,7 +1069,10 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
             "skill revision changed after the last successful refresh");
     }
     auto content = readLimitedFile(
-        *safe_path, options_.max_resource_bytes, ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
+        descriptor->package_root,
+        requested_path,
+        options_.max_resource_bytes,
+        ErrorCode::ERR_LLM_SKILL_SIZE_LIMIT);
     if (!content) {
         return ::tl::unexpected(content.error());
     }
@@ -759,6 +1085,28 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
         std::move(*manifest_revision),
         std::move(*resource_revision),
     };
+}
+
+::themis::Result<SkillResource> SkillRegistry::readResourceWithRevision(
+    std::string_view name,
+    std::string_view relative_path,
+    std::string_view revision_sha256) const {
+    if (!isValidRevisionSha256(revision_sha256)) {
+        return skillError<SkillResource>(
+            ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
+            "revision SHA-256 must be 64 lowercase hexadecimal characters");
+    }
+
+    auto resource = readResourceWithRevision(name, relative_path);
+    if (!resource) {
+        return ::tl::unexpected(resource.error());
+    }
+    if (resource->manifest_sha256 != revision_sha256) {
+        return skillError<SkillResource>(
+            ErrorCode::ERR_LLM_SKILL_INVALID_METADATA,
+            "selected skill revision no longer matches the current manifest");
+    }
+    return resource;
 }
 
 } // namespace themis::llm

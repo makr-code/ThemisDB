@@ -37,6 +37,7 @@ using themis::llm::SkillPermissionSet;
 using themis::llm::SkillRegistry;
 using themis::llm::SkillRegistryOptions;
 using themis::llm::ToolRegistry;
+using themis::llm::json;
 using themis::llm::registerSkillTools;
 
 class TemporaryDirectory {
@@ -324,7 +325,7 @@ TEST(SkillRegistryTest, DiscoversAndLoadsShippedSkillsAndReference) {
     registerSkillTools(tools, skills);
     ModeSpec mode;
     mode.tools_allowed = {"list_skills", "load_skill", "read_skill_resource"};
-    const auto catalog = tools.invokeTool("list_skills", {}, mode);
+    const auto catalog = tools.invokeTool("list_skills", json::object(), mode);
     ASSERT_TRUE(catalog.contains("skills"));
     ASSERT_EQ(catalog["skills"].size(), expected_count);
     for (std::size_t i = 0; i < expected_count; ++i) {
@@ -763,7 +764,7 @@ TEST(SkillRegistryTest, OptionalToolsRemainGatedByTheActiveMode) {
 
     ModeSpec mode;
     mode.id = "agent";
-    auto result = tools.invokeTool("list_skills", {}, mode);
+    auto result = tools.invokeTool("list_skills", json::object(), mode);
     EXPECT_TRUE(result.contains("error"));
     result = tools.invokeTool(
         "read_skill_resource",
@@ -771,7 +772,7 @@ TEST(SkillRegistryTest, OptionalToolsRemainGatedByTheActiveMode) {
     EXPECT_TRUE(result.contains("error"));
 
     mode.tools_allowed = {"list_skills"};
-    result = tools.invokeTool("list_skills", {}, mode);
+    result = tools.invokeTool("list_skills", json::object(), mode);
     ASSERT_TRUE(result.contains("skills"));
     ASSERT_EQ(result["skills"].size(), 1u);
     EXPECT_EQ(result["skills"][0]["name"], "howto");
@@ -812,7 +813,7 @@ TEST(SkillRegistryTest, AdapterPropagatesRegistryErrors) {
     ModeSpec mode;
     mode.tools_allowed = {"list_skills", "load_skill", "read_skill_resource"};
 
-    auto result = tools.invokeTool("list_skills", {}, mode);
+    auto result = tools.invokeTool("list_skills", json::object(), mode);
     ASSERT_TRUE(result.contains("error_code"));
     EXPECT_EQ(result["error_code"],
               static_cast<int>(ErrorCode::ERR_LLM_SKILL_REGISTRY_NOT_INITIALIZED));
@@ -844,7 +845,8 @@ TEST(SkillRegistryTest, AdapterRejectsStaleManifestUntilRefresh) {
     ModeSpec mode;
     mode.tools_allowed = {"list_skills", "load_skill", "read_skill_resource"};
 
-    const auto initial_list = tools.invokeTool("list_skills", {}, mode);
+    const auto initial_list =
+        tools.invokeTool("list_skills", json::object(), mode);
     ASSERT_TRUE(initial_list.contains("skills"));
     ASSERT_EQ(initial_list["skills"].size(), 1u);
     ASSERT_TRUE(initial_list["skills"][0].contains("revision_sha256"));
@@ -872,13 +874,15 @@ TEST(SkillRegistryTest, AdapterRejectsStaleManifestUntilRefresh) {
     EXPECT_FALSE(stale_resource.contains("content"));
     EXPECT_FALSE(stale_resource.contains("manifest_sha256"));
     EXPECT_FALSE(stale_resource.contains("resource_sha256"));
-    const auto stale_list = tools.invokeTool("list_skills", {}, mode);
+    const auto stale_list =
+        tools.invokeTool("list_skills", json::object(), mode);
     ASSERT_TRUE(stale_list.contains("skills"));
     ASSERT_EQ(stale_list["skills"].size(), 1u);
     EXPECT_EQ(stale_list["skills"][0]["revision_sha256"], initial_digest);
 
     ASSERT_TRUE(registry->refresh());
-    const auto refreshed_list = tools.invokeTool("list_skills", {}, mode);
+    const auto refreshed_list =
+        tools.invokeTool("list_skills", json::object(), mode);
     ASSERT_TRUE(refreshed_list.contains("skills"));
     ASSERT_EQ(refreshed_list["skills"].size(), 1u);
     const auto refreshed_digest = refreshed_list["skills"][0]["revision_sha256"];
