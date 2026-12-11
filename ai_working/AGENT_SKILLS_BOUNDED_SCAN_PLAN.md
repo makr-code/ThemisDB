@@ -51,9 +51,22 @@ race-safe path opening, or host activation.
 ## Execution evidence
 
 - The Windows/MSVC Debug `module_agent_skills_registry_focused` target built.
-- CMake Tools exposed only an unrelated test; attempts to run
-  `registry_AgentSkillsFocusedTests` failed before test execution, despite its
-  generated CTest registration.
+- CMake Tools exposed only an unrelated test because the active e2e test preset
+  filtered for that test name. The Registry test remained registered in the
+  generated CTest file.
+- Direct CTest execution in
+  `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-e2e` passed
+  `registry_AgentSkillsFocusedTests` in 12.89 seconds on 2026-12-11.
+- The standalone WSL2/GCC build
+  `F:\ThemisDB\build-agent-skills-standalone` passed both
+  `agent_skills_installed_package_consumer` (35.92 seconds) and
+  `registry_AgentSkillsFocusedTests` (0.38 seconds) on 2026-12-11.
+  The standalone consumer remains separate from Windows consumer evidence.
+- The 2026-12-11 Windows LLM focused-target build stopped with C1083
+  (Permission denied) for `vec_knn.cpp.obj` in the shared e2e build directory.
+  CMake reported no source diagnostic; the failure is not claimed as a test or
+  code regression and must be rerun while the build directory is idle.
 - The LLM focused target compiled the updated error-registry object but
-  stopped at link because `bin/themis_base.dll` could not be opened. No
-  focused CTest pass is claimed for this change.
+  stopped at link in the earlier Windows attempt because `bin/themis_base.dll`
+  could not be opened. A separate Ubuntu/WSL2 modular build later passed the
+  LLM and Registry focused CTests; no clean Windows LLM rerun is claimed here.

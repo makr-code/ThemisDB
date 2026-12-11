@@ -171,6 +171,49 @@ TEST(SkillRegistryTest, MissingManifestRejectsLoadAndResource) {
     EXPECT_EQ(resource.error().code(), ErrorCode::ERR_LLM_SKILL_NOT_FOUND);
 }
 
+TEST(SkillRegistryTest, RemovedPackageDirectoryFailsUntilRefreshRecovers) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs", "Original instructions.\n");
+    writeFile(package / "guide.md", "Resource.\n");
+
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+
+    std::error_code remove_error;
+    fs::remove_all(package, remove_error);
+    ASSERT_FALSE(remove_error);
+
+    const auto document = registry.load("docs");
+    ASSERT_FALSE(document);
+    EXPECT_EQ(document.error().code(), ErrorCode::ERR_LLM_SKILL_NOT_FOUND);
+
+    const auto resource = registry.readResourceWithRevision("docs", "guide.md");
+    ASSERT_FALSE(resource);
+    EXPECT_EQ(resource.error().code(), ErrorCode::ERR_LLM_SKILL_NOT_FOUND);
+
+    const auto retained = registry.list();
+    ASSERT_TRUE(retained);
+    ASSERT_EQ(retained->size(), 1u);
+    EXPECT_EQ(retained->front().name, "docs");
+
+    writeSkill(root, "docs", "Recovered instructions.\n");
+    writeFile(package / "guide.md", "Recovered resource.\n");
+
+    const auto refreshed = registry.refresh();
+    ASSERT_TRUE(refreshed);
+    EXPECT_EQ(*refreshed, 1u);
+
+    const auto recovered_document = registry.load("docs");
+    ASSERT_TRUE(recovered_document);
+    EXPECT_EQ(recovered_document->instructions, "Recovered instructions.\n");
+
+    const auto recovered_resource =
+        registry.readResourceWithRevision("docs", "guide.md");
+    ASSERT_TRUE(recovered_resource);
+    EXPECT_EQ(recovered_resource->content, "Recovered resource.\n");
+}
+
 TEST(SkillRegistryTest, ResourceRevisionIsReportedForOpenedBytes) {
     TemporaryDirectory temporary;
     const auto root = temporary.path() / "skills";

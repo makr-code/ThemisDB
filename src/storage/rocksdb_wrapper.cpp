@@ -1769,6 +1769,12 @@ RocksDBWrapper::WriteBatchWrapper::WriteBatchWrapper(RocksDBWrapper* db)
 RocksDBWrapper::WriteBatchWrapper::WriteBatchWrapper(RocksDBWrapper* db, bool graph_writer)
     : db_(db), batch_(std::make_unique<rocksdb::WriteBatch>()), graph_writer_(graph_writer) {}
 
+RocksDBWrapper::WriteBatchWrapper::WriteBatchWrapper(
+    RocksDBWrapper* db, const ScopedVectorWriteGuard& vector_writer)
+    : db_(db),
+      batch_(std::make_unique<rocksdb::WriteBatch>()),
+      scoped_vector_writer_(&vector_writer) {}
+
 RocksDBWrapper::WriteBatchWrapper::~WriteBatchWrapper() = default;
 
 /**
@@ -1781,6 +1787,18 @@ void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vec
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
         return;
+    }
+    if (scoped_vector_writer_ && !scoped_vector_writer_->ownsKey(key)) {
+        rejected_scoped_vector_write_ = true;
+        return;
+    }
+    if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
+        if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
+            rejected_scoped_vector_write_ = true;
+            return;
+        }
+        mutation_keys_.emplace_back(key);
     }
     batch_->Put(
         rocksdb::Slice(key.data(),key.size()),
@@ -1797,6 +1815,18 @@ void RocksDBWrapper::WriteBatchWrapper::del(std::string_view key) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
         return;
+    }
+    if (scoped_vector_writer_ && !scoped_vector_writer_->ownsKey(key)) {
+        rejected_scoped_vector_write_ = true;
+        return;
+    }
+    if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
+        if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
+            rejected_scoped_vector_write_ = true;
+            return;
+        }
+        mutation_keys_.emplace_back(key);
     }
     batch_->Delete(rocksdb::Slice(key.data(),key.size()));
 }
@@ -1828,11 +1858,17 @@ void RocksDBWrapper::WriteBatchWrapper::delGraph(std::string_view key) {
 bool RocksDBWrapper::WriteBatchWrapper::commit() {
     // observability scanner alert (line 1299): WriteBatchWrapper::commit() delegates
     // to commitBatch() which contains its own THEMIS_DEBUG trace — false positive.
-    if (!db_ || rejected_graph_write_) {
+    if (!db_ || rejected_graph_write_ || rejected_scoped_vector_write_) {
         return false;
     }
     if (graph_writer_) {
         return db_->commitBatch(batch_.get());
+    }
+    std::lock_guard<std::mutex> vector_lock(db_->scoped_vector_write_mutex_);
+    for (const auto& key : mutation_keys_) {
+        if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
+            return false;
+        }
     }
     std::lock_guard<std::mutex> graph_lock(db_->graph_write_mutex_);
     return db_->commitBatch(batch_.get());
@@ -1844,6 +1880,7 @@ bool RocksDBWrapper::WriteBatchWrapper::commit() {
  */
 void RocksDBWrapper::WriteBatchWrapper::rollback() {
     batch_->Clear();
+    mutation_keys_.clear();
 }
 
 /**
@@ -1873,6 +1910,132 @@ bool RocksDBWrapper::isGraphStorageKey(std::string_view key) noexcept {
            key.starts_with("graph:");
 }
 
+bool RocksDBWrapper::isScopedVectorStorageKey(std::string_view key) noexcept {
+    return key.starts_with("v2:vec:") || key.starts_with("v2:vec-meta:");
+}
+
+RocksDBWrapper::ScopedVectorWriteGuard::ScopedVectorWriteGuard(
+    RocksDBWrapper& db, std::string vector_prefix, std::string manifest_key)
+    : db_(&db),
+      vector_prefix_(std::move(vector_prefix)),
+      manifest_key_(std::move(manifest_key)) {}
+
+RocksDBWrapper::ScopedVectorWriteGuard::~ScopedVectorWriteGuard() {
+    if (db_) {
+        db_->releaseScopedVectorWriteGuard(manifest_key_);
+    }
+}
+
+bool RocksDBWrapper::ScopedVectorWriteGuard::ownsKey(
+    std::string_view key) const noexcept {
+    return key.starts_with(vector_prefix_) || key == manifest_key_;
+}
+
+std::unique_ptr<RocksDBWrapper::ScopedVectorWriteGuard>
+RocksDBWrapper::acquireScopedVectorWriteGuard(
+    std::string vector_prefix, std::string manifest_key) {
+    if (!vector_prefix.starts_with("v2:vec:") ||
+        !manifest_key.starts_with("v2:vec-meta:")) {
+        return nullptr;
+    }
+
+    std::lock_guard<std::mutex> lock(scoped_vector_write_mutex_);
+    if (active_scoped_vector_leases_.contains(manifest_key)) {
+        return nullptr;
+    }
+    const auto lease_key = manifest_key;
+    active_scoped_vector_leases_.emplace(manifest_key, vector_prefix);
+    try {
+        return std::unique_ptr<ScopedVectorWriteGuard>(
+            new ScopedVectorWriteGuard(*this, std::move(vector_prefix),
+                                       std::move(manifest_key)));
+    } catch (...) {
+        active_scoped_vector_leases_.erase(lease_key);
+        throw;
+    }
+}
+
+std::unique_ptr<RocksDBWrapper::WriteBatchWrapper>
+RocksDBWrapper::createScopedVectorWriteBatch(
+    const ScopedVectorWriteGuard& guard) {
+    std::lock_guard<std::mutex> lock(scoped_vector_write_mutex_);
+    if (!isScopedVectorWriteAllowedLocked(guard.manifest_key_, &guard)) {
+        return nullptr;
+    }
+    return std::unique_ptr<WriteBatchWrapper>(
+        new WriteBatchWrapper(this, guard));
+}
+
+bool RocksDBWrapper::putScopedVector(
+    const ScopedVectorWriteGuard& guard, std::string_view key,
+    const std::vector<uint8_t>& value) {
+    if (!guard.ownsKey(key)) {
+        return false;
+    }
+    auto txn = beginTransaction();
+    if (!txn) {
+        return false;
+    }
+    txn->scoped_vector_writer_ = &guard;
+    if (!txn->put(key, value)) {
+        txn->rollback();
+        return false;
+    }
+    return txn->commit();
+}
+
+bool RocksDBWrapper::delScopedVector(
+    const ScopedVectorWriteGuard& guard, std::string_view key) {
+    if (!guard.ownsKey(key)) {
+        return false;
+    }
+    auto txn = beginTransaction();
+    if (!txn) {
+        return false;
+    }
+    txn->scoped_vector_writer_ = &guard;
+    if (!txn->del(key)) {
+        txn->rollback();
+        return false;
+    }
+    return txn->commit();
+}
+
+bool RocksDBWrapper::isScopedVectorWriteAllowedLocked(
+    std::string_view key, const ScopedVectorWriteGuard* guard) const {
+    if (guard) {
+        if (guard->db_ != this || !guard->ownsKey(key)) {
+            return false;
+        }
+        const auto active = active_scoped_vector_leases_.find(guard->manifest_key_);
+        return active != active_scoped_vector_leases_.end() &&
+               active->second == guard->vector_prefix_;
+    }
+    if (!isScopedVectorStorageKey(key)) {
+        return true;
+    }
+
+    for (const auto& [manifest_key, vector_prefix] : active_scoped_vector_leases_) {
+        if (key == manifest_key || key.starts_with(vector_prefix) ||
+            vector_prefix.starts_with(key) || key.starts_with(manifest_key) ||
+            manifest_key.starts_with(key)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool RocksDBWrapper::hasActiveScopedVectorWriteGuards() const {
+    std::lock_guard<std::mutex> lock(scoped_vector_write_mutex_);
+    return !active_scoped_vector_leases_.empty();
+}
+
+void RocksDBWrapper::releaseScopedVectorWriteGuard(
+    const std::string& manifest_key) noexcept {
+    std::lock_guard<std::mutex> lock(scoped_vector_write_mutex_);
+    active_scoped_vector_leases_.erase(manifest_key);
+}
+
 // WriteBatchWithIndexWrapper implementation
 
 RocksDBWrapper::WriteBatchWithIndexWrapper::WriteBatchWithIndexWrapper(RocksDBWrapper* db, bool overwrite_key)
@@ -1893,6 +2056,14 @@ void RocksDBWrapper::WriteBatchWithIndexWrapper::put(std::string_view key, const
         rejected_graph_write_ = true;
         return;
     }
+    if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
+        if (!db_->isScopedVectorWriteAllowedLocked(key, nullptr)) {
+            rejected_scoped_vector_write_ = true;
+            return;
+        }
+        mutation_keys_.emplace_back(key);
+    }
     batch_->Put(
         rocksdb::Slice(key.data(),key.size()),
         rocksdb::Slice(reinterpret_cast<const char*>(value.data()),value.size())
@@ -1908,6 +2079,14 @@ void RocksDBWrapper::WriteBatchWithIndexWrapper::del(std::string_view key) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
         return;
+    }
+    if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
+        if (!db_->isScopedVectorWriteAllowedLocked(key, nullptr)) {
+            rejected_scoped_vector_write_ = true;
+            return;
+        }
+        mutation_keys_.emplace_back(key);
     }
     batch_->Delete(rocksdb::Slice(key.data(),key.size()));
 }
@@ -1958,7 +2137,8 @@ bool RocksDBWrapper::WriteBatchWithIndexWrapper::commit() {
     // observability scanner alert (line 1364): WriteBatchWithIndex commit path is
     // intentionally lightweight; transactional tracing is provided by TransactionWrapper
     // when full MVCC isolation is required — false positive.
-    if (!db_ || !batch_ || rejected_graph_write_) {
+    if (!db_ || !batch_ || rejected_graph_write_ ||
+        rejected_scoped_vector_write_) {
       return false;
     }
     
@@ -1971,6 +2151,12 @@ bool RocksDBWrapper::WriteBatchWithIndexWrapper::commit() {
     if (!wb) {
       return false;
     }
+    std::lock_guard<std::mutex> vector_lock(db_->scoped_vector_write_mutex_);
+    for (const auto& key : mutation_keys_) {
+        if (!db_->isScopedVectorWriteAllowedLocked(key, nullptr)) {
+            return false;
+        }
+    }
     std::lock_guard<std::mutex> graph_lock(db_->graph_write_mutex_);
     rocksdb::Status status = db_->db_->Write(*db_->write_options_, wb);
     return status.ok();
@@ -1982,6 +2168,7 @@ bool RocksDBWrapper::WriteBatchWithIndexWrapper::commit() {
  */
 void RocksDBWrapper::WriteBatchWithIndexWrapper::rollback() {
     batch_->Clear();
+    mutation_keys_.clear();
 }
 
 /**
@@ -2170,6 +2357,15 @@ bool RocksDBWrapper::TransactionWrapper::put(std::string_view key, const std::ve
         THEMIS_ERROR("TransactionWrapper::put: transaction not active");
         return false;
     }
+    if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
+        if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
+            rejected_scoped_vector_write_ = true;
+            THEMIS_WARN("TransactionWrapper::put: scoped vector writes require the active namespace capability");
+            return false;
+        }
+        mutation_keys_.emplace_back(key);
+    }
     
     try {
         rocksdb::Status status = txn_->Put(
@@ -2212,6 +2408,15 @@ bool RocksDBWrapper::TransactionWrapper::del(std::string_view key) {
         THEMIS_ERROR("TransactionWrapper::del: transaction not active");
         return false;
     }
+    if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
+        if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
+            rejected_scoped_vector_write_ = true;
+            THEMIS_WARN("TransactionWrapper::del: scoped vector writes require the active namespace capability");
+            return false;
+        }
+        mutation_keys_.emplace_back(key);
+    }
 
     try {
         rocksdb::Status status = txn_->Delete(rocksdb::Slice(key.data(),key.size()));
@@ -2243,6 +2448,20 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
     // semantics — false positive.
     if (!txn_ || state_ != State::Active) {
         return false;
+    }
+    std::unique_lock<std::mutex> vector_write_lock;
+    if (db_) {
+        vector_write_lock =
+            std::unique_lock<std::mutex>(db_->scoped_vector_write_mutex_);
+        if (rejected_scoped_vector_write_) {
+            return false;
+        }
+        for (const auto& key : mutation_keys_) {
+            if (!db_->isScopedVectorWriteAllowedLocked(
+                    key, scoped_vector_writer_)) {
+                return false;
+            }
+        }
     }
     
     try {

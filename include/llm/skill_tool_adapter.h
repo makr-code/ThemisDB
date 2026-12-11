@@ -19,6 +19,8 @@ class ToolRegistry;
  * @note The active mode must allow the tools; skill content grants no permissions.
  *       Each list_skills entry includes the discovered manifest's
  *       revision_sha256; it does not pin resources or create an atomic package.
+ *       list/load/resource handlers reject extra JSON fields because the
+ *       declared tool schemas set additionalProperties to false.
  */
 void registerSkillTools(ToolRegistry& tools,
                         std::shared_ptr<SkillRegistry> skills);

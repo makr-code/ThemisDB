@@ -112,6 +112,11 @@ public:
      *       Exceeding either returns ERR_LLM_SKILL_SCAN_LIMIT without replacing
      *       the previous snapshot. If a manifest grows after its size check,
      *       the read may consume one extra overflow-detection byte.
+     * @note Concurrent refresh calls scan independently and publish complete
+     *       snapshots in completion order, not invocation order. A host that
+     *       requires a serialized refresh schedule must serialize calls
+     *       externally; no latest-started-wins or generation-order guarantee
+     *       is provided.
      */
     [[nodiscard]] ::themis::Result<std::size_t> refresh();
 

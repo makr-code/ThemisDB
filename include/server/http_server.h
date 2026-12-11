@@ -220,6 +220,10 @@ namespace index {
 class SpatialIndexManager;
 }
 
+namespace tensor {
+class TensorIndexManager;
+}
+
 namespace metadata {
 class IMetadataSecurityProvider;
 }
@@ -542,6 +546,18 @@ public:
     }
 
     /**
+     * @brief Attach indexes declared by the host for tenant-scoped HTTP access.
+     * @param manager Shared owner of the configured tensor indexes; null disables
+     *        tensor-index routes.
+     * @return None.
+     * @throws std::system_error if locking the manager state fails.
+     * @note Call before start(). The HTTP API can write and search existing
+     *       scopes only; index creation and persistence remain host-managed.
+     */
+    void setTensorIndexManager(
+        std::shared_ptr<themis::tensor::TensorIndexManager> manager);
+
+    /**
      * @brief Return the server-owned cryptographic key provider.
      * @return Shared key provider, or nullptr if security initialization failed.
      * @note The provider is initialized before the HTTP server is published.
@@ -790,6 +806,14 @@ private:
         const themis::query::RequestContext& connection_request = {},
         bool verified_peer = false);
 
+    /**
+     * @brief Handle a write or search against a preconfigured tenant index.
+     * @param req Request with collection/field and operation-specific JSON.
+     * @param search True for search; false for insertion.
+     * @return JSON HTTP response, or an authorization/validation error.
+     */
+    http::response<http::string_body> handleTensorIndexRequest(
+        const http::request<http::string_body>& req, bool search);
 
     /**
      * @brief Handle Metrics.
@@ -1728,6 +1752,7 @@ private:
     std::shared_ptr<SecondaryIndexManager> secondary_index_;
     std::shared_ptr<GraphIndexManager> graph_index_;
     std::shared_ptr<VectorIndexManager> vector_index_;
+    std::shared_ptr<themis::tensor::TensorIndexManager> tensor_index_manager_;
     std::shared_ptr<ProcessGraphManager> process_graph_;
     std::shared_ptr<TransactionManager> tx_manager_;
     
@@ -2099,6 +2124,7 @@ private:
 
     // Data race prevention mutexes for shared member variables
     std::mutex api_handlers_mutex_;           // Protects all API handlers: monitoring_api_, cache_api_, cache_admin_api_, ethics_api_, graph_api_, vector_api_, prompt_api_
+    std::mutex tensor_index_manager_mutex_;   // Protects the injected tensor index manager owner.
     std::mutex storage_mutex_;                // Protects storage_ access
     std::mutex registry_mutex_;               // Protects registry_ access
     std::mutex continuous_learning_orchestrator_mutex_;  // Protects continuous_learning_orchestrator_

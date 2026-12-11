@@ -42,6 +42,15 @@ endif()
 # diagnostic-only fallback in bootstrap troubleshooting.
 include(cmake/DependencyContract.cmake)
 
+# vcpkg installs manifest features while project() loads its toolchain, before
+# the normal feature defaults are configured below.
+if(DEFINED THEMIS_ENABLE_HNSW AND THEMIS_ENABLE_HNSW)
+    list(APPEND VCPKG_MANIFEST_FEATURES "hnsw")
+    list(REMOVE_DUPLICATES VCPKG_MANIFEST_FEATURES)
+    set(VCPKG_MANIFEST_FEATURES "${VCPKG_MANIFEST_FEATURES}" CACHE STRING
+        "vcpkg manifest features" FORCE)
+endif()
+
 # Define project with numeric version (CMake requirement)
 project(Themis 
     VERSION ${THEMIS_VERSION_NUMERIC}

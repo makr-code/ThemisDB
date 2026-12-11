@@ -154,6 +154,11 @@ backend capability, numerical/quality tests and runtime evidence. See
 3. Ingestion records are serialized and passed to the configured tensor storage backend. Adapter storage uses its own required backend and can optionally wire the fingerprint graph.
 4. Similarity requests use either registered-train comparison or the approximate first-core fingerprint path; invalid/missing registered-train state is rejected or skipped, with diagnostics on the corresponding error paths.
 
+The HTTP host attaches its startup-configured `TensorIndexManager` to
+`HttpServer`. The add/search routes resolve the tenant from validated identity
+or fixed single-tenant server configuration and only access predeclared scopes;
+index lifecycle and clean-shutdown snapshot flushing remain host-owned.
+
 Server startup can declare route-specific scopes under `tensor_index.indexes`:
 
 ```yaml

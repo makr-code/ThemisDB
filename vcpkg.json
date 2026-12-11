@@ -68,6 +68,12 @@
         "protobuf"
       ]
     },
+    "hnsw": {
+      "description": "Enable the optional CPU HNSW vector index backend",
+      "dependencies": [
+        "hnswlib"
+      ]
+    },
     "websocket": {
       "description": "Enable WebSocket protocol support",
       "dependencies": []

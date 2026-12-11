@@ -1,7 +1,7 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-11T12:21:16+00:00",
+  "generated_at": "2026-12-11T15:58:58+00:00",
   "source_count": 9698,
   "sources": [
     {
@@ -1015,9 +1015,9 @@
     {
       "path": "ai_context/api_contracts/index.md",
       "category": "governance_and_docs",
-      "size": 8306,
-      "sha256": "7932e86a08b2743d0032d099f611b7993f84ebb61662e4a7ba4a377a6a4e8cd1",
-      "modified_utc": "2026-12-11T12:02:57+00:00"
+      "size": 8900,
+      "sha256": "bc8757b5f3e7b5b9af925ae20e619b0f5e82d47950efee6dcc64f4ce6151ddf5",
+      "modified_utc": "2026-12-11T15:17:29+00:00"
     },
     {
       "path": "ai_context/api_contracts/llm.md",
@@ -1127,9 +1127,9 @@
     {
       "path": "ai_context/developer_llm_wiki/LLM_SKILLS.md",
       "category": "governance_and_docs",
-      "size": 15838,
-      "sha256": "ce2673ca037030a034923b0b4a0d2d0712d38a8c619a01cd050835b579f5a21e",
-      "modified_utc": "2026-12-11T11:23:13+00:00"
+      "size": 19450,
+      "sha256": "44acc62d215bf2730affa645ef5056aaf9d37e54e5dcc594781cd12b077077ff",
+      "modified_utc": "2026-12-11T15:51:17+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/LLM_STREAMING.md",
@@ -1316,9 +1316,9 @@
     {
       "path": "ai_context/developer_llm_wiki/VECTOR_WRITE_VALIDATION.md",
       "category": "governance_and_docs",
-      "size": 14682,
-      "sha256": "b2892b920a8208fc96811df2b0c3f3a9bd55d3be608f3e85ce5c455abcc5707b",
-      "modified_utc": "2026-12-11T12:04:24+00:00"
+      "size": 15018,
+      "sha256": "83f44377a2c140751b81ee794c4154ae79f60b805011be0588d1a23a4d5a5151",
+      "modified_utc": "2026-12-11T14:27:13+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/VOICE.md",
@@ -21511,9 +21511,9 @@
     {
       "path": "docs/code_maturity_report.md",
       "category": "governance_and_docs",
-      "size": 2351844,
-      "sha256": "f240bbf1eb3e8a9ddcfb9ac4249c00a0a9db511039e2c956495b9ee6fa6af689",
-      "modified_utc": "2026-12-10T16:18:35+00:00"
+      "size": 2728467,
+      "sha256": "74f0dbd9142d7dbdf7f4d35c3e77e08245a3e842565f08750c3e295bfd0bdb89",
+      "modified_utc": "2026-12-11T13:13:28+00:00"
     },
     {
       "path": "docs/community/Supporters.md",
@@ -40201,9 +40201,9 @@
     {
       "path": "include/agent_skills/skill_registry.h",
       "category": "modules_and_api",
-      "size": 7187,
-      "sha256": "511fa84bee831ba8a6a527067e81c1c6ef268c85f7d96f1ab9abf1a6fc2161d1",
-      "modified_utc": "2026-12-11T10:55:36+00:00"
+      "size": 7520,
+      "sha256": "8fa4ed6e9d2884c1ec04b0a8de8961bed2e6de9988bc60b2f0a3bf99437cdc60",
+      "modified_utc": "2026-12-11T13:56:19+00:00"
     },
     {
       "path": "include/ai/ai_plugin_generator.h",
@@ -44282,9 +44282,9 @@
     {
       "path": "include/index/vector_index.h",
       "category": "modules_and_api",
-      "size": 56975,
-      "sha256": "2c7aef7bfc7b02d6f30e1c8d553d671cf65e8c54fbd26add06b48e07a78ffe6b",
-      "modified_utc": "2026-12-11T12:16:58+00:00"
+      "size": 57532,
+      "sha256": "98ecad230431235e77c3a7681a51d30b35100bb7a6a55997e1ff9a7105d6c1e9",
+      "modified_utc": "2026-12-11T15:12:41+00:00"
     },
     {
       "path": "include/index/vector_index_manager.h",
@@ -46088,9 +46088,9 @@
     {
       "path": "include/llm/skill_tool_adapter.h",
       "category": "modules_and_api",
-      "size": 964,
-      "sha256": "ebcda52405ed9346e81b901a8d88444d7675163cf32c791d837215c0970aad39",
-      "modified_utc": "2026-12-01T08:51:02+00:00"
+      "size": 1104,
+      "sha256": "32978ed4aa66ed647c3789ff9eac2c685489839d6f6fb43f46cef3ea9e5ff65b",
+      "modified_utc": "2026-12-11T15:18:42+00:00"
     },
     {
       "path": "include/llm/speculative_decoder.h",
@@ -56434,9 +56434,9 @@
     {
       "path": "src/agent_skills/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 13643,
-      "sha256": "6c723e36466bd57ca83a9c31896f2a05a47d49d643daf27fe19dd43931329cb3",
-      "modified_utc": "2026-12-11T10:55:09+00:00"
+      "size": 14220,
+      "sha256": "8ca535650ec2c9290016fdadaf7e54536d1d8d4a27e383506c8d6f2be6e06f53",
+      "modified_utc": "2026-12-11T15:51:02+00:00"
     },
     {
       "path": "src/agent_skills/README.md",
@@ -56448,9 +56448,9 @@
     {
       "path": "src/agent_skills/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 19103,
-      "sha256": "a9148fb38dcaa9212b4dd92811f0c9442cc91a47f46ef62d39e7e441cc8d56fc",
-      "modified_utc": "2026-12-11T11:22:31+00:00"
+      "size": 23096,
+      "sha256": "2729790b737d3d8f3dd2ea31bdf35458d8c5650e5981ede5b480311ebf8034f6",
+      "modified_utc": "2026-12-11T15:51:02+00:00"
     },
     {
       "path": "src/ai/API.md",
@@ -60809,9 +60809,9 @@
     {
       "path": "src/index/API.md",
       "category": "modules_and_api",
-      "size": 19071,
-      "sha256": "58878adec91f1ab08a8ba5473ded6863144d4878a1ddaa728970ce3129df6ce0",
-      "modified_utc": "2026-12-11T12:02:57+00:00"
+      "size": 19349,
+      "sha256": "d856b74b6529cb9ed01a3cbd40e37ae50f3945f2b0d6afa8321d36c2c065197d",
+      "modified_utc": "2026-12-11T15:17:29+00:00"
     },
     {
       "path": "src/index/AQL_FTS_ROADMAP.md",
@@ -60865,9 +60865,9 @@
     {
       "path": "src/index/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 8639,
-      "sha256": "1e1e458ad07951ef8747403e0b355eeb20cc72b7b52f2f352d78e08259a4d0cb",
-      "modified_utc": "2026-12-11T12:02:57+00:00"
+      "size": 8864,
+      "sha256": "bc7898e853dfb9ccd14b74e5454b8eb454fb50e39096ec241089335dada0d7e4",
+      "modified_utc": "2026-12-11T15:12:31+00:00"
     },
     {
       "path": "src/index/IMPLEMENTATION.md",
@@ -60935,9 +60935,9 @@
     {
       "path": "src/index/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 75006,
-      "sha256": "50ede9658788cfb800764b29274d241b3898abc372d233f39fcb75cc5dc1e273",
-      "modified_utc": "2026-12-11T12:02:57+00:00"
+      "size": 76050,
+      "sha256": "f73760d31a988a5eab9c25e52efb16fac951efa7629f12ddcf4f3a46093a4e23",
+      "modified_utc": "2026-12-11T15:58:47+00:00"
     },
     {
       "path": "src/index/RUNBOOK.md",

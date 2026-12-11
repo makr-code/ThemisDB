@@ -172,6 +172,12 @@ if(THEMIS_ENABLE_GPU)
     message(STATUS "vcpkg feature: gpu (FAISS, OpenBLAS, LAPACK)")
 endif()
 
+# CPU HNSW vector indexing
+if(THEMIS_ENABLE_HNSW)
+    list(APPEND VCPKG_MANIFEST_FEATURES "hnsw")
+    message(STATUS "vcpkg feature: hnsw (CPU HNSW vector index)")
+endif()
+
 # LLM integration (llama.cpp is external, but we may need ONNX Runtime)
 if(THEMIS_ENABLE_LLM)
     list(APPEND VCPKG_MANIFEST_FEATURES "llm")

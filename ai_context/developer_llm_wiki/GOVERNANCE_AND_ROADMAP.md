@@ -338,12 +338,12 @@ Status: Active
 
 ## ai_context/api_contracts/index.md
 - Kategorie: governance_and_docs
-- Hash: `7932e86a08b2743d`
+- Hash: `bc8757b5f3e7b5b9`
 - Titel: Index Module Contract
 - Auszug:
-  - Datum: 2026-10-29
-  - **Status:** Active
-  - **Module:** index (HNSW, B-tree, R-tree, index lifecycle)
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-10-29"
 
 ## ai_context/api_contracts/llm.md
 - Kategorie: governance_and_docs
@@ -482,7 +482,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `ce2673ca037030a0`
+- Hash: `44acc62d215bf273`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---

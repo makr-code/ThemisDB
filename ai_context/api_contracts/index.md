@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-10-29"
+Last Updated: "2026-12-11"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+> Exact model backend not verifiable from final document text alone.
+
 # Index Module Contract
 
 Datum: 2026-10-29
@@ -102,13 +116,17 @@ unscoped callers keep the legacy `vec:<object>:<pk>` key format.
 
 Scoped writes require strict TVOWN v1 metadata matching the manager's tenant
 and collection and the entity logical PK. Scoped startup/rebuild scans one
-RocksDB snapshot at only the exact v2 prefix, checking every physical key,
-deserialized entity, owner
-tuple, embedding dimension, and finite vector, then publishes the cache and
-built-in HNSW state only after validation completes. The manager's cache and
-ANN state are instance-local; point reads, deletes, and searches use only that
-namespace. A failed scan leaves the manager unavailable. There is no v1
-fallback, key-parsing migration shim, or global ANN post-filter.
+RocksDB snapshot, validates a separate versioned descriptor binding the
+tenant, collection, logical index, dimension and metric, then checks every
+physical key, deserialized entity, owner tuple, embedding dimension and finite
+vector before publishing cache and built-in HNSW state. First initialization
+creates the descriptor only when the exact data prefix is empty; existing
+records without a descriptor fail closed. The manager's cache and ANN state
+are instance-local; point reads, deletes and searches use only that namespace.
+A failed scan leaves the manager unavailable. There is no v1 fallback,
+key-parsing migration shim, or global ANN post-filter. The descriptor is static
+namespace/configuration evidence, not a mutable content generation or
+backup/restore contract.
 
 Scoped mode accepts only plaintext `embedding` records and rejects encrypted,
 SQ8, or lossless-compression representation fields even if a plaintext

@@ -26,6 +26,10 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Added
+- Added tenant-scoped `POST /api/v1/tensor/index/add` and
+  `POST /api/v1/tensor/index/search` ingress for startup-declared indexes.
+  The host injects its manager; tenant selection is derived from trusted server
+  identity, and snapshot persistence remains tied to clean-shutdown flush.
 - Added `ITensorStorageBackend::visitPrefixSnapshot()` and
   `AdapterRepository::forEachAdapterSnapshot()` for bounded, cancellable
   tenant-scoped streaming from one consistent backend view. The opt-in

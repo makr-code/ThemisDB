@@ -78,20 +78,45 @@ commit `5795cac5b0002c70e177dab685a0c979b82074c9`. The registered
 `test_skill_registry_LlmFocusedTests` CTest passed, as did the separate
 `registry_AgentSkillsFocusedTests`; the combined focused run passed 2/2
 tests. This closes the earlier post-correction rerun gap, but it is not
-evidence for a clean full-product build, production host activation, the
-separate orchestrator/graph targets, or release qualification.
+evidence for a clean full-product build, production host activation, or
+release qualification. In the same build, the separate
+`test_ai_orchestrator_LlmFocusedTests` and
+`test_graph_bounded_bfs_GraphFocusedTests` suites also passed (2/2). Before
+that rerun, two test fixtures were aligned with current fail-closed behavior:
+the echo LLM reports successful generation explicitly, and the graph fixture
+injects an ambiguous legacy adjacency key directly instead of admitting it
+through the now-validating write API.
 
 On 2026-12-11, the per-refresh entry and aggregate manifest-byte limits and
-their boundary regressions were added. The Windows/MSVC Debug
-`module_agent_skills_registry_focused` target compiled successfully. CMake
-Tools listed only an unrelated test and rejected two direct requests for
-`registry_AgentSkillsFocusedTests` before test execution, although the test is
-registered in the generated CTest file; no test pass is claimed for this
-change. The attempted `module_llm_test_skill_registry_focused` build compiled
-the updated `src/utils/error_registry.cpp` object, then stopped at link with
-LNK1104 because `bin/themis_base.dll` could not be opened. CMake diagnostics
-reported no source diagnostics; the LLM test and installed-package consumer
-remain unverified for this change.
+their boundary regressions were added. In the fresh Ubuntu/WSL2 Debug modular
+build under `/mnt/f/ThemisDB/build-agent-skills-llm-integration`,
+`module_agent_skills_registry_focused` built successfully and
+`registry_AgentSkillsFocusedTests` passed. The focused executable includes the
+entry/aggregate limit boundaries, failed-refresh snapshot retention and the
+1,000-package discovery fixture. This is current functional coverage, not
+calibrated performance or release evidence. The LLM adapter and
+installed-package consumer paths remain subject to their separate evidence
+boundaries.
+On the active Windows/MSVC Debug build
+`F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-e2e`, the direct CTest
+`registry_AgentSkillsFocusedTests` passed in 12.89 seconds on 2026-12-11.
+This closes the Windows Registry test-rerun gap for the bounded-discovery
+change; it does not qualify the LLM target or installed-package consumer.
+On the standalone WSL2/GCC build
+`F:\ThemisDB\build-agent-skills-standalone`, the 2026-12-11 rerun passed both
+`agent_skills_installed_package_consumer` (35.92 seconds) and
+`registry_AgentSkillsFocusedTests` (0.38 seconds). The combined 2/2 CTest
+result verifies the standalone install/consumer path and Registry suite for
+this revision; it is not Windows consumer evidence or clean release/build
+qualification.
+The separate 2026-12-11 Windows LLM focused-target build did not complete:
+the shared `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-e2e` build
+reported C1083/Permission denied for
+`cmake/CMakeFiles/themis_base.dir/__/src/acceleration/vec_knn.cpp.obj`; Ninja
+stopped while the build directory was also receiving shared activity.
+CMake reported no source diagnostic for this attempt. This is not claimed as
+a source compilation failure or test result; rerun after the shared build
+directory is idle.
 
 The standalone development install now exports a relocatable
 `ThemisAgentSkills::themis_agent_skills` CMake target with dependency
@@ -102,6 +127,22 @@ Ubuntu/WSL2/GCC: it moved the install, built and ran a separate consumer, and
 verified that disabling required OpenSSL discovery fails configuration.
 The existing focused registry CTest passed on both as well; the Windows
 symlink skips and WSL build-environment limits above still apply.
+On 2026-12-11, a fresh standalone Ubuntu/WSL2 Debug build under
+`/mnt/f/ThemisDB/build-agent-skills-standalone` rebuilt the current library
+and registry fixture, then passed both CTests (2/2): the relocatable
+`ThemisAgentSkills::themis_agent_skills` installed-package consumer and
+`registry_AgentSkillsFocusedTests`. This verifies the current direct public
+composition and host-supplied error-registry linkage, including the new scan
+limits; it does not establish a production activation caller or the complete
+supported build matrix.
+On 2026-12-11, a fresh Windows/MSVC Debug standalone build under
+`F:\CopilotSessionBuilds\ThemisDB\agent-skills-standalone-msvc` passed the
+same two CTests (2/2). The rerun exposed and fixed the package test harness:
+the consumer now receives the transitive `fmt` package directory required by
+spdlog and a scoped vcpkg runtime DLL directory for its nested CTest. The
+existing Ubuntu/WSL2 standalone pair still passed after that harness change.
+This closes current Windows/MSVC and WSL standalone consumer evidence, but not
+production host activation or an exhaustive supported-platform matrix.
 
 On 2026-12-02, a local exploratory MSVC 19.44 Release probe on Windows 11,
 Core i9-10900K and a fixed NTFS volume created 1,000 manifests totaling
@@ -112,6 +153,16 @@ was 10,821,632 bytes including fixture creation. This shared-host, potentially
 warm-cache run is not release-CI evidence or an isolated registry memory
 measurement. Actual filesystem read bytes, resource I/O and backing disk
 identity were not measured; the <=100 ms proposed target is not qualified.
+
+On 2026-12-11, a dedicated Google Benchmark target and CTest smoke were added.
+In a fresh Release build on WSL2 using the Windows-mounted F: filesystem,
+1,000 manifests totaling 85,780 bytes were created outside the measured
+window. Across 20 one-iteration repetitions, nearest-rank p95 was 51.377 ms
+for refresh, 1.107 ms for list and 88.318 us for one selected load. The
+benchmark reports package and manifest-byte counters plus mean, median and p95.
+The run is reproducible local evidence, not a release-CI baseline or approval
+of the proposed <=100 ms gate: storage identity, representative hardware and
+physical read accounting remain open.
 
 ## Planned Features
 
@@ -203,7 +254,7 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 
 ### SKILL-FUNC-03 — Snapshot lifetime and trusted-root replacement
 
-- [ ] **Status / owner / scope:** open; Agent Skills core maintainer, filesystem
+- [~] **Status / owner / scope:** partial; Agent Skills core maintainer, filesystem
   contract reviewer. Files: `include/agent_skills/skill_registry.h`,
   `src/agent_skills/skill_registry.cpp`,
   `tests/agent_skills/test_skill_registry.cpp`.
@@ -214,11 +265,13 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   precede open; root/package/parent replacement is not atomic. The existing
   [concurrency fixture](../../tests/agent_skills/test_skill_registry.cpp)
   lines 163–209 does not mutate selected file bytes.
-- **Target / decision:** Refine the existing path-race and trusted-root task,
+- **Target / decision:** The refresh scheduling contract is now explicit:
+  concurrent calls publish complete snapshots in completion order; hosts that
+  require invocation order or latest-started-wins semantics must serialize
+  calls externally. Refine the remaining path-race and trusted-root task,
   retaining the prohibition on untrusted writers until an approved
   handle-relative/atomic-open strategy is implemented and tested. Define
-  refresh scheduling/order and host lifetime responsibility, not an invented
-  package transaction. Keep metadata publication distinct from file
+  host lifetime responsibility, not an invented package transaction. Keep metadata publication distinct from file
   availability and revision work in SKILL-FUNC-01.
 - **Validation / acceptance:** With bounded fixture iterations and barriers,
   prove complete old/new list outputs, failure-retained metadata after a bad
@@ -233,6 +286,12 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   replacement-window coverage for the approved strategy before relaxing the
   writer restriction. Run the core focused CTest under its existing
   120-second timeout; no crash or partial publication is acceptable.
+  On 2026-12-11, the standalone WSL2/GCC suite passed after adding a
+  deterministic package-directory removal/recovery fixture. Removing the
+  package returned NOT_FOUND for load and resource reads while preserving the
+  existing list snapshot; recreating the package and refreshing recovered load
+  and resource operations. This closes package disappearance/recovery coverage,
+  not approved atomic replacement or untrusted-writer handling.
 
 ### SKILL-FUNC-04 — Direct composition and explicit host handoff
 
@@ -273,6 +332,15 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   separately provided. Extend the Windows installed-consumer evidence to the
   supported build matrix and record clean build-matrix evidence before closure. A host test
   must show load success does not itself invoke a tool/database action.
+  Runtime validation now rejects extra JSON fields for `list_skills`,
+  `load_skill`, and `read_skill_resource` with `ERR_TOOL_INVALID_INPUT`;
+  valid calls and no-success-fields-on-error behavior remain unchanged.
+  On 2026-12-11, the WSL LLM focused rebuild for this runtime-validation
+  revision was stopped after CMake remained in regeneration/configuration
+  without reaching the target compiler/link step; a direct Ninja retry repeated
+  the regeneration under active benchmark/shared-build disk activity. No
+  post-change LLM CTest pass is claimed; callback lifetime and loading without
+  effect-tool invocation remain existing source-level coverage.
 
 ## Implementation Phases
 
@@ -287,7 +355,7 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 ### Phase 4: Tests
 - [~] Run independent core tests and LLM adapter policy/failure integration tests.
 ### Phase 5: Performance / Hardening
-- [ ] Measure 1,000-package discovery and loading; retain the untrusted-writer
+- [~] Measure 1,000-package discovery and loading; retain the untrusted-writer
   restriction until an atomic filesystem strategy is implemented and tested
   (SKILL-FUNC-02/03).
 ### Phase 6: Documentation & Acceptance

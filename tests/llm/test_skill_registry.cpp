@@ -904,10 +904,21 @@ TEST(SkillRegistryTest, AdapterRejectsMissingOrNonStringInputs) {
     ToolRegistry tools;
     registerSkillTools(tools, registry);
     ModeSpec mode;
-    mode.tools_allowed = {"load_skill", "read_skill_resource"};
+    mode.tools_allowed = {"list_skills", "load_skill", "read_skill_resource"};
+
+    const std::vector<themis::llm::json> invalid_list{
+        nullptr, {{"unexpected", true}}};
+    for (const auto& args : invalid_list) {
+        const auto result = tools.invokeTool("list_skills", args, mode);
+        ASSERT_TRUE(result.contains("error_code"));
+        EXPECT_EQ(result["error_code"],
+                  static_cast<int>(ErrorCode::ERR_TOOL_INVALID_INPUT));
+        EXPECT_FALSE(result.contains("skills"));
+    }
 
     const std::vector<themis::llm::json> invalid_load{
-        nullptr, themis::llm::json::object(), {{"name", 42}}};
+        nullptr, themis::llm::json::object(), {{"name", 42}},
+        {{"name", "howto"}, {"unexpected", true}}};
     for (const auto& args : invalid_load) {
         const auto result = tools.invokeTool("load_skill", args, mode);
         ASSERT_TRUE(result.contains("error_code"));
@@ -919,7 +930,8 @@ TEST(SkillRegistryTest, AdapterRejectsMissingOrNonStringInputs) {
     const std::vector<themis::llm::json> invalid_resource{
         nullptr, themis::llm::json::object(), {{"name", "howto"}},
         {{"path", "guide.md"}}, {{"name", 42}, {"path", "guide.md"}},
-        {{"name", "howto"}, {"path", false}}};
+        {{"name", "howto"}, {"path", false}},
+        {{"name", "howto"}, {"path", "guide.md"}, {"unexpected", true}}};
     for (const auto& args : invalid_resource) {
         const auto result = tools.invokeTool("read_skill_resource", args, mode);
         ASSERT_TRUE(result.contains("error_code"));

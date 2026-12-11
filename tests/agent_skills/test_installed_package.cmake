@@ -30,6 +30,7 @@ set(consumer_args
     "-DSKILLS_REPO_ROOT=${SKILLS_REPO_ROOT}"
     "-Dyaml-cpp_DIR=${SKILLS_YAML_DIR}"
     "-Dspdlog_DIR=${SKILLS_SPDLOG_DIR}"
+    "-Dfmt_DIR=${SKILLS_FMT_DIR}"
     "-Dnlohmann_json_DIR=${SKILLS_JSON_DIR}"
     "-DOPENSSL_ROOT_DIR=${SKILLS_OPENSSL_ROOT}"
     "-DOPENSSL_INCLUDE_DIR=${SKILLS_OPENSSL_INCLUDE}"
@@ -52,9 +53,23 @@ if(NOT result EQUAL 0)
     message(FATAL_ERROR "Installed Agent Skills consumer build failed: ${result}")
 endif()
 
-execute_process(COMMAND "${CMAKE_CTEST_COMMAND}" --test-dir "${consumer_build}"
-    -C "${SKILLS_CONFIG}" --output-on-failure --no-tests=error
-    RESULT_VARIABLE result)
+set(consumer_test_command
+    "${CMAKE_CTEST_COMMAND}" --test-dir "${consumer_build}"
+    -C "${SKILLS_CONFIG}" --output-on-failure --no-tests=error)
+if(WIN32)
+    get_filename_component(vcpkg_triplet_dir "${SKILLS_YAML_DIR}/../.." ABSOLUTE)
+    if(SKILLS_CONFIG STREQUAL "Debug")
+        set(consumer_runtime_dir "${vcpkg_triplet_dir}/debug/bin")
+    else()
+        set(consumer_runtime_dir "${vcpkg_triplet_dir}/bin")
+    endif()
+    if(IS_DIRECTORY "${consumer_runtime_dir}")
+        set(consumer_test_command
+            "${CMAKE_COMMAND}" -E env "PATH=${consumer_runtime_dir}"
+            ${consumer_test_command})
+    endif()
+endif()
+execute_process(COMMAND ${consumer_test_command} RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "Installed Agent Skills consumer execution failed: ${result}")
 endif()

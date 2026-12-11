@@ -68,6 +68,12 @@ derived wiki. This is a source review, not runtime or performance evidence.
   at lines 15068–15074. Scoped searches of `src/`, `include/`, and `examples/`
   found no production registry construction or `registerSkillTools()` call:
   the inspected activation callers are tests, not a serving host.
+- The [module benchmark](../../benchmarks/agent_skills/bench_agent_skills_registry.cpp)
+  creates 1,000 packages outside the measured window and runs 20
+  single-iteration repetitions for refresh, list and one explicit load. It
+  reports package/manifest-byte counters plus mean, median and nearest-rank
+  p95. The CTest smoke is `not_release_critical` until a storage and hardware
+  profile is approved as a release baseline.
 
 ## Three call and data flows
 
@@ -185,7 +191,9 @@ in the [roadmap](ROADMAP.md).
 only while copying the shared pointer. A reader retains its selected snapshot
 through its operation; returned values are copies. Concurrent refreshes may
 scan concurrently and publish in completion order, with no generation token
-or multi-call list/load consistency guarantee. Existing
+or multi-call list/load consistency guarantee. This is the public scheduling
+contract: hosts requiring invocation order or latest-started-wins behavior
+must serialize `refresh()` calls externally. Existing
 [concurrency coverage](../../tests/agent_skills/test_skill_registry.cpp)
 lines 163–209 uses stable package bytes, not concurrent filesystem mutation.
 

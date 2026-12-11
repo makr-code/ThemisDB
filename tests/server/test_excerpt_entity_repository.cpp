@@ -15,10 +15,13 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include <barrier>
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -363,6 +366,71 @@ TEST_F(ExcerptEntityRepositoryTest, ReplaceUsesBothLogicalRevisions) {
     EXPECT_EQ(current.document.base.revision, 2U);
     EXPECT_EQ(current.document.base.owner_ref, "owner-2");
     EXPECT_EQ(std::get<DomainEntityProfile>(current.document.profile).profile_revision, 1U);
+}
+
+TEST_F(
+    ExcerptEntityRepositoryTest,
+    ConcurrentReplacementsWithSameExpectedRevisionCommitAtMostOnce) {
+    auto document = makeDomainDocument(tenant_id_, "concurrent-replace-entity");
+    grantEntity(document.base.knowledge_entity_id);
+    ASSERT_EQ(repository_->create(identity_, document, "concurrent-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+
+    const KnowledgeEntityReference reference{
+        tenant_id_, document.base.knowledge_entity_id};
+    auto first_replacement = document;
+    first_replacement.base.owner_ref = "owner-race-a";
+    first_replacement.base.revision = 2;
+    first_replacement.base.updated_at_ms = 101;
+    auto second_replacement = document;
+    second_replacement.base.owner_ref = "owner-race-b";
+    second_replacement.base.revision = 2;
+    second_replacement.base.updated_at_ms = 101;
+
+    std::barrier start(3);
+    std::optional<TrustedExcerptEntityRepository::Result> first_result;
+    std::optional<TrustedExcerptEntityRepository::Result> second_result;
+    std::thread first_writer([&] {
+        start.arrive_and_wait();
+        first_result = repository_->replace(
+            identity_, reference, 1, 1, first_replacement, "concurrent-replace-a");
+    });
+    std::thread second_writer([&] {
+        start.arrive_and_wait();
+        second_result = repository_->replace(
+            identity_, reference, 1, 1, second_replacement, "concurrent-replace-b");
+    });
+
+    start.arrive_and_wait();
+    first_writer.join();
+    second_writer.join();
+
+    ASSERT_TRUE(first_result.has_value());
+    ASSERT_TRUE(second_result.has_value());
+    EXPECT_FALSE(first_result->outcome == TrustedExcerptEntityRepository::Outcome::Replay);
+    EXPECT_FALSE(second_result->outcome == TrustedExcerptEntityRepository::Outcome::Replay);
+    EXPECT_FALSE(
+        first_result->outcome == TrustedExcerptEntityRepository::Outcome::Success &&
+        second_result->outcome == TrustedExcerptEntityRepository::Outcome::Success);
+
+    const auto current = repository_->read(identity_, reference);
+    ASSERT_EQ(current.outcome, TrustedExcerptEntityRepository::Outcome::Success);
+    ASSERT_EQ(current.document.base.revision, 2U);
+
+    const auto first_status = repository_->resolve(
+        identity_, reference, TrustedExcerptEntityRepository::Operation::Replace,
+        "concurrent-replace-a");
+    const auto second_status = repository_->resolve(
+        identity_, reference, TrustedExcerptEntityRepository::Operation::Replace,
+        "concurrent-replace-b");
+    const bool first_committed =
+        first_status.outcome == TrustedExcerptEntityRepository::Outcome::Replay;
+    const bool second_committed =
+        second_status.outcome == TrustedExcerptEntityRepository::Outcome::Replay;
+    ASSERT_NE(first_committed, second_committed);
+    EXPECT_EQ(current.document.base.owner_ref,
+              first_committed ? first_replacement.base.owner_ref
+                              : second_replacement.base.owner_ref);
 }
 
 TEST_F(ExcerptEntityRepositoryTest, RetryAndRestartReturnDurableReplay) {

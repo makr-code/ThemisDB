@@ -87,6 +87,11 @@ if(THEMIS_ENABLE_DISKANN AND NOT THEMIS_ENABLE_GPU)
     message(FATAL_ERROR "DiskANN vector indexing requires GPU acceleration to be enabled (THEMIS_ENABLE_GPU=ON)")
 endif()
 
+# HNSW is a CPU backend and is incompatible with GPU acceleration.
+if(THEMIS_ENABLE_HNSW AND THEMIS_ENABLE_GPU)
+    message(FATAL_ERROR "THEMIS_ENABLE_HNSW is incompatible with THEMIS_ENABLE_GPU=ON")
+endif()
+
 # gRPC protocol feature validation
 if(THEMIS_ENABLE_GRPC)
     message(STATUS "  gRPC enabled - inter-shard communication available")

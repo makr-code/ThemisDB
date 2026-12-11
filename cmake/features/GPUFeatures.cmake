@@ -7,6 +7,11 @@ if(NOT DEFINED THEMIS_ENABLE_GPU)
     option(THEMIS_ENABLE_GPU "Enable GPU acceleration" OFF)
 endif()
 
+# Optional CPU backend for vector search.
+if(NOT DEFINED THEMIS_ENABLE_HNSW)
+    option(THEMIS_ENABLE_HNSW "Enable CPU HNSW vector search" OFF)
+endif()
+
 # CUDA backend
 if(NOT DEFINED THEMIS_ENABLE_CUDA)
     option(THEMIS_ENABLE_CUDA "Enable CUDA backend" OFF)
