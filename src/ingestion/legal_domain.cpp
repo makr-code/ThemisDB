@@ -173,12 +173,8 @@ void GesetzNode::traverse(
 namespace {
 
 // Regexes for structural recognition
-const std::regex RE_PARAGRAPH(
-    R"((?:^|\n)\s*(§§?\s*\d+[a-zA-Z]?(?:\s+[a-zA-Z]\w+)?)\s*\n(.*?)(?=\n\s*§§?\s*\d|\n\s*(?:Teil|Abschnitt|Kapitel)\s|\z))",
-    std::regex::icase);
-
 const std::regex RE_ABSATZ(
-    R"(\((\d+)\)\s*([\s\S]*?)(?=\(\d+\)|\z))",
+    R"(\((\d+)\)\s*([\s\S]*?)(?=\(\d+\)|$))",
     std::regex::icase);
 
 const std::regex RE_TEIL(

@@ -533,6 +533,23 @@ TEST(LegalDomainTests, LD02_ExtractParagraphsReturnsParagraphNodes) {
     }
 }
 
+TEST(LegalDomainTests, ExtractParagraphsCapturesLastAndMultilineAbsatz) {
+    GesetzParser parser;
+    const auto paras = parser.extractParagraphs(
+        "§ 1 Heading\n"
+        "(1) First line.\nContinued.\n"
+        "(2) Final subsection without trailing newline.");
+
+    ASSERT_EQ(paras.size(), 1u);
+    ASSERT_EQ(paras[0].children.size(), 2u);
+    EXPECT_EQ(paras[0].children[0].type, GesetzNodeType::ABSATZ);
+    EXPECT_EQ(paras[0].children[0].number, "(1)");
+    EXPECT_EQ(paras[0].children[0].text, "First line.\nContinued.");
+    EXPECT_EQ(paras[0].children[1].type, GesetzNodeType::ABSATZ);
+    EXPECT_EQ(paras[0].children[1].number, "(2)");
+    EXPECT_EQ(paras[0].children[1].text, "Final subsection without trailing newline.");
+}
+
 TEST(LegalDomainTests, LD03_ToEntitiesProducesCanonicalIds) {
     GesetzParser parser;
     auto result = parser.parse(SAMPLE_LAW_TEXT, "TestG");

@@ -224,9 +224,10 @@ public:
         }
 
         std::vector<rocksdb::ColumnFamilyHandle*> handles;
-        std::unique_ptr<rocksdb::DB> db;
+        rocksdb::DB* db_raw = nullptr;
         status = rocksdb::DB::OpenForReadOnly(
-            db_options, path.string(), descriptors, &handles, &db);
+            db_options, path.string(), descriptors, &handles, &db_raw);
+        std::unique_ptr<rocksdb::DB> db(db_raw);
         if (!status.ok()) {
             throw std::runtime_error("cannot open source with RocksDB read-only API: " +
                                      status.ToString());
