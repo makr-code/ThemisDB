@@ -4,6 +4,7 @@
  */
 
 #include "agent_skills/skill_registry.h"
+#include "utils/error_registry.h"
 
 #include <yaml-cpp/yaml.h>
 #include <openssl/evp.h>
