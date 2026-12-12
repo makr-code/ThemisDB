@@ -9,6 +9,8 @@
 #include "themis/base/interfaces/query_interface.h"
 #include "index/detail/vector_ownership_schema.h"
 
+#include <nlohmann/json.hpp>
+
 #include <chrono>
 #include <algorithm>
 #include <filesystem>
@@ -618,13 +620,16 @@ TEST_F(VectorWriteValidation, ScopedManifestBindsIdentityDimensionAndMetric) {
         const auto stored = db->get(manifest_key);
         ASSERT_TRUE(stored.has_value());
         const std::string value(stored->begin(), stored->end());
-        EXPECT_NE(value.find("themis.scoped-vector-namespace"), std::string::npos);
-        EXPECT_NE(value.find("\"schema_version\":1"), std::string::npos);
-        EXPECT_NE(value.find("\"tenant_id\":\"tenant\""), std::string::npos);
-        EXPECT_NE(value.find("\"collection\":\"collection\""), std::string::npos);
-        EXPECT_NE(value.find("\"logical_index\":\"docs\""), std::string::npos);
-        EXPECT_NE(value.find("\"dimension\":3"), std::string::npos);
-        EXPECT_NE(value.find("\"metric\":\"L2\""), std::string::npos);
+        const auto expected = nlohmann::json{
+            {"format", "themis.scoped-vector-namespace"},
+            {"schema_version", 1},
+            {"tenant_id", "tenant"},
+            {"collection", "collection"},
+            {"logical_index", "docs"},
+            {"dimension", 3},
+            {"metric", "L2"},
+        }.dump();
+        EXPECT_EQ(value, expected);
     }
 
     themis::VectorIndexManager wrong_dimension(*db);
