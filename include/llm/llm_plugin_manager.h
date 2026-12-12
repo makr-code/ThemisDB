@@ -73,6 +73,16 @@ public:
      * @return Pointer to the result.
      */
     ILLMPlugin* getDefaultPlugin() const;
+
+    /**
+     * @brief Acquire shared ownership of the currently selected default plugin.
+     * @return A shared plugin handle, or an empty pointer when no default is
+     *         registered.
+     * @note The lookup is synchronized, but a later manager operation may
+     *       change the default or unload its model; the handle only keeps the
+     *       plugin object alive for the caller.
+     */
+    [[nodiscard]] std::shared_ptr<ILLMPlugin> getDefaultPluginHandle() const;
     
     /**
      * @brief Set Default Plugin.

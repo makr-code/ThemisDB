@@ -67,14 +67,20 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   `FOR var IN collection RETURN var` form, rejecting nested, graph, CTE,
   mutation, dynamic and unenumerable forms before engine execution.
   `FullTextSearch` and sparse-only `HybridSearch` authorize their exact
-  collection. Vector and filtered-vector calls return `UNIMPLEMENTED` after
-  authorization but before the global vector provider, because the injected
-  `IVectorIndex` adapter remains unscoped. A separate
-  `VectorIndexManager::initScoped()` core now uses `v2:vec:` keys and
-  manager-local candidate generation, but the host does not resolve or inject
-  it for RPC requests; its raw-writer, migration, generation and
-  backup/restore gates also remain open. Dense hybrid therefore still fails
-  closed. This boundary is source-backed: the wired `VectorIndexManager` persists
+  collection. `main_server` now initializes one `initScoped()` provider for
+  each explicit `vector_index.scoped_collections` entry and injects a resolver
+  bound to the server-configured tenant. `VectorSearch` resolves only the
+  verified tenant plus policy-authorized collection and never falls back to
+  the global index; an unmapped collection remains `UNIMPLEMENTED`.
+  `FilteredVectorSearch` and dense hybrid still fail closed. The request-aware
+  adapter now returns provider failure explicitly instead of converting it to
+  empty successful results. `k` is bounded (default 10, maximum 1000), custom
+  `ef_search` is rejected, and document fetch is unavailable until a
+  tenant-scoped document resolver exists. This host registry does not yet
+  connect all ingestion/external writers, migrate legacy vectors, or close
+  generation, recovery and backup/restore gates. Do not treat the global index
+  name or RPC collection string alone as a trusted binding. This boundary is source-backed: the wired
+  `VectorIndexManager` persists
   under configured `objectName` plus caller-supplied primary key, while
   ingestion writes `chunk_id` as that key without a trusted tenant/collection
   owner. Index namespaces and key spelling therefore cannot establish a
@@ -109,7 +115,20 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-isolated`. The process
   fixture prepares a real RocksDB full-text index and data, then verifies
   listener results; it does not establish tenant-isolated storage.
-  TLS/mTLS, provider-present collection-scoped vector search, and listener
+  A direct-service test now uses two real scoped RocksDB managers and verifies
+  collection-specific results, zero global-provider calls, and denied requests
+  before resolver invocation. The process CTest now starts `themis_server`
+  with a config-built scoped provider and verifies an authorized
+  `VectorSearch` against a test-seeded vector. This proves resolver wiring,
+  not production ingestion into every scoped namespace. A separate focused
+  filesystem-workflow test verifies the sink can publish and recover through a
+  matching `initScoped()` manager; the active modular service suite also builds
+  through `ThemisDBGrpcServiceFactory` and verifies that its scoped resolver is
+  used only after authorization, with no global-provider fallback. The focused
+  service and process CTests pass 2/2 in the Windows Debug isolated build.
+  Automatic host routing for all production
+  writers remains open. Populated production ingestion, TLS/mTLS,
+  tenant-isolated storage, and listener
   deadline/cancellation coverage remain open. Coordinate broader AQL execution
   authorization with [server roadmap](../server/ROADMAP.md#in-progress);
   this gRPC narrow parser does not close QueryEngine's general authorization
@@ -243,19 +262,19 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   (Target: v2.5.0). Supported search paths must distinguish a missing document
   from a failed storage read or corrupt serialized entity. Preserve NotFound
   behavior where applicable; on storage or deserialization failure, return
-  non-OK `INTERNAL`, `success=false`, and no partial hits. The built-in
-  `VectorSearch`, `FilteredVectorSearch`, and dense `HybridSearch` currently
-  return `UNIMPLEMENTED` before index or document access because the wired
-  provider does not use the manager-bound scoped index core, and that core does
-  not yet cover the full host and persistence lifecycle. Tests that assert
-  these RPCs do not touch global index/storage do not verify document-resolution
-  error semantics.
+  non-OK `INTERNAL`, `success=false`, and no partial hits. Built-in
+  `VectorSearch` now resolves candidates through an authorized scoped provider,
+  but `fetch_docs=true` fails closed with `FAILED_PRECONDITION` until document
+  lookup uses the same verified tenant/collection identity.
+  `FilteredVectorSearch` and dense `HybridSearch` remain `UNIMPLEMENTED`.
+  Tests that assert denied or unsupported requests avoid global index/storage
+  do not verify document-resolution error semantics.
   Sparse-only `HybridSearch` remains available, but its `fetch_docs` success,
   missing-document, closed-storage, and corrupt-entity cases still need
-  focused coverage. Resume the vector/filtered-vector document-resolution
-  cases only after a safe collection-scoped candidate path is implemented.
-  This is separate from owner-agreement keyspace reconciliation; do not change
-  document identity or fallback behavior here.
+  focused coverage. Add vector document-resolution cases only after a
+  tenant-scoped document resolver is implemented; until then the RPC must keep
+  rejecting `fetch_docs`. This is separate from owner-agreement keyspace
+  reconciliation; do not change document identity or fallback behavior here.
 - [~] **P0: Bind built-in gRPC document calls to verified application identity**
   (Target: v2.5.0). Document CRUD and batch now verify bearer static-token/JWT
   identity with injected `AuthMiddleware`, enforce `data:read`/`data:write`,

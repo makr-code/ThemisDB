@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -164,7 +164,9 @@ On 2026-12-11, a dedicated Google Benchmark target and CTest smoke were added.
 In a fresh Release build on WSL2 using the Windows-mounted F: filesystem,
 1,000 manifests totaling 85,780 bytes were created outside the measured
 window. Across 20 one-iteration repetitions, nearest-rank p95 was 51.377 ms
-for refresh, 1.107 ms for list and 88.318 us for one selected load. The
+for refresh, 1.107 ms for list and 88.318 us for one selected load. After the
+handle-bound no-follow implementation, the same benchmark profile measured
+69.085 ms refresh p95, 1.190 ms list p95 and 88.586 us load p95. The
 benchmark reports package and manifest-byte counters plus mean, median and p95.
 The run is reproducible local evidence, not a release-CI baseline or approval
 of the proposed <=100 ms gate: storage identity, representative hardware and
@@ -194,6 +196,9 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   accept `load(name, revision_sha256)` and
   `readResourceWithRevision(name, path, revision_sha256)`; malformed or stale
   pins fail with `ERR_LLM_SKILL_INVALID_METADATA`.
+  The optional LLM tools now accept the same revision as an optional input and
+  forward it to those pinned overloads; malformed or stale tool pins return no
+  success content.
   Resource reads return a digest of current bytes but do not pin resource
   contents across calls or establish an atomic package revision.
 - **Target / decision:** Refine the existing immutable revision task beyond
@@ -213,8 +218,11 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   eager resource hydration. The focused Windows suite now checks body and
   description changes, manifest removal, refreshed selection and exact SHA-256
   values. The adapter fixture also checks stale errors without success fields
-  and digest association after refresh; broader package-revision and
-  host-association acceptance remains open.
+  and digest association after refresh. The 2026-12-11
+  `test_skill_registry_LlmFocusedTests` CTest passed after adding exact pin,
+  stale pin and malformed/non-string pin coverage for both load and resource
+  tools. Broader immutable multi-file package revision and host association
+  remain open.
 
 ### SKILL-FUNC-02 — Bounded discovery and read cost
 
@@ -325,13 +333,13 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   immutable opened-file identity.
   [ordinary dispatch](../llm/ai_orchestrator.cpp) lines 450–550 applies mode
   checks separately from delegated execution. Build inclusion and fixture
-  calls exist; no production activation caller was found in the bounded
-  `src/`, `include/`, `examples/` search.
+  calls exist, and `main_server` now owns the process runtime; there is still
+  no production transport caller of trusted selection activation.
 - **Target / blocking decision:** Qualify existing direct typed
   registry/adapter composition, standalone installed consumers and modular/
   monolithic linkage (including shared error-registry implementation).
-  Host owner must identify and approve an actual activation site before
-  claiming production integration; its exact file is not established.
+  Host owner must identify and approve an authenticated transport-to-selection
+  caller before claiming production serving integration.
   Specify a host-owned association of selected name/root/path/current bytes
   with each later authorized operation, reconciling revision decisions from
   SKILL-FUNC-01. Preserve existing delegation; do not reimplement it, equate
@@ -367,7 +375,7 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 ### Phase 2: Core Implementation
 - [~] Qualify standalone and root-build integration across supported editions.
 ### Phase 3: Error Handling & Edge Cases
-- [ ] Specify immutable-revision mismatch and trusted-root replacement behavior
+- [~] Specify immutable-revision mismatch and trusted-root replacement behavior
   (SKILL-FUNC-01/03).
 ### Phase 4: Tests
 - [~] Run independent core tests and LLM adapter policy/failure integration tests.
@@ -389,16 +397,27 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 - [x] **SKILL-OPEN-01 — approved atomic-open strategy and owner.** Selected
   one reviewed, cross-platform strategy that binds path validation to the file
   handle, rejects symlink/reparse replacement, and supplies deterministic
-  replacement fixtures. Windows/MSVC and WSL2/GCC registry suites and the WSL
-  replacement stress test pass. The trusted-root rule remains only as a
-  source-admission invariant and can be replaced independently by a reviewed
-  package-admission/identity policy under `SKILL-HOST-01`.
-- [?] **SKILL-HOST-01 — approve the production host activation site.** Name
+  replacement fixtures. Owner: Agent Skills core maintainer. Windows/MSVC and
+  WSL2/GCC registry suites and the WSL replacement stress test pass. The
+  trusted-root rule remains only as a source-admission invariant and can be
+  replaced independently by a reviewed package-admission/identity policy under
+  `SKILL-HOST-01`.
+- [?] **SKILL-HOST-01 — approve the complete production host contract.** Name
   the owner and concrete serving component, registry-root source, refresh and
   shutdown lifecycle, mode/tool policy, principal/tenant propagation, selected
   name/root/path/bytes identity, and failure behavior. Acceptance requires a
   host-level test proving that `load_skill` does not itself execute or publish
   an operation and that every later authorized action is separately admitted.
+  `main_server` now synchronously refreshes an explicitly configured catalog
+  and validates the configured mode spec before listener readiness. It retains
+  a process-owned base orchestrator, registry and selection issuer, but exposes
+  no HTTP or network MCP skill endpoint. Trusted in-process selection creates
+  a separate selection-bound orchestrator and publishes it only after all
+  three read-only tools are registered; tool JSON cannot supply identity or
+  selection fields. A safe production transport that supplies authenticated
+  principal/tenant plus host-owned selection, separately authorized actions,
+  shutdown/drain evidence, focused build evidence, and human acceptance remain
+  open, so the complete gate is unapproved.
 
 ## Known Issues & Limitations
 

@@ -67,6 +67,23 @@ The existing `ILLMPlugin` vtable and `RAGContext` layout are unchanged.
 
 ### Optional Agent Skill package API
 
+Production hosts can apply the disabled-by-default `llm.agent_skills` block
+through `bootstrapAgentSkillsHost()`. Enabled configuration requires an
+explicit `root`; a host-supplied platform packaged root is selected only by
+the explicit `use_platform_packaged_root: true` opt-in, with no fallback search.
+The initial refresh completes before readiness. `required` startup failure
+blocks readiness, while `optional` preserves a diagnostic unavailable host.
+Subsequent refreshes are explicit and serialized, and no watcher is created.
+The process runtime `bootstrapAgentSkillsHostRuntime()` composes that helper
+with a successfully loaded and validated `ModeSpec`, owns a base
+`AIOrchestrator` and host `SkillSelectionIssuer`, and is called by `main_server`
+before listener readiness. Required mode/catalog failures block startup;
+optional failures retain an unavailable host. It registers no network MCP or
+HTTP tools. A trusted in-process caller can activate a selected association:
+registration occurs on a fresh orchestrator from the validated pack, and no
+principal/tenant/package/root/revision identity is accepted from tool JSON.
+Package text remains untrusted guidance and does not confer execution authority.
+
 `themis::llm::SkillRegistry` is an opt-in, read-only filesystem catalog. Call
 `refresh()` to scan configured roots, then `list()` to obtain metadata including
 the manifest digest. `load(name)` reads one `SKILL.md` instruction body; `readResource()`
@@ -97,7 +114,9 @@ Initial opt-in guidance packages and host integration steps are documented in
 `registerSkillTools()` optionally registers `list_skills`, `load_skill`, and
 `read_skill_resource` in the existing `ToolRegistry`. List entries and load
 output include `revision_sha256`, and resource output includes `manifest_sha256` and
-`resource_sha256`; these do not establish an atomic package revision.
+`resource_sha256`. Load/resource calls may pass the listed `revision_sha256`
+as an optional selection pin; malformed or stale pins fail without success
+content. These identities do not establish an atomic multi-file package revision.
 Calls continue to pass
 through its active `ModeSpec` tool allow/deny checks. Skills cannot grant
 permissions, execute scripts, access database state, or commit effects. Errors

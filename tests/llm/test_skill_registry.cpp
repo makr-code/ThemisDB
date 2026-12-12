@@ -362,6 +362,15 @@ TEST(SkillRegistryTest, DiscoversAndLoadsShippedSkillsAndReference) {
     EXPECT_TRUE(entity_reference.contains("resource_sha256"));
     EXPECT_EQ(entity_reference["resource_sha256"].get<std::string>().size(), 64u);
 
+    const auto spoofed_selection = tools.invokeTool(
+        "load_skill",
+        {{"name", "evidence-answer"},
+         {"selection_handle", "model-supplied"}},
+        mode);
+    EXPECT_TRUE(spoofed_selection.contains("error"));
+    EXPECT_EQ(spoofed_selection["error_code"],
+              static_cast<int>(ErrorCode::ERR_TOOL_INVALID_INPUT));
+
     mode.tools_denied = {"load_skill"};
     const auto denied =
         tools.invokeTool("load_skill", {{"name", "aql-read-query"}}, mode);
@@ -854,10 +863,24 @@ TEST(SkillRegistryTest, AdapterRejectsStaleManifestUntilRefresh) {
     const auto original = tools.invokeTool("load_skill", {{"name", "howto"}}, mode);
     ASSERT_TRUE(original.contains("revision_sha256"));
     EXPECT_EQ(original["revision_sha256"], initial_digest);
+    const auto pinned_original = tools.invokeTool(
+        "load_skill",
+        {{"name", "howto"}, {"revision_sha256", initial_digest}},
+        mode);
+    ASSERT_TRUE(pinned_original.contains("instructions"));
+    EXPECT_EQ(pinned_original["revision_sha256"], initial_digest);
     const auto first_resource = tools.invokeTool(
         "read_skill_resource", {{"name", "howto"}, {"path", "guide.md"}}, mode);
     ASSERT_TRUE(first_resource.contains("resource_sha256"));
     EXPECT_EQ(first_resource["manifest_sha256"], initial_digest);
+    const auto pinned_resource = tools.invokeTool(
+        "read_skill_resource",
+        {{"name", "howto"},
+         {"path", "guide.md"},
+         {"revision_sha256", initial_digest}},
+        mode);
+    ASSERT_TRUE(pinned_resource.contains("resource_sha256"));
+    EXPECT_EQ(pinned_resource["manifest_sha256"], initial_digest);
 
     writeSkill(temporary.path(), "howto", "Changed.\n");
     const auto stale_load = tools.invokeTool("load_skill", {{"name", "howto"}}, mode);
@@ -891,6 +914,24 @@ TEST(SkillRegistryTest, AdapterRejectsStaleManifestUntilRefresh) {
     ASSERT_TRUE(refreshed.contains("instructions"));
     EXPECT_EQ(refreshed["instructions"], "Changed.\n");
     EXPECT_EQ(refreshed["revision_sha256"], refreshed_digest);
+    const auto stale_pin = tools.invokeTool(
+        "load_skill",
+        {{"name", "howto"}, {"revision_sha256", initial_digest}},
+        mode);
+    ASSERT_TRUE(stale_pin.contains("error_code"));
+    EXPECT_EQ(stale_pin["error_code"],
+              static_cast<int>(ErrorCode::ERR_LLM_SKILL_INVALID_METADATA));
+    EXPECT_FALSE(stale_pin.contains("instructions"));
+    const auto stale_pinned_resource = tools.invokeTool(
+        "read_skill_resource",
+        {{"name", "howto"},
+         {"path", "guide.md"},
+         {"revision_sha256", initial_digest}},
+        mode);
+    ASSERT_TRUE(stale_pinned_resource.contains("error_code"));
+    EXPECT_EQ(stale_pinned_resource["error_code"],
+              static_cast<int>(ErrorCode::ERR_LLM_SKILL_INVALID_METADATA));
+    EXPECT_FALSE(stale_pinned_resource.contains("content"));
     writeFile(package / "guide.md", "Second resource.\n");
     const auto changed_resource = tools.invokeTool(
         "read_skill_resource", {{"name", "howto"}, {"path", "guide.md"}}, mode);
@@ -922,6 +963,7 @@ TEST(SkillRegistryTest, AdapterRejectsMissingOrNonStringInputs) {
 
     const std::vector<themis::llm::json> invalid_load{
         nullptr, themis::llm::json::object(), {{"name", 42}},
+        {{"name", "howto"}, {"revision_sha256", 42}},
         {{"name", "howto"}, {"unexpected", true}}};
     for (const auto& args : invalid_load) {
         const auto result = tools.invokeTool("load_skill", args, mode);
@@ -935,6 +977,7 @@ TEST(SkillRegistryTest, AdapterRejectsMissingOrNonStringInputs) {
         nullptr, themis::llm::json::object(), {{"name", "howto"}},
         {{"path", "guide.md"}}, {{"name", 42}, {"path", "guide.md"}},
         {{"name", "howto"}, {"path", false}},
+        {{"name", "howto"}, {"path", "guide.md"}, {"revision_sha256", 42}},
         {{"name", "howto"}, {"path", "guide.md"}, {"unexpected", true}}};
     for (const auto& args : invalid_resource) {
         const auto result = tools.invokeTool("read_skill_resource", args, mode);
@@ -944,6 +987,46 @@ TEST(SkillRegistryTest, AdapterRejectsMissingOrNonStringInputs) {
         EXPECT_FALSE(result.contains("manifest_sha256"));
         EXPECT_FALSE(result.contains("resource_sha256"));
     }
+
+    const auto malformed_load_pin = tools.invokeTool(
+        "load_skill",
+        {{"name", "howto"}, {"revision_sha256", "short"}},
+        mode);
+    ASSERT_TRUE(malformed_load_pin.contains("error_code"));
+    EXPECT_EQ(malformed_load_pin["error_code"],
+              static_cast<int>(ErrorCode::ERR_LLM_SKILL_INVALID_METADATA));
+    const auto malformed_resource_pin = tools.invokeTool(
+        "read_skill_resource",
+        {{"name", "howto"},
+         {"path", "guide.md"},
+         {"revision_sha256", "short"}},
+        mode);
+    ASSERT_TRUE(malformed_resource_pin.contains("error_code"));
+    EXPECT_EQ(malformed_resource_pin["error_code"],
+              static_cast<int>(ErrorCode::ERR_LLM_SKILL_INVALID_METADATA));
+}
+
+TEST(SkillRegistryTest, AdapterSchemasAdvertisePinnedRevisionFormat) {
+    TemporaryDirectory temporary;
+    writeSkill(temporary.path(), "howto");
+    auto registry = std::make_shared<SkillRegistry>(optionsFor(temporary.path()));
+    ToolRegistry tools;
+    registerSkillTools(tools, registry);
+
+    const auto load_spec = tools.getSpec("load_skill");
+    ASSERT_TRUE(load_spec);
+    ASSERT_TRUE(load_spec->args_schema["properties"].contains("revision_sha256"));
+    EXPECT_EQ(
+        load_spec->args_schema["properties"]["revision_sha256"]["pattern"],
+        "^[0-9a-f]{64}$");
+
+    const auto resource_spec = tools.getSpec("read_skill_resource");
+    ASSERT_TRUE(resource_spec);
+    ASSERT_TRUE(
+        resource_spec->args_schema["properties"].contains("revision_sha256"));
+    EXPECT_EQ(
+        resource_spec->args_schema["properties"]["revision_sha256"]["pattern"],
+        "^[0-9a-f]{64}$");
 }
 
 TEST(SkillRegistryTest, AdapterRetainsRegistryAndLoadingDoesNotInvokeOtherTools) {

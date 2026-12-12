@@ -10,6 +10,7 @@
 
 
 #include "server/vector_api_handler.h"
+#include "index/detail/vector_ownership_schema.h"
 #include <algorithm>
 #include <optional>
 #include <stdexcept>
@@ -91,6 +92,15 @@ VectorApiHandler::VectorApiHandler(
     , field_encryption_(std::move(field_encryption))
     , key_provider_(std::move(key_provider))
 {
+}
+
+void VectorApiHandler::setScopedVectorWriterContext(
+    ScopedVectorWriterResolver resolver,
+    PolicyEngine* policy_engine,
+    std::string entity_tenant_id) {
+    scoped_vector_writer_resolver_ = std::move(resolver);
+    policy_engine_ = policy_engine;
+    entity_tenant_id_ = std::move(entity_tenant_id);
 }
 
 /**
@@ -366,6 +376,69 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
             span.setStatus(false, "missing_items");
             return makeErrorResponse(http::status::bad_request, "Missing required field: items (array)", req);
         }
+        if (!body.contains("collection") || !body["collection"].is_string()) {
+            span.setStatus(false, "missing_collection");
+            return makeErrorResponse(http::status::bad_request,
+                "Missing required field: collection (string)", req);
+        }
+        const std::string collection = body["collection"].get<std::string>();
+
+        if (!auth_ || !auth_->isEnabled() || !scoped_vector_writer_resolver_ ||
+            policy_engine_ == nullptr || entity_tenant_id_.empty()) {
+            span.setStatus(false, "scoped_vector_writer_unavailable");
+            return makeErrorResponse(http::status::service_unavailable,
+                "Scoped vector writer configuration is unavailable", req);
+        }
+        const auto auth_header = req[http::field::authorization];
+        if (auth_header.empty()) {
+            return makeErrorResponse(http::status::unauthorized,
+                "Authentication required", req);
+        }
+        auto token = AuthMiddleware::extractBearerToken(
+            std::string_view(auth_header.data(), auth_header.size()));
+        if (!token) {
+            return makeErrorResponse(http::status::unauthorized,
+                "Invalid authorization header", req);
+        }
+        const auto auth_result = auth_->authorize(*token, "data:write");
+        if (!auth_result.authorized ||
+            auth_result.tenant_id.empty() ||
+            auth_result.tenant_id != entity_tenant_id_ ||
+            auth_result.credential_revision_handle.empty() ||
+            !auth_->validateCredentialRevision(
+                auth_result.credential_revision_handle, "data:write")) {
+            return makeErrorResponse(http::status::forbidden,
+                "Verified tenant write authorization required", req);
+        }
+        const auto binding = scoped_vector_writer_resolver_(
+            auth_result.tenant_id, collection,
+            body.value("logical_index_name", std::string{}));
+        if (!binding ||
+            binding->tenant_id != auth_result.tenant_id ||
+            binding->tenant_id != entity_tenant_id_ ||
+            binding->collection != collection ||
+            !binding->manager) {
+            span.setStatus(false, "scoped_vector_namespace_unmapped");
+            return makeErrorResponse(http::status::service_unavailable,
+                "No authorized scoped vector namespace for collection", req);
+        }
+        const auto grant = policy_engine_->authorizeTenantCollection(
+            auth_result.user_id, binding->tenant_id, binding->collection, "write");
+        if (!grant.allowed || !grant.grant ||
+            grant.grant->principal != auth_result.user_id ||
+            grant.grant->tenant_id != binding->tenant_id ||
+            grant.grant->collection != binding->collection ||
+            grant.grant->action != "write") {
+            return makeErrorResponse(http::status::forbidden,
+                "Exact tenant/collection write grant denied", req);
+        }
+        auto policy_fence =
+            policy_engine_->acquireTenantCollectionCommitFence(*grant.grant);
+        if (!policy_fence) {
+            return makeErrorResponse(http::status::conflict,
+                "Tenant/collection write grant changed before commit", req);
+        }
+        auto& write_index = *binding->manager;
 
         // Preflight the entire batch before auto-init or cache/storage mutation.
         // A model_id in fields would otherwise be stored as ordinary metadata.
@@ -385,33 +458,17 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
                 "Invalid field: vector_field", req);
         }
 
-        std::string object_name = vector_index_->getObjectName();
-        int configured_dim = vector_index_->getDimension();
+        std::string object_name = binding->logical_index_name.empty()
+                                      ? write_index.getObjectName()
+                                      : binding->logical_index_name;
+        int configured_dim = write_index.getDimension();
         size_t inserted = 0;
         size_t errors = 0;
 
-        // Optionale Auto-Init falls noch nicht konfiguriert
         if (configured_dim <= 0) {
-            // Dimension aus dem ersten Element ableiten
-            for (const auto& it : body["items"]) {
-                if (it.contains("vector") && it["vector"].is_array()) {
-                    int dim = static_cast<int>(it["vector"].size());
-                    if (dim > 0) {
-                        auto st = vector_index_->init("vectors", dim, themis::VectorIndexManager::Metric::COSINE);
-                        if (!st.ok) {
-                            span.setStatus(false, st.message);
-                            return makeErrorResponse(http::status::internal_server_error, std::string("Failed to init vector index: ") + st.message, req);
-                        }
-                        configured_dim = dim;
-                        object_name = vector_index_->getObjectName();
-                    }
-                    break;
-                }
-            }
-            if (configured_dim <= 0) {
-                span.setStatus(false, "cannot_infer_dim");
-                return makeErrorResponse(http::status::bad_request, "Cannot infer dimension from items", req);
-            }
+            span.setStatus(false, "scoped_vector_dimension_unavailable");
+            return makeErrorResponse(http::status::service_unavailable,
+                "Configured scoped vector dimension is unavailable", req);
         }
 
         // Load optional encryption schema once (for vector metadata encryption)
@@ -533,6 +590,17 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
                         else if (val.is_boolean()) e.setField(key, val.get<bool>());
                     }
                 }
+                themis::index::detail::VectorOwnership ownership;
+                ownership.tenant_id = binding->tenant_id;
+                ownership.collection = binding->collection;
+                ownership.logical_pk = pk;
+                const auto encodedOwnership =
+                    themis::index::detail::encodeVectorOwnership(ownership);
+                if (!encodedOwnership) {
+                    ++errors;
+                    continue;
+                }
+                e.setField("vector_ownership", *encodedOwnership);
 
                 // Vector metadata encryption (schema-driven) - do NOT encrypt actual embedding
                 if (vector_enc_enabled && !vector_enc_fields.empty()) {
@@ -591,7 +659,7 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
                 ++errors;
             }
         }
-        auto status = vector_index_->addBatch(entities, vector_field);
+        auto status = write_index.addBatch(entities, vector_field);
         if (!status.ok) {
             span.setStatus(false, status.message);
             return makeErrorResponse(http::status::internal_server_error, status.message, req);
@@ -601,8 +669,10 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
         json response = {
             {"inserted", inserted},
             {"errors", errors},
-            {"objectName", vector_index_->getObjectName()},
-            {"dimension", vector_index_->getDimension()}
+            {"objectName", write_index.getObjectName()},
+            {"dimension", write_index.getDimension()},
+            {"tenant", binding->tenant_id},
+            {"collection", binding->collection}
         };
         span.setAttribute("batch.inserted", static_cast<int64_t>(inserted));
         span.setAttribute("batch.errors", static_cast<int64_t>(errors));
@@ -650,6 +720,65 @@ http::response<http::string_body> VectorApiHandler::handleDeleteByFilter(
                 "Request body exceeds maximum allowed size", req);
         }
         auto body = json::parse(req.body());
+        if (!body.contains("collection") || !body["collection"].is_string()) {
+            return makeErrorResponse(http::status::bad_request,
+                "Missing required field: collection (string)", req);
+        }
+        if (!auth_ || !auth_->isEnabled() || !scoped_vector_writer_resolver_ ||
+            policy_engine_ == nullptr || entity_tenant_id_.empty()) {
+            return makeErrorResponse(http::status::service_unavailable,
+                "Scoped vector writer configuration is unavailable", req);
+        }
+        const auto auth_header = req[http::field::authorization];
+        if (auth_header.empty()) {
+            return makeErrorResponse(http::status::unauthorized,
+                "Authentication required", req);
+        }
+        auto token = AuthMiddleware::extractBearerToken(
+            std::string_view(auth_header.data(), auth_header.size()));
+        if (!token) {
+            return makeErrorResponse(http::status::unauthorized,
+                "Invalid authorization header", req);
+        }
+        const auto auth_result = auth_->authorize(*token, "data:write");
+        if (!auth_result.authorized ||
+            auth_result.tenant_id.empty() ||
+            auth_result.tenant_id != entity_tenant_id_ ||
+            auth_result.credential_revision_handle.empty() ||
+            !auth_->validateCredentialRevision(
+                auth_result.credential_revision_handle, "data:write")) {
+            return makeErrorResponse(http::status::forbidden,
+                "Verified tenant write authorization required", req);
+        }
+        const std::string collection = body["collection"].get<std::string>();
+        const auto binding = scoped_vector_writer_resolver_(
+            auth_result.tenant_id, collection,
+            body.value("logical_index_name", std::string{}));
+        if (!binding ||
+            binding->tenant_id != auth_result.tenant_id ||
+            binding->tenant_id != entity_tenant_id_ ||
+            binding->collection != collection ||
+            !binding->manager) {
+            return makeErrorResponse(http::status::service_unavailable,
+                "No authorized scoped vector namespace for collection", req);
+        }
+        const auto grant = policy_engine_->authorizeTenantCollection(
+            auth_result.user_id, binding->tenant_id, binding->collection, "delete");
+        if (!grant.allowed || !grant.grant ||
+            grant.grant->principal != auth_result.user_id ||
+            grant.grant->tenant_id != binding->tenant_id ||
+            grant.grant->collection != binding->collection ||
+            grant.grant->action != "delete") {
+            return makeErrorResponse(http::status::forbidden,
+                "Exact tenant/collection delete grant denied", req);
+        }
+        auto policy_fence =
+            policy_engine_->acquireTenantCollectionCommitFence(*grant.grant);
+        if (!policy_fence) {
+            return makeErrorResponse(http::status::conflict,
+                "Tenant/collection delete grant changed before commit", req);
+        }
+        auto& write_index = *binding->manager;
 
         size_t deleted = 0;
         if (body.contains("pks") && body["pks"].is_array()) {
@@ -661,7 +790,7 @@ http::response<http::string_body> VectorApiHandler::handleDeleteByFilter(
                 if (!isValidVectorPk(pk)) {
                   continue;
                 }
-                auto st = vector_index_->removeByPk(pk);
+                auto st = write_index.removeByPk(pk);
                 if (st.ok) {
                   ++deleted;
                 }
@@ -672,31 +801,8 @@ http::response<http::string_body> VectorApiHandler::handleDeleteByFilter(
             return makeResponse(http::status::ok, resp.dump(), req);
         }
 
-        if (body.contains("prefix") && body["prefix"].is_string()) {
-            std::string prefix = body["prefix"].get<std::string>();
-            if (!isValidVectorPk(prefix)) {
-                return makeErrorResponse(http::status::bad_request,
-                    "Invalid field: prefix", req);
-            }
-            // Scan RocksDB for keys starting with objectName:prefix
-            std::string fullPrefix = vector_index_->getObjectName() + ":" + prefix;
-            storage_->scanPrefix(fullPrefix, [&](std::string_view key, std::string_view /*value*/){
-                try {
-                    std::string pk = KeySchema::extractPrimaryKey(key);
-                    auto st = vector_index_->removeByPk(pk);
-                    if (st.ok) {
-                      ++deleted;
-                    }
-                } catch (...) {}
-                return true; // continue
-            });
-            json resp = {{"deleted", deleted}, {"method", "prefix"}, {"prefix", prefix}};
-            span.setAttribute("deleted", static_cast<int64_t>(deleted));
-            span.setStatus(true);
-            return makeResponse(http::status::ok, resp.dump(), req);
-        }
-
-        return makeErrorResponse(http::status::bad_request, "Provide either 'pks' array or 'prefix' string", req);
+        return makeErrorResponse(http::status::bad_request,
+            "Provide 'pks' array for scoped vector deletion", req);
     } catch (const json::exception& e) {
         span.setStatus(false, e.what());
         return makeErrorResponse(http::status::bad_request, std::string("Invalid JSON: ") + e.what(), req);

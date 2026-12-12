@@ -184,6 +184,22 @@ MCP is enabled, but does not attach an orchestrator. The claimed Group 3
 management surface is therefore not source-backed; see
 [SVR-MCP-EXT-01](ROADMAP.md#mid-term-6-12-months).
 
+The optional Agent Skills HTTP host is a separate `HttpServer` path. When
+`llm.agent_skills.enabled` is explicitly true, `main_server` completes the
+synchronous catalog refresh and passes the host into `HttpServer` before
+listener readiness. The GET route exposes metadata only; the POST route
+requires an explicit skill name, manifest revision, prompt, `llm` scope, and
+authenticated principal/tenant; non-admin principals also need an exact policy
+grant, while `admin` retains the existing `HttpServer` policy bypass. A supplied
+tenant header must match the credential and cannot select identity. It invokes
+one-shot Agentic-mode inference with the selected instructions as untrusted
+guidance and three read-only tools bound to that selection: metadata listing,
+instruction loading, and package-relative resource reads. Tool arguments cannot
+replace the selected skill identity, and the registry revalidates pinned
+revisions before returning content. This path does not attach an orchestrator
+to MCP and grants no database, retrieval, or effect operation; multi-step
+orchestration and separately authorized delegated actions remain open host work.
+
 The HTTP `QueryApiHandler` is another direct `QueryEngine` consumer.
 `POST /query`, `POST /query/aql`, and the SSE query route receive the
 route-level `data:read` scope, while the handler creates local engines without
@@ -233,6 +249,12 @@ persistence, source rights/currentness, lifecycle operations, and broader
 recovery guarantees remain outside this adapter. See the
 [Excerpt data contract](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md#proposed-entity-repository-contract)
 and [module architecture](../excerpt/ARCHITECTURE.md).
+
+The dedicated `ExcerptEntityApiHandler` now provides `/api/v1/excerpt/entities`
+create/read/replace/resolve ingress. It requires bearer identity, exact tenant
+binding and the existing live credential/policy/tenant fences. It does not use
+generic `/entities` CRUD or infer source rights, evidence authorization,
+publication or legacy Wiki migration.
 
 The default MCP tool set also contains none of the Group 4 operations:
 `health_check`, `metrics_snapshot`, `shard_status`, `compaction_trigger` or

@@ -318,7 +318,7 @@ source_weight: 60
 - Regenerate with `python3 scripts/generate_module_doxygen_xml.py --repo-root . --modules ingestion --output-root build/module-doxygen --manifest build/module-doxygen/manifest.json --summary-md build/module-doxygen/summary.md --write-module-markdown`.
 
 ## Detailed Function Documentation (Soll-Ist)
-- Functions extracted: 2087
+- Functions extracted: 2090
 
 ### AllDimsFixture
 
@@ -8295,7 +8295,7 @@ source_weight: 60
 ### themis::ingestion::DocumentStoreSinkAdapter
 
 #### `DocumentStoreSinkAdapter(std::shared_ptr< themis::document::IDocumentStore > store)`
-- Source: `include/ingestion/ingestion_sinks.h`:389
+- Source: `include/ingestion/ingestion_sinks.h`:392
 - Brief: Construct adapter around an existing IDocumentStore.
 - Parameters:
   - `store` (std::shared_ptr< themis::document::IDocumentStore >): Backing store (must not be nullptr).
@@ -8304,12 +8304,12 @@ source_weight: 60
 - Details: store Backing store (must not be nullptr). std::invalid_argument when store is nullptr.
 
 #### `std::size_t documentCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:394
+- Source: `include/ingestion/ingestion_sinks.h`:397
 - Brief: Returns the number of documents written.
 - Parameters: none
 
 #### `nlohmann::json serialise(const BaseEntitySet &es)`
-- Source: `include/ingestion/ingestion_sinks.h`:405
+- Source: `include/ingestion/ingestion_sinks.h`:408
 - Brief: Serialise a BaseEntitySet to a JSON body for the document store.
 - Parameters:
   - `es` (const BaseEntitySet &): Input parameter.
@@ -8317,12 +8317,12 @@ source_weight: 60
 - Details: Serialise. es Input parameter. Return value. Calls: nlohmann::json::array(), std::move(), push_back(), find(), end().
 
 #### `const themis::document::IDocumentStore & store() const`
-- Source: `include/ingestion/ingestion_sinks.h`:397
+- Source: `include/ingestion/ingestion_sinks.h`:400
 - Brief: Access the underlying store for inspection.
 - Parameters: none
 
 #### `Result< std::string > writeDocument(const BaseEntitySet &entity_set, const std::string &collection) override`
-- Source: `include/ingestion/ingestion_sinks.h`:392
+- Source: `include/ingestion/ingestion_sinks.h`:395
 - Brief: Write Document.
 - Parameters:
   - `entity_set` (const BaseEntitySet &): Input parameter.
@@ -9050,7 +9050,7 @@ source_weight: 60
 ### themis::ingestion::GraphStoreSinkAdapter
 
 #### `GraphStoreSinkAdapter(std::shared_ptr< themis::RocksDBWrapper > db, std::shared_ptr< themis::GraphIndexManager > graph_index, std::string node_key_prefix="ingestion:graph:node:")`
-- Source: `include/ingestion/ingestion_sinks.h`:416
+- Source: `include/ingestion/ingestion_sinks.h`:419
 - Brief: n/a
 - Parameters:
   - `db` (std::shared_ptr< themis::RocksDBWrapper >): n/a
@@ -9058,17 +9058,17 @@ source_weight: 60
   - `node_key_prefix` (std::string): n/a
 
 #### `std::size_t edgeCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:423
+- Source: `include/ingestion/ingestion_sinks.h`:426
 - Brief: Returns the number of edges currently stored.
 - Parameters: none
 
 #### `std::size_t nodeCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:422
+- Source: `include/ingestion/ingestion_sinks.h`:425
 - Brief: Returns the number of nodes currently stored.
 - Parameters: none
 
 #### `Result< void > writeEntities(const std::vector< BaseEntity > &nodes) override`
-- Source: `include/ingestion/ingestion_sinks.h`:420
+- Source: `include/ingestion/ingestion_sinks.h`:423
 - Brief: Write Entities.
 - Parameters:
   - `nodes` (const std::vector< BaseEntity > &): Input parameter.
@@ -9076,7 +9076,7 @@ source_weight: 60
 - Details: nodes Input parameter. Return value. Calls: lock(), toStorageNode(), put(), serialize(), tl::make_unexpected(), Error(), insert().
 
 #### `Result< void > writeRelations(const std::vector< EntityRelation > &edges) override`
-- Source: `include/ingestion/ingestion_sinks.h`:421
+- Source: `include/ingestion/ingestion_sinks.h`:424
 - Brief: Write Relations.
 - Parameters:
   - `edges` (const std::vector< EntityRelation > &): Input parameter.
@@ -9374,12 +9374,12 @@ source_weight: 60
 ### themis::ingestion::IDocWriter
 
 #### `std::size_t documentCount() const =0`
-- Source: `include/ingestion/ingestion_sinks.h`:205
+- Source: `include/ingestion/ingestion_sinks.h`:208
 - Brief: Returns the number of documents written.
 - Parameters: none
 
 #### `Result< std::string > writeDocument(const BaseEntitySet &entity_set, const std::string &collection="ingested")=0`
-- Source: `include/ingestion/ingestion_sinks.h`:199
+- Source: `include/ingestion/ingestion_sinks.h`:202
 - Brief: Store the entity set as a document.
 - Parameters:
   - `entity_set` (const BaseEntitySet &): Assembled entity set to persist.
@@ -9388,7 +9388,7 @@ source_weight: 60
 - Details: entity_set Assembled entity set to persist. collection Target collection name in the document store. Assigned document ID on success, or an error.
 
 #### `~IDocWriter()=default`
-- Source: `include/ingestion/ingestion_sinks.h`:190
+- Source: `include/ingestion/ingestion_sinks.h`:193
 - Brief: n/a
 - Parameters: none
 
@@ -9677,7 +9677,7 @@ source_weight: 60
 ### themis::ingestion::IPersistentVectorWriter
 
 #### `~IPersistentVectorWriter() override=default`
-- Source: `include/ingestion/ingestion_sinks.h`:173
+- Source: `include/ingestion/ingestion_sinks.h`:176
 - Brief: n/a
 - Parameters: none
 
@@ -9767,7 +9767,7 @@ source_weight: 60
 ### themis::ingestion::ITensorCoreBridge
 
 #### `Result< void > write(const TensorCoreRecord &record, const std::string &tenant_id)=0`
-- Source: `include/ingestion/ingestion_sinks.h`:521
+- Source: `include/ingestion/ingestion_sinks.h`:534
 - Brief: Persist one Tensor-Train core record.
 - Parameters:
   - `record` (const TensorCoreRecord &): Pre-computed TensorCoreRecord from the decompose step.
@@ -9776,12 +9776,12 @@ source_weight: 60
 - Details: record Pre-computed TensorCoreRecord from the decompose step. tenant_id Tenant scope for isolation (validated: non-empty, no '/'). Error on invalid input or I/O failure.
 
 #### `std::size_t writeCount() const =0`
-- Source: `include/ingestion/ingestion_sinks.h`:527
+- Source: `include/ingestion/ingestion_sinks.h`:540
 - Brief: Number of records successfully written since construction.
 - Parameters: none
 
 #### `~ITensorCoreBridge()=default`
-- Source: `include/ingestion/ingestion_sinks.h`:512
+- Source: `include/ingestion/ingestion_sinks.h`:525
 - Brief: n/a
 - Parameters: none
 
@@ -9869,11 +9869,12 @@ source_weight: 60
 ### themis::ingestion::IVectorWriter
 
 #### `const VectorRecord * findByChunkId(const std::string &chunk_id) const =0`
-- Source: `include/ingestion/ingestion_sinks.h`:161
-- Brief: Retrieve a stored vector record by chunk_id.
+- Source: `include/ingestion/ingestion_sinks.h`:164
+- Brief: Retrieve a vector record accepted by this writer.
 - Parameters:
-  - `chunk_id` (const std::string &): n/a
-- Details: Returns nullptr when not found.
+  - `chunk_id` (const std::string &): Exact logical primary key used for the vector record.
+- Return: Borrowed record, or nullptr when no record is available.
+- Details: chunk_id Exact logical primary key used for the vector record. Borrowed record, or nullptr when no record is available. Persistent writers may return a committed vector after its separate source-row write failed; this lookup does not prove complete source materialization.
 
 #### `std::size_t vectorCount() const =0`
 - Source: `include/ingestion/ingestion_sinks.h`:154
@@ -9900,24 +9901,24 @@ source_weight: 60
 ### themis::ingestion::InMemoryDocWriter
 
 #### `void clear()`
-- Source: `include/ingestion/ingestion_sinks.h`:313
+- Source: `include/ingestion/ingestion_sinks.h`:316
 - Brief: Clear all stored data.
 - Parameters: none
 - Details: Clear. Calls: lock().
 
 #### `std::size_t documentCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:307
+- Source: `include/ingestion/ingestion_sinks.h`:310
 - Brief: Returns the number of documents written.
 - Parameters: none
 
 #### `std::string getDocument(const std::string &doc_id) const`
-- Source: `include/ingestion/ingestion_sinks.h`:310
+- Source: `include/ingestion/ingestion_sinks.h`:313
 - Brief: Return stored JSON for a given document ID (empty string if not found).
 - Parameters:
   - `doc_id` (const std::string &): n/a
 
 #### `Result< std::string > writeDocument(const BaseEntitySet &entity_set, const std::string &collection) override`
-- Source: `include/ingestion/ingestion_sinks.h`:305
+- Source: `include/ingestion/ingestion_sinks.h`:308
 - Brief: Write Document.
 - Parameters:
   - `entity_set` (const BaseEntitySet &): Input parameter.
@@ -9928,33 +9929,33 @@ source_weight: 60
 ### themis::ingestion::InMemoryGraphWriter
 
 #### `void clear()`
-- Source: `include/ingestion/ingestion_sinks.h`:239
+- Source: `include/ingestion/ingestion_sinks.h`:242
 - Brief: Clear all stored data.
 - Parameters: none
 - Details: Clear. Calls: lock().
 
 #### `std::size_t edgeCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:232
+- Source: `include/ingestion/ingestion_sinks.h`:235
 - Brief: Returns the number of edges currently stored.
 - Parameters: none
 
 #### `const std::vector< EntityRelation > & edges() const`
-- Source: `include/ingestion/ingestion_sinks.h`:236
+- Source: `include/ingestion/ingestion_sinks.h`:239
 - Brief: n/a
 - Parameters: none
 
 #### `std::size_t nodeCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:231
+- Source: `include/ingestion/ingestion_sinks.h`:234
 - Brief: Returns the number of nodes currently stored.
 - Parameters: none
 
 #### `const std::unordered_map< std::string, BaseEntity > & nodes() const`
-- Source: `include/ingestion/ingestion_sinks.h`:235
+- Source: `include/ingestion/ingestion_sinks.h`:238
 - Brief: Direct read access for test assertions.
 - Parameters: none
 
 #### `Result< void > writeEntities(const std::vector< BaseEntity > &nodes) override`
-- Source: `include/ingestion/ingestion_sinks.h`:229
+- Source: `include/ingestion/ingestion_sinks.h`:232
 - Brief: Write Entities.
 - Parameters:
   - `nodes` (const std::vector< BaseEntity > &): Input parameter.
@@ -9962,7 +9963,7 @@ source_weight: 60
 - Details: nodes Input parameter. Return value. Calls: lock(), find(), end(), emplace(), empty().
 
 #### `Result< void > writeRelations(const std::vector< EntityRelation > &edges) override`
-- Source: `include/ingestion/ingestion_sinks.h`:230
+- Source: `include/ingestion/ingestion_sinks.h`:233
 - Brief: Write Relations.
 - Parameters:
   - `edges` (const std::vector< EntityRelation > &): Input parameter.
@@ -10012,20 +10013,20 @@ source_weight: 60
 ### themis::ingestion::InMemoryTensorCoreBridge
 
 #### `void clear()`
-- Source: `include/ingestion/ingestion_sinks.h`:563
+- Source: `include/ingestion/ingestion_sinks.h`:576
 - Brief: Remove all records (for test cleanup).
 - Parameters: none
 - Details: Clear. Calls: lk().
 
 #### `const TensorCoreRecord * find(const std::string &tenant_id, const std::string &chunk_id) const`
-- Source: `include/ingestion/ingestion_sinks.h`:559
+- Source: `include/ingestion/ingestion_sinks.h`:572
 - Brief: Retrieve a record by tenant_id + chunk_id (returns nullptr if absent).
 - Parameters:
   - `tenant_id` (const std::string &): n/a
   - `chunk_id` (const std::string &): n/a
 
 #### `std::string makeKey(const std::string &tenant_id, const std::string &chunk_id)`
-- Source: `include/ingestion/ingestion_sinks.h`:570
+- Source: `include/ingestion/ingestion_sinks.h`:583
 - Brief: Make Key.
 - Parameters:
   - `tenant_id` (const std::string &): Identifier of the tenant.
@@ -10034,12 +10035,12 @@ source_weight: 60
 - Details: tenant_id Identifier of the tenant. chunk_id Identifier of the chunk. Return value. Implements makeKey without additional internal calls.
 
 #### `const std::unordered_map< std::string, TensorCoreRecord > & records() const`
-- Source: `include/ingestion/ingestion_sinks.h`:556
+- Source: `include/ingestion/ingestion_sinks.h`:569
 - Brief: Return all stored records (keyed by <tenant>:<chunk_id>).
 - Parameters: none
 
 #### `Result< void > write(const TensorCoreRecord &record, const std::string &tenant_id) override`
-- Source: `include/ingestion/ingestion_sinks.h`:550
+- Source: `include/ingestion/ingestion_sinks.h`:563
 - Brief: Write.
 - Parameters:
   - `record` (const TensorCoreRecord &): Input parameter.
@@ -10048,32 +10049,33 @@ source_weight: 60
 - Details: record Input parameter. tenant_id Identifier of the tenant. Return value. Calls: empty(), ErrVoid(), find(), std::any_of(), begin(), end(), lk(), makeKey().
 
 #### `std::size_t writeCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:553
+- Source: `include/ingestion/ingestion_sinks.h`:566
 - Brief: Number of records successfully written since construction.
 - Parameters: none
 
 ### themis::ingestion::InMemoryVectorWriter
 
 #### `void clear()`
-- Source: `include/ingestion/ingestion_sinks.h`:276
+- Source: `include/ingestion/ingestion_sinks.h`:279
 - Brief: Clear all stored data.
 - Parameters: none
 - Details: Clear. Calls: lock().
 
 #### `const VectorRecord * findByChunkId(const std::string &chunk_id) const override`
-- Source: `include/ingestion/ingestion_sinks.h`:268
-- Brief: Retrieve a stored vector record by chunk_id.
+- Source: `include/ingestion/ingestion_sinks.h`:271
+- Brief: Retrieve a vector record accepted by this writer.
 - Parameters:
-  - `chunk_id` (const std::string &): n/a
-- Details: Returns nullptr when not found.
+  - `chunk_id` (const std::string &): Exact logical primary key used for the vector record.
+- Return: Borrowed record, or nullptr when no record is available.
+- Details: chunk_id Exact logical primary key used for the vector record. Borrowed record, or nullptr when no record is available. Persistent writers may return a committed vector after its separate source-row write failed; this lookup does not prove complete source materialization.
 
 #### `const std::unordered_map< std::string, VectorRecord > & records() const`
-- Source: `include/ingestion/ingestion_sinks.h`:271
+- Source: `include/ingestion/ingestion_sinks.h`:274
 - Brief: Direct read access for test assertions.
 - Parameters: none
 
 #### `std::size_t vectorCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:267
+- Source: `include/ingestion/ingestion_sinks.h`:270
 - Brief: Returns the number of vectors currently indexed.
 - Parameters: none
 - Throws:
@@ -10081,7 +10083,7 @@ source_weight: 60
 - Details: std::runtime_error if the backing vector cache is inconsistent.
 
 #### `Result< void > writeVectors(const std::vector< VectorRecord > &records, const VectorWriteContext &context) override`
-- Source: `include/ingestion/ingestion_sinks.h`:265
+- Source: `include/ingestion/ingestion_sinks.h`:268
 - Brief: Write Vectors.
 - Parameters:
   - `records` (const std::vector< VectorRecord > &): Input parameter.
@@ -11635,7 +11637,7 @@ source_weight: 60
 ### themis::ingestion::IngestionSinkBundle
 
 #### `Result< void > writeAll(const BaseEntitySet &entity_set, const VectorWriteContext &context) const`
-- Source: `include/ingestion/ingestion_sinks.h`:361
+- Source: `include/ingestion/ingestion_sinks.h`:364
 - Brief: Write entity_set to all configured (non-null) sinks.
 - Parameters:
   - `entity_set` (const BaseEntitySet &): Assembled entities, vectors, and source identity to publish.
@@ -13550,7 +13552,7 @@ source_weight: 60
 ### themis::ingestion::VectorIndexSinkAdapter
 
 #### `VectorIndexSinkAdapter(std::shared_ptr< themis::VectorIndexManager > vector_index, std::shared_ptr< themis::SecondaryIndexManager > source_index, std::string object_name, std::size_t dimension, std::string vector_field="embedding")`
-- Source: `include/ingestion/ingestion_sinks.h`:452
+- Source: `include/ingestion/ingestion_sinks.h`:458
 - Brief: Create a persistent vector sink with authoritative source materialization.
 - Parameters:
   - `vector_index` (std::shared_ptr< themis::VectorIndexManager >): RocksDB-backed index; must be non-null.
@@ -13560,22 +13562,23 @@ source_weight: 60
   - `vector_field` (std::string): Indexed entity field containing the embedding.
 - Throws:
   - std::invalid_argument: for null indexes, an empty namespace, or zero dimension.
-- Details: vector_index RocksDB-backed index; must be non-null. source_index Secondary index manager sharing the retrieval storage; must be non-null and is used to persist source text records. object_name Namespace that must match an already initialized index, or is used to initialize an empty index. dimension Positive embedding dimension. vector_field Indexed entity field containing the embedding. std::invalid_argument for null indexes, an empty namespace, or zero dimension. Writes the source row before the vector entity. A vector write failure can leave an unreferenced source row, but retrieval never returns it without a vector.
+- Details: vector_index RocksDB-backed index; must be non-null. source_index Secondary index manager sharing the retrieval storage; must be non-null and is used to persist source text records. object_name Namespace that must match an already initialized index, or is used to initialize an empty index. dimension Positive embedding dimension. vector_field Indexed entity field containing the embedding. std::invalid_argument for null indexes, an empty namespace, or zero dimension. Writes the vector entity before its source row so an ownership-guard rejection cannot replace an existing source record. A source-row failure is returned after the vector has committed; the operations are not atomic. RAG materialization rejects missing or mismatched source rows, but other vector consumers do not inherit that check.
 
 #### `Result< void > ensureInitialized() const`
-- Source: `include/ingestion/ingestion_sinks.h`:477
+- Source: `include/ingestion/ingestion_sinks.h`:490
 - Brief: n/a
 - Parameters: none
 
 #### `const VectorRecord * findByChunkId(const std::string &chunk_id) const override`
-- Source: `include/ingestion/ingestion_sinks.h`:474
-- Brief: Retrieve a stored vector record by chunk_id.
+- Source: `include/ingestion/ingestion_sinks.h`:487
+- Brief: Return a vector committed by this adapter.
 - Parameters:
-  - `chunk_id` (const std::string &): n/a
-- Details: Returns nullptr when not found.
+  - `chunk_id` (const std::string &): Exact logical primary key.
+- Return: Borrowed record, or nullptr if this adapter has not persisted it.
+- Details: chunk_id Exact logical primary key. Borrowed record, or nullptr if this adapter has not persisted it. The record remains visible if the later source-row write fails; inspect writeVectors()'s result to determine source materialization.
 
 #### `std::size_t vectorCount() const override`
-- Source: `include/ingestion/ingestion_sinks.h`:473
+- Source: `include/ingestion/ingestion_sinks.h`:479
 - Brief: Returns the vector manager's current count.
 - Parameters: none
 - Return: Number of vectors represented by the manager.
@@ -13584,7 +13587,7 @@ source_weight: 60
 - Details: Number of vectors represented by the manager. std::runtime_error if its cache is inconsistent.
 
 #### `Result< void > writeVectors(const std::vector< VectorRecord > &records, const VectorWriteContext &context) override`
-- Source: `include/ingestion/ingestion_sinks.h`:468
+- Source: `include/ingestion/ingestion_sinks.h`:474
 - Brief: Persist vector records with their trusted operation owner.
 - Parameters:
   - `records` (const std::vector< VectorRecord > &): Input parameter.
@@ -14864,6 +14867,13 @@ source_weight: 60
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (DS05_SinkBundleWriteAllRoutesToAdapter): n/a
 
+#### `TEST(LegalDomainTests, ExtractParagraphsCapturesLastAndMultilineAbsatz)`
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:584
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LegalDomainTests): n/a
+  - `<unnamed>` (ExtractParagraphsCapturesLastAndMultilineAbsatz): n/a
+
 #### `TEST(LegalDomainTests, GS01_GraphStoreSinkAdapterPersistsNodesAndEdges)`
 - Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:168
 - Brief: n/a
@@ -14872,116 +14882,130 @@ source_weight: 60
   - `<unnamed>` (GS01_GraphStoreSinkAdapterPersistsNodesAndEdges): n/a
 
 #### `TEST(LegalDomainTests, LD01_GesetzParserExtractsParagraphs)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:327
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:556
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD01_GesetzParserExtractsParagraphs): n/a
 
 #### `TEST(LegalDomainTests, LD02_ExtractParagraphsReturnsParagraphNodes)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:345
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:574
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD02_ExtractParagraphsReturnsParagraphNodes): n/a
 
 #### `TEST(LegalDomainTests, LD03_ToEntitiesProducesCanonicalIds)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:355
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:601
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD03_ToEntitiesProducesCanonicalIds): n/a
 
 #### `TEST(LegalDomainTests, LD04_ParseEmptyTextReturnsError)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:370
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:616
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD04_ParseEmptyTextReturnsError): n/a
 
 #### `TEST(LegalDomainTests, LD05_ExtractFindsDMYDate)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:380
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:626
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD05_ExtractFindsDMYDate): n/a
 
 #### `TEST(LegalDomainTests, LD06_NormaliseDateGermanMonthName)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:389
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:635
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD06_NormaliseDateGermanMonthName): n/a
 
 #### `TEST(LegalDomainTests, LD07_MergeGivesMetadataPrecedence)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:395
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:641
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD07_MergeGivesMetadataPrecedence): n/a
 
 #### `TEST(LegalDomainTests, LD08_LookupBuiltinAuthority)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:410
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:656
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD08_LookupBuiltinAuthority): n/a
 
 #### `TEST(LegalDomainTests, LD09_AddMappingAndFallback)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:417
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:663
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD09_AddMappingAndFallback): n/a
 
 #### `TEST(LegalDomainTests, LD10_BescheidExtractorFindsFields)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:450
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:696
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD10_BescheidExtractorFindsFields): n/a
 
 #### `TEST(LegalDomainTests, LD11_BescheidToEntityHasCanonicalId)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:459
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:705
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD11_BescheidToEntityHasCanonicalId): n/a
 
 #### `TEST(LegalDomainTests, LD12_LinkDocumentsCreatesCitesEdge)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:488
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:734
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD12_LinkDocumentsCreatesCitesEdge): n/a
 
 #### `TEST(LegalDomainTests, LD13_LinkDocumentBatchAggregates)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:503
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:749
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD13_LinkDocumentBatchAggregates): n/a
 
 #### `TEST(LegalDomainTests, LD14_ExportJsonLdHasContextAndGraph)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:552
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:798
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD14_ExportJsonLdHasContextAndGraph): n/a
 
 #### `TEST(LegalDomainTests, LD15_ExportRdfTurtleStartsWithBase)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:563
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:809
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
   - `<unnamed>` (LD15_ExportRdfTurtleStartsWithBase): n/a
 
-#### `TEST(LegalDomainTests, SamePrimaryKeyUsesDistinctCollectionOwnershipEncoding)`
+#### `TEST(LegalDomainTests, OwnedVectorManagerRejectsLegacyAdoptionAndOwnershipDowngrade)`
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:426
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LegalDomainTests): n/a
+  - `<unnamed>` (OwnedVectorManagerRejectsLegacyAdoptionAndOwnershipDowngrade): n/a
+
+#### `TEST(LegalDomainTests, SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrite)`
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:316
+- Brief: n/a
+- Parameters:
+  - `<unnamed>` (LegalDomainTests): n/a
+  - `<unnamed>` (SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrite): n/a
+
+#### `TEST(LegalDomainTests, SourceWriteFailureReportsCommittedVectorInSinkCache)`
 - Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:268
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (LegalDomainTests): n/a
-  - `<unnamed>` (SamePrimaryKeyUsesDistinctCollectionOwnershipEncoding): n/a
+  - `<unnamed>` (SourceWriteFailureReportsCommittedVectorInSinkCache): n/a
 
 #### `TEST(LegalDomainTests, VS01_VectorIndexSinkAdapterPersistsVectors)`
 - Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:195
@@ -14998,7 +15022,7 @@ source_weight: 60
   - `<unnamed>` (VectorSinkRejectsMissingOwnerBeforeAnyWrite): n/a
 
 #### `ExtractionContext makeCtx(const std::string &path, const std::vector< std::pair< std::string, EntityType > > &entities_id_type)`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:472
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:718
 - Brief: n/a
 - Parameters:
   - `path` (const std::string &): n/a
@@ -15011,7 +15035,7 @@ source_weight: 60
   - `file_id` (const std::string &): n/a
 
 #### `BaseEntitySet makeExportSet()`
-- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:524
+- Source: `tests/ingestion/test_ingestion_legal_domain.cpp`:770
 - Brief: n/a
 - Parameters: none
 

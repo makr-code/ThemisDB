@@ -14,8 +14,10 @@
 #pragma once
 
 #include <functional>
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #ifdef THEMIS_HAS_PROMETHEUS
 #include <prometheus/registry.h>
@@ -38,6 +40,21 @@ using IQueryEnginePtr = std::shared_ptr<IQueryEngine>;
 
 namespace themis {
 namespace api {
+
+/**
+ * @brief Resolves a server-owned vector provider for an authorized namespace.
+ * @param tenant_id Verified tenant identity; never taken from caller metadata.
+ * @param collection Collection already authorized for the verified principal.
+ * @return The scoped provider, or an empty pointer when no namespace is registered.
+ * @note Implementations must only return providers bound to the exact pair and
+ *       must not fall back to a global/unscoped index. The service invokes this
+ *       callback only after authentication and collection authorization.
+ * @note The callback can be invoked concurrently by gRPC workers; it must be
+ *       thread-safe, non-throwing, and return shared ownership of the provider.
+ */
+using ScopedVectorIndexResolver =
+    std::function<std::shared_ptr<themis::IVectorIndex>(
+        std::string_view tenant_id, std::string_view collection)>;
 
 class ThemisDBGrpcService {
 public:
@@ -66,6 +83,8 @@ public:
      * @param auth Shared application validator; null denies document calls.
      * @param policy_engine Borrowed server-owned exact resource policy engine.
      * @param entity_tenant_id Server-configured tenant for the database.
+     * @param scoped_vector_index_resolver Host-owned exact namespace resolver;
+     *        absent mappings remain unavailable rather than falling back.
      * @note The policy engine must outlive the service. Missing policy/tenant
      *       configuration fails closed for query/search RPCs.
      */
@@ -76,7 +95,8 @@ public:
         std::shared_ptr<themis::IVectorIndex>    vector_index,
         std::shared_ptr<AuthMiddleware> auth = {},
         themis::PolicyEngine* policy_engine = nullptr,
-        std::string entity_tenant_id = {}
+        std::string entity_tenant_id = {},
+        ScopedVectorIndexResolver scoped_vector_index_resolver = {}
     );
 
     ~ThemisDBGrpcService();
@@ -107,6 +127,7 @@ private:
     std::shared_ptr<AuthMiddleware>             auth_;
     std::shared_ptr<themis::IQueryEngine>       aql_engine_;
     std::shared_ptr<themis::IVectorIndex>       vector_index_;
+    ScopedVectorIndexResolver                  scoped_vector_index_resolver_;
     themis::PolicyEngine*                       policy_engine_ = nullptr; // borrowed
     std::string                                 entity_tenant_id_;
 

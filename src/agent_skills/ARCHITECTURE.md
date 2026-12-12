@@ -169,6 +169,9 @@ atomic package revision.
 `list_skills({}) -> {skills:[{name,description,revision_sha256}]}`,
 `load_skill({name}) -> {name,description,revision_sha256,instructions}`, and
 `read_skill_resource({name,path}) -> {name,path,content,manifest_sha256,resource_sha256}`.
+Both load and resource tools accept an optional `revision_sha256` selected from
+the list result and forward it to the registry's pinned overload; malformed or
+stale pins return an error without success content.
 The [adapter](../llm/skill_tool_adapter.cpp) lines 15–117 drops the core
 descriptor's root from list/load output; resource output echoes the requested
 path, not an opened-file identity. The digests identify the bytes read, not

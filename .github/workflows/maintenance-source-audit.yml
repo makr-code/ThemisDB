@@ -1,0 +1,305 @@
+name: "Maintenance: Developer Documentation Evidence Audit"
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: "Branch to audit"
+        type: choice
+        required: true
+        default: develop
+        options:
+          - develop
+      dry_run:
+        description: "Generate evidence without creating or assigning an issue"
+        type: boolean
+        required: false
+        default: true
+      force_refresh:
+        description: "Dispatch Copilot even when the source fingerprint is unchanged"
+        type: boolean
+        required: false
+        default: false
+      copilot_dispatch_enabled:
+        description: "Assign the generated task to Copilot so it opens a draft PR"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+  actions: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: maintenance-source-audit-${{ inputs.target_branch || 'develop' }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: "Validate: Source Implementation Audit"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      pull-requests: read
+    outputs:
+      source_sha: ${{ steps.audit.outputs.source_sha }}
+      material_delta: ${{ steps.audit.outputs.material_delta }}
+      report_fingerprint: ${{ steps.audit.outputs.report_fingerprint }}
+      changed_module_count: ${{ steps.audit.outputs.changed_module_count }}
+      changed_file_count: ${{ steps.audit.outputs.changed_file_count }}
+      drifted_module_count: ${{ steps.audit.outputs.drifted_module_count }}
+      material_domain_count: ${{ steps.audit.outputs.material_domain_count }}
+      baseline_mode: ${{ steps.audit.outputs.baseline_mode }}
+      test_evidence_state: ${{ steps.audit.outputs.test_evidence_state }}
+      benchmark_evidence_state: ${{ steps.audit.outputs.benchmark_evidence_state }}
+      coverage_evidence_state: ${{ steps.audit.outputs.coverage_evidence_state }}
+      issues_prs_evidence_state: ${{ steps.audit.outputs.issues_prs_evidence_state }}
+      sot_comparison_state: ${{ steps.audit.outputs.sot_comparison_state }}
+    steps:
+      - name: Checkout exact source branch
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.target_branch || 'develop' }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: "3.11"
+
+      - name: Run focused scanner tests
+        run: |
+          python3 -m unittest \
+            tools.tests.test_source_implementation_audit \
+            tools.tests.test_developer_documentation_evidence -v
+
+      - name: Collect latest retained develop Actions evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET_BRANCH: ${{ inputs.target_branch || 'develop' }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          python3 tools/ci/developer_documentation_evidence.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --target-branch "$TARGET_BRANCH" \
+            --source-sha "$SOURCE_SHA" \
+            --artifact-root "$RUNNER_TEMP/actions-evidence" \
+            --output-json "$RUNNER_TEMP/actions-evidence.json"
+
+      - name: Generate source audit evidence
+        id: audit
+        env:
+          TARGET_BRANCH: ${{ inputs.target_branch || 'develop' }}
+          THEMIS_AUDIT_WORKERS: "4"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          BASELINE_ARGS=()
+          if [ -f audit/source/IMPLEMENTATION_AUDIT.json ]; then
+            BASELINE_ARGS=(--baseline audit/source/IMPLEMENTATION_AUDIT.json)
+            echo "baseline_mode=approved" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No approved baseline exists; generating pending candidate evidence."
+            echo "baseline_mode=bootstrap" >> "$GITHUB_OUTPUT"
+          fi
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          python3 tools/ci/source_implementation_audit.py \
+            --repo-root . \
+            --target-branch "$TARGET_BRANCH" \
+            --source-sha "$SOURCE_SHA" \
+            --output-json "$RUNNER_TEMP/IMPLEMENTATION_AUDIT_CANDIDATE.json" \
+            --output-md "$RUNNER_TEMP/IMPLEMENTATION_AUDIT_CANDIDATE.md" \
+            --issue-body "$RUNNER_TEMP/source-implementation-audit-issue.md" \
+            --run-url "$RUN_URL" \
+            --execution-evidence "$RUNNER_TEMP/actions-evidence.json" \
+            --github-output "$GITHUB_OUTPUT" \
+            "${BASELINE_ARGS[@]}"
+      - name: Upload source audit evidence
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: source-implementation-audit-${{ steps.audit.outputs.source_sha || github.run_id }}
+          path: |
+            ${{ runner.temp }}/IMPLEMENTATION_AUDIT_CANDIDATE.json
+            ${{ runner.temp }}/IMPLEMENTATION_AUDIT_CANDIDATE.md
+            ${{ runner.temp }}/source-implementation-audit-issue.md
+            ${{ runner.temp }}/actions-evidence.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Write evidence summary
+        if: always()
+        run: |
+          {
+            echo "## Source Implementation Audit"
+            echo "- Branch: \`${{ inputs.target_branch || 'develop' }}\`"
+            echo "- Source SHA: \`${{ steps.audit.outputs.source_sha || 'unavailable' }}\`"
+            echo "- Report fingerprint: \`${{ steps.audit.outputs.report_fingerprint || 'unavailable' }}\`"
+            echo "- Material source delta: \`${{ steps.audit.outputs.material_delta || 'unknown' }}\`"
+            echo "- Changed source files: \`${{ steps.audit.outputs.changed_file_count || '0' }}\`"
+            echo "- Drifted source modules: \`${{ steps.audit.outputs.drifted_module_count || '0' }}\`"
+            echo "- Material domains: \`${{ steps.audit.outputs.material_domain_count || '0' }}\`"
+            echo "- Test evidence: \`${{ steps.audit.outputs.test_evidence_state || 'unknown' }}\`"
+            echo "- Benchmark evidence: \`${{ steps.audit.outputs.benchmark_evidence_state || 'unknown' }}\`"
+            echo "- Coverage evidence: \`${{ steps.audit.outputs.coverage_evidence_state || 'unknown' }}\`"
+            echo "- Issues/PR evidence: \`${{ steps.audit.outputs.issues_prs_evidence_state || 'unknown' }}\`"
+            echo "- SOT comparison: \`${{ steps.audit.outputs.sot_comparison_state || 'unknown' }}\`"
+            echo "- Baseline mode: \`${{ steps.audit.outputs.baseline_mode || 'unknown' }}\`"
+            echo "- Manual dry run: \`${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}\`"
+            if [ "${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}" = "true" ]; then
+              echo "- GitHub issue and Copilot assignment writes were suppressed."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  dispatch:
+    name: "Maintenance: Dispatch Copilot Developer Docs Task"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: scan
+    if: >-
+      needs.scan.result == 'success' &&
+      (needs.scan.outputs.material_delta == 'true' || inputs.force_refresh == true) &&
+      (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout audited revision
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.scan.outputs.source_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download source audit evidence
+        uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85
+        with:
+          name: source-implementation-audit-${{ needs.scan.outputs.source_sha }}
+          path: audit-task
+
+      - name: Deduplicate and create Copilot task
+        id: task
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ needs.scan.outputs.source_sha }}
+          REPORT_FINGERPRINT: ${{ needs.scan.outputs.report_fingerprint }}
+        run: |
+          set -euo pipefail
+          if [ -z "$REPORT_FINGERPRINT" ]; then
+            echo "::error::Source-audit report fingerprint is missing."
+            exit 1
+          fi
+          EXISTING="$(
+            gh issue list \
+              --repo "$GITHUB_REPOSITORY" \
+              --state open \
+              --limit 100 \
+              --search '"<!-- agentic-developer-doc-refresh:weekly -->" in:body' \
+              --json number,title,body \
+              --jq '.[0].number // empty'
+          )"
+          if [ -n "$EXISTING" ]; then
+            REPORT_MARKER="<!-- agentic-developer-doc-refresh-run:${REPORT_FINGERPRINT} -->"
+            if ! {
+              gh issue view "$EXISTING" \
+                --repo "$GITHUB_REPOSITORY" \
+                --json body \
+                --jq '.body'
+              gh api --paginate \
+                "/repos/$GITHUB_REPOSITORY/issues/$EXISTING/comments" \
+                --jq '.[].body'
+            } | grep -Fq "$REPORT_MARKER"; then
+              {
+                printf '%s\n\n' "$REPORT_MARKER"
+                cat audit-task/source-implementation-audit-issue.md
+              } > "$RUNNER_TEMP/source-audit-update-comment.md"
+              gh issue comment "$EXISTING" \
+                --repo "$GITHUB_REPOSITORY" \
+                --body-file "$RUNNER_TEMP/source-audit-update-comment.md"
+              echo "updated=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "updated=false" >> "$GITHUB_OUTPUT"
+            fi
+            echo "issue=$EXISTING" >> "$GITHUB_OUTPUT"
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Updated the existing developer-doc refresh task #$EXISTING; no duplicate created."
+            exit 0
+          fi
+          TITLE="[Agentic Developer Docs Refresh] combined evidence at ${SOURCE_SHA:0:12}"
+          ISSUE_URL="$(
+            gh issue create \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "$TITLE" \
+              --body-file audit-task/source-implementation-audit-issue.md \
+              --label "queue/copilot,area:docs,type:documentation,priority:medium,automation"
+          )"
+          ISSUE="${ISSUE_URL##*/}"
+          echo "issue=$ISSUE" >> "$GITHUB_OUTPUT"
+          echo "created=true" >> "$GITHUB_OUTPUT"
+          echo "updated=false" >> "$GITHUB_OUTPUT"
+          echo "url=$ISSUE_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Assign Copilot to source audit task
+        if: >-
+          steps.task.outputs.issue != '' &&
+          inputs.copilot_dispatch_enabled != false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ steps.task.outputs.issue }}
+        run: |
+          set -euo pipefail
+          gh issue edit "$ISSUE_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --add-label "queue/copilot"
+          ASSIGNED="$(
+            gh issue view "$ISSUE_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" \
+              --json assignees \
+              --jq '[.assignees[].login] | index("Copilot") != null'
+          )"
+          if [ "$ASSIGNED" != "true" ]; then
+            gh api \
+              --method POST \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER/assignees" \
+              -f "assignees[]=Copilot"
+          else
+            echo "Copilot is already assigned to issue #$ISSUE_NUMBER."
+          fi
+
+      - name: Write dispatch summary
+        if: always()
+        run: |
+          {
+            echo "## Copilot Audit Task"
+            echo "- Issue: \`${{ steps.task.outputs.issue || 'not created' }}\`"
+            echo "- Created: \`${{ steps.task.outputs.created || 'false' }}\`"
+            echo "- Evidence comment updated: \`${{ steps.task.outputs.updated || 'false' }}\`"
+            echo "- Copilot dispatch: \`${{ inputs.copilot_dispatch_enabled != false }}\`"
+            echo "- Expected delivery: draft PR against \`develop\` after Copilot completes source analysis."
+            echo "- No merge, approval, or branch update is automated by this workflow."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  run-summary:
+    name: "Validate: Source Audit Workflow Summary"
+    if: always()
+    needs: [scan, dispatch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/write-run-summary
+        with:
+          scope: "Repeatable source implementation audit and Copilot draft-PR task"
+          job-results: ${{ toJSON(needs) }}

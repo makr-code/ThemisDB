@@ -9,6 +9,7 @@
  */
 
 #include "tensor/tensor_index.h"
+#include "tensor_index_internal.h"
 #include "storage/tensor_train_decomposer.h"
 #include "utils/logger.h"
 
@@ -48,6 +49,17 @@ std::vector<size_t> inferFlatModeShape(size_t dim) {
     return {rows, cols};
 }
 
+std::optional<size_t> logicalDimension(const storage::TTTrain& train) {
+    size_t dim = 1;
+    for (const auto mode : train.mode_sizes) {
+        if (mode == 0 || dim > std::numeric_limits<size_t>::max() / mode) {
+            return std::nullopt;
+        }
+        dim *= mode;
+    }
+    return train.mode_sizes.empty() ? std::nullopt : std::optional<size_t>{dim};
+}
+
 // ============================================================================
 // FlatTensorIndex — linear-scan ITensorIndex (Phase 1 reference impl)
 // Internal to this TU; construct via createFlatTensorIndex().
@@ -55,8 +67,8 @@ std::vector<size_t> inferFlatModeShape(size_t dim) {
 
 class FlatTensorIndex final : public ITensorIndex {
 public:
-    FlatTensorIndex(size_t max_rank, double epsilon)
-        : max_rank_(max_rank), epsilon_(epsilon) {}
+    FlatTensorIndex(size_t max_rank, double epsilon, size_t dim)
+        : dim_(dim), configured_dim_(dim), max_rank_(max_rank), epsilon_(epsilon) {}
     ~FlatTensorIndex() override = default;
 
     // -----------------------------------------------------------------------
@@ -66,6 +78,11 @@ public:
     [[nodiscard]] bool add(int64_t id,
                            const storage::TTTrain& train) override {
         if (!isValidTTTrain(train)) {
+            return false;
+        }
+        const auto logical_dim = logicalDimension(train);
+        if (!logical_dim ||
+            (configured_dim_ != 0 && *logical_dim != configured_dim_)) {
             return false;
         }
         /**
@@ -79,11 +96,10 @@ public:
             store_.begin()->second.mode_sizes != train.mode_sizes) {
           return false;
         }
-        store_.emplace(id, train);
-        // update dimension from first core shape
-        if (dim_ == 0 && !train.cores.empty()) {
-            dim_ = train.cores.front().n;
+        if (store_.empty() && configured_dim_ == 0) {
+            dim_ = *logical_dim;
         }
+        store_.emplace(id, train);
         stats_.num_vectors++;
         stats_.storage_bytes += estimateBytes(train);
         return true;
@@ -92,7 +108,8 @@ public:
     [[nodiscard]] bool addFlat(int64_t id,
                                const float* vector,
                                size_t dim) override {
-        if (!vector || dim == 0) {
+        if (!vector || dim == 0 ||
+            (configured_dim_ != 0 && dim != configured_dim_)) {
           return false;
         }
 
@@ -185,7 +202,8 @@ public:
 
     std::vector<TensorSearchResult> searchFlat(
             const float* query, size_t dim, int k) const override {
-        if (!query || dim == 0) return {};
+        if (!query || dim == 0 ||
+            (configured_dim_ != 0 && dim != configured_dim_)) return {};
 
         storage::TensorTrainDecomposer decomposer;
         storage::TensorTrainConfig cfg;
@@ -333,16 +351,23 @@ public:
             return false;
         }
 
+        size_t restored_dim = configured_dim_;
+        if (!new_store.empty()) {
+            const auto logical_dim = logicalDimension(new_store.begin()->second);
+            if (!logical_dim ||
+                (configured_dim_ != 0 && *logical_dim != configured_dim_)) {
+                return false;
+            }
+            restored_dim = *logical_dim;
+        }
+
         std::unique_lock lock(rw_mutex_);
         store_ = std::move(new_store);
         stats_ = {};
-        dim_   = 0;
+        dim_   = restored_dim;
         for (const auto& [id, train] : store_) {
             stats_.num_vectors++;
             stats_.storage_bytes += estimateBytes(train);
-        }
-        if (!store_.empty()) {
-            dim_ = store_.begin()->second.cores.front().n;
         }
         return true;
     }
@@ -669,6 +694,7 @@ private:
     mutable std::shared_mutex                          rw_mutex_;
     std::unordered_map<int64_t, storage::TTTrain>      store_;
     size_t                                             dim_ = 0;
+    const size_t                                       configured_dim_;
     TensorIndexStats                                   stats_;
     const size_t                                       max_rank_;
     const double                                       epsilon_;
@@ -676,12 +702,17 @@ private:
 
 } // namespace
 
-std::unique_ptr<ITensorIndex> createFlatTensorIndex(size_t max_rank, double epsilon) {
+std::unique_ptr<ITensorIndex> detail::createFlatTensorIndexWithDimension(
+    size_t max_rank, double epsilon, size_t dim) {
     if (!std::isfinite(epsilon) || epsilon <= 0.0 || epsilon >= 1.0) {
         throw std::invalid_argument(
             "createFlatTensorIndex: epsilon must be finite and in (0, 1)");
     }
-    return std::make_unique<FlatTensorIndex>(max_rank, epsilon);
+    return std::make_unique<FlatTensorIndex>(max_rank, epsilon, dim);
+}
+
+std::unique_ptr<ITensorIndex> createFlatTensorIndex(size_t max_rank, double epsilon) {
+    return detail::createFlatTensorIndexWithDimension(max_rank, epsilon, 0);
 }
 
 } // namespace tensor

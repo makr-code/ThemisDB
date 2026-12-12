@@ -1076,6 +1076,43 @@ Result<void> BackupManager::createManifest(const std::string& backup_dir, const 
                 "For RAID5/6: This backup MUST include ALL shards (data + parity) for complete recovery. "
                 "Each shard backup is essential - losing even one shard may prevent full data recovery.";
         }
+
+        nlohmann::json vector_namespaces = nlohmann::json::array();
+        if (db_wrapper_->getRawDB()) {
+            rocksdb::ReadOptions read_options;
+            std::unique_ptr<rocksdb::Iterator> iterator(
+                db_wrapper_->getRawDB()->NewIterator(read_options));
+            iterator->Seek("v2:vec-meta:");
+            while (iterator->Valid() &&
+                   iterator->key().starts_with("v2:vec-meta:")) {
+                const std::string manifest_key = iterator->key().ToString();
+                if (manifest_key.ends_with(":generation")) {
+                    iterator->Next();
+                    continue;
+                }
+                const std::string manifest_value = iterator->value().ToString();
+                nlohmann::json namespace_manifest =
+                    nlohmann::json::parse(manifest_value, nullptr, false);
+                if (!namespace_manifest.is_discarded() &&
+                    namespace_manifest.is_object()) {
+                    const std::string generation_key = manifest_key + ":generation";
+                    std::string generation_value;
+                    const auto read_status = db_wrapper_->getRawDB()->Get(
+                        read_options, generation_key, &generation_value);
+                    nlohmann::json namespace_entry = namespace_manifest;
+                    namespace_entry["manifest_key"] = manifest_key;
+                    namespace_entry["generation_record"] =
+                        read_status.ok() ? generation_value : "";
+                    namespace_entry["generation_read_status"] =
+                        read_status.ok() ? "ok" : "missing_or_unreadable";
+                    vector_namespaces.push_back(std::move(namespace_entry));
+                }
+                iterator->Next();
+            }
+        }
+        manifest["vector_namespaces"] = std::move(vector_namespaces);
+        manifest["vector_namespaces_format"] =
+            "themis.backup.vector-namespaces.v1";
         
         auto manifest_path = fs::path(backup_dir) / "MANIFEST.json";
         std::ofstream out(manifest_path);
@@ -1693,6 +1730,82 @@ Result<void> BackupManager::restoreFromBackup(const std::string& src_dir) {
             THEMIS_ERROR("Failed to restore from checkpoint");
             return ErrVoid(errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED, 
                           "Failed to restore from checkpoint");
+        }
+
+        // Reconcile scoped vector namespace state recorded in the backup manifest
+        // with the checkpoint opened by restoreFromCheckpoint(). This is a
+        // fail-closed post-restore invariant check, not a claim that backup
+        // restore can reconstruct an ANN snapshot.
+        try {
+            std::ifstream manifest_file(fs::path(src_dir) / "MANIFEST.json");
+            nlohmann::json backup_manifest;
+            manifest_file >> backup_manifest;
+            if (backup_manifest.contains("vector_namespaces") &&
+                backup_manifest["vector_namespaces"].is_array() &&
+                db_wrapper_->getRawDB()) {
+                rocksdb::ReadOptions read_options;
+                for (const auto& namespace_entry :
+                     backup_manifest["vector_namespaces"]) {
+                    if (!namespace_entry.is_object() ||
+                        !namespace_entry.contains("manifest_key") ||
+                        !namespace_entry["manifest_key"].is_string() ||
+                        !namespace_entry.contains("generation_record") ||
+                        !namespace_entry["generation_record"].is_string()) {
+                        return ErrVoid(
+                            errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                            "Backup vector namespace entry is malformed");
+                    }
+                    const std::string manifest_key =
+                        namespace_entry["manifest_key"].get<std::string>();
+                    std::string restored_manifest;
+                    const auto manifest_status =
+                        db_wrapper_->getRawDB()->Get(
+                            read_options, manifest_key, &restored_manifest);
+                    if (!manifest_status.ok()) {
+                        return ErrVoid(
+                            errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                            "Restored scoped vector manifest is missing");
+                    }
+                    nlohmann::json restored_json =
+                        nlohmann::json::parse(restored_manifest, nullptr, false);
+                    if (restored_json.is_discarded() ||
+                        !restored_json.is_object()) {
+                        return ErrVoid(
+                            errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                            "Restored scoped vector manifest is malformed");
+                    }
+                    for (const char* field :
+                         {"tenant_id", "collection", "logical_index",
+                          "dimension", "metric", "entry_count",
+                          "content_sha256", "generation_contract"}) {
+                        if (!namespace_entry.contains(field) ||
+                            restored_json.value(field, nlohmann::json{}) !=
+                                namespace_entry[field]) {
+                            return ErrVoid(
+                                errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                                "Restored scoped vector namespace mismatch");
+                        }
+                    }
+                    const std::string generation_key =
+                        manifest_key + ":generation";
+                    std::string restored_generation;
+                    const auto generation_status =
+                        db_wrapper_->getRawDB()->Get(
+                            read_options, generation_key, &restored_generation);
+                    if (!generation_status.ok() ||
+                        restored_generation !=
+                            namespace_entry["generation_record"].get<std::string>()) {
+                        return ErrVoid(
+                            errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                            "Restored scoped vector generation mismatch");
+                    }
+                }
+            }
+        } catch (const std::exception& e) {
+            return ErrVoid(
+                errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                std::string("Vector namespace restore verification failed: ") +
+                    e.what());
         }
         
         THEMIS_INFO("Database restored successfully from {}", src_dir);

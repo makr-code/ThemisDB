@@ -109,8 +109,10 @@ public:
      * Applies the dimension-derived route. Low/moderate-dimensional routes use
      * `HnswTTBridge`; large compressible dimensions use `FlatTensorIndex`.
      * If a data directory is set, the route-specific versioned snapshot is
-     * loaded. Corrupt snapshots and ambiguous legacy layouts cause creation
-     * to fail rather than exposing an empty index.
+     * loaded. Corrupt snapshots, populated snapshots incompatible with the
+     * configured dimension, and ambiguous legacy layouts cause creation to
+     * fail rather than exposing an empty index. Empty snapshots retain the
+     * dimension supplied when the index is created.
      *
      * @param tenant_id  Tenant namespace.
      * @param collection Collection / table name.

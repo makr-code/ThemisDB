@@ -1248,6 +1248,66 @@ jobs:
             --show-details \
             --legend
           echo "✓ HTML report generated"
+
+      - name: Write coverage run manifest
+        if: always()
+        env:
+          COVERAGE_RUNNER_LABEL: ubuntu-latest
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          manifest = {
+              "schema_version": 1,
+              "run_id": int(os.environ["GITHUB_RUN_ID"]),
+              "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "sha": os.environ["GITHUB_SHA"],
+              "branch": os.environ["GITHUB_REF_NAME"],
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "runner": {
+                  "label": os.environ["COVERAGE_RUNNER_LABEL"],
+                  "os": os.environ["RUNNER_OS"],
+                  "arch": os.environ["RUNNER_ARCH"],
+                  "name": os.environ["RUNNER_NAME"],
+              },
+              "profile": {
+                  "CMAKE_BUILD_TYPE": "Debug",
+                  "CMAKE_C_COMPILER": "gcc",
+                  "CMAKE_CXX_COMPILER": "g++",
+                  "THEMIS_ENABLE_COVERAGE": "ON",
+                  "THEMIS_BUILD_TESTS": "ON",
+                  "THEMIS_ENABLE_GPU": "ON",
+                  "THEMIS_GPU_AUTO_DETECT": "OFF",
+                  "THEMIS_ENABLE_CUDA": "OFF",
+                  "THEMIS_ENABLE_HIP": "OFF",
+                  "THEMIS_ENABLE_VULKAN": "OFF",
+                  "THEMIS_ENABLE_HTTP_SERVER": "ON",
+                  "THEMIS_ALLOW_MISSING_ROCKSDB": "OFF",
+                  "THEMIS_DIAGNOSTIC_MODE": "ON",
+              },
+              "target_scope": "project coverage and focused/release-critical test lanes",
+              "workload": {
+                  "coverage_source": "lcov-captured project sources excluding /usr, third_party, and vcpkg",
+                  "metrics": ["line", "branch"],
+                  "registered_tests": "build/ctest-tests.json",
+                  "executed_lanes": [
+                      "server-authorization",
+                      "analytics",
+                      "prompt-engineering",
+                      "scheduler",
+                      "focused",
+                      "distributed-tensor",
+                      "release-critical",
+                  ],
+              },
+          }
+          Path("coverage-run-manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PY
       
       - name: Upload coverage artifacts
         if: always()
@@ -1255,6 +1315,7 @@ jobs:
         with:
           name: coverage-report-${{ github.run_id }}
           path: |
+            coverage-run-manifest.json
             coverage-report/
             .github/coverage-baseline-latest.*
             build/test-quality-inventory-with-coverage.json

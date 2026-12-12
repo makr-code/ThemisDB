@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,18 +14,18 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Delta Report
 
-Datum: 2026-12-11
+Datum: 2026-12-12
 Status: Active
 
 ## Summary
 
-- Added: 1
+- Added: 0
 - Removed: 0
 - Changed: 2
 
 ## Added
 
-- include/importers/wikipedia_excerpt_adapter.h
+- none
 
 ## Removed
 
@@ -33,5 +33,5 @@ Status: Active
 
 ## Changed
 
-- include/index/vector_index.h
-- src/agent_skills/ROADMAP.md
+- src/storage/API.md
+- src/storage/ROADMAP.md

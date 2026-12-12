@@ -53,8 +53,12 @@ broader implementation and acceptance gates. See the
   cover no-write rejection, entity-storage decode, and distinct collection
   encodings for the same PK. The bounded filesystem manager wiring is tracked
   separately under ING-FLOW-01; other connectors and raw adapter invocations
-  are not thereby supplied a tenant context. Source-row writes remain a
-  separate preceding operation.
+  are not thereby supplied a tenant context. The adapter persists the vector
+  before upserting its source row so a rejected ownership change leaves the
+  existing source row untouched. A source-row failure therefore leaves a
+  committed vector and returns an explicit partial-publication error; the two
+  writes are not atomic. RAG rejects vectors with a missing or mismatched
+  source row, but other consumers do not inherit that protection.
   Raw RocksDB, external batch/MVCC, rotation/buffering, restore/rebuild,
   deletion and ANN candidate paths remain blockers; gRPC vector,
   filtered-vector and dense-hybrid methods stay fail-closed.

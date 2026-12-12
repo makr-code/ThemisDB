@@ -26,6 +26,10 @@ class CuratedModuleIndexTests(unittest.TestCase):
         modules = wiki_sync.render_modules_and_apis(Path(__file__).parent.parent, [])
 
         self.assertIn("[IMPORTERS.md](IMPORTERS.md)", index)
+        self.assertIn(
+            "[DEVELOPER_DOC_REFRESH_CONTRACT.md](DEVELOPER_DOC_REFRESH_CONTRACT.md)",
+            index,
+        )
         self.assertIn("[Analytics module context](ANALYTICS.md)", index)
         self.assertIn("[UPDATES.md](UPDATES.md)", index)
         self.assertIn("[PROCESS.md](PROCESS.md)", index)
@@ -150,6 +154,7 @@ class CuratedModuleIndexTests(unittest.TestCase):
                         "### Built-in gRPC query/search authorization",
                         "",
                         "Current gRPC evidence must survive regeneration.",
+                        "Read-only inventory keeps all owner claims unresolved.",
                         "",
                         "### MCP runtime and interoperability",
                         "",
@@ -182,6 +187,9 @@ class CuratedModuleIndexTests(unittest.TestCase):
         )
         self.assertIn(
             "Current gRPC evidence must survive regeneration.", rendered
+        )
+        self.assertIn(
+            "Read-only inventory keeps all owner claims unresolved.", rendered
         )
         self.assertLess(
             rendered.index("Current MCP evidence must survive regeneration."),

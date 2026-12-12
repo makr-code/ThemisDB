@@ -11,6 +11,8 @@
 
 #pragma once
 #include "server/auth_middleware.h"
+#include "server/policy_engine.h"
+#include "server/scoped_vector_writer_registry.h"
 #include "query/request_context.h"
 
 #include <memory>
@@ -37,6 +39,14 @@ public:
         std::shared_ptr<VectorIndexManager> vector_index,
         std::shared_ptr<::themis::AuthMiddleware> auth
     );
+
+    /**
+     * @brief Configure host-owned scoped writer resolution and exact policy authority.
+     */
+    void setScopedVectorWriterContext(
+        ScopedVectorWriterResolver resolver,
+        PolicyEngine* policy_engine,
+        std::string entity_tenant_id);
 
     /**
      * @brief Handle Config Post.
@@ -114,6 +124,9 @@ private:
     std::shared_ptr<RocksDBWrapper> storage_;
     std::shared_ptr<VectorIndexManager> vector_index_;
     std::shared_ptr<::themis::AuthMiddleware> auth_;
+    ScopedVectorWriterResolver scoped_vector_writer_resolver_;
+    PolicyEngine* policy_engine_{nullptr};
+    std::string entity_tenant_id_;
 
     // ─── Bridges (stubs #280, #307) ───────────────────────────────────────────
 

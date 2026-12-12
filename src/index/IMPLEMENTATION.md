@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-27"
+Last Updated: "2026-12-11"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -94,8 +94,12 @@ backends, and snapshot save/restore are rejected until they have a verified
 scoped lifecycle contract. The manager-local cache/HNSW keeps candidate
 generation namespace-bounded, but does not fence other managers or raw storage
 writers. Scoped managers cannot mutate global vector/HNSW encryption settings.
-This slice does not enable gRPC VectorSearch, FilteredVectorSearch, or dense
-HybridSearch; they remain `UNIMPLEMENTED`.
+The built-in gRPC host now resolves `VectorSearch` through an explicit
+scoped-provider registry after authentication and exact collection
+authorization, with no global-index fallback. This manager slice does not
+establish production writer routing, migration, complete generation, or
+backup/restore. `FilteredVectorSearch` and dense `HybridSearch` remain
+`UNIMPLEMENTED`.
 
 For KNN and radius search, a supplied empty allowlist matches nothing;
 `nullptr` means unrestricted. HNSW candidate growth replaces earlier partial

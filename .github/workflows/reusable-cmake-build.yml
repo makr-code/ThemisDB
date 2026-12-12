@@ -1221,6 +1221,7 @@ jobs:
           CTEST_PLATFORM: ${{ inputs.summary_title }}
           CTEST_COMMIT_SHA: ${{ github.sha }}
           CTEST_WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CTEST_WORKFLOW_RUN_ATTEMPT: ${{ github.run_attempt }}
           CTEST_PRESET: ${{ inputs.ctest_preset }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: |
@@ -1232,6 +1233,7 @@ jobs:
             --platform "${CTEST_PLATFORM}" \
             --commit-sha "${CTEST_COMMIT_SHA}" \
             --workflow-run-url "${CTEST_WORKFLOW_RUN_URL}" \
+            --workflow-run-attempt "${CTEST_WORKFLOW_RUN_ATTEMPT}" \
             --ctest-preset "${CTEST_PRESET}"
           cat "${CTEST_SUMMARY_PATH}" >> "$GITHUB_STEP_SUMMARY"
 

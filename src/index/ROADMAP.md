@@ -70,6 +70,21 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   state fail closed. Existing descriptors without a generation are not migrated
   or silently adopted. The epoch is a commit counter, not a content digest,
   entry count, model contract, ANN snapshot, or backup/restore guarantee.
+- [x] Extend the scoped namespace manifest to schema version 2 with persisted
+  `entry_count` and a deterministic SHA-256 `content_sha256` digest. Direct
+  add/delete and owned batch add/update/remove write the vector mutation,
+  generation and manifest in the same RocksDB write transaction or batch.
+  Startup and `rebuildScopedFromStorage_()` reject missing/malformed fields,
+  entry-count mismatches and content-digest mismatches. Focused Windows coverage
+  passed 33-test suite/1 HNSW case skip in the non-HNSW build on 2026-12-12.
+  This closes count/digest manifest consistency; it does not add model identity,
+  chunk profile, ANN snapshot identity or backup/restore state.
+- [x] Add an explicit `VectorGenerationContract` to the scoped namespace API.
+  It binds embedding model ID/hash, embedding dimension, chunk profile ID/hash,
+  index schema version and ANN backend. The manifest persists the contract and
+  `initScoped()` rejects reopen mismatch. Focused reindex decision tests and
+  scoped vector CTest pass on 2026-12-12. Empty contract fields remain an
+  explicit unbound/legacy state and are not accepted as production identity.
 - [x] Direct execution of
   `module_index_test_vector_write_validation_focused.exe --gtest_brief=1`
   passed 29 GoogleTest cases and skipped the one HNSW-only case because HNSW is
@@ -112,11 +127,30 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   The generation sidecar is only a commit counter and does not provide complete
   content integrity, backup/restore or crash-safe publication evidence. The
   scoped core also does not establish migration.
-  `incrementalReindex()` remains unsupported. No gRPC vector or dense-hybrid
-  handler is wired or enabled; those handlers remain fail-closed
-  (`UNIMPLEMENTED`) pending authorization, the remaining writer-boundary
-  guarantees, complete generation, migration, backup/restore, and backend
-  candidate-isolation gates.
+  `incrementalReindex()` remains unsupported. Built-in gRPC `VectorSearch` is
+  wired to the explicit host-configured scoped-provider registry and runs only
+  after authentication and exact collection authorization, without global
+  fallback. A process test verifies the config-built resolver against a
+  test-seeded vector. A separate filesystem-workflow test verifies publication
+  through a matching scoped manager and recovery after reopen; automatic
+  host routing for all production writers remains unverified.
+  `FilteredVectorSearch` and dense hybrid remain fail-closed
+  (`UNIMPLEMENTED`). Production readiness still requires the remaining
+  writer-boundary guarantees, complete generation, migration, backup/restore,
+  and backend candidate-isolation gates.
+- [x] Add `themis-vector-legacy-assessment`, a read-only inventory for exact
+  `vec:` candidates in the default-column-family RocksDB snapshot. It records
+  deterministic key/value hashes and owner-claim classifications while leaving
+  every candidate unresolved; it does not parse keys for scope, mutate source
+  data, or fence live writers (Target: Q4 2026). The focused inventory CTest
+  passes in the Windows Debug isolated build.
+- [~] Add authority-validated legacy mapping and staged scoped publication.
+  `validate-mapping` rejects incomplete, stale, duplicate or conflicting
+  authority mappings. `stage` writes exact snapshot-bound records into a new
+  staging RocksDB namespace and persists TVOWN plus generation/manifest state;
+  it does not cut over, fence live writers or replace the source. Focused
+  inventory/mapping/staging CTest passes; a real cutover, rollback and
+  authoritative-owner workflow remain open.
 
 ## In Progress
 

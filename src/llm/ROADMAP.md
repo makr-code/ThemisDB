@@ -595,6 +595,19 @@ authorization constraints remain explicit. Namespace/API compatibility,
 release timing and any migration alias require explicit review. The retained
 namespace and changed header paths were selected for this extraction.
 
+The `SKILL-HOST-01` selection-association slice is implemented as
+`SkillSelectionIssuer` in `llm`: trusted hosts can issue an opaque association
+that pins canonical root, name, manifest/resource revisions, authenticated
+principal/tenant, resolved mode, allow decision and monotonic evaluation time.
+Immediate revalidation is exact and read-only. `main_server` now owns an
+Agent Skills runtime activated from a validated mode spec before listeners.
+The process host retains the catalog, base orchestrator and issuer, but exposes
+no HTTP or network MCP route because the current transport lacks a complete
+host-owned selection/identity handoff. A trusted in-process activation
+publishes a selection-bound orchestrator only after all three read-only tools
+are registered. Full serving transport admission, separate delegated action
+authorization and build/test evidence remain open gates.
+
 ### Proposed Excerpt and Skill integration
 
 `agent_skills` and `excerpt` are separate target modules. Excerpt may persist a

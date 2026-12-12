@@ -136,12 +136,21 @@ with the descriptor at generation zero; each successful scoped direct or
 manager-owned batch mutation advances it once in the same RocksDB transaction
 or write batch, while empty batches do not advance it. Existing scoped data
 without a descriptor and pre-existing descriptors without a valid generation
-are rejected rather than adopted or migrated. Startup and `rebuildFromStorage()`
+are rejected rather than adopted or migrated. Schema version 2 also persists
+`entry_count` and `content_sha256` in the same namespace manifest. Direct
+add/delete and owned batch add/update/remove mutations update the vector,
+generation and manifest atomically; startup and `rebuildFromStorage()`
 read descriptor, generation and the exact v2 prefix from one RocksDB snapshot,
-checking all keys, entities, owner tuples, dimensions and finite vector values
-before publishing cache/HNSW state. Rebuild also rejects a snapshot whose
+checking all keys, entities, owner tuples, dimensions and finite vector values,
+and validating entry count plus the deterministic content digest before
+publishing cache/HNSW state. Rebuild also rejects a snapshot whose
 generation differs from the manager's last committed generation. A failed scan
 leaves the manager unavailable rather than exposing partial candidates.
+A schema-version-2 manifest may carry an explicit `VectorGenerationContract`
+for embedding model ID/hash, embedding dimension, chunking profile ID/hash,
+index schema version and ANN backend. An explicit contract is validated on
+reopen and mismatch fails closed; empty contract fields remain a legacy
+compatibility state and do not prove model or chunk identity.
 Point reads and deletes use the same physical namespace; deletes also validate
 the stored owner record. The cache and built-in HNSW are manager-local, so
 candidate generation begins within that one namespace. One active manager holds
@@ -166,8 +175,12 @@ complete content-generation or backup/restore contract. Scoped
 scoped manager cannot modify global vector/HNSW encryption settings. It accepts
 only plaintext `embedding` records; persisted encrypted, SQ8, or
 lossless-compression representation fields are rejected even if a plaintext
-embedding is also present. This API does not change `IVectorIndex`, gRPC vector
-search, or dense hybrid search; those RPC handlers remain `UNIMPLEMENTED`.
+embedding is also present. The built-in gRPC host now resolves `VectorSearch`
+through an explicit scoped-provider registry after authentication and exact
+collection authorization; it never falls back to the global vector index. The
+manager API itself does not change `IVectorIndex`. `FilteredVectorSearch` and
+dense `HybridSearch` remain `UNIMPLEMENTED`, and host wiring does not establish
+production writes, migration, complete generation, or backup/restore.
 
 The exact distance/result semantics, preconditions, overloads, and defaults
 are declared in the header. Search filter forms differ: whitelist IDs,

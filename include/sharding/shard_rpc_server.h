@@ -17,6 +17,8 @@
 #include <vector>
 #include <functional>
 #include <optional>
+#include <chrono>
+#include <nlohmann/json.hpp>
 #include "sharding/shard_rpc_client.h"
 
 namespace themisdb::sharding {
@@ -88,6 +90,33 @@ public:
         std::string property_value;  ///< Exact certificate identity value for that property.
         std::string shard_id;        ///< Logical manifest/Raft group permitted to this identity.
         std::string principal_id;    ///< Configured principal label bound to this certificate identity.
+    };
+
+    /**
+     * @brief Maps one exact authenticated X.509 identity to owner-publish
+     *        authorization for one tenant, node and base-model digest.
+     * @note This is separate from manifest reads. A publish principal is never
+     *       inferred from the Raft peer set or from request metadata.
+     */
+    struct LoRAManifestPublishIdentityBinding {
+        std::string property_name;
+        std::string property_value;
+        std::string owner_shard_id;
+        std::string principal_id;
+        std::string tenant_id;
+        std::string proposer_node_id;
+        std::string base_model_sha256;
+    };
+
+    /**
+     * @brief Owner-publish apply evidence returned to the RPC caller.
+     */
+    struct LoRAManifestPublishResult {
+        bool applied = false;
+        uint64_t raft_index = 0;
+        uint64_t raft_term = 0;
+        nlohmann::json projection;
+        std::string error;
     };
     
     /**
@@ -197,6 +226,25 @@ public:
         /// Exact X.509 identity-to-principal/group bindings for manifest reads only.
         std::vector<LoRAManifestReadIdentityBinding>
             lora_manifest_read_identity_bindings;
+
+        /// Exact X.509 owner-publisher bindings. At most one binding may match
+        /// an authenticated peer, and it must equal all request metadata.
+        std::vector<LoRAManifestPublishIdentityBinding>
+            lora_manifest_publish_identity_bindings;
+
+        /**
+         * @brief Proposes and verifies a publish command in the owner Raft group.
+         * @param shard_id Owner shard; must equal the authenticated binding.
+         * @param payload Strict canonical publish payload.
+         * @param timeout Positive local commit/apply deadline.
+         * @return Commit/apply proof. The callback must not perform a direct
+         *         consumer follow operation.
+         */
+        std::function<LoRAManifestPublishResult(
+            const std::string& shard_id,
+            const nlohmann::json& payload,
+            std::chrono::milliseconds timeout)>
+            lora_manifest_owner_publish_handler;
 
         /// Resolve the durable snapshot directory for the requested Raft group.
         std::function<std::shared_ptr<themisdb::sharding::RaftSnapshotManager>(

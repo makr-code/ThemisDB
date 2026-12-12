@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -223,11 +223,16 @@ Kafka code additionally requires `THEMIS_ENABLE_KAFKA` and librdkafka in the
    is conditional on content in the modular build.
 
    For an explicitly injected [`VectorIndexSinkAdapter`](ingestion_sinks.cpp),
-   source rows go via `SecondaryIndexManager::put` to `ingestion_sources` keyed
-   by exact chunk ID, containing source ID and snippet; the vector entity uses
-   that chunk ID, embedding, metadata and typed source reference, then goes to
-   `VectorIndexManager`. A source row can remain if the vector write fails;
-   dimensions and nonempty source/text are required. The graph adapter writes
+   the vector entity is persisted first through `VectorIndexManager`, then its
+   source row is upserted through `SecondaryIndexManager::put` to
+   `ingestion_sources`, keyed by exact chunk ID and containing source ID and
+   snippet. Vector-first ordering keeps an ownership-guard rejection from
+   replacing the existing source row. If the later source write fails, the
+   vector remains committed and stays visible through the adapter's local
+   `findByChunkId()` cache; the two writes are not atomic. RAG materialization
+   rejects missing or source-identity-mismatched rows, but other vector
+   consumers do not inherit that guard. Dimensions and nonempty source/text
+   are required. The graph adapter writes
    node key `node_key_prefix + node.id` via `RocksDBWrapper`, then relations
    via `GraphIndexManager`; collection is not an argument. An independently
    injected `DocumentStoreSinkAdapter` calls `IDocumentStore::put` and on

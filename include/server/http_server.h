@@ -53,6 +53,7 @@
 #include "sharding/prometheus_metrics.h"
 #include "server/vector_api_handler.h"
 #include "server/rope_api_handler.h"
+#include "server/scoped_vector_writer_registry.h"
 #include "server/spatial_api_handler.h"
 #include "server/monitoring_api_handler.h"
 #include "server/query_api_handler.h"
@@ -62,6 +63,7 @@
 #include "server/graph_api_handler.h"
 #include "server/index_api_handler.h"
 #include "server/entity_api_handler.h"
+#include "server/excerpt_entity_api_handler.h"
 #include "server/bpmn_api_handler.h"
 #include "server/content_api_handler.h"
 #include "server/changefeed_api_handler.h"
@@ -88,6 +90,7 @@
 #else
 namespace themis { namespace server { class FeedbackAPIHandler; } }
 #endif
+
 #include "server/error_api_handler.h"
 #include "server/schema_api_handler.h"
 #include "server/graphql_api_handler.h"
@@ -254,6 +257,7 @@ using RequestHandler = std::function<http::response<http::string_body>(
 class HttpServer {
     friend struct McpHttpTestAccess;
     friend struct ServerAuthorizationTestAccess;
+    friend struct ExcerptHttpTestAccess;
 public:
     struct Config {
         std::string host = "0.0.0.0";
@@ -491,6 +495,14 @@ public:
     [[nodiscard]] const std::string& getEntityTenantId() const noexcept {
         return config_.entity_tenant_id;
     }
+
+    /**
+     * @brief Configure host-owned scoped vector writer resolution.
+     * @param resolver Exact tenant/collection/logical-index resolver.
+     * @note Transport mutation handlers fail closed until this is configured.
+     */
+    void setScopedVectorWriterResolver(
+        ScopedVectorWriterResolver resolver);
 
     std::shared_ptr<themis::utils::AuditLogger> getAuditLogger() const {
         return audit_logger_;
@@ -1752,6 +1764,7 @@ private:
     std::shared_ptr<SecondaryIndexManager> secondary_index_;
     std::shared_ptr<GraphIndexManager> graph_index_;
     std::shared_ptr<VectorIndexManager> vector_index_;
+    ScopedVectorWriterResolver scoped_vector_writer_resolver_;
     std::shared_ptr<themis::tensor::TensorIndexManager> tensor_index_manager_;
     std::shared_ptr<ProcessGraphManager> process_graph_;
     std::shared_ptr<TransactionManager> tx_manager_;
@@ -1903,6 +1916,7 @@ private:
     std::unique_ptr<themis::server::IndexApiHandler> index_api_;
     // Entity API Handler
     std::unique_ptr<themis::server::EntityApiHandler> entity_api_;
+    std::unique_ptr<themis::server::ExcerptEntityApiHandler> excerpt_entity_api_;
     
     // BPMN API Handler
     std::unique_ptr<themis::server::BpmnApiHandler> bpmn_api_;

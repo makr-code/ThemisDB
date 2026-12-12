@@ -164,10 +164,12 @@ struct VectorSearchResult {
         : primary_key(std::move(pk)), distance(dist) {}
 };
 
-/// @brief Results from a vector search that observed a request stop condition.
+/// @brief Results and completion state from a request-aware vector search.
 struct VectorSearchOutcome {
-    std::vector<VectorSearchResult> results; ///< Search results; empty when stopped.
-    query::StopReason stop_reason{query::StopReason::None}; ///< None on completed search.
+    std::vector<VectorSearchResult> results; ///< Search results; empty on failure or stop.
+    query::StopReason stop_reason{query::StopReason::None}; ///< None when search completed.
+    bool success{true}; ///< False when the provider could not complete the search.
+    std::string error_message; ///< Diagnostic for a provider failure; empty on success.
 };
 
 /// @brief Abstract interface for vector indexes

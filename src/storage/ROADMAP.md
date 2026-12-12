@@ -97,8 +97,16 @@ roadmap until executed host evidence exists.
     second wrapper and cross-process child/probe pairs for the same directory
     failed closed in direct Windows Debug regressions. The Python process
     harness also proved lock release after graceful close and hard process
-    termination, with `.themis-rocksdb.lock` retained. Network mount and
-    filesystem-alias behavior, cluster-wide ownership and migration remain open.
+    termination, with `.themis-rocksdb.lock` retained. The harness now also
+    verifies that a local NTFS directory-junction alias to the same database
+    fails with the same ownership conflict. Other filesystem aliases, network
+    mount semantics, cluster-wide ownership and migration remain open.
+  - **Scoped vector backup binding (2026-12-12):** backup manifests now record
+    `vector_namespaces` entries from the live v2 namespace manifests plus each
+    namespace generation sidecar. Restore reopens the checkpoint and rejects
+    missing/malformed/mismatched scoped manifest or generation entries.
+    This verifies namespace/generation identity only; it does not reconstruct
+    an HNSW/ANN snapshot, model/chunk contract or power-loss proof.
   - **Ownership boundary:** this is cooperative writer fencing for one
     configured directory, not a defense against writers that bypass
     `WALStorage`. It carries no persistent logical stream identity, does not

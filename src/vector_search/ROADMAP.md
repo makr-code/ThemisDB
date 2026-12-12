@@ -325,8 +325,9 @@ approved by this roadmap.
 
 ### Collection-bounded candidate prerequisite (security boundary)
 
-The built-in gRPC `VectorSearch`, `FilteredVectorSearch`, and dense
-`HybridSearch` remain fail-closed after exact tenant/collection authorization.
+Built-in gRPC `VectorSearch` now resolves an explicit host-configured scoped
+provider after exact tenant/collection authorization. `FilteredVectorSearch`
+and dense `HybridSearch` remain fail-closed.
 The shared manager's persisted vector key is formed from configured index
 `objectName` and caller-supplied primary key; neither is authoritative
 collection identity. The ingestion sink uses `chunk_id` as the primary key and
@@ -339,9 +340,12 @@ from key names.
 The separate manager-bound `VectorIndexManager::initScoped()` core now uses
 length-prefixed `v2:vec:` keys, requires matching TVOWN v1, and validates an
 exact-prefix RocksDB snapshot before publishing namespace-local cache and
-built-in ANN state. This core is not wired to the gRPC provider and does not
-fence raw or other-manager writers, migrate legacy vectors, or provide
-generation-bound backup/restore. HNSW-enabled runtime coverage remains open.
+built-in ANN state. `main_server` initializes it for configured collection
+scopes and the gRPC resolver uses it for `VectorSearch`; the process test
+verifies this wiring with a test-seeded vector. This does not fence raw or
+other-manager writers, migrate legacy vectors, or provide generation-bound
+backup/restore. Production ingestion routing and the remaining lifecycle gates
+are open.
 
 Before enabling these RPCs, complete a durable tenant/collection/PK ownership
 migration and rebuild from authoritative records, and update every direct,

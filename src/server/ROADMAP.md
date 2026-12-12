@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,6 +55,16 @@ the existing MVCC `TrainingSnapshotReader`. Dataset POST submission uses
 `createAdapterFromSnapshot()` and rejects reader/tenant mismatch or missing
 durable pins; inline samples remain unavailable. The LoRA HTTP suite passed
 17/17 tests after removing the separate GMock DLL from that no-Mock target.
+
+On 2026-12-12, HTTP vector batch insert/delete and RoPE add/relational/batch
+mutations gained a host-owned scoped writer resolver. Mutations require
+authenticated tenant identity, live credential scope, exact tenant/collection
+policy authorization and a server-registered scoped manager. Requests must
+identify the collection, accepted entities persist TVOWN v1 ownership and
+missing/unmapped/changed policy state fails closed. This closes global-manager
+fallback for the bounded HTTP handlers but does not establish migration,
+production writer coverage for other connectors, TLS/mTLS identity mapping,
+or cluster/network fencing.
 
 Cross-module provider/consumer status is tracked centrally in
 [PROVIDER_CONSUMER_WIRING_GAPS.md](../PROVIDER_CONSUMER_WIRING_GAPS.md).
@@ -1454,24 +1464,31 @@ and storage closes exactly once.
   single static `FOR var IN collection RETURN var` read and reject nested,
   graph, CTE, mutation, dynamic and otherwise unenumerable forms before engine
   execution. `FullTextSearch` and sparse-only `HybridSearch` enforce the exact
-  collection. Vector and filtered-vector methods return `UNIMPLEMENTED` before
-  provider access because the wired global `IVectorIndex` adapter remains
-  unscoped; dense hybrid fails closed as well. A separate
-  `VectorIndexManager::initScoped()` core now provides namespace-local keys
-  and candidate generation, but the host does not resolve or route requests to
-  it, and writer, migration, generation and backup/restore gates remain open.
-  Do not infer scope from key naming, post-filtering or document fetch.
+  collection. `main_server` now initializes one `VectorIndexManager::initScoped()`
+  provider per explicit `vector_index.scoped_collections` entry and injects a
+  resolver bound to the server-configured tenant. `VectorSearch` resolves only
+  the verified tenant and policy-authorized collection, with no global-index
+  fallback; unmapped collections remain unavailable. `FilteredVectorSearch`
+  and dense hybrid still return `UNIMPLEMENTED`. `k` is bounded (default 10,
+  maximum 1000), non-zero `ef_search` overrides are rejected, and
+  `fetch_docs=true` fails until tenant-scoped document resolution is wired.
+  The host registry does not yet connect all ingestion/external writers,
+  migrate legacy vectors, or close generation, recovery and backup/restore
+  gates. Do not infer scope from key naming, post-filtering or document fetch.
   Focused direct-service tests cover grant/deny, pre-provider denial, AQL
   isolation, tenant mismatch and concurrent independent grants. The process
   CTest exercises anonymous denial for all six methods, exact-grant
   `ExecuteAQL`/`StreamAQL` reads, indexed `FullTextSearch` and sparse-only
-  `HybridSearch`, plus denial of ungranted resources. Authorized listener
-  coverage now includes every currently supported query/search path; the
-  vector, filtered-vector and dense-hybrid methods remain unavailable until
-  the scoped core is integrated at the host boundary and its lifecycle gates
-  are proven. TLS/mTLS, certificate-to-principal mapping, tenant-isolated
-  storage, provider-present scoped vector search, and listener
-  deadline/cancellation remain separate acceptance gates. The
+  `HybridSearch`, plus denial of ungranted resources.   Authorized listener coverage includes the currently exercised query/search
+  paths.   A direct-service test now uses two real scoped RocksDB managers and
+  verifies collection-specific vector results, zero global-provider calls,
+  and authorization denial before scope resolution. The process CTest now
+  verifies authorized `VectorSearch` through a config-built host resolver
+  against a test-seeded vector; populated production ingestion remains
+  unverified. TLS/mTLS,
+  certificate-to-principal mapping, tenant-isolated storage, filtered/dense
+  vector search, and listener deadline/cancellation remain separate
+  acceptance gates. The
   isolated Windows Debug build of the focused service target plus
   `themis_server` succeeded; the focused direct-service and process CTests
   passed 2/2.

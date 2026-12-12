@@ -302,6 +302,8 @@ struct HnswTTBridge::HnswLayer {
 // ============================================================================
 
 struct HnswTTBridge::TTStore {
+    explicit TTStore(size_t configured_dim) : configured_dim(configured_dim) {}
+    const size_t configured_dim;
     std::unordered_map<int64_t, storage::TTTrain> trains;
 
     /**
@@ -340,7 +342,7 @@ HnswTTBridge::HnswTTBridge(HnswTTConfig config, size_t dim)
     : cfg_(config)
     , dim_(dim)
     , hnsw_(std::make_unique<HnswLayer>(config.M, config.ef_construction))
-    , tt_store_(std::make_unique<TTStore>()) {}
+    , tt_store_(std::make_unique<TTStore>(dim)) {}
 
 HnswTTBridge::~HnswTTBridge() = default;
 
@@ -668,6 +670,10 @@ bool HnswTTBridge::save(const std::string& path) const {
 bool HnswTTBridge::load(const std::string& path) {
     std::unique_ptr<HnswLayer> new_hnsw;
     std::unique_ptr<TTStore> new_tt;
+    const size_t configured_dim = [&] {
+        std::shared_lock lock(rw_mutex_);
+        return tt_store_->configured_dim;
+    }();
     try {
         std::ifstream in(path, std::ios::binary | std::ios::ate);
         if (!in) {
@@ -711,7 +717,7 @@ bool HnswTTBridge::load(const std::string& path) {
         }
 
         new_hnsw = std::make_unique<HnswLayer>(cfg_.M, cfg_.ef_construction);
-        new_tt = std::make_unique<TTStore>();
+        new_tt = std::make_unique<TTStore>(configured_dim);
         new_tt->trains.reserve(static_cast<size_t>(entry_count));
         std::vector<size_t> index_mode_sizes;
         bool have_mode_shape = false;
@@ -821,12 +827,22 @@ bool HnswTTBridge::load(const std::string& path) {
         return false;
     }
 
+    size_t restored_dim = configured_dim;
+    if (!new_tt->trains.empty()) {
+        const auto& train = new_tt->trains.begin()->second;
+        if (train.cores.empty() ||
+            (configured_dim != 0 && train.cores.front().n != configured_dim)) {
+            return false;
+        }
+        restored_dim = train.cores.front().n;
+    }
+
     // Atomically swap in restored state
     std::unique_lock lock(rw_mutex_);
     tt_store_ = std::move(new_tt);
     hnsw_     = std::move(new_hnsw);
     stats_    = {};
-    dim_      = 0;
+    dim_      = restored_dim;
 
     for (const auto& [id, t] : tt_store_->trains) {
         stats_.num_vectors++;
@@ -835,9 +851,6 @@ bool HnswTTBridge::load(const std::string& path) {
           b += c.data.size() * sizeof(float);
         }
         stats_.storage_bytes += b;
-        if (dim_ == 0 && !t.cores.empty()) {
-          dim_ = t.cores.front().n;
-        }
     }
     return true;
 }

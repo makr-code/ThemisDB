@@ -1,8 +1,8 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-11T19:57:09+00:00",
-  "source_count": 9700,
+  "generated_at": "2026-12-12T09:59:16+00:00",
+  "source_count": 9710,
   "sources": [
     {
       "path": ".github/workflows/benchmark-gate.yml",
@@ -140,9 +140,9 @@
     {
       "path": ".github/workflows/coverage-report-nightly.yml",
       "category": "build_test_ci",
-      "size": 64960,
-      "sha256": "a80b0c26965ce5e9b289c12be0bf38a8cbc49d3f0995c51561373ceeef31e4bd",
-      "modified_utc": "2026-12-02T07:09:35+00:00"
+      "size": 67403,
+      "sha256": "ec460ca90b766acfae5480cd445184678c5d0f7c9b856c34236f48da70c20dbf",
+      "modified_utc": "2026-12-12T09:17:48+00:00"
     },
     {
       "path": ".github/workflows/crda.yml",
@@ -446,6 +446,13 @@
       "modified_utc": "2026-11-13T17:34:51+00:00"
     },
     {
+      "path": ".github/workflows/maintenance-source-audit.yml",
+      "category": "build_test_ci",
+      "size": 12805,
+      "sha256": "359a029da40e2074dddebe0f64ab631fbdcab1de79c997cdb2e5e48a068c2e6c",
+      "modified_utc": "2026-12-12T09:34:55+00:00"
+    },
+    {
       "path": ".github/workflows/maintenance-workflow-guardrails-observe.yml",
       "category": "build_test_ci",
       "size": 9415,
@@ -609,16 +616,16 @@
     {
       "path": ".github/workflows/reusable-benchmark-runner.yml",
       "category": "build_test_ci",
-      "size": 7692,
-      "sha256": "e073e33aded229747751c885b4b2d1641c1c64aaca912ba74fed6874e294076d",
-      "modified_utc": "2026-11-28T11:54:39+00:00"
+      "size": 9365,
+      "sha256": "33cd399463f15f11e4506ec81cae466135754540aa4c5f5214bc0c32aa14e3d9",
+      "modified_utc": "2026-12-12T09:12:46+00:00"
     },
     {
       "path": ".github/workflows/reusable-cmake-build.yml",
       "category": "build_test_ci",
-      "size": 64346,
-      "sha256": "a5b7143129994005126c78b1bc0f045dbe70f0bf895cba56f81b29e85d3c0b06",
-      "modified_utc": "2026-12-09T16:27:34+00:00"
+      "size": 64479,
+      "sha256": "47ee3314cbd8810205a453eb2abf63ce0a02f44f549e447a87085cc132eba933",
+      "modified_utc": "2026-12-12T09:11:58+00:00"
     },
     {
       "path": ".github/workflows/reusable-docker-image-platform.yml",
@@ -756,9 +763,9 @@
     {
       "path": "AI_WIKI_INTEGRATION_PLAYBOOK.md",
       "category": "governance_and_docs",
-      "size": 13071,
-      "sha256": "a6450150f1ccc21aba85719182d2820d9e03d331cae8f5e9d27e6a064e5d8621",
-      "modified_utc": "2026-11-30T11:08:04+00:00"
+      "size": 17258,
+      "sha256": "e73a3ba4977fe9fc117067f5a19f15128c9c34f3152b1ef7cce83e32013eb1dc",
+      "modified_utc": "2026-12-12T09:01:38+00:00"
     },
     {
       "path": "BRANCHING_STRATEGY.md",
@@ -777,9 +784,9 @@
     {
       "path": "DOCUMENTATION_GOVERNANCE.md",
       "category": "governance_and_docs",
-      "size": 7103,
-      "sha256": "14f40a49c5839f5a1cd7b8caa6e63576891acb1b1c5d15e1439fd112986aa35b",
-      "modified_utc": "2026-11-30T07:40:06+00:00"
+      "size": 11626,
+      "sha256": "75ec298f5e873fe4753f397ce99fe3aad968f6b663cf64762064f5845551f963",
+      "modified_utc": "2026-12-12T09:01:38+00:00"
     },
     {
       "path": "FUTURE_ENHANCEMENTS.md",
@@ -994,9 +1001,9 @@
     {
       "path": "ai_context/api_contracts/api.md",
       "category": "governance_and_docs",
-      "size": 10914,
-      "sha256": "efbe4c5f53a91dcbb228e8c55419d8e044ab3e75aa2bce05f0289069a34a6462",
-      "modified_utc": "2026-12-11T12:11:29+00:00"
+      "size": 11186,
+      "sha256": "5a9b70729f8e4b984aa4d082be596248d4ae1064f39683a9efa93c1184d933cb",
+      "modified_utc": "2026-12-11T21:32:35+00:00"
     },
     {
       "path": "ai_context/api_contracts/auth.md",
@@ -1015,16 +1022,16 @@
     {
       "path": "ai_context/api_contracts/index.md",
       "category": "governance_and_docs",
-      "size": 8900,
-      "sha256": "bc8757b5f3e7b5b9af925ae20e619b0f5e82d47950efee6dcc64f4ce6151ddf5",
-      "modified_utc": "2026-12-11T15:17:29+00:00"
+      "size": 9962,
+      "sha256": "366f09c99d6c416fc7eecfa528c2da8ac729ff718a794143980474f336ca6c35",
+      "modified_utc": "2026-12-12T09:47:30+00:00"
     },
     {
       "path": "ai_context/api_contracts/llm.md",
       "category": "governance_and_docs",
-      "size": 18973,
-      "sha256": "401a16551d921613ab2ec084f43b40fe6bf0b528d1eeaa2bf67a05020519c207",
-      "modified_utc": "2026-12-11T11:23:13+00:00"
+      "size": 20354,
+      "sha256": "d2b9898dbcdb606be066f53a2b453069646d6c808efcb532fb4b863342da3150",
+      "modified_utc": "2026-12-12T09:03:54+00:00"
     },
     {
       "path": "ai_context/api_contracts/storage.md",
@@ -1069,6 +1076,13 @@
       "modified_utc": "2026-12-04T11:11:28+00:00"
     },
     {
+      "path": "ai_context/developer_llm_wiki/DEVELOPER_DOC_REFRESH_CONTRACT.md",
+      "category": "governance_and_docs",
+      "size": 19997,
+      "sha256": "7eacc9f4cac2ff64d10cd95d32435cda4cac50d9fa0955b19348d23d913d74d6",
+      "modified_utc": "2026-12-12T09:38:53+00:00"
+    },
+    {
       "path": "ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md",
       "category": "governance_and_docs",
       "size": 22989,
@@ -1092,9 +1106,9 @@
     {
       "path": "ai_context/developer_llm_wiki/EXCERPT.md",
       "category": "governance_and_docs",
-      "size": 12406,
-      "sha256": "bdbbe819e87c62accfa02cd896f438678c11af2e6f20591cd5c95bee1044b976",
-      "modified_utc": "2026-12-11T19:46:11+00:00"
+      "size": 15684,
+      "sha256": "939bab2727781972d674471dca3bd70f1100e6381cbb469b94cc969cf9822ae2",
+      "modified_utc": "2026-12-12T08:46:04+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/GEO.md",
@@ -1127,9 +1141,9 @@
     {
       "path": "ai_context/developer_llm_wiki/LLM_SKILLS.md",
       "category": "governance_and_docs",
-      "size": 21617,
-      "sha256": "40efba56815bb453caa07368cb750a56101c5c98607cf01a454defe042f6cd05",
-      "modified_utc": "2026-12-11T18:45:43+00:00"
+      "size": 23954,
+      "sha256": "d49c86a2be6e2a79942c886fe9573932a3554aac01df4c145542034e5bc7c3d5",
+      "modified_utc": "2026-12-12T09:03:54+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/LLM_STREAMING.md",
@@ -1260,9 +1274,9 @@
     {
       "path": "ai_context/developer_llm_wiki/STORAGE.md",
       "category": "governance_and_docs",
-      "size": 51742,
-      "sha256": "ea3f1b6ae7ebacd946a789b151732856d8a14338bff2eb74ad92f54f470c5f72",
-      "modified_utc": "2026-12-10T14:43:16+00:00"
+      "size": 54170,
+      "sha256": "77ef53345fc4299b5bff95f510359aa9c79d325a55e15773de92247bf8cd44e0",
+      "modified_utc": "2026-12-11T22:25:20+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/TEMPORAL.md",
@@ -1274,9 +1288,9 @@
     {
       "path": "ai_context/developer_llm_wiki/TENSOR.md",
       "category": "governance_and_docs",
-      "size": 3082,
-      "sha256": "c2f99b1d903336cf3783268eff131ead902a4ac705aa152f117131d589d6fe81",
-      "modified_utc": "2026-12-11T16:33:44+00:00"
+      "size": 3352,
+      "sha256": "f7f034dc0347e52bf6a48b74359f4bd8c7447123fb87c94928d1366f5933f003",
+      "modified_utc": "2026-12-12T08:06:32+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/TENSOR_DREAM_MODE.md",
@@ -1316,9 +1330,9 @@
     {
       "path": "ai_context/developer_llm_wiki/VECTOR_WRITE_VALIDATION.md",
       "category": "governance_and_docs",
-      "size": 17075,
-      "sha256": "3f1a20c7a4491c48f7cf7460a79b30687cd32b6d4a34d7a57a4afda29d9471eb",
-      "modified_utc": "2026-12-11T19:50:42+00:00"
+      "size": 17253,
+      "sha256": "378991a4913c8004c8f73d4e2e6d0c40fa0ea39367bdc95c9fa6b75035685cfe",
+      "modified_utc": "2026-12-11T21:13:42+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/VOICE.md",
@@ -18214,9 +18228,9 @@
     {
       "path": "docs/architecture/EXCERPT_DATA_CONTRACTS.md",
       "category": "governance_and_docs",
-      "size": 43209,
-      "sha256": "49d746a64c2956a504e468781e967f748576dd80637fe490e92f154095f2f3db",
-      "modified_utc": "2026-12-11T19:46:11+00:00"
+      "size": 47228,
+      "sha256": "0467ad4625c1cbce47e3a79f2d4553faab89107fd01bb871790e677367f44889",
+      "modified_utc": "2026-12-12T08:46:29+00:00"
     },
     {
       "path": "docs/architecture/FEATURE_FLAGS_REFERENCE.md",
@@ -36916,6 +36930,13 @@
       "modified_utc": "2026-12-01T19:41:04+00:00"
     },
     {
+      "path": "docs/operations/DEVELOPER_DOC_REFRESH.md",
+      "category": "governance_and_docs",
+      "size": 25697,
+      "sha256": "f3d27436001d7b42d25c766e4f1d9621cc86fa781bbbf46d564d099aabd90425",
+      "modified_utc": "2026-12-12T09:43:54+00:00"
+    },
+    {
       "path": "docs/operations/MATURITY_AUTOMATION_RUNBOOK.md",
       "category": "governance_and_docs",
       "size": 11371,
@@ -36956,6 +36977,13 @@
       "size": 4814,
       "sha256": "2d93665dd2161093b3a45dd4fb9581fde9cb5f4642a11aebaa1584491886bb66",
       "modified_utc": "2026-12-01T19:41:04+00:00"
+    },
+    {
+      "path": "docs/operations/SOURCE_IMPLEMENTATION_AUDIT.md",
+      "category": "governance_and_docs",
+      "size": 10916,
+      "sha256": "1e04df227f22fc4744464f334c5d33e25356ca60177d36d651bfcc183fd16bd4",
+      "modified_utc": "2026-12-12T09:43:54+00:00"
     },
     {
       "path": "docs/operations/THEMISCTL_ADMIN_GUIDE.md",
@@ -40427,7 +40455,7 @@
       "category": "modules_and_api",
       "size": 11247,
       "sha256": "6f1474086e2a0fdecd52a18bba0886a9f384922d56e72c478bdf59891a018546",
-      "modified_utc": "2026-09-18T18:29:34+00:00"
+      "modified_utc": "2026-12-12T07:38:11+00:00"
     },
     {
       "path": "include/analytics/result_aggregator.h",
@@ -40635,16 +40663,16 @@
     {
       "path": "include/api/themisdb_grpc_service.h",
       "category": "modules_and_api",
-      "size": 4049,
-      "sha256": "d1a30eb9889e3693171a4fc44120f76f6e8a66ce4642fd63b6c36a9a7c5267fc",
-      "modified_utc": "2026-12-11T05:52:17+00:00"
+      "size": 5301,
+      "sha256": "3456261ccca049f8de8691ed294729d8748ef3bcc299c6e02c17cfca2181c8be",
+      "modified_utc": "2026-12-11T21:10:10+00:00"
     },
     {
       "path": "include/api/themisdb_grpc_service_factory.h",
       "category": "modules_and_api",
-      "size": 2586,
-      "sha256": "e095368fd3a4f15292f8b4f8d8cc178c38c768be1910d16c0cdc88c5c411cebf",
-      "modified_utc": "2026-09-18T18:19:14+00:00"
+      "size": 4815,
+      "sha256": "3d426654af023cfdc3e62ee604cc0321745ce5149741c2d15e6f072e092dcb3b",
+      "modified_utc": "2026-12-11T21:16:25+00:00"
     },
     {
       "path": "include/api/tracing_middleware.h",
@@ -42721,9 +42749,9 @@
     {
       "path": "include/excerpt/source_provider.h",
       "category": "modules_and_api",
-      "size": 3709,
-      "sha256": "eeee404470fbd32a1807c91d1850e7a536dc0bb4235bed78f484c2fd0b574374",
-      "modified_utc": "2026-12-11T19:39:37+00:00"
+      "size": 4515,
+      "sha256": "7af51540273dd547426509b8ef79c72d85ac6f85b3fcf2b0c7c8cd6373db568d",
+      "modified_utc": "2026-12-11T20:16:53+00:00"
     },
     {
       "path": "include/excerpt/synthesis_draft.h",
@@ -44296,9 +44324,9 @@
     {
       "path": "include/index/vector_index.h",
       "category": "modules_and_api",
-      "size": 58755,
-      "sha256": "d31f0bda6deb14b74aef844875a08f418d15ca04b08f9ed7c819cbab64396aed",
-      "modified_utc": "2026-12-11T19:56:26+00:00"
+      "size": 60548,
+      "sha256": "b9c794ac04b69cadb3001c1fa08e5685e6378775dea077ec62dc740f27b028f9",
+      "modified_utc": "2026-12-12T09:42:02+00:00"
     },
     {
       "path": "include/index/vector_index_manager.h",
@@ -44492,9 +44520,9 @@
     {
       "path": "include/ingestion/ingestion_sinks.h",
       "category": "modules_and_api",
-      "size": 26498,
-      "sha256": "4e3e04c96b61d2cde40f434066d07cd66a3c2a2aefc646d1e85c8d83ed9e0a5d",
-      "modified_utc": "2026-12-11T08:22:40+00:00"
+      "size": 27376,
+      "sha256": "bc2b9d20973bb60fceb75965fa168a8ab2b700fb11b7076abf28c0f8c83d446f",
+      "modified_utc": "2026-12-11T20:48:28+00:00"
     },
     {
       "path": "include/ingestion/ingestion_step.h",
@@ -44635,6 +44663,20 @@
       "size": 5420,
       "sha256": "0b78910d6335d24c92b9b961fe986f4915c0de2665bcdcf4f4cb99e625761eb3",
       "modified_utc": "2026-09-18T18:34:57+00:00"
+    },
+    {
+      "path": "include/llm/agent_skills_host_bootstrap.h",
+      "category": "modules_and_api",
+      "size": 7629,
+      "sha256": "432fb4eecd88e88e65e995f8ddedab3b3ac49cd147f9521c50820b384b171d28",
+      "modified_utc": "2026-12-12T07:57:55+00:00"
+    },
+    {
+      "path": "include/llm/agent_skills_host_runtime.h",
+      "category": "modules_and_api",
+      "size": 7414,
+      "sha256": "e3ca0f0ee62bed05d1e87231239cdc96ca8d75e8dae750d9edf1e326dc238a13",
+      "modified_utc": "2026-12-12T08:59:19+00:00"
     },
     {
       "path": "include/llm/ai_decision_auditor.h",
@@ -45171,9 +45213,9 @@
     {
       "path": "include/llm/llm_plugin_manager.h",
       "category": "modules_and_api",
-      "size": 15157,
-      "sha256": "0e63becb6af07f4d2421e54c40126bdadcb77f3a74120567f108780ac53ed17f",
-      "modified_utc": "2026-12-01T19:41:04+00:00"
+      "size": 15641,
+      "sha256": "c8767af6bd28f67473ac39cac0640fa067da415e14766036432c5cca839ed073",
+      "modified_utc": "2026-12-12T07:53:11+00:00"
     },
     {
       "path": "include/llm/llm_prefix_cache.h",
@@ -45412,6 +45454,13 @@
       "size": 7736,
       "sha256": "1ea9a96b357c0d8a128aac8948ace0afb672d1c5329fa70d14315223d99b77d0",
       "modified_utc": "2026-09-18T18:34:57+00:00"
+    },
+    {
+      "path": "include/llm/lora_framework/domain_follower.h",
+      "category": "modules_and_api",
+      "size": 2822,
+      "sha256": "774af163d5fea5932b1785b82b7f5ebc362fda8662b5342588f30c71798523f9",
+      "modified_utc": "2026-12-12T08:16:48+00:00"
     },
     {
       "path": "include/llm/lora_framework/embedding_provider.h",
@@ -46100,11 +46149,18 @@
       "modified_utc": "2026-11-19T18:50:56+00:00"
     },
     {
+      "path": "include/llm/skill_selection_association.h",
+      "category": "modules_and_api",
+      "size": 7973,
+      "sha256": "0954225f3cd5f6ab55ae0904afa94f40bfc39f0ce392a3440ae5b032ec5f1edc",
+      "modified_utc": "2026-12-12T08:54:05+00:00"
+    },
+    {
       "path": "include/llm/skill_tool_adapter.h",
       "category": "modules_and_api",
-      "size": 1104,
-      "sha256": "32978ed4aa66ed647c3789ff9eac2c685489839d6f6fb43f46cef3ea9e5ff65b",
-      "modified_utc": "2026-12-11T15:18:42+00:00"
+      "size": 2451,
+      "sha256": "5bbd0ef1c571e7c82356c5f85a2bcb8546b042691809eeaf187de83d747ffca7",
+      "modified_utc": "2026-12-12T09:33:20+00:00"
     },
     {
       "path": "include/llm/speculative_decoder.h",
@@ -50699,6 +50755,13 @@
       "modified_utc": "2026-09-18T18:30:21+00:00"
     },
     {
+      "path": "include/server/excerpt_entity_api_handler.h",
+      "category": "modules_and_api",
+      "size": 1325,
+      "sha256": "d4ce62f4be924875c5be45a5ef7a129309e1126607d7395b5cf971bfabbe114e",
+      "modified_utc": "2026-12-11T21:27:40+00:00"
+    },
+    {
       "path": "include/server/export_api_handler.h",
       "category": "modules_and_api",
       "size": 3993,
@@ -50785,9 +50848,9 @@
     {
       "path": "include/server/http_server.h",
       "category": "modules_and_api",
-      "size": 88083,
-      "sha256": "96f2a3e34c025bda5419a7f638e91c0d2c2355d0c331207e0d7571f5b5571c5c",
-      "modified_utc": "2026-12-11T16:19:44+00:00"
+      "size": 88688,
+      "sha256": "70e1e4af13e12dc0fc9ee9d51adb620202b3d114e868d44854ff4e87dbdfff7c",
+      "modified_utc": "2026-12-12T09:00:35+00:00"
     },
     {
       "path": "include/server/http_shutdown_manager.h",
@@ -51135,9 +51198,9 @@
     {
       "path": "include/server/rope_api_handler.h",
       "category": "modules_and_api",
-      "size": 6234,
-      "sha256": "dcab821f1349fb987b1e97954b8f7bd3a5fdb33573ab94c7f0c14c47fde8492d",
-      "modified_utc": "2026-11-18T18:25:56+00:00"
+      "size": 6724,
+      "sha256": "d62d600b2f48a8cfc6bd94d075d5a9138aa6967eefe8b57a720e60354b2a30c4",
+      "modified_utc": "2026-12-12T07:21:04+00:00"
     },
     {
       "path": "include/server/route_auth_policy.h",
@@ -51201,6 +51264,13 @@
       "size": 12355,
       "sha256": "cc04023856afbd94f94a0d9e7c4fc678acb27a7d2a2f21c9f07cd5fc855088c9",
       "modified_utc": "2026-12-02T07:09:35+00:00"
+    },
+    {
+      "path": "include/server/scoped_vector_writer_registry.h",
+      "category": "modules_and_api",
+      "size": 1286,
+      "sha256": "bc7db2d10ddac9143afd6e60ef8b86d4d032e8fd378acb069d2d497596536097",
+      "modified_utc": "2026-12-12T07:21:09+00:00"
     },
     {
       "path": "include/server/scraper_plugin_api_handler.h",
@@ -51303,9 +51373,9 @@
     {
       "path": "include/server/tenant_entity_operation_service.h",
       "category": "modules_and_api",
-      "size": 7628,
-      "sha256": "74a6cc7937a0e07a5a5e7e9dccb0fd8e10b055e8a12eb8c92591f8d611bc8fd7",
-      "modified_utc": "2026-12-11T10:19:42+00:00"
+      "size": 7661,
+      "sha256": "d1fdd426b0a51021ca551a4fc3f275e0f4fd79b81eb92f7affec24d1ee8d6d79",
+      "modified_utc": "2026-12-11T20:43:07+00:00"
     },
     {
       "path": "include/server/tenant_manager.h",
@@ -51352,9 +51422,9 @@
     {
       "path": "include/server/vector_api_handler.h",
       "category": "modules_and_api",
-      "size": 7947,
-      "sha256": "22f05b5838c9c9c2312362b7abac645fd9169591dfc286aeae3647ef54992398",
-      "modified_utc": "2026-11-30T06:13:51+00:00"
+      "size": 8642,
+      "sha256": "205f463af1296bc55b49987f609aa35024791544fb02c7bcc9ba7a730385c8a8",
+      "modified_utc": "2026-12-12T07:21:04+00:00"
     },
     {
       "path": "include/server/voice_api_handler.h",
@@ -52031,9 +52101,9 @@
     {
       "path": "include/sharding/shard_rpc_client.h",
       "category": "modules_and_api",
-      "size": 26660,
-      "sha256": "2fa117d7894ad01c65203f155295b1909edf88a0800a0fb615b7e9229cc75457",
-      "modified_utc": "2026-12-06T11:06:34+00:00"
+      "size": 28166,
+      "sha256": "4e182e0bc4bb7b7a5514f2571add289612245d195f8c51e22c55c3bb927cc57b",
+      "modified_utc": "2026-12-12T06:25:56+00:00"
     },
     {
       "path": "include/sharding/shard_rpc_client_adapter.h",
@@ -52045,9 +52115,9 @@
     {
       "path": "include/sharding/shard_rpc_server.h",
       "category": "modules_and_api",
-      "size": 19145,
-      "sha256": "c4b0c5a59b059ad580f5964540b4555153b3349916a174e92fa9b37ec876631f",
-      "modified_utc": "2026-12-06T11:07:21+00:00"
+      "size": 21031,
+      "sha256": "019692eaeb8b2ead36e0e9fba303aa30bcf79a3573669c75e7f3969f70ca4054",
+      "modified_utc": "2026-12-12T06:25:51+00:00"
     },
     {
       "path": "include/sharding/shard_topology.h",
@@ -52563,9 +52633,9 @@
     {
       "path": "include/storage/rocksdb_wrapper.h",
       "category": "modules_and_api",
-      "size": 52549,
-      "sha256": "613db17cf3ceabb192a78e7932fee4c4edf25f12a9e16c4516c01eb1e4555e2d",
-      "modified_utc": "2026-12-11T19:42:29+00:00"
+      "size": 52731,
+      "sha256": "d6aafa731b682cf3da7e91907ed5167b4abeee7514abbe0d777758aa9b874dd9",
+      "modified_utc": "2026-12-12T06:28:03+00:00"
     },
     {
       "path": "include/storage/schema_dead_weight_detector.h",
@@ -52913,9 +52983,9 @@
     {
       "path": "include/tensor/hnsw_tt_bridge.h",
       "category": "modules_and_api",
-      "size": 7749,
-      "sha256": "61203ee778afa56b78e18f9714b66fd2071f2a94d6ab079c12acfb4e43d04e52",
-      "modified_utc": "2026-12-10T16:50:53+00:00"
+      "size": 7799,
+      "sha256": "0a89167c09f6cb40a7ec0b0a4b99b3e44d9180cf810de713680c7b50717b3c90",
+      "modified_utc": "2026-12-12T08:00:17+00:00"
     },
     {
       "path": "include/tensor/ht_index.h",
@@ -53004,16 +53074,16 @@
     {
       "path": "include/tensor/tensor_index.h",
       "category": "modules_and_api",
-      "size": 8555,
-      "sha256": "4dfc86dc895f7498f0a4810285cde51526fa95f14aec8ce72ab8b9e37b79faac",
-      "modified_utc": "2026-11-23T14:26:17+00:00"
+      "size": 8601,
+      "sha256": "8260d59682319bc34b5a2b916d0b0d2bec9e9e9e02dbdd428aeeac5d4ad0978a",
+      "modified_utc": "2026-12-12T07:59:18+00:00"
     },
     {
       "path": "include/tensor/tensor_index_manager.h",
       "category": "modules_and_api",
-      "size": 12947,
-      "sha256": "6f5d58fa0d62820aa285bddc41881c40ce72d833fa54de826293e950b14aa4db",
-      "modified_utc": "2026-12-10T20:57:01+00:00"
+      "size": 13099,
+      "sha256": "21f7d5b288418fdc2a4e41611c031ba240f3977d1a3b87a95cf611bcfe0cfa46",
+      "modified_utc": "2026-12-12T07:56:33+00:00"
     },
     {
       "path": "include/tensor/tensor_ingestion_bridge.h",
@@ -53109,9 +53179,9 @@
     {
       "path": "include/themis/base/interfaces/index_interface.h",
       "category": "modules_and_api",
-      "size": 16971,
-      "sha256": "d8947e3aea1ef8bc2ecafe1990ff8619feae5e7fef155881d748d8d990926157",
-      "modified_utc": "2026-11-18T18:25:56+00:00"
+      "size": 17148,
+      "sha256": "e72116ff339dd95561cab600fe616fe3054fc4db23ea78a5972b74c17f24246e",
+      "modified_utc": "2026-12-11T21:00:40+00:00"
     },
     {
       "path": "include/themis/base/interfaces/query_interface.h",
@@ -55293,9 +55363,9 @@
     {
       "path": "scripts/ai-dev-llm-wiki-sync.py",
       "category": "build_test_ci",
-      "size": 32136,
-      "sha256": "cb70805809d4777ef785a3547e2c9abf8a8b5900c7153b73480d2d563d267771",
-      "modified_utc": "2026-12-11T08:58:49+00:00"
+      "size": 32287,
+      "sha256": "8e6ed84d363aa16b96d3fd110011f375a5c4f5395dbf03b05131e77e98e43981",
+      "modified_utc": "2026-12-12T09:36:09+00:00"
     },
     {
       "path": "scripts/ai-working-compact.py",
@@ -56448,9 +56518,9 @@
     {
       "path": "src/agent_skills/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 16548,
-      "sha256": "46f64e1c0fc0021c6d2609223d8156732a1f158a76aff2cf21c4e645347b1002",
-      "modified_utc": "2026-12-11T19:26:58+00:00"
+      "size": 16759,
+      "sha256": "7dee9c2fe40615d2fd77a114b6037579c5f7de56e882569208c2211509d87913",
+      "modified_utc": "2026-12-11T22:51:34+00:00"
     },
     {
       "path": "src/agent_skills/README.md",
@@ -56462,9 +56532,9 @@
     {
       "path": "src/agent_skills/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 25853,
-      "sha256": "f0f0ae19bfbdd15e590630318e75f5b6fd440d07fa4cd83f9b9e0a35ae54f139",
-      "modified_utc": "2026-12-11T19:55:55+00:00"
+      "size": 27172,
+      "sha256": "a1387d48641bd056856e29e8d71bf42470238f2e35adca72f615c6000d48e783",
+      "modified_utc": "2026-12-12T09:04:07+00:00"
     },
     {
       "path": "src/ai/API.md",
@@ -56882,16 +56952,16 @@
     {
       "path": "src/api/API.md",
       "category": "modules_and_api",
-      "size": 15375,
-      "sha256": "d2eede5504b4ed3829a0e7a07f083aefa8e9b58ad45d021f363e02552b15a9e0",
-      "modified_utc": "2026-12-11T12:11:21+00:00"
+      "size": 17122,
+      "sha256": "ddc6b743e76a489bf3b4e0cd8b81332d30a023d500b0310983526ef52d70a533",
+      "modified_utc": "2026-12-11T22:06:41+00:00"
     },
     {
       "path": "src/api/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 22801,
-      "sha256": "8d6dca5ed6aa22bbf8eb7a67e10cd9da6e10485ea3ede47a4d82d8cd64e9da28",
-      "modified_utc": "2026-12-11T12:11:33+00:00"
+      "size": 23438,
+      "sha256": "55fb935087a41e79dbe8bccac5f3ef3a3ae7013fdc6df9cc5835e236c9e4c64f",
+      "modified_utc": "2026-12-11T21:10:33+00:00"
     },
     {
       "path": "src/api/AUDIT.md",
@@ -57008,9 +57078,9 @@
     {
       "path": "src/api/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 52630,
-      "sha256": "90bf7e046d385fee6c2aea02ece7e575b6972849c610bc0d40224eb841b89a4e",
-      "modified_utc": "2026-12-11T12:11:39+00:00"
+      "size": 54046,
+      "sha256": "bc10aff9e9a9998f0b58cb60f3bbd5597229692f9658aecd64b36f2946ba5477",
+      "modified_utc": "2026-12-11T22:44:05+00:00"
     },
     {
       "path": "src/api/RUNBOOK.md",
@@ -59304,9 +59374,9 @@
     {
       "path": "src/excerpt/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 14103,
-      "sha256": "13972dfbb1f10151943826cbe7108e414bb6f5dc75618fb28c1965033a0f1f21",
-      "modified_utc": "2026-12-11T19:46:11+00:00"
+      "size": 16003,
+      "sha256": "d1967ed1bd87e2b409a34d37db8ee849a8e321aa121e40578ad38b47ac934a14",
+      "modified_utc": "2026-12-12T08:46:36+00:00"
     },
     {
       "path": "src/execution/API.md",
@@ -60823,9 +60893,9 @@
     {
       "path": "src/index/API.md",
       "category": "modules_and_api",
-      "size": 20786,
-      "sha256": "40958b370b8b48fb8682321c5a0d1c6a2759e0d5cc9eb6697811cd54382b9672",
-      "modified_utc": "2026-12-11T19:17:40+00:00"
+      "size": 21734,
+      "sha256": "3c0b599654bebb5023c96a3bba68769a64eb582228c5b39e69ef9c1a58dea1c3",
+      "modified_utc": "2026-12-12T09:46:54+00:00"
     },
     {
       "path": "src/index/AQL_FTS_ROADMAP.md",
@@ -60879,16 +60949,16 @@
     {
       "path": "src/index/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 9739,
-      "sha256": "9b2996ee02a3522bcbdba202140465e3660a0c5e94da442eb9afff1fb3749917",
-      "modified_utc": "2026-12-11T19:17:40+00:00"
+      "size": 11628,
+      "sha256": "fcce0e14faf2fa135aa4ca5ed2090db44a07c6a5cc23ec2c2d8affe96847fb65",
+      "modified_utc": "2026-12-12T09:54:57+00:00"
     },
     {
       "path": "src/index/IMPLEMENTATION.md",
       "category": "modules_and_api",
-      "size": 15191,
-      "sha256": "89129301013ea38e226862c5ad421d125f89744e30099dabfdad52c85bc19b69",
-      "modified_utc": "2026-12-11T12:02:57+00:00"
+      "size": 15443,
+      "sha256": "8b7854aeeffba19f069a0d3d21ff9b8225e19d91a6fd9f2b1f7f0048ac462a20",
+      "modified_utc": "2026-12-11T21:33:05+00:00"
     },
     {
       "path": "src/index/MODELING.md",
@@ -60949,9 +61019,9 @@
     {
       "path": "src/index/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 78383,
-      "sha256": "49669d0c7a186d86b24618bac90fb745a88464a01cf3bd1e73af2ae704090e13",
-      "modified_utc": "2026-12-11T19:50:02+00:00"
+      "size": 80909,
+      "sha256": "c9cdd99c868caad8d6550c1bffa22d58986866f926c003ebdd0c8b3cd9aa2396",
+      "modified_utc": "2026-12-12T09:54:49+00:00"
     },
     {
       "path": "src/index/RUNBOOK.md",
@@ -60991,16 +61061,16 @@
     {
       "path": "src/ingestion/API.md",
       "category": "modules_and_api",
-      "size": 9664,
-      "sha256": "d349993f57eca5398cd416fc6a6d821abc2c7eb4a9fd4c68a9ab527af5a351d9",
-      "modified_utc": "2026-12-11T08:50:48+00:00"
+      "size": 10754,
+      "sha256": "a73b6ac26f671f8b35c1fadf7d38aa343c96036450e89340e224a81f4eea43c7",
+      "modified_utc": "2026-12-11T22:06:51+00:00"
     },
     {
       "path": "src/ingestion/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 17317,
-      "sha256": "248bc5d3cf41d2d34e6cb8c4bbb09653f879b639a1a905af2f94d46cad5d6476",
-      "modified_utc": "2026-12-01T19:41:04+00:00"
+      "size": 17639,
+      "sha256": "69adc07ac128a143cae28a5d54bd61a2f55a693be387f923ef19988673e483c1",
+      "modified_utc": "2026-12-11T20:51:06+00:00"
     },
     {
       "path": "src/ingestion/AUDIT.md",
@@ -61019,9 +61089,9 @@
     {
       "path": "src/ingestion/DOXYGEN.md",
       "category": "modules_and_api",
-      "size": 687233,
-      "sha256": "c746b88d7f6567ba9719fed2f69b4bfcd9c165dfbc26fc74051b72700525dd22",
-      "modified_utc": "2026-12-11T08:24:06+00:00"
+      "size": 689349,
+      "sha256": "2b5bf650590ef6d0899d628756058dcc1dd3f8cabdc2d23105c55d9857e0ba1a",
+      "modified_utc": "2026-12-11T20:48:45+00:00"
     },
     {
       "path": "src/ingestion/EMBEDDING.md",
@@ -61124,9 +61194,9 @@
     {
       "path": "src/ingestion/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 36364,
-      "sha256": "6f0d6dbb28ad8b44070ff07fed186815325f857402ba4418f88d435f5bafbd9b",
-      "modified_utc": "2026-12-11T10:43:15+00:00"
+      "size": 36704,
+      "sha256": "17a04466c111e016c7e5762a65f40dcaa0780e9759969d40a0e320215172daea",
+      "modified_utc": "2026-12-11T20:36:17+00:00"
     },
     {
       "path": "src/ingestion/RUNBOOK.md",
@@ -61299,9 +61369,9 @@
     {
       "path": "src/llm/API.md",
       "category": "modules_and_api",
-      "size": 17360,
-      "sha256": "751ee1f4a03a72b8b0764ef608e8b0f3f473c2ce25a60679d53377cfabb8bad1",
-      "modified_utc": "2026-12-11T07:53:45+00:00"
+      "size": 20806,
+      "sha256": "b3aa1e197d0af8be2fd1f0e5b09a3fe3c421cf0c9b0fb8d63cc80d28de481568",
+      "modified_utc": "2026-12-12T09:45:06+00:00"
     },
     {
       "path": "src/llm/API_REFERENCE.md",
@@ -61313,9 +61383,9 @@
     {
       "path": "src/llm/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 50302,
-      "sha256": "140e3791cbcc58554e060de22f787d6686f7a70ad16fdfe0a7c397b5515cc943",
-      "modified_utc": "2026-12-07T20:02:56+00:00"
+      "size": 51587,
+      "sha256": "0b24c41c90edaad2e4f532a7cc9a34e716ca8aa496a8354b33945f7c62c756f2",
+      "modified_utc": "2026-12-12T08:37:53+00:00"
     },
     {
       "path": "src/llm/AUDIT.md",
@@ -61404,9 +61474,9 @@
     {
       "path": "src/llm/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
-      "size": 29902,
-      "sha256": "7ed8afa2019036d77ccd363dd45c3afbe114d645cefaec184b09f89b20fc7b35",
-      "modified_utc": "2026-12-11T18:29:21+00:00"
+      "size": 30425,
+      "sha256": "2aa1c3cf37c6b44cfbf4365ec5a9fd19e3d2a95837444060ca379f36101b7345",
+      "modified_utc": "2026-12-12T08:40:46+00:00"
     },
     {
       "path": "src/llm/GAP_CLOSURE_IMPLEMENTATION_GUIDE.md",
@@ -61537,9 +61607,9 @@
     {
       "path": "src/llm/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 81850,
-      "sha256": "109924ba76ae78e36162e0b3c3ece7ca91af2bbbcd468467e30cac3c19bb0755",
-      "modified_utc": "2026-12-07T18:56:37+00:00"
+      "size": 82737,
+      "sha256": "301716950165aab01cf409f954e62071abed302eec94ffc992c59998859f529a",
+      "modified_utc": "2026-12-12T09:03:54+00:00"
     },
     {
       "path": "src/llm/RUNBOOK.md",
@@ -65240,16 +65310,16 @@
     {
       "path": "src/server/API.md",
       "category": "modules_and_api",
-      "size": 108194,
-      "sha256": "7babbe7a66887fdd0c40091fef63d1d61ae477231e28dffcb5bc3473facc5bfc",
-      "modified_utc": "2026-12-11T16:18:06+00:00"
+      "size": 111752,
+      "sha256": "9aa23a4701cc11148a35d0523db158fdd48e53e4b67eea332018d2c19ccc2381",
+      "modified_utc": "2026-12-12T08:48:17+00:00"
     },
     {
       "path": "src/server/ARCHITECTURE.md",
       "category": "modules_and_api",
-      "size": 90184,
-      "sha256": "05f5609900a91450df419fab3586ca817b674ab011aedadadee0b9eee8967e6d",
-      "modified_utc": "2026-12-11T12:12:56+00:00"
+      "size": 91685,
+      "sha256": "53b92e01c0cb0a298f64c3766d3586caf1d81a6c545552e63c9c84e4ef7058c6",
+      "modified_utc": "2026-12-12T08:37:53+00:00"
     },
     {
       "path": "src/server/AUDIT.md",
@@ -65373,9 +65443,9 @@
     {
       "path": "src/server/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 144106,
-      "sha256": "f887da0286593f7e6e5f5e0f1a7fd17fd96068785048dff970d95d2e95524ad1",
-      "modified_utc": "2026-12-11T12:13:01+00:00"
+      "size": 145259,
+      "sha256": "aa6979fe204637f28e1c59fe093a44dd4933b104d4077ff6a1c3e4c7eddff81c",
+      "modified_utc": "2026-12-12T08:48:43+00:00"
     },
     {
       "path": "src/server/RUNBOOK.md",
@@ -65415,9 +65485,9 @@
     {
       "path": "src/sharding/API.md",
       "category": "modules_and_api",
-      "size": 124761,
-      "sha256": "2d3159cb9ac7707ba4d2848c95ae230dd7b4aa1403398d4748105a1769b88dc0",
-      "modified_utc": "2026-12-11T08:58:34+00:00"
+      "size": 125936,
+      "sha256": "b493eb5d5ada5d793bdfa52f3d5d56251f64b8fd25e43e4d2fbb52ef09b53ce7",
+      "modified_utc": "2026-12-12T08:16:34+00:00"
     },
     {
       "path": "src/sharding/ARCHITECTURE.md",
@@ -65534,9 +65604,9 @@
     {
       "path": "src/sharding/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 144945,
-      "sha256": "3dea6d3c1a1064fa25f42375c347d769a3d942d835bb12b421a50b936629913c",
-      "modified_utc": "2026-12-11T08:58:46+00:00"
+      "size": 145240,
+      "sha256": "816770d2e6d96894419dae798c2c6dc155b64716e8d8b7ea936c7c780ac038d4",
+      "modified_utc": "2026-12-12T08:16:29+00:00"
     },
     {
       "path": "src/sharding/RUNBOOK.md",
@@ -65674,9 +65744,9 @@
     {
       "path": "src/storage/API.md",
       "category": "modules_and_api",
-      "size": 27273,
-      "sha256": "449baaab03fe869769bbe10fcdc9e42f5cd669df1b4af4dafdbbe0f3058f2e24",
-      "modified_utc": "2026-12-11T19:42:29+00:00"
+      "size": 27696,
+      "sha256": "21f957571e7c3928ce62ac3191ee0a1ad3042bbb9269a5d5371f5db581357a53",
+      "modified_utc": "2026-12-12T09:58:46+00:00"
     },
     {
       "path": "src/storage/ARCHITECTURE.md",
@@ -65800,9 +65870,9 @@
     {
       "path": "src/storage/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 86669,
-      "sha256": "700e166066ca920aff7d085617add22d79f4eca4290a92f5a5abd92719a7b7d2",
-      "modified_utc": "2026-12-08T15:08:59+00:00"
+      "size": 87270,
+      "sha256": "85e72be979eb6c79867f329e94ea04f9c701179da2c465987aaee5f7fb4417f1",
+      "modified_utc": "2026-12-12T09:59:08+00:00"
     },
     {
       "path": "src/storage/RUNBOOK.md",
@@ -65989,9 +66059,9 @@
     {
       "path": "src/tensor/API.md",
       "category": "modules_and_api",
-      "size": 24083,
-      "sha256": "815a7dacf4c8f2fd8f340f99b1d9faee6ea7a6aa42d0574dfa209985eaa47d8e",
-      "modified_utc": "2026-12-11T16:34:24+00:00"
+      "size": 24419,
+      "sha256": "46fa739fa840ee04dc18f495ce91245b7bccc69e26b3505ab16c78570dc7b908",
+      "modified_utc": "2026-12-12T08:06:32+00:00"
     },
     {
       "path": "src/tensor/ARCHITECTURE.md",
@@ -66115,9 +66185,9 @@
     {
       "path": "src/tensor/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 47875,
-      "sha256": "90862980619f605b721f6de575f77c66e03a4b3cd69f8267100800c8ba027ce9",
-      "modified_utc": "2026-12-11T16:33:44+00:00"
+      "size": 48072,
+      "sha256": "ef463071767b2af7c6b8b691364b272b92b308ab4e079ded5eb7344ee8c2bb57",
+      "modified_utc": "2026-12-12T08:06:32+00:00"
     },
     {
       "path": "src/tensor/RUNBOOK.md",
@@ -67641,9 +67711,9 @@
     {
       "path": "src/vector_search/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 32810,
-      "sha256": "a68b16566e8107b7ec6495aa40dfbc6c3c40973bbd234d0161722d4653ab1e5d",
-      "modified_utc": "2026-12-11T12:12:44+00:00"
+      "size": 33025,
+      "sha256": "ac24179b96a17de426580ed42d531061bcd5bc584b75deeab739eb39a8972dec",
+      "modified_utc": "2026-12-11T21:32:35+00:00"
     },
     {
       "path": "src/vector_search/RUNBOOK.md",

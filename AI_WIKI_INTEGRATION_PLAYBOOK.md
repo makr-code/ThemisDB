@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-07-28"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -200,6 +200,83 @@ Frequenz:
 - Mindestens nightly
 - Zusaetzlich vor Release-Readiness-Gates
 
+### 5.4 Automatisierter Developer-Doc-Refresh
+
+Der verbindliche Ausgabevertrag steht in
+`ai_context/developer_llm_wiki/DEVELOPER_DOC_REFRESH_CONTRACT.md`; der
+Betriebsablauf steht in `docs/operations/DEVELOPER_DOC_REFRESH.md`.
+
+Der Refresh laeuft auf einer exakten Zielbranch-Revision und kombiniert:
+
+1. `src/**`, `include/**`, CMake- und modulnahe Dokumentation;
+2. statische Test-/Benchmark-Registrierung und Doxygen-Evidenz;
+3. nur an dieselbe Revision gebundene, aufbewahrte Test-, Benchmark- und
+   Coverage-Artefakte;
+4. den freigegebenen Audit-Baseline-Nachweis unter `audit/source/**`.
+
+`ai_working/**`, Issues und PRs koennen ebenfalls als Rohquelle einbezogen
+werden. Sie liefern Historie, Diagnose, Absicht, Ownership und Review-Kontext,
+nicht aber automatisch eine Implementierungs-, Release- oder Sicherheits-
+behauptung. Offene Issues/PRs sind Vorschlaege; ein gemergter PR wird weiterhin
+gegen dieselbe Source-Revision und die aufbewahrte Ausfuehrung geprueft.
+
+Die Architektur ist eine belastbare AI-Development-Praxis, weil Rohquellen,
+deterministische Evidenz/Drift und menschlich freigegebene Ausgaben getrennt
+bleiben. Ein gemeinsames Evidenzpaket wird in drei Pfade geroutet:
+
+1. **Development status:** Audit, Governance/Runbooks, Developer Diaries,
+   release-bewertete Changelog-Vorschlaege sowie Issues und Draft-PRs.
+2. **Documentation:** Doxygen/API-Referenz, Modul-/Operator-Dokumentation,
+   Compendium und Developer Wiki.
+3. **Research:** reproduzierbare Experimente, aktive Drafts,
+   ADR-/Implementierungseinfluss-Vorschlaege und Traceability.
+
+Die bestehenden Diary-, Compendium- und Research-Vertraege werden
+wiederverwendet, nicht durch einen parallelen Scanner ersetzt.
+
+Er darf die folgenden Zustandsdimensionen nicht gleichsetzen: Quelle
+vorhanden, CMake registriert, Test/Benchmark vorhanden, ausgefuehrt, Coverage
+gemessen, akzeptiert und von Menschen geprueft. Fehlende Ausfuehrung ist
+`execution-unavailable` oder `execution-stale`, nicht `pass`. Neue
+Benchmark-/Coverage-Werte sind nur innerhalb des dokumentierten Workloads,
+Build-Profils, Hosts und Laufumfangs gueltig.
+
+Die erzeugten Modulevidenzen muessen mindestens Source SHA, Branch,
+Generatorversion, Baseline-Fingerprint, Quell- und Evidenzdelta, Provenienz,
+Konfidenz, Evidenzgrenzen, Widersprueche und `human-review-pending` enthalten.
+`SOURCE_MANIFEST.json` bleibt Inventar; `WIKI_STATUS.json` bleibt Lauf- und
+Frischemetadatum; beide sind keine Semantik- oder Ausfuehrungsquelle.
+
+Route-spezifische Leitplanken:
+
+- Developer-Status-Ausgaben duerfen offene Arbeit nicht als abgeschlossen
+  ausgeben und Changelog nur in explizitem Release-/User-visible-Scope
+  aendern.
+- Doxygen- oder Compendium-Output darf Source und Root-SOT nicht ueberschreiben;
+  Doxygen meldet Symbol-/Dokumentationsluecken, nicht nicht vorhandenes
+  Runtime-Verhalten.
+- Research-Ausgaben bleiben Draft/Experiment/Traceability, bis ein separater
+  Research-Owner sie akzeptiert; Automatik erzeugt keine statistische,
+  Kausalitaets-, Publikations- oder ADR-Akzeptanzbehauptung.
+- Generierte Wiki-, Diary-, Issue-, Changelog- oder Research-Texte gelten in
+  derselben Ausfuehrung nicht als Evidenz fuer sich selbst.
+- Private Issue-/PR-Inhalte, unveroeffentlichte Forschungsdaten und
+  externe Quellen ohne Provenienz/Lizenzpruefung werden fail-closed behandelt.
+
+Bei einem materialen Delta:
+
+1. Maschine erzeugt den deterministischen Evidenzsatz.
+2. Genau ein dedupliziertes Issue enthaelt SHA, Run, Baseline, Delta,
+   Widersprueche, Reproduktion und Stopbedingungen.
+3. Der Coding-Agent oeffnet einen **Draft-PR** gegen den geprueften Branch.
+4. Generierte und manuell geaenderte Dateien sind im PR getrennt ausgewiesen.
+5. Der neue Baseline-Stand gilt erst nach menschlicher Pruefung und Merge.
+
+Direktes Schreiben auf geschuetzte Branches, Auto-Approval, Auto-Merge,
+Release-Freigabe oder Zertifizierung ist fuer diesen Pipeline-Typ unzulaessig.
+Eine unklare kanonische Autoritaet oder ein SHA-ungebundenes
+Evidenzartefakt erzeugt einen blockierenden Dokumentationsbefund.
+
 ---
 
 ## 6. Tooling-Integration Offline und Online
@@ -267,10 +344,13 @@ Use Cases:
 Implementierung in diesem Repository:
 - `.github/workflows/maintenance-docs.yml`
 - `scripts/ai-context-lint.py`
-- Auto-Write-Back nur per `workflow_dispatch` mit `apply_ai_updates=true`
+- Der source/evidence-basierte Refresh liefert ein Issue und einen Draft-PR;
+  bestehender Auto-Write-Back darf nicht als Human-Review-Ersatz verwendet
+  werden.
 - Update-Modus:
-	- `direct-commit` (schneller Sync)
-	- `pull-request` (review-gate-konformer Sync mit automatischer PR-Erstellung)
+	- `draft-pull-request` (verbindlich fuer source-/evidence-gesteuerte
+	  Aktualisierung)
+	- `run-summary-only` (keine materialen Aenderungen oder Dry-run)
 
 Regeln:
 - CI-Fehler in Wissensartefakten blockieren bei kritischen Claims

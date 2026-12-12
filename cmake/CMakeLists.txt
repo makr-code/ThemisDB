@@ -2392,6 +2392,7 @@ set(THEMIS_CORE_SOURCES
     ../src/server/entity_api_handler.cpp
     ../src/server/tenant_entity_operation_service.cpp
     ../src/server/excerpt_entity_repository.cpp
+    ../src/server/excerpt_entity_api_handler.cpp
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp
     ../src/server/chunked_response_writer.cpp
@@ -3610,6 +3611,7 @@ if(THEMIS_ENABLE_LLM)
     # LLM core components
     list(APPEND THEMIS_CORE_SOURCES
     ../src/llm/llm_interaction_store.cpp
+    ../src/llm/lora_framework/domain_follower.cpp
     ../src/llm/prompt_manager.cpp
     ../src/llm/block_table.cpp
     ../src/llm/paged_kv_cache.cpp
@@ -5388,6 +5390,9 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/mode_spec_loader.cpp           # ThemisModePack YAML loader + validator
         ../src/llm/ai_orchestrator.cpp            # Orchestrator runtime with ToolRegistry and mode pipelines
         ../src/llm/skill_tool_adapter.cpp         # Optional Agent Skill tools
+        ../src/llm/agent_skills_host_bootstrap.cpp # Opt-in Agent Skill host configuration/lifecycle
+        ../src/llm/agent_skills_host_runtime.cpp  # Process-owned validated-mode host composition
+        ../src/llm/skill_selection_association.cpp # Host-owned pinned skill selection association
         ../src/llm/mode_spec_bootstrap.cpp        # Server bootstrap: llm.orchestrator.mode_spec_path / --mode-spec resolution
 
         # MCP ↔ Orchestrator bridge (compiled when both THEMIS_ENABLE_LLM and THEMIS_ENABLE_MCP are active)

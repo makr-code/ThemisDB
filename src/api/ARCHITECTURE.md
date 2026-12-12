@@ -31,6 +31,7 @@ Canonical_References:
   - "../../proto/themisdb.proto"
   - "../server/http_server.cpp"
   - "../main_server.cpp"
+  - "../../config/schema/themisdb.config.schema.json"
   - "../server/graphql_api_handler.cpp"
   - "../storage/rocksdb_wrapper.cpp"
   - "../transaction/transaction_manager.cpp"
@@ -65,12 +66,18 @@ Exact model backend not verifiable from final document text alone.
 **Current:** API components provide protocol parsing, mapping and policy
 surfaces to hosts; `GraphQLAQLResolver` consumes query execution and
 `ThemisDBGrpcService` consumes transaction operations, a query-engine adapter,
-and an optional vector-index adapter. `main_server` wraps its configured
-`VectorIndexManager` with the internal `VectorIndexAdapter` only after
-successful index initialization. Without a configured, initialized vector
-index, vector-only RPCs remain unavailable; hybrid search uses its sparse query
-path only when an AQL engine is wired. WebSocket handlers consume
-changefeed/auth dependencies.
+and optional vector providers. `main_server` wraps the global configured
+`VectorIndexManager` for non-scoped consumers and constructs a separate
+`initScoped()` provider for each explicit `vector_index.scoped_collections`
+entry. The gRPC service resolves only the verified tenant and authorized
+collection after policy approval; missing mappings never fall back to the
+global provider. `VectorSearch` uses this scoped provider, while
+`FilteredVectorSearch` and dense `HybridSearch` remain unavailable. Scoped
+manager configuration is not evidence that ingestion writes to those
+namespaces or that legacy data was migrated. Document resolution remains
+unavailable until it shares the verified tenant/collection boundary. Hybrid
+search uses its sparse query path only when an AQL engine is wired. WebSocket
+handlers consume changefeed/auth dependencies.
 Each host owns registration and dependency lifetime; a component or test
 fixture is not proof of a live route. Errors, authorization and callback
 shutdown remain transport-specific as described below and in
@@ -279,25 +286,27 @@ does not select it.
 `FOR var IN collection RETURN var` read. Nested/subquery, graph, CTE, mutation,
 dynamic-collection and unsupported forms are rejected before engine
 execution. `FullTextSearch` and sparse-only `HybridSearch` authorize their
-requested collection. The `IVectorIndex` adapter injected by `main_server` still searches
-an unscoped global index, so `VectorSearch`, `FilteredVectorSearch`, and dense
-hybrid return `UNIMPLEMENTED` before index access even when a policy grant
-exists. `VectorIndexManager::initScoped()` now provides a separate
-manager-bound key/cache/ANN core, but the host does not resolve or inject it for
-requests and it does not cover all writers, migration, generation recovery, or
-backup/restore. No collection isolation is inferred from post-filtering or
-document retrieval.
+requested collection. For `VectorSearch`, `main_server` initializes and
+resolves one `VectorIndexManager::initScoped()` provider per explicit
+`vector_index.scoped_collections` entry, after the exact policy grant. Missing
+mappings remain unavailable and never fall back to the global provider.
+`FilteredVectorSearch` and dense hybrid still return `UNIMPLEMENTED`.
+`fetch_docs=true` fails closed until document resolution uses the same
+verified tenant/collection identity. The host scope registry does not cover
+every writer, legacy migration, generation recovery or backup/restore. No
+collection isolation is inferred from post-filtering or document retrieval.
 The manager's TVOWN write guard only compares ownership for the same key within
 that manager; it is not caller authentication, cross-manager coordination or
 read/candidate isolation. Generic vector writes can still create an unowned
 first record.
 The direct-service suite covers explicit grants/denials, pre-provider denial,
-AQL isolation, tenant mismatch and concurrent independent grants. The
-process-level test verifies anonymous denial for all six query/search RPCs, an
-exact-grant authenticated AQL read, and denial for an ungranted resource.
-Provider-present scoped vector search, full authorized listener coverage,
-tenant data-plane isolation and TLS/mTLS remain open gates; transport
-encryption does not grant application scope or collection access. See the
+AQL isolation, tenant mismatch and concurrent independent grants. A scoped
+vector test uses two real RocksDB managers and verifies exact collection
+results, no global-provider access, and denial before resolver invocation.
+The process-level test has not yet verified config-built scope startup or
+populated production ingestion. Tenant data-plane isolation and TLS/mTLS
+remain open gates; transport encryption does not grant application scope or
+collection access. See the
 [server roadmap](../server/ROADMAP.md#in-progress) for remaining boundaries.
 
 All gRPC document mutations now use the transaction entity/index/OCC path;

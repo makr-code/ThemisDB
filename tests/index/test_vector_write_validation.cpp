@@ -663,12 +663,15 @@ TEST_F(VectorWriteValidation, ScopedManifestBindsIdentityDimensionAndMetric) {
         ASSERT_TRUE(stored.has_value());
         const std::string value(stored->begin(), stored->end());
         EXPECT_NE(value.find("themis.scoped-vector-namespace"), std::string::npos);
-        EXPECT_NE(value.find("\"schema_version\":1"), std::string::npos);
+        EXPECT_NE(value.find("\"schema_version\":2"), std::string::npos);
         EXPECT_NE(value.find("\"tenant_id\":\"tenant\""), std::string::npos);
         EXPECT_NE(value.find("\"collection\":\"collection\""), std::string::npos);
         EXPECT_NE(value.find("\"logical_index\":\"docs\""), std::string::npos);
         EXPECT_NE(value.find("\"dimension\":3"), std::string::npos);
         EXPECT_NE(value.find("\"metric\":\"L2\""), std::string::npos);
+        EXPECT_NE(value.find("\"entry_count\":0"), std::string::npos);
+        EXPECT_NE(value.find("\"content_sha256\":\""),
+                  std::string::npos);
     }
 
     themis::VectorIndexManager wrong_dimension(*db);
@@ -678,6 +681,33 @@ TEST_F(VectorWriteValidation, ScopedManifestBindsIdentityDimensionAndMetric) {
     themis::VectorIndexManager reopened(*db);
     EXPECT_TRUE(reopened.initScoped(
         scope, "docs", 3, themis::VectorIndexManager::Metric::L2).ok);
+}
+
+TEST_F(VectorWriteValidation, ScopedGenerationContractMismatchFailsClosed) {
+    index.reset();
+    const themis::VectorNamespaceIdentity scope{"tenant", "contract"};
+    themis::VectorGenerationContract original;
+    original.embedding_model_id = "model-a";
+    original.embedding_model_hash = "sha256-model-a";
+    original.embedding_dim = 3;
+    original.chunking_profile_id = "profile-a";
+    original.chunking_profile_hash = "sha256-profile-a";
+    original.index_schema_version = "2.0";
+    original.ann_backend = "hnsw";
+
+    {
+        themis::VectorIndexManager scoped(*db);
+        ASSERT_TRUE(scoped.initScoped(
+            scope, "docs", 3, themis::VectorIndexManager::Metric::L2,
+            16, 200, 64, "", original).ok);
+    }
+
+    themis::VectorGenerationContract mismatch = original;
+    mismatch.embedding_model_hash = "sha256-model-b";
+    themis::VectorIndexManager reopened(*db);
+    EXPECT_FALSE(reopened.initScoped(
+        scope, "docs", 3, themis::VectorIndexManager::Metric::L2,
+        16, 200, 64, "", mismatch).ok);
 }
 
 TEST_F(VectorWriteValidation, ScopedCommitGenerationTracksAtomicMutationBatches) {
@@ -735,6 +765,92 @@ TEST_F(VectorWriteValidation, ScopedCommitGenerationTracksAtomicMutationBatches)
     auto [search_status, results] = reopened.searchKnn({1, 0, 0}, 10);
     ASSERT_TRUE(search_status.ok) << search_status.message;
     EXPECT_TRUE(results.empty());
+}
+
+TEST_F(VectorWriteValidation, ScopedManifestTracksEntryCountAndContentDigest) {
+    index.reset();
+    const themis::VectorNamespaceIdentity scope{"tenant", "manifest"};
+    std::string manifest_key;
+    {
+        themis::VectorIndexManager scoped(*db);
+        ASSERT_TRUE(scoped.initScoped(scope, "docs", 3,
+                                      themis::VectorIndexManager::Metric::L2).ok);
+        ASSERT_TRUE(db->scanPrefixChecked(
+            "v2:vec-meta:", [&](std::string_view key, std::string_view) {
+                if (!key.ends_with(":generation")) manifest_key.assign(key);
+                return true;
+            }));
+        ASSERT_FALSE(manifest_key.empty());
+
+        ASSERT_TRUE(scoped.addBatch({
+            ownedEntity("a", {1, 0, 0}, scope.tenant_id, scope.collection),
+            ownedEntity("b", {0, 1, 0}, scope.tenant_id, scope.collection),
+        }).ok);
+
+        const auto stored = db->get(manifest_key);
+        ASSERT_TRUE(stored.has_value());
+        const auto manifest = nlohmann::json::parse(
+            std::string(stored->begin(), stored->end()),
+            nullptr,
+            false);
+        ASSERT_FALSE(manifest.is_discarded());
+        EXPECT_EQ(manifest["entry_count"].get<uint64_t>(), 2u);
+        const auto digest = manifest["content_sha256"].get<std::string>();
+        EXPECT_EQ(digest.size(), 64u);
+        EXPECT_NE(digest,
+                  "e3b0c44298fc1c149afbf4c8996fb924"
+                  "27ae41e4649b934ca495991b7852b855");
+
+        ASSERT_TRUE(scoped.removeByPk("a").ok);
+        const auto afterRemove = db->get(manifest_key);
+        ASSERT_TRUE(afterRemove.has_value());
+        const auto reduced = nlohmann::json::parse(
+            std::string(afterRemove->begin(), afterRemove->end()),
+            nullptr,
+            false);
+        ASSERT_FALSE(reduced.is_discarded());
+        EXPECT_EQ(reduced["entry_count"].get<uint64_t>(), 1u);
+        EXPECT_NE(reduced["content_sha256"].get<std::string>(), digest);
+    }
+
+    themis::VectorIndexManager reopened(*db);
+    ASSERT_TRUE(reopened.initScoped(scope, "docs", 3,
+                                    themis::VectorIndexManager::Metric::L2).ok);
+}
+
+TEST_F(VectorWriteValidation, ScopedStartupRejectsManifestDigestMismatch) {
+    index.reset();
+    const themis::VectorNamespaceIdentity scope{"tenant", "mismatch"};
+    std::string manifest_key;
+    {
+        themis::VectorIndexManager scoped(*db);
+        ASSERT_TRUE(scoped.initScoped(scope, "docs", 3,
+                                      themis::VectorIndexManager::Metric::L2).ok);
+        ASSERT_TRUE(scoped.addEntity(ownedEntity(
+            "record", {1, 0, 0}, scope.tenant_id, scope.collection)).ok);
+        ASSERT_TRUE(db->scanPrefixChecked(
+            "v2:vec-meta:", [&](std::string_view key, std::string_view) {
+                if (!key.ends_with(":generation")) manifest_key.assign(key);
+                return true;
+            }));
+    }
+    ASSERT_FALSE(manifest_key.empty());
+    const auto stored = db->get(manifest_key);
+    ASSERT_TRUE(stored.has_value());
+    auto manifest = nlohmann::json::parse(
+        std::string(stored->begin(), stored->end()), nullptr, false);
+    ASSERT_FALSE(manifest.is_discarded());
+    manifest["content_sha256"] =
+        "0000000000000000000000000000000000000000000000000000000000000000";
+    const auto corruptedManifest = manifest.dump();
+    ASSERT_TRUE(db->put(
+        manifest_key,
+        std::vector<uint8_t>(
+            corruptedManifest.begin(), corruptedManifest.end())));
+
+    themis::VectorIndexManager reopened(*db);
+    EXPECT_FALSE(reopened.initScoped(
+        scope, "docs", 3, themis::VectorIndexManager::Metric::L2).ok);
 }
 
 TEST_F(VectorWriteValidation, ScopedStartupRejectsMissingOrMalformedGeneration) {

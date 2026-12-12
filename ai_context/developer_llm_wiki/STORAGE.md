@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-01"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-11"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -71,6 +71,7 @@ Canonical_References:
   - "tests/CMakeLists.txt"
   - "tests/storage/test_wal_process_crash.cpp"
   - "tests/storage/wal_crash_worker.cpp"
+  - "tests/storage/test_rocksdb_ownership.py"
   - "tests/storage/test_streaming_ingest_retry_queue.cpp"
   - "tests/storage/test_streaming_ingest_rocksdb_failure.cpp"
   - "tests/storage/CMakeLists.txt"
@@ -95,6 +96,7 @@ Canonical_References:
   - "src/main_server.cpp"
   - "tests/test_hybrid_queries.cpp"
 source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/sharding/wal_manager.h; include/sharding/two_phase_commit_coordinator.h; include/storage/rocksdb_wrapper.h; include/storage/pitr_manager.h; include/storage/mvcc_store.h; include/storage/hlc.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/sharding/wal_manager.cpp; src/sharding/two_phase_commit_coordinator.cpp; src/sharding/API.md; src/sharding/ARCHITECTURE.md; tests/test_two_phase_commit.cpp; tests/sharding/test_two_phase_commit_participant_wal.cpp; tests/sharding/test_wal_type_domains.cpp; src/storage/pitr_manager.cpp; src/storage/mvcc_store.cpp; src/storage/hlc.cpp; src/server/ARCHITECTURE.md; src/server/ROADMAP.md; src/server/mvcc_api_handler.cpp; src/server/pitr_api_handler.cpp; include/server/pitr_api_handler.h; include/server/route_auth_policy.inc; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/test_pitr_manager.cpp; tests/CMakeLists.txt; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_store.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md; src/query/ARCHITECTURE.md; src/query/ROADMAP.md; src/query/query_engine.cpp; src/index/secondary_index.cpp; src/transaction/transaction_manager.cpp; src/server/entity_api_handler.cpp; src/server/query_api_handler.cpp; src/server/http_server.cpp; src/main_server.cpp; tests/test_hybrid_queries.cpp"
+source: "include/storage/storage_api_contract.h; include/storage/storage_engine.h; include/storage/wal_storage.h; include/sharding/wal_manager.h; include/sharding/two_phase_commit_coordinator.h; include/storage/rocksdb_wrapper.h; include/storage/pitr_manager.h; include/storage/mvcc_store.h; include/storage/hlc.h; src/storage/storage_engine.cpp; src/storage/streaming_ingest_manager.cpp; src/storage/detail/streaming_ingest_retry.h; src/storage/wal_storage.cpp; src/sharding/wal_manager.cpp; src/sharding/two_phase_commit_coordinator.cpp; src/sharding/API.md; src/sharding/ARCHITECTURE.md; tests/test_two_phase_commit.cpp; tests/sharding/test_two_phase_commit_participant_wal.cpp; tests/sharding/test_wal_type_domains.cpp; src/storage/pitr_manager.cpp; src/storage/mvcc_store.cpp; src/storage/hlc.cpp; src/server/ARCHITECTURE.md; src/server/ROADMAP.md; src/server/mvcc_api_handler.cpp; src/server/pitr_api_handler.cpp; include/server/pitr_api_handler.h; include/server/route_auth_policy.inc; tests/storage/test_storage_contract_hardening_focused.cpp; tests/storage/test_storage_engine_prod.cpp; tests/test_pitr_manager.cpp; tests/CMakeLists.txt; tests/storage/test_streaming_ingest_retry_queue.cpp; tests/storage/test_streaming_ingest_rocksdb_failure.cpp; tests/storage/test_wal_process_crash.cpp; tests/storage/test_rocksdb_ownership.py; tests/storage/wal_crash_worker.cpp; tests/test_mvcc_store.cpp; tests/test_mvcc_wal_integration.cpp; tests/storage/CMakeLists.txt; benchmarks/storage/bench_storage_release_gates.cpp; benchmarks/storage/CMakeLists.txt; src/storage/DOXYGEN.md; src/query/ARCHITECTURE.md; src/query/ROADMAP.md; src/query/query_engine.cpp; src/index/secondary_index.cpp; src/transaction/transaction_manager.cpp; src/server/entity_api_handler.cpp; src/server/query_api_handler.cpp; src/server/http_server.cpp; src/main_server.cpp; tests/test_hybrid_queries.cpp"
 source_class: "secondary"
 source_weight: 60
 Related_Milestone: "DOC-WEEKLY-2026-W49"
@@ -348,6 +350,14 @@ read-only access, and the flag does not protect mutating maintenance methods
 such as restore. Optional NVMe capability detection during construction can
 also create a temporary probe file. Callers must use a separate appropriate
 read-only interface.
+
+`open()` also holds `.themis-rocksdb.lock` for the wrapper lifetime before
+column-family enumeration or database open. The Windows Debug
+`RocksDBProcessOwnershipTests` process test verifies that another process
+cannot open the same directory, including through a local NTFS directory
+junction alias, and checks lease release after graceful close or hard
+termination. Other filesystem aliases, network/cluster filesystem semantics,
+and writers that bypass `RocksDBWrapper` remain outside this evidence.
 
 The `themis_server` composition root shares one `RocksDBWrapper` with
 `SecondaryIndexManager` and `TransactionManager`; `HttpServer` injects them

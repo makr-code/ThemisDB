@@ -76,6 +76,18 @@ public:
     bool importLoRA(const std::string&, const std::vector<uint8_t>&) override { return true; }
 };
 
+class FailedInferenceLLMPlugin : public EchoLLMPlugin {
+public:
+    InferenceResponse generate(const InferenceRequest& request) override {
+        InferenceResponse response;
+        response.request_id = request.request_id;
+        response.model_id = "echo";
+        response.success = false;
+        response.error_message = "backend unavailable";
+        return response;
+    }
+};
+
 class CaptureRagRequestLLMPlugin : public EchoLLMPlugin {
 public:
     InferenceResponse generateRAG(const RAGContext&,
@@ -888,6 +900,24 @@ TEST(AIOrchestrator_NoPluginTest, Run_AskMode_NoPlugin_ReturnsNotConfiguredError
     EXPECT_EQ(result.error.rfind("llm_not_configured", 0), 0u) << result.error;
     EXPECT_EQ(result.metadata.extra.value("generation_status", ""), "llm_not_configured");
     EXPECT_EQ(result.metadata.mode_id, "ask");
+}
+
+TEST(AIOrchestrator_AskFailureTest, FailedInferenceIsReturnedAsFailure) {
+    ValidationResult res;
+    ModePack pack = ModeSpecLoader::loadFromString(kMinimalValidYaml, &res);
+    ASSERT_TRUE(res.ok);
+
+    AIOrchestrator orch(pack);
+    orch.setLLMPlugin(std::make_shared<FailedInferenceLLMPlugin>());
+    OrchestratorContext ctx;
+    ctx.query = "What is ThemisDB?";
+    ctx.mode_id = "ask";
+
+    const OrchestratorResult result = orch.run(ctx);
+    EXPECT_FALSE(result.success);
+    EXPECT_TRUE(result.text.empty());
+    EXPECT_EQ(result.error, "backend unavailable");
+    EXPECT_EQ(result.metadata.extra.value("generation_status", ""), "failed");
 }
 
 TEST(AIOrchestrator_NoPluginTest, Run_DefaultMode_UsedWhenEmpty) {

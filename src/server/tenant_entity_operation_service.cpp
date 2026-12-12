@@ -68,6 +68,13 @@ TenantEntityOperationService::authorize(
                    std::nullopt};
         return std::nullopt;
     }
+    if (!auth_->validateCredentialRevision(
+            identity.credential_revision_handle, scope)) {
+        failure = {Failure::AuthorizationDenied,
+                   "Requester lacks a live credential for the operation",
+                   std::nullopt};
+        return std::nullopt;
+    }
     if (approver &&
         !auth_->validateCredentialRevision(
             approver->credential_revision_handle, "ai.approvals.write")) {

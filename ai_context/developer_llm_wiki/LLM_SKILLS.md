@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -68,7 +68,9 @@ The optional `registerSkillTools()` helper exposes `list_skills`, `load_skill`,
 and `read_skill_resource` through the existing `ToolRegistry`. Registration
 does not enable these tools: the active `ModeSpec` allow/deny rules still
 control calls. List entries and load output include `revision_sha256`; resource output includes
-`manifest_sha256` and `resource_sha256`. See the [package catalog](../../config/agent_skills/README.md)
+`manifest_sha256` and `resource_sha256`. Load and resource calls accept an
+optional `revision_sha256` from the list result and fail closed for malformed
+or stale selections. See the [package catalog](../../config/agent_skills/README.md)
 for the shipped skills and their purposes. They do not
 automatically invoke one another. Mutation and file-edit guidance does not
 grant execution or filesystem permission. The YAML configuration skill treats
@@ -99,6 +101,18 @@ dispatch cannot invoke such handlers. Handlers must still enforce
 resource-specific capabilities and account candidate/content usage. Existing
 handlers and RAG remain on their prior authorization paths and are not
 constrained by this context.
+
+`SkillSelectionIssuer` adds the host-owned selection-association boundary in
+`llm`. A trusted host must create the non-JSON-serializable association from
+authenticated principal/tenant and resolved mode state. It binds an opaque
+handle to canonical package root, exact name, pinned manifest revision,
+optional normalized resource path/revision, an allow policy decision and a
+steady-clock evaluation time. `revalidate()` calls the existing pinned
+`SkillRegistry` APIs and rejects root, name, manifest, or resource mismatches.
+This block performs no tool dispatch, package execution, database access, or
+production host activation; selection handles and identity must never be
+accepted from tool JSON or model output. Public list/load/resource result JSON
+is unchanged.
 
 ## Excerpt contract and proposed integration
 
@@ -163,9 +177,20 @@ directory, which contains these packages. Package presence does not make them
 discoverable or activate tools. A host must configure
 `SkillRegistryOptions::roots` to the deployed `agent_skills` directory (or
 another trusted root), call `refresh()`, handle failures, and explicitly
-register and allow any skill tools it intends to expose. Custom deployments
-that omit the runtime config payload must copy the packages to their chosen
-trusted root.
+register and allow any skill tools it intends to expose.
+
+The `llm.agent_skills` bootstrap helper is disabled by default, requires an
+explicit canonical root, performs the initial refresh before reporting
+readiness, supports an explicit required or optional startup policy, and
+serializes later host refresh calls. A host-supplied platform packaged root is
+selected only by explicit opt-in; there is no fallback scan or watcher.
+`AgentSkillsHostRuntime` composes the catalog with a successfully loaded and
+validated mode spec, retains the base `AIOrchestrator` and
+`SkillSelectionIssuer`, and is activated by `main_server` before listeners.
+Required failures block startup; optional failures remain unavailable. It does
+not attach tools to network MCP or HTTP and does not authorize execution.
+Custom deployments that omit the runtime config payload must copy the packages
+to their chosen trusted root.
 
 With the current CMake Linux package prefix `/usr`, the primary installed
 directory is `/usr/etc/themisdb/agent_skills`; a compatibility copy is also
@@ -243,9 +268,11 @@ limitations.
 On 2026-12-11, `AgentSkillsRegistryBenchmarkSmoke` passed in a fresh WSL2
 Release build. For 1,000 packages and 85,780 manifest bytes, 20 one-iteration
 repetitions reported nearest-rank p95 of 51.377 ms for refresh, 1.107 ms for
-list and 88.318 us for one selected load. This is local benchmark evidence on
-the F: Windows-mounted filesystem, not an approved release-CI storage profile
-or a qualified latency gate.
+list and 88.318 us for one selected load. After handle-bound no-follow opens
+were implemented, the same profile measured 69.085 ms refresh p95, 1.190 ms
+list p95 and 88.586 us load p95. This is local benchmark evidence on the F:
+Windows-mounted filesystem, not an approved release-CI storage profile or a
+qualified latency gate.
 On the active Windows/MSVC Debug build
 `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-e2e`, direct CTest
 execution passed `registry_AgentSkillsFocusedTests` in 12.89 seconds on
@@ -274,7 +301,7 @@ package-directory removal/recovery fixture. Load and resource reads returned
 NOT_FOUND while the package directory was absent and retained list metadata
 stayed visible; recreating the package and refreshing restored load and
 resource operations. This strengthens snapshot-lifetime coverage but does not
-establish an atomic replacement or untrusted-writer strategy.
+establish a multi-file package transaction or untrusted-source admission policy.
 The optional tool adapter now rejects extra JSON fields in
 `list_skills`, `load_skill`, and `read_skill_resource` at runtime with
 `ERR_TOOL_INVALID_INPUT`, matching the schemas' `additionalProperties: false`.
@@ -302,10 +329,18 @@ qualification.
 
 `SKILL-OPEN-01` is implemented: POSIX uses a full `openat`/`O_NOFOLLOW` chain,
 Windows rejects reparse components and validates each opened handle against
-the expected final path, and the cross-platform registry suites pass. The
-remaining human approval gate is `SKILL-HOST-01`: a concrete serving host,
-lifecycle, policy and selected-identity handoff, with a test showing that skill
-loading itself neither executes nor publishes an operation.
+the expected final path, and the cross-platform registry suites pass.
+
+On 2026-12-12, `main_server` activation was narrowed to a process-owned
+runtime. It performs initial refresh plus mode-spec validation before listener
+readiness, retains catalog/orchestrator/issuer lifetime, and exposes no HTTP or
+network MCP Agent Skills routes. A trusted C++ selection activation creates a
+separate selection-bound orchestrator from that validated mode pack and
+atomically registers only metadata, instruction, and package-relative resource
+reads. Tool JSON cannot carry principal, tenant, package, root or revision
+identity. This does not close `SKILL-HOST-01`: a safe authenticated transport
+must still provide host-owned selection state, and separately authorized
+actions, focused build evidence and human acceptance remain open.
 
 ## Canonical sources
 

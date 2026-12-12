@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-11
+Datum: 2026-12-12
 Status: Active
 
 ## Linux packaged runtime prerequisites
@@ -695,7 +695,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `a80b0c26965ce5e9`
+- Hash: `ec460ca90b766acf`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
@@ -913,6 +913,11 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Hash: `11e52c2b47b31d1c`
 - Titel: (binary or unreadable)
 
+## .github/workflows/maintenance-source-audit.yml
+- Kategorie: build_test_ci
+- Hash: `359a029da40e2074`
+- Titel: (binary or unreadable)
+
 ## .github/workflows/maintenance-workflow-guardrails-observe.yml
 - Kategorie: build_test_ci
 - Hash: `583f638ec15bf4a5`
@@ -991,9 +996,4 @@ wiring is not a substitute for a green workflow run on the target commit.
 ## .github/workflows/release-promote.yml
 - Kategorie: build_test_ci
 - Hash: `73f6461397803be4`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-rollback.yml
-- Kategorie: build_test_ci
-- Hash: `fa6423b3a69ad992`
 - Titel: (binary or unreadable)

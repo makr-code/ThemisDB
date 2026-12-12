@@ -154,9 +154,12 @@ public:
     virtual std::size_t vectorCount() const = 0;
 
     /**
-     * @brief Retrieve a stored vector record by chunk_id.
-     *
-     * Returns nullptr when not found.
+     * @brief Retrieve a vector record accepted by this writer.
+     * @param chunk_id Exact logical primary key used for the vector record.
+     * @return Borrowed record, or nullptr when no record is available.
+     * @note Persistent writers may return a committed vector after its separate
+     *       source-row write failed; this lookup does not prove complete
+     *       source materialization.
      */
     virtual const VectorRecord* findByChunkId(const std::string& chunk_id) const = 0;
 };
@@ -446,8 +449,11 @@ public:
      * @param dimension Positive embedding dimension.
      * @param vector_field Indexed entity field containing the embedding.
      * @throws std::invalid_argument for null indexes, an empty namespace, or zero dimension.
-     * @note Writes the source row before the vector entity. A vector write failure can
-     *       leave an unreferenced source row, but retrieval never returns it without a vector.
+     * @note Writes the vector entity before its source row so an ownership-guard
+     *       rejection cannot replace an existing source record. A source-row
+     *       failure is returned after the vector has committed; the operations
+     *       are not atomic. RAG materialization rejects missing or mismatched
+     *       source rows, but other vector consumers do not inherit that check.
      */
     VectorIndexSinkAdapter(std::shared_ptr<themis::VectorIndexManager> vector_index,
                            std::shared_ptr<themis::SecondaryIndexManager> source_index,
@@ -471,6 +477,13 @@ public:
     /// @return Number of vectors represented by the manager.
     /// @throws std::runtime_error if its cache is inconsistent.
     std::size_t vectorCount() const override;
+    /**
+     * @brief Return a vector committed by this adapter.
+     * @param chunk_id Exact logical primary key.
+     * @return Borrowed record, or nullptr if this adapter has not persisted it.
+     * @note The record remains visible if the later source-row write fails;
+     *       inspect writeVectors()'s result to determine source materialization.
+     */
     const VectorRecord* findByChunkId(const std::string& chunk_id) const override;
 
 private:

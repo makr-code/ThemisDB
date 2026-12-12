@@ -17,6 +17,7 @@
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
+#include "index/detail/vector_ownership_schema.h"
 #include "transaction/transaction_manager.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
@@ -51,8 +52,12 @@ protected:
         vector_index_ = std::make_shared<themis::VectorIndexManager>(*storage_);
         tx_manager_ = std::make_shared<themis::TransactionManager>(*storage_, *secondary_index_, *graph_index_, *vector_index_);
 
-        // Initialize vector index
-        auto st = vector_index_->init("test_docs", 3, themis::VectorIndexManager::Metric::COSINE, 16, 200, 64);
+        // Initialize the server fixture as the exact scoped namespace used by
+        // HTTP vector mutation handlers.
+        const themis::VectorNamespaceIdentity scope{"test-tenant", "test_docs"};
+        auto st = vector_index_->initScoped(
+            scope, "test_docs", 3,
+            themis::VectorIndexManager::Metric::COSINE, 16, 200, 64);
         ASSERT_TRUE(st.ok) << st.message;
 
         // Start HTTP server
@@ -61,8 +66,49 @@ protected:
         scfg.host = "127.0.0.1";
         scfg.port = port_;
         scfg.num_threads = 2;
+        scfg.entity_tenant_id = "test-tenant";
 
         server_ = std::make_unique<themis::server::HttpServer>(scfg, storage_, secondary_index_, graph_index_, vector_index_, tx_manager_);
+        auto auth = server_->getAuthMiddleware();
+        ASSERT_NE(auth, nullptr);
+        auth->addToken({"test-vector-token", "tester", "test-tenant",
+                        {"data:read", "data:write"}});
+        auto* policy = server_->getPolicyEngine();
+        ASSERT_NE(policy, nullptr);
+        themis::PolicyEngine::Policy read_policy;
+        read_policy.id = "test-vector-read";
+        read_policy.subjects.insert("tester");
+        read_policy.actions.insert("read");
+        const auto read_resource =
+            themis::PolicyEngine::canonicalTenantCollectionResource(
+                "test-tenant", "test_docs");
+        ASSERT_TRUE(read_resource);
+        read_policy.resources.push_back(*read_resource);
+        read_policy.effect_allow = true;
+        themis::PolicyEngine::Policy write_policy = read_policy;
+        write_policy.id = "test-vector-write";
+        write_policy.actions.clear();
+        write_policy.actions.insert("write");
+        themis::PolicyEngine::Policy delete_policy = read_policy;
+        delete_policy.id = "test-vector-delete";
+        delete_policy.actions.clear();
+        delete_policy.actions.insert("delete");
+        policy->setPolicies({read_policy, write_policy, delete_policy});
+        server_->setScopedVectorWriterResolver(
+            [index = vector_index_](
+                std::string_view tenant,
+                std::string_view collection,
+                std::string_view logical_index)
+                -> std::optional<themis::server::ScopedVectorWriterBinding> {
+                if (tenant != "test-tenant" ||
+                    collection != "test_docs" ||
+                    (!logical_index.empty() &&
+                     logical_index != "test_docs")) {
+                    return std::nullopt;
+                }
+                return themis::server::ScopedVectorWriterBinding{
+                    "test-tenant", "test_docs", "test_docs", index};
+            });
         server_->start();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
@@ -103,16 +149,31 @@ protected:
         themis::BaseEntity e1("doc1");
         e1.setField("vec", std::vector<float>{1.0f, 0.0f, 0.0f});
         e1.setField("content", "first document");
+        themis::index::detail::VectorOwnership owner1{
+            "test-tenant", "test_docs", "doc1"};
+        if (const auto encoded = themis::index::detail::encodeVectorOwnership(owner1)) {
+            e1.setField("vector_ownership", *encoded);
+        }
         ASSERT_TRUE(vector_index_->addEntity(e1, "vec").ok);
 
         themis::BaseEntity e2("doc2");
         e2.setField("vec", std::vector<float>{0.0f, 1.0f, 0.0f});
         e2.setField("content", "second document");
+        themis::index::detail::VectorOwnership owner2{
+            "test-tenant", "test_docs", "doc2"};
+        if (const auto encoded = themis::index::detail::encodeVectorOwnership(owner2)) {
+            e2.setField("vector_ownership", *encoded);
+        }
         ASSERT_TRUE(vector_index_->addEntity(e2, "vec").ok);
 
         themis::BaseEntity e3("doc3");
         e3.setField("vec", std::vector<float>{0.0f, 0.0f, 1.0f});
         e3.setField("content", "third document");
+        themis::index::detail::VectorOwnership owner3{
+            "test-tenant", "test_docs", "doc3"};
+        if (const auto encoded = themis::index::detail::encodeVectorOwnership(owner3)) {
+            e3.setField("vector_ownership", *encoded);
+        }
         ASSERT_TRUE(vector_index_->addEntity(e3, "vec").ok);
     }
 
@@ -138,8 +199,14 @@ protected:
 
         http::request<http::string_body> req{http::verb::post, target, 11};
         req.set(http::field::host, "127.0.0.1");
+        req.set(http::field::authorization, "Bearer test-vector-token");
         req.set(http::field::content_type, "application/json");
-        req.body() = body.dump();
+        json request_body = body;
+        if (target == "/vector/batch_insert" ||
+            target == "/vector/by-filter") {
+            request_body["collection"] = "test_docs";
+        }
+        req.body() = request_body.dump();
         req.prepare_payload();
 
         http::write(stream, req);
@@ -168,6 +235,7 @@ protected:
 
         http::request<http::string_body> req{http::verb::get, target, 11};
         req.set(http::field::host, "127.0.0.1");
+        req.set(http::field::authorization, "Bearer test-vector-token");
 
         http::write(stream, req);
 
@@ -191,6 +259,7 @@ protected:
 
         http::request<http::string_body> req{http::verb::put, target, 11};
         req.set(http::field::host, "127.0.0.1");
+        req.set(http::field::authorization, "Bearer test-vector-token");
         req.set(http::field::content_type, "application/json");
         req.body() = body.dump();
         req.prepare_payload();
@@ -217,8 +286,11 @@ protected:
 
         http::request<http::string_body> req{http::verb::delete_, target, 11};
         req.set(http::field::host, "127.0.0.1");
+        req.set(http::field::authorization, "Bearer test-vector-token");
         req.set(http::field::content_type, "application/json");
-        req.body() = body.dump();
+        json request_body = body;
+        request_body["collection"] = "test_docs";
+        req.body() = request_body.dump();
         req.prepare_payload();
 
         http::write(stream, req);
@@ -646,6 +718,26 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_IdentityPreflightPrecedesAutoInit) {
     EXPECT_FALSE(storage_->get(themis::KeySchema::makeVectorKey("vectors", "first")).has_value());
 }
 
+TEST_F(HttpVectorApiTest, VectorBatchInsertFailsClosedWithoutScopedWriterResolver) {
+    auto uninitialized = std::make_shared<themis::VectorIndexManager>(*storage_);
+    themis::server::VectorApiHandler handler(storage_, uninitialized, nullptr);
+    http::request<http::string_body> req{
+        http::verb::post, "/vector/batch_insert", 11};
+    req.body() = json{
+        {"collection", "docs"},
+        {"items", json::array({
+            json{{"pk", "fail-closed"}, {"vector", {1.0, 0.0, 0.0}}}
+        })}
+    }.dump();
+    req.prepare_payload();
+
+    const auto response = handler.handleBatchInsert(req);
+    EXPECT_EQ(response.result(), http::status::service_unavailable)
+        << response.body();
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeVectorKey("vectors", "fail-closed")).has_value());
+}
+
 TEST_F(HttpVectorApiTest, VectorSearch_RespectsKParameter) {
     // Search with k=1
     json request = {
@@ -1040,6 +1132,7 @@ TEST_F(HttpVectorApiTest, IncrementalReindex_InvalidJson_ReturnsBadRequest) {
 
     http::request<http::string_body> req(http::verb::post, "/vector/index/incremental-reindex", 11);
     req.set(http::field::host, "127.0.0.1");
+    req.set(http::field::authorization, "Bearer test-vector-token");
     req.set(http::field::content_type, "application/json");
     req.body() = "{ this is not valid json }";
     req.prepare_payload();

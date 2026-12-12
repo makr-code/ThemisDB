@@ -11,6 +11,8 @@
 
 #pragma once
 #include "server/auth_middleware.h"
+#include "server/policy_engine.h"
+#include "server/scoped_vector_writer_registry.h"
 #include "query/request_context.h"
 
 #include <memory>
@@ -48,6 +50,17 @@ public:
         std::shared_ptr<FieldEncryption> field_encryption = nullptr,
         std::shared_ptr<KeyProvider> key_provider = nullptr
     );
+
+    /**
+     * @brief Configure host-owned scoped writer resolution and exact policy authority.
+     * @param resolver Exact server-owned namespace resolver.
+     * @param policy_engine Borrowed exact tenant/collection policy engine.
+     * @param entity_tenant_id Server-configured tenant namespace.
+     */
+    void setScopedVectorWriterContext(
+        ScopedVectorWriterResolver resolver,
+        PolicyEngine* policy_engine,
+        std::string entity_tenant_id);
 
     /**
      * @brief Search nearest neighbors, optionally using cursor pagination.
@@ -153,6 +166,9 @@ private:
     std::shared_ptr<::themis::AuthMiddleware> auth_;
     std::shared_ptr<FieldEncryption> field_encryption_;
     std::shared_ptr<KeyProvider> key_provider_;
+    ScopedVectorWriterResolver scoped_vector_writer_resolver_;
+    PolicyEngine* policy_engine_{nullptr};
+    std::string entity_tenant_id_;
 
     // Helper methods
     /**

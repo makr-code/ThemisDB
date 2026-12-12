@@ -58,21 +58,32 @@ authoritative tenant and explicit target collection. RAG, content-toolbox, and
 the persistent adapter rejects missing or invalid context before source or
 vector writes. It encodes the existing TVOWN v1 tuple with the actual
 `BaseEntity` primary key and stores it in the `vector_ownership` field of the
-same entity blob as the embedding. This guarantees atomic value-level
-persistence for this adapter path, not collection-bounded ANN search.
-The ownership value does not namespace the storage key: the adapter uses its
-configured vector-index object name plus `VectorRecord::chunk_id`. Reusing that
-same object name and chunk ID for another tenant or collection can replace the
-existing vector entity and source row. Do not share one vector namespace across
-owner contexts until scoped keying and restart/recovery behavior are provided.
+same entity blob as the embedding. This guarantees atomic value-level persistence for this adapter path, not by
+itself collection-bounded ANN search. When supplied a `VectorIndexManager`
+initialized with `initScoped()` for the same tenant and collection, the
+manager writes to its versioned namespace and validates the TVOWN tuple during
+startup/rebuild. The adapter does not choose or authenticate that scope; the
+host must select the matching manager and supply trusted context. With an
+unscoped manager, the adapter continues to use its configured vector-index
+object name plus `VectorRecord::chunk_id`; TVOWN does not namespace that key,
+so reusing it across owner contexts can replace the existing vector entity and
+source row.
 
-Each vector write first upserts its non-empty chunk text and source-file SHA-256
-under the exact `VectorRecord::chunk_id` in `ingestion_sources`, then writes the
-vector entity with a typed reference to that row. A source write failure aborts
-the batch at that record; a later vector write failure may leave an unreferenced
-source row. Retrieval rejects missing or source-identity-mismatched rows. This
-requires the adapter to use the shared secondary index manager and pass the
-operation context on every vector write.
+For each record, the adapter writes the vector entity first and then upserts
+its non-empty chunk text and source-file SHA-256 under the exact
+`VectorRecord::chunk_id` in `ingestion_sources`. This ordering lets the vector
+manager's persisted ownership guard reject a cross-owner update before it can
+replace the existing source row. If the vector write fails, the source row is
+unchanged. If the subsequent source write fails, the vector is already
+committed and the adapter returns an error; these writes are not atomic.
+`RAGProvider` rejects vector chunks whose exact source row is missing or whose
+`source_file_id` does not match the vector's source reference. Other vector
+consumers do not inherit that check, so callers must treat the error as partial
+publication and reconcile it. The adapter's `vectorCount()` and
+`findByChunkId()` reflect the vector already committed in this partial case;
+they do not imply that source text was materialized. This requires the adapter
+to use the shared secondary index manager and pass the operation context on
+every vector write.
 
 For filesystem sources, the manager can be explicitly configured with
 `configureFilesystemWorkflowPublication(engine, sinks, context)`. It passes
@@ -96,6 +107,11 @@ it must not be interpreted as persisted data. Other connector types are not
 wired to this publication API in this bounded slice. The vector adapter itself
 does not read owner values from `VectorRecord::metadata`, `chunk_id`, or the
 vector index name.
+`test_ingestion_filesystem_workflow_publication` verifies that the bounded
+filesystem workflow can use a `VectorIndexSinkAdapter` backed by a matching
+`initScoped()` manager, then recover and search its vector after reopening the
+manager. This does not establish automatic `main_server` routing or scoped
+publication for other connectors.
 
 ## Inputs, outputs, and defaults
 

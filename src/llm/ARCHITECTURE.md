@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-12"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -41,6 +41,22 @@ Exact model backend not verifiable from final document text alone.
 `src/llm/` owns model-backed inference runtime surfaces: embedded and asynchronous requests, model/backend selection, prompt policy, streaming response helpers, model/adapter lifecycle, and inference resource support. The module does not own client protocol endpoints, search ranking, or durable database storage.
 
 ## Provider / consumer boundary
+
+- **Agent Skills host lifecycle:** the optional
+  `AgentSkillsHost` in `agent_skills_host_bootstrap.{h,cpp}` is the config and
+  readiness boundary for `llm.agent_skills`. It owns one registry, performs the
+  initial refresh before readiness, and serializes explicit refresh calls.
+  Configuration remains disabled by default. An enabled host needs one
+  canonical root; the platform packaged root is not selected unless the host
+  explicitly opts in and supplies it. There is no watcher, timer, or fallback
+  root. `main_server` wires the host into `HttpServer` before listener startup.
+  The current POST route pins one selected manifest revision and registers
+  exactly three read-only skill tools on a request-local orchestrator.
+  Principal/tenant and selected package identity remain host-owned; tool
+  arguments cannot select another package. The `admin` identity retains the
+  existing HTTP policy bypass. Dispatch is one tool call only, with no database,
+  retrieval, effect, or network MCP access. Multi-step orchestration and
+  separately authorized delegated actions remain open host work.
 
 - **Provides:** [`ILLMPlugin`](../../include/llm/llm_plugin_interface.h) and
   [`LLMPluginManager`](llm_plugin_manager.cpp) expose typed inference; the
@@ -293,8 +309,10 @@ SHA-256. `list()` returns metadata including that digest, while `load()` and
 requests and reject a changed manifest. Resource digests identify the bytes
 read, not an atomic package revision. `registerSkillTools()` optionally
 adds `list_skills`, `load_skill`, and `read_skill_resource` to an existing
-`ToolRegistry`; list entries include the manifest digest, and the active
-`ModeSpec` allow/deny lists remain authoritative.
+`ToolRegistry`; list entries include the manifest digest. Load/resource calls
+may supply that digest as an optional revision pin and reject malformed or
+stale selections. The active `ModeSpec` allow/deny lists remain authoritative;
+the pin is manifest identity, not an atomic multi-file package revision.
 
 Skill text and resources are untrusted instructions, never permissions. The
 registry rejects malformed or duplicate package metadata, symlinks, path

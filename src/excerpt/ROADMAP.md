@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-02"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,12 +27,13 @@ internal server adapter now persists a base and exactly one matching profile
 in one JSON aggregate row using `TransactionManager` OCC. It provides
 tenant-scoped create/read/replace, logical-revision checks, durable idempotency
 outcomes and the existing exact-grant/commit-fence service. It is not part of
-the standalone library and is not wired to a production ingress. The adapter
-does not provide source admission/current-rights, publication or runtime Wiki
-migration. Root release status remains governed
+the standalone library. A dedicated `ExcerptEntityApiHandler` is registered
+with `HttpServer`; this establishes a server ingress, not production deployment
+or read-disclosure readiness. Source admission/current rights, publication and
+runtime Wiki migration remain unimplemented. Root release status remains governed
 by [`ROADMAP.md`](../../ROADMAP.md); this module roadmap tracks Excerpt work.
 The user directed a hard `llm_wiki` cutover to Excerpt on 2026-12-02. That direction does not mean the
-runtime migration, production ingress wiring, source rights or data conversion
+runtime migration, production deployment/hardening, source rights or data conversion
 has been implemented or verified.
 The user accepted G1/G2 on 2026-12-11, authorizing implementation against the
 documented first-slice direction. External deployments remain unverified; this
@@ -64,8 +65,12 @@ cutover evidence complete.
   resolution and fail-closed behavior for missing, ambiguous, revoked, unknown
   and duplicate rights. `admitSourceUse()` additionally requires an active
   binding, exact source/revision identity, matching rights reference and
-  Granted rights. It is not a source-specific or authoritative rights
-  provider. This working topology was selected
+  Granted rights. `CompositeSourceRevisionProvider` routes one exact source ID
+  to at most one borrowed provider and rejects unknown or duplicate
+  registrations. `WikipediaSourceRevisionProvider` resolves exact Wikipedia
+  revision text/digest/origin from an imported snapshot but deliberately
+  returns Unknown rights and never grants source use. It is not an
+  authoritative external rights or revocation provider. This working topology was selected
   under the user's request to choose pragmatic defaults when unavailable; it
   does not name or verify any deployed provider. `SourceConfig`,
   `WikipediaRevisionRecord` and generic `IAuthorizationPolicy` do not
@@ -102,15 +107,32 @@ cutover evidence complete.
   lowercase hexadecimal entity-ID bytes; reads and writes require explicit
   `TenantEntityOperationService` grants, with the existing credential,
   tenant-directory and policy fences held through transaction completion.
-  The adapter is callable only from trusted server code; no route or production
-  host attachment is registered. It does not enforce source rights or host
-  read disclosure after returning data. `IStorageEngine` still has no atomic
+  A dedicated `ExcerptEntityApiHandler` now exposes create/read/replace/resolve
+  routes under `/api/v1/excerpt/entities*` and is registered in `HttpServer`;
+  focused direct HTTP-handler tests and one live listener Create/Read process
+  probe passed on 2026-12-11. The test-certificate TLS loopback probe is
+  registered in the API-integration CTest filter, but remains unexecuted.
+  `ctest -N -V` confirms registration, not runtime behavior. The API-integration
+  target fails to link in the sharding-enabled profile without content/LLM
+  because `HttpServer` has unresolved content symbols; enabling content/LLM
+  exposes duplicate `llm_aql_handler.cpp` definitions across module libraries.
+  These module-link failures were not changed here. The focused real-RocksDB CTest
+  `test_excerpt_entity_repository_server_FocusedTests` passed 1/1 on
+  2026-12-12 in an isolated Windows Debug modular build with gRPC, content and
+  LLM modules disabled and Sharding enabled. This proves repository/handler
+  behavior and the earlier non-TLS listener path; TLS runtime behavior,
+  production PKI/mTLS, source-rights enforcement, and host authorization for
+  evidence and read disclosure remain unverified.
+  `IStorageEngine` still has no atomic
   compare-and-write operation; this concrete slice intentionally uses the
-  existing RocksDB-backed `TransactionManager` path only. The focused
-  real-RocksDB CTest `test_excerpt_entity_repository_server_FocusedTests`
-  passed in Windows Debug on 2026-12-11. Broader race, revocation and recovery
-  evidence remains required. (Target: integration gate G2)
-- [ ] Complete production ingress wiring, read-disclosure fencing, recovery
+  existing RocksDB-backed `TransactionManager` path only. New regressions
+  verify cross-tenant storage and idempotency isolation for the same entity ID
+  and key when both tenants have exact grants. Concurrent identical-payload
+  and different-payload same-key tests passed 20/20 direct repetitions.
+  Source-rights, read-disclosure, rollback fault-injection and broader recovery
+  evidence remains required.
+  (Target: integration gate G2)
+- [ ] Complete production deployment/hardening, read-disclosure fencing, recovery
   and cleanup policy, source-rights separation, tenant-isolation/race/revocation
   evidence, and data migration before claiming complete EXC-E03/G2.
   Caller-supplied entity/context DTOs must never be treated as authority.
@@ -155,8 +177,8 @@ cutover evidence complete.
   behavior before enabling source admission or mutation operations.
 - [~] Implement and test the bounded RocksDB/TransactionManager adapter and
   exact tenant/entity read/write policy mapping described in the canonical
-  data specification. A backend-neutral abstraction, production route,
-  disclosure boundary and source-rights contract remain open.
+  data specification. A backend-neutral abstraction, production deployment
+  profile, disclosure boundary and source-rights contract remain open.
 
 ### Phase 2 — Core Implementation
 
@@ -169,7 +191,7 @@ cutover evidence complete.
 - [x] Implement the internal server persistence adapter for one base/profile
   aggregate row, OCC create/replace, coherent read, exact server grants/fences
   and durable idempotency outcomes. It is not standalone-library code or
-  production ingress wiring.
+  production deployment/read-disclosure enforcement.
 
 ### Phase 3 — Error Handling & Edge Cases
 
@@ -187,9 +209,12 @@ cutover evidence complete.
   Release standalone builds on 2026-12-11.
 - [~] Add live persistent-store, restart and retry tests for the adapter using
   real `TransactionManager`/RocksDB fixtures. Restart/retry, policy revocation,
-  cross-tenant read/mutation/status denial, and two concurrent replacements
-  with the same logical expected revisions are
-  covered on 2026-12-11; the parallel replacement case passed 20/20 direct
+  live requester-credential revocation, tenant-directory disable/re-enable,
+  cross-tenant read/mutation/status denial,
+  cross-tenant isolation with valid exact grants for the same entity ID and
+  idempotency key, and concurrent identical/different-payload same-key creates
+  are covered on 2026-12-12. Both same-key race tests passed 20/20 direct
+  repetitions. The earlier parallel replacement case passed 20/20 direct
   repetitions after the focused Windows Debug target was rebuilt with GTest-only
   linkage. Durable terminal-state replay now covers committed, no-commit,
   unresolved/pending and corrupt operation records in a real-RocksDB fixture.
@@ -234,8 +259,9 @@ cutover evidence complete.
 
 Snapshot checks cannot authenticate or authorize their caller and trust only
 the bounded values passed to them. Source existence, admission, rights,
-fidelity, freshness and atomic publication are unverified. No deployed Wiki migration, production serving host attachment, RAG path or
-skill executor is part of this module slice. The internal adapter uses the
+fidelity, freshness and atomic publication are unverified. No deployed Wiki
+migration, production deployment/read-disclosure fence, RAG path or skill
+executor is part of this module slice. The internal adapter uses the
 RocksDB-backed TransactionManager and is backend-specific; other storage
 engines, host disclosure fencing, source-rights currentness, lifecycle and
 operational recovery remain unsupported.

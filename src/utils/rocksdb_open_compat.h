@@ -65,6 +65,43 @@ rocksdb::Status openDbWithColumnFamiliesCompat(
     }
 }
 
+/**
+ * @brief Opens a database read-only with the requested column families.
+ * @tparam DBType RocksDB database implementation supporting the read-only API.
+ * @param options Database options; must configure a read-only-compatible open.
+ * @param db_path Existing database directory.
+ * @param cf_descs Descriptors for every existing column family.
+ * @param cf_handles Receives borrowed column-family handles owned by the database.
+ * @param out_db Receives the database pointer on success; ownership transfers to the caller.
+ * @return RocksDB status; on failure, no database ownership is transferred.
+ * @note Adapts RocksDB releases whose read-only overload returns through either a
+ *       unique_ptr or a raw pointer without exposing that ABI difference to callers.
+ */
+template <typename DBType = rocksdb::DB>
+[[nodiscard]] rocksdb::Status openForReadOnlyWithColumnFamiliesCompat(
+    const rocksdb::DBOptions& options,
+    const std::string& db_path,
+    const std::vector<rocksdb::ColumnFamilyDescriptor>& cf_descs,
+    std::vector<rocksdb::ColumnFamilyHandle*>* cf_handles,
+    DBType** out_db) {
+    *out_db = nullptr;
+    if constexpr (requires(std::unique_ptr<DBType>* db_uptr) {
+                      DBType::OpenForReadOnly(
+                          options, db_path, cf_descs, cf_handles, db_uptr);
+                  }) {
+        std::unique_ptr<DBType> db_uptr;
+        rocksdb::Status status = DBType::OpenForReadOnly(
+            options, db_path, cf_descs, cf_handles, &db_uptr);
+        if (status.ok()) {
+            *out_db = db_uptr.release();
+        }
+        return status;
+    } else {
+        return DBType::OpenForReadOnly(
+            options, db_path, cf_descs, cf_handles, out_db);
+    }
+}
+
 template <typename DBType = rocksdb::DB>
 rocksdb::Status openDbForReadOnlyCompat(
     const rocksdb::Options& options,

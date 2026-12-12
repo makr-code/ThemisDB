@@ -1086,6 +1086,23 @@ InferenceRequest AIOrchestrator::buildRequest(const OrchestratorContext& ctx,
         req.grammar_type = mode.output.grammar;
     }
 
+    if (mode.mode_id == ModeId::Agentic) {
+        auto tool_names = impl_->tool_registry.listTools();
+        std::sort(tool_names.begin(), tool_names.end());
+        for (const auto& tool_name : tool_names) {
+            if (!impl_->tool_registry.isAllowed(tool_name, mode)) {
+                continue;
+            }
+            const auto spec = impl_->tool_registry.getSpec(tool_name);
+            if (!spec) {
+                continue;
+            }
+            req.tools.push_back(
+                ToolDefinition{spec->name, spec->description,
+                               spec->args_schema});
+        }
+    }
+
     return req;
 }
 
@@ -1162,6 +1179,19 @@ OrchestratorResult AIOrchestrator::runAsk(const OrchestratorContext& ctx,
     auto t_llm = std::chrono::steady_clock::now();
     InferenceResponse resp = impl_->plugin->managedGenerate(req);
     auto t_llm_end = std::chrono::steady_clock::now();
+
+    if (!resp.success) {
+        result.success = false;
+        result.error = resp.error_message.empty()
+            ? "llm_generation_failed"
+            : resp.error_message;
+        result.metadata.extra["generation_status"] = "failed";
+        result.metadata.latency.llm_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                t_llm_end - t_llm).count();
+        result.metadata.latency.total_ms = result.metadata.latency.llm_ms;
+        return result;
+    }
 
     result.success                    = true;
     result.text                       = resp.text;

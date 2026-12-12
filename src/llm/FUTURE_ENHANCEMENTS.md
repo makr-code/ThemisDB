@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-02-21"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -237,10 +237,15 @@ metadata-only discovery, explicit instruction/resource loading, and opt-in
 evidence and any future persistence, embedding-based selection, package
 signing, or script-execution designs. Skills complement `ModePack`/`ModeSpec`
 and do not replace mode selection, tool authorization, or database execution.
-Opt-in guidance packages are under `config/agent_skills/`; they remain inert.
+Opt-in guidance packages are under `config/agent_skills/`; package presence
+alone remains inert.
 The `asset-impact-analysis` package can be paired with a separately registered,
 host-authorized graph and time-series executor. This plan is not a release
-commitment.
+commitment. An optional HTTP host is wired through `main_server` and
+`HttpServer`; it requires explicit selection and a pinned revision, and exposes
+only host-bound list/load/resource tools for that selected package. It does not
+provide database/retrieval access, MCP dispatch, multi-step orchestration, or
+effects. Separately admitted delegated actions remain future host work.
 
 ### Module boundary
 
@@ -303,6 +308,8 @@ readers observe either the previous or new snapshot, never a partial scan.
 Integrate these operations as opt-in built-in tools (for example
 `list_skills`, `load_skill`, and `read_skill_resource`) only when registered by
 the caller. Each tool must remain subject to the active mode allowlist.
+Load/resource callers may pin the `revision_sha256` returned by list; malformed
+or stale selections fail without success-shaped content.
 
 The additive `SkillDelegationContext` primitive carries an exact
 action/resource allowlist, fixed principal and tenant, monotonic expiry, and

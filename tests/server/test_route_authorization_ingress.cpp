@@ -6,13 +6,18 @@
 #include "index/graph_index.h"
 #include "index/vector_index.h"
 #include "transaction/transaction_manager.h"
-
 #include <gtest/gtest.h>
 #include <openssl/evp.h>
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <cstdlib>
+#include <fstream>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace themis::server {
 struct ServerAuthorizationTestAccess {
@@ -33,6 +38,10 @@ struct ServerAuthorizationTestAccess {
         return server.requireHttp2StreamAccess(request);
     }
     static auto& policies(HttpServer& server) { return server.policy_engine_; }
+    static auto route(HttpServer& server,
+                      const http::request<http::string_body>& request) {
+        return server.routeRequest(request);
+    }
 };
 } // namespace themis::server
 
@@ -281,4 +290,21 @@ TEST_F(RouteAuthorizationIngress, MaintenanceRequiresOwnedExplicitPolicyIncludin
     ASSERT_TRUE(unavailable);
     EXPECT_EQ(unavailable->result(), http::status::forbidden);
 }
+
+TEST_F(RouteAuthorizationIngress, AgentSkillsHaveNoNetworkRoute) {
+    const auto list = Access::route(
+        *server_, request("/api/v1/agent/skills"));
+    EXPECT_NE(list.result(), http::status::ok);
+
+    http::request<http::string_body> post{
+        http::verb::post, "/api/v1/agent/skills", 11};
+    post.set(http::field::authorization, "Bearer test-token");
+    post.set(http::field::content_type, "application/json");
+    post.body() =
+        R"({"name":"test","revision_sha256":"missing","prompt":"test"})";
+    post.prepare_payload();
+    const auto run = Access::route(*server_, post);
+    EXPECT_NE(run.result(), http::status::ok);
+}
+
 } // namespace

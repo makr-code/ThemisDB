@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,8 +26,10 @@ matching profile as one JSON aggregate row through `TransactionManager` OCC,
 with exact tenant-collection authorization and commit fences from
 `TenantEntityOperationService`. It implements create, coherent read,
 expected-logical-revision replacement, and durable operation records. It is
-not wired to a production ingress. Source admission/current rights,
-publication, migration, deployment and G3-G6 release evidence remain open.
+registered through a dedicated `ExcerptEntityApiHandler` in `HttpServer`, but
+production deployment and read-disclosure readiness are unverified. Source
+admission/current rights, publication, migration, deployment and G3-G6 release
+evidence remain open.
 The user accepted G1/G2 on 2026-12-11; this implementation is only the bounded
 entity-persistence slice, not completion of those gates. See the
 [ADR](ADR-excerpt-knowledge-entities.md#proceeding-authorization-and-baseline).
@@ -177,8 +179,8 @@ trusted timestamps or ownership, authorization, atomic persistence, lifecycle
 transitions or access to evidence. It does not expose a server endpoint or
 integrate the old Wiki, RAG, storage or Agent Skills. The separate trusted
 server adapter implements only the initial base/profile persistence slice;
-production ingress, source rights, lifecycle and the remaining EXC-E03
-integration remain open. Skill and migration gates remain open.
+production deployment hardening, source rights, lifecycle and the remaining
+EXC-E03 integration remain open. Skill and migration gates remain open.
 
 [`encodeKnowledgeEntity`](../../include/excerpt/knowledge_entity.h) validates
 the current mutable object against the same rules before producing UTF-8 JSON.
@@ -426,6 +428,15 @@ source/admission providers remain mandatory.
 `EntitySourceBinding` with an exact provider resolution. It rejects revoked
 bindings, revision mismatch, missing rights reference, unknown/revoked rights
 and duplicate provider snapshots before use.
+`CompositeSourceRevisionProvider` routes exact source IDs to unique registered
+provider implementations. Unknown, duplicate or null provider registrations
+return no revision and no rights, so caller fallback and provider ambiguity
+cannot become implicit source admission.
+`WikipediaSourceRevisionProvider` maps a canonical imported Wikipedia
+revision snapshot to Excerpt revision metadata and SHA-256 digest. It always
+returns `SourceRightsStatus::Unknown` and therefore cannot satisfy
+`isUseAllowed()` or `admitSourceUse()`; it provides no external rights,
+licensing or revocation authority.
 The standalone Windows Release package consumer was rebuilt and passed the
 relocated installed-package CTest on 2026-12-11, including
 `SnapshotSourceRevisionProvider` and `admitSourceUse()` from
@@ -471,7 +482,40 @@ reference, payload and expected revisions. The adapter first commits a durable
 `pending` key/digest reservation; it then stores the terminal result in the
 same transaction as the aggregate mutation (or in a no-mutation transaction
 for a conflict). Repeating the same key and digest replays that terminal
-outcome; reusing the key with a different digest or entity is a conflict.
+outcome; reuse with changed fields fails as conflict.
+At the HTTP boundary, a newly committed create returns `201 Created`, while a
+committed create or replace retry returns `200 OK` with `replayed: true`;
+replayed mutation responses remain success-shaped rather than encoding an
+error body with a success status.
+
+The dedicated HTTP ingress is mounted under
+`/api/v1/excerpt/entities*`. Create, read, replace and resolve paths require
+authenticated tenant identity and exact repository authorization; the handler
+does not reuse generic entity encryption/geo/RAID side effects. This route
+attachment establishes HTTP dispatch and status mapping, not network-TLS,
+source-rights, evidence publication or Wiki migration evidence.
+Missing or invalid credentials return `401`; an authenticated request denied
+for scope, tenant binding or repository policy returns `403`; an authentication
+provider outage returns `503`. Denial bodies contain no entity payload.
+Mutation and resolve JSON envelopes reject unknown fields, and a body key may
+not conflict with the `Idempotency-Key` header. Read requests reject bodies;
+query parameters and URI fragments are unsupported. Entity IDs are decoded once
+from percent-encoding; malformed escapes and encoded path separators return
+`400` before repository access.
+An existing live `HttpServer` fixture now exercises Excerpt create/read over
+a real loopback listener. This is process-listener evidence only; it does not
+claim TLS production configuration, Evidence publication, external rights or
+restored/deployed Wiki migration.
+The test-certificate TLS loopback Create/Read probe is implemented with
+hostname verification and the server TLS minimum set to TLSv1.2, but its
+runtime result remains unverified. It is registered in the API-integration
+CTest filter (`ctest -N -V` confirms registration), but registration is not a
+runtime pass. In the sharding-enabled profile without content/LLM, the
+API-integration target fails to link on unresolved `HttpServer` content
+symbols; enabling content/LLM exposes duplicate `llm_aql_handler.cpp`
+definitions across module libraries. These module-link failures were not
+changed here. This is not evidence of production PKI, managed certificate
+rotation, mTLS policy or network deployment.
 Records are retained indefinitely in this slice, including unresolved
 `pending` records. A confirmed rollback is recorded as `no_commit` in a
 follow-up transaction where storage and authorization remain available. The
@@ -510,14 +554,15 @@ of this mapping through
 [`TenantEntityOperationService`](../../include/server/tenant_entity_operation_service.h):
 it derives the collection as `excerpt_<lowercase-hex-id>`, requires explicit
 grants, and holds the service's credential, tenant and policy fences through
-transaction completion. No Excerpt route or production service attachment is
-registered. The trusted host must still enforce authorization at the actual
-read-disclosure boundary. The mapping is compatible with the current
+transaction completion. `ExcerptEntityApiHandler` is registered in `HttpServer`
+under `/api/v1/excerpt/entities*`; this is server route wiring, not proof of a
+production deployment. The trusted host must still enforce authorization at
+the actual read-disclosure boundary. The mapping is compatible with the current
 [`PolicyEngine::authorizeTenantCollection`](../../include/server/policy_engine.h)
 collection constraints. This adapter does not itself provide a source-rights
-fence or make a read safe for direct network disclosure. Until an actual host
-attaches it and enforces the disclosure boundary, no Excerpt ingress is
-available. The initial repository covers only the entity base/profile pair;
+fence or make a read safe for direct network disclosure. Until production
+deployment and the disclosure boundary are verified, Excerpt is not production
+ready. The initial repository covers only the entity base/profile pair;
 source-binding persistence requires a separate append-only revision and
 current-rights fence contract.
 
@@ -598,7 +643,7 @@ implemented; integrated entity lifecycle and runtime behavior remain open.
 
 The user accepted G1/G2 on 2026-12-11. E01 version-1 codecs and the initial
 E03 trusted-server entity-persistence adapter are implemented; source rights,
-production ingress wiring, migration and the remainder of E02/E03 are not
+production deployment/read-disclosure hardening, migration and the remainder of E02/E03 are not
 complete. E01 remains a prerequisite of E02/E03. Runtime proof still requires
 broader race/revocation/recovery evidence and the separate G3-G6 evidence. The
 focused Windows Debug CTest
@@ -607,11 +652,26 @@ against the real RocksDB fixture. It registers eleven GTest cases after the
 Excerpt target removed unrelated GMock linkage, and the concurrent
 same-revision replacement case passed 20/20 direct repetitions. These checks
 cover between-request policy revocation and OCC winner/loser behavior, not
-in-flight revocation, production ingress, source-rights or power-loss recovery.
+in-flight revocation, production deployment, source-rights or power-loss recovery.
 A separate durable-state test resolves committed, no-commit, pending and
 corrupt `excerpt_operations` terminal records through `resolve()`.
-A separate cross-tenant fixture proves that read, create and operation-status
-resolution fail closed for another tenant even with the same entity key.
+A fresh isolated Windows Debug CTest also passed
+`test_excerpt_entity_repository_server_FocusedTests` 1/1 on 2026-12-12 with
+gRPC, content and LLM modules disabled and Sharding enabled; the rebuilt target
+registers 19 GTest cases. A cross-tenant regression verifies denial before
+exact grants and, after both tenants receive grants, independent storage and
+idempotency outcomes for the same entity ID and key. Concurrent
+identical-payload and different-payload same-key create tests passed 20/20
+direct repetitions.
+The API-integration CTest filter now registers the TLS probe, but its target
+link failures described above leave runtime behavior unverified.
+A separate credential-revocation fixture proves that a stale requester
+credential handle denies read, replace and status resolution; the live
+credential remains authorized. The host now validates the requester revision
+and required scope before policy/tenant fences are acquired.
+A tenant-directory disable fixture proves that read, replace and status
+resolution fail while the tenant is disabled and resume only after re-enable
+without changing the stored logical revision or owner.
 E04 depends on all three and EXC-03; EXC-04 data migration consumes its outcome. EXC-S01 consumes
 E01/E02 for the entity-to-skill contract; skill execution additionally depends
 on E03. Real source changes require API-facing documentation and focused tests.

@@ -133,7 +133,8 @@ public:
      * @param path Source file previously produced by save(); must identify a
      *        readable, bounded `.htb` snapshot.
      * @return True only after the complete file passes structural validation;
-     *         false for missing, truncated, malformed, or inconsistent input.
+     *         false for missing, truncated, malformed, inconsistent, or
+     *         configured-dimension-incompatible input.
      * @note Counts and core payload sizes are bounded by remaining file bytes.
      *       Structural failures preserve the current index contents.
      */

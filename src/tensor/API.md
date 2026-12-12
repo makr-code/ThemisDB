@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -109,6 +109,11 @@ Contract notes:
   `HnswTTBridge`; TENSOR_TRAIN constructs `FlatTensorIndex`. `dim == 0` keeps
   the explicit flat reference implementation.
 - HNSW/HYBRID persistence uses `.htb`; TENSOR_TRAIN persistence uses `.ttidx`.
+- For a configured nonzero dimension, empty indexes retain that dimension
+  after snapshot restore. Flat-index statistics report the logical vector
+  dimension rather than the first TT mode. A populated snapshot incompatible
+  with the configured dimension is rejected; an empty snapshot does not
+  independently record that dimension.
 - `createIndex()` rejects a scope with both route-specific snapshot types;
   `dropIndex()` removes both matching snapshot types so route changes cannot
   leave stale in-memory or on-disk ambiguity.

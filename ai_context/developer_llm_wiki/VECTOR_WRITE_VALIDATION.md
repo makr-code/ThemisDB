@@ -228,10 +228,12 @@ The optional CPU backend uses `THEMIS_ENABLE_HNSW=ON` (default OFF), maps to
 the vcpkg `hnsw` feature before toolchain installation, rejects GPU coexistence,
 and fails configuration if hnswlib is unavailable.
 
-This does not enable gRPC vector, filtered-vector or dense-hybrid calls:
-the RPC provider remains unscoped and does not bind candidate generation to
-the authenticated collection. TVOWN alone is metadata, not candidate
-isolation; the separate scoped API is not wired to these RPCs.
+The host now resolves `VectorSearch` to a configured `initScoped()` provider
+after exact tenant/collection authorization; it never falls back to the global
+index. This does not enable filtered-vector or dense-hybrid calls, and the
+config-built registry does not yet establish ingestion writes, migration,
+generation recovery or backup/restore. TVOWN alone is metadata, not candidate
+isolation; only the scoped manager's candidate path provides that boundary.
 `VectorBatchEncryption.PersistedOwnershipGuardRejectsCrossOwnerOverwriteAfterReopen`
 closes and reopens RocksDB, constructs a new manager, and verifies that a
 cross-owner overwrite is rejected without changing the stored entity while a

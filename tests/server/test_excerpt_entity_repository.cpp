@@ -6,6 +6,7 @@
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
 #include "server/auth_middleware.h"
+#include "server/excerpt_entity_api_handler.h"
 #include "server/excerpt_entity_repository.h"
 #include "server/policy_engine.h"
 #include "server/tenant_manager.h"
@@ -35,6 +36,7 @@ using themis::excerpt::KnowledgeEntityReference;
 using themis::excerpt::PersonalEntityProfile;
 using themis::server::TenantEntityOperationService;
 using themis::server::TrustedExcerptEntityRepository;
+using themis::server::ExcerptEntityApiHandler;
 using themis::TransactionManager;
 
 std::optional<std::string> sha256Hex(std::string_view bytes) {
@@ -363,6 +365,302 @@ TEST_F(ExcerptEntityRepositoryTest, CreateFailsClosedWithoutExactGrant) {
               TrustedExcerptEntityRepository::Outcome::Success);
 }
 
+TEST_F(ExcerptEntityRepositoryTest, HTTPHandlerCreatesAndReadsOneExcerptAggregate) {
+    ExcerptEntityApiHandler handler(
+        transactions_, auth_, &policies_, &tenants_);
+    auto document = makeDomainDocument(tenant_id_, "http-entity");
+    grantEntity(document.base.knowledge_entity_id);
+    const auto encoded =
+        themis::excerpt::encodeKnowledgeEntity(document);
+    ASSERT_TRUE(encoded);
+
+    namespace http = boost::beast::http;
+    http::request<http::string_body> create{
+        http::verb::post, "/api/v1/excerpt/entities", 11};
+    create.set(http::field::authorization, "Bearer excerpt-repository-test-token");
+    create.set("X-Tenant-ID", tenant_id_);
+    create.set(http::field::content_type, "application/json");
+    create.body() = nlohmann::json{
+        {"idempotency_key", "http-create-1"},
+        {"document", nlohmann::json::parse(*encoded)}
+    }.dump();
+    const auto created = handler.handle(create);
+    EXPECT_EQ(created.result(), http::status::created);
+    auto create_replay = handler.handle(create);
+    EXPECT_EQ(create_replay.result(), http::status::ok);
+    const auto replayed_create_body =
+        nlohmann::json::parse(create_replay.body());
+    EXPECT_TRUE(replayed_create_body.at("replayed").get<bool>());
+
+    auto replacement = document;
+    replacement.base.owner_ref = "owner-http-replaced";
+    replacement.base.revision = 2;
+    replacement.base.updated_at_ms = 101;
+    const auto encoded_replacement =
+        themis::excerpt::encodeKnowledgeEntity(replacement);
+    ASSERT_TRUE(encoded_replacement);
+    http::request<http::string_body> replace{
+        http::verb::put, "/api/v1/excerpt/entities/http-entity", 11};
+    replace.set(http::field::authorization,
+                "Bearer excerpt-repository-test-token");
+    replace.set("X-Tenant-ID", tenant_id_);
+    replace.set(http::field::content_type, "application/json");
+    replace.body() = nlohmann::json{
+        {"idempotency_key", "http-replace-1"},
+        {"expected_base_revision", 1},
+        {"expected_profile_revision", 1},
+        {"document", nlohmann::json::parse(*encoded_replacement)}
+    }.dump();
+    const auto replaced = handler.handle(replace);
+    ASSERT_EQ(replaced.result(), http::status::ok);
+    EXPECT_FALSE(nlohmann::json::parse(replaced.body()).at("replayed").get<bool>());
+    const auto replace_replay = handler.handle(replace);
+    EXPECT_EQ(replace_replay.result(), http::status::ok);
+    EXPECT_TRUE(
+        nlohmann::json::parse(replace_replay.body()).at("replayed").get<bool>());
+
+    http::request<http::string_body> read{
+        http::verb::get,
+        "/api/v1/excerpt/entities/http-entity",
+        11};
+    read.set(http::field::authorization,
+             "Bearer excerpt-repository-test-token");
+    read.set("X-Tenant-ID", tenant_id_);
+    const auto response = handler.handle(read);
+    EXPECT_EQ(response.result(), http::status::ok);
+    const auto decoded =
+        themis::excerpt::decodeKnowledgeEntity(response.body());
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(decoded->base.knowledge_entity_id, "http-entity");
+    EXPECT_EQ(decoded->base.owner_ref, "owner-http-replaced");
+}
+
+TEST_F(ExcerptEntityRepositoryTest, HTTPHandlerRejectsTenantMismatchAndMalformedJSON) {
+    ExcerptEntityApiHandler handler(
+        transactions_, auth_, &policies_, &tenants_);
+
+    namespace http = boost::beast::http;
+    http::request<http::string_body> mismatch{
+        http::verb::post, "/api/v1/excerpt/entities", 11};
+    mismatch.set(http::field::authorization,
+                 "Bearer excerpt-repository-test-token");
+    mismatch.set("X-Tenant-ID", tenant_id_ + "-other");
+    mismatch.set(http::field::content_type, "application/json");
+    mismatch.body() = "{}";
+    EXPECT_EQ(handler.handle(mismatch).result(),
+              http::status::forbidden);
+
+    http::request<http::string_body> malformed{
+        http::verb::post, "/api/v1/excerpt/entities", 11};
+    malformed.set(http::field::authorization,
+                  "Bearer excerpt-repository-test-token");
+    malformed.set("X-Tenant-ID", tenant_id_);
+    malformed.set(http::field::content_type, "application/json");
+    malformed.body() = "{";
+    EXPECT_EQ(handler.handle(malformed).result(),
+              http::status::bad_request);
+
+    http::request<http::string_body> unknown_field{
+        http::verb::post, "/api/v1/excerpt/entities", 11};
+    unknown_field.set(
+        http::field::authorization,
+        "Bearer excerpt-repository-test-token");
+    unknown_field.set("X-Tenant-ID", tenant_id_);
+    unknown_field.body() = R"({"document":{},"idempotency_key":"unknown-field","extra":true})";
+    EXPECT_EQ(handler.handle(unknown_field).result(),
+              http::status::bad_request);
+
+    http::request<http::string_body> conflicting_idempotency{
+        http::verb::post, "/api/v1/excerpt/entities", 11};
+    conflicting_idempotency.set(
+        http::field::authorization,
+        "Bearer excerpt-repository-test-token");
+    conflicting_idempotency.set("X-Tenant-ID", tenant_id_);
+    conflicting_idempotency.set("Idempotency-Key", "header-key");
+    conflicting_idempotency.body() =
+        R"({"document":{},"idempotency_key":"body-key"})";
+    EXPECT_EQ(handler.handle(conflicting_idempotency).result(),
+              http::status::bad_request);
+
+    http::request<http::string_body> query_parameter{
+        http::verb::get,
+        "/api/v1/excerpt/entities/missing?debug=true",
+        11};
+    query_parameter.set(
+        http::field::authorization,
+        "Bearer excerpt-repository-test-token");
+    query_parameter.set("X-Tenant-ID", tenant_id_);
+    EXPECT_EQ(handler.handle(query_parameter).result(),
+              http::status::bad_request);
+}
+
+TEST_F(
+    ExcerptEntityRepositoryTest,
+    HTTPHandlerDistinguishesInvalidCredentialsFromDeniedAccess) {
+    ExcerptEntityApiHandler handler(
+        transactions_, auth_, &policies_, &tenants_);
+    const auto document = makeDomainDocument(tenant_id_, "http-denied-entity");
+    const auto encoded =
+        themis::excerpt::encodeKnowledgeEntity(document);
+    ASSERT_TRUE(encoded);
+
+    namespace http = boost::beast::http;
+    const auto make_create_request = [&](std::string_view token) {
+        http::request<http::string_body> request{
+            http::verb::post, "/api/v1/excerpt/entities", 11};
+        request.set(
+            http::field::authorization,
+            "Bearer " + std::string(token));
+        request.set("X-Tenant-ID", tenant_id_);
+        request.set(http::field::content_type, "application/json");
+        request.body() = nlohmann::json{
+            {"idempotency_key", "http-denied-create"},
+            {"document", nlohmann::json::parse(*encoded)}
+        }.dump();
+        return request;
+    };
+
+    const auto invalid_credential =
+        handler.handle(make_create_request("unknown-token"));
+    EXPECT_EQ(invalid_credential.result(), http::status::unauthorized);
+
+    themis::AuthMiddleware::TokenConfig read_only_token;
+    read_only_token.token = "excerpt-repository-read-only-token";
+    read_only_token.user_id = "excerpt-user";
+    read_only_token.tenant_id = tenant_id_;
+    read_only_token.scopes = {"data:read"};
+    auth_->addToken(read_only_token);
+    const auto missing_scope =
+        handler.handle(make_create_request(read_only_token.token));
+    EXPECT_EQ(missing_scope.result(), http::status::forbidden);
+
+    const auto denied_policy =
+        handler.handle(make_create_request("excerpt-repository-test-token"));
+    EXPECT_EQ(denied_policy.result(), http::status::forbidden);
+    EXPECT_EQ(
+        nlohmann::json::parse(denied_policy.body()).at("error"),
+        "excerpt_forbidden");
+}
+
+TEST_F(
+    ExcerptEntityRepositoryTest,
+    HTTPHandlerDecodesEncodedEntityIdsAndRejectsEncodedSeparators) {
+    ExcerptEntityApiHandler handler(
+        transactions_, auth_, &policies_, &tenants_);
+    auto document = makeDomainDocument(tenant_id_, "http-percent%entity");
+    grantEntity(document.base.knowledge_entity_id);
+    ASSERT_EQ(repository_->create(
+                  identity_, document, "http-percent-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+
+    namespace http = boost::beast::http;
+    http::request<http::string_body> read{
+        http::verb::get,
+        "/api/v1/excerpt/entities/http-percent%25entity",
+        11};
+    read.set(
+        http::field::authorization,
+        "Bearer excerpt-repository-test-token");
+    read.set("X-Tenant-ID", tenant_id_);
+    const auto response = handler.handle(read);
+    ASSERT_EQ(response.result(), http::status::ok);
+    const auto decoded =
+        themis::excerpt::decodeKnowledgeEntity(response.body());
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(decoded->base.knowledge_entity_id, "http-percent%entity");
+
+    http::request<http::string_body> encoded_separator{
+        http::verb::get,
+        "/api/v1/excerpt/entities/http%2Fpercent",
+        11};
+    encoded_separator.set(
+        http::field::authorization,
+        "Bearer excerpt-repository-test-token");
+    encoded_separator.set("X-Tenant-ID", tenant_id_);
+    EXPECT_EQ(handler.handle(encoded_separator).result(),
+              http::status::bad_request);
+
+    http::request<http::string_body> malformed_escape{
+        http::verb::get,
+        "/api/v1/excerpt/entities/http%2Gpercent",
+        11};
+    malformed_escape.set(
+        http::field::authorization,
+        "Bearer excerpt-repository-test-token");
+    malformed_escape.set("X-Tenant-ID", tenant_id_);
+    EXPECT_EQ(handler.handle(malformed_escape).result(),
+              http::status::bad_request);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, DisabledTenantDeniesReadMutationAndResolve) {
+    auto document = makeDomainDocument(tenant_id_, "disabled-tenant-entity");
+    grantEntity(document.base.knowledge_entity_id);
+    ASSERT_EQ(repository_->create(identity_, document, "disabled-tenant-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+
+    const KnowledgeEntityReference reference{
+        tenant_id_, document.base.knowledge_entity_id};
+    ASSERT_TRUE(tenants_.setTenantEnabled(tenant_id_, false));
+
+    EXPECT_EQ(repository_->read(identity_, reference).outcome,
+              TrustedExcerptEntityRepository::Outcome::Unauthorized);
+
+    auto replacement = document;
+    replacement.base.owner_ref = "owner-disabled-tenant";
+    replacement.base.revision = 2;
+    replacement.base.updated_at_ms = 101;
+    EXPECT_EQ(repository_->replace(
+                  identity_, reference, 1, 1, replacement,
+                  "disabled-tenant-replace").outcome,
+              TrustedExcerptEntityRepository::Outcome::Unauthorized);
+    EXPECT_EQ(repository_->resolve(
+                  identity_, reference,
+                  TrustedExcerptEntityRepository::Operation::Create,
+                  "disabled-tenant-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Unauthorized);
+
+    ASSERT_TRUE(tenants_.setTenantEnabled(tenant_id_, true));
+    const auto current = repository_->read(identity_, reference);
+    ASSERT_EQ(current.outcome, TrustedExcerptEntityRepository::Outcome::Success);
+    EXPECT_EQ(current.document.base.revision, 1U);
+    EXPECT_EQ(current.document.base.owner_ref, "owner-1");
+}
+
+TEST_F(ExcerptEntityRepositoryTest, RevokedCredentialDeniesReadMutationAndResolve) {
+    auto document = makeDomainDocument(tenant_id_, "credential-revoked-entity");
+    grantEntity(document.base.knowledge_entity_id);
+    ASSERT_EQ(repository_->create(identity_, document, "credential-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+
+    const KnowledgeEntityReference reference{
+        tenant_id_, document.base.knowledge_entity_id};
+    TenantEntityOperationService::Identity revoked_identity = identity_;
+    revoked_identity.credential_revision_handle =
+        "revoked-credential-revision";
+
+    EXPECT_EQ(repository_->read(revoked_identity, reference).outcome,
+              TrustedExcerptEntityRepository::Outcome::Unauthorized);
+
+    auto replacement = document;
+    replacement.base.owner_ref = "owner-with-revoked-credential";
+    replacement.base.revision = 2;
+    replacement.base.updated_at_ms = 101;
+    EXPECT_EQ(repository_->replace(
+                  revoked_identity, reference, 1, 1, replacement,
+                  "credential-replace").outcome,
+              TrustedExcerptEntityRepository::Outcome::Unauthorized);
+    EXPECT_EQ(repository_->resolve(
+                  revoked_identity, reference,
+                  TrustedExcerptEntityRepository::Operation::Create,
+                  "credential-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Unauthorized);
+
+    const auto current = repository_->read(identity_, reference);
+    ASSERT_EQ(current.outcome, TrustedExcerptEntityRepository::Outcome::Success);
+    EXPECT_EQ(current.document.base.revision, 1U);
+    EXPECT_EQ(current.document.base.owner_ref, "owner-1");
+}
+
 TEST_F(ExcerptEntityRepositoryTest, PolicyRevocationDeniesReadMutationAndOutcomeDisclosure) {
     auto document = makeDomainDocument(tenant_id_, "revoked-entity");
     grantEntity(document.base.knowledge_entity_id);
@@ -412,6 +710,13 @@ TEST_F(ExcerptEntityRepositoryTest, CrossTenantReferenceIsDeniedForReadMutationA
     tenant.display_name = other_tenant;
     ASSERT_EQ(tenants_.createTenant(tenant),
               themis::TenantManager::CreateResult::Success);
+    struct TenantCleanup {
+        themis::TenantManager& manager;
+        const std::string& tenant_id;
+        ~TenantCleanup() {
+            (void)manager.deleteTenant(tenant_id);
+        }
+    } tenant_cleanup{tenants_, other_tenant};
 
     themis::AuthMiddleware::TokenConfig other_token;
     other_token.token = "excerpt-repository-other-token";
@@ -449,7 +754,57 @@ TEST_F(ExcerptEntityRepositoryTest, CrossTenantReferenceIsDeniedForReadMutationA
                   "cross-tenant-create").outcome,
               TrustedExcerptEntityRepository::Outcome::Unauthorized);
 
-    EXPECT_TRUE(tenants_.deleteTenant(other_tenant));
+    constexpr char hex[] = "0123456789abcdef";
+    std::string encoded_entity_id;
+    for (const unsigned char ch :
+         std::string_view(document.base.knowledge_entity_id)) {
+        encoded_entity_id.push_back(hex[ch >> 4]);
+        encoded_entity_id.push_back(hex[ch & 0x0f]);
+    }
+    const auto other_resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            other_tenant, "excerpt_" + encoded_entity_id);
+    ASSERT_TRUE(other_resource);
+    themis::PolicyEngine::Policy other_policy;
+    other_policy.id = "excerpt-repository-other-policy";
+    other_policy.name = other_policy.id;
+    other_policy.subjects = {"excerpt-other-user"};
+    other_policy.actions = {"read", "write"};
+    other_policy.resources = {*other_resource};
+    policies_.setPolicies({std::move(other_policy)});
+
+    const auto isolated_read =
+        repository_->read(other_identity, cross_tenant_reference);
+    EXPECT_EQ(isolated_read.outcome,
+              TrustedExcerptEntityRepository::Outcome::NotFound);
+    EXPECT_FALSE(isolated_read.has_document);
+
+    auto other_tenant_document =
+        makeDomainDocument(other_tenant, document.base.knowledge_entity_id);
+    other_tenant_document.base.owner_ref = "owner-other-tenant";
+    EXPECT_EQ(repository_->create(
+                  other_identity, other_tenant_document,
+                  "cross-tenant-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+    const auto other_read =
+        repository_->read(other_identity, cross_tenant_reference);
+    ASSERT_EQ(other_read.outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+    EXPECT_EQ(other_read.document.base.owner_ref, "owner-other-tenant");
+
+    grantEntity(document.base.knowledge_entity_id);
+    const auto original_read = repository_->read(
+        identity_,
+        {tenant_id_, document.base.knowledge_entity_id});
+    ASSERT_EQ(original_read.outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+    EXPECT_EQ(original_read.document.base.owner_ref, "owner-1");
+    EXPECT_EQ(repository_->resolve(
+                  identity_,
+                  {tenant_id_, document.base.knowledge_entity_id},
+                  TrustedExcerptEntityRepository::Operation::Create,
+                  "cross-tenant-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Replay);
 }
 
 TEST_F(ExcerptEntityRepositoryTest, CreateConflictIsDurablyResolved) {
@@ -612,6 +967,118 @@ TEST_F(
     EXPECT_EQ(current.document.base.owner_ref,
               first_committed ? first_replacement.base.owner_ref
                               : second_replacement.base.owner_ref);
+}
+
+TEST_F(
+    ExcerptEntityRepositoryTest,
+    ConcurrentIdenticalCreatesWithSameIdempotencyKeyHaveOneDurableOutcome) {
+    auto document = makeDomainDocument(tenant_id_, "concurrent-same-key-entity");
+    grantEntity(document.base.knowledge_entity_id);
+
+    std::barrier start(3);
+    std::optional<TrustedExcerptEntityRepository::Result> first_result;
+    std::optional<TrustedExcerptEntityRepository::Result> second_result;
+    std::thread first_writer([&] {
+        start.arrive_and_wait();
+        first_result = repository_->create(
+            identity_, document, "concurrent-same-create");
+    });
+    std::thread second_writer([&] {
+        start.arrive_and_wait();
+        second_result = repository_->create(
+            identity_, document, "concurrent-same-create");
+    });
+
+    start.arrive_and_wait();
+    first_writer.join();
+    second_writer.join();
+
+    ASSERT_TRUE(first_result.has_value());
+    ASSERT_TRUE(second_result.has_value());
+    EXPECT_FALSE(
+        first_result->outcome == TrustedExcerptEntityRepository::Outcome::Success &&
+        second_result->outcome == TrustedExcerptEntityRepository::Outcome::Success);
+
+    const auto retry = repository_->create(
+        identity_, document, "concurrent-same-create");
+    EXPECT_TRUE(
+        retry.outcome == TrustedExcerptEntityRepository::Outcome::Success ||
+        retry.outcome == TrustedExcerptEntityRepository::Outcome::Replay);
+    EXPECT_EQ(repository_->create(
+                  identity_, document, "concurrent-same-create").outcome,
+              TrustedExcerptEntityRepository::Outcome::Replay);
+
+    const auto current = repository_->read(
+        identity_,
+        {tenant_id_, document.base.knowledge_entity_id});
+    ASSERT_EQ(current.outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+    EXPECT_EQ(current.document.base.revision, 1U);
+    EXPECT_EQ(current.document.base.owner_ref, "owner-1");
+}
+
+TEST_F(
+    ExcerptEntityRepositoryTest,
+    ConcurrentDifferentRequestsWithSameIdempotencyKeyKeepOnePayload) {
+    auto first_document =
+        makeDomainDocument(tenant_id_, "concurrent-reused-key-entity");
+    grantEntity(first_document.base.knowledge_entity_id);
+    auto second_document = first_document;
+    second_document.base.owner_ref = "owner-race-second";
+
+    std::barrier start(3);
+    std::optional<TrustedExcerptEntityRepository::Result> first_result;
+    std::optional<TrustedExcerptEntityRepository::Result> second_result;
+    std::thread first_writer([&] {
+        start.arrive_and_wait();
+        first_result = repository_->create(
+            identity_, first_document, "concurrent-reused-key");
+    });
+    std::thread second_writer([&] {
+        start.arrive_and_wait();
+        second_result = repository_->create(
+            identity_, second_document, "concurrent-reused-key");
+    });
+
+    start.arrive_and_wait();
+    first_writer.join();
+    second_writer.join();
+
+    ASSERT_TRUE(first_result.has_value());
+    ASSERT_TRUE(second_result.has_value());
+    EXPECT_FALSE(
+        first_result->outcome == TrustedExcerptEntityRepository::Outcome::Success &&
+        second_result->outcome == TrustedExcerptEntityRepository::Outcome::Success);
+
+    const auto first_retry = repository_->create(
+        identity_, first_document, "concurrent-reused-key");
+    ASSERT_TRUE(
+        first_retry.outcome == TrustedExcerptEntityRepository::Outcome::Success ||
+        first_retry.outcome == TrustedExcerptEntityRepository::Outcome::Replay ||
+        first_retry.outcome == TrustedExcerptEntityRepository::Outcome::Conflict);
+    const bool first_payload_won =
+        first_retry.outcome != TrustedExcerptEntityRepository::Outcome::Conflict;
+
+    const auto& winning_document =
+        first_payload_won ? first_document : second_document;
+    const auto& losing_document =
+        first_payload_won ? second_document : first_document;
+    EXPECT_EQ(repository_->create(
+                  identity_, losing_document,
+                  "concurrent-reused-key").outcome,
+              TrustedExcerptEntityRepository::Outcome::Conflict);
+    EXPECT_EQ(repository_->create(
+                  identity_, winning_document,
+                  "concurrent-reused-key").outcome,
+              TrustedExcerptEntityRepository::Outcome::Replay);
+
+    const auto current = repository_->read(
+        identity_,
+        {tenant_id_, first_document.base.knowledge_entity_id});
+    ASSERT_EQ(current.outcome,
+              TrustedExcerptEntityRepository::Outcome::Success);
+    EXPECT_EQ(current.document.base.owner_ref,
+              winning_document.base.owner_ref);
 }
 
 TEST_F(ExcerptEntityRepositoryTest, RetryAndRestartReturnDurableReplay) {

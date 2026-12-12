@@ -301,6 +301,7 @@ def render_index(entries: Sequence[SourceEntry], generated_at: str, full_sync: b
             "- [Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md) — 16 source-backed cross-module wiring gaps with issue-ready acceptance packets",
             "- [BUILD_TEST_CI_AND_OPERATIONS.md](BUILD_TEST_CI_AND_OPERATIONS.md)",
             "- [GOVERNANCE_AND_ROADMAP.md](GOVERNANCE_AND_ROADMAP.md)",
+            "- [DEVELOPER_DOC_REFRESH_CONTRACT.md](DEVELOPER_DOC_REFRESH_CONTRACT.md) — source/evidence refresh rules and human-review boundaries.",
             "- [Analytics module context](ANALYTICS.md) — runtime capabilities, AutoML artifact boundaries, lineage limits, and test evidence.",
             "- [VECTOR_WRITE_VALIDATION.md](VECTOR_WRITE_VALIDATION.md) — vector write/cache publication boundaries",
             "- [METADATA.md](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits",

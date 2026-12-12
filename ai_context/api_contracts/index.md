@@ -102,8 +102,12 @@ one manager instance and does not fence another manager or raw database writer.
 That overwrite guard is not trusted-context authentication, a scoped storage
 key scheme, a migration/recovery guarantee, or ANN candidate isolation.
 The ingestion adapter performs its guarded vector write before its source-row
-write; those writes are not cross-store transactional. Built-in vector and
-dense-hybrid gRPC search paths remain fail-closed (`UNIMPLEMENTED`).
+write; those writes are not cross-store transactional. Built-in gRPC
+`VectorSearch` now uses an explicit host-configured scoped provider after
+authentication and exact collection authorization, without a global-index
+fallback. `FilteredVectorSearch` and dense-hybrid search remain fail-closed
+(`UNIMPLEMENTED`); the host resolver does not establish production writer
+routing, migration, complete generation, or backup/restore.
 
 ## Manager-bound scoped vector API
 
@@ -125,8 +129,15 @@ records without a descriptor fail closed. The manager's cache and ANN state
 are instance-local; point reads, deletes and searches use only that namespace.
 A failed scan leaves the manager unavailable. There is no v1 fallback,
 key-parsing migration shim, or global ANN post-filter. The descriptor is static
-namespace/configuration evidence, not a mutable content generation or
-backup/restore contract.
+namespace/configuration evidence; schema version 2 adds a mutable entry count
+and SHA-256 content digest. Direct and owned-batch mutations update the vector,
+generation and manifest in the same RocksDB transaction/batch. Startup and
+rebuild reject entry-count or digest mismatch. Model identity, ANN snapshot
+identity and backup/restore remain separate open contracts.
+An explicit `VectorGenerationContract` may bind embedding model ID/hash,
+embedding dimension, chunk profile ID/hash, index schema version and ANN
+backend. `initScoped()` persists this contract and rejects reopen mismatch.
+Empty contract fields are an explicit unbound state, not production identity.
 
 Scoped mode accepts only plaintext `embedding` records and rejects encrypted,
 SQ8, or lossless-compression representation fields even if a plaintext
@@ -134,11 +145,13 @@ embedding is present. It also rejects encrypted persistence, alternative ANN
 backends, and snapshot save/restore; external WriteBatch/transaction mutation
 overloads remain rejected, and `incrementalReindex()` remains unsupported.
 The scope is not a caller authorization credential and this API does not fence
-raw storage writers or other managers. It does not enable gRPC
-`VectorSearch`, `FilteredVectorSearch`, or dense `HybridSearch`; handlers
-remain fail-closed (`UNIMPLEMENTED`) until the remaining authorization,
-writer coordination, generation, migration, backup/restore, and backend gates
-are proven.
+raw storage writers or other managers. The built-in gRPC host now uses this
+manager through an explicit scoped-provider resolver for `VectorSearch`, only
+after authorization and without a global-index fallback. The process test
+verifies config-built resolution against a test-seeded vector, not production
+ingestion. `FilteredVectorSearch` and dense `HybridSearch` remain
+`UNIMPLEMENTED`; production readiness still requires writer coordination,
+generation, migration, backup/restore, and backend gates.
 
 ---
 

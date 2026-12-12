@@ -48,8 +48,26 @@ namespace utils {
 struct VectorNamespaceIdentity final {
     std::string tenant_id;
     std::string collection;
+};
 
-    [[nodiscard]] bool operator==(const VectorNamespaceIdentity&) const = default;
+/// @brief Immutable embedding/chunk/index contract for one scoped vector namespace.
+/// @note Empty fields mean "unbound" and are accepted only for legacy callers.
+///       Production writers must supply exact model and chunk identities.
+struct VectorGenerationContract final {
+    std::string embedding_model_id;
+    std::string embedding_model_hash;
+    uint32_t embedding_dim = 0;
+    std::string chunking_profile_id;
+    std::string chunking_profile_hash;
+    std::string index_schema_version = "2.0";
+    std::string ann_backend;
+
+    /// @brief Return true only if model, chunk and index identities are explicit.
+    [[nodiscard]] bool isBound() const noexcept {
+        return !embedding_model_id.empty() &&
+               !chunking_profile_id.empty() &&
+               !index_schema_version.empty();
+    }
 };
 
 /// @brief Manages a vector index namespace backed by RocksDB with optional HNSW ANN acceleration.
@@ -207,10 +225,12 @@ public:
     /// than adopted. Legacy `vec:` records and snapshots are never read as fallback.
     /// A versioned `:generation` sidecar is initialized atomically with the
     /// descriptor and advanced once in the same transaction/write batch as each
-    /// successful scoped mutation; empty batches do not advance it. Startup and
-    /// rebuild validate the generation with the descriptor and vector records
-    /// from one snapshot. Existing
-    /// descriptors without a valid generation are rejected, not migrated.
+    /// successful scoped mutation; empty batches do not advance it. The manifest
+    /// additionally records a version-2 entry count and deterministic SHA-256
+    /// content digest. Startup and rebuild validate generation, entry count and
+    /// digest together with the exact-prefix vector snapshot. Existing
+    /// version-1 descriptors or descriptors without a valid generation/content
+    /// manifest are rejected, not migrated.
     ///
     /// Scoped storage currently supports plaintext `embedding` vectors and the
     /// built-in per-manager HNSW or brute-force backend. Encrypted/quantized
@@ -237,14 +257,25 @@ public:
     ///       across processes. This does not establish protection for access
     ///       outside the wrapper contract, path aliases, network/cluster
     ///       filesystems, or source-row transactions. The generation is a commit
-    ///       counter, not a complete content manifest or digest; migration and
-    ///       backup/restore remain unsupported. Scoped gRPC retrieval remains
-    ///       unavailable until its remaining gates are satisfied.
+    ///       counter; the manifest now also carries entry count and content
+    ///       digest, but model identity, ANN snapshot identity and backup/restore
+    ///       remain unsupported. Migration remains a separate gate. Scoped gRPC
+    ///       retrieval remains unavailable until its remaining gates are satisfied.
     Status initScoped(const VectorNamespaceIdentity& identity,
                       std::string_view objectName, int dim,
                       Metric metric = Metric::COSINE, int M = 16,
                       int efConstruction = 200, int efSearch = 64,
                       const std::string& savePath = "");
+
+    /// @brief Initializes a scoped namespace with an explicit generation contract.
+    /// @param contract Embedding model, chunk profile and index schema identities.
+    /// @return Error if the persisted contract mismatches or required values are
+    ///         absent/malformed. Existing v1/descriptor-only state is not migrated.
+    Status initScoped(const VectorNamespaceIdentity& identity,
+                      std::string_view objectName, int dim,
+                      Metric metric, int M, int efConstruction, int efSearch,
+                      const std::string& savePath,
+                      const VectorGenerationContract& contract);
 
     /// @brief Sets the auto-save path and enables or disables automatic saving on shutdown.
     /// @param savePath Directory path for index persistence.
@@ -922,6 +953,9 @@ private:
     std::optional<VectorNamespaceIdentity> scoped_namespace_;
     std::unique_ptr<RocksDBWrapper::ScopedVectorWriteGuard> scoped_write_guard_;
     uint64_t scoped_generation_ = 0;
+    uint64_t scoped_entry_count_ = 0;
+    std::string scoped_content_sha256_;
+    VectorGenerationContract scoped_generation_contract_;
     int dim_ = 0;
     Metric metric_ = Metric::COSINE;
     int efSearch_ = 64;

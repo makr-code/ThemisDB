@@ -35,6 +35,7 @@ Exact model backend not verifiable from final document text alone.
 | Document | Purpose |
 |---|---|
 | [`DELTA_AUDIT_2026-12-08.md`](DELTA_AUDIT_2026-12-08.md) | Current commit-pinned delta, change classification, F-01–F-06 reconciliation and live evidence boundaries; human review pending, no release sign-off |
+| [`source/IMPLEMENTATION_AUDIT_CANDIDATE.md`](source/IMPLEMENTATION_AUDIT_CANDIDATE.md) | Bootstrap source/CMake/test/benchmark candidate; JSON companion [`source/IMPLEMENTATION_AUDIT_CANDIDATE.json`](source/IMPLEMENTATION_AUDIT_CANDIDATE.json); execution unavailable, human review pending, no canonical baseline |
 | [`IMPLEMENTATION_AUDIT_2026-12-01.md`](IMPLEMENTATION_AUDIT_2026-12-01.md) | Reference audit for the current delta; retained unchanged |
 | `FULL_DEEP_DIVE_AUDIT_2026-10-31.md` | Full deep-dive audit of source and docs (73 modules, 79 calibrated findings, doc-vs-code drift matrix) |
 | [`DELTA_AUDIT_2026-11-18.md`](DELTA_AUDIT_2026-11-18.md) · [Evidence index](DELTA_AUDIT_2026-11-18_EVIDENZINDEX.md) | Commit-pinned follow-up for all 79 historical findings; separates implementation, execution, and acceptance for DB core and the hybrid profile. No release sign-off. |

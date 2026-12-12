@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 #include <boost/asio.hpp>
 #include <boost/beast.hpp>
+#include <boost/asio/ssl.hpp>
 #include <rocksdb/env.h>
 #include <algorithm>
 #include <atomic>
@@ -57,12 +58,101 @@
 #include "security/encryption.h"
 #include "security/mock_key_provider.h"
 #include "tensor/tensor_index_manager.h"
+#include <openssl/bio.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
+#include <openssl/x509v3.h>
 
 using json = nlohmann::json;
 namespace beast = boost::beast;
 namespace http  = beast::http;
 namespace net   = boost::asio;
 using tcp       = net::ip::tcp;
+
+namespace {
+
+void createExcerptTlsTestCertificate(
+    const std::filesystem::path& cert_path,
+    const std::filesystem::path& key_path) {
+    using Key = std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)>;
+    using Certificate = std::unique_ptr<X509, decltype(&X509_free)>;
+    using Extension =
+        std::unique_ptr<X509_EXTENSION, decltype(&X509_EXTENSION_free)>;
+    using Bio = std::unique_ptr<BIO, decltype(&BIO_free)>;
+
+    Key key(EVP_RSA_gen(2048), EVP_PKEY_free);
+    Certificate cert(X509_new(), X509_free);
+    if (!key || !cert ||
+        !X509_set_version(cert.get(), 2) ||
+        !ASN1_INTEGER_set(X509_get_serialNumber(cert.get()), 1) ||
+        !X509_gmtime_adj(X509_get_notBefore(cert.get()), 0) ||
+        !X509_gmtime_adj(X509_get_notAfter(cert.get()), 3600) ||
+        !X509_set_pubkey(cert.get(), key.get())) {
+        throw std::runtime_error("failed to create Excerpt TLS test certificate");
+    }
+
+    X509_NAME* name = X509_get_subject_name(cert.get());
+    if (!name ||
+        !X509_NAME_add_entry_by_txt(
+            name, "CN", MBSTRING_ASC,
+            reinterpret_cast<const unsigned char*>("localhost"),
+            -1, -1, 0) ||
+        !X509_set_issuer_name(cert.get(), name)) {
+        throw std::runtime_error(
+            "failed to create Excerpt TLS test certificate subject");
+    }
+
+    Extension san(
+        X509V3_EXT_nconf_nid(
+            nullptr, nullptr, NID_subject_alt_name, "DNS:localhost"),
+        X509_EXTENSION_free);
+    if (!san ||
+        !X509_add_ext(cert.get(), san.get(), -1) ||
+        !X509_sign(cert.get(), key.get(), EVP_sha256())) {
+        throw std::runtime_error(
+            "failed to sign Excerpt TLS test certificate");
+    }
+
+    Bio cert_file(
+        BIO_new_file(cert_path.string().c_str(), "wb"), BIO_free);
+    Bio key_file(
+        BIO_new_file(key_path.string().c_str(), "wb"), BIO_free);
+    if (!cert_file || !key_file ||
+        !PEM_write_bio_X509(cert_file.get(), cert.get()) ||
+        !PEM_write_bio_PrivateKey(
+            key_file.get(), key.get(), nullptr, nullptr, 0,
+            nullptr, nullptr)) {
+        throw std::runtime_error(
+            "failed to write Excerpt TLS test certificate");
+    }
+}
+
+} // namespace
+
+namespace themis::server {
+struct ExcerptHttpTestAccess {
+    static uint16_t boundPort(const HttpServer& server) {
+        return server.acceptor_.is_open()
+            ? server.acceptor_.local_endpoint().port() : 0;
+    }
+    static void setAuth(HttpServer& server,
+                        const AuthMiddleware::TokenConfig& token) {
+        server.auth_ = std::make_shared<AuthMiddleware>();
+        server.auth_->addToken(token);
+        server.auth_->enableApiKeyAuth();
+    }
+    static void setTls(HttpServer& server,
+                       const std::filesystem::path& cert,
+                       const std::filesystem::path& key) {
+        server.config_.enable_tls = true;
+        server.config_.tls_cert_path = cert.string();
+        server.config_.tls_key_path = key.string();
+        server.config_.tls_min_version = "TLSv1.2";
+        server.config_.tls_require_client_cert = false;
+    }
+};
+} // namespace themis::server
 
 class ScopedEnvironmentVariable {
 public:
@@ -204,6 +294,7 @@ protected:
     virtual std::string databasePath() const { return kDbPath; }
     virtual uint16_t serverPort() const { return kPort; }
     virtual void configureServer() {}
+    virtual void configureServerConfig(themis::server::HttpServer::Config&) {}
 
     static bool isRedirectStatus(http::status status) {
         return status == http::status::moved_permanently ||
@@ -239,6 +330,7 @@ protected:
         scfg.trusted_single_tenant_entity_crud = trustedSingleTenantCrud();
         scfg.entity_tenant_id = entityTenantId();
         scfg.enable_websocket = enableWebSocket();
+        configureServerConfig(scfg);
 
         server_ = std::make_unique<themis::server::HttpServer>(
             scfg, storage_, secondary_index_, graph_index_, vector_index_, tx_manager_);
@@ -448,6 +540,222 @@ protected:
     std::shared_ptr<themis::TransactionManager>      tx_manager_;
 };
 
+class ExcerptApiIntegrationTest : public ApiIntegrationTest {
+protected:
+    std::string tenant_id_ =
+        "excerpt-http-" +
+        std::to_string(std::chrono::steady_clock::now()
+                           .time_since_epoch().count());
+    std::filesystem::path tls_dir_ =
+        std::filesystem::temp_directory_path() /
+        ("themis-excerpt-tls-" + tenant_id_);
+    std::filesystem::path tls_cert_ = tls_dir_ / "server.crt";
+    std::filesystem::path tls_key_ = tls_dir_ / "server.key";
+
+    std::string databasePath() const override {
+        return (tls_dir_ / "db").string();
+    }
+
+    uint16_t serverPort() const override {
+        return server_
+            ? themis::server::ExcerptHttpTestAccess::boundPort(*server_)
+            : 0;
+    }
+
+    std::string entityTenantId() const override {
+        return tenant_id_;
+    }
+
+    bool trustedSingleTenantCrud() const override {
+        return false;
+    }
+
+    void SetUp() override {
+        std::filesystem::create_directories(tls_dir_);
+        ApiIntegrationTest::SetUp();
+    }
+
+    void configureServerConfig(
+        themis::server::HttpServer::Config& config) override {
+        std::filesystem::create_directories(tls_dir_);
+        createExcerptTlsTestCertificate(tls_cert_, tls_key_);
+        config.enable_tls = true;
+        config.tls_cert_path = tls_cert_.string();
+        config.tls_key_path = tls_key_.string();
+        config.tls_min_version = "TLSv1.2";
+        config.tls_require_client_cert = false;
+    }
+
+    void configureServer() override {
+        themis::TenantConfig tenant;
+        tenant.tenant_id = tenant_id_;
+        tenant.display_name = tenant_id_;
+        ASSERT_EQ(themis::TenantManager::instance().createTenant(tenant),
+                  themis::TenantManager::CreateResult::Success);
+        tenant_created_ = true;
+
+        themis::AuthMiddleware::TokenConfig token;
+        token.token = "excerpt-http-live-token";
+        token.user_id = "excerpt-http-user";
+        token.tenant_id = tenant_id_;
+        token.scopes = {"data:read", "data:write"};
+        themis::server::ExcerptHttpTestAccess::setAuth(
+            *server_, token);
+
+        constexpr char hex[] = "0123456789abcdef";
+        std::string entity_key;
+        for (const unsigned char ch :
+             std::string_view("http-live-entity")) {
+            entity_key.push_back(hex[ch >> 4]);
+            entity_key.push_back(hex[ch & 0x0f]);
+        }
+        const auto resource =
+            themis::PolicyEngine::canonicalTenantCollectionResource(
+                tenant_id_, "excerpt_" + entity_key);
+        ASSERT_TRUE(resource);
+        themis::PolicyEngine::Policy policy;
+        policy.id = "excerpt-http-policy";
+        policy.name = policy.id;
+        policy.subjects = {"excerpt-http-user"};
+        policy.actions = {"read", "write"};
+        policy.resources = {*resource};
+        server_->getPolicyEngine()->setPolicies({policy});
+    }
+
+    void TearDown() override {
+        ApiIntegrationTest::TearDown();
+        if (tenant_created_) {
+            (void)themis::TenantManager::instance().deleteTenant(tenant_id_);
+        }
+        std::error_code ignored;
+        std::filesystem::remove_all(tls_dir_, ignored);
+    }
+
+    bool tenant_created_ = false;
+};
+
+TEST_F(ExcerptApiIntegrationTest, LiveTlsListenerRoundTripsExcerptMutationsAndResolution) {
+    const nlohmann::json document = {
+        {"base", {
+            {"schema_version", 1},
+            {"knowledge_entity_id", "http-live-entity"},
+            {"knowledge_entity_kind", "domain"},
+            {"tenant_id", tenant_id_},
+            {"workspace_id", "workspace-1"},
+            {"owner_ref", "owner-1"},
+            {"policy_ref", "policy-1"},
+            {"revision", 1},
+            {"state", "active"},
+            {"created_at_ms", 100},
+            {"updated_at_ms", 100}
+        }},
+        {"domain_profile", {
+            {"schema_version", 1},
+            {"knowledge_entity_ref", {
+                {"tenant_id", tenant_id_},
+                {"knowledge_entity_id", "http-live-entity"}
+            }},
+            {"profile_revision", 1},
+            {"domain_ref", "domain-1"},
+            {"scope", "Live process probe"}
+        }}
+    };
+
+    const auto sendHttps = [this](
+        http::request<http::string_body> request) {
+        net::io_context ioc;
+        tcp::resolver resolver(ioc);
+        boost::asio::ssl::context ssl(
+            boost::asio::ssl::context::tls_client);
+        ssl.load_verify_file(tls_cert_.string());
+        ssl.set_verify_mode(boost::asio::ssl::verify_peer);
+        ssl.set_verify_callback(
+            boost::asio::ssl::host_name_verification("localhost"));
+        boost::asio::ssl::stream<beast::tcp_stream> stream(ioc, ssl);
+        const auto endpoints = resolver.resolve(
+            kHost, std::to_string(serverPort()));
+        net::connect(stream.next_layer().socket(), endpoints);
+        stream.handshake(boost::asio::ssl::stream_base::client);
+
+        request.set(http::field::host, kHost);
+        request.set(http::field::authorization,
+                    "Bearer excerpt-http-live-token");
+        request.set("X-Tenant-ID", tenant_id_);
+        request.set(http::field::content_type, "application/json");
+        request.set(http::field::connection, "close");
+        request.prepare_payload();
+        http::write(stream, request);
+        beast::flat_buffer buffer;
+        http::response<http::string_body> response;
+        http::read(stream, buffer, response);
+        return response;
+    };
+
+    http::request<http::string_body> create{
+        http::verb::post, "/api/v1/excerpt/entities", 11};
+    create.body() = nlohmann::json{
+        {"idempotency_key", "http-live-create"},
+        {"document", document}
+    }.dump();
+    const auto created = sendHttps(create);
+    EXPECT_EQ(created.result(), http::status::created);
+
+    const auto create_replay = sendHttps(create);
+    EXPECT_EQ(create_replay.result(), http::status::ok);
+    EXPECT_TRUE(
+        nlohmann::json::parse(create_replay.body()).at("replayed").get<bool>());
+
+    auto replacement = document;
+    replacement["base"]["owner_ref"] = "owner-live-replaced";
+    replacement["base"]["revision"] = std::uint64_t{2};
+    replacement["base"]["updated_at_ms"] = std::uint64_t{101};
+    http::request<http::string_body> replace{
+        http::verb::put,
+        "/api/v1/excerpt/entities/http-live-entity",
+        11};
+    replace.body() = nlohmann::json{
+        {"idempotency_key", "http-live-replace"},
+        {"expected_base_revision", std::uint64_t{1}},
+        {"expected_profile_revision", std::uint64_t{1}},
+        {"document", replacement}
+    }.dump();
+    const auto replaced = sendHttps(replace);
+    ASSERT_EQ(replaced.result(), http::status::ok);
+    EXPECT_FALSE(
+        nlohmann::json::parse(replaced.body()).at("replayed").get<bool>());
+
+    const auto replace_replay = sendHttps(replace);
+    EXPECT_EQ(replace_replay.result(), http::status::ok);
+    EXPECT_TRUE(
+        nlohmann::json::parse(replace_replay.body()).at("replayed").get<bool>());
+
+    for (const auto& operation_and_key : {
+             std::pair{"create", "http-live-create"},
+             std::pair{"replace", "http-live-replace"}}) {
+        http::request<http::string_body> resolve{
+            http::verb::post, "/api/v1/excerpt/entities/resolve", 11};
+        resolve.body() = nlohmann::json{
+            {"operation", operation_and_key.first},
+            {"entity_id", "http-live-entity"},
+            {"idempotency_key", operation_and_key.second}
+        }.dump();
+        const auto resolution = sendHttps(resolve);
+        ASSERT_EQ(resolution.result(), http::status::ok);
+        EXPECT_EQ(
+            nlohmann::json::parse(resolution.body()).at("outcome"),
+            "replay");
+    }
+
+    http::request<http::string_body> read_req{
+        http::verb::get,
+        "/api/v1/excerpt/entities/http-live-entity",
+        11};
+    const auto read_response = sendHttps(read_req);
+    EXPECT_EQ(read_response.result(), http::status::ok);
+    const auto read_document = nlohmann::json::parse(read_response.body());
+    EXPECT_EQ(read_document.at("base").at("owner_ref"), "owner-live-replaced");
+}
+
 class IsolatedTransactionApiIntegrationTest : public ApiIntegrationTest {
 public:
     IsolatedTransactionApiIntegrationTest()
@@ -511,6 +819,29 @@ protected:
     bool trustedSingleTenantCrud() const override { return false; }
 };
 
+class TensorHttpTestDirectory {
+public:
+    TensorHttpTestDirectory() {
+        static std::atomic<uint64_t> next{0};
+        for (;;) {
+            root_ = std::filesystem::temp_directory_path() /
+                ("themis_tensor_http_" +
+                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                 "_" + std::to_string(next.fetch_add(1)));
+            std::error_code ec;
+            if (std::filesystem::create_directory(root_, ec)) break;
+            if (ec) throw std::filesystem::filesystem_error("create test directory", root_, ec);
+        }
+    }
+    ~TensorHttpTestDirectory() {
+        std::error_code ec;
+        std::filesystem::remove_all(root_, ec);
+    }
+    std::string databasePath() const { return (root_ / "db").string(); }
+private:
+    std::filesystem::path root_;
+};
+
 class TensorIndexApiIntegrationTest : public ApiIntegrationTest {
 protected:
     static constexpr size_t kDimension = 128;
@@ -519,6 +850,13 @@ protected:
     static constexpr const char* kTenant = "tenant-tensor-api";
 
     std::string entityTenantId() const override { return kTenant; }
+    std::string databasePath() const override { return test_directory_.databasePath(); }
+    uint16_t serverPort() const override {
+        return server_ ? themis::server::ExcerptHttpTestAccess::boundPort(*server_) : 0;
+    }
+    void configureServerConfig(themis::server::HttpServer::Config& config) override {
+        config.health_error_service_enabled = false;
+    }
 
     void TearDown() override {
         if (server_) {
@@ -528,6 +866,11 @@ protected:
         }
         tensor_index_manager_.reset();
         ApiIntegrationTest::TearDown();
+        tx_manager_.reset();
+        vector_index_.reset();
+        graph_index_.reset();
+        secondary_index_.reset();
+        storage_.reset();
     }
 
     void configureServer() override {
@@ -540,10 +883,10 @@ protected:
         server_->setTensorIndexManager(tensor_index_manager_);
     }
 
-    void restartWithReopenedStorage() {
+    void restartWithReopenedStorage(size_t expected_snapshots = 1) {
         server_->stop(themis::server::HttpServer::StorageShutdownPolicy::DeferToHost);
         server_.reset();
-        ASSERT_EQ(tensor_index_manager_->flushAll(), 1u);
+        ASSERT_EQ(tensor_index_manager_->flushAll(), expected_snapshots);
         tensor_index_manager_.reset();
 
         tx_manager_.reset();
@@ -573,6 +916,7 @@ protected:
         scfg.trusted_single_tenant_entity_crud = trustedSingleTenantCrud();
         scfg.entity_tenant_id = entityTenantId();
         scfg.enable_websocket = enableWebSocket();
+        configureServerConfig(scfg);
         server_ = std::make_unique<themis::server::HttpServer>(
             scfg, storage_, secondary_index_, graph_index_, vector_index_, tx_manager_);
         configureServer();
@@ -581,6 +925,7 @@ protected:
     }
 
     std::shared_ptr<themis::tensor::TensorIndexManager> tensor_index_manager_;
+    TensorHttpTestDirectory test_directory_;
 };
 
 class AuthenticatedApiIntegrationTest : public ApiIntegrationTest {
@@ -660,6 +1005,13 @@ class AuthenticatedTensorIndexApiIntegrationTest
     : public AuthenticatedApiIntegrationTest {
 protected:
     static constexpr size_t kDimension = 128;
+    std::string databasePath() const override { return test_directory_.databasePath(); }
+    uint16_t serverPort() const override {
+        return server_ ? themis::server::ExcerptHttpTestAccess::boundPort(*server_) : 0;
+    }
+    void configureServerConfig(themis::server::HttpServer::Config& config) override {
+        config.health_error_service_enabled = false;
+    }
 
     void TearDown() override {
         if (server_) {
@@ -669,6 +1021,11 @@ protected:
         }
         tensor_index_manager_.reset();
         AuthenticatedApiIntegrationTest::TearDown();
+        tx_manager_.reset();
+        vector_index_.reset();
+        graph_index_.reset();
+        secondary_index_.reset();
+        storage_.reset();
     }
 
     void configureServer() override {
@@ -695,6 +1052,7 @@ protected:
     }
 
     std::shared_ptr<themis::tensor::TensorIndexManager> tensor_index_manager_;
+    TensorHttpTestDirectory test_directory_;
 };
 
 #ifdef THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER
@@ -800,7 +1158,7 @@ TEST_F(TensorIndexApiIntegrationTest,
     ASSERT_EQ(before_body.value("count", size_t{0}), 1u);
     ASSERT_EQ(before_body.at("results").at(0).at("id").get<int64_t>(), 42);
 
-    restartWithReopenedStorage();
+    ASSERT_NO_FATAL_FAILURE(restartWithReopenedStorage());
 
     const auto search_after_restart =
         post("/api/v1/tensor/index/search", search_request);
@@ -809,6 +1167,50 @@ TEST_F(TensorIndexApiIntegrationTest,
     const auto after_body = json::parse(search_after_restart.body());
     ASSERT_EQ(after_body.value("count", size_t{0}), 1u);
     EXPECT_EQ(after_body.at("results").at(0).at("id").get<int64_t>(), 42);
+}
+
+TEST_F(TensorIndexApiIntegrationTest, EmptyIndexReopenAcceptsHttpWrite) {
+    ASSERT_NO_FATAL_FAILURE(restartWithReopenedStorage());
+    json vector = json::array();
+    for (size_t i = 0; i < kDimension; ++i) {
+        vector.push_back(static_cast<float>(i + 1));
+    }
+    const auto write = post("/api/v1/tensor/index/add",
+        json{{"collection", kCollection}, {"field", kField},
+             {"id", 42}, {"vector", vector}});
+    ASSERT_EQ(write.result(), http::status::created) << write.body();
+    const auto search = post("/api/v1/tensor/index/search",
+        json{{"collection", kCollection}, {"field", kField},
+             {"vector", vector}, {"top_k", 1}});
+    ASSERT_EQ(search.result(), http::status::ok) << search.body();
+    EXPECT_EQ(json::parse(search.body()).at("results").at(0).at("id"), 42);
+}
+
+TEST_F(TensorIndexApiIntegrationTest, FlatIndexWriteSearchSurviveStorageRestart) {
+    constexpr size_t dim = 4096;
+    constexpr const char* field = "flat_embedding";
+    ASSERT_NE(tensor_index_manager_->createIndex(
+                  kTenant, kCollection, field, dim), nullptr);
+    json vector = json::array();
+    for (size_t i = 0; i < dim; ++i) {
+        vector.push_back(static_cast<float>((i % 31) + 1));
+    }
+    const auto write = post("/api/v1/tensor/index/add",
+        json{{"collection", kCollection}, {"field", field},
+             {"id", 42}, {"vector", vector}});
+    ASSERT_EQ(write.result(), http::status::created) << write.body();
+    const json query{{"collection", kCollection}, {"field", field},
+                     {"vector", vector}, {"top_k", 1}};
+    const auto before = post("/api/v1/tensor/index/search", query);
+    ASSERT_EQ(before.result(), http::status::ok) << before.body();
+    EXPECT_EQ(json::parse(before.body()).at("results").at(0).at("id"), 42);
+
+    ASSERT_NO_FATAL_FAILURE(restartWithReopenedStorage(2));
+    ASSERT_NE(tensor_index_manager_->createIndex(
+                  kTenant, kCollection, field, dim), nullptr);
+    const auto after = post("/api/v1/tensor/index/search", query);
+    ASSERT_EQ(after.result(), http::status::ok) << after.body();
+    EXPECT_EQ(json::parse(after.body()).at("results").at(0).at("id"), 42);
 }
 
 TEST_F(TensorIndexApiIntegrationTest,
@@ -858,7 +1260,7 @@ TEST_F(AuthenticatedTensorIndexApiIntegrationTest,
         "/api/v1/tensor/index/search",
         search_request,
         "Bearer crud-readonly-token");
-    EXPECT_EQ(other_tenant.result(), http::status::not_found)
+    EXPECT_EQ(other_tenant.result(), http::status::forbidden)
         << other_tenant.body();
 
     const auto denied_write = post(

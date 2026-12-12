@@ -178,8 +178,9 @@ public:
      *
      * @param path Source file written by save().
      * @return true on success. On any failure (missing file, bad magic or
-     *         version, truncation, structural violation, allocation failure)
-     *         returns false and leaves the current contents unchanged.
+     *         version, truncation, structural violation, configured-dimension
+     *         mismatch, allocation failure) returns false and leaves the
+     *         current contents unchanged.
      * @note Files persisted with incomplete or inconsistent mode metadata are
      *       rejected and must be rebuilt from their source vectors.
      */

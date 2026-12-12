@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-09"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -41,6 +41,27 @@ The canonical public interfaces are defined in:
 - `include/llm/prompt_policy.h`
 - `include/llm/llm_plugin_manager.h`
 
+### Host-owned Agent Skill selection
+
+`SkillSelectionIssuer` is an in-process trusted-host boundary exposed by
+`include/llm/skill_selection_association.h`. It issues an immutable,
+non-JSON-serializable association with an opaque handle, canonical package
+root, exact skill name, pinned manifest SHA-256, optional normalized resource
+path and resource SHA-256, authenticated principal, tenant, resolved mode,
+policy decision and steady-clock evaluation time. Only an `Allow` decision
+from host-owned authenticated state can be issued; no tool argument or model
+JSON is accepted by this API.
+
+`revalidate()` repeats the exact root/name/manifest check and, for resource
+selections, the exact path/resource revision check through `SkillRegistry`.
+Any mismatch fails closed. The operation only reads bounded package bytes; it
+does not execute package content or access a database. The process host uses
+this association to bind `list_skills`, `load_skill`, and
+`read_skill_resource` to one explicitly selected package and revision on a
+separate orchestrator. These read-only tools cannot change the selected package
+identity; the host exposes no effect operation or network route. Existing
+generic registry tool-result JSON remains unchanged.
+
 ### Query LoRA orchestrator provider
 
 `initializeLoRAOrchestratorFactory()` is implemented by the full LLM module and
@@ -49,6 +70,38 @@ functions. `themis_server` calls it during startup when `THEMIS_ENABLE_LLM` is
 enabled, before accepting requests. Other hosts using the full module must call
 it before query execution; a host-specific factory can be registered afterward.
 The lightweight API-only module does not provide the concrete initializer.
+
+### Agent Skills host bootstrap
+
+`bootstrapAgentSkillsHost()` is the production-facing config/lifecycle boundary
+for `llm.agent_skills`. Missing configuration is disabled. Enabled
+configuration requires an explicit canonical `root`; a platform packaged-root
+override is used only when `use_platform_packaged_root` is `true` and the
+hosting process supplies that platform's exact path. The helper never searches
+compatibility roots or enables a watcher.
+
+The initial registry refresh is synchronous and must succeed before
+`AgentSkillsHostDiagnostics::ready()` becomes true. The default
+`startup_failure_policy: required` blocks readiness after a config or refresh
+failure; `optional` retains an unavailable, explicitly refreshable host.
+Subsequent `refresh()` calls are serialized by the host. `shutdown()` rejects
+new refresh requests. Diagnostics retain configured, platform and effective
+paths, state, package count, refresh count and typed failure details.
+
+`bootstrapAgentSkillsHostRuntime()` composes that catalog helper with
+`loadModeSpecForServer()`. `main_server` calls it before any listener starts.
+An enabled host therefore requires a successfully loaded and validated mode
+pack. The runtime owns the registry host, base `AIOrchestrator` and
+`SkillSelectionIssuer`; required failures block startup and optional failures
+remain explicitly unavailable. No HTTP or network MCP endpoint is attached.
+
+A trusted in-process caller can supply a `SkillSelectionRequest` to
+`activateSelection()`. The host-owned issuer creates the association, then the
+runtime constructs a fresh orchestrator from the validated pack and publishes
+it only after all selected read tools register. Tool JSON carries no principal,
+tenant, package, root or revision identity. Guidance registration performs no
+effect operation; separately authorized delegated actions and an authenticated
+transport-to-selection handoff remain unimplemented.
 Without a registered provider, `createLoRAOrchestrator()` returns `nullptr` and
 the AQL functions return their explicit unavailable-provider result.
 
@@ -305,6 +358,7 @@ Core capabilities:
 - `unregisterPlugin(name)`
 - `getPlugin(name)`
 - `getDefaultPlugin()`
+- `getDefaultPluginHandle()` (synchronized lookup retaining shared ownership)
 - `setDefaultPlugin(name)`
 - `listPlugins()`
 - `hasPlugin(name)`
@@ -331,6 +385,9 @@ The public semantics are intentionally fail-closed:
 - policy match leads to explicit `PolicyResult::allowed == false`
 - plugin lookup failure is surfaced as a missing plugin or invalid default behavior
 - model checksum mismatch or invalid load state blocks a model from entering the inference path
+- unsuccessful Ask-mode inference returns `success=false`, empty answer text,
+  the backend error (or `llm_generation_failed`), and
+  `generation_status=failed`; it is not reported as a successful answer
 
 ## Conclusion
 

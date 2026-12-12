@@ -92,7 +92,13 @@ def run(args: argparse.Namespace) -> None:
         db_path = root / "db"
         environment["THEMIS_GRPC_PROCESS_DB_PATH"] = str(db_path)
         config_path = root / "server-config.json"
-        config_path.write_text('{"features":{"mcp":false}}', encoding="utf-8")
+        config_path.write_text(
+            '{"features":{"mcp":false},"vector_index":{'
+            '"object_name":"grpc-process-global","dimension":1,"metric":"L2",'
+            '"scoped_collections":[{"collection":"grpc_process_e2e",'
+            '"logical_index_name":"grpc-process-vectors"}]}}',
+            encoding="utf-8",
+        )
         policies_path = root / "policies.json"
         policies_path.write_text(
             '{"policies":[{"id":"grpc-process-reader-docs",'
@@ -153,7 +159,7 @@ def run(args: argparse.Namespace) -> None:
                     [
                         os.path.abspath(args.client),
                         "--gtest_filter="
-                        "GrpcMainServerProcessE2E.AuthenticatedAqlReadAndMissingVectorProvider",
+                        "GrpcMainServerProcessE2E.AuthenticatedAqlReadAndScopedVectorSearch",
                     ],
                     cwd=Path(args.client).resolve().parent,
                     env=environment,

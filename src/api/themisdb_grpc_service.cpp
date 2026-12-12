@@ -356,10 +356,12 @@ public:
          std::shared_ptr<themis::IVectorIndex>     vector_index,
          std::shared_ptr<AuthMiddleware> auth,
          themis::PolicyEngine* policy_engine,
-         std::string entity_tenant_id)
+         std::string entity_tenant_id,
+         ScopedVectorIndexResolver scoped_vector_index_resolver)
         : service_(std::move(db), std::move(txn_mgr),
                    std::move(aql_engine), std::move(vector_index), std::move(auth),
-                   policy_engine, std::move(entity_tenant_id)) {}
+                   policy_engine, std::move(entity_tenant_id),
+                   std::move(scoped_vector_index_resolver)) {}
 
     /**
      * @brief Get.
@@ -392,12 +394,14 @@ private:
                     std::shared_ptr<themis::IVectorIndex>    vector_index,
                     std::shared_ptr<AuthMiddleware> auth,
                     themis::PolicyEngine* policy_engine,
-                    std::string entity_tenant_id)
+                    std::string entity_tenant_id,
+                    ScopedVectorIndexResolver scoped_vector_index_resolver)
             : db_(std::move(db))
             , txn_mgr_(std::move(txn_mgr))
             , auth_(std::move(auth))
             , aql_engine_(std::move(aql_engine))
             , vector_index_(std::move(vector_index))
+            , scoped_vector_index_resolver_(std::move(scoped_vector_index_resolver))
             , policy_engine_(policy_engine)
             , entity_tenant_id_(std::move(entity_tenant_id))
             , start_time_(std::chrono::steady_clock::now()) {}
@@ -1497,16 +1501,108 @@ private:
                         "query_vector is required"};
             }
 
-            // The currently wired VectorIndexAdapter searches a global index and
-            // exposes no verified collection-bounded candidate operation. A
-            // policy grant alone cannot scope candidates, keys, or scores.
-            resp->set_success(false);
-            auto* unavailable = resp->mutable_error();
-            unavailable->set_code(static_cast<int>(grpc::StatusCode::UNIMPLEMENTED));
-            unavailable->set_message(
-                "collection-bounded vector search is not available");
-            return {grpc::StatusCode::UNIMPLEMENTED,
-                    "VectorIndex has no collection-bounded search operation"};
+            if (req->k() < 0 || req->k() > 1000) {
+                resp->set_success(false);
+                auto* err = resp->mutable_error();
+                err->set_code(static_cast<int>(grpc::StatusCode::INVALID_ARGUMENT));
+                err->set_message("k must be between 0 and 1000");
+                return {grpc::StatusCode::INVALID_ARGUMENT,
+                        "k must be between 0 and 1000"};
+            }
+            if (req->ef_search() != 0) {
+                resp->set_success(false);
+                auto* err = resp->mutable_error();
+                err->set_code(static_cast<int>(grpc::StatusCode::INVALID_ARGUMENT));
+                err->set_message("ef_search override is not supported; configure the scoped index");
+                return {grpc::StatusCode::INVALID_ARGUMENT,
+                        "ef_search override is not supported"};
+            }
+            if (req->fetch_docs()) {
+                resp->set_success(false);
+                auto* err = resp->mutable_error();
+                err->set_code(static_cast<int>(grpc::StatusCode::FAILED_PRECONDITION));
+                err->set_message(
+                    "tenant-scoped document resolution is not configured");
+                return {grpc::StatusCode::FAILED_PRECONDITION,
+                        "Tenant-scoped document resolution is not configured"};
+            }
+
+            std::shared_ptr<themis::IVectorIndex> scoped_index;
+            if (scoped_vector_index_resolver_) {
+                try {
+                    scoped_index = scoped_vector_index_resolver_(
+                        identity.tenant_id, req->collection());
+                } catch (const std::exception& error) {
+                    THEMIS_ERROR("ThemisDBGrpcService: scoped vector resolver failed: {}",
+                                 error.what());
+                    resp->set_success(false);
+                    auto* err = resp->mutable_error();
+                    err->set_code(static_cast<int>(grpc::StatusCode::UNAVAILABLE));
+                    err->set_message("scoped vector index resolution failed");
+                    return {grpc::StatusCode::UNAVAILABLE,
+                            "Scoped vector index resolution failed"};
+                }
+            }
+            if (!scoped_index) {
+                resp->set_success(false);
+                auto* unavailable = resp->mutable_error();
+                unavailable->set_code(static_cast<int>(grpc::StatusCode::UNIMPLEMENTED));
+                unavailable->set_message(
+                    "collection-bounded vector search is not configured");
+                return {grpc::StatusCode::UNIMPLEMENTED,
+                        "No scoped vector index is registered for this collection"};
+            }
+
+            const auto& query_values = req->query_vector().values();
+            if (query_values.size() !=
+                static_cast<size_t>(scoped_index->getDimension())) {
+                resp->set_success(false);
+                auto* err = resp->mutable_error();
+                err->set_code(static_cast<int>(grpc::StatusCode::INVALID_ARGUMENT));
+                err->set_message("query_vector dimension does not match the scoped index");
+                return {grpc::StatusCode::INVALID_ARGUMENT,
+                        "query vector dimension does not match the scoped index"};
+            }
+            const std::vector<float> query_vector(
+                query_values.begin(), query_values.end());
+            const uint32_t k = req->k() == 0
+                ? 10u
+                : static_cast<uint32_t>(req->k());
+            const auto outcome =
+                scoped_index->search(query_vector, k, nullptr, request_context);
+            if (auto stop = stopGrpcSearch(outcome.stop_reason, resp); !stop.ok()) {
+                return stop;
+            }
+            if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
+                return stop;
+            }
+            if (!outcome.success) {
+                THEMIS_WARN("ThemisDBGrpcService: scoped VectorSearch failed: {}",
+                            outcome.error_message);
+                resp->set_success(false);
+                auto* err = resp->mutable_error();
+                err->set_code(static_cast<int>(grpc::StatusCode::UNAVAILABLE));
+                err->set_message("scoped vector search failed");
+                return {grpc::StatusCode::UNAVAILABLE,
+                        "Scoped vector provider failed"};
+            }
+
+            for (const auto& result : outcome.results) {
+                if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
+                    resp->clear_hits();
+                    return stop;
+                }
+                auto* hit = resp->add_hits();
+                hit->set_collection(req->collection());
+                hit->set_key(result.primary_key);
+                hit->set_score(result.distance);
+            }
+            if (auto stop = stopGrpcSearch(request_context, resp); !stop.ok()) {
+                resp->clear_hits();
+                return stop;
+            }
+            resp->set_success(true);
+            return grpc::Status::OK;
             });
         }
 
@@ -1862,6 +1958,8 @@ private:
                 (*resp->mutable_details())["txn_mgr"]  = txn_mgr_      ? "ok" : "unavailable";
                 (*resp->mutable_details())["aql"]      = aql_engine_    ? "ok" : "not wired";
                 (*resp->mutable_details())["vector"]   = vector_index_  ? "ok" : "not wired";
+                (*resp->mutable_details())["scoped_vector_search"] =
+                    scoped_vector_index_resolver_ ? "configured" : "not wired";
             }
 
             return grpc::Status::OK;
@@ -1874,6 +1972,7 @@ private:
         std::shared_ptr<AuthMiddleware>              auth_;
         std::shared_ptr<themis::IQueryEngine>  aql_engine_;
         std::shared_ptr<themis::IVectorIndex>  vector_index_;
+        ScopedVectorIndexResolver               scoped_vector_index_resolver_;
         themis::PolicyEngine*                         policy_engine_; // borrowed
         std::string                                   entity_tenant_id_;
         std::chrono::steady_clock::time_point        start_time_;
@@ -1913,12 +2012,14 @@ ThemisDBGrpcService::ThemisDBGrpcService(
     std::shared_ptr<themis::IVectorIndex>      vector_index,
     std::shared_ptr<AuthMiddleware> auth,
     themis::PolicyEngine* policy_engine,
-    std::string entity_tenant_id)
+    std::string entity_tenant_id,
+    ScopedVectorIndexResolver scoped_vector_index_resolver)
     : db_(std::move(db))
     , txn_mgr_(std::move(txn_mgr))
     , auth_(std::move(auth))
     , aql_engine_(std::move(aql_engine))
     , vector_index_(std::move(vector_index))
+    , scoped_vector_index_resolver_(std::move(scoped_vector_index_resolver))
     , policy_engine_(policy_engine)
     , entity_tenant_id_(std::move(entity_tenant_id))
 {
@@ -1933,7 +2034,7 @@ void ThemisDBGrpcService::buildImpl() {
 #if THEMIS_HAS_API_GRPC
     impl_ = std::make_unique<Impl>(
         db_, txn_mgr_, aql_engine_, vector_index_, auth_,
-        policy_engine_, entity_tenant_id_);
+        policy_engine_, entity_tenant_id_, scoped_vector_index_resolver_);
 #else
     // STUB/SIMULATION NOTE:
     // Purpose: Allow ThemisDBGrpcService to be constructed and linked without

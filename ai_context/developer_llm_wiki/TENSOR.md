@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,14 +40,18 @@ indexes are configured. HTTP currently exposes only add and search on
 predeclared tenant/collection/field scopes; it does not create, list, or drop
 indexes. The routes derive tenant identity from validated authentication or the
 server's configured `entity_tenant_id`, enforce data scopes and collection
-policy, and validate vector dimension and finite float32 values.
+policy, and validate vector dimension and finite float32 values. Configured
+dimensions survive empty snapshot restores; Flat statistics report the logical
+vector dimension. Populated snapshots incompatible with the configured
+dimension are rejected, but empty snapshots do not independently record it.
 
 Writes update the live in-memory index and are persisted by the host's
 `flushAll()` during clean shutdown. This is not per-write or power-loss
 durability. `tests/server/test_api_integration.cpp` contains write/search
-coverage across storage reopen and authenticated tenant/policy cases, but those
-new tests have not executed: the focused Windows build stopped on an unrelated
-existing compile error in `src/index/vector_index.cpp`.
+coverage across storage reopen and authenticated tenant/policy cases. Isolated
+Flat/HNSW smoke and public-factory ABI probes passed; focused GTests and HTTP
+E2E have not been executed for the current changes. The HNSW smoke did not
+enable hnswlib.
 
 ## Evidence and remaining gates
 

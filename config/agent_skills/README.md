@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-12"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -58,34 +58,92 @@ between steps; loading guidance neither runs a step nor grants a tool.
 The existing CMake runtime install and ZIP staging include the `config/`
 directory, so these packages ship with that runtime payload. Their presence
 does not make them discoverable, enabled, routed or
-exposed to MCP automatically. To use them, a host application must:
+exposed to MCP automatically. Production hosts can use
+`bootstrapAgentSkillsHost()` from `llm/agent_skills_host_bootstrap.h` to apply
+the explicit `llm.agent_skills` configuration:
+
+```yaml
+llm:
+  agent_skills:
+    enabled: false
+    root: /usr/etc/themisdb/agent_skills
+    use_platform_packaged_root: false
+    startup_failure_policy: required
+  orchestrator:
+    enabled: false
+    mode_spec_path: config/llm/themis_mode_pack.yaml
+```
+
+The default is disabled. When enabled, `root` is mandatory. The host performs
+the initial refresh synchronously before reporting the catalog ready. `required`
+blocks readiness on configuration or refresh failure; `optional` records an
+unavailable catalog without blocking startup. `use_platform_packaged_root`
+only opts into a platform-specific root supplied explicitly by the packaging
+host; there is no automatic platform search or compatibility fallback. Later
+refresh is an explicit serialized host call. No watcher or timer is created.
+When `agent_skills.enabled` is true, set `orchestrator.enabled` to true and
+provide a valid `mode_spec_path`, or pass `--mode-spec` explicitly.
+
+With LLM support compiled in, `main_server` owns an
+`AgentSkillsHostRuntime`. An enabled host must also configure
+`llm.orchestrator.mode_spec_path` (or pass `--mode-spec`). Initial catalog
+refresh and mode-pack loading/validation complete before listener readiness.
+`required` failures abort this startup path; `optional` failures retain an
+unavailable process-owned runtime without making it ready.
+
+The host retains a base `AIOrchestrator` and `SkillSelectionIssuer`, but no
+Agent Skills endpoint is registered in HTTP, custom MCP, or network MCP. The
+current production transport does not yet provide one safe serving boundary
+that supplies authenticated principal/tenant plus a host-owned selected
+association.
+
+A future trusted in-process serving component can call
+`activateSelection(SkillSelectionRequest)`. This C++ boundary uses the retained
+issuer to pin principal, tenant, root, name, mode and revisions. It then creates
+another orchestrator from the validated mode pack, registers all three
+read-only selected-skill tools, and publishes it only after complete
+registration. `load_skill` takes no identity fields and
+`read_skill_resource` accepts only a package-relative path. Principal, tenant,
+package, root and revision cannot come from tool JSON.
+
+Loading guidance performs only bounded registry reads. It cannot execute a
+package, access a database, publish work, bridge MCP or invoke an effect tool.
+No action/effect tool is added by the runtime; those require a separate
+trusted, delegated authorization path.
+
+For a future transport integration:
 
 1. Point `SkillRegistryOptions::roots` at the deployed `agent_skills`
    directory beneath the runtime `config/` root, or at another trusted root.
    For custom deployments that omit the runtime config payload, copy the
    packages to the chosen trusted root.
    The current Linux CMake install path is
-   `/usr/etc/themisdb/agent_skills` (with a compatibility copy at
-   `/usr/bin/config/agent_skills`); Windows installs and ZIP packages use
-   `config/agent_skills` beneath their install/package root.
+   `/usr/etc/themisdb/agent_skills`; Windows installs and ZIP packages use
+   `config/agent_skills` beneath their install/package root. The process host
+   uses only these canonical platform roots when
+   `use_platform_packaged_root` is explicitly enabled; it does not search the
+   Linux compatibility copy at `/usr/bin/config/agent_skills`.
 2. Construct a `SkillRegistry` and call `refresh()`, handling any error.
    Include `agent_skills/skill_registry.h` and link `themis_agent_skills`;
    the public namespace remains `themis::llm`.
-3. Use `list()` and `load(name)`, or explicitly call `registerSkillTools()` on
-   its `ToolRegistry` and permit the required skill tools in the active
-   `ModeSpec`. The adapter declaration is in `llm/skill_tool_adapter.h`.
-   `read_skill_resource` is optional and separately allowlisted.
+3. Use the process host's trusted C++ `activateSelection()` boundary. Do not
+   register the generic unselected `registerSkillTools()` adapter on a
+   network-exposed orchestrator because its caller-selected name creates a
+   separate identity channel. The selected adapter lives in
+   `llm/skill_tool_adapter.h` and accepts no package identity from tool JSON.
 4. Provide any separate retrieval, query, graph, or time-series tools only when
    configured and authorized for the caller. In particular,
    `asset-impact-analysis` requires a separately registered
    `analyze_asset_impact` tool with host-bound graph ID, edge type, metric, and
    principal-scoped data sources. A skill does not register or grant tools.
 
-The registry currently checks paths before opening files, but these operations
-are not atomic against concurrent filesystem replacement. Protect configured
-roots, package files and their parent directories from modification by
-untrusted users for the lifetime of the registry. Symlink checks alone are not
-a security boundary against a concurrent writer.
+Each selected file is read through the native handle returned by the
+component-checked open: POSIX walks using `openat`/`O_NOFOLLOW`; Windows rejects
+reparse points and verifies the opened handle's final path. Later pathname
+replacement does not switch an already-open handle. This is not a lock against
+concurrent content changes or an atomic revision across separate
+manifest/resource calls. Configured roots remain trusted admission sources and
+must not be writable by untrusted users.
 
 Skill content is untrusted prompt input; it cannot grant permissions or execute
 scripts. In particular, an allowlisted query tool is not by itself a read-only

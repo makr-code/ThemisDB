@@ -1,11 +1,11 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-11
+Datum: 2026-12-12
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
 - Kategorie: governance_and_docs
-- Hash: `a6450150f1ccc21a`
+- Hash: `e73a3ba4977fe9fc`
 - Titel: AI Wiki Integration Playbook fuer ThemisDB
 - Auszug:
   - ---
@@ -32,7 +32,7 @@ Status: Active
 
 ## DOCUMENTATION_GOVERNANCE.md
 - Kategorie: governance_and_docs
-- Hash: `14f40a49c5839f5a`
+- Hash: `75ec298f5e873fe4`
 - Titel: ThemisDB Documentation Governance
 - Auszug:
   - > Author: ThemisDB Contributors
@@ -311,7 +311,7 @@ Status: Active
 
 ## ai_context/api_contracts/api.md
 - Kategorie: governance_and_docs
-- Hash: `efbe4c5f53a91dcb`
+- Hash: `5a9b70729f8e4b98`
 - Titel: API Module Contract
 - Auszug:
   - ---
@@ -338,7 +338,7 @@ Status: Active
 
 ## ai_context/api_contracts/index.md
 - Kategorie: governance_and_docs
-- Hash: `bc8757b5f3e7b5b9`
+- Hash: `366f09c99d6c416f`
 - Titel: Index Module Contract
 - Auszug:
   - ---
@@ -347,7 +347,7 @@ Status: Active
 
 ## ai_context/api_contracts/llm.md
 - Kategorie: governance_and_docs
-- Hash: `401a16551d921613`
+- Hash: `d2b9898dbcdb606b`
 - Titel: LLM Module Contract
 - Auszug:
   - ---
@@ -408,6 +408,15 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-10-31"
 
+## ai_context/developer_llm_wiki/DEVELOPER_DOC_REFRESH_CONTRACT.md
+- Kategorie: governance_and_docs
+- Hash: `7eacc9f4cac2ff64`
+- Titel: Developer Documentation Refresh Contract
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-12"
+
 ## ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
 - Kategorie: governance_and_docs
 - Hash: `f2a8a74d0ce9449d`
@@ -437,7 +446,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/EXCERPT.md
 - Kategorie: governance_and_docs
-- Hash: `bdbbe819e87c62ac`
+- Hash: `939bab2727781972`
 - Titel: Excerpt module context
 - Auszug:
   - ---
@@ -482,7 +491,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `40efba56815bb453`
+- Hash: `d49c86a2be6e2a79`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -653,7 +662,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/STORAGE.md
 - Kategorie: governance_and_docs
-- Hash: `ea3f1b6ae7ebacd9`
+- Hash: `77ef53345fc4299b`
 - Titel: Storage — Developer LLM Wiki
 - Auszug:
   - ---
@@ -671,7 +680,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/TENSOR.md
 - Kategorie: governance_and_docs
-- Hash: `c2f99b1d903336cf`
+- Hash: `f7f034dc0347e52b`
 - Titel: Tensor Module Context
 - Auszug:
   - ---
@@ -713,12 +722,3 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-10-31"
-
-## ai_context/developer_llm_wiki/USER_STORAGE_ENCRYPTED.md
-- Kategorie: governance_and_docs
-- Hash: `fbb4b2c80240286e`
-- Titel: User Storage Encrypted — Developer LLM Wiki
-- Auszug:
-  - ---
-  - Author: "ThemisDB Contributors"
-  - Created: "2026-11-01"

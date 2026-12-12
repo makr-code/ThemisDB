@@ -52,6 +52,7 @@
 #include "storage/rocksdb_wrapper.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdint>
@@ -59,10 +60,14 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 using namespace themis::tensor;
 using namespace themis::storage;
+
+using PublicFlatFactory = std::unique_ptr<ITensorIndex> (*)(size_t, double);
+static_assert(std::is_same_v<decltype(&createFlatTensorIndex), PublicFlatFactory>);
 
 // ============================================================================
 // TIM-03..TIM-05 — TensorRouter::decide (static heuristic)
@@ -708,6 +713,131 @@ TEST(TensorIndexManagerPersistence, TIM18_FlushAllEmptyManagerReturnsZero) {
     auto mgr = TensorIndexManager::create(nullptr);
     mgr->setDataDir("/tmp");
     EXPECT_EQ(mgr->flushAll(), 0u);
+}
+
+namespace {
+class ScopedDimensionTestDirectory {
+public:
+    ScopedDimensionTestDirectory() {
+        static std::atomic<uint64_t> next{0};
+        for (;;) {
+            path_ = std::filesystem::temp_directory_path() /
+                ("themis_tensor_dimension_" +
+                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                 "_" + std::to_string(next.fetch_add(1)));
+            std::error_code ec;
+            if (std::filesystem::create_directory(path_, ec)) return;
+            if (ec) throw std::filesystem::filesystem_error("create test directory", path_, ec);
+        }
+    }
+    ~ScopedDimensionTestDirectory() {
+        std::error_code ec;
+        std::filesystem::remove_all(path_, ec);
+    }
+    std::string string() const { return path_.string(); }
+private:
+    std::filesystem::path path_;
+};
+} // namespace
+
+TEST(TensorIndexManagerDimensions, FlatConfiguredDimensionSurvivesEmptyAndPopulatedReopen) {
+    ScopedDimensionTestDirectory dir;
+    constexpr size_t dim = 4096;
+    const auto vector = makeVec(dim, 1.0f);
+    {
+        auto manager = TensorIndexManager::create(nullptr);
+        manager->setDataDir(dir.string());
+        auto* index = manager->createIndex("tenant", "c", "f", dim);
+        ASSERT_NE(index, nullptr);
+        EXPECT_EQ(index->stats().dim, dim);
+        ASSERT_EQ(manager->flushAll(), 1u);
+    }
+    {
+        auto manager = TensorIndexManager::create(nullptr);
+        manager->setDataDir(dir.string());
+        auto* index = manager->createIndex("tenant", "c", "f", dim);
+        ASSERT_NE(index, nullptr);
+        EXPECT_EQ(index->stats().dim, dim);
+        EXPECT_FALSE(index->addFlat(1, vector.data(), dim - 1));
+        EXPECT_TRUE(index->searchFlat(vector.data(), dim - 1, 1).empty());
+        ASSERT_TRUE(index->addFlat(42, vector.data(), dim));
+        EXPECT_EQ(index->stats().dim, dim);
+        ASSERT_EQ(manager->flushAll(), 1u);
+    }
+    {
+        auto manager = TensorIndexManager::create(nullptr);
+        manager->setDataDir(dir.string());
+        EXPECT_EQ(manager->createIndex("tenant", "c", "f", dim + 1), nullptr);
+        auto* index = manager->createIndex("tenant", "c", "f", dim);
+        ASSERT_NE(index, nullptr);
+        EXPECT_EQ(index->stats().dim, dim);
+        const auto results = index->searchFlat(vector.data(), dim, 1);
+        ASSERT_EQ(results.size(), 1u);
+        EXPECT_EQ(results.front().id, 42);
+        EXPECT_TRUE(index->searchFlat(vector.data(), dim - 1, 1).empty());
+        ASSERT_TRUE(index->remove(42));
+        EXPECT_EQ(index->stats().dim, dim);
+        EXPECT_FALSE(index->addFlat(1, vector.data(), dim - 1));
+        ASSERT_EQ(manager->flushAll(), 1u);
+    }
+    {
+        auto manager = TensorIndexManager::create(nullptr);
+        manager->setDataDir(dir.string());
+        auto* index = manager->createIndex("tenant", "c", "f", dim);
+        ASSERT_NE(index, nullptr);
+        EXPECT_EQ(index->stats().dim, dim);
+        EXPECT_EQ(index->size(), 0u);
+        EXPECT_FALSE(index->addFlat(1, vector.data(), dim - 1));
+        EXPECT_TRUE(index->searchFlat(vector.data(), dim - 1, 1).empty());
+        ASSERT_TRUE(index->addFlat(43, vector.data(), dim));
+        const auto results = index->searchFlat(vector.data(), dim, 1);
+        ASSERT_EQ(results.size(), 1u);
+        EXPECT_EQ(results.front().id, 43);
+    }
+}
+
+TEST(TensorIndexManagerDimensions, PublicFlatFactoryInfersNewDimensionAfterLastRemoval) {
+    auto index = createFlatTensorIndex(32, 0.01);
+    const auto first = makeVec(8, 1.0f);
+    const auto second = makeVec(16, 2.0f);
+    ASSERT_TRUE(index->addFlat(1, first.data(), first.size()));
+    EXPECT_EQ(index->stats().dim, first.size());
+    ASSERT_TRUE(index->remove(1));
+    ASSERT_TRUE(index->addFlat(2, second.data(), second.size()));
+    EXPECT_EQ(index->stats().dim, second.size());
+}
+
+TEST(TensorIndexManagerDimensions, HnswConfiguredDimensionSurvivesEmptyReopen) {
+    ScopedDimensionTestDirectory dir;
+    constexpr size_t dim = 128;
+    const auto vector = makeVec(dim, 1.0f);
+    {
+        auto manager = TensorIndexManager::create(nullptr);
+        manager->setDataDir(dir.string());
+        ASSERT_NE(manager->createIndex("tenant", "c", "f", dim), nullptr);
+        ASSERT_EQ(manager->flushAll(), 1u);
+    }
+    {
+        auto manager = TensorIndexManager::create(nullptr);
+        manager->setDataDir(dir.string());
+        auto* index = manager->createIndex("tenant", "c", "f", dim);
+        ASSERT_NE(index, nullptr);
+        EXPECT_EQ(index->stats().dim, dim);
+        EXPECT_FALSE(index->addFlat(1, vector.data(), dim - 1));
+        ASSERT_TRUE(index->addFlat(42, vector.data(), dim));
+        ASSERT_EQ(manager->flushAll(), 1u);
+    }
+    {
+        auto manager = TensorIndexManager::create(nullptr);
+        manager->setDataDir(dir.string());
+        EXPECT_EQ(manager->createIndex("tenant", "c", "f", dim + 1), nullptr);
+        auto* index = manager->createIndex("tenant", "c", "f", dim);
+        ASSERT_NE(index, nullptr);
+        EXPECT_EQ(index->stats().dim, dim);
+        const auto results = index->searchFlat(vector.data(), dim, 1);
+        ASSERT_EQ(results.size(), 1u);
+        EXPECT_EQ(results.front().id, 42);
+    }
 }
 
 TEST(TensorIndexManagerPersistence, TIM32_HnswRouteFlushLoadAndDropRoundTrip) {

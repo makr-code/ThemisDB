@@ -17,6 +17,7 @@ using themis::excerpt::SourceRightsStatus;
 using themis::excerpt::EntitySourceBinding;
 using themis::excerpt::EntitySourceBindingState;
 using themis::excerpt::KnowledgeEntityReference;
+using themis::excerpt::CompositeSourceRevisionProvider;
 
 SourceRevision makeRevision(
     std::string source_id,
@@ -90,6 +91,35 @@ TEST(SnapshotSourceRevisionProvider, DuplicateRightsRecordsFailClosed) {
     EXPECT_FALSE(result.isUseAllowed());
     EXPECT_TRUE(result.revision.has_value());
     EXPECT_FALSE(result.rights.has_value());
+}
+
+TEST(CompositeSourceRevisionProvider, RoutesOnlyUniqueRegisteredSources) {
+    SnapshotSourceRevisionProvider granted(
+        {makeRevision("granted-source", "revision", "rights-1")},
+        {SourceRightsRecord{1, "rights-1", SourceRightsStatus::Granted,
+                            1760000000000ULL}});
+    SnapshotSourceRevisionProvider unknown(
+        {makeRevision("unknown-source", "revision", "rights-2")},
+        {SourceRightsRecord{1, "rights-2", SourceRightsStatus::Unknown,
+                            1760000000000ULL}});
+
+    CompositeSourceRevisionProvider composite({
+        {"granted-source", &granted},
+        {"unknown-source", &unknown}
+    });
+    EXPECT_TRUE(composite.resolve(
+        "granted-source", "revision").isUseAllowed());
+    EXPECT_FALSE(composite.resolve(
+        "unknown-source", "revision").isUseAllowed());
+    EXPECT_FALSE(composite.resolve(
+        "unregistered-source", "revision").revision.has_value());
+
+    CompositeSourceRevisionProvider duplicate({
+        {"granted-source", &granted},
+        {"granted-source", &unknown}
+    });
+    EXPECT_FALSE(duplicate.resolve(
+        "granted-source", "revision").revision.has_value());
 }
 
 TEST(SourceAdmission, RequiresActiveExactBindingAndGrantedRights) {

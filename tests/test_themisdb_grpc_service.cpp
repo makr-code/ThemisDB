@@ -162,6 +162,20 @@ TEST(ThemisDBGrpcServiceFactoryTest, BuildFullyWired) {
     SUCCEED();
 }
 
+TEST(ThemisDBGrpcServiceFactoryTest, BuildWithScopedResolverConfiguration) {
+    auto resolver = [](std::string_view, std::string_view)
+        -> std::shared_ptr<themis::IVectorIndex> {
+        return nullptr;
+    };
+    auto svc = ThemisDBGrpcServiceFactory{}
+                   .withPolicyEngine(nullptr)
+                   .withEntityTenantId("tenant-test")
+                   .withScopedVectorIndexResolver(resolver)
+                   .build();
+    ASSERT_NE(svc, nullptr);
+    SUCCEED();
+}
+
 TEST(ThemisDBGrpcServiceFactoryTest, FactoryIsReusable) {
     // A factory instance can build multiple independent service objects.
     auto engine = std::make_shared<StubQueryEngine>();

@@ -13,6 +13,40 @@ from pathlib import Path
 from typing import Any
 
 
+PROFILE_CACHE_KEYS = {
+    "CMAKE_BUILD_TYPE",
+    "CMAKE_GENERATOR",
+    "THEMIS_BUILD_TESTS",
+    "THEMIS_BUILD_BENCHMARKS",
+    "THEMIS_ENABLE_COVERAGE",
+    "THEMIS_ENABLE_GPU",
+    "THEMIS_GPU_AUTO_DETECT",
+    "THEMIS_ENABLE_CUDA",
+    "THEMIS_ENABLE_HIP",
+    "THEMIS_ENABLE_VULKAN",
+    "THEMIS_ENABLE_HTTP_SERVER",
+    "THEMIS_MODELS_MODE",
+}
+
+
+def _read_build_profile(build_dir: Path) -> dict[str, str]:
+    cache_path = build_dir / "CMakeCache.txt"
+    if not cache_path.is_file():
+        raise ValueError(f"CMake cache is missing: {cache_path}")
+    profile: dict[str, str] = {}
+    for line in cache_path.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith(("//", "#")) or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        name = key.split(":", 1)[0]
+        if name in PROFILE_CACHE_KEYS:
+            profile[name] = value
+    for required in ("CMAKE_GENERATOR", "THEMIS_BUILD_TESTS", "THEMIS_BUILD_BENCHMARKS"):
+        if required not in profile:
+            raise ValueError(f"CMake cache is missing required profile field {required}")
+    return profile
+
+
 def _properties(test: dict[str, Any]) -> dict[str, Any]:
     properties = test.get("properties", [])
     if isinstance(properties, dict):
@@ -92,6 +126,8 @@ def _summarize(
     platform: str,
     commit_sha: str,
     workflow_run_url: str,
+    workflow_run_attempt: int,
+    build_profile: dict[str, str],
 ) -> tuple[str, bool]:
     issues: list[str] = []
     actual: dict[str, str] = {}
@@ -165,6 +201,9 @@ def _summarize(
         f"- **Status:** {status}",
         f"- **Commit:** `{commit_sha}`",
         f"- **Workflow run:** {workflow_run_url}",
+        f"- **Run attempt:** {workflow_run_attempt}",
+        "- **Target scope:** full enabled CTest inventory",
+        f"- **Build profile:** `{json.dumps(build_profile, sort_keys=True)}`",
         f"- **Enabled registered tests:** {total}",
         f"- **JUnit testcases:** {len(cases)}",
         f"- **Passed:** {passed}",
@@ -194,6 +233,7 @@ def summarize(
     platform: str,
     commit_sha: str,
     workflow_run_url: str,
+    workflow_run_attempt: int,
     repo_root: Path,
     ctest_preset: str = "",
 ) -> bool:
@@ -208,6 +248,7 @@ def summarize(
             ctest_preset=ctest_preset,
             repo_root=repo_root,
         )
+        build_profile = _read_build_profile(build_dir)
         summary, valid = _summarize(
             expected_tests,
             junit_path,
@@ -215,6 +256,8 @@ def summarize(
             platform=platform,
             commit_sha=commit_sha,
             workflow_run_url=workflow_run_url,
+            workflow_run_attempt=workflow_run_attempt,
+            build_profile=build_profile,
         )
     except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
         summary = (
@@ -239,6 +282,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--platform", required=True)
     parser.add_argument("--commit-sha", required=True)
     parser.add_argument("--workflow-run-url", required=True)
+    parser.add_argument("--workflow-run-attempt", type=int, required=True)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--ctest-preset", default="")
     args = parser.parse_args(argv)
@@ -249,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
         platform=args.platform,
         commit_sha=args.commit_sha,
         workflow_run_url=args.workflow_run_url,
+        workflow_run_attempt=args.workflow_run_attempt,
         repo_root=args.repo_root.resolve(),
         ctest_preset=args.ctest_preset,
     )

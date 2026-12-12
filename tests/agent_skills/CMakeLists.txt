@@ -52,3 +52,30 @@ else()
     set_tests_properties(registry_AgentSkillsFocusedTests PROPERTIES
         TIMEOUT 120 LABELS agent_skills)
 endif()
+
+add_executable(module_agent_skills_selection_focused
+    test_skill_selection_association.cpp
+    ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+    ${THEMIS_ROOT_DIR}/src/llm/skill_selection_association.cpp
+)
+target_include_directories(module_agent_skills_selection_focused PRIVATE
+    ${THEMIS_ROOT_DIR}/include
+)
+target_link_libraries(module_agent_skills_selection_focused PRIVATE
+    themis_agent_skills GTest::gtest
+)
+if(COMMAND themis_register_module_focused_test)
+    themis_register_module_focused_test(
+        MODULE agent_skills
+        NAME selection_AgentSkillsFocusedTests
+        TARGET module_agent_skills_selection_focused
+        TIER unit
+        TIMEOUT 120
+        LABELS agent_skills
+    )
+else()
+    add_test(NAME selection_AgentSkillsFocusedTests
+        COMMAND module_agent_skills_selection_focused)
+    set_tests_properties(selection_AgentSkillsFocusedTests PROPERTIES
+        TIMEOUT 120 LABELS agent_skills)
+endif()

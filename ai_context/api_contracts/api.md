@@ -40,10 +40,11 @@ version, and missing Content-Type; it does not create every taxonomy class.
 
 - gRPC and WebSocket surfaces are build-gated by `THEMIS_ENABLE_GRPC` and
   `THEMIS_ENABLE_WEBSOCKET`; their presence in headers or source does not prove availability in a
-  running build. `main_server` injects its query-engine adapter and wraps its
-  configured `VectorIndexManager` through the internal `VectorIndexAdapter`
-  only after successful initialization. Without an initialized vector index,
-  vector-only gRPC methods remain unavailable. Sparse-only `HybridSearch`
+  running build. `main_server` injects its query-engine adapter and initializes
+  explicit scoped vector providers from `vector_index.scoped_collections`.
+  `VectorSearch` resolves only the configured tenant and authorized collection;
+  it does not fall back to the global vector index. Without a matching scoped
+  provider, it remains unavailable. Sparse-only `HybridSearch`
   requires a wired AQL engine; without one it returns `UNIMPLEMENTED` even if
   a vector provider is present. Service methods can return `UNIMPLEMENTED`
   when required collaborators are not wired. `FullTextSearch`, `VectorSearch`,
@@ -53,7 +54,10 @@ version, and missing Content-Type; it does not create every taxonomy class.
   `PolicyEngine::authorizeTenantCollection` read grant for the verified
   principal, server-configured entity tenant, and collection. Token tenant
   mismatch, absent policy, or absent configured tenant fails closed; caller
-  tenant metadata is ignored. AQL RPCs accept only one static
+  tenant metadata is ignored. `FilteredVectorSearch` and dense
+  `HybridSearch` remain `UNIMPLEMENTED`; scoped `VectorSearch` does not yet
+  establish production writer routing, migration, generation recovery, or
+  backup/restore. AQL RPCs accept only one static
   `FOR var IN collection RETURN var` read form and reject nested, graph, CTE,
   mutation, dynamic and otherwise unsupported forms before query execution.
 - The main HTTP listener and general route/middleware installation live in `src/server/`. API

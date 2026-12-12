@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-02"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -31,7 +31,7 @@ release status.
 |---|---|---|
 | Purpose | Product-side, source-backed knowledge for Domain and Personal Entities, including excerpts and synthesis drafts. | Repository-derived operational context for coding agents and contributors. |
 | Location | `include/excerpt/`, `src/excerpt/`, `tests/excerpt/`. | `ai_context/developer_llm_wiki/`, synchronized by `scripts/ai-dev-llm-wiki-sync.py`. |
-| Runtime role | A standalone `themis_excerpt` contract library; trusted host integration is not yet implemented. | Documentation only; it is not a runtime data provider, entity store, or authorization source. |
+| Runtime role | A standalone `themis_excerpt` contract library plus bounded server persistence and dedicated `HttpServer` routes; production deployment and read-disclosure readiness remain unverified. | Documentation only; it is not a runtime data provider, entity store, or authorization source. |
 | Authority | Module contracts define supported Excerpt data shapes and bounded checks. | Root/module source-of-truth documents outrank this generated/curated summary. |
 
 The pre-existing [`llm_wiki`](../../src/llm_wiki/README.md) module and related
@@ -51,8 +51,10 @@ the trusted host owns admission and per-operation authorization. The standalone
 `TrustedExcerptEntityRepository` under `src/server/` uses the RocksDB-backed
 `TransactionManager` for one-row base/profile aggregates, OCC logical
 revisions and durable idempotency outcomes. It uses
-`TenantEntityOperationService` exact grants and commit fences; no production
-ingress is attached, and source-rights/currentness remain unimplemented.
+`TenantEntityOperationService` exact grants and commit fences; dedicated
+`HttpServer` routes are attached, but production deployment and
+source-rights/currentness remain unimplemented. Actual read-disclosure
+authorization also remains an open host responsibility.
 The ADR includes a source-backed operation crosswalk; no legacy method is
 considered migrated by symbol renaming alone. Their inventory and remaining
 gates are governed by the ADR and module roadmap.
@@ -102,21 +104,58 @@ expected-logical-revision replace, create conflict, retry/replay and explicit
 no-commit/unknown outcomes are covered by a focused test source using a real
 RocksDB fixture; the focused Windows Debug CTest passed on 2026-12-11. Its host
 authorization uses exact derived tenant/collection grants and the existing
-credential, tenant-directory and policy commit fences. The adapter has no
-registered route or production host attachment; the host must authorize actual
-read disclosure.
+credential, tenant-directory and policy commit fences. A dedicated
+`ExcerptEntityApiHandler` now registers create/read/replace/resolve routes under
+`/api/v1/excerpt/entities*` and is dispatched by `HttpServer`; direct HTTP
+handler tests pass. A live loopback `HttpServer` fixture also completed Excerpt
+Create and Read in a real listener process. This is route/listener evidence, not
+a complete network/TLS production profile or source/evidence authorization
+proof. The host must still authorize actual read disclosure.
+The handler distinguishes missing/invalid credentials (`401`) from
+authenticated scope, tenant or repository-policy denial (`403`) and
+authentication-provider outage (`503`); denial responses do not disclose the
+entity payload.
+Request envelopes reject unknown fields and conflicting header/body
+idempotency keys; read bodies, query parameters, fragments, malformed
+percent-escapes and encoded path separators are rejected before repository
+access. Entity IDs are percent-decoded once.
+The test-certificate TLS loopback Create/Read probe is implemented with
+hostname verification and TLSv1.2 minimum, but has not been runtime-verified.
+It is registered in the API-integration CTest filter (`ctest -N -V` confirms
+registration), but registration is not runtime evidence. The sharding-enabled
+profile without content/LLM fails to link the API-integration target on
+unresolved `HttpServer` content symbols; enabling content/LLM exposes duplicate
+`llm_aql_handler.cpp` definitions across module libraries. These module-link
+failures were not changed here. This does not prove production PKI, certificate
+rotation, mTLS policy or deployed network configuration.
+Direct handler coverage also verifies that matching committed create/replace
+retries return HTTP 200 success responses marked `replayed: true`; a new create
+returns HTTP 201. This does not establish a broader live-network idempotency
+or recovery gate.
 On 2026-12-11, the focused Windows Debug target was corrected to use GTest-only
-linkage for this GTest fixture. It now registers eleven Excerpt cases; the real-
-RocksDB CTest passed 1/1, and the concurrent same-logical-revision replacement
-case passed 20/20 direct repetitions. Policy revocation is covered between
-requests. In-flight revocation, network ingress, source rights and power-loss
-recovery remain absent.
+linkage for this GTest fixture. The real-RocksDB CTest passed 1/1, and the
+concurrent same-logical-revision replacement case passed 20/20 direct
+repetitions. Policy revocation is covered between requests. In-flight
+revocation, production deployment/TLS runtime proof, source-rights enforcement
+and power-loss recovery remain absent.
+On 2026-12-12, the focused repository CTest passed 1/1 in an isolated Windows
+Debug modular build with gRPC, content and LLM modules disabled and Sharding
+enabled. This
+validates the repository/handler target only; the separate live TLS integration
+probe remains unexecuted.
 The rebuilt suite also registers a durable terminal-state replay case for
 committed, no-commit, unresolved/pending and corrupt `excerpt_operations`
 records. It verifies the public repository outcome classification rather than
 fabricating a source-rights or network-transport contract.
 It also contains a cross-tenant regression covering read, create and operation-
-status resolution; the foreign tenant receives no entity data or status.
+status resolution; after both tenants receive exact grants, it verifies
+independent storage and idempotency outcomes for the same entity ID and key.
+Concurrent identical-payload and different-payload same-key create regressions
+both passed 20/20 direct repetitions. The rebuilt focused binary lists 19 cases.
+It also contains a live credential-revocation regression: stale requester
+handles deny read, replace and resolve; the original live handle remains valid.
+It also contains tenant-directory disable/re-enable coverage: disabled tenants
+cannot read, mutate or resolve operation status, and stored data remains unchanged.
 Source-revision admission, current rights, publication fencing, source
 ingestion and completed `llm_wiki` migration remain absent. Do not describe
 caller-supplied entity or binding snapshots as trusted host context.
@@ -154,6 +193,11 @@ component, which has no legacy Wiki JSON reader.
   provider and not evidence of deployed source admission.
   `admitSourceUse()` combines an active binding with exact granted resolution
   and rejects revoked, mismatched or missing/unknown rights snapshots.
+  `CompositeSourceRevisionProvider` routes exact source IDs to unique providers;
+  unknown or duplicate provider registrations fail closed.
+  `WikipediaSourceRevisionProvider` maps imported Wikipedia snapshot revisions
+  to Excerpt revision identity/digest/origin but always returns Unknown rights;
+  it therefore fails source admission until a real rights provider is supplied.
   On 2026-12-11, the standalone Windows Release package consumer passed from a
   relocated install and exercised provider/admission composition through
   `ThemisExcerpt::themis_excerpt`; this is package evidence, not deployed
@@ -161,15 +205,16 @@ component, which has no legacy Wiki JSON reader.
 - **Trusted host:** must resolve identity and current source state, enforce
   admission and per-operation authorization, coordinate persistence and
   revisions, and control publication. The bounded base/profile adapter uses
-  the existing exact tenant/collection grants and commit fences; no production
-  ingress is attached. Source-specific providers, admission, current-rights
-  records, publication and read-disclosure fencing remain open under EXC-E02/
-  E03.
+  the existing exact tenant/collection grants and commit fences; dedicated HTTP
+  routes are attached, but production deployment, source-specific providers,
+  admission, current-rights records, publication and read-disclosure fencing
+  remain open under EXC-E02/E03.
 - **Trusted-server persistence adapter:** `TrustedExcerptEntityRepository`
   persists a base/profile aggregate with `TransactionManager` OCC and durable
   idempotency outcomes through `TenantEntityOperationService` exact grants and
-  commit fences. It is internal server code, has no production host attachment
-  or network route, and does not provide source rights/currentness. The generic
+  commit fences. It is internal server code; `ExcerptEntityApiHandler` attaches
+  dedicated HTTP routes, while TLS runtime evidence, source-rights and evidence
+  publication remain open. It does not provide source rights/currentness. The generic
   MCP service attachment remains test-fixture-only and is not Excerpt ingress.
 - **Importer boundary:** shared importer permission checks are optional and
   cover only `("import", "write")`; connector `source_id` and in-memory run

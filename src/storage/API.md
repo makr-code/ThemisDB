@@ -48,14 +48,19 @@ Related milestone: DOC-WEEKLY-2026-W49
   released after close or failed open. A second wrapper for the same directory
   is rejected in the same process. Windows Debug process evidence proves that
   a child holder blocks a probe and that graceful close or hard termination
-  releases the lease; network/alias volume behavior and cluster-wide ownership
-  remain open.
+  releases the lease. A local NTFS directory-junction alias to the same database
+  also receives the ownership conflict; other filesystem aliases, network
+  volume behavior, and cluster-wide ownership remain open.
 - A `VectorIndexManager::initScoped()` manager holds a wrapper-local lease for
   its namespace. While that lease is active, `close()` leaves the database open,
   and `open()`, `restoreFromCheckpoint()`, and `restoreFromBackup()` fail rather
   than replacing storage underneath the manager. Destroy the manager and retry
-  the lifecycle operation. This does not bind backups to a vector generation or
-  coordinate access that bypasses the wrapper.
+  the lifecycle operation. Backup manifests now contain a bounded
+  `vector_namespaces` inventory with scoped manifest and generation records.
+  Restore verifies those fields after checkpoint restoration and fails closed
+  on missing or mismatched namespace/generation state. This does not yet
+  reconstruct an ANN snapshot, model identity or crash/power-loss proof, and
+  it does not coordinate access that bypasses the wrapper.
 - `BaseEntity::getFieldAsVector()` returns a copy without first copying its
   variant-valued field. Allocation failure while making that copy propagates;
   malformed non-empty blobs cause lazy field access to throw

@@ -1990,9 +1990,13 @@ RocksDBWrapper::createScopedVectorWriteBatch(
 bool RocksDBWrapper::putScopedVector(
     const ScopedVectorWriteGuard& guard, std::string_view key,
     const std::vector<uint8_t>& value, std::string_view generation_key,
-    const std::vector<uint8_t>& generation_value) {
+    const std::vector<uint8_t>& generation_value,
+    std::string_view manifest_key,
+    const std::vector<uint8_t>& manifest_value) {
     if (!guard.ownsKey(key) || generation_key != guard.generation_key_ ||
-        !guard.ownsKey(generation_key)) {
+        !guard.ownsKey(generation_key) ||
+        manifest_key != guard.manifest_key_ ||
+        !guard.ownsKey(manifest_key)) {
         return false;
     }
     auto txn = beginTransaction();
@@ -2008,15 +2012,23 @@ bool RocksDBWrapper::putScopedVector(
         txn->rollback();
         return false;
     }
+    if (!txn->put(manifest_key, manifest_value)) {
+        txn->rollback();
+        return false;
+    }
     return txn->commit();
 }
 
 bool RocksDBWrapper::delScopedVector(
     const ScopedVectorWriteGuard& guard, std::string_view key,
     std::string_view generation_key,
-    const std::vector<uint8_t>& generation_value) {
+    const std::vector<uint8_t>& generation_value,
+    std::string_view manifest_key,
+    const std::vector<uint8_t>& manifest_value) {
     if (!guard.ownsKey(key) || generation_key != guard.generation_key_ ||
-        !guard.ownsKey(generation_key)) {
+        !guard.ownsKey(generation_key) ||
+        manifest_key != guard.manifest_key_ ||
+        !guard.ownsKey(manifest_key)) {
         return false;
     }
     auto txn = beginTransaction();
@@ -2029,6 +2041,10 @@ bool RocksDBWrapper::delScopedVector(
         return false;
     }
     if (!txn->put(generation_key, generation_value)) {
+        txn->rollback();
+        return false;
+    }
+    if (!txn->put(manifest_key, manifest_value)) {
         txn->rollback();
         return false;
     }

@@ -286,13 +286,13 @@ message VectorSearchHit {
     bytes   document   = 4;  // JSON-encoded document body (when fetch_docs = true)
 }
 
-// k-NN vector search (mirrors POST /vector/search).
+// k-NN vector search over the host-registered namespace for the authorized collection.
 message VectorSearchRequest {
     string  collection   = 1;
     Vector  query_vector = 2;
-    int32   k            = 3;   // Number of nearest neighbours to return
-    bool    fetch_docs   = 4;   // Include document body in results
-    int32   ef_search    = 5;   // HNSW ef parameter (must be integer >= k; 0 = index default)
+    int32   k            = 3;   // Number of nearest neighbours to return; 0 = default 10, max 1000
+    bool    fetch_docs   = 4;   // Include body; currently rejected until tenant-scoped resolution is wired
+    int32   ef_search    = 5;   // Must be 0 (use configured index default); request overrides are unavailable
 }
 
 message VectorSearchResponse {

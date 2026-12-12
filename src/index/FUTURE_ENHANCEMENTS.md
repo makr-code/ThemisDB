@@ -110,7 +110,11 @@ Exact model backend not verifiable from final document text alone.
   wires a configured vector sink and explicit host-supplied tenant/collection
   context through `IngestionManager`; connector-only use remains extraction-
   only, and other connectors and raw adapter invocations do not inherit that
-  guarantee. The adapter writes the vector before its source row; this prevents
+  guarantee. A focused filesystem-workflow test supplies a matching
+  `initScoped()` manager to the sink, then verifies scoped retrieval after
+  reopen. This proves that bounded sink/manager path, not automatic routing
+  from every production host or connector. The adapter writes the vector before
+  its source row; this prevents
   a rejected owner change from replacing the source, but the two stores are not
   transactional and a source-write failure does not roll back the committed
   vector. Do not treat either bounded writer path as system-wide ownership or
@@ -124,9 +128,12 @@ Exact model backend not verifiable from final document text alone.
   or batch, and startup/rebuild validate the descriptor, counter and exact
   vector-prefix snapshot together. Missing, malformed or orphaned generation
   state fails closed; descriptors created before this sidecar are not silently
-  adopted. The counter detects manager-observed committed mutations but is not
-  a content digest, entry count, model contract, ANN snapshot, or backup/restore
-  guarantee. The scoped slice
+  adopted. The namespace manifest now uses schema version 2 and atomically
+  persists entry count plus a deterministic SHA-256 content digest with direct
+  and owned-batch mutations. Startup/rebuild validate these fields against the
+  exact-prefix snapshot. The counter plus manifest closes count/digest
+  consistency, but model identity, chunk profile, ANN snapshot identity and
+  backup/restore remain open guarantees. The scoped slice
   rejects encrypted persistence and encrypted, SQ8, or lossless-compressed
   entity representations, as well as alternative ANN backends and snapshot
   save/restore; unscoped v1 keys remain invisible, and no global post-filter or
@@ -137,11 +144,23 @@ Exact model backend not verifiable from final document text alone.
   rejects a second wrapper/process opening the same database directory.
   Direct access outside the wrapper contract, path aliases, network/cluster
   filesystem semantics, source-row transactions, and legacy migration remain
-  uncovered; `incrementalReindex()` is unsupported. Do not enable collection-
-  scoped gRPC ANN: its authorization, remaining writer-boundary guarantees,
-  complete generation/manifest, migration,
-  backup/restore, and backend eligibility gates remain open, and vector/dense-
-  hybrid gRPC handlers must remain `UNIMPLEMENTED`.
+  uncovered; `incrementalReindex()` is unsupported. Built-in gRPC
+  `VectorSearch` now resolves an explicit host-configured scoped provider
+  after authorization, but is not production-ready until the remaining
+  writer-boundary guarantees, complete generation/manifest, migration,
+  backup/restore, and backend eligibility gates close. `FilteredVectorSearch`
+  and dense-hybrid gRPC handlers must remain `UNIMPLEMENTED`.
+- `themis-vector-legacy-assessment` provides a read-only, deterministic
+  inventory of exact `vec:` keys from the default column family. It hashes
+  candidate keys and values and classifies TVOWN claims without treating them
+  as authorization; all records remain unresolved. It does not fence live
+  writers or identify authoritative owners, so use a closed database or
+  isolated checkpoint and keep gRPC vector handlers disabled.
+- The bounded CLI now validates exact snapshot-bound authority mappings and
+  stages scoped `v2:vec:` records in a separate destination database. Mapping
+  mismatch, duplicates, stale hashes and incomplete coverage fail closed.
+  Staging is not cutover: no runtime routing, legacy fallback, writer fence,
+  rollback/recovery rehearsal or authoritative-owner approval is established.
 - Graph key-schema cutover requires namespace ownership and old-binary fencing,
   synchronized mutations across instances, all-reader/writer/delete conversion,
   and deterministic offline assessment and migration. Ambiguous inventories
@@ -158,11 +177,16 @@ Exact model backend not verifiable from final document text alone.
   - Abhaengigkeiten: `src/index`, `src/gpu`, `benchmarks/index`, `tests/index`.
   - Messbares DoD: Recall-Differenz CPU vs GPU <=1 Prozentpunkt bei Top-10; p95-Latenzbudget pro Backend dokumentiert und gate-gebunden.
 
-- [ ] Embedding-/Index-Schema-Versionvertrag erzwingen (Target: Q1 2027)
+- [~] Embedding-/Index-Schema-Versionvertrag erzwingen (Target: Q1 2027)
   - Rationale: Ohne strikt versionierte Lifecycle-Regeln drohen stille Retrieval-Regressions bei Modellwechseln.
   - Umsetzungsschritte: (1) `embedding_model_id`, `embedding_dim`, `chunking_profile`, `index_schema_version` verpflichtend persistieren, (2) Reindex-Trigger-Regeln implementieren, (3) offline bewerteten, expliziten Einweg-Cutover aus einer autoritativen Zuordnung oder Neu-Ingestion implementieren; kein Dual-Read- oder Key-Heuristik-Fallback.
   - Abhaengigkeiten: `src/llm/wiki_index_store.cpp`, `src/ingestion`, `src/storage`.
   - Messbares DoD: 100% neu geschriebener Vektor-Entitaeten tragen vollständige Version-Metadaten; Reindex-Entscheid deterministisch nachvollziehbar.
+  - Bounded scoped slice: `VectorGenerationContract` now persists model ID/hash,
+    embedding dimension, chunk profile ID/hash and index/ANN identifiers in the
+    namespace manifest. Reopen mismatch fails closed and focused CTests passed;
+    production writers and automatic reindex/orchestration still require separate
+    integration and migration gates.
   - Current manager input validation is not a persisted model/dimension
     contract: no generation, cross-manager coordination or authoritative
     migration exists. Do not silently adopt or relabel unknown vectors.

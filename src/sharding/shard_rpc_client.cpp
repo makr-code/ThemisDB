@@ -1478,6 +1478,151 @@ LoRAManifestState ShardRPCClient::getLoRAManifestState(
 #endif
 }
 
+LoRAManifestPublishResult ShardRPCClient::publishLoRAManifest(
+    const std::string& expected_peer_node_id,
+    const std::string& shard_id,
+    const nlohmann::json& payload,
+    uint32_t timeout_ms) {
+#if THEMIS_HAS_SHARD_GRPC
+    validateLoRAManifestStateTransport(
+        impl_->config, expected_peer_node_id, shard_id, timeout_ms);
+    if (!impl_->manifest_state_stub) {
+        throw std::runtime_error(
+            "LoRA manifest owner-publish requires a gRPC transport");
+    }
+    if (!payload.is_object() ||
+        payload.value("schema", "") != "themisdb.lora.manifest.v1" ||
+        payload.value("op", "") != "publish" ||
+        payload.value("shard_id", "") != shard_id ||
+        payload.value("tenant_id", "").empty() ||
+        payload.value("proposer_node_id", "").empty() ||
+        payload.value("request_id", "").empty() ||
+        !payload.contains("base_model") ||
+        !payload["base_model"].is_object() ||
+        !isLowercaseSha256(
+            payload["base_model"].value("gguf_sha256", ""))) {
+        throw std::runtime_error(
+            "LoRA manifest publish payload identity fields are invalid");
+    }
+    const auto tenant_id = payload.value("tenant_id", "");
+    const auto proposer_node_id =
+        payload.value("proposer_node_id", "");
+    const auto request_id = payload.value("request_id", "");
+    const auto base_model_sha256 =
+        payload["base_model"].value("gguf_sha256", "");
+    if (tenant_id.size() > 256 || proposer_node_id.size() > 256 ||
+        request_id.size() > 256) {
+        throw std::runtime_error(
+            "LoRA manifest publish payload field exceeds size limit");
+    }
+
+    if (impl_->config.enable_circuit_breaker &&
+        !impl_->circuit_breaker.allowRequest()) {
+        impl_->recordMetrics("PublishLoRAManifest", "circuit_open", 0);
+        throw std::runtime_error(
+            "LoRA manifest owner-publish circuit breaker is open");
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    try {
+        proto::PublishLoRAManifestRequest request;
+        request.set_shard_id(shard_id);
+        request.set_tenant_id(tenant_id);
+        request.set_proposer_node_id(proposer_node_id);
+        request.set_base_model_sha256(base_model_sha256);
+        request.set_request_id(request_id);
+        const auto canonical_payload = payload.dump();
+        if (canonical_payload.size() > 16U * 1024U * 1024U) {
+            throw std::runtime_error(
+                "LoRA manifest publish payload exceeds size limit");
+        }
+        request.set_canonical_payload(canonical_payload);
+        request.set_correlation_id(request_id);
+
+        proto::PublishLoRAManifestResponse response;
+        grpc::ClientContext context;
+        setLoRAManifestStateDeadline(context, impl_->config, timeout_ms);
+        const auto status =
+            impl_->manifest_state_stub->PublishLoRAManifest(
+                &context, request, &response);
+        requireLoRAManifestStateStatus(status);
+
+        if (response.shard_id() != shard_id ||
+            response.request_id() != request_id ||
+            response.correlation_id() != request_id ||
+            (response.applied() &&
+             (!isLowercaseSha256(response.projection_sha256()) ||
+              response.raft_index() == 0 ||
+              response.raft_term() == 0))) {
+            throw std::runtime_error(
+                "LoRA manifest owner-publish response identity or apply proof is invalid");
+        }
+
+        LoRAManifestPublishResult result;
+        result.shard_id = response.shard_id();
+        result.request_id = response.request_id();
+        result.applied = response.applied();
+        result.raft_index = response.raft_index();
+        result.raft_term = response.raft_term();
+        result.error = response.error();
+        if (response.applied()) {
+            const auto& canonical_projection =
+                response.canonical_projection();
+            if (canonical_projection.empty() ||
+                canonical_projection.size() > 16U * 1024U * 1024U ||
+                sha256Hex(canonical_projection) !=
+                    response.projection_sha256()) {
+                throw std::runtime_error(
+                    "LoRA manifest owner-publish response projection or digest is invalid");
+            }
+            nlohmann::json projection;
+            try {
+                projection = nlohmann::json::parse(canonical_projection);
+            } catch (const std::exception&) {
+                throw std::runtime_error(
+                    "LoRA manifest owner-publish response projection is not valid JSON");
+            }
+            if (!projection.is_object() ||
+                projection.dump() != canonical_projection) {
+                throw std::runtime_error(
+                    "LoRA manifest owner-publish response projection is not canonical");
+            }
+            result.canonical_projection = canonical_projection;
+            result.projection_sha256 = response.projection_sha256();
+        }
+
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordSuccess();
+        }
+        const auto latency_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count());
+        impl_->recordMetrics(
+            "PublishLoRAManifest", result.applied ? "success" : "not_applied",
+            latency_us);
+        return result;
+    } catch (...) {
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordFailure();
+        }
+        const auto latency_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count());
+        impl_->recordMetrics("PublishLoRAManifest", "error", latency_us);
+        throw;
+    }
+#else
+    (void)expected_peer_node_id;
+    (void)shard_id;
+    (void)payload;
+    (void)timeout_ms;
+    throw std::runtime_error(
+        "LoRA manifest owner-publish gRPC is not available in this build");
+#endif
+}
+
 /**
  * @brief Collect Wait For Edges.
  * @return Return value.

@@ -18,6 +18,7 @@ Exact model backend not verifiable from final document text alone.
 -->
 
 > **CURRENT AUDIT (2026-12-08):** The commit-pinned delta, F-01–F-06 reconciliation, live CI/artifact observations and evidence limits are in [`DELTA_AUDIT_2026-12-08.md`](DELTA_AUDIT_2026-12-08.md), against the [2026-12-01 reference audit](IMPLEMENTATION_AUDIT_2026-12-01.md). The delta report supersedes current-status claims below. Historical percentages, maturity tables and gate PASS rows are snapshots only, not current measurements, certifications or release approvals.
+> **SOURCE INVENTORY CANDIDATE (2026-12-12):** [`source/IMPLEMENTATION_AUDIT_CANDIDATE.md`](source/IMPLEMENTATION_AUDIT_CANDIDATE.md) and [`source/IMPLEMENTATION_AUDIT_CANDIDATE.json`](source/IMPLEMENTATION_AUDIT_CANDIDATE.json) are bootstrap evidence pinned to `3b1baf9e334dd4e96824dae43344eb32e6cfa8f7` on `develop`. Execution evidence is unavailable, human review is pending, and neither candidate creates or promotes an approved canonical baseline.
 > **BASELINE SYNC (2026-09-30):** This undated canonical document was refreshed to align with `IMPLEMENTATION_AUDIT_2026-09-30.md` and the source-verified audit baseline of that date.
 > **ROADMAP Evidence Rule (2026-08-31):** ROADMAP checkbox states are planning/documentation signals only; audit or release evidence requires source-verified traces (code paths, tests, benchmarks, or runbooks).
 

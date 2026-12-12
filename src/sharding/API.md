@@ -340,6 +340,23 @@ membership proof or blob-transfer authorization. The current main-server RPC
 composition does not configure these AdaLoRA resolvers, so the endpoint remains
 unavailable there until application wiring supplies the actual consumer.
 
+`PublishLoRAManifest` is the authenticated owner-publish operation. It requires
+verified mTLS and an explicit certificate binding to one owner shard, tenant,
+proposer node ID and base-model digest. The server repeats those values outside
+the canonical JSON and rejects mismatches; only `op=publish` is accepted, and
+the local owner-publish handler must use
+`RaftShardManager::proposeAndVerifyAdapterManifest()` to prove quorum commit
+and consumer apply. The response returns the owner Raft index/term and canonical
+applied projection only for `applied=true`; it does not transfer blob bytes,
+authorize consumers or activate runtime aliases. `PublishLoRAManifest` does not
+replace local consumer `follow` reconciliation. The host wiring gate remains:
+`main_server.cpp` must construct the real manager, state-machine resolver and
+publish bindings rather than configuring an isolated transport-only endpoint.
+An explicitly enabled `lora_manifest_rpc` host block now performs that wiring
+from pinned federation and mTLS identity configuration. The implementation
+remains fail-closed until the block is configured and the local shard has a
+matching durable federation voter set.
+
 `RaftShardManager::initializeShard()` resolves its configured adapter-manifest
 state machine before Raft construction/start and before consuming one-shot
 genesis bootstrap permission. It creates and registers the named apply/snapshot

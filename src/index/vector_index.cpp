@@ -30,6 +30,7 @@
 #include "utils/simd_distance.h"
 #include "utils/audit_logger.h"  // Phase 1: Knowledge Graph Protection
 #include "config/config_path_resolver.h"
+#include <openssl/sha.h>
 
 // EXPERIMENTAL: Lossless vector compression support
 // NOTE: This is a scientific experiment and may be rolled back.
@@ -69,6 +70,8 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <map>
+#include <optional>
 #include <memory>
 #include <mutex>
 #include <system_error>
@@ -192,26 +195,173 @@ const char* scopedVectorMetricName(VectorIndexManager::Metric metric) noexcept {
 
 std::string makeScopedVectorManifestValue(const VectorNamespaceIdentity& scope,
 										  std::string_view objectName, int dim,
-										  const char* metric) {
+										  const char* metric, uint64_t entryCount,
+										  std::string_view contentSha256,
+										  const VectorGenerationContract& contract) {
 	return nlohmann::json{
 		{"format", "themis.scoped-vector-namespace"},
-		{"schema_version", 1},
+		{"schema_version", 2},
 		{"tenant_id", scope.tenant_id},
 		{"collection", scope.collection},
 		{"logical_index", objectName},
 		{"dimension", dim},
 		{"metric", metric},
+		{"entry_count", entryCount},
+		{"content_sha256", contentSha256},
+		{"generation_contract",
+		 nlohmann::json{
+		  {"embedding_model_id", contract.embedding_model_id},
+		  {"embedding_model_hash", contract.embedding_model_hash},
+		  {"embedding_dim", contract.embedding_dim},
+		  {"chunking_profile_id", contract.chunking_profile_id},
+		  {"chunking_profile_hash", contract.chunking_profile_hash},
+		  {"index_schema_version", contract.index_schema_version},
+		  {"ann_backend", contract.ann_backend},
+		 }},
 	}.dump();
 }
 
 VectorIndexManager::Status validateScopedVectorManifest(
 	std::string_view value, const VectorNamespaceIdentity& scope,
-	std::string_view objectName, int dim, const char* metric) {
-	if (value != makeScopedVectorManifestValue(
-			scope, objectName, dim, metric)) {
+	std::string_view objectName, int dim, const char* metric,
+	uint64_t& entryCount, std::string& contentSha256,
+	VectorGenerationContract& contract) {
+	try {
+		const auto manifest = nlohmann::json::parse(value, nullptr, false);
+		if (manifest.is_discarded() || !manifest.is_object()) {
+			return VectorIndexManager::Status::Error(
+				"scoped vector manifest is malformed");
+		}
+		if (manifest.value("format", "") != "themis.scoped-vector-namespace" ||
+			manifest.value("schema_version", 0) != 2 ||
+			manifest.value("tenant_id", "") != scope.tenant_id ||
+			manifest.value("collection", "") != scope.collection ||
+			manifest.value("logical_index", "") != objectName ||
+			manifest.value("dimension", 0) != dim ||
+			manifest.value("metric", "") != metric ||
+			!manifest.contains("entry_count") ||
+			!manifest["entry_count"].is_number_unsigned() ||
+			!manifest.contains("content_sha256") ||
+			!manifest["content_sha256"].is_string() ||
+			!manifest.contains("generation_contract") ||
+			!manifest["generation_contract"].is_object()) {
+			return VectorIndexManager::Status::Error(
+				"scoped vector manifest is malformed or does not match the requested namespace contract");
+		}
+		entryCount = manifest["entry_count"].get<uint64_t>();
+		contentSha256 = manifest["content_sha256"].get<std::string>();
+		const auto& generationContract =
+			manifest["generation_contract"];
+		contract.embedding_model_id =
+			generationContract.value("embedding_model_id", "");
+		contract.embedding_model_hash =
+			generationContract.value("embedding_model_hash", "");
+		contract.embedding_dim =
+			generationContract.value("embedding_dim", 0u);
+		contract.chunking_profile_id =
+			generationContract.value("chunking_profile_id", "");
+		contract.chunking_profile_hash =
+			generationContract.value("chunking_profile_hash", "");
+		contract.index_schema_version =
+			generationContract.value("index_schema_version", "");
+		contract.ann_backend =
+			generationContract.value("ann_backend", "");
+		if (contentSha256.size() != 64) {
+			return VectorIndexManager::Status::Error(
+				"scoped vector manifest content digest is malformed");
+		}
+		for (const unsigned char byte : contentSha256) {
+			if (!((byte >= '0' && byte <= '9') ||
+				  (byte >= 'a' && byte <= 'f'))) {
+				return VectorIndexManager::Status::Error(
+					"scoped vector manifest content digest is malformed");
+			}
+		}
+	} catch (const std::exception& ex) {
 		return VectorIndexManager::Status::Error(
-			"scoped vector manifest is malformed or does not match the requested namespace contract");
+			std::string("scoped vector manifest is malformed: ") + ex.what());
 	}
+	return VectorIndexManager::Status::OK();
+}
+
+std::string sha256Hex(const std::vector<uint8_t>& bytes) {
+	std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
+	SHA256(bytes.data(), bytes.size(), digest.data());
+	static constexpr char hex[] = "0123456789abcdef";
+	std::string result;
+	result.reserve(digest.size() * 2);
+	for (const unsigned char byte : digest) {
+		result.push_back(hex[byte >> 4]);
+		result.push_back(hex[byte & 0x0f]);
+	}
+	return result;
+}
+
+std::string computeScopedManifestDigest(
+	const std::map<std::string, std::vector<uint8_t>>& records) {
+	std::vector<uint8_t> canonical;
+	for (const auto& [key, value] : records) {
+		std::array<uint8_t, 8> keySize{};
+		for (size_t i = 0; i < keySize.size(); ++i) {
+			keySize[i] = static_cast<uint8_t>(
+				(key.size() >> ((keySize.size() - i - 1) * 8)) & 0xff);
+		}
+		canonical.insert(canonical.end(), keySize.begin(), keySize.end());
+		canonical.insert(canonical.end(), key.begin(), key.end());
+		std::array<uint8_t, 8> valueSize{};
+		for (size_t i = 0; i < valueSize.size(); ++i) {
+			valueSize[i] = static_cast<uint8_t>(
+				(value.size() >> ((valueSize.size() - i - 1) * 8)) & 0xff);
+		}
+		canonical.insert(canonical.end(), valueSize.begin(), valueSize.end());
+		canonical.insert(canonical.end(), value.begin(), value.end());
+	}
+	return sha256Hex(canonical);
+}
+
+VectorIndexManager::Status buildScopedManifestState(
+	RocksDBWrapper& db,
+	std::string_view prefix,
+	const std::map<std::string, std::optional<std::vector<uint8_t>>>& mutations,
+	uint64_t& entryCount,
+	std::string& contentSha256) {
+	auto snapshot = db.createSnapshot();
+	if (!snapshot) {
+		return VectorIndexManager::Status::Error(
+			"scoped manifest: cannot create storage snapshot: " +
+			snapshot.error().message());
+	}
+	auto iteratorResult = db.newSafeIterator(snapshot.value());
+	if (!iteratorResult) {
+		return VectorIndexManager::Status::Error(
+			"scoped manifest: cannot create snapshot iterator: " +
+			iteratorResult.error().message());
+	}
+	auto iterator = std::move(iteratorResult.value());
+	std::map<std::string, std::vector<uint8_t>> records;
+	iterator.Seek(std::string(prefix));
+	while (iterator.Valid() && iterator.key().starts_with(prefix)) {
+		const auto key = iterator.key();
+		const auto value = iterator.value();
+		records.emplace(
+			key,
+			std::vector<uint8_t>(value.begin(), value.end()));
+		iterator.Next();
+	}
+	if (!iterator.statusMessage().empty()) {
+		return VectorIndexManager::Status::Error(
+			"scoped manifest: storage scan failed: " +
+			iterator.statusMessage());
+	}
+	for (const auto& [key, value] : mutations) {
+		if (value) {
+			records.insert_or_assign(key, *value);
+		} else {
+			records.erase(key);
+		}
+	}
+	entryCount = static_cast<uint64_t>(records.size());
+	contentSha256 = computeScopedManifestDigest(records);
 	return VectorIndexManager::Status::OK();
 }
 
@@ -1318,7 +1468,9 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 	const bool manifestExists = iterator.Valid() && iterator.key() == manifestKey;
 	if (manifestExists) {
 		if (auto status = validateScopedVectorManifest(
-				iterator.value(), identity, objectName, dim, metricName);
+				iterator.value(), identity, objectName, dim, metricName,
+				scoped_entry_count_, scoped_content_sha256_,
+				scoped_generation_contract_);
 			!status.ok) {
 			return status;
 		}
@@ -1343,8 +1495,12 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 			return Status::Error(
 				"initScoped: existing scoped records have no namespace manifest");
 		}
+		const std::string emptyDigest =
+			sha256Hex(std::vector<uint8_t>{});
 		const auto manifestValue =
-			makeScopedVectorManifestValue(identity, objectName, dim, metricName);
+			makeScopedVectorManifestValue(
+				identity, objectName, dim, metricName, 0, emptyDigest,
+				scoped_generation_contract_);
 		const std::vector<uint8_t> manifestBytes(manifestValue.begin(),
 		                                          manifestValue.end());
 		const auto generationBytes = encodeScopedVectorGeneration(0);
@@ -1358,6 +1514,8 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 			return Status::Error("initScoped: cannot persist namespace metadata");
 		}
 		scoped_generation_ = 0;
+		scoped_entry_count_ = 0;
+		scoped_content_sha256_ = emptyDigest;
 	}
 
 	scoped_namespace_ = identity;
@@ -1389,6 +1547,44 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 	return Status::OK();
 }
 
+VectorIndexManager::Status VectorIndexManager::initScoped(
+	const VectorNamespaceIdentity& identity, std::string_view objectName, int dim,
+	Metric metric, int M, int efConstruction, int efSearch,
+	const std::string& savePath,
+	const VectorGenerationContract& contract) {
+	if (contract.isBound()) {
+		if (contract.embedding_dim != 0 &&
+			contract.embedding_dim != static_cast<uint32_t>(dim)) {
+			return Status::Error(
+				"initScoped: generation contract embedding dimension does not match");
+		}
+		if (contract.index_schema_version.empty()) {
+			return Status::Error(
+				"initScoped: generation contract index schema is missing");
+		}
+	}
+	scoped_generation_contract_ = contract;
+	const auto status = initScoped(identity, objectName, dim, metric, M,
+								  efConstruction, efSearch, savePath);
+	if (!status.ok) {
+		return status;
+	}
+	if (contract.isBound()) {
+		if (!scoped_generation_contract_.isBound() ||
+			scoped_generation_contract_.embedding_model_id != contract.embedding_model_id ||
+			scoped_generation_contract_.embedding_model_hash != contract.embedding_model_hash ||
+			scoped_generation_contract_.embedding_dim != contract.embedding_dim ||
+			scoped_generation_contract_.chunking_profile_id != contract.chunking_profile_id ||
+			scoped_generation_contract_.chunking_profile_hash != contract.chunking_profile_hash ||
+			scoped_generation_contract_.index_schema_version != contract.index_schema_version ||
+			scoped_generation_contract_.ann_backend != contract.ann_backend) {
+			return Status::Error(
+				"initScoped: persisted generation contract does not match the requested contract");
+		}
+	}
+	return Status::OK();
+}
+
 VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
 	if (!scoped_namespace_ || objectName_.empty() || dim_ <= 0) {
 		return Status::Error("scoped rebuild: manager is not initialized");
@@ -1401,6 +1597,7 @@ VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
 
 	const auto prefix = makeScopedVectorPrefix(*scoped_namespace_, objectName_);
 	std::unordered_map<std::string, std::vector<float>> loaded;
+	std::map<std::string, std::vector<uint8_t>> manifestRecords;
 	std::string scanError;
 	const auto snapshot = db_.createSnapshot();
 	if (!snapshot) {
@@ -1421,7 +1618,8 @@ VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
 	}
 	if (const auto status = validateScopedVectorManifest(
 			iterator.value(), *scoped_namespace_, objectName_, dim_,
-			scopedVectorMetricName(metric_));
+			scopedVectorMetricName(metric_), scoped_entry_count_,
+			scoped_content_sha256_, scoped_generation_contract_);
 		!status.ok) {
 		return status;
 	}
@@ -1445,6 +1643,9 @@ VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
 	while (iterator.Valid() && iterator.key().starts_with(prefix)) {
 		const auto key = iterator.key();
 		const auto value = iterator.value();
+		manifestRecords.emplace(
+			key,
+			std::vector<uint8_t>(value.begin(), value.end()));
 		std::string pk;
 		if (!decodeScopedVectorKey(key, prefix, pk)) {
 			scanError = "scoped rebuild: malformed or ambiguous physical key";
@@ -1477,6 +1678,17 @@ VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
 		}
 	}
 	if (!scanError.empty()) return Status::Error(std::move(scanError));
+
+	if (static_cast<uint64_t>(manifestRecords.size()) != scoped_entry_count_) {
+		return Status::Error(
+			"scoped rebuild: namespace entry count does not match the persisted manifest");
+	}
+	const auto actualContentSha256 =
+		computeScopedManifestDigest(manifestRecords);
+	if (actualContentSha256 != scoped_content_sha256_) {
+		return Status::Error(
+			"scoped rebuild: namespace content digest does not match the persisted manifest");
+	}
 
 	std::unordered_map<std::string, std::vector<float>> candidateCache;
 	std::unordered_map<std::string, size_t> candidatePkToId;
@@ -1994,10 +2206,33 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 				makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
 			const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
 			const auto nextGeneration = scoped_generation_ + 1;
+			uint64_t nextEntryCount = 0;
+			std::string nextContentSha256;
+			const auto manifestStatus = buildScopedManifestState(
+				db_,
+				makeScopedVectorPrefix(*scoped_namespace_, objectName_),
+				{{key, serialized}},
+				nextEntryCount,
+				nextContentSha256);
+			if (!manifestStatus.ok) {
+				return manifestStatus;
+			}
+			const auto manifestValue =
+				makeScopedVectorManifestValue(
+					*scoped_namespace_, objectName_, dim_,
+					scopedVectorMetricName(metric_), nextEntryCount,
+					nextContentSha256, scoped_generation_contract_);
+			const std::vector<uint8_t> manifestBytes(
+				manifestValue.begin(), manifestValue.end());
 			stored = db_.putScopedVector(
 				*scoped_write_guard_, key, serialized, generationKey,
-				encodeScopedVectorGeneration(nextGeneration));
-			if (stored) scoped_generation_ = nextGeneration;
+				encodeScopedVectorGeneration(nextGeneration),
+				manifestKey, manifestBytes);
+			if (stored) {
+				scoped_generation_ = nextGeneration;
+				scoped_entry_count_ = nextEntryCount;
+				scoped_content_sha256_ = nextContentSha256;
+			}
 		} else {
 			stored = db_.put(key, serialized);
 		}
@@ -2138,10 +2373,33 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk) {
 			makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
 		const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
 		const auto nextGeneration = scoped_generation_ + 1;
+		uint64_t nextEntryCount = 0;
+		std::string nextContentSha256;
+		const auto manifestStatus = buildScopedManifestState(
+			db_,
+			makeScopedVectorPrefix(*scoped_namespace_, objectName_),
+			{{key, std::nullopt}},
+			nextEntryCount,
+			nextContentSha256);
+		if (!manifestStatus.ok) {
+			return manifestStatus;
+		}
+		const auto manifestValue =
+			makeScopedVectorManifestValue(
+				*scoped_namespace_, objectName_, dim_,
+				scopedVectorMetricName(metric_), nextEntryCount,
+				nextContentSha256, scoped_generation_contract_);
+		const std::vector<uint8_t> manifestBytes(
+			manifestValue.begin(), manifestValue.end());
 		deleted = db_.delScopedVector(
 			*scoped_write_guard_, key, generationKey,
-			encodeScopedVectorGeneration(nextGeneration));
-		if (deleted) scoped_generation_ = nextGeneration;
+			encodeScopedVectorGeneration(nextGeneration),
+			manifestKey, manifestBytes);
+		if (deleted) {
+			scoped_generation_ = nextGeneration;
+			scoped_entry_count_ = nextEntryCount;
+			scoped_content_sha256_ = nextContentSha256;
+		}
 	} else {
 		deleted = db_.del(key);
 	}
@@ -4045,6 +4303,8 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 		pendingVectorOwnership_.clear();
 	}
 	std::optional<uint64_t> nextScopedGeneration;
+	std::optional<uint64_t> nextScopedEntryCount;
+	std::optional<std::string> nextScopedContentSha256;
 	if (scoped_namespace_) {
 		if (!scoped_write_guard_) {
 			return Status::Error("addBatch: scoped writer lease is unavailable");
@@ -4053,6 +4313,25 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 			return Status::Error("addBatch: scoped generation is exhausted");
 		}
 		nextScopedGeneration = scoped_generation_ + 1;
+		std::map<std::string, std::optional<std::vector<uint8_t>>> mutations;
+		for (size_t i = 0; i < batch_keys.size(); ++i) {
+			mutations.insert_or_assign(
+				batch_keys[i],
+				std::optional<std::vector<uint8_t>>(batch_serialized[i]));
+		}
+		uint64_t nextEntryCount = 0;
+		std::string nextContentSha256;
+		const auto manifestStatus = buildScopedManifestState(
+			db_,
+			makeScopedVectorPrefix(*scoped_namespace_, objectName_),
+			mutations,
+			nextEntryCount,
+			nextContentSha256);
+		if (!manifestStatus.ok) {
+			return manifestStatus;
+		}
+		nextScopedEntryCount = nextEntryCount;
+		nextScopedContentSha256 = nextContentSha256;
 	}
 
 	// Phase 3 A-6: WriteBatch RAII exception-safety documentation
@@ -4074,6 +4353,14 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 			makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
 		batch->put(makeScopedVectorGenerationKey(manifestKey),
 				   encodeScopedVectorGeneration(*nextScopedGeneration));
+		const auto manifestValue =
+			makeScopedVectorManifestValue(
+				*scoped_namespace_, objectName_, dim_,
+				scopedVectorMetricName(metric_), *nextScopedEntryCount,
+				*nextScopedContentSha256, scoped_generation_contract_);
+		batch->put(
+			manifestKey,
+			std::vector<uint8_t>(manifestValue.begin(), manifestValue.end()));
 	}
 	
 	for (size_t i = 0; i < batch_keys.size(); ++i) {
@@ -4084,7 +4371,11 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 	if (!batch->commit()) {
 		return Status::Error("addBatch: Failed to commit WriteBatch");
 	}
-	if (nextScopedGeneration) scoped_generation_ = *nextScopedGeneration;
+	if (nextScopedGeneration) {
+		scoped_generation_ = *nextScopedGeneration;
+		scoped_entry_count_ = *nextScopedEntryCount;
+		scoped_content_sha256_ = *nextScopedContentSha256;
+	}
 	cache_inconsistent_ = true;
 	if (useHnsw_) hnsw_inconsistent_ = true;
 	if (ann_backend_) ann_inconsistent_ = true;
@@ -4182,6 +4473,8 @@ VectorIndexManager::Status VectorIndexManager::removeBatch(
 		pendingVectorOwnership_.clear();
 	}
 	std::optional<uint64_t> nextScopedGeneration;
+	std::optional<uint64_t> nextScopedEntryCount;
+	std::optional<std::string> nextScopedContentSha256;
 	if (scoped_namespace_) {
 		if (!scoped_write_guard_) {
 			return Status::Error("removeBatch: scoped writer lease is unavailable");
@@ -4190,6 +4483,23 @@ VectorIndexManager::Status VectorIndexManager::removeBatch(
 			return Status::Error("removeBatch: scoped generation is exhausted");
 		}
 		nextScopedGeneration = scoped_generation_ + 1;
+		std::map<std::string, std::optional<std::vector<uint8_t>>> mutations;
+		for (const auto& pk : pks) {
+			mutations.insert_or_assign(makeObjectKey(pk), std::nullopt);
+		}
+		uint64_t nextEntryCount = 0;
+		std::string nextContentSha256;
+		const auto manifestStatus = buildScopedManifestState(
+			db_,
+			makeScopedVectorPrefix(*scoped_namespace_, objectName_),
+			mutations,
+			nextEntryCount,
+			nextContentSha256);
+		if (!manifestStatus.ok) {
+			return manifestStatus;
+		}
+		nextScopedEntryCount = nextEntryCount;
+		nextScopedContentSha256 = nextContentSha256;
 	}
 	auto batch = scoped_namespace_
 		? (scoped_write_guard_
@@ -4202,12 +4512,24 @@ VectorIndexManager::Status VectorIndexManager::removeBatch(
 			makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
 		batch->put(makeScopedVectorGenerationKey(manifestKey),
 				   encodeScopedVectorGeneration(*nextScopedGeneration));
+		const auto manifestValue =
+			makeScopedVectorManifestValue(
+				*scoped_namespace_, objectName_, dim_,
+				scopedVectorMetricName(metric_), *nextScopedEntryCount,
+				*nextScopedContentSha256, scoped_generation_contract_);
+		batch->put(
+			manifestKey,
+			std::vector<uint8_t>(manifestValue.begin(), manifestValue.end()));
 	}
 	for (const auto& pk : pks) batch->del(makeObjectKey(pk));
 	if (!batch->commit()) {
 		return Status::Error("removeBatch: Failed to commit WriteBatch");
 	}
-	if (nextScopedGeneration) scoped_generation_ = *nextScopedGeneration;
+	if (nextScopedGeneration) {
+		scoped_generation_ = *nextScopedGeneration;
+		scoped_entry_count_ = *nextScopedEntryCount;
+		scoped_content_sha256_ = *nextScopedContentSha256;
+	}
 	cache_inconsistent_ = true;
 	if (useHnsw_) hnsw_inconsistent_ = true;
 	if (ann_backend_) ann_inconsistent_ = true;

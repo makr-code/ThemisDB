@@ -212,6 +212,55 @@ TEST_F(FilesystemWorkflowPublicationTest,
 }
 
 TEST_F(FilesystemWorkflowPublicationTest,
+       ConnectorWorkflowPublishesIntoConfiguredScopedNamespace) {
+    const std::string contents =
+        "filesystem ingestion writes to the configured scoped vector namespace";
+    writeSource("document.txt", contents);
+    const std::string chunk_id = chunkIdFor(contents);
+    std::vector<float> indexed_vector;
+
+    {
+        auto scoped_index =
+            std::make_shared<themis::VectorIndexManager>(*db_);
+        const auto init = scoped_index->initScoped(
+            {owner_context_.tenant_id, owner_context_.collection},
+            "filesystem_vectors", 2, themis::VectorIndexManager::Metric::L2);
+        ASSERT_TRUE(init.ok) << init.message;
+
+        auto vector_sink = std::make_shared<VectorIndexSinkAdapter>(
+            scoped_index, source_index_, "filesystem_vectors", 2);
+        IngestionSinkBundle sinks = bundleWith(vector_sink);
+        auto engine = makeWorkflow(2);
+
+        IngestionManager manager("unused-by-injected-sinks");
+        manager.setTargetCollection(owner_context_.collection);
+        ASSERT_TRUE(manager.configureFilesystemWorkflowPublication(
+            engine, sinks, owner_context_));
+        ASSERT_TRUE(manager.registerSource(sourceConfig("document.txt")));
+
+        const auto stats = manager.ingestSource("filesystem-source");
+        ASSERT_EQ(stats.documents_processed, 1u) << stats.error_message;
+        EXPECT_EQ(stats.documents_failed, 0u);
+        ASSERT_NE(vector_sink->findByChunkId(chunk_id), nullptr);
+        indexed_vector = vector_sink->findByChunkId(chunk_id)->embedding;
+        EXPECT_FALSE(db_->get(themis::KeySchema::makeVectorKey(
+            "filesystem_vectors", chunk_id)));
+    }
+
+    auto recovered_index =
+        std::make_shared<themis::VectorIndexManager>(*db_);
+    const auto recovered = recovered_index->initScoped(
+        {owner_context_.tenant_id, owner_context_.collection},
+        "filesystem_vectors", 2, themis::VectorIndexManager::Metric::L2);
+    ASSERT_TRUE(recovered.ok) << recovered.message;
+
+    const auto search = recovered_index->searchKnn(indexed_vector, 1);
+    ASSERT_TRUE(search.first.ok) << search.first.message;
+    ASSERT_EQ(search.second.size(), 1u);
+    EXPECT_EQ(search.second.front().pk, chunk_id);
+}
+
+TEST_F(FilesystemWorkflowPublicationTest,
        InvalidOrMissingOwnershipFailsClosedBeforePublication) {
     writeSource("document.txt", "valid extracted text");
     auto vector_sink = makeVectorSink(2);

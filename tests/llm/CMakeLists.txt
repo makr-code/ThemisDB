@@ -194,9 +194,11 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
     endif()
 
     add_executable(${_target} "${_src}")
-    target_sources(${_target} PRIVATE
-        ${_llm_observability_link_sources}
-    )
+    if(NOT _stem STREQUAL "test_agent_skills_host_bootstrap")
+        target_sources(${_target} PRIVATE
+            ${_llm_observability_link_sources}
+        )
+    endif()
     target_include_directories(${_target} PRIVATE
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
@@ -205,7 +207,8 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
     # When building modularly the llama_cpp plugin may not be linked into
     # `themis_core`. Ensure focused LLM tests have the plugin implementation
     # available by compiling the plugin sources directly into the test target.
-    if(THEMIS_BUILD_MODULAR OR _stem STREQUAL "test_inference_performance")
+    if((THEMIS_BUILD_MODULAR OR _stem STREQUAL "test_inference_performance")
+       AND NOT _stem STREQUAL "test_agent_skills_host_bootstrap")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/llama_cpp/llama_cpp_plugin.cpp
             ${THEMIS_ROOT_DIR}/src/llama_cpp/llama_cpp_registrar.cpp
@@ -256,6 +259,30 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         target_compile_definitions(${_target} PRIVATE
             THEMIS_TEST_REPO_ROOT="${THEMIS_ROOT_DIR}"
         )
+    endif()
+    if(_stem STREQUAL "test_agent_skills_host_bootstrap")
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+            ${THEMIS_ROOT_DIR}/src/utils/error_registry.cpp
+        )
+        if(THEMIS_BUILD_MODULAR AND TARGET themis_llm)
+            target_link_libraries(${_target} PRIVATE
+                themis_llm themis_agent_skills)
+        else()
+            target_sources(${_target} PRIVATE
+                ${THEMIS_ROOT_DIR}/src/llm/agent_skills_host_bootstrap.cpp
+                ${THEMIS_ROOT_DIR}/src/llm/agent_skills_host_runtime.cpp
+                ${THEMIS_ROOT_DIR}/src/llm/ai_orchestrator.cpp
+                ${THEMIS_ROOT_DIR}/src/llm/mode_spec_loader.cpp
+                ${THEMIS_ROOT_DIR}/src/llm/mode_spec_bootstrap.cpp
+                ${THEMIS_ROOT_DIR}/src/llm/skill_tool_adapter.cpp
+                ${THEMIS_ROOT_DIR}/src/llm/skill_selection_association.cpp
+            )
+            target_link_libraries(${_target} PRIVATE themis_agent_skills)
+        endif()
+        if(TARGET yaml-cpp::yaml-cpp)
+            target_link_libraries(${_target} PRIVATE yaml-cpp::yaml-cpp)
+        endif()
     endif()
     if(_stem STREQUAL "test_adalora_strategy_config")
         target_sources(${_target} PRIVATE
@@ -563,19 +590,26 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
 
     set(_llm_test_libs ${TEST_LIBS})
     list(REMOVE_ITEM _llm_test_libs GTest::gmock)
-    if(_stem STREQUAL "test_skill_registry")
+    if(_stem STREQUAL "test_skill_registry"
+       OR _stem STREQUAL "test_agent_skills_host_bootstrap")
         list(REMOVE_ITEM _llm_test_libs GTest::gtest_main)
     elseif(_stem STREQUAL "test_gpu_lora_integration")
         set(_llm_test_libs GTest::gtest_main)
     endif()
 
-    target_link_libraries(${_target} PRIVATE
-        ${_llm_test_libs}
-        ${_gmock_link}
-        themis_core
-        spdlog::spdlog
-        Threads::Threads
-    )
+    if(_stem STREQUAL "test_agent_skills_host_bootstrap")
+        target_link_libraries(${_target} PRIVATE
+            GTest::gtest
+        )
+    else()
+        target_link_libraries(${_target} PRIVATE
+            ${_llm_test_libs}
+            ${_gmock_link}
+            themis_core
+            spdlog::spdlog
+            Threads::Threads
+        )
+    endif()
     if(_stem STREQUAL "test_llm_inference_admission" AND TARGET themis_llm)
         target_link_libraries(${_target} PRIVATE themis_llm)
     endif()

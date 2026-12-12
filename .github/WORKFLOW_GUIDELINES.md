@@ -93,6 +93,18 @@ flowchart TD
 6. Lokal validieren (`pwsh ... test-github-actions-local.ps1 -Mode lint`).
 7. Bei Struktur-/Governance-Aenderungen `WORKFLOW_REGISTRY.md` + diese Guideline synchron halten.
 
+### Source-grounded implementation audit
+
+- `maintenance-source-audit.yml` compares C/C++ content hashes with the last
+  approved `audit/source/IMPLEMENTATION_AUDIT.json`; it does not infer
+  implementation state from developer documentation.
+- Material module drift creates at most one open Copilot task. The agent is
+  responsible for a draft PR against `develop`; the workflow has no merge or
+  approval path.
+- Manual dispatch defaults to dry-run. Scheduled jobs may assign Copilot only
+  after deterministic evidence collection succeeds and the audit/source
+  threshold is met.
+
 ### DevDB VS Code Marketplace publishing
 
 `release-devdb-vscode.yml` is manual-only and defaults to a build/test/VSIX

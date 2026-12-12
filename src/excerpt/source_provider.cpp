@@ -52,6 +52,35 @@ SourceRevisionResolution SnapshotSourceRevisionProvider::resolve(
     return resolution;
 }
 
+CompositeSourceRevisionProvider::CompositeSourceRevisionProvider(
+    std::vector<Registration> registrations)
+    : registrations_(std::move(registrations)) {}
+
+SourceRevisionResolution CompositeSourceRevisionProvider::resolve(
+    std::string_view source_id,
+    std::string_view source_revision_id) const {
+    SourceRevisionResolution resolution;
+    const SourceRevisionProvider* match = nullptr;
+    for (const auto& registration : registrations_) {
+        if (registration.source_id != source_id) {
+            continue;
+        }
+        if (match != nullptr || registration.provider == nullptr) {
+            return resolution;
+        }
+        match = registration.provider;
+    }
+    if (match == nullptr) {
+        return resolution;
+    }
+    const auto provider_result =
+        match->resolve(source_id, source_revision_id);
+    if (!provider_result.revision.has_value()) {
+        return resolution;
+    }
+    return provider_result;
+}
+
 KnowledgeEntityResult<SourceRevisionResolution> admitSourceUse(
     const EntitySourceBinding& binding,
     const SourceRevisionResolution& resolution) {

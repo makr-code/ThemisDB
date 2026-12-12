@@ -128,6 +128,7 @@
 #include "server/http_type_adapter.h"  // TECHNICAL DEBT: cpp-httplib migration in progress; adapter required until complete (see HTTP_SERVER_REFACTORING_ACTION_PLAN.md)
 #include "server/mcp_server.h"
 #include "server/lora_api_handler.h"
+#include "server/excerpt_entity_api_handler.h"
 
 #ifdef THEMIS_ENABLE_MCP
 #include "mcp_subscription_stream.h"
@@ -181,6 +182,8 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 #include "server/pii_api_handler.h"
 #if THEMIS_ENABLE_LLM
 #include "aql/llm_aql_handler.h"
+#include "llm/ai_orchestrator.h"
+#include "llm/llm_plugin_manager.h"
 #include "server/lora_api_handler.h"
 #include "llm/lora_framework/lora_orchestrator.h"
 #include "core/concerns/w3c_trace_context_propagator.h"
@@ -2859,6 +2862,23 @@ HttpServer::~HttpServer() {
  * @brief Start.
  * @details Calls: THEMIS_WARN(), net::ip::make_address(), open(), protocol(), set_option(), net::socket_base::reuse_address(), bind(), listen().
  */
+void HttpServer::setScopedVectorWriterResolver(
+    ScopedVectorWriterResolver resolver) {
+    scoped_vector_writer_resolver_ = std::move(resolver);
+    if (vector_api_) {
+        vector_api_->setScopedVectorWriterContext(
+            scoped_vector_writer_resolver_,
+            policy_engine_.get(),
+            config_.entity_tenant_id);
+    }
+    if (rope_api_) {
+        rope_api_->setScopedVectorWriterContext(
+            scoped_vector_writer_resolver_,
+            policy_engine_.get(),
+            config_.entity_tenant_id);
+    }
+}
+
 void HttpServer::start() {
     if (running_) {
         THEMIS_WARN("Server already running");
@@ -3636,6 +3656,10 @@ namespace {
         EntitiesDelete,
         EntitiesPost,
         EntitiesBatchPost,
+        ExcerptEntitiesPost,
+        ExcerptEntitiesResolvePost,
+        ExcerptEntitiesGet,
+        ExcerptEntitiesPut,
         V2DocumentsBulkPost,        // POST /v2/documents - bulk insert via NDJSON
         QueryPost,
         QueryAqlPost,
@@ -4158,6 +4182,22 @@ namespace {
         }
         if (target == "/entities/batch" && method == http::verb::post) {
           return Route::EntitiesBatchPost;
+        }
+        if (target == "/api/v1/excerpt/entities" &&
+            method == http::verb::post) {
+          return Route::ExcerptEntitiesPost;
+        }
+        if (target == "/api/v1/excerpt/entities/resolve" &&
+            method == http::verb::post) {
+          return Route::ExcerptEntitiesResolvePost;
+        }
+        if (target.rfind("/api/v1/excerpt/entities/", 0) == 0) {
+          if (method == http::verb::get) {
+            return Route::ExcerptEntitiesGet;
+          }
+          if (method == http::verb::put) {
+            return Route::ExcerptEntitiesPut;
+          }
         }
         // POST /v2/documents - bulk insert via NDJSON (application/x-ndjson body)
         if (path_only == "/v2/documents" && method == http::verb::post) {
@@ -7934,6 +7974,25 @@ http::response<http::string_body> HttpServer::routeRequest(
                 break;
             }
             response = entity_api_->handleBatch(req);
+            break;
+        case Route::ExcerptEntitiesPost:
+        case Route::ExcerptEntitiesResolvePost:
+        case Route::ExcerptEntitiesGet:
+        case Route::ExcerptEntitiesPut:
+            if (!excerpt_entity_api_) {
+                excerpt_entity_api_ =
+                    std::make_unique<themis::server::ExcerptEntityApiHandler>(
+                        tx_manager_,
+                        auth_,
+                        policy_engine_.get(),
+                        &themis::TenantManager::instance());
+            }
+            if (!ensure_handler_ready(
+                    "Excerpt Entity API handler",
+                    excerpt_entity_api_.get())) {
+                break;
+            }
+            response = excerpt_entity_api_->handle(req);
             break;
         case Route::V2DocumentsBulkPost:
             if (!ensure_handler_ready("Entity API handler", entity_api_.get())) {
@@ -17769,6 +17828,10 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
     endpoints.push_back({"PUT",  "/entities/{key}",           "Upsert entity"});
     endpoints.push_back({"DELETE", "/entities/{key}",         "Delete entity"});
     endpoints.push_back({"POST", "/entities/batch",           "Batch create entities"});
+    endpoints.push_back({"POST", "/api/v1/excerpt/entities", "Create Excerpt entity"});
+    endpoints.push_back({"GET",  "/api/v1/excerpt/entities/{id}", "Retrieve Excerpt entity"});
+    endpoints.push_back({"PUT",  "/api/v1/excerpt/entities/{id}", "Replace Excerpt entity"});
+    endpoints.push_back({"POST", "/api/v1/excerpt/entities/resolve", "Resolve Excerpt operation outcome"});
     endpoints.push_back({"POST", "/v2/documents",             "Bulk insert via NDJSON"});
 
     // Query API
@@ -17944,7 +18007,6 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
         endpoints.push_back({"PATCH", "/llm/interaction/{id}",  "Update LLM metadata"});
         endpoints.push_back({"POST", "/query/enhanced",         "Enhanced query with LLM"});
     }
-
     // Prompt Template Management
     endpoints.push_back({"POST", "/prompt_template",          "Create prompt template"});
     endpoints.push_back({"GET",  "/prompt_template",          "List prompt templates"});

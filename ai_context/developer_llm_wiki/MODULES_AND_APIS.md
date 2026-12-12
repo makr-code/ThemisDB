@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Modules and APIs
 
-Datum: 2026-12-11
+Datum: 2026-12-12
 Status: Active
 
 ## Curated module contexts
@@ -53,11 +53,15 @@ Status: Active
   before query-provider execution.
 - Sparse-only `HybridSearch` requires a wired AQL engine. Without one it
   returns `UNIMPLEMENTED`, even when a vector provider is present.
-- Keep `VectorSearch`, `FilteredVectorSearch`, and dense `HybridSearch`
-  fail-closed. The unscoped vector manager used by the current RPC path keys by
-  configured index name plus caller PK; ingestion does not infer trusted
-  collection identity from `chunk_id`. A separate manager-bound C++ API,
-  `VectorIndexManager::initScoped()`, now uses length-prefixed `v2:vec:` keys,
+- Keep `FilteredVectorSearch` and dense `HybridSearch` fail-closed. Built-in
+  `VectorSearch` resolves an explicit `vector_index.scoped_collections`
+  provider only after exact collection authorization and never uses the global
+  provider as a fallback. The process CTest verifies the config-built resolver
+  against a test-seeded vector, not production ingestion. The unscoped vector
+  manager still keys by configured index name plus caller PK; ingestion does
+  not infer trusted collection identity from `chunk_id`. The separate
+  manager-bound C++ API, `VectorIndexManager::initScoped()`, uses
+  length-prefixed `v2:vec:` keys,
   strict matching TVOWN v1, and manager-local cache/candidate generation. Its
   startup and rebuild validate one exact-prefix RocksDB snapshot before
   publication. It accepts plaintext `embedding` only and rejects encrypted,
@@ -69,7 +73,8 @@ Status: Active
   ownership process regression passed 1/1. Direct access outside the wrapper
   contract, path aliases, network/cluster filesystem semantics, source-row
   transactions, and migration/generation/backup guarantees remain uncovered.
-  It does not enable gRPC; RPCs still do not resolve or use a scoped manager.
+  `main_server` now initializes one scoped manager for each configured
+  collection and the gRPC resolver uses those providers after authorization.
   The normal vector ingestion sink now requires explicit typed tenant and target-
   collection context and stores TVOWN v1 in the same vector entity using its
   actual logical PK. Never post-filter global ANN candidates or infer ownership
@@ -80,7 +85,10 @@ Status: Active
   now wires a configured vector sink and explicit host-supplied tenant/
   collection context through `IngestionManager`; connector-only use remains
   extraction-only, and other connectors and raw adapter invocations do not
-  inherit this guarantee. `VectorIndexManager` add/update and manager-owned
+  inherit this guarantee. Its focused workflow test also verifies scoped sink
+  publication through a matching `initScoped()` manager and search after
+  reopening; this is not automatic `main_server` routing for every connector.
+  `VectorIndexManager` add/update and manager-owned
   batch writes also compare TVOWN for the same key, rejecting malformed
   metadata, owner changes, ownership removal and adoption of an existing
   unowned record. This guard does not require ownership on an unowned first
@@ -91,12 +99,23 @@ Status: Active
   primary key. Concurrent manager/raw writes and separate source-row
   publication are not a collection-isolation boundary. External batches/MVCC,
   rotation, restore,
-  rebuild, delete, and ANN candidate generation remain uncovered. Enabling
-  vector RPCs still requires migration/rebuild across all writers, readers,
-  persistence and ANN paths, with candidate-generation isolation proven before
-  provider access. External transaction writes remain unavailable until
-  commit-safe publication is established.
-- [Scoped-vector search design](../../ai_working/GRPC_VECTOR_SCOPED_SEARCH_DESIGN.md) — implemented index-core slice and remaining host, migration, generation and recovery gates.
+  rebuild, delete, and ANN candidate generation remain uncovered. Production
+  readiness for `VectorSearch` still requires migration/rebuild across all
+  writers, readers, persistence and ANN paths, with complete generation and
+  recovery evidence. `FilteredVectorSearch` and dense hybrid remain unavailable.
+  External transaction writes remain unavailable until commit-safe publication
+  is established.
+- `themis-vector-legacy-assessment` inventories exact `vec:` candidates from
+  the default column family in read-only snapshot mode. It records key/value
+  hashes and TVOWN claim classifications, but every record remains unresolved;
+  it neither infers scope nor fences live writers. Use a closed database or
+  isolated checkpoint. The focused Windows Debug CTest passed; see the
+  [operator notes](../../tools/vector_legacy_assessment/README.md).
+- `main_server` provides a server-owned tenant and an explicit
+  `vector_index.scoped_collections` entry per collection, with a named logical
+  index and shared dimension/metric settings. The caller cannot select the
+  provider; do not infer scope from global index names or request strings.
+- [Scoped-vector search design](../../ai_working/GRPC_VECTOR_SCOPED_SEARCH_DESIGN.md) — scoped host resolution is implemented; authoritative writes, migration, complete generation and recovery gates remain open.
 - This listener test does not establish tenant-isolated storage or TLS/mTLS.
   See the source-of-truth [API contract](../../src/api/API.md) and
   [API roadmap](../../src/api/ROADMAP.md).

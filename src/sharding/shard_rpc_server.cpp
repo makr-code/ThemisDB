@@ -219,6 +219,33 @@ resolveLoRAManifestReadIdentity(
     return resolved;
 }
 
+std::optional<ShardRPCServer::LoRAManifestPublishIdentityBinding>
+resolveLoRAManifestPublishIdentity(
+    const AuthenticatedPeerIdentity& peer_identity,
+    const std::vector<ShardRPCServer::LoRAManifestPublishIdentityBinding>& bindings) {
+    std::optional<ShardRPCServer::LoRAManifestPublishIdentityBinding> resolved;
+    for (const auto& binding : bindings) {
+        if (binding.property_name != peer_identity.property_name) {
+            continue;
+        }
+        for (const auto& value : peer_identity.values) {
+            if (binding.property_value != value) {
+                continue;
+            }
+            if (resolved &&
+                (resolved->owner_shard_id != binding.owner_shard_id ||
+                 resolved->principal_id != binding.principal_id ||
+                 resolved->tenant_id != binding.tenant_id ||
+                 resolved->proposer_node_id != binding.proposer_node_id ||
+                 resolved->base_model_sha256 != binding.base_model_sha256)) {
+                return std::nullopt;
+            }
+            resolved = binding;
+        }
+    }
+    return resolved;
+}
+
 bool isLowercaseSha256(const std::string& digest) {
     return digest.size() == 64 &&
            std::all_of(digest.begin(), digest.end(), [](unsigned char ch) {
@@ -281,6 +308,12 @@ public:
             const std::string&)> lora_manifest_state_machine_resolver,
         std::vector<ShardRPCServer::LoRAManifestReadIdentityBinding>
             lora_manifest_read_identity_bindings,
+        std::vector<ShardRPCServer::LoRAManifestPublishIdentityBinding>
+            lora_manifest_publish_identity_bindings,
+        std::function<ShardRPCServer::LoRAManifestPublishResult(
+            const std::string&,
+            const nlohmann::json&,
+            std::chrono::milliseconds)> lora_manifest_owner_publish_handler,
         std::function<std::shared_ptr<themisdb::sharding::RaftSnapshotManager>(
             const std::string&)> raft_snapshot_manager_resolver,
         ShardRPCServer::Config::RaftSnapshotInstallHandler
@@ -306,6 +339,10 @@ public:
               std::move(lora_manifest_state_machine_resolver)),
           lora_manifest_read_identity_bindings_(
               std::move(lora_manifest_read_identity_bindings)),
+          lora_manifest_publish_identity_bindings_(
+              std::move(lora_manifest_publish_identity_bindings)),
+          lora_manifest_owner_publish_handler_(
+              std::move(lora_manifest_owner_publish_handler)),
           raft_snapshot_manager_resolver_(
               std::move(raft_snapshot_manager_resolver)),
           raft_snapshot_install_handler_(
@@ -552,6 +589,123 @@ public:
                                     "tensor artifact catalog read failed");
             }
         });
+    }
+
+    grpc::Status PublishLoRAManifest(
+        grpc::ServerContext* context,
+        const proto::PublishLoRAManifestRequest* request,
+        proto::PublishLoRAManifestResponse* response) override {
+        const auto now = std::chrono::system_clock::now();
+        if (!context || context->deadline() <= now ||
+            context->deadline() > now + std::chrono::seconds(5)) {
+            return {grpc::StatusCode::INVALID_ARGUMENT,
+                    "manifest publish deadline is missing or exceeds five seconds"};
+        }
+        if (!request || !response) {
+            return {grpc::StatusCode::INVALID_ARGUMENT,
+                    "manifest publish request and response are required"};
+        }
+        if (request->shard_id().empty() || request->shard_id().size() > 256 ||
+            request->tenant_id().empty() || request->tenant_id().size() > 256 ||
+            request->proposer_node_id().empty() ||
+            request->proposer_node_id().size() > 256 ||
+            !isLowercaseSha256(request->base_model_sha256()) ||
+            request->request_id().empty() ||
+            request->request_id().size() > 256 ||
+            request->correlation_id().size() > 256 ||
+            request->canonical_payload().empty() ||
+            request->canonical_payload().size() > 16U * 1024U * 1024U) {
+            return {grpc::StatusCode::INVALID_ARGUMENT,
+                    "manifest publish request fields are invalid"};
+        }
+
+        const auto peer = getAuthenticatedPeerIdentity(context);
+        if (!peer) {
+            return {grpc::StatusCode::UNAUTHENTICATED,
+                    "manifest publish requires an authenticated X.509 peer"};
+        }
+        const auto identity = resolveLoRAManifestPublishIdentity(
+            *peer, lora_manifest_publish_identity_bindings_);
+        if (!identity || identity->principal_id.empty()) {
+            return {grpc::StatusCode::PERMISSION_DENIED,
+                    "authenticated identity has no manifest-publish binding"};
+        }
+        if (identity->owner_shard_id != request->shard_id() ||
+            identity->tenant_id != request->tenant_id() ||
+            identity->proposer_node_id != request->proposer_node_id() ||
+            identity->base_model_sha256 != request->base_model_sha256()) {
+            return {grpc::StatusCode::PERMISSION_DENIED,
+                    "manifest publish metadata is not bound to the authenticated owner"};
+        }
+        if (!lora_manifest_owner_publish_handler_) {
+            return {grpc::StatusCode::FAILED_PRECONDITION,
+                    "manifest owner-publish handler is not configured"};
+        }
+
+        nlohmann::json payload;
+        try {
+            payload = nlohmann::json::parse(request->canonical_payload());
+        } catch (const std::exception&) {
+            return {grpc::StatusCode::INVALID_ARGUMENT,
+                    "manifest publish canonical payload is not valid JSON"};
+        }
+        if (!payload.is_object() ||
+            payload.dump() != request->canonical_payload() ||
+            payload.value("schema", "") !=
+                "themisdb.lora.manifest.v1" ||
+            payload.value("op", "") != "publish" ||
+            payload.value("shard_id", "") != request->shard_id() ||
+            payload.value("tenant_id", "") != request->tenant_id() ||
+            payload.value("proposer_node_id", "") !=
+                request->proposer_node_id() ||
+            payload.value("request_id", "") != request->request_id() ||
+            !payload.contains("base_model") ||
+            !payload["base_model"].is_object() ||
+            payload["base_model"].value("gguf_sha256", "") !=
+                request->base_model_sha256()) {
+            return {grpc::StatusCode::INVALID_ARGUMENT,
+                    "manifest publish canonical payload or metadata mismatch"};
+        }
+
+        try {
+            const auto result = lora_manifest_owner_publish_handler_(
+                request->shard_id(), payload,
+                std::chrono::milliseconds{std::min<uint32_t>(
+                    5000U,
+                    static_cast<uint32_t>(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            context->deadline() - now)
+                            .count()))});
+            response->set_shard_id(request->shard_id());
+            response->set_request_id(request->request_id());
+            response->set_applied(result.applied);
+            response->set_raft_index(result.raft_index);
+            response->set_raft_term(result.raft_term);
+            response->set_error(result.error);
+            response->set_correlation_id(request->correlation_id());
+            if (result.applied) {
+                if (!result.projection.is_object()) {
+                    return {grpc::StatusCode::INTERNAL,
+                            "manifest owner-publish returned an invalid projection"};
+                }
+                const auto canonical_projection = result.projection.dump();
+                if (canonical_projection.empty() ||
+                    canonical_projection.size() > 16U * 1024U * 1024U) {
+                    return {grpc::StatusCode::INTERNAL,
+                            "manifest owner-publish projection exceeds the limit"};
+                }
+                response->set_canonical_projection(canonical_projection);
+                response->set_projection_sha256(sha256Hex(canonical_projection));
+            }
+            return grpc::Status::OK;
+        } catch (const std::exception& error) {
+            THEMIS_ERROR("LoRA manifest owner-publish RPC failed: {}", error.what());
+            return {grpc::StatusCode::INTERNAL,
+                    "manifest owner-publish failed"};
+        } catch (...) {
+            return {grpc::StatusCode::INTERNAL,
+                    "manifest owner-publish failed"};
+        }
     }
 
     grpc::Status GetLoRAManifestState(
@@ -1383,6 +1537,12 @@ private:
         const std::string&)> lora_manifest_state_machine_resolver_;
     std::vector<ShardRPCServer::LoRAManifestReadIdentityBinding>
         lora_manifest_read_identity_bindings_;
+    std::vector<ShardRPCServer::LoRAManifestPublishIdentityBinding>
+        lora_manifest_publish_identity_bindings_;
+    std::function<ShardRPCServer::LoRAManifestPublishResult(
+        const std::string&,
+        const nlohmann::json&,
+        std::chrono::milliseconds)> lora_manifest_owner_publish_handler_;
     std::function<std::shared_ptr<themisdb::sharding::RaftSnapshotManager>(
         const std::string&)> raft_snapshot_manager_resolver_;
     ShardRPCServer::Config::RaftSnapshotInstallHandler
@@ -1536,6 +1696,35 @@ bool ShardRPCServer::start() {
             }
         }
 
+        std::set<std::pair<std::string, std::string>>
+            lora_manifest_publish_identities;
+        for (const auto& binding :
+             impl_->config.lora_manifest_publish_identity_bindings) {
+            if (binding.property_name.rfind("x509_", 0) != 0 ||
+                binding.property_value.empty() ||
+                binding.owner_shard_id.empty() ||
+                binding.principal_id.empty() ||
+                binding.tenant_id.empty() ||
+                binding.proposer_node_id.empty() ||
+                !isLowercaseSha256(binding.base_model_sha256) ||
+                !lora_manifest_publish_identities.emplace(
+                    binding.property_name, binding.property_value).second) {
+                throw std::runtime_error(
+                    "ShardRPCServer: LoRA manifest-publish identities must be unique, "
+                    "non-empty owner/tenant/node/base-model bindings");
+            }
+        }
+        if ((!impl_->config.lora_manifest_publish_identity_bindings.empty() ||
+             impl_->config.lora_manifest_owner_publish_handler) &&
+            (!impl_->config.enable_mtls ||
+             !impl_->config.tls_require_client_cert ||
+             !impl_->config.lora_manifest_owner_publish_handler ||
+             impl_->config.lora_manifest_publish_identity_bindings.empty())) {
+            throw std::runtime_error(
+                "ShardRPCServer: LoRA manifest owner-publish requires verified mTLS, "
+                "an explicit publish identity binding and an owner-publish handler");
+        }
+
         std::set<std::pair<std::string, std::string>> fragment_identities;
         std::map<std::string, std::string> fragment_principal_tenants;
         for (const auto& binding :
@@ -1607,6 +1796,8 @@ bool ShardRPCServer::start() {
             impl_->config.raft_group_resolver, impl_->config.raft_identity_bindings,
             impl_->config.lora_manifest_state_machine_resolver,
             impl_->config.lora_manifest_read_identity_bindings,
+            impl_->config.lora_manifest_publish_identity_bindings,
+            impl_->config.lora_manifest_owner_publish_handler,
             impl_->config.raft_snapshot_manager_resolver,
             impl_->config.raft_snapshot_install_handler,
             impl_->config.max_raft_snapshot_bytes,
@@ -1615,7 +1806,8 @@ bool ShardRPCServer::start() {
         
         grpc::ServerBuilder builder;
         if (impl_->config.lora_manifest_state_machine_resolver ||
-            !impl_->config.lora_manifest_read_identity_bindings.empty()) {
+            !impl_->config.lora_manifest_read_identity_bindings.empty() ||
+            !impl_->config.lora_manifest_publish_identity_bindings.empty()) {
             // Leave room for protobuf framing around the 16 MiB bounded JSON
             // projection payload.
             builder.SetMaxSendMessageSize(17 * 1024 * 1024);

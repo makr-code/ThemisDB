@@ -664,6 +664,12 @@ if(NOT TARGET themis_graph_legacy_assessment_lib)
     add_subdirectory(tools/graph_legacy_assessment)
 endif()
 
+# Build the read-only vector inventory CLI independently of focused tests.
+# Test-enabled builds already add this target from tests/index/CMakeLists.txt.
+if(NOT TARGET themis_vector_legacy_assessment_lib)
+    add_subdirectory(tools/vector_legacy_assessment)
+endif()
+
 # Include CPack configuration if present (provides CPack packaging config and generators)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CPackConfig.cmake")
     include(cmake/CPackConfig.cmake)

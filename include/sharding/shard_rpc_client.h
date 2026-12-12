@@ -103,6 +103,22 @@ struct LoRAManifestState {
 };
 
 /**
+ * @brief Verified owner-publish apply result.
+ * @note The result proves only local owner commit/apply. Consumer reconciliation
+ *       and blob activation remain separate operations.
+ */
+struct LoRAManifestPublishResult {
+    std::string shard_id;
+    std::string request_id;
+    bool applied = false;
+    uint64_t raft_index = 0;
+    uint64_t raft_term = 0;
+    std::string canonical_projection;
+    std::string projection_sha256;
+    std::string error;
+};
+
+/**
  * @brief Exception thrown for non-retryable RPC errors.
  *
  * Thrown when a gRPC status code is classified as non-retryable
@@ -455,6 +471,26 @@ public:
     [[nodiscard]] LoRAManifestState getLoRAManifestState(
         const std::string& expected_peer_node_id,
         const std::string& shard_id,
+        uint32_t timeout_ms);
+
+    /**
+     * @brief Publish a strict LoRA manifest command to the authenticated owner
+     *        shard leader and await local commit/apply evidence.
+     * @param expected_peer_node_id Configured owner node for this transport.
+     * @param shard_id Logical owner Raft group.
+     * @param payload Canonical strict manifest publish payload.
+     * @param timeout_ms Positive deadline, capped at five seconds.
+     * @return Verified owner commit/apply result.
+     * @throws std::runtime_error for transport, authorization, payload, response
+     *         shape/digest or RPC failures.
+     * @note This operation does not transfer blob bytes or activate consumer
+     *       replicas. A successful result is publish-idempotency evidence only
+     *       after the owner projection is locally applied.
+     */
+    [[nodiscard]] LoRAManifestPublishResult publishLoRAManifest(
+        const std::string& expected_peer_node_id,
+        const std::string& shard_id,
+        const nlohmann::json& payload,
         uint32_t timeout_ms);
 
     /**

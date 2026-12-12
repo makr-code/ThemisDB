@@ -27,7 +27,7 @@ class TrustedExcerptEntityRepository;
  *
  * The service accepts only middleware-issued identity data, a logical
  * collection, and an unqualified primary key. A tenant snapshot, exact policy
- * grant, static-credential lease, and tenant-directory lease are revalidated
+ * grant, live requester-credential scope, static-credential lease, and tenant-directory lease are revalidated
  * and held through the transaction's commit. Missing or unsupported providers
  * fail closed; this service never accesses global/raw RocksDB keys.
  * It is not wired into the HTTP entity handler and does not provide parity with

@@ -3376,6 +3376,7 @@ public:
         InvalidShape,
         InvalidDigest,
         LargeValidProjection,
+        PublishInvalidDigest,
         WaitForDeadline
     };
 
@@ -3417,6 +3418,26 @@ public:
         response->set_projection_sha256(
             mode_ == ResponseMode::InvalidDigest ? std::string(64, '0')
                                                   : sha256(projection));
+        return grpc::Status::OK;
+    }
+
+    grpc::Status PublishLoRAManifest(
+        grpc::ServerContext*,
+        const rpc::PublishLoRAManifestRequest* request,
+        rpc::PublishLoRAManifestResponse* response) override {
+        response->set_shard_id(request->shard_id());
+        response->set_request_id(request->request_id());
+        response->set_applied(true);
+        response->set_raft_index(7);
+        response->set_raft_term(3);
+        response->set_correlation_id(request->correlation_id());
+        const std::string projection =
+            R"({"cursor":{"index":7,"term":3},"shard_id":"group-a"})";
+        response->set_canonical_projection(projection);
+        response->set_projection_sha256(
+            mode_ == ResponseMode::PublishInvalidDigest
+                ? std::string(64, '0')
+                : sha256(projection));
         return grpc::Status::OK;
     }
 
@@ -3597,6 +3618,49 @@ TEST(LoRAManifestStateGrpc, ClientRejectsInvalidDigestShapeAndDeadlineFailure) {
             client.getLoRAManifestState("node2", "group-a", 1000),
             std::runtime_error);
         raw_server->Shutdown();
+    }
+
+    TEST(LoRAManifestPublishGrpc, ClientPublishesCanonicalPayloadAndRejectsInvalidProjectionDigest) {
+        const FixtureDirectory root;
+        writeRaftCertificates(root.path, {"node1", "node2"});
+        const auto make_client_config = [&](const std::string& endpoint) {
+            return raftClientConfig(root.path, endpoint, "node1", "node2");
+        };
+        nlohmann::json payload{
+            {"schema", "themisdb.lora.manifest.v1"},
+            {"op", "publish"},
+            {"request_id", "123e4567-e89b-42d3-a456-426614174000"},
+            {"tenant_id", "tenant-a"},
+            {"shard_id", "group-a"},
+            {"proposer_node_id", "node1"},
+            {"base_model",
+             {{"gguf_sha256", std::string(64, 'a')}}}};
+
+        for (const auto mode :
+             {ManifestStateResponseService::ResponseMode::PublishInvalidDigest,
+              ManifestStateResponseService::ResponseMode::InvalidDigest}) {
+            ManifestStateResponseService service(mode);
+            const auto address =
+                "127.0.0.1:" + std::to_string(loopbackPort());
+            auto raw_server =
+                startManifestResponseServer(root.path, service, address);
+            ShardRPCClient client(make_client_config(address));
+            if (mode ==
+                ManifestStateResponseService::ResponseMode::PublishInvalidDigest) {
+                EXPECT_THROW(
+                    (void)client.publishLoRAManifest(
+                        "node2", "group-a", payload, 1000),
+                    std::runtime_error);
+            } else {
+                const auto result =
+                    client.publishLoRAManifest(
+                        "node2", "group-a", payload, 1000);
+                EXPECT_TRUE(result.applied);
+                EXPECT_EQ(result.raft_index, 7U);
+                EXPECT_EQ(result.raft_term, 3U);
+            }
+            raw_server->Shutdown();
+        }
     }
 
     ManifestStateResponseService large_service(

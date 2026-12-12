@@ -83,6 +83,30 @@ private:
 };
 
 /**
+ * @brief Routes exact source IDs to unique, borrowed provider implementations.
+ * @note Unknown providers, duplicate provider registrations and missing
+ *       provider results fail closed. Borrowed providers must outlive this
+ *       router and are never owned or deleted by it.
+ */
+class CompositeSourceRevisionProvider final : public SourceRevisionProvider {
+public:
+    struct Registration {
+        std::string source_id;
+        const SourceRevisionProvider* provider = nullptr;
+    };
+
+    explicit CompositeSourceRevisionProvider(
+        std::vector<Registration> registrations);
+
+    [[nodiscard]] SourceRevisionResolution resolve(
+        std::string_view source_id,
+        std::string_view source_revision_id) const override;
+
+private:
+    std::vector<Registration> registrations_;
+};
+
+/**
  * @brief Admit source use from a trusted host snapshot bundle.
  * @param binding Host-resolved immutable binding revision.
  * @param resolution Provider-owned exact revision/right resolution.

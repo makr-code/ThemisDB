@@ -4,6 +4,10 @@ add_subdirectory(
     "${THEMIS_ROOT_DIR}/tools/graph_legacy_assessment"
     "${CMAKE_CURRENT_BINARY_DIR}/graph_legacy_assessment"
 )
+add_subdirectory(
+    "${THEMIS_ROOT_DIR}/tools/vector_legacy_assessment"
+    "${CMAKE_CURRENT_BINARY_DIR}/vector_legacy_assessment"
+)
 
 file(GLOB INDEX_MODULE_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
@@ -63,14 +67,28 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
             spdlog::spdlog
             Threads::Threads
         )
+    elseif(_stem STREQUAL "test_vector_legacy_assessment")
+        target_sources(${_target} PRIVATE "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
+        add_dependencies(${_target} themis-vector-legacy-assessment)
+        target_compile_definitions(${_target} PRIVATE
+            THEMIS_VECTOR_LEGACY_CLI="$<TARGET_FILE:themis-vector-legacy-assessment>")
+        target_link_libraries(${_target} PRIVATE
+            GTest::gtest
+            themis_vector_legacy_assessment_lib
+            themis_storage
+            spdlog::spdlog
+            Threads::Threads
+        )
     elseif(_stem STREQUAL "test_vector_write_validation" AND WIN32)
-        # Keep test registration and RUN_ALL_TESTS in the same GoogleTest DLL.
+        # Keep test registration and RUN_ALL_TESTS in the same GoogleTest DLL,
+        # and avoid pulling the aggregate core/sharding dependency graph.
         target_sources(${_target} PRIVATE "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
         set(_vector_validation_test_libs ${TEST_LIBS})
         list(REMOVE_ITEM _vector_validation_test_libs GTest::gtest_main ${TEST_GMOCK_LIB})
         target_link_libraries(${_target} PRIVATE
             ${_vector_validation_test_libs}
-            themis_core
+            themis_security
+            themis_storage
             spdlog::spdlog
             Threads::Threads
         )
@@ -169,6 +187,7 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
 
     set(_test_args)
     if(_stem STREQUAL "test_graph_legacy_assessment" OR
+       _stem STREQUAL "test_vector_legacy_assessment" OR
        _stem STREQUAL "test_vector_batch_encryption" OR
        _stem STREQUAL "test_vector_write_validation")
         list(APPEND _test_args --gtest_fail_if_no_test_linked)
@@ -189,6 +208,7 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
         ARGS ${_test_args}
     )
     if(_stem STREQUAL "test_graph_legacy_assessment" OR
+       _stem STREQUAL "test_vector_legacy_assessment" OR
        _stem STREQUAL "test_vector_batch_encryption" OR
        _stem STREQUAL "test_vector_write_validation")
         set_tests_properties(${_ctest} PROPERTIES

@@ -9,6 +9,7 @@
  */
 
 #include "tensor/tensor_index_manager.h"
+#include "tensor_index_internal.h"
 #include "tensor/hnsw_tt_bridge.h"
 #include "tensor/tensor_mmap_bridge.h"
 #include "storage/rocksdb_wrapper.h"
@@ -154,7 +155,8 @@ ITensorIndex* TensorIndexManager::createIndex(const std::string& tenant_id,
             const storage::TensorRouter::Route route =
                 routeFor(tenant_id, collection, field, dim, 1);
             if (route == storage::TensorRouter::Route::TENSOR_TRAIN) {
-                candidate = createFlatTensorIndex(max_rank, epsilon);
+                candidate = detail::createFlatTensorIndexWithDimension(
+                    max_rank, epsilon, dim);
             } else {
                 HnswTTConfig config;
                 config.max_tt_rank = max_rank;

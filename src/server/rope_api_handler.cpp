@@ -10,6 +10,7 @@
 
 
 #include "server/rope_api_handler.h"
+#include "index/detail/vector_ownership_schema.h"
 #include <stdexcept>
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
@@ -75,6 +76,15 @@ RopeApiHandler::RopeApiHandler(
     , vector_index_(std::move(vector_index))
     , auth_(std::move(auth))
 {
+}
+
+void RopeApiHandler::setScopedVectorWriterContext(
+    ScopedVectorWriterResolver resolver,
+    PolicyEngine* policy_engine,
+    std::string entity_tenant_id) {
+    scoped_vector_writer_resolver_ = std::move(resolver);
+    policy_engine_ = policy_engine;
+    entity_tenant_id_ = std::move(entity_tenant_id);
 }
 
 /**
@@ -363,15 +373,72 @@ http::response<http::string_body> RopeApiHandler::handleAddPost(
         }
         std::string index_name = *index_name_opt;
         span.setAttribute("rope.index_name", index_name);
-        
-        // Check if RoPE is enabled
-        if (!vector_index_->isRotaryEmbeddingEnabled()) {
+        auto body_json = json::parse(req.body());
+        if (!body_json.contains("collection") || !body_json["collection"].is_string()) {
+            return makeErrorResponse(http::status::bad_request,
+                "Missing required field: collection (string)", req);
+        }
+        if (!auth_ || !auth_->isEnabled() || !scoped_vector_writer_resolver_ ||
+            policy_engine_ == nullptr || entity_tenant_id_.empty()) {
+            return makeErrorResponse(http::status::service_unavailable,
+                "Scoped vector writer configuration is unavailable", req);
+        }
+        const auto auth_header = req[http::field::authorization];
+        if (auth_header.empty()) {
+            return makeErrorResponse(http::status::unauthorized,
+                "Authentication required", req);
+        }
+        auto token = AuthMiddleware::extractBearerToken(
+            std::string_view(auth_header.data(), auth_header.size()));
+        if (!token) {
+            return makeErrorResponse(http::status::unauthorized,
+                "Invalid authorization header", req);
+        }
+        const auto auth_result = auth_->authorize(*token, "data:write");
+        if (!auth_result.authorized ||
+            auth_result.tenant_id.empty() ||
+            auth_result.tenant_id != entity_tenant_id_ ||
+            auth_result.credential_revision_handle.empty() ||
+            !auth_->validateCredentialRevision(
+                auth_result.credential_revision_handle, "data:write")) {
+            return makeErrorResponse(http::status::forbidden,
+                "Verified tenant write authorization required", req);
+        }
+        const std::string collection = body_json["collection"].get<std::string>();
+        const auto binding = scoped_vector_writer_resolver_(
+            auth_result.tenant_id, collection, index_name);
+        if (!binding ||
+            binding->tenant_id != auth_result.tenant_id ||
+            binding->tenant_id != entity_tenant_id_ ||
+            binding->collection != collection ||
+            binding->logical_index_name != index_name ||
+            !binding->manager) {
+            return makeErrorResponse(http::status::service_unavailable,
+                "No authorized scoped vector namespace for collection/index", req);
+        }
+        const auto grant = policy_engine_->authorizeTenantCollection(
+            auth_result.user_id, binding->tenant_id, binding->collection, "write");
+        if (!grant.allowed || !grant.grant ||
+            grant.grant->principal != auth_result.user_id ||
+            grant.grant->tenant_id != binding->tenant_id ||
+            grant.grant->collection != binding->collection ||
+            grant.grant->action != "write") {
+            return makeErrorResponse(http::status::forbidden,
+                "Exact tenant/collection write grant denied", req);
+        }
+        auto policy_fence =
+            policy_engine_->acquireTenantCollectionCommitFence(*grant.grant);
+        if (!policy_fence) {
+            return makeErrorResponse(http::status::conflict,
+                "Tenant/collection write grant changed before commit", req);
+        }
+        auto& write_index = *binding->manager;
+
+        if (!write_index.isRotaryEmbeddingEnabled()) {
             span.setStatus(false, "RoPE not enabled");
             return makeErrorResponse(http::status::bad_request,
                 "RoPE is not enabled. Please configure RoPE first.", req);
         }
-
-        auto body_json = json::parse(req.body());
         
         // Validate required fields
         if (!body_json.contains("entity") || !body_json["entity"].is_object()) {
@@ -434,9 +501,20 @@ http::response<http::string_body> RopeApiHandler::handleAddPost(
                 entity.setField(key, vec);
             }
         }
-        
+        themis::index::detail::VectorOwnership ownership;
+        ownership.tenant_id = binding->tenant_id;
+        ownership.collection = binding->collection;
+        ownership.logical_pk = entity_id;
+        const auto encodedOwnership =
+            themis::index::detail::encodeVectorOwnership(ownership);
+        if (!encodedOwnership) {
+            return makeErrorResponse(http::status::internal_server_error,
+                "Cannot encode scoped vector ownership", req);
+        }
+        entity.setField("vector_ownership", *encodedOwnership);
+
         // Add entity with rotation
-        auto status = vector_index_->addEntityWithRotation(entity, vector_field, position);
+        auto status = write_index.addEntityWithRotation(entity, vector_field, position);
         
         if (!status.ok) {
             span.setStatus(false, status.message);
@@ -499,15 +577,70 @@ http::response<http::string_body> RopeApiHandler::handleAddRelationalPost(
         }
         std::string index_name = *index_name_opt;
         span.setAttribute("rope.index_name", index_name);
-        
-        // Check if RoPE is enabled
-        if (!vector_index_->isRotaryEmbeddingEnabled()) {
-            span.setStatus(false, "RoPE not enabled");
+        auto body_json = json::parse(req.body());
+        if (!body_json.contains("collection") || !body_json["collection"].is_string()) {
+            return makeErrorResponse(http::status::bad_request,
+                "Missing required field: collection (string)", req);
+        }
+        if (!auth_ || !auth_->isEnabled() || !scoped_vector_writer_resolver_ ||
+            policy_engine_ == nullptr || entity_tenant_id_.empty()) {
+            return makeErrorResponse(http::status::service_unavailable,
+                "Scoped vector writer configuration is unavailable", req);
+        }
+        const auto auth_header = req[http::field::authorization];
+        if (auth_header.empty()) {
+            return makeErrorResponse(http::status::unauthorized,
+                "Authentication required", req);
+        }
+        auto token = AuthMiddleware::extractBearerToken(
+            std::string_view(auth_header.data(), auth_header.size()));
+        if (!token) {
+            return makeErrorResponse(http::status::unauthorized,
+                "Invalid authorization header", req);
+        }
+        const auto auth_result = auth_->authorize(*token, "data:write");
+        if (!auth_result.authorized ||
+            auth_result.tenant_id.empty() ||
+            auth_result.tenant_id != entity_tenant_id_ ||
+            auth_result.credential_revision_handle.empty() ||
+            !auth_->validateCredentialRevision(
+                auth_result.credential_revision_handle, "data:write")) {
+            return makeErrorResponse(http::status::forbidden,
+                "Verified tenant write authorization required", req);
+        }
+        const std::string collection = body_json["collection"].get<std::string>();
+        const auto binding = scoped_vector_writer_resolver_(
+            auth_result.tenant_id, collection, index_name);
+        if (!binding ||
+            binding->tenant_id != auth_result.tenant_id ||
+            binding->tenant_id != entity_tenant_id_ ||
+            binding->collection != collection ||
+            binding->logical_index_name != index_name ||
+            !binding->manager) {
+            return makeErrorResponse(http::status::service_unavailable,
+                "No authorized scoped vector namespace for collection/index", req);
+        }
+        const auto grant = policy_engine_->authorizeTenantCollection(
+            auth_result.user_id, binding->tenant_id, binding->collection, "write");
+        if (!grant.allowed || !grant.grant ||
+            grant.grant->principal != auth_result.user_id ||
+            grant.grant->tenant_id != binding->tenant_id ||
+            grant.grant->collection != binding->collection ||
+            grant.grant->action != "write") {
+            return makeErrorResponse(http::status::forbidden,
+                "Exact tenant/collection write grant denied", req);
+        }
+        auto policy_fence =
+            policy_engine_->acquireTenantCollectionCommitFence(*grant.grant);
+        if (!policy_fence) {
+            return makeErrorResponse(http::status::conflict,
+                "Tenant/collection write grant changed before commit", req);
+        }
+        auto& write_index = *binding->manager;
+        if (!write_index.isRotaryEmbeddingEnabled()) {
             return makeErrorResponse(http::status::bad_request,
                 "RoPE is not enabled. Please configure RoPE first.", req);
         }
-
-        auto body_json = json::parse(req.body());
         
         // Validate required fields
         if (!body_json.contains("entity") || !body_json["entity"].is_object()) {
@@ -570,8 +703,20 @@ http::response<http::string_body> RopeApiHandler::handleAddRelationalPost(
             }
         }
         
+        themis::index::detail::VectorOwnership ownership;
+        ownership.tenant_id = binding->tenant_id;
+        ownership.collection = binding->collection;
+        ownership.logical_pk = entity_id;
+        const auto encodedOwnership =
+            themis::index::detail::encodeVectorOwnership(ownership);
+        if (!encodedOwnership) {
+            return makeErrorResponse(http::status::internal_server_error,
+                "Cannot encode scoped vector ownership", req);
+        }
+        entity.setField("vector_ownership", *encodedOwnership);
+
         // Add entity with relational rotation
-        auto status = vector_index_->addEntityWithRelationalRotation(entity, vector_field, relation_type);
+        auto status = write_index.addEntityWithRelationalRotation(entity, vector_field, relation_type);
         
         if (!status.ok) {
             span.setStatus(false, status.message);
@@ -806,15 +951,70 @@ http::response<http::string_body> RopeApiHandler::handleBatchAddPost(
         }
         std::string index_name = *index_name_opt;
         span.setAttribute("rope.index_name", index_name);
-        
-        // Check if RoPE is enabled
-        if (!vector_index_->isRotaryEmbeddingEnabled()) {
-            span.setStatus(false, "RoPE not enabled");
+        auto body_json = json::parse(req.body());
+        if (!body_json.contains("collection") || !body_json["collection"].is_string()) {
+            return makeErrorResponse(http::status::bad_request,
+                "Missing required field: collection (string)", req);
+        }
+        if (!auth_ || !auth_->isEnabled() || !scoped_vector_writer_resolver_ ||
+            policy_engine_ == nullptr || entity_tenant_id_.empty()) {
+            return makeErrorResponse(http::status::service_unavailable,
+                "Scoped vector writer configuration is unavailable", req);
+        }
+        const auto auth_header = req[http::field::authorization];
+        if (auth_header.empty()) {
+            return makeErrorResponse(http::status::unauthorized,
+                "Authentication required", req);
+        }
+        auto token = AuthMiddleware::extractBearerToken(
+            std::string_view(auth_header.data(), auth_header.size()));
+        if (!token) {
+            return makeErrorResponse(http::status::unauthorized,
+                "Invalid authorization header", req);
+        }
+        const auto auth_result = auth_->authorize(*token, "data:write");
+        if (!auth_result.authorized ||
+            auth_result.tenant_id.empty() ||
+            auth_result.tenant_id != entity_tenant_id_ ||
+            auth_result.credential_revision_handle.empty() ||
+            !auth_->validateCredentialRevision(
+                auth_result.credential_revision_handle, "data:write")) {
+            return makeErrorResponse(http::status::forbidden,
+                "Verified tenant write authorization required", req);
+        }
+        const std::string collection = body_json["collection"].get<std::string>();
+        const auto binding = scoped_vector_writer_resolver_(
+            auth_result.tenant_id, collection, index_name);
+        if (!binding ||
+            binding->tenant_id != auth_result.tenant_id ||
+            binding->tenant_id != entity_tenant_id_ ||
+            binding->collection != collection ||
+            binding->logical_index_name != index_name ||
+            !binding->manager) {
+            return makeErrorResponse(http::status::service_unavailable,
+                "No authorized scoped vector namespace for collection/index", req);
+        }
+        const auto grant = policy_engine_->authorizeTenantCollection(
+            auth_result.user_id, binding->tenant_id, binding->collection, "write");
+        if (!grant.allowed || !grant.grant ||
+            grant.grant->principal != auth_result.user_id ||
+            grant.grant->tenant_id != binding->tenant_id ||
+            grant.grant->collection != binding->collection ||
+            grant.grant->action != "write") {
+            return makeErrorResponse(http::status::forbidden,
+                "Exact tenant/collection write grant denied", req);
+        }
+        auto policy_fence =
+            policy_engine_->acquireTenantCollectionCommitFence(*grant.grant);
+        if (!policy_fence) {
+            return makeErrorResponse(http::status::conflict,
+                "Tenant/collection write grant changed before commit", req);
+        }
+        auto& write_index = *binding->manager;
+        if (!write_index.isRotaryEmbeddingEnabled()) {
             return makeErrorResponse(http::status::bad_request,
                 "RoPE is not enabled. Please configure RoPE first.", req);
         }
-        
-        auto body_json = json::parse(req.body());
         
         // Validate required fields
         if (!body_json.contains("entities") || !body_json["entities"].is_array()) {
@@ -884,9 +1084,20 @@ http::response<http::string_body> RopeApiHandler::handleBatchAddPost(
                         }
                     }
                 }
-                
+                themis::index::detail::VectorOwnership ownership;
+                ownership.tenant_id = binding->tenant_id;
+                ownership.collection = binding->collection;
+                ownership.logical_pk = entity_id;
+                const auto encodedOwnership =
+                    themis::index::detail::encodeVectorOwnership(ownership);
+                if (!encodedOwnership) {
+                    ++errors;
+                    continue;
+                }
+                entity.setField("vector_ownership", *encodedOwnership);
+
                 // Add entity with rotation
-                auto status = vector_index_->addEntityWithRotation(entity, vector_field, position);
+                auto status = write_index.addEntityWithRotation(entity, vector_field, position);
                 
                 if (status.ok) {
                     ++inserted;

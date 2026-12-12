@@ -1076,11 +1076,15 @@ private:
     [[nodiscard]] bool putScopedVector(
         const ScopedVectorWriteGuard& guard, std::string_view key,
         const std::vector<uint8_t>& value, std::string_view generation_key,
-        const std::vector<uint8_t>& generation_value);
+        const std::vector<uint8_t>& generation_value,
+        std::string_view manifest_key,
+        const std::vector<uint8_t>& manifest_value);
     [[nodiscard]] bool delScopedVector(
         const ScopedVectorWriteGuard& guard, std::string_view key,
         std::string_view generation_key,
-        const std::vector<uint8_t>& generation_value);
+        const std::vector<uint8_t>& generation_value,
+        std::string_view manifest_key,
+        const std::vector<uint8_t>& manifest_value);
     [[nodiscard]] bool isScopedVectorWriteAllowedLocked(
         std::string_view key, const ScopedVectorWriteGuard* guard) const;
     [[nodiscard]] bool hasActiveScopedVectorWriteGuards() const;

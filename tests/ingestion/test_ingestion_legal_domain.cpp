@@ -265,6 +265,74 @@ TEST(LegalDomainTests, VectorSinkRejectsMissingOwnerBeforeAnyWrite) {
     EXPECT_FALSE(ec) << ec.message();
 }
 
+TEST(LegalDomainTests, SourceWriteFailureReportsCommittedVectorInSinkCache) {
+    const auto vector_db_path = makeTempDbPath("vector-sink-source-failure-vector");
+    const auto source_db_path = makeTempDbPath("vector-sink-source-failure-source");
+    RocksDBWrapper::Config vector_cfg;
+    vector_cfg.db_path = vector_db_path;
+    vector_cfg.enable_blobdb = false;
+    auto vector_db = std::make_shared<RocksDBWrapper>(vector_cfg);
+    ASSERT_TRUE(vector_db->open());
+
+    RocksDBWrapper::Config source_cfg;
+    source_cfg.db_path = source_db_path;
+    source_cfg.enable_blobdb = false;
+    auto source_db = std::make_shared<RocksDBWrapper>(source_cfg);
+    ASSERT_TRUE(source_db->open());
+
+    auto vector_index = std::make_shared<VectorIndexManager>(*vector_db);
+    auto source_index = std::make_shared<SecondaryIndexManager>(*source_db);
+    VectorIndexSinkAdapter adapter(vector_index, source_index, "ingestion_chunks", 1);
+    auto entity_set = makeEntitySet("source-write-failure");
+    entity_set.chunks.front().embedding = {0.1f};
+    const VectorWriteContext context{"tenant-a", "collection-a"};
+    ASSERT_TRUE(adapter.writeVectors(entity_set.chunks, context));
+    const auto source_key = KeySchema::makeRelationalKey(
+        "ingestion_sources", entity_set.chunks.front().chunk_id);
+    const auto initial_source_blob = source_db->get(source_key);
+    ASSERT_TRUE(initial_source_blob);
+    const auto initial_source = themis::BaseEntity::deserialize(
+        entity_set.chunks.front().chunk_id, *initial_source_blob);
+    ASSERT_TRUE(initial_source.getFieldAsString("content"));
+    EXPECT_EQ(*initial_source.getFieldAsString("content"),
+              entity_set.chunks.front().text_snippet);
+
+    source_db->close();
+    auto updated_records = entity_set.chunks;
+    updated_records.front().embedding = {0.9f};
+    updated_records.front().text_snippet = "updated source text";
+    const auto result = adapter.writeVectors(updated_records, context);
+
+    ASSERT_FALSE(result);
+    EXPECT_NE(result.error().message().find("vector persisted but failed"),
+              std::string::npos);
+    ASSERT_EQ(adapter.vectorCount(), 1u);
+    const auto* cached_record =
+        adapter.findByChunkId(entity_set.chunks.front().chunk_id);
+    ASSERT_NE(cached_record, nullptr);
+    EXPECT_EQ(cached_record->embedding, updated_records.front().embedding);
+    EXPECT_EQ(cached_record->text_snippet, updated_records.front().text_snippet);
+    EXPECT_TRUE(vector_db->get(KeySchema::makeVectorKey(
+        "ingestion_chunks", entity_set.chunks.front().chunk_id)));
+
+    ASSERT_TRUE(source_db->open());
+    const auto persisted_source_blob = source_db->get(source_key);
+    ASSERT_TRUE(persisted_source_blob);
+    const auto persisted_source = themis::BaseEntity::deserialize(
+        entity_set.chunks.front().chunk_id, *persisted_source_blob);
+    ASSERT_TRUE(persisted_source.getFieldAsString("content"));
+    EXPECT_EQ(*persisted_source.getFieldAsString("content"),
+              entity_set.chunks.front().text_snippet);
+
+    vector_db->close();
+    source_db->close();
+    std::error_code ec = {};
+    fs::remove_all(vector_db_path, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    fs::remove_all(source_db_path, ec);
+    EXPECT_FALSE(ec) << ec.message();
+}
+
 TEST(LegalDomainTests, SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrite) {
     const auto db_path = makeTempDbPath("vector-sink-distinct-collection-owner");
     RocksDBWrapper::Config cfg;

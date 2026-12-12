@@ -149,6 +149,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
        NOT THEMIS_ENABLE_HTTP_SERVER)
         continue()
     endif()
+    if(_stem STREQUAL "test_tensor_index_http_e2e" AND NOT THEMIS_ENABLE_HTTP_SERVER)
+        continue()
+    endif()
     file(READ "${_src}" _src_contents)
     string(FIND "${_src_contents}" "BENCHMARK(" _has_benchmark_macro)
 
@@ -211,6 +214,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
        AND TEST_GMOCK_LIB)
         list(REMOVE_ITEM _server_test_libs ${TEST_GMOCK_LIB})
     endif()
+    if(_stem STREQUAL "test_tensor_index_http_e2e" AND TEST_GMOCK_LIB)
+        list(REMOVE_ITEM _server_test_libs ${TEST_GMOCK_LIB})
+    endif()
     set(_server_production_test_lib themis_core)
     if(_stem STREQUAL "test_route_authorization_matrix" AND TARGET themis_security)
         # This matrix exercises real authentication, not the storage/query/server
@@ -247,6 +253,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         target_link_libraries(${_target} PRIVATE themis_analytics)
     endif()
     if(_stem STREQUAL "test_api_integration" AND TARGET themis_tensor)
+        target_link_libraries(${_target} PRIVATE themis_tensor)
+    endif()
+    if(_stem STREQUAL "test_tensor_index_http_e2e" AND TARGET themis_tensor)
         target_link_libraries(${_target} PRIVATE themis_tensor)
     endif()
     if(_stem STREQUAL "test_mcp_graph_query" OR _stem STREQUAL "test_mcp_kg_tools" OR
@@ -286,7 +295,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TARGET ${_target}
             TIER unit
             TIMEOUT 120
-            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*
+            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*:ExcerptApiIntegrationTest.LiveTlsListenerRoundTripsExcerptMutationsAndResolution
             LABELS release_critical server transaction http_ingress rollback
         )
     elseif(_stem STREQUAL "test_wave4a_server_hardening2")

@@ -69,13 +69,104 @@
         }
       }
     },
+    "llm": {
+      "type": "object",
+      "description": "Optional LLM and host orchestration settings",
+      "properties": {
+        "agent_skills": {
+          "type": "object",
+          "description": "Opt-in process-owned filesystem catalog and validated-mode Agent Skill guidance host. Disabled by default; enabled hosts refresh synchronously before listener readiness and are not exposed through network MCP or HTTP routes.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Enable host bootstrap of the Agent Skill catalog"
+            },
+            "root": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Explicit canonical trusted root containing skill package directories"
+            },
+            "use_platform_packaged_root": {
+              "type": "boolean",
+              "default": false,
+              "description": "Explicitly replace root with the current host-supplied platform packaged root; this is not an automatic fallback"
+            },
+            "startup_failure_policy": {
+              "type": "string",
+              "enum": ["required", "optional"],
+              "default": "required",
+              "description": "Whether initial refresh failure blocks host readiness"
+            },
+            "max_frontmatter_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_instruction_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_resource_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_entries_scanned": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 4096
+            },
+            "max_total_manifest_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 67108864
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": ["enabled"]
+              },
+              "then": {
+                "required": ["root"]
+              },
+              "orchestrator": {
+                "type": "object",
+                "description": "Optional AIOrchestrator mode-spec activation. Required when agent_skills is enabled.",
+                "properties": {
+                  "enabled": {
+                    "type": "boolean",
+                    "description": "Enable loading the configured mode spec"
+                  },
+                  "mode_spec_path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Path to a validated ThemisModePack YAML file; may be overridden by --mode-spec"
+                  },
+                  "default_mode": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Optional existing mode identifier to use as the pack default"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
     "vector_index": {
       "type": "object",
       "description": "Vector index configuration",
       "properties": {
         "object_name": {
           "type": "string",
-          "description": "Default collection name used by the vector index",
+          "description": "Logical name for the global, unscoped vector index",
           "minLength": 1
         },
         "dimension": {
@@ -128,6 +219,27 @@
         "load_on_startup": {
           "type": "boolean",
           "description": "Restore index from snapshot on startup"
+        },
+        "scoped_collections": {
+          "type": "array",
+          "description": "Explicit collection-to-logical-index mappings for isolated gRPC vector search. The tenant is taken from server configuration; callers cannot select an index name.",
+          "items": {
+            "type": "object",
+            "required": ["collection", "logical_index_name"],
+            "additionalProperties": false,
+            "properties": {
+              "collection": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Authorized logical collection name"
+              },
+              "logical_index_name": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Server-owned logical name used to initialize the scoped vector namespace"
+              }
+            }
+          }
         }
       }
     },

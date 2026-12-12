@@ -66,4 +66,38 @@ TEST(RopeSearchRequestContext, ExpiredRequestReturnsGatewayTimeoutWithoutResults
     std::filesystem::remove_all(db_path, error);
 }
 
+TEST(RopeWriterAuthorization, AddFailsClosedWithoutAuthenticationOrResolver) {
+    const auto suffix =
+        std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto db_path = std::filesystem::temp_directory_path() /
+                         ("themis_rope_writer_fail_closed_" +
+                          std::to_string(suffix));
+
+    themis::RocksDBWrapper::Config storage_config;
+    storage_config.db_path = db_path.string();
+    auto storage = std::make_shared<themis::RocksDBWrapper>(storage_config);
+    ASSERT_TRUE(storage->open());
+    auto vector_index = std::make_shared<themis::VectorIndexManager>(*storage);
+
+    themis::server::RopeApiHandler handler(storage, vector_index, nullptr);
+    boost::beast::http::request<boost::beast::http::string_body> request{
+        boost::beast::http::verb::post,
+        "/api/v1/vector-index/rope_search/rope/add",
+        11};
+    request.body() = nlohmann::json{
+        {"collection", "docs"},
+        {"entity", {{"id", "fail-closed"}}},
+        {"position", 0},
+    }.dump();
+
+    const auto response = handler.handleAddPost(request);
+    EXPECT_EQ(response.result(),
+              boost::beast::http::status::unauthorized);
+
+    vector_index.reset();
+    storage->close();
+    std::error_code error;
+    std::filesystem::remove_all(db_path, error);
+}
+
 }  // namespace

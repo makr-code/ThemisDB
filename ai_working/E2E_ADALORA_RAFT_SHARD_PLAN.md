@@ -14,6 +14,41 @@ Human_Author: "ThemisDB Team"
 
 Exact model backend not verifiable from final document text alone.
 
+## Implementation slice 2026-12-11: authenticated owner publish
+
+### Acceptance criteria
+- [ ] Extend the shard RPC contract with a dedicated owner-publish operation.
+- [ ] Bind one authenticated X.509 principal to exactly one owner shard, tenant,
+      proposer node ID and base-model digest.
+- [ ] Reject payload metadata that differs from the authenticated binding or
+      canonical publish operation fields.
+- [ ] Return the Raft commit index, commit term and applied projection only
+      after the local owner manager proves consumer apply.
+- [ ] Keep consumer reconciliation as a separate local `follow` proposal;
+      never expose a publisher-to-consumer direct follow RPC.
+- [ ] Preserve the existing read-only manifest-state RPC and its no-retry
+      corruption/digest checks.
+
+### Next implementation boundary
+- Add public `publishLoRAManifest()` client and server-side publish contracts.
+- Add an owner-publish callback to `ShardRPCServer::Config`; the callback is
+  expected to call `RaftShardManager::proposeAndVerifyAdapterManifest()` only
+  after the RPC has verified request and X.509 identity metadata.
+- Defer host construction until `main_server.cpp` owns the actual
+  `RaftShardManager`, state-machine resolver and lifecycle. This remains an
+  explicit wiring gate rather than an isolated RPC that appears complete.
+
+## Implementation update 2026-12-12
+
+- [~] `main_server.cpp` supports an opt-in `lora_manifest_rpc` host block:
+  pinned federation, local state machine, Raft journal path, owner-publish
+  callback, read bindings and publish bindings.
+- [~] `DomainFollower` provides owner read verification and a strictly generated
+  local consumer `follow` payload. Blob-retention and runtime-activation hooks
+  are explicit callbacks; host implementations must supply real handlers.
+- [!] Real blob seeding, runtime registration and distributed multi-process E2E
+  remain open. This update proves wiring/source compilation, not production E2E.
+
 ## Execution update (2026-12-11 — F: manifest and explicit-model rerun)
 
 The focused manifest codec target built in the F:-backed Debug tree with

@@ -313,16 +313,9 @@ private:
 }
 #endif
 
-[[nodiscard]] ErrorCode posixOpenError(
 #ifndef _WIN32
-    int directory,
-    const char* component,
-#endif
-    int error) noexcept {
-#ifdef _WIN32
-    (void)error;
-    return ErrorCode::ERR_LLM_SKILL_IO_FAILED;
-#else
+[[nodiscard]] ErrorCode posixOpenError(
+    int directory, const char* component, int error) noexcept {
     if (error == ELOOP) {
         return ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE;
     }
@@ -337,8 +330,8 @@ private:
         return ErrorCode::ERR_LLM_SKILL_NOT_FOUND;
     }
     return ErrorCode::ERR_LLM_SKILL_IO_FAILED;
-#endif
 }
+#endif
 
 [[nodiscard]] ::themis::Result<OpenedFile> openPackageFile(
     const fs::path& package_root,

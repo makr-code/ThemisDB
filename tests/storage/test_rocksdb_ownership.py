@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import tempfile
@@ -77,6 +78,33 @@ def require_success(worker: str, directory: Path) -> None:
         )
 
 
+def create_directory_alias(alias: Path, target: Path) -> None:
+    if os.name == "nt":
+        result = subprocess.run(
+            ["cmd.exe", "/c", "mklink", "/J", str(alias), str(target)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=MARKER_TIMEOUT_SECONDS,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise RuntimeError(
+                f"could not create RocksDB directory junction: "
+                f"code={result.returncode}, output={result.stdout!r}"
+            )
+        return
+
+    alias.symlink_to(target, target_is_directory=True)
+
+
+def remove_directory_alias(alias: Path) -> None:
+    if os.name == "nt":
+        alias.rmdir()
+    else:
+        alias.unlink()
+
+
 def exercise(worker: str, directory: Path, crash: bool) -> None:
     holder = start_worker(worker, "rocksdb-ownership-hold", directory)
     transcript: list[str] = []
@@ -84,6 +112,13 @@ def exercise(worker: str, directory: Path, crash: bool) -> None:
         if read_marker(holder, transcript) != "OWNED":
             raise RuntimeError(f"unexpected holder marker: {transcript!r}")
         require_conflict(worker, directory)
+        alias = directory.parent / f"{directory.name}-alias"
+        create_directory_alias(alias, directory)
+        try:
+            require_conflict(worker, alias)
+        finally:
+            remove_directory_alias(alias)
+
         lock_path = directory / ".themis-rocksdb.lock"
         if not lock_path.is_file():
             raise RuntimeError("permanent RocksDB ownership lock file is missing")

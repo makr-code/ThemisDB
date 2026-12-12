@@ -1914,10 +1914,14 @@ docs stabilize.
 
 ## Known Issues and Limitations
 
-- [ ] Add the authenticated owner-publish RPC and consumer-local follow path (Target: Q1 2027):
+- [~] Add the authenticated owner-publish RPC and consumer-local follow path (Target: Q1 2027):
   - Extend `proto/sharding/shard_rpc.proto`, `ShardRPCServer`, `ShardRPCClient`, and the
     consumer `DomainFollower`; use `raft_peer_config_resolver` only for Raft AppendEntries/vote
     callbacks, not as an implicit publisher route.
+  - Owner-publish RPC transport and client/server identity-payload binding are implemented
+    in this slice. `main_server.cpp` now wires an optional
+    `lora_manifest_rpc` federation, state machine and owner-publish callback
+    when explicitly enabled; unconfigured hosts remain fail-closed.
   - Bind `publish` to the exact principal, tenant, domain, base-model digest, and owner shard.
     Reject network `follow`; only the consumer-group leader's `DomainFollower` may verify the
     owner projection's ACTIVE version, exact payload and cursor, then call
