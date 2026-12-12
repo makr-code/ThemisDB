@@ -92,8 +92,8 @@ def _summarize(
     platform: str,
     commit_sha: str,
     workflow_run_url: str,
-    run_attempt: int,
-    build_profile: dict[str, str],
+    run_attempt: int = 1,
+    build_profile: dict[str, str] | None = None,
 ) -> tuple[str, bool]:
     issues: list[str] = []
     actual: dict[str, str] = {}
@@ -161,6 +161,11 @@ def _summarize(
     total = len(expected_by_name)
     passed = sum(counts["passed"] for counts in module_counts.values())
     status = "PASS" if not issues else "FAIL"
+    profile = build_profile or {
+        "CMAKE_GENERATOR": "unknown",
+        "THEMIS_BUILD_TESTS": "ON",
+        "THEMIS_BUILD_BENCHMARKS": "OFF",
+    }
     lines = [
         f"## Full CTest Evidence — {platform}",
         "",
@@ -169,7 +174,7 @@ def _summarize(
         f"- **Workflow run:** {workflow_run_url}",
         f"- **Run attempt:** {run_attempt}",
         "- **Target scope:** full enabled CTest inventory",
-        f"- **Build profile:** `{json.dumps(build_profile, sort_keys=True)}`",
+        f"- **Build profile:** `{json.dumps(profile, sort_keys=True)}`",
         f"- **Enabled registered tests:** {total}",
         f"- **JUnit testcases:** {len(cases)}",
         f"- **Passed:** {passed}",
@@ -199,8 +204,8 @@ def summarize(
     platform: str,
     commit_sha: str,
     workflow_run_url: str,
-    run_attempt: int,
     repo_root: Path,
+    run_attempt: int = 1,
     ctest_preset: str = "",
 ) -> bool:
     modules = {

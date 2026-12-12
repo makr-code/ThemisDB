@@ -78,6 +78,7 @@ EXCLUDED_PARTS = {
     "unpublished",
 }
 SOT_FILES = (
+    "AUDIT.md",
     "README.md",
     "ROADMAP.md",
     "FUTURE_ENHANCEMENTS.md",
@@ -289,6 +290,11 @@ def discover_source_files(
             if relative.startswith(tuple(prefixes))
         ]
     for path in candidates:
+        if path.is_symlink():
+            raise AuditError(
+                f"tracked symlink is not eligible for audit inventory: "
+                f"{path.relative_to(repo_root).as_posix()}"
+            )
         if not path.is_file() or path.suffix.lower() not in SOURCE_SUFFIXES:
             continue
         repository_relative = path.relative_to(repo_root).as_posix()
@@ -675,10 +681,22 @@ def module_record(
         )
         else "unverified"
     )
+    source_names = {Path(record["path"]).name.casefold() for record in records}
+    module_token = module.casefold()
+    registration_references = sorted(
+        line.strip()
+        for line in cmake_text.splitlines()
+        if line.strip()
+        and (
+            module_token in line.casefold()
+            or any(name and name in line.casefold() for name in source_names)
+        )
+    )
     payload = {
         "name": module,
         "implementation_state": implementation_state,
         "registration_state": registration_state,
+        "registration_references": registration_references,
         "source_file_count": len(records),
         "implementation_file_count": implementation,
         "header_or_template_file_count": len(records) - implementation,
@@ -889,6 +907,11 @@ def inventory_paths(
 
     def add(relative_path: Path) -> None:
         path = relative_path if relative_path.is_absolute() else repo_root / relative_path
+        if path.is_symlink():
+            raise AuditError(
+                f"tracked symlink is not eligible for SOT inventory: "
+                f"{path.relative_to(repo_root).as_posix()}"
+            )
         if not path.is_file():
             return
         relative = path.relative_to(repo_root).as_posix()
@@ -978,6 +1001,7 @@ def downstream_delta(
                 "coverage",
                 "ai_working",
                 "issues_and_prs",
+                "sot_documents",
             },
             "targets": [
                 "audit/AUDIT.md",
@@ -996,6 +1020,7 @@ def downstream_delta(
                 "coverage",
                 "ai_working",
                 "issues_and_prs",
+                "sot_documents",
             },
             "targets": [
                 "Doxygen/public API comments",
@@ -1101,7 +1126,7 @@ def temporal_transition_manifest(
         if module["implementation_state"] == "implemented_in_source":
             state = "implemented_in_source"
             transitions_reached.append("implemented_in_source")
-        if execution_matches:
+        if state == "implemented_in_source" and execution_matches:
             state = "execution_verified"
             transitions_reached.append("execution_verified")
         if unchanged_accepted_baseline and state == "execution_verified":
@@ -1394,9 +1419,19 @@ def create_report(
             if current_files.get(path, {}).get("content_sha256")
             != previous_files.get(path, {}).get("content_sha256")
         )
-        module["delta_state"] = "changed" if changed_paths else "unchanged"
+        registration_or_analysis_changed = (
+            previous.get("fingerprint") != module["fingerprint"]
+        )
+        module["delta_state"] = (
+            "changed"
+            if changed_paths or registration_or_analysis_changed
+            else "unchanged"
+        )
         module["changed_files"] = changed_paths
-        if changed_paths:
+        module["registration_or_analysis_changed"] = (
+            registration_or_analysis_changed and not bool(changed_paths)
+        )
+        if changed_paths or registration_or_analysis_changed:
             changed_modules.append(module["name"])
             changed_files.extend(changed_paths)
     removed_modules = sorted(set(previous_modules) - {module["name"] for module in modules})
@@ -2025,8 +2060,6 @@ def write_module_artifacts(
     output_dir: Path,
 ) -> list[str]:
     evidence = report["execution_evidence"]["evidence"]
-    execution_state = evidence["tests"]["state"]
-    coverage_state = evidence["coverage"]["state"]
     written: list[str] = []
 
     for module in report["modules"]:
@@ -2035,6 +2068,26 @@ def write_module_artifacts(
             continue
         directory = output_dir / name
         directory.mkdir(parents=True, exist_ok=True)
+        transition = report["temporal_transitions"]["modules"][name]
+        matching_execution_domains = [
+            domain
+            for domain in transition["execution_verified_by"]
+            if domain in {"tests", "benchmarks"}
+        ]
+        if not matching_execution_domains:
+            module_execution_state = "execution-unavailable"
+        elif any(
+            evidence[domain]["state"] == "fail"
+            for domain in matching_execution_domains
+        ):
+            module_execution_state = "executed-fail"
+        else:
+            module_execution_state = "executed-pass"
+        module_coverage_state = (
+            "coverage-measured"
+            if "coverage" in transition["execution_verified_by"]
+            else "coverage-unavailable"
+        )
 
         provenance = [
             {
@@ -2079,18 +2132,8 @@ def write_module_artifacts(
             "evidence_states": {
                 "implementation": module["implementation_state"],
                 "registration": module["test_sources"]["registration_state"],
-                "execution": (
-                    "executed-pass"
-                    if execution_state == "pass"
-                    else "executed-fail"
-                    if execution_state == "fail"
-                    else "execution-unavailable"
-                ),
-                "coverage": (
-                    "coverage-measured"
-                    if coverage_state == "pass"
-                    else "coverage-unavailable"
-                ),
+                "execution": module_execution_state,
+                "coverage": module_coverage_state,
             },
             "confidence": {
                 "level": "medium",

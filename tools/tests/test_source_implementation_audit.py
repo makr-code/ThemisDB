@@ -315,6 +315,48 @@ class SourceImplementationAuditTests(unittest.TestCase):
         self.assertEqual(
             module["implementation_state"], "source_present_unverified"
         )
+        self.assertEqual(
+            report["temporal_transitions"]["modules"]["headers_only"][
+                "current_state"
+            ],
+            "planned",
+        )
+
+    def test_registration_only_delta_is_material_without_source_file_change(
+        self,
+    ) -> None:
+        baseline = create_report(self.root, "develop", "a" * 40)
+        (self.root / "CMakeLists.txt").write_text(
+            "add_library(alpha src/alpha/alpha.cpp)\n"
+            "target_compile_definitions(alpha PRIVATE ALPHA_AUDITED=1)\n",
+            encoding="utf-8",
+        )
+
+        report = create_report(self.root, "develop", "a" * 40, baseline)
+
+        self.assertTrue(report["material_delta"])
+        self.assertEqual(report["delta"]["changed_modules"], ["alpha"])
+        self.assertEqual(report["delta"]["changed_files"], [])
+
+    def test_sot_only_drift_routes_to_all_document_consumers(self) -> None:
+        baseline = create_report(self.root, "develop", "a" * 40)
+        (self.root / "AUDIT.md").write_text(
+            "# Audit\nUpdated root navigation.\n",
+            encoding="utf-8",
+        )
+
+        report = create_report(self.root, "develop", "a" * 40, baseline)
+
+        for domain in (
+            "development_status",
+            "documentation",
+            "research",
+        ):
+            self.assertTrue(report["downstream_domains"][domain]["material"])
+            self.assertIn(
+                "sot_documents",
+                report["downstream_domains"][domain]["raw_inputs_changed"],
+            )
 
     def test_tracked_only_ai_working_inventory_ignores_untracked_and_submodule_files(
         self,
@@ -531,6 +573,56 @@ class SourceImplementationAuditTests(unittest.TestCase):
         self.assertEqual(evidence_json["human_review"]["state"], "pending")
         self.assertIn("no release or execution claim", summary.read_text(encoding="utf-8"))
 
+    def test_module_artifact_does_not_promote_unrelated_global_execution(
+        self,
+    ) -> None:
+        evidence = create_report(self.root, "develop", "a" * 40)[
+            "execution_evidence"
+        ]
+        evidence["evidence"]["tests"].update(
+            {
+                "state": "pass",
+                "semantic_fingerprint": "global-tests-pass",
+                "platforms": {
+                    "linux": {
+                        "state": "pass",
+                        "metrics": {"test_names": ["module_beta_smoke"]},
+                    }
+                },
+            }
+        )
+        report = create_report(
+            self.root,
+            "develop",
+            "a" * 40,
+            execution_evidence=evidence,
+        )
+        output = self.root / "wiki-modules"
+
+        write_module_artifacts(report, output)
+
+        module = json.loads(
+            (output / "alpha" / "module_evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(
+            module["evidence_states"]["execution"],
+            "execution-unavailable",
+        )
+
+    def test_tracked_symlink_is_rejected_from_source_inventory(self) -> None:
+        target = self.root / "outside.cpp"
+        target.write_text("int outside() { return 1; }\n", encoding="utf-8")
+        link = self.root / "src" / "alpha" / "linked.cpp"
+        try:
+            link.symlink_to(target)
+        except OSError as exc:
+            self.skipTest(f"symlink creation unavailable: {exc}")
+
+        with self.assertRaisesRegex(AuditError, "tracked symlink"):
+            create_report(self.root, "develop", "a" * 40)
+
     def test_wiki_aggregates_are_review_only(self) -> None:
         report = create_report(self.root, "develop", "a" * 40)
         modules = self.root / "wiki-modules"
@@ -636,6 +728,10 @@ class SourceImplementationAuditTests(unittest.TestCase):
         )
 
     def test_acceptance_uses_only_applicable_execution_domains(self) -> None:
+        (self.root / "src" / "alpha" / "alpha.cpp").write_text(
+            "#include <alpha.hpp>\nint alpha() { return 1; }\n",
+            encoding="utf-8",
+        )
         evidence = create_report(self.root, "develop", "a" * 40)[
             "execution_evidence"
         ]
@@ -775,6 +871,31 @@ class SourceImplementationAuditTests(unittest.TestCase):
             AuditError, "tracked relevant worktree is dirty"
         ):
             resolve_source_sha(self.root, head)
+
+        subprocess.run(
+            ["git", "restore", "src/alpha/alpha.cpp"],
+            cwd=self.root,
+            check=True,
+        )
+        (self.root / "AUDIT.md").write_text("dirty navigation\n", encoding="utf-8")
+        subprocess.run(["git", "add", "AUDIT.md"], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "commit", "-q", "-m", "add audit pointer"],
+            cwd=self.root,
+            check=True,
+        )
+        head_with_audit = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=self.root,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        (self.root / "AUDIT.md").write_text(
+            "dirty navigation changed\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(AuditError, "tracked relevant worktree is dirty"):
+            resolve_source_sha(self.root, head_with_audit)
 
 
 if __name__ == "__main__":
