@@ -29,6 +29,8 @@ class SourceAuditWorkflowTests(unittest.TestCase):
     def test_job_permissions_are_least_privilege(self):
         jobs = self.workflow["jobs"]
         self.assertEqual(jobs["collect-evidence"]["permissions"], {"contents": "read"})
+        self.assertEqual(jobs["resolve-source"]["permissions"], {"contents": "read"})
+        self.assertEqual(jobs["package-source"]["permissions"], {"contents": "read"})
         self.assertEqual(
             jobs["synchronize-tracker"]["permissions"],
             {"contents": "read", "issues": "write"},
@@ -55,32 +57,40 @@ class SourceAuditWorkflowTests(unittest.TestCase):
         self.assertIn("self.find_tracker()", task_source)
 
     def test_branch_is_checked_out_and_revision_is_pinned(self):
+        resolve = self.workflow["jobs"]["resolve-source"]
+        resolve_step = resolve["steps"][0]
+        self.assertEqual(resolve_step["uses"], "actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea")
+        self.assertIn("git.getRef", resolve_step["with"]["script"])
+        self.assertIn("sourceSha", resolve_step["with"]["script"])
+        package = self.workflow["jobs"]["package-source"]
+        checkout = next(step for step in package["steps"] if step.get("name") == "Checkout exact target commit")
+        self.assertEqual(checkout["with"]["ref"], "${{ needs.resolve-source.outputs.source_sha }}")
+        self.assertFalse(any("run" in step for step in package["steps"]))
+        self.assertIn("actions/upload-artifact", self.text)
+
         collect = self.workflow["jobs"]["collect-evidence"]
-        checkout = next(
-            step for step in collect["steps"] if step.get("name") == "Checkout exact target branch"
-        )
-        self.assertEqual(checkout["with"]["ref"], "${{ steps.context.outputs.target_branch }}")
-        self.assertEqual(checkout["with"]["path"], "source-checkout")
         tooling_checkout = next(
             step for step in collect["steps"] if step.get("name") == "Checkout trusted audit tooling"
         )
         self.assertEqual(tooling_checkout["with"]["ref"], "${{ github.sha }}")
-        self.assertIn('git -C "$source_root" rev-parse --verify', self.text)
+        source_download = next(
+            step for step in collect["steps"] if step.get("name") == "Download source inputs"
+        )
+        self.assertEqual(
+            source_download["with"]["name"],
+            "source-audit-inputs-${{ needs.resolve-source.outputs.source_sha }}",
+        )
         self.assertIn('python3 "$GITHUB_WORKSPACE/tools/ci/source_implementation_audit.py"', self.text)
         self.assertIn("--repo-root \"$source_root\"", self.text)
         self.assertIn('if [[ -L "$source_root/audit" || -L "$source_root/audit/source" ]]', self.text)
         self.assertIn("Audit output files must not be symlinks", self.text)
         self.assertIn("previous_manifest: ${{ steps.collect.outputs.previous_manifest }}", self.text)
         self.assertIn('"source-checkout/$PREVIOUS_MANIFEST"', self.text)
-        task_job = self.workflow["jobs"]["synchronize-tracker"]
-        task_tooling_checkout = next(
-            step for step in task_job["steps"] if step.get("name") == "Checkout audit task tooling"
+        self.assertIn('context.ref !== "refs/heads/develop"', resolve_step["with"]["script"])
+        self.assertEqual(
+            collect["outputs"]["source_sha"],
+            "${{ needs.resolve-source.outputs.source_sha }}",
         )
-        self.assertEqual(task_tooling_checkout["with"]["ref"], "${{ github.sha }}")
-        self.assertIn('if [[ "$GITHUB_REF" != "refs/heads/develop" ]]', self.text)
-        self.assertIn('git check-ref-format --branch "$REQUESTED_BRANCH"', self.text)
-        self.assertIn("git -C \"$source_root\" rev-parse --verify 'HEAD^{commit}'", self.text)
-        self.assertIn("source_sha", collect["outputs"])
 
     def test_copilot_assignment_is_explicit_and_never_auto_merges(self):
         task_source = TASK_SCRIPT.read_text(encoding="utf-8")
