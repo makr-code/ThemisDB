@@ -1,0 +1,283 @@
+name: "Maintenance: Source Implementation Audit"
+
+on:
+  schedule:
+    - cron: "0 9 * * 1"
+  workflow_dispatch:
+    inputs:
+      target_branch:
+        description: "Source branch to audit"
+        type: string
+        required: true
+        default: develop
+      dry_run:
+        description: "Upload evidence and preview the task without changing GitHub issues"
+        type: boolean
+        required: false
+        default: true
+      force_refresh:
+        description: "Refresh the tracker task even when no material source delta is found"
+        type: boolean
+        required: false
+        default: false
+      copilot_dispatch_enabled:
+        description: "Explicitly assign the tracker issue to Copilot (authoritative assignment trigger)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maintenance-source-implementation-audit
+  cancel-in-progress: false
+
+jobs:
+  resolve-source:
+    name: "Resolve exact source revision"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      source_sha: ${{ steps.resolve.outputs.source_sha }}
+      source_branch: ${{ steps.resolve.outputs.source_branch }}
+      dry_run: ${{ steps.resolve.outputs.dry_run }}
+      force_refresh: ${{ steps.resolve.outputs.force_refresh }}
+      copilot_dispatch_enabled: ${{ steps.resolve.outputs.copilot_dispatch_enabled }}
+    steps:
+      - name: Resolve requested source revision
+        id: resolve
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v9.0.0
+        with:
+          script: |
+            if (context.ref !== "refs/heads/develop") {
+              core.setFailed("Run this workflow from develop; target_branch selects only the source checkout.");
+              return;
+            }
+            const inputs = context.payload.inputs || {};
+            const sourceBranch = inputs.target_branch || "develop";
+            if (typeof sourceBranch !== "string" || sourceBranch.length === 0) {
+              core.setFailed("target_branch is required");
+              return;
+            }
+            const ref = await github.rest.git.getRef({
+              ...context.repo,
+              ref: `heads/${sourceBranch}`,
+            });
+            const sourceSha = ref.data.object.sha;
+            if (ref.data.object.type !== "commit" || !/^[0-9a-f]{40,64}$/.test(sourceSha)) {
+              core.setFailed("Requested source branch did not resolve to a full commit SHA");
+              return;
+            }
+            core.setOutput("source_sha", sourceSha);
+            core.setOutput("source_branch", sourceBranch);
+            core.setOutput("dry_run", String(inputs.dry_run) === "true" ? "true" : "false");
+            core.setOutput("force_refresh", String(inputs.force_refresh) === "true" ? "true" : "false");
+            core.setOutput("copilot_dispatch_enabled", String(inputs.copilot_dispatch_enabled) === "true" ? "true" : "false");
+
+  package-source:
+    name: "Package source inputs without execution"
+    needs: resolve-source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact target commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.resolve-source.outputs.source_sha }}
+          persist-credentials: false
+
+      - name: Upload source inputs as data
+        uses: actions/upload-artifact@v5
+        with:
+          name: source-audit-inputs-${{ needs.resolve-source.outputs.source_sha }}
+          path: |
+            CMakeLists.txt
+            src/
+            cmake/
+            tests/
+            benchmarks/
+            audit/source/
+          if-no-files-found: error
+          retention-days: 1
+
+  collect-evidence:
+    name: "Collect deterministic source evidence"
+    needs: [resolve-source, package-source]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      source_sha: ${{ needs.resolve-source.outputs.source_sha }}
+      source_branch: ${{ needs.resolve-source.outputs.source_branch }}
+      report_date: ${{ steps.collect.outputs.report_date }}
+      material_delta: ${{ steps.collect.outputs.material_delta }}
+      dry_run: ${{ needs.resolve-source.outputs.dry_run }}
+      force_refresh: ${{ needs.resolve-source.outputs.force_refresh }}
+      copilot_dispatch_enabled: ${{ needs.resolve-source.outputs.copilot_dispatch_enabled }}
+      json_path: ${{ steps.collect.outputs.json_path }}
+      markdown_path: ${{ steps.collect.outputs.markdown_path }}
+      previous_manifest: ${{ steps.collect.outputs.previous_manifest }}
+    steps:
+      - name: Checkout trusted audit tooling
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download source inputs
+        uses: actions/download-artifact@v5
+        with:
+          name: source-audit-inputs-${{ needs.resolve-source.outputs.source_sha }}
+          path: source-checkout
+
+      - name: Generate JSON manifest and Markdown evidence
+        id: collect
+        env:
+          SOURCE_SHA: ${{ needs.resolve-source.outputs.source_sha }}
+          SOURCE_BRANCH: ${{ needs.resolve-source.outputs.source_branch }}
+          DRY_RUN: ${{ needs.resolve-source.outputs.dry_run }}
+          FORCE_REFRESH: ${{ needs.resolve-source.outputs.force_refresh }}
+          COPILOT_DISPATCH_ENABLED: ${{ needs.resolve-source.outputs.copilot_dispatch_enabled }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_root="$GITHUB_WORKSPACE/source-checkout"
+          source_sha="$SOURCE_SHA"
+          if [[ -L "$source_root/audit" || -L "$source_root/audit/source" ]]; then
+            echo "::error::Audit output directories must not be symlinks"
+            exit 1
+          fi
+          report_date="$(date -u +%F)"
+          json_path="audit/source/IMPLEMENTATION_AUDIT_${report_date}.json"
+          markdown_path="audit/source/IMPLEMENTATION_AUDIT_${report_date}.md"
+          if [[ -L "$source_root/$json_path" || -L "$source_root/$markdown_path" ]]; then
+            echo "::error::Audit output files must not be symlinks"
+            exit 1
+          fi
+          previous_manifest=""
+          previous_manifest_path=""
+          if [[ -d "$source_root/audit/source" ]]; then
+            previous_manifest="$(find "$source_root/audit/source" -maxdepth 1 -type f -name 'IMPLEMENTATION_AUDIT_*.json' -print | sort | tail -n 1)"
+          fi
+          if [[ -n "$previous_manifest" ]]; then
+            previous_manifest_path="audit/source/${previous_manifest##*/}"
+          fi
+          args=(
+            --repo-root "$source_root"
+            --source-sha "$source_sha"
+            --source-branch "$SOURCE_BRANCH"
+            --report-date "$report_date"
+            --json-output "$source_root/$json_path"
+            --markdown-output "$source_root/$markdown_path"
+          )
+          if [[ -n "$previous_manifest" ]]; then
+            args+=(--previous-manifest "$previous_manifest")
+          fi
+          python3 "$GITHUB_WORKSPACE/tools/ci/source_implementation_audit.py" "${args[@]}"
+          material_delta="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1], encoding="utf-8"))["delta"]["material_delta"]).lower())' "$source_root/$json_path")"
+          {
+            echo "source_sha=$source_sha"
+            echo "source_branch=$SOURCE_BRANCH"
+            echo "report_date=$report_date"
+            echo "material_delta=$material_delta"
+            echo "dry_run=$DRY_RUN"
+            echo "force_refresh=$FORCE_REFRESH"
+            echo "copilot_dispatch_enabled=$COPILOT_DISPATCH_ENABLED"
+            echo "json_path=$json_path"
+            echo "markdown_path=$markdown_path"
+            echo "previous_manifest=$previous_manifest_path"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "## Source implementation audit"
+            echo ""
+            echo "- Source: \`$SOURCE_BRANCH\` at \`$source_sha\`"
+            echo "- Scanner: \`source_implementation_audit.py 1.0.0\`"
+            echo "- Material delta: \`$material_delta\`"
+            echo "- JSON: \`$json_path\`"
+            echo "- Markdown: \`$markdown_path\`"
+            if [[ "$material_delta" != "true" && "$FORCE_REFRESH" != "true" ]]; then
+              echo "- No material change; tracker task creation is suppressed."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload source evidence
+        if: >-
+          steps.collect.outputs.material_delta == 'true' ||
+          steps.collect.outputs.force_refresh == 'true' ||
+          steps.collect.outputs.dry_run == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: source-implementation-audit-${{ steps.collect.outputs.source_sha }}
+          path: |
+            source-checkout/${{ steps.collect.outputs.json_path }}
+            source-checkout/${{ steps.collect.outputs.markdown_path }}
+          if-no-files-found: error
+          retention-days: 30
+
+  synchronize-tracker:
+    name: "Preview or synchronize tracker issue"
+    needs: collect-evidence
+    if: >-
+      needs.collect-evidence.result == 'success' &&
+      (needs.collect-evidence.outputs.material_delta == 'true' ||
+       needs.collect-evidence.outputs.force_refresh == 'true' ||
+       needs.collect-evidence.outputs.dry_run == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout audit task tooling
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Download exact evidence artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: source-implementation-audit-${{ needs.collect-evidence.outputs.source_sha }}
+          path: audit/source
+
+      - name: Preview or synchronize idempotent Copilot task
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ needs.collect-evidence.outputs.source_sha }}
+          SOURCE_BRANCH: ${{ needs.collect-evidence.outputs.source_branch }}
+          REPORT_DATE: ${{ needs.collect-evidence.outputs.report_date }}
+          JSON_PATH: ${{ needs.collect-evidence.outputs.json_path }}
+          MARKDOWN_PATH: ${{ needs.collect-evidence.outputs.markdown_path }}
+          DRY_RUN: ${{ needs.collect-evidence.outputs.dry_run }}
+          FORCE_REFRESH: ${{ needs.collect-evidence.outputs.force_refresh }}
+          COPILOT_DISPATCH_ENABLED: ${{ needs.collect-evidence.outputs.copilot_dispatch_enabled }}
+          PREVIOUS_MANIFEST: ${{ needs.collect-evidence.outputs.previous_manifest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf -v reproduction_command \
+            'python3 tools/ci/source_implementation_audit.py --repo-root source-checkout --source-sha %q --source-branch %q --report-date %q --json-output source-checkout/audit/source/IMPLEMENTATION_AUDIT_%q.json --markdown-output source-checkout/audit/source/IMPLEMENTATION_AUDIT_%q.md' \
+            "$SOURCE_SHA" "$SOURCE_BRANCH" "$REPORT_DATE" "$REPORT_DATE" "$REPORT_DATE"
+          if [[ -n "$PREVIOUS_MANIFEST" ]]; then
+            printf -v reproduction_command '%s --previous-manifest %q' \
+              "$reproduction_command" "source-checkout/$PREVIOUS_MANIFEST"
+          fi
+          args=(
+            --manifest "$JSON_PATH"
+            --markdown "$MARKDOWN_PATH"
+            --repository "$GITHUB_REPOSITORY"
+            --run-url "$RUN_URL"
+            --reproduction-command "$reproduction_command"
+          )
+          if [[ "$DRY_RUN" == "true" ]]; then args+=(--dry-run); fi
+          if [[ "$FORCE_REFRESH" == "true" ]]; then args+=(--force-refresh); fi
+          if [[ "$COPILOT_DISPATCH_ENABLED" == "true" ]]; then args+=(--copilot-dispatch-enabled); fi
+          python3 tools/ci/source_implementation_audit_task.py "${args[@]}"

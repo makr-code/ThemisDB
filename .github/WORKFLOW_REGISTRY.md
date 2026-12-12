@@ -2,10 +2,11 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-11-30
+> Last Updated: 2026-12-12
 > Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
 > Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
 > Update Note: The patched llama.cpp submodule build is registered with its native training verification.
+> Update Note: Weekly source implementation audit collects exact-SHA evidence; tracker creation is delta-gated and Copilot assignment requires explicit manual opt-in.
 > Status: active
 > Total Workflows: 106 (verified 2026-11-30)
 > AI_Used: true
@@ -341,6 +342,7 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `maintenance-workflow-guardrails-observe.yml` | Maintenance: Workflow Guardrails [Observe] (Workflow policy observability) | governance |
 | `nightly-governance-audit.yml` | Nightly: Governance Audit Scope (Scheduled governance artifact and checklist audit) | governance |
 | `maintenance-soll-ist-gap-issues.yml` | Maintenance: SOLL-IST Gap Issues (Roadmap vs. reality tracking) | governance |
+| `maintenance-source-audit.yml` | Maintenance: deterministic source implementation inventory and review-only tracker task | governance |
 | `maintenance-developer-diaries.yml` | Maintenance: Developer Diaries (Preview-first module diary, issue synchronization, review-only develop PR) | docs |
 | `maintenance-ai-working.yml` | Maintenance: AI Working Cleanup - LLM Wiki (AI context cleanup) | automation |
 | `nightly-governance-audit.yml` | Governance: Nightly Audit Scope (Nightly governance artifact and checklist audit) | governance |
