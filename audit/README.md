@@ -2,11 +2,11 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-13
-**Last Updated:** 2026-12-08
+**Last Updated:** 2026-12-12
 **Status:** active
 **Repository Metadata:** `VERSION=2.4.0-alpha`
 **Canonical Rule:** `/audit/**` is the audit source of truth; `/docs/**` is downstream publication/legacy mirror unless explicitly marked otherwise.
-**Current snapshot:** [Delta audit 2026-12-08](DELTA_AUDIT_2026-12-08.md), against the [2026-12-01 reference](IMPLEMENTATION_AUDIT_2026-12-01.md). Use the dated report for commit pins, F-01–F-06, live evidence and limitations; older inventories below are historical unless explicitly revalidated.
+**Current snapshot:** [Source implementation inventory 2026-12-12](source/IMPLEMENTATION_AUDIT_2026-12-12.md), pinned to `develop` at `95ea8d9dff642216d616cdae15c9c219a09879ec`; it is source-presence evidence only, not a runtime, security, or release approval. The latest commit-pinned change delta remains [Delta audit 2026-12-08](DELTA_AUDIT_2026-12-08.md), against the [2026-12-01 reference](IMPLEMENTATION_AUDIT_2026-12-01.md).
 
 <!--
 AI_Used: true
@@ -34,6 +34,7 @@ Exact model backend not verifiable from final document text alone.
 
 | Document | Purpose |
 |---|---|
+| [`source/IMPLEMENTATION_AUDIT_2026-12-12.md`](source/IMPLEMENTATION_AUDIT_2026-12-12.md) · [JSON evidence](source/IMPLEMENTATION_AUDIT_2026-12-12.json) | Current deterministic source inventory at an exact `develop` SHA; per-module implementation presence, static registration, candidates, and explicit evidence limits |
 | [`DELTA_AUDIT_2026-12-08.md`](DELTA_AUDIT_2026-12-08.md) | Current commit-pinned delta, change classification, F-01–F-06 reconciliation and live evidence boundaries; human review pending, no release sign-off |
 | [`IMPLEMENTATION_AUDIT_2026-12-01.md`](IMPLEMENTATION_AUDIT_2026-12-01.md) | Reference audit for the current delta; retained unchanged |
 | `FULL_DEEP_DIVE_AUDIT_2026-10-31.md` | Full deep-dive audit of source and docs (73 modules, 79 calibrated findings, doc-vs-code drift matrix) |

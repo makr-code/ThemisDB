@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-03"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -49,7 +49,7 @@ Categories: `compile`, `link`, `cmake`, `test`, `package`, `container`, `deploy`
 | Triage, labels, dedupe, evidence comments, PR diagnosis | Fully automatic |
 | Issue creation with evidence (`copilot_ready=true`) | Automatic; label `status/needs-attention` |
 | Issue without code location/test, or unclear | Automatic, label `status/needs-approval`; a human decides |
-| Delegation to Copilot (`queue/copilot`) | Automatic only for `copilot_ready` compile/link/cmake/test issues; one attempt per fingerprint, then escalate to a human. `blocked` pauses. |
+| Delegation to Copilot | CI-failure delegation remains limited to `copilot_ready` compile/link/cmake/test issues; one attempt per fingerprint, then escalate to a human. Source-audit tasks may be assigned only when a maintainer explicitly enables `copilot_dispatch_enabled` on manual dispatch. The source-audit workflow uses authoritative issue assignment, not `queue/copilot`; `blocked` pauses dispatcher delegation. |
 | Copilot PR | Always **draft**, uses `ci-fix.md`, must show verification output |
 | Documentation frontpage updates | Issue + draft PR, human review |
 | Merge, release, deployment, workflow/secret/build-config changes, major dependency updates | **Human approval required** (CODEOWNERS, protected environments, `release-*-approval` workflows) |
@@ -58,4 +58,4 @@ Low-risk auto-merge (docs-only, patch updates with green required checks) is all
 
 ## Notes on the Copilot dispatcher
 
-`.github/copilot-dispatcher.md` describes `auto-queue-issues.yml` and `copilot-dispatcher.yml`. These files are not present in `.github/workflows/` at the time of writing, so `queue/copilot` currently only takes effect if the delegation is triggered another way (for example, assigning Copilot to the issue). Restore the dispatcher or update that document before relying on automatic delegation. Templates that promise automatic queuing (for example `bug.md`) should be adjusted accordingly.
+`.github/copilot-dispatcher.md` describes `auto-queue-issues.yml` and `copilot-dispatcher.yml`. These files are not present in `.github/workflows/` at the time of writing, so `queue/copilot` currently only takes effect if the delegation is triggered another way (for example, assigning Copilot to the issue). The source-audit workflow is a separate, explicit opt-in: it assigns Copilot only when a maintainer sets `copilot_dispatch_enabled=true` on manual dispatch. It does not rely on `queue/copilot` or a bot mention. Restore the dispatcher or update that document before relying on general automatic queue delegation. Templates that promise automatic queuing (for example, bug.md) should be adjusted accordingly.

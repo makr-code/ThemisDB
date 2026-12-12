@@ -21,6 +21,9 @@ class SourceImplementationAuditTests(unittest.TestCase):
         self.temporary_directory.cleanup()
 
     def _repo(self) -> Path:
+        (self.root / "CMakeLists.txt").write_text(
+            "add_subdirectory(src/analytics)\n", encoding="utf-8"
+        )
         source = self.root / "src" / "analytics"
         source.mkdir(parents=True)
         (source / "pipeline.cpp").write_text(
@@ -49,6 +52,7 @@ class SourceImplementationAuditTests(unittest.TestCase):
 
     def test_inventory_metrics_and_private_paths(self):
         root = self._repo()
+        (root / "src" / "docs-only").mkdir()
         private = root / "src" / "plugins" / "private"
         private.mkdir(parents=True)
         (private / "secret.cpp").write_text("void Secret::run() {}\n", encoding="utf-8")
@@ -60,6 +64,8 @@ class SourceImplementationAuditTests(unittest.TestCase):
         self.assertEqual(module["translation_unit_count"], 1)
         self.assertEqual(module["implementation_line_count"], 3)
         self.assertTrue(all("private" not in item["path"] for item in module["source_files"]))
+        self.assertIn("docs-only", self._manifest(root)["modules"])
+        self.assertEqual(self._manifest(root)["modules"]["docs-only"]["implementation"]["state"], "not-found")
 
     def test_marker_and_empty_body_locations_are_candidates(self):
         module = self._manifest()["modules"]["analytics"]
@@ -83,10 +89,36 @@ class SourceImplementationAuditTests(unittest.TestCase):
         module = self._manifest()["modules"]["analytics"]
 
         self.assertEqual(module["build_registration"]["state"], "source-present-unverified")
-        self.assertEqual(module["build_registration"]["evidence"][0]["lines"][0]["line"], 1)
+        self.assertTrue(
+            any(entry["path"] == "CMakeLists.txt" for entry in module["build_registration"]["evidence"])
+        )
         self.assertEqual(module["focused_tests"]["state"], "source-present-unverified")
         self.assertEqual(module["focused_tests"]["evidence"][0]["path"], "tests/analytics/CMakeLists.txt")
         self.assertEqual(module["benchmarks"]["state"], "source-present-unverified")
+
+    def test_private_plugin_paths_are_filtered_from_evidence(self):
+        root = self._repo()
+        source = root / "src" / "analytics" / "pipeline.cpp"
+        source.write_text(
+            source.read_text(encoding="utf-8") + "// TODO plugins/private/example\n",
+            encoding="utf-8",
+        )
+        cmake = root / "src" / "analytics" / "CMakeLists.txt"
+        cmake.write_text(
+            "add_library(analytics pipeline.cpp)\n"
+            "add_subdirectory(plugins/private/example)\n",
+            encoding="utf-8",
+        )
+
+        module = self._manifest(root)["modules"]["analytics"]
+
+        self.assertEqual([hit["line"] for hit in module["markers"]], [2])
+        self.assertTrue(
+            all(
+                "plugins/private" not in registration["lines"][0]["text"].lower()
+                for registration in module["build_registration"]["evidence"]
+            )
+        )
 
     def test_manifest_and_markdown_are_deterministic(self):
         root = self._repo()
