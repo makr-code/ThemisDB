@@ -826,6 +826,10 @@ TEST_F(TensorIndexApiIntegrationTest,
              {"vector", vector}});
     EXPECT_EQ(tenant_override.result(), http::status::bad_request)
         << tenant_override.body();
+    const auto tenant_error = json::parse(tenant_override.body());
+    EXPECT_EQ(tenant_error.at("message"),
+              "tenant_id is derived from the authenticated request");
+    EXPECT_EQ(tenant_error.at("status_code"), 400);
 
     vector.erase(vector.end() - 1);
     const auto wrong_dimension = post(
@@ -836,6 +840,10 @@ TEST_F(TensorIndexApiIntegrationTest,
              {"vector", vector}});
     EXPECT_EQ(wrong_dimension.result(), http::status::bad_request)
         << wrong_dimension.body();
+    const auto dimension_error = json::parse(wrong_dimension.body());
+    EXPECT_EQ(dimension_error.at("message"),
+              "vector must contain exactly the configured index dimension");
+    EXPECT_EQ(dimension_error.at("status_code"), 400);
 }
 
 TEST_F(AuthenticatedTensorIndexApiIntegrationTest,
