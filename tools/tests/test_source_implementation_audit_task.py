@@ -42,6 +42,7 @@ class SourceAuditTaskTests(unittest.TestCase):
 
         self.assertIn('`FIXME` `src/cache/cache.cpp:1`: JSON `"// FIXME: inspect eviction"`', body)
         self.assertIn("source-audit-revision: " + "b" * 40, body)
+        self.assertIn("checked out at `source-checkout/`", body)
         self.assertIn("- [ ] Open a draft PR against `develop`", body)
         self.assertLessEqual(len(body), task.MAX_ISSUE_BODY)
 

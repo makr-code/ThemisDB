@@ -66,6 +66,10 @@ malformed previous manifests, and invalid report dates. It emits schema-versione
 JSON and Markdown. Module fingerprints detect source content changes even when
 line counts and marker counts remain unchanged.
 
+The scanner executes from the workflow commit on `develop`; the selected source
+branch is checked out separately and treated only as data. Credential persistence
+is disabled for both checkouts, and symlinked audit output paths fail closed.
+
 The workflow retains its JSON and Markdown evidence artifact for 30 days. The
 manifest committed through the resulting draft PR is the durable report
 snapshot. A stable HTML marker in the tracker issue is used to find and update
@@ -96,15 +100,18 @@ execution success.
 
 Use the exact checkout SHA printed in the run summary:
 
+From the trusted `develop` tooling checkout, check out the recorded source
+branch/SHA into `source-checkout/` beside it, then run:
+
 ```sh
 python3 tools/ci/source_implementation_audit.py \
-  --repo-root . \
+  --repo-root source-checkout \
   --source-sha "<40-64-hex-commit-sha>" \
   --source-branch "<source-branch-from-run-summary>" \
   --report-date "YYYY-MM-DD" \
-  --json-output audit/source/IMPLEMENTATION_AUDIT_YYYY-MM-DD.json \
-  --markdown-output audit/source/IMPLEMENTATION_AUDIT_YYYY-MM-DD.md
+  --json-output source-checkout/audit/source/IMPLEMENTATION_AUDIT_YYYY-MM-DD.json \
+  --markdown-output source-checkout/audit/source/IMPLEMENTATION_AUDIT_YYYY-MM-DD.md
 ```
 
 For comparison against a prior generated manifest, add
-`--previous-manifest audit/source/IMPLEMENTATION_AUDIT_<prior-date>.json`.
+`--previous-manifest source-checkout/audit/source/IMPLEMENTATION_AUDIT_<prior-date>.json`.

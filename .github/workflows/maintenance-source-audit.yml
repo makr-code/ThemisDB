@@ -50,6 +50,7 @@ jobs:
       copilot_dispatch_enabled: ${{ steps.collect.outputs.copilot_dispatch_enabled }}
       json_path: ${{ steps.collect.outputs.json_path }}
       markdown_path: ${{ steps.collect.outputs.markdown_path }}
+      previous_manifest: ${{ steps.collect.outputs.previous_manifest }}
     steps:
       - name: Resolve requested source revision
         id: context
@@ -80,10 +81,17 @@ jobs:
             printf 'copilot_dispatch_enabled=%s\n' "${MANUAL_COPILOT_DISPATCH:-false}"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Checkout trusted audit tooling
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Checkout exact target branch
         uses: actions/checkout@v5
         with:
           ref: ${{ steps.context.outputs.target_branch }}
+          path: source-checkout
           persist-credentials: false
 
       - name: Generate JSON manifest and Markdown evidence
@@ -96,32 +104,45 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          source_sha="$(git rev-parse --verify 'HEAD^{commit}')"
+          source_root="$GITHUB_WORKSPACE/source-checkout"
+          source_sha="$(git -C "$source_root" rev-parse --verify 'HEAD^{commit}')"
           source_sha_length=${#source_sha}
           if [[ ! "$source_sha" =~ ^[0-9a-f]+$ ]] || (( source_sha_length < 40 || source_sha_length > 64 )); then
             echo "::error::Checkout did not resolve to a full commit SHA"
             exit 1
           fi
+          if [[ -L "$source_root/audit" || -L "$source_root/audit/source" ]]; then
+            echo "::error::Audit output directories must not be symlinks"
+            exit 1
+          fi
           report_date="$(date -u +%F)"
           json_path="audit/source/IMPLEMENTATION_AUDIT_${report_date}.json"
           markdown_path="audit/source/IMPLEMENTATION_AUDIT_${report_date}.md"
+          if [[ -L "$source_root/$json_path" || -L "$source_root/$markdown_path" ]]; then
+            echo "::error::Audit output files must not be symlinks"
+            exit 1
+          fi
           previous_manifest=""
-          if [[ -d audit/source ]]; then
-            previous_manifest="$(find audit/source -maxdepth 1 -type f -name 'IMPLEMENTATION_AUDIT_*.json' -print | sort | tail -n 1)"
+          previous_manifest_path=""
+          if [[ -d "$source_root/audit/source" ]]; then
+            previous_manifest="$(find "$source_root/audit/source" -maxdepth 1 -type f -name 'IMPLEMENTATION_AUDIT_*.json' -print | sort | tail -n 1)"
+          fi
+          if [[ -n "$previous_manifest" ]]; then
+            previous_manifest_path="audit/source/${previous_manifest##*/}"
           fi
           args=(
-            --repo-root "$GITHUB_WORKSPACE"
+            --repo-root "$source_root"
             --source-sha "$source_sha"
             --source-branch "$SOURCE_BRANCH"
             --report-date "$report_date"
-            --json-output "$json_path"
-            --markdown-output "$markdown_path"
+            --json-output "$source_root/$json_path"
+            --markdown-output "$source_root/$markdown_path"
           )
           if [[ -n "$previous_manifest" ]]; then
             args+=(--previous-manifest "$previous_manifest")
           fi
-          python3 tools/ci/source_implementation_audit.py "${args[@]}"
-          material_delta="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1], encoding="utf-8"))["delta"]["material_delta"]).lower())' "$json_path")"
+          python3 "$GITHUB_WORKSPACE/tools/ci/source_implementation_audit.py" "${args[@]}"
+          material_delta="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1], encoding="utf-8"))["delta"]["material_delta"]).lower())' "$source_root/$json_path")"
           {
             echo "source_sha=$source_sha"
             echo "source_branch=$SOURCE_BRANCH"
@@ -132,6 +153,7 @@ jobs:
             echo "copilot_dispatch_enabled=$COPILOT_DISPATCH_ENABLED"
             echo "json_path=$json_path"
             echo "markdown_path=$markdown_path"
+            echo "previous_manifest=$previous_manifest_path"
           } >> "$GITHUB_OUTPUT"
           {
             echo "## Source implementation audit"
@@ -155,8 +177,8 @@ jobs:
         with:
           name: source-implementation-audit-${{ steps.collect.outputs.source_sha }}
           path: |
-            ${{ steps.collect.outputs.json_path }}
-            ${{ steps.collect.outputs.markdown_path }}
+            source-checkout/${{ steps.collect.outputs.json_path }}
+            source-checkout/${{ steps.collect.outputs.markdown_path }}
           if-no-files-found: error
           retention-days: 30
 
@@ -198,13 +220,18 @@ jobs:
           DRY_RUN: ${{ needs.collect-evidence.outputs.dry_run }}
           FORCE_REFRESH: ${{ needs.collect-evidence.outputs.force_refresh }}
           COPILOT_DISPATCH_ENABLED: ${{ needs.collect-evidence.outputs.copilot_dispatch_enabled }}
+          PREVIOUS_MANIFEST: ${{ needs.collect-evidence.outputs.previous_manifest }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         shell: bash
         run: |
           set -euo pipefail
           printf -v reproduction_command \
-            'python3 tools/ci/source_implementation_audit.py --repo-root . --source-sha %q --source-branch %q --report-date %q --json-output audit/source/IMPLEMENTATION_AUDIT_%q.json --markdown-output audit/source/IMPLEMENTATION_AUDIT_%q.md' \
+            'python3 tools/ci/source_implementation_audit.py --repo-root source-checkout --source-sha %q --source-branch %q --report-date %q --json-output source-checkout/audit/source/IMPLEMENTATION_AUDIT_%q.json --markdown-output source-checkout/audit/source/IMPLEMENTATION_AUDIT_%q.md' \
             "$SOURCE_SHA" "$SOURCE_BRANCH" "$REPORT_DATE" "$REPORT_DATE" "$REPORT_DATE"
+          if [[ -n "$PREVIOUS_MANIFEST" ]]; then
+            printf -v reproduction_command '%s --previous-manifest %q' \
+              "$reproduction_command" "source-checkout/$PREVIOUS_MANIFEST"
+          fi
           args=(
             --manifest "$JSON_PATH"
             --markdown "$MARKDOWN_PATH"

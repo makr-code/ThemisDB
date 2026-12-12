@@ -91,6 +91,7 @@ def compose_task_body(
             f"```json\n{json.dumps(delta, indent=2, sort_keys=True)}\n```",
             "",
             "## Reproduction command",
+            "This command assumes the exact source SHA above is checked out at `source-checkout/` beside the trusted tooling checkout.",
             f"```sh\n{reproduction_command}\n```",
             "",
             *evidence,

@@ -120,6 +120,18 @@ class SourceImplementationAuditTests(unittest.TestCase):
             )
         )
 
+    def test_registration_symlinks_are_not_read(self):
+        root = self._repo()
+        cmake = root / "cmake"
+        cmake.mkdir()
+        external = self.root / "external.cmake"
+        external.write_text("add_library(analytics external.cpp)\n", encoding="utf-8")
+        (cmake / "outside.cmake").symlink_to(external)
+
+        evidence = self._manifest(root)["modules"]["analytics"]["build_registration"]["evidence"]
+
+        self.assertNotIn("cmake/outside.cmake", [item["path"] for item in evidence])
+
     def test_manifest_and_markdown_are_deterministic(self):
         root = self._repo()
         first = self._manifest(root)

@@ -38,10 +38,12 @@ def _relative(path: Path, root: Path) -> str:
 
 
 def _read_sources(source_root: Path, repo_root: Path) -> dict[str, list[dict[str, Any]]]:
-    if not source_root.exists() or not source_root.is_dir():
+    if source_root.is_symlink() or not source_root.exists() or not source_root.is_dir():
         raise AuditError(f"source root is missing or unreadable: {source_root}")
     try:
-        modules = sorted(path for path in source_root.iterdir() if path.is_dir())
+        modules = sorted(
+            path for path in source_root.iterdir() if path.is_dir() and not path.is_symlink()
+        )
     except OSError as exc:
         raise AuditError(f"cannot read source root: {exc}") from exc
     result: dict[str, list[dict[str, Any]]] = {}
@@ -90,17 +92,25 @@ def _registration_evidence(repo_root: Path, module: str, kind: str) -> list[dict
     token = re.compile(rf"(?i)(?<![A-Za-z0-9]){re.escape(module)}(?![A-Za-z0-9])")
     try:
         files = (
-            sorted(path for path in root.rglob("*") if path.is_file() and path.name == "CMakeLists.txt")
-            if root.is_dir()
+            sorted(
+                path
+                for path in root.rglob("*")
+                if path.is_file() and not path.is_symlink() and path.name == "CMakeLists.txt"
+            )
+            if root.is_dir() and not root.is_symlink()
             else []
         )
         if kind == "src":
             root_cmake = repo_root / "CMakeLists.txt"
             cmake_dir = repo_root / "cmake"
-            if root_cmake.is_file():
+            if root_cmake.is_file() and not root_cmake.is_symlink():
                 files.append(root_cmake)
-            if cmake_dir.is_dir():
-                files.extend(path for path in cmake_dir.rglob("*.cmake") if path.is_file())
+            if cmake_dir.is_dir() and not cmake_dir.is_symlink():
+                files.extend(
+                    path
+                    for path in cmake_dir.rglob("*.cmake")
+                    if path.is_file() and not path.is_symlink()
+                )
             files = sorted(set(files))
     except OSError as exc:
         raise AuditError(f"cannot read {kind} registration sources: {exc}") from exc
