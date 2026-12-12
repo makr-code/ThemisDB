@@ -95,6 +95,7 @@ jobs:
             libspdlog-dev \
             libtbb-dev \
             nlohmann-json3-dev \
+            libsimdjson-dev \
             libyaml-cpp-dev \
             libbenchmark-dev \
             libcpp-httplib-dev \

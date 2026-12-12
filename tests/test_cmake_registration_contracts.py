@@ -118,6 +118,21 @@ class CMakeRegistrationContracts(unittest.TestCase):
         self.assertIn("find_package(hnswlib QUIET CONFIG)", dependencies)
         self.assertNotIn("find_package(hnswlib CONFIG)", cmake_lists)
 
+    def test_mainline_system_workflows_install_simdjson(self):
+        workflows = [
+            ROOT / ".github" / "workflows" / "build-mainline.yml",
+            ROOT / ".github" / "workflows" / "reusable-mainline-validation-gates.yml",
+            ROOT / ".github" / "workflows" / "reusable-benchmark-runner.yml",
+        ]
+
+        for workflow in workflows:
+            with self.subTest(workflow=workflow.name):
+                contents = workflow.read_text(encoding="utf-8")
+                self.assertIn("libsimdjson-dev", contents)
+
+        macos_gate = workflows[1].read_text(encoding="utf-8")
+        self.assertRegex(macos_gate, r"brew install[^\n]*simdjson")
+        
     def test_optional_faiss_dependency_is_quiet_when_unavailable(self):
         cmake_lists = (ROOT / "cmake" / "CMakeLists.txt").read_text(encoding="utf-8")
 
