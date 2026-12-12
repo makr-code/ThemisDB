@@ -92,6 +92,8 @@ def _summarize(
     platform: str,
     commit_sha: str,
     workflow_run_url: str,
+    run_attempt: int = 1,
+    build_profile: dict[str, str] | None = None,
 ) -> tuple[str, bool]:
     issues: list[str] = []
     actual: dict[str, str] = {}
@@ -159,12 +161,20 @@ def _summarize(
     total = len(expected_by_name)
     passed = sum(counts["passed"] for counts in module_counts.values())
     status = "PASS" if not issues else "FAIL"
+    profile = build_profile or {
+        "CMAKE_GENERATOR": "unknown",
+        "THEMIS_BUILD_TESTS": "ON",
+        "THEMIS_BUILD_BENCHMARKS": "OFF",
+    }
     lines = [
         f"## Full CTest Evidence — {platform}",
         "",
         f"- **Status:** {status}",
         f"- **Commit:** `{commit_sha}`",
         f"- **Workflow run:** {workflow_run_url}",
+        f"- **Run attempt:** {run_attempt}",
+        "- **Target scope:** full enabled CTest inventory",
+        f"- **Build profile:** `{json.dumps(profile, sort_keys=True)}`",
         f"- **Enabled registered tests:** {total}",
         f"- **JUnit testcases:** {len(cases)}",
         f"- **Passed:** {passed}",
@@ -195,6 +205,7 @@ def summarize(
     commit_sha: str,
     workflow_run_url: str,
     repo_root: Path,
+    run_attempt: int = 1,
     ctest_preset: str = "",
 ) -> bool:
     modules = {
@@ -202,6 +213,27 @@ def summarize(
         for path in (repo_root / "src").iterdir()
         if path.is_dir()
     }
+    build_profile: dict[str, str] = {}
+    cache_path = build_dir / "CMakeCache.txt"
+    if cache_path.is_file():
+        for line in cache_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line or line.startswith(("//", "#")) or "=" not in line:
+                continue
+            key_and_type, value = line.split("=", 1)
+            key = key_and_type.split(":", 1)[0]
+            if key in {
+                "CMAKE_BUILD_TYPE",
+                "CMAKE_GENERATOR",
+                "THEMIS_BUILD_TESTS",
+                "THEMIS_BUILD_BENCHMARKS",
+                "THEMIS_ENABLE_LLM",
+                "THEMIS_MODELS_MODE",
+            }:
+                build_profile[key] = value
+    if not build_profile.get("CMAKE_GENERATOR"):
+        build_profile["CMAKE_GENERATOR"] = "unknown"
+    build_profile.setdefault("THEMIS_BUILD_TESTS", "ON")
+    build_profile.setdefault("THEMIS_BUILD_BENCHMARKS", "OFF")
     try:
         expected_tests = _read_expected_tests(
             build_dir,
@@ -215,6 +247,8 @@ def summarize(
             platform=platform,
             commit_sha=commit_sha,
             workflow_run_url=workflow_run_url,
+            run_attempt=run_attempt,
+            build_profile=build_profile,
         )
     except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
         summary = (
@@ -239,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--platform", required=True)
     parser.add_argument("--commit-sha", required=True)
     parser.add_argument("--workflow-run-url", required=True)
+    parser.add_argument("--run-attempt", required=True, type=int)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--ctest-preset", default="")
     args = parser.parse_args(argv)
@@ -249,6 +284,7 @@ def main(argv: list[str] | None = None) -> int:
         platform=args.platform,
         commit_sha=args.commit_sha,
         workflow_run_url=args.workflow_run_url,
+        run_attempt=args.run_attempt,
         repo_root=args.repo_root.resolve(),
         ctest_preset=args.ctest_preset,
     )

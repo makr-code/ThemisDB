@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-12"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -134,6 +134,15 @@ Copilot must treat the following as a compliance signal:
 - Function with parameters but no parameter docs -> `missing_param_docs`
 - Function with return value but no return docs -> `missing_return_docs`
 - Module changes not reflected in docs or module evidence -> `doc_drift`
+- A canonical module claim conflicts with source or retained execution
+  evidence -> `source_doc_contradiction`
+- A test or benchmark source exists without a retained matching-SHA execution
+  artifact -> `execution-unavailable`
+- A retained artifact belongs to another source SHA -> `execution-stale`
+
+For each contradiction, preserve both the claim and the contradicting evidence,
+identify the authoritative domain, and assign a follow-up owner. Do not mark a
+claim fixed merely because generated text was changed.
 
 ### Evidence output
 
@@ -145,6 +154,29 @@ For each module, generate or maintain compact evidence artifacts such as:
 - `ai_context/developer_llm_wiki/modules/<module>/doxygen_evidence.json`
 
 The evidence layer must be concise and decision-oriented. It is not a replacement for the module docs; it is the structured proof layer behind them.
+
+The machine-readable and human-readable artifacts must share the following
+minimum fields:
+
+- exact `target_branch` and `source_sha`;
+- generator name/version and generation time;
+- approved source-audit and developer-doc baseline identities;
+- source, documentation, execution-evidence, and contradiction deltas;
+- implementation, registration, execution, coverage, acceptance, and human
+  review as separate states;
+- path/symbol/target/artifact provenance for each material claim;
+- `confidence` (`high`, `medium`, or `low`) with a claim-local rationale;
+- `evidence_limits` describing missing platform, profile, workload, hardware,
+  security, recovery, or retention coverage;
+- contradiction records with source and document citations;
+- `Human_Review: false` or `human-review-pending` until a maintainer completes
+  review.
+
+Static registration is not execution evidence. Source presence is not
+acceptance. A benchmark, test, or coverage result is current only when retained
+provenance matches the audited source revision and stated scope. The
+authoritative schema and allowed output ownership are defined in
+`ai_context/developer_llm_wiki/DEVELOPER_DOC_REFRESH_CONTRACT.md`.
 
 ## 4. Required issue/action packet structure
 
@@ -162,6 +194,10 @@ Required structure:
 - Source graph: <path>
 - Doxygen artifact: <path>
 - Docs compliance: <path>
+- Retained test/benchmark/coverage evidence: <artifact or unavailable>
+- Source SHA / branch / baseline: <value>
+- Confidence and evidence limits: <value>
+- Contradiction classification: <value or none>
 
 ## What needs to be done
 - <clear task 1>

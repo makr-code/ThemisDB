@@ -1248,6 +1248,59 @@ jobs:
             --show-details \
             --legend
           echo "✓ HTML report generated"
+
+      - name: Write coverage evidence manifest
+        env:
+          COVERAGE_REPOSITORY: ${{ github.repository }}
+          COVERAGE_BRANCH: ${{ github.ref_name }}
+          COVERAGE_SHA: ${{ github.sha }}
+          COVERAGE_RUN_ID: ${{ github.run_id }}
+          COVERAGE_RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          manifest = {
+              "schema_version": 1,
+              "run_id": int(os.environ["COVERAGE_RUN_ID"]),
+              "run_attempt": int(os.environ["COVERAGE_RUN_ATTEMPT"]),
+              "sha": os.environ["COVERAGE_SHA"],
+              "branch": os.environ["COVERAGE_BRANCH"],
+              "repository": os.environ["COVERAGE_REPOSITORY"],
+              "runner": {
+                  "label": "ubuntu-latest",
+                  "os": os.environ.get("RUNNER_OS", ""),
+                  "arch": os.environ.get("RUNNER_ARCH", ""),
+                  "name": os.environ.get("RUNNER_NAME", ""),
+              },
+              "profile": {
+                  "CMAKE_BUILD_TYPE": "Debug",
+                  "THEMIS_ENABLE_COVERAGE": "ON",
+                  "THEMIS_BUILD_TESTS": "ON",
+              },
+              "target_scope": "nightly coverage build and focused release-critical lanes",
+              "workload": {
+                  "coverage_source": "lcov-captured project sources excluding /usr, third_party, and vcpkg",
+                  "metrics": ["line", "branch"],
+                  "registered_tests": "build/test-quality-inventory-with-coverage.json",
+                  "executed_lanes": [
+                      "main-coverage",
+                      "analytics-focused",
+                      "prompt-engineering-focused",
+                      "scheduler-focused",
+                      "whisper-focused",
+                      "gpu-focused",
+                      "distributed-tensor-focused",
+                  ],
+              },
+          }
+          Path("coverage-run-manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          PY
       
       - name: Upload coverage artifacts
         if: always()
@@ -1255,6 +1308,7 @@ jobs:
         with:
           name: coverage-report-${{ github.run_id }}
           path: |
+            coverage-run-manifest.json
             coverage-report/
             .github/coverage-baseline-latest.*
             build/test-quality-inventory-with-coverage.json

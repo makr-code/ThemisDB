@@ -192,21 +192,56 @@ jobs:
         # Individual benchmark binary failures are recorded in FAIL_COUNT but do not abort the loop.
 
       - name: Write run manifest
+        env:
+          BENCHMARK_REPOSITORY: ${{ github.repository }}
+          BENCHMARK_BRANCH: ${{ github.ref_name }}
+          BENCHMARK_SHA: ${{ github.sha }}
+          BENCHMARK_RUN_ID: ${{ github.run_id }}
+          BENCHMARK_RUN_ATTEMPT: ${{ github.run_attempt }}
+          BENCHMARK_RUNNER_LABEL: ${{ inputs.runs_on }}
+          BENCHMARK_CONFIGURE_FLAGS: ${{ inputs.configure_flags }}
+          BENCHMARK_FILTER: ${{ inputs.benchmark_filter }}
+          BENCHMARK_FORMAT: ${{ inputs.benchmark_format }}
         run: |
           python3 - <<'PYEOF'
           import json, os, glob, pathlib
 
           results_dir = pathlib.Path("benchmark-artifacts/results")
+          result_files = sorted(str(p.name) for p in results_dir.glob("*.json"))
+          case_names = set()
+          for result_file in result_files:
+              payload = json.loads((results_dir / result_file).read_text(encoding="utf-8"))
+              for row in payload.get("benchmarks", []):
+                  if isinstance(row, dict) and isinstance(row.get("name"), str):
+                      case_names.add(row["name"])
           manifest = {
-              "run_id": os.environ.get("GITHUB_RUN_ID", "local"),
-              "sha": os.environ.get("GITHUB_SHA", "HEAD"),
-              "repository": os.environ.get("GITHUB_REPOSITORY", ""),
+              "schema_version": 1,
+              "run_id": int(os.environ["BENCHMARK_RUN_ID"]),
+              "run_attempt": int(os.environ["BENCHMARK_RUN_ATTEMPT"]),
+              "sha": os.environ["BENCHMARK_SHA"],
+              "branch": os.environ["BENCHMARK_BRANCH"],
+              "repository": os.environ["BENCHMARK_REPOSITORY"],
               "run_count": int(os.environ.get("RUN_COUNT", "0")),
               "fail_count": int(os.environ.get("FAIL_COUNT", "0")),
-              "result_files": sorted(str(p.name) for p in results_dir.glob("*.json")),
+              "runner": {
+                  "label": os.environ["BENCHMARK_RUNNER_LABEL"],
+                  "os": os.environ.get("RUNNER_OS", ""),
+                  "arch": os.environ.get("RUNNER_ARCH", ""),
+                  "name": os.environ.get("RUNNER_NAME", ""),
+              },
+              "profile": {
+                  "configure_flags": os.environ["BENCHMARK_CONFIGURE_FLAGS"],
+                  "benchmark_filter": os.environ["BENCHMARK_FILTER"],
+                  "benchmark_format": os.environ["BENCHMARK_FORMAT"],
+              },
+              "workload": {
+                  "result_files": result_files,
+                  "case_names": sorted(case_names),
+              },
+              "result_files": result_files,
           }
           out = pathlib.Path("benchmark-artifacts/manifest.json")
-          out.write_text(json.dumps(manifest, indent=2))
+          out.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
           print(f"Manifest written: {len(manifest['result_files'])} result file(s).")
           PYEOF
 

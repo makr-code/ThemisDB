@@ -1232,6 +1232,7 @@ jobs:
             --platform "${CTEST_PLATFORM}" \
             --commit-sha "${CTEST_COMMIT_SHA}" \
             --workflow-run-url "${CTEST_WORKFLOW_RUN_URL}" \
+            --run-attempt "${{ github.run_attempt }}" \
             --ctest-preset "${CTEST_PRESET}"
           cat "${CTEST_SUMMARY_PATH}" >> "$GITHUB_STEP_SUMMARY"
 
