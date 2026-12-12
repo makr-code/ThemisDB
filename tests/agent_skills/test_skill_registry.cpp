@@ -16,6 +16,11 @@
 #include <tuple>
 #include <vector>
 
+#ifndef _WIN32
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 namespace {
 namespace fs = std::filesystem;
 using themis::errors::ErrorCode;
@@ -150,6 +155,59 @@ TEST(SkillRegistryTest, ManifestChangesRejectStaleSelectedRevision) {
     const auto description_resource = registry.readResource("docs", "guide.md");
     ASSERT_FALSE(description_resource);
     EXPECT_EQ(description_resource.error().code(),
+              ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+}
+
+TEST(SkillRegistryTest, RevisionPinningAcceptsExactDigestAndRejectsMismatch) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs", "Pinned instructions.\n");
+    writeFile(package / "guide.md", "Pinned resource.\n");
+
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+    const auto selected = registry.list();
+    ASSERT_TRUE(selected);
+    ASSERT_EQ(selected->size(), 1u);
+    const auto& revision = selected->front().revision_sha256;
+
+    const auto exact_document = registry.load("docs", revision);
+    ASSERT_TRUE(exact_document);
+    EXPECT_EQ(exact_document->instructions, "Pinned instructions.\n");
+    EXPECT_EQ(exact_document->descriptor.revision_sha256, revision);
+
+    const auto exact_resource =
+        registry.readResourceWithRevision("docs", "guide.md", revision);
+    ASSERT_TRUE(exact_resource);
+    EXPECT_EQ(exact_resource->content, "Pinned resource.\n");
+    EXPECT_EQ(exact_resource->manifest_sha256, revision);
+
+    const auto malformed = registry.load("docs", "not-a-digest");
+    ASSERT_FALSE(malformed);
+    EXPECT_EQ(malformed.error().code(), ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+
+    const std::string mismatch(64, '0');
+    const auto mismatch_document = registry.load("docs", mismatch);
+    ASSERT_FALSE(mismatch_document);
+    EXPECT_EQ(mismatch_document.error().code(),
+              ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+
+    const auto mismatch_resource =
+        registry.readResourceWithRevision("docs", "guide.md", mismatch);
+    ASSERT_FALSE(mismatch_resource);
+    EXPECT_EQ(mismatch_resource.error().code(),
+              ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+
+    writeSkill(root, "docs", "Changed instructions.\n");
+    const auto stale_document = registry.load("docs", revision);
+    ASSERT_FALSE(stale_document);
+    EXPECT_EQ(stale_document.error().code(),
+              ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
+
+    const auto stale_resource =
+        registry.readResourceWithRevision("docs", "guide.md", revision);
+    ASSERT_FALSE(stale_resource);
+    EXPECT_EQ(stale_resource.error().code(),
               ErrorCode::ERR_LLM_SKILL_INVALID_METADATA);
 }
 
@@ -752,6 +810,37 @@ TEST(SkillRegistryTest, DuplicateNamesAcrossRootsAreRejected) {
     EXPECT_FALSE(registry.list());
 }
 
+TEST(SkillRegistryTest, UnicodeResourcePathIsReadable) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs");
+    writeFile(package / "references" / "日本語.md", "Unicode resource.\n");
+
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+    const auto resource =
+        registry.readResourceWithRevision("docs", "references/日本語.md");
+    ASSERT_TRUE(resource);
+    EXPECT_EQ(resource->content, "Unicode resource.\n");
+}
+
+#ifndef _WIN32
+TEST(SkillRegistryTest, FifoResourceDoesNotBlockOrReturnContent) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs");
+    ASSERT_EQ(::mkfifo((package / "fifo.md").c_str(), 0600), 0);
+
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+
+    const auto resource =
+        registry.readResourceWithRevision("docs", "fifo.md");
+    ASSERT_FALSE(resource);
+    EXPECT_EQ(resource.error().code(), ErrorCode::ERR_LLM_SKILL_IO_FAILED);
+}
+#endif
+
 TEST(SkillRegistryTest, RejectsTraversalAndOversizedResources) {
     TemporaryDirectory temporary;
     const auto root = temporary.path() / "skills";
@@ -827,6 +916,60 @@ TEST(SkillRegistryTest, RejectsSymlinkedResources) {
     const auto resource = registry.readResource("docs", "linked.md");
     ASSERT_FALSE(resource);
     EXPECT_EQ(resource.error().code(), ErrorCode::ERR_LLM_SKILL_PATH_ESCAPE);
+}
+
+TEST(SkillRegistryTest, ResourceReplacementRaceNeverFollowsExternalSymlink) {
+    TemporaryDirectory temporary;
+    const auto root = temporary.path() / "skills";
+    const auto package = writeSkill(root, "docs");
+    const auto resource_path = package / "guide.md";
+    const std::string safe_content = "In-package resource.\n";
+    const std::string outside_content = "outside-secret-must-not-be-read\n";
+    const auto outside = temporary.path() / "outside.md";
+    writeFile(resource_path, safe_content);
+    writeFile(outside, outside_content);
+
+    std::error_code symlink_error;
+    fs::create_symlink(outside, package / "symlink-probe", symlink_error);
+    if (symlink_error) {
+        GTEST_SKIP() << "Symlink creation is not permitted in this environment";
+    }
+    ASSERT_TRUE(fs::remove(package / "symlink-probe", symlink_error));
+
+    SkillRegistry registry(optionsFor(root));
+    ASSERT_TRUE(registry.refresh());
+
+    std::barrier start{2};
+    std::atomic<bool> violated{false};
+    std::thread replacer([&] {
+        start.arrive_and_wait();
+        for (int attempt = 0; attempt < 400; ++attempt) {
+            std::error_code ignored;
+            fs::remove(resource_path, ignored);
+            fs::create_symlink(outside, resource_path, ignored);
+            std::this_thread::yield();
+            fs::remove(resource_path, ignored);
+            writeFile(resource_path, safe_content);
+        }
+    });
+
+    start.arrive_and_wait();
+    for (int attempt = 0; attempt < 4000; ++attempt) {
+        const auto resource = registry.readResource("docs", "guide.md");
+        if (resource &&
+            resource->find(outside_content) != std::string::npos) {
+            violated.store(true);
+            break;
+        }
+        std::this_thread::yield();
+    }
+    replacer.join();
+
+    writeFile(resource_path, safe_content);
+    const auto restored = registry.readResource("docs", "guide.md");
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(*restored, safe_content);
+    EXPECT_FALSE(violated.load());
 }
 
 TEST(SkillRegistryTest, RejectsSymlinkedPackageDirectoryDuringDiscovery) {

@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # Agent Skills architecture
 
-## Provider and consumer boundary
+## Kontext
 
 The registry provides metadata discovery and explicit instruction/resource
 reads to a host. The host supplies trusted roots and limits, handles errors,
@@ -36,7 +36,7 @@ is the [public contract](../../include/agent_skills/skill_registry.h),
 [focused tests](../../tests/agent_skills/test_skill_registry.cpp), not the
 derived wiki. This is a source review, not runtime or performance evidence.
 
-## Components and actual composition
+## Komponenten
 
 - `SkillRegistry` owns immutable options and a shared metadata snapshot, not
   a database connection. Filesystem helpers and yaml-cpp remain local
@@ -75,7 +75,25 @@ derived wiki. This is a source review, not runtime or performance evidence.
   p95. The CTest smoke is `not_release_critical` until a storage and hardware
   profile is approved as a release baseline.
 
-## Three call and data flows
+## Schnittstellen
+
+## Datenfluss
+
+```mermaid
+flowchart LR
+    Host[Trusted host] --> Options[SkillRegistryOptions]
+    Options --> Refresh[refresh]
+    Refresh --> Roots[Trusted package roots]
+    Roots --> Manifest[SKILL.md]
+    Manifest --> Snapshot[Metadata snapshot]
+    Host --> Load[load/readResource]
+    Snapshot --> Load
+    Load --> Native[Validated native handle]
+```
+
+**Kurzinterpretation:** Discovery erzeugt ausschließlich einen atomisch publizierten
+Metadaten-Snapshot; tatsächliche Manifest- und Resource-Reads öffnen separat
+validierte native Handles.
 
 ### 1. Configured roots to published metadata
 
@@ -133,13 +151,17 @@ It returns only `Result<string>{"Use Celsius.\n"}`; the companion
 `readResourceWithRevision()` also returns the manifest and resource hashes.
 Resource bytes can change independently and are hashed when read; neither
 operation pins resources across calls. A missing or changed manifest fails.
-`canonicalPackageFile()` rejects empty/absolute/rooted paths, dot/traversal
-components, symlinks, nonregular files and out-of-root resolution; malformed
-UTF-8/NUL paths fail before conversion. Missing files produce NOT_FOUND,
-other filesystem failures IO_FAILED, invalid content INVALID_CONTENT and
-oversize SIZE_LIMIT (all with the `ERR_LLM_SKILL_` prefix).
-See [path checks and resource read](skill_registry.cpp). Neither operation
-pins opened bytes to the earlier path validation.
+`openPackageFile()` rejects empty/absolute/rooted paths and dot/traversal
+components before opening. POSIX traverses from a pinned root directory with
+`openat`/`O_NOFOLLOW`; Windows rejects reparse components and verifies the
+opened handle's final path. The selected bytes are then read through that same
+native handle, so replacement after validation cannot redirect the read.
+Malformed UTF-8/NUL paths fail before conversion. Missing files produce
+NOT_FOUND, other filesystem failures IO_FAILED, invalid content INVALID_CONTENT
+and oversize SIZE_LIMIT (all with the `ERR_LLM_SKILL_` prefix).
+See [path checks and resource read](skill_registry.cpp). This hardens each
+individual read; separate manifest and resource calls still are not one
+atomic package revision.
 
 ### 3. Optional tools to explicit host handoff
 
@@ -178,12 +200,13 @@ their selected paths and bounded content, returning structured errors. The
 snapshot is not an immutable package revision, and resource files are not
 pinned to a revision.
 
-Registry content is untrusted. Configured roots, package contents and parents
-must be protected against untrusted modification because validation and open
-are not atomic. Discovery reads the bounded whole manifest. Neither discovery nor
-loading runs scripts, authorizes tools or persists package state in ThemisDB.
-Revision pinning, path race mitigation and end-to-end authorization are tracked
-in the [roadmap](ROADMAP.md).
+Registry content is untrusted. Configured roots remain trusted admission
+sources: refresh may publish newly admitted valid packages, but selected-file
+validation and read are now bound to no-follow native handles. Discovery reads
+the bounded whole manifest. Neither discovery nor loading runs scripts,
+authorizes tools or persists package state in ThemisDB. Immutable package
+revisions, multi-file transaction identity and end-to-end authorization remain
+tracked in the [roadmap](ROADMAP.md).
 
 ### Lifetime, concurrent reads and resource costs
 
@@ -204,8 +227,8 @@ manifest bytes across all roots
 Discovery bounds frontmatter parsing and the whole manifest by both its
 combined frontmatter/body limit and the remaining aggregate budget, and
 separately applies the body limit. [Whole-file reads](skill_registry.cpp)
-lines 162–208 check file size, then use 4,096-byte reads and cap each request
-at the remaining allowance plus one overflow-detection byte. A manifest that
+open a validated native handle, inspect its file size and use 4,096-byte reads
+capped at the remaining allowance plus one overflow-detection byte. A manifest that
 grows after its size check can consume one such sentinel byte; the entry cap
 bounds how many manifest reads may do so, but physical reads are not
 instrumented. Load checks frontmatter-plus-instruction addition for overflow,
@@ -215,6 +238,48 @@ O(N log N). There is no configured-root-count, deadline, refresh-concurrency
 or aggregate concurrent-read memory limit. Candidate maps, old snapshots and
 caller copies can coexist. These are source-derived risks, not measured
 regressions or latency claims.
+
+## Sequenz (kritischer Ablauf)
+
+```mermaid
+sequenceDiagram
+    participant Host
+    participant Registry as SkillRegistry
+    participant FS as Trusted filesystem
+    Host->>Registry: refresh()
+    Registry->>FS: scan roots and open manifests
+    FS-->>Registry: bounded manifest bytes
+    Registry-->>Host: snapshot count or typed error
+    Host->>Registry: load(name, revision)
+    Registry->>FS: no-follow native open
+    FS-->>Registry: validated manifest bytes
+    Registry-->>Host: document or typed error
+```
+
+**Kurzinterpretation:** Refresh und spätere Reads sind getrennte Operationen;
+ein fehlgeschlagener Refresh erhält den alten Snapshot, ein fehlgeschlagener
+Read liefert keinen success payload.
+
+## Fehlerpfade und Resilienz
+
+Refresh failures retain the prior snapshot. Missing/unreadable roots, invalid
+metadata, duplicate names, size/scan limits and unsafe paths return typed
+`ERR_LLM_SKILL_*` errors. Load/resource failures do not return success fields
+or instructions. Package replacement, FIFO/nonregular files and symlink paths
+fail closed.
+
+## Nicht-Ziele
+
+The registry does not execute package scripts, authorize database/tool effects,
+pin resources across calls or implement an atomic multi-file package revision.
+
+## Verweise
+
+- [Module README](README.md)
+- [Roadmap](ROADMAP.md)
+- [Public API](../../include/agent_skills/skill_registry.h)
+- [Implementation](skill_registry.cpp)
+- [Focused tests](../../tests/agent_skills/test_skill_registry.cpp)
 
 ## Target, missing context and non-goals
 

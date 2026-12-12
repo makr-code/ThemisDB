@@ -71,6 +71,17 @@ jobs:
           path: ${{ runner.temp }}/devdb.vsix
           if-no-files-found: error
           retention-days: 7
+      - name: Write build summary
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          REQUEST_PUBLISH: ${{ inputs.publish }}
+        run: |
+          {
+            echo "## DevDB VS Code extension build"
+            echo "- Result: ${RESULT}"
+            echo "- Publish requested: ${REQUEST_PUBLISH}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.repository == 'makr-code/ThemisDB' && inputs.publish == true && github.ref_type == 'tag' && github.ref_protected == true
@@ -103,3 +114,12 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/vsce" --ignore-scripts --no-save @vscode/vsce@4.1.1
           printf '%s  %s\n' "$EXPECTED_SHA" "$RUNNER_TEMP/devdb-artifact/devdb.vsix" | sha256sum --check
           "$RUNNER_TEMP/vsce/node_modules/.bin/vsce" publish --oidc --packagePath "$RUNNER_TEMP/devdb-artifact/devdb.vsix"
+      - name: Write publication summary
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+        run: |
+          {
+            echo "## DevDB Marketplace publication"
+            echo "- Result: ${RESULT}"
+          } >> "$GITHUB_STEP_SUMMARY"

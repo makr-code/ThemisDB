@@ -14,11 +14,15 @@ Exact model backend not verifiable from final document text alone.
 
 # Agent Skills
 
+## Zweck
+
 `themis_agent_skills` provides bounded, read-only discovery and explicit
 loading of filesystem skill packages. It depends on yaml-cpp, OpenSSL and shared ThemisDB
 utility contracts, not on LLM inference, ToolRegistry or Excerpt. The trusted
 host supplies roots and separately authorizes operations; packages are
 untrusted text and cannot grant permissions or execute scripts.
+
+## Scope
 
 The public API remains in `themis::llm`, but its header is now
 `agent_skills/skill_registry.h`. Consumers must update the include and link
@@ -36,9 +40,11 @@ the host's responsibility. These defaults reject larger catalogs with
 Discovery reads each whole bounded manifest once to compute its SHA-256;
 load and resource reads reject a manifest whose digest changed since discovery.
 Resource reads hash the bytes returned, but do not pin resource contents across
-calls. Path checks and
-opens are not atomic against replacement; configured roots, package contents
-and their parents must not be writable by untrusted users.
+calls. Selected manifests and resources are opened component-by-component
+without following POSIX symlinks or Windows reparse points and are read through
+the validated native handle. Separate manifest/resource calls still do not form
+one atomic package revision, and configured roots remain trusted admission
+sources.
 
 Package names are not immutable revision identities. An atomic package revision,
 host-side provenance, performance evidence and entity binding remain open;
@@ -61,3 +67,49 @@ shared error-registry implementation provided by the host and keep its error
 registrations aligned, including `ERR_LLM_SKILL_SCAN_LIMIT`. This package
 export is specific to the standalone install; root-build installation is
 unchanged.
+
+## Quickstart (Build/Run)
+
+Build and run the standalone focused target:
+
+```sh
+cmake -S src/agent_skills -B build-agent-skills -DBUILD_TESTING=ON
+cmake --build build-agent-skills --target module_agent_skills_registry_focused
+ctest --test-dir build-agent-skills -R registry_AgentSkillsFocusedTests
+```
+
+## API/CLI Einstieg
+
+Use `themis::llm::SkillRegistry` from
+`agent_skills/skill_registry.h`. Call `refresh()` before `list()`, `load()`,
+`readResource()` or `readResourceWithRevision()`. The optional LLM adapter is
+exposed through `llm/skill_tool_adapter.h`.
+
+## Integrationsueberblick
+
+```mermaid
+flowchart LR
+    Host[Trusted host] --> Registry[SkillRegistry]
+    Registry --> Roots[Trusted package roots]
+    Host --> ToolRegistry[Optional ToolRegistry adapter]
+    ToolRegistry --> Registry
+```
+
+**Kurzinterpretation:** Der Host besitzt Root-, Refresh- und Autorisierungsentscheidungen;
+der Registry-Core verbindet ausschließlich die bestätigten Paketwurzeln und den
+optional registrierten Tool-Adapter.
+
+The host owns refresh scheduling, trusted-root admission, tool allow/deny
+policy and authorization for subsequent database or tool operations.
+
+## Known Limitations
+
+The registry is not a package transaction, resource pinning mechanism or
+automatic authorization system. Production host activation, host identity
+association and clean supported-platform build-matrix evidence remain open.
+
+## Verweise
+
+- [Architecture](ARCHITECTURE.md)
+- [Roadmap](ROADMAP.md)
+- [Public registry contract](../../include/agent_skills/skill_registry.h)

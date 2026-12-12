@@ -383,8 +383,8 @@ handlers, and a legacy call rejects delegated handlers.
   assert a failed refresh reports `ERR_LLM_SKILL_SCAN_LIMIT` and preserves the
   previous snapshot.
 - Test `..` traversal, absolute paths, invalid-UTF-8/NUL paths, symlink escapes,
-  and root replacement. Add race-safe file-opening coverage before treating
-  paths as secure against a concurrent untrusted filesystem writer.
+  root replacement and concurrent symlink/reparse replacement. File validation
+  and reads must use the same no-follow native handle.
 - Verify mode allow/deny controls still gate every skill tool and a skill cannot
   enable a tool denied by the mode.
 - Verify delegation rejects added capabilities and later expiry, preserves
@@ -419,9 +419,10 @@ handlers, and a legacy call rejects delegated handlers.
   invalid-UTF-8/NUL paths, traversal, absolute paths, all symlinked package
   entries/resources, and files exceeding configured limits; never fall back to
   another package on failure.
-- Path checks and file opens are not atomic. Until race-safe opening is
-  implemented and tested, keep configured roots, package contents, and parent
-  directories unwritable by untrusted users throughout registry use.
+- Selected-file validation and reads use no-follow native handles on POSIX and
+  Windows. Configured roots remain trusted admission sources because separate
+  files do not form one atomic package revision and refresh may admit new valid
+  package content.
 - Do not run shell commands, binaries, or scripts from a skill package.
 - Fail closed on invalid or ambiguous metadata and expose a diagnostic error
   without returning success-shaped empty instructions.
