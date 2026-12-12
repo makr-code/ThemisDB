@@ -5877,7 +5877,7 @@ void HttpServer::setTensorIndexManager(
 
 http::response<http::string_body> HttpServer::handleTensorIndexRequest(
     const http::request<http::string_body>& req, bool search) {
-    const auto bad_request = [&req](std::string message) {
+    const auto bad_request = [this, &req](std::string message) {
         return makeErrorResponse(http::status::bad_request, std::move(message), req);
     };
 
