@@ -19,7 +19,8 @@ HEADER_EXTENSIONS = {".h", ".hh", ".hpp", ".hxx", ".ipp", ".tpp"}
 PRIVATE_PARTS = {"private", "private_plugins", "plugins_private"}
 MARKER_RE = re.compile(r"\b(TODO|FIXME|STUB|MOCK|NOT_IMPLEMENTED|SIMULATION|MOCKUP)\b", re.I)
 EMPTY_BODY_RE = re.compile(
-    r"(?P<signature>(?:\b[A-Za-z_]\w*(?:::\w+)*\s+)+(?P<symbol>[~A-Za-z_]\w*)"
+    r"(?P<signature>(?:\b[A-Za-z_]\w*(?:::\w+)*\s+)+"
+    r"(?:(?:[A-Za-z_]\w*::)*(?P<symbol>~?[A-Za-z_]\w*))"
     r"\s*\([^;{}]*\)\s*(?:const\s*)?(?:noexcept\s*)?)\{\s*\}"
 )
 
