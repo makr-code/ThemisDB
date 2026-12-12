@@ -67,7 +67,7 @@ class SourceAuditWorkflowTests(unittest.TestCase):
         self.assertEqual(tooling_checkout["with"]["ref"], "${{ github.sha }}")
         self.assertIn('if [[ "$GITHUB_REF" != "refs/heads/develop" ]]', self.text)
         self.assertIn('git check-ref-format --branch "$REQUESTED_BRANCH"', self.text)
-        self.assertIn("git rev-parse --verify HEAD^{commit}", self.text)
+        self.assertIn("git rev-parse --verify 'HEAD^{commit}'", self.text)
         self.assertIn("source_sha", collect["outputs"])
 
     def test_copilot_assignment_is_explicit_and_never_auto_merges(self):

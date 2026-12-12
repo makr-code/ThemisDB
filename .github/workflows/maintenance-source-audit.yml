@@ -73,10 +73,12 @@ jobs:
             echo "::error::target_branch is not a valid Git branch name"
             exit 1
           }
-          printf 'target_branch=%s\n' "$REQUESTED_BRANCH" >> "$GITHUB_OUTPUT"
-          printf 'dry_run=%s\n' "${MANUAL_DRY_RUN:-false}" >> "$GITHUB_OUTPUT"
-          printf 'force_refresh=%s\n' "${MANUAL_FORCE_REFRESH:-false}" >> "$GITHUB_OUTPUT"
-          printf 'copilot_dispatch_enabled=%s\n' "${MANUAL_COPILOT_DISPATCH:-false}" >> "$GITHUB_OUTPUT"
+          {
+            printf 'target_branch=%s\n' "$REQUESTED_BRANCH"
+            printf 'dry_run=%s\n' "${MANUAL_DRY_RUN:-false}"
+            printf 'force_refresh=%s\n' "${MANUAL_FORCE_REFRESH:-false}"
+            printf 'copilot_dispatch_enabled=%s\n' "${MANUAL_COPILOT_DISPATCH:-false}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Checkout exact target branch
         uses: actions/checkout@v5
@@ -94,11 +96,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          source_sha="$(git rev-parse --verify HEAD^{commit})"
-          [[ "$source_sha" =~ ^[0-9a-f]{40,64}$ ]] || {
+          source_sha="$(git rev-parse --verify 'HEAD^{commit}')"
+          source_sha_length=${#source_sha}
+          if [[ ! "$source_sha" =~ ^[0-9a-f]+$ ]] || (( source_sha_length < 40 || source_sha_length > 64 )); then
             echo "::error::Checkout did not resolve to a full commit SHA"
             exit 1
-          }
+          fi
           report_date="$(date -u +%F)"
           json_path="audit/source/IMPLEMENTATION_AUDIT_${report_date}.json"
           markdown_path="audit/source/IMPLEMENTATION_AUDIT_${report_date}.md"

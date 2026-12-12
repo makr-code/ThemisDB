@@ -315,7 +315,7 @@ def build_manifest(repo_root: Path, source_sha: str, source_branch: str, previou
 def _evidence_link(path: str, line: int, root: Path, report_dir: Path) -> str:
     relative = Path(path)
     target = Path("..") / ".." / relative
-    return f"[{path}#L{line}]({target.as_posix()}#L{line})"
+    return f"[{path}#L{line}]({target.as_posix()})"
 
 
 def _inline_code(value: str) -> str:

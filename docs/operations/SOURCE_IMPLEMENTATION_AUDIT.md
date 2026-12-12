@@ -99,9 +99,9 @@ Use the exact checkout SHA printed in the run summary:
 ```sh
 python3 tools/ci/source_implementation_audit.py \
   --repo-root . \
-  --source-sha <40-64-hex-commit-sha> \
-  --source-branch develop \
-  --report-date YYYY-MM-DD \
+  --source-sha "<40-64-hex-commit-sha>" \
+  --source-branch "<source-branch-from-run-summary>" \
+  --report-date "YYYY-MM-DD" \
   --json-output audit/source/IMPLEMENTATION_AUDIT_YYYY-MM-DD.json \
   --markdown-output audit/source/IMPLEMENTATION_AUDIT_YYYY-MM-DD.md
 ```
