@@ -126,10 +126,9 @@ class SourceImplementationAuditTests(unittest.TestCase):
         second = self._manifest(root)
 
         self.assertEqual(json.dumps(first, sort_keys=True), json.dumps(second, sort_keys=True))
-        self.assertEqual(
-            audit.render_markdown(first, "2026-12-12", root),
-            audit.render_markdown(second, "2026-12-12", root),
-        )
+        first_markdown = audit.render_markdown(first, "2026-12-12", root)
+        self.assertEqual(first_markdown, audit.render_markdown(second, "2026-12-12", root))
+        self.assertIn("[src/analytics/pipeline.cpp#L1](../../src/analytics/pipeline.cpp)", first_markdown)
 
     def test_delta_suppression_and_changed_source_detection(self):
         root = self._repo()
