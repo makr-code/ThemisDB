@@ -22,6 +22,7 @@ from tools.ci.source_implementation_audit import (
     promote_candidate,
     write_wiki_aggregate_artifacts,
 )
+from tools.ci.summarize_ctest_evidence import _summarize
 
 
 class SourceImplementationAuditTests(unittest.TestCase):
@@ -582,6 +583,126 @@ class SourceImplementationAuditTests(unittest.TestCase):
         self.assertEqual(
             json.loads(canonical.read_text(encoding="utf-8"))["human_review"]["state"],
             "approved",
+        )
+
+    def test_promotes_successor_candidate_against_current_canonical(self) -> None:
+        candidate = self.root / "candidate.json"
+        canonical = self.root / "IMPLEMENTATION_AUDIT.json"
+        canonical.write_text(
+            json.dumps(
+                {
+                    "schema_version": 3,
+                    "baseline_mode": "approved",
+                    "source_sha": "a" * 40,
+                    "target_branch": "develop",
+                    "report_fingerprint": "baseline-1",
+                    "human_review": {
+                        "state": "approved",
+                        "reviewer": "maintainer",
+                        "approved_at": "2026-12-12T10:00:00Z",
+                        "merged_pr": "makr-code/ThemisDB#100",
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        candidate.write_text(
+            json.dumps(
+                {
+                    "schema_version": 3,
+                    "baseline_mode": "approved",
+                    "source_sha": "b" * 40,
+                    "target_branch": "develop",
+                    "previous_report_fingerprint": "baseline-1",
+                    "human_review": {"state": "pending", "reviewer": None},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        promote_candidate(
+            candidate,
+            canonical,
+            "maintainer",
+            "2026-12-12T11:00:00Z",
+            "makr-code/ThemisDB#123",
+        )
+
+        self.assertEqual(
+            json.loads(canonical.read_text(encoding="utf-8"))[
+                "previous_report_fingerprint"
+            ],
+            "baseline-1",
+        )
+
+    def test_acceptance_uses_only_applicable_execution_domains(self) -> None:
+        evidence = create_report(self.root, "develop", "a" * 40)[
+            "execution_evidence"
+        ]
+        evidence["evidence"]["tests"].update(
+            {
+                "state": "pass",
+                "claim_eligible": True,
+                "semantic_fingerprint": "passing-alpha-tests",
+                "platforms": {
+                    "linux": {
+                        "state": "pass",
+                        "metrics": {"test_names": ["module_alpha_smoke"]},
+                    }
+                },
+            }
+        )
+        baseline = create_report(
+            self.root,
+            "develop",
+            "a" * 40,
+            execution_evidence=evidence,
+        )
+
+        current = create_report(
+            self.root,
+            "develop",
+            "a" * 40,
+            baseline=baseline,
+            execution_evidence=evidence,
+        )
+
+        transition = current["temporal_transitions"]["modules"]["alpha"]
+        self.assertEqual(transition["current_state"], "accepted")
+        self.assertEqual(transition["accepted_execution_domains"], ["tests"])
+
+    def test_ctest_summary_producer_emits_consumer_contract(self) -> None:
+        junit = self.root / "ctest-results.xml"
+        junit.write_text(
+            '<testsuites><testsuite><testcase name="module_alpha_smoke"/>'
+            "</testsuite></testsuites>",
+            encoding="utf-8",
+        )
+
+        summary, valid = _summarize(
+            [{"name": "module_alpha_smoke", "properties": []}],
+            junit,
+            {"alpha"},
+            platform="Gate: Mainline Linux CTest",
+            commit_sha="a" * 40,
+            workflow_run_url="https://github.example/actions/runs/1",
+            run_attempt=2,
+            build_profile={
+                "CMAKE_GENERATOR": "Ninja",
+                "THEMIS_BUILD_TESTS": "ON",
+                "THEMIS_BUILD_BENCHMARKS": "OFF",
+            },
+        )
+
+        self.assertTrue(valid)
+        self.assertIn("- **Run attempt:** 2", summary)
+        self.assertIn(
+            "- **Target scope:** full enabled CTest inventory",
+            summary,
+        )
+        self.assertIn(
+            '"CMAKE_GENERATOR": "Ninja"',
+            summary,
         )
 
     def test_baseline_requires_human_approval_and_merged_pr(self) -> None:

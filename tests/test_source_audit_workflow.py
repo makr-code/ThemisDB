@@ -38,7 +38,7 @@ class SourceAuditWorkflowTests(unittest.TestCase):
         self.assertIn("developer_documentation_evidence.py", self.text)
         self.assertIn("material_delta", self.text)
         self.assertIn("gh issue list", self.text)
-        self.assertIn("--jq '.[0].number // empty'", self.text)
+        self.assertIn('startswith("[Agentic Developer Docs Refresh]")', self.text)
         self.assertIn("queue/copilot", self.text)
         self.assertIn("changed source files", self.text.lower())
         self.assertIn("test_evidence_state", self.text)
@@ -66,7 +66,29 @@ class SourceAuditWorkflowTests(unittest.TestCase):
         self.assertIn('gh issue edit "$ISSUE_NUMBER"', self.text)
         self.assertIn('--add-label "queue/copilot"', self.text)
         self.assertIn("ASSIGNED", self.text)
+        self.assertIn('index("queue/copilot") != null', self.text)
         self.assertIn("queue/copilot", self.text)
+
+    def test_producer_contracts_emit_required_execution_manifests(self) -> None:
+        benchmark = (
+            REPO_ROOT / ".github/workflows/reusable-benchmark-runner.yml"
+        ).read_text(encoding="utf-8")
+        coverage = (
+            REPO_ROOT / ".github/workflows/coverage-report-nightly.yml"
+        ).read_text(encoding="utf-8")
+        cmake = (
+            REPO_ROOT / ".github/workflows/reusable-cmake-build.yml"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn('"schema_version": 1', benchmark)
+        self.assertIn(
+            '"run_attempt": int(os.environ["BENCHMARK_RUN_ATTEMPT"])',
+            benchmark,
+        )
+        self.assertIn('"case_names": sorted(case_names)', benchmark)
+        self.assertIn("coverage-run-manifest.json", coverage)
+        self.assertIn('"CMAKE_BUILD_TYPE": "Debug"', coverage)
+        self.assertIn("--run-attempt", cmake)
 
     def test_manual_dry_run_suppresses_issue_writes(self) -> None:
         self.assertIn(

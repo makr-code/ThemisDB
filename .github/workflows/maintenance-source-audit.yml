@@ -201,15 +201,21 @@ jobs:
             echo "::error::Source-audit report fingerprint is missing."
             exit 1
           fi
-          EXISTING="$(
+          MATCHING="$(
             gh issue list \
               --repo "$GITHUB_REPOSITORY" \
               --state open \
               --limit 100 \
               --search '"<!-- agentic-developer-doc-refresh:weekly -->" in:body' \
-              --json number,title,body \
-              --jq '.[0].number // empty'
+              --json number,title,body,labels \
+              --jq '[.[] | select((.title | startswith("[Agentic Developer Docs Refresh]")) and ([.labels[].name] | index("automation") != null) and ([.labels[].name] | index("area:docs") != null) and ([.labels[].name] | index("type:documentation") != null) and ([.labels[].name] | index("queue/copilot") != null)) | .number] | join("\n")'
           )"
+          MATCH_COUNT="$(printf '%s\n' "$MATCHING" | sed '/^$/d' | wc -l)"
+          if [ "$MATCH_COUNT" -gt 1 ]; then
+            echo "::error::Multiple canonical developer-doc tracker issues found: $MATCHING"
+            exit 1
+          fi
+          EXISTING="$(printf '%s\n' "$MATCHING" | sed '/^$/d')"
           if [ -n "$EXISTING" ]; then
             REPORT_MARKER="<!-- agentic-developer-doc-refresh-run:${REPORT_FINGERPRINT} -->"
             if ! {
@@ -228,12 +234,18 @@ jobs:
               gh issue comment "$EXISTING" \
                 --repo "$GITHUB_REPOSITORY" \
                 --body-file "$RUNNER_TEMP/source-audit-update-comment.md"
-              echo "updated=true" >> "$GITHUB_OUTPUT"
             else
-              echo "updated=false" >> "$GITHUB_OUTPUT"
+              echo "::notice::Existing tracker already contains this evidence fingerprint."
             fi
-            echo "issue=$EXISTING" >> "$GITHUB_OUTPUT"
-            echo "created=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "issue=$EXISTING"
+              echo "created=false"
+              if [ -f "$RUNNER_TEMP/source-audit-update-comment.md" ]; then
+                echo "updated=true"
+              else
+                echo "updated=false"
+              fi
+            } >> "$GITHUB_OUTPUT"
             echo "::notice::Updated the existing developer-doc refresh task #$EXISTING; no duplicate created."
             exit 0
           fi
@@ -246,10 +258,12 @@ jobs:
               --label "queue/copilot,area:docs,type:documentation,priority:medium,automation"
           )"
           ISSUE="${ISSUE_URL##*/}"
-          echo "issue=$ISSUE" >> "$GITHUB_OUTPUT"
-          echo "created=true" >> "$GITHUB_OUTPUT"
-          echo "updated=false" >> "$GITHUB_OUTPUT"
-          echo "url=$ISSUE_URL" >> "$GITHUB_OUTPUT"
+          {
+            echo "issue=$ISSUE"
+            echo "created=true"
+            echo "updated=false"
+            echo "url=$ISSUE_URL"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Assign Copilot to source audit task
         if: >-

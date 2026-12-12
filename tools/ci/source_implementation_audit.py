@@ -120,7 +120,10 @@ RELEVANT_WORKTREE_PATHS = (
     "ai_working",
     "docs",
     "research",
+    "ai_context",
     ".github/workflows",
+    ".github/copilot-instructions.md",
+    *SOT_FILES,
     "CMakeLists.txt",
     "CMakePresets.json",
 )
@@ -223,7 +226,11 @@ def resolve_source_sha(repo_root: Path, supplied: str | None) -> str:
     except OSError:
         repository_check = None
     if repository_check is None or repository_check.returncode != 0:
-        return normalized
+        if os.environ.get("THEMIS_AUDIT_ALLOW_NON_GIT_FIXTURE") == "1":
+            return normalized
+        raise AuditError(
+            "production audit requires a Git worktree with an exact committed SHA"
+        )
     head = subprocess.run(
         ["git", "rev-parse", "HEAD"],
         cwd=repo_root,
@@ -1077,14 +1084,16 @@ def temporal_transition_manifest(
         if passing_coverage and coverage_match:
             execution_matches.append("coverage")
         previous = previous_modules.get(name)
+        applicable_execution_domains = set(execution_matches)
         unchanged_accepted_baseline = bool(
             isinstance(previous, dict)
             and previous.get("fingerprint") == module["fingerprint"]
+            and applicable_execution_domains
             and all(
                 previous_execution.get(domain, {}).get("semantic_fingerprint")
                 == evidence[domain].get("semantic_fingerprint")
                 and previous_execution.get(domain, {}).get("state") == "pass"
-                for domain in ("tests", "benchmarks", "coverage")
+                for domain in applicable_execution_domains
             )
         )
         state = "planned"
@@ -1112,6 +1121,7 @@ def temporal_transition_manifest(
                 "coverage_module_match": coverage_match,
             },
             "accepted_from_prior_baseline": unchanged_accepted_baseline,
+            "accepted_execution_domains": sorted(applicable_execution_domains),
             "released_documented": False,
             "released_documented_reason": (
                 "No explicit reviewed release manifest was supplied; "
@@ -2513,8 +2523,28 @@ def promote_candidate(
         raise AuditError(f"cannot read audit candidate: {candidate_path}: {exc}") from exc
     if not isinstance(candidate, dict):
         raise AuditError("audit candidate root must be an object")
-    if candidate.get("baseline_mode") != "bootstrap":
-        raise AuditError("candidate is not a bootstrap audit report")
+    if candidate.get("baseline_mode") not in {"bootstrap", "approved"}:
+        raise AuditError("candidate has an unsupported baseline mode")
+    if (
+        candidate.get("human_review", {}).get("state")
+        != "pending"
+    ):
+        raise AuditError("candidate must remain pending before promotion")
+    if canonical_path.exists():
+        previous = load_baseline(canonical_path)
+        if previous is None:
+            raise AuditError("canonical baseline could not be loaded")
+        if (
+            candidate.get("previous_report_fingerprint")
+            != previous.get("report_fingerprint")
+        ):
+            raise AuditError(
+                "candidate is not based on the current canonical baseline"
+            )
+    elif candidate.get("baseline_mode") != "bootstrap":
+        raise AuditError(
+            "non-bootstrap candidates require an existing canonical baseline"
+        )
     if not reviewer.strip():
         raise AuditError("human approval reviewer is required")
     if not approved_at.strip():

@@ -513,6 +513,27 @@ class DeveloperDocumentationEvidenceTests(unittest.TestCase):
                 self.output,
             )
 
+    def test_standard_benchmark_rows_without_error_fields_are_supported(self) -> None:
+        path = self.fixtures / "benchmarks" / "results" / "bench_alpha.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["benchmarks"][0].pop("error_occurred")
+        payload["benchmarks"][0].pop("error_message")
+        path.write_text(json.dumps(payload), encoding="utf-8")
+
+        report = collect_report(
+            FakeClient(self.fixtures),
+            "makr-code/ThemisDB",
+            "develop",
+            SHA,
+            self.output,
+        )
+
+        self.assertEqual(report["evidence"]["benchmarks"]["state"], "pass")
+        self.assertEqual(
+            report["evidence"]["benchmarks"]["results"][0]["failed_case_count"],
+            0,
+        )
+
     def test_failed_benchmark_case_is_not_reported_as_pass(self) -> None:
         path = self.fixtures / "benchmarks" / "results" / "bench_alpha.json"
         payload = json.loads(path.read_text(encoding="utf-8"))

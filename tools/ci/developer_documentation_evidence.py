@@ -628,15 +628,17 @@ def parse_benchmark_json(path: Path) -> dict[str, Any]:
             not isinstance(row, dict)
             or not isinstance(row.get("name"), str)
             or not row["name"].strip()
-            or not isinstance(row.get("error_occurred"), bool)
-            or not isinstance(row.get("error_message"), str)
         ):
             raise EvidenceError(f"benchmark row {index} is malformed: {path}")
-        failed = row["error_occurred"] or bool(row["error_message"])
+        error_occurred = row.get("error_occurred", False)
+        error_message = row.get("error_message", "")
+        if not isinstance(error_occurred, bool) or not isinstance(error_message, str):
+            raise EvidenceError(f"benchmark row {index} has malformed error fields: {path}")
+        failed = error_occurred or bool(error_message)
         normalized = {
             "name": row["name"],
             "failed": failed,
-            "error_message": row["error_message"],
+            "error_message": error_message,
         }
         if not failed:
             for field in ("real_time", "cpu_time"):
