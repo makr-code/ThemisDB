@@ -367,6 +367,19 @@ class SourceImplementationAuditTests(unittest.TestCase):
                 report["downstream_domains"][domain]["raw_inputs_changed"],
             )
 
+    def test_generated_wiki_changes_do_not_retrigger_sot_drift(self) -> None:
+        baseline = create_report(self.root, "develop", "a" * 40)
+        wiki = self.root / "ai_context" / "developer_llm_wiki"
+        wiki.mkdir(parents=True)
+        (wiki / "INDEX.md").write_text(
+            "# Generated index\n", encoding="utf-8"
+        )
+
+        report = create_report(self.root, "develop", "a" * 40, baseline)
+
+        self.assertFalse(report["sot_comparison"]["state"] == "drift")
+        self.assertFalse(report["material_delta"])
+
     def test_tracked_only_ai_working_inventory_ignores_untracked_and_submodule_files(
         self,
     ) -> None:
@@ -818,6 +831,60 @@ class SourceImplementationAuditTests(unittest.TestCase):
                 "previous_report_fingerprint"
             ],
             "baseline-1",
+        )
+
+    def test_promotion_refreshes_reviewed_document_baseline(self) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "config", "user.email", "test@example.invalid"],
+            cwd=self.root,
+            check=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.name", "Test"],
+            cwd=self.root,
+            check=True,
+        )
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "commit", "-q", "-m", "fixture baseline"],
+            cwd=self.root,
+            check=True,
+        )
+        candidate = self.root / "candidate.json"
+        canonical = self.root / "IMPLEMENTATION_AUDIT.json"
+        report = create_report(self.root, "develop", "a" * 40)
+        candidate.write_text(json.dumps(report), encoding="utf-8")
+        docs = self.root / "docs"
+        docs.mkdir()
+        (docs / "current.md").write_text("# Current\n", encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "commit", "-q", "-m", "reviewed docs"],
+            cwd=self.root,
+            check=True,
+        )
+
+        promote_candidate(
+            candidate,
+            canonical,
+            "maintainer",
+            "2026-12-12T11:00:00Z",
+            "makr-code/ThemisDB#123",
+            self.root,
+        )
+
+        approved = load_baseline(canonical)
+        refreshed = create_report(
+            self.root,
+            "develop",
+            "a" * 40,
+            approved,
+        )
+        self.assertFalse(refreshed["material_delta"])
+        self.assertIn(
+            "docs/current.md",
+            [item["path"] for item in approved["sot_inventory"]["files"]],
         )
 
     def test_acceptance_uses_only_applicable_execution_domains(self) -> None:

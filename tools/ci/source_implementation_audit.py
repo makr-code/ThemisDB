@@ -88,11 +88,11 @@ SOT_FILES = (
     "RELEASE_STRATEGY.md",
     "audit/AUDIT.md",
     "audit/README.md",
+    "ai_context/developer_llm_wiki/DEVELOPER_DOC_REFRESH_CONTRACT.md",
     "src/DEVELOPER_DIARIES.md",
     "docs/compendium/CHAPTER_ROADMAP_MAPPING.yml",
 )
 SOT_DIRECTORIES = (
-    "ai_context/developer_llm_wiki",
     "docs",
     "research",
 )
@@ -2653,6 +2653,7 @@ def promote_candidate(
     reviewer: str,
     approved_at: str,
     merged_pr: str,
+    repo_root: Path | None = None,
 ) -> dict[str, Any]:
     try:
         candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
@@ -2696,6 +2697,43 @@ def promote_candidate(
         "approved_at": approved_at,
         "merged_pr": merged_pr,
     }
+    if repo_root is not None:
+        promotion_sot = inventory_paths(
+            repo_root, SOT_FILES, SOT_DIRECTORIES, SOT_PATTERNS
+        )
+        candidate["sot_inventory"] = promotion_sot
+        try:
+            promotion_sha = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=repo_root,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip().lower()
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise AuditError(
+                f"cannot resolve promotion revision in {repo_root}: {exc}"
+            ) from exc
+        if not re.fullmatch(r"[0-9a-f]{40}", promotion_sha):
+            raise AuditError("promotion revision is not a full lowercase SHA")
+        candidate["sot_inventory"]["promotion_revision"] = promotion_sha
+        candidate["report_fingerprint"] = hashlib.sha256(
+            json.dumps(
+                {
+                    "schema_version": candidate["schema_version"],
+                    "source_fingerprint": candidate["source_report_fingerprint"],
+                    "execution_semantic_fingerprint": candidate[
+                        "execution_evidence"
+                    ]["semantic_fingerprint"],
+                    "raw_inputs_fingerprint": candidate["raw_inputs"][
+                        "fingerprint"
+                    ],
+                    "sot_fingerprint": promotion_sot["fingerprint"],
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
     canonical_path.parent.mkdir(parents=True, exist_ok=True)
     canonical_path.write_text(
         json.dumps(candidate, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
@@ -2749,6 +2787,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.approval_reviewer or "",
                 args.approval_approved_at or "",
                 args.approval_merged_pr or "",
+                repo_root,
             )
             print(
                 f"Promoted approved audit candidate: "

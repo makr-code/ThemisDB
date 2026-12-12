@@ -66,8 +66,9 @@ class SourceAuditWorkflowTests(unittest.TestCase):
         self.assertIn('gh issue edit "$ISSUE_NUMBER"', self.text)
         self.assertIn('--add-label "queue/copilot"', self.text)
         self.assertIn("ASSIGNED", self.text)
-        self.assertIn('index("queue/copilot") != null', self.text)
+        self.assertIn('.author.login == "github-actions[bot]"', self.text)
         self.assertIn("queue/copilot", self.text)
+        self.assertIn('--add-label "priority:medium"', self.text)
 
     def test_producer_contracts_emit_required_execution_manifests(self) -> None:
         benchmark = (

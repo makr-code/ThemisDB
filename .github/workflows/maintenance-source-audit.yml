@@ -207,8 +207,8 @@ jobs:
               --state open \
               --limit 100 \
               --search '"<!-- agentic-developer-doc-refresh:weekly -->" in:body' \
-              --json number,title,body,labels \
-              --jq '[.[] | select((.title | startswith("[Agentic Developer Docs Refresh]")) and ([.labels[].name] | index("automation") != null) and ([.labels[].name] | index("area:docs") != null) and ([.labels[].name] | index("type:documentation") != null) and ([.labels[].name] | index("queue/copilot") != null)) | .number] | join("\n")'
+              --json number,title,body,author \
+              --jq '[.[] | select((.title | startswith("[Agentic Developer Docs Refresh]")) and (.author.login == "github-actions[bot]")) | .number] | join("\n")'
           )"
           MATCH_COUNT="$(printf '%s\n' "$MATCHING" | sed '/^$/d' | wc -l)"
           if [ "$MATCH_COUNT" -gt 1 ]; then
@@ -276,7 +276,11 @@ jobs:
           set -euo pipefail
           gh issue edit "$ISSUE_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
-            --add-label "queue/copilot"
+            --add-label "queue/copilot" \
+            --add-label "automation" \
+            --add-label "area:docs" \
+            --add-label "type:documentation" \
+            --add-label "priority:medium"
           ASSIGNED="$(
             gh issue view "$ISSUE_NUMBER" \
               --repo "$GITHUB_REPOSITORY" \
