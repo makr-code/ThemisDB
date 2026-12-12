@@ -268,7 +268,7 @@ jobs:
       - name: Assign Copilot to source audit task
         if: >-
           steps.task.outputs.issue != '' &&
-          inputs.copilot_dispatch_enabled != false
+          (github.event_name == 'schedule' || inputs.copilot_dispatch_enabled != false)
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ steps.task.outputs.issue }}
@@ -301,7 +301,7 @@ jobs:
             echo "- Issue: \`${{ steps.task.outputs.issue || 'not created' }}\`"
             echo "- Created: \`${{ steps.task.outputs.created || 'false' }}\`"
             echo "- Evidence comment updated: \`${{ steps.task.outputs.updated || 'false' }}\`"
-            echo "- Copilot dispatch: \`${{ inputs.copilot_dispatch_enabled != false }}\`"
+            echo "- Copilot dispatch: \`${{ github.event_name == 'schedule' || inputs.copilot_dispatch_enabled != false }}\`"
             echo "- Expected delivery: draft PR against \`develop\` after Copilot completes source analysis."
             echo "- No merge, approval, or branch update is automated by this workflow."
           } >> "$GITHUB_STEP_SUMMARY"

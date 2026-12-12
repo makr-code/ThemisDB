@@ -353,6 +353,11 @@ def cmake_corpus(
             )
         ]
     for path in sorted(candidates):
+        if path.is_symlink():
+            raise AuditError(
+                f"tracked symlink is not eligible for CMake evidence: "
+                f"{path.relative_to(repo_root).as_posix()}"
+            )
         if not path.is_file():
             continue
         try:
@@ -2093,7 +2098,16 @@ def write_module_artifacts(
             if domain in {"tests", "benchmarks"}
         ]
         if not matching_execution_domains:
-            module_execution_state = "execution-unavailable"
+            global_execution_states = {
+                evidence[domain]["state"]
+                for domain in ("tests", "benchmarks")
+            }
+            if "stale" in global_execution_states:
+                module_execution_state = "execution-stale"
+            elif "fail" in global_execution_states:
+                module_execution_state = "executed-fail"
+            else:
+                module_execution_state = "execution-unavailable"
         elif any(
             evidence[domain]["state"] == "fail"
             for domain in matching_execution_domains
@@ -2107,7 +2121,10 @@ def write_module_artifacts(
         else:
             module_execution_state = "executed-pass"
         if not transition["matched_coverage"]:
-            module_coverage_state = "coverage-unavailable"
+            module_coverage_state = {
+                "stale": "coverage-stale",
+                "fail": "coverage-below-threshold",
+            }.get(evidence["coverage"]["state"], "coverage-unavailable")
         elif evidence["coverage"]["state"] == "fail":
             module_coverage_state = "coverage-below-threshold"
         elif evidence["coverage"]["state"] == "stale":
@@ -2185,6 +2202,18 @@ def write_module_artifacts(
                 "registration": registration_state,
                 "execution": module_execution_state,
                 "coverage": module_coverage_state,
+            },
+            "evidence_attribution": {
+                "execution": (
+                    "module-matched"
+                    if matching_execution_domains
+                    else "global-domain-state"
+                ),
+                "coverage": (
+                    "module-matched"
+                    if transition["matched_coverage"]
+                    else "global-domain-state"
+                ),
             },
             "confidence": {
                 "level": "medium",

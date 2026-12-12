@@ -656,6 +656,39 @@ class SourceImplementationAuditTests(unittest.TestCase):
         )
         self.assertEqual(module["evidence_states"]["execution"], "executed-fail")
 
+    def test_module_artifact_preserves_global_stale_and_failed_domain_state(
+        self,
+    ) -> None:
+        evidence = create_report(self.root, "develop", "a" * 40)[
+            "execution_evidence"
+        ]
+        evidence["evidence"]["tests"]["state"] = "stale"
+        evidence["evidence"]["coverage"]["state"] = "fail"
+        report = create_report(
+            self.root,
+            "develop",
+            "a" * 40,
+            execution_evidence=evidence,
+        )
+        output = self.root / "wiki-modules"
+
+        write_module_artifacts(report, output)
+
+        module = json.loads(
+            (output / "alpha" / "module_evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(module["evidence_states"]["execution"], "execution-stale")
+        self.assertEqual(
+            module["evidence_states"]["coverage"],
+            "coverage-below-threshold",
+        )
+        self.assertEqual(
+            module["evidence_attribution"]["execution"],
+            "global-domain-state",
+        )
+
     def test_tracked_symlink_is_rejected_from_source_inventory(self) -> None:
         target = self.root / "outside.cpp"
         target.write_text("int outside() { return 1; }\n", encoding="utf-8")
@@ -667,6 +700,21 @@ class SourceImplementationAuditTests(unittest.TestCase):
 
         with self.assertRaisesRegex(AuditError, "tracked symlink"):
             create_report(self.root, "develop", "a" * 40)
+
+    def test_tracked_cmake_symlink_is_rejected(self) -> None:
+        target = self.root / "outside.cmake"
+        target.write_text("set(ALPHA_EXTERNAL ON)\n", encoding="utf-8")
+        cmake_dir = self.root / "cmake"
+        cmake_dir.mkdir()
+        link = cmake_dir / "external.cmake"
+        try:
+            link.symlink_to(target)
+        except OSError as exc:
+            self.skipTest(f"symlink creation unavailable: {exc}")
+
+        with patch.dict(os.environ, {"THEMIS_AUDIT_ALLOW_NON_GIT_FIXTURE": "1"}):
+            with self.assertRaisesRegex(AuditError, "tracked symlink"):
+                create_report(self.root, "develop", "a" * 40)
 
     def test_wiki_aggregates_are_review_only(self) -> None:
         report = create_report(self.root, "develop", "a" * 40)

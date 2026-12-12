@@ -102,6 +102,11 @@ class SourceAuditWorkflowTests(unittest.TestCase):
         self.assertIn("-f \"assignees[]=Copilot\"", self.text)
         self.assertIn("draft PR against", self.text)
         self.assertIn("develop", self.text)
+        self.assertIn(
+            "github.event_name == 'schedule' || "
+            "inputs.copilot_dispatch_enabled != false",
+            self.text,
+        )
         self.assertNotRegex(self.text, r"\bgh\s+pr\s+merge\b")
         self.assertNotRegex(self.text, r"pull-requests:\s*write")
 
