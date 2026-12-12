@@ -1824,7 +1824,7 @@ if(THEMIS_ENABLE_GPU)
 
     # FAISS (CONFIG mode via vcpkg) is optional. Its absence disables the
     # FAISS-backed vector-search path, not the GPU module or CPU fallback.
-    find_package(faiss CONFIG)
+    find_package(faiss QUIET CONFIG)
     if(NOT faiss_FOUND)
         message(STATUS "Faiss not found - FAISS-backed vector search is unavailable; retaining GPU module support.")
     endif()

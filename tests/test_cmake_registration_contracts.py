@@ -132,6 +132,12 @@ class CMakeRegistrationContracts(unittest.TestCase):
 
         macos_gate = workflows[1].read_text(encoding="utf-8")
         self.assertRegex(macos_gate, r"brew install[^\n]*simdjson")
+        
+    def test_optional_faiss_dependency_is_quiet_when_unavailable(self):
+        cmake_lists = (ROOT / "cmake" / "CMakeLists.txt").read_text(encoding="utf-8")
+
+        self.assertIn("find_package(faiss QUIET CONFIG)", cmake_lists)
+        self.assertNotIn("find_package(faiss CONFIG)", cmake_lists)
 
     def test_optional_curl_dependency_uses_quiet_module_discovery(self):
         cmake_lists = (ROOT / "cmake" / "CMakeLists.txt").read_text(encoding="utf-8")
