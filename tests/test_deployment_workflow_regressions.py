@@ -1492,6 +1492,14 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 scripts.mkdir(parents=True)
                 shutil.copy(ROOT / "scripts/release/new-winget-manifest.ps1", scripts)
                 (scripts / "validate_runtime_payload.py").write_text("pass\n")
+                binaries = directory / "bin"
+                binaries.mkdir()
+                python = binaries / "python3"
+                python.write_text(
+                    "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$PYTHON_ARGS_LOG\"\n"
+                    "exit 0\n"
+                )
+                python.chmod(0o755)
                 artifacts = directory / "release-artifacts"
                 artifacts.mkdir()
                 archive = artifacts / "ThemisDB-Windows-x64.zip"
@@ -1522,9 +1530,16 @@ class DeploymentWorkflowTests(unittest.TestCase):
                            .replace("${{ needs.detect-release.outputs.package-identifier }}", identifier)
                            .replace("${{ github.repository }}", "makr-code/ThemisDB"))
                 result = subprocess.run(["pwsh", "-NoProfile", "-Command", command], cwd=directory,
-                                        env={**os.environ, "GITHUB_OUTPUT": str(output)},
+                                        env={**os.environ, "PATH": f"{binaries}{os.pathsep}{os.environ['PATH']}",
+                                             "GITHUB_OUTPUT": str(output),
+                                             "PYTHON_ARGS_LOG": str(directory / "python-args")},
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                payload_args = (directory / "python-args").read_text()
+                self.assertEqual(
+                    "--allow-missing-docs-db" in payload_args,
+                    identifier == "ThemisDB.ThemisDB.Preview",
+                )
                 path = Path("packaging/winget/manifests/t") / Path(*identifier.split(".")) / version
                 self.assertIn(f"manifest-dir={path.as_posix()}", output.read_text())
                 manifests = directory / path

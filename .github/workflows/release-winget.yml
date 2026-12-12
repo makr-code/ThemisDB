@@ -363,8 +363,15 @@ jobs:
           if ($ReleaseAsset[0].sha256 -and $ReleaseAsset[0].sha256 -ne $Artifact.sha256) {
             throw "GitHub asset digest $($ReleaseAsset[0].sha256) does not match downloaded checksum $($Artifact.sha256)."
           }
-          python3 scripts/release/validate_runtime_payload.py (Join-Path "release-artifacts" $Artifact.filename)
-          if ($LASTEXITCODE -ne 0) { throw 'Windows ZIP must contain compiled docs.db and TinyLlama.' }
+          $PayloadArgs = @()
+          if ($PackageIdentifier -eq 'ThemisDB.ThemisDB.Preview') {
+            $PayloadArgs += '--allow-missing-docs-db'
+          }
+          python3 scripts/release/validate_runtime_payload.py `
+            (Join-Path "release-artifacts" $Artifact.filename) @PayloadArgs
+          if ($LASTEXITCODE -ne 0) {
+            throw 'Windows ZIP must contain a valid TinyLlama payload; stable releases must also contain compiled docs.db.'
+          }
           $PreviewArgs = @{}
           if ($PackageIdentifier -eq 'ThemisDB.ThemisDB.Preview') {
             $PreviewArgs = @{
