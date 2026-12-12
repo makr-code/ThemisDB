@@ -36,6 +36,32 @@ def create_payload(root):
 
 
 class ReleaseRuntimePayloadTests(unittest.TestCase):
+    def test_missing_docs_database_is_allowed_only_when_explicitly_requested(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            create_payload(root)
+            shutil.rmtree(root / "data/docs.db")
+
+            with self.assertRaisesRegex(ValueError, "CURRENT is missing"):
+                PAYLOAD.validate(root)
+
+            PAYLOAD.validate(root, allow_missing_docs_db=True)
+
+    def test_preview_package_can_omit_docs_database_but_stable_package_cannot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            payload = root / "payload"
+            create_payload(payload)
+            shutil.rmtree(payload / "data/docs.db")
+            package = root / "preview.zip"
+            with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as output:
+                model = payload / "models/tinyllama.gguf"
+                output.write(model, "ThemisDB/models/tinyllama.gguf")
+
+            PAYLOAD.validate_package(package, allow_missing_docs_db=True)
+            with self.assertRaisesRegex(ValueError, "no compiled"):
+                PAYLOAD.validate_package(package)
+
     def test_requires_both_database_and_complete_model(self):
         for missing in ["data/docs.db/CURRENT", "data/docs.db/MANIFEST-000001",
                         "data/docs.db/000002.sst", "models/tinyllama.gguf"]:
