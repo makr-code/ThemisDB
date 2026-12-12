@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-13
-**Last Updated:** 2026-12-08
+**Last Updated:** 2026-12-12
 **Status:** active
 **Repository Metadata:** `VERSION=2.4.0-alpha`
 **Evidence Snapshot:** v2.4.0-rc1 GA-hardening trail on `develop` *(audit-evidence snapshot; distinct from current repo `VERSION=2.4.0-alpha`)*
@@ -17,7 +17,7 @@ Human_Author: "ThemisDB Team"
 Exact model backend not verifiable from final document text alone.
 -->
 
-> **CURRENT AUDIT (2026-12-08):** The commit-pinned delta, F-01–F-06 reconciliation, live CI/artifact observations and evidence limits are in [`DELTA_AUDIT_2026-12-08.md`](DELTA_AUDIT_2026-12-08.md), against the [2026-12-01 reference audit](IMPLEMENTATION_AUDIT_2026-12-01.md). The delta report supersedes current-status claims below. Historical percentages, maturity tables and gate PASS rows are snapshots only, not current measurements, certifications or release approvals.
+> **CURRENT STATUS (source reality check, 2026-12-12):** The current source-tree inventory and corrections to stale claims are recorded below against checkout `copilot/inventory-check-report-update` at `95ea8d9dff642216d616cdae15c9c219a09879ec`. This checkout is not asserted to be `develop`; the shallow clone does not contain the 2026-12-08 audit commit for a full range comparison. The [2026-12-08 delta audit](DELTA_AUDIT_2026-12-08.md) remains the latest commit-pinned runtime/CI evidence and is historical as of its stated observation time, not evidence about later runs. Historical percentages, maturity tables and gate PASS rows below are not current measurements, certifications or release approvals.
 > **BASELINE SYNC (2026-09-30):** This undated canonical document was refreshed to align with `IMPLEMENTATION_AUDIT_2026-09-30.md` and the source-verified audit baseline of that date.
 > **ROADMAP Evidence Rule (2026-08-31):** ROADMAP checkbox states are planning/documentation signals only; audit or release evidence requires source-verified traces (code paths, tests, benchmarks, or runbooks).
 
@@ -37,11 +37,11 @@ Exact model backend not verifiable from final document text alone.
 
 This document is the **root-level security and compliance audit record** for ThemisDB. It aggregates:
 
-1. **Security hardening milestones** per release (Waves 1-9 complete)
-2. **Known vulnerabilities and remediation status** (Wave AB source triage identified a production-mode TSA stub override; remediation and full marker triage remain open)
+1. **Historical security-hardening milestones and evidence** per release (not proof that all current gates are closed)
+2. **Known vulnerabilities and remediation status** (the historical Wave AB review identified a TSA stub-gating issue; a later source review found production guards and a regression-test source, while execution evidence and full marker triage remain open)
 3. **Compliance coverage matrix** (GDPR 98%, ISO 27001 95%, BSI C5 92%, **EU AI Act 65%** [NEW], NIS2 94%, SOC 2 90%)
 4. **Static analysis results** (CodeQL, Sanitizers, Pentest evidence bundles)
-5. **Per-module audit status** across all 70 modules (Core, Optional, Private Plugins)
+5. **Selected historical module audit status** (24 rows; not a complete or current inventory)
 6. **EU AI Act compliance framework** (NEW Aug 2026) — risk classification, evidence bundles, governance
 
 ### Historical source-verified implementation snapshot (2026-09-30)
@@ -52,6 +52,42 @@ The production audit stack is materially present in source code and is not merel
 - Encrypted audit writes reject events when the provider/key is unavailable or encryption fails; the logger never falls back to plaintext. `HttpServer` selects plaintext mode explicitly only in builds compiled without field-encryption support, where hash chaining and configured PKI signing remain available. Its audit settings are currently hardcoded rather than loaded from `config/audit.yaml`.
 - The Wave-C focused harness in `tests/audit/test_audit_wavec_integrity_export_focused.cpp` now runs against the production `themis::utils::AuditLogger` path, including the JSONL sink and persisted chain-state file. It is therefore stronger source-backed evidence than the earlier mock-only harness, while broader release certification still depends on governance sign-off.
 - Current source-backed assessment: the audit subsystem is implemented and structurally strong, but the strongest Wave-C “all gates pass” wording remains provisional unless backed by an integration run against the real production sink and persistence path.
+
+### Source reality check and inventory (2026-12-12)
+
+This is a structural inventory of the checked-out source tree, not a module-by-module
+security assessment or maturity score. The checkout is `95ea8d9dff642216d616cdae15c9c219a09879ec`;
+because this clone is shallow and does not contain the prior delta audit's examined
+commit, no complete source diff from that audit revision is claimed.
+
+- `src/` contains 75 top-level directories. This count is a directory inventory,
+  not a claim that every directory is an independently deployable module:
+
+  `acceleration`, `access_model`, `agent_skills`, `ai`, `ai_working`, `analytics`,
+  `api`, `aql`, `auth`, `base`, `cache`, `cdc`, `chaos`, `chimera`, `config`,
+  `content`, `core`, `distributed_knowledge`, `distributed_tensor`, `document`,
+  `ethics_ai`, `evaluation`, `excerpt`, `execution`, `exporters`, `failover`,
+  `geo`, `governance`, `gpu`, `graph`, `image_analysis`, `importers`, `index`,
+  `ingestion`, `llama_cpp`, `llm`, `llm_l_wiki`, `llm_streaming`, `llm_wiki`,
+  `maintenance`, `metadata`, `network`, `observability`, `onnx_clip`,
+  `performance`, `plugins`, `process`, `projects`, `prompt_engineering`, `query`,
+  `rag`, `replication`, `retrieval`, `rpc_grpc`, `scheduler`, `scraper`, `search`,
+  `security`, `server`, `sharding`, `stable_diffusion`, `storage`, `temporal`,
+  `tensor`, `themis`, `timeseries`, `toolbox`, `training`, `transaction`, `updates`,
+  `user_storage_encrypted`, `utils`, `vector_search`, `voice`, `whisper`.
+- The v2.4.0-rc1 appendix below contains 24 selected rows, not coverage of all
+  source directories. Its maturity percentages and test counts remain historical
+  and were not recalculated.
+- The AI decision auditor exists at `src/llm/ai_decision_auditor.cpp`, with its
+  interface in `include/llm/ai_decision_auditor.h` and test source in
+  `tests/ai/test_ai_decision_auditor.cpp`. The implementation writes audit
+  records to RocksDB; the claimed `src/utils/ai_decision_auditing.cpp` path does
+  not exist. No 90-day/three-year retention policy or evidence that all AI
+  decisions pass through this auditor was found in these source files.
+- The compliance percentages and 92.3% weighted score below have no
+  reproducible control-level calculation in this report. They are retained only
+  as historical, unverified self-assessment values and must not be presented as
+  current compliance or certification results.
 
 ### Historical delta refresh notice (2026-11-09)
 
@@ -193,6 +229,11 @@ A reproducible, cross-axis quality audit run for duplicate code, performance, co
 
 ## Compliance Coverage Matrix
 
+> The percentages and checkmarks in this matrix are retained historical
+> self-assessments. Their control-level inputs and calculations were not
+> revalidated for this report update; they are not current compliance
+> measurements or independent certification results.
+
 | Standard | Coverage | Notes | Documentation |
 |----------|:--------:|-------|----------------|
 | **GDPR / DSGVO** | ✅ 98% | PII detection, field encryption, data lineage, right-to-erasure hooks | `docs/de/compliance/compliance_dpia.md` |
@@ -205,7 +246,7 @@ A reproducible, cross-axis quality audit run for duplicate code, performance, co
 | **OWASP ASVS** | ✅ 92% | Level 2-3 controls implemented (v4.0) | `docs/security/` |
 | **🆕 EU AI Act (2024/1689)** | 🟡 65% | Risk classification, model cards (Q3 2026), bias audits (Q4 2026) | `docs/compliance/EU_AI_ACT_COMPLIANCE.md` |
 
-**Overall Weighted Compliance Score:** 🟢 **92.3%**
+**Historical weighted self-assessment (unverified, not current):** 92.3%
 
 For EU AI Act details (NEW Aug 2026), see:
 - **Overview & Compliance Checklist:** `docs/compliance/EU_AI_ACT_COMPLIANCE.md`
@@ -218,14 +259,14 @@ For EU AI Act details (NEW Aug 2026), see:
 ## 🆕 EU AI Act Compliance Framework (August 2026)
 
 **Regulatory Deadline:** 2026-09-10 (transitional period expires)
-**Current Status:** 65% compliant (core framework in place, Model Cards due Q3 2026)
+**Historical self-assessment:** 65% (not source-verified or current; not a certification)
 
 ### Quick Facts
 
-- **Risk Classification:** 7 HIGH-RISK modules (LLM, Governance, Threat Detection, Ethics AI plugin), 11 LIMITED-RISK, 68 MINIMAL-RISK
-- **Transparency Requirements:** Audit logging ✅ enabled, model documentation 🟡 in progress, user disclosure templates 📋 Q3 2026
-- **Audit Trail:** `src/utils/ai_decision_auditing.cpp` logs all AI-driven decisions with 90-day retention (configurable to 3 years)
-- **Test Coverage:** LLM-focused tests (120s timeout) + Wave 6-9 integration tests (RCJ-01..08, SSS-01..08, FIR-01..08)
+- **Risk Classification:** Historical counts of 7 HIGH-RISK, 11 LIMITED-RISK and 68 MINIMAL-RISK modules; the classification and counts were not revalidated against current deployment/use contexts.
+- **Transparency Requirements:** Historical status only; audit logging, model documentation and user disclosure status were not revalidated for this report update.
+- **AI decision audit source:** `src/llm/ai_decision_auditor.cpp` persists `AIDecisionAudit` records to RocksDB; see the source reality check above. Retention duration and coverage of all AI-driven decisions are not established by this implementation.
+- **Test evidence:** Historical references to LLM-focused and Wave 6-9 tests; current build, registration and execution status was not revalidated here.
 
 ### Compliance Roadmap
 
@@ -241,7 +282,7 @@ For EU AI Act details (NEW Aug 2026), see:
 - **Comprehensive Assessment:** `docs/compliance/EU_AI_ACT_COMPLIANCE.md` — 9 sections covering KI components, gap analysis, implementation status
 - **Risk Assessment:** `docs/compliance/EU_AI_ACT_RISK_MAPPING.md` — Per-module risk classification with use-case aggregation
 - **Testing Evidence:** `docs/compliance/EU_AI_ACT_EVIDENCE_BUNDLE.md` — Wave 6-9 tests, sanitizers, pentest, audit trail evidence
-- **AI Decision Logging:** `src/utils/ai_decision_auditing.cpp` — Logs decisions with context, user, timestamp, model version
+- **AI Decision Logging:** `src/llm/ai_decision_auditor.cpp` and `include/llm/ai_decision_auditor.h` — RocksDB-backed decision records; retention policy and complete AI-path coverage are unverified.
 
 ---
 
@@ -375,7 +416,8 @@ For details see: [BSI_C5_2026_THEMISDB_AUDIT.md](BSI_C5_2026_THEMISDB_AUDIT.md)
 ## Automated ROADMAP Audit
 
 The acceleration module roadmap is subject to an automated consistency audit.
-See [ARCHITECTURE.md § Acceleration Module ROADMAP Audit](../ARCHITECTURE.md#acceleration-module-roadmap-audit) for usage.
+See the [audit script](../scripts/acceleration_roadmap_audit.py) for its scope
+and usage.
 
 Before using ROADMAP status as evidence, validate each relevant claim against source artifacts in `src/`, `tests/`, and benchmark/runbook evidence where applicable.
 
