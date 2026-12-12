@@ -3,7 +3,7 @@
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
 > Status: Active
-> Last Updated: 2026-11-30
+> Last Updated: 2026-12-12
 > AI_Used: true
 > AI_Models: unknown
 > AI_Contributor: GitHub Copilot
@@ -92,6 +92,92 @@ The class controls ordering, conflict resolution, and reader-facing trust level.
 5. Branch-link rule
    - Absolute source links in generated wiki content must target the triggering branch
      (for example `develop` vs `community`) instead of a hardcoded branch.
+
+## Automated Developer Documentation Refresh
+
+The source/evidence-driven developer-doc refresh is governed by the
+[Developer Documentation Refresh Contract](ai_context/developer_llm_wiki/DEVELOPER_DOC_REFRESH_CONTRACT.md)
+and [Developer Documentation Refresh runbook](docs/operations/DEVELOPER_DOC_REFRESH.md).
+It may refresh `ai_context/developer_llm_wiki/` as a derivative, reviewable
+developer summary. It may not redefine root governance, audit, module, release,
+security, or API authority.
+
+### Ownership and output
+
+- Checked-out `src/**` and public `include/**` are authoritative for bounded
+  implementation behavior.
+- CMake and statically mapped test/benchmark sources establish registration
+  only.
+- Retained test, benchmark, and coverage artifacts establish execution only
+  for the exact source SHA, branch, target, profile, platform, and workload
+  recorded in their provenance.
+- `audit/AUDIT.md`, `audit/README.md`, and approved `audit/source/**` remain
+  the audit SOT. `ai_context/` cannot become the audit baseline.
+- `SOURCE_MANIFEST.json` inventories paths and hashes; `WIKI_STATUS.json`
+  reports run freshness and delta. Neither proves implementation or execution.
+- Raw inputs may include `ai_working/**`, issues, and PRs, but these provide
+  history, intent, ownership, or review context only. Open work is not
+  completion and merged discussion is not a substitute for exact-revision
+  source or retained execution evidence.
+
+The shared evidence/drift bundle routes to three consumers:
+
+1. **Development status:** audit, governance/runbooks, developer diaries,
+   release-scoped changelog proposals, and idempotent issues/draft PRs.
+2. **Documentation:** Doxygen/API references, canonical docs, compendium
+   chapters, and the operational developer wiki.
+3. **Research outputs:** reproducible experiment records, active drafts, ADR
+   proposals, and implementation-influence maps.
+
+Automated target files are the owned files listed in the refresh contract for
+each route. Existing synchronization contracts take precedence: the developer
+diary, compendium, and research systems are not replaced by a parallel scanner.
+Canonical root and module documents may be proposed as an explicit
+contradiction fix only when the PR declares that authority and scope; they are
+never changed implicitly to make generated documentation agree.
+
+Research and downstream publication files never become implementation,
+release, or security SOT through generation. A generated issue, diary entry,
+changelog proposal, compendium chapter, or research draft cannot feed back as
+independent evidence for itself in the same refresh.
+
+### Baseline and delta
+
+The pipeline uses separate source, developer-doc, and execution-evidence
+baselines. A baseline advances only through a merged, reviewed PR. A generated
+report, newer timestamp, source presence, workflow wiring, or `force_refresh`
+does not advance a baseline.
+
+At minimum, each module record identifies source SHA, target branch, generator
+version, baseline fingerprint, documentation/source/evidence/contradiction
+deltas, retained-evidence locators, confidence, evidence limits, and pending
+human review.
+
+### Evidence dimensions
+
+Implementation, CMake registration, test/benchmark presence, execution,
+coverage, acceptance, and human sign-off are independent states. The pipeline
+must not collapse them into "complete", "tested", "secure", "production-ready",
+or "GA". A missing retained result is recorded as unavailable or stale, not as
+a pass or defect.
+
+### Contradictions and promotion
+
+- Resolve by SOT domain first, then by level and source class.
+- Source code wins only for implementation/API behavior; retained artifacts
+  win for bounded execution; root governance wins for release posture; audit SOT
+  wins for accepted audit status.
+- Report contradictions with both citations. Do not silently overwrite the
+  conflicting canonical source or choose a more positive claim.
+- If canonical ownership is unclear, retain the conflict and create a blocking
+  documentation issue.
+- Automated output is review-only until a human verifies its provenance and
+  evidence limits. The agent opens a draft PR; no workflow approves, merges,
+  certifies, releases, or updates a protected branch automatically.
+- Development-status, documentation, and research outputs keep distinct
+  acceptance: implementation/release review, documentation publication review,
+  and research/ADR review. One reviewer or PR must not claim authority outside
+  its assigned domain.
 
 ## Mandatory Sync Rules
 

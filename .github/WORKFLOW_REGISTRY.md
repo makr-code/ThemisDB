@@ -2,11 +2,9 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-12
+> Last Updated: 2026-11-30
 > Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
 > Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
-> Update Note: The patched llama.cpp submodule build is registered with its native training verification.
-> Update Note: Weekly source implementation audit collects exact-SHA evidence; tracker creation is delta-gated and Copilot assignment requires explicit manual opt-in.
 > Status: active
 > Total Workflows: 106 (verified 2026-11-30)
 > AI_Used: true
@@ -251,7 +249,6 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 |----------|---------|--------|
 | `build-mainline.yml` | Build: Mainline on `develop` pushes and schedule/manual dispatch (shared release-matrix provider plus reusable Linux/Windows CTest, benchmark, and macOS kqueue gates) | active |
 | `maintenance-ctest-evidence-monitor.yml` | Maintenance: inspect missing or expired Linux and Windows CTest evidence for the current `develop` commit | active |
-| `build-llama-submodule.yml` | Build: Patched llama.cpp submodule (pinned source and native LoRA training validation) | active |
 | `build-clang-fast.yml` | Build: Clang Fast (Quick clang-only validation) | active |
 | `build-benchmarks.yml` | Build: Benchmarks (Specialized benchmark matrix; manual runs are read-only) | active |
 | `build-sanitizer-nightly.yml` | Build: Sanitizer Nightly (scheduled/manual cache-free ASan+UBSan suite and TSan transaction/sharding/LLM; run evidence) | active |
@@ -339,10 +336,10 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `nightly-governance-audit.yml` | Nightly: Governance Audit Scope (Scheduled governance artifact and checklist audit) | governance |
 | `maintenance-housekeeping.yml` | Maintenance: Housekeeping (Repository cleanup and maintenance) | maintenance |
 | `maintenance-architecture-ci.yml` | Maintenance: Architecture CI (Read-only generation and validation; isolated PR publication) | docs |
+| `maintenance-source-audit.yml` | Maintenance: Source Implementation Audit (Source-delta-driven Copilot task and draft-PR handoff) | audit, docs |
 | `maintenance-workflow-guardrails-observe.yml` | Maintenance: Workflow Guardrails [Observe] (Workflow policy observability) | governance |
 | `nightly-governance-audit.yml` | Nightly: Governance Audit Scope (Scheduled governance artifact and checklist audit) | governance |
 | `maintenance-soll-ist-gap-issues.yml` | Maintenance: SOLL-IST Gap Issues (Roadmap vs. reality tracking) | governance |
-| `maintenance-source-audit.yml` | Maintenance: deterministic source implementation inventory and review-only tracker task | governance |
 | `maintenance-developer-diaries.yml` | Maintenance: Developer Diaries (Preview-first module diary, issue synchronization, review-only develop PR) | docs |
 | `maintenance-ai-working.yml` | Maintenance: AI Working Cleanup - LLM Wiki (AI context cleanup) | automation |
 | `nightly-governance-audit.yml` | Governance: Nightly Audit Scope (Nightly governance artifact and checklist audit) | governance |

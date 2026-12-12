@@ -1,164 +1,660 @@
+#!/usr/bin/env python3
 from __future__ import annotations
 
 import json
-import sys
+import subprocess
+import os
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO_ROOT / "tools" / "ci"))
-
-import source_implementation_audit as audit  # noqa: E402
+from tools.ci.source_implementation_audit import (
+    AuditError,
+    create_report,
+    function_body_analysis,
+    load_baseline,
+    redact_sensitive_paths,
+    render_issue_body,
+    render_markdown,
+    resolve_source_sha,
+    write_module_artifacts,
+    promote_candidate,
+    write_wiki_aggregate_artifacts,
+)
 
 
 class SourceImplementationAuditTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.temporary_directory = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary_directory.name)
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        (self.root / "src" / "alpha").mkdir(parents=True)
+        (self.root / "tests" / "alpha").mkdir(parents=True)
+        (self.root / "benchmarks" / "alpha").mkdir(parents=True)
+        (self.root / "src" / "alpha" / "alpha.cpp").write_text(
+            "#include <alpha.hpp>\n"
+            "void alpha() { /* TODO: production handling */ }\n"
+            "void empty_candidate() {\n  // intentionally blank candidate\n}\n",
+            encoding="utf-8",
+        )
+        (self.root / "include").mkdir()
+        (self.root / "include" / "alpha.hpp").write_text(
+            "#pragma once\n", encoding="utf-8"
+        )
+        (self.root / "CMakeLists.txt").write_text(
+            "add_library(alpha src/alpha/alpha.cpp)\n",
+            encoding="utf-8",
+        )
+        (self.root / "tests" / "alpha" / "CMakeLists.txt").write_text(
+            "add_executable(test_alpha test_alpha.cpp)\n",
+            encoding="utf-8",
+        )
+        (self.root / "tests" / "alpha" / "test_alpha.cpp").write_text(
+            "#include <gtest/gtest.h>\n",
+            encoding="utf-8",
+        )
+        (self.root / "benchmarks" / "alpha" / "bench_alpha.cpp").write_text(
+            "#include <benchmark/benchmark.h>\n",
+            encoding="utf-8",
+        )
 
     def tearDown(self) -> None:
-        self.temporary_directory.cleanup()
+        self.temp.cleanup()
 
-    def _repo(self) -> Path:
-        (self.root / "CMakeLists.txt").write_text(
-            "add_subdirectory(src/analytics)\n", encoding="utf-8"
+    def test_function_body_analysis_handles_qualifiers_and_ignores_literals(self) -> None:
+        content = (
+            "void empty() {}\n"
+            "void qualified() const {}\n"
+            "void noexcept_empty() noexcept {}\n"
+            "void nonempty() { return 1; }\n"
+            'const char* text = "{ not a function }";\n'
+            'const char* raw = R"tag({ also not a function })tag";\n'
+            'const char* escaped = "quote: \\" { still a string";\n'
         )
-        source = self.root / "src" / "analytics"
-        source.mkdir(parents=True)
-        (source / "pipeline.cpp").write_text(
-            "void Analytics::run() {}\n// TODO: verify edge behavior\nint value = 1;\n",
-            encoding="utf-8",
-        )
-        (source / "pipeline.hpp").write_text("#pragma once\nstruct Analytics {};\n", encoding="utf-8")
-        (source / "CMakeLists.txt").write_text(
-            "add_library(analytics pipeline.cpp)\n", encoding="utf-8"
-        )
-        tests = self.root / "tests" / "analytics"
-        tests.mkdir(parents=True)
-        (tests / "CMakeLists.txt").write_text(
-            "add_executable(test_analytics_pipeline pipeline_test.cpp)\n", encoding="utf-8"
-        )
-        (tests / "pipeline_test.cpp").write_text("int test_pipeline() { return 0; }\n", encoding="utf-8")
-        benchmarks = self.root / "benchmarks" / "analytics"
-        benchmarks.mkdir(parents=True)
-        (benchmarks / "CMakeLists.txt").write_text(
-            "add_executable(benchmark_analytics_pipeline pipeline_benchmark.cpp)\n", encoding="utf-8"
-        )
-        return self.root
 
-    def _manifest(self, root: Path | None = None, previous: dict | None = None) -> dict:
-        return audit.build_manifest(root or self._repo(), "a" * 40, "develop", previous)
-
-    def test_inventory_metrics_and_private_paths(self):
-        root = self._repo()
-        (root / "src" / "docs-only").mkdir()
-        private = root / "src" / "plugins" / "private"
-        private.mkdir(parents=True)
-        (private / "secret.cpp").write_text("void Secret::run() {}\n", encoding="utf-8")
-
-        module = self._manifest(root)["modules"]["analytics"]
-
-        self.assertEqual(module["source_file_count"], 2)
-        self.assertEqual(module["header_file_count"], 1)
-        self.assertEqual(module["translation_unit_count"], 1)
-        self.assertEqual(module["implementation_line_count"], 3)
-        self.assertTrue(all("private" not in item["path"] for item in module["source_files"]))
-        self.assertIn("docs-only", self._manifest(root)["modules"])
-        self.assertEqual(self._manifest(root)["modules"]["docs-only"]["implementation"]["state"], "not-found")
-
-    def test_marker_and_empty_body_locations_are_candidates(self):
-        module = self._manifest()["modules"]["analytics"]
+        candidates, substantive_lines = function_body_analysis(content, "alpha.cpp")
 
         self.assertEqual(
-            module["markers"],
-            [
-                {
-                    "marker": "TODO",
-                    "path": "src/analytics/pipeline.cpp",
-                    "line": 2,
-                    "text": "// TODO: verify edge behavior",
-                }
-            ],
+            [candidate["symbol"] for candidate in candidates],
+            ["empty", "qualified", "noexcept_empty"],
         )
-        self.assertEqual(module["empty_body_candidates"][0]["symbol"], "run")
-        self.assertEqual(module["empty_body_candidates"][0]["line"], 1)
-        self.assertEqual(module["empty_body_candidates"][0]["classification"], "candidate")
+        self.assertGreater(substantive_lines, 0)
 
-    def test_cmake_module_and_focused_test_mapping(self):
-        module = self._manifest()["modules"]["analytics"]
+    def test_report_contains_source_and_mapping_evidence(self) -> None:
+        report = create_report(self.root, "develop", "a" * 40)
+        module = report["modules"][0]
 
-        self.assertEqual(module["build_registration"]["state"], "source-present-unverified")
+        self.assertEqual(report["source_sha"], "a" * 40)
+        self.assertEqual(report["summary"]["module_count"], 1)
+        self.assertEqual(module["name"], "alpha")
+        self.assertEqual(module["implementation_state"], "candidate_partial")
+        self.assertEqual(module["registration_state"], "static_candidate")
+        self.assertEqual(
+            module["evidence_states"],
+            {
+                "source": "candidate_partial",
+                "registration": "static_candidate",
+                "execution": "unavailable",
+                "coverage": "unavailable",
+                "acceptance": "pending",
+                "human_signoff": "pending",
+                "execution_by_domain": {
+                    "tests": "unavailable",
+                    "benchmarks": "unavailable",
+                },
+            },
+        )
+        self.assertEqual(module["provenance"]["source_sha"], "a" * 40)
+        self.assertEqual(
+            module["baseline_delta_identity"]["delta_state"], "new"
+        )
+        self.assertEqual(module["confidence"]["overall"], "medium")
+        self.assertTrue(module["evidence_limits"])
+        self.assertEqual(report["summary"]["public_header_file_count"], 1)
         self.assertTrue(
-            any(entry["path"] == "CMakeLists.txt" for entry in module["build_registration"]["evidence"])
-        )
-        self.assertEqual(module["focused_tests"]["state"], "source-present-unverified")
-        self.assertEqual(module["focused_tests"]["evidence"][0]["path"], "tests/analytics/CMakeLists.txt")
-        self.assertEqual(module["benchmarks"]["state"], "source-present-unverified")
-
-    def test_private_plugin_paths_are_filtered_from_evidence(self):
-        root = self._repo()
-        source = root / "src" / "analytics" / "pipeline.cpp"
-        source.write_text(
-            source.read_text(encoding="utf-8") + "// TODO plugins/private/example\n",
-            encoding="utf-8",
-        )
-        cmake = root / "src" / "analytics" / "CMakeLists.txt"
-        cmake.write_text(
-            "add_library(analytics pipeline.cpp)\n"
-            "add_subdirectory(plugins/private/example)\n",
-            encoding="utf-8",
-        )
-
-        module = self._manifest(root)["modules"]["analytics"]
-
-        self.assertEqual([hit["line"] for hit in module["markers"]], [2])
-        self.assertTrue(
-            all(
-                "plugins/private" not in registration["lines"][0]["text"].lower()
-                for registration in module["build_registration"]["evidence"]
+            any(
+                record["path"] == "include/alpha.hpp"
+                for record in module["files"]
             )
         )
+        self.assertEqual(module["test_sources"]["count"], 1)
+        self.assertEqual(module["benchmark_sources"]["count"], 1)
+        self.assertEqual(module["marker_count"], 1)
+        self.assertEqual(module["markers"][0]["marker"], "TODO")
+        self.assertNotIn("text", module["markers"][0])
+        self.assertEqual(module["cmake_reference_candidate_count"], 1)
+        self.assertTrue(module["files"][0]["content_sha256"])
+        self.assertIn(
+            "empty_candidate",
+            [item["symbol"] for item in module["empty_body_candidates"]],
+        )
+        markdown = render_markdown(report)
+        self.assertIn("Human review state: `pending`", markdown)
+        self.assertIn("## Module Evidence Identity", markdown)
+        self.assertIn("## Evidence Limits", markdown)
+        self.assertEqual(module["provider_consumer_anchor_count"], 1)
+        self.assertEqual(
+            module["provider_consumer_anchors"][0]["provider"],
+            "include/alpha.hpp",
+        )
+        self.assertEqual(
+            module["test_sources"]["cmake_registration_candidates"],
+            ["tests/alpha/test_alpha.cpp"],
+        )
 
-    def test_registration_symlinks_are_not_read(self):
-        root = self._repo()
-        cmake = root / "cmake"
-        cmake.mkdir()
-        external = self.root / "external.cmake"
-        external.write_text("add_library(analytics external.cpp)\n", encoding="utf-8")
-        (cmake / "outside.cmake").symlink_to(external)
+    def test_same_source_has_no_material_delta_against_baseline(self) -> None:
+        baseline = create_report(self.root, "develop", "a" * 40)
+        report = create_report(self.root, "develop", "b" * 40, baseline)
 
-        evidence = self._manifest(root)["modules"]["analytics"]["build_registration"]["evidence"]
+        self.assertFalse(report["material_delta"])
+        self.assertEqual(report["delta"]["changed_file_count"], 0)
+        self.assertEqual(report["report_fingerprint"], baseline["report_fingerprint"])
 
-        self.assertNotIn("cmake/outside.cmake", [item["path"] for item in evidence])
+    def test_parallel_module_scan_preserves_serial_fingerprint(self) -> None:
+        serial = create_report(self.root, "develop", "a" * 40)
+        with patch.dict(os.environ, {"THEMIS_AUDIT_WORKERS": "2"}):
+            parallel = create_report(self.root, "develop", "a" * 40)
 
-    def test_manifest_and_markdown_are_deterministic(self):
-        root = self._repo()
-        first = self._manifest(root)
-        second = self._manifest(root)
+        self.assertEqual(
+            parallel["report_fingerprint"],
+            serial["report_fingerprint"],
+        )
+        self.assertEqual(parallel["modules"], serial["modules"])
 
-        self.assertEqual(json.dumps(first, sort_keys=True), json.dumps(second, sort_keys=True))
-        first_markdown = audit.render_markdown(first, "2026-12-12", root)
-        self.assertEqual(first_markdown, audit.render_markdown(second, "2026-12-12", root))
-        self.assertIn("[src/analytics/pipeline.cpp#L1](../../src/analytics/pipeline.cpp)", first_markdown)
+    def test_initial_scan_is_a_bootstrap_when_no_baseline_exists(self) -> None:
+        report = create_report(
+            self.root,
+            "develop",
+            "a" * 40,
+            baseline=None,
+        )
 
-    def test_delta_suppression_and_changed_source_detection(self):
-        root = self._repo()
-        baseline = self._manifest(root)
-        unchanged = self._manifest(root, baseline)
-        self.assertFalse(unchanged["delta"]["material_delta"])
+        self.assertTrue(report["material_delta"])
+        self.assertEqual(report["baseline_mode"], "bootstrap")
+        self.assertIn("sot_documents", report["delta"]["raw_domains_changed"])
+        self.assertGreaterEqual(report["delta"]["material_domain_count"], 1)
 
-        source = root / "src" / "analytics" / "pipeline.cpp"
-        source.write_text(source.read_text(encoding="utf-8") + "// changed\n", encoding="utf-8")
-        changed = self._manifest(root, baseline)
-        self.assertTrue(changed["delta"]["material_delta"])
-        self.assertEqual(changed["delta"]["changed_modules"], ["analytics"])
+    def test_content_change_is_detected_even_without_line_count_change(self) -> None:
+        baseline = create_report(self.root, "develop", "a" * 40)
+        source = self.root / "src" / "alpha" / "alpha.cpp"
+        source.write_text(
+            "#include <alpha.hpp>\nvoid alpha() { /* TODO: release handling */ }\n",
+            encoding="utf-8",
+        )
 
-    def test_malformed_sha_and_missing_source_fail_closed(self):
-        with self.assertRaisesRegex(audit.AuditError, "full checkout SHA"):
-            audit.build_manifest(self.root, "invalid", "develop")
+        report = create_report(self.root, "develop", "b" * 40, baseline)
 
-        root = self.root / "missing-src"
-        root.mkdir()
-        with self.assertRaisesRegex(audit.AuditError, "source root is missing"):
-            audit.build_manifest(root, "a" * 40, "develop")
+        self.assertTrue(report["material_delta"])
+        self.assertEqual(report["delta"]["changed_modules"], ["alpha"])
+        self.assertEqual(report["delta"]["changed_files"], ["src/alpha/alpha.cpp"])
+
+    def test_removed_source_module_is_a_source_delta(self) -> None:
+        baseline = create_report(self.root, "develop", "a" * 40)
+        source = self.root / "src" / "alpha" / "alpha.cpp"
+        source.unlink()
+        (self.root / "include" / "alpha.hpp").unlink()
+
+        report = create_report(self.root, "develop", "b" * 40, baseline)
+
+        self.assertTrue(report["material_delta"])
+        self.assertEqual(report["delta"]["removed_modules"], ["alpha"])
+        self.assertEqual(report["delta"]["drifted_module_count"], 1)
+
+    def test_execution_domain_delta_is_material(self) -> None:
+        baseline = create_report(self.root, "develop", "a" * 40)
+        evidence = json.loads(json.dumps(baseline["execution_evidence"]))
+        evidence["evidence"]["tests"]["state"] = "fail"
+        evidence["evidence"]["tests"]["semantic_fingerprint"] = "changed-test-state"
+
+        report = create_report(
+            self.root,
+            "develop",
+            "a" * 40,
+            baseline,
+            evidence,
+        )
+
+        self.assertTrue(report["material_delta"])
+        self.assertEqual(report["delta"]["execution_domains_changed"], ["tests"])
+        self.assertEqual(report["delta"]["material_domain_count"], 1)
+
+    def test_raw_input_and_downstream_topology_are_reported(self) -> None:
+        report = create_report(self.root, "develop", "a" * 40)
+
+        self.assertIn("ai_working", report["raw_inputs"])
+        self.assertEqual(
+            set(report["downstream_domains"]),
+            {"development_status", "documentation", "research"},
+        )
+        self.assertTrue(
+            report["downstream_domains"]["development_status"]["material"]
+        )
+        self.assertIn("Doxygen/public API comments",
+                      report["downstream_domains"]["documentation"]["targets"])
+
+    def test_roadmap_only_claim_does_not_create_implementation_state(self) -> None:
+        (self.root / "ROADMAP.md").write_text(
+            "# Roadmap\n- beta is planned and will be production ready\n",
+            encoding="utf-8",
+        )
+
+        report = create_report(self.root, "develop", "a" * 40)
+
+        self.assertNotIn("beta", report["temporal_transitions"]["modules"])
+        self.assertEqual(
+            report["temporal_transitions"]["modules"]["alpha"]["current_state"],
+            "planned",
+        )
+        self.assertFalse(
+            report["temporal_transitions"]["modules"]["alpha"]["released_documented"]
+        )
+        self.assertFalse(
+            report["temporal_transitions"]["modules"]["alpha"][
+                "readme_changelog_eligibility"
+            ]["readme_current_state"]
+        )
+        self.assertFalse(
+            report["temporal_transitions"]["modules"]["alpha"][
+                "readme_changelog_eligibility"
+            ]["changelog_released_state"]
+        )
+
+    def test_sensitive_paths_are_redacted_from_contradiction_claims(self) -> None:
+        (self.root / "ROADMAP.md").write_text(
+            "# Roadmap\n"
+            "- Alpha is planned in plugins/private/alpha-addon/ (Target: Q3).\n",
+            encoding="utf-8",
+        )
+
+        report = create_report(self.root, "develop", "a" * 40)
+        claims = [
+            item["claim"]
+            for item in report["contradiction_candidates"]
+            if item["path"] == "ROADMAP.md" and item["module"] == "alpha"
+        ]
+        markdown = render_markdown(report)
+
+        self.assertEqual(len(claims), 1)
+        self.assertIn("[sensitive path redacted]", claims[0])
+        self.assertNotIn("plugins/private", claims[0])
+        self.assertNotIn("plugins/private", markdown)
+        self.assertEqual(
+            redact_sensitive_paths("credential-store/secrets/token.txt"),
+            "[sensitive path redacted]",
+        )
+
+    def test_substantive_implementation_replaces_file_existence_classification(self) -> None:
+        (self.root / "src" / "alpha" / "alpha.cpp").write_text(
+            "#include <alpha.hpp>\n"
+            "int alpha() { return 1; }\n",
+            encoding="utf-8",
+        )
+
+        report = create_report(self.root, "develop", "a" * 40)
+        module = report["modules"][0]
+
+        self.assertEqual(module["implementation_state"], "implemented_in_source")
+        self.assertEqual(
+            report["temporal_transitions"]["modules"]["alpha"]["current_state"],
+            "implemented_in_source",
+        )
+
+    def test_header_only_module_delta_is_source_present_unverified(self) -> None:
+        baseline = create_report(self.root, "develop", "a" * 40)
+        (self.root / "include" / "headers_only").mkdir()
+        (self.root / "include" / "headers_only" / "contract.hpp").write_text(
+            "#pragma once\nstruct Contract {};\n",
+            encoding="utf-8",
+        )
+
+        report = create_report(self.root, "develop", "b" * 40, baseline)
+        module = next(item for item in report["modules"] if item["name"] == "headers_only")
+
+        self.assertIn("headers_only", report["delta"]["new_modules"])
+        self.assertEqual(
+            module["implementation_state"], "source_present_unverified"
+        )
+
+    def test_tracked_only_ai_working_inventory_ignores_untracked_and_submodule_files(
+        self,
+    ) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        ai_working = self.root / "ai_working"
+        ai_working.mkdir()
+        tracked = ai_working / "tracked.md"
+        tracked.write_text("tracked\n", encoding="utf-8")
+        subprocess.run(["git", "add", "ai_working/tracked.md"], cwd=self.root, check=True)
+        (ai_working / "untracked.md").write_text("untracked\n", encoding="utf-8")
+        subprocess.run(
+            [
+                "git",
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "160000",
+                "a" * 40,
+                "ai_working/submodule",
+            ],
+            cwd=self.root,
+            check=True,
+        )
+        submodule = ai_working / "submodule"
+        submodule.mkdir()
+        (submodule / "local.txt").write_text("local submodule file\n", encoding="utf-8")
+
+        report = create_report(self.root, "develop", "a" * 40)
+        paths = [
+            item["path"] for item in report["raw_inputs"]["ai_working"]["files"]
+        ]
+
+        self.assertEqual(paths, ["ai_working/tracked.md"])
+
+    def test_source_inventory_ignores_untracked_ignored_and_submodule_files(
+        self,
+    ) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        tracked_source = self.root / "src" / "alpha" / "alpha.cpp"
+        tracked_source.write_text(
+            '#include <alpha.hpp>\n#include <untracked.hpp>\n'
+            "int alpha() { return 1; }\n",
+            encoding="utf-8",
+        )
+        (self.root / ".gitignore").write_text(
+            "src/alpha/ignored.cpp\n", encoding="utf-8"
+        )
+        (self.root / "include" / "untracked.hpp").write_text(
+            "#pragma once\n", encoding="utf-8"
+        )
+        (self.root / "src" / "alpha" / "untracked.cpp").write_text(
+            "int untracked() { return 1; }\n", encoding="utf-8"
+        )
+        (self.root / "src" / "alpha" / "ignored.cpp").write_text(
+            "int ignored() { return 1; }\n", encoding="utf-8"
+        )
+        untracked_private = self.root / "src" / "private"
+        untracked_private.mkdir()
+        (untracked_private / "untracked.cpp").write_text(
+            "int private_code() { return 1; }\n", encoding="utf-8"
+        )
+        (self.root / "tests" / "alpha" / "untracked_test.cpp").write_text(
+            "TEST(Alpha, Untracked) {}\n", encoding="utf-8"
+        )
+        submodule = self.root / "src" / "alpha" / "submodule"
+        submodule.mkdir()
+        (submodule / "local.cpp").write_text(
+            "int local() { return 1; }\n", encoding="utf-8"
+        )
+        subprocess.run(
+            [
+                "git",
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                "160000",
+                "a" * 40,
+                "src/alpha/submodule",
+            ],
+            cwd=self.root,
+            check=True,
+        )
+        subprocess.run(
+            [
+                "git",
+                "add",
+                ".gitignore",
+                "CMakeLists.txt",
+                "include/alpha.hpp",
+                "src/alpha/alpha.cpp",
+                "tests/alpha/CMakeLists.txt",
+                "tests/alpha/test_alpha.cpp",
+            ],
+            cwd=self.root,
+            check=True,
+        )
+
+        report = create_report(self.root, "develop", "a" * 40)
+        module = report["modules"][0]
+        source_paths = [record["path"] for record in module["files"]]
+
+        self.assertEqual(
+            source_paths,
+            ["include/alpha.hpp", "src/alpha/alpha.cpp"],
+        )
+        self.assertEqual(module["test_sources"]["files"], ["tests/alpha/test_alpha.cpp"])
+        self.assertEqual(
+            [anchor["provider"] for anchor in module["provider_consumer_anchors"]],
+            ["include/alpha.hpp"],
+        )
+
+    def test_private_paths_fail_closed(self) -> None:
+        private_source = self.root / "src" / "private"
+        private_source.mkdir()
+        (private_source / "internal.cpp").write_text(
+            "int internal() { return 1; }\n", encoding="utf-8"
+        )
+
+        with self.assertRaisesRegex(AuditError, "sensitive path component"):
+            create_report(self.root, "develop", "a" * 40)
+
+    def test_credential_like_marker_text_fails_closed(self) -> None:
+        source = self.root / "src" / "alpha" / "alpha.cpp"
+        source.write_text(
+            "// TODO: api_key='dummy-secret-value-1234'\n"
+            "int alpha() { return 1; }\n",
+            encoding="utf-8",
+        )
+
+        with self.assertRaisesRegex(AuditError, "credential-like marker text"):
+            create_report(self.root, "develop", "a" * 40)
+
+    def test_claim_candidates_keep_readme_changelog_and_roadmap_scopes_separate(
+        self,
+    ) -> None:
+        (self.root / "README.md").write_text(
+            "# ThemisDB\nAlpha is available for production use.\n",
+            encoding="utf-8",
+        )
+        (self.root / "CHANGELOG.md").write_text(
+            "# Changelog\n- Added alpha in release 1.0.\n",
+            encoding="utf-8",
+        )
+        (self.root / "ROADMAP.md").write_text(
+            "# Roadmap\n- Alpha is planned for expansion.\n",
+            encoding="utf-8",
+        )
+
+        report = create_report(self.root, "develop", "a" * 40)
+        candidates = {
+            item["path"]: item for item in report["contradiction_candidates"]
+        }
+
+        self.assertEqual(
+            candidates["README.md"]["claim_scope"], "current_availability"
+        )
+        self.assertTrue(candidates["README.md"]["contradiction"])
+        self.assertEqual(
+            candidates["CHANGELOG.md"]["claim_scope"], "historical_release"
+        )
+        self.assertFalse(candidates["CHANGELOG.md"]["contradiction"])
+        self.assertEqual(
+            candidates["ROADMAP.md"]["claim_scope"], "planned_target"
+        )
+        self.assertEqual(
+            candidates["ROADMAP.md"]["candidate_classification"],
+            "planned_target_never_implementation",
+        )
+
+    def test_issue_body_has_fingerprint_and_feedback_guard(self) -> None:
+        report = create_report(self.root, "develop", "a" * 40)
+
+        body = render_issue_body(report, "https://example.test/run/1", "python scan")
+
+        self.assertIn(
+            f"<!-- agentic-developer-doc-refresh-run:{report['report_fingerprint']} -->",
+            body,
+        )
+        self.assertIn(
+            "<!-- agentic-developer-doc-refresh:weekly -->` in the PR body",
+            body,
+        )
+        self.assertIn("Empty function-body candidates", body)
+        self.assertIn("Retained Evidence and Suppression Reasons", body)
+        self.assertIn("Changed file paths:", body)
+        self.assertIn(".github/pull_request_template.md", body)
+        self.assertIn(".github/copilot/PR_AI_REPORT_TEMPLATE.md", body)
+
+    def test_module_artifacts_are_review_only_and_separate_from_execution(self) -> None:
+        report = create_report(self.root, "develop", "a" * 40)
+        output = self.root / "wiki-modules"
+
+        written = write_module_artifacts(report, output)
+
+        self.assertEqual(written, ["alpha"])
+        evidence = output / "alpha" / "module_evidence.json"
+        summary = output / "alpha" / "module_summary.md"
+        gaps = output / "alpha" / "module_gap_report.md"
+        doxygen = output / "alpha" / "doxygen_evidence.json"
+        self.assertTrue(evidence.is_file())
+        self.assertTrue(summary.is_file())
+        self.assertTrue(gaps.is_file())
+        self.assertTrue(doxygen.is_file())
+        evidence_json = json.loads(evidence.read_text(encoding="utf-8"))
+        self.assertEqual(
+            evidence_json["evidence_states"]["implementation"],
+            "candidate_partial",
+        )
+        self.assertEqual(
+            evidence_json["evidence_states"]["execution"],
+            "execution-unavailable",
+        )
+        self.assertEqual(evidence_json["human_review"]["state"], "pending")
+        self.assertIn("no release or execution claim", summary.read_text(encoding="utf-8"))
+
+    def test_wiki_aggregates_are_review_only(self) -> None:
+        report = create_report(self.root, "develop", "a" * 40)
+        modules = self.root / "wiki-modules"
+        aggregates = self.root / "wiki-aggregates"
+        write_module_artifacts(report, modules)
+
+        written = write_wiki_aggregate_artifacts(
+            report,
+            modules,
+            aggregates,
+        )
+
+        self.assertIn("SOURCE_MANIFEST.json", written)
+        self.assertIn("WIKI_STATUS.json", written)
+        self.assertIn("WIKI_DELTA_REPORT.md", written)
+        manifest = json.loads(
+            (aggregates / "SOURCE_MANIFEST.json").read_text(encoding="utf-8")
+        )
+        status = json.loads(
+            (aggregates / "WIKI_STATUS.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["source_sha"], "a" * 40)
+        self.assertEqual(status["human_review"], "pending")
+
+    def test_promotes_candidate_only_with_human_metadata(self) -> None:
+        candidate = self.root / "candidate.json"
+        canonical = self.root / "IMPLEMENTATION_AUDIT.json"
+        candidate.write_text(
+            json.dumps({
+                "schema_version": 3,
+                "baseline_mode": "bootstrap",
+                "source_sha": "a" * 40,
+                "target_branch": "develop",
+                "human_review": {"state": "pending", "reviewer": None},
+            }),
+            encoding="utf-8",
+        )
+
+        promoted = promote_candidate(
+            candidate,
+            canonical,
+            "maintainer",
+            "2026-12-12T11:00:00Z",
+            "makr-code/ThemisDB#123",
+        )
+
+        self.assertEqual(promoted["baseline_mode"], "approved")
+        self.assertEqual(promoted["human_review"]["reviewer"], "maintainer")
+        self.assertEqual(promoted["human_review"]["merged_pr"], "makr-code/ThemisDB#123")
+        self.assertEqual(
+            json.loads(canonical.read_text(encoding="utf-8"))["human_review"]["state"],
+            "approved",
+        )
+
+    def test_baseline_requires_human_approval_and_merged_pr(self) -> None:
+        baseline_path = self.root / "audit.json"
+        baseline = {
+            "schema_version": 3,
+            "source_sha": "a" * 40,
+            "target_branch": "develop",
+            "human_review": {"state": "pending", "reviewer": None},
+        }
+        baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
+
+        with self.assertRaisesRegex(AuditError, "human approval"):
+            load_baseline(baseline_path)
+
+        baseline["human_review"] = {
+            "state": "approved",
+            "reviewer": "maintainer",
+            "approved_at": "2026-12-12T09:00:00Z",
+            "merged_pr": "makr-code/ThemisDB#123",
+        }
+        baseline_path.write_text(json.dumps(baseline), encoding="utf-8")
+
+        self.assertEqual(load_baseline(baseline_path), baseline)
+
+    def test_source_sha_must_be_full_length(self) -> None:
+        with self.assertRaisesRegex(AuditError, "full 40-character SHA"):
+            resolve_source_sha(self.root, "abcdef0")
+
+    def test_supplied_source_sha_ignores_untracked_but_rejects_tracked_changes(
+        self,
+    ) -> None:
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "config", "user.email", "test@example.invalid"],
+            cwd=self.root,
+            check=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.name", "Test"],
+            cwd=self.root,
+            check=True,
+        )
+        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
+        subprocess.run(
+            ["git", "commit", "-q", "-m", "fixture"],
+            cwd=self.root,
+            check=True,
+        )
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=self.root,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
+        with self.assertRaisesRegex(AuditError, "does not equal checked-out HEAD"):
+            resolve_source_sha(self.root, "b" * 40)
+        (self.root / "src" / "alpha" / "dirty.cpp").write_text(
+            "int dirty() { return 1; }\n", encoding="utf-8"
+        )
+        self.assertEqual(resolve_source_sha(self.root, head), head)
+        tracked_source = self.root / "src" / "alpha" / "alpha.cpp"
+        tracked_source.write_text(
+            tracked_source.read_text(encoding="utf-8") + "\n// changed\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(
+            AuditError, "tracked relevant worktree is dirty"
+        ):
+            resolve_source_sha(self.root, head)
+
+
+if __name__ == "__main__":
+    unittest.main()
