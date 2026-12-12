@@ -1733,6 +1733,57 @@ TEST_F(SnapshotPinWriteFailureTest, LoadAdapterRegistersStoredGgufAndMarksLoaded
     EXPECT_TRUE(orchestrator.isLoaded("registered"));
 }
 
+TEST_F(SnapshotPinWriteFailureTest, ReplicatedAdapterReconcileDoesNotReloadIdenticalRuntimeArtifact) {
+    const auto root = uniqueTempDir("replicated_runtime_idempotence");
+    const auto gguf = root / "adapter.gguf";
+    {
+        std::ofstream out(gguf, std::ios::binary);
+        out.write("GGUF", 4);
+    }
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    config.training.base_model_gguf = "base.gguf";
+    LoRAOrchestrator orchestrator(config);
+    AdapterSignaturePolicy signature_policy;
+    signature_policy.require_signed_hot_load = false;
+    orchestrator.setAdapterSignaturePolicy(signature_policy);
+
+    themis::llm::MultiLoRAManager::Config manager_config;
+    manager_config.lora_base_dir = root.string();
+    auto manager =
+        std::make_shared<themis::llm::MultiLoRAManager>(manager_config);
+    orchestrator.setMultiLoRAManager(manager);
+
+    const auto gguf_sha256 = SafetensorsPackageValidator::sha256OfFile(
+        gguf.string());
+    const json manifest{
+        {"adapter_id", "replicated-adapter"},
+        {"base_model", {
+            {"name", "base"},
+            {"gguf_sha256", std::string(64, 'a')},
+        }},
+        {"artifacts", nlohmann::json::array({
+            {{"role", "serving"},
+             {"format", "gguf"},
+             {"sha256", gguf_sha256},
+             {"size", 4}},
+        })},
+    };
+
+    std::string error;
+    ASSERT_TRUE(orchestrator.registerReplicatedAdapter(
+        "replicated-adapter", 1, manifest, gguf.string(), error)) << error;
+    const auto initial_stats = manager->getStatistics();
+    ASSERT_TRUE(manager->getLoRAInfo("replicated-adapter").has_value());
+
+    ASSERT_TRUE(orchestrator.registerReplicatedAdapter(
+        "replicated-adapter", 1, manifest, gguf.string(), error)) << error;
+    const auto reconciled_stats = manager->getStatistics();
+    EXPECT_EQ(reconciled_stats.cache_misses, initial_stats.cache_misses);
+    EXPECT_TRUE(manager->getLoRAInfo("replicated-adapter").has_value());
+}
+
 TEST_F(SnapshotPinWriteFailureTest, UnloadAdapterClearsRuntimeAndRegistryState) {
     const auto root = uniqueTempDir("unload_registered");
     const auto gguf = root / "adapter.gguf";

@@ -667,6 +667,49 @@ TEST_F(ConfigSchemaValidatorTest, MainConfigJsonPassesOfficialSchema) {
                               << result.formatErrors();
 }
 
+TEST_F(ConfigSchemaValidatorTest, MainSchemaValidatesAgentSkillsHostBoundaries) {
+    const std::string schema_path =
+        "config/schema/themisdb.config.schema.json";
+    if (!std::filesystem::exists(schema_path)) {
+        GTEST_SKIP() << "themisdb.config.schema.json not copied into the build tree";
+    }
+
+    auto validate = [&](const std::string& config) {
+        const auto path = writeFile("agent-skills-config.json", config);
+        return ConfigSchemaValidator::validateWithSchemaFile(path, schema_path);
+    };
+
+    EXPECT_TRUE(validate(R"({
+        "llm": {
+            "agent_skills": {"enabled": false}
+        }
+    })").valid);
+    EXPECT_TRUE(validate(R"({
+        "llm": {
+            "agent_skills": {"enabled": true, "root": "C:/skills"},
+            "orchestrator": {
+                "enabled": true,
+                "mode_spec_path": "modes.yaml"
+            }
+        }
+    })").valid);
+    EXPECT_FALSE(validate(R"({
+        "llm": {
+            "agent_skills": {"enabled": true}
+        }
+    })").valid);
+    EXPECT_FALSE(validate(R"({
+        "llm": {
+            "orchestrator": {"enabled": "yes"}
+        }
+    })").valid);
+    EXPECT_FALSE(validate(R"({
+        "llm": {
+            "orchestrator": {"unexpected": true}
+        }
+    })").valid);
+}
+
 // ═══════════════════════════════════════════════════════════
 // validate – allOf
 // ═══════════════════════════════════════════════════════════

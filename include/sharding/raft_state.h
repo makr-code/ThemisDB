@@ -21,6 +21,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 #include "sharding/raft_log.h"
 #include "sharding/consensus_module.h"  // For VoteRequest/VoteResponse
@@ -105,6 +106,18 @@ public:
      */
     using CommittedEntriesCallback =
         std::function<bool(const RaftLog& log, std::string& error)>;
+    /**
+     * @brief Admission guard for operations that can mutate local Raft or applied state.
+     * @param operation Stable diagnostic operation name.
+     * @param error Receives an explicit diagnostic when admission is denied.
+     * @return True only when the operation may proceed.
+     * @note An empty callback preserves the standalone Raft behavior. A
+     *       configured callback must be thread-safe, bounded, and may be invoked
+     *       repeatedly as a caller crosses mutation boundaries. Exceptions and
+     *       false returns fail closed without persisting Raft state.
+     */
+    using OperationGuard =
+        std::function<bool(std::string_view operation, std::string& error)>;
 
     /**
      * @brief Construct a Raft state using a locally supplied initial voter list.
@@ -305,6 +318,14 @@ public:
     void setCommittedEntriesCallback(CommittedEntriesCallback callback);
 
     /**
+     * @brief Install the process-local guard for mutating Raft operations.
+     * @note The callback is copied and must not retain a raw owning manager
+     *       pointer. Configure it before startup, replay, or remote service
+     *       admission; replacing it does not roll back prior accepted mutations.
+     */
+    void setOperationGuard(OperationGuard guard);
+
+    /**
      * @brief Install a previously validated snapshot received from a Raft member.
      * @param leader_id Configured member that supplied the snapshot.
      * @param leader_term Current term asserted by that member.
@@ -430,6 +451,7 @@ public:
 private:
     friend class RaftConsensus;
 
+    bool admitOperation(std::string_view operation, std::string& error) const;
     bool hasLocalBlock() const;
     void latchLocalFailure();
     void becomeLeaderLocked();
@@ -461,6 +483,8 @@ private:
     std::string voted_for_;                     ///< Candidate ID voted for in current term.
     RaftLog log_;                               ///< Durable replicated log abstraction.
     CommittedEntriesCallback committed_entries_callback_; ///< Local committed-prefix application hook.
+    OperationGuard operation_guard_; ///< Optional mutation admission policy.
+    mutable std::mutex operation_guard_mutex_; ///< Protects operation guard replacement/copy.
     mutable std::mutex committed_apply_mutex_;  ///< Serializes follower AppendEntries through apply/ACK.
     bool apply_in_progress_{false};              ///< Protected by state_mutex_.
     bool local_failure_{false};                  ///< Instance-lifetime failure latch, protected by state_mutex_.

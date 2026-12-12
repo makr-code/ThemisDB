@@ -31,7 +31,7 @@ release status.
 |---|---|---|
 | Purpose | Product-side, source-backed knowledge for Domain and Personal Entities, including excerpts and synthesis drafts. | Repository-derived operational context for coding agents and contributors. |
 | Location | `include/excerpt/`, `src/excerpt/`, `tests/excerpt/`. | `ai_context/developer_llm_wiki/`, synchronized by `scripts/ai-dev-llm-wiki-sync.py`. |
-| Runtime role | A standalone `themis_excerpt` contract library plus bounded server persistence and dedicated `HttpServer` routes; production deployment and read-disclosure readiness remain unverified. | Documentation only; it is not a runtime data provider, entity store, or authorization source. |
+| Runtime role | A standalone `themis_excerpt` contract library plus bounded server persistence; `HttpServer` recognizes but currently rejects Excerpt routes with `503`. | Documentation only; it is not a runtime data provider, entity store, or authorization source. |
 | Authority | Module contracts define supported Excerpt data shapes and bounded checks. | Root/module source-of-truth documents outrank this generated/curated summary. |
 
 The pre-existing [`llm_wiki`](../../src/llm_wiki/README.md) module and related
@@ -52,7 +52,7 @@ the trusted host owns admission and per-operation authorization. The standalone
 `TransactionManager` for one-row base/profile aggregates, OCC logical
 revisions and durable idempotency outcomes. It uses
 `TenantEntityOperationService` exact grants and commit fences; dedicated
-`HttpServer` routes are attached, but production deployment and
+`HttpServer` routes are recognized but fail closed, and production deployment and
 source-rights/currentness remain unimplemented. Actual read-disclosure
 authorization also remains an open host responsibility.
 The ADR includes a source-backed operation crosswalk; no legacy method is
@@ -104,13 +104,13 @@ expected-logical-revision replace, create conflict, retry/replay and explicit
 no-commit/unknown outcomes are covered by a focused test source using a real
 RocksDB fixture; the focused Windows Debug CTest passed on 2026-12-11. Its host
 authorization uses exact derived tenant/collection grants and the existing
-credential, tenant-directory and policy commit fences. A dedicated
-`ExcerptEntityApiHandler` now registers create/read/replace/resolve routes under
-`/api/v1/excerpt/entities*` and is dispatched by `HttpServer`; direct HTTP
-handler tests pass. A live loopback `HttpServer` fixture also completed Excerpt
-Create and Read in a real listener process. This is route/listener evidence, not
-a complete network/TLS production profile or source/evidence authorization
-proof. The host must still authorize actual read disclosure.
+credential, tenant-directory and policy commit fences. The dedicated
+`ExcerptEntityApiHandler` implements trusted in-process operations.
+`HttpServer` recognizes create/read/replace/resolve routes but returns `503`
+before the handler to prevent unprotected network disclosure, including
+mutation outcome metadata. Earlier live loopback and TLS round trips predate
+this gate and do not describe current availability. The host must implement
+revocation-safe disclosure before enabling network ingress.
 The handler distinguishes missing/invalid credentials (`401`) from
 authenticated scope, tenant or repository-policy denial (`403`) and
 authentication-provider outage (`503`); denial responses do not disclose the
@@ -119,15 +119,20 @@ Request envelopes reject unknown fields and conflicting header/body
 idempotency keys; read bodies, query parameters, fragments, malformed
 percent-escapes and encoded path separators are rejected before repository
 access. Entity IDs are percent-decoded once.
-The test-certificate TLS loopback Create/Read probe is implemented with
-hostname verification and TLSv1.2 minimum, but has not been runtime-verified.
-It is registered in the API-integration CTest filter (`ctest -N -V` confirms
-registration), but registration is not runtime evidence. The sharding-enabled
-profile without content/LLM fails to link the API-integration target on
-unresolved `HttpServer` content symbols; enabling content/LLM exposes duplicate
-`llm_aql_handler.cpp` definitions across module libraries. These module-link
-failures were not changed here. This does not prove production PKI, certificate
-rotation, mTLS policy or deployed network configuration.
+Before the network gate, the test-certificate TLS loopback test used peer-chain
+and `localhost` hostname verification. On 2026-12-12,
+`ExcerptApiIntegrationTest.LiveTlsListenerRoundTripsExcerptMutationsAndResolution`
+passed directly in the isolated Windows Debug
+`windows-debug-hnsw-isolated` profile. It exercised create/replay,
+replace/replay, resolution of both operations and read of the replaced value.
+The enclosing `test_api_integration_server_FocusedTests` CTest initially failed
+because a separate transaction recovery test inspected the wrong storage key.
+After correcting the assertion to inspect the relational row and its value,
+four focused transaction/TLS cases passed directly and the enclosing CTest
+passed 1/1. Earlier build attempts reported profile-specific module-link
+failures; this profile linked and ran the test, but does not establish that
+other profiles' link configurations are fixed. This does not prove production
+PKI, certificate rotation, mTLS policy or deployed network configuration.
 Direct handler coverage also verifies that matching committed create/replace
 retries return HTTP 200 success responses marked `replayed: true`; a new create
 returns HTTP 201. This does not establish a broader live-network idempotency
@@ -140,9 +145,9 @@ revocation, production deployment/TLS runtime proof, source-rights enforcement
 and power-loss recovery remain absent.
 On 2026-12-12, the focused repository CTest passed 1/1 in an isolated Windows
 Debug modular build with gRPC, content and LLM modules disabled and Sharding
-enabled. This
-validates the repository/handler target only; the separate live TLS integration
-probe remains unexecuted.
+enabled. The separate live TLS integration test also passed directly in the
+`windows-debug-hnsw-isolated` profile; its enclosing API integration CTest
+passed after the transaction test correction described above.
 The rebuilt suite also registers a durable terminal-state replay case for
 committed, no-commit, unresolved/pending and corrupt `excerpt_operations`
 records. It verifies the public repository outcome classification rather than
@@ -213,7 +218,7 @@ component, which has no legacy Wiki JSON reader.
   persists a base/profile aggregate with `TransactionManager` OCC and durable
   idempotency outcomes through `TenantEntityOperationService` exact grants and
   commit fences. It is internal server code; `ExcerptEntityApiHandler` attaches
-  dedicated HTTP routes, while TLS runtime evidence, source-rights and evidence
+  dedicated HTTP routes; production TLS deployment, source-rights and evidence
   publication remain open. It does not provide source rights/currentness. The generic
   MCP service attachment remains test-fixture-only and is not Excerpt ingress.
 - **Importer boundary:** shared importer permission checks are optional and

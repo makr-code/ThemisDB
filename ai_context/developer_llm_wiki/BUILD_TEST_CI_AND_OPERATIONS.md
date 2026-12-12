@@ -915,7 +915,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/maintenance-source-audit.yml
 - Kategorie: build_test_ci
-- Hash: `359a029da40e2074`
+- Hash: `9b12915f03190f53`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-workflow-guardrails-observe.yml

@@ -152,10 +152,12 @@ CTest pass remains separate evidence.
    - Demonstrate quorum loss, leader fencing, learner catch-up, durable
      ownership, snapshot/recovery, and no write success on missing quorum.
 
-`docs/architecture/ADR-sharding-peer-identity-genesis.md` is
-PROPOSED/UNAPPROVED. Do not bind the resolver to the global server DB or claim
-ownership, coordinated snapshot, production-wiring, or RAID completion without
-the required reviewed design and evidence.
+`docs/architecture/ADR-sharding-peer-identity-genesis.md` was accepted as the
+architectural contract by `@makr-code` on 2026-12-12. Its identity, fencing and
+fail-closed boundaries are now approved for implementation. Do not bind the
+resolver to the global server DB or claim ownership, coordinated snapshot,
+production-wiring, or RAID completion before the implementation and evidence
+gates below are satisfied.
 
 ## Snapshot gate implementation slice
 
@@ -264,11 +266,11 @@ existing component calls:
 
 These call paths establish component-level persistence, not a transaction over
 DB/index contents, Raft anchor, decision state, and participant recovery state.
-The proposed peer-identity/genesis ADR explicitly leaves the snapshot format,
-capture boundary, activation protocol, anti-rollback witness, and repair
-procedure open and requires human review before implementation is treated as
-production-safe. Do not add a success-shaped installer or infer rollback
-safety from unchanged Raft metadata.
+The accepted peer-identity/genesis ADR intentionally leaves the concrete
+snapshot format, capture boundary, activation protocol, anti-rollback witness,
+and repair procedure as implementation gates requiring separate evidence and
+sign-off before production use. Do not add a success-shaped installer or infer
+rollback safety from unchanged Raft metadata.
 
 Implementation prerequisite: review and approve the activation contract,
 including the durable single-decision format, storage durability barriers,

@@ -32,6 +32,9 @@ CPP_NON_CODE_RE = re.compile(
 )
 CPP_STRUCTURAL_RE = re.compile(r"[{};]")
 NEWLINE_RE = re.compile(r"\n")
+FUNCTION_SIGNATURE_RE = re.compile(
+    r"(?P<symbol>(?:[A-Za-z_]\w*::)*~?[A-Za-z_]\w*)\s*\([^()]*\)\s*$"
+)
 MARKER_PREVIEW_LIMIT = 200
 ISSUE_MARKER = "<!-- agentic-developer-doc-refresh:weekly -->"
 PRIVATE_PATH_PARTS = {
@@ -44,6 +47,12 @@ PRIVATE_PATH_PARTS = {
     "secret",
     "secrets",
 }
+SENSITIVE_PATH_RE = re.compile(
+    r"(?<![A-Za-z0-9._-])(?:[A-Za-z0-9._-]+[\\/])*"
+    r"(?:private|personal|unpublished|confidential|credential|credentials|secret|secrets)"
+    r"(?:[\\/][A-Za-z0-9._*?{}-]+)+",
+    re.IGNORECASE,
+)
 SECRET_PATTERNS = (
     re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
@@ -176,6 +185,10 @@ def ensure_safe_path(path: str) -> None:
         raise AuditError(
             f"sensitive path component prevents audit publication: {path}"
         )
+
+
+def redact_sensitive_paths(text: str) -> str:
+    return SENSITIVE_PATH_RE.sub("[sensitive path redacted]", text)
 
 
 def contains_credential_like_text(text: str) -> bool:
@@ -379,9 +392,10 @@ def function_body_analysis(
                     if prefix and prefix[-1].isspace():
                         signature = prefix.rstrip()
                         break
-            match = re.search(
-                r"(?P<symbol>(?:[A-Za-z_]\w*::)*~?[A-Za-z_]\w*)\s*\([^()]*\)\s*$",
-                signature,
+            match = (
+                FUNCTION_SIGNATURE_RE.search(signature)
+                if signature.endswith(")")
+                else None
             )
             symbol = (
                 match.group("symbol")
@@ -443,7 +457,7 @@ def include_dependency_anchors(
     repo_root: Path,
     tracked_paths: set[str] | None = None,
 ) -> list[dict[str, Any]]:
-    source_path = repo_root / relative
+    source_relative = Path(relative)
     anchors: list[dict[str, Any]] = []
     include_pattern = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
     for line_number, line in enumerate(content.splitlines(), start=1):
@@ -454,18 +468,18 @@ def include_dependency_anchors(
         include_path = Path(include_name)
         if include_path.is_absolute() or ".." in include_path.parts:
             continue
-        candidates = (
-            source_path.parent / include_path,
-            repo_root / include_path,
-            repo_root / "include" / include_path,
-            repo_root / "src" / include_path,
-        )
         if tracked_paths is not None:
+            candidates = (
+                source_relative.parent / include_path,
+                include_path,
+                Path("include") / include_path,
+                Path("src") / include_path,
+            )
             provider_relative = next(
                 (
-                    candidate.relative_to(repo_root).as_posix()
+                    candidate.as_posix()
                     for candidate in candidates
-                    if candidate.relative_to(repo_root).as_posix() in tracked_paths
+                    if candidate.as_posix() in tracked_paths
                 ),
                 None,
             )
@@ -473,6 +487,13 @@ def include_dependency_anchors(
                 continue
             provider = repo_root / Path(provider_relative)
         else:
+            source_path = repo_root / source_relative
+            candidates = (
+                source_path.parent / include_path,
+                repo_root / include_path,
+                repo_root / "include" / include_path,
+                repo_root / "src" / include_path,
+            )
             provider = next(
                 (
                     path
@@ -1268,7 +1289,7 @@ def claim_contradiction_candidates(
                         "line": line_number,
                         "module": module,
                         "claim_scope": claim_scope,
-                        "claim": stripped[:500],
+                        "claim": redact_sensitive_paths(stripped[:500]),
                         "module_current_state": transition["current_state"],
                         "module_implementation_state": transition[
                             "implementation_state"
@@ -1989,6 +2010,330 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def write_module_artifacts(
+    report: dict[str, Any],
+    output_dir: Path,
+) -> list[str]:
+    evidence = report["execution_evidence"]["evidence"]
+    execution_state = evidence["tests"]["state"]
+    coverage_state = evidence["coverage"]["state"]
+    written: list[str] = []
+
+    for module in report["modules"]:
+        name = module["name"]
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+            continue
+        directory = output_dir / name
+        directory.mkdir(parents=True, exist_ok=True)
+
+        provenance = [
+            {
+                "path": record["path"],
+                "source_class": "primary",
+                "source_weight": 100,
+                "revision_or_run": report["source_sha"],
+                "locator": f"lines 1-{record['lines']}",
+            }
+            for record in module["files"][:500]
+        ]
+        module_evidence = {
+            "schema_version": 1,
+            "module": name,
+            "target_branch": report["target_branch"],
+            "source_sha": report["source_sha"],
+            "generated_at": report["generated_at"],
+            "generator": {
+                "name": "source-implementation-audit",
+                "version": report["scanner_version"],
+            },
+            "baseline": {
+                "source_audit_fingerprint": report["previous_report_fingerprint"],
+                "previous_source_sha": report.get("previous_source_sha"),
+            },
+            "delta": {
+                "source": [
+                    path
+                    for path in report["delta"]["changed_files"]
+                    if path.startswith(f"src/{name}/") or
+                       path.startswith(f"include/{name}/")
+                ],
+                "documentation": [],
+                "execution_evidence": report["delta"]["execution_domains_changed"],
+                "contradictions": [
+                    candidate
+                    for candidate in report["contradiction_candidates"]
+                    if candidate["module"] == name
+                ],
+            },
+            "provenance": provenance,
+            "evidence_states": {
+                "implementation": module["implementation_state"],
+                "registration": module["test_sources"]["registration_state"],
+                "execution": (
+                    "executed-pass"
+                    if execution_state == "pass"
+                    else "executed-fail"
+                    if execution_state == "fail"
+                    else "execution-unavailable"
+                ),
+                "coverage": (
+                    "coverage-measured"
+                    if coverage_state == "pass"
+                    else "coverage-unavailable"
+                ),
+            },
+            "confidence": {
+                "level": "medium",
+                "rationale": "Exact source inventory and static registration are available; retained execution remains separate.",
+                "scope": f"Source and registration evidence for module {name}",
+            },
+            "evidence_limits": [
+                "No claim is promoted by source presence or CMake registration.",
+                "Retained exact-SHA execution and coverage evidence are required for execution claims.",
+            ],
+            "contradictions": [
+                candidate
+                for candidate in report["contradiction_candidates"]
+                if candidate["module"] == name
+            ],
+            "human_review": {
+                "state": "pending",
+                "reviewer": None,
+            },
+        }
+        (directory / "module_evidence.json").write_text(
+            json.dumps(module_evidence, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+
+        summary = (
+            "---\n"
+            'Author: "ThemisDB Contributors"\n'
+            f'Created: "{datetime.now(timezone.utc).date().isoformat()}"\n'
+            f'Last Updated: "{datetime.now(timezone.utc).date().isoformat()}"\n'
+            'Status: "review"\n'
+            "AI_Used: true\n"
+            'AI_Models: "unknown"\n'
+            'AI_Contributor: "GitHub Copilot"\n'
+            "Human_Review: false\n"
+            'Human_Author: "ThemisDB Team"\n'
+            "---\n\n"
+            f"# Module Evidence: {name}\n\n"
+            f"- Implementation state: `{module_evidence['evidence_states']['implementation']}`\n"
+            f"- Registration state: `{module_evidence['evidence_states']['registration']}`\n"
+            f"- Execution state: `{module_evidence['evidence_states']['execution']}`\n"
+            f"- Coverage state: `{module_evidence['evidence_states']['coverage']}`\n"
+            "- Human review: `pending`\n\n"
+            "Source and static registration evidence only; no release or execution claim is promoted.\n"
+        )
+        (directory / "module_summary.md").write_text(summary, encoding="utf-8")
+
+        gap_lines = [
+            "---\n",
+            'Author: "ThemisDB Contributors"\n',
+            f'Created: "{datetime.now(timezone.utc).date().isoformat()}"\n',
+            f'Last Updated: "{datetime.now(timezone.utc).date().isoformat()}"\n',
+            'Status: "review"\n',
+            "AI_Used: true\n",
+            'AI_Models: "unknown"\n',
+            'AI_Contributor: "GitHub Copilot"\n',
+            "Human_Review: false\n",
+            'Human_Author: "ThemisDB Team"\n',
+            "---\n\n",
+            f"# Gap Report: {name}\n\n",
+        ]
+        gap_lines.append(
+            f"- Marker candidates: {module['marker_count']}\n"
+        )
+        gap_lines.append(
+            f"- Empty function-body candidates: {module['empty_body_candidate_count']}\n"
+        )
+        gap_lines.append(
+            f"- Provider/consumer include anchors: {module['provider_consumer_anchor_count']}\n"
+        )
+        if module["markers"]:
+            gap_lines.append("\n## Marker candidates\n")
+            gap_lines.extend(
+                f"- `{item['file']}:{item['line']}`: `{item['marker']}`\n"
+                for item in module["markers"][:200]
+            )
+        (directory / "module_gap_report.md").write_text(
+            "".join(gap_lines),
+            encoding="utf-8",
+        )
+
+        doxygen_evidence = {
+            "schema_version": 1,
+            "module": name,
+            "source_sha": report["source_sha"],
+            "target_branch": report["target_branch"],
+            "public_headers": [
+                record["path"]
+                for record in module["files"]
+                if record["kind"] == "header_or_template"
+            ],
+            "doxygen_result": "unavailable",
+            "human_review": "pending",
+        }
+        (directory / "doxygen_evidence.json").write_text(
+            json.dumps(doxygen_evidence, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+        written.append(name)
+
+    return sorted(written)
+
+
+def write_wiki_aggregate_artifacts(
+    report: dict[str, Any],
+    module_output_dir: Path,
+    aggregate_output_dir: Path,
+) -> list[str]:
+    aggregate_output_dir.mkdir(parents=True, exist_ok=True)
+    modules = sorted(
+        module_output_dir.iterdir(),
+        key=lambda path: path.name,
+    ) if module_output_dir.is_dir() else []
+    module_names = [path.name for path in modules if path.is_dir()]
+
+    def md_header(title: str) -> str:
+        return (
+            "---\n"
+            'Author: "ThemisDB Contributors"\n'
+            f'Created: "{datetime.now(timezone.utc).date().isoformat()}"\n'
+            f'Last Updated: "{datetime.now(timezone.utc).date().isoformat()}"\n'
+            'Status: "review"\n'
+            "AI_Used: true\n"
+            'AI_Models: "unknown"\n'
+            'AI_Contributor: "GitHub Copilot"\n'
+            "Human_Review: false\n"
+            'Human_Author: "ThemisDB Team"\n'
+            "---\n\n"
+            f"# {title}\n\n"
+        )
+
+    modules_api = md_header("Developer LLM Wiki - Modules and APIs")
+    modules_api += (
+        "This aggregate is derived from source-audit module evidence only.\n"
+        "It is not implementation or execution proof.\n\n"
+        "| Module | Implementation | Registration | Execution | Coverage | Evidence |\n"
+        "|---|---|---|---|---|---|\n"
+    )
+    module_records: list[dict[str, Any]] = []
+    for name in module_names:
+        evidence_path = module_output_dir / name / "module_evidence.json"
+        if evidence_path.is_file():
+            try:
+                evidence = json.loads(evidence_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            states = evidence.get("evidence_states", {})
+            module_records.append(evidence)
+            modules_api += (
+                f"| `{name}` | `{states.get('implementation', 'unknown')}` | "
+                f"`{states.get('registration', 'unknown')}` | "
+                f"`{states.get('execution', 'execution-unavailable')}` | "
+                f"`{states.get('coverage', 'coverage-unavailable')}` | "
+                f"`modules/{name}/module_evidence.json` |\n"
+            )
+    (aggregate_output_dir / "MODULES_AND_APIS.md").write_text(
+        modules_api,
+        encoding="utf-8",
+    )
+
+    build_ops = md_header("Developer LLM Wiki - Build, Test, CI and Operations")
+    build_ops += (
+        "Registration and execution are separate states. No CMake or test-source "
+        "mapping is converted into an execution pass.\n\n"
+    )
+    for evidence in module_records:
+        build_ops += (
+            f"- `{evidence['module']}`: implementation="
+            f"`{evidence['evidence_states']['implementation']}`, registration="
+            f"`{evidence['evidence_states']['registration']}`, execution="
+            f"`{evidence['evidence_states']['execution']}`\n"
+        )
+    (aggregate_output_dir / "BUILD_TEST_CI_AND_OPERATIONS.md").write_text(
+        build_ops,
+        encoding="utf-8",
+    )
+
+    index = md_header("Developer LLM Wiki - Source Audit Index")
+    index += (
+        "Generated module evidence and aggregate summaries are downstream review "
+        "artifacts; root governance and audit SOT remain authoritative.\n\n"
+    )
+    for evidence in module_records:
+        name = evidence["module"]
+        index += f"- [`{name}`](modules/{name}/module_summary.md)\n"
+    (aggregate_output_dir / "INDEX.md").write_text(index, encoding="utf-8")
+
+    source_manifest = {
+        "schema_version": 1,
+        "source_sha": report["source_sha"],
+        "target_branch": report["target_branch"],
+        "report_fingerprint": report["report_fingerprint"],
+        "human_review": "pending",
+        "modules": [
+            {
+                "module": evidence["module"],
+                "evidence_path": (
+                    f"ai_context/developer_llm_wiki/modules/"
+                    f"{evidence['module']}/module_evidence.json"
+                ),
+                "implementation": evidence["evidence_states"]["implementation"],
+                "registration": evidence["evidence_states"]["registration"],
+                "execution": evidence["evidence_states"]["execution"],
+                "coverage": evidence["evidence_states"]["coverage"],
+            }
+            for evidence in module_records
+        ],
+    }
+    (aggregate_output_dir / "SOURCE_MANIFEST.json").write_text(
+        json.dumps(source_manifest, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    wiki_status = {
+        "schema_version": 1,
+        "source_sha": report["source_sha"],
+        "target_branch": report["target_branch"],
+        "report_fingerprint": report["report_fingerprint"],
+        "baseline_mode": report["baseline_mode"],
+        "human_review": "pending",
+        "material_delta": report["material_delta"],
+        "generated_at": report["generated_at"],
+    }
+    (aggregate_output_dir / "WIKI_STATUS.json").write_text(
+        json.dumps(wiki_status, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+    delta_report = md_header("Developer LLM Wiki - Delta Report")
+    delta_report += (
+        f"- Source SHA: `{report['source_sha']}`\n"
+        f"- Report fingerprint: `{report['report_fingerprint']}`\n"
+        f"- Baseline mode: `{report['baseline_mode']}`\n"
+        f"- Material delta: `{str(report['material_delta']).lower()}`\n"
+        f"- Changed modules: {len(report['delta']['changed_modules'])}\n"
+        f"- Changed files: {len(report['delta']['changed_files'])}\n"
+        "- Human review: `pending`\n"
+    )
+    (aggregate_output_dir / "WIKI_DELTA_REPORT.md").write_text(
+        delta_report,
+        encoding="utf-8",
+    )
+
+    return [
+        "MODULES_AND_APIS.md",
+        "BUILD_TEST_CI_AND_OPERATIONS.md",
+        "INDEX.md",
+        "SOURCE_MANIFEST.json",
+        "WIKI_STATUS.json",
+        "WIKI_DELTA_REPORT.md",
+    ]
+
+
 def render_issue_body(report: dict[str, Any], run_url: str, reproduction: str) -> str:
     summary = report["summary"]
     changed_modules = report["delta"]["changed_modules"] + report["delta"]["removed_modules"]
@@ -2088,7 +2433,13 @@ not be converted into a positive documentation claim.
   a maintainer must record the approving reviewer, approval time, and merged
   PR reference before promoting it to the canonical
   `audit/source/IMPLEMENTATION_AUDIT.json`.
+- Manual promotion command (maintainer only):
+  `python3 tools/ci/source_implementation_audit.py --promote-candidate audit/source/IMPLEMENTATION_AUDIT_CANDIDATE.json --canonical-baseline audit/source/IMPLEMENTATION_AUDIT.json --approval-reviewer <maintainer> --approval-approved-at <ISO-8601> --approval-merged-pr <owner/repository#number>`
 - Update `audit/README.md` only to point to the latest snapshot.
+- Review generated per-module artifacts under
+  `ai_context/developer_llm_wiki/modules/<module>/`:
+  `module_summary.md`, `module_evidence.json`, `module_gap_report.md`, and
+  `doxygen_evidence.json`. No module artifact implies execution or acceptance.
 - Keep root `AUDIT.md` as a navigation pointer.
 - Distinguish source presence, CMake registration, test/benchmark presence,
   execution evidence, coverage, acceptance, and human sign-off.
@@ -2149,6 +2500,43 @@ behavior from a source gap.
 """
 
 
+def promote_candidate(
+    candidate_path: Path,
+    canonical_path: Path,
+    reviewer: str,
+    approved_at: str,
+    merged_pr: str,
+) -> dict[str, Any]:
+    try:
+        candidate = json.loads(candidate_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise AuditError(f"cannot read audit candidate: {candidate_path}: {exc}") from exc
+    if not isinstance(candidate, dict):
+        raise AuditError("audit candidate root must be an object")
+    if candidate.get("baseline_mode") != "bootstrap":
+        raise AuditError("candidate is not a bootstrap audit report")
+    if not reviewer.strip():
+        raise AuditError("human approval reviewer is required")
+    if not approved_at.strip():
+        raise AuditError("human approval timestamp is required")
+    if not re.fullmatch(r"[^/#\s]+/[^/#\s]+#\d+", merged_pr):
+        raise AuditError("merged PR must use owner/repository#number format")
+
+    candidate["baseline_mode"] = "approved"
+    candidate["human_review"] = {
+        "state": "approved",
+        "reviewer": reviewer,
+        "approved_at": approved_at,
+        "merged_pr": merged_pr,
+    }
+    canonical_path.parent.mkdir(parents=True, exist_ok=True)
+    canonical_path.write_text(
+        json.dumps(candidate, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return candidate
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, default=Path.cwd())
@@ -2156,11 +2544,26 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--source-sha")
     parser.add_argument("--baseline", type=Path)
     parser.add_argument("--execution-evidence", type=Path)
-    parser.add_argument("--output-json", type=Path, required=True)
-    parser.add_argument("--output-md", type=Path, required=True)
+    parser.add_argument("--output-json", type=Path)
+    parser.add_argument("--output-md", type=Path)
     parser.add_argument("--issue-body", type=Path)
     parser.add_argument("--run-url", default="local-run")
     parser.add_argument("--github-output", type=Path)
+    parser.add_argument(
+        "--module-output-dir",
+        type=Path,
+        help="Optional directory for reviewable per-module developer-wiki evidence.",
+    )
+    parser.add_argument(
+        "--wiki-aggregate-output-dir",
+        type=Path,
+        help="Optional directory for downstream developer-wiki aggregate artifacts.",
+    )
+    parser.add_argument("--promote-candidate", type=Path)
+    parser.add_argument("--canonical-baseline", type=Path)
+    parser.add_argument("--approval-reviewer")
+    parser.add_argument("--approval-approved-at")
+    parser.add_argument("--approval-merged-pr")
     return parser.parse_args(argv)
 
 
@@ -2168,6 +2571,27 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     repo_root = args.repo_root.resolve()
     try:
+        if args.promote_candidate:
+            if not args.canonical_baseline:
+                raise AuditError(
+                    "--canonical-baseline is required for candidate promotion"
+                )
+            promote_candidate(
+                args.promote_candidate,
+                args.canonical_baseline,
+                args.approval_reviewer or "",
+                args.approval_approved_at or "",
+                args.approval_merged_pr or "",
+            )
+            print(
+                f"Promoted approved audit candidate: "
+                f"{args.canonical_baseline}"
+            )
+            return 0
+        if not args.output_json or not args.output_md:
+            raise AuditError(
+                "--output-json and --output-md are required for source audit generation"
+            )
         source_sha = resolve_source_sha(repo_root, args.source_sha)
         baseline = load_baseline(args.baseline)
         execution = (
@@ -2189,6 +2613,22 @@ def main(argv: list[str] | None = None) -> int:
             encoding="utf-8",
         )
         args.output_md.write_text(render_markdown(report), encoding="utf-8")
+        if args.module_output_dir:
+            written_modules = write_module_artifacts(
+                report,
+                args.module_output_dir.resolve(),
+            )
+            if args.wiki_aggregate_output_dir:
+                write_wiki_aggregate_artifacts(
+                    report,
+                    args.module_output_dir.resolve(),
+                    args.wiki_aggregate_output_dir.resolve(),
+                )
+            if args.github_output:
+                with args.github_output.open("a", encoding="utf-8") as stream:
+                    stream.write(
+                        f"module_artifact_count={len(written_modules)}\n"
+                    )
         if args.issue_body:
             args.issue_body.parent.mkdir(parents=True, exist_ok=True)
             reproduction = (

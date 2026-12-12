@@ -782,6 +782,7 @@ http::response<http::string_body> VectorApiHandler::handleDeleteByFilter(
 
         size_t deleted = 0;
         if (body.contains("pks") && body["pks"].is_array()) {
+            std::vector<std::string> pks;
             for (const auto& v : body["pks"]) {
                 if (!v.is_string()) {
                   continue;
@@ -790,12 +791,37 @@ http::response<http::string_body> VectorApiHandler::handleDeleteByFilter(
                 if (!isValidVectorPk(pk)) {
                   continue;
                 }
-                auto st = write_index.removeByPk(pk);
-                if (st.ok) {
-                  ++deleted;
-                }
+                pks.push_back(pk);
+            }
+            auto st = write_index.removeBatch(pks);
+            if (st.ok) {
+                deleted = pks.size();
             }
             json resp = {{"deleted", deleted}, {"method", "pks"}};
+            span.setAttribute("deleted", static_cast<int64_t>(deleted));
+            span.setStatus(true);
+            return makeResponse(http::status::ok, resp.dump(), req);
+        }
+
+        if (body.contains("prefix") && body["prefix"].is_string()) {
+            const std::string prefix = body["prefix"].get<std::string>();
+            if (!isValidVectorPk(prefix)) {
+                return makeErrorResponse(http::status::bad_request,
+                    "Invalid deletion prefix", req);
+            }
+            std::vector<std::string> pks;
+            for (const auto& pk : write_index.listPrimaryKeys()) {
+                if (pk.starts_with(prefix)) {
+                    pks.push_back(pk);
+                }
+            }
+            auto st = write_index.removeBatch(pks);
+            if (!st.ok) {
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Prefix deletion failed: " + st.message, req);
+            }
+            deleted = pks.size();
+            json resp = {{"deleted", deleted}, {"method", "prefix"}};
             span.setAttribute("deleted", static_cast<int64_t>(deleted));
             span.setStatus(true);
             return makeResponse(http::status::ok, resp.dump(), req);

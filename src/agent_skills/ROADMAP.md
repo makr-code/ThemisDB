@@ -402,22 +402,41 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   trusted-root rule remains only as a source-admission invariant and can be
   replaced independently by a reviewed package-admission/identity policy under
   `SKILL-HOST-01`.
-- [?] **SKILL-HOST-01 — approve the complete production host contract.** Name
-  the owner and concrete serving component, registry-root source, refresh and
-  shutdown lifecycle, mode/tool policy, principal/tenant propagation, selected
-  name/root/path/bytes identity, and failure behavior. Acceptance requires a
-  host-level test proving that `load_skill` does not itself execute or publish
-  an operation and that every later authorized action is separately admitted.
-  `main_server` now synchronously refreshes an explicitly configured catalog
-  and validates the configured mode spec before listener readiness. It retains
-  a process-owned base orchestrator, registry and selection issuer, but exposes
-  no HTTP or network MCP skill endpoint. Trusted in-process selection creates
-  a separate selection-bound orchestrator and publishes it only after all
-  three read-only tools are registered; tool JSON cannot supply identity or
-  selection fields. A safe production transport that supplies authenticated
-  principal/tenant plus host-owned selection, separately authorized actions,
-  shutdown/drain evidence, focused build evidence, and human acceptance remain
-  open, so the complete gate is unapproved.
+- [~] **SKILL-HOST-01 — process host and authenticated HTTP transport implemented; production gates open.**
+  `AgentSkillsHostRuntime` in `src/llm/` is owned by `main_server`; it uses an
+  explicit configured root, synchronous startup refresh, validated mode spec,
+  required/optional readiness policy and a retained selection issuer. The
+  approved serving transport is `GET/POST /api/v1/agent/skills` in `HttpServer`,
+  attached before listener readiness and registered under the `llm` route
+  scope. It requires a verified principal and tenant, exact policy grants for
+  non-admin callers, and rejects a supplied tenant header that differs from
+  the authenticated tenant. GET returns metadata only. POST accepts exactly
+  `name`, `revision_sha256` and `prompt`, checks the pinned revision before
+  inference, creates a fresh per-request orchestrator, disables retrieval,
+  supplies selected instructions as untrusted guidance, and exposes only the
+  three read-only selection-bound tools with a 512-token maximum. Tool JSON
+  cannot supply caller identity or replace the selected package identity.
+  The modular LLM source inventory now includes `domain_follower.cpp`, fixing
+  the missing `DomainFollower` link definitions. The Windows Debug
+  `themis_server` target built successfully on 2026-12-12.
+  `test_route_authorization_ingress_server_FocusedTests` passed 1/1 and
+  exercises the actual loopback TCP listener for metadata-only listing,
+  missing authentication, missing exact policy grant, tenant mismatch, stale
+  revision rejection before inference, successful fake-provider inference,
+  and draining one in-flight inference before shutdown returns.
+  `test_agent_skills_host_bootstrap_LlmFocusedTests` also passed 1/1, covering
+  the host startup/runtime contract.
+  The endpoint is one-shot and is not a multi-step agent loop. It grants no
+  database, retrieval or effect operation. The launched
+  `agent_skills_server_process_e2e` passed 1/1, verifying authenticated
+  metadata-only listing, unauthenticated denial, tenant binding, and denial of
+  POST for a principal with only the list grant. The listener and process tests
+  passed together 2/2 on the final rerun. Broader drain-under-load evidence,
+  deployed-package coverage, delegated action authorization, the full product
+  and platform build matrix, and human acceptance remain open; do not mark the
+  production gate complete from these focused results.
+  The main configuration schema advertises `llm.orchestrator` at the `llm`
+  level and rejects invalid/unknown orchestrator fields.
 
 ## Known Issues & Limitations
 

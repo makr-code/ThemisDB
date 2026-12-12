@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 2
+- Changed: 1
 
 ## Added
 
@@ -33,5 +33,4 @@ Status: Active
 
 ## Changed
 
-- src/storage/API.md
-- src/storage/ROADMAP.md
+- ai_context/developer_llm_wiki/LLM_SKILLS.md

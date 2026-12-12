@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-13
-**Last Updated:** 2026-12-08
+**Last Updated:** 2026-12-12
 **Status:** active
 **Repository Metadata:** `VERSION=2.4.0-alpha`
 **Evidence Snapshot:** v2.4.0-rc1 GA-hardening trail on `develop` *(audit-evidence snapshot; distinct from current repo `VERSION=2.4.0-alpha`)*
@@ -18,7 +18,7 @@ Exact model backend not verifiable from final document text alone.
 -->
 
 > **CURRENT AUDIT (2026-12-08):** The commit-pinned delta, F-01–F-06 reconciliation, live CI/artifact observations and evidence limits are in [`DELTA_AUDIT_2026-12-08.md`](DELTA_AUDIT_2026-12-08.md), against the [2026-12-01 reference audit](IMPLEMENTATION_AUDIT_2026-12-01.md). The delta report supersedes current-status claims below. Historical percentages, maturity tables and gate PASS rows are snapshots only, not current measurements, certifications or release approvals.
-> **SOURCE INVENTORY CANDIDATE (2026-12-12):** [`source/IMPLEMENTATION_AUDIT_CANDIDATE.md`](source/IMPLEMENTATION_AUDIT_CANDIDATE.md) and [`source/IMPLEMENTATION_AUDIT_CANDIDATE.json`](source/IMPLEMENTATION_AUDIT_CANDIDATE.json) are bootstrap evidence pinned to `3b1baf9e334dd4e96824dae43344eb32e6cfa8f7` on `develop`. Execution evidence is unavailable, human review is pending, and neither candidate creates or promotes an approved canonical baseline.
+> **SOURCE INVENTORY CANDIDATE (2026-12-12):** [`source/IMPLEMENTATION_AUDIT_CANDIDATE.md`](source/IMPLEMENTATION_AUDIT_CANDIDATE.md) and [`source/IMPLEMENTATION_AUDIT_CANDIDATE.json`](source/IMPLEMENTATION_AUDIT_CANDIDATE.json) are bootstrap evidence pinned to `43747cbe4a44a3a347fb794ec90d9704244ed001` on `develop`. Latest test, benchmark, and coverage evidence is stale and claim-ineligible; issue/PR metadata is context only. Human review is pending, and neither candidate creates or promotes an approved canonical baseline.
 > **BASELINE SYNC (2026-09-30):** This undated canonical document was refreshed to align with `IMPLEMENTATION_AUDIT_2026-09-30.md` and the source-verified audit baseline of that date.
 > **ROADMAP Evidence Rule (2026-08-31):** ROADMAP checkbox states are planning/documentation signals only; audit or release evidence requires source-verified traces (code paths, tests, benchmarks, or runbooks).
 

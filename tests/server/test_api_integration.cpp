@@ -25,6 +25,7 @@
 #include <string_view>
 #include <cstdlib>
 #include <fstream>
+#include <latch>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -41,6 +42,7 @@
 
 #include "server/http_server.h"
 #include "server/entity_api_handler.h"
+#include "server/excerpt_entity_api_handler.h"
 #include "server/auth_middleware.h"
 #include "server/policy_engine.h"
 #include "analytics/model_artifact_store.h"
@@ -141,6 +143,12 @@ struct ExcerptHttpTestAccess {
         server.auth_ = std::make_shared<AuthMiddleware>();
         server.auth_->addToken(token);
         server.auth_->enableApiKeyAuth();
+    }
+    static void revokeToken(HttpServer& server, std::string_view token) {
+        server.auth_->removeToken(token);
+    }
+    static std::shared_ptr<AuthMiddleware> auth(HttpServer& server) {
+        return server.auth_;
     }
     static void setTls(HttpServer& server,
                        const std::filesystem::path& cert,
@@ -619,7 +627,133 @@ protected:
         policy.subjects = {"excerpt-http-user"};
         policy.actions = {"read", "write"};
         policy.resources = {*resource};
-        server_->getPolicyEngine()->setPolicies({policy});
+        excerpt_policy_ = std::move(policy);
+        server_->getPolicyEngine()->setPolicies({excerpt_policy_});
+    }
+
+    virtual bool useTls() const { return true; }
+
+    http::response<http::string_body> sendExcerptRequest(
+        http::request<http::string_body> request) {
+        net::io_context ioc;
+        tcp::resolver resolver(ioc);
+        const auto endpoints = resolver.resolve(
+            kHost, std::to_string(serverPort()));
+        request.set(http::field::host, kHost);
+        request.set(http::field::authorization,
+                    "Bearer excerpt-http-live-token");
+        request.set("X-Tenant-ID", tenant_id_);
+        request.set(http::field::content_type, "application/json");
+        request.set(http::field::connection, "close");
+        request.prepare_payload();
+        const auto exchange = [&](auto& stream) {
+            http::write(stream, request);
+            beast::flat_buffer buffer;
+            http::response<http::string_body> response;
+            http::read(stream, buffer, response);
+            return response;
+        };
+        if (useTls()) {
+            boost::asio::ssl::context ssl(
+                boost::asio::ssl::context::tls_client);
+            ssl.load_verify_file(tls_cert_.string());
+            ssl.set_verify_mode(boost::asio::ssl::verify_peer);
+            ssl.set_verify_callback(
+                boost::asio::ssl::host_name_verification("localhost"));
+            boost::asio::ssl::stream<beast::tcp_stream> stream(ioc, ssl);
+            net::connect(stream.next_layer().socket(), endpoints);
+            stream.handshake(boost::asio::ssl::stream_base::client);
+            return exchange(stream);
+        }
+        beast::tcp_stream stream(ioc);
+        stream.connect(endpoints);
+        return exchange(stream);
+    }
+
+    void expectExcerptNetworkIngressClosed() {
+        const nlohmann::json document = {
+            {"base", {
+                {"schema_version", 1},
+                {"knowledge_entity_id", "http-live-entity"},
+                {"knowledge_entity_kind", "domain"},
+                {"tenant_id", tenant_id_},
+                {"workspace_id", "workspace-1"},
+                {"owner_ref", "owner-secret"},
+                {"policy_ref", "policy-1"},
+                {"revision", 1},
+                {"state", "active"},
+                {"created_at_ms", 100},
+                {"updated_at_ms", 100}
+            }},
+            {"domain_profile", {
+                {"schema_version", 1},
+                {"knowledge_entity_ref", {
+                    {"tenant_id", tenant_id_},
+                    {"knowledge_entity_id", "http-live-entity"}
+                }},
+                {"profile_revision", 1},
+                {"domain_ref", "domain-1"},
+                {"scope", "Network disclosure gate"}
+            }}
+        };
+        http::request<http::string_body> create{
+            http::verb::post, "/api/v1/excerpt/entities", 11};
+        create.body() = nlohmann::json{
+            {"idempotency_key", "blocked-create"},
+            {"document", document}
+        }.dump();
+        const auto assert_closed = [this](const auto& request) {
+            const auto response = sendExcerptRequest(request);
+            EXPECT_EQ(response.result(), http::status::service_unavailable)
+                << response.body();
+            EXPECT_NE(response.body().find("Excerpt network ingress is disabled"),
+                      std::string::npos);
+            EXPECT_EQ(response.body().find("owner-secret"), std::string::npos);
+            EXPECT_EQ(response.body().find("replayed"), std::string::npos);
+            EXPECT_EQ(response.body().find("outcome"), std::string::npos);
+        };
+        assert_closed(create);
+
+        themis::server::ExcerptEntityApiHandler handler(
+            tx_manager_, themis::server::ExcerptHttpTestAccess::auth(*server_),
+            server_->getPolicyEngine(), &themis::TenantManager::instance());
+        create.set(http::field::authorization,
+                   "Bearer excerpt-http-live-token");
+        create.set("X-Tenant-ID", tenant_id_);
+        ASSERT_EQ(handler.handle(create).result(), http::status::created);
+
+        http::request<http::string_body> read{
+            http::verb::get, "/api/v1/excerpt/entities/http-live-entity", 11};
+        http::request<http::string_body> replace{
+            http::verb::put, "/api/v1/excerpt/entities/http-live-entity", 11};
+        auto replacement = document;
+        replacement["base"]["owner_ref"] = "unexpected-owner";
+        replacement["base"]["revision"] = 2;
+        replacement["base"]["updated_at_ms"] = 101;
+        replace.body() = nlohmann::json{
+            {"idempotency_key", "blocked-replace"},
+            {"expected_base_revision", 1},
+            {"expected_profile_revision", 1},
+            {"document", replacement}
+        }.dump();
+        http::request<http::string_body> resolve{
+            http::verb::post, "/api/v1/excerpt/entities/resolve", 11};
+        resolve.body() = nlohmann::json{
+            {"operation", "create"},
+            {"entity_id", "http-live-entity"},
+            {"idempotency_key", "blocked-create"}
+        }.dump();
+        assert_closed(create);
+        assert_closed(read);
+        assert_closed(replace);
+        assert_closed(resolve);
+        read.set(http::field::authorization,
+                 "Bearer excerpt-http-live-token");
+        read.set("X-Tenant-ID", tenant_id_);
+        const auto stored = handler.handle(read);
+        ASSERT_EQ(stored.result(), http::status::ok);
+        EXPECT_EQ(nlohmann::json::parse(stored.body()).at("base").at("owner_ref"),
+                  "owner-secret");
     }
 
     void TearDown() override {
@@ -632,9 +766,96 @@ protected:
     }
 
     bool tenant_created_ = false;
+    themis::PolicyEngine::Policy excerpt_policy_;
 };
 
-TEST_F(ExcerptApiIntegrationTest, LiveTlsListenerRoundTripsExcerptMutationsAndResolution) {
+class PlainExcerptApiIntegrationTest : public ExcerptApiIntegrationTest {
+protected:
+    bool useTls() const override { return false; }
+    void configureServerConfig(
+        themis::server::HttpServer::Config& config) override {
+        config.enable_tls = false;
+    }
+};
+
+TEST_F(ExcerptApiIntegrationTest, TlsIngressFailsClosedBeforeRepositoryAccess) {
+    expectExcerptNetworkIngressClosed();
+}
+
+TEST_F(PlainExcerptApiIntegrationTest, HttpIngressFailsClosedBeforeRepositoryAccess) {
+    expectExcerptNetworkIngressClosed();
+}
+
+TEST_F(ExcerptApiIntegrationTest, ConcurrentTlsRequestsFailClosed) {
+    constexpr std::size_t client_count = 8;
+    std::latch ready(client_count);
+    std::latch start(1);
+    std::vector<std::thread> clients;
+    std::vector<std::string> errors(client_count);
+    std::vector<unsigned> statuses(client_count, 0);
+    std::vector<std::string> bodies(client_count);
+    clients.reserve(client_count);
+
+    for (std::size_t i = 0; i < client_count; ++i) {
+        clients.emplace_back([&, i] {
+            bool announced = false;
+            try {
+                net::io_context ioc;
+                tcp::resolver resolver(ioc);
+                boost::asio::ssl::context ssl(
+                    boost::asio::ssl::context::tls_client);
+                ssl.load_verify_file(tls_cert_.string());
+                ssl.set_verify_mode(boost::asio::ssl::verify_peer);
+                ssl.set_verify_callback(
+                    boost::asio::ssl::host_name_verification("localhost"));
+                boost::asio::ssl::stream<beast::tcp_stream> stream(ioc, ssl);
+                const auto endpoints = resolver.resolve(
+                    kHost, std::to_string(serverPort()));
+                net::connect(stream.next_layer().socket(), endpoints);
+                stream.handshake(boost::asio::ssl::stream_base::client);
+                ready.count_down();
+                announced = true;
+                start.wait();
+
+                http::request<http::string_body> request{
+                    http::verb::post, "/api/v1/excerpt/entities", 11};
+                request.set(http::field::host, kHost);
+                request.set(http::field::authorization,
+                            "Bearer excerpt-http-live-token");
+                request.set("X-Tenant-ID", tenant_id_);
+                request.set(http::field::content_type, "application/json");
+                request.set(http::field::connection, "close");
+                request.body() = "{";
+                request.prepare_payload();
+                http::write(stream, request);
+                beast::flat_buffer buffer;
+                http::response<http::string_body> response;
+                http::read(stream, buffer, response);
+                statuses[i] = response.result_int();
+                bodies[i] = response.body();
+            } catch (const std::exception& e) {
+                if (!announced) {
+                    ready.count_down();
+                }
+                errors[i] = e.what();
+            }
+        });
+    }
+
+    ready.wait();
+    start.count_down();
+    for (auto& client : clients) {
+        client.join();
+    }
+    for (std::size_t i = 0; i < client_count; ++i) {
+        EXPECT_TRUE(errors[i].empty()) << "client " << i << ": " << errors[i];
+        EXPECT_EQ(statuses[i], 503u) << "client " << i << ": " << bodies[i];
+        EXPECT_NE(bodies[i].find("Excerpt network ingress is disabled"), std::string::npos)
+            << "client " << i << ": " << bodies[i];
+    }
+}
+
+TEST_F(ExcerptApiIntegrationTest, TrustedHandlerRoundTripsExcerptMutationsAndResolution) {
     const nlohmann::json document = {
         {"base", {
             {"schema_version", 1},
@@ -661,46 +882,47 @@ TEST_F(ExcerptApiIntegrationTest, LiveTlsListenerRoundTripsExcerptMutationsAndRe
         }}
     };
 
-    const auto sendHttps = [this](
+    themis::server::ExcerptEntityApiHandler handler(
+        tx_manager_,
+        themis::server::ExcerptHttpTestAccess::auth(*server_),
+        server_->getPolicyEngine(),
+        &themis::TenantManager::instance());
+    const auto sendRequest = [this, &handler](
         http::request<http::string_body> request) {
-        net::io_context ioc;
-        tcp::resolver resolver(ioc);
-        boost::asio::ssl::context ssl(
-            boost::asio::ssl::context::tls_client);
-        ssl.load_verify_file(tls_cert_.string());
-        ssl.set_verify_mode(boost::asio::ssl::verify_peer);
-        ssl.set_verify_callback(
-            boost::asio::ssl::host_name_verification("localhost"));
-        boost::asio::ssl::stream<beast::tcp_stream> stream(ioc, ssl);
-        const auto endpoints = resolver.resolve(
-            kHost, std::to_string(serverPort()));
-        net::connect(stream.next_layer().socket(), endpoints);
-        stream.handshake(boost::asio::ssl::stream_base::client);
-
         request.set(http::field::host, kHost);
-        request.set(http::field::authorization,
-                    "Bearer excerpt-http-live-token");
-        request.set("X-Tenant-ID", tenant_id_);
+        if (request.count(http::field::authorization) == 0) {
+            request.set(http::field::authorization,
+                        "Bearer excerpt-http-live-token");
+        }
+        if (request.count("X-Tenant-ID") == 0) {
+            request.set("X-Tenant-ID", tenant_id_);
+        }
         request.set(http::field::content_type, "application/json");
         request.set(http::field::connection, "close");
         request.prepare_payload();
-        http::write(stream, request);
-        beast::flat_buffer buffer;
-        http::response<http::string_body> response;
-        http::read(stream, buffer, response);
-        return response;
+        return handler.handle(request);
     };
 
     http::request<http::string_body> create{
         http::verb::post, "/api/v1/excerpt/entities", 11};
+    auto duplicate_document = document.dump();
+    const auto tenant_field = duplicate_document.find("\"tenant_id\":");
+    ASSERT_NE(tenant_field, std::string::npos);
+    duplicate_document.insert(
+        tenant_field, "\"tenant_id\":\"" + tenant_id_ + "\",");
+    create.body() =
+        "{\"idempotency_key\":\"http-live-create\",\"document\":" +
+        duplicate_document + "}";
+    EXPECT_EQ(sendRequest(create).result(), http::status::bad_request);
+
     create.body() = nlohmann::json{
         {"idempotency_key", "http-live-create"},
         {"document", document}
     }.dump();
-    const auto created = sendHttps(create);
+    const auto created = sendRequest(create);
     EXPECT_EQ(created.result(), http::status::created);
 
-    const auto create_replay = sendHttps(create);
+    const auto create_replay = sendRequest(create);
     EXPECT_EQ(create_replay.result(), http::status::ok);
     EXPECT_TRUE(
         nlohmann::json::parse(create_replay.body()).at("replayed").get<bool>());
@@ -719,12 +941,12 @@ TEST_F(ExcerptApiIntegrationTest, LiveTlsListenerRoundTripsExcerptMutationsAndRe
         {"expected_profile_revision", std::uint64_t{1}},
         {"document", replacement}
     }.dump();
-    const auto replaced = sendHttps(replace);
+    const auto replaced = sendRequest(replace);
     ASSERT_EQ(replaced.result(), http::status::ok);
     EXPECT_FALSE(
         nlohmann::json::parse(replaced.body()).at("replayed").get<bool>());
 
-    const auto replace_replay = sendHttps(replace);
+    const auto replace_replay = sendRequest(replace);
     EXPECT_EQ(replace_replay.result(), http::status::ok);
     EXPECT_TRUE(
         nlohmann::json::parse(replace_replay.body()).at("replayed").get<bool>());
@@ -739,7 +961,7 @@ TEST_F(ExcerptApiIntegrationTest, LiveTlsListenerRoundTripsExcerptMutationsAndRe
             {"entity_id", "http-live-entity"},
             {"idempotency_key", operation_and_key.second}
         }.dump();
-        const auto resolution = sendHttps(resolve);
+        const auto resolution = sendRequest(resolve);
         ASSERT_EQ(resolution.result(), http::status::ok);
         EXPECT_EQ(
             nlohmann::json::parse(resolution.body()).at("outcome"),
@@ -750,10 +972,51 @@ TEST_F(ExcerptApiIntegrationTest, LiveTlsListenerRoundTripsExcerptMutationsAndRe
         http::verb::get,
         "/api/v1/excerpt/entities/http-live-entity",
         11};
-    const auto read_response = sendHttps(read_req);
+    const auto read_response = sendRequest(read_req);
     EXPECT_EQ(read_response.result(), http::status::ok);
     const auto read_document = nlohmann::json::parse(read_response.body());
     EXPECT_EQ(read_document.at("base").at("owner_ref"), "owner-live-replaced");
+
+    auto ambiguous_read = read_req;
+    ambiguous_read.insert("X-Tenant-ID", tenant_id_);
+    ambiguous_read.insert("x-tenant-id", tenant_id_ + "-other");
+    EXPECT_EQ(sendRequest(ambiguous_read).result(), http::status::bad_request);
+
+    http::request<http::string_body> resolve{
+        http::verb::post, "/api/v1/excerpt/entities/resolve", 11};
+    resolve.body() = nlohmann::json{
+        {"operation", "create"},
+        {"entity_id", "http-live-entity"},
+        {"idempotency_key", "http-live-create"}
+    }.dump();
+    const auto expect_denied = [&](http::status expected) {
+        for (const auto& request : {read_req, resolve}) {
+            const auto response = sendRequest(request);
+            EXPECT_EQ(response.result(), expected) << response.body();
+            EXPECT_EQ(response.body().find("owner-live-replaced"),
+                      std::string::npos);
+            EXPECT_EQ(response.body().find("\"outcome\""),
+                      std::string::npos);
+        }
+    };
+
+    server_->getPolicyEngine()->setPolicies({});
+    expect_denied(http::status::forbidden);
+    server_->getPolicyEngine()->setPolicies({excerpt_policy_});
+    ASSERT_EQ(sendRequest(read_req).result(), http::status::ok);
+    ASSERT_EQ(sendRequest(resolve).result(), http::status::ok);
+
+    ASSERT_TRUE(themis::TenantManager::instance().setTenantEnabled(
+        tenant_id_, false));
+    expect_denied(http::status::forbidden);
+    ASSERT_TRUE(themis::TenantManager::instance().setTenantEnabled(
+        tenant_id_, true));
+    ASSERT_EQ(sendRequest(read_req).result(), http::status::ok);
+    ASSERT_EQ(sendRequest(resolve).result(), http::status::ok);
+
+    themis::server::ExcerptHttpTestAccess::revokeToken(
+        *server_, "excerpt-http-live-token");
+    expect_denied(http::status::unauthorized);
 }
 
 class IsolatedTransactionApiIntegrationTest : public ApiIntegrationTest {
@@ -2565,7 +2828,11 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
               std::stoull(txn_id.get<std::string>()))
         : txn_id.get<themis::TransactionManager::TransactionId>();
 
-    EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
+    const auto transaction = tx_manager_->getTransaction(numeric_txn_id);
+    ASSERT_NE(transaction, nullptr);
+    ASSERT_TRUE(transaction->readEntityJson("users", "network-rollback").has_value());
+    EXPECT_FALSE(storage_->get(themis::KeySchema::makeRelationalKey(
+        "users", "network-rollback")).has_value());
 
     const auto unknown_rollback = post(
         "/transaction/rollback", json{{"transaction_id", numeric_txn_id + 1}});
@@ -2587,7 +2854,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
     const auto rollback_body = json::parse(rollback_res.body());
     EXPECT_EQ(rollback_body.value("status", std::string{}), "rolled_back");
     EXPECT_EQ(rollback_body.value("rollback_outcome", std::string{}), "rolled_back");
-    EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
+    EXPECT_FALSE(storage_->get(themis::KeySchema::makeRelationalKey(
+        "users", "network-rollback")).has_value());
     const auto stats_after_rollback = tx_manager_->getStats();
     EXPECT_EQ(stats_after_rollback.total_aborted, 1u);
     EXPECT_EQ(stats_after_rollback.active_count, 0u);
@@ -2619,7 +2887,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
                   ->getMetrics().total_aborts_logged,
               1u);
     EXPECT_EQ(count_abort_records(), 1);
-    EXPECT_FALSE(storage_->get("entity:users:network-rollback").has_value());
+    EXPECT_FALSE(storage_->get(themis::KeySchema::makeRelationalKey(
+        "users", "network-rollback")).has_value());
 }
 
 TEST_F(IsolatedTransactionApiIntegrationTest,
@@ -2647,6 +2916,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
         : transaction_id_value.get<themis::TransactionManager::TransactionId>();
     const auto transaction = tx_manager_->getTransaction(transaction_id);
     ASSERT_NE(transaction, nullptr);
+    ASSERT_TRUE(transaction->readEntityJson(
+        "users", "http-publication-retry").has_value());
     ASSERT_TRUE(std::filesystem::exists(recovery_log_path));
 
     std::error_code rename_error;
@@ -2698,7 +2969,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
               "recovery_record_pending");
     EXPECT_EQ(pending_body.value("rollback_outcome", std::string{}),
               "recovery_record_pending");
-    EXPECT_FALSE(storage_->get("entity:users:http-publication-retry").has_value());
+    EXPECT_FALSE(storage_->get(themis::KeySchema::makeRelationalKey(
+        "users", "http-publication-retry")).has_value());
     EXPECT_EQ(tx_manager_->getTransaction(transaction_id), transaction);
     const auto pending_stats = tx_manager_->getStats();
     EXPECT_EQ(pending_stats.active_count, 1u);
@@ -2728,7 +3000,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     EXPECT_EQ(retried_body.value("status", std::string{}), "rolled_back");
     EXPECT_EQ(retried_body.value("rollback_outcome", std::string{}),
               "rolled_back");
-    EXPECT_FALSE(storage_->get("entity:users:http-publication-retry").has_value());
+    EXPECT_FALSE(storage_->get(themis::KeySchema::makeRelationalKey(
+        "users", "http-publication-retry")).has_value());
     const auto completed_stats = tx_manager_->getStats();
     EXPECT_EQ(completed_stats.active_count, 0u);
     EXPECT_EQ(completed_stats.total_aborted, 1u);
@@ -2790,8 +3063,9 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     const auto transaction = tx_manager_->getTransaction(transaction_id);
     ASSERT_NE(transaction, nullptr);
     ASSERT_TRUE(std::filesystem::exists(recovery_log_path));
-    EXPECT_FALSE(
-        storage_->get("entity:users:http-commit-publication-retry").has_value());
+    const auto relational_key = themis::KeySchema::makeRelationalKey(
+        "users", "http-commit-publication-retry");
+    EXPECT_FALSE(storage_->get(relational_key).has_value());
 
     std::error_code rename_error;
     std::filesystem::rename(recovery_log_path, preserved_log_path, rename_error);
@@ -2842,9 +3116,13 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
               "recovery_record_pending");
     EXPECT_EQ(pending_body.value("cleanup_status", std::string{}),
               "storage_finalization_confirmed");
-    const auto persisted_after_pending =
-        storage_->get("entity:users:http-commit-publication-retry");
+    const auto persisted_after_pending = storage_->get(relational_key);
     ASSERT_TRUE(persisted_after_pending.has_value());
+    const auto persisted_entity = themis::BaseEntity::deserialize(
+        "http-commit-publication-retry", *persisted_after_pending);
+    ASSERT_TRUE(persisted_entity.isParseSuccessful());
+    EXPECT_EQ(json::parse(persisted_entity.toJson()).at("value"),
+              "persist-exactly-once");
     EXPECT_EQ(tx_manager_->getTransaction(transaction_id), transaction);
     EXPECT_TRUE(transaction->isFinished());
     const auto pending_stats = tx_manager_->getStats();
@@ -2873,9 +3151,7 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     ASSERT_EQ(retried.result(), http::status::ok) << retried.body();
     const auto retried_body = json::parse(retried.body());
     EXPECT_EQ(retried_body.value("status", std::string{}), "committed");
-    EXPECT_EQ(
-        storage_->get("entity:users:http-commit-publication-retry"),
-        persisted_after_pending);
+    EXPECT_EQ(storage_->get(relational_key), persisted_after_pending);
     EXPECT_EQ(tx_manager_->getTransaction(transaction_id), nullptr);
     const auto completed_stats = tx_manager_->getStats();
     EXPECT_EQ(completed_stats.active_count, 0u);

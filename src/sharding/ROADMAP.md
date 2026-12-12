@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-11
+Last Updated: 2026-12-12
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -22,6 +22,12 @@ Canonical_References:
   - ../../include/sharding/raft_db_state_machine.h
   - ../../include/sharding/recovery_set_activation_journal.h
   - ../../src/sharding/recovery_set_activation_journal.cpp
+  - ../../include/llm/lora_framework/domain_follower.h
+  - ../../include/llm/lora_framework/adapter_blob_store.h
+  - ../../src/llm/lora_framework/domain_follower.cpp
+  - ../../src/llm/lora_framework/adapter_blob_store.cpp
+  - ../../tests/sharding/test_shard_transfer_grpc.cpp
+  - ../../tests/llm/test_adapter_blob_store.cpp
   - ../../include/sharding/raft_two_phase_commit_decision_store.h
   - ../../include/sharding/two_phase_commit_coordinator.h
   - ../../audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md
@@ -81,14 +87,21 @@ Related_Milestone: DOC-WEEKLY-2026-W48
 
 ## Current Status
 
-On 2026-12-08, tenant-bound LoRA training HTTP admission is not itself a shard
-distribution capability. The process host now captures only MVCC snapshots and
-signs admitted artifacts; no `RaftShardManager` LoRA publish/activate API, Blob
-transfer authorization or cross-node runtime reconciler is production-wired.
-The existing `AdapterManifestStateMachine` and manifest RPC remain local,
-tested components. `TransferBlob`/`VerifyBlob` and cross-shard owner fencing
-remain blocked until independently committed membership and source/target
-authority are available.
+On 2026-12-12, the opt-in `lora_manifest_rpc` host path wires owner manifest
+publication/read and consumer reconciliation from pinned federation and mTLS
+identity configuration. Consumer reconciliation verifies each referenced
+artifact's SHA-256, size, chunk geometry and Merkle root in local CAS, durably
+establishes retention before proposing the local Raft `follow`, and activates
+the runtime only after consumer apply proof. Missing artifacts now stream into
+exclusive store-managed CAS staging, while the owner streams verified CAS ranges;
+neither side allocates a payload-sized memory buffer. The transfer RPC is still
+non-resumable and capped at 30 seconds. The change remains in progress: the
+focused build and regression tests must pass, and a real multi-process
+owner/consumer gRPC E2E with a representative large artifact is still required
+before AdaLoRA distribution can be called production-ready.
+Blob admission is not cross-shard authorization; `TransferBlob`/`VerifyBlob`
+and cross-shard owner fencing remain blocked until independently committed
+membership and source/target authority are available.
 
 On 2026-12-08, election, proposal-acknowledgement, and replica-health quorum
 checks now evaluate distinct voter-ID sets through `RaftConfiguration` rather
@@ -1228,6 +1241,24 @@ open/in-progress work here.
 
 ## In Progress
 
+- [~] Complete and verify AdaLoRA owner-to-consumer follow (Target: v2.4.0)
+  - Source path: `main_server.cpp`, `DomainFollower`, adapter CAS and manifest
+    RPC. The pinned federation must authorize the exact owner/consumer and
+    tenant/domain/base-model tuple. The consumer must verify file digest, exact
+    size, 1 MiB chunk count and Merkle root, stream through exclusive CAS
+    staging, persist retention before local follow, and activate only after
+    apply proof. Errors must leave the consumer un-followed or inactive.
+  - [ ] Reconfigure and build the focused Linux gRPC target with the current
+    source graph; run the pre-follow retention-failure regression and CAS
+    metadata verification tests.
+  - [ ] Verify a representative large artifact completes within the configured
+    RPC deadline with bounded-memory streaming; the transport is currently
+    non-resumable and capped at 30 seconds.
+  - [ ] Add and pass a multi-process owner/consumer test covering mTLS identity,
+    actual blob fetch, local Raft commit/apply and MultiLoRA runtime activation.
+  - [ ] Verify periodic reconciliation does not repeatedly unload/reload an
+    already active identical adapter; record bounded polling and shutdown
+    behavior. No compatibility or migration path is permitted.
 - [ ] Align 2PC, Raft, metadata, Paxos and fencing journals with the
   [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
   (Target: v3.0.0). Preserve each protocol's decision, truncation, replay and
@@ -1766,13 +1797,14 @@ pending deterministic parity commands and separately specified recovery. Keep
 
 #### Proposed delivery phases and measurable acceptance
 
-- [ ] **Phase A — ADR, identity, genesis, and bootstrap trust contract.**
+- [~] **Phase A — ADR, identity, genesis, and bootstrap trust contract.**
   Specify group creation/dissolution, the four identity fields and durable
   configuration epoch/database generation, root trust and seed provisioning,
   node authentication, failure/revocation/key rotation, non-empty DB adoption
   or rejection, data/key/index path, and compatibility/migration behavior.
-  The [draft ADR](../../docs/architecture/ADR-sharding-peer-identity-genesis.md)
-  proposes fail-closed boundaries; it is unapproved and its open gates remain.
+  The [ADR](../../docs/architecture/ADR-sharding-peer-identity-genesis.md)
+  was accepted by `@makr-code` on 2026-12-12. Its fail-closed architectural
+  boundaries are binding; implementation and evidence gates remain open.
   **Accept when** every accepted identity maps unambiguously to one group,
   member, database generation, and trust root; invalid or ambiguous identity,
   duplicate/missing mappings, unsupported key rotation, and non-empty DB
@@ -1796,7 +1828,38 @@ pending deterministic parity commands and separately specified recovery. Keep
   pin is not an authenticated
   journal or anti-rollback mechanism and does not establish committed
   membership, ownership, or cross-shard authorization.
-  Phase A and AdaLoRA blob-transfer authorization remain open.
+  Phase A implementation and AdaLoRA blob-transfer authorization remain open;
+  ADR confirmation alone is not implementation, recovery, or release evidence.
+  **I1 delivered and manager-integrated (contract scope only, 2026-12-12):**
+  `RaftStorageOwnershipRecord` now has strong typed identity inputs, exact
+  database-generation/storage-instance/trust-policy bindings, a complete
+  duplicate-free and lexically disjoint six-role root set, and exactly one
+  authorized-genesis or committed-configuration authority epoch. Pure v1
+  canonical encode/decode/validation rejects missing, duplicate, malformed,
+  aliased, unsupported-version, conflicting, and noncanonical input.
+  `RaftShardManager::Config::raft_storage_ownership_resolver` now validates the
+  exact record and binds the requested group, configured local node, durable
+  journal path, and supported DB state-machine group/database generation before
+  consumer resolution, Raft construction, snapshots, or genesis permission
+  consumption. No voter/epoch mapping is inferred from the I1 authority.
+  `PeerIdentityConfigTests` and affected manager tests cover the integrated
+  contract. I1 performs no filesystem inspection, authentication, durable
+  authority, cross-process/host fencing, recovery activation, or server wiring.
+  It therefore does not close Phase A.
+  **Bounded I2 increment (2026-12-12, not complete):**
+  `RaftStorageLocalFence` now acquires retained OS file locks for all six
+  existing roots, re-checks canonical path/device/object identity, rejects
+  nested/duplicate aliases, reparse/symlink components, hard-linked lock files,
+  and known remote/removable/unsupported filesystems. Ownership-enabled
+  `RaftShardManager` startup now requires an injected
+  `IRaftStorageOwnershipAuthority` and exact, time-valid proof bound to the
+  canonical record and local-fence descriptor before consumer/Raft side
+  effects. Focused tests include real Windows/POSIX process contention plus
+  authority exception, missing, stale, and mismatched proof failures.
+  This is local fencing plus a mandatory deployment contract only. It does not
+  implement cross-host authority, a lease renewal/failover protocol, server
+  wiring, recovery activation, or supported-storage/deployment evidence.
+  Phase D/I2 remains open and production readiness is not claimed.
 - [ ] **Phase B — authenticated discovery and registration.** Add signed,
   versioned candidate descriptors with bounded validity, identity, and
   endpoint data; seeds, gossip, and optional DHT remain hints. Registration
@@ -1922,6 +1985,10 @@ docs stabilize.
     in this slice. `main_server.cpp` now wires an optional
     `lora_manifest_rpc` federation, state machine and owner-publish callback
     when explicitly enabled; unconfigured hosts remain fail-closed.
+  - Consumer reconciliation now includes an owner-read verify step, local
+    `follow` proposal, CAS blob seed/finalization, publication grant, version
+    reference and runtime activation callback. Activation requires verified
+    base-model identity and serving GGUF digest; missing/corrupt blobs fail closed.
   - Bind `publish` to the exact principal, tenant, domain, base-model digest, and owner shard.
     Reject network `follow`; only the consumer-group leader's `DomainFollower` may verify the
     owner projection's ACTIVE version, exact payload and cursor, then call

@@ -108,6 +108,21 @@ public:
     [[nodiscard]] ::themis::Result<SkillSelectionHandle> activateSelection(
         SkillSelectionRequest request);
 
+    /**
+     * @brief Create an isolated orchestrator for one authenticated skill request.
+     * @param request Host-owned selection, principal, tenant, and allow decision.
+     *        The runtime resolves the sole configured Agentic mode itself.
+     * @return A fresh orchestrator, or a typed error if the runtime, mode,
+     *         selected package, or read-only tool registration is unavailable.
+     * @note The returned orchestrator is owned by the caller and is not
+     *       published as shared runtime state. Its mode disables retrieval,
+     *       allows only `list_skills`, `load_skill`, and
+     *       `read_skill_resource`, and caps output at 512 tokens. Concurrent
+     *       callers receive independent tool registries and selections.
+     */
+    [[nodiscard]] ::themis::Result<std::unique_ptr<AIOrchestrator>>
+    createSelectionOrchestrator(SkillSelectionRequest request);
+
     /** @brief Borrow the validated-pack base orchestrator; null while unavailable. */
     [[nodiscard]] AIOrchestrator* orchestrator() const;
 

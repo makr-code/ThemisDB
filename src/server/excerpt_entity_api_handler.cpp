@@ -7,7 +7,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include <exception>
 #include <initializer_list>
+#include <unordered_set>
+#include <vector>
 
 namespace themis::server {
 
@@ -17,6 +20,34 @@ namespace http = boost::beast::http;
 using Request = http::request<http::string_body>;
 using Response = http::response<http::string_body>;
 using Json = nlohmann::json;
+
+class InvalidRequestJson final : public std::exception {};
+
+std::optional<Json> parseRequestJson(std::string_view input) {
+    std::vector<std::unordered_set<std::string>> keys;
+    const auto callback = [&keys](int depth, Json::parse_event_t event, Json& value) {
+        if (depth > 32) {
+            throw InvalidRequestJson{};
+        }
+        if (event == Json::parse_event_t::object_start) {
+            keys.emplace_back();
+        } else if (event == Json::parse_event_t::key) {
+            if (!keys.back().insert(value.get<std::string>()).second) {
+                throw InvalidRequestJson{};
+            }
+        } else if (event == Json::parse_event_t::object_end) {
+            keys.pop_back();
+        }
+        return true;
+    };
+    try {
+        return Json::parse(input.begin(), input.end(), callback);
+    } catch (const Json::exception&) {
+        return std::nullopt;
+    } catch (const InvalidRequestJson&) {
+        return std::nullopt;
+    }
+}
 
 Response makeResponse(
     http::status status,
@@ -241,6 +272,15 @@ Response ExcerptEntityApiHandler::handle(const Request& req) {
             req);
     }
 
+    if (req.count(http::field::authorization) > 1 ||
+        req.count("X-Tenant-ID") > 1 ||
+        req.count("Idempotency-Key") > 1) {
+        return makeResponse(
+            http::status::bad_request,
+            R"({"error":"invalid_excerpt_request","message":"Ambiguous request headers"})",
+            req);
+    }
+
     const std::string_view target(req.target().data(), req.target().size());
     if (target.find('?') != std::string_view::npos ||
         target.find('#') != std::string_view::npos) {
@@ -335,14 +375,14 @@ Response ExcerptEntityApiHandler::handle(const Request& req) {
 
     nlohmann::json body;
     if (!req.body().empty()) {
-        try {
-            body = nlohmann::json::parse(req.body());
-        } catch (const std::exception&) {
+        auto parsed = parseRequestJson(req.body());
+        if (!parsed) {
             return makeResponse(
                 http::status::bad_request,
-                R"({"error":"invalid_excerpt_request","message":"Malformed JSON"})",
+                R"({"error":"invalid_excerpt_request","message":"Malformed or ambiguous JSON"})",
                 req);
         }
+        body = std::move(*parsed);
     }
 
     if (item_read) {

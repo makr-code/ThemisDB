@@ -127,6 +127,10 @@ void RaftConsensus::start() {
     if (running_.load()) {
         return;  // Already running
     }
+    std::string guard_error;
+    if (!admitOperation("consensus startup", guard_error)) {
+        throw std::runtime_error(guard_error);
+    }
 
     {
         std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
@@ -227,6 +231,11 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndex(const std::string& comma
 
 std::optional<uint64_t> RaftConsensus::proposeWithIndexAdmitted(
     const std::string& command) {
+    std::string guard_error;
+    if (!admitOperation("local proposal", guard_error)) {
+        THEMIS_ERROR("[RaftConsensus] {}", guard_error);
+        return std::nullopt;
+    }
     ReplicationCallback cb;
     AppendEntriesRequest request;
     LogEntry captured_entry;
@@ -308,6 +317,10 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndexAdmitted(
     {
         std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
         std::lock_guard<std::mutex> lock(replica_mutex_);
+        if (!admitOperation("local proposal commit", guard_error)) {
+            THEMIS_ERROR("[RaftConsensus] {}", guard_error);
+            return std::nullopt;
+        }
         if (failure_read_only_.load()) {
             return std::nullopt;
         }
@@ -343,6 +356,9 @@ std::optional<uint64_t> RaftConsensus::proposeWithIndexAdmitted(
 bool RaftConsensus::dispatchCommittedEntries(
     const RaftLog& log, std::string& error) {
     error.clear();
+    if (!admitOperation("committed-entry dispatch", error)) {
+        return false;
+    }
     CommittedEntriesCallback primary;
     std::vector<std::pair<std::string, RegisteredCommittedEntriesConsumer>> consumers;
     std::vector<std::string> delegated_prefixes;
@@ -414,9 +430,12 @@ bool RaftConsensus::dispatchCommittedEntries(
         }
     }
 
-    const auto invoke = [&log, &error](
+    const auto invoke = [this, &log, &error](
                             const CommittedEntriesCallback& callback,
                             const std::string& name) {
+        if (!admitOperation("committed-entry consumer application", error)) {
+            return false;
+        }
         std::string cause;
         try {
             if (callback(log, cause)) {
@@ -658,6 +677,15 @@ void RaftConsensus::setCommittedEntriesCallback(
     refreshCommittedCallbackBridgeLocked();
 }
 
+void RaftConsensus::setOperationGuard(OperationGuard guard) {
+    raft_state_.setOperationGuard(std::move(guard));
+}
+
+bool RaftConsensus::admitOperation(
+    std::string_view operation, std::string& error) const {
+    return raft_state_.admitOperation(operation, error);
+}
+
 void RaftConsensus::refreshCommittedCallbackBridgeLocked() {
     if (!committed_entries_callback_ && committed_entry_consumers_.empty() &&
         delegated_command_prefixes_.empty()) {
@@ -761,6 +789,11 @@ void RaftConsensus::setHeartbeatCallback(HeartbeatCallback callback) {
 }
 
 void RaftConsensus::receiveHeartbeat(const Heartbeat& heartbeat) {
+    std::string guard_error;
+    if (!admitOperation("heartbeat receive", guard_error)) {
+        THEMIS_ERROR("[RaftConsensus] {}", guard_error);
+        return;
+    }
     try {
         if (raft_state_.acceptPeerHeartbeat(heartbeat.leader_id, heartbeat.term)) {
             read_only_mode_.store(false);
@@ -782,6 +815,11 @@ void RaftConsensus::receiveHeartbeat(const Heartbeat& heartbeat) {
  */
 void RaftConsensus::receiveAppendEntriesResponse(const std::string& node_id,
                                                  const AppendEntriesResponse& response) {
+    std::string guard_error;
+    if (!admitOperation("AppendEntries response handling", guard_error)) {
+        THEMIS_ERROR("[RaftConsensus] {}", guard_error);
+        return;
+    }
     const auto members = raft_state_.getClusterMembers();
     if (node_id.empty() || node_id == raft_state_.getNodeId() ||
         std::find(members.begin(), members.end(), node_id) == members.end()) {
@@ -864,6 +902,15 @@ void RaftConsensus::electionLoop() {
         if ((raft_state_.isFollower() || raft_state_.isCandidate()) &&
             raft_state_.isElectionTimeout()) {
             if (!isReadOnly()) {  // Don't start election if in minority partition
+                std::string guard_error;
+                if (!admitOperation("local election start", guard_error)) {
+                    THEMIS_ERROR("[RaftConsensus] {}", guard_error);
+                    std::unique_lock<std::mutex> wait_lock(cv_mutex_);
+                    cv_.wait_for(
+                        wait_lock, std::chrono::milliseconds(50),
+                        [this] { return !running_; });
+                    continue;
+                }
                 bool election_started = false;
                 const auto members = raft_state_.getClusterMembers();
                 const bool requires_durable_journal = members.size() > 1;
@@ -907,6 +954,12 @@ void RaftConsensus::electionLoop() {
                             }
 
                             try {
+                                std::string guard_error;
+                                if (!admitOperation(
+                                        "vote request publication", guard_error)) {
+                                    THEMIS_ERROR("[RaftConsensus] {}", guard_error);
+                                    break;
+                                }
                                 const auto response = vote_callback(member, request);
                                 if (response.voter_id != member) {
                                     updateReplicaHealth(member, false);
@@ -983,6 +1036,11 @@ void RaftConsensus::partitionDetectionLoop() {
  * @details Calls: getNodeId(), getCurrentTerm(), getLog(), getCommitIndex(), std::chrono::steady_clock::now(), lock(), reserve(), size().
  */
 void RaftConsensus::sendHeartbeats() {
+    std::string guard_error;
+    if (!admitOperation("heartbeat publication", guard_error)) {
+        THEMIS_ERROR("[RaftConsensus] {}", guard_error);
+        return;
+    }
     ReplicationCallback replication_cb;
     HeartbeatCallback heartbeat_cb;
     Heartbeat hb;
@@ -1062,6 +1120,12 @@ AppendEntriesResponse RaftConsensus::replicateToFollower(
     
     AppendEntriesResponse response;
     try {
+        std::string guard_error;
+        if (!admitOperation("AppendEntries publication", guard_error)) {
+            THEMIS_ERROR("[RaftConsensus] {}", guard_error);
+            return AppendEntriesResponse(
+                raft_state_.getCurrentTerm(), false, 0);
+        }
         response = callback(node_id, request);
     } catch (const std::exception& error) {
         THEMIS_WARN("[RaftConsensus] AppendEntries to {} failed: {}",
@@ -1090,6 +1154,11 @@ AppendEntriesResponse RaftConsensus::replicateToFollower(
 
 bool RaftConsensus::installSnapshotIfRequired(const std::string& node_id,
                                              uint64_t term) {
+    std::string guard_error;
+    if (!admitOperation("outbound snapshot install", guard_error)) {
+        THEMIS_ERROR("[RaftConsensus] {}", guard_error);
+        return false;
+    }
     const auto& log = raft_state_.getLog();
     if (log.getSnapshotIndex() == 0) {
         return true;

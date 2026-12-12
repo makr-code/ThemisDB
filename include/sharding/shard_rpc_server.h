@@ -180,6 +180,24 @@ public:
             uint64_t max_bytes)>;
 
         /**
+         * @brief Opens a metadata-bound source for bounded-memory fragment streaming.
+         * @param principal_id Authenticated principal resolved from mTLS identity.
+         * @param shard_id Local shard ID configured on this server.
+         * @param artifact_id Opaque artifact ID; never interpreted as a path.
+         * @param max_bytes Request's enforced response-size ceiling.
+         * @return Stream source and storage metadata, or empty when absent.
+         * @note Called concurrently by gRPC workers. Implementations must be
+         *       thread-safe, tenant-authorized and return a synchronous producer
+         *       that emits exactly the declared size without retaining its sink.
+         */
+        using TensorFragmentStreamReader = std::function<
+            std::optional<TensorFragmentStreamSource>(
+                const std::string& principal_id,
+                const std::string& shard_id,
+                const std::string& artifact_id,
+                uint64_t max_bytes)>;
+
+        /**
          * @brief Enumerates a principal/tenant-scoped page of fresh publications.
          * @param principal_id Principal resolved from the verified mTLS identity.
          * @param tenant_id Tenant resolved from the same operator-managed binding.
@@ -286,6 +304,8 @@ public:
         std::string tensor_fragment_shard_id;
         /// Storage-owner callback. If absent, the fragment RPC is unavailable.
         TensorFragmentReader tensor_fragment_reader;
+        /// Bounded-memory source; configure instead of the payload reader.
+        TensorFragmentStreamReader tensor_fragment_stream_reader;
         /// Catalog callback. If absent, artifact discovery fails closed.
         TensorArtifactCatalogReader tensor_artifact_catalog_reader;
         /// Explicit client certificate identities mapped to a single-tenant principal.

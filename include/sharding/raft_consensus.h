@@ -24,6 +24,7 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace themisdb {
@@ -106,6 +107,7 @@ public:
     using HeartbeatCallback = std::function<bool(const std::string& node_id,
                                                  const Heartbeat& heartbeat)>;
     using CommittedEntriesCallback = RaftState::CommittedEntriesCallback;
+    using OperationGuard = RaftState::OperationGuard;
     using SnapshotCaptureCallback =
         std::function<std::vector<uint8_t>(uint64_t snapshot_index,
                                            uint64_t snapshot_term)>;
@@ -329,6 +331,27 @@ public:
      *       may already have been appended or committed before failure is latched.
      */
     void setCommittedEntriesCallback(CommittedEntriesCallback callback);
+
+    /**
+     * @brief Configure admission for every potentially mutating Raft operation.
+     * @param guard Thread-safe bounded callback that returns false with a
+     *        diagnostic when local operation authority is unavailable.
+     * @note The guard is propagated to the underlying RaftState so direct
+     *       follower RPC paths cannot bypass it. Install it before `start()` or
+     *       `replayCommittedEntries()`. An empty guard preserves behavior for
+     *       normal configurations. The callback must not capture an owning
+     *       manager raw pointer.
+     */
+    void setOperationGuard(OperationGuard guard);
+
+    /**
+     * @brief Re-inspect local admission authority before an external durable side effect.
+     * @param operation Stable operation name included in diagnostics.
+     * @param error Receives the explicit rejection reason.
+     * @return True when no guard is configured or the guard admits the operation.
+     */
+    [[nodiscard]] bool admitOperation(
+        std::string_view operation, std::string& error) const;
 
     /**
      * @brief Register a named committed-prefix consumer with snapshot support.

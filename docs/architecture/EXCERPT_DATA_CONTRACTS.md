@@ -26,8 +26,9 @@ matching profile as one JSON aggregate row through `TransactionManager` OCC,
 with exact tenant-collection authorization and commit fences from
 `TenantEntityOperationService`. It implements create, coherent read,
 expected-logical-revision replacement, and durable operation records. It is
-registered through a dedicated `ExcerptEntityApiHandler` in `HttpServer`, but
-production deployment and read-disclosure readiness are unverified. Source
+implemented in a dedicated `ExcerptEntityApiHandler`, but `HttpServer` rejects
+the Excerpt entity network routes with `503` before invoking it because
+disclosure authorization is not revocation-safe. Source
 admission/current rights, publication, migration, deployment and G3-G6 release
 evidence remain open.
 The user accepted G1/G2 on 2026-12-11; this implementation is only the bounded
@@ -483,39 +484,44 @@ reference, payload and expected revisions. The adapter first commits a durable
 same transaction as the aggregate mutation (or in a no-mutation transaction
 for a conflict). Repeating the same key and digest replays that terminal
 outcome; reuse with changed fields fails as conflict.
-At the HTTP boundary, a newly committed create returns `201 Created`, while a
-committed create or replace retry returns `200 OK` with `replayed: true`;
-replayed mutation responses remain success-shaped rather than encoding an
-error body with a success status.
+At the trusted handler boundary, a newly committed create returns `201 Created`,
+while a committed create or replace retry returns `200 OK` with `replayed: true`.
+These outcomes are protected metadata and are not currently exposed by
+`HttpServer`.
 
-The dedicated HTTP ingress is mounted under
-`/api/v1/excerpt/entities*`. Create, read, replace and resolve paths require
-authenticated tenant identity and exact repository authorization; the handler
+`HttpServer` recognizes `/api/v1/excerpt/entities*` but fails closed with
+`503` for create, read, replace and resolve before repository access. This
+gate has no unsafe opt-in. The HTTP/2 and HTTP/3 general request paths also
+call `routeRequest`; that source-level observation is not HTTP/2 or HTTP/3
+listener test evidence. The trusted handler requires authenticated tenant
+identity and exact repository authorization; the handler
 does not reuse generic entity encryption/geo/RAID side effects. This route
-attachment establishes HTTP dispatch and status mapping, not network-TLS,
-source-rights, evidence publication or Wiki migration evidence.
-Missing or invalid credentials return `401`; an authenticated request denied
+handler does not establish network-TLS, source-rights, evidence publication or
+Wiki migration evidence.
+In direct handler calls, missing or invalid credentials return `401`; an authenticated request denied
 for scope, tenant binding or repository policy returns `403`; an authentication
 provider outage returns `503`. Denial bodies contain no entity payload.
-Mutation and resolve JSON envelopes reject unknown fields, and a body key may
-not conflict with the `Idempotency-Key` header. Read requests reject bodies;
+Mutation and resolve JSON envelopes reject unknown or duplicate fields at any
+object depth, and a body key may not conflict with the `Idempotency-Key` header.
+Duplicate `Authorization`, `X-Tenant-ID` or `Idempotency-Key` header fields
+are rejected, including case-variant names. Read requests reject bodies;
 query parameters and URI fragments are unsupported. Entity IDs are decoded once
 from percent-encoding; malformed escapes and encoded path separators return
 `400` before repository access.
-An existing live `HttpServer` fixture now exercises Excerpt create/read over
-a real loopback listener. This is process-listener evidence only; it does not
-claim TLS production configuration, Evidence publication, external rights or
-restored/deployed Wiki migration.
-The test-certificate TLS loopback Create/Read probe is implemented with
-hostname verification and the server TLS minimum set to TLSv1.2, but its
-runtime result remains unverified. It is registered in the API-integration
-CTest filter (`ctest -N -V` confirms registration), but registration is not a
-runtime pass. In the sharding-enabled profile without content/LLM, the
-API-integration target fails to link on unresolved `HttpServer` content
-symbols; enabling content/LLM exposes duplicate `llm_aql_handler.cpp`
-definitions across module libraries. These module-link failures were not
-changed here. This is not evidence of production PKI, managed certificate
-rotation, mTLS policy or network deployment.
+Before the gate, a live `HttpServer` fixture exercised Excerpt create/read over
+a real loopback listener. This historical evidence does not establish production
+configuration, source rights or restored/deployed Wiki migration.
+Before the gate, the test-certificate TLS loopback probe verified the certificate
+chain and hostname, set the server minimum to TLSv1.2 and passed the focused
+API-integration CTest in the Windows Debug HNSW profile. It covered create,
+replace, replay, resolution and read, plus concurrent first requests in a
+separate test. It also verified denial of subsequent reads and operation
+resolution after policy, tenant or credential revocation, and restored access
+after policy and tenant re-enablement. It did not cover revocation during
+transmission. Earlier profile-specific link failures are not established as
+fixed; concurrent jobs sharing build directories confounded their diagnosis.
+This is not evidence of production PKI, managed certificate rotation, mTLS
+policy or network deployment.
 Records are retained indefinitely in this slice, including unresolved
 `pending` records. A confirmed rollback is recorded as `no_commit` in a
 follow-up transaction where storage and authorization remain available. The
@@ -554,10 +560,10 @@ of this mapping through
 [`TenantEntityOperationService`](../../include/server/tenant_entity_operation_service.h):
 it derives the collection as `excerpt_<lowercase-hex-id>`, requires explicit
 grants, and holds the service's credential, tenant and policy fences through
-transaction completion. `ExcerptEntityApiHandler` is registered in `HttpServer`
-under `/api/v1/excerpt/entities*`; this is server route wiring, not proof of a
-production deployment. The trusted host must still enforce authorization at
-the actual read-disclosure boundary. The mapping is compatible with the current
+transaction completion. `HttpServer` recognizes `/api/v1/excerpt/entities*`
+but rejects these operations before the handler. The trusted host must enforce
+authorization at the actual disclosure boundary before restoring network
+access. The mapping is compatible with the current
 [`PolicyEngine::authorizeTenantCollection`](../../include/server/policy_engine.h)
 collection constraints. This adapter does not itself provide a source-rights
 fence or make a read safe for direct network disclosure. Until production
@@ -565,6 +571,17 @@ deployment and the disclosure boundary are verified, Excerpt is not production
 ready. The initial repository covers only the entity base/profile pair;
 source-binding persistence requires a separate append-only revision and
 current-rights fence contract.
+
+Without the current `HttpServer` gate, HTTP and TLS sessions construct responses
+after repository fences have completed, then start an asynchronous write.
+Revocation could therefore occur between the repository check and transmission;
+operation-resolution and mutation responses also disclose protected outcome
+metadata. The existing
+commit fences are lock-backed, and the credential lease must be destroyed on
+its acquiring thread. They cannot simply be moved into an asynchronous
+completion handler or held across unbounded client I/O. A transport design
+must specify disclosure units, revocation ordering, bounded backpressure,
+cancellation and shutdown before those guarantees can be claimed.
 
 ### Results, failures and lifecycle
 
@@ -619,12 +636,14 @@ and executor path rather than schema-only tests:
    transmit content externally; each effect requires its own authorization
    and is denied when not independently permitted.
 
-The entity-resource encoding and `read`/`write` action mapping are implemented
-only by the internal server adapter and existing tenant entity service. They
-are not a shipped transport authorization path. Manifest format, transport
-mapping, read-disclosure consistency, budget scope and cancellation semantics
-remain open. Unknown deployed consumers and current RAG ingress behavior
-remain inventory and test obligations.
+The trusted Excerpt handler invokes the internal server adapter and existing
+tenant entity service for entity-resource encoding and `read`/`write`
+authorization; current network routes do not invoke the handler. This does not
+establish authorization at the network disclosure boundary or prove a
+production deployment. Manifest format,
+read-disclosure consistency, budget scope and cancellation semantics remain
+open. Unknown deployed consumers and current RAG ingress behavior remain
+inventory and test obligations.
 
 ## 6. Contract acceptance and implementation packets
 
@@ -663,8 +682,10 @@ exact grants and, after both tenants receive grants, independent storage and
 idempotency outcomes for the same entity ID and key. Concurrent
 identical-payload and different-payload same-key create tests passed 20/20
 direct repetitions.
-The API-integration CTest filter now registers the TLS probe, but its target
-link failures described above leave runtime behavior unverified.
+Before the network gate, the Windows Debug HNSW focused API-integration CTest
+passed with a live TLS round trip and a concurrent-first-request TLS test. This is
+local listener evidence, not evidence for the other build profiles, production
+PKI/mTLS or in-flight read-disclosure revocation.
 A separate credential-revocation fixture proves that a stale requester
 credential handle denies read, replace and status resolution; the live
 credential remains authorized. The host now validates the requester revision
@@ -682,8 +703,8 @@ and real skill/RAG ingress evidence.
 
 The separate base-entity direction is required. G1/G2 acceptance authorized
 the initial adapter semantics documented above. The implementation is limited
-to the existing RocksDB `TransactionManager` path and is not production
-ingress wiring or a backend-neutral repository. Identity allocation,
+to the existing RocksDB `TransactionManager` path and is not a production-ready
+ingress or a backend-neutral repository. Identity allocation,
 lifecycle transitions, ownership/subject rules, loaded skill revision format,
 retention/cleanup policy and broader recovery evidence remain open; current
 source providers also lack the rights/currentness contract required for source

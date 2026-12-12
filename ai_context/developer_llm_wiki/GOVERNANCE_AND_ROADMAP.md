@@ -446,7 +446,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/EXCERPT.md
 - Kategorie: governance_and_docs
-- Hash: `939bab2727781972`
+- Hash: `902711f4c901c11a`
 - Titel: Excerpt module context
 - Auszug:
   - ---
@@ -491,7 +491,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `d49c86a2be6e2a79`
+- Hash: `c85f1699b074baf6`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -642,6 +642,15 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-12-01"
 
+## ai_context/developer_llm_wiki/SHARDING.md
+- Kategorie: governance_and_docs
+- Hash: `926aee4298a31eee`
+- Titel: Sharding — Developer LLM Wiki
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-12"
+
 ## ai_context/developer_llm_wiki/SOLL_IST_GAP_SUMMARY.md
 - Kategorie: governance_and_docs
 - Hash: `20bc2ec1bcd380c7`
@@ -713,12 +722,3 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-12-01"
-
-## ai_context/developer_llm_wiki/UPDATES.md
-- Kategorie: governance_and_docs
-- Hash: `0f5b25fe2955303a`
-- Titel: Updates — Developer LLM Wiki
-- Auszug:
-  - ---
-  - Author: "ThemisDB Team"
-  - Created: "2026-10-31"

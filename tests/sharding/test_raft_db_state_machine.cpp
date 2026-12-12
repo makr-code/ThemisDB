@@ -23,6 +23,7 @@
 #include <openssl/evp.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -368,6 +369,70 @@ protected:
     std::shared_ptr<RaftDbStateMachine> machine_;
     std::shared_ptr<AdapterManifestStateMachine> manifest_state_machine_;
 };
+
+TEST_F(RaftDbStateMachineTest,
+       ManagerRejectsOwnershipDatabaseGenerationMismatchBeforeConsumers) {
+    const auto canonical_path = [](const std::filesystem::path& path) {
+        auto result = std::filesystem::weakly_canonical(path).generic_string();
+#ifdef _WIN32
+        std::transform(result.begin(), result.end(), result.begin(),
+                       [](unsigned char byte) {
+                           return static_cast<char>(std::tolower(byte));
+                       });
+#endif
+        return result;
+    };
+    const auto journal_path = database_directory_ / "ownership-journal";
+    const themis::sharding::RaftStorageOwnershipRecord record{
+        themis::sharding::kRaftStorageOwnershipVersion,
+        themis::sharding::DataShardId{"placement-a"},
+        themis::sharding::RaftGroupId{"group-a"},
+        themis::sharding::RaftStorageNodeId{"node-a"},
+        themis::sharding::RaidGroupId{"raid-a"},
+        themis::sharding::DatabaseGeneration{"wrong-generation"},
+        themis::sharding::LocalStorageInstanceId{"storage-a"},
+        {
+            {themis::sharding::RaftStorageRootRole::Database,
+             canonical_path(database_directory_ / "db")},
+            {themis::sharding::RaftStorageRootRole::DatabaseWal,
+             canonical_path(database_directory_ / "db-wal")},
+            {themis::sharding::RaftStorageRootRole::SecondaryIndexes,
+             canonical_path(database_directory_ / "indexes")},
+            {themis::sharding::RaftStorageRootRole::RaftJournal,
+             canonical_path(journal_path)},
+            {themis::sharding::RaftStorageRootRole::RaftSnapshots,
+             canonical_path(database_directory_ / "snapshots")},
+            {themis::sharding::RaftStorageRootRole::RecoveryStaging,
+             canonical_path(database_directory_ / "recovery")},
+        },
+        {themis::sharding::TrustPolicyIdentity{"trust-a"}, 1},
+        themis::sharding::AuthorizedRaftGenesis{
+            themis::sharding::OwnershipAuthorizationId{"genesis-a"}},
+    };
+
+    int adapter_resolver_calls = 0;
+    RaftShardManager::Config config;
+    config.replication_factor = 1;
+    config.enable_auto_start = false;
+    config.raft_config.raft_config.node_id = "node-a";
+    config.raft_config.raft_config.persistence_path = journal_path.string();
+    config.raft_storage_ownership_resolver =
+        [record](const std::string&) {
+            return std::optional<
+                themis::sharding::RaftStorageOwnershipRecord>{record};
+        };
+    config.raft_db_state_machine_resolver =
+        [this](const std::string&) { return machine_; };
+    config.adapter_manifest_state_machine_resolver =
+        [&adapter_resolver_calls](const std::string&) {
+            ++adapter_resolver_calls;
+            return nullptr;
+        };
+
+    RaftShardManager manager(config);
+    EXPECT_FALSE(manager.initializeShard("group-a", {"node-a"}));
+    EXPECT_EQ(adapter_resolver_calls, 0);
+}
 
 TEST_F(RaftDbStateMachineTest, ManifestConsumerReplaysCommittedPrefixAndSurvivesRestart) {
     const auto federation = makeManifestFederation();
@@ -4083,6 +4148,21 @@ TEST_F(RaftDbStateMachineTest, NamedCommittedConsumersPreservePrimaryAndDispatch
 
     EXPECT_TRUE(raft.removeCommittedEntriesConsumer("consumer.alpha"));
     EXPECT_FALSE(raft.removeCommittedEntriesConsumer("consumer.alpha"));
+}
+
+TEST_F(RaftDbStateMachineTest, EmptyOperationGuardPreservesStandaloneProposalBehavior) {
+    RaftConsensus::Config config;
+    config.raft_config.node_id = "node-a";
+    config.raft_config.cluster_members = {"node-a"};
+    config.raft_config.persistence_path =
+        (database_directory_ / "optional-operation-guard.wal").string();
+    RaftConsensus raft(config);
+    raft.setOperationGuard({});
+
+    ASSERT_NO_THROW(raft.getRaftState().startElection());
+    ASSERT_TRUE(raft.isLeader());
+    EXPECT_EQ(raft.proposeWithIndex("unguarded-configuration"),
+              std::optional<uint64_t>{1});
 }
 
 TEST_F(RaftDbStateMachineTest,

@@ -599,14 +599,28 @@ The `SKILL-HOST-01` selection-association slice is implemented as
 `SkillSelectionIssuer` in `llm`: trusted hosts can issue an opaque association
 that pins canonical root, name, manifest/resource revisions, authenticated
 principal/tenant, resolved mode, allow decision and monotonic evaluation time.
-Immediate revalidation is exact and read-only. `main_server` now owns an
-Agent Skills runtime activated from a validated mode spec before listeners.
-The process host retains the catalog, base orchestrator and issuer, but exposes
-no HTTP or network MCP route because the current transport lacks a complete
-host-owned selection/identity handoff. A trusted in-process activation
-publishes a selection-bound orchestrator only after all three read-only tools
-are registered. Full serving transport admission, separate delegated action
-authorization and build/test evidence remain open gates.
+Immediate revalidation is exact and read-only. `main_server` now owns an Agent Skills runtime activated from a validated mode
+spec before listeners. The authenticated `HttpServer` route
+`GET/POST /api/v1/agent/skills` receives the host-owned selection only after
+scope, principal, tenant and policy checks; POST rejects stale manifest
+revisions before inference and creates an isolated per-request orchestrator.
+Its mode disables retrieval, injects the selected instructions as untrusted
+guidance, and allows only the three selection-bound read-only skill tools.
+There is no network MCP route and the HTTP operation is one-shot, not a
+multi-step loop. It grants no database, retrieval or effect operation. The
+modular LLM source inventory now includes `domain_follower.cpp`; the Windows
+Debug `themis_server` target built successfully on 2026-12-12.
+`test_route_authorization_ingress_server_FocusedTests` passed and covers the
+actual loopback TCP listener, authorization and revision behavior,
+successful fake-provider inference, and drain of one in-flight inference
+during shutdown. The focused host-bootstrap CTest passed 1/1. The launched
+`agent_skills_server_process_e2e` also passed, verifying metadata-only
+listing, unauthenticated denial, tenant binding, and list-only policy denial
+of POST. The listener and process tests passed together 2/2 on the final
+rerun. Broader drain-under-load evidence, deployed-package coverage,
+delegated action authorization, the full product/platform build matrix, and
+human acceptance remain open gates; these focused results do not close
+`SKILL-HOST-01`.
 
 ### Proposed Excerpt and Skill integration
 

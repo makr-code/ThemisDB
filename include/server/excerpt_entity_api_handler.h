@@ -17,10 +17,11 @@ class TransactionManager;
 namespace server {
 
 /**
- * @brief HTTP ingress for the bounded Excerpt entity base/profile repository.
- * @note This handler authenticates bearer/tenant context and delegates mutation,
- *       read and idempotency resolution to TrustedExcerptEntityRepository.
- *       It is not evidence ingestion, source admission or a legacy Wiki route.
+ * @brief Trusted in-process adapter for the bounded Excerpt entity repository.
+ * @note Repository fences end before the returned response is transmitted.
+ *       Callers must not expose it over a network without independent,
+ *       revocation-safe disclosure authorization. HttpServer currently
+ *       rejects these routes before invoking this adapter.
  */
 class ExcerptEntityApiHandler {
 public:
@@ -30,6 +31,13 @@ public:
         PolicyEngine* policies,
         TenantManager* tenants);
 
+    /**
+     * @brief Authenticate and execute an Excerpt entity operation.
+     * @param req Request with bearer identity, tenant and operation data.
+     * @return Operation response, or an explicit authentication, authorization,
+     *         validation, availability or repository error.
+     * @note The response is not authorized for asynchronous network disclosure.
+     */
     [[nodiscard]] boost::beast::http::response<boost::beast::http::string_body>
     handle(const boost::beast::http::request<boost::beast::http::string_body>& req);
 

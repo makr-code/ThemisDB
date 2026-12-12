@@ -243,18 +243,23 @@ version-1 base/profile aggregate row and durable idempotency outcomes, using
 OCC for create and expected-revision replacement. It reuses exact
 tenant/collection grants and credential, tenant-directory, and policy commit
 fences. This is a bounded RocksDB-backed persistence slice, not a
-backend-neutral repository API. No Excerpt route or production host attachment
-is registered; the host must authorize actual read disclosure. Source-binding
+backend-neutral repository API. `HttpServer` recognizes the Excerpt entity
+routes but returns `503` before invoking the adapter: both reads and mutation
+outcomes require revocation-safe network disclosure. The internal adapter
+remains usable only by trusted callers that enforce their own disclosure
+boundary. Prior local TLS testing predates this gate. Source-binding
 persistence, source rights/currentness, lifecycle operations, and broader
 recovery guarantees remain outside this adapter. See the
 [Excerpt data contract](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md#proposed-entity-repository-contract)
 and [module architecture](../excerpt/ARCHITECTURE.md).
 
-The dedicated `ExcerptEntityApiHandler` now provides `/api/v1/excerpt/entities`
-create/read/replace/resolve ingress. It requires bearer identity, exact tenant
-binding and the existing live credential/policy/tenant fences. It does not use
+The dedicated `ExcerptEntityApiHandler` provides the in-process
+create/read/replace/resolve operations. It requires bearer identity, exact
+tenant binding and the existing live credential/policy/tenant fences. It does not use
 generic `/entities` CRUD or infer source rights, evidence authorization,
-publication or legacy Wiki migration.
+publication or legacy Wiki migration. Restoring network ingress requires a
+bounded transport disclosure fence and revocation, cancellation and shutdown
+evidence; no unsafe enable switch is provided.
 
 The default MCP tool set also contains none of the Group 4 operations:
 `health_check`, `metrics_snapshot`, `shard_status`, `compaction_trigger` or

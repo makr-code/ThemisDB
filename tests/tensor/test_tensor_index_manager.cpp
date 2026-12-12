@@ -267,9 +267,32 @@ std::vector<float> makeVec(size_t dim, float seed) {
     return v;
 }
 
-std::string tmpPath(const char* suffix) {
-    return std::string("/tmp/themis_tfi_test_") + suffix + ".bin";
-}
+class ScopedTfiTestDirectory {
+public:
+    ScopedTfiTestDirectory() {
+        static std::atomic<uint64_t> next{0};
+        for (;;) {
+            path_ = std::filesystem::temp_directory_path() /
+                ("themis_tfi_test_" +
+                 std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                 "_" + std::to_string(next.fetch_add(1)));
+            std::error_code ec;
+            if (std::filesystem::create_directory(path_, ec)) return;
+            if (ec) throw std::filesystem::filesystem_error("create test directory", path_, ec);
+        }
+    }
+    ~ScopedTfiTestDirectory() {
+        std::error_code ec;
+        std::filesystem::remove_all(path_, ec);
+    }
+    ScopedTfiTestDirectory(const ScopedTfiTestDirectory&) = delete;
+    ScopedTfiTestDirectory& operator=(const ScopedTfiTestDirectory&) = delete;
+
+    std::string file(const char* name) const { return (path_ / name).string(); }
+
+private:
+    std::filesystem::path path_;
+};
 } // namespace
 
 TEST(FlatTensorIndexPersistence, TFI01_SaveEmptyIndexSucceeds) {
@@ -277,8 +300,8 @@ TEST(FlatTensorIndexPersistence, TFI01_SaveEmptyIndexSucceeds) {
     auto* idx = mgr->createIndex("t", "c", "f");
     ASSERT_NE(idx, nullptr);
 
-    const std::string path = tmpPath("empty");
-    std::remove(path.c_str());
+    ScopedTfiTestDirectory dir;
+    const std::string path = dir.file("empty.bin");
     EXPECT_TRUE(idx->save(path));
 
     // File should now exist
@@ -290,8 +313,8 @@ TEST(FlatTensorIndexPersistence, TFI02_LoadEmptyIndexRestoresSizeZero) {
     // Save an empty index first
     auto mgr1 = TensorIndexManager::create(nullptr);
     auto* idx1 = mgr1->createIndex("t", "c", "f");
-    const std::string path = tmpPath("empty2");
-    std::remove(path.c_str());
+    ScopedTfiTestDirectory dir;
+    const std::string path = dir.file("empty2.bin");
     ASSERT_TRUE(idx1->save(path));
 
     // Load into a fresh index
@@ -311,14 +334,14 @@ TEST(FlatTensorIndexPersistence, TFI03_SaveNonEmptyIndexSucceeds) {
     ASSERT_TRUE(idx->addFlat(1, v1.data(), v1.size()));
     ASSERT_TRUE(idx->addFlat(2, v2.data(), v2.size()));
 
-    const std::string path = tmpPath("nonempty");
-    std::remove(path.c_str());
+    ScopedTfiTestDirectory dir;
+    const std::string path = dir.file("nonempty.bin");
     EXPECT_TRUE(idx->save(path));
 }
 
 TEST(FlatTensorIndexPersistence, TFI04_LoadAfterSaveRestoresAllVectors) {
-    const std::string path = tmpPath("roundtrip");
-    std::remove(path.c_str());
+    ScopedTfiTestDirectory dir;
+    const std::string path = dir.file("roundtrip.bin");
 
     auto v1 = makeVec(8, 1.0f);
     auto v2 = makeVec(8, 2.0f);
@@ -341,8 +364,8 @@ TEST(FlatTensorIndexPersistence, TFI04_LoadAfterSaveRestoresAllVectors) {
 }
 
 TEST(FlatTensorIndexPersistence, TFI05_LoadedIndexIsSearchable) {
-    const std::string path = tmpPath("search");
-    std::remove(path.c_str());
+    ScopedTfiTestDirectory dir;
+    const std::string path = dir.file("search.bin");
 
     auto v1 = makeVec(8, 0.0f);
     auto v2 = makeVec(8, 5.0f);
@@ -366,9 +389,12 @@ TEST(FlatTensorIndexPersistence, TFI05_LoadedIndexIsSearchable) {
 }
 
 TEST(FlatTensorIndexPersistence, TFI06_LoadNonExistentPathReturnsFalse) {
+    ScopedTfiTestDirectory dir;
+    const std::string path = dir.file("nonexistent.bin");
+    ASSERT_FALSE(std::filesystem::exists(path));
     auto mgr = TensorIndexManager::create(nullptr);
     auto* idx = mgr->createIndex("t", "c", "f");
-    EXPECT_FALSE(idx->load("/tmp/this_file_does_not_exist_themis_tfi.bin"));
+    EXPECT_FALSE(idx->load(path));
 }
 
 // ============================================================================

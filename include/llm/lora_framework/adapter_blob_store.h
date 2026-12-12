@@ -138,6 +138,17 @@ public:
     using ChunkSink =
         std::function<void(std::span<const std::byte> chunk_bytes)>;
 
+    /** @brief Receives borrowed stream bytes that must be consumed immediately. */
+    using BlobStreamSink = std::function<void(std::span<const char> bytes)>;
+
+    /**
+     * @brief Synchronously produces ordered bytes for one blob receive.
+     * @note The producer must finish before returning and must not retain the
+     *       sink callback.
+     */
+    using BlobStreamProducer =
+        std::function<void(const BlobStreamSink& sink)>;
+
     /** @brief Receives borrowed, verified bytes and proof for one range chunk. */
     using RangeChunkSink = std::function<void(
         std::span<const std::byte> chunk_bytes, const FetchedChunk& chunk)>;
@@ -210,6 +221,30 @@ public:
         const std::filesystem::path& source_file,
         std::string_view expected_sha256,
         std::string_view extension);
+
+    /**
+     * @brief Stream bytes through private staging into immutable CAS storage.
+     * @param expected_sha256 Expected lowercase SHA-256 digest.
+     * @param extension Safe filename extension for the final CAS object.
+     * @param expected_size Exact positive number of bytes the producer must emit.
+     * @param producer Synchronous source that emits ordered borrowed byte spans.
+     * @return Verified blob identity, size, chunk count, and Merkle root.
+     * @throws std::invalid_argument for malformed identity or an empty producer.
+     * @throws std::length_error when the expected size exceeds the configured
+     *         per-blob limit or the producer emits excess bytes.
+     * @throws std::runtime_error for a short stream, digest mismatch, I/O,
+     *         durability, or cryptographic-provider failures.
+     * @throws std::system_error for filesystem operations.
+     * @note Staging uses exclusive files under this store's managed staging
+     *       directory; the caller remains responsible for root access controls.
+     *       Memory use is bounded by the producer's current frame plus fixed
+     *       CAS verification buffers.
+     */
+    [[nodiscard]] Blob putStream(
+        std::string_view expected_sha256,
+        std::string_view extension,
+        std::uint64_t expected_size,
+        const BlobStreamProducer& producer);
 
     /**
      * @brief Verifies and streams one stored 1 MiB chunk to a caller sink.
@@ -423,18 +458,44 @@ public:
      */
     [[nodiscard]] std::uint64_t usedBytes() const;
 
+    /**
+     * @brief Resolve the immutable CAS path for an already verified digest.
+     * @param digest Lowercase SHA-256 digest.
+     * @param extension Safe CAS file extension.
+     * @return Derived CAS path; existence and digest are verified separately.
+     */
+    [[nodiscard]] std::filesystem::path blobPath(
+        std::string_view digest,
+        std::string_view extension) const;
+
+    /**
+     * @brief Check whether a lowercase SHA-256 digest has verified CAS content.
+     * @param digest Lowercase SHA-256 digest.
+     * @return True only if the digest names a regular, non-corrupt CAS blob.
+     */
+    [[nodiscard]] bool hasVerifiedBlob(std::string_view digest) const;
+
+    /**
+     * @brief Verify a CAS blob and return its complete-file and Merkle metadata.
+     * @param digest Lowercase SHA-256 digest.
+     * @param extension Safe file extension used by the CAS identity.
+     * @return Verified metadata, or std::nullopt when the blob is absent.
+     * @throws std::invalid_argument for malformed identity.
+     * @throws std::runtime_error or std::system_error for unsafe or corrupt
+     *         stored content.
+     */
+    [[nodiscard]] std::optional<Blob> inspectBlob(
+        std::string_view digest,
+        std::string_view extension) const;
+
 private:
     struct StoredVersionReference final {
         VersionReference reference;
         std::optional<std::uint64_t> eligible_after_unix_s;
     };
 
-    [[nodiscard]] std::filesystem::path blobPath(
-        std::string_view digest,
-        std::string_view extension) const;
     [[nodiscard]] std::shared_ptr<std::mutex> digestMutex(
         std::string_view digest) const;
-    [[nodiscard]] bool hasVerifiedBlob(std::string_view digest) const;
 
     std::filesystem::path root_;
     Limits limits_;

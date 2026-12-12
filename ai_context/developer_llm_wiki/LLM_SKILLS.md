@@ -333,14 +333,61 @@ the expected final path, and the cross-platform registry suites pass.
 
 On 2026-12-12, `main_server` activation was narrowed to a process-owned
 runtime. It performs initial refresh plus mode-spec validation before listener
-readiness, retains catalog/orchestrator/issuer lifetime, and exposes no HTTP or
-network MCP Agent Skills routes. A trusted C++ selection activation creates a
-separate selection-bound orchestrator from that validated mode pack and
-atomically registers only metadata, instruction, and package-relative resource
-reads. Tool JSON cannot carry principal, tenant, package, root or revision
-identity. This does not close `SKILL-HOST-01`: a safe authenticated transport
-must still provide host-owned selection state, and separately authorized
-actions, focused build evidence and human acceptance remain open.
+readiness and retains catalog/orchestrator/issuer lifetime. The approved
+authenticated HTTP transport is `GET/POST /api/v1/agent/skills`; its route is
+registered under `llm` scope, requires verified principal and tenant context,
+applies exact policy grants to non-admin callers, and treats a supplied tenant
+header only as a consistency check. GET exposes metadata only. POST accepts a
+name, pinned manifest revision and prompt, rejects stale selection before
+inference, and creates a fresh orchestrator per request. The selected
+instructions are passed as untrusted guidance; retrieval is disabled and the
+orchestrator exposes only metadata, instruction and package-relative resource
+read tools bound to the host-selected skill. Tool JSON cannot carry principal,
+tenant, package, root or revision identity. This is a one-shot HTTP operation,
+not a multi-step agent loop, and it grants no database, retrieval or effect
+operation. No network MCP Agent Skills route exists. The focused server target
+built successfully in the Windows Debug modular profile after adding
+`domain_follower.cpp` to the modular LLM source inventory.
+`test_route_authorization_ingress_server_FocusedTests` passed and covers the
+actual loopback TCP listener, authorization and revision behavior,
+successful fake-provider inference, and draining one in-flight inference
+during shutdown. The focused `test_agent_skills_host_bootstrap_LlmFocusedTests`
+CTest also passed 1/1. The launched `agent_skills_server_process_e2e` passed,
+verifying metadata-only listing, unauthenticated denial, tenant binding, and
+list-only policy denial of POST. The listener and process tests passed
+together 2/2 on the final rerun. Broader drain-under-load evidence,
+deployed-package coverage, separate delegated action authorization, the full
+product/platform build matrix, and human acceptance remain open; these
+focused results do not close `SKILL-HOST-01`.
+
+Focused 2026-12-12 packaging validation passed on both available standalone
+toolchains. The WSL2/GCC Debug build in
+`/tmp/themis-agent-skills-standalone-validation` passed
+`agent_skills_installed_package_consumer`,
+`registry_AgentSkillsFocusedTests`, and
+`selection_AgentSkillsFocusedTests` (3/3, 19.97 seconds). The corresponding
+Windows/MSVC Debug standalone build in
+`F:/CopilotSessionBuilds/ThemisDB/build/agent-skills-standalone-validation`
+passed the same three CTests (3/3, 32.89 seconds). These runs verify package
+relocation/consumer linkage plus current-platform selection tests; they do not
+claim a root server release package.
+
+The Windows root modular Debug build
+`F:/CopilotSessionBuilds/ThemisDB/build/windows-debug-e2e` passed
+`registry_AgentSkillsFocusedTests`, `selection_AgentSkillsFocusedTests`, and
+`test_agent_skills_host_bootstrap_LlmFocusedTests` (3/3, 21.99 seconds). The
+host runtime cases cover disabled/default startup, required versus optional
+activation failures, explicit packaged-root selection, atomic selection-tool
+publication, stale manifest/resource rejection, serialized refresh/activation,
+and terminal shutdown. No HTTP or network MCP Agent Skills route is enabled by
+this evidence.
+
+The main Draft-7 schema now models `llm.orchestrator` under
+`llm.properties` rather than as an unknown keyword inside the Agent Skills
+`allOf` clause. Boundary cases verify disabled skills, enabled skills plus
+orchestrator, enabled skills without `root`, invalid orchestrator types and
+unknown orchestrator fields. The focused host runtime CTest passed 1/1 after
+adding this schema-placement regression.
 
 ## Canonical sources
 

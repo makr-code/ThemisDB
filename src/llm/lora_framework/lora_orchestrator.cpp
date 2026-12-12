@@ -1219,6 +1219,150 @@ void LoRAOrchestrator::setAdapterRegistrar(AdapterRegistrar registrar) {
     impl_->registrar = std::move(registrar);
 }
 
+bool LoRAOrchestrator::registerReplicatedAdapter(
+    const std::string& adapter_id,
+    uint64_t version,
+    const json& manifest,
+    const std::string& gguf_path,
+    std::string& error) {
+    error.clear();
+    if (!isValidAdapterId(adapter_id) || version == 0 ||
+        !manifest.is_object() ||
+        manifest.value("adapter_id", "") != adapter_id) {
+        throw std::invalid_argument(
+            "replicated adapter identity or manifest is invalid");
+    }
+    if (!manifest.contains("base_model") ||
+        !manifest["base_model"].is_object() ||
+        !manifest.contains("artifacts") ||
+        !manifest["artifacts"].is_array()) {
+        throw std::invalid_argument(
+            "replicated adapter manifest lacks base-model or artifact metadata");
+    }
+
+    const auto base_model = manifest["base_model"];
+    const std::string base_name =
+        base_model.value("name", std::string{});
+    const std::string base_gguf_sha =
+        base_model.value("gguf_sha256", std::string{});
+    if (base_name.empty() || base_gguf_sha.size() != 64) {
+        throw std::invalid_argument(
+            "replicated adapter base-model identity is invalid");
+    }
+    if (!impl_->config.training.base_model_gguf_sha256.empty() &&
+        impl_->config.training.base_model_gguf_sha256 != base_gguf_sha) {
+        error = "replicated adapter base-model SHA-256 mismatch";
+        return false;
+    }
+
+    const json* serving_artifact = nullptr;
+    for (const auto& artifact : manifest["artifacts"]) {
+        if (artifact.is_object() &&
+            artifact.value("role", "") == "serving" &&
+            artifact.value("format", "") == "gguf") {
+            serving_artifact = &artifact;
+            break;
+        }
+    }
+    if (!serving_artifact) {
+        throw std::invalid_argument(
+            "replicated adapter manifest lacks a serving GGUF artifact");
+    }
+    const std::string serving_sha =
+        serving_artifact->value("sha256", std::string{});
+    if (serving_sha.size() != 64) {
+        throw std::invalid_argument(
+            "replicated serving GGUF digest is invalid");
+    }
+    std::error_code ec;
+    if (gguf_path.empty() ||
+        !std::filesystem::is_regular_file(gguf_path, ec) ||
+        ec) {
+        error = "replicated serving GGUF is missing";
+        return false;
+    }
+    const std::string actual_sha =
+        SafetensorsPackageValidator::sha256OfFile(gguf_path);
+    if (actual_sha != serving_sha) {
+        error = "replicated serving GGUF SHA-256 mismatch";
+        return false;
+    }
+
+    AdapterRegistrar registrar;
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
+        registrar = impl_->registrar;
+    }
+    if (!registrar) {
+        error = "no adapter registrar configured";
+        return false;
+    }
+
+    const std::string version_name = "v" + std::to_string(version);
+    json custom_metadata = {
+        {"themis.adapter.id", adapter_id},
+        {"themis.adapter.version", version_name},
+        {"themis.adapter.method",
+         manifest.value("method", std::string{"adalora"})},
+        {"themis.base_model.name", base_name},
+        {"themis.base_model.sha256", base_gguf_sha},
+        {"themis.base_model.gguf", impl_->config.training.base_model_gguf},
+        {"artifact", {
+            {"version_dir", std::filesystem::path(gguf_path).parent_path().string()},
+            {"gguf_path", gguf_path},
+            {"gguf_sha256", serving_sha},
+            {"gguf_bytes", serving_artifact->value("size", uint64_t{0})},
+        }},
+        {"themis.replicated", {
+            {"tenant_id", manifest.value("tenant_id", std::string{})},
+            {"domain", manifest.value("domain", json::object())},
+            {"owner_shard", manifest.value("shard_id", std::string{})},
+            {"owner_version", version},
+        }},
+    };
+
+    if (!registrar(adapter_id, gguf_path, custom_metadata, error)) {
+        return false;
+    }
+
+    const auto now = Clock::now();
+    AdapterMetadata metadata;
+    metadata.adapter_id = adapter_id;
+    metadata.version = version_name;
+    metadata.base_model = base_name;
+    metadata.description = "Raft-replicated AdaLoRA adapter";
+    metadata.created_at = now;
+    metadata.updated_at = now;
+    metadata.custom_metadata = custom_metadata;
+    metadata.checksum = serving_sha;
+
+    AdapterInfo info;
+    info.adapter_id = adapter_id;
+    info.version = version_name;
+    info.base_model = base_name;
+    info.description = metadata.description;
+    info.is_loaded = true;
+    info.metadata = metadata;
+
+    {
+        std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+        impl_->adapters[adapter_id] = info;
+        auto& versions = impl_->versions[adapter_id];
+        if (std::find(versions.begin(), versions.end(), version_name) ==
+            versions.end()) {
+            versions.emplace_back(version_name);
+        }
+    }
+
+    impl_->fire(
+        EventType::AdapterLoaded,
+        adapter_id,
+        json{{"version", version_name},
+             {"gguf_sha256", serving_sha},
+             {"replicated", true}});
+    return true;
+}
+
 void LoRAOrchestrator::setMultiLoRAManager(std::shared_ptr<MultiLoRAManager> manager) {
     std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
     impl_->lora_manager = manager;
@@ -1238,12 +1382,17 @@ void LoRAOrchestrator::setMultiLoRAManager(std::shared_ptr<MultiLoRAManager> man
             error = "MultiLoRAManager no longer available";
             return false;
         }
-        // Replace a previously loaded version: loadLoRA() treats an existing id as a cache hit.
-        if (mgr->getLoRAInfo(adapter_id) && !mgr->unloadLoRA(adapter_id, /*force=*/true)) {
-            error = "MultiLoRAManager could not unload the previous adapter version " + adapter_id;
-            return false;
-        }
         const std::string base = adapter_metadata.value("themis.base_model.gguf", configured_base);
+        if (const auto current = mgr->getLoRAInfo(adapter_id)) {
+            if (current->path == gguf_path && current->base_model == base) {
+                return true;
+            }
+            if (!mgr->unloadLoRA(adapter_id, /*force=*/true)) {
+                error = "MultiLoRAManager could not unload the previous adapter version " +
+                    adapter_id;
+                return false;
+            }
+        }
         if (!mgr->loadLoRA(adapter_id, gguf_path, base)) {
             error = "MultiLoRAManager::loadLoRA failed for " + gguf_path;
             return false;

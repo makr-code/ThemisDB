@@ -72,7 +72,11 @@ protected:
         auto auth = server_->getAuthMiddleware();
         ASSERT_NE(auth, nullptr);
         auth->addToken({"test-vector-token", "tester", "test-tenant",
-                        {"data:read", "data:write"}});
+                        {"data:read", "data:write", "metrics:read",
+                         "index:read", "index:write",
+                         "vector:read", "vector:write",
+                         "config:read", "config:write",
+                         "admin"}});
         auto* policy = server_->getPolicyEngine();
         ASSERT_NE(policy, nullptr);
         themis::PolicyEngine::Policy read_policy;
@@ -93,7 +97,87 @@ protected:
         delete_policy.id = "test-vector-delete";
         delete_policy.actions.clear();
         delete_policy.actions.insert("delete");
-        policy->setPolicies({read_policy, write_policy, delete_policy});
+        themis::PolicyEngine::Policy read_route_policy;
+        read_route_policy.id = "test-vector-read-routes";
+        read_route_policy.subjects.insert("tester");
+        read_route_policy.actions.insert("read");
+        read_route_policy.actions.insert("metrics:read");
+        read_route_policy.actions.insert("vector:read");
+        read_route_policy.actions.insert("index:read");
+        read_route_policy.actions.insert("config:read");
+        read_route_policy.actions.insert("metrics.read");
+        read_route_policy.actions.insert("vector.search");
+        read_route_policy.actions.insert("vector.stats");
+        read_route_policy.actions.insert("vector.config");
+        read_route_policy.actions.insert("vector.load");
+        read_route_policy.actions.insert("index.read");
+        read_route_policy.actions.insert("config.read");
+        read_route_policy.actions.insert("rope.config");
+        read_route_policy.actions.insert("rope.stats");
+        read_route_policy.resources = {
+            "/vector/index/stats",
+            "/vector/index/config",
+            "/vector/index/save",
+            "/vector/index/load",
+            "/vector/index/incremental-reindex",
+            "/vector/search",
+            "/vector/batch_insert",
+            "/vector/by-filter",
+            "/rope/config",
+            "/rope/stats",
+            "metrics.read",
+            "vector.search",
+            "vector.stats",
+            "vector.config",
+            "vector.load",
+            "index.read",
+            "config.read",
+            "rope.config",
+            "rope.stats",
+            "*"
+        };
+        read_route_policy.effect_allow = true;
+        themis::PolicyEngine::Policy write_route_policy = read_route_policy;
+        write_route_policy.id = "test-vector-write-routes";
+        write_route_policy.actions.clear();
+        write_route_policy.actions.insert("write");
+        write_route_policy.actions.insert("vector:write");
+        write_route_policy.actions.insert("index:write");
+        write_route_policy.actions.insert("config:write");
+        write_route_policy.actions.insert("vector.write");
+        write_route_policy.actions.insert("vector.save");
+        write_route_policy.actions.insert("vector.load");
+        write_route_policy.actions.insert("vector.incremental-reindex");
+        write_route_policy.actions.insert("index.write");
+        write_route_policy.actions.insert("index.config");
+        write_route_policy.actions.insert("config.write");
+        write_route_policy.actions.insert("vector.index.save");
+        write_route_policy.actions.insert("vector.index.load");
+        write_route_policy.actions.insert("rope.config");
+        write_route_policy.resources = {
+            "/vector/index/config",
+            "/vector/index/save",
+            "/vector/index/load",
+            "/vector/index/incremental-reindex",
+            "/vector/batch_insert",
+            "/vector/by-filter",
+            "/rope/config",
+            "vector.write",
+            "vector.save",
+            "vector.load",
+            "vector.incremental-reindex",
+            "index.write",
+            "index.config",
+            "config.write",
+            "vector.index.save",
+            "vector.index.load",
+            "rope.config",
+            "*"
+        };
+        policy->setPolicies({
+            read_policy, write_policy, delete_policy,
+            read_route_policy, write_route_policy
+        });
         server_->setScopedVectorWriterResolver(
             [index = vector_index_](
                 std::string_view tenant,
@@ -137,44 +221,52 @@ protected:
             storage_->close();
         }
         if (!db_path_.empty()) {
-            std::filesystem::remove_all(db_path_);
+            std::error_code ec;
+            std::filesystem::remove_all(db_path_, ec);
         }
         if (!save_dir_.empty()) {
-            std::filesystem::remove_all(save_dir_);
+            std::error_code ec;
+            std::filesystem::remove_all(save_dir_, ec);
         }
     }
 
     void setupTestData() {
         // Insert test vectors
         themis::BaseEntity e1("doc1");
-        e1.setField("vec", std::vector<float>{1.0f, 0.0f, 0.0f});
+        e1.setField("embedding", std::vector<float>{1.0f, 0.0f, 0.0f});
         e1.setField("content", "first document");
         themis::index::detail::VectorOwnership owner1{
+            themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
             "test-tenant", "test_docs", "doc1"};
         if (const auto encoded = themis::index::detail::encodeVectorOwnership(owner1)) {
             e1.setField("vector_ownership", *encoded);
         }
-        ASSERT_TRUE(vector_index_->addEntity(e1, "vec").ok);
+        const auto add1 = vector_index_->addEntity(e1, "embedding");
+        ASSERT_TRUE(add1.ok) << add1.message;
 
         themis::BaseEntity e2("doc2");
-        e2.setField("vec", std::vector<float>{0.0f, 1.0f, 0.0f});
+        e2.setField("embedding", std::vector<float>{0.0f, 1.0f, 0.0f});
         e2.setField("content", "second document");
         themis::index::detail::VectorOwnership owner2{
+            themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
             "test-tenant", "test_docs", "doc2"};
         if (const auto encoded = themis::index::detail::encodeVectorOwnership(owner2)) {
             e2.setField("vector_ownership", *encoded);
         }
-        ASSERT_TRUE(vector_index_->addEntity(e2, "vec").ok);
+        const auto add2 = vector_index_->addEntity(e2, "embedding");
+        ASSERT_TRUE(add2.ok) << add2.message;
 
         themis::BaseEntity e3("doc3");
-        e3.setField("vec", std::vector<float>{0.0f, 0.0f, 1.0f});
+        e3.setField("embedding", std::vector<float>{0.0f, 0.0f, 1.0f});
         e3.setField("content", "third document");
         themis::index::detail::VectorOwnership owner3{
+            themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
             "test-tenant", "test_docs", "doc3"};
         if (const auto encoded = themis::index::detail::encodeVectorOwnership(owner3)) {
             e3.setField("vector_ownership", *encoded);
         }
-        ASSERT_TRUE(vector_index_->addEntity(e3, "vec").ok);
+        const auto add3 = vector_index_->addEntity(e3, "embedding");
+        ASSERT_TRUE(add3.ok) << add3.message;
     }
 
     void clearVectorIndex() {
@@ -319,6 +411,9 @@ protected:
 TEST_F(HttpVectorApiTest, VectorIndexStats_ReturnsConfiguration) {
     auto response = httpGet("/vector/index/stats");
 
+    if (!response.contains("objectName")) {
+        FAIL() << "HTTP vector stats response: " << response.dump();
+    }
     ASSERT_TRUE(response.contains("objectName"));
     EXPECT_EQ(response["objectName"], "test_docs");
     
@@ -344,7 +439,7 @@ TEST_F(HttpVectorApiTest, VectorIndexStats_ReturnsConfiguration) {
 TEST_F(HttpVectorApiTest, VectorBatchInsert_EncryptsMetadata_WhenSchemaEnabled) {
     // Insert with metadata field 'content' which is marked encrypted by schema
     json request = {
-        {"vector_field", "vec"},
+        {"vector_field", "embedding"},
         {"items", json::array({
             json{{"pk","sec1"},{"vector", {1.0f, 0.0f, 0.0f}}, {"fields", json{{"content","secret meta"}}}}
         })}
@@ -679,7 +774,7 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_RejectsUnverifiableIdentityBeforeAny
         for (const json& identity : std::vector<json>{"model-a", "model-b", "", nullptr, 42}) {
             SCOPED_TRACE("location=" + std::to_string(location) + ", identity=" + identity.dump());
             json request = {
-                {"vector_field", "vec"},
+                {"vector_field", "embedding"},
                 {"items", json::array({
                     json{{"pk", "identity-first"}, {"vector", {1.0, 0.0, 0.0}}},
                     json{{"pk", "identity-second"}, {"vector", {0.0, 1.0, 0.0}}}
@@ -896,9 +991,9 @@ TEST_F(HttpVectorApiTest, VectorSearch_RejectsInvalidK) {
 }
 
 TEST_F(HttpVectorApiTest, VectorBatchInsert_InsertsItems) {
-    // Insert two additional docs via batch_insert with vector_field 'vec'
+    // Insert two additional docs via batch_insert with vector_field 'embedding'
     json request = {
-        {"vector_field", "vec"},
+        {"vector_field", "embedding"},
         {"items", json::array({
             json{{"pk","doc4"},{"vector", {1.0f, 0.0f, 0.0f}}, {"fields", json{{"content","fourth"}}}},
             json{{"pk","doc5"},{"vector", {0.0f, 1.0f, 0.0f}}, {"fields", json{{"content","fifth"}}}}
@@ -939,7 +1034,7 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_InvalidVectorField_ReturnsError) {
 TEST_F(HttpVectorApiTest, VectorDeleteByFilter_SupportsPksAndPrefix) {
     // Ensure an extra PK exists to delete
     json insertReq = {
-        {"vector_field", "vec"},
+        {"vector_field", "embedding"},
         {"items", json::array({ json{{"pk","tmp-1"},{"vector", {0.0f, 1.0f, 0.0f}}} })}
     };
     (void)httpPost("/vector/batch_insert", insertReq);
@@ -972,7 +1067,7 @@ TEST_F(HttpVectorApiTest, VectorDeleteByFilter_SupportsPksAndPrefix) {
 TEST_F(HttpVectorApiTest, VectorSearch_CursorPagination_Works) {
     // Insert a few extras to ensure more than k results
     json batch = {
-        {"vector_field", "vec"},
+        {"vector_field", "embedding"},
         {"items", json::array({
             json{{"pk","p1"},{"vector", {1.0f, 0.0f, 0.0f}}},
             json{{"pk","p2"},{"vector", {1.0f, 0.0f, 0.0f}}},
@@ -1033,12 +1128,12 @@ TEST_F(HttpVectorApiTest, VectorIndexStats_DOTMetric_NoNormalization) {
     
     // Add vectors with different magnitudes (DOT does NOT normalize)
     themis::BaseEntity e1("doc1");
-    e1.setField("vec", std::vector<float>{1.0f, 0.0f});
-    ASSERT_TRUE(vector_index_dot->addEntity(e1, "vec").ok);
+    e1.setField("embedding", std::vector<float>{1.0f, 0.0f});
+    ASSERT_TRUE(vector_index_dot->addEntity(e1, "embedding").ok);
     
     themis::BaseEntity e2("doc2");
-    e2.setField("vec", std::vector<float>{10.0f, 0.0f}); // 10x magnitude
-    ASSERT_TRUE(vector_index_dot->addEntity(e2, "vec").ok);
+    e2.setField("embedding", std::vector<float>{10.0f, 0.0f}); // 10x magnitude
+    ASSERT_TRUE(vector_index_dot->addEntity(e2, "embedding").ok);
     
     // Verify DOT metric configuration
     EXPECT_EQ(vector_index_dot->getMetric(), themis::VectorIndexManager::Metric::DOT);

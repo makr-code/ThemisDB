@@ -131,6 +131,13 @@ add_library(themis_tensor STATIC ${THEMIS_TENSOR_SOURCES})
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/DreamManifestSchema.cmake")
 themis_target_dream_manifest_schema(themis_tensor)
 
+# This target also compiles hnsw_tt_bridge.cpp when owner deduplication is off
+# or the owner cannot export the source.
+if(THEMIS_ENABLE_HNSW AND hnswlib_FOUND AND NOT THEMIS_ENABLE_GPU)
+    target_link_libraries(themis_tensor PUBLIC hnswlib::hnswlib)
+    target_compile_definitions(themis_tensor PUBLIC THEMIS_HNSW_ENABLED)
+endif()
+
 # Owners of de-duplicated sources must be linked so consumers of themis_tensor
 # still resolve those symbols. Static owners do not link back to themis_tensor,
 # so this introduces no link cycle.

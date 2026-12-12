@@ -42,8 +42,10 @@ void registerSkillTools(ToolRegistry& tools,
  *         already registered. No tools are registered on a detected conflict.
  * @note `list_skills` exposes only the selected package, `load_skill` has no
  *       caller-selected identity, and `read_skill_resource` accepts only a
- *       package-relative path under the same pinned package. All tools perform
- *       reads only; the mode allowlist remains authoritative.
+ *       package-relative path under the same pinned package. If the host
+ *       selection binds `resource_path`, the caller path must exactly match
+ *       that value and stale bytes are rejected before return. All tools
+ *       perform reads only; the mode allowlist remains authoritative.
  */
 void registerSelectedSkillTools(
     ToolRegistry& tools,

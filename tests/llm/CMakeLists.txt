@@ -283,6 +283,9 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         if(TARGET yaml-cpp::yaml-cpp)
             target_link_libraries(${_target} PRIVATE yaml-cpp::yaml-cpp)
         endif()
+        target_compile_definitions(${_target} PRIVATE
+            THEMIS_TEST_REPO_ROOT="${THEMIS_ROOT_DIR}"
+        )
     endif()
     if(_stem STREQUAL "test_adalora_strategy_config")
         target_sources(${_target} PRIVATE

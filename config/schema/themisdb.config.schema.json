@@ -134,29 +134,30 @@
               },
               "then": {
                 "required": ["root"]
-              },
-              "orchestrator": {
-                "type": "object",
-                "description": "Optional AIOrchestrator mode-spec activation. Required when agent_skills is enabled.",
-                "properties": {
-                  "enabled": {
-                    "type": "boolean",
-                    "description": "Enable loading the configured mode spec"
-                  },
-                  "mode_spec_path": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Path to a validated ThemisModePack YAML file; may be overridden by --mode-spec"
-                  },
-                  "default_mode": {
-                    "type": "string",
-                    "minLength": 1,
-                    "description": "Optional existing mode identifier to use as the pack default"
-                  }
-                }
               }
             }
           ]
+        },
+        "orchestrator": {
+          "type": "object",
+          "description": "Optional AIOrchestrator mode-spec activation. Required when agent_skills is enabled and no --mode-spec override is supplied.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Enable loading the configured mode spec"
+            },
+            "mode_spec_path": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Path to a validated ThemisModePack YAML file; may be overridden by --mode-spec"
+            },
+            "default_mode": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Optional existing mode identifier to use as the pack default"
+            }
+          }
         }
       }
     },

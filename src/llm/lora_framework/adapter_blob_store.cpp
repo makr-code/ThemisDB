@@ -1541,6 +1541,70 @@ bool AdapterBlobStore::hasVerifiedBlob(const std::string_view digest) const {
     return found;
 }
 
+std::optional<AdapterBlobStore::Blob> AdapterBlobStore::inspectBlob(
+    const std::string_view digest,
+    const std::string_view extension) const {
+    validateDigest(digest);
+    validateExtension(extension);
+
+    const auto path = blobPath(digest, extension);
+    std::error_code error;
+    const auto require_directory = [&error](
+                                       const std::filesystem::path& directory) {
+        error.clear();
+        const auto directory_status =
+            std::filesystem::symlink_status(directory, error);
+        if (error == std::errc::no_such_file_or_directory ||
+            directory_status.type() ==
+                std::filesystem::file_type::not_found) {
+            return false;
+        }
+        if (error) {
+            throw std::filesystem::filesystem_error(
+                "could not inspect adapter CAS directory", directory, error);
+        }
+        if (std::filesystem::is_symlink(directory_status) ||
+            !std::filesystem::is_directory(directory_status)) {
+            throw std::runtime_error(
+                "adapter CAS digest prefix is not a safe directory");
+        }
+        return true;
+    };
+    if (!require_directory(root_ / "sha256") ||
+        !require_directory(path.parent_path())) {
+        return std::nullopt;
+    }
+
+    const auto status = std::filesystem::symlink_status(path, error);
+    if (error == std::errc::no_such_file_or_directory ||
+        status.type() == std::filesystem::file_type::not_found) {
+        return std::nullopt;
+    }
+    if (error) {
+        throw std::filesystem::filesystem_error(
+            "could not inspect adapter CAS blob", path, error);
+    }
+    if (std::filesystem::is_symlink(status) ||
+        !std::filesystem::is_regular_file(status)) {
+        throw std::runtime_error(
+            "adapter CAS blob is not a safe regular file");
+    }
+
+    const auto size = std::filesystem::file_size(path, error);
+    if (error) {
+        throw std::filesystem::filesystem_error(
+            "could not read adapter CAS blob size", path, error);
+    }
+    const auto verified = fetchChunkToSink(
+        digest, extension, 0U,
+        [](const std::span<const std::byte>) {});
+    return Blob{
+        std::string(digest),
+        size,
+        verified.chunk_count,
+        verified.merkle_root};
+}
+
 std::shared_ptr<std::mutex> AdapterBlobStore::digestMutex(
     const std::string_view digest) const {
     std::lock_guard lock(digest_locks_mutex_);
@@ -1558,6 +1622,50 @@ std::shared_ptr<std::mutex> AdapterBlobStore::digestMutex(
         weak_lock = shared_lock;
     }
     return shared_lock;
+}
+
+AdapterBlobStore::Blob AdapterBlobStore::putStream(
+    const std::string_view expected_sha256,
+    const std::string_view extension,
+    const std::uint64_t expected_size,
+    const BlobStreamProducer& producer) {
+    validateDigest(expected_sha256);
+    validateExtension(extension);
+    if (!producer) {
+        throw std::invalid_argument("blob stream producer must be callable");
+    }
+    if (expected_size == 0) {
+        throw std::invalid_argument("blob stream size must be positive");
+    }
+    if (expected_size > limits_.max_blob_bytes) {
+        throw std::length_error(
+            "blob stream exceeds the configured per-blob limit");
+    }
+
+    ensureDurableDirectory(root_ / "staging");
+    const auto staged_path =
+        makeStagingPath(root_ / "staging", expected_sha256);
+    StagingFile staged(staged_path);
+    std::uint64_t emitted_size = 0;
+    const BlobStreamSink sink = [&staged, expected_size, &emitted_size](
+                                    const std::span<const char> bytes) {
+        const auto byte_count = static_cast<std::uint64_t>(bytes.size());
+        if (emitted_size > expected_size ||
+            byte_count > expected_size - emitted_size) {
+            throw std::length_error(
+                "blob stream emitted more bytes than declared");
+        }
+        staged.writeAll(std::as_bytes(bytes));
+        emitted_size += byte_count;
+    };
+
+    producer(sink);
+    if (emitted_size != expected_size) {
+        throw std::runtime_error(
+            "blob stream ended before the declared byte count");
+    }
+    staged.flushAndClose();
+    return putFile(staged_path, expected_sha256, extension);
 }
 
 AdapterBlobStore::Blob AdapterBlobStore::putFile(

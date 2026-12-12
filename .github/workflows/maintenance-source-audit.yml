@@ -120,6 +120,8 @@ jobs:
             --run-url "$RUN_URL" \
             --execution-evidence "$RUNNER_TEMP/actions-evidence.json" \
             --github-output "$GITHUB_OUTPUT" \
+            --module-output-dir "$RUNNER_TEMP/developer-wiki-modules" \
+            --wiki-aggregate-output-dir "$RUNNER_TEMP/developer-wiki-aggregates" \
             "${BASELINE_ARGS[@]}"
       - name: Upload source audit evidence
         if: always()
@@ -131,6 +133,8 @@ jobs:
             ${{ runner.temp }}/IMPLEMENTATION_AUDIT_CANDIDATE.md
             ${{ runner.temp }}/source-implementation-audit-issue.md
             ${{ runner.temp }}/actions-evidence.json
+            ${{ runner.temp }}/developer-wiki-modules
+            ${{ runner.temp }}/developer-wiki-aggregates
           retention-days: 30
           if-no-files-found: error
 
@@ -152,6 +156,7 @@ jobs:
             echo "- Issues/PR evidence: \`${{ steps.audit.outputs.issues_prs_evidence_state || 'unknown' }}\`"
             echo "- SOT comparison: \`${{ steps.audit.outputs.sot_comparison_state || 'unknown' }}\`"
             echo "- Baseline mode: \`${{ steps.audit.outputs.baseline_mode || 'unknown' }}\`"
+            echo "- Module artifacts: \`module_summary.md\`, \`module_evidence.json\`, \`module_gap_report.md\`, \`doxygen_evidence.json\`"
             echo "- Manual dry run: \`${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}\`"
             if [ "${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}" = "true" ]; then
               echo "- GitHub issue and Copilot assignment writes were suppressed."

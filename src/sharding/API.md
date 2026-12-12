@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,7 +18,8 @@ Canonical references: `include/sharding/sharding_api_contract.h`, `include/shard
 Additional canonical references for DB apply: `include/sharding/raft_db_state_machine.h`, `src/sharding/raft_db_state_machine.cpp`, `tests/sharding/test_raft_db_state_machine.cpp`, `tests/sharding/CMakeLists.txt`
 Additional canonical references for local recovery-set activation: `include/sharding/recovery_set_activation_journal.h`, `src/sharding/recovery_set_activation_journal.cpp`, `tests/sharding/test_recovery_set_activation_journal.cpp`
 Additional canonical references for membership validation: `include/sharding/raft_configuration.h`, `src/sharding/raft_configuration.cpp`, `include/sharding/raft_consensus_adapter.h`, `src/sharding/raft_consensus_adapter.cpp`, `tests/test_raft_configuration.cpp`, `tests/test_raft_consensus_adapter.cpp`
-Additional canonical references for AdaLoRA manifest RPC: `include/llm/lora_framework/adapter_manifest_state_machine.h`, `src/sharding/adapter_manifest_state_machine.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`
+Additional canonical references for AdaLoRA manifest RPC and consumer activation: `include/llm/lora_framework/adapter_manifest_state_machine.h`, `include/llm/lora_framework/domain_follower.h`, `include/llm/lora_framework/adapter_blob_store.h`, `src/llm/lora_framework/domain_follower.cpp`, `src/llm/lora_framework/adapter_blob_store.cpp`, `src/sharding/adapter_manifest_state_machine.cpp`, `src/main_server.cpp`, `tests/llm/test_adapter_blob_store.cpp`, `tests/sharding/test_shard_transfer_grpc.cpp`
+Additional canonical references for peer storage identity: `include/sharding/raft_storage_ownership.h`, `src/sharding/raft_storage_ownership.cpp`, `tests/sharding/test_peer_identity_config.cpp`
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W45
 
@@ -35,6 +36,72 @@ The normative sharding behavior is specified in `include/sharding/sharding_api_c
 - **WAL:** ordered, durable append/replay contract; checksum corruption halts replay with `WAL_CORRUPTION`.
 - **Migration:** explicit state transitions, conflict rejection, and rollback/fault reporting for incomplete work.
 - **Router calls:** `ShardRouter` accepts resolver/executor dependencies and exposes point operations; `ShardResult.success` must be checked before consuming its data.
+- **Raft storage ownership record and manager integration (Phase A/I1):**
+  `RaftStorageOwnershipRecord` is a pure, typed v1 contract for the
+  `(raft_group_id,node_id)` provisioning binding. It distinguishes placement,
+  Raft, node, RAID, database-generation and physical-storage-instance
+  namespaces; binds a complete six-role root inventory, versioned trust
+  policy, and exactly one authorized-genesis or committed-configuration epoch.
+  Canonical encode/decode/validation rejects missing, duplicate, malformed,
+  aliased, nested, unsupported, or conflicting input. Decode accepts only the
+  exact canonical encoding; unknown versions have no fallback. The digest is a
+  deterministic byte identity, not authentication or anti-rollback evidence.
+  `RaftShardManager::Config::raft_storage_ownership_resolver` optionally binds
+  this contract during `initializeShard()`: canonical validity, requested group,
+  local node, durable Raft journal path, and supported DB state-machine
+  group/database generation must match before consumer resolution, Raft
+  construction, snapshot use, or genesis-permission consumption. The I1 record
+  does not encode a voter set or member/epoch mapping, so the manager infers
+  none.
+
+### Phase A/I1 ownership-contract boundary
+
+The I1 API in
+[`raft_storage_ownership.h`](../../include/sharding/raft_storage_ownership.h)
+performs no I/O. It does not create or inspect storage, authenticate a
+provisioning record, establish cross-process/host exclusive ownership, reserve
+an external fence, activate recovery, or wire `main_server.cpp`.
+
+`validateRaftStorageOwnershipRecord(record, expected)` compares the complete
+candidate and independently provisioned expected binding. All fields must
+match; there is no partial or legacy fallback. Equal text in different typed
+identity namespaces is permitted because the type determines namespace; equal
+or nested canonical root paths are rejected.
+
+Focused `PeerIdentityConfigTests` and affected manager tests cover deterministic
+round trips, manager resolver fail-closed behavior and DB/journal binding, both
+authorization forms, duplicate JSON keys/roles, unknown versions, malformed
+identities, incomplete/aliased roots, noncanonical encodings, and exact
+expected-binding comparison. These tests are contract evidence for I1 only.
+They do not close Phase A or the I2 storage-fencing, trust-authentication,
+genesis-publication, recovery, or production-composition gates.
+
+### Bounded Phase A/I2 increment
+
+`RaftStorageLocalFence` is a concrete RAII local exclusive fence for the six
+required roots. Acquisition requires existing canonical roots, rejects
+duplicate/nested native paths and duplicate stable storage objects, inspects a
+stable device/object identity, rejects known network/removable/unsupported
+filesystems, and uses non-reparse/`O_NOFOLLOW` OS file locks with hard-link
+checks. It retains the native handles for its lifetime. A current-fence
+reinspection is part of proof validation.
+
+`IRaftStorageOwnershipAuthority` is the pure public external authority contract.
+Its deployment implementation must authenticate an exact, time-bounded
+`RaftStorageOwnershipFenceProof` binding both the canonical record digest and
+the exact local-fence descriptor. When
+`raft_storage_ownership_resolver` is configured,
+`raft_storage_ownership_authority` is mandatory. The manager acquires the local
+fence and obtains/validates the external proof before resolving consumers or
+constructing Raft. Missing authority, exceptions, denial, mismatched/stale
+proof, or a changed fence fails closed. Unconfigured ownership integration
+retains existing behavior.
+
+The local OS locks are **not** cross-host authority. No external authority
+implementation, server wiring, recovery activation, lease-renewal protocol, or
+cross-host evidence is supplied by this increment. A deployment must
+provision the concrete authority and prove stale-host fencing. This bounded
+slice does not claim Phase D/I2 completion or production readiness.
 
 ### Sharding WAL type domains
 
@@ -336,9 +403,10 @@ projection whose durable cursor matches the local committed index and boundary
 term, rechecks the commit index before responding, and caps the projection at
 16 MiB and the deadline at five seconds. The client verifies canonical JSON,
 shard/cursor consistency, and SHA-256; this digest is transport integrity, not
-membership proof or blob-transfer authorization. The current main-server RPC
-composition does not configure these AdaLoRA resolvers, so the endpoint remains
-unavailable there until application wiring supplies the actual consumer.
+membership proof or blob-transfer authorization. The opt-in `lora_manifest_rpc` main-server block supplies these resolvers from
+pinned federation and mTLS identity configuration. The endpoint remains
+unavailable unless that block is configured and the local shard has a matching
+durable federation voter set.
 
 `PublishLoRAManifest` is the authenticated owner-publish operation. It requires
 verified mTLS and an explicit certificate binding to one owner shard, tenant,
@@ -356,6 +424,20 @@ An explicitly enabled `lora_manifest_rpc` host block now performs that wiring
 from pinned federation and mTLS identity configuration. The implementation
 remains fail-closed until the block is configured and the local shard has a
 matching durable federation voter set.
+The optional consumer reconciliation path requires an owner RPC endpoint and
+tenant/domain/base-model binding authorized by the pinned federation's exact
+owner and consumer shard mapping. It verifies the owner's ACTIVE projection,
+fetches missing CAS content over the authenticated owner endpoint. The owner
+streams verified CAS ranges and the consumer writes them into exclusive,
+store-managed staging; neither side allocates a full payload-sized memory
+buffer. The consumer verifies complete-file SHA-256, size, chunk geometry and
+Merkle root against each manifest artifact, then durably establishes local
+retention before proposing its local Raft `follow`; runtime activation occurs
+only after consumer apply proof. The current RPC is non-resumable and has a
+30-second deadline cap. Missing or corrupt content, retention failure, an
+unapplied follow or runtime rejection does not mark the consumer reconciled.
+This is source-level host wiring, not evidence of a complete multi-process
+owner/consumer E2E or production readiness.
 
 `RaftShardManager::initializeShard()` resolves its configured adapter-manifest
 state machine before Raft construction/start and before consuming one-shot
@@ -1097,6 +1179,9 @@ metadata, and the total response size. Streams are limited to 4096 frames,
 4 MiB per frame, and the configured client byte ceiling (at most 1 GiB).
 The server additionally applies its configured maximum response bytes,
 maximum deadline (default 30 seconds), and chunk size (default 1 MiB).
+The streaming reader's input boundaries do not determine the wire frame
+boundaries: the server coalesces input into frames up to the configured chunk
+size, with at most one chunk of additional buffering.
 
 The server requires an explicit X.509 identity-to-storage-principal binding,
 the exact locally served shard ID, and a configured `TensorFragmentReader`.

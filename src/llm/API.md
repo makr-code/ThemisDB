@@ -222,9 +222,40 @@ must protect the output directory from other writers and replacements throughout
 creation, training and cleanup. Existing output-directory permissions are not
 changed. These pathname operations do not provide race-safe ownership.
 
+### AdaLoRA consumer activation
+
+`DomainFollower::reconcile()` reads the owner's authenticated manifest
+projection, selects the matching ACTIVE version, establishes local CAS
+retention, proposes a strict `follow` through the consumer's local Raft manager,
+and invokes runtime activation only after the consumer apply proof. Both
+handlers are required; a retention failure prevents the follow proposal, while
+an apply or activation failure is returned explicitly for retry. The opt-in
+`lora_manifest_rpc` host wiring requires the pinned federation to authorize the
+exact owner/consumer and tenant/domain/base-model tuple, and supplies the owner
+mTLS identity and runtime callbacks; it is not enabled by merely constructing
+the RPC server.
+
+The host verifies each manifest artifact's SHA-256, byte size, 1 MiB chunk
+geometry and `chunk_merkle_root`. `AdapterBlobStore::inspectBlob()` returns
+metadata only after the existing CAS bytes pass complete-file digest and Merkle
+verification; absent content is fetched frame-by-frame from the authenticated
+owner CAS into `AdapterBlobStore::putStream()`'s exclusive store-managed staging
+file. The owner verifies the CAS object and streams verified ranges; neither
+side holds a full adapter-sized payload in memory. The host verifies the
+stream's declared size and SHA-256 before CAS finalization verifies complete-file
+SHA-256 and Merkle metadata. The RPC remains non-resumable and capped at a
+30-second deadline. Reconciliation of an identical loaded GGUF path/base-model
+pair leaves its MultiLoRA runtime slot intact; a changed artifact is replaced.
+These implementation contracts are not a successful multi-process E2E:
+owner/consumer process execution, large-artifact transfer, Raft commit/apply and
+runtime activation still require focused integration evidence before production
+readiness.
+
 ### Local adapter CAS range reads
 
-`AdapterBlobStore::fetchRangeToSink()` checks the exact expected blob size,
+`AdapterBlobStore::inspectBlob()` verifies an existing exact digest/extension
+entry and reports file size, chunk count and Merkle root, returning no value
+only when that CAS path is absent. `AdapterBlobStore::fetchRangeToSink()` checks the exact expected blob size,
 SHA-256, chunk count and Merkle root before emitting an ordered range of 1–256
 chunks. It scans the complete file once per call, builds proofs from at most
 65,536 leaf hashes, and rereads and verifies each chunk before its callback.

@@ -3,6 +3,7 @@
 // THEMIS_ROUTE_POLICY(route identifier, required scope)
 THEMIS_ROUTE_POLICY(Health, "")
 THEMIS_ROUTE_POLICY(McpEndpoint, "admin")
+THEMIS_ROUTE_POLICY(AgentSkillsEndpoint, "llm")
 THEMIS_ROUTE_POLICY(HealthLive, "")
 THEMIS_ROUTE_POLICY(HealthReady, "")
 THEMIS_ROUTE_POLICY(OpenApi, "")

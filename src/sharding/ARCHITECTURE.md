@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-12"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -35,6 +35,9 @@ Canonical_References:
   - "../../include/sharding/README.md"
   - "../../include/sharding/ROADMAP.md"
   - "../llm/ARCHITECTURE.md"
+  - "../../include/sharding/raft_storage_ownership.h"
+  - "../../src/sharding/raft_storage_ownership.cpp"
+  - "../../tests/sharding/test_peer_identity_config.cpp"
   - "../../include/sharding/raft_db_state_machine.h"
   - "../../include/sharding/metadata_shard.h"
   - "../../src/sharding/metadata_shard.cpp"
@@ -481,10 +484,17 @@ succeeds; missing acknowledgements leave that decision unresolved.
 - WAL persistence/replay errors affect shard state recovery; migration/rebalance conflicts can leave an operation incomplete and require the operation-specific recovery path.
 - Timeouts, circuit breakers, and health monitors are component-specific; no universal automatic failover behavior is assumed.
 
-## Proposed target: dynamically formed authenticated Raft groups (open)
+## Accepted target: dynamically formed authenticated Raft groups (implementation open)
 
-**Status: proposed target only; not an implemented or approved production
-contract.** “No permanent groups” means no fixed, operator-maintained group
+**Status:** The identity/genesis/storage-ownership architecture was accepted by
+`@makr-code` on 2026-12-12. Phase A/I1's pure ownership-record contract and
+optional fail-closed `RaftShardManager` binding are now implemented. A bounded
+I2 increment adds the local six-root RAII OS fence and an injected external
+authority proof contract, but
+architectural acceptance is not recovery, server-wiring, or production
+approval. Cross-process local contention is covered; durable cross-host
+authority implementation/evidence and all later production gates remain open.
+“No permanent groups” means no fixed, operator-maintained group
 roster, not ephemeral consensus identity. A group may be created,
 reconfigured, or dissolved dynamically. While active, each group must retain a
 stable `raft_group_id`, durable configuration epoch, and quorum-committed
@@ -499,6 +509,28 @@ Keep four identities distinct:
 | `raft_group_id` | Stable identity of one consensus log and its committed configuration |
 | `node_id` | Authenticated process/member identity, bound to its mTLS certificate identity |
 | `raid_group_id` | Redundancy/placement group, independent of consensus membership |
+
+The Phase A/I1 record in
+[`raft_storage_ownership.h`](../../include/sharding/raft_storage_ownership.h)
+gives these four names distinct C++ types and also binds the database
+generation, local storage instance, complete six-role root set, trust-policy
+identity/version, and exactly one authorized-genesis or committed-configuration
+epoch. Its strict canonical encoding is a pure operation. It must not be
+described as authenticated provisioning, a filesystem lease, anti-rollback
+proof, or a production readiness check. When configured, manager startup
+validates the record and binds the local group, node, durable journal and
+supported DB state-machine group/database generation before Raft construction
+or genesis-permission consumption. It does not infer voter membership or an
+epoch mapping from I1 authority fields. I2 now requires a concrete injected
+`IRaftStorageOwnershipAuthority` proof whenever the resolver is configured,
+and acquires all six root locks with stable local storage identity before
+consumer resolution or Raft construction. Windows rejects reparse points and
+non-fixed/unsupported volumes; POSIX rejects symlink paths and unsupported or
+network filesystems. The proof is exact and time-bounded. These local locks
+fence cooperating local processes only; they do not prove remote volume
+exclusivity or stale-host fencing. The deployment-owned external authority,
+lease/renewal protocol, cross-host evidence, recovery and server composition
+remain required.
 
 Do not silently reinterpret existing `SHARD_ID`, `RAID_GROUP`, or
 `RAID_MEMBER_INDEX` as any of these new durable mappings. The hyperscaler

@@ -14,9 +14,13 @@ from tools.ci.source_implementation_audit import (
     create_report,
     function_body_analysis,
     load_baseline,
+    redact_sensitive_paths,
     render_issue_body,
     render_markdown,
     resolve_source_sha,
+    write_module_artifacts,
+    promote_candidate,
+    write_wiki_aggregate_artifacts,
 )
 
 
@@ -255,6 +259,30 @@ class SourceImplementationAuditTests(unittest.TestCase):
             ]["changelog_released_state"]
         )
 
+    def test_sensitive_paths_are_redacted_from_contradiction_claims(self) -> None:
+        (self.root / "ROADMAP.md").write_text(
+            "# Roadmap\n"
+            "- Alpha is planned in plugins/private/alpha-addon/ (Target: Q3).\n",
+            encoding="utf-8",
+        )
+
+        report = create_report(self.root, "develop", "a" * 40)
+        claims = [
+            item["claim"]
+            for item in report["contradiction_candidates"]
+            if item["path"] == "ROADMAP.md" and item["module"] == "alpha"
+        ]
+        markdown = render_markdown(report)
+
+        self.assertEqual(len(claims), 1)
+        self.assertIn("[sensitive path redacted]", claims[0])
+        self.assertNotIn("plugins/private", claims[0])
+        self.assertNotIn("plugins/private", markdown)
+        self.assertEqual(
+            redact_sensitive_paths("credential-store/secrets/token.txt"),
+            "[sensitive path redacted]",
+        )
+
     def test_substantive_implementation_replaces_file_existence_classification(self) -> None:
         (self.root / "src" / "alpha" / "alpha.cpp").write_text(
             "#include <alpha.hpp>\n"
@@ -474,6 +502,87 @@ class SourceImplementationAuditTests(unittest.TestCase):
         self.assertIn("Changed file paths:", body)
         self.assertIn(".github/pull_request_template.md", body)
         self.assertIn(".github/copilot/PR_AI_REPORT_TEMPLATE.md", body)
+
+    def test_module_artifacts_are_review_only_and_separate_from_execution(self) -> None:
+        report = create_report(self.root, "develop", "a" * 40)
+        output = self.root / "wiki-modules"
+
+        written = write_module_artifacts(report, output)
+
+        self.assertEqual(written, ["alpha"])
+        evidence = output / "alpha" / "module_evidence.json"
+        summary = output / "alpha" / "module_summary.md"
+        gaps = output / "alpha" / "module_gap_report.md"
+        doxygen = output / "alpha" / "doxygen_evidence.json"
+        self.assertTrue(evidence.is_file())
+        self.assertTrue(summary.is_file())
+        self.assertTrue(gaps.is_file())
+        self.assertTrue(doxygen.is_file())
+        evidence_json = json.loads(evidence.read_text(encoding="utf-8"))
+        self.assertEqual(
+            evidence_json["evidence_states"]["implementation"],
+            "candidate_partial",
+        )
+        self.assertEqual(
+            evidence_json["evidence_states"]["execution"],
+            "execution-unavailable",
+        )
+        self.assertEqual(evidence_json["human_review"]["state"], "pending")
+        self.assertIn("no release or execution claim", summary.read_text(encoding="utf-8"))
+
+    def test_wiki_aggregates_are_review_only(self) -> None:
+        report = create_report(self.root, "develop", "a" * 40)
+        modules = self.root / "wiki-modules"
+        aggregates = self.root / "wiki-aggregates"
+        write_module_artifacts(report, modules)
+
+        written = write_wiki_aggregate_artifacts(
+            report,
+            modules,
+            aggregates,
+        )
+
+        self.assertIn("SOURCE_MANIFEST.json", written)
+        self.assertIn("WIKI_STATUS.json", written)
+        self.assertIn("WIKI_DELTA_REPORT.md", written)
+        manifest = json.loads(
+            (aggregates / "SOURCE_MANIFEST.json").read_text(encoding="utf-8")
+        )
+        status = json.loads(
+            (aggregates / "WIKI_STATUS.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(manifest["source_sha"], "a" * 40)
+        self.assertEqual(status["human_review"], "pending")
+
+    def test_promotes_candidate_only_with_human_metadata(self) -> None:
+        candidate = self.root / "candidate.json"
+        canonical = self.root / "IMPLEMENTATION_AUDIT.json"
+        candidate.write_text(
+            json.dumps({
+                "schema_version": 3,
+                "baseline_mode": "bootstrap",
+                "source_sha": "a" * 40,
+                "target_branch": "develop",
+                "human_review": {"state": "pending", "reviewer": None},
+            }),
+            encoding="utf-8",
+        )
+
+        promoted = promote_candidate(
+            candidate,
+            canonical,
+            "maintainer",
+            "2026-12-12T11:00:00Z",
+            "makr-code/ThemisDB#123",
+        )
+
+        self.assertEqual(promoted["baseline_mode"], "approved")
+        self.assertEqual(promoted["human_review"]["reviewer"], "maintainer")
+        self.assertEqual(promoted["human_review"]["merged_pr"], "makr-code/ThemisDB#123")
+        self.assertEqual(
+            json.loads(canonical.read_text(encoding="utf-8"))["human_review"]["state"],
+            "approved",
+        )
 
     def test_baseline_requires_human_approval_and_merged_pr(self) -> None:
         baseline_path = self.root / "audit.json"

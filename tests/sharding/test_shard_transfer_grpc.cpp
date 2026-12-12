@@ -18,6 +18,7 @@
 #include "sharding/static_federation_config.h"
 #include "llm/lora_framework/adapter_manifest_command.h"
 #include "llm/lora_framework/adapter_manifest_state_machine.h"
+#include "llm/lora_framework/domain_follower.h"
 #include "index/secondary_index.h"
 #include "storage/base_entity.h"
 #include "storage/hlc.h"
@@ -71,6 +72,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -1168,6 +1170,8 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
     writeRaftCertificates(root.path, members);
     const std::string payload("tensor\0fragment", 15);
     const auto digest = sha256(payload);
+    const std::string fragmented_payload(4097, 'x');
+    const auto fragmented_digest = sha256(fragmented_payload);
 
     ShardRPCServer::Config server_config;
     server_config.listen_address =
@@ -1177,26 +1181,53 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
     server_config.tls_ca_cert_path =
         (root.path / "trusted-clients.pem").string();
     server_config.tensor_fragment_shard_id = "shard-a";
+    server_config.max_tensor_fragment_bytes = fragmented_payload.size();
+    server_config.tensor_fragment_chunk_bytes = 5U;
     server_config.tensor_fragment_identity_bindings.push_back(
         {"x509_subject_alternative_name", "node1.test", "principal-a", "tenant-a"});
-    server_config.tensor_fragment_reader =
-        [payload, digest](const std::string& principal,
+    server_config.tensor_fragment_stream_reader =
+        [payload, digest, fragmented_payload, fragmented_digest](
+                         const std::string& principal,
                          const std::string& shard_id,
                          const std::string& artifact_id,
                          uint64_t max_bytes)
-            -> std::optional<themis::sharding::TensorFragmentPayload> {
+            -> std::optional<themis::sharding::TensorFragmentStreamSource> {
         if (principal != "principal-a" || shard_id != "shard-a" ||
             (artifact_id != "artifact-a" &&
+             artifact_id != "fragmented-artifact" &&
+             artifact_id != "short-artifact" &&
+             artifact_id != "long-artifact" &&
              artifact_id != "corrupt-artifact")) {
             return std::nullopt;
         }
-        (void)max_bytes;
-        auto stored_bytes = payload;
+        const bool fragmented = artifact_id == "fragmented-artifact";
+        const auto& selected = fragmented ? fragmented_payload : payload;
+        if (selected.size() > max_bytes) {
+            return std::nullopt;
+        }
+        auto stored_bytes = selected;
         if (artifact_id == "corrupt-artifact") {
             stored_bytes[0] = 'X';
+        } else if (artifact_id == "short-artifact") {
+            stored_bytes.pop_back();
+        } else if (artifact_id == "long-artifact") {
+            stored_bytes.push_back('X');
         }
-        return themis::sharding::TensorFragmentPayload{
-            std::vector<uint8_t>(stored_bytes.begin(), stored_bytes.end()), digest};
+        return themis::sharding::TensorFragmentStreamSource{
+            .size_bytes = selected.size(),
+            .sha256 = fragmented ? fragmented_digest : digest,
+            .stream = [stored_bytes = std::move(stored_bytes),
+                       fragmented](
+                         const themis::sharding::TensorFragmentSink& sink) {
+                if (fragmented) {
+                    for (const auto& byte : stored_bytes) {
+                        sink(std::span<const char>(&byte, 1));
+                    }
+                    return;
+                }
+                sink(std::span<const char>(
+                    stored_bytes.data(), stored_bytes.size()));
+            }};
     };
 
     auto missing_tenant_config = server_config;
@@ -1224,6 +1255,49 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
         "node2", "shard-a", "artifact-a", payload.size(), 1000, "corr-a");
     EXPECT_EQ(std::string(fetched.bytes.begin(), fetched.bytes.end()), payload);
     EXPECT_EQ(fetched.sha256, digest);
+
+    std::string streamed_payload;
+    std::size_t streamed_chunks = 0;
+    const auto streamed = client.fetchTensorFragmentToSink(
+        "node2", "shard-a", "artifact-a", payload.size(), 1000, "corr-stream",
+        [&streamed_payload, &streamed_chunks](
+            const std::span<const char> chunk) {
+            ++streamed_chunks;
+            streamed_payload.append(chunk.data(), chunk.size());
+        });
+    EXPECT_EQ(streamed_payload, payload);
+    EXPECT_EQ(streamed_chunks, 3U);
+    EXPECT_EQ(streamed.size_bytes, payload.size());
+    EXPECT_EQ(streamed.sha256, digest);
+    streamed_payload.clear();
+    streamed_chunks = 0;
+    const auto fragmented = client.fetchTensorFragmentToSink(
+        "node2", "shard-a", "fragmented-artifact",
+        fragmented_payload.size(), 5000,
+        "corr-fragmented",
+        [&streamed_payload, &streamed_chunks](const std::span<const char> chunk) {
+            ++streamed_chunks;
+            streamed_payload.append(chunk.data(), chunk.size());
+        });
+    EXPECT_EQ(streamed_payload, fragmented_payload);
+    EXPECT_EQ(streamed_chunks, 820U);
+    EXPECT_EQ(fragmented.size_bytes, fragmented_payload.size());
+    EXPECT_EQ(fragmented.sha256, fragmented_digest);
+    for (const auto* artifact : {"short-artifact", "long-artifact"}) {
+        EXPECT_THROW(
+            client.fetchTensorFragmentToSink(
+                "node2", "shard-a", artifact, payload.size(), 1000,
+                "corr-invalid-size", [](const std::span<const char>) {}),
+            std::runtime_error);
+    }
+    EXPECT_THROW(
+        client.fetchTensorFragmentToSink(
+            "node2", "shard-a", "artifact-a", payload.size(), 1000,
+            "corr-sink-error",
+            [](const std::span<const char>) {
+                throw std::runtime_error("sink rejected frame");
+            }),
+        std::runtime_error);
 
     auto undersized = ShardRPCClient(client_config);
     EXPECT_THROW(undersized.fetchTensorFragment(
@@ -3370,12 +3444,51 @@ manifestRpcFederation() {
         themis::sharding::StaticFederationConfig::fromJson(config.dump()));
 }
 
+[[nodiscard]] std::shared_ptr<themis::sharding::StaticFederationConfig>
+domainFollowerFederation(const bool consumer_allowed = true) {
+    constexpr char base_digest[] =
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const std::vector<themis::sharding::BaseModelCatalogEntry> models{
+        {"base", base_digest}};
+    const auto catalog_digest =
+        themis::sharding::StaticFederationConfig::computeCatalogDigest(models);
+    const auto consumers = consumer_allowed
+        ? nlohmann::json::array({"group-b"})
+        : nlohmann::json::array();
+    const nlohmann::json config{
+        {"schema_version", 2},
+        {"cluster_id", "domain-follower-cluster"},
+        {"authority_shard_id", "group-a"},
+        {"shards", nlohmann::json::array({
+            {{"shard_id", "group-a"},
+             {"voters", nlohmann::json::array({"node2"})}},
+            {{"shard_id", "group-b"},
+             {"voters", nlohmann::json::array({"node1"})}},
+        })},
+        {"base_model_catalog", {
+            {"digest", catalog_digest},
+            {"models", {{{"model_id", "base"}, {"sha256", base_digest}}}},
+        }},
+        {"domains", nlohmann::json::array({{
+            {"tenant_id", "tenant-a"},
+            {"domain", "domain-a"},
+            {"base_model_digest", base_digest},
+            {"catalog_digest", catalog_digest},
+            {"owner_shard", "group-a"},
+            {"consumer_shards", consumers},
+        }})},
+    };
+    return std::make_shared<themis::sharding::StaticFederationConfig>(
+        themis::sharding::StaticFederationConfig::fromJson(config.dump()));
+}
+
 class ManifestStateResponseService final : public rpc::ShardService::Service {
 public:
     enum class ResponseMode {
         InvalidShape,
         InvalidDigest,
         LargeValidProjection,
+        ValidActiveProjection,
         PublishInvalidDigest,
         WaitForDeadline
     };
@@ -3409,6 +3522,47 @@ public:
                 {"dedup", nlohmann::json::object()},
                 {"outcomes", nlohmann::json::array()},
                 {"padding", std::string(5U * 1024U * 1024U, 'x')},
+            };
+            projection = state.dump();
+        } else if (mode_ == ResponseMode::ValidActiveProjection) {
+            const std::string base_digest(64, 'a');
+            const nlohmann::json manifest{
+                {"adapter_id", "adapter-a"},
+                {"shard_id", "group-a"},
+                {"tenant_id", "tenant-a"},
+                {"domain", {{"name", "domain-a"}}},
+                {"base_model", {
+                    {"name", "base"},
+                    {"gguf_sha256", base_digest},
+                }},
+                {"artifacts", nlohmann::json::array({
+                    {{"role", "serving"},
+                     {"format", "gguf"},
+                     {"sha256", std::string(64, 'b')},
+                     {"size", 4}},
+                })},
+            };
+            const nlohmann::json state{
+                {"schema", "themisdb.lora.manifest-projection.v1"},
+                {"shard_id", "group-a"},
+                {"bootstrap_config_sha256", std::string(64, 'a')},
+                {"cursor", {{"index", 0}, {"term", 0}, {"command_sha256", ""}}},
+                {"aliases", {{
+                    "alias-a", {
+                        {"tenant_id", "tenant-a"},
+                        {"domain", {{"name", "domain-a"}}},
+                        {"base_model", {{"gguf_sha256", base_digest}}},
+                        {"active_version", 1},
+                        {"versions", {{
+                            "1", {
+                                {"state", "ACTIVE"},
+                                {"manifest", manifest},
+                            },
+                        }}},
+                    },
+                }}},
+                {"dedup", nlohmann::json::object()},
+                {"outcomes", nlohmann::json::array()},
             };
             projection = state.dump();
         } else {
@@ -3473,6 +3627,112 @@ private:
         throw std::runtime_error("could not start manifest response fixture");
     }
     return server;
+}
+
+TEST(LoRAManifestStateGrpc, BlobRetentionFailurePreventsConsumerFollowProposal) {
+    const FixtureDirectory root;
+    writeRaftCertificates(root.path, {"node1", "node2"});
+
+    ManifestStateResponseService service(
+        ManifestStateResponseService::ResponseMode::ValidActiveProjection);
+    const auto address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    auto server = startManifestResponseServer(root.path, service, address);
+    ShardRPCClient owner_client(
+        raftClientConfig(root.path, address, "node1", "node2"));
+
+    auto manager = std::make_shared<themisdb::sharding::RaftShardManager>(
+        themisdb::sharding::RaftShardManager::Config{});
+    themis::llm::lora::DomainFollower::Config config;
+    config.owner_shard_id = "group-a";
+    config.consumer_shard_id = "group-b";
+    config.consumer_node_id = "node1";
+    config.tenant_id = "tenant-a";
+    config.domain = "domain-a";
+    config.base_model_sha256 = std::string(64, 'a');
+    int retention_calls = 0;
+    int activation_calls = 0;
+    config.blob_retention_handler =
+        [&retention_calls](const std::string&,
+                           const nlohmann::json&,
+                           const std::string&,
+                           uint64_t,
+                           ShardRPCClient&) {
+            ++retention_calls;
+            return false;
+        };
+    config.runtime_activation_handler =
+        [&activation_calls](const std::string&,
+                            const nlohmann::json&,
+                            const std::string&,
+                            uint64_t) {
+            ++activation_calls;
+            return true;
+        };
+
+    themis::llm::lora::DomainFollower follower(
+        std::move(config), manager, domainFollowerFederation());
+    const auto result = follower.reconcile(owner_client);
+
+    EXPECT_FALSE(result.reconciled);
+    EXPECT_EQ(result.error, "consumer blob-retention handler failed");
+    EXPECT_EQ(result.owner_version, 1U);
+    EXPECT_FALSE(result.request_id.empty());
+    EXPECT_EQ(result.consumer_raft_index, 0U);
+    EXPECT_EQ(retention_calls, 1);
+    EXPECT_EQ(activation_calls, 0);
+
+    server->Shutdown();
+    server->Wait();
+}
+
+TEST(LoRAManifestStateGrpc, PinnedFederationMustAuthorizeConsumerDomain) {
+    const FixtureDirectory root;
+    writeRaftCertificates(root.path, {"node1", "node2"});
+    auto manager = std::make_shared<themisdb::sharding::RaftShardManager>(
+        themisdb::sharding::RaftShardManager::Config{});
+    themis::llm::lora::DomainFollower::Config config;
+    config.owner_shard_id = "group-a";
+    config.consumer_shard_id = "group-b";
+    config.consumer_node_id = "node1";
+    config.tenant_id = "tenant-a";
+    config.domain = "domain-a";
+    config.base_model_sha256 = std::string(64, 'a');
+    config.read_timeout_ms = 50;
+    int retention_calls = 0;
+    int activation_calls = 0;
+    config.blob_retention_handler =
+        [&retention_calls](const std::string&,
+                           const nlohmann::json&,
+                           const std::string&,
+                           uint64_t,
+                           ShardRPCClient&) {
+            ++retention_calls;
+            return true;
+        };
+    config.runtime_activation_handler =
+        [&activation_calls](const std::string&,
+                            const nlohmann::json&,
+                            const std::string&,
+                            uint64_t) {
+            ++activation_calls;
+            return true;
+        };
+    themis::llm::lora::DomainFollower follower(
+        std::move(config), manager, domainFollowerFederation(false));
+    ShardRPCClient owner_client(
+        raftClientConfig(
+            root.path, "127.0.0.1:1", "node1", "node2"));
+
+    const auto result = follower.reconcile(owner_client);
+
+    EXPECT_FALSE(result.reconciled);
+    EXPECT_EQ(
+        result.error,
+        "consumer domain is not authorized by pinned federation");
+    EXPECT_EQ(result.consumer_raft_index, 0U);
+    EXPECT_EQ(retention_calls, 0);
+    EXPECT_EQ(activation_calls, 0);
 }
 
 TEST(LoRAManifestStateGrpc, ReadsFreshProjectionAndRejectsUnauthorizedOrStaleRequests) {
@@ -3620,49 +3880,6 @@ TEST(LoRAManifestStateGrpc, ClientRejectsInvalidDigestShapeAndDeadlineFailure) {
         raw_server->Shutdown();
     }
 
-    TEST(LoRAManifestPublishGrpc, ClientPublishesCanonicalPayloadAndRejectsInvalidProjectionDigest) {
-        const FixtureDirectory root;
-        writeRaftCertificates(root.path, {"node1", "node2"});
-        const auto make_client_config = [&](const std::string& endpoint) {
-            return raftClientConfig(root.path, endpoint, "node1", "node2");
-        };
-        nlohmann::json payload{
-            {"schema", "themisdb.lora.manifest.v1"},
-            {"op", "publish"},
-            {"request_id", "123e4567-e89b-42d3-a456-426614174000"},
-            {"tenant_id", "tenant-a"},
-            {"shard_id", "group-a"},
-            {"proposer_node_id", "node1"},
-            {"base_model",
-             {{"gguf_sha256", std::string(64, 'a')}}}};
-
-        for (const auto mode :
-             {ManifestStateResponseService::ResponseMode::PublishInvalidDigest,
-              ManifestStateResponseService::ResponseMode::InvalidDigest}) {
-            ManifestStateResponseService service(mode);
-            const auto address =
-                "127.0.0.1:" + std::to_string(loopbackPort());
-            auto raw_server =
-                startManifestResponseServer(root.path, service, address);
-            ShardRPCClient client(make_client_config(address));
-            if (mode ==
-                ManifestStateResponseService::ResponseMode::PublishInvalidDigest) {
-                EXPECT_THROW(
-                    (void)client.publishLoRAManifest(
-                        "node2", "group-a", payload, 1000),
-                    std::runtime_error);
-            } else {
-                const auto result =
-                    client.publishLoRAManifest(
-                        "node2", "group-a", payload, 1000);
-                EXPECT_TRUE(result.applied);
-                EXPECT_EQ(result.raft_index, 7U);
-                EXPECT_EQ(result.raft_term, 3U);
-            }
-            raw_server->Shutdown();
-        }
-    }
-
     ManifestStateResponseService large_service(
         ManifestStateResponseService::ResponseMode::LargeValidProjection);
     const auto large_address =
@@ -3685,6 +3902,49 @@ TEST(LoRAManifestStateGrpc, ClientRejectsInvalidDigestShapeAndDeadlineFailure) {
         timeout_client.getLoRAManifestState("node2", "group-a", 1),
         std::runtime_error);
     raw_server->Shutdown();
+}
+
+TEST(LoRAManifestPublishGrpc, ClientPublishesCanonicalPayloadAndRejectsInvalidProjectionDigest) {
+    const FixtureDirectory root;
+    writeRaftCertificates(root.path, {"node1", "node2"});
+    const auto make_client_config = [&](const std::string& endpoint) {
+        return raftClientConfig(root.path, endpoint, "node1", "node2");
+    };
+    nlohmann::json payload{
+        {"schema", "themisdb.lora.manifest.v1"},
+        {"op", "publish"},
+        {"request_id", "123e4567-e89b-42d3-a456-426614174000"},
+        {"tenant_id", "tenant-a"},
+        {"shard_id", "group-a"},
+        {"proposer_node_id", "node1"},
+        {"base_model",
+         {{"gguf_sha256", std::string(64, 'a')}}}};
+
+    for (const auto mode :
+         {ManifestStateResponseService::ResponseMode::PublishInvalidDigest,
+          ManifestStateResponseService::ResponseMode::InvalidDigest}) {
+        ManifestStateResponseService service(mode);
+        const auto address =
+            "127.0.0.1:" + std::to_string(loopbackPort());
+        auto raw_server =
+            startManifestResponseServer(root.path, service, address);
+        ShardRPCClient client(make_client_config(address));
+        if (mode ==
+            ManifestStateResponseService::ResponseMode::PublishInvalidDigest) {
+            EXPECT_THROW(
+                (void)client.publishLoRAManifest(
+                    "node2", "group-a", payload, 1000),
+                std::runtime_error);
+        } else {
+            const auto result =
+                client.publishLoRAManifest(
+                    "node2", "group-a", payload, 1000);
+            EXPECT_TRUE(result.applied);
+            EXPECT_EQ(result.raft_index, 7U);
+            EXPECT_EQ(result.raft_term, 3U);
+        }
+        raw_server->Shutdown();
+    }
 }
 
 } // namespace

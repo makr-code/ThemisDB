@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-02"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-12"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -72,8 +72,11 @@ contract. A separate internal server adapter now provides a bounded
 `TransactionManager`/RocksDB implementation for the version-1 base/profile
 aggregate: atomic create and replacement, coherent reads, expected logical
 revisions, and durable idempotency outcomes. It is not a backend-neutral
-interface, does not persist source bindings, and has no production ingress or
-host attachment.
+interface and does not persist source bindings. `HttpServer` recognizes the
+create, read, replace and operation-resolution routes but returns `503` before
+calling the dedicated `ExcerptEntityApiHandler`. Mutation outcomes also
+contain protected metadata, so the network gate covers all four operations.
+The internal handler is not a revocation-safe network disclosure boundary.
 
 ### Trusted-server adapter and authorization boundary
 
@@ -92,12 +95,13 @@ neither that ID nor persisted `policy_ref` grants access.
 
 [`McpServer`](../../src/server/mcp_server.cpp) routes `put_entity` and
 `delete_entity` through this service only when it is injected; `get_entity`
-remains disabled. In this checkout, the service-attachment call appears in a
-test fixture, not a production host construction path, and the service is not
-wired into the HTTP entity handler. The repository is callable only from
-trusted server code; no Excerpt route or production host attachment exists.
-The host must also enforce authorization at the actual read-disclosure
-boundary. Current source providers still lack the rights/currentness contract
+remains disabled. In this checkout, that MCP service-attachment call appears
+in a test fixture, not a production MCP host construction path. The generic
+`EntityApiHandler` is separate from the Excerpt-specific HTTP handler. The
+repository is callable only from trusted server code; the Excerpt HTTP routes
+are fail-closed in `HttpServer`. The host must enforce authorization at the
+actual disclosure boundary before enabling those routes. Current source
+providers still lack the rights/currentness contract
 required for source admission and binding writes.
 
 ### Existing ingestion seams (content adapters, not rights providers)
@@ -158,3 +162,13 @@ durable persistence, current-rights
 enforcement, lifecycle transitions, publication fencing, RAG and old Wiki
 cutover remain open in the [module roadmap](ROADMAP.md) and canonical
 [data-contract specification](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md).
+Before the network gate, the live TLS listener test for create/replay,
+replace/replay, operation resolution and read passed in the isolated Windows Debug
+`windows-debug-hnsw-isolated` profile on 2026-12-12. The enclosing API
+integration CTest passed after transaction recovery assertions were corrected
+to inspect the relational record. That historical test also verified denial
+between requests after policy, tenant or credential revocation; policy and
+tenant restoration permitted access again. It did not test revocation during
+transmission, and no longer describes current network availability. Production PKI/mTLS,
+source-rights enforcement and host authorization for evidence/read disclosure remain
+unverified; see the [module roadmap](ROADMAP.md).

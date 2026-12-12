@@ -17,6 +17,7 @@
 #include <functional>
 #include <utility>
 #include <cstdint>
+#include <span>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "sharding/epoch_fencing.h"
@@ -50,6 +51,43 @@ namespace themis::sharding {
 struct TensorFragmentPayload {
     std::vector<uint8_t> bytes;
     std::string sha256;
+};
+
+/**
+ * @brief Verified stream framing metadata for a tensor fragment.
+ * @note The digest is asserted by the shard; the caller must verify streamed
+ *       bytes against trusted metadata before accepting them.
+ */
+struct TensorFragmentStreamMetadata {
+    uint64_t size_bytes = 0;
+    std::string sha256;
+};
+
+/** @brief Consumes one borrowed, ordered byte chunk from a fragment stream. */
+using TensorFragmentSink =
+    std::function<void(std::span<const char> borrowed_chunk)>;
+
+/**
+ * @brief Synchronously emits ordered tensor fragment bytes into a sink.
+ * @param sink Required callback; each borrowed frame is valid only during the call.
+ * @note Emit exactly the declared size without retaining or concurrently
+ *       invoking the sink.
+ */
+using TensorFragmentStreamProducer =
+    std::function<void(const TensorFragmentSink& sink)>;
+
+/**
+ * @brief A metadata-bound source that streams one complete tensor artifact.
+ * @note The producer must emit ordered bytes synchronously and must not retain
+ *       the sink; the caller checks size and digest before accepting the stream.
+ */
+struct TensorFragmentStreamSource {
+    /** @brief Exact number of bytes the producer emits. */
+    uint64_t size_bytes = 0;
+    /** @brief Lowercase SHA-256 asserted by the authenticated storage owner. */
+    std::string sha256;
+    /** @brief Synchronous ordered byte source matching the metadata above. */
+    TensorFragmentStreamProducer stream;
 };
 
 /**
@@ -426,6 +464,33 @@ public:
         uint64_t max_bytes,
         uint32_t timeout_ms,
         const std::string& correlation_id);
+
+    /**
+     * @brief Stream a bounded tensor fragment to a caller-owned sink.
+     * @param expected_peer_node_id Configured remote node bound to verified TLS.
+     * @param shard_id Exact shard expected in every response frame.
+     * @param artifact_id Immutable artifact identifier, not a path.
+     * @param max_bytes Positive response ceiling within the client configuration.
+     * @param timeout_ms Positive deadline in milliseconds, capped at 30 seconds.
+     * @param correlation_id Correlation identifier echoed by every frame.
+     * @param sink Required callback for each borrowed frame payload.
+     * @return Total streamed size and the shard-asserted SHA-256 digest.
+     * @throws std::invalid_argument for invalid request parameters or an empty
+     *         sink.
+     * @throws std::runtime_error for unverified transport, invalid framing,
+     *         timeout, RPC failure or sink failure.
+     * @note Frames are delivered in sequence and are valid only during the
+     *       callback. The caller must validate the final digest against trusted
+     *       metadata and persist bytes before accepting the fragment.
+     */
+    [[nodiscard]] TensorFragmentStreamMetadata fetchTensorFragmentToSink(
+        const std::string& expected_peer_node_id,
+        const std::string& shard_id,
+        const std::string& artifact_id,
+        uint64_t max_bytes,
+        uint32_t timeout_ms,
+        const std::string& correlation_id,
+        const TensorFragmentSink& sink);
 
     /**
      * @brief List fresh, non-revoked artifacts authorized for the mTLS identity.

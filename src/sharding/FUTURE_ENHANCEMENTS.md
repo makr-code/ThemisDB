@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-11
+Last Updated: 2026-12-12
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -73,7 +73,7 @@ Related_Milestone: DOC-WEEKLY-2026-W48
 | routing interfaces | deterministic key-to-shard and adaptive routing semantics |
 | coordination interfaces | explicit distributed decision and quorum behavior |
 | Raft peer transport | Keep logical Raft group IDs distinct from member node IDs; authenticate each RPC peer against the configured member ID before durable vote or append handling |
-| replica storage ownership | Server/storage composition injects one distinct local DB/index handle and durable generation per `(raft_group_id,node_id)`; storage roots must not be shared between peers |
+| replica storage ownership | `RaftStorageOwnershipRecord` provides the implemented Phase A/I1 typed/canonical record. A bounded I2 increment acquires a retained six-root local OS fence and requires an injected `IRaftStorageOwnershipAuthority` proof exact to the record and inspected local storage identity before manager-side startup effects. A deployment must still implement/provision the authenticated cross-host authority and stale-owner fencing, renew leases, persist the record, inject one distinct local DB/index handle and durable generation per `(raft_group_id,node_id)`, and prove supported storage aliases/devices. Server wiring, recovery and Phase D/I2 acceptance remain open; local locks are not host authority |
 | transaction interfaces | stable cross-shard commit/abort contracts |
 | operations interfaces | bounded repair/rebalance/migration with observable states |
 

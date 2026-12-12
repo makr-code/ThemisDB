@@ -30,6 +30,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -689,6 +690,29 @@ TEST(AdaLoRATrainingPipelineTest, TrainsFromAqlAndServesTwoAdaptersWithoutImplic
     ASSERT_TRUE(second_inference_response.success) << second_inference_response.error_message;
     ASSERT_TRUE(second_inference_response.lora_used.has_value());
     EXPECT_EQ(*second_inference_response.lora_used, second_training_config.adapter_id);
+
+    auto first_request = inference_request;
+    first_request.lora_adapter_id = training_config.adapter_id;
+    auto second_request = inference_request;
+    std::promise<void> start_promise;
+    const auto start = start_promise.get_future().share();
+    auto first_future = std::async(std::launch::async, [&] {
+        start.wait();
+        return model.generate(first_request);
+    });
+    auto second_future = std::async(std::launch::async, [&] {
+        start.wait();
+        return model.generate(second_request);
+    });
+    start_promise.set_value();
+    const auto first_concurrent = first_future.get();
+    const auto second_concurrent = second_future.get();
+    ASSERT_TRUE(first_concurrent.success) << first_concurrent.error_message;
+    ASSERT_TRUE(second_concurrent.success) << second_concurrent.error_message;
+    ASSERT_TRUE(first_concurrent.lora_used.has_value());
+    ASSERT_TRUE(second_concurrent.lora_used.has_value());
+    EXPECT_EQ(*first_concurrent.lora_used, training_config.adapter_id);
+    EXPECT_EQ(*second_concurrent.lora_used, second_training_config.adapter_id);
 
     ASSERT_TRUE(model.unloadLoRA(second_training_config.adapter_id));
     ASSERT_TRUE(model.unloadLoRA(training_config.adapter_id));

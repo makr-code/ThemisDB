@@ -5186,6 +5186,39 @@ std::optional<std::vector<float>> VectorIndexManager::getVectorByPk(std::string_
 	return vector;
 }
 
+std::vector<std::string> VectorIndexManager::listPrimaryKeys() const {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_ || ann_inconsistent_ || hnsw_inconsistent_) {
+		return {};
+	}
+	if (objectName_.empty() || dim_ <= 0) {
+		return {};
+	}
+
+	std::vector<std::string> keys;
+	const auto prefix = scoped_namespace_
+		? makeScopedVectorPrefix(*scoped_namespace_, objectName_)
+		: KeySchema::makeVectorKey(objectName_, "");
+	const auto scan = db_.scanPrefixChecked(prefix, [&](std::string_view key, std::string_view) {
+		std::string pk;
+		if (scoped_namespace_) {
+			if (!decodeScopedVectorKey(key, prefix, pk)) {
+				return false;
+			}
+		} else {
+			pk = std::string(key.substr(prefix.size()));
+		}
+		if (!pk.empty()) {
+			keys.push_back(std::move(pk));
+		}
+		return true;
+	});
+	if (!scan) {
+		keys.clear();
+	}
+	return keys;
+}
+
 std::pair<VectorIndexManager::Status, std::optional<std::vector<float>>>
 VectorIndexManager::readVectorByPk_(std::string_view pk) const {
 	std::string pkStr(pk);

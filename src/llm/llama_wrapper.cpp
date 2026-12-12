@@ -1336,6 +1336,11 @@ std::vector<LoRAInfo> LlamaWrapper::listLoRAs() const {
  */
 
 InferenceResponse LlamaWrapper::generate(const InferenceRequest& request) {
+    // llama_context and all LoRA attachments are not reentrant.  The state
+    // mutex above protects wrapper lifecycle; this recursive mutex serializes
+    // the llama.cpp context while allowing the vision path's nested generate()
+    // call for the image-less text phase.
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::unique_lock<std::mutex> lock(mutex_);
 
     InferenceRequest effective_request = request;

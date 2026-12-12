@@ -232,9 +232,31 @@ public:
     void setAdapterRegistrar(AdapterRegistrar registrar);
 
     /**
-     * @brief Attach a MultiLoRAManager; installs a registrar that (re)loads the
-     *        published GGUF by path (unloadLoRA + loadLoRA) and makes
-     *        unloadAdapter()/deleteAdapter() release the runtime slot.
+     * @brief Register one replicated serving artifact from immutable CAS storage.
+     * @param adapter_id Logical adapter identifier from the verified manifest.
+     * @param version Immutable consumer version from the manifest projection.
+     * @param manifest Strict replicated manifest payload.
+     * @param gguf_path Existing verified GGUF CAS file on this consumer.
+     * @param[out] error Explicit rejection or registrar failure reason.
+     * @return True only after the configured runtime registrar successfully loads
+     *         the GGUF and the local adapter registry records the version.
+     * @throws std::invalid_argument for malformed identifiers or manifest fields.
+     * @note This is a production activation primitive, not a training/import path.
+     *       It requires exact base-model and GGUF digest compatibility and must
+     *       never synthesize loaded state or fall back to a different model.
+     */
+    [[nodiscard]] bool registerReplicatedAdapter(
+        const std::string& adapter_id,
+        uint64_t version,
+        const json& manifest,
+        const std::string& gguf_path,
+        std::string& error);
+
+    /**
+     * @brief Attach a MultiLoRAManager and install the replicated-adapter registrar.
+     * @note Reconciliation is a no-op for an already loaded adapter with the
+     *       same GGUF path and base model; a changed artifact unloads before it
+     *       is loaded. unloadAdapter()/deleteAdapter() release the runtime slot.
      */
     void setMultiLoRAManager(std::shared_ptr<MultiLoRAManager> manager);
 

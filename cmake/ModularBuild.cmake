@@ -1161,6 +1161,7 @@ set(THEMIS_SHARDING_SOURCES
     ../src/sharding/raft_state.cpp
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
+    ../src/sharding/raft_storage_ownership.cpp
     ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/recovery_set_activation_journal.cpp
     ../src/sharding/adapter_manifest_state_machine.cpp
@@ -1416,6 +1417,7 @@ set(THEMIS_LLM_SOURCES
     
     # LoRA framework (core subset)
     ../src/llm/lora_framework/lora_orchestrator.cpp
+    ../src/llm/lora_framework/domain_follower.cpp
     ../src/llm/lora_framework/peft_subprocess_backend.cpp
     ../src/llm/lora_framework/adapter_manifest_command.cpp
     ../src/llm/lora_framework/adapter_blob_store.cpp
@@ -2422,6 +2424,12 @@ function(themis_build_modular)
         SOURCES ${THEMIS_STORAGE_SOURCES}
         DEPENDENCIES ${_themis_storage_deps}
     )
+
+    # Storage owns hnsw_tt_bridge.cpp independently of the core interface.
+    if(THEMIS_ENABLE_HNSW AND hnswlib_FOUND AND NOT THEMIS_ENABLE_GPU)
+        target_link_libraries(themis_storage PUBLIC hnswlib::hnswlib)
+        target_compile_definitions(themis_storage PUBLIC THEMIS_HNSW_ENABLED)
+    endif()
 
     if(DEFINED THEMIS_LZ4_TARGET AND NOT "${THEMIS_LZ4_TARGET}" STREQUAL "")
         target_compile_definitions(themis_storage PUBLIC THEMIS_HAS_LZ4)

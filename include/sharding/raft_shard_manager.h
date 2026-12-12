@@ -16,6 +16,7 @@
 
 #include "sharding/raft_consensus.h"
 #include "sharding/raft_db_state_machine.h"
+#include "sharding/raft_storage_ownership.h"
 #include "sharding/shard_rpc_client.h"
 #include "sharding/shard_topology.h"
 #include "sharding/consistent_hash.h"
@@ -185,6 +186,40 @@ public:
             raft_journal_path_resolver;
 
         /**
+         * @brief Resolve the exact Phase A/I1 storage-ownership record for a group.
+         * @param shard_id Logical Raft group requested by `initializeShard()`.
+         * @return One canonical-valid local-member binding, or `std::nullopt`
+         *         to reject initialization.
+         * @note When configured, the record is validated before consumer
+         *       resolution, Raft construction, snapshots, or genesis-permission
+         *       consumption. Its group and local node must match the manager,
+         *       and the configured/resolved durable journal file must be inside
+         *       its Raft-journal root. A configured DB state machine is bound to
+         *       the record's group and database generation. The authority does
+         *       not encode voter membership or an epoch mapping, so none is
+         *       inferred here. The resolver is not an authority, lease, fence,
+         *       authentication, recovery, or server-composition mechanism.
+         */
+        std::function<std::optional<
+            themis::sharding::RaftStorageOwnershipRecord>(
+                const std::string& shard_id)>
+            raft_storage_ownership_resolver;
+
+        /**
+         * @brief Mandatory external authority when ownership resolution is enabled.
+         *
+         * The deployment-provided implementation must authenticate and bind an
+         * exact, time-bounded fence proof to the complete record and locally
+         * inspected storage identity. It is not a local lock, path, DB
+         * generation, quorum, health, or digest substitute. Ownership-enabled
+         * initialization fails closed if this authority is absent, throws,
+         * denies, or returns a stale/mismatched proof. Existing behavior is
+         * preserved when both ownership fields are unset.
+         */
+        std::shared_ptr<themis::sharding::IRaftStorageOwnershipAuthority>
+            raft_storage_ownership_authority;
+
+        /**
          * @brief Resolve the local durable snapshot source for startup and follower catch-up.
          * @param shard_id Logical Raft group whose local snapshot should be sent.
          * @return Shared snapshot manager, or null when the group has no available snapshot.
@@ -288,6 +323,10 @@ public:
      *         succeed; false leaves the shard unregistered and not started.
      * @note Empty IDs, duplicate members, or a membership that omits the configured
      *       local node are rejected; the group ID is not treated as a node ID.
+     * @note If storage ownership resolution is configured, reject a missing,
+     *       invalid, mismatched, or exceptional record before other startup
+     *       resolvers and side effects. The optional callback preserves
+     *       non-Raft and unconfigured compatibility; it has no legacy fallback.
      * @note If genesis_signature_check is present, validate the signed group and
      *       complete initial voter set before constructing Raft or resolving peers.
      *       This check is not an authorization or evidence of durable membership.
@@ -525,6 +564,11 @@ private:
         adapter_manifest_state_machines_;
     std::map<std::string, std::string>
         raft_journal_paths_; ///< Normalized durable path reservations for this manager's lifetime.
+    std::map<std::string,
+             std::shared_ptr<themis::sharding::RaftStorageLocalFence>>
+        storage_ownership_fences_;
+    std::map<std::string, themis::sharding::RaftStorageOwnershipFenceProof>
+        storage_ownership_proofs_;
     mutable std::map<std::string, std::vector<std::weak_ptr<
         themis::sharding::RaftTwoPhaseCommitDecisionStore>>> active_decision_stores_;
     mutable std::mutex mutex_;                                              ///< Protects instance map and lifecycle operations.
@@ -537,6 +581,8 @@ private:
      */
     RaftConsensus::Config createRaftConfig(const std::string& shard_id,
                                           const std::vector<std::string>& replica_ids);
+    void validateStorageOwnershipFenceLocked(
+        const std::string& shard_id) const;
     void populateAppliedWatermark(const std::string& shard_id,
                                   ShardRaftInfo& info) const;
 };

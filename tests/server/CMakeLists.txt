@@ -294,8 +294,8 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             NAME ${_ctest}
             TARGET ${_target}
             TIER unit
-            TIMEOUT 120
-            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*:ExcerptApiIntegrationTest.LiveTlsListenerRoundTripsExcerptMutationsAndResolution
+            TIMEOUT 180
+            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*:ExcerptApiIntegrationTest.*:PlainExcerptApiIntegrationTest.*
             LABELS release_critical server transaction http_ingress rollback
         )
     elseif(_stem STREQUAL "test_wave4a_server_hardening2")
@@ -575,6 +575,20 @@ if(TARGET module_server_test_mcp_network_focused AND
         unset(_combined_options)
     endif()
     unset(_mcp_sdk_python)
+endif()
+
+if(TARGET themis_server AND THEMIS_ENABLE_LLM AND Python3_Interpreter_FOUND)
+    add_test(
+        NAME agent_skills_server_process_e2e
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_agent_skills_server_process.py"
+            --binary "$<TARGET_FILE:themis_server>"
+    )
+    set_tests_properties(agent_skills_server_process_e2e PROPERTIES
+        LABELS "module:server;server;agent-skills;authorization;integration"
+        WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+        TIMEOUT 180
+    )
 endif()
 
 if(WIN32 AND TARGET module_server_test_mcp_graph_query_focused)

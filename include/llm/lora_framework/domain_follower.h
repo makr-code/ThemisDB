@@ -17,8 +17,10 @@ namespace themis::llm::lora {
  * @brief Reconciles one owner-domain projection into a consumer Raft group.
  *
  * The follower reads owner metadata only; it never sends a network follow
- * command. After verification, it creates a strict follow payload and proposes
- * it through the consumer group's local Raft leader.
+ * command. The pinned federation must authorize the configured owner and
+ * consumer for the exact tenant/domain/base-model tuple. After verification,
+ * it creates a strict follow payload and proposes it through the consumer
+ * group's local Raft leader.
  */
 class DomainFollower final {
 public:
@@ -33,15 +35,26 @@ public:
         std::uint32_t read_timeout_ms = 5000;
         std::chrono::milliseconds proposal_timeout =
             std::chrono::milliseconds{5000};
-        /** @brief Optional CAS-retention callback after consumer commit/apply. */
+        /**
+         * @brief Fetches and verifies all referenced blobs and installs local retention.
+         * @note Required. Runs before the consumer Raft follow proposal; false
+         *       or an exception prevents that proposal.
+         */
         std::function<bool(const std::string& shard_id,
                            const nlohmann::json& manifest,
-                           const std::string& request_id)>
+                           const std::string& request_id,
+                           uint64_t owner_version,
+                           themis::sharding::ShardRPCClient& owner_client)>
             blob_retention_handler;
-        /** @brief Optional runtime activation callback after follow apply. */
+        /**
+         * @brief Activates the verified adapter after consumer follow apply.
+         * @note Required. A failure is reported without claiming successful
+         *       reconciliation; a retry may re-apply the idempotent follow.
+         */
         std::function<bool(const std::string& shard_id,
                            const nlohmann::json& manifest,
-                           const std::string& request_id)>
+                           const std::string& request_id,
+                           uint64_t owner_version)>
             runtime_activation_handler;
     };
 
@@ -63,7 +76,9 @@ public:
     /**
      * @brief Read and reconcile one owner projection.
      * @param client Authenticated client bound to the owner endpoint.
-     * @return Local consumer commit/apply proof or an explicit failure.
+     * @return Local consumer commit/apply proof and successful runtime
+     *         activation, or an explicit failure. Blob fetch/verification and
+     *         retention complete before any consumer follow is proposed.
      * @throws std::invalid_argument or std::runtime_error only for malformed
      *         transport/state input. Normal rejection is returned in Result.
      */

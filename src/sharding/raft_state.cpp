@@ -23,6 +23,39 @@
 namespace themisdb {
 namespace sharding {
 
+bool RaftState::admitOperation(
+    std::string_view operation, std::string& error) const {
+    error.clear();
+    OperationGuard guard;
+    {
+        std::lock_guard<std::mutex> lock(operation_guard_mutex_);
+        guard = operation_guard_;
+    }
+    if (!guard) {
+        return true;
+    }
+    try {
+        if (guard(operation, error)) {
+            return true;
+        }
+        if (error.empty()) {
+            error = "operation guard rejected without a diagnostic";
+        }
+    } catch (const std::exception& exception) {
+        error = exception.what();
+    } catch (...) {
+        error = "operation guard threw an unknown exception";
+    }
+    error = "Raft " + std::string(operation) +
+        " blocked by operation guard: " + error;
+    return false;
+}
+
+void RaftState::setOperationGuard(OperationGuard guard) {
+    std::lock_guard<std::mutex> lock(operation_guard_mutex_);
+    operation_guard_ = std::move(guard);
+}
+
 namespace {
 
 RaftConfig validateInitialConfig(const RaftConfig& config) {
@@ -69,6 +102,11 @@ RaftState::RaftState(const RaftConfig& config)
 
 std::optional<AppendEntriesRequest> RaftState::appendProposalIfLeader(
     const std::string& command) {
+    std::string guard_error;
+    if (!admitOperation("local proposal append", guard_error)) {
+        spdlog::error("{}", guard_error);
+        return std::nullopt;
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (state_ != RaftNodeState::LEADER || apply_in_progress_ || local_failure_ ||
         !log_.isPersistenceHealthy()) {
@@ -100,6 +138,11 @@ std::optional<AppendEntriesRequest> RaftState::appendProposalIfLeader(
 }
 
 bool RaftState::commitProposalIfLeader(const LogEntry& entry) {
+    std::string guard_error;
+    if (!admitOperation("local proposal commit", guard_error)) {
+        spdlog::error("{}", guard_error);
+        return false;
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (state_ != RaftNodeState::LEADER || apply_in_progress_ || local_failure_ ||
         current_term_.load() != entry.term) {
@@ -123,6 +166,11 @@ bool RaftState::commitProposalIfLeader(const LogEntry& entry) {
  * @details Calls: lock(), clear(), resetElectionTimeout().
  */
 void RaftState::becomeFollower(uint64_t term) {
+    std::string guard_error;
+    if (term >= current_term_.load() &&
+        !admitOperation("follower transition", guard_error)) {
+        throw std::runtime_error(guard_error);
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
 
     if (term < current_term_.load()) {
@@ -141,6 +189,11 @@ void RaftState::becomeFollower(uint64_t term) {
 }
 
 bool RaftState::observeHigherPeerTerm(const std::string& peer_id, uint64_t term) {
+    std::string guard_error;
+    if (!admitOperation("peer term observation", guard_error)) {
+        spdlog::error("{}", guard_error);
+        return false;
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (peer_id.empty() || peer_id == config_.node_id ||
         std::find(config_.cluster_members.begin(), config_.cluster_members.end(),
@@ -166,6 +219,11 @@ bool RaftState::observeHigherPeerTerm(const std::string& peer_id, uint64_t term)
 }
 
 bool RaftState::acceptPeerHeartbeat(const std::string& peer_id, uint64_t term) {
+    std::string guard_error;
+    if (!admitOperation("heartbeat receive", guard_error)) {
+        spdlog::error("{}", guard_error);
+        return false;
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (peer_id.empty() || peer_id == config_.node_id || term == 0 ||
         std::find(config_.cluster_members.begin(), config_.cluster_members.end(),
@@ -192,6 +250,10 @@ bool RaftState::acceptPeerHeartbeat(const std::string& peer_id, uint64_t term) {
  * @details Persists the self-vote and promotes a one-member cluster immediately.
  */
 void RaftState::becomeCandidate() {
+    std::string guard_error;
+    if (!admitOperation("local election start", guard_error)) {
+        throw std::runtime_error(guard_error);
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
 
     if (local_failure_) {
@@ -231,6 +293,11 @@ void RaftState::becomeCandidate() {
  * @details Calls: lock(), hasQuorum(), clear(), std::chrono::steady_clock::now().
  */
 void RaftState::becomeLeader() {
+    std::string guard_error;
+    if (!admitOperation("leader promotion", guard_error)) {
+        spdlog::error("{}", guard_error);
+        return;
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
     
     if (state_ != RaftNodeState::CANDIDATE || apply_in_progress_ || local_failure_) {
@@ -268,6 +335,16 @@ void RaftState::startElection() {
  * @details Calls: lock(), clear(), empty(), resetElectionTimeout().
  */
 VoteResponse RaftState::handleVoteRequest(const VoteRequest& request) {
+    std::string guard_error;
+    if (!admitOperation("vote request", guard_error)) {
+        spdlog::error("{}", guard_error);
+        VoteResponse response;
+        response.term = current_term_;
+        response.voter_id = config_.node_id;
+        response.vote_granted = false;
+        response.reason = guard_error;
+        return response;
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
     
     VoteResponse response;
@@ -352,6 +429,11 @@ VoteResponse RaftState::handleVoteRequest(const VoteRequest& request) {
 
 void RaftState::receiveVote(
     const std::string& voter_id, bool granted, uint64_t election_term) {
+    std::string guard_error;
+    if (!admitOperation("vote response application", guard_error)) {
+        spdlog::error("{}", guard_error);
+        return;
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
 
     if (state_ != RaftNodeState::CANDIDATE || apply_in_progress_ || local_failure_ ||
@@ -520,6 +602,11 @@ size_t RaftState::getVotesReceived() const {
  * @details Calls: lock(), clear(), resetElectionTimeout(), hasEntry(), getLastLogIndex(), getEntry(), has_value(), truncateFrom().
  */
 AppendEntriesResponse RaftState::handleAppendEntries(const AppendEntriesRequest& request) {
+    std::string guard_error;
+    if (!admitOperation("AppendEntries receive", guard_error)) {
+        spdlog::error("{}", guard_error);
+        return AppendEntriesResponse(current_term_, false, 0);
+    }
     std::lock_guard<std::mutex> apply_lock(committed_apply_mutex_);
     std::unique_lock<std::mutex> lock(state_mutex_);
     
@@ -651,8 +738,16 @@ AppendEntriesResponse RaftState::handleAppendEntries(const AppendEntriesRequest&
     lock.unlock();
 
     bool applied = true;
+    bool application_guard_blocked = false;
     if (apply_committed_entries) {
         std::string apply_error;
+        if (!admitOperation("committed-entry application", apply_error)) {
+            spdlog::error(
+                "Raft follower withheld AppendEntries acknowledgement: {}",
+                apply_error);
+            applied = false;
+            application_guard_blocked = true;
+        } else
         try {
             if (!apply_committed_entries(log_, apply_error)) {
                 spdlog::error(
@@ -679,7 +774,9 @@ AppendEntriesResponse RaftState::handleAppendEntries(const AppendEntriesRequest&
     lock.lock();
     apply_in_progress_ = false;
     if (!applied) {
-        local_failure_ = true;
+        if (!application_guard_blocked) {
+            local_failure_ = true;
+        }
         state_ = RaftNodeState::FOLLOWER;
         leader_id_.clear();
         votes_received_.clear();
@@ -720,6 +817,11 @@ bool RaftState::installSnapshotFromLeader(
     uint64_t leader_term,
     uint64_t snapshot_index,
     uint64_t snapshot_term) {
+    std::string guard_error;
+    if (!admitOperation("snapshot install", guard_error)) {
+        spdlog::error("{}", guard_error);
+        return false;
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
 
     if (apply_in_progress_ || local_failure_ ||
@@ -791,6 +893,10 @@ bool RaftState::hasQuorum(const std::set<std::string>& voter_ids) const {
 }
 
 void RaftState::compactLogForSnapshot(uint64_t index, uint64_t term) {
+    std::string guard_error;
+    if (!admitOperation("snapshot log compaction", guard_error)) {
+        throw std::runtime_error(guard_error);
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (apply_in_progress_ || local_failure_) {
         throw std::runtime_error("Raft snapshot compaction blocked by pending apply or local failure");
@@ -830,6 +936,10 @@ void RaftState::compactLogForSnapshot(uint64_t index, uint64_t term) {
  * @details Calls: lock().
  */
 void RaftState::setSnapshotMeta(uint64_t index, uint64_t term) {
+    std::string guard_error;
+    if (!admitOperation("snapshot metadata update", guard_error)) {
+        throw std::runtime_error(guard_error);
+    }
     std::lock_guard<std::mutex> lock(state_mutex_);
     if (apply_in_progress_ || local_failure_) {
         throw std::runtime_error("Raft snapshot metadata update blocked by pending apply or local failure");

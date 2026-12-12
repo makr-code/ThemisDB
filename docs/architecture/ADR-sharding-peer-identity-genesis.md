@@ -1,28 +1,30 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-29"
-Last Updated: "2026-11-29"
-Status: draft
+Last Updated: "2026-12-12"
+Status: accepted
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
-Human_Review: false
-Human_Author: "unknown"
+Human_Review: true
+Human_Author: "@makr-code"
 ---
 
 > Exact model backend not verifiable from final document text alone.
 
-# Proposed ADR: Raft peer identity, genesis, and storage ownership
+# ADR: Raft peer identity, genesis, and storage ownership
 
 ## Status and scope
 
-**PROPOSED / UNAPPROVED — human review and decision pending.** This is a
-candidate Phase A contract, not an accepted decision, current API, implementation
-claim, migration authorization, or release approval. Its MUST/MUST NOT clauses
-describe proposed acceptance requirements only. All implementation, test,
-security and operational gates below remain **OPEN**. Until a reviewed design
-and the applicable roadmap gates are satisfied, `enable_raft_consensus` remains
-fail-closed; this ADR does not change any existing non-Raft deployment contract.
+**ACCEPTED AS AN ARCHITECTURAL CONTRACT — human-approved on 2026-12-12 by
+`@makr-code`.** Acceptance confirms the identity, ownership, fencing, trust,
+bootstrap and recovery boundaries defined here. It is not a current API,
+implementation, migration, filesystem, storage-authority, or release
+approval. The MUST/MUST NOT clauses are binding acceptance requirements for the
+subsequent implementation work. All implementation, test, security, operational
+and release gates below remain **OPEN**. Until those gates are satisfied,
+`enable_raft_consensus` remains fail-closed; this ADR does not change any
+existing non-Raft deployment contract.
 
 The scope is the first shared-nothing, full-copy MIRROR slice, including identity,
 genesis and coordinated local recovery. Discovery, membership, 2PC and CRUD
@@ -41,7 +43,7 @@ override the root roadmap, accepted governance, or the canonical 2PC authority.
 | [DIS-05 ADR](../../audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md) | Canonical coordinator for the named pair only; not evidence of per-shard Raft-backed 2PC or repo-wide coordinator convergence. |
 | [Documentation governance](../../DOCUMENTATION_GOVERNANCE.md#source-of-truth-sot-precedence) | Root governance and roadmap precede module material; proposals do not change authoritative status. |
 
-These are roadmap-derived constraints plus **new design proposals**, not
+These are roadmap-derived constraints plus the accepted design boundaries, not
 statements that the proposals already exist. In particular, the module roadmap
 reports a global server DB/index and no production Raft DB resolver; its
 opt-in group-ID and watermark checks do not prove durable DB ownership or
@@ -51,10 +53,11 @@ and the proposed target must not be conflated.
 The root roadmap also describes a separate replication `raft_v2` membership
 path; that is not evidence that the sharding Raft manager has the Phase C
 committed-membership contract. The developer wiki has no dedicated sharding
-context in its index/module summaries; source and wiki synchronization after a
-human decision is an **OPEN documentation gate**, not an approval implied here.
+context in its index/module summaries. The accepted decision must therefore be
+propagated into the source-backed module docs and tracked as a missing dedicated
+wiki page; generated wiki output does not imply implementation approval.
 
-## Proposed contract
+## Accepted contract
 
 ### Identity and durable mapping
 
@@ -72,7 +75,7 @@ human decision is an **OPEN documentation gate**, not an approval implied here.
    when routing depends on it. Missing, duplicate, malformed, conflicting,
    unverifiable or unsupported fields fail closed. No record may be created
    just because a path or a peer was discovered.
-3. Proposal: one stable **group database generation** identifies the logical
+3. One stable **group database generation** identifies the logical
    database incarnation shared across replicas of a group. A separate local
    storage-instance identity distinguishes their physical DBs and MUST NOT
    substitute for the group generation. A fresh group/incarnation receives a
@@ -181,6 +184,19 @@ human decision is an **OPEN documentation gate**, not an approval implied here.
   deployment without demonstrated enforcement is unsupported for this slice.
   Checks must remain valid through DB close, restart, restore and reconfiguration
   and prevent check/use races; a lease expiration alone is not proof of fencing.
+- For the ownership-configured Raft composition, the held local fence and its
+  fixed time-bounded external proof are re-inspected at Raft mutation admission
+  boundaries: local proposal, inbound AppendEntries/votes, snapshot receive and
+  install, committed-entry consumer dispatch, and durable election/term/log
+  transitions. Rejection returns a negative result with a diagnostic before that
+  boundary performs Raft log, hard-state, applied-state, or publication work.
+  The callback retains the fence/proof values, never a raw owning manager
+  pointer, and must be configured before startup and committed replay. It does
+  **not** renew authority; expiration blocks progress until the separately
+  governed authority and recovery protocol is exercised. Unconfigured Raft
+  retains its existing standalone behavior. This admission hook is not evidence
+  that the I2 external-authority, lease-renewal, alias, or release gates are
+  complete.
 
 ### Crash recovery, snapshot and restore
 
@@ -243,20 +259,22 @@ No unsupported storage semantics may be treated as atomic.
 
 ## Open decisions and acceptance gates
 
-All gates below are **unmet**; names describe proposed tests, not evidence that
+The Phase A architectural decision is accepted. The implementation and evidence
+gates below remain **unmet**; names describe required tests, not evidence that
 they exist or pass.
 
 | Gate | Required evidence before relevant acceptance |
 |---|---|
-| A: authority and identity | Human approval of bootstrap trust, record schema, group creation/dissolution, identity namespace rules, generation lifecycle, anti-rollback and credential policy. `PeerIdentityConfigTests`: missing/duplicate/aliased mappings; equal cross-namespace strings versus actual aliasing; wrong node/group/generation/root/trust; malformed or unknown versions; non-empty DB; partial genesis; concurrent creation and replay. No side effects on rejection. |
+| A: authority and identity | **Architectural contract accepted 2026-12-12.** Implement and verify bootstrap trust, the versioned record schema, group creation/dissolution, identity namespace rules, generation lifecycle, anti-rollback and credential policy. `PeerIdentityConfigTests`: missing/duplicate/aliased mappings; equal cross-namespace strings versus actual aliasing; wrong node/group/generation/root/trust; malformed or unknown versions; non-empty DB; partial genesis; concurrent creation and replay. No side effects on rejection. |
 | A: security and storage | Platform-specific, multi-process and multi-host evidence for path/volume aliases, nested roots, clone and shared-volume detection, TOCTOU, exclusive ownership and fencing. Certificate/SAN mismatch, spoofing, expired/revoked credentials, stale/unavailable revocation, unauthorized root changes, unsupported key rotation and rollback must fail before effects. Validate authorized rotation only after its protocol is approved. |
 | B/C: admission and membership | `PeerAdmissionDescriptorTests` and `RaftMembershipCommittedConfigTests` from the roadmap, including learner catch-up, quorum-committed joint transitions, persistent epoch and revocation fencing under partitions/crashes. |
 | D: storage and recovery | `RaftGroupDatabaseIsolationTests` and `RaftDbIndexWatermarkTests`: separate processes/roots and indexes, no direct bypass, cross-group isolation, wrong generation, shared or aliased volume rejection and replay/readiness gates. Crash/fault matrix at each genesis, snapshot capture, component write/sync, activation and replay boundary; corrupt/missing/mixed/stale components and lost fence remain unavailable with no mixed activation or unproven mutation. |
 | E: 2PC | `DynamicGroup2PCCrashRecoveryTests`: crash/reconfiguration at `PREPARED`, `IN_DOUBT`, durable decision and phase two; recover identical authoritative decision and pinned participants, without timeout-based decision. Verify DB watermark and separate decision projection. |
 | F: release | `DynamicRaftMirrorE2ETests`: at least three independent processes, isolated roots, multiple groups and multi-group 2PC, quorum loss, crash, partition, leader loss and revocation; convergence, no write success without quorum, recovery and recorded fault/performance evidence. Preserve all root governance and human release sign-offs. |
 
-Passing one subset, accepting this ADR, or demonstrating local path uniqueness
-does not close the other gates or enable Raft-backed redundancy. Review must
-resolve trust/root authority, physical exclusivity, snapshot consistency,
-crash atomicity, downgrade and operational recovery **before implementation is
-treated as production-safe**.
+Accepting this ADR does not close the implementation/evidence gates or enable
+Raft-backed redundancy. Implementation must resolve the concrete record and
+authority formats within the accepted constraints, and tests must demonstrate
+trust/root authority, physical exclusivity, snapshot consistency, crash
+atomicity, downgrade and operational recovery **before the slice is treated as
+production-safe**.

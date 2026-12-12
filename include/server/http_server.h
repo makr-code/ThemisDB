@@ -102,6 +102,7 @@ namespace themis { namespace server { class FeedbackAPIHandler; } }
 namespace themis { namespace server { class McpServer; } }
 namespace themis { namespace server { class ModelArtifactApiHandler; } }
 namespace themis { namespace server { class LoRAApiHandler; } }
+namespace themis { namespace llm { class AgentSkillsHostRuntime; } }
 namespace themis { namespace llm { namespace lora { class LoRAOrchestrator; } } }
 namespace themis::server::detail { class McpSubscriptionManager; }
 namespace themis::performance::phase3 { class BaoOptimizer; }
@@ -654,6 +655,15 @@ public:
      * @param[in] mcp_server Input parameter.
      */
     void setMcpServer(std::shared_ptr<themis::server::McpServer> mcp_server);
+
+    /**
+     * @brief Attach the opt-in Agent Skills host used by authenticated HTTP routes.
+     * @param runtime Process-owned host; null disables the routes with 503.
+     * @note Call before starting the listener. The server retains shared
+     *       ownership until its in-flight request drain completes.
+     */
+    void setAgentSkillsHostRuntime(
+        std::shared_ptr<themis::llm::AgentSkillsHostRuntime> runtime);
 
     /**
      * @brief Attach the process LoRA orchestrator to HTTP LoRA routes.
@@ -1699,6 +1709,8 @@ private:
                         AuthContext* authenticated_identity = nullptr);
     [[nodiscard]] http::response<http::string_body> handleMcpRequest(
         const http::request<http::string_body>& req, bool verified_peer);
+    [[nodiscard]] http::response<http::string_body> handleAgentSkillsRequest(
+        const http::request<http::string_body>& req);
 
     // Extract user, tenant, and groups from a validated bearer token.
     // Returns an empty context if auth is disabled or token validation fails.
@@ -1905,6 +1917,8 @@ private:
     std::shared_ptr<themis::query::ContinuousQueryEngine> continuous_query_engine_;
     // MCP server reference for AI Safety Layer HILG endpoints (ASL-6)
     std::shared_ptr<themis::server::McpServer> mcp_server_;
+    std::shared_ptr<themis::llm::AgentSkillsHostRuntime>
+        agent_skills_host_runtime_;
     std::shared_ptr<themis::server::detail::McpSubscriptionManager> mcp_subscriptions_;
     // Policy API Handler
     std::unique_ptr<themis::server::PolicyApiHandler> policy_api_;
@@ -2137,7 +2151,7 @@ private:
     uint32_t audit_rate_limit_per_minute_{100};
 
     // Data race prevention mutexes for shared member variables
-    std::mutex api_handlers_mutex_;           // Protects all API handlers: monitoring_api_, cache_api_, cache_admin_api_, ethics_api_, graph_api_, vector_api_, prompt_api_
+    std::mutex api_handlers_mutex_;           // Protects shared handlers and the Agent Skills runtime.
     std::mutex tensor_index_manager_mutex_;   // Protects the injected tensor index manager owner.
     std::mutex storage_mutex_;                // Protects storage_ access
     std::mutex registry_mutex_;               // Protects registry_ access

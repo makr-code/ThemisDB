@@ -2979,6 +2979,7 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/raft_state.cpp
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
+    ../src/sharding/raft_storage_ownership.cpp
     ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/recovery_set_activation_journal.cpp
     ../src/sharding/adapter_manifest_state_machine.cpp
@@ -5290,6 +5291,7 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/model_loader.cpp          # Ollama-style lazy loading
         ../src/llm/model_quantization_pipeline.cpp  # GGUF/AWQ/GPTQ quantization pipeline (Phase 3)
         ../src/llm/multi_lora_manager.cpp    # vLLM-style multi-LoRA
+        ../src/llm/llama_lora_adapter.cpp    # GGUF metadata/read and base-model compatibility
         ../src/llm/async_inference_engine.cpp # Async threading (independent from DB)
         ../src/llm/shared_worker_pool.cpp    # Shared work-stealing thread pool (Phase 2)
         # v1.3.1: Cache Reuse Integration (Phase 2)
@@ -5298,6 +5300,7 @@ if(THEMIS_ENABLE_LLM)
         
         # LoRA Adapter Framework (Issue #319) - RE-ENABLED WITH FIXED APIs
         ../src/llm/lora_framework/lora_orchestrator.cpp       # LoRA CRUD orchestrator
+        ../src/llm/lora_framework/domain_follower.cpp          # Local owner-to-consumer reconciliation
         ../src/llm/lora_framework/peft_subprocess_backend.cpp # PEFT subprocess training backend
         ../src/llm/lora_framework/adapter_manifest_command.cpp # Strict Raft manifest command codec
         ../src/llm/lora_framework/adapter_blob_store.cpp       # File-backed local adapter CAS

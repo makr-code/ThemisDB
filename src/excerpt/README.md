@@ -38,10 +38,11 @@ server module contains an internal `TrustedExcerptEntityRepository` that stores
 the version-1 base and one matching profile as one JSON aggregate row using
 `TransactionManager` OCC. It applies the existing
 `TenantEntityOperationService` exact tenant/collection grants and commit fences
-for create/read/replace and durable idempotency outcomes. The adapter is
-callable only by trusted server code; no network route or production host
-attachment is registered. The host must still enforce read authorization at
-its actual disclosure boundary. Source admission/current rights, lifecycle,
+for create/read/replace and durable idempotency outcomes. `HttpServer` recognizes
+the Excerpt entity routes but currently returns `503` without invoking the
+adapter, because network disclosure authorization is not yet revocation-safe.
+Earlier local TLS round-trip evidence predates this fail-closed gate.
+Source admission/current rights, lifecycle,
 publication, migration and broader recovery guarantees are not implemented.
 The focused server CTest exercises the adapter against a real RocksDB fixture
 and passed in the Windows Debug build on 2026-12-11.

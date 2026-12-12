@@ -56,6 +56,21 @@ std::string normalizedStoragePath(std::string_view path) {
     return normalized;
 }
 
+const themis::sharding::RaftStorageRoot& ownershipRoot(
+    const themis::sharding::RaftStorageOwnershipRecord& record,
+    themis::sharding::RaftStorageRootRole role) {
+    const auto root = std::find_if(
+        record.roots.begin(), record.roots.end(),
+        [role](const auto& candidate) {
+            return candidate.role == role;
+        });
+    if (root == record.roots.end()) {
+        throw std::invalid_argument(
+            "validated Raft storage ownership record is missing a required root");
+    }
+    return *root;
+}
+
 bool validGenesisId(const std::string& id) {
     if (id.empty() || id.size() > 256) return false;
     return std::all_of(id.begin(), id.end(), [](unsigned char c) {
@@ -131,6 +146,24 @@ RaftShardManager::RaftShardManager(const Config& config)
                  config_.replication_factor);
 }
 
+void RaftShardManager::validateStorageOwnershipFenceLocked(
+    const std::string& shard_id) const {
+    const auto fence = storage_ownership_fences_.find(shard_id);
+    const auto proof = storage_ownership_proofs_.find(shard_id);
+    if (fence == storage_ownership_fences_.end() &&
+        proof == storage_ownership_proofs_.end()) {
+        return;
+    }
+    if (fence == storage_ownership_fences_.end() ||
+        !fence->second ||
+        proof == storage_ownership_proofs_.end()) {
+        throw std::runtime_error(
+            "Raft storage ownership fence state is incomplete");
+    }
+    themis::sharding::validateRaftStorageOwnershipFenceProof(
+        *fence->second, proof->second);
+}
+
 RaftShardManager::~RaftShardManager() {
     /**
      * @brief Lock.
@@ -150,6 +183,8 @@ RaftShardManager::~RaftShardManager() {
     raft_instances_.clear();
     db_state_machines_.clear();
     adapter_manifest_state_machines_.clear();
+    storage_ownership_fences_.clear();
+    storage_ownership_proofs_.clear();
     raft_journal_paths_.clear();
     active_decision_stores_.clear();
 }
@@ -242,9 +277,184 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
         return false;
     }
     
-    // Create Raft configuration
-    auto raft_config = createRaftConfig(shard_id, replica_ids);
     try {
+        std::optional<themis::sharding::RaftStorageOwnershipRecord>
+            ownership_record;
+        if (config_.raft_storage_ownership_resolver) {
+            if (!config_.raft_storage_ownership_authority) {
+                throw std::runtime_error(
+                    "Raft storage ownership integration requires a configured external authority");
+            }
+            ownership_record =
+                config_.raft_storage_ownership_resolver(shard_id);
+            if (!ownership_record) {
+                throw std::runtime_error(
+                    "Raft storage ownership resolver returned no record");
+            }
+            themis::sharding::validateRaftStorageOwnershipRecord(
+                *ownership_record);
+            if (ownership_record->raft_group_id.value() != shard_id) {
+                throw std::runtime_error(
+                    "Raft storage ownership group does not match the requested shard");
+            }
+            if (ownership_record->node_id.value() != local_node_id) {
+                throw std::runtime_error(
+                    "Raft storage ownership node does not match the configured local node");
+            }
+        }
+
+        if (config_.genesis_signature_check &&
+            !config_.raft_journal_path_resolver) {
+            spdlog::error(
+                "Raft group {} requires a per-group durable journal path with genesis validation",
+                shard_id);
+            return false;
+        }
+
+        // Resolve and bind the durable journal before invoking any consumer
+        // resolver or consuming a one-shot genesis permission.
+        auto raft_config = createRaftConfig(shard_id, replica_ids);
+        std::optional<std::string> journal_path;
+        if (config_.raft_journal_path_resolver) {
+            journal_path = config_.raft_journal_path_resolver(shard_id);
+            if (!journal_path || journal_path->empty()) {
+                spdlog::error(
+                    "Raft group {} has no resolved durable journal path", shard_id);
+                return false;
+            }
+            raft_config.raft_config.persistence_path = *journal_path;
+        } else if (!raft_config.raft_config.persistence_path.empty()) {
+            journal_path = raft_config.raft_config.persistence_path;
+        }
+
+        std::optional<std::string> normalized_journal_path;
+        if (journal_path) {
+            normalized_journal_path = normalizedStoragePath(*journal_path);
+            if (normalized_journal_path->empty()) {
+                throw std::runtime_error(
+                    "Raft journal path could not be normalized");
+            }
+        }
+        if (ownership_record) {
+            if (!normalized_journal_path) {
+                throw std::runtime_error(
+                    "Raft storage ownership requires a configured durable journal path");
+            }
+            const auto ownership_journal_path = normalizedStoragePath(
+                ownershipRoot(
+                    *ownership_record,
+                    themis::sharding::RaftStorageRootRole::RaftJournal)
+                    .canonical_path);
+            auto ownership_journal_prefix = ownership_journal_path;
+            if (!ownership_journal_prefix.empty() &&
+                ownership_journal_prefix.back() !=
+                    std::filesystem::path::preferred_separator) {
+                ownership_journal_prefix.push_back(
+                    std::filesystem::path::preferred_separator);
+            }
+            if (ownership_journal_path.empty() ||
+                normalized_journal_path->size() <=
+                    ownership_journal_path.size() ||
+                !normalized_journal_path->starts_with(
+                    ownership_journal_prefix)) {
+                throw std::runtime_error(
+                    "Raft journal path does not match the storage ownership record");
+            }
+        }
+
+        std::shared_ptr<themis::sharding::RaftStorageLocalFence>
+            ownership_fence;
+        std::optional<themis::sharding::RaftStorageOwnershipFenceProof>
+            ownership_proof;
+        if (ownership_record) {
+            ownership_fence =
+                std::shared_ptr<themis::sharding::RaftStorageLocalFence>(
+                    themis::sharding::RaftStorageLocalFence::acquire(
+                        *ownership_record));
+            ownership_proof =
+                config_.raft_storage_ownership_authority->authorizeFence(
+                    *ownership_record, ownership_fence->descriptor());
+            themis::sharding::validateRaftStorageOwnershipFenceProof(
+                *ownership_fence, *ownership_proof);
+        }
+
+        std::shared_ptr<RaftDbStateMachine> db_state_machine;
+        const auto resolve_db_state_machine = [&]() {
+            auto resolved =
+                config_.raft_db_state_machine_resolver(shard_id);
+            if (!resolved) {
+                throw std::runtime_error(
+                    "Raft DB state-machine resolver returned no instance");
+            }
+            if (resolved->getShardId() != shard_id) {
+                throw std::runtime_error(
+                    "Raft DB state-machine group mismatch: resolver returned "
+                    "group '" + resolved->getShardId() +
+                    "' for requested group '" + shard_id + "'");
+            }
+            if (ownership_record &&
+                resolved->getDatabaseGeneration() !=
+                    ownership_record->database_generation.value()) {
+                throw std::runtime_error(
+                    "Raft DB state-machine database generation does not match "
+                    "the storage ownership record");
+            }
+            const auto db_path =
+                normalizedStoragePath(resolved->getDatabasePath());
+            if (db_path.empty()) {
+                throw std::runtime_error(
+                    "Raft DB state machine has an empty database data root");
+            }
+            if (ownership_record) {
+                const auto ownership_database_path = normalizedStoragePath(
+                    ownershipRoot(
+                        *ownership_record,
+                        themis::sharding::RaftStorageRootRole::Database)
+                        .canonical_path);
+                if (ownership_database_path.empty() ||
+                    ownership_database_path != db_path) {
+                    throw std::runtime_error(
+                        "Raft DB data root does not match the storage ownership record");
+                }
+            }
+            for (const auto& [registered_group, registered_machine] :
+                 db_state_machines_) {
+                if (registered_group != shard_id && registered_machine) {
+                    if (registered_machine->storage_.get() ==
+                            resolved->storage_.get()) {
+                        throw std::runtime_error(
+                            "Raft DB storage wrapper is already registered for "
+                            "active group '" + registered_group +
+                            "'; one RocksDBWrapper instance cannot serve multiple "
+                            "Raft groups");
+                    }
+                    const auto registered_path = normalizedStoragePath(
+                        registered_machine->getDatabasePath());
+                    if (!registered_path.empty() && registered_path == db_path) {
+                        throw std::runtime_error(
+                            "Raft DB data root is already registered for "
+                            "active group '" + registered_group +
+                            "'; one database path cannot serve multiple Raft groups");
+                    }
+                    if (registered_machine->getDatabaseGeneration() ==
+                        resolved->getDatabaseGeneration()) {
+                        throw std::runtime_error(
+                            "Raft DB database generation is already registered for "
+                            "active group '" + registered_group +
+                            "'; one database generation cannot serve multiple Raft groups");
+                    }
+                }
+            }
+            return resolved;
+        };
+
+        // Ownership-enabled startup completes every supported DB binding before
+        // any one-shot side effect. Preserve the pre-I1 resolver ordering when
+        // the optional integration is not configured.
+        if (ownership_record && config_.raft_db_state_machine_resolver) {
+            db_state_machine = resolve_db_state_machine();
+        }
+
         std::shared_ptr<themis::llm::lora::AdapterManifestStateMachine>
             manifest_state_machine;
         auto committed_entry_consumers = config_.committed_entry_consumers;
@@ -295,33 +505,8 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
                     makeCommittedEntriesConsumer(manifest_state_machine));
         }
 
-        if (config_.genesis_signature_check &&
-            !config_.raft_journal_path_resolver) {
-            spdlog::error(
-                "Raft group {} requires a per-group durable journal path with genesis validation",
-                shard_id);
-            return false;
-        }
-
-        std::optional<std::string> journal_path;
-        if (config_.raft_journal_path_resolver) {
-            journal_path = config_.raft_journal_path_resolver(shard_id);
-            if (!journal_path || journal_path->empty()) {
-                spdlog::error(
-                    "Raft group {} has no resolved durable journal path", shard_id);
-                return false;
-            }
-            raft_config.raft_config.persistence_path = *journal_path;
-        } else if (!raft_config.raft_config.persistence_path.empty()) {
-            journal_path = raft_config.raft_config.persistence_path;
-        }
-
-        if (journal_path) {
-            const auto normalized_path = normalizedStoragePath(*journal_path);
-            if (normalized_path.empty()) {
-                throw std::runtime_error(
-                    "Raft journal path could not be normalized");
-            }
+        if (normalized_journal_path) {
+            const auto& normalized_path = *normalized_journal_path;
             for (const auto& [registered_group, registered_path] :
                  raft_journal_paths_) {
                 if (registered_group != shard_id &&
@@ -379,58 +564,36 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
             }
         }
 
-        // Create Raft instance
-        std::shared_ptr<RaftDbStateMachine> db_state_machine;
-        if (config_.raft_db_state_machine_resolver) {
-            db_state_machine =
-                config_.raft_db_state_machine_resolver(shard_id);
-            if (!db_state_machine) {
-                throw std::runtime_error(
-                    "Raft DB state-machine resolver returned no instance");
-            }
-            if (db_state_machine->getShardId() != shard_id) {
-                throw std::runtime_error(
-                    "Raft DB state-machine group mismatch: resolver returned "
-                    "group '" + db_state_machine->getShardId() +
-                    "' for requested group '" + shard_id + "'");
-            }
-            const auto db_path =
-                normalizedStoragePath(db_state_machine->getDatabasePath());
-            if (db_path.empty()) {
-                throw std::runtime_error(
-                    "Raft DB state machine has an empty database data root");
-            }
-            for (const auto& [registered_group, registered_machine] :
-                 db_state_machines_) {
-                if (registered_group != shard_id && registered_machine) {
-                    if (registered_machine->storage_.get() ==
-                            db_state_machine->storage_.get()) {
-                        throw std::runtime_error(
-                            "Raft DB storage wrapper is already registered for "
-                            "active group '" + registered_group +
-                            "'; one RocksDBWrapper instance cannot serve multiple "
-                            "Raft groups");
-                    }
-                    const auto registered_path = normalizedStoragePath(
-                        registered_machine->getDatabasePath());
-                    if (!registered_path.empty() && registered_path == db_path) {
-                        throw std::runtime_error(
-                            "Raft DB data root is already registered for "
-                            "active group '" + registered_group +
-                            "'; one database path cannot serve multiple Raft groups");
-                    }
-                    if (registered_machine->getDatabaseGeneration() ==
-                        db_state_machine->getDatabaseGeneration()) {
-                        throw std::runtime_error(
-                            "Raft DB database generation is already registered for "
-                            "active group '" + registered_group +
-                            "'; one database generation cannot serve multiple Raft groups");
-                    }
-                }
-            }
+        if (!ownership_record && config_.raft_db_state_machine_resolver) {
+            db_state_machine = resolve_db_state_machine();
         }
 
+        if (ownership_fence) {
+            themis::sharding::validateRaftStorageOwnershipFenceProof(
+                *ownership_fence, *ownership_proof);
+        }
+
+        // Create Raft instance
         auto raft = std::make_shared<RaftConsensus>(raft_config);
+        if (ownership_fence) {
+            // The callback owns exactly the held fence and one fixed proof.
+            // It deliberately does not capture this manager or renew authority.
+            const auto held_fence = ownership_fence;
+            const auto held_proof = *ownership_proof;
+            raft->setOperationGuard(
+                [held_fence, held_proof](
+                    std::string_view operation, std::string& error) {
+                    try {
+                        themis::sharding::validateRaftStorageOwnershipFenceProof(
+                            *held_fence, held_proof);
+                        return true;
+                    } catch (const std::exception& failure) {
+                        error = "storage ownership fence/proof invalid for " +
+                            std::string(operation) + ": " + failure.what();
+                        return false;
+                    }
+                });
+        }
         std::set<std::string> registered_prefixes;
         for (const auto& consumer : committed_entry_consumers) {
             if (!raft->addCommittedEntriesConsumer(consumer)) {
@@ -616,6 +779,12 @@ bool RaftShardManager::initializeShard(const std::string& shard_id,
         }
 
         raft_instances_[shard_id] = raft;
+        if (ownership_fence) {
+            storage_ownership_fences_[shard_id] =
+                std::move(ownership_fence);
+            storage_ownership_proofs_[shard_id] =
+                *ownership_proof;
+        }
         if (db_state_machine) {
             db_state_machines_[shard_id] = std::move(db_state_machine);
         }
@@ -652,6 +821,8 @@ void RaftShardManager::removeShard(const std::string& shard_id) {
         raft_instances_.erase(it);
         db_state_machines_.erase(shard_id);
         adapter_manifest_state_machines_.erase(shard_id);
+        storage_ownership_fences_.erase(shard_id);
+        storage_ownership_proofs_.erase(shard_id);
         active_decision_stores_.erase(shard_id);
         spdlog::info("Removed Raft instance for shard: {}", shard_id);
     }
@@ -673,6 +844,7 @@ bool RaftShardManager::startShard(const std::string& shard_id) {
     }
     
     try {
+        validateStorageOwnershipFenceLocked(shard_id);
         it->second->start();
         spdlog::info("Started Raft instance for shard: {}", shard_id);
         return true;
@@ -746,8 +918,16 @@ std::future<bool> RaftShardManager::proposeWrite(const std::string& shard_id,
         promise.set_value(false);
         return promise.get_future();
     }
-    
-    return it->second->propose(command);
+    try {
+        validateStorageOwnershipFenceLocked(shard_id);
+        return it->second->propose(command);
+    } catch (const std::exception& error) {
+        spdlog::error("Refusing Raft proposal for shard {}: {}",
+                      shard_id, error.what());
+        std::promise<bool> promise;
+        promise.set_value(false);
+        return promise.get_future();
+    }
 }
 
 RaftShardManager::AdapterManifestApplyProof
@@ -774,6 +954,14 @@ RaftShardManager::proposeAndVerifyAdapterManifest(
         if (manifest_it == adapter_manifest_state_machines_.end() ||
             !manifest_it->second) {
             proof.error = "adapter manifest requires a registered local state machine";
+            return proof;
+        }
+        try {
+            validateStorageOwnershipFenceLocked(shard_id);
+        } catch (const std::exception& error) {
+            proof.error =
+                std::string("adapter manifest ownership fence invalid: ") +
+                error.what();
             return proof;
         }
         raft = raft_it->second;
@@ -866,6 +1054,14 @@ RaftShardManager::proposeAndVerifyTwoPhaseCommitBatch(
         if (state_machine_it == db_state_machines_.end() ||
             !state_machine_it->second) {
             proof.error = "2PC Raft batch requires a registered DB state machine";
+            return proof;
+        }
+        try {
+            validateStorageOwnershipFenceLocked(shard_id);
+        } catch (const std::exception& error) {
+            proof.error =
+                std::string("2PC Raft ownership fence invalid: ") +
+                error.what();
             return proof;
         }
         raft = raft_it->second;

@@ -366,6 +366,10 @@ public:
      * @throws std::invalid_argument if prompt processing is rejected or the
      *         prompt exceeds either loaded token limit.
      * @throws std::runtime_error if model loading or inference fails.
+     * @note llama.cpp context operations are serialized across concurrent
+     *       generate() calls. The recursive guard permits an internal vision
+     *       text phase to re-enter generate() without sharing the context
+     *       concurrently with another request.
      */
     InferenceResponse generate(const InferenceRequest& request) override;
 
@@ -634,6 +638,7 @@ private:
     
     // Thread safety
     mutable std::mutex mutex_;
+    mutable std::recursive_mutex inference_mutex_;
     
     // Helper methods
     /**

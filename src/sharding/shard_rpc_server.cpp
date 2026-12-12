@@ -17,6 +17,7 @@
 #include "sharding/shard_transfer_store.h"
 #include "llm/lora_framework/adapter_manifest_state_machine.h"
 #include "core/production_mode.h"
+#include "detail/tensor_fragment_stream_framer.h"
 #include "shard_rpc_tls_validation.h"
 #include "utils/logger.h"
 #include "utils/file_utils.h"
@@ -28,6 +29,7 @@
 #include <chrono>
 #include <mutex>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 
@@ -294,6 +296,8 @@ public:
         std::vector<ShardRPCServer::CoordinatorIdentityBinding> transfer_bindings,
         std::string tensor_fragment_shard_id,
         ShardRPCServer::Config::TensorFragmentReader tensor_fragment_reader,
+        ShardRPCServer::Config::TensorFragmentStreamReader
+            tensor_fragment_stream_reader,
         ShardRPCServer::Config::TensorArtifactCatalogReader
             tensor_artifact_catalog_reader,
         std::vector<ShardRPCServer::Config::FragmentFetchIdentityBinding>
@@ -326,6 +330,8 @@ public:
           transfer_bindings_(std::move(transfer_bindings)),
           tensor_fragment_shard_id_(std::move(tensor_fragment_shard_id)),
           tensor_fragment_reader_(std::move(tensor_fragment_reader)),
+          tensor_fragment_stream_reader_(
+              std::move(tensor_fragment_stream_reader)),
           tensor_artifact_catalog_reader_(
               std::move(tensor_artifact_catalog_reader)),
           tensor_fragment_identity_bindings_(
@@ -437,6 +443,125 @@ public:
                 request->max_bytes() > max_tensor_fragment_bytes_) {
                 return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
                                     "invalid tensor fragment request bounds");
+            }
+
+            if (tensor_fragment_stream_reader_) {
+                std::optional<TensorFragmentStreamSource> source;
+                try {
+                    source = tensor_fragment_stream_reader_(
+                        principal, tensor_fragment_shard_id_,
+                        request->artifact_id(), request->max_bytes());
+                } catch (const std::invalid_argument&) {
+                    return grpc::Status(
+                        grpc::StatusCode::INVALID_ARGUMENT,
+                        "invalid tensor fragment request");
+                } catch (const std::exception& error) {
+                    THEMIS_ERROR(
+                        "Tensor fragment streaming source failed: {}",
+                        error.what());
+                    return grpc::Status(
+                        grpc::StatusCode::INTERNAL,
+                        "tensor fragment storage read failed");
+                } catch (...) {
+                    return grpc::Status(
+                        grpc::StatusCode::INTERNAL,
+                        "tensor fragment storage read failed");
+                }
+                if (!source) {
+                    return grpc::Status(
+                        grpc::StatusCode::NOT_FOUND,
+                        "tensor fragment not found");
+                }
+                if (source->size_bytes > request->max_bytes() ||
+                    source->size_bytes > max_tensor_fragment_bytes_) {
+                    return grpc::Status(
+                        grpc::StatusCode::RESOURCE_EXHAUSTED,
+                        "tensor fragment exceeds the requested limit");
+                }
+                if (!isLowercaseSha256(source->sha256) || !source->stream) {
+                    return grpc::Status(
+                        grpc::StatusCode::FAILED_PRECONDITION,
+                        "storage reader returned invalid stream metadata");
+                }
+
+                uint64_t sequence = 0;
+                bool interrupted = false;
+                bool exceeded_frame_limit = false;
+                try {
+                    detail::TensorFragmentStreamFramer framer(
+                        source->size_bytes, tensor_fragment_chunk_bytes_);
+                    const auto emit =
+                        [&](const std::span<const char> bytes, bool final) {
+                            if (context->IsCancelled()) {
+                                interrupted = true;
+                                throw std::runtime_error(
+                                    "tensor fragment stream cancelled");
+                            }
+                            if (sequence >= 4096) {
+                                exceeded_frame_limit = true;
+                                throw std::length_error(
+                                    "tensor fragment stream exceeds frame limit");
+                            }
+                            proto::FetchTensorFragmentChunk frame;
+                            frame.set_shard_id(tensor_fragment_shard_id_);
+                            frame.set_artifact_id(request->artifact_id());
+                            frame.set_correlation_id(request->correlation_id());
+                            frame.set_sequence(sequence++);
+                            frame.set_total_size_bytes(source->size_bytes);
+                            frame.set_content_sha256(source->sha256);
+                            frame.set_is_final(final);
+                            if (!bytes.empty()) {
+                                frame.set_payload(bytes.data(), bytes.size());
+                            }
+                            if (!writer->Write(frame)) {
+                                interrupted = true;
+                                throw std::runtime_error(
+                                    "tensor fragment stream interrupted");
+                            }
+                        };
+                    source->stream(
+                        [&](const std::span<const char> bytes) {
+                            if (context->IsCancelled()) {
+                                interrupted = true;
+                                throw std::runtime_error(
+                                    "tensor fragment stream cancelled");
+                            }
+                            framer.append(bytes, emit);
+                        });
+                    framer.finish(emit);
+                } catch (const std::exception& error) {
+                    if (interrupted || context->IsCancelled()) {
+                        return grpc::Status(
+                            grpc::StatusCode::CANCELLED,
+                            "tensor fragment stream interrupted");
+                    }
+                    if (exceeded_frame_limit) {
+                        return grpc::Status(
+                            grpc::StatusCode::RESOURCE_EXHAUSTED,
+                            "tensor fragment stream exceeds frame limit");
+                    }
+                    THEMIS_ERROR(
+                        "Tensor fragment stream source failed: {}",
+                        error.what());
+                    return grpc::Status(
+                        grpc::StatusCode::INTERNAL,
+                        "tensor fragment storage read failed");
+                } catch (...) {
+                    if (interrupted || context->IsCancelled()) {
+                        return grpc::Status(
+                            grpc::StatusCode::CANCELLED,
+                            "tensor fragment stream interrupted");
+                    }
+                    if (exceeded_frame_limit) {
+                        return grpc::Status(
+                            grpc::StatusCode::RESOURCE_EXHAUSTED,
+                            "tensor fragment stream exceeds frame limit");
+                    }
+                    return grpc::Status(
+                        grpc::StatusCode::INTERNAL,
+                        "tensor fragment storage read failed");
+                }
+                return grpc::Status::OK;
             }
 
             std::optional<TensorFragmentPayload> payload;
@@ -1129,6 +1254,10 @@ public:
         if (!peer_status.ok()) {
             return peer_status;
         }
+        std::string admission_error;
+        if (!raft->admitOperation("snapshot stream receive", admission_error)) {
+            return {grpc::StatusCode::FAILED_PRECONDITION, admission_error};
+        }
         if (!raft_snapshot_manager_resolver_ ||
             !raft_snapshot_install_handler_) {
             return {grpc::StatusCode::FAILED_PRECONDITION,
@@ -1448,7 +1577,8 @@ private:
     template <typename Operation>
     grpc::Status withFragmentPrincipal(grpc::ServerContext* context,
                                        Operation&& operation) {
-        if (!tensor_fragment_reader_) {
+        if (!tensor_fragment_reader_ &&
+            !tensor_fragment_stream_reader_) {
             return {grpc::StatusCode::FAILED_PRECONDITION,
                     "no tensor fragment storage reader configured"};
         }
@@ -1523,6 +1653,8 @@ private:
     std::vector<ShardRPCServer::CoordinatorIdentityBinding> transfer_bindings_;
     std::string tensor_fragment_shard_id_;
     ShardRPCServer::Config::TensorFragmentReader tensor_fragment_reader_;
+    ShardRPCServer::Config::TensorFragmentStreamReader
+        tensor_fragment_stream_reader_;
     ShardRPCServer::Config::TensorArtifactCatalogReader
         tensor_artifact_catalog_reader_;
     std::vector<ShardRPCServer::Config::FragmentFetchIdentityBinding>
@@ -1622,21 +1754,33 @@ bool ShardRPCServer::start() {
 
         const bool has_tensor_fragment_reader =
             static_cast<bool>(impl_->config.tensor_fragment_reader);
+        const bool has_tensor_fragment_stream_reader =
+            static_cast<bool>(
+                impl_->config.tensor_fragment_stream_reader);
+        const bool has_tensor_fragment_source =
+            has_tensor_fragment_reader ||
+            has_tensor_fragment_stream_reader;
         const bool has_tensor_artifact_catalog_reader =
             static_cast<bool>(impl_->config.tensor_artifact_catalog_reader);
-        if (has_tensor_artifact_catalog_reader && !has_tensor_fragment_reader) {
+        if (has_tensor_fragment_reader &&
+            has_tensor_fragment_stream_reader) {
+            throw std::runtime_error(
+                "ShardRPCServer: configure exactly one tensor fragment reader");
+        }
+        if (has_tensor_artifact_catalog_reader &&
+            !has_tensor_fragment_source) {
             throw std::runtime_error(
                 "ShardRPCServer: tensor artifact discovery requires the authenticated fragment reader");
         }
-        if (has_tensor_fragment_reader !=
+        if (has_tensor_fragment_source !=
                 !impl_->config.tensor_fragment_identity_bindings.empty() ||
-            has_tensor_fragment_reader !=
+            has_tensor_fragment_source !=
                 !impl_->config.tensor_fragment_shard_id.empty()) {
             throw std::runtime_error(
                 "ShardRPCServer: tensor fragment serving requires a local shard ID, "
                 "storage reader, and explicit identity bindings");
         }
-        if (has_tensor_fragment_reader &&
+        if (has_tensor_fragment_source &&
             (!impl_->config.enable_mtls || !impl_->config.tls_require_client_cert ||
              impl_->config.max_tensor_fragment_bytes == 0 ||
              impl_->config.max_tensor_fragment_bytes > (1ULL << 30) ||
@@ -1788,6 +1932,7 @@ bool ShardRPCServer::start() {
             impl_->config.transfer_store, impl_->config.transfer_identity_bindings,
             impl_->config.tensor_fragment_shard_id,
             impl_->config.tensor_fragment_reader,
+            impl_->config.tensor_fragment_stream_reader,
             impl_->config.tensor_artifact_catalog_reader,
             impl_->config.tensor_fragment_identity_bindings,
             impl_->config.max_tensor_fragment_bytes,

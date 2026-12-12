@@ -1,5 +1,16 @@
 # Sharding module test registration (large extraction from root tests/CMakeLists.txt)
 
+add_executable(test_tensor_fragment_stream_framer
+    test_tensor_fragment_stream_framer.cpp)
+target_include_directories(test_tensor_fragment_stream_framer PRIVATE
+    ${THEMIS_ROOT_DIR}/src)
+target_link_libraries(test_tensor_fragment_stream_framer PRIVATE
+    GTest::gtest GTest::gtest_main)
+themis_register_module_focused_test(
+    MODULE sharding NAME TensorFragmentStreamFramerTests
+    TARGET test_tensor_fragment_stream_framer
+    TIER unit TIMEOUT 30 LABELS transport streaming)
+
 add_executable(test_dis03_routing_contract_focused
     test_dis03_routing_contract_focused.cpp)
 target_link_libraries(test_dis03_routing_contract_focused PRIVATE
@@ -224,6 +235,28 @@ if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_raft_db_state_machine.cpp")
         TIMEOUT 300
         LABELS raft state-machine persistence fail-closed)
 endif()
+
+add_executable(test_peer_identity_config
+    test_peer_identity_config.cpp)
+target_include_directories(test_peer_identity_config PRIVATE
+    ${THEMIS_ROOT_DIR}/include)
+target_link_libraries(test_peer_identity_config PRIVATE
+    GTest::gtest GTest::gtest_main OpenSSL::Crypto
+    nlohmann_json::nlohmann_json Threads::Threads)
+if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+    target_link_libraries(test_peer_identity_config PRIVATE themis_sharding)
+else()
+    target_link_libraries(test_peer_identity_config PRIVATE themis_core)
+endif()
+target_compile_definitions(test_peer_identity_config PRIVATE
+    THEMIS_TEST_BUILD=1)
+themis_register_module_focused_test(
+    MODULE sharding
+    NAME PeerIdentityConfigTests
+    TARGET test_peer_identity_config
+    TIER unit
+    TIMEOUT 60
+    LABELS raft identity ownership canonical fail-closed)
 
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/test_recovery_set_activation_journal.cpp")
     add_executable(test_recovery_set_activation_journal

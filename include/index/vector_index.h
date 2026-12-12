@@ -804,6 +804,13 @@ public:
     ///       completeness, transactional consistency, ownership, or a generation.
     ///       Raw storage writes and other managers may make cached values stale.
     std::optional<std::vector<float>> getVectorByPk(std::string_view pk) const;
+
+    /// @brief Lists all primary keys in this initialized vector namespace.
+    /// @return Primary keys found in the exact storage namespace, or an empty
+    ///         vector when the manager is uninitialized or state is inconsistent.
+    /// @note Scoped namespaces decode only TVOWN-v1 validated physical keys;
+    ///       legacy namespaces use the canonical object/PK key prefix.
+    std::vector<std::string> listPrimaryKeys() const;
     
     /// @brief Returns true when per-vector encryption is enabled.
     /// @throws std::runtime_error if config:vector is unreadable or invalid.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-12"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,7 +19,7 @@ Source level: 1; SOT domain: module-behavior. Canonical references: `include/tra
 # Transaction Module - Architecture Guide
 
 **Version:** 1.2
-**Last Updated:** 2026-12-06
+**Last Updated:** 2026-12-12
 **Module Path:** `src/transaction/`
 
 ## Kontext
@@ -65,13 +65,14 @@ the native RocksDB transaction. `getTransaction(id)` returns a shared manager
 handle; it does not create a new storage transaction.
 
 Normal, bulk and optimistic entity mutations converge on
-`stageEntityPut`/`stageEntityErase`, which stage the OCC marker, an
-`entity:<table>:<pk>` record, history (when configured), secondary indexes and
-write/conflict bookkeeping before reporting success. For entity PUT, the
-transaction overload of `SecondaryIndexManager` also writes the separate
-`rel:<table>:<pk>` record consumed by HTTP GET and QueryEngine, plus its index
-entries, within the same RocksDB transaction. DELETE stages removal of both
-entity representations and the index entries. A storage/history/index failure
+`stageEntityPut`/`stageEntityErase`, which stage the OCC marker, history (when
+configured), secondary indexes and write/conflict bookkeeping before reporting
+success. PUT stages the `entity:<table>:<pk>` record only when the transaction
+has a non-empty tenant ID. The transaction overload of
+`SecondaryIndexManager` also writes the separate `rel:<table>:<pk>` record
+consumed by HTTP GET and QueryEngine, plus its index entries, within the same
+RocksDB transaction. DELETE stages removal of both entity representations and
+the index entries. A storage/history/index failure
 at that stage calls the transaction-level rollback. The two primary records
 have different consumers; direct, batch and raw-key transport writes are not
 guaranteed to maintain both or advance the same OCC marker. In particular,

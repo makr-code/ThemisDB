@@ -1237,6 +1237,125 @@ TensorFragmentPayload ShardRPCClient::fetchTensorFragment(
 #endif
 }
 
+TensorFragmentStreamMetadata ShardRPCClient::fetchTensorFragmentToSink(
+    const std::string& expected_peer_node_id,
+    const std::string& shard_id,
+    const std::string& artifact_id,
+    const uint64_t max_bytes,
+    const uint32_t timeout_ms,
+    const std::string& correlation_id,
+    const TensorFragmentSink& sink) {
+#if THEMIS_HAS_SHARD_GRPC
+    validateTensorFragmentTransport(impl_->config, expected_peer_node_id,
+                                    shard_id, artifact_id, max_bytes,
+                                    timeout_ms, correlation_id);
+    if (!sink) {
+        throw std::invalid_argument(
+            "Tensor fragment streaming sink must be callable");
+    }
+    if (!impl_->stub) {
+        throw std::runtime_error(
+            "Tensor fragment fetch requires a gRPC transport");
+    }
+    if (impl_->config.enable_circuit_breaker &&
+        !impl_->circuit_breaker.allowRequest()) {
+        impl_->recordMetrics("FetchTensorFragment", "circuit_open", 0);
+        throw std::runtime_error(
+            "Tensor fragment RPC circuit breaker is open");
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    try {
+        proto::FetchTensorFragmentRequest request;
+        request.set_shard_id(shard_id);
+        request.set_artifact_id(artifact_id);
+        request.set_correlation_id(correlation_id);
+        request.set_max_bytes(max_bytes);
+
+        grpc::ClientContext context;
+        setTensorFragmentDeadline(context, impl_->config, timeout_ms);
+        auto reader = impl_->stub->FetchTensorFragment(&context, request);
+        proto::FetchTensorFragmentChunk chunk;
+        TensorFragmentStreamMetadata metadata;
+        std::optional<uint64_t> total_size;
+        uint64_t received_size = 0;
+        uint64_t expected_sequence = 0;
+        bool saw_final = false;
+        try {
+            while (reader->Read(&chunk)) {
+                if (saw_final || chunk.shard_id() != shard_id ||
+                    chunk.artifact_id() != artifact_id ||
+                    chunk.correlation_id() != correlation_id ||
+                    expected_sequence >= 4096 ||
+                    chunk.sequence() != expected_sequence ||
+                    chunk.payload().size() > 4U * 1024U * 1024U ||
+                    chunk.total_size_bytes() > max_bytes ||
+                    chunk.total_size_bytes() >
+                        static_cast<uint64_t>(
+                            std::numeric_limits<std::size_t>::max()) ||
+                    (total_size && *total_size != chunk.total_size_bytes()) ||
+                    (!metadata.sha256.empty() &&
+                     metadata.sha256 != chunk.content_sha256()) ||
+                    !isLowercaseSha256(chunk.content_sha256()) ||
+                    chunk.payload().size() > max_bytes - received_size) {
+                    throw std::runtime_error(
+                        "Tensor fragment response metadata or framing is invalid");
+                }
+                total_size = chunk.total_size_bytes();
+                metadata.sha256 = chunk.content_sha256();
+                received_size += chunk.payload().size();
+                sink(std::span<const char>(
+                    chunk.payload().data(), chunk.payload().size()));
+                saw_final = chunk.is_final();
+                ++expected_sequence;
+            }
+        } catch (...) {
+            context.TryCancel();
+            (void)reader->Finish();
+            throw;
+        }
+        const auto status = reader->Finish();
+        requireTensorFragmentStatus(status);
+        if (!saw_final || !total_size ||
+            received_size != *total_size) {
+            throw std::runtime_error(
+                "Tensor fragment stream ended before a complete final frame");
+        }
+        metadata.size_bytes = *total_size;
+
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordSuccess();
+        }
+        const auto latency_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count());
+        impl_->recordMetrics("FetchTensorFragment", "success", latency_us);
+        return metadata;
+    } catch (...) {
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordFailure();
+        }
+        const auto latency_us = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - started)
+                .count());
+        impl_->recordMetrics("FetchTensorFragment", "error", latency_us);
+        throw;
+    }
+#else
+    (void)expected_peer_node_id;
+    (void)shard_id;
+    (void)artifact_id;
+    (void)max_bytes;
+    (void)timeout_ms;
+    (void)correlation_id;
+    (void)sink;
+    throw std::runtime_error(
+        "Tensor fragment fetch requires a gRPC-enabled build");
+#endif
+}
+
 TensorArtifactCatalogPage ShardRPCClient::listTensorArtifacts(
     const std::string& expected_peer_node_id,
     const std::string& shard_id,

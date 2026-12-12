@@ -27,9 +27,9 @@ internal server adapter now persists a base and exactly one matching profile
 in one JSON aggregate row using `TransactionManager` OCC. It provides
 tenant-scoped create/read/replace, logical-revision checks, durable idempotency
 outcomes and the existing exact-grant/commit-fence service. It is not part of
-the standalone library. A dedicated `ExcerptEntityApiHandler` is registered
-with `HttpServer`; this establishes a server ingress, not production deployment
-or read-disclosure readiness. Source admission/current rights, publication and
+the standalone library. `HttpServer` recognizes the dedicated Excerpt routes
+but currently returns `503` before invoking the handler. Network ingress and
+production disclosure authorization are not ready. Source admission/current rights, publication and
 runtime Wiki migration remain unimplemented. Root release status remains governed
 by [`ROADMAP.md`](../../ROADMAP.md); this module roadmap tracks Excerpt work.
 The user directed a hard `llm_wiki` cutover to Excerpt on 2026-12-02. That direction does not mean the
@@ -107,22 +107,35 @@ cutover evidence complete.
   lowercase hexadecimal entity-ID bytes; reads and writes require explicit
   `TenantEntityOperationService` grants, with the existing credential,
   tenant-directory and policy fences held through transaction completion.
-  A dedicated `ExcerptEntityApiHandler` now exposes create/read/replace/resolve
-  routes under `/api/v1/excerpt/entities*` and is registered in `HttpServer`;
-  focused direct HTTP-handler tests and one live listener Create/Read process
-  probe passed on 2026-12-11. The test-certificate TLS loopback probe is
-  registered in the API-integration CTest filter, but remains unexecuted.
-  `ctest -N -V` confirms registration, not runtime behavior. The API-integration
-  target fails to link in the sharding-enabled profile without content/LLM
-  because `HttpServer` has unresolved content symbols; enabling content/LLM
-  exposes duplicate `llm_aql_handler.cpp` definitions across module libraries.
-  These module-link failures were not changed here. The focused real-RocksDB CTest
+  A dedicated `ExcerptEntityApiHandler` implements in-process
+  create/read/replace/resolve handling. `HttpServer` currently rejects all
+  four routes with `503` before repository access because neither protected
+  documents nor mutation outcome metadata have a revocation-safe transport
+  disclosure fence. There is no unsafe network enable switch. Focused direct
+  handler tests and one live listener Create/Read process probe passed on
+  2026-12-11 before this gate. On 2026-12-12, before the gate,
+  `ExcerptApiIntegrationTest.LiveTlsListenerRoundTripsExcerptMutationsAndResolution`
+  passed directly in the isolated Windows Debug
+  `windows-debug-hnsw-isolated` profile. The test verifies certificate-chain
+  and localhost hostname validation, create/replay, replace/replay, operation
+  resolution for both mutations, and read of the replaced value over the live
+  TLS listener. It also checks denial of subsequent read and resolution
+  requests after policy, tenant or credential revocation, with access restored
+  after policy and tenant re-enablement. It does not cover revocation during a
+  response write. The enclosing `test_api_integration_server_FocusedTests` CTest
+  initially failed on a transaction recovery assertion that inspected the
+  wrong storage key. After correcting that test to inspect the actual
+  relational row and its value, the four focused transaction/TLS cases passed
+  directly and the enclosing CTest passed 1/1. Earlier build attempts reported
+  profile-specific module-link failures; the current profile
+  linked and ran the TLS test, but does not establish that other profiles'
+  link configurations are fixed. The focused real-RocksDB CTest
   `test_excerpt_entity_repository_server_FocusedTests` passed 1/1 on
   2026-12-12 in an isolated Windows Debug modular build with gRPC, content and
-  LLM modules disabled and Sharding enabled. This proves repository/handler
-  behavior and the earlier non-TLS listener path; TLS runtime behavior,
-  production PKI/mTLS, source-rights enforcement, and host authorization for
-  evidence and read disclosure remain unverified.
+  LLM modules disabled and Sharding enabled. Production PKI/mTLS, source-rights
+  enforcement, and host authorization for evidence and read disclosure remain
+  unverified. Historical live round-trip results do not describe the current
+  fail-closed network behavior.
   `IStorageEngine` still has no atomic
   compare-and-write operation; this concrete slice intentionally uses the
   existing RocksDB-backed `TransactionManager` path only. New regressions
@@ -219,6 +232,10 @@ cutover evidence complete.
   linkage. Durable terminal-state replay now covers committed, no-commit,
   unresolved/pending and corrupt operation records in a real-RocksDB fixture.
   Source-rights, rollback fault-injection and broader recovery tests remain open.
+- [x] Execute the historical pre-gate test-certificate TLS listener round trip for
+  create/replay, replace/replay, operation resolution and read. The focused
+  GoogleTest and enclosing API CTest passed in `windows-debug-hnsw-isolated`
+  on 2026-12-12. (Target: integration gate G2)
 
 ### Phase 5 — Performance / Hardening
 

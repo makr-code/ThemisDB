@@ -268,6 +268,26 @@ TEST(AgentSkillsHostBootstrapTest, InvalidConfigurationAndPathsAreDiagnostic) {
               std::string::npos);
 }
 
+TEST(AgentSkillsHostBootstrapTest, MainSchemaAdvertisesOrchestratorAtLlmLevel) {
+    const fs::path schema_path =
+        fs::path(THEMIS_TEST_REPO_ROOT) /
+        "config/schema/themisdb.config.schema.json";
+    std::ifstream input(schema_path);
+    ASSERT_TRUE(input.is_open());
+    const json schema = json::parse(input);
+    ASSERT_TRUE(schema["properties"]["llm"]["properties"].contains(
+        "orchestrator"));
+    EXPECT_TRUE(schema["properties"]["llm"]["properties"]["orchestrator"]
+                    ["properties"]
+                    .contains("mode_spec_path"));
+
+    const auto& skills =
+        schema["properties"]["llm"]["properties"]["agent_skills"];
+    for (const auto& clause : skills["allOf"]) {
+        EXPECT_FALSE(clause.contains("orchestrator"));
+    }
+}
+
 TEST(AgentSkillsHostBootstrapTest, RefreshCallsAreSerializedAndShutdownIsTerminal) {
     TemporaryDirectory temporary;
     writeSkill(temporary.path(), "one");
@@ -499,7 +519,7 @@ TEST(AgentSkillsHostRuntimeTest,
     const auto manifest_handle =
         result.runtime->activateSelection(manifest_request);
     ASSERT_TRUE(manifest_handle);
-    const auto* orchestrator = result.runtime->selectedOrchestrator();
+    auto* orchestrator = result.runtime->selectedOrchestrator();
     ASSERT_NE(orchestrator, nullptr);
     const auto* mode = orchestrator->findMode("agentic");
     ASSERT_NE(mode, nullptr);
@@ -595,7 +615,7 @@ TEST(AgentSkillsHostRuntimeTest,
 
     // Do not retain a borrowed orchestrator pointer across mutation threads;
     // obtain it only after all activation/replacement operations have joined.
-    const auto* stable_orchestrator =
+    auto* stable_orchestrator =
         result.runtime->selectedOrchestrator();
     ASSERT_NE(stable_orchestrator, nullptr);
     EXPECT_EQ(stable_orchestrator->toolRegistry().listTools().size(), 3u);

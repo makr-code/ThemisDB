@@ -46,8 +46,38 @@ Exact model backend not verifiable from final document text alone.
 - [~] `DomainFollower` provides owner read verification and a strictly generated
   local consumer `follow` payload. Blob-retention and runtime-activation hooks
   are explicit callbacks; host implementations must supply real handlers.
-- [!] Real blob seeding, runtime registration and distributed multi-process E2E
-  remain open. This update proves wiring/source compilation, not production E2E.
+- [~] Real blob seeding uses the mTLS tensor-fragment transport to fetch CAS
+  bytes, verifies digest/size and creates grants/version references before
+  runtime activation.
+- [~] Runtime activation is wired through `LoRAOrchestrator::registerReplicatedAdapter`
+  and `MultiLoRAManager`; missing/corrupt/mismatched artifacts reject activation.
+- [!] Distributed multi-process E2E with real owner/consumer processes remains
+  open because the process fixture and live mTLS cluster execution are not yet
+  verified.
+
+## Implementation slice 2026-12-12: production reconciliation
+
+### Acceptance criteria
+- [ ] Consumer reads only one ACTIVE owner version matching tenant, domain and
+  base-model digest.
+- [ ] Consumer fetches each manifest blob through an authenticated owner
+  endpoint and verifies digest, size, chunk count and Merkle identity.
+- [ ] Missing, mismatched or corrupt blobs leave the consumer follow and runtime
+  activation uncommitted.
+- [ ] CAS publication grants and version references exist before runtime activation.
+- [ ] Runtime activation uses `LoRAOrchestrator` and `MultiLoRAManager`; no
+  synthetic loaded state or fallback registration is allowed.
+- [ ] One real GGUF blob can be loaded on a consumer only for the manifest base
+  model and tenant/domain context.
+- [ ] Focused tests cover owner mismatch, wrong blob digest, missing blob,
+  runtime rejection and successful follow/activation.
+
+### Implementation boundary
+- Reuse the existing mTLS `FetchTensorFragment` transport for immutable CAS
+  bytes by configuring a LoRA-specific artifact reader and exact identity binding.
+- Keep manifest publication and blob transfer as separate authorization gates.
+- The reconciler may activate only after local consumer Raft follow apply and
+  CAS finalization both succeed.
 
 ## Execution update (2026-12-11 — F: manifest and explicit-model rerun)
 

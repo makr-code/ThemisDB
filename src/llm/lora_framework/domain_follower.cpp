@@ -4,6 +4,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <span>
 #include <stdexcept>
 
@@ -39,9 +40,12 @@ DomainFollower::DomainFollower(
         config_.tenant_id.empty() ||
         config_.domain.empty() ||
         !isLowerHexSha256(config_.base_model_sha256) ||
+        !config_.blob_retention_handler ||
+        !config_.runtime_activation_handler ||
         !manager_ || !federation_) {
         throw std::invalid_argument(
-            "DomainFollower requires complete local/owner/domain configuration");
+            "DomainFollower requires complete identity, Raft, federation, "
+            "blob-retention, and runtime-activation configuration");
     }
 }
 
@@ -49,6 +53,26 @@ DomainFollower::Result DomainFollower::reconcile(
     themis::sharding::ShardRPCClient& client) {
     Result result;
     try {
+        const auto domain = std::find_if(
+            federation_->domains().begin(),
+            federation_->domains().end(),
+            [this](const themis::sharding::StaticDomainOwnership& candidate) {
+                return candidate.tenant_id == config_.tenant_id &&
+                    candidate.domain == config_.domain &&
+                    candidate.base_model_digest ==
+                        config_.base_model_sha256;
+            });
+        if (domain == federation_->domains().end() ||
+            domain->owner_shard != config_.owner_shard_id ||
+            std::find(
+                domain->consumer_shards.begin(),
+                domain->consumer_shards.end(),
+                config_.consumer_shard_id) == domain->consumer_shards.end()) {
+            result.error =
+                "consumer domain is not authorized by pinned federation";
+            return result;
+        }
+
         const auto owner =
             client.getLoRAManifestState(
                 config_.consumer_node_id,
@@ -164,36 +188,36 @@ DomainFollower::Result DomainFollower::reconcile(
             identity_digest.substr(16, 3) + "-" +
             identity_digest.substr(19, 12);
 
+        result.owner_version = selected_version;
+        result.owner_committed_index = owner.cursor_index;
+        result.request_id = follow["request_id"].get<std::string>();
+        if (!config_.blob_retention_handler(
+                config_.consumer_shard_id,
+                manifest,
+                result.request_id,
+                result.owner_version,
+                client)) {
+            result.error = "consumer blob-retention handler failed";
+            return result;
+        }
+
         const auto proof =
             manager_->proposeAndVerifyAdapterManifest(
                 config_.consumer_shard_id,
                 follow,
                 config_.proposal_timeout);
-        result.owner_version = selected_version;
-        result.owner_committed_index = owner.cursor_index;
         result.consumer_raft_index = proof.raft_index;
         result.consumer_raft_term = proof.raft_term;
-        result.request_id = follow["request_id"].get<std::string>();
         result.reconciled = proof.applied;
         result.error = proof.error;
-        if (proof.applied) {
-            if (config_.blob_retention_handler &&
-                !config_.blob_retention_handler(
-                    config_.consumer_shard_id,
-                    manifest,
-                    result.request_id)) {
-                result.reconciled = false;
-                result.error = "consumer blob-retention handler failed";
-            }
-            if (result.reconciled &&
-                config_.runtime_activation_handler &&
-                !config_.runtime_activation_handler(
-                    config_.consumer_shard_id,
-                    manifest,
-                    result.request_id)) {
-                result.reconciled = false;
-                result.error = "consumer runtime activation handler failed";
-            }
+        if (result.reconciled &&
+            !config_.runtime_activation_handler(
+                config_.consumer_shard_id,
+                manifest,
+                result.request_id,
+                result.owner_version)) {
+            result.reconciled = false;
+            result.error = "consumer runtime activation handler failed";
         }
         return result;
     } catch (const std::exception& error) {

@@ -494,6 +494,85 @@ TEST_F(ExcerptEntityRepositoryTest, HTTPHandlerRejectsTenantMismatchAndMalformed
               http::status::bad_request);
 }
 
+TEST_F(ExcerptEntityRepositoryTest, HTTPHandlerRejectsDuplicateJsonFieldsBeforeMutation) {
+    ExcerptEntityApiHandler handler(
+        transactions_, auth_, &policies_, &tenants_);
+    const auto document = makeDomainDocument(tenant_id_, "duplicate-json-entity");
+    grantEntity(document.base.knowledge_entity_id);
+    const auto encoded = themis::excerpt::encodeKnowledgeEntity(document);
+    ASSERT_TRUE(encoded);
+
+    auto duplicate_document = *encoded;
+    const auto tenant_field = duplicate_document.find("\"tenant_id\":");
+    ASSERT_NE(tenant_field, std::string::npos);
+    duplicate_document.insert(
+        tenant_field, "\"tenant_id\":\"" + tenant_id_ + "\",");
+
+    namespace http = boost::beast::http;
+    http::request<http::string_body> create{
+        http::verb::post, "/api/v1/excerpt/entities", 11};
+    create.set(http::field::authorization,
+               "Bearer excerpt-repository-test-token");
+    create.set("X-Tenant-ID", tenant_id_);
+    create.body() =
+        "{\"idempotency_key\":\"duplicate-json-create\",\"document\":" +
+        duplicate_document + "}";
+    EXPECT_EQ(handler.handle(create).result(), http::status::bad_request);
+
+    create.body() =
+        "{\"idempotency_key\":\"duplicate-json-create\",\"document\":" +
+        *encoded + "}";
+    ASSERT_EQ(handler.handle(create).result(), http::status::created);
+
+    http::request<http::string_body> resolve{
+        http::verb::post, "/api/v1/excerpt/entities/resolve", 11};
+    resolve.set(http::field::authorization,
+                "Bearer excerpt-repository-test-token");
+    resolve.set("X-Tenant-ID", tenant_id_);
+    resolve.body() =
+        R"({"operation":"create","operation":"create","entity_id":"duplicate-json-entity","idempotency_key":"duplicate-json-create"})";
+    EXPECT_EQ(handler.handle(resolve).result(), http::status::bad_request);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, HTTPHandlerRejectsDuplicateSecurityHeaders) {
+    ExcerptEntityApiHandler handler(
+        transactions_, auth_, &policies_, &tenants_);
+    const auto document = makeDomainDocument(tenant_id_, "duplicate-header-entity");
+    grantEntity(document.base.knowledge_entity_id);
+    const auto encoded = themis::excerpt::encodeKnowledgeEntity(document);
+    ASSERT_TRUE(encoded);
+
+    namespace http = boost::beast::http;
+    http::request<http::string_body> create{
+        http::verb::post, "/api/v1/excerpt/entities", 11};
+    create.set(http::field::authorization,
+               "Bearer excerpt-repository-test-token");
+    create.set("X-Tenant-ID", tenant_id_);
+    create.insert("Idempotency-Key", "duplicate-header-create");
+    create.insert("idempotency-key", "another-key");
+    create.body() = "{\"document\":" + *encoded + "}";
+    EXPECT_EQ(handler.handle(create).result(), http::status::bad_request);
+
+    create.set("Idempotency-Key", "duplicate-header-create");
+    ASSERT_EQ(handler.handle(create).result(), http::status::created);
+
+    http::request<http::string_body> read{
+        http::verb::get, "/api/v1/excerpt/entities/duplicate-header-entity", 11};
+    read.set(http::field::authorization,
+             "Bearer excerpt-repository-test-token");
+    read.insert("X-Tenant-ID", tenant_id_);
+    read.insert("x-tenant-id", tenant_id_ + "-other");
+    EXPECT_EQ(handler.handle(read).result(), http::status::bad_request);
+
+    read.set("X-Tenant-ID", tenant_id_);
+    read.insert(http::field::authorization, "Bearer other-token");
+    EXPECT_EQ(handler.handle(read).result(), http::status::bad_request);
+
+    read.set(http::field::authorization,
+             "Bearer excerpt-repository-test-token");
+    EXPECT_EQ(handler.handle(read).result(), http::status::ok);
+}
+
 TEST_F(
     ExcerptEntityRepositoryTest,
     HTTPHandlerDistinguishesInvalidCredentialsFromDeniedAccess) {

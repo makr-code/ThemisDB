@@ -8,6 +8,7 @@
 #include "llm/skill_tool_adapter.h"
 #include "utils/error_registry.h"
 
+#include <algorithm>
 #include <exception>
 #include <utility>
 
@@ -126,6 +127,72 @@ AgentSkillsHostRuntime::activateSelection(SkillSelectionRequest request) {
         return runtimeError<SkillSelectionHandle>(
             ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
             std::string("could not register selection tools: ") + error.what());
+    }
+}
+
+::themis::Result<std::unique_ptr<AIOrchestrator>>
+AgentSkillsHostRuntime::createSelectionOrchestrator(
+    SkillSelectionRequest request) {
+    std::lock_guard lock(mutex_);
+    if (stopped_ || diagnostics_.state != AgentSkillsHostRuntimeState::Ready ||
+        !host_ || !issuer_ || !mode_pack_) {
+        return runtimeError<std::unique_ptr<AIOrchestrator>>(
+            ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "runtime is unavailable or stopped");
+    }
+
+    const ModeSpec* agentic_mode = nullptr;
+    for (const auto& mode : mode_pack_->modes) {
+        if (mode.mode_id != ModeId::Agentic) {
+            continue;
+        }
+        if (agentic_mode != nullptr) {
+            return runtimeError<std::unique_ptr<AIOrchestrator>>(
+                ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+                "mode spec must define exactly one Agentic mode");
+        }
+        agentic_mode = &mode;
+    }
+    if (agentic_mode == nullptr) {
+        return runtimeError<std::unique_ptr<AIOrchestrator>>(
+            ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "mode spec does not define an Agentic mode");
+    }
+
+    request.resolved_mode = agentic_mode->id;
+    auto selection = issuer_->issue(std::move(request));
+    if (!selection) {
+        return ::tl::unexpected(selection.error());
+    }
+
+    try {
+        ModePack selection_pack = *mode_pack_;
+        auto selected_mode = std::find_if(
+            selection_pack.modes.begin(), selection_pack.modes.end(),
+            [&](const ModeSpec& mode) { return mode.id == agentic_mode->id; });
+        if (selected_mode == selection_pack.modes.end()) {
+            return runtimeError<std::unique_ptr<AIOrchestrator>>(
+                ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+                "resolved Agentic mode is unavailable");
+        }
+        selected_mode->retrieval.enabled = false;
+        selected_mode->tools_allowed = {
+            "list_skills", "load_skill", "read_skill_resource"};
+        selected_mode->tools_denied.clear();
+        selected_mode->budgets.max_tokens =
+            std::min(selected_mode->budgets.max_tokens, 512);
+
+        auto orchestrator =
+            std::make_unique<AIOrchestrator>(selection_pack);
+        registerSelectedSkillTools(
+            orchestrator->toolRegistry(), host_->registry(),
+            *issuer_, std::move(*selection));
+        return orchestrator;
+    } catch (const std::exception& error) {
+        return runtimeError<std::unique_ptr<AIOrchestrator>>(
+            ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            std::string("could not create selection orchestrator: ") +
+                error.what());
     }
 }
 
