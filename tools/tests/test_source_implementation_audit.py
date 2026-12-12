@@ -191,6 +191,12 @@ class SourceImplementationAuditTests(unittest.TestCase):
 
     def test_removed_source_module_is_a_source_delta(self) -> None:
         baseline = create_report(self.root, "develop", "a" * 40)
+        removed_paths = [
+            record["path"]
+            for record in next(
+                module for module in baseline["modules"] if module["name"] == "alpha"
+            )["files"]
+        ]
         source = self.root / "src" / "alpha" / "alpha.cpp"
         source.unlink()
         (self.root / "include" / "alpha.hpp").unlink()
@@ -199,6 +205,9 @@ class SourceImplementationAuditTests(unittest.TestCase):
 
         self.assertTrue(report["material_delta"])
         self.assertEqual(report["delta"]["removed_modules"], ["alpha"])
+        self.assertEqual(report["delta"]["removed_files"], removed_paths)
+        for removed_path in removed_paths:
+            self.assertIn(removed_path, report["delta"]["changed_files"])
         self.assertEqual(report["delta"]["drifted_module_count"], 1)
 
     def test_execution_domain_delta_is_material(self) -> None:
@@ -564,7 +573,7 @@ class SourceImplementationAuditTests(unittest.TestCase):
         evidence_json = json.loads(evidence.read_text(encoding="utf-8"))
         self.assertEqual(
             evidence_json["evidence_states"]["implementation"],
-            "candidate_partial",
+            "candidate-partial",
         )
         self.assertEqual(
             evidence_json["evidence_states"]["execution"],
@@ -572,6 +581,9 @@ class SourceImplementationAuditTests(unittest.TestCase):
         )
         self.assertEqual(evidence_json["human_review"]["state"], "pending")
         self.assertIn("no release or execution claim", summary.read_text(encoding="utf-8"))
+        self.assertIn("source_manifest_sha256", evidence_json["baseline"])
+        self.assertIn("previous_source_sha", evidence_json["baseline"])
+        self.assertIn("output_routes", evidence_json)
 
     def test_module_artifact_does_not_promote_unrelated_global_execution(
         self,
@@ -610,6 +622,39 @@ class SourceImplementationAuditTests(unittest.TestCase):
             module["evidence_states"]["execution"],
             "execution-unavailable",
         )
+
+    def test_module_artifact_preserves_applicable_failed_execution(self) -> None:
+        evidence = create_report(self.root, "develop", "a" * 40)[
+            "execution_evidence"
+        ]
+        evidence["evidence"]["tests"].update(
+            {
+                "state": "fail",
+                "semantic_fingerprint": "alpha-tests-fail",
+                "platforms": {
+                    "linux": {
+                        "state": "fail",
+                        "metrics": {"test_names": ["module_alpha_smoke"]},
+                    }
+                },
+            }
+        )
+        report = create_report(
+            self.root,
+            "develop",
+            "a" * 40,
+            execution_evidence=evidence,
+        )
+        output = self.root / "wiki-modules"
+
+        write_module_artifacts(report, output)
+
+        module = json.loads(
+            (output / "alpha" / "module_evidence.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        self.assertEqual(module["evidence_states"]["execution"], "executed-fail")
 
     def test_tracked_symlink_is_rejected_from_source_inventory(self) -> None:
         target = self.root / "outside.cpp"

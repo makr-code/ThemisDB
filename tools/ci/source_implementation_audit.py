@@ -1102,10 +1102,16 @@ def temporal_transition_manifest(
         )
         coverage_match = name in coverage_modules
         execution_matches = []
+        matched_execution_domains = []
+        if test_matches:
+            matched_execution_domains.append("tests")
         if passing_tests and test_matches:
             execution_matches.append("tests")
+        if benchmark_matches:
+            matched_execution_domains.append("benchmarks")
         if passing_benchmarks and benchmark_matches:
             execution_matches.append("benchmarks")
+        matched_coverage = coverage_match
         if passing_coverage and coverage_match:
             execution_matches.append("coverage")
         previous = previous_modules.get(name)
@@ -1140,6 +1146,8 @@ def temporal_transition_manifest(
                 module["implementation_state"] == "implemented_in_source"
             ),
             "execution_verified_by": execution_matches,
+            "matched_execution_domains": matched_execution_domains,
+            "matched_coverage": matched_coverage,
             "execution_evidence": {
                 "test_name_matches": test_matches,
                 "benchmark_matches": benchmark_matches,
@@ -1435,6 +1443,14 @@ def create_report(
             changed_modules.append(module["name"])
             changed_files.extend(changed_paths)
     removed_modules = sorted(set(previous_modules) - {module["name"] for module in modules})
+    removed_files = sorted(
+        record["path"]
+        for module_name in removed_modules
+        for record in previous_modules[module_name].get("files", [])
+        if isinstance(record, dict) and isinstance(record.get("path"), str)
+    )
+    changed_files.extend(removed_files)
+    changed_files = sorted(set(changed_files))
     changed_modules = sorted(set(changed_modules))
     changed_files = sorted(set(changed_files))
     core = {
@@ -1711,6 +1727,7 @@ def create_report(
         **core,
         "target_branch": target_branch,
         "source_sha": source_sha,
+        "previous_source_sha": baseline.get("source_sha") if baseline else None,
         "human_review": {"state": "pending", "reviewer": None},
         "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
         "source_report_fingerprint": fingerprint,
@@ -1738,6 +1755,7 @@ def create_report(
             "changed_modules": changed_modules,
             "new_modules": new_modules,
             "removed_modules": removed_modules,
+            "removed_files": removed_files,
             "changed_files": changed_files,
             "changed_module_count": len(changed_modules),
             "drifted_module_count": len(changed_modules) + len(removed_modules),
@@ -2071,7 +2089,7 @@ def write_module_artifacts(
         transition = report["temporal_transitions"]["modules"][name]
         matching_execution_domains = [
             domain
-            for domain in transition["execution_verified_by"]
+            for domain in transition["matched_execution_domains"]
             if domain in {"tests", "benchmarks"}
         ]
         if not matching_execution_domains:
@@ -2081,13 +2099,23 @@ def write_module_artifacts(
             for domain in matching_execution_domains
         ):
             module_execution_state = "executed-fail"
+        elif any(
+            evidence[domain]["state"] == "stale"
+            for domain in matching_execution_domains
+        ):
+            module_execution_state = "execution-stale"
         else:
             module_execution_state = "executed-pass"
-        module_coverage_state = (
-            "coverage-measured"
-            if "coverage" in transition["execution_verified_by"]
-            else "coverage-unavailable"
-        )
+        if not transition["matched_coverage"]:
+            module_coverage_state = "coverage-unavailable"
+        elif evidence["coverage"]["state"] == "fail":
+            module_coverage_state = "coverage-below-threshold"
+        elif evidence["coverage"]["state"] == "stale":
+            module_coverage_state = "coverage-stale"
+        elif evidence["coverage"]["state"] == "pass":
+            module_coverage_state = "coverage-measured"
+        else:
+            module_coverage_state = "coverage-unavailable"
 
         provenance = [
             {
@@ -2099,6 +2127,28 @@ def write_module_artifacts(
             }
             for record in module["files"][:500]
         ]
+        source_manifest_sha256 = hashlib.sha256(
+            json.dumps(
+                {
+                    "module": name,
+                    "files": [
+                        {
+                            "path": record["path"],
+                            "sha256": record["content_sha256"],
+                        }
+                        for record in module["files"]
+                    ],
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            ).encode("utf-8")
+        ).hexdigest()
+        implementation_state = module["implementation_state"].replace("_", "-")
+        registration_state = (
+            "registered-static"
+            if module["registration_state"] == "static_candidate"
+            else "registration-unverified"
+        )
         module_evidence = {
             "schema_version": 1,
             "module": name,
@@ -2110,6 +2160,7 @@ def write_module_artifacts(
                 "version": report["scanner_version"],
             },
             "baseline": {
+                "source_manifest_sha256": source_manifest_sha256,
                 "source_audit_fingerprint": report["previous_report_fingerprint"],
                 "previous_source_sha": report.get("previous_source_sha"),
             },
@@ -2130,8 +2181,8 @@ def write_module_artifacts(
             },
             "provenance": provenance,
             "evidence_states": {
-                "implementation": module["implementation_state"],
-                "registration": module["test_sources"]["registration_state"],
+                "implementation": implementation_state,
+                "registration": registration_state,
                 "execution": module_execution_state,
                 "coverage": module_coverage_state,
             },
@@ -2152,6 +2203,20 @@ def write_module_artifacts(
             "human_review": {
                 "state": "pending",
                 "reviewer": None,
+            },
+            "output_routes": {
+                "development_status": [
+                    "audit/AUDIT.md",
+                    "audit/source/",
+                    "docs/operations/",
+                    "src/DEVELOPER_DIARIES.md",
+                ],
+                "documentation": [
+                    f"ai_context/developer_llm_wiki/modules/{name}/",
+                    "docs/",
+                    "docs/compendium/",
+                ],
+                "research": ["research/"],
             },
         }
         (directory / "module_evidence.json").write_text(
