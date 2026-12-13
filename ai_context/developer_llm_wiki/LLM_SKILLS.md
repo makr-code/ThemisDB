@@ -388,10 +388,12 @@ not covered by this Skills E2E.
 The two Skills-specific listener GTests passed directly together (2/2, 12.4
 seconds). A later combined CTest rerun passed the process E2E but timed out
 the full listener suite at its 120-second limit during concurrent builds.
-Registered WIX install/upgrade/uninstall, release-package qualification,
-broader drain-under-load evidence, separate delegated action authorization,
-the full product/platform build matrix, and human acceptance remain open;
-these focused results do not close `SKILL-HOST-01`.
+Human transport and E2E acceptance for this Agent Skills scope was granted on
+2026-12-13. Registered WIX install/upgrade/uninstall, release-package
+qualification, broader drain-under-load evidence, separate delegated action
+authorization, the full product/platform build matrix, and overall
+production/GA readiness remain open; these focused results do not close
+`SKILL-HOST-01`.
 
 Focused 2026-12-12 packaging validation passed on both available standalone
 toolchains. The WSL2/GCC Debug build in

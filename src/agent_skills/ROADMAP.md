@@ -441,8 +441,11 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   POST for a principal with only the list grant. The listener and process tests
   passed together 2/2 on the final rerun. Broader drain-under-load evidence,
   WIX installer/release-package deployment, delegated action authorization,
-  the full product and platform build matrix, and human acceptance remain
-  open; do not mark the production gate complete from these focused results.
+  the full product and platform build matrix remain open.
+  Human transport and E2E acceptance for this Agent Skills scope was granted
+  on 2026-12-13. This approval does not mark registered MSI
+  install/upgrade/uninstall, delegated-effect authorization, sustained-load
+  qualification, or overall production/GA readiness complete.
   A fresh Windows Debug run also staged the `runtime` install
   component with `cmake --install ... --component runtime` and passed the same
   process E2E against the staged `bin\themis_server.exe`; this is install-tree

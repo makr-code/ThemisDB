@@ -131,3 +131,14 @@ untrusted.
   `--gtest_repeat=3 --gtest_break_on_failure`.
 - This is bounded two-request evidence only; it does not establish sustained
   load, process-owned worker quiescence, or a bounded shutdown deadline.
+
+## Human approval record
+
+- Human transport and E2E acceptance for this Agent Skills implementation
+  scope was granted on 2026-12-13.
+- Scope: authenticated HTTP route, tenant/policy/revision enforcement,
+  two-concurrent-inference shutdown drain, and the documented Windows
+  archive/process evidence.
+- The approval does not declare a registered MSI install/upgrade/uninstall,
+  delegated-effect authorization, the full platform/product matrix, sustained
+  load, or GA/release readiness complete.
