@@ -134,6 +134,9 @@
 #include "sharding/static_federation_config.h"
 #include "llm/lora_framework/adapter_manifest_command.h"
 #include "llm/lora_framework/adapter_manifest_state_machine.h"
+#include "llm/lora_framework/adapter_blob_store.h"
+#include "llm/lora_framework/adapter_merkle.h"
+#include "llm/lora_framework/domain_follower.h"
 #endif
 #include "core/concerns/concerns_context.h"
 #include "utils/retention_manager.h"
@@ -2384,15 +2387,21 @@ int main(int argc, char* argv[]) {
                     follow_cfg.value("domain", std::string{});
                 const std::string base_sha =
                     follow_cfg.value("base_model_sha256", std::string{});
+                const std::uint64_t owner_epoch =
+                    follow_cfg.value("owner_epoch",
+                                     std::uint64_t{
+                                         themis::llm::lora::AdapterManifestStateMachine::
+                                             kBootstrapOwnerEpoch});
                 const std::string owner_identity_value =
                     follow_cfg.value("owner_identity_value", std::string{});
                 if (owner_endpoint.empty() || owner_node_id.empty() ||
                     owner_shard_id.empty() || tenant_id.empty() ||
                     domain.empty() || base_sha.size() != 64 ||
+                    owner_epoch == 0 ||
                     owner_identity_value.empty()) {
                     THEMIS_CRITICAL(
                         "LoRA consumer_follow requires owner endpoint/node/shard, "
-                        "tenant/domain/base SHA and owner DNS SAN");
+                        "tenant/domain/base SHA/epoch and owner DNS SAN");
                     return 1;
                 }
 
@@ -2426,11 +2435,13 @@ int main(int argc, char* argv[]) {
 
                 themis::llm::lora::DomainFollower::Config follower_cfg;
                 follower_cfg.owner_shard_id = owner_shard_id;
+                follower_cfg.owner_node_id = owner_node_id;
                 follower_cfg.consumer_shard_id = local_shard_id;
                 follower_cfg.consumer_node_id = local_node_id;
                 follower_cfg.tenant_id = tenant_id;
                 follower_cfg.domain = domain;
                 follower_cfg.base_model_sha256 = base_sha;
+                follower_cfg.owner_epoch = owner_epoch;
                 follower_cfg.read_timeout_ms =
                     follow_cfg.value("timeout_ms", 5000);
                 follower_cfg.proposal_timeout =
@@ -2441,12 +2452,26 @@ int main(int argc, char* argv[]) {
                     [store = lora_adapter_blob_store,
                      owner_node_id,
                      owner_shard_id,
+                     tenant_id,
+                     domain,
+                     base_sha,
                      follow_cfg]
                     (const std::string& shard_id,
                      const nlohmann::json& manifest,
                      const std::string& request_id,
                      uint64_t owner_version,
                      themis::sharding::ShardRPCClient& owner_client) -> bool {
+                        if (manifest.value("tenant_id", std::string{}) != tenant_id ||
+                            manifest.value("shard_id", std::string{}) != owner_shard_id ||
+                            !manifest.contains("domain") ||
+                            !manifest["domain"].is_object() ||
+                            manifest["domain"].value("name", std::string{}) != domain ||
+                            !manifest.contains("base_model") ||
+                            !manifest["base_model"].is_object() ||
+                            manifest["base_model"].value("gguf_sha256", std::string{}) !=
+                                base_sha) {
+                            return false;
+                        }
                         if (!manifest.contains("artifacts") ||
                             !manifest["artifacts"].is_array()) {
                             return false;
@@ -2579,11 +2604,27 @@ int main(int argc, char* argv[]) {
 #ifdef THEMIS_ENABLE_LLM
                 follower_cfg.runtime_activation_handler =
                     [lora_orchestrator = lora_orchestrator,
-                     store = lora_adapter_blob_store]
-                    (const std::string&,
+                     store = lora_adapter_blob_store,
+                     tenant_id,
+                     domain,
+                     base_sha,
+                     owner_shard_id]
+                    (const std::string& shard_id,
                      const nlohmann::json& manifest,
                      const std::string&,
                      uint64_t owner_version) -> bool {
+                        if (shard_id.empty() ||
+                            manifest.value("tenant_id", std::string{}) != tenant_id ||
+                            manifest.value("shard_id", std::string{}) != owner_shard_id ||
+                            !manifest.contains("domain") ||
+                            !manifest["domain"].is_object() ||
+                            manifest["domain"].value("name", std::string{}) != domain ||
+                            !manifest.contains("base_model") ||
+                            !manifest["base_model"].is_object() ||
+                            manifest["base_model"].value("gguf_sha256", std::string{}) !=
+                                base_sha) {
+                            return false;
+                        }
                         if (!manifest.contains("artifacts") ||
                             !manifest["artifacts"].is_array()) {
                             return false;
@@ -3996,6 +4037,47 @@ int main(int argc, char* argv[]) {
                     throw std::invalid_argument(
                         "scoped vector entries require a valid collection and logical index name");
                 }
+                const auto readContractString = [&](const char* field) {
+                    if (!scope_cfg.contains(field) ||
+                        !scope_cfg[field].is_string() ||
+                        scope_cfg[field].get<std::string>().empty()) {
+                        throw std::invalid_argument(
+                            std::string("vector_index.scoped_collections entry requires nonempty ") +
+                            field);
+                    }
+                    return scope_cfg[field].get<std::string>();
+                };
+                if (!scope_cfg.contains("embedding_dim") ||
+                    (!scope_cfg["embedding_dim"].is_number_integer() &&
+                     !scope_cfg["embedding_dim"].is_number_unsigned())) {
+                    throw std::invalid_argument(
+                        "vector_index.scoped_collections entry requires integer embedding_dim");
+                }
+                const int contract_dimension =
+                    scope_cfg["embedding_dim"].get<int>();
+                if (contract_dimension <= 0 || contract_dimension != dimension) {
+                    throw std::invalid_argument(
+                        "scoped vector generation contract embedding_dim must match vector_index.dimension");
+                }
+                VectorGenerationContract generation_contract;
+                generation_contract.embedding_model_id =
+                    readContractString("embedding_model_id");
+                generation_contract.embedding_model_hash =
+                    readContractString("embedding_model_hash");
+                generation_contract.embedding_dim =
+                    static_cast<uint32_t>(contract_dimension);
+                generation_contract.chunking_profile_id =
+                    readContractString("chunking_profile_id");
+                generation_contract.chunking_profile_hash =
+                    readContractString("chunking_profile_hash");
+                generation_contract.index_schema_version =
+                    readContractString("index_schema_version");
+                generation_contract.ann_backend =
+                    readContractString("ann_backend");
+                if (!generation_contract.isBound()) {
+                    throw std::invalid_argument(
+                        "vector_index.scoped_collections entry requires a complete generation contract");
+                }
                 if (scoped_indexes->contains(collection)) {
                     throw std::invalid_argument(
                         "duplicate collection in vector_index.scoped_collections: " +
@@ -4009,7 +4091,8 @@ int main(int argc, char* argv[]) {
                 const auto init_status = scoped_manager->initScoped(
                     identity, logical_index_name,
                     static_cast<size_t>(dimension), metric,
-                    hnsw_m, hnsw_ef_construction, ef_search);
+                    hnsw_m, hnsw_ef_construction, ef_search, "",
+                    generation_contract);
                 if (!init_status.ok) {
                     throw std::runtime_error(
                         "failed to initialize scoped vector index for collection '" +

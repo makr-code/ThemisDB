@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-12"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -423,7 +423,15 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   exercises the actual loopback TCP listener for metadata-only listing,
   missing authentication, missing exact policy grant, tenant mismatch, stale
   revision rejection before inference, successful fake-provider inference,
-  and draining one in-flight inference before shutdown returns.
+  and draining two concurrent in-flight inferences before shutdown returns.
+  On 2026-12-13, the rebuilt listener target passed
+  `test_route_authorization_ingress_server_FocusedTests` (1/1, 109.54 s);
+  the direct `AgentSkillsInferenceDrainsBeforeServerStopReturns` GoogleTest
+  also passed (1/1, 8.198 s) and then passed three consecutive repetitions
+  (3/3). Both provider calls entered before shutdown;
+  stop remained blocked until both were released and completed with HTTP 200.
+  This is bounded two-request drain evidence, not sustained-load or bounded
+  shutdown evidence.
   `test_agent_skills_host_bootstrap_LlmFocusedTests` also passed 1/1, covering
   the host startup/runtime contract.
   The endpoint is one-shot and is not a multi-step agent loop. It grants no
@@ -432,11 +440,39 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   metadata-only listing, unauthenticated denial, tenant binding, and denial of
   POST for a principal with only the list grant. The listener and process tests
   passed together 2/2 on the final rerun. Broader drain-under-load evidence,
-  deployed-package coverage, delegated action authorization, the full product
-  and platform build matrix, and human acceptance remain open; do not mark the
-  production gate complete from these focused results.
-  The main configuration schema advertises `llm.orchestrator` at the `llm`
-  level and rejects invalid/unknown orchestrator fields.
+  WIX installer/release-package deployment, delegated action authorization,
+  the full product and platform build matrix, and human acceptance remain
+  open; do not mark the production gate complete from these focused results.
+  A fresh Windows Debug run also staged the `runtime` install
+  component with `cmake --install ... --component runtime` and passed the same
+  process E2E against the staged `bin\themis_server.exe`; this is install-tree
+  evidence, not an archive/installer test. The two Skills-specific listener
+  GTests passed directly together (2/2, 12.4 seconds). A later combined CTest
+  rerun passed the process E2E but timed out the full listener suite at its
+  120-second limit during concurrent builds; it is not a combined pass.
+  A component-scoped CPack ZIP was then generated with
+  `CPACK_ARCHIVE_COMPONENT_INSTALL=ON` and
+  `CPACK_COMPONENTS_ALL=runtime`. After extraction, the process E2E passed
+  against the archive's `bin\themis_server.exe`, verifying authenticated
+  listing, tenant binding and exact list-only policy. A subsequent full
+  monolithic Windows Debug CPack ZIP was generated after building the missing
+  Geo shader and `themis-vector-legacy-assessment` tool. Extraction confirmed
+  `themis_server.exe`, `haversine_distance.comp.spv`, and the assessment tool
+  were present; the process E2E passed against that archive's server binary.
+  CPack emitted developer warnings for CMP0207 path normalization. WIX
+  generation initially lacked `candle.exe`; a repository-signature-verified
+  WiX 3.14.1 NuGet package was then staged temporarily. WiX Light failed under
+  the long temp path with LGHT0103 for staged files whose path length was 283
+  characters, even though those files existed. Repeating with the short
+  output prefix `C:\wxs-agent\packages` generated the 151,114,552-byte MSI.
+  Windows Installer administrative extraction succeeded and the Skills
+  process E2E passed against the extracted `themis_server.exe`. This validates
+  MSI payload extraction, not a registered install/upgrade/uninstall. The MSI
+  component allow-list is `runtime;tools;models;documentation`, so it omits
+  the `shaders` component; the extracted MSI contained no SPIR-V files, unlike
+  the ZIP. Shader availability is not covered by this Skills E2E. The main
+  configuration schema advertises `llm.orchestrator` at the `llm` level and
+  rejects invalid/unknown orchestrator fields.
 
 ## Known Issues & Limitations
 

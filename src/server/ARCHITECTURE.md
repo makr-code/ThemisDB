@@ -484,7 +484,15 @@ main-server composition root supplies the same RocksDB-backed storage,
 secondary-index and transaction managers. This is not a universal
 `StorageEngine` intermediary. `handleGet` reads the canonical
 `rel:<table>:<pk>` key through the statusless storage API and maps an empty
-optional to HTTP 404, including backend read failures.
+optional to HTTP 404, including backend read failures. GET requires exactly one
+colon between non-empty table and primary key, preventing a generic key from
+aliasing a colon-delimited tenant table namespace. POST, PUT and DELETE apply
+the same check before entity reads, including CDC preimages. Batch rejects
+ambiguous keys per operation before starting the transaction while preserving
+valid operations. Query collection authorization rejects colon-containing
+names before execution. Existing generic clients using colon-containing primary
+keys must migrate those keys; single-entity and batch requests now return HTTP
+400. Other access paths require independent validation.
 
 The separate `MvccApiHandler` uses `MVCCStore::getLatest()` or
 `getAtTimestamp()` for reads and also maps `nullopt` to HTTP 404. Those

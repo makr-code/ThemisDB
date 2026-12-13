@@ -1032,6 +1032,7 @@ HttpServer::HttpServer(
             "admin","config:read","config:write","cdc:read","cdc:admin",
             "metrics:read","data:read","data:write","audit:read",
             "analytics:artifacts:read","analytics:artifacts:write",
+            "analytics:artifacts:purge",
             // PII feature scopes
             "pii:read","pii:write","pii:reveal"
         };
@@ -2596,12 +2597,15 @@ HttpServer::HttpServer(
         }}
     });
 
-    // DELETE /vector/by-filter - carries a body with filter criteria
+    // DELETE /vector/by-filter - supports exact PK and prefix deletion
     request_validator_->registerSchema("DELETE", "/vector/by-filter", {
         {"type", "object"},
-        {"required", {"filter"}},
         {"properties", {
-            {"filter", {{"type", "object"}}}
+            {"filter", {{"type", "object"}}},
+            {"pks", {{"type", "array"}, {"items", {{"type", "string"}}}}},
+            {"prefix", {{"type", "string"}}},
+            {"collection", {{"type", "string"}}},
+            {"logical_index_name", {{"type", "string"}}}
         }}
     });
 

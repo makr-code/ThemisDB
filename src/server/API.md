@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-12"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -1103,11 +1103,15 @@ acceptance.
 - `THEMIS_TOKEN_RAG` configures a static `rag_reader` identity with only `llm` and `data:read` scopes for deployments that need a dedicated RAG caller. Its value must differ from configured admin, readonly, and analyst tokens; a collision fails server construction.
 - `THEMIS_TOKEN_RAG_TENANT` optionally binds that static RAG identity to one configured tenant. It is trusted server configuration, not a request-header value; it has no effect unless `THEMIS_TOKEN_RAG` is set. Without it, the RAG token has no tenant scope.
 - The Analytics artifact HTTP adapter exposes `GET /api/v1/ml/artifacts`,
-  `GET /api/v1/ml/artifacts/training-runs`,
+  `GET|POST /api/v1/ml/artifacts/training-runs`,
   `GET|PUT|DELETE /api/v1/ml/artifacts/{kind}/{model_id}/{version}`. It
   requires `analytics:artifacts:read` for GET and
   `analytics:artifacts:write` for PUT/DELETE, derives tenant scope from the
-  authorized token result, and ignores `X-Tenant-ID`. Static admin, readonly
+  authorized token result. `POST /api/v1/ml/artifacts/{kind}/{model_id}/{version}/purge`
+  requires the separate `analytics:artifacts:purge` scope. The HTTP purge route
+  does not establish blob-provider recovery or cross-process serving-drain
+  authority and must not be treated as an autonomous retention controller.
+  It ignores `X-Tenant-ID`. Static admin, readonly
   and analyst role tokens receive the matching artifact scopes; optional
   `THEMIS_TOKEN_ADMIN_TENANT`, `THEMIS_TOKEN_READONLY_TENANT` and
   `THEMIS_TOKEN_ANALYST_TENANT` bind those configured tokens to a tenant.
@@ -1128,8 +1132,12 @@ acceptance.
   provider is wired. Pages use separate RocksDB snapshots, so cursor traversal
   is not a point-in-time listing. Invalid cursors return 400, corrupt records
   return 500, and storage failures return 503 without partial results. Run
-  records can only be created by trusted internal callers; this endpoint
-  neither creates nor starts training runs.
+  `POST /api/v1/ml/artifacts/training-runs` accepts `run_id`,
+  `dataset_collection`, and `dataset_revision_ref`, derives tenant scope from
+  the authenticated principal, and creates idempotent metadata in the
+  `QUEUED` state. The response and stored listing always mark
+  `dataset_revision_verified=false` until an authoritative snapshot provider
+  is connected. Run creation does not schedule or execute training.
   `GET /api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}` resolves the
   alias to verified binary bytes and returns the immutable target version in
   `X-Themis-Artifact-Version`. `PUT` on that route requires JSON
@@ -1149,6 +1157,7 @@ acceptance.
 - `POST /api/v1/llm/aql/rag` invokes `LLMAQLHandler::executeRAG()` over a request-local `QueryEngine` composed from the server's live RocksDB and index managers. It accepts `query` (required string), `collection` (default `default`), `top_k` (default 5, range 1–1000), `max_tokens` (default 512, range 1–4096), and optional `similarity_threshold` (finite number), `vector_field` (1–256 bytes), `temperature` (finite 0–2), and `top_p` (finite 0–1). It does not accept caller-selected tenant or LoRA identity. The authenticated context and tenant come from the same successful access decision; the collection predicate and required `data:read` policy bind retrieval to that exact collection. A valid W3C `traceparent` is propagated to inference; malformed or absent trace context is ignored.
 - The AQL-backed RAG endpoint returns `{text, retrieval_attempted, collection, top_k}` on success. Invalid JSON/options return 400, denied scope or collection policy returns 403, missing retrieval dependencies return 503, cooperative deadline expiry returns 504, and other retrieval/inference failures return 500. QueryEngine and inference calls may not be interrupted while blocked, so the deadline is cooperative.
 - `POST /vector/search` applies the server-configured `request_timeout_ms` (live value; `0` disables the timeout and leaves the search unbounded) as a cooperative deadline starting at handler dispatch, via `VectorApiHandler::handleSearch(req, RequestContext)` and `VectorIndexManager::searchKnn(..., context, &stop_reason)`. A stop returns 504 with no results; partial output is discarded, and result slicing/serialization is polled. Caller-supplied timeout headers or body fields are never trusted. Existing validation/auth/policy statuses are unchanged. The deadline and session peer-disconnect probe are cooperative: cache/storage scans poll, but synchronous ANN backend calls are checkpoint-only. When the peer closure is observed, the server suppresses the response write.
+- `POST /vector/index/save` rejects scoped indexes with HTTP 500 (`scoped snapshots are unsupported`); `/vector/index/load` rejects with HTTP 500 (`scoped snapshot restore is unsupported`). Neither claims persistence success. `POST /vector/index/incremental-reindex` rejects scoped indexes with HTTP 500 (`scoped incremental reindex is not supported; use rebuildFromStorage for verified recovery`) without mutation. Generation-bound ANN snapshots and incremental scoped recovery remain unsupported and are not production-readiness evidence.
 - `POST /api/v1/vector-index/{name}/rope/search` applies the live server-configured `request_timeout_ms` (`0` means unbounded) and connection peer-disconnect context to positional RoPE search. Request bodies over 2,000,000 bytes return HTTP 413; JSON decoding is checkpoint-only within that bound. Query-vector iteration polls while reading large arrays; the request context reaches `VectorIndexManager::searchWithRotation` and request-aware KNN. Observed cancellation/deadline returns HTTP 504 without partial results. The positional rotation and synchronous ANN calls remain checkpoint-only, while cooperative KNN scans poll; an observed peer closure suppresses the response write.
 - RoPE add, relational-add and batch-add mutations require the same host-owned
   scoped writer binding as `/vector/batch_insert`: authenticated tenant,

@@ -35,6 +35,7 @@ DomainFollower::DomainFollower(
       manager_(std::move(manager)),
       federation_(std::move(federation)) {
     if (config_.owner_shard_id.empty() ||
+        config_.owner_node_id.empty() ||
         config_.consumer_shard_id.empty() ||
         config_.consumer_node_id.empty() ||
         config_.tenant_id.empty() ||
@@ -44,7 +45,7 @@ DomainFollower::DomainFollower(
         !config_.runtime_activation_handler ||
         !manager_ || !federation_) {
         throw std::invalid_argument(
-            "DomainFollower requires complete identity, Raft, federation, "
+            "DomainFollower requires complete owner/consumer identity, Raft, federation, "
             "blob-retention, and runtime-activation configuration");
     }
 }
@@ -75,7 +76,7 @@ DomainFollower::Result DomainFollower::reconcile(
 
         const auto owner =
             client.getLoRAManifestState(
-                config_.consumer_node_id,
+                config_.owner_node_id,
                 config_.owner_shard_id,
                 config_.read_timeout_ms);
         nlohmann::json projection =
@@ -142,6 +143,21 @@ DomainFollower::Result DomainFollower::reconcile(
         const auto manifest = owner_record.at("manifest");
         if (!manifest.is_object()) {
             result.error = "ACTIVE owner version has no manifest";
+            return result;
+        }
+        if (manifest.value("tenant_id", "") != config_.tenant_id ||
+            manifest.value("shard_id", "") != config_.owner_shard_id ||
+            !manifest.contains("domain") ||
+            !manifest["domain"].is_object() ||
+            manifest["domain"].value("name", "") != config_.domain ||
+            manifest["domain"].value("owner_epoch", 0U) !=
+                config_.owner_epoch ||
+            !manifest.contains("base_model") ||
+            !manifest["base_model"].is_object() ||
+            manifest["base_model"].value("gguf_sha256", "") !=
+                config_.base_model_sha256) {
+            result.error =
+                "ACTIVE owner manifest identity mismatches pinned domain";
             return result;
         }
 

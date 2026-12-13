@@ -2975,11 +2975,13 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/locality_aware_router.cpp
     ../src/sharding/global_secondary_index.cpp
     ../src/sharding/raft_configuration.cpp
+    ../src/sharding/raft_membership.cpp
     ../src/sharding/raft_log.cpp
     ../src/sharding/raft_state.cpp
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
     ../src/sharding/raft_storage_ownership.cpp
+    ../src/sharding/peer_admission_descriptor.cpp
     ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/recovery_set_activation_journal.cpp
     ../src/sharding/adapter_manifest_state_machine.cpp

@@ -79,7 +79,7 @@ struct AgentSkillsInferenceCapture {
     std::mutex gate_mutex;
     std::condition_variable gate_changed;
     bool block_inference = false;
-    bool inference_started = false;
+    std::size_t inferences_started = 0;
     bool release_inference = false;
 };
 
@@ -105,7 +105,7 @@ public:
         {
             std::unique_lock lock(capture_->gate_mutex);
             if (capture_->block_inference) {
-                capture_->inference_started = true;
+                ++capture_->inferences_started;
                 capture_->gate_changed.notify_all();
                 capture_->gate_changed.wait(
                     lock, [this] { return capture_->release_inference; });
@@ -238,6 +238,11 @@ protected:
     http::response<http::string_body> networkRequest(
         http::request<http::string_body> req) const {
         const auto port = Access::boundPort(*server_);
+        return networkRequest(std::move(req), port);
+    }
+
+    http::response<http::string_body> networkRequest(
+        http::request<http::string_body> req, uint16_t port) const {
         if (port == 0) {
             throw std::runtime_error("HTTP test server is not listening");
         }
@@ -621,41 +626,54 @@ TEST_F(RouteAuthorizationIngress, AgentSkillsInferenceDrainsBeforeServerStopRetu
     AgentSkillsTestPluginRegistration plugin_registration(capture);
     server_->start();
 
-    http::request<http::string_body> post{
-        http::verb::post, "/api/v1/agent/skills", 11};
-    post.set(http::field::authorization, "Bearer skills");
-    post.set(http::field::content_type, "application/json");
-    post.set("X-Tenant-ID", "tenant-a");
-    post.body() = nlohmann::json{
-        {"name", catalog->front().name},
-        {"revision_sha256", catalog->front().revision_sha256},
-        {"prompt", "Use the selected skill."}}.dump();
-    post.prepare_payload();
+    constexpr std::size_t request_count = 2;
+    const auto request_port = Access::boundPort(*server_);
+    ASSERT_NE(request_port, 0);
+    const auto make_post = [&] {
+        http::request<http::string_body> post{
+            http::verb::post, "/api/v1/agent/skills", 11};
+        post.set(http::field::authorization, "Bearer skills");
+        post.set(http::field::content_type, "application/json");
+        post.set("X-Tenant-ID", "tenant-a");
+        post.body() = nlohmann::json{
+            {"name", catalog->front().name},
+            {"revision_sha256", catalog->front().revision_sha256},
+            {"prompt", "Use the selected skill."}}.dump();
+        post.prepare_payload();
+        return post;
+    };
 
-    http::response<http::string_body> response;
-    std::exception_ptr request_error;
-    std::thread request_thread([&] {
-        try {
-            response = networkRequest(std::move(post));
-        } catch (...) {
-            request_error = std::current_exception();
-        }
-    });
+    std::vector<http::response<http::string_body>> responses(request_count);
+    std::vector<std::exception_ptr> request_errors(request_count);
+    std::vector<std::thread> request_threads;
+    request_threads.reserve(request_count);
+    for (std::size_t i = 0; i < request_count; ++i) {
+        request_threads.emplace_back([&, i] {
+            try {
+                responses[i] =
+                    networkRequest(make_post(), request_port);
+            } catch (...) {
+                request_errors[i] = std::current_exception();
+            }
+        });
+    }
 
-    bool inference_started = false;
+    bool all_inferences_started = false;
     {
         std::unique_lock lock(capture->gate_mutex);
-        inference_started = capture->gate_changed.wait_for(
+        all_inferences_started = capture->gate_changed.wait_for(
             lock, std::chrono::seconds(10),
-            [&] { return capture->inference_started; });
-        if (!inference_started) {
+            [&] { return capture->inferences_started >= request_count; });
+        if (!all_inferences_started) {
             capture->release_inference = true;
         }
     }
-    if (!inference_started) {
+    if (!all_inferences_started) {
         capture->gate_changed.notify_all();
-        request_thread.join();
-        FAIL() << "Agent Skills inference did not start";
+        for (auto& request_thread : request_threads) {
+            request_thread.join();
+        }
+        FAIL() << "Both Agent Skills inferences did not start";
     }
 
     std::atomic<bool> stop_returned{false};
@@ -682,15 +700,25 @@ TEST_F(RouteAuthorizationIngress, AgentSkillsInferenceDrainsBeforeServerStopRetu
         capture->release_inference = true;
     }
     capture->gate_changed.notify_all();
-    request_thread.join();
+    for (auto& request_thread : request_threads) {
+        request_thread.join();
+    }
     stop_thread.join();
 
-    if (request_error) {
-        std::rethrow_exception(request_error);
+    for (const auto& request_error : request_errors) {
+        if (request_error) {
+            std::rethrow_exception(request_error);
+        }
     }
     EXPECT_TRUE(stop_began) << "HTTP server stop did not begin";
     EXPECT_TRUE(stop_waited_for_inference);
-    EXPECT_EQ(response.result(), http::status::ok);
+    for (const auto& response : responses) {
+        EXPECT_EQ(response.result(), http::status::ok);
+    }
+    {
+        std::lock_guard lock(capture->gate_mutex);
+        EXPECT_EQ(capture->calls, request_count);
+    }
 #endif
 }
 

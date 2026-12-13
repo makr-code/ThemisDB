@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -612,15 +612,48 @@ modular LLM source inventory now includes `domain_follower.cpp`; the Windows
 Debug `themis_server` target built successfully on 2026-12-12.
 `test_route_authorization_ingress_server_FocusedTests` passed and covers the
 actual loopback TCP listener, authorization and revision behavior,
-successful fake-provider inference, and drain of one in-flight inference
-during shutdown. The focused host-bootstrap CTest passed 1/1. The launched
+successful fake-provider inference, and drain of two concurrent in-flight
+inferences during shutdown. On 2026-12-13, the rebuilt listener CTest passed
+1/1 in 109.54 seconds and the direct
+`AgentSkillsInferenceDrainsBeforeServerStopReturns` GoogleTest passed 1/1 in
+8.198 seconds and passed three additional consecutive repetitions (3/3).
+Both provider calls entered before shutdown; the stop waited until release
+and both HTTP 200 responses completed. This is bounded
+two-request coverage, not sustained-load or bounded-shutdown evidence. The
+focused host-bootstrap CTest passed 1/1. The launched
 `agent_skills_server_process_e2e` also passed, verifying metadata-only
 listing, unauthenticated denial, tenant binding, and list-only policy denial
 of POST. The listener and process tests passed together 2/2 on the final
-rerun. Broader drain-under-load evidence, deployed-package coverage,
-delegated action authorization, the full product/platform build matrix, and
-human acceptance remain open gates; these focused results do not close
-`SKILL-HOST-01`.
+rerun. A fresh Windows Debug process run also passed against the staged
+`runtime` install component's `bin\themis_server.exe`; this does not verify a
+generated CPack archive or installer. A component-scoped CPack ZIP was then
+generated with `CPACK_ARCHIVE_COMPONENT_INSTALL=ON` and
+`CPACK_COMPONENTS_ALL=runtime`. After extraction, the process E2E passed
+against the ZIP's `bin\themis_server.exe`, covering authenticated listing,
+tenant binding and exact list-only policy. This verifies only the Windows
+Debug runtime-component ZIP. A subsequent full monolithic Windows Debug CPack
+ZIP was generated after building the missing Geo shader and
+`themis-vector-legacy-assessment` tool. Extraction confirmed the server,
+`haversine_distance.comp.spv`, and assessment tool were present; the process
+E2E passed against the archived `bin\themis_server.exe`. CPack emitted
+developer warnings for CMP0207 path normalization. This verifies the Debug
+ZIP, not a release package. WIX generation initially lacked `candle.exe`; a
+repository-signature-verified WiX 3.14.1 NuGet package was staged temporarily.
+WiX Light failed under the long temp path with LGHT0103 for staged files whose
+path length was 283 characters, even though those files existed. Repeating
+with the short output prefix `C:\wxs-agent\packages` generated the
+151,114,552-byte MSI. Windows Installer administrative extraction succeeded
+and the Skills process E2E passed against the extracted `themis_server.exe`.
+This validates MSI payload extraction, not a registered install, upgrade or
+uninstall. The configured MSI component allow-list
+`runtime;tools;models;documentation` omits `shaders`; the extracted MSI had no
+SPIR-V files, unlike the ZIP, so shader availability is not covered by this
+Skills E2E. The two Skills-specific listener GTests passed directly together
+(2/2, 12.4 seconds). A later combined CTest rerun passed the process E2E but
+timed out the full listener suite at 120 seconds during concurrent builds.
+Broader drain-under-load evidence, delegated action authorization, the full
+product/platform build matrix, and human acceptance remain open gates; these
+focused results do not close `SKILL-HOST-01`.
 
 ### Proposed Excerpt and Skill integration
 
