@@ -1,0 +1,213 @@
+"""Verify authenticated Agent Skills routes through the main server process."""
+
+import http.client
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--binary", required=True)
+    args = parser.parse_args()
+
+    host = "127.0.0.1"
+    with socket.socket() as reservation:
+        reservation.bind((host, 0))
+        port = reservation.getsockname()[1]
+
+    with tempfile.TemporaryDirectory(prefix="themis-agent-skills-process-") as directory:
+        root = Path(directory)
+        skills_root = root / "skills"
+        skill_root = skills_root / "process-test-skill"
+        skill_root.mkdir(parents=True)
+        (skill_root / "SKILL.md").write_text(
+            "---\nname: process-test-skill\ndescription: Process E2E fixture.\n---\n"
+            "Use only authorized host operations.\n",
+            encoding="utf-8",
+        )
+
+        mode_spec = root / "mode-pack.yaml"
+        mode_spec.write_text(
+            """apiVersion: themis.ai/v1
+kind: ThemisModePack
+metadata:
+  name: agent-skills-process-test
+  version: "1.0.0"
+default_mode: agentic
+tools:
+  - name: list_skills
+    description: List the selected skill
+    schema: {type: object}
+  - name: load_skill
+    description: Load the selected skill
+    schema: {type: object}
+  - name: read_skill_resource
+    description: Read a selected resource
+    schema: {type: object}
+modes:
+  - id: agentic
+    model: default
+    tools_allowed: [list_skills, load_skill, read_skill_resource]
+    budgets: {max_tokens: 128, timeout_ms: 5000}
+""",
+            encoding="utf-8",
+        )
+
+        config = root / "config.json"
+        config.write_text(json.dumps({
+            "features": {"mcp": False},
+            "llm": {
+                "agent_skills": {
+                    "enabled": True,
+                    "root": str(skills_root),
+                    "startup_failure_policy": "required",
+                },
+                "orchestrator": {
+                    "enabled": True,
+                    "mode_spec_path": str(mode_spec),
+                },
+            },
+        }), encoding="utf-8")
+
+        policies = root / "policies.json"
+        policies.write_text(json.dumps({"policies": [{
+            "id": "agent-skills-list-only",
+            "subjects": ["rag_reader"],
+            "actions": ["llm.agent.skills.list"],
+            "resources": ["/agent_skills"],
+            "effect": "allow",
+        }]}), encoding="utf-8")
+
+        environment = os.environ.copy()
+        for name in (
+            "THEMIS_TOKEN_ADMIN",
+            "THEMIS_TOKEN_READONLY",
+            "THEMIS_TOKEN_ANALYST",
+            "THEMIS_TOKEN_RAG",
+            "THEMIS_TOKEN_RAG_TENANT",
+            "THEMIS_ENTITY_TENANT_ID",
+            "THEMIS_ENTITY_TRUSTED_SINGLE_TENANT",
+            "THEMIS_JWT_JWKS_URL",
+            "THEMIS_JWT_EXPECTED_ISSUER",
+            "THEMIS_JWT_EXPECTED_AUDIENCE",
+            "THEMIS_JWT_TENANT_CLAIM",
+            "THEMIS_OPA_ENDPOINT_URL",
+        ):
+            environment.pop(name, None)
+        environment["THEMIS_TOKEN_RAG"] = "agent-skills-process-token"
+        environment["THEMIS_TOKEN_RAG_TENANT"] = "tenant-process-test"
+        environment["THEMIS_POLICIES_PATH"] = str(policies)
+        environment["THEMIS_ALLOW_UNAUTHENTICATED"] = "false"
+
+        with (root / "server.log").open("w+", encoding="utf-8") as log:
+            child = subprocess.Popen(
+                [
+                    os.path.abspath(args.binary),
+                    "--db", str(root / "db"),
+                    "--host", host,
+                    "--port", str(port),
+                    "--threads", "2",
+                    "--config", str(config),
+                    "--server-profile", "minimal",
+                    "--allow-stub-hsm",
+                    "--allow-degraded-build",
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                env=environment,
+            )
+
+            def request(path, token=None, tenant=None, body=None):
+                client = http.client.HTTPConnection(host, port, timeout=10)
+                headers = {}
+                if token:
+                    headers["Authorization"] = f"Bearer {token}"
+                if tenant:
+                    headers["X-Tenant-ID"] = tenant
+                if body is not None:
+                    headers["Content-Type"] = "application/json"
+                try:
+                    client.request("GET" if body is None else "POST",
+                                   path, body=body, headers=headers)
+                    response = client.getresponse()
+                    return response.status, response.read().decode("utf-8", "replace")
+                finally:
+                    client.close()
+
+            try:
+                deadline = time.monotonic() + 90
+                while True:
+                    if child.poll() is not None:
+                        raise RuntimeError(
+                            f"server exited before listening with {child.returncode}")
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("server did not start listening")
+                    try:
+                        with socket.create_connection((host, port), timeout=1):
+                            break
+                    except OSError:
+                        time.sleep(0.2)
+
+                status, body = request("/api/v1/agent/skills")
+                assert status == 401, (status, body)
+
+                token = "agent-skills-process-token"
+                tenant = "tenant-process-test"
+                status, body = request(
+                    "/api/v1/agent/skills", token=token, tenant=tenant)
+                assert status == 200, (status, body)
+                listing = json.loads(body)
+                assert len(listing["skills"]) == 1, listing
+                skill = listing["skills"][0]
+                assert skill["name"] == "process-test-skill", skill
+                assert set(skill) == {
+                    "name",
+                    "description",
+                    "revision_sha256",
+                }, skill
+
+                status, body = request(
+                    "/api/v1/agent/skills", token=token, tenant="tenant-other")
+                assert status == 403, (status, body)
+
+                denied_use = json.dumps({
+                    "name": skill["name"],
+                    "revision_sha256": skill["revision_sha256"],
+                    "prompt": "Use the selected skill.",
+                })
+                status, body = request(
+                    "/api/v1/agent/skills", token=token, tenant=tenant,
+                    body=denied_use)
+                assert status == 403, (status, body)
+
+                print(
+                    "Main-server Agent Skills E2E passed: authenticated listing, "
+                    "tenant binding, and exact list-only policy")
+            except Exception:
+                log.flush()
+                log.seek(0)
+                print(log.read()[-12000:], file=sys.stderr)
+                raise
+            finally:
+                if child.poll() is None:
+                    child.terminate()
+                    try:
+                        child.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
+                        child.kill()
+                        child.wait(timeout=15)
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

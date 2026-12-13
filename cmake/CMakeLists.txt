@@ -1824,7 +1824,7 @@ if(THEMIS_ENABLE_GPU)
 
     # FAISS (CONFIG mode via vcpkg) is optional. Its absence disables the
     # FAISS-backed vector-search path, not the GPU module or CPU fallback.
-    find_package(faiss QUIET CONFIG)
+    find_package(faiss CONFIG)
     if(NOT faiss_FOUND)
         message(STATUS "Faiss not found - FAISS-backed vector search is unavailable; retaining GPU module support.")
     endif()
@@ -2392,6 +2392,7 @@ set(THEMIS_CORE_SOURCES
     ../src/server/entity_api_handler.cpp
     ../src/server/tenant_entity_operation_service.cpp
     ../src/server/excerpt_entity_repository.cpp
+    ../src/server/excerpt_entity_api_handler.cpp
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp
     ../src/server/chunked_response_writer.cpp
@@ -2974,10 +2975,13 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/locality_aware_router.cpp
     ../src/sharding/global_secondary_index.cpp
     ../src/sharding/raft_configuration.cpp
+    ../src/sharding/raft_membership.cpp
     ../src/sharding/raft_log.cpp
     ../src/sharding/raft_state.cpp
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
+    ../src/sharding/raft_storage_ownership.cpp
+    ../src/sharding/peer_admission_descriptor.cpp
     ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/recovery_set_activation_journal.cpp
     ../src/sharding/adapter_manifest_state_machine.cpp
@@ -3233,6 +3237,7 @@ set(THEMIS_CORE_SOURCES
     ../src/importers/mdm_metrics.cpp
     ../src/importers/postgres_importer_mdm.cpp
     ../src/importers/wikipedia_pipeline.cpp
+    ../src/importers/wikipedia_excerpt_adapter.cpp
     ../src/importers/wikipedia_dump_reader.cpp
     ../src/importers/wikipedia_xml_parser.cpp
     ../src/importers/wikipedia_transform.cpp
@@ -3609,6 +3614,7 @@ if(THEMIS_ENABLE_LLM)
     # LLM core components
     list(APPEND THEMIS_CORE_SOURCES
     ../src/llm/llm_interaction_store.cpp
+    ../src/llm/lora_framework/domain_follower.cpp
     ../src/llm/prompt_manager.cpp
     ../src/llm/block_table.cpp
     ../src/llm/paged_kv_cache.cpp
@@ -5287,6 +5293,7 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/model_loader.cpp          # Ollama-style lazy loading
         ../src/llm/model_quantization_pipeline.cpp  # GGUF/AWQ/GPTQ quantization pipeline (Phase 3)
         ../src/llm/multi_lora_manager.cpp    # vLLM-style multi-LoRA
+        ../src/llm/llama_lora_adapter.cpp    # GGUF metadata/read and base-model compatibility
         ../src/llm/async_inference_engine.cpp # Async threading (independent from DB)
         ../src/llm/shared_worker_pool.cpp    # Shared work-stealing thread pool (Phase 2)
         # v1.3.1: Cache Reuse Integration (Phase 2)
@@ -5295,6 +5302,7 @@ if(THEMIS_ENABLE_LLM)
         
         # LoRA Adapter Framework (Issue #319) - RE-ENABLED WITH FIXED APIs
         ../src/llm/lora_framework/lora_orchestrator.cpp       # LoRA CRUD orchestrator
+        ../src/llm/lora_framework/domain_follower.cpp          # Local owner-to-consumer reconciliation
         ../src/llm/lora_framework/peft_subprocess_backend.cpp # PEFT subprocess training backend
         ../src/llm/lora_framework/adapter_manifest_command.cpp # Strict Raft manifest command codec
         ../src/llm/lora_framework/adapter_blob_store.cpp       # File-backed local adapter CAS
@@ -5387,6 +5395,9 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/mode_spec_loader.cpp           # ThemisModePack YAML loader + validator
         ../src/llm/ai_orchestrator.cpp            # Orchestrator runtime with ToolRegistry and mode pipelines
         ../src/llm/skill_tool_adapter.cpp         # Optional Agent Skill tools
+        ../src/llm/agent_skills_host_bootstrap.cpp # Opt-in Agent Skill host configuration/lifecycle
+        ../src/llm/agent_skills_host_runtime.cpp  # Process-owned validated-mode host composition
+        ../src/llm/skill_selection_association.cpp # Host-owned pinned skill selection association
         ../src/llm/mode_spec_bootstrap.cpp        # Server bootstrap: llm.orchestrator.mode_spec_path / --mode-spec resolution
 
         # MCP ↔ Orchestrator bridge (compiled when both THEMIS_ENABLE_LLM and THEMIS_ENABLE_MCP are active)

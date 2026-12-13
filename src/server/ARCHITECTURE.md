@@ -184,6 +184,22 @@ MCP is enabled, but does not attach an orchestrator. The claimed Group 3
 management surface is therefore not source-backed; see
 [SVR-MCP-EXT-01](ROADMAP.md#mid-term-6-12-months).
 
+The optional Agent Skills HTTP host is a separate `HttpServer` path. When
+`llm.agent_skills.enabled` is explicitly true, `main_server` completes the
+synchronous catalog refresh and passes the host into `HttpServer` before
+listener readiness. The GET route exposes metadata only; the POST route
+requires an explicit skill name, manifest revision, prompt, `llm` scope, and
+authenticated principal/tenant; non-admin principals also need an exact policy
+grant, while `admin` retains the existing `HttpServer` policy bypass. A supplied
+tenant header must match the credential and cannot select identity. It invokes
+one-shot Agentic-mode inference with the selected instructions as untrusted
+guidance and three read-only tools bound to that selection: metadata listing,
+instruction loading, and package-relative resource reads. Tool arguments cannot
+replace the selected skill identity, and the registry revalidates pinned
+revisions before returning content. This path does not attach an orchestrator
+to MCP and grants no database, retrieval, or effect operation; multi-step
+orchestration and separately authorized delegated actions remain open host work.
+
 The HTTP `QueryApiHandler` is another direct `QueryEngine` consumer.
 `POST /query`, `POST /query/aql`, and the SSE query route receive the
 route-level `data:read` scope, while the handler creates local engines without
@@ -227,12 +243,23 @@ version-1 base/profile aggregate row and durable idempotency outcomes, using
 OCC for create and expected-revision replacement. It reuses exact
 tenant/collection grants and credential, tenant-directory, and policy commit
 fences. This is a bounded RocksDB-backed persistence slice, not a
-backend-neutral repository API. No Excerpt route or production host attachment
-is registered; the host must authorize actual read disclosure. Source-binding
+backend-neutral repository API. `HttpServer` recognizes the Excerpt entity
+routes but returns `503` before invoking the adapter: both reads and mutation
+outcomes require revocation-safe network disclosure. The internal adapter
+remains usable only by trusted callers that enforce their own disclosure
+boundary. Prior local TLS testing predates this gate. Source-binding
 persistence, source rights/currentness, lifecycle operations, and broader
 recovery guarantees remain outside this adapter. See the
 [Excerpt data contract](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md#proposed-entity-repository-contract)
 and [module architecture](../excerpt/ARCHITECTURE.md).
+
+The dedicated `ExcerptEntityApiHandler` provides the in-process
+create/read/replace/resolve operations. It requires bearer identity, exact
+tenant binding and the existing live credential/policy/tenant fences. It does not use
+generic `/entities` CRUD or infer source rights, evidence authorization,
+publication or legacy Wiki migration. Restoring network ingress requires a
+bounded transport disclosure fence and revocation, cancellation and shutdown
+evidence; no unsafe enable switch is provided.
 
 The default MCP tool set also contains none of the Group 4 operations:
 `health_check`, `metrics_snapshot`, `shard_status`, `compaction_trigger` or
@@ -457,7 +484,15 @@ main-server composition root supplies the same RocksDB-backed storage,
 secondary-index and transaction managers. This is not a universal
 `StorageEngine` intermediary. `handleGet` reads the canonical
 `rel:<table>:<pk>` key through the statusless storage API and maps an empty
-optional to HTTP 404, including backend read failures.
+optional to HTTP 404, including backend read failures. GET requires exactly one
+colon between non-empty table and primary key, preventing a generic key from
+aliasing a colon-delimited tenant table namespace. POST, PUT and DELETE apply
+the same check before entity reads, including CDC preimages. Batch rejects
+ambiguous keys per operation before starting the transaction while preserving
+valid operations. Query collection authorization rejects colon-containing
+names before execution. Existing generic clients using colon-containing primary
+keys must migrate those keys; single-entity and batch requests now return HTTP
+400. Other access paths require independent validation.
 
 The separate `MvccApiHandler` uses `MVCCStore::getLatest()` or
 `getAtTimestamp()` for reads and also maps `nullopt` to HTTP 404. Those

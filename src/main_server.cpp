@@ -87,6 +87,7 @@
 #include "index/graph_index.h"
 #include "index/vector_index.h"
 #include "index/vector_index_adapter.h"
+#include "server/scoped_vector_writer_registry.h"
 #include "query/query_engine.h"
 #include "query/aql_runner.h"
 #include "themis/base/interfaces/query_interface.h"
@@ -106,7 +107,11 @@
 #include "server/server_activation_profile.h"
 #include "server/server_listen_settings.h"
 #include "server/raid_config.h"
+#include "server/policy_engine.h"
 #include "server/process_worker_stop.h"
+#if THEMIS_ENABLE_LLM
+#include "llm/agent_skills_host_runtime.h"
+#endif
 #include "config/config_path_resolver.h"
 #include "config/config_metrics_exporter.h"
 #include "sharding/wal_applier.h"
@@ -125,6 +130,13 @@
 #ifdef THEMIS_ENABLE_GRPC
 #include "sharding/shard_artifact_fragment_store.h"
 #include "sharding/shard_rpc_server.h"
+#include "sharding/raft_shard_manager.h"
+#include "sharding/static_federation_config.h"
+#include "llm/lora_framework/adapter_manifest_command.h"
+#include "llm/lora_framework/adapter_manifest_state_machine.h"
+#include "llm/lora_framework/adapter_blob_store.h"
+#include "llm/lora_framework/adapter_merkle.h"
+#include "llm/lora_framework/domain_follower.h"
 #endif
 #include "core/concerns/concerns_context.h"
 #include "utils/retention_manager.h"
@@ -151,9 +163,11 @@
 #include "llm/detail/default_model_path.h"
 #include "llm/model_downloader.h"
 #include "llm/ai_orchestrator.h"
-#include "llm/mode_spec_bootstrap.h"
 #include "themis/llm/llm_factory.h"
 #include "llm/lora_framework/lora_orchestrator.h"
+#include "llm/lora_framework/domain_follower.h"
+#include "llm/lora_framework/adapter_blob_store.h"
+#include "llm/lora_framework/adapter_merkle.h"
 #include "llm/lora_framework/peft_subprocess_backend.h"
 #include "llm/lora_framework/adapter_provenance.h"
 #include "llm/lora_framework/training_snapshot.h"
@@ -172,11 +186,15 @@
 #include <memory>
 #include <optional>
 #include <string_view>
-#include <thread>
+#include <condition_variable>
+#include <mutex>
 #include <atomic>
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <map>
+#include <stdexcept>
+#include <thread>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include <yaml-cpp/yaml.h>
@@ -309,6 +327,7 @@ struct ServerCommandLineOptions {
     bool show_build_info = false;
     bool show_license_info = false;
     std::optional<std::string> server_profile;
+    std::optional<std::string> mode_spec_path;
 };
 
 using themis::cli::is_help_flag;
@@ -329,6 +348,7 @@ void print_usage(std::ostream& out, const char* prog) {
         << "  --port PORT          Server port (env THEMIS_PORT, default: 8765)\n"
         << "  --threads N          Number of worker threads (env THEMIS_WORKER_THREADS, default: auto)\n"
         << "  --config FILE        Load server/storage config from JSON or YAML file (env THEMIS_CONFIG)\n"
+        << "  --mode-spec FILE     Load and validate the LLM orchestrator mode pack\n"
         << "Precedence: CLI > environment > config file > default.\n"
         << "  --server-profile P   Server activation profile: minimal|standard|enterprise\n"
         << "  --allow-stub-hsm     Allow insecure stub HSM provider (development only)\n"
@@ -357,6 +377,7 @@ bool parse_server_command_line(int argc,
     constexpr std::string_view kDataDirPrefix = "--data-dir=";
     constexpr std::string_view kConfigPrefix = "--config=";
     constexpr std::string_view kServerProfilePrefix = "--server-profile=";
+    constexpr std::string_view kModeSpecPrefix = "--mode-spec=";
 
     for (int index = 1; index < argc; ++index) {
         const std::string arg = argv[index];
@@ -465,6 +486,22 @@ bool parse_server_command_line(int argc,
 
         if (arg_view.rfind(kServerProfilePrefix, 0) == 0) {
             options.server_profile = arg.substr(kServerProfilePrefix.size());
+            continue;
+        }
+
+        if (arg_view == "--mode-spec") {
+            std::string mode_spec_value;
+            if (!consume_next_value(
+                    argc, argv, index, arg_view,
+                    mode_spec_value, error_message)) {
+                return false;
+            }
+            options.mode_spec_path = std::move(mode_spec_value);
+            continue;
+        }
+
+        if (arg_view.rfind(kModeSpecPrefix, 0) == 0) {
+            options.mode_spec_path = arg.substr(kModeSpecPrefix.size());
             continue;
         }
 
@@ -864,6 +901,9 @@ void stopHSMWarningThread() {
  * @details Implements main without additional internal calls.
  */
 int main(int argc, char* argv[]) {
+#if defined(THEMIS_ENABLE_LLM)
+    std::shared_ptr<themis::llm::MultiLoRAManager> lora_runtime_manager;
+#endif
 #ifdef _WIN32
     // Install a process-wide unhandled exception filter for early diagnostics.
     SetUnhandledExceptionFilter(windows_unhandled_exception_filter);
@@ -1182,6 +1222,8 @@ int main(int argc, char* argv[]) {
         };
 
         std::optional<json> cfg = {};
+        [[maybe_unused]] std::optional<std::string> loaded_config_path =
+            config_path;
 
         if (config_path) {
             cfg = load_config(*config_path);
@@ -1199,7 +1241,11 @@ int main(int argc, char* argv[]) {
                     std::string("/etc/themis/config.yaml"), std::string("/etc/themis/config.yml"), std::string("/etc/themis/config.json"),
                     std::string("/etc/vccdb/config.yaml"), std::string("/etc/vccdb/config.yml"), std::string("/etc/vccdb/config.json")}) {
                 cfg = load_config(p);
-                if (cfg) { THEMIS_INFO("Loaded config from {}", p); break; }
+                if (cfg) {
+                    loaded_config_path = p;
+                    THEMIS_INFO("Loaded config from {}", p);
+                    break;
+                }
             }
         }
 
@@ -1744,15 +1790,32 @@ int main(int argc, char* argv[]) {
                         "server tensor ingestion toolbox not initialized");
         }
 
-#ifdef THEMIS_ENABLE_LLM
+#if THEMIS_ENABLE_LLM
+        std::shared_ptr<themis::llm::AgentSkillsHostRuntime>
+            agent_skills_host_runtime;
+
         // Register the full-module LoRA provider before any request handlers can
         // resolve the lightweight factory API.
         themis::llm::lora::LoRAOrchestrator::Config lora_config;
         if (const char* cas_root = std::getenv("THEMIS_LORA_CAS_ROOT")) {
             lora_config.training.cas_root = cas_root;
         }
+        if (const char* base_sha = std::getenv("THEMIS_LORA_BASE_SHA256")) {
+            lora_config.training.base_model_gguf_sha256 = base_sha;
+        }
         auto lora_orchestrator =
             std::make_shared<themis::llm::lora::LoRAOrchestrator>(lora_config);
+#ifdef THEMIS_ENABLE_GRPC
+        themis::llm::MultiLoRAManager::Config runtime_config;
+        runtime_config.lora_base_dir =
+            lora_config.training.cas_root;
+        runtime_config.max_lora_vram_mb =
+            lora_config.training.cas_root.empty() ? 2048U : 4096U;
+        runtime_config.max_lora_slots = 16;
+        lora_runtime_manager =
+            std::make_shared<themis::llm::MultiLoRAManager>(runtime_config);
+        lora_orchestrator->setMultiLoRAManager(lora_runtime_manager);
+#endif
         {
             themis::llm::lora::PeftSubprocessBackendConfig peft_config;
             if (const char* python = std::getenv("THEMIS_LORA_PYTHON")) {
@@ -1790,6 +1853,10 @@ int main(int argc, char* argv[]) {
                     llm_cfg.value("model_id", peft_config.base_model);
                 peft_config.base_model_gguf =
                     llm_cfg.value("model_path", peft_config.base_model_gguf);
+                if (llm_cfg.contains("base_model_sha256")) {
+                    lora_config.training.base_model_gguf_sha256 =
+                        llm_cfg.value("base_model_sha256", std::string{});
+                }
             }
 
             const bool scripts_available =
@@ -1956,6 +2023,49 @@ int main(int argc, char* argv[]) {
         } else {
             THEMIS_INFO("No LLM configuration found, LLM features disabled");
         }
+
+        themis::llm::AgentSkillsPlatformRoots skill_roots;
+#ifdef _WIN32
+        if (loaded_config_path) {
+            auto config_dir =
+                std::filesystem::path(*loaded_config_path).parent_path();
+            for (auto candidate = config_dir;
+                 !candidate.empty() && candidate != candidate.parent_path();
+                 candidate = candidate.parent_path()) {
+                if (candidate.filename() == "config") {
+                    config_dir = candidate;
+                    break;
+                }
+            }
+            skill_roots.windows = config_dir / "agent_skills";
+        }
+#else
+        skill_roots.posix = "/usr/etc/themisdb/agent_skills";
+#endif
+        const auto skills_runtime =
+            themis::llm::bootstrapAgentSkillsHostRuntime(
+                cfg.value_or(json::object()),
+                skill_roots,
+                command_line_options.mode_spec_path);
+        if (!skills_runtime.startupAllowed()) {
+            THEMIS_CRITICAL(
+                "Required Agent Skills host activation failed before listener readiness: {}",
+                skills_runtime.diagnostics.last_error);
+            return 1;
+        }
+        agent_skills_host_runtime = skills_runtime.runtime;
+        if (agent_skills_host_runtime) {
+            if (skills_runtime.diagnostics.ready()) {
+                THEMIS_INFO(
+                    "Agent Skills process host ready ({} package(s), mode spec '{}')",
+                    skills_runtime.diagnostics.catalog.discovered_packages,
+                    skills_runtime.diagnostics.mode_spec_path);
+            } else {
+                THEMIS_WARN(
+                    "Optional Agent Skills process host is unavailable: {}",
+                    skills_runtime.diagnostics.last_error);
+            }
+        }
 #else
         THEMIS_INFO("LLM support not compiled (THEMIS_ENABLE_LLM=OFF)");
 #endif
@@ -1993,6 +2103,15 @@ int main(int argc, char* argv[]) {
 #ifdef THEMIS_ENABLE_GRPC
     std::shared_ptr<themis::sharding::ShardArtifactFragmentStore> tensor_fragment_store;
     std::unique_ptr<themis::sharding::ShardRPCServer> tensor_fragment_rpc_server;
+    std::unique_ptr<themis::sharding::ShardRPCServer> lora_manifest_rpc_server;
+    std::unique_ptr<themisdb::sharding::RaftShardManager> lora_raft_manager;
+    std::shared_ptr<themis::sharding::StaticFederationConfig> lora_federation;
+    std::shared_ptr<themis::llm::lora::AdapterBlobStore>
+        lora_adapter_blob_store;
+    std::unique_ptr<themis::llm::lora::DomainFollower> lora_domain_follower;
+    std::jthread lora_domain_follower_thread;
+    std::shared_ptr<themis::llm::lora::AdapterManifestStateMachine>
+        lora_manifest_state_machine;
     std::string tensor_fragment_rpc_listen_address;
     std::jthread tensor_projection_refresh_thread;
     uint64_t tensor_projection_refresh_interval_ms = 0;
@@ -2006,6 +2125,602 @@ int main(int argc, char* argv[]) {
     uint64_t tensor_projection_top_k = 10;
     themis::tensor::AdapterSnapshotLimits tensor_projection_snapshot_limits;
 #endif
+    if (cfg && cfg->contains("sharding") &&
+        (*cfg)["sharding"].contains("lora_manifest_rpc")) {
+        const auto& lora_rpc_cfg =
+            (*cfg)["sharding"]["lora_manifest_rpc"];
+        if (!lora_rpc_cfg.is_object()) {
+            THEMIS_CRITICAL("sharding.lora_manifest_rpc must be an object");
+            return 1;
+        }
+        if (lora_rpc_cfg.value("enabled", false)) {
+#ifdef THEMIS_ENABLE_GRPC
+            if (!lora_rpc_cfg.contains("federation") ||
+                !lora_rpc_cfg["federation"].is_object()) {
+                THEMIS_CRITICAL(
+                    "lora_manifest_rpc requires sharding.lora_manifest_rpc.federation");
+                return 1;
+            }
+            try {
+                lora_federation =
+                    std::make_shared<themis::sharding::StaticFederationConfig>(
+                        themis::sharding::StaticFederationConfig::fromJson(
+                            lora_rpc_cfg["federation"].dump()));
+            } catch (const std::exception& error) {
+                THEMIS_CRITICAL(
+                    "Invalid LoRA manifest federation configuration: {}", error.what());
+                return 1;
+            }
+
+            const auto local_node_id =
+                lora_rpc_cfg.value("local_node_id",
+                    std::string(std::getenv("SHARD_NODE_ID") ? std::getenv("SHARD_NODE_ID") : ""));
+            if (local_node_id.empty() || local_shard_id.empty()) {
+                THEMIS_CRITICAL(
+                    "LoRA manifest RPC requires local_node_id and sharding.shard_id");
+                return 1;
+            }
+
+            const std::string cas_root =
+                lora_rpc_cfg.value(
+                    "cas_root",
+                    std::getenv("THEMIS_LORA_CAS_ROOT")
+                        ? std::string(std::getenv("THEMIS_LORA_CAS_ROOT"))
+                        : std::string{"data/lora_adapter_cas"});
+            try {
+                lora_adapter_blob_store =
+                    std::make_shared<themis::llm::lora::AdapterBlobStore>(
+                        cas_root,
+                        themis::llm::lora::AdapterBlobStore::Limits{
+                            lora_rpc_cfg.value(
+                                "max_blob_bytes",
+                                4ULL * 1024ULL * 1024ULL * 1024ULL),
+                            lora_rpc_cfg.value(
+                                "max_store_bytes",
+                                32ULL * 1024ULL * 1024ULL * 1024ULL)});
+            } catch (const std::exception& error) {
+                THEMIS_CRITICAL(
+                    "Unable to initialize LoRA adapter CAS: {}", error.what());
+                return 1;
+            }
+
+            lora_manifest_state_machine =
+                std::make_shared<themis::llm::lora::AdapterManifestStateMachine>(
+                    themis::llm::lora::AdapterManifestStateMachine::Config{
+                        local_shard_id, db, lora_federation});
+
+            themisdb::sharding::RaftShardManager::Config manager_cfg;
+            manager_cfg.replication_factor =
+                lora_rpc_cfg.value("replication_factor", size_t{1});
+            manager_cfg.enable_auto_start = false;
+            manager_cfg.raft_config.raft_config.node_id = local_node_id;
+            manager_cfg.raft_config.raft_config.persistence_path =
+                lora_rpc_cfg.value("raft_journal_path",
+                    (std::filesystem::path(db_path) /
+                     ("lora-raft-" + local_shard_id)).string());
+            manager_cfg.static_federation_config = lora_federation;
+            manager_cfg.delegated_command_prefixes = {
+                std::string(themis::llm::lora::AdapterManifestCommand::kPrefix)};
+            manager_cfg.adapter_manifest_state_machine_resolver =
+                [state = lora_manifest_state_machine, local_shard_id](
+                    const std::string& shard_id) {
+                    return shard_id == local_shard_id ? state : nullptr;
+                };
+
+            lora_raft_manager =
+                std::make_unique<themisdb::sharding::RaftShardManager>(
+                    manager_cfg);
+            const auto& federation_shards = lora_federation->shards();
+            std::vector<std::string> replica_ids;
+            for (const auto& shard : federation_shards) {
+                if (shard.shard_id == local_shard_id) {
+                    replica_ids = shard.voters;
+                    break;
+                }
+            }
+            if (!lora_raft_manager->initializeShard(
+                    local_shard_id, replica_ids)) {
+                THEMIS_CRITICAL(
+                    "LoRA manifest Raft manager rejected shard initialization");
+                return 1;
+            }
+            if (!lora_raft_manager->startShard(local_shard_id)) {
+                THEMIS_CRITICAL(
+                    "LoRA manifest Raft manager rejected shard startup");
+                return 1;
+            }
+
+            themis::sharding::ShardRPCServer::Config lora_server_cfg;
+            lora_server_cfg.listen_address =
+                lora_rpc_cfg.value("listen_address", std::string{});
+            lora_server_cfg.enable_mtls = true;
+            lora_server_cfg.tls_require_client_cert = true;
+            lora_server_cfg.tls_cert_path =
+                lora_rpc_cfg.value("tls_cert_path", std::string{});
+            lora_server_cfg.tls_key_path =
+                lora_rpc_cfg.value("tls_key_path", std::string{});
+            lora_server_cfg.tls_ca_cert_path =
+                lora_rpc_cfg.value("tls_ca_cert_path", std::string{});
+            lora_server_cfg.lora_manifest_state_machine_resolver =
+                [state = lora_manifest_state_machine, local_shard_id](
+                    const std::string& shard_id) {
+                    return shard_id == local_shard_id ? state : nullptr;
+                };
+            lora_server_cfg.tensor_fragment_shard_id = local_shard_id;
+            lora_server_cfg.max_tensor_fragment_bytes =
+                lora_rpc_cfg.value(
+                    "max_blob_bytes",
+                    uint64_t{1ULL * 1024ULL * 1024ULL * 1024ULL});
+            lora_server_cfg.tensor_fragment_chunk_bytes =
+                lora_rpc_cfg.value("blob_chunk_bytes", uint32_t{1024U * 1024U});
+            lora_server_cfg.tensor_fragment_max_deadline_ms =
+                lora_rpc_cfg.value("blob_max_deadline_ms", uint32_t{30000U});
+            lora_server_cfg.tensor_fragment_stream_reader =
+                [store = lora_adapter_blob_store](
+                    const std::string&,
+                    const std::string&,
+                    const std::string& artifact_id,
+                    uint64_t max_bytes)
+                    -> std::optional<
+                        themis::sharding::TensorFragmentStreamSource> {
+                    if (artifact_id.size() != 64) {
+                        return std::nullopt;
+                    }
+                    for (const char* extension : {"gguf", "safetensors"}) {
+                        const auto blob = store->inspectBlob(
+                            artifact_id, extension);
+                        if (!blob) {
+                            continue;
+                        }
+                        const auto metadata =
+                            themis::llm::lora::AdapterBlobStore::ReceiveMetadata{
+                                .sha256 = blob->sha256,
+                                .extension = extension,
+                                .size_bytes = blob->size_bytes,
+                                .chunk_count = blob->chunk_count,
+                                .merkle_root = blob->merkle_root};
+                        return themis::sharding::TensorFragmentStreamSource{
+                            .size_bytes = blob->size_bytes,
+                            .sha256 = blob->sha256,
+                            .stream =
+                                [store, metadata, max_bytes](
+                                    const themis::sharding::TensorFragmentSink&
+                                        sink) {
+                                    if (metadata.size_bytes > max_bytes) {
+                                        throw std::length_error(
+                                            "adapter blob exceeds request limit");
+                                    }
+                                    constexpr uint64_t max_range_chunks = 256;
+                                    for (uint64_t first = 0;
+                                         first < metadata.chunk_count;
+                                         first += max_range_chunks) {
+                                        const auto count = std::min(
+                                            max_range_chunks,
+                                            metadata.chunk_count - first);
+                                        store->fetchRangeToSink(
+                                            metadata, first, count, {},
+                                            [&sink](
+                                                const std::span<const std::byte>
+                                                    bytes,
+                                                const auto&) {
+                                                sink(std::span<const char>(
+                                                    reinterpret_cast<const char*>(
+                                                        bytes.data()),
+                                                    bytes.size()));
+                                            });
+                                    }
+                                }};
+                    }
+                    return std::nullopt;
+                };
+
+            if (!lora_rpc_cfg.contains("read_identity_bindings") ||
+                !lora_rpc_cfg["read_identity_bindings"].is_array()) {
+                THEMIS_CRITICAL(
+                    "lora_manifest_rpc requires read_identity_bindings");
+                return 1;
+            }
+            for (const auto& binding : lora_rpc_cfg["read_identity_bindings"]) {
+                lora_server_cfg.lora_manifest_read_identity_bindings.push_back({
+                    binding.value("property_name", std::string{}),
+                    binding.value("property_value", std::string{}),
+                    binding.value("shard_id", std::string{}),
+                    binding.value("principal_id", std::string{})});
+            }
+
+            if (lora_rpc_cfg.contains("blob_identity_bindings") &&
+                lora_rpc_cfg["blob_identity_bindings"].is_array()) {
+                for (const auto& binding :
+                     lora_rpc_cfg["blob_identity_bindings"]) {
+                    lora_server_cfg.tensor_fragment_identity_bindings.push_back({
+                        binding.value("property_name", std::string{}),
+                        binding.value("property_value", std::string{}),
+                        binding.value("principal_id", std::string{}),
+                        binding.value("tenant_id", std::string{})});
+                }
+            }
+
+            if (!lora_rpc_cfg.contains("publish_identity_bindings") ||
+                !lora_rpc_cfg["publish_identity_bindings"].is_array()) {
+                THEMIS_CRITICAL(
+                    "lora_manifest_rpc requires publish_identity_bindings");
+                return 1;
+            }
+            for (const auto& binding : lora_rpc_cfg["publish_identity_bindings"]) {
+                lora_server_cfg.lora_manifest_publish_identity_bindings.push_back({
+                    binding.value("property_name", std::string{}),
+                    binding.value("property_value", std::string{}),
+                    binding.value("owner_shard_id", std::string{}),
+                    binding.value("principal_id", std::string{}),
+                    binding.value("tenant_id", std::string{}),
+                    binding.value("proposer_node_id", std::string{}),
+                    binding.value("base_model_sha256", std::string{})});
+            }
+            lora_server_cfg.lora_manifest_owner_publish_handler =
+                [manager = lora_raft_manager.get(), local_shard_id](
+                    const std::string& shard_id,
+                    const nlohmann::json& payload,
+                    std::chrono::milliseconds timeout)
+                    -> themis::sharding::ShardRPCServer::LoRAManifestPublishResult {
+                    if (shard_id != local_shard_id) {
+                        return {false, 0, 0, {}, "publish requested for non-local owner"};
+                    }
+                    const auto proof =
+                        manager->proposeAndVerifyAdapterManifest(
+                            shard_id, payload, timeout);
+                    return {proof.applied, proof.raft_index, proof.raft_term,
+                            proof.projection, proof.error};
+                };
+
+            if (lora_rpc_cfg.contains("consumer_follow") &&
+                lora_rpc_cfg["consumer_follow"].is_object()) {
+                const auto& follow_cfg = lora_rpc_cfg["consumer_follow"];
+                const std::string owner_endpoint =
+                    follow_cfg.value("owner_endpoint", std::string{});
+                const std::string owner_node_id =
+                    follow_cfg.value("owner_node_id", std::string{});
+                const std::string owner_shard_id =
+                    follow_cfg.value("owner_shard_id", std::string{});
+                const std::string tenant_id =
+                    follow_cfg.value("tenant_id", std::string{});
+                const std::string domain =
+                    follow_cfg.value("domain", std::string{});
+                const std::string base_sha =
+                    follow_cfg.value("base_model_sha256", std::string{});
+                const std::uint64_t owner_epoch =
+                    follow_cfg.value("owner_epoch",
+                                     std::uint64_t{
+                                         themis::llm::lora::AdapterManifestStateMachine::
+                                             kBootstrapOwnerEpoch});
+                const std::string owner_identity_value =
+                    follow_cfg.value("owner_identity_value", std::string{});
+                if (owner_endpoint.empty() || owner_node_id.empty() ||
+                    owner_shard_id.empty() || tenant_id.empty() ||
+                    domain.empty() || base_sha.size() != 64 ||
+                    owner_epoch == 0 ||
+                    owner_identity_value.empty()) {
+                    THEMIS_CRITICAL(
+                        "LoRA consumer_follow requires owner endpoint/node/shard, "
+                        "tenant/domain/base SHA/epoch and owner DNS SAN");
+                    return 1;
+                }
+
+                themis::sharding::ShardRPCClient::Config owner_client_cfg;
+                owner_client_cfg.endpoint = owner_endpoint;
+                owner_client_cfg.shard_id = owner_shard_id;
+                owner_client_cfg.timeout_ms =
+                    follow_cfg.value("timeout_ms", 5000);
+                owner_client_cfg.enable_mtls = true;
+                owner_client_cfg.allow_insecure = false;
+                owner_client_cfg.tls_cert_path =
+                    follow_cfg.value("tls_cert_path",
+                                     lora_rpc_cfg.value("tls_cert_path", std::string{}));
+                owner_client_cfg.tls_key_path =
+                    follow_cfg.value("tls_key_path",
+                                     lora_rpc_cfg.value("tls_key_path", std::string{}));
+                owner_client_cfg.tls_ca_cert_path =
+                    follow_cfg.value("tls_ca_cert_path",
+                                     lora_rpc_cfg.value("tls_ca_cert_path", std::string{}));
+                owner_client_cfg.tls_verify_server = true;
+                owner_client_cfg.local_node_id = local_node_id;
+                owner_client_cfg.expected_peer_node_id = owner_node_id;
+                owner_client_cfg.expected_peer_identity_property =
+                    "x509_subject_alternative_name";
+                owner_client_cfg.expected_peer_identity_value =
+                    owner_identity_value;
+
+                auto owner_client =
+                    std::make_shared<themis::sharding::ShardRPCClient>(
+                        owner_client_cfg);
+
+                themis::llm::lora::DomainFollower::Config follower_cfg;
+                follower_cfg.owner_shard_id = owner_shard_id;
+                follower_cfg.owner_node_id = owner_node_id;
+                follower_cfg.consumer_shard_id = local_shard_id;
+                follower_cfg.consumer_node_id = local_node_id;
+                follower_cfg.tenant_id = tenant_id;
+                follower_cfg.domain = domain;
+                follower_cfg.base_model_sha256 = base_sha;
+                follower_cfg.owner_epoch = owner_epoch;
+                follower_cfg.read_timeout_ms =
+                    follow_cfg.value("timeout_ms", 5000);
+                follower_cfg.proposal_timeout =
+                    std::chrono::milliseconds(
+                        follow_cfg.value("proposal_timeout_ms", 5000));
+
+                follower_cfg.blob_retention_handler =
+                    [store = lora_adapter_blob_store,
+                     owner_node_id,
+                     owner_shard_id,
+                     tenant_id,
+                     domain,
+                     base_sha,
+                     follow_cfg]
+                    (const std::string& shard_id,
+                     const nlohmann::json& manifest,
+                     const std::string& request_id,
+                     uint64_t owner_version,
+                     themis::sharding::ShardRPCClient& owner_client) -> bool {
+                        if (manifest.value("tenant_id", std::string{}) != tenant_id ||
+                            manifest.value("shard_id", std::string{}) != owner_shard_id ||
+                            !manifest.contains("domain") ||
+                            !manifest["domain"].is_object() ||
+                            manifest["domain"].value("name", std::string{}) != domain ||
+                            !manifest.contains("base_model") ||
+                            !manifest["base_model"].is_object() ||
+                            manifest["base_model"].value("gguf_sha256", std::string{}) !=
+                                base_sha) {
+                            return false;
+                        }
+                        if (!manifest.contains("artifacts") ||
+                            !manifest["artifacts"].is_array()) {
+                            return false;
+                        }
+                        using BlobStreamSink =
+                            themis::llm::lora::AdapterBlobStore::BlobStreamSink;
+                        std::vector<std::string> digests;
+                        const auto timeout_ms =
+                            follow_cfg.value("timeout_ms", 5000);
+                        for (const auto& artifact : manifest["artifacts"]) {
+                            if (!artifact.is_object() ||
+                                !artifact.contains("sha256") ||
+                                !artifact["sha256"].is_string() ||
+                                !artifact.contains("size") ||
+                                !artifact["size"].is_number_unsigned() ||
+                                !artifact.contains("chunk_size") ||
+                                !artifact["chunk_size"].is_number_unsigned() ||
+                                !artifact.contains("chunk_count") ||
+                                !artifact["chunk_count"].is_number_unsigned() ||
+                                !artifact.contains("chunk_merkle_root") ||
+                                !artifact["chunk_merkle_root"].is_string() ||
+                                !artifact.contains("format") ||
+                                !artifact["format"].is_string()) {
+                                return false;
+                            }
+                            const auto digest =
+                                artifact["sha256"].get<std::string>();
+                            if (digest.size() != 64) {
+                                return false;
+                            }
+                            const auto format =
+                                artifact["format"].get<std::string>();
+                            if (format != "gguf" && format != "safetensors") {
+                                return false;
+                            }
+                            const auto size =
+                                artifact["size"].get<uint64_t>();
+                            if (size == 0 ||
+                                size > 4ULL * 1024ULL * 1024ULL * 1024ULL) {
+                                return false;
+                            }
+                            const auto chunk_size =
+                                artifact["chunk_size"].get<uint64_t>();
+                            const auto expected_chunk_count =
+                                size / themis::llm::lora::AdapterMerkle::kChunkBytes +
+                                (size % themis::llm::lora::AdapterMerkle::kChunkBytes != 0U
+                                     ? 1U
+                                     : 0U);
+                            const auto chunk_count =
+                                artifact["chunk_count"].get<uint64_t>();
+                            const auto expected_merkle_root =
+                                artifact["chunk_merkle_root"].get<std::string>();
+                            if (chunk_size !=
+                                    themis::llm::lora::AdapterMerkle::kChunkBytes ||
+                                chunk_count != expected_chunk_count ||
+                                expected_merkle_root.size() != 64) {
+                                return false;
+                            }
+
+                            auto verified_blob =
+                                store->inspectBlob(digest, format);
+                            if (!verified_blob) {
+                                verified_blob = store->putStream(
+                                    digest, format, size,
+                                    [&owner_client, &owner_node_id,
+                                     &owner_shard_id, &digest, &size,
+                                     &timeout_ms, &request_id](
+                                        const BlobStreamSink& sink) {
+                                        const auto stream =
+                                            owner_client.fetchTensorFragmentToSink(
+                                                owner_node_id,
+                                                owner_shard_id,
+                                                digest,
+                                                size,
+                                                timeout_ms,
+                                                request_id,
+                                                sink);
+                                        if (stream.sha256 != digest ||
+                                            stream.size_bytes != size) {
+                                            throw std::runtime_error(
+                                                "fetched adapter does not match the pinned manifest");
+                                        }
+                                    });
+                            }
+                            if (!verified_blob ||
+                                verified_blob->sha256 != digest ||
+                                verified_blob->size_bytes != size ||
+                                verified_blob->chunk_count != chunk_count ||
+                                themis::llm::lora::AdapterMerkle::toHex(
+                                    verified_blob->merkle_root) !=
+                                    expected_merkle_root) {
+                                return false;
+                            }
+                            digests.emplace_back(digest);
+                        }
+                        std::sort(digests.begin(), digests.end());
+                        digests.erase(
+                            std::unique(digests.begin(), digests.end()),
+                            digests.end());
+                        if (digests.empty()) {
+                            return false;
+                        }
+                        const auto now =
+                            std::chrono::duration_cast<std::chrono::seconds>(
+                                std::chrono::system_clock::now()
+                                    .time_since_epoch())
+                                .count();
+                        themis::llm::lora::AdapterBlobStore::PublicationGrant
+                            grant;
+                        grant.shard_id = shard_id;
+                        grant.digests = digests;
+                        grant.request_id = request_id;
+                        grant.created_at_unix_s =
+                            static_cast<uint64_t>(now);
+                        if (!store->createPublicationGrant(grant)) {
+                            throw std::runtime_error(
+                                "adapter CAS publication grant was rejected");
+                        }
+                        if (!store->retainVersionReference({
+                                shard_id,
+                                manifest.value("adapter_id", std::string{}),
+                                owner_version,
+                                digests})) {
+                            throw std::runtime_error(
+                                "adapter CAS version reference was rejected");
+                        }
+                        return true;
+                    };
+
+#ifdef THEMIS_ENABLE_LLM
+                follower_cfg.runtime_activation_handler =
+                    [lora_orchestrator = lora_orchestrator,
+                     store = lora_adapter_blob_store,
+                     tenant_id,
+                     domain,
+                     base_sha,
+                     owner_shard_id]
+                    (const std::string& shard_id,
+                     const nlohmann::json& manifest,
+                     const std::string&,
+                     uint64_t owner_version) -> bool {
+                        if (shard_id.empty() ||
+                            manifest.value("tenant_id", std::string{}) != tenant_id ||
+                            manifest.value("shard_id", std::string{}) != owner_shard_id ||
+                            !manifest.contains("domain") ||
+                            !manifest["domain"].is_object() ||
+                            manifest["domain"].value("name", std::string{}) != domain ||
+                            !manifest.contains("base_model") ||
+                            !manifest["base_model"].is_object() ||
+                            manifest["base_model"].value("gguf_sha256", std::string{}) !=
+                                base_sha) {
+                            return false;
+                        }
+                        if (!manifest.contains("artifacts") ||
+                            !manifest["artifacts"].is_array()) {
+                            return false;
+                        }
+                        const std::string adapter_id =
+                            manifest.value("adapter_id", std::string{});
+                        if (adapter_id.empty()) {
+                            return false;
+                        }
+                        for (const auto& artifact : manifest["artifacts"]) {
+                            if (!artifact.is_object() ||
+                                artifact.value("role", "") != "serving" ||
+                                artifact.value("format", "") != "gguf") {
+                                continue;
+                            }
+                            const auto digest =
+                                artifact.value("sha256", std::string{});
+                            if (digest.size() != 64) {
+                                return false;
+                            }
+                            const auto gguf_path =
+                                store->blobPath(digest, "gguf");
+                            std::string error;
+                            if (!lora_orchestrator->registerReplicatedAdapter(
+                                    adapter_id,
+                                    owner_version,
+                                    manifest,
+                                    gguf_path.string(),
+                                    error)) {
+                                THEMIS_ERROR(
+                                    "LoRA consumer runtime activation failed for {}: {}",
+                                    adapter_id,
+                                    error);
+                                return false;
+                            }
+                            return true;
+                        }
+                        return false;
+                    };
+#endif
+
+                lora_domain_follower =
+                    std::make_unique<themis::llm::lora::DomainFollower>(
+                        follower_cfg,
+                        std::shared_ptr<themisdb::sharding::RaftShardManager>(
+                            lora_raft_manager.get(),
+                            [](themisdb::sharding::RaftShardManager*) {}),
+                        lora_federation);
+                lora_domain_follower_thread =
+                    std::jthread(
+                        [follower = lora_domain_follower.get(),
+                         owner_client,
+                         interval_ms =
+                             follow_cfg.value("interval_ms", 5000U)]
+                        (std::stop_token stop) {
+                            std::condition_variable_any wait_condition;
+                            std::mutex wait_mutex;
+                            std::string last_error;
+                            while (!stop.stop_requested()) {
+                                const auto result =
+                                    follower->reconcile(*owner_client);
+                                if (!result.reconciled) {
+                                    const auto error =
+                                        result.error.empty()
+                                            ? std::string(
+                                                  "reconciliation failed without a diagnostic")
+                                            : result.error;
+                                    if (error != last_error) {
+                                        THEMIS_WARN(
+                                            "LoRA consumer reconciliation failed: {}",
+                                            error);
+                                        last_error = error;
+                                    }
+                                } else {
+                                    last_error.clear();
+                                }
+                                std::unique_lock lock(wait_mutex);
+                                wait_condition.wait_for(
+                                    lock,
+                                    stop,
+                                    std::chrono::milliseconds(interval_ms),
+                                    [] { return false; });
+                            }
+                        });
+            }
+
+            lora_manifest_rpc_server =
+                std::make_unique<themis::sharding::ShardRPCServer>(
+                    lora_server_cfg);
+#else
+            THEMIS_CRITICAL(
+                "LoRA manifest RPC requires a build with gRPC support");
+            return 1;
+#endif
+        }
+    }
     if (cfg && cfg->contains("sharding") &&
         (*cfg)["sharding"].contains("tensor_fragment_rpc")) {
         const auto& fragment_rpc_cfg = (*cfg)["sharding"]["tensor_fragment_rpc"];
@@ -2304,6 +3019,16 @@ int main(int argc, char* argv[]) {
 
 #ifdef THEMIS_ENABLE_GRPC
     // Keep the fragment endpoint unavailable until startup publication succeeds.
+    if (lora_manifest_rpc_server) {
+        if (!lora_manifest_rpc_server->start()) {
+            THEMIS_CRITICAL(
+                "LoRA manifest ShardRPC server failed to start; startup aborted");
+            return 1;
+        }
+        THEMIS_INFO(
+            "LoRA manifest ShardRPC server listening for shard {}",
+            local_shard_id);
+    }
     if (tensor_fragment_rpc_server) {
         if (!tensor_fragment_rpc_server->start()) {
             THEMIS_CRITICAL("Tensor fragment ShardRPC server failed to start; startup aborted");
@@ -2892,6 +3617,7 @@ int main(int argc, char* argv[]) {
         g_server->setTensorIndexManager(tensor_index_mgr);
 #ifdef THEMIS_ENABLE_LLM
         g_server->setLoRAOrchestrator(lora_orchestrator);
+        g_server->setAgentSkillsHostRuntime(agent_skills_host_runtime);
         if (const char* tenant_env = std::getenv("THEMIS_LORA_TRAIN_TENANT")) {
             const std::string tenant_id = tenant_env;
             if (!tenant_id.empty()) {
@@ -3241,6 +3967,223 @@ int main(int argc, char* argv[]) {
                 *db, *secondary_index, *graph_index, vector_index.get(), nullptr);
         auto aql_engine =
             std::make_shared<MainServerQueryEngineAdapter>(concrete_query_engine);
+        api::ScopedVectorIndexResolver scoped_vector_index_resolver;
+        if (cfg && cfg->contains("vector_index") &&
+            (*cfg)["vector_index"].contains("scoped_collections")) {
+            const auto& vector_cfg = (*cfg)["vector_index"];
+            const auto& configured_scopes = vector_cfg["scoped_collections"];
+            if (!configured_scopes.is_array()) {
+                throw std::invalid_argument(
+                    "vector_index.scoped_collections must be an array");
+            }
+
+            std::string configured_tenant;
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+            if (g_server) {
+                configured_tenant = g_server->getEntityTenantId();
+            }
+#endif
+            if (configured_tenant.empty() && !configured_scopes.empty()) {
+                throw std::invalid_argument(
+                    "scoped vector indexes require a server-configured tenant identity");
+            }
+
+            const int dimension = vector_cfg.value("dimension", 0);
+            const std::string metric_name =
+                vector_cfg.value("metric", std::string("COSINE"));
+            const int hnsw_m = vector_cfg.value("hnsw_m", 16);
+            const int hnsw_ef_construction =
+                vector_cfg.value("hnsw_ef_construction", 200);
+            const int ef_search = vector_cfg.value("ef_search", 64);
+            if (!configured_scopes.empty() && dimension <= 0) {
+                throw std::invalid_argument(
+                    "scoped vector indexes require vector_index.dimension > 0");
+            }
+            if (!configured_scopes.empty() &&
+                metric_name != "COSINE" && metric_name != "L2") {
+                throw std::invalid_argument(
+                    "scoped vector indexes support only COSINE and L2 metrics");
+            }
+            const auto metric = metric_name == "L2"
+                ? VectorIndexManager::Metric::L2
+                : VectorIndexManager::Metric::COSINE;
+
+            using ScopedIndexMap =
+                std::map<std::string, std::shared_ptr<themis::IVectorIndex>,
+                         std::less<>>;
+            auto scoped_indexes = std::make_shared<ScopedIndexMap>();
+            using ScopedWriterEntry =
+                std::pair<std::shared_ptr<themis::VectorIndexManager>,
+                          std::string>;
+            auto scoped_writers =
+                std::make_shared<std::map<std::string, ScopedWriterEntry,
+                                          std::less<>>>();
+            for (const auto& scope_cfg : configured_scopes) {
+                if (!scope_cfg.is_object() ||
+                    !scope_cfg.contains("collection") ||
+                    !scope_cfg["collection"].is_string() ||
+                    !scope_cfg.contains("logical_index_name") ||
+                    !scope_cfg["logical_index_name"].is_string()) {
+                    throw std::invalid_argument(
+                        "each scoped vector entry requires string collection and logical_index_name fields");
+                }
+                const auto collection =
+                    scope_cfg["collection"].get<std::string>();
+                const auto logical_index_name =
+                    scope_cfg["logical_index_name"].get<std::string>();
+                if (collection.empty() || logical_index_name.empty() ||
+                    !themis::PolicyEngine::canonicalTenantCollectionResource(
+                        configured_tenant, collection)) {
+                    throw std::invalid_argument(
+                        "scoped vector entries require a valid collection and logical index name");
+                }
+                const auto readContractString = [&](const char* field) {
+                    if (!scope_cfg.contains(field) ||
+                        !scope_cfg[field].is_string() ||
+                        scope_cfg[field].get<std::string>().empty()) {
+                        throw std::invalid_argument(
+                            std::string("vector_index.scoped_collections entry requires nonempty ") +
+                            field);
+                    }
+                    return scope_cfg[field].get<std::string>();
+                };
+                if (!scope_cfg.contains("embedding_dim") ||
+                    (!scope_cfg["embedding_dim"].is_number_integer() &&
+                     !scope_cfg["embedding_dim"].is_number_unsigned())) {
+                    throw std::invalid_argument(
+                        "vector_index.scoped_collections entry requires integer embedding_dim");
+                }
+                const int contract_dimension =
+                    scope_cfg["embedding_dim"].get<int>();
+                if (contract_dimension <= 0 || contract_dimension != dimension) {
+                    throw std::invalid_argument(
+                        "scoped vector generation contract embedding_dim must match vector_index.dimension");
+                }
+                VectorGenerationContract generation_contract;
+                generation_contract.embedding_model_id =
+                    readContractString("embedding_model_id");
+                generation_contract.embedding_model_hash =
+                    readContractString("embedding_model_hash");
+                generation_contract.embedding_dim =
+                    static_cast<uint32_t>(contract_dimension);
+                generation_contract.chunking_profile_id =
+                    readContractString("chunking_profile_id");
+                generation_contract.chunking_profile_hash =
+                    readContractString("chunking_profile_hash");
+                generation_contract.index_schema_version =
+                    readContractString("index_schema_version");
+                generation_contract.ann_backend =
+                    readContractString("ann_backend");
+                if (!generation_contract.isBound()) {
+                    throw std::invalid_argument(
+                        "vector_index.scoped_collections entry requires a complete generation contract");
+                }
+                if (scoped_indexes->contains(collection)) {
+                    throw std::invalid_argument(
+                        "duplicate collection in vector_index.scoped_collections: " +
+                        collection);
+                }
+
+                auto scoped_manager =
+                    std::make_shared<VectorIndexManager>(*db);
+                const themis::VectorNamespaceIdentity identity{
+                    configured_tenant, collection};
+                const auto init_status = scoped_manager->initScoped(
+                    identity, logical_index_name,
+                    static_cast<size_t>(dimension), metric,
+                    hnsw_m, hnsw_ef_construction, ef_search, "",
+                    generation_contract);
+                if (!init_status.ok) {
+                    throw std::runtime_error(
+                        "failed to initialize scoped vector index for collection '" +
+                        collection + "': " + init_status.message);
+                }
+                auto provider = themis::detail::createVectorIndexAdapter(
+                    scoped_manager, logical_index_name);
+                if (!provider) {
+                    throw std::runtime_error(
+                        "failed to create scoped vector provider for collection '" +
+                        collection + "'");
+                }
+                scoped_indexes->emplace(
+                    collection,
+                    std::shared_ptr<themis::IVectorIndex>(std::move(provider)));
+                scoped_writers->emplace(
+                    collection,
+                    ScopedWriterEntry{scoped_manager, logical_index_name});
+            }
+
+            if (!scoped_indexes->empty()) {
+                const auto immutable_indexes =
+                    std::shared_ptr<const ScopedIndexMap>(std::move(scoped_indexes));
+                using ScopedWriterMap =
+                    std::map<std::string, ScopedWriterEntry, std::less<>>;
+                const auto immutable_writers =
+                    std::shared_ptr<const ScopedWriterMap>(
+                        std::move(scoped_writers));
+                scoped_vector_index_resolver =
+                    [configured_tenant, immutable_indexes](
+                        std::string_view tenant_id,
+                        std::string_view collection)
+                        -> std::shared_ptr<themis::IVectorIndex> {
+                        if (tenant_id != configured_tenant) {
+                            return nullptr;
+                        }
+                        const auto found = immutable_indexes->find(collection);
+                        return found == immutable_indexes->end()
+                            ? nullptr
+                            : found->second;
+                    };
+                if (immutable_writers) {
+                    themis::server::ScopedVectorWriterResolver writer_resolver =
+                        [configured_tenant, immutable_writers](
+                            std::string_view tenant_id,
+                            std::string_view collection,
+                            std::string_view logical_index_name)
+                            -> std::optional<themis::server::ScopedVectorWriterBinding> {
+                            if (tenant_id != configured_tenant) {
+                                return std::nullopt;
+                            }
+                            if (!collection.empty()) {
+                                const auto found = immutable_writers->find(collection);
+                                if (found == immutable_writers->end()) {
+                                    return std::nullopt;
+                                }
+                                if (!logical_index_name.empty() &&
+                                    found->second.second != logical_index_name) {
+                                    return std::nullopt;
+                                }
+                                return themis::server::ScopedVectorWriterBinding{
+                                    std::string(configured_tenant),
+                                    std::string(collection),
+                                    found->second.second,
+                                    found->second.first};
+                            }
+                            for (const auto& [configured_collection, entry] :
+                                 *immutable_writers) {
+                                if (!logical_index_name.empty() &&
+                                    entry.second == logical_index_name) {
+                                    return themis::server::ScopedVectorWriterBinding{
+                                        std::string(configured_tenant),
+                                        configured_collection,
+                                        entry.second,
+                                        entry.first};
+                                }
+                            }
+                            return std::nullopt;
+                        };
+#ifdef THEMIS_ENABLE_HTTP_SERVER
+                    if (g_server) {
+                        g_server->setScopedVectorWriterResolver(
+                            std::move(writer_resolver));
+                    }
+#endif
+                }
+                THEMIS_INFO(
+                    "Registered {} collection-scoped gRPC vector index(es) for tenant '{}'",
+                    immutable_indexes->size(), configured_tenant);
+            }
+        }
         g_themisdb_grpc_service =
             std::make_unique<api::ThemisDBGrpcService>(
                 db, tx_manager, aql_engine,
@@ -3248,9 +4191,10 @@ int main(int argc, char* argv[]) {
 #ifdef THEMIS_ENABLE_HTTP_SERVER
                 g_server ? g_server->getAuthMiddleware() : nullptr,
                 g_server ? g_server->getPolicyEngine() : nullptr,
-                g_server ? g_server->getEntityTenantId() : std::string{});
+                g_server ? g_server->getEntityTenantId() : std::string{},
+                std::move(scoped_vector_index_resolver));
 #else
-                nullptr, nullptr, {});
+                nullptr, nullptr, {}, std::move(scoped_vector_index_resolver));
 #endif
 #ifdef THEMIS_HAS_PROMETHEUS
         if (g_themisdb_grpc_service && g_config_prom_registry) {
@@ -4111,6 +5055,11 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("Shutdown signal received, initiating graceful shutdown...");
 
 #ifdef THEMIS_ENABLE_GRPC
+        if (lora_domain_follower_thread.joinable()) {
+            lora_domain_follower_thread.request_stop();
+            lora_domain_follower_thread.join();
+        }
+        lora_domain_follower.reset();
         if (tensor_projection_refresh_thread.joinable()) {
             THEMIS_INFO("Stopping tensor projection refresh worker...");
             tensor_projection_refresh_thread.request_stop();
@@ -4120,6 +5069,15 @@ int main(int argc, char* argv[]) {
             THEMIS_INFO("Stopping tensor fragment ShardRPC server...");
             tensor_fragment_rpc_server->stop();
             tensor_fragment_rpc_server.reset();
+        }
+        if (lora_manifest_rpc_server) {
+            THEMIS_INFO("Stopping LoRA manifest ShardRPC server...");
+            lora_manifest_rpc_server->stop();
+            lora_manifest_rpc_server.reset();
+        }
+        if (lora_raft_manager) {
+            lora_raft_manager->stopShard(local_shard_id);
+            lora_raft_manager.reset();
         }
         tensor_fragment_store.reset();
 #endif
@@ -4142,6 +5100,12 @@ int main(int argc, char* argv[]) {
 #endif
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         g_server->stop(server::HttpServer::StorageShutdownPolicy::DeferToHost);
+#endif
+#if THEMIS_ENABLE_LLM
+        if (agent_skills_host_runtime) {
+            agent_skills_host_runtime->shutdown();
+            agent_skills_host_runtime.reset();
+        }
 #endif
         
         THEMIS_INFO("=================================================");

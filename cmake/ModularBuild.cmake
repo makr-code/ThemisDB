@@ -1156,11 +1156,14 @@ set(THEMIS_SHARDING_SOURCES
     
     # Raft consensus
     ../src/sharding/raft_configuration.cpp
+    ../src/sharding/raft_membership.cpp
     ../src/sharding/static_federation_config.cpp
     ../src/sharding/raft_log.cpp
     ../src/sharding/raft_state.cpp
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
+    ../src/sharding/raft_storage_ownership.cpp
+    ../src/sharding/peer_admission_descriptor.cpp
     ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/recovery_set_activation_journal.cpp
     ../src/sharding/adapter_manifest_state_machine.cpp
@@ -1266,7 +1269,12 @@ set(THEMIS_LLM_SOURCES
     ../src/llm/subagent_factory_impl.cpp
     ../src/llm/subagent_coordinator_impl.cpp
     ../src/llm/ai_orchestrator.cpp
+    ../src/llm/mode_spec_loader.cpp
+    ../src/llm/mode_spec_bootstrap.cpp
     ../src/llm/skill_tool_adapter.cpp
+    ../src/llm/agent_skills_host_bootstrap.cpp
+    ../src/llm/agent_skills_host_runtime.cpp
+    ../src/llm/skill_selection_association.cpp
     # Prompt Engineering Module (all components)
     ../src/prompt_engineering/prompt_manager.cpp
     ../src/prompt_engineering/prompt_engineering_metrics.cpp
@@ -1411,6 +1419,7 @@ set(THEMIS_LLM_SOURCES
     
     # LoRA framework (core subset)
     ../src/llm/lora_framework/lora_orchestrator.cpp
+    ../src/llm/lora_framework/domain_follower.cpp
     ../src/llm/lora_framework/peft_subprocess_backend.cpp
     ../src/llm/lora_framework/adapter_manifest_command.cpp
     ../src/llm/lora_framework/adapter_blob_store.cpp
@@ -1970,6 +1979,7 @@ set(THEMIS_NETWORK_SOURCES
     ../src/server/entity_api_handler.cpp
     ../src/server/tenant_entity_operation_service.cpp
     ../src/server/excerpt_entity_repository.cpp
+    ../src/server/excerpt_entity_api_handler.cpp
     $<$<AND:$<BOOL:${THEMIS_ENABLE_CONTENT}>,$<BOOL:${THEMIS_MODULE_CONTENT}>>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp
     ../src/server/wal_api_handler.cpp
@@ -2416,6 +2426,12 @@ function(themis_build_modular)
         SOURCES ${THEMIS_STORAGE_SOURCES}
         DEPENDENCIES ${_themis_storage_deps}
     )
+
+    # Storage owns hnsw_tt_bridge.cpp independently of the core interface.
+    if(THEMIS_ENABLE_HNSW AND hnswlib_FOUND AND NOT THEMIS_ENABLE_GPU)
+        target_link_libraries(themis_storage PUBLIC hnswlib::hnswlib)
+        target_compile_definitions(themis_storage PUBLIC THEMIS_HNSW_ENABLED)
+    endif()
 
     if(DEFINED THEMIS_LZ4_TARGET AND NOT "${THEMIS_LZ4_TARGET}" STREQUAL "")
         target_compile_definitions(themis_storage PUBLIC THEMIS_HAS_LZ4)
