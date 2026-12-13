@@ -606,10 +606,25 @@ scope, principal, tenant and policy checks; POST rejects stale manifest
 revisions before inference and creates an isolated per-request orchestrator.
 Its mode disables retrieval, injects the selected instructions as untrusted
 guidance, and allows only the three selection-bound read-only skill tools.
+Bootstrap now rejects a mode pack unless it contains exactly one Agentic mode.
+Each selected Agentic inference forwards only registered tools accepted by
+`ToolRegistry::isAllowed`, including the active deny rules; other mode types
+receive no tool definitions. Returned provider failures remain failed even
+when the provider includes partial text. A successful catalog refresh restores
+runtime readiness after a transient refresh failure when the validated mode
+pack remains available.
 There is no network MCP route and the HTTP operation is one-shot, not a
 multi-step loop. It grants no database, retrieval or effect operation. The
-modular LLM source inventory now includes `domain_follower.cpp`; the Windows
-Debug `themis_server` target built successfully on 2026-12-12.
+providers that translate `InferenceRequest::tools` into mandatory
+grammar-constrained tool-call output may not support a free-form final answer
+in this one-shot operation; it does not dispatch a tool and then request a
+second model response.
+The incomplete `domain_follower.cpp` integration is no longer in the modular
+LLM source inventory. LoRA manifest RPC owner publication, artifact streaming
+and consumer replication remain unsupported; `sharding.lora_manifest_rpc`
+must not be enabled until the full server contracts and end-to-end tests exist.
+The Windows Debug `themis_server` build reported on 2026-12-12 predates this
+rollback and does not validate the current LoRA RPC startup path.
 `test_route_authorization_ingress_server_FocusedTests` passed and covers the
 actual loopback TCP listener, authorization and revision behavior,
 successful fake-provider inference, and drain of two concurrent in-flight

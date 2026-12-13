@@ -187,8 +187,17 @@ selected only by explicit opt-in; there is no fallback scan or watcher.
 `AgentSkillsHostRuntime` composes the catalog with a successfully loaded and
 validated mode spec, retains the base `AIOrchestrator` and
 `SkillSelectionIssuer`, and is activated by `main_server` before listeners.
-Required failures block startup; optional failures remain unavailable. It does
-not attach tools to network MCP or HTTP and does not authorize execution.
+Exactly one Agentic mode is required before readiness. Each selected Agentic
+inference forwards only registered tools accepted by `ToolRegistry::isAllowed`,
+including mode denies; other modes receive no tool definitions. Provider
+failure status is preserved even if a failed response contains partial text.
+A successful catalog refresh restores readiness after a transient catalog
+failure when the validated mode pack is still available. Some providers use
+`InferenceRequest::tools` to force grammar-constrained tool-call JSON, so the
+one-shot endpoint may not permit a free-form final answer and does not run a
+follow-up inference after a tool call. Required failures block startup; optional
+failures remain unavailable. Tools are not attached to network MCP, and the
+HTTP route does not authorize effects.
 Custom deployments that omit the runtime config payload must copy the packages
 to their chosen trusted root.
 

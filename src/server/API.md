@@ -94,21 +94,19 @@ missing exact grants fail before query or search provider work.
 mutation, dynamic collection, and other forms fail before execution. This is a
 deliberately restricted gRPC surface, not complete QueryEngine authorization.
 `FullTextSearch` and sparse-only `HybridSearch` apply the exact grant to their
-requested collection. For `VectorSearch`, `main_server` initializes one
-`VectorIndexManager::initScoped()` provider for each explicit
-`vector_index.scoped_collections` entry, binding the server-configured tenant,
-collection and logical index name. The handler resolves that provider only
-after the exact policy grant; missing entries do not fall back to the global
-vector index. `FilteredVectorSearch` and dense `HybridSearch` still return
-`UNIMPLEMENTED`. Vector request `k` is limited to 0-1000 (0 selects 10),
-non-zero `ef_search` overrides are rejected, and `fetch_docs=true` fails with
-`FAILED_PRECONDITION` until document resolution uses the same verified
-tenant/collection identity. This host registry does not yet establish a
-production write path into every scoped namespace, migrate legacy vectors, or
-close generation, recovery and backup/restore gates. A policy check,
-post-filter or document key lookup is not a substitute for collection-bounded
-candidate generation. TLS/mTLS and certificate-to-principal mapping are
-separate and do not grant application scopes or collection access.
+requested collection. `VectorSearch` applies the exact collection
+authorization and checks for a non-empty query vector, then returns
+`UNIMPLEMENTED` before accessing a vector provider because the global provider
+does not provide collection-bounded candidate generation.
+`FilteredVectorSearch` and dense `HybridSearch` also return `UNIMPLEMENTED`
+before vector-provider access. `main_server` does not bootstrap or inject
+providers from `vector_index.scoped_collections`; a non-array value or a
+non-empty array is rejected before RocksDB/server initialization. The separate
+`VectorIndexManager::initScoped()` core remains available, but no production
+gRPC scoped-vector search or writer path is established. Do not infer
+collection-bounded candidates from policy checks, post-filtering, key naming or
+document lookup. TLS/mTLS and certificate-to-principal mapping are separate
+and do not grant application scopes or collection access.
 
 ### Standalone `APIGateway` / `DistributedGateway`: removal target
 
@@ -977,7 +975,11 @@ acceptance.
   optional JSON body `key` must be a string exactly matching that URL key;
   mismatch or a non-string value returns HTTP 400 before mutation. `POST
   /entities` requires a string body key and routes through the same canonical
-  entity write path. These single-entity POST/PUT/DELETE handlers commit via
+  entity write path. The handlers split the key at its first `:`; subsequent
+  colons remain part of the primary-key text. `TransactionManager` rejects
+  colon-containing primary keys for transactional writes and deletes, so a
+  second-colon value is not a supported mutable entity key. These
+  single-entity POST/PUT/DELETE handlers commit via
   `TransactionManager::Transaction::putEntity()` / `eraseEntity()`, so
   successful writes advance the shared `occ:ver:<table>:<pk>` marker and
   deletes retain a monotone tombstone. HTTP writes do not accept an expected
@@ -1066,13 +1068,11 @@ acceptance.
   fails the entire accepted batch before its write. Other batch failures return
   HTTP 500; a post-commit publication failure may leave storage committed and the manager
   invalidated. Pending earlier encrypted writes may already have committed.
-  Production mutation requires authentication, server-configured tenant
-  identity, exact collection policy authorization and a host-registered scoped
-  writer binding. The request must include `collection`; the resolver cannot
-  accept caller-selected physical indexes or fall back to the global manager.
-  Accepted entities carry strict TVOWN v1 ownership for the resolved tenant,
-  collection and logical PK. Missing resolver/policy context, unmapped
-  collections or changed policy grants fail closed before mutation.
+  The handler checks `data:write` and writes through the shared global
+  `VectorIndexManager`; it does not resolve a tenant/collection-scoped manager
+  or establish a collection authorization boundary. A request `collection`
+  field does not provide tenant isolation, and this route must not be treated
+  as a scoped multi-tenant write path.
 - `BufferAPIHandler::handleVectorAddBuffered` requires a non-empty `pk` and a
   finite `embedding` array matching the initialized vector-index dimension.
   It rejects explicit `model_id` in the request or metadata. A success means
@@ -1108,7 +1108,11 @@ acceptance.
   requires `analytics:artifacts:read` for GET and
   `analytics:artifacts:write` for PUT/DELETE, derives tenant scope from the
   authorized token result. `POST /api/v1/ml/artifacts/{kind}/{model_id}/{version}/purge`
-  requires the separate `analytics:artifacts:purge` scope. The HTTP purge route
+  also requires `analytics:artifacts:write` on the registered `HttpServer`
+  ingress policy and in the artifact handler; it does not enforce a separate
+  `analytics:artifacts:purge` privilege. That scope is present in the bootstrap
+  admin token's allowed scopes, but does not create privilege separation for
+  this route. The HTTP purge route
   does not establish blob-provider recovery or cross-process serving-drain
   authority and must not be treated as an autonomous retention controller.
   It ignores `X-Tenant-ID`. Static admin, readonly
@@ -1159,13 +1163,10 @@ acceptance.
 - `POST /vector/search` applies the server-configured `request_timeout_ms` (live value; `0` disables the timeout and leaves the search unbounded) as a cooperative deadline starting at handler dispatch, via `VectorApiHandler::handleSearch(req, RequestContext)` and `VectorIndexManager::searchKnn(..., context, &stop_reason)`. A stop returns 504 with no results; partial output is discarded, and result slicing/serialization is polled. Caller-supplied timeout headers or body fields are never trusted. Existing validation/auth/policy statuses are unchanged. The deadline and session peer-disconnect probe are cooperative: cache/storage scans poll, but synchronous ANN backend calls are checkpoint-only. When the peer closure is observed, the server suppresses the response write.
 - `POST /vector/index/save` rejects scoped indexes with HTTP 500 (`scoped snapshots are unsupported`); `/vector/index/load` rejects with HTTP 500 (`scoped snapshot restore is unsupported`). Neither claims persistence success. `POST /vector/index/incremental-reindex` rejects scoped indexes with HTTP 500 (`scoped incremental reindex is not supported; use rebuildFromStorage for verified recovery`) without mutation. Generation-bound ANN snapshots and incremental scoped recovery remain unsupported and are not production-readiness evidence.
 - `POST /api/v1/vector-index/{name}/rope/search` applies the live server-configured `request_timeout_ms` (`0` means unbounded) and connection peer-disconnect context to positional RoPE search. Request bodies over 2,000,000 bytes return HTTP 413; JSON decoding is checkpoint-only within that bound. Query-vector iteration polls while reading large arrays; the request context reaches `VectorIndexManager::searchWithRotation` and request-aware KNN. Observed cancellation/deadline returns HTTP 504 without partial results. The positional rotation and synchronous ANN calls remain checkpoint-only, while cooperative KNN scans poll; an observed peer closure suppresses the response write.
-- RoPE add, relational-add and batch-add mutations require the same host-owned
-  scoped writer binding as `/vector/batch_insert`: authenticated tenant,
-  exact collection policy grant, configured logical index name and live
-  credential scope. The body must include `collection`. Without a binding or
-  exact grant, the handler returns an authentication, policy or unavailable
-  status and performs no vector mutation. Accepted entities carry TVOWN v1
-  ownership for the resolved tenant, collection and logical primary key.
+- RoPE add, relational-add and batch-add handlers use the shared global
+  `VectorIndexManager` after their scope checks. They do not resolve a
+  tenant/collection-scoped manager or establish a collection authorization
+  boundary; a route-level scope check alone does not provide tenant isolation.
 - `POST /api/v1/tensor/index/add` and `POST /api/v1/tensor/index/search` operate on indexes declared under `tensor_index.indexes` at server startup. Both require `collection`, `field` and a `vector` of exactly the configured dimension with finite float32 values; add also requires an int64 `id`, while search accepts `top_k` from 1 to 1000 (default 10). The tenant is taken from the authenticated identity, or from the server's configured `entity_tenant_id` when the identity has no tenant; caller-supplied `tenant_id` is rejected. Authenticated non-admin requests require `data:write`/`data:read` plus an explicit collection policy for `data.write`/`data.read`. Add returns 201 on success and 409 when the index rejects an insertion; search returns `{results:[{id,distance,tt_norm}],count}`. Invalid input returns 400, tenant mismatch or missing tenant scope returns 403, an undeclared scope returns 404, and an unattached manager returns 503. Index mutations remain in memory until the host's clean-shutdown `flushAll()` writes the route-specific snapshot; this is not per-write or power-loss durability.
 - `POST /search/fulltext` applies the same server-configured `request_timeout_ms` (live value; `0` disables the timeout) as a cooperative deadline beginning at handler dispatch. The request context reaches BM25 prefix scans and candidate/ranking loops; an observed stop returns HTTP 504 with no partial results. A valid search with no matching tokens/results remains HTTP 200 with `count: 0`; a missing full-text index remains HTTP 400 and is not reported as an empty result. Synchronous RocksDB reads and sorting are checkpoint-only. The session peer-disconnect probe reaches these poll sites; an observed disconnect suppresses response writing.
 - `POST /search/fusion` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to its text and vector stages and the fusion/materialization loops. BM25 and request-aware KNN stop outcomes become HTTP 504 with no partial fusion response; valid no-match input remains HTTP 200 with `count: 0`. Synchronous RocksDB reads, ANN calls, and sorting are checkpoint-only. The session peer-disconnect probe is observed only at cooperative poll sites; an observed disconnect suppresses response writing.

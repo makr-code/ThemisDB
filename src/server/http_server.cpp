@@ -128,7 +128,6 @@
 #include "server/http_type_adapter.h"  // TECHNICAL DEBT: cpp-httplib migration in progress; adapter required until complete (see HTTP_SERVER_REFACTORING_ACTION_PLAN.md)
 #include "server/mcp_server.h"
 #include "server/lora_api_handler.h"
-#include "server/excerpt_entity_api_handler.h"
 
 #ifdef THEMIS_ENABLE_MCP
 #include "mcp_subscription_stream.h"
@@ -2863,27 +2862,6 @@ HttpServer::~HttpServer() {
     }
     mcp_subscriptions_.reset();
 #endif
-}
-
-/**
- * @brief Start.
- * @details Calls: THEMIS_WARN(), net::ip::make_address(), open(), protocol(), set_option(), net::socket_base::reuse_address(), bind(), listen().
- */
-void HttpServer::setScopedVectorWriterResolver(
-    ScopedVectorWriterResolver resolver) {
-    scoped_vector_writer_resolver_ = std::move(resolver);
-    if (vector_api_) {
-        vector_api_->setScopedVectorWriterContext(
-            scoped_vector_writer_resolver_,
-            policy_engine_.get(),
-            config_.entity_tenant_id);
-    }
-    if (rope_api_) {
-        rope_api_->setScopedVectorWriterContext(
-            scoped_vector_writer_resolver_,
-            policy_engine_.get(),
-            config_.entity_tenant_id);
-    }
 }
 
 void HttpServer::start() {

@@ -58,10 +58,12 @@ AgentSkillsHostRuntime::~AgentSkillsHostRuntime() {
 }
 
 void AgentSkillsHostRuntime::activateBaseOrchestratorLocked() {
-    if (stopped_ || !host_ || !mode_pack_ || base_orchestrator_) {
+    if (stopped_ || !host_ || !mode_pack_) {
         return;
     }
-    base_orchestrator_ = std::make_unique<AIOrchestrator>(*mode_pack_);
+    if (!base_orchestrator_) {
+        base_orchestrator_ = std::make_unique<AIOrchestrator>(*mode_pack_);
+    }
     diagnostics_.state = AgentSkillsHostRuntimeState::Ready;
     diagnostics_.last_error_code = 0;
     diagnostics_.last_error.clear();
@@ -93,9 +95,15 @@ void AgentSkillsHostRuntime::activateBaseOrchestratorLocked() {
             ErrorCode::ERR_UTIL_INVALID_ARGUMENT, error.what());
     }
     if (!base_orchestrator_) {
+        constexpr auto error =
+            "validated mode spec is not available";
+        diagnostics_ = unavailableDiagnostics(
+            std::move(diagnostics_),
+            static_cast<int>(ErrorCode::ERR_UTIL_INVALID_ARGUMENT),
+            error);
         return runtimeError<std::size_t>(
             ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
-            "validated mode spec is not available");
+            error);
     }
     return *refreshed;
 }
@@ -275,6 +283,20 @@ AgentSkillsHostRuntimeBootstrapResult bootstrapAgentSkillsHostRuntime(
 
     auto mode = loadModeSpecForServer(
         server_config, mode_spec_cli_override);
+    if (mode.loaded()) {
+        const auto agentic_count = std::count_if(
+            mode.pack.modes.begin(), mode.pack.modes.end(),
+            [](const ModeSpec& candidate) {
+                return candidate.mode_id == ModeId::Agentic;
+            });
+        if (agentic_count != 1) {
+            mode.status = ModeSpecBootstrapResult::Status::Failed;
+            mode.error = "Agent Skills requires exactly one Agentic mode; found " +
+                std::to_string(agentic_count);
+            mode.validation.ok = false;
+            mode.validation.errors.push_back(mode.error);
+        }
+    }
     result.diagnostics.mode_spec_status = mode.status;
     result.diagnostics.mode_spec_source = mode.source;
     result.diagnostics.mode_spec_path = mode.path;

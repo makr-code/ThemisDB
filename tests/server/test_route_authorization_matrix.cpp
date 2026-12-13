@@ -45,6 +45,12 @@ TEST(RouteAuthorizationRegistry, MaintenanceBoundaryDoesNotMatchLookalikes) {
     EXPECT_FALSE(isMaintenanceResource("/other/api/v1/maintenance"));
 }
 
+TEST(RouteAuthorizationRegistry, ModelArtifactPurgeUsesWriteScopeAtIngress) {
+    const auto* policy = findRouteAuthPolicy("ModelArtifactPurgePost");
+    ASSERT_NE(policy, nullptr);
+    EXPECT_EQ(policy->scope, "analytics:artifacts:write");
+}
+
 TEST(RouteAuthorizationRegistry, UpgradePathsAreExactAndFailClosed) {
     for (const auto& policy : kWebSocketAuthPolicies) {
         EXPECT_EQ(websocketAuthPolicy(policy.name), &policy);

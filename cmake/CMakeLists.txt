@@ -2392,7 +2392,6 @@ set(THEMIS_CORE_SOURCES
     ../src/server/entity_api_handler.cpp
     ../src/server/tenant_entity_operation_service.cpp
     ../src/server/excerpt_entity_repository.cpp
-    ../src/server/excerpt_entity_api_handler.cpp
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp
     ../src/server/chunked_response_writer.cpp
@@ -2975,13 +2974,10 @@ set(THEMIS_CORE_SOURCES
     ../src/sharding/locality_aware_router.cpp
     ../src/sharding/global_secondary_index.cpp
     ../src/sharding/raft_configuration.cpp
-    ../src/sharding/raft_membership.cpp
     ../src/sharding/raft_log.cpp
     ../src/sharding/raft_state.cpp
     ../src/sharding/raft_wal_integration.cpp
     ../src/sharding/raft_consensus.cpp
-    ../src/sharding/raft_storage_ownership.cpp
-    ../src/sharding/peer_admission_descriptor.cpp
     ../src/sharding/raft_db_state_machine.cpp
     ../src/sharding/recovery_set_activation_journal.cpp
     ../src/sharding/adapter_manifest_state_machine.cpp
@@ -3237,7 +3233,6 @@ set(THEMIS_CORE_SOURCES
     ../src/importers/mdm_metrics.cpp
     ../src/importers/postgres_importer_mdm.cpp
     ../src/importers/wikipedia_pipeline.cpp
-    ../src/importers/wikipedia_excerpt_adapter.cpp
     ../src/importers/wikipedia_dump_reader.cpp
     ../src/importers/wikipedia_xml_parser.cpp
     ../src/importers/wikipedia_transform.cpp
@@ -3614,7 +3609,6 @@ if(THEMIS_ENABLE_LLM)
     # LLM core components
     list(APPEND THEMIS_CORE_SOURCES
     ../src/llm/llm_interaction_store.cpp
-    ../src/llm/lora_framework/domain_follower.cpp
     ../src/llm/prompt_manager.cpp
     ../src/llm/block_table.cpp
     ../src/llm/paged_kv_cache.cpp
@@ -5302,7 +5296,6 @@ if(THEMIS_ENABLE_LLM)
         
         # LoRA Adapter Framework (Issue #319) - RE-ENABLED WITH FIXED APIs
         ../src/llm/lora_framework/lora_orchestrator.cpp       # LoRA CRUD orchestrator
-        ../src/llm/lora_framework/domain_follower.cpp          # Local owner-to-consumer reconciliation
         ../src/llm/lora_framework/peft_subprocess_backend.cpp # PEFT subprocess training backend
         ../src/llm/lora_framework/adapter_manifest_command.cpp # Strict Raft manifest command codec
         ../src/llm/lora_framework/adapter_blob_store.cpp       # File-backed local adapter CAS

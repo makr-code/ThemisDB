@@ -11,6 +11,46 @@ import tempfile
 import time
 
 
+def assert_lora_rpc_rejected(binary, base_config, root, host, port, environment):
+    cases = (
+        (
+            {"consumer_follow": {}},
+            "consumer_follow is unsupported",
+        ),
+        (
+            {"enabled": True},
+            "lora_manifest_rpc.enabled is unsupported",
+        ),
+    )
+    for index, (rpc_config, expected_message) in enumerate(cases):
+        config = json.loads(base_config.read_text(encoding="utf-8"))
+        config["sharding"] = {"lora_manifest_rpc": rpc_config}
+        config_path = root / f"lora-rpc-rejected-{index}.json"
+        config_path.write_text(json.dumps(config), encoding="utf-8")
+        result = subprocess.run(
+            [
+                os.path.abspath(binary),
+                "--db", str(root / f"lora-rpc-rejected-db-{index}"),
+                "--host", host,
+                "--port", str(port),
+                "--threads", "2",
+                "--config", str(config_path),
+                "--server-profile", "minimal",
+                "--allow-stub-hsm",
+                "--allow-degraded-build",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=30,
+            env=environment,
+        )
+        assert result.returncode != 0, (
+            "unsupported LoRA RPC configuration unexpectedly started")
+        assert expected_message in result.stdout, result.stdout[-12000:]
+
+
 def main():
     import argparse
 
@@ -205,6 +245,9 @@ modes:
                     except subprocess.TimeoutExpired:
                         child.kill()
                         child.wait(timeout=15)
+
+        assert_lora_rpc_rejected(
+            args.binary, config, root, host, port, environment)
 
     return 0
 
