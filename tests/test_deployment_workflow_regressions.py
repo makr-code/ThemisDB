@@ -68,8 +68,45 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("libboost-filesystem-dev", packages)
         self.assertIn("libcpp-httplib-dev", packages)
         self.assertIn("libcurl4-openssl-dev", packages)
+        self.assertIn("libmimalloc-dev", packages)
         self.assertIn("libpugixml-dev", packages)
         self.assertIn("libyaml-cpp-dev", packages)
+
+    @unittest.skipUnless(shutil.which("cmake"), "requires CMake")
+    def test_core_mimalloc_link_selects_available_target(self):
+        source = (ROOT / "cmake/CMakeLists.txt").read_text()
+        block = source.split("# v1.1.0: Link mimalloc (20-40% memory boost, drop-in replacement)", 1)[1]
+        block = block.split("# Phase 3: Link jemalloc", 1)[0]
+        for targets, expected in (
+            (("mimalloc-static", "mimalloc"), "mimalloc-static"),
+            (("mimalloc",), "mimalloc"),
+            ((), None),
+        ):
+            with self.subTest(targets=targets), tempfile.TemporaryDirectory() as temp:
+                directory = Path(temp)
+                (directory / "empty.c").write_text("int dummy;\n", encoding="utf-8")
+                (directory / "CMakeLists.txt").write_text(
+                    "cmake_minimum_required(VERSION 3.20)\n"
+                    "project(MimallocLink C)\n"
+                    "add_library(themis_core STATIC empty.c)\n"
+                    + "".join(f"add_library({target} INTERFACE IMPORTED)\n" for target in targets)
+                    + "set(THEMIS_ENABLE_MIMALLOC ON)\nset(mimalloc_FOUND TRUE)\n"
+                    + block
+                    + '\nget_target_property(linked themis_core LINK_LIBRARIES)\n'
+                    + (f'if(NOT linked STREQUAL "{expected}")\n'
+                       '  message(FATAL_ERROR "Unexpected allocator target: ${linked}")\n'
+                       "endif()\n" if expected else ""),
+                    encoding="utf-8",
+                )
+                result = subprocess.run(
+                    ["cmake", "-S", str(directory), "-B", str(directory / "build")],
+                    capture_output=True, text=True,
+                )
+                if expected:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn("no usable mimalloc target", result.stdout + result.stderr)
 
     @unittest.skipUnless(shutil.which("cmake"), "requires CMake")
     def test_zlib_release_library_populates_imported_link_interface(self):
