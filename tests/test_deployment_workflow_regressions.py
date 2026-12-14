@@ -77,12 +77,14 @@ class DeploymentWorkflowTests(unittest.TestCase):
         source = (ROOT / "cmake/CMakeLists.txt").read_text()
         block = source.split("# v1.1.0: Link mimalloc (20-40% memory boost, drop-in replacement)", 1)[1]
         block = block.split("# Phase 3: Link jemalloc", 1)[0]
-        for targets, expected in (
-            (("mimalloc-static", "mimalloc"), "mimalloc-static"),
-            (("mimalloc",), "mimalloc"),
-            ((), None),
+        for windows, targets, expected, error in (
+            (False, ("mimalloc-static", "mimalloc"), "mimalloc-static", None),
+            (False, ("mimalloc",), "mimalloc", None),
+            (False, (), None, "no usable mimalloc target"),
+            (True, ("mimalloc-static", "mimalloc"), "mimalloc", None),
+            (True, ("mimalloc-static",), None, "target 'mimalloc' is unavailable"),
         ):
-            with self.subTest(targets=targets), tempfile.TemporaryDirectory() as temp:
+            with self.subTest(windows=windows, targets=targets), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
                 (directory / "empty.c").write_text("int dummy;\n", encoding="utf-8")
                 (directory / "CMakeLists.txt").write_text(
@@ -91,6 +93,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     "add_library(themis_core STATIC empty.c)\n"
                     + "".join(f"add_library({target} INTERFACE IMPORTED)\n" for target in targets)
                     + "set(THEMIS_ENABLE_MIMALLOC ON)\nset(mimalloc_FOUND TRUE)\n"
+                    + f"set(WIN32 {'TRUE' if windows else 'FALSE'})\n"
                     + block
                     + '\nget_target_property(linked themis_core LINK_LIBRARIES)\n'
                     + (f'if(NOT linked STREQUAL "{expected}")\n'
@@ -106,7 +109,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 else:
                     self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertIn("no usable mimalloc target", result.stdout + result.stderr)
+                    self.assertIn(error, result.stdout + result.stderr)
 
     @unittest.skipUnless(shutil.which("cmake"), "requires CMake")
     def test_zlib_release_library_populates_imported_link_interface(self):
