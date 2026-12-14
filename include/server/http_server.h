@@ -349,6 +349,12 @@ public:
          *       construction; scan failure aborts server startup.
          */
         std::string agent_skills_root;
+        /**
+         * @brief Maximum instruction bytes accepted for one Agent Skill.
+         * @note The default 16 KiB bound applies to catalog loads and optional
+         *       read-only RAG guidance; larger packages fail closed at startup.
+         */
+        std::size_t agent_skills_max_instruction_bytes = 16 * 1024;
         
         Config() = default;
         Config(std::string h, uint16_t p, size_t threads = 0) 
