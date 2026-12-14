@@ -261,6 +261,9 @@ public:
         server_config.port = kPort;
         server_config.num_threads = 2;
         server_config.request_timeout_ms = request_timeout_ms;
+        if (rag_tenant_id.has_value()) {
+            server_config.entity_tenant_id = *rag_tenant_id;
+        }
         if (enable_agent_skills) {
             server_config.agent_skills_root =
                 (base_path_ / "agent_skills").string();
@@ -486,7 +489,7 @@ TEST(RagCollectionPolicyHttpTest, LoraTrainingFailsClosedThroughHttp) {
               http::status::service_unavailable);
 }
 
-TEST(RagCollectionPolicyHttpTest, RemovedLoraReceiveRouteIsNotFoundThroughHttp) {
+TEST(RagCollectionPolicyHttpTest, RemovedLoraReceiveRouteFailsClosedThroughHttp) {
     RagPolicyHttpFixture fixture;
     ASSERT_TRUE(fixture.start(std::nullopt));
     const std::string payload =
@@ -494,7 +497,9 @@ TEST(RagCollectionPolicyHttpTest, RemovedLoraReceiveRouteIsNotFoundThroughHttp) 
     for (const auto& target : {std::string{"/api/v1/lora/receive"},
                                std::string{"/api/v1/lora/receive?x=1"}}) {
         const auto response = postJsonRequest(payload, true, target);
-        EXPECT_EQ(response.result(), http::status::not_found) << response.body();
+        EXPECT_EQ(response.result(), http::status::forbidden) << response.body();
+        EXPECT_EQ(nlohmann::json::parse(response.body()).value("message", ""),
+                  "Unregistered route authorization policy");
     }
 }
 
@@ -566,7 +571,7 @@ TEST(RagCollectionPolicyHttpTest, AqlMaskedEntitiesRemainValidJson) {
     ASSERT_TRUE(std::filesystem::exists(schema_dir / "aql_request.json"));
     ScopedEnv schema_env("THEMIS_SCHEMA_DIR", schema_dir.string());
     RagPolicyHttpFixture fixture;
-    ASSERT_TRUE(fixture.start(std::nullopt));
+    ASSERT_TRUE(fixture.start(std::nullopt, false, "tenant-a"));
     ASSERT_TRUE(fixture.storeQueryMaskEvidence());
     const auto response = postJsonRequest(
         R"({"query":"FOR d IN masktest RETURN d","allow_full_scan":true})",
