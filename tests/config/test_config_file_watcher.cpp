@@ -189,10 +189,35 @@ TEST_F(ConfigFileWatcherTest, IgnoresNonConfigFiles) {
         << "Callback must NOT fire for non-yaml/json file changes";
 }
 
+TEST_F(ConfigFileWatcherTest, IgnoresUnrelatedChangesWithExistingConfig) {
+    writeFile(watch_dir_ / "app.yaml", "key: value");
+    auto notes = watch_dir_ / "notes.txt";
+    writeFile(notes, "original");
+    std::atomic<int> fire_count{0};
+    ConfigFileWatcher watcher(watch_dir_.string(),
+                               [&] { fire_count.fetch_add(1, std::memory_order_relaxed); },
+                               std::chrono::milliseconds(50));
+    ASSERT_TRUE(watcher.start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    // Cover both the initial file-watch scan and directory-entry filtering.
+    writeFile(notes, "modified");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_EQ(fire_count.load(), 0);
+    writeFile(watch_dir_ / "other.txt", "new");
+    std::filesystem::rename(notes, watch_dir_ / "renamed.txt");
+    std::filesystem::remove(watch_dir_ / "other.txt");
+    std::filesystem::create_directory(watch_dir_ / "empty");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+    watcher.stop();
+    EXPECT_EQ(fire_count.load(), 0)
+        << "Unrelated changes must be ignored even with an existing config";
+}
+
 TEST_F(ConfigFileWatcherTest, DetectsConfigFileRemoval) {
     auto config_file = watch_dir_ / "settings.json";
     writeFile(config_file, "{}");
-
     std::atomic<int> fire_count{0};
     ConfigFileWatcher watcher(watch_dir_.string(),
                                [&] { fire_count.fetch_add(1, std::memory_order_relaxed); },
@@ -210,11 +235,93 @@ TEST_F(ConfigFileWatcherTest, DetectsConfigFileRemoval) {
     EXPECT_GE(fire_count.load(), 1) << "Callback should fire after .json file removal";
 }
 
+TEST_F(ConfigFileWatcherTest, DetectsYmlCreationAndModificationAfterIgnoredEvents) {
+    std::atomic<int> fire_count{0};
+    ConfigFileWatcher watcher(watch_dir_.string(),
+                               [&] { fire_count.fetch_add(1, std::memory_order_relaxed); },
+                               std::chrono::milliseconds(50));
+    ASSERT_TRUE(watcher.start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    writeFile(watch_dir_ / "notes.txt", "ignored");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    EXPECT_EQ(fire_count.load(), 0);
+
+    auto config = watch_dir_ / "new.yml";
+    writeFile(config, "key: value");
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (fire_count.load() == 0 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    ASSERT_GE(fire_count.load(), 1);
+
+    // Let creation settle; the new file must also acquire its own vnode watch.
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    const int before = fire_count.load();
+    writeFile(config, "key: changed");
+    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (fire_count.load() == before && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+
+    watcher.stop();
+    EXPECT_GT(fire_count.load(), before);
+}
+
+TEST_F(ConfigFileWatcherTest, DetectsConfigDeletionAndReplacement) {
+    auto config = watch_dir_ / "app.yaml";
+    writeFile(config, "key: initial");
+    std::atomic<int> fire_count{0};
+    ConfigFileWatcher watcher(watch_dir_.string(),
+                               [&] { fire_count.fetch_add(1, std::memory_order_relaxed); },
+                               std::chrono::milliseconds(50));
+    ASSERT_TRUE(watcher.start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+    auto expect_change = [&](auto change) {
+        // Isolate each operation from pending events from the preceding one.
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        const int before = fire_count.load();
+        change();
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (fire_count.load() == before && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        EXPECT_GT(fire_count.load(), before);
+    };
+
+    expect_change([&] { std::filesystem::remove(config); });
+    expect_change([&] { writeFile(config, "key: recreated"); });
+    expect_change([&] { writeFile(config, "key: edited after recreation"); });
+#if defined(__APPLE__)
+    // inotify currently does not subscribe to IN_MOVED_FROM; this regression
+    // preserves kqueue's existing direct NOTE_RENAME notification.
+    expect_change([&] { std::filesystem::rename(config, watch_dir_ / "saved.txt"); });
+    expect_change([&] { writeFile(config, "key: recreated after rename"); });
+    expect_change([&] { writeFile(config, "key: edited after rename"); });
+#endif
+
+    auto replacement = watch_dir_ / "replacement.tmp";
+    writeFile(replacement, "key: replacement");
+    expect_change([&] { std::filesystem::rename(replacement, config); });
+    expect_change([&] { writeFile(config, "key: edited after replacement"); });
+#if defined(__APPLE__)
+    // A populated directory arriving/departing changes the effective config
+    // set, unlike the empty directory covered by the unrelated-change test.
+    auto incoming = watch_dir_;
+    incoming += "_incoming";
+    writeFile(incoming / "nested.yml", "key: nested");
+    expect_change([&] { std::filesystem::rename(incoming, watch_dir_ / "nested"); });
+    expect_change([&] { std::filesystem::rename(watch_dir_ / "nested", incoming); });
+    std::filesystem::remove_all(incoming);
+#endif
+    watcher.stop();
+}
+
 #if defined(__APPLE__)
 TEST_F(ConfigFileWatcherTest, DetectsRepeatedAtomicReplacementAndModification) {
     auto config_file = watch_dir_ / "settings.json";
     writeFile(config_file, "{}");
-
     std::atomic<int> fire_count{0};
     ConfigFileWatcher watcher(watch_dir_.string() + "/",
                                [&] { fire_count.fetch_add(1, std::memory_order_relaxed); },
@@ -223,7 +330,7 @@ TEST_F(ConfigFileWatcherTest, DetectsRepeatedAtomicReplacementAndModification) {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
     for (int i = 0; i < 6; ++i) {
-        int before = fire_count.load();
+        const int before = fire_count.load();
         if (i < 2) {
             auto temporary = watch_dir_ / "settings.tmp";
             writeFile(temporary, "{\"replacement\":" + std::to_string(i) + "}");

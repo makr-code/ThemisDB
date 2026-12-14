@@ -490,7 +490,7 @@ void ConfigFileWatcher::watchLoopInotify() {
  * @details Calls: count(), open(), c_str(), spdlog::debug(), strerror(), EV_SET(), kevent(), close().
  */
 void ConfigFileWatcher::watchLoopKqueue() {
-    // kqueue watches individual file descriptors. We open each .yaml/.json file
+    // kqueue watches individual file descriptors. We open each .yaml/.yml/.json file
     // and every directory under watch_path_ and register NOTE_WRITE/NOTE_RENAME/
     // NOTE_DELETE kevents.
     // Map watch-descriptor (fd) -> directory/file path for event tracking.
@@ -519,9 +519,19 @@ void ConfigFileWatcher::watchLoopKqueue() {
         fd_to_path[fd] = path;
         path_to_fd[path] = fd;
         registered_paths.insert(path);
+        std::error_code ec;
+        if (std::filesystem::is_directory(path, ec)) {
+            auto &config_files = directory_config_files[path];
+            for (std::filesystem::directory_iterator it(path, ec), end;
+                 !ec && it != end; it.increment(ec)) {
+                if (it->is_regular_file(ec) && isWatchedExtension(it->path().string())) {
+                    config_files.insert(it->path().string());
+                }
+            }
+        }
     };
 
-    // Register the watch root and all files/dirs under it
+    // Register the watch root, subdirectories, and config files only.
     auto root = std::filesystem::path(watch_path_).lexically_normal();
     if (root.filename().empty() && root.has_relative_path())
         root = root.parent_path();
@@ -530,10 +540,11 @@ void ConfigFileWatcher::watchLoopKqueue() {
     try {
         for (auto &entry : std::filesystem::recursive_directory_iterator(
                  root, std::filesystem::directory_options::skip_permission_denied)) {
-            register_path(entry.path().string());
             if (entry.is_directory()) {
+                register_path(entry.path().string());
                 directory_config_files[entry.path().string()];
             } else if (entry.is_regular_file() && isWatchedExtension(entry.path().string())) {
+                register_path(entry.path().string());
                 directory_config_files[entry.path().parent_path().string()].insert(entry.path().string());
             }
         }
@@ -550,7 +561,7 @@ void ConfigFileWatcher::watchLoopKqueue() {
 
     constexpr int kMaxEvents = 16;
     struct kevent events[kMaxEvents];
-    std::vector<int> retired_fds;
+    std::set<int> retired_fds;
 
     while (running_.load(std::memory_order_acquire)) {
         // Calculate timeout
@@ -601,6 +612,7 @@ void ConfigFileWatcher::watchLoopKqueue() {
             continue;
         }
 
+        std::set<int> invalidated_fds;
         for (int i = 0; i < n; ++i) {
             // Stop pipe triggered
             if (static_cast<int>(events[i].ident) == pipe_read_fd_) {
@@ -612,7 +624,13 @@ void ConfigFileWatcher::watchLoopKqueue() {
                 continue;
 
             const std::string &path = it->second;
-            bool is_dir             = std::filesystem::is_directory(path);
+            bool is_dir             = directory_config_files.count(path) != 0;
+            if (events[i].fflags & (NOTE_DELETE | NOTE_RENAME)) {
+                invalidated_fds.insert(it->first);
+                if (is_dir && !directory_config_files[path].empty()) {
+                    scheduleCallback();
+                }
+            }
 
             if (is_dir) {
                 // Re-scan directory for new files/sub-dirs not yet registered
@@ -628,8 +646,9 @@ void ConfigFileWatcher::watchLoopKqueue() {
                                 if (::fstat(fd_it->second, &old_stat) == 0 &&
                                     ::stat(entry_path.c_str(), &new_stat) == 0 &&
                                     (old_stat.st_dev != new_stat.st_dev || old_stat.st_ino != new_stat.st_ino)) {
-                                    retired_fds.push_back(fd_it->second);
-                                    fd_to_path.erase(fd_it->second);
+                                    const int old_fd = fd_it->second;
+                                    retired_fds.insert(old_fd);
+                                    fd_to_path.erase(old_fd);
                                     path_to_fd.erase(fd_it);
                                     registered_paths.erase(entry_path);
                                     scheduleCallback();
@@ -641,13 +660,21 @@ void ConfigFileWatcher::watchLoopKqueue() {
                         if (entry.is_regular_file() && isWatchedExtension(entry_path)) {
                             register_path(entry_path);
                         } else if (entry.is_directory()) {
+                            const bool is_new = registered_paths.count(entry_path) == 0;
                             register_path(entry_path);
+                            if (is_new && directory_config_files.count(entry_path) &&
+                                !directory_config_files[entry_path].empty()) {
+                                scheduleCallback();
+                            }
+                            if (!is_new)
+                                continue;
                             try {
                                 for (auto &child : std::filesystem::recursive_directory_iterator(
                                          entry.path(), std::filesystem::directory_options::skip_permission_denied)) {
                                     const std::string child_path = child.path().string();
                                     if (child.is_directory()) {
                                         register_path(child_path);
+                                        directory_config_files[child_path];
                                     } else if (child.is_regular_file() && isWatchedExtension(child_path)) {
                                         register_path(child_path);
                                         directory_config_files[child.path().parent_path().string()].insert(child_path);
@@ -674,10 +701,32 @@ void ConfigFileWatcher::watchLoopKqueue() {
                 scheduleCallback();
             }
         }
+        // A vnode watch follows the old inode after rename/unlink. Retire it
+        // and allow the same path to be watched again after recreation or an
+        // atomic replacement. Close only after consuming the batch to prevent
+        // fd reuse from attributing an old event to a newly registered path.
+        std::vector<std::string> invalidated_paths;
+        for (int fd : invalidated_fds) {
+            const auto it = fd_to_path.find(fd);
+            if (it == fd_to_path.end()) continue;
+            const std::string path = it->second;
+            invalidated_paths.push_back(path);
+            registered_paths.erase(path);
+            path_to_fd.erase(path);
+            directory_config_files.erase(path);
+            fd_to_path.erase(fd);
+            retired_fds.insert(fd);
+        }
         for (int fd : retired_fds) {
             ::close(fd);
         }
         retired_fds.clear();
+        for (const auto &path : invalidated_paths) {
+            std::error_code ec;
+            if (std::filesystem::exists(path, ec)) {
+                register_path(path);
+            }
+        }
     }
 done:
     for (int fd : retired_fds) {
