@@ -121,6 +121,62 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn('"$PYTHON" tools/ci/summarize_ctest_evidence.py', summary_step["run"])
 
+    @unittest.skipUnless(os.name == "posix" and shutil.which("timeout"), "requires POSIX timeout")
+    def test_linux_ctest_build_falls_back_when_github_sccache_is_unavailable(self) -> None:
+        gate = load_workflow("reusable-mainline-validation-gates.yml")["jobs"]["linux-ctest"]["with"]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache = root / "sccache"
+            cache.write_text(
+                '#!/bin/sh\n'
+                'echo "$1" >> "$CALLS"\n'
+                '[ "$1" != "--show-stats" ] || [ "$CACHE_HEALTHY" = true ]\n',
+                encoding="utf-8",
+            )
+            cache.chmod(0o755)
+            cmake = root / "cmake"
+            cmake.write_text(
+                '#!/bin/sh\n'
+                'echo "$*:$SCCACHE_GHA_ENABLED" >> "$CALLS"\n'
+                'exit "$BUILD_STATUS"\n',
+                encoding="utf-8",
+            )
+            cmake.chmod(0o755)
+            for enabled, healthy, build_status in (
+                (True, True, 0), (True, False, 0), (True, False, 7), (False, False, 0)
+            ):
+                with self.subTest(enabled=enabled, healthy=healthy, build_status=build_status):
+                    calls = root / "calls"
+                    github_env = root / "github-env"
+                    calls.write_text("")
+                    github_env.write_text("")
+                    env = {
+                        **os.environ,
+                        "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                        "SCCACHE_PATH": str(cache),
+                        "SCCACHE_GHA_ENABLED": str(enabled).lower(),
+                        "GITHUB_ENV": str(github_env),
+                        "CALLS": str(calls),
+                        "CACHE_HEALTHY": str(healthy).lower(),
+                        "BUILD_STATUS": str(build_status),
+                    }
+                    result = subprocess.run(
+                        ["bash", "-c", gate["build_command"]],
+                        cwd=root, env=env, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, build_status, result.stderr)
+                    expected = ["--show-stats"] if enabled else []
+                    if enabled and not healthy:
+                        expected.append("--stop-server")
+                    expected.append(
+                        f"--build build-mainline-ctest --parallel 16:{str(enabled and healthy).lower()}"
+                    )
+                    self.assertEqual(calls.read_text().splitlines(), expected)
+                    self.assertEqual(
+                        github_env.read_text(),
+                        "SCCACHE_GHA_ENABLED=false\n" if enabled and not healthy else "",
+                    )
+
     @unittest.skipUnless(
         os.name == "posix" and all(shutil.which(tool) for tool in ("bash", "cmake", "ninja", "cc", "ctest")),
         "requires bash, CMake, Ninja, a C compiler and CTest",
@@ -152,6 +208,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             )
             env = os.environ.copy()
             env["GITHUB_WORKSPACE"] = str(root)
+            env["SCCACHE_GHA_ENABLED"] = "false"
 
             def run(command: str) -> subprocess.CompletedProcess:
                 return subprocess.run(
