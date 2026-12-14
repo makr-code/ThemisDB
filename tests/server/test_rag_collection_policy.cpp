@@ -989,6 +989,13 @@ TEST(RagCollectionPolicyHttpTest,
                 "effect": "allow"
             },
             {
+                "id": "skill-list",
+                "subjects": ["rag_reader"],
+                "actions": ["llm.skill.list"],
+                "resources": ["/api/v1/llm/skills"],
+                "effect": "allow"
+            },
+            {
                 "id": "collection-read",
                 "subjects": ["rag_reader"],
                 "actions": ["data.read"],
