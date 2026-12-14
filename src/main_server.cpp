@@ -2382,6 +2382,16 @@ int main(int argc, char* argv[]) {
         server_config.aql_full_scan_entry_limit = aql_full_scan_entry_limit;
         server_config.aql_max_rows = aql_max_rows;
         server_config.aql_max_memory_bytes = aql_max_memory_bytes;
+        if (const char* skills_root = std::getenv("THEMIS_AGENT_SKILLS_ROOT")) {
+#if THEMIS_ENABLE_LLM
+            server_config.agent_skills_root = skills_root;
+#else
+            if (*skills_root != '\0') {
+                throw std::runtime_error(
+                    "THEMIS_AGENT_SKILLS_ROOT requires LLM support");
+            }
+#endif
+        }
         THEMIS_INFO("AQL fallback full-scan entry limit: {} (0 = unlimited)",
                     server_config.aql_full_scan_entry_limit);
         THEMIS_INFO("AQL max rows: {} (0 = unlimited)",

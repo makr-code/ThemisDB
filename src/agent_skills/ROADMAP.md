@@ -397,15 +397,24 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   `POST /api/v1/llm/aql/rag`); the owning module is `server`, while an
   individual maintainer is not recorded. This approval authorizes
   implementation against that seam; it does not mean activation is complete.
-  The current checkout has no production `SkillRegistry`/`AIOrchestrator`
-  attachment, and MCP network handler dispatch remains disabled pending
-  resource authorization. Still required: configure and protect the registry
-  root; define refresh/shutdown lifecycle and mode/tool policy; preserve
-  authenticated principal/tenant and selected package identity; and add a
-  host-level test proving that `load_skill` neither executes nor publishes an
-  operation and every later action is separately admitted. Keep Excerpt data
-  and operations unavailable until their admission, rights and ingress gates
-  pass.
+  The first host slice now lets `HttpServer` own a read-only `SkillRegistry`
+  when the operator supplies absolute `THEMIS_AGENT_SKILLS_ROOT`; startup
+  scans once and aborts if the configured root is invalid. Authenticated
+  `GET /api/v1/llm/skills` and `POST /api/v1/llm/skills/load` use explicit
+  `llm.skill.list` and exact-name `llm.skill.read` policy checks. Load requires
+  the listed manifest SHA-256, returns instructions marked `untrusted`, and
+  does not invoke tools, retrieval, scripts, or publication. HTTP tests cover
+  the exact revision, denied resource policy, and unconfigured catalog.
+  This closes only the read-only catalog attachment seam: test execution and
+  supported-platform qualification remain to be recorded. Root ACL/ownership
+  is an operator responsibility, and refresh occurs only after restart.
+  Still required for host activation: operational root protection and
+  lifecycle qualification, auditable principal/tenant-to-operation binding,
+  and a host flow that authorizes each later operation independently. The
+  endpoint does not attach skill content to either RAG path, register tool
+  handlers, or bridge to Excerpt; MCP network handler dispatch also remains
+  disabled pending resource authorization. Keep Excerpt data and operations
+  unavailable until their admission, rights and ingress gates pass.
 
 ## Known Issues & Limitations
 

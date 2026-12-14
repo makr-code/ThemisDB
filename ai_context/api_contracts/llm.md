@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -107,6 +107,18 @@ use these distinct codes: `ERR_LLM_SKILL_NOT_FOUND`,
 `ERR_LLM_SKILL_IO_FAILED`, `ERR_LLM_SKILL_REGISTRY_NOT_INITIALIZED`, and
 `ERR_LLM_SKILL_INVALID_CONTENT`. Discovery entry or aggregate manifest-byte
 budget exhaustion uses `ERR_LLM_SKILL_SCAN_LIMIT`.
+
+The production HTTP host has a separate, opt-in read-only catalog surface:
+`THEMIS_AGENT_SKILLS_ROOT` supplies an absolute operator-owned root, which
+`HttpServer` scans during construction and fails closed if configured scanning
+fails. `GET /api/v1/llm/skills` lists metadata; `POST /api/v1/llm/skills/load`
+accepts a selected name and exact manifest digest.
+Both require the general `llm` access gate and explicit `llm.skill.list` or
+`llm.skill.read` policy on the catalog or exact skill resource. The authenticated
+principal and optional tenant are sourced from authorization, never from
+request data. The load response marks instructions as untrusted and performs
+no tool dispatch, retrieval, script execution or publication. It does not
+connect the registry to either RAG path; see the [server API contract](../../src/server/API.md).
 
 ### Host-side skill permission attenuation
 

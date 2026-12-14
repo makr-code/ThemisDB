@@ -27,6 +27,8 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
+#include <filesystem>
+#include <stdexcept>
 #include <spdlog/spdlog.h>
 
 // Windows macros undefine - MUST be before any includes
@@ -180,6 +182,7 @@ static inline void portable_gmtime_r_impl(const time_t* t, std::tm* out) {
 #include "server/ranger_adapter.h"
 #include "server/pii_api_handler.h"
 #if THEMIS_ENABLE_LLM
+#include "agent_skills/skill_registry.h"
 #include "aql/llm_aql_handler.h"
 #include "server/lora_api_handler.h"
 #include "llm/lora_framework/lora_orchestrator.h"
@@ -577,6 +580,31 @@ HttpServer::HttpServer(
 {
     THEMIS_INFO("HTTP Server created with {} threads on {}:{}", 
         config_.num_threads, config_.host, config_.port);
+
+#if THEMIS_ENABLE_LLM
+    if (!config_.agent_skills_root.empty()) {
+        auto skills_root = std::filesystem::path(config_.agent_skills_root);
+        if (!skills_root.is_absolute()) {
+            throw std::invalid_argument(
+                "THEMIS_AGENT_SKILLS_ROOT must be an absolute path");
+        }
+
+        themis::llm::SkillRegistryOptions options;
+        options.roots.push_back(std::move(skills_root));
+        auto registry =
+            std::make_shared<themis::llm::SkillRegistry>(std::move(options));
+        const auto refresh_result = registry->refresh();
+        if (!refresh_result) {
+            THEMIS_ERROR(
+                "Agent Skills registry startup scan failed; refusing server startup");
+            throw std::runtime_error(
+                "Agent Skills registry startup scan failed");
+        }
+        agent_skills_registry_ = std::move(registry);
+        THEMIS_INFO("Agent Skills catalog initialized with {} packages",
+                    *refresh_result);
+    }
+#endif
 
     // Initialize hot-reloadable atomic shadows from initial config values.
     // These are the only config fields written concurrently by POST /config
@@ -6045,6 +6073,144 @@ http::response<http::string_body> HttpServer::handleTensorIndexRequest(
     return response;
 }
 
+#if THEMIS_ENABLE_LLM
+std::optional<http::response<http::string_body>>
+HttpServer::handleAgentSkillsRequest(
+    const http::request<http::string_body>& req,
+    std::string_view path_only,
+    http::verb method) {
+    constexpr std::string_view list_path = "/api/v1/llm/skills";
+    constexpr std::string_view load_path = "/api/v1/llm/skills/load";
+    const bool list_route = path_only == list_path;
+    const bool load_route = path_only == load_path;
+    if (!list_route && !load_route) {
+        return std::nullopt;
+    }
+
+    const auto respond = [this, &req](http::status status, const json& body) {
+        auto response = makeResponse(status, body.dump(), req);
+        applyGovernanceHeaders(req, response);
+        return response;
+    };
+    const auto respond_error = [this, &req](
+                                   http::status status,
+                                   std::string_view message) {
+        auto response = makeErrorResponse(status, std::string(message), req);
+        applyGovernanceHeaders(req, response);
+        return response;
+    };
+
+    const auto expected_method = list_route ? http::verb::get : http::verb::post;
+    if (method != expected_method) {
+        return respond_error(http::status::method_not_allowed,
+                             "Method not allowed for Agent Skills endpoint");
+    }
+
+    std::string skill_name;
+    std::string selected_revision;
+    if (load_route) {
+        if (req.body().size() > 8192) {
+            return respond_error(http::status::payload_too_large,
+                                 "Agent Skills request is too large");
+        }
+        const auto payload = json::parse(req.body(), nullptr, false);
+        if (!payload.is_object() || payload.size() != 2 ||
+            !payload.contains("name") || !payload["name"].is_string() ||
+            !payload.contains("revision_sha256") ||
+            !payload["revision_sha256"].is_string()) {
+            return respond_error(
+                http::status::bad_request,
+                "Expected only string fields name and revision_sha256");
+        }
+        skill_name = payload["name"].get<std::string>();
+        selected_revision = payload["revision_sha256"].get<std::string>();
+        const auto valid_name = [](std::string_view name) {
+            return !name.empty() && name.size() <= 64 &&
+                   ((name.front() >= 'a' && name.front() <= 'z') ||
+                    (name.front() >= '0' && name.front() <= '9')) &&
+                   ((name.back() >= 'a' && name.back() <= 'z') ||
+                    (name.back() >= '0' && name.back() <= '9')) &&
+                   std::all_of(name.begin(), name.end(), [](unsigned char ch) {
+                       return (ch >= 'a' && ch <= 'z') ||
+                              (ch >= '0' && ch <= '9') || ch == '-';
+                   });
+        };
+        const auto valid_revision = [](std::string_view revision) {
+            return revision.size() == 64 &&
+                   std::all_of(revision.begin(), revision.end(),
+                               [](unsigned char ch) {
+                                   return (ch >= '0' && ch <= '9') ||
+                                          (ch >= 'a' && ch <= 'f');
+                               });
+        };
+        if (!valid_name(skill_name) ||
+            !valid_revision(selected_revision)) {
+            return respond_error(http::status::bad_request,
+                                 "Invalid skill name or manifest revision");
+        }
+    }
+
+    AuthContext identity;
+    const std::string resource = list_route
+        ? std::string(list_path)
+        : std::string(load_path) + "/" + skill_name;
+    const auto action = list_route ? "llm.skill.list" : "llm.skill.read";
+    if (auto access_error = requireAccess(
+            req, "llm", action, resource, true, &identity)) {
+        return *access_error;
+    }
+    if (identity.user_id.empty()) {
+        return respond_error(http::status::forbidden,
+                             "A verified principal is required");
+    }
+    if (!agent_skills_registry_) {
+        return respond_error(http::status::service_unavailable,
+                             "Agent Skills catalog is not configured");
+    }
+
+    if (list_route) {
+        const auto result = agent_skills_registry_->list();
+        if (!result) {
+            return respond_error(http::status::service_unavailable,
+                                 "Agent Skills catalog is unavailable");
+        }
+        json skills = json::array();
+        for (const auto& descriptor : *result) {
+            skills.push_back({
+                {"name", descriptor.name},
+                {"description", descriptor.description},
+                {"revision_sha256", descriptor.revision_sha256}
+            });
+        }
+        return respond(http::status::ok, json{{"skills", std::move(skills)}});
+    }
+
+    const auto result =
+        agent_skills_registry_->load(skill_name, selected_revision);
+    if (!result) {
+        const auto code = result.error().code();
+        if (code == themis::errors::ErrorCode::ERR_LLM_SKILL_NOT_FOUND) {
+            return respond_error(http::status::not_found,
+                                 "Selected Agent Skill was not found");
+        }
+        if (code == themis::errors::ErrorCode::ERR_LLM_SKILL_IO_FAILED ||
+            code == themis::errors::ErrorCode::ERR_LLM_SKILL_REGISTRY_NOT_INITIALIZED) {
+            return respond_error(http::status::service_unavailable,
+                                 "Selected Agent Skill is unavailable");
+        }
+        return respond_error(http::status::conflict,
+                             "Selected Agent Skill revision is unavailable");
+    }
+    return respond(http::status::ok, json{
+        {"name", result->descriptor.name},
+        {"description", result->descriptor.description},
+        {"revision_sha256", result->descriptor.revision_sha256},
+        {"instructions", result->instructions},
+        {"trust_level", "untrusted"}
+    });
+}
+#endif
+
 /**
  * @brief Route Request.
  * @param[in] req Input parameter.
@@ -6505,6 +6671,15 @@ http::response<http::string_body> HttpServer::routeRequest(
             // HS-4: LLM routes require auth — check before any payload parsing or dispatch.
             if (auto auth_err = requireAccess(req, "llm", "llm", llm_path)) {
                 return *auth_err;
+            }
+            if (auto skills_response =
+                    handleAgentSkillsRequest(req, path_only, method)) {
+                auto response = std::move(*skills_response);
+                const auto end = std::chrono::steady_clock::now();
+                recordLatency(std::chrono::duration_cast<std::chrono::microseconds>(
+                    end - start));
+                span.setStatus(response.result_int() < 400);
+                return response;
             }
             try {
                 auto& plugin_mgr = themis::llm::LLMPluginManager::instance();
@@ -17776,6 +17951,10 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
     endpoints.push_back({"POST", "/query/aql",                "AQL query"});
     endpoints.push_back({"POST", "/api/aql",                  "AQL query (compat)"});
     endpoints.push_back({"POST", "/api/v1/llm/aql/rag",       "Authenticated AQL-backed RAG"});
+#if THEMIS_ENABLE_LLM
+    endpoints.push_back({"GET",  "/api/v1/llm/skills",        "List authorized Agent Skills metadata"});
+    endpoints.push_back({"POST", "/api/v1/llm/skills/load",  "Load one exact Agent Skill revision as untrusted text"});
+#endif
     endpoints.push_back({"GET",  "/v2/query/stream",          "SSE streaming AQL results"});
 
     // Index Management

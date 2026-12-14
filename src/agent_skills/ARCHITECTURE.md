@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -65,9 +65,10 @@ derived wiki. This is a source review, not runtime or performance evidence.
   `registry_AgentSkillsFocusedTests` (120-second timeout). Root
   [test discovery](../../tests/CMakeLists.txt) lines 286–310 discovers module
   folders; the LLM fixture separately registers `LlmSkillRegistryFocusedTests`
-  at lines 15068–15074. Scoped searches of `src/`, `include/`, and `examples/`
-  found no production registry construction or `registerSkillTools()` call:
-  the inspected activation callers are tests, not a serving host.
+  at lines 15068–15074.   scoped searches of `src/`, `include/`, and `examples/` found no production
+  `registerSkillTools()` call. `HttpServer` now constructs the read-only
+  registry when an operator configures its root; the optional ToolRegistry
+  adapter remains unregistered in production.
 - The [module benchmark](../../benchmarks/agent_skills/bench_agent_skills_registry.cpp)
   creates 1,000 packages outside the measured window and runs 20
   single-iteration repetitions for refresh, list and one explicit load. It
@@ -191,6 +192,32 @@ authority. [Adapter fixtures](../../tests/llm/test_skill_registry.cpp) lines
 744–845 cover mode gates, errors and a preexisting-name conflict, not a
 production end-to-end handoff.
 
+### 4. HttpServer read-only catalog surface
+
+When `THEMIS_AGENT_SKILLS_ROOT` is configured, `main_server` passes the absolute
+operator-managed root to `HttpServer::Config`. The server constructs and
+refreshes one owned `SkillRegistry` during startup; invalid or failed scans
+abort construction. An unset root leaves the catalog endpoints unavailable.
+The server does not refresh the snapshot until restart.
+
+The authenticated LLM ingress exposes `GET /api/v1/llm/skills` for metadata and
+`POST /api/v1/llm/skills/load` for a selected name plus exact manifest SHA-256.
+Both require the general `llm` access gate and an explicit policy action:
+`llm.skill.list` on the catalog path or `llm.skill.read` on the exact selected
+skill path. Authorization uses the verified principal and optional tenant
+returned by the host; payload fields never select identity. Responses omit
+filesystem paths. Load returns instructions as untrusted text and calls only
+the registry; it does not dispatch a tool, invoke an LLM, execute a script,
+retrieve data, or publish a result. A changed or stale manifest fails without
+returning instructions.
+
+This is a catalog read boundary, not the planned Skill-to-RAG/tool workflow.
+The root remains an operator-trusted admission source; signature verification,
+immutable multi-file revisions, runtime refresh/revocation, operation-level
+delegation, Excerpt evidence, federation, and production platform qualification
+remain open. See the [server API contract](../server/API.md) and
+[SKILL-HOST-01](ROADMAP.md#priority-action-packets).
+
 ## Data, failure and trust boundaries
 
 Each configured root contains package directories with a `SKILL.md` manifest.
@@ -286,10 +313,11 @@ pin resources across calls or implement an atomic multi-file package revision.
 Preserve flat composition: host -> typed `SkillRegistry`, optionally host ->
 existing `ToolRegistry` adapter. Keep parser/path helpers internal and policy
 decisions host-owned; do not introduce a universal provider/result/facade,
-service locator or another delegation mechanism. Revision identity, atomic
-filesystem strategy, remaining concurrency/performance bounds and host
-activation remain decisions with acceptance work in
-[SKILL-FUNC-01–04](ROADMAP.md#priority-action-packets).
+service locator or another delegation mechanism. The optional HTTP catalog
+slice is source-wired, but revision identity, atomic filesystem strategy,
+remaining concurrency/performance bounds and the complete host-to-operation
+flow remain open under
+[SKILL-FUNC-01–04 and SKILL-HOST-01](ROADMAP.md#priority-action-packets).
 
 This new module directory currently contains three Markdown documents,
 `CMakeLists.txt` and one implementation source. There are no module-local
