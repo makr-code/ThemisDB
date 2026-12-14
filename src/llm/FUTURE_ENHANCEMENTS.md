@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-02-21"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -253,6 +253,90 @@ reference an admitted skill revision, but neither module directly depends on
 the other. The C++ namespace remains `themis::llm`, while registry and adapter
 headers have moved; revision identity, integration evidence and release
 qualification remain open.
+
+### Read-only Skill-to-RAG host slice (implemented; qualification open)
+
+#### Scope
+
+The authenticated `HttpServer` RAG route may attach one explicitly selected
+Agent Skill as untrusted guidance. This is a retrieval-and-generation flow,
+not tool execution, delegation, Excerpt access, federation, or a release
+qualification claim.
+
+#### Design Constraints
+
+- Require the existing `llm` route gate and `llm.skill.read` on the exact skill
+  resource, plus `data.read` on the exact RAG collection. Non-admin
+  authorization results must identify the same non-empty verified principal
+  and tenant; request fields never select identity.
+- Require the exact `SKILL.md` manifest SHA-256. Never resolve a mutable
+  “latest” revision. Do not retain selection or authorization as a capability
+  for later requests.
+- Allow one selected skill per request and cap its instruction body at 16 KiB
+  by default (`agent_skills_max_instruction_bytes`). Existing RAG context,
+  model-token and 1 MiB conservative input-byte limits also apply.
+- Treat retrieved evidence and skill text as untrusted reference data. Do not
+  allow either to select or authorize tools, scripts, writes, or publication.
+- Recheck authorization on every new request. Revocation applies to later
+  requests after the active policy engine accepts the update; an admitted
+  in-flight request may complete. Static policy-file changes require the host's
+  supported reload or restart. Changed/removed package content fails its next
+  pinned load; new packages require restart to enter the snapshot.
+- Selection is scoped to the current request and is discarded when handling
+  ends; no caller-selected TTL or persistent grant is created. The existing
+  retrieval deadline is cooperative and does not cancel synchronous inference,
+  so it is not a hard end-to-end expiry guarantee.
+
+#### Required Interfaces
+
+- Optional paired request fields `skill_name` and `skill_revision_sha256` on
+  `POST /api/v1/llm/rag`; malformed, partial, or invalid pins fail before
+  retrieval or inference.
+- Response provenance limited to the selected skill name and manifest digest;
+  never return instruction content from the RAG route.
+- No new public delegation or tool-execution interface in this slice.
+
+#### Implementation Notes
+
+- Keep the existing no-skill RAG behavior unchanged.
+- Load the pinned skill only after collection authorization and exact skill
+  authorization; ensure both access decisions share identity and tenant.
+- Mark skill guidance as untrusted context and state that this endpoint cannot
+  authorize or perform tools, scripts, or mutations.
+- Do not describe the route as constrained by `SkillDelegationContext`; that
+  primitive is not used here.
+
+#### Test Strategy
+
+- Exercise a successful authorized pinned handoff through the registered HTTP
+  route, including collection isolation, response provenance and absence of
+  tool dispatch.
+- Verify denied skill policy, absent catalog, incomplete/invalid pins and
+  changed package revisions fail before embedding or inference.
+- Verify ordinary no-skill RAG remains unchanged. Record the exact focused
+  target, configured build, platform and CTest result; source registration is
+  not execution evidence.
+- Qualify policy reload/revocation timing, request shutdown, and supported
+  platform behavior before describing this as production-ready.
+
+#### Performance Targets
+
+- Keep the selected instruction cap at 16 KiB by default and the request to one
+  skill. Existing context-window, response-token and 1 MiB conservative input
+  limits remain authoritative.
+- Establish latency and resource measurements for the complete HTTP handoff
+  before setting a separate performance target; do not infer one from registry
+  microbenchmarks.
+
+#### Security / Reliability
+
+- The route grants no execution authority. Tool, script, database mutation,
+  Excerpt, and publication paths remain unavailable regardless of skill text.
+- Authorization is request-scoped and repeated for each request. Do not claim
+  immediate cancellation of in-flight inference or automatic static-policy
+  reload.
+- Keep operator control of the catalog root and fail closed on invalid roots,
+  unavailable files, stale pins, denied grants, or identity/tenant mismatch.
 
 ### Design Constraints
 

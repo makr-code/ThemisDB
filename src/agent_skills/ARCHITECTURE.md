@@ -65,10 +65,11 @@ derived wiki. This is a source review, not runtime or performance evidence.
   `registry_AgentSkillsFocusedTests` (120-second timeout). Root
   [test discovery](../../tests/CMakeLists.txt) lines 286–310 discovers module
   folders; the LLM fixture separately registers `LlmSkillRegistryFocusedTests`
-  at lines 15068–15074.   scoped searches of `src/`, `include/`, and `examples/` found no production
-  `registerSkillTools()` call. `HttpServer` now constructs the read-only
-  registry when an operator configures its root; the optional ToolRegistry
-  adapter remains unregistered in production.
+  at lines 15068–15074.     scoped searches of `src/`, `include/`, and `examples/` found no production
+  `registerSkillTools()` call. `HttpServer` constructs the registry when an
+  operator configures its root. The optional ToolRegistry adapter remains
+  unregistered; the separate HTTP RAG route accepts one explicitly pinned
+  skill as read-only context.
 - The [module benchmark](../../benchmarks/agent_skills/bench_agent_skills_registry.cpp)
   creates 1,000 packages outside the measured window and runs 20
   single-iteration repetitions for refresh, list and one explicit load. It
@@ -90,6 +91,11 @@ flowchart LR
     Host --> Load[load/readResource]
     Snapshot --> Load
     Load --> Native[Validated native handle]
+    Client -->|pinned skill + collection| RAG[HttpServer RAG]
+    RAG -->|llm.skill.read + data.read| Policy[PolicyEngine]
+    Policy -->|same principal and tenant| Load
+    Load -->|untrusted instructions| RAG
+    RAG -->|retrieval + generation only| Model[LLM plugin]
 ```
 
 **Kurzinterpretation:** Discovery erzeugt ausschließlich einen atomisch publizierten
@@ -202,20 +208,34 @@ The server does not refresh the snapshot until restart.
 
 The authenticated LLM ingress exposes `GET /api/v1/llm/skills` for metadata and
 `POST /api/v1/llm/skills/load` for a selected name plus exact manifest SHA-256.
-Both require the general `llm` access gate and an explicit policy action:
+Both require the general `llm` access gate and a policy action:
 `llm.skill.list` on the catalog path or `llm.skill.read` on the exact selected
-skill path. Authorization uses the verified principal and optional tenant
-returned by the host; payload fields never select identity. Responses omit
-filesystem paths. Load returns instructions as untrusted text and calls only
-the registry; it does not dispatch a tool, invoke an LLM, execute a script,
-retrieve data, or publish a result. A changed or stale manifest fails without
-returning instructions.
+skill path. Authorization uses the verified principal and optional tenant;
+payload fields never select identity. Responses omit filesystem paths. Load
+returns instructions as untrusted text and calls only the registry.
 
-This is a catalog read boundary, not the planned Skill-to-RAG/tool workflow.
-The root remains an operator-trusted admission source; signature verification,
-immutable multi-file revisions, runtime refresh/revocation, operation-level
-delegation, Excerpt evidence, federation, and production platform qualification
-remain open. See the [server API contract](../server/API.md) and
+`POST /api/v1/llm/rag` can additionally take one `skill_name` and its exact
+`skill_revision_sha256`. The route checks `data.read` for the requested
+collection and `llm.skill.read` for the selected package, then requires the
+same non-empty verified principal and tenant from both decisions before loading
+the skill or embedding the query. A selected skill is capped at 16 KiB by
+default and is added to the existing bounded RAG context as untrusted data.
+Response provenance contains only the name and pinned digest. The flow creates
+no reusable capability: authorization is request-scoped and rechecked for each
+request. It performs retrieval and generation only; it does not dispatch tools,
+invoke scripts, mutate data, or publish results. When no skill is selected, the
+existing RAG path is unchanged.
+
+Policy revocation applies to subsequent requests after the active policy engine
+has accepted the change; an in-flight request can finish. Static policy-file
+changes require the host's supported reload or restart. A changed or removed
+pinned manifest fails its next load; new packages require restart to enter the
+registry snapshot. Request-local selection is not a time-bounded delegation
+lease, and the existing cooperative retrieval deadline does not cancel
+synchronous inference. The operator-trusted root, package signing, immutable
+multi-file revisions, tool delegation, Excerpt evidence, federation, and
+platform qualification remain outside this read-only slice. See the
+[server API contract](../server/API.md) and
 [SKILL-HOST-01](ROADMAP.md#priority-action-packets).
 
 ## Data, failure and trust boundaries
@@ -313,10 +333,10 @@ pin resources across calls or implement an atomic multi-file package revision.
 Preserve flat composition: host -> typed `SkillRegistry`, optionally host ->
 existing `ToolRegistry` adapter. Keep parser/path helpers internal and policy
 decisions host-owned; do not introduce a universal provider/result/facade,
-service locator or another delegation mechanism. The optional HTTP catalog
-slice is source-wired, but revision identity, atomic filesystem strategy,
-remaining concurrency/performance bounds and the complete host-to-operation
-flow remain open under
+service locator or another delegation mechanism. The optional HTTP catalog and pinned read-only RAG guidance slice are
+source-wired, but test execution, request-lifetime/timeout qualification,
+remaining concurrency/performance bounds and any host-to-operation tool
+execution flow remain open under
 [SKILL-FUNC-01–04 and SKILL-HOST-01](ROADMAP.md#priority-action-packets).
 
 This new module directory currently contains three Markdown documents,

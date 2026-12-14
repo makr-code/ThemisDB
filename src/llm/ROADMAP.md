@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -497,6 +497,14 @@ instruction and resource loading, and opt-in tools gated by the active mode's
 existing allowlist. Buffered discovery may read ahead into instruction bodies;
 zero body-byte I/O remains unverified. Skill text remains untrusted guidance,
 not authority to invoke tools.
+The authenticated `HttpServer` also source-wires an opt-in pinned
+Skill-to-RAG path: one selected skill is attached as untrusted context only
+after separate skill-read and collection-read checks bind to the same verified
+principal and tenant. Its default instruction cap is 16 KiB and authorization
+is rechecked per request; the flow creates no reusable delegation capability.
+Policy reload timing, in-flight inference cancellation, focused HTTP test
+execution and supported-platform qualification remain open. It is not
+constrained by `SkillDelegationContext` and does not enable tool execution.
 This implementation does not execute bundled scripts or persist packages in
 ThemisDB. Guidance packages under `config/agent_skills/` remain inert; the
 separately registered `analyze_asset_impact` executor is an opt-in native

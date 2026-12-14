@@ -32,7 +32,7 @@ Exact model backend not verifiable from final document text alone.
 >
 > Cross-module architecture evidence:
 > - [Modular server and provider/consumer rollout](src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md) — proposed, not implemented; module-local roadmaps own execution.
-> - [Separate Agent Skills and Excerpt module boundaries](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries) — the version-1 standalone contract library and initial trusted-server RocksDB/TransactionManager base-profile adapter are implemented; production ingress wiring, source rights, migration, and G3-G6 evidence remain pending.
+> - [Separate Agent Skills and Excerpt module boundaries](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries) — the version-1 standalone contract library and initial trusted-server RocksDB/TransactionManager base-profile adapter are implemented; authenticated read-only Skill-to-RAG source wiring is present, while production qualification, source rights, migration, and G3-G6 evidence remain pending.
 > - `docs/architecture/MODULE_ARCHITECTURE.md`
 > - `docs/architecture/MODULE_INTEGRATION_CONTRACTS.md`
 > - `docs/architecture/DATA_FLOW_PATHS.md`
@@ -783,12 +783,17 @@ See the [LLM hybrid boundary](src/llm/ARCHITECTURE.md) and
 - [~] **P1 -- Portable Agent Skill packages:** implement the file-based MVP for
   **metadata-only, progressively disclosed** `SKILL.md` catalog and bounded
   `SkillRegistry` integration with existing LLM modes and allowlisted tools.
-  The initial implementation and three opt-in guidance packages are present;
-  race-safe path opening, zero-body-byte discovery, focused build/test evidence,
-  and representative performance evidence remain pending. Preserve the
-  distinction between untrusted procedural instructions and executable, authorized tools;
-  no arbitrary bundled script execution or database persistence in the initial
-  scope (Target: Q2 2027 proposal). The `agent_skills` registry module is separate
+  The initial implementation, three opt-in guidance packages, race-safe path
+  opening, and registry-focused build/test evidence are present. An opt-in,
+  exact-revision, read-only Skill-to-RAG path is source-wired with separate
+  skill-read and collection-read policies, same-principal/tenant binding, one
+  selected skill, and a 16 KiB default instruction cap; its HTTP tests still
+  require execution and release/platform qualification. Zero-body-byte
+  discovery and representative performance evidence remain pending. Preserve
+  the distinction between untrusted procedural instructions and executable,
+  authorized tools; no arbitrary bundled script execution or database
+  persistence in the initial scope (Target: Q2 2027 proposal). The
+  `agent_skills` registry module is separate
   from the future `excerpt` entity/evidence module; a trusted host coordinates
   them without a direct module dependency. See the [module-boundary ADR](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries),
   [LLM module roadmap](src/llm/ROADMAP.md) and

@@ -63,11 +63,16 @@ The server-owned entries are `WR-01` through `WR-04`, `WR-07`, `WR-09`,
 target proves production wiring.
 
 On 2026-12-14, `HttpServer` gained an opt-in read-only Agent Skills catalog
-from the absolute operator-configured `THEMIS_AGENT_SKILLS_ROOT`. Startup
-scans the catalog and fails if a configured root cannot be read; exact skill
-list/read policies gate metadata and pinned-manifest loads. This route returns
-untrusted instructions only and does not connect skills to RAG, tools, Excerpt,
-or federation. Test and platform qualification remain open; see the
+from the absolute operator-configured `THEMIS_AGENT_SKILLS_ROOT` and an
+optional exact-revision Skill-to-RAG handoff. Startup scans the catalog and
+fails if a configured root cannot be read; the RAG route separately requires
+skill-read and collection-read authorization bound to the same verified
+principal and tenant. One pinned skill (16 KiB default instruction cap) is
+passed as untrusted context; tools, scripts, and mutations are not dispatched.
+The RAG request checks current policy state, but cannot recall in-flight
+inference; static policy-file changes require reload/restart, and the existing
+retrieval deadline is cooperative. Test execution and platform qualification
+remain open; see the
 [Agent Skills host gate](../agent_skills/ROADMAP.md#priority-action-packets)
 and [server API contract](API.md).
 

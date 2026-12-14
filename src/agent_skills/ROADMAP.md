@@ -397,24 +397,32 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   `POST /api/v1/llm/aql/rag`); the owning module is `server`, while an
   individual maintainer is not recorded. This approval authorizes
   implementation against that seam; it does not mean activation is complete.
-  The first host slice now lets `HttpServer` own a read-only `SkillRegistry`
-  when the operator supplies absolute `THEMIS_AGENT_SKILLS_ROOT`; startup
-  scans once and aborts if the configured root is invalid. Authenticated
-  `GET /api/v1/llm/skills` and `POST /api/v1/llm/skills/load` use explicit
-  `llm.skill.list` and exact-name `llm.skill.read` policy checks. Load requires
-  the listed manifest SHA-256, returns instructions marked `untrusted`, and
-  does not invoke tools, retrieval, scripts, or publication. HTTP tests cover
-  the exact revision, denied resource policy, and unconfigured catalog.
-  This closes only the read-only catalog attachment seam: test execution and
-  supported-platform qualification remain to be recorded. Root ACL/ownership
-  is an operator responsibility, and refresh occurs only after restart.
-  Still required for host activation: operational root protection and
-  lifecycle qualification, auditable principal/tenant-to-operation binding,
-  and a host flow that authorizes each later operation independently. The
-  endpoint does not attach skill content to either RAG path, register tool
-  handlers, or bridge to Excerpt; MCP network handler dispatch also remains
-  disabled pending resource authorization. Keep Excerpt data and operations
-  unavailable until their admission, rights and ingress gates pass.
+  `HttpServer` owns a read-only `SkillRegistry` when the operator supplies
+  absolute `THEMIS_AGENT_SKILLS_ROOT`; startup scans once and aborts if the
+  configured root is invalid. The catalog endpoints use `llm.skill.list` and
+  exact-name `llm.skill.read`; exact manifest SHA-256 is required and loaded
+  instructions are marked untrusted. The additional opt-in
+  `POST /api/v1/llm/rag` handoff accepts one selected skill only when both
+  `llm.skill.read` for that exact package and `data.read` for the requested
+  collection succeed for the same verified principal and tenant. Its default
+  instruction budget is 16 KiB, selection is request-scoped, each incoming
+  request rechecks authorization, and no reusable delegation capability is
+  created. The skill is untrusted RAG context only; tools, scripts, mutations,
+  and publication remain disabled.
+  **Revocation and expiry decision:** selection ends with the request and is
+  never carried into later requests; there is no user-selected TTL or persistent
+  grant. Revoking a grant affects subsequent requests after the active policy
+  engine accepts the update; an in-flight request cannot be recalled. Static
+  policy-file changes require the host's supported reload or restart. A changed
+  or removed pinned package fails its next load; new package discovery requires
+  restart. The current retrieval deadline is cooperative and does not bound
+  synchronous inference. Thus the host flow is source-wired, not production
+  qualified. Test execution, request lifetime/timeout, operational root
+  protection and supported-platform qualification remain open. No tool
+  handlers are registered and no Excerpt bridge is added; MCP network handler
+  dispatch remains disabled pending resource authorization. Keep Excerpt data
+  and operations unavailable until their admission, rights and ingress gates
+  pass.
 
 ## Known Issues & Limitations
 

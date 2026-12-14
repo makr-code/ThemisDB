@@ -117,8 +117,21 @@ Both require the general `llm` access gate and explicit `llm.skill.list` or
 `llm.skill.read` policy on the catalog or exact skill resource. The authenticated
 principal and optional tenant are sourced from authorization, never from
 request data. The load response marks instructions as untrusted and performs
-no tool dispatch, retrieval, script execution or publication. It does not
-connect the registry to either RAG path; see the [server API contract](../../src/server/API.md).
+no tool dispatch, retrieval, script execution or publication.
+
+`POST /api/v1/llm/rag` optionally accepts a paired `skill_name` and exact
+`skill_revision_sha256`; it requires `llm.skill.read` for that package and
+`data.read` for the requested collection, bound to the same verified principal
+and tenant. The default selected-instruction cap is 16 KiB and only one skill
+may be attached per request. The skill is untrusted context, not authority; the
+route performs retrieval and generation only and never dispatches tools,
+scripts, or mutations. Authorization is checked on each request; in-flight
+inference is not recalled on revocation, and static policy-file updates require
+the host's supported reload or restart. The existing RAG deadline is
+cooperative and does not bound synchronous inference. This host integration is
+source-wired but remains unqualified until the focused HTTP tests and platform
+gates pass; see the [server API contract](../../src/server/API.md) and
+[Agent Skills roadmap](../../src/agent_skills/ROADMAP.md#priority-action-packets).
 
 ### Host-side skill permission attenuation
 
