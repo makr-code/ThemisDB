@@ -25,6 +25,12 @@
       "type": "report"
     },
     {
+      "name": "AGENTIC_SOURCE_AUDIT_WORKFLOW_TASK.md",
+      "sha256_prefix": "5613a00965d888c5",
+      "size_bytes": "29019",
+      "type": "report"
+    },
+    {
       "name": "AGENT_SKILLS_BOUNDED_SCAN_PLAN.md",
       "sha256_prefix": "40c98c40af39ff09",
       "size_bytes": "3308",
@@ -32,8 +38,14 @@
     },
     {
       "name": "AGENT_SKILLS_HOST_HANDOFF_PLAN.md",
-      "sha256_prefix": "78b81d7a82a7e1ea",
-      "size_bytes": "2034",
+      "sha256_prefix": "2617b1735f121b24",
+      "size_bytes": "2189",
+      "type": "design"
+    },
+    {
+      "name": "AGENT_SKILLS_REVISION_PINNING_PLAN.md",
+      "sha256_prefix": "155dbc0770642b92",
+      "size_bytes": "1824",
       "type": "design"
     },
     {
@@ -2930,7 +2942,7 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "17dad1f66219dd1e"
+      "sha256_prefix": "119c4385ba712bf0"
     },
     {
       "category": "governance",
@@ -2955,7 +2967,7 @@
     {
       "category": "governance",
       "path": "DOCUMENTATION_GOVERNANCE.md",
-      "sha256_prefix": "14f40a49c5839f5a"
+      "sha256_prefix": "75ec298f5e873fe4"
     },
     {
       "category": "governance",
@@ -4890,7 +4902,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "987ff98f9366879f"
+      "sha256_prefix": "cad79f6b76eafe50"
     },
     {
       "category": "docs",
@@ -7649,6 +7661,11 @@
     },
     {
       "category": "docs",
+      "path": "docs/operations/DEVELOPER_DOC_REFRESH.md",
+      "sha256_prefix": "f3d27436001d7b42"
+    },
+    {
+      "category": "docs",
       "path": "docs/operations/MATURITY_AUTOMATION_RUNBOOK.md",
       "sha256_prefix": "2f998251264b55d9"
     },
@@ -7675,7 +7692,12 @@
     {
       "category": "docs",
       "path": "docs/operations/README.md",
-      "sha256_prefix": "2d93665dd2161093"
+      "sha256_prefix": "dd1cf1b80c0b5e5d"
+    },
+    {
+      "category": "docs",
+      "path": "docs/operations/SOURCE_IMPLEMENTATION_AUDIT.md",
+      "sha256_prefix": "1e04df227f22fc47"
     },
     {
       "category": "docs",
@@ -9418,7 +9440,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-11T16:29:47.891083+00:00",
+  "generated_at": "2026-12-14T02:02:12.324570+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11353,19 +11375,19 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "17dad1f66219dd1e",
+    "ARCHITECTURE.md": "119c4385ba712bf0",
     "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
     "ROADMAP.md": "bc08a16c5adfecd6",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "3f0cc5fc8b9cc476",
-    "ai_context/developer_llm_wiki/": "0d70e32137e359d7",
-    "ai_working/": "a54603306e92f036",
-    "docs/": "177c848e3713e622"
+    "ai_context/developer_llm_wiki/": "c3f6e5746e0aca5c",
+    "ai_working/": "11bc1436b13a5439",
+    "docs/": "0ae9f126d6a15c78"
   },
   "statistics": {
-    "ai_working_artifact_count": 391,
-    "documentation_source_count": 1298,
+    "ai_working_artifact_count": 393,
+    "documentation_source_count": 1300,
     "isolated_module_count": 30,
     "modules_with_api_contracts": 6,
     "modules_with_private_plugin": 4,

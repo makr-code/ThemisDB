@@ -236,7 +236,7 @@ static void BenchmarkGateCfg06MetricsOverhead(benchmark::State& state) {
     
     for (auto _ : state) {
         // Placeholder: actual measurement depends on metrics initialization
-        benchmark::DoNotOptimize(state);
+        benchmark::DoNotOptimize(&state);
     }
     
     state.counters["max_audit_types"] = benchmark::Counter(

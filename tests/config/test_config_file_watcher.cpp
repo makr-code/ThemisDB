@@ -167,8 +167,10 @@ TEST_F(ConfigFileWatcherTest, DetectsJsonFileModification) {
 }
 
 TEST_F(ConfigFileWatcherTest, IgnoresNonConfigFiles) {
+    writeFile(watch_dir_ / "existing.yaml", "key: value");
+    writeFile(watch_dir_ / "existing.txt", "before");
     std::atomic<int> fire_count{0};
-    ConfigFileWatcher watcher(watch_dir_.string(),
+    ConfigFileWatcher watcher(watch_dir_.string() + "/",
                                [&] { fire_count.fetch_add(1, std::memory_order_relaxed); },
                                std::chrono::milliseconds(50));
     ASSERT_TRUE(watcher.start());
@@ -176,6 +178,8 @@ TEST_F(ConfigFileWatcherTest, IgnoresNonConfigFiles) {
 
     // Write a file with an unrelated extension
     writeFile(watch_dir_ / "notes.txt", "some text");
+    writeFile(watch_dir_ / "existing.txt", "after");
+    std::filesystem::remove(watch_dir_ / "existing.txt");
 
     // Wait briefly – no callback should fire
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -185,10 +189,16 @@ TEST_F(ConfigFileWatcherTest, IgnoresNonConfigFiles) {
         << "Callback must NOT fire for non-yaml/json file changes";
 }
 
+<<<<<<< HEAD
 TEST_F(ConfigFileWatcherTest, IgnoresUnrelatedChangesWithExistingConfig) {
     writeFile(watch_dir_ / "app.yaml", "key: value");
     auto notes = watch_dir_ / "notes.txt";
     writeFile(notes, "original");
+=======
+TEST_F(ConfigFileWatcherTest, DetectsConfigFileRemoval) {
+    auto config_file = watch_dir_ / "settings.json";
+    writeFile(config_file, "{}");
+>>>>>>> origin/develop
 
     std::atomic<int> fire_count{0};
     ConfigFileWatcher watcher(watch_dir_.string(),
@@ -197,6 +207,7 @@ TEST_F(ConfigFileWatcherTest, IgnoresUnrelatedChangesWithExistingConfig) {
     ASSERT_TRUE(watcher.start());
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
 
+<<<<<<< HEAD
     // Cover both the initial file-watch scan and directory-entry filtering.
     writeFile(notes, "modified");
     std::this_thread::sleep_for(std::chrono::milliseconds(200));
@@ -226,10 +237,14 @@ TEST_F(ConfigFileWatcherTest, DetectsYmlCreationAndModificationAfterIgnoredEvent
 
     auto config = watch_dir_ / "new.yml";
     writeFile(config, "key: value");
+=======
+    std::filesystem::remove(config_file);
+>>>>>>> origin/develop
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while (fire_count.load() == 0 && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
+<<<<<<< HEAD
     ASSERT_GE(fire_count.load(), 1);
 
     // Let creation settle; the new file must also acquire its own vnode watch.
@@ -260,10 +275,41 @@ TEST_F(ConfigFileWatcherTest, DetectsConfigDeletionAndReplacement) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         const int before = fire_count.load();
         change();
+=======
+
+    watcher.stop();
+    EXPECT_GE(fire_count.load(), 1) << "Callback should fire after .json file removal";
+}
+
+#if defined(__APPLE__)
+TEST_F(ConfigFileWatcherTest, DetectsRepeatedAtomicReplacementAndModification) {
+    auto config_file = watch_dir_ / "settings.json";
+    writeFile(config_file, "{}");
+
+    std::atomic<int> fire_count{0};
+    ConfigFileWatcher watcher(watch_dir_.string() + "/",
+                               [&] { fire_count.fetch_add(1, std::memory_order_relaxed); },
+                               std::chrono::milliseconds(50));
+    ASSERT_TRUE(watcher.start());
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    for (int i = 0; i < 6; ++i) {
+        int before = fire_count.load();
+        if (i < 2) {
+            auto temporary = watch_dir_ / "settings.tmp";
+            writeFile(temporary, "{\"replacement\":" + std::to_string(i) + "}");
+            std::filesystem::rename(temporary, config_file);
+        } else if (i == 3) {
+            std::filesystem::remove(config_file);
+        } else {
+            writeFile(config_file, "{\"modified\":true}");
+        }
+>>>>>>> origin/develop
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
         while (fire_count.load() == before && std::chrono::steady_clock::now() < deadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
+<<<<<<< HEAD
         EXPECT_GT(fire_count.load(), before);
     };
 
@@ -294,6 +340,14 @@ TEST_F(ConfigFileWatcherTest, DetectsConfigDeletionAndReplacement) {
 #endif
     watcher.stop();
 }
+=======
+        ASSERT_GT(fire_count.load(), before) << "Missing callback for change " << i;
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+    }
+    watcher.stop();
+}
+#endif
+>>>>>>> origin/develop
 
 TEST_F(ConfigFileWatcherTest, DebounceCollapsesBurstIntoSingleCallback) {
     std::atomic<int> fire_count{0};
