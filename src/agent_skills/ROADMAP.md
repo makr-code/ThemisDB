@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -391,12 +391,21 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   replacement stress test pass. The trusted-root rule remains only as a
   source-admission invariant and can be replaced independently by a reviewed
   package-admission/identity policy under `SKILL-HOST-01`.
-- [?] **SKILL-HOST-01 — approve the production host activation site.** Name
-  the owner and concrete serving component, registry-root source, refresh and
-  shutdown lifecycle, mode/tool policy, principal/tenant propagation, selected
-  name/root/path/bytes identity, and failure behavior. Acceptance requires a
-  host-level test proving that `load_skill` does not itself execute or publish
-  an operation and that every later authorized action is separately admitted.
+- [~] **SKILL-HOST-01 — production host activation.** Approval to proceed was
+  accepted by `makr-code` on 2026-12-14. The implementation target is the
+  authenticated LLM/RAG ingress owned by `HttpServer` (including
+  `POST /api/v1/llm/aql/rag`); the owning module is `server`, while an
+  individual maintainer is not recorded. This approval authorizes
+  implementation against that seam; it does not mean activation is complete.
+  The current checkout has no production `SkillRegistry`/`AIOrchestrator`
+  attachment, and MCP network handler dispatch remains disabled pending
+  resource authorization. Still required: configure and protect the registry
+  root; define refresh/shutdown lifecycle and mode/tool policy; preserve
+  authenticated principal/tenant and selected package identity; and add a
+  host-level test proving that `load_skill` neither executes nor publishes an
+  operation and every later action is separately admitted. Keep Excerpt data
+  and operations unavailable until their admission, rights and ingress gates
+  pass.
 
 ## Known Issues & Limitations
 

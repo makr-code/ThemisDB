@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -302,10 +302,17 @@ qualification.
 
 `SKILL-OPEN-01` is implemented: POSIX uses a full `openat`/`O_NOFOLLOW` chain,
 Windows rejects reparse components and validates each opened handle against
-the expected final path, and the cross-platform registry suites pass. The
-remaining human approval gate is `SKILL-HOST-01`: a concrete serving host,
-lifecycle, policy and selected-identity handoff, with a test showing that skill
-loading itself neither executes nor publishes an operation.
+the expected final path, and the cross-platform registry suites pass. Approval
+to proceed with `SKILL-HOST-01` was accepted by `makr-code` on 2026-12-14.
+The target is the authenticated LLM/RAG ingress owned by `HttpServer`
+(including `POST /api/v1/llm/aql/rag`), but the current checkout has no
+production registry/orchestrator attachment; MCP network
+handler dispatch remains disabled pending resource authorization. The approval
+does not establish activation: protected root configuration, lifecycle,
+mode/tool policy, principal/tenant and selected-identity handoff, and a
+host-level no-side-effect test remain open. Excerpt operations remain blocked
+on their separate admission, rights and ingress gates. See the
+[Agent Skills roadmap](../../src/agent_skills/ROADMAP.md).
 
 ## Canonical sources
 
