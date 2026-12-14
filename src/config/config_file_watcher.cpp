@@ -489,13 +489,17 @@ void ConfigFileWatcher::watchLoopInotify() {
  * @details Calls: count(), open(), c_str(), spdlog::debug(), strerror(), EV_SET(), kevent(), close().
  */
 void ConfigFileWatcher::watchLoopKqueue() {
-    // kqueue watches individual file descriptors. We open each .yaml/.json file
+    // kqueue watches individual file descriptors. We open each .yaml/.yml/.json file
     // and every directory under watch_path_ and register NOTE_WRITE/NOTE_RENAME/
     // NOTE_DELETE kevents.
     // Map watch-descriptor (fd) -> directory/file path for event tracking.
     // Also maintain a reverse set of all registered paths to avoid duplicates.
     std::map<int, std::string> fd_to_path;
     std::set<std::string> registered_paths;
+    // Directory vnode events do not identify the changed entry. Compare only
+    // config-file names so unrelated creates/deletes do not trigger a reload,
+    // even when a config file already exists. File vnodes report content edits.
+    std::map<std::string, std::set<std::string>> directory_entries;
 
     auto register_path = [&](const std::string &path) {
         if (registered_paths.count(path))
@@ -515,14 +519,27 @@ void ConfigFileWatcher::watchLoopKqueue() {
         }
         fd_to_path[fd] = path;
         registered_paths.insert(path);
+        std::error_code ec;
+        if (std::filesystem::is_directory(path, ec)) {
+            auto &entries = directory_entries[path];
+            for (std::filesystem::directory_iterator it(path, ec), end;
+                 !ec && it != end; it.increment(ec)) {
+                if (it->is_regular_file(ec) && isWatchedExtension(it->path().string())) {
+                    entries.insert(it->path().string());
+                }
+            }
+        }
     };
 
-    // Register the watch root and all files/dirs under it
+    // Register the watch root, subdirectories, and config files only.
     register_path(watch_path_);
     try {
         for (auto &entry : std::filesystem::recursive_directory_iterator(
                  watch_path_, std::filesystem::directory_options::skip_permission_denied)) {
-            register_path(entry.path().string());
+            if (entry.is_directory() ||
+                (entry.is_regular_file() && isWatchedExtension(entry.path().string()))) {
+                register_path(entry.path().string());
+            }
         }
     } catch (const std::exception &ex) {
         spdlog::debug("ConfigFileWatcher: recursive dir scan error: {}", ex.what());
@@ -587,6 +604,7 @@ void ConfigFileWatcher::watchLoopKqueue() {
             continue;
         }
 
+        std::vector<int> invalidated_fds;
         for (int i = 0; i < n; ++i) {
             // Stop pipe triggered
             if (static_cast<int>(events[i].ident) == pipe_read_fd_) {
@@ -598,30 +616,66 @@ void ConfigFileWatcher::watchLoopKqueue() {
                 continue;
 
             const std::string &path = it->second;
-            bool is_dir             = std::filesystem::is_directory(path);
+            bool is_dir             = directory_entries.count(path) != 0;
+            if (events[i].fflags & (NOTE_DELETE | NOTE_RENAME)) {
+                invalidated_fds.push_back(it->first);
+                if (is_dir && !directory_entries[path].empty()) {
+                    scheduleCallback();
+                }
+            }
 
             if (is_dir) {
                 // Re-scan directory for new files/sub-dirs not yet registered
                 try {
+                    std::set<std::string> entries;
                     for (auto &entry : std::filesystem::directory_iterator(path)) {
                         const std::string entry_path = entry.path().string();
-                        if (registered_paths.count(entry_path))
-                            continue;
                         if (entry.is_regular_file() && isWatchedExtension(entry_path)) {
+                            entries.insert(entry_path);
                             register_path(entry_path);
                         } else if (entry.is_directory()) {
+                            const bool is_new = registered_paths.count(entry_path) == 0;
                             register_path(entry_path);
+                            if (is_new && directory_entries.count(entry_path) &&
+                                !directory_entries[entry_path].empty()) {
+                                scheduleCallback();
+                            }
                         }
+                    }
+                    if (entries != directory_entries[path]) {
+                        scheduleCallback();
+                        directory_entries[path] = std::move(entries);
                     }
                 } catch (const std::filesystem::filesystem_error &) {
                 } catch (const std::exception &) {
                 } catch (const std::string &) {
                 } catch (const char *) {
                 }
-                scheduleCallback();
             } else if (isWatchedExtension(path)) {
                 spdlog::debug("ConfigFileWatcher: kqueue event for '{}'", path);
                 scheduleCallback();
+            }
+        }
+        // A vnode watch follows the old inode after rename/unlink. Retire it
+        // and allow the same path to be watched again after recreation or an
+        // atomic replacement. Close only after consuming the batch to prevent
+        // fd reuse from attributing an old event to a newly registered path.
+        std::vector<std::string> invalidated_paths;
+        for (int fd : invalidated_fds) {
+            auto it = fd_to_path.find(fd);
+            if (it == fd_to_path.end())
+                continue;
+            const std::string path = it->second;
+            invalidated_paths.push_back(path);
+            registered_paths.erase(path);
+            directory_entries.erase(path);
+            fd_to_path.erase(fd);
+            ::close(fd);
+        }
+        for (const auto &path : invalidated_paths) {
+            std::error_code ec;
+            if (std::filesystem::exists(path, ec)) {
+                register_path(path);
             }
         }
     }
