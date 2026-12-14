@@ -268,7 +268,12 @@ qualification claim.
 - Require the existing `llm` route gate and `llm.skill.read` on the exact skill
   resource, plus `data.read` on the exact RAG collection. Non-admin
   authorization results must identify the same non-empty verified principal
-  and tenant; request fields never select identity.
+  and non-empty tenant; request fields never select identity. The existing
+  authenticated admin bypass is a trusted-server exception, not a
+  skill-granted capability. Configured OPA rules must enforce exact resource
+  equality; the native policy path uses exact matching.
+  Authentication-disabled requests cannot establish the principal binding and
+  therefore cannot select a skill.
 - Require the exact `SKILL.md` manifest SHA-256. Never resolve a mutable
   “latest” revision. Do not retain selection or authorization as a capability
   for later requests.

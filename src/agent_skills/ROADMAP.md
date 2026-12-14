@@ -404,7 +404,8 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   instructions are marked untrusted. The additional opt-in
   `POST /api/v1/llm/rag` handoff accepts one selected skill only when both
   `llm.skill.read` for that exact package and `data.read` for the requested
-  collection succeed for the same verified principal and tenant. Its default
+  collection succeed for the same non-empty verified principal and non-empty
+  tenant; missing either value denies a selected-skill request. Its default
   instruction budget is 16 KiB, selection is request-scoped, each incoming
   request rechecks authorization, and no reusable delegation capability is
   created. The skill is untrusted RAG context only; tools, scripts, mutations,

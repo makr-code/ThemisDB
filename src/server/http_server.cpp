@@ -7382,6 +7382,7 @@ http::response<http::string_body> HttpServer::routeRequest(
                             return *access_error;
                         }
                         if (skill_auth_context.user_id.empty() ||
+                            skill_auth_context.tenant_id.empty() ||
                             skill_auth_context.user_id !=
                                 retrieval_auth_context.user_id ||
                             skill_auth_context.tenant_id !=

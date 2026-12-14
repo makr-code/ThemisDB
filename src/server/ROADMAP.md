@@ -66,9 +66,10 @@ On 2026-12-14, `HttpServer` gained an opt-in read-only Agent Skills catalog
 from the absolute operator-configured `THEMIS_AGENT_SKILLS_ROOT` and an
 optional exact-revision Skill-to-RAG handoff. Startup scans the catalog and
 fails if a configured root cannot be read; the RAG route separately requires
-skill-read and collection-read authorization bound to the same verified
-principal and tenant. One pinned skill (16 KiB default instruction cap) is
-passed as untrusted context; tools, scripts, and mutations are not dispatched.
+skill-read and collection-read authorization bound to the same non-empty
+verified principal and non-empty tenant. One pinned skill (16 KiB default
+instruction cap) is passed as untrusted context; tools, scripts, and mutations
+are not dispatched.
 The RAG request checks current policy state, but cannot recall in-flight
 inference; static policy-file changes require reload/restart, and the existing
 retrieval deadline is cooperative. Test execution and platform qualification

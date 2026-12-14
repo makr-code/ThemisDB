@@ -217,9 +217,10 @@ returns instructions as untrusted text and calls only the registry.
 `POST /api/v1/llm/rag` can additionally take one `skill_name` and its exact
 `skill_revision_sha256`. The route checks `data.read` for the requested
 collection and `llm.skill.read` for the selected package, then requires the
-same non-empty verified principal and tenant from both decisions before loading
-the skill or embedding the query. A selected skill is capped at 16 KiB by
-default and is added to the existing bounded RAG context as untrusted data.
+same non-empty verified principal and non-empty tenant from both decisions
+before loading the skill or embedding the query. A selected skill is capped at
+16 KiB by default and is added to the existing bounded RAG context as untrusted
+data.
 Response provenance contains only the name and pinned digest. The flow creates
 no reusable capability: authorization is request-scoped and rechecked for each
 request. It performs retrieval and generation only; it does not dispatch tools,

@@ -13,8 +13,9 @@
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
 
-#include <chrono>
 #include <atomic>
+#include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -197,7 +198,8 @@ public:
                bool duplicate_readonly_token = false,
                const std::optional<std::string>& rag_tenant_id = std::nullopt,
                uint32_t request_timeout_ms = 30000,
-               bool enable_agent_skills = false) {
+               bool enable_agent_skills = false,
+               std::size_t agent_skills_max_instruction_bytes = 16 * 1024) {
         const auto suffix = std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count());
         base_path_ = std::filesystem::temp_directory_path() /
@@ -262,6 +264,8 @@ public:
         if (enable_agent_skills) {
             server_config.agent_skills_root =
                 (base_path_ / "agent_skills").string();
+            server_config.agent_skills_max_instruction_bytes =
+                agent_skills_max_instruction_bytes;
         }
         server_ = std::make_unique<themis::server::HttpServer>(
             server_config, storage_, secondary_index_, graph_index_,
@@ -269,6 +273,18 @@ public:
         server_->start();
         std::this_thread::sleep_for(std::chrono::milliseconds(120));
         return true;
+    }
+
+    bool replaceSkillManifest() {
+        std::ofstream skill_file(
+            base_path_ / "agent_skills" / "weather" / "SKILL.md",
+            std::ios::trunc);
+        skill_file << "---\n"
+                      "name: weather\n"
+                      "description: Read-only weather guidance\n"
+                      "---\n"
+                      "Updated guidance must still be treated as untrusted.\n";
+        return static_cast<bool>(skill_file);
     }
 
     bool storeTenantEvidence() {
@@ -760,7 +776,7 @@ TEST(RagCollectionPolicyHttpTest,
                 "id": "wrong-skill",
                 "subjects": ["rag_reader"],
                 "actions": ["llm.skill.read"],
-                "resources": ["/api/v1/llm/skills/load/other"],
+                "resources": ["/api/v1/llm/skills/load/"],
                 "effect": "allow"
             }
         ]
@@ -804,6 +820,15 @@ TEST(RagCollectionPolicyHttpTest,
     const auto response = postJsonRequest(
         "", true, "/api/v1/llm/skills", http::verb::get);
     EXPECT_EQ(response.result(), http::status::service_unavailable);
+}
+
+TEST(RagCollectionPolicyHttpTest,
+     AgentSkillHostEnforcesInstructionBudgetAtStartup) {
+    RagPolicyHttpFixture fixture;
+
+    EXPECT_THROW(
+        fixture.start(std::nullopt, false, "tenant-a", 30000, true, 1),
+        std::runtime_error);
 }
 
 TEST(RagCollectionPolicyHttpTest,
@@ -906,6 +931,46 @@ TEST(RagCollectionPolicyHttpTest,
 }
 
 TEST(RagCollectionPolicyHttpTest,
+     AgentSkillRagRequiresVerifiedTenantBeforeInference) {
+    const std::string policies = R"json({
+        "policies": [
+            {
+                "id": "llm-route",
+                "subjects": ["rag_reader"],
+                "actions": ["llm"],
+                "resources": ["/api/v1/llm/"],
+                "effect": "allow"
+            },
+            {
+                "id": "skill-read",
+                "subjects": ["rag_reader"],
+                "actions": ["llm.skill.read"],
+                "resources": ["/api/v1/llm/skills/load/weather"],
+                "effect": "allow"
+            },
+            {
+                "id": "collection-read",
+                "subjects": ["rag_reader"],
+                "actions": ["data.read"],
+                "resources": ["docs"],
+                "effect": "allow"
+            }
+        ]
+    })json";
+    RagPolicyHttpFixture fixture;
+    ASSERT_TRUE(fixture.start(policies, false, std::nullopt, 30000, true));
+    auto embedding_attempts = std::make_shared<std::atomic_size_t>(0);
+    ScopedTenantEvidencePlugin test_plugin({}, embedding_attempts);
+
+    const auto response = postRagRequest(
+        "docs", "/api/v1/llm/rag", std::nullopt, std::nullopt,
+        "weather", std::string(64, 'a'));
+    EXPECT_EQ(response.result(), http::status::forbidden);
+    EXPECT_EQ(embedding_attempts->load(std::memory_order_relaxed), 0);
+    EXPECT_EQ(response.body().find("instructions"), std::string::npos);
+}
+
+TEST(RagCollectionPolicyHttpTest,
      AgentSkillRagRejectsUnpinnedAndStaleSkillsBeforeInference) {
     const std::string policies = R"json({
         "policies": [
@@ -937,15 +1002,30 @@ TEST(RagCollectionPolicyHttpTest,
     auto embedding_attempts = std::make_shared<std::atomic_size_t>(0);
     ScopedTenantEvidencePlugin test_plugin({}, embedding_attempts);
 
+    const auto list_response = postJsonRequest(
+        "", true, "/api/v1/llm/skills", http::verb::get);
+    ASSERT_EQ(list_response.result(), http::status::ok)
+        << list_response.body();
+    const auto listed = nlohmann::json::parse(list_response.body());
+    const auto revision =
+        listed.at("skills").at(0).at("revision_sha256").get<std::string>();
+    ASSERT_TRUE(fixture.replaceSkillManifest());
+
     const auto missing_pin = postRagRequest(
         "docs", "/api/v1/llm/rag", std::nullopt, std::nullopt,
         "weather");
     EXPECT_EQ(missing_pin.result(), http::status::bad_request);
     EXPECT_EQ(embedding_attempts->load(std::memory_order_relaxed), 0);
 
+    const auto invalid_name = postRagRequest(
+        "docs", "/api/v1/llm/rag", std::nullopt, std::nullopt,
+        "weather/extra", std::string(64, 'a'));
+    EXPECT_EQ(invalid_name.result(), http::status::bad_request);
+    EXPECT_EQ(embedding_attempts->load(std::memory_order_relaxed), 0);
+
     const auto stale_pin = postRagRequest(
         "docs", "/api/v1/llm/rag", std::nullopt, std::nullopt,
-        "weather", std::string(64, '0'));
+        "weather", revision);
     EXPECT_EQ(stale_pin.result(), http::status::conflict);
     EXPECT_EQ(embedding_attempts->load(std::memory_order_relaxed), 0);
     EXPECT_EQ(stale_pin.body().find("instructions"), std::string::npos);

@@ -499,9 +499,10 @@ zero body-byte I/O remains unverified. Skill text remains untrusted guidance,
 not authority to invoke tools.
 The authenticated `HttpServer` also source-wires an opt-in pinned
 Skill-to-RAG path: one selected skill is attached as untrusted context only
-after separate skill-read and collection-read checks bind to the same verified
-principal and tenant. Its default instruction cap is 16 KiB and authorization
-is rechecked per request; the flow creates no reusable delegation capability.
+after separate skill-read and collection-read checks bind to the same non-empty
+verified principal and non-empty tenant. Its default instruction cap is 16 KiB
+and authorization is rechecked per request; the flow creates no reusable
+delegation capability.
 Policy reload timing, in-flight inference cancellation, focused HTTP test
 execution and supported-platform qualification remain open. It is not
 constrained by `SkillDelegationContext` and does not enable tool execution.

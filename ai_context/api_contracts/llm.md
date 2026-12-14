@@ -122,7 +122,8 @@ no tool dispatch, retrieval, script execution or publication.
 `POST /api/v1/llm/rag` optionally accepts a paired `skill_name` and exact
 `skill_revision_sha256`; it requires `llm.skill.read` for that package and
 `data.read` for the requested collection, bound to the same verified principal
-and tenant. The default selected-instruction cap is 16 KiB and only one skill
+and non-empty tenant; either missing identity value denies a selected-skill
+request. The default selected-instruction cap is 16 KiB and only one skill
 may be attached per request. The skill is untrusted context, not authority; the
 route performs retrieval and generation only and never dispatches tools,
 scripts, or mutations. Authorization is checked on each request; in-flight

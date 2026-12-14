@@ -324,10 +324,11 @@ the expected final path, and the cross-platform registry suites pass. Approval
 to proceed with `SKILL-HOST-01` was accepted by `makr-code` on 2026-12-14.
 The authenticated `HttpServer` has an opt-in catalog and a separate pinned,
 read-only Skill-to-RAG handoff through `THEMIS_AGENT_SKILLS_ROOT`. RAG requires
-skill-read plus collection-read authorization for the same verified principal
-and tenant, allows one 16 KiB-default skill body per request, and treats it as
-untrusted context only. Each new request rechecks the active policy; policy
-reload timing and in-flight cancellation are not guaranteed, and the existing
+skill-read plus collection-read authorization for the same non-empty verified
+principal and non-empty tenant, allows one 16 KiB-default skill body per
+request, and treats it as untrusted context only. Each new request rechecks the
+active policy; policy reload timing and in-flight cancellation are not
+guaranteed, and the existing
 retrieval deadline does not cancel synchronous inference. No tool execution,
 scripts, or mutations are enabled. The HTTP source and focused tests are
 present, but this run has not qualified their execution or supported platforms.
