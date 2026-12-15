@@ -511,6 +511,14 @@ EthicalGuidelinesManager* EmbeddedLLM::getEthicalGuidelines() {
     return nullptr;
 }
 
+MultiLoRAManager* EmbeddedLLM::loraManager() noexcept {
+    return nullptr;
+}
+
+const MultiLoRAManager* EmbeddedLLM::loraManager() const noexcept {
+    return nullptr;
+}
+
 bool EmbeddedLLM::hasEthicalGuidelines() const {
     return false;
 }
