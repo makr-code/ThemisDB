@@ -29,7 +29,8 @@ ExcerptDisclosureMaterializer::materialize(
         request.entity.tenant_id != request.identity.tenant_id) {
         return {};
     }
-    if (operation == "excerpt.entity.read") {
+    if (operation == "excerpt.entity.read" ||
+        operation == "excerpt.disclosure.materialize") {
         const TenantEntityOperationService::Identity identity{
             request.identity.principal,
             request.identity.tenant_id,

@@ -260,6 +260,7 @@ parseRequest(
             auth_status = 400;
             return std::nullopt;
         }
+        out.resource_id = out.entity.knowledge_entity_id;
     }
 
     if (!nonEmptySelector(body, req.target(), "binding_id",

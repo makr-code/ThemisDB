@@ -134,11 +134,20 @@ http::response<http::string_body> ExcerptPublicationApiHandler::handlePost(
         return error(400, "INVALID_INPUT");
     }
     if (!body.is_object() ||
-        !body.value("approver_token", "").size() ||
-        !body.value("entity_id", "").size() ||
-        !body.value("artifact_id", "").size() ||
-        !body.value("artifact_revision", 0U) ||
-        !body.contains("kind") || !body.at("kind").is_string()) {
+        !body.contains("approver_token") ||
+        !body.at("approver_token").is_string() ||
+        body.at("approver_token").get_ref<const std::string&>().empty() ||
+        !body.contains("entity_id") ||
+        !body.at("entity_id").is_string() ||
+        body.at("entity_id").get_ref<const std::string&>().empty() ||
+        !body.contains("artifact_id") ||
+        !body.at("artifact_id").is_string() ||
+        body.at("artifact_id").get_ref<const std::string&>().empty() ||
+        !body.contains("artifact_revision") ||
+        !body.at("artifact_revision").is_number_unsigned() ||
+        body.at("artifact_revision").get<std::uint64_t>() == 0 ||
+        !body.contains("kind") || !body.at("kind").is_string() ||
+        body.at("kind").get_ref<const std::string&>().empty()) {
         return error(400, "INVALID_INPUT");
     }
     if (body.contains("rights_record_ref") ||

@@ -825,6 +825,17 @@ TEST_F(ExcerptDurableApiIntegrationTest, DurableConfiguredDisclosureReadsEntityO
         "Bearer crud-admin-token");
     ASSERT_EQ(entity.result(), http::status::ok) << entity.body();
     EXPECT_NE(entity.body().find("entity-1"), std::string::npos);
+
+    const auto disclosed = post(
+        "/api/v1/excerpts/disclosures",
+        json{
+            {"knowledge_entity_id", "entity-1"},
+            {"binding_id", "binding-1"},
+            {"source_revision_id", "revision-1"},
+            {"binding_revision", 1}},
+        "Bearer crud-admin-token");
+    ASSERT_EQ(disclosed.result(), http::status::ok) << disclosed.body();
+    EXPECT_NE(disclosed.body().find("entity-1"), std::string::npos);
 }
 
 TEST_F(ExcerptDurableApiIntegrationTest, PublicationHttpRequiresSeparateApproverAndAllowedRights) {
@@ -876,6 +887,17 @@ TEST_F(ExcerptDurableApiIntegrationTest, PublicationHttpRequiresSeparateApprover
             {"kind", "excerpt"}},
         "Bearer crud-admin-token");
     EXPECT_EQ(caller_rights.result(), http::status::bad_request);
+
+    const auto wrong_type = post(
+        "/api/v1/excerpts/publications",
+        json{
+            {"approver_token", 42},
+            {"entity_id", "entity-1"},
+            {"artifact_id", "draft-http"},
+            {"artifact_revision", "1"},
+            {"kind", "excerpt"}},
+        "Bearer crud-admin-token");
+    EXPECT_EQ(wrong_type.result(), http::status::bad_request);
 }
 
 TEST_F(ExcerptDurableApiIntegrationTest,
