@@ -2046,6 +2046,21 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             scanner["if"],
             "github.event_name != 'workflow_dispatch' || inputs.dry_run != true",
         )
+        self.assertEqual(
+            {name: scanner["env"][name] for name in (
+                "FOD_TENANT", "FOD_USER", "FOD_PASSWORD", "SSC_URL",
+                "SSC_TOKEN", "SC_SAST_TOKEN", "DEBRICKED_TOKEN",
+            )},
+            {
+                "FOD_TENANT": "${{ secrets.FOD_TENANT }}",
+                "FOD_USER": "${{ secrets.FOD_USER }}",
+                "FOD_PASSWORD": "${{ secrets.FOD_PAT }}",
+                "SSC_URL": "${{ vars.SSC_URL }}",
+                "SSC_TOKEN": "${{ secrets.SSC_TOKEN }}",
+                "SC_SAST_TOKEN": "${{ secrets.SC_CLIENT_AUTH_TOKEN }}",
+                "DEBRICKED_TOKEN": "${{ secrets.DEBRICKED_TOKEN }}",
+            },
+        )
         skipped = next(step for step in fortify_steps if step.get("name") == "Report intentional vendor-scan skip")
         self.assertEqual(
             skipped["if"],
