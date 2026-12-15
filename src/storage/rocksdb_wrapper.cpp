@@ -3401,12 +3401,6 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
     THEMIS_WARN("Backup restore not supported: rocksdb backup_engine.h not available at build time");
     return false;
 #else
-    std::lock_guard<std::mutex> transition_lock(lifecycle_transition_mutex_);
-    if (hasAmbiguousRestorePaths(config_)) {
-        THEMIS_ERROR(
-            "restoreFromBackup rejected ambiguous WAL/SST paths overlapping the DB path");
-        return false;
-    }
     const std::filesystem::path target(config_.db_path);
     const std::string suffix =
         std::to_string(std::chrono::steady_clock::now()
@@ -3472,7 +3466,7 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
                          target.string(), ec.message());
             return false;
         }
-        if (db_closed && !openLocked()) {
+        if (db_closed && !open()) {
             THEMIS_ERROR("Failed to reopen original DB after backup restore failure");
             return false;
         }
@@ -3563,19 +3557,17 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
                 cleanup_staging();
                 return false;
             }
-            const auto validation_close = validation_db.close();
-            if (!validation_close) {
-                THEMIS_ERROR("Staged backup validation close failed: {}",
-                             validation_close.error().message());
+            validation_db.close();
+            if (validation_db.isOpen()) {
+                THEMIS_ERROR("Staged backup validation close failed");
                 cleanup_staging();
                 return false;
             }
         }
 
-        const auto close_result = closeLocked();
-        if (!close_result) {
-            THEMIS_ERROR("restoreFromBackup rejected: {}",
-                         close_result.error().message());
+        close();
+        if (db_) {
+            THEMIS_ERROR("restoreFromBackup: database could not be closed safely");
             cleanup_staging();
             return false;
         }
@@ -3603,7 +3595,7 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
         }
 
         use_local_restore_paths();
-        if (!openLocked()) {
+        if (!open()) {
             THEMIS_ERROR(
                 "Restored backup DB failed to open; rolling back to original");
             std::error_code rollback_ec;
