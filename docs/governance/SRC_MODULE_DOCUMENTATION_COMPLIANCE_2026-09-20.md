@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-20
-Last Updated: 2026-12-07
+Last Updated: 2026-12-15
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -492,13 +492,13 @@ Release-Gate.
 | governance | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | gpu | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | graph | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
-| image_analysis | Y | Y | Y | N | N | N | N | N | N | N | 30% | LOW |
+| image_analysis | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | importers | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | index | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | ingestion | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llama_cpp | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llm | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
-| llm_streaming | Y | Y | Y | N | N | N | N | N | N | N | 30% | LOW |
+| llm_streaming | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llm_wiki | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | maintenance | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | metadata | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |

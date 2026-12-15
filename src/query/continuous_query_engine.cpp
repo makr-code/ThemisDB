@@ -137,15 +137,17 @@ ContinuousQueryEngineImpl::ContinuousQueryEngineImpl(
 ContinuousQueryEngineImpl::~ContinuousQueryEngineImpl() {
     stopLoop();
 
-    std::vector<std::shared_ptr<ResultQueue>> subscribers;
+    std::unordered_map<std::string, QueryRegistryEntry> retired;
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
-        for (auto& [name, entry] : registry_) {
-            subscribers.insert(subscribers.end(),
-                               std::make_move_iterator(entry.subscribers.begin()),
-                               std::make_move_iterator(entry.subscribers.end()));
-        }
-        registry_.clear();
+        retired.swap(registry_);
+    }
+
+    std::vector<std::shared_ptr<ResultQueue>> subscribers;
+    for (auto& [name, entry] : retired) {
+        subscribers.insert(subscribers.end(),
+                           std::make_move_iterator(entry.subscribers.begin()),
+                           std::make_move_iterator(entry.subscribers.end()));
     }
     for (auto& queue : subscribers) {
         queue->cancel();
@@ -244,7 +246,7 @@ ContinuousQueryEngineImpl::registerQuery(ContinuousQuerySpec spec) {
  * @details Calls: lock(), find(), end(), ErrVoid(), cancel(), erase(), OkVoid().
  */
 Result<void> ContinuousQueryEngineImpl::dropQuery(const std::string& name) {
-    std::vector<std::shared_ptr<ResultQueue>> subscribers;
+    decltype(registry_)::node_type removed;
     {
         std::lock_guard<std::mutex> lock(registry_mutex_);
         auto it = registry_.find(name);
@@ -252,9 +254,9 @@ Result<void> ContinuousQueryEngineImpl::dropQuery(const std::string& name) {
             return ErrVoid(errors::ErrorCode::ERR_QUERY_INVALID,
                            "continuous query not found: " + name);
         }
-        subscribers = std::move(it->second.subscribers);
-        registry_.erase(it);
+        removed = registry_.extract(it);
     }
+    auto subscribers = std::move(removed.mapped().subscribers);
     for (auto& q : subscribers) {
         q->cancel();
     }

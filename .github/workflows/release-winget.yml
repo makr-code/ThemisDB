@@ -14,6 +14,7 @@ name: "Release: WinGet Consumer"
 #     published GitHub release with exactly one non-empty Windows x64/amd64 ZIP
 #     is resolved (prereleases only with allow_prerelease). Explicit versions
 #     fail asset validation rather than selecting another release.
+#     ZIPs must pass runtime payload validation before release selection.
 #   - Prereleases require allow_prerelease and use a separate Preview package
 #   - Release, asset and manifest metadata (project URL, description, license,
 #     publisher, release notes, tags) are resolved from GitHub repository/release
@@ -196,7 +197,8 @@ jobs:
           fi
           resolver_args=(--repo "$REPOSITORY" --output release-metadata/release-metadata.json
                          --github-output resolved.env
-                         --require-asset 'windows-zip=windows.*(x64|amd64).*\.zip$')
+                         --require-asset 'windows-zip=windows.*(x64|amd64).*\.zip$'
+                         --validate-runtime-asset windows-zip)
           if [[ -n "$VERSION" ]]; then resolver_args+=(--version "$VERSION"); fi
           if [[ "${ALLOW_PRERELEASE:-false}" == "true" ]]; then resolver_args+=(--allow-prerelease); fi
           : > resolved.env

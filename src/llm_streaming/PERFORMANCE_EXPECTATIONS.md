@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-07"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,6 +55,10 @@ Before claiming any target, record code revision, build configuration, model
 and backend, hardware, prompt set, sample count, p50/p95/p99, throughput, peak
 RSS, and error rates on the real route. A benchmark must fail or mark itself
 invalid rather than silently substituting a stub.
+
+The 2026-12-15 documentation closeout adds no execution claim. It only restores
+the governance inventory and keeps registration, execution, and benchmark
+evidence as separate states.
 
 See [`PRODUCTION_REQUIREMENTS.md`](PRODUCTION_REQUIREMENTS.md) and [`MODULE_GAPS.md`](MODULE_GAPS.md) (LLMS-GAP-07).
 

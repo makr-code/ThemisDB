@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -32,15 +32,17 @@ order.
 `GET /api/v1/llm/stream` calls `EmbeddedLLM::generateStreamingSSE`, which
 passes a callback into inference and formats callback values as SSE events.
 `LLMApiHandler` accumulates those events in a string, appends a terminal event
-on success (or an error event if generation throws), then returns a
-`http::string_body` response. This is buffered SSE output, not incremental
-transport delivery. The route has query parameters `prompt`, `request_id`, and
-`max_tokens` (default 512, accepted maximum 4096).
+on success, and returns a `http::string_body` response. Failure, an exception,
+or a 1 MiB overflow produces HTTP 502 JSON without publishing accumulated SSE.
+This is buffered output, not incremental transport delivery. The route has
+query parameters `prompt`, `request_id`, and `max_tokens` (default 512,
+accepted range 1..4096).
 
 `POST /v1/chat/completions` also has a `stream: true` mode. It calls
 `LLMPluginManager::generate` with a callback that appends adapter-formatted SSE
-chunks, then returns one complete response body with a final chunk and `[DONE]`.
-Exceptions in this path return a JSON error response.
+chunks, then returns one complete response body with a final chunk and `[DONE]`
+after a successful provider response. Failure, admission rejection, overflow,
+or exceptions return an HTTP/JSON error rather than successful SSE framing.
 
 ## Proposed runtime model (not established)
 

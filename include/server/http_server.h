@@ -99,6 +99,7 @@ namespace themis { namespace server { class FeedbackAPIHandler; } }
 namespace themis { namespace server { class McpServer; } }
 namespace themis { namespace server { class ModelArtifactApiHandler; } }
 namespace themis { namespace server { class LoRAApiHandler; } }
+namespace themis { namespace llm { class AgentSkillsHostRuntime; } }
 namespace themis { namespace llm { namespace lora { class LoRAOrchestrator; } } }
 namespace themis { namespace llm { class SkillRegistry; } }
 namespace themis::server::detail { class McpSubscriptionManager; }
@@ -655,6 +656,16 @@ public:
      * @param[in] mcp_server Input parameter.
      */
     void setMcpServer(std::shared_ptr<themis::server::McpServer> mcp_server);
+
+    /**
+     * @brief Attach or detach the runtime used by Agent Skills HTTP routes.
+     * @param runtime Shared runtime owner; null makes the routes unavailable.
+     * @throws std::system_error if locking the handler state fails.
+     * @note Concurrent requests retain their runtime snapshot across replacement
+     *       or detachment. The runtime itself controls its readiness and shutdown.
+     */
+    void setAgentSkillsHostRuntime(
+        std::shared_ptr<themis::llm::AgentSkillsHostRuntime> runtime);
 
     /**
      * @brief Attach the process LoRA orchestrator to HTTP LoRA routes.
@@ -1721,6 +1732,8 @@ private:
                         AuthContext* authenticated_identity = nullptr);
     [[nodiscard]] http::response<http::string_body> handleMcpRequest(
         const http::request<http::string_body>& req, bool verified_peer);
+    [[nodiscard]] http::response<http::string_body> handleAgentSkillsRequest(
+        const http::request<http::string_body>& req);
 
     // Extract user, tenant, and groups from a validated bearer token.
     // Returns an empty context if auth is disabled or token validation fails.
@@ -2161,6 +2174,7 @@ private:
 
     // Data race prevention mutexes for shared member variables
     std::mutex api_handlers_mutex_;           // Protects all API handlers: monitoring_api_, cache_api_, cache_admin_api_, ethics_api_, graph_api_, vector_api_, prompt_api_
+    std::shared_ptr<themis::llm::AgentSkillsHostRuntime> agent_skills_host_runtime_; // Protected by api_handlers_mutex_.
     std::mutex tensor_index_manager_mutex_;   // Protects the injected tensor index manager owner.
     std::mutex storage_mutex_;                // Protects storage_ access
     std::mutex registry_mutex_;               // Protects registry_ access

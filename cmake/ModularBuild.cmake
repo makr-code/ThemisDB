@@ -1266,7 +1266,12 @@ set(THEMIS_LLM_SOURCES
     ../src/llm/subagent_factory_impl.cpp
     ../src/llm/subagent_coordinator_impl.cpp
     ../src/llm/ai_orchestrator.cpp
+    ../src/llm/mode_spec_loader.cpp
+    ../src/llm/mode_spec_bootstrap.cpp
     ../src/llm/skill_tool_adapter.cpp
+    ../src/llm/agent_skills_host_bootstrap.cpp
+    ../src/llm/agent_skills_host_runtime.cpp
+    ../src/llm/skill_selection_association.cpp
     # Prompt Engineering Module (all components)
     ../src/prompt_engineering/prompt_manager.cpp
     ../src/prompt_engineering/prompt_engineering_metrics.cpp
@@ -2417,6 +2422,12 @@ function(themis_build_modular)
         SOURCES ${THEMIS_STORAGE_SOURCES}
         DEPENDENCIES ${_themis_storage_deps}
     )
+
+    # Storage owns hnsw_tt_bridge.cpp independently of the core interface.
+    if(THEMIS_ENABLE_HNSW AND hnswlib_FOUND AND NOT THEMIS_ENABLE_GPU)
+        target_link_libraries(themis_storage PUBLIC hnswlib::hnswlib)
+        target_compile_definitions(themis_storage PUBLIC THEMIS_HNSW_ENABLED)
+    endif()
 
     if(DEFINED THEMIS_LZ4_TARGET AND NOT "${THEMIS_LZ4_TARGET}" STREQUAL "")
         target_compile_definitions(themis_storage PUBLIC THEMIS_HAS_LZ4)

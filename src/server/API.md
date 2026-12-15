@@ -34,6 +34,50 @@ Additional canonical references for transaction rollback outcomes: `include/serv
 
 ## Public surfaces
 
+### Optional Agent Skills HTTP host
+
+The LLM-enabled `main_server` can bootstrap an opt-in filesystem catalog before
+the HTTP listener becomes ready. `llm.agent_skills.enabled` defaults to
+`false`; an enabled catalog requires an explicit trusted `root` and completes
+its initial refresh synchronously. With
+`startup_failure_policy: required`, an invalid root or failed refresh blocks
+startup. Packaged roots are selected only when
+`use_platform_packaged_root: true`; no automatic search or legacy fallback is
+performed.
+
+`GET /api/v1/agent/skills` returns only `name`, `description`, and
+`revision_sha256` for each discovered skill. `POST /api/v1/agent/skills`
+accepts exactly:
+
+```json
+{
+  "name": "aql-read-query",
+  "revision_sha256": "<64 lowercase hexadecimal characters>",
+  "prompt": "..."
+}
+```
+
+The POST body is capped at 64 KiB, the prompt at 32 KiB, and output tokens at
+512. A name/revision mismatch is rejected with `409 Conflict` before inference.
+Successful responses contain the selected skill name/revision and generated
+text. Both routes require the `llm` scope, a non-empty authenticated principal
+and tenant. Non-admin principals also require an exact policy grant:
+`llm.agent.skills.list` on `/agent_skills`, or `llm.agent.skills.use` on
+`/agent_skills/<name>`; the `admin` identity retains the existing `HttpServer`
+policy bypass but still requires `llm` scope and tenant identity. If supplied,
+`X-Tenant-ID` must match the authenticated tenant and cannot select it. Missing
+catalog readiness returns `503`; inference failures do not return success-shaped
+answers.
+
+The POST path runs a one-shot Agentic-mode orchestration request with exactly
+three read-only tools bound to the host-selected skill: `list_skills` returns
+only that skill's metadata, `load_skill` accepts no identity arguments, and
+`read_skill_resource` accepts only a package-relative path. The manifest and
+resource are revalidated before content is returned. Skill text remains
+untrusted; this host exposes no database, retrieval, MCP, or effect operation.
+This is not a multi-step agent loop. Separately authorized delegated actions
+remain open host work, and enabling a package never grants an operation.
+
 ### Built-in gRPC query/search resource authorization
 
 The host passes the server-owned `PolicyEngine` and configured
@@ -50,16 +94,19 @@ missing exact grants fail before query or search provider work.
 mutation, dynamic collection, and other forms fail before execution. This is a
 deliberately restricted gRPC surface, not complete QueryEngine authorization.
 `FullTextSearch` and sparse-only `HybridSearch` apply the exact grant to their
-requested collection. `VectorSearch`, `FilteredVectorSearch`, and dense
-`HybridSearch` fail with `UNIMPLEMENTED` after authorization but before the
-global vector index because the `IVectorIndex` provider injected by
-`main_server` remains unscoped. The separate manager-bound
-`VectorIndexManager::initScoped()` core now supplies namespace-local keys and
-candidate generation, but the host does not resolve or route RPC requests to
-it, and its raw-writer, migration, generation and backup/restore gates remain
-open. A policy check or post-filter is not a substitute for collection-bounded
-candidate generation. TLS/mTLS and certificate-to-principal mapping are
-separate and do not grant application scopes or collection access.
+requested collection. `VectorSearch` applies the exact collection
+authorization and checks for a non-empty query vector, then returns
+`UNIMPLEMENTED` before accessing a vector provider because the global provider
+does not provide collection-bounded candidate generation.
+`FilteredVectorSearch` and dense `HybridSearch` also return `UNIMPLEMENTED`
+before vector-provider access. `main_server` does not bootstrap or inject
+providers from `vector_index.scoped_collections`; a non-array value or a
+non-empty array is rejected before RocksDB/server initialization. The separate
+`VectorIndexManager::initScoped()` core remains available, but no production
+gRPC scoped-vector search or writer path is established. Do not infer
+collection-bounded candidates from policy checks, post-filtering, key naming or
+document lookup. TLS/mTLS and certificate-to-principal mapping are separate
+and do not grant application scopes or collection access.
 
 ### Standalone `APIGateway` / `DistributedGateway`: removal target
 
@@ -928,7 +975,11 @@ acceptance.
   optional JSON body `key` must be a string exactly matching that URL key;
   mismatch or a non-string value returns HTTP 400 before mutation. `POST
   /entities` requires a string body key and routes through the same canonical
-  entity write path. These single-entity POST/PUT/DELETE handlers commit via
+  entity write path. The handlers split the key at its first `:`; subsequent
+  colons remain part of the primary-key text. `TransactionManager` rejects
+  colon-containing primary keys for transactional writes and deletes, so a
+  second-colon value is not a supported mutable entity key. These
+  single-entity POST/PUT/DELETE handlers commit via
   `TransactionManager::Transaction::putEntity()` / `eraseEntity()`, so
   successful writes advance the shared `occ:ver:<table>:<pk>` marker and
   deletes retain a monotone tombstone. HTTP writes do not accept an expected
@@ -1017,7 +1068,11 @@ acceptance.
   fails the entire accepted batch before its write. Other batch failures return
   HTTP 500; a post-commit publication failure may leave storage committed and the manager
   invalidated. Pending earlier encrypted writes may already have committed.
-  The manager does not fence other managers or raw writers.
+  The handler checks `data:write` and writes through the shared global
+  `VectorIndexManager`; it does not resolve a tenant/collection-scoped manager
+  or establish a collection authorization boundary. A request `collection`
+  field does not provide tenant isolation, and this route must not be treated
+  as a scoped multi-tenant write path.
 - `BufferAPIHandler::handleVectorAddBuffered` requires a non-empty `pk` and a
   finite `embedding` array matching the initialized vector-index dimension.
   It rejects explicit `model_id` in the request or metadata. A success means
@@ -1048,11 +1103,19 @@ acceptance.
 - `THEMIS_TOKEN_RAG` configures a static `rag_reader` identity with only `llm` and `data:read` scopes for deployments that need a dedicated RAG caller. Its value must differ from configured admin, readonly, and analyst tokens; a collision fails server construction.
 - `THEMIS_TOKEN_RAG_TENANT` optionally binds that static RAG identity to one configured tenant. It is trusted server configuration, not a request-header value; it has no effect unless `THEMIS_TOKEN_RAG` is set. Without it, the RAG token has no tenant scope.
 - The Analytics artifact HTTP adapter exposes `GET /api/v1/ml/artifacts`,
-  `GET /api/v1/ml/artifacts/training-runs`,
+  `GET|POST /api/v1/ml/artifacts/training-runs`,
   `GET|PUT|DELETE /api/v1/ml/artifacts/{kind}/{model_id}/{version}`. It
   requires `analytics:artifacts:read` for GET and
   `analytics:artifacts:write` for PUT/DELETE, derives tenant scope from the
-  authorized token result, and ignores `X-Tenant-ID`. Static admin, readonly
+  authorized token result. `POST /api/v1/ml/artifacts/{kind}/{model_id}/{version}/purge`
+  also requires `analytics:artifacts:write` on the registered `HttpServer`
+  ingress policy and in the artifact handler; it does not enforce a separate
+  `analytics:artifacts:purge` privilege. That scope is present in the bootstrap
+  admin token's allowed scopes, but does not create privilege separation for
+  this route. The HTTP purge route
+  does not establish blob-provider recovery or cross-process serving-drain
+  authority and must not be treated as an autonomous retention controller.
+  It ignores `X-Tenant-ID`. Static admin, readonly
   and analyst role tokens receive the matching artifact scopes; optional
   `THEMIS_TOKEN_ADMIN_TENANT`, `THEMIS_TOKEN_READONLY_TENANT` and
   `THEMIS_TOKEN_ANALYST_TENANT` bind those configured tokens to a tenant.
@@ -1073,8 +1136,12 @@ acceptance.
   provider is wired. Pages use separate RocksDB snapshots, so cursor traversal
   is not a point-in-time listing. Invalid cursors return 400, corrupt records
   return 500, and storage failures return 503 without partial results. Run
-  records can only be created by trusted internal callers; this endpoint
-  neither creates nor starts training runs.
+  `POST /api/v1/ml/artifacts/training-runs` accepts `run_id`,
+  `dataset_collection`, and `dataset_revision_ref`, derives tenant scope from
+  the authenticated principal, and creates idempotent metadata in the
+  `QUEUED` state. The response and stored listing always mark
+  `dataset_revision_verified=false` until an authoritative snapshot provider
+  is connected. Run creation does not schedule or execute training.
   `GET /api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}` resolves the
   alias to verified binary bytes and returns the immutable target version in
   `X-Themis-Artifact-Version`. `PUT` on that route requires JSON
@@ -1096,7 +1163,12 @@ acceptance.
 - The optional Agent Skills host catalog is enabled only when the server starts with an absolute `THEMIS_AGENT_SKILLS_ROOT` path. `HttpServer` scans that operator-managed root once during construction; a configured non-absolute, invalid, or unreadable root aborts server startup, while an unset/empty value leaves the API unavailable. `GET /api/v1/llm/skills` returns authorized metadata only (`name`, `description`, `revision_sha256`). `POST /api/v1/llm/skills/load` accepts exactly `{ "name": "...", "revision_sha256": "<64 lowercase hex characters>" }` and returns the selected manifest instructions as untrusted text; there is no mutable “latest” selection, tool dispatch, script execution, retrieval or publication. Both requests require the existing `llm` access gate and an explicit policy grant: `llm.skill.list` on `/api/v1/llm/skills`, or `llm.skill.read` on `/api/v1/llm/skills/load/{name}`. The principal and optional tenant come only from the verified authorization result; request payloads cannot select identity. Invalid input returns 400, missing skill returns 404, stale/changed revision returns 409, denied policy returns 403, and unavailable catalog/files return 503. Root contents are trusted admission input and must be operator-controlled; new entries require restart to appear. The separate opt-in RAG handoff is described below; neither surface executes tools, scripts, or mutations.
 - `POST /api/v1/llm/rag` optionally accepts the paired fields `skill_name` and `skill_revision_sha256`; both must be supplied as strings, the name must be a lowercase package slug, and the revision must be 64 lowercase hexadecimal characters. There is no “latest” lookup. A selected skill requires the existing `llm` gate, `llm.skill.read` on `/api/v1/llm/skills/load/{name}`, and `data.read` on the exact requested collection; non-admin callers need explicit grants. Native policy rules must match the exact skill resource; configured OPA rules must enforce the same exactness. The two authorization decisions must resolve to the same non-empty verified principal and non-empty tenant; skill guidance is disabled when either identity value is absent. The default `agent_skills_max_instruction_bytes` is 16 KiB; only one skill may be selected per request, and the existing RAG context/inference limits still apply. The verified skill body is appended as untrusted reference context and the response includes its name and pinned revision, not its contents. This route performs retrieval and generation only: it does not dispatch tools, run scripts, or mutate data. Invalid or unpaired fields return 400, denied policy or identity mismatch returns 403, missing skills return 404, stale/changed revisions return 409, and unavailable catalog files return 503. Authorization is evaluated for each request against the current policy-engine state; an already admitted in-flight request is not recalled. Static policy-file changes require the host's supported policy reload or restart to take effect; package additions likewise require restart, while a changed or removed pinned package fails its next load. The existing RAG deadline is cooperative and does not guarantee cancellation of synchronous inference.
 - `POST /vector/search` applies the server-configured `request_timeout_ms` (live value; `0` disables the timeout and leaves the search unbounded) as a cooperative deadline starting at handler dispatch, via `VectorApiHandler::handleSearch(req, RequestContext)` and `VectorIndexManager::searchKnn(..., context, &stop_reason)`. A stop returns 504 with no results; partial output is discarded, and result slicing/serialization is polled. Caller-supplied timeout headers or body fields are never trusted. Existing validation/auth/policy statuses are unchanged. The deadline and session peer-disconnect probe are cooperative: cache/storage scans poll, but synchronous ANN backend calls are checkpoint-only. When the peer closure is observed, the server suppresses the response write.
+- `POST /vector/index/save` rejects scoped indexes with HTTP 500 (`scoped snapshots are unsupported`); `/vector/index/load` rejects with HTTP 500 (`scoped snapshot restore is unsupported`). Neither claims persistence success. `POST /vector/index/incremental-reindex` rejects scoped indexes with HTTP 500 (`scoped incremental reindex is not supported; use rebuildFromStorage for verified recovery`) without mutation. Generation-bound ANN snapshots and incremental scoped recovery remain unsupported and are not production-readiness evidence.
 - `POST /api/v1/vector-index/{name}/rope/search` applies the live server-configured `request_timeout_ms` (`0` means unbounded) and connection peer-disconnect context to positional RoPE search. Request bodies over 2,000,000 bytes return HTTP 413; JSON decoding is checkpoint-only within that bound. Query-vector iteration polls while reading large arrays; the request context reaches `VectorIndexManager::searchWithRotation` and request-aware KNN. Observed cancellation/deadline returns HTTP 504 without partial results. The positional rotation and synchronous ANN calls remain checkpoint-only, while cooperative KNN scans poll; an observed peer closure suppresses the response write.
+- RoPE add, relational-add and batch-add handlers use the shared global
+  `VectorIndexManager` after their scope checks. They do not resolve a
+  tenant/collection-scoped manager or establish a collection authorization
+  boundary; a route-level scope check alone does not provide tenant isolation.
 - `POST /api/v1/tensor/index/add` and `POST /api/v1/tensor/index/search` operate on indexes declared under `tensor_index.indexes` at server startup. Both require `collection`, `field` and a `vector` of exactly the configured dimension with finite float32 values; add also requires an int64 `id`, while search accepts `top_k` from 1 to 1000 (default 10). The tenant is taken from the authenticated identity, or from the server's configured `entity_tenant_id` when the identity has no tenant; caller-supplied `tenant_id` is rejected. Authenticated non-admin requests require `data:write`/`data:read` plus an explicit collection policy for `data.write`/`data.read`. Add returns 201 on success and 409 when the index rejects an insertion; search returns `{results:[{id,distance,tt_norm}],count}`. Invalid input returns 400, tenant mismatch or missing tenant scope returns 403, an undeclared scope returns 404, and an unattached manager returns 503. Index mutations remain in memory until the host's clean-shutdown `flushAll()` writes the route-specific snapshot; this is not per-write or power-loss durability.
 - `POST /search/fulltext` applies the same server-configured `request_timeout_ms` (live value; `0` disables the timeout) as a cooperative deadline beginning at handler dispatch. The request context reaches BM25 prefix scans and candidate/ranking loops; an observed stop returns HTTP 504 with no partial results. A valid search with no matching tokens/results remains HTTP 200 with `count: 0`; a missing full-text index remains HTTP 400 and is not reported as an empty result. Synchronous RocksDB reads and sorting are checkpoint-only. The session peer-disconnect probe reaches these poll sites; an observed disconnect suppresses response writing.
 - `POST /search/fusion` applies the live server-configured `request_timeout_ms` (`0` means unbounded) to its text and vector stages and the fusion/materialization loops. BM25 and request-aware KNN stop outcomes become HTTP 504 with no partial fusion response; valid no-match input remains HTTP 200 with `count: 0`. Synchronous RocksDB reads, ANN calls, and sorting are checkpoint-only. The session peer-disconnect probe is observed only at cooperative poll sites; an observed disconnect suppresses response writing.

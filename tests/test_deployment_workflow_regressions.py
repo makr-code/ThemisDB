@@ -1404,6 +1404,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
         detect = step("release-winget.yml", "detect-release", "detect")
         self.assertEqual(detect["env"]["REPOSITORY"], "${{ github.repository }}")
         self.assertIn("scripts/release/resolve_release_metadata.py", detect["run"])
+        self.assertIn("--validate-runtime-asset windows-zip", detect["run"])
         metadata_upload = next(s for s in jobs["detect-release"]["steps"]
                                if s.get("uses", "").startswith("actions/upload-artifact"))
         self.assertIn({"name": metadata_upload["with"]["name"], "path": "release-metadata/"},
@@ -1419,14 +1420,29 @@ class DeploymentWorkflowTests(unittest.TestCase):
             directory = Path(temp)
             (directory / "scripts/release").mkdir(parents=True)
             shutil.copy(ROOT / "scripts/release/resolve_release_metadata.py", directory / "scripts/release")
+            shutil.copy(ROOT / "scripts/release/validate_runtime_payload.py", directory / "scripts/release")
             shutil.copy(ROOT / "LICENSE", directory)
+            package = directory / "runtime.zip"
+            model = directory / "tinyllama.gguf"
+            with model.open("wb") as stream:
+                stream.write(b"GGUF")
+                stream.truncate(100_000_001)
+            with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("data/docs.db/CURRENT", "MANIFEST-000001\n")
+                archive.writestr("data/docs.db/MANIFEST-000001", "manifest")
+                archive.writestr("data/docs.db/000002.sst", "documents")
+                archive.write(model, "models/tinyllama.gguf")
             binaries = directory / "bin"
             binaries.mkdir()
             gh = binaries / "gh"
             gh.write_text(
                 "#!/usr/bin/env python3\n"
-                "import json, os, sys\n"
+                "import json, os, shutil, sys\n"
                 "open(os.environ['GH_CALL_LOG'], 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                "if sys.argv[1:3] == ['release', 'download']:\n"
+                "    name = sys.argv[sys.argv.index('--pattern') + 1]\n"
+                "    directory = sys.argv[sys.argv.index('--dir') + 1]\n"
+                "    shutil.copyfile('runtime.zip', os.path.join(directory, name)); sys.exit(0)\n"
                 "path = sys.argv[-1]\n"
                 "repo = 'repos/makr-code/ThemisDB'\n"
                 "if path == repo:\n"
