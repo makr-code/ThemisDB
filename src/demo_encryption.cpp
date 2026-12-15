@@ -289,11 +289,17 @@ private:
         
         // Retrieve Alice
         auto alice_data = db_->get("user:user-001");
-        if (!alice_data.has_value()) {
+        if (!alice_data) {
+            std::cerr << "❌ Failed to retrieve user: "
+                      << alice_data.error().message() << "\n";
+            return;
+        }
+        if (!alice_data.value().has_value()) {
             std::cerr << "❌ Failed to retrieve user\n";
             return;
         }
-        std::string alice_json(alice_data->begin(), alice_data->end());
+        std::string alice_json(
+            alice_data.value()->begin(), alice_data.value()->end());
         User alice = User::fromJson(json::parse(alice_json));
         
         auto end = std::chrono::high_resolution_clock::now();
@@ -362,11 +368,17 @@ private:
         
         // Retrieve Alice again
         auto alice_data = db_->get("user:user-001");
-        if (!alice_data.has_value()) {
+        if (!alice_data) {
+            std::cerr << "❌ Failed to retrieve user: "
+                      << alice_data.error().message() << "\n";
+            return;
+        }
+        if (!alice_data.value().has_value()) {
             std::cerr << "❌ Failed to retrieve user\n";
             return;
         }
-        std::string alice_json(alice_data->begin(), alice_data->end());
+        std::string alice_json(
+            alice_data.value()->begin(), alice_data.value()->end());
         User alice = User::fromJson(json::parse(alice_json));
         
         std::string email = alice.email.decrypt();

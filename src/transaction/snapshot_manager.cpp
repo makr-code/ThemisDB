@@ -10,6 +10,7 @@
 
 
 #include "transaction/snapshot_manager.h"
+#include <stdexcept>
 #include <spdlog/spdlog.h>
 #include <fmt/format.h>
 #include <regex>
@@ -126,12 +127,15 @@ std::optional<SnapshotManager::Snapshot> SnapshotManager::getTag(const std::stri
     
     auto key = makeKey(tag_name);
     auto value = db_.get(key);
+    if (!value) {
+        throw std::runtime_error(value.error().message());
+    }
     
-    if (!value.has_value()) {
+    if (!value.value()) {
         return std::nullopt;
     }
     
-    return deserialize(*value);
+    return deserialize(*value.value());
 }
 
 // List all tags
@@ -236,7 +240,10 @@ bool SnapshotManager::deleteTag(const std::string& tag_name) {
 bool SnapshotManager::tagExists(const std::string& tag_name) const {
     auto key = makeKey(tag_name);
     auto value = db_.get(key);
-    return value.has_value();
+    if (!value) {
+        throw std::runtime_error(value.error().message());
+    }
+    return value.value().has_value();
 }
 
 // Get statistics
@@ -494,11 +501,15 @@ SnapshotManager::RestoreResult SnapshotManager::restoreToTag(
     auto key = makeKey(tag_name);
     auto value = db_.get(key);
     if (!value) {
+        return {false, tag_name, 0, 0,
+                "Storage read failed: " + value.error().message()};
+    }
+    if (!value.value()) {
         spdlog::warn("SnapshotManager::restoreToTag: tag '{}' not found", tag_name);
         return {false, tag_name, 0, 0, "Tag not found: " + tag_name};
     }
 
-    auto snapshot = deserialize(*value);
+    auto snapshot = deserialize(*value.value());
     if (!snapshot.has_value()) {
         spdlog::error("SnapshotManager::restoreToTag: tag '{}' is corrupted", tag_name);
         return {false, tag_name, 0, 0, "Tag data corrupted: " + tag_name};

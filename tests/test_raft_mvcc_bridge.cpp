@@ -225,16 +225,18 @@ TEST_F(RaftMvccBridgeTest, LinearizableRead_NonLeaderReturnsNotLeader) {
     mock_consensus_->setIsLeader(false);
 
     auto result = bridge_->linearizableRead("any-key");
-    EXPECT_FALSE(result.is_leader);
-    EXPECT_FALSE(result.value.has_value());
+    ASSERT_TRUE(result);
+    EXPECT_FALSE(result->is_leader);
+    EXPECT_FALSE(result->value.has_value());
 }
 
 TEST_F(RaftMvccBridgeTest, LinearizableRead_LeaderMissingKey) {
     mock_consensus_->setIsLeader(true);
 
     auto result = bridge_->linearizableRead("nonexistent");
-    EXPECT_TRUE(result.is_leader);
-    EXPECT_FALSE(result.value.has_value());
+    ASSERT_TRUE(result);
+    EXPECT_TRUE(result->is_leader);
+    EXPECT_FALSE(result->value.has_value());
 }
 
 TEST_F(RaftMvccBridgeTest, LinearizableRead_LeaderReturnsLatest) {
@@ -245,9 +247,10 @@ TEST_F(RaftMvccBridgeTest, LinearizableRead_LeaderReturnsLatest) {
     mvcc_store_->put("k", makeValue("v2"));
 
     auto result = bridge_->linearizableRead("k");
-    ASSERT_TRUE(result.is_leader);
-    ASSERT_TRUE(result.value.has_value());
-    EXPECT_EQ(toString(*result.value), "v2");
+    ASSERT_TRUE(result);
+    ASSERT_TRUE(result->is_leader);
+    ASSERT_TRUE(result->value.has_value());
+    EXPECT_EQ(toString(*result->value), "v2");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -257,7 +260,8 @@ TEST_F(RaftMvccBridgeTest, LinearizableRead_LeaderReturnsLatest) {
 TEST_F(RaftMvccBridgeTest, SnapshotRead_MissingKey) {
     HLCTimestamp ts = bridge_->snapshotTimestamp();
     auto val = bridge_->snapshotRead("nosuchkey", ts);
-    EXPECT_FALSE(val.has_value());
+    ASSERT_TRUE(val);
+    EXPECT_FALSE(val.value().has_value());
 }
 
 TEST_F(RaftMvccBridgeTest, SnapshotRead_CorrectVersion) {
@@ -268,8 +272,9 @@ TEST_F(RaftMvccBridgeTest, SnapshotRead_CorrectVersion) {
     mvcc_store_->put("k", makeValue("v2"));
 
     auto at_snap = bridge_->snapshotRead("k", snap);
-    ASSERT_TRUE(at_snap.has_value());
-    EXPECT_EQ(toString(*at_snap), "v1");
+    ASSERT_TRUE(at_snap);
+    ASSERT_TRUE(at_snap.value());
+    EXPECT_EQ(toString(*at_snap.value()), "v1");
 }
 
 TEST_F(RaftMvccBridgeTest, SnapshotRead_LatestAfterSnapshotTimestamp) {
@@ -280,8 +285,9 @@ TEST_F(RaftMvccBridgeTest, SnapshotRead_LatestAfterSnapshotTimestamp) {
     // Reading at a timestamp AFTER snap should see v2.
     HLCTimestamp later = bridge_->snapshotTimestamp();
     auto val = bridge_->snapshotRead("k", later);
-    ASSERT_TRUE(val.has_value());
-    EXPECT_EQ(toString(*val), "v2");
+    ASSERT_TRUE(val);
+    ASSERT_TRUE(val.value());
+    EXPECT_EQ(toString(*val.value()), "v2");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -299,9 +305,10 @@ TEST_F(RaftMvccBridgeTest, RaftAwareWrite_ValueReadableViaLatest) {
     bridge_->raftAwareWrite("key1", makeValue("world"));
 
     auto result = bridge_->linearizableRead("key1");
-    ASSERT_TRUE(result.is_leader);
-    ASSERT_TRUE(result.value.has_value());
-    EXPECT_EQ(toString(*result.value), "world");
+    ASSERT_TRUE(result);
+    ASSERT_TRUE(result->is_leader);
+    ASSERT_TRUE(result->value.has_value());
+    EXPECT_EQ(toString(*result->value), "world");
 }
 
 TEST_F(RaftMvccBridgeTest, RaftAwareWrite_MultipleVersionsOrdered) {
@@ -314,18 +321,21 @@ TEST_F(RaftMvccBridgeTest, RaftAwareWrite_MultipleVersionsOrdered) {
 
     // Snapshot at ts1 → "a"
     auto at1 = bridge_->snapshotRead("k", ts1);
-    ASSERT_TRUE(at1.has_value());
-    EXPECT_EQ(toString(*at1), "a");
+    ASSERT_TRUE(at1);
+    ASSERT_TRUE(at1.value());
+    EXPECT_EQ(toString(*at1.value()), "a");
 
     // Snapshot at ts2 → "b"
     auto at2 = bridge_->snapshotRead("k", ts2);
-    ASSERT_TRUE(at2.has_value());
-    EXPECT_EQ(toString(*at2), "b");
+    ASSERT_TRUE(at2);
+    ASSERT_TRUE(at2.value());
+    EXPECT_EQ(toString(*at2.value()), "b");
 
     // Snapshot at ts3 → "c"
     auto at3 = bridge_->snapshotRead("k", ts3);
-    ASSERT_TRUE(at3.has_value());
-    EXPECT_EQ(toString(*at3), "c");
+    ASSERT_TRUE(at3);
+    ASSERT_TRUE(at3.value());
+    EXPECT_EQ(toString(*at3.value()), "c");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -362,11 +372,13 @@ TEST_F(RaftMvccBridgeTest, CrossShardSnapshot_ConsistentAcrossTwoShards) {
     auto user_at_snap  = bridge_->snapshotRead("user:1",  ts1_shard1);
     auto order_at_snap = bridge2->snapshotRead("order:1", ts1_shard2);
 
-    ASSERT_TRUE(user_at_snap.has_value());
-    EXPECT_EQ(toString(*user_at_snap),  "alice");
+    ASSERT_TRUE(user_at_snap);
+    ASSERT_TRUE(user_at_snap.value());
+    EXPECT_EQ(toString(*user_at_snap.value()),  "alice");
 
-    ASSERT_TRUE(order_at_snap.has_value());
-    EXPECT_EQ(toString(*order_at_snap), "order-a");
+    ASSERT_TRUE(order_at_snap);
+    ASSERT_TRUE(order_at_snap.value());
+    EXPECT_EQ(toString(*order_at_snap.value()), "order-a");
 
     // Cleanup shard 2
     bridge2.reset();

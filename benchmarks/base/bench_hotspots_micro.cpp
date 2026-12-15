@@ -8,6 +8,7 @@
 #include <chrono>
 
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/secondary_index.h"
@@ -42,6 +43,15 @@ void cleanupDirectory(benchmark::State& state, bench::ScopedBenchmarkDirectory& 
     std::error_code error;
     if (!directory.cleanup(error)) {
         state.SkipWithError(("Benchmark directory cleanup failed: " + error.message()).c_str());
+    }
+}
+
+void closeDatabase(benchmark::State& state, RocksDBWrapper& db) {
+    const auto result = db.close();
+    if (!result) {
+        state.SkipWithError(
+            ("Failed to close RocksDB benchmark database: " +
+             result.error().message()).c_str());
     }
 }
 
@@ -81,7 +91,7 @@ void runRawWriteBench(benchmark::State& state, bool wal_on, bool high_parallel) 
     }
 
     state.SetItemsProcessed(state.iterations() * threads * 64);
-    db.close();
+    closeDatabase(state, db);
     cleanupDirectory(state, directory);
 }
 
@@ -103,6 +113,8 @@ void runMixedRWBench(benchmark::State& state, bool high_parallel) {
     }
 
     std::atomic<int64_t> counter{0};
+    std::atomic<bool> read_error{false};
+    std::atomic<bool> read_missing{false};
     const std::string value = makeValue(128);
 
     for (auto _ : state) {
@@ -112,14 +124,28 @@ void runMixedRWBench(benchmark::State& state, bool high_parallel) {
                 int64_t id = counter.fetch_add(1, std::memory_order_relaxed);
                 std::string key = "mk" + std::to_string(id);
                 db.put(key, value);
-                std::string out = {};
-                db.get(key, out);
+                const auto read = db.getString(key);
+                if (!read) {
+                    read_error.store(true, std::memory_order_relaxed);
+                } else if (!read.value()) {
+                    read_missing.store(true, std::memory_order_relaxed);
+                } else {
+                    benchmark::DoNotOptimize(read.value().value());
+                }
             }
         });
+        if (read_error.load(std::memory_order_relaxed)) {
+            state.SkipWithError("Mixed read benchmark encountered a RocksDB error");
+            break;
+        }
+        if (read_missing.load(std::memory_order_relaxed)) {
+            state.SkipWithError("Mixed read benchmark encountered a missing key");
+            break;
+        }
     }
 
     state.SetItemsProcessed(state.iterations() * threads * 32 * 2); // put + get
-    db.close();
+    closeDatabase(state, db);
     cleanupDirectory(state, directory);
 }
 
@@ -163,7 +189,7 @@ void runSecondaryIndexBench(benchmark::State& state, bool high_parallel) {
 
         state.SetItemsProcessed(state.iterations() * threads * 24);
     }
-    db.close();
+    closeDatabase(state, db);
     cleanupDirectory(state, directory);
 }
 
@@ -193,7 +219,7 @@ void runStorageInsertBench(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     state.SetBytesProcessed(state.iterations() * static_cast<int64_t>(256 + 16));
-    db.close();
+    closeDatabase(state, db);
     cleanupDirectory(state, directory);
 }
 
@@ -223,12 +249,15 @@ void runStorageReadBench(benchmark::State& state) {
 
     for (auto _ : state) {
         std::string key = "rk" + std::to_string(dist(rng));
-        std::string out = {};
-        benchmark::DoNotOptimize(db.get(key, out));
+        const auto value = bench::readStringRequired(db, key, state);
+        if (!value) {
+            break;
+        }
+        benchmark::DoNotOptimize(value.value());
     }
 
     state.SetItemsProcessed(state.iterations());
-    db.close();
+    closeDatabase(state, db);
     cleanupDirectory(state, directory);
 }
 
@@ -264,7 +293,7 @@ void runStorageUpdateBench(benchmark::State& state) {
 
     state.SetItemsProcessed(state.iterations());
     state.SetBytesProcessed(state.iterations() * static_cast<int64_t>(256 + 16));
-    db.close();
+    closeDatabase(state, db);
     cleanupDirectory(state, directory);
 }
 
@@ -301,7 +330,7 @@ void runSustainedWriteBench(benchmark::State& state, bool high_parallel) {
 
     state.SetItemsProcessed(state.iterations() * threads * 128);
     state.SetBytesProcessed(state.iterations() * threads * 128 * static_cast<int64_t>(256 + 16));
-    db.close();
+    closeDatabase(state, db);
     cleanupDirectory(state, directory);
 }
 
@@ -333,9 +362,12 @@ void runPointReadP99Bench(benchmark::State& state) {
 
     for (auto _ : state) {
         std::string key = "p99k" + std::to_string(dist(rng));
-        std::string out = {};
         auto t0 = std::chrono::steady_clock::now();
-        benchmark::DoNotOptimize(db.get(key, out));
+        const auto value = bench::readStringRequired(db, key, state);
+        if (!value) {
+            break;
+        }
+        benchmark::DoNotOptimize(value.value());
         auto t1 = std::chrono::steady_clock::now();
         latencies_us.push_back(
             std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count());
@@ -350,7 +382,7 @@ void runPointReadP99Bench(benchmark::State& state) {
     }
 
     state.SetItemsProcessed(state.iterations());
-    db.close();
+    closeDatabase(state, db);
     cleanupDirectory(state, directory);
 }
 

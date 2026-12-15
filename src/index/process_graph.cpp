@@ -38,6 +38,15 @@ namespace themis {
 
 namespace {
 
+std::optional<std::vector<uint8_t>> checkedProcessGraphRead(
+    RocksDBWrapper& db, std::string_view key) {
+    auto read = db.get(key);
+    if (!read) {
+        throw StorageReadException(read.error());
+    }
+    return std::move(read.value());
+}
+
 static constexpr double kPi = 3.14159265358979323846;
 
 /**
@@ -997,7 +1006,20 @@ ProcessGraphManager::getProcessInstance(std::string_view instance_id) const {
     SPDLOG_INFO("[ProcessGraphManager::getProcessInstance] loading instance='{}'", instance_id);
 
     std::string instanceKey = makeInstanceKey_(instance_id);
-    auto blob = db_.get(instanceKey);
+    std::optional<std::vector<uint8_t>> blob;
+    try {
+        blob = checkedProcessGraphRead(db_, instanceKey);
+    } catch (const StorageReadException& error) {
+        return {
+            Status::Error("getProcessInstance: " + error.error().message()),
+            instance};
+    } catch (const std::exception& error) {
+        return {
+            Status::Error(
+                "getProcessInstance: storage read failed: " +
+                std::string(error.what())),
+            instance};
+    }
     if (!blob) {
         return {Status::Error("Process instance not found"), instance};
     }
@@ -1028,7 +1050,7 @@ ProcessGraphManager::getProcessInstance(std::string_view instance_id) const {
 
     // Load tokens
     std::string tokenPrefix = "process:token:" + std::string(instance_id) + ":";
-    db_.scanPrefix(tokenPrefix, [&instance](std::string_view key, std::string_view val) {
+    const auto scan = db_.scanPrefix(tokenPrefix, [&instance](std::string_view key, std::string_view val) {
         /**
          * @brief Key Str.
          * @param[in] key Input parameter.
@@ -1072,6 +1094,12 @@ ProcessGraphManager::getProcessInstance(std::string_view instance_id) const {
         }
         return true;
     });
+    if (!scan) {
+        return {
+            Status::Error("getProcessInstance: token storage scan failed: " +
+                          scan.error().message()),
+            {}};
+    }
 
     return {Status::OK(), instance};
 }
@@ -1133,7 +1161,8 @@ ProcessGraphManager::Status ProcessGraphManager::advanceToken(
     std::string edgePrefix = "process:edge:" + instance.process_definition_id + ":";
     std::vector<ProcessEdgeInfo> outgoing;
     
-    db_.scanPrefix(edgePrefix, [&outgoing, &token](std::string_view key, std::string_view val) {
+    const auto edgeScan = db_.scanPrefix(
+        edgePrefix, [&outgoing, &token](std::string_view key, std::string_view val) {
         std::string keyStr(key);
         size_t lastColon = keyStr.rfind(':');
         if (lastColon != std::string::npos) {
@@ -1159,6 +1188,11 @@ ProcessGraphManager::Status ProcessGraphManager::advanceToken(
         }
         return true;
     });
+    if (!edgeScan) {
+        return Status::Error(
+            "advanceToken: outgoing-edge scan failed: " +
+            edgeScan.error().message());
+    }
 
     if (outgoing.empty()) {
         // End of process path
@@ -1192,7 +1226,7 @@ ProcessGraphManager::Status ProcessGraphManager::advanceToken(
         if (all_done) {
             // Persist instance state as COMPLETED.
             std::string instanceKey = makeInstanceKey_(instance_id);
-            auto instBlob = db_.get(instanceKey);
+            auto instBlob = checkedProcessGraphRead(db_, instanceKey);
             if (instBlob) {
                 BaseEntity instEntity = BaseEntity::deserialize(
                     std::string(instance_id), *instBlob);
@@ -1350,7 +1384,7 @@ ProcessGraphManager::Status ProcessGraphManager::completeTask(
  */
 ProcessGraphManager::Status ProcessGraphManager::suspendProcess(std::string_view instance_id) {
     std::string instanceKey = makeInstanceKey_(instance_id);
-    auto blob = db_.get(instanceKey);
+    auto blob = checkedProcessGraphRead(db_, instanceKey);
     if (!blob) {
         return Status::Error("Process instance not found");
     }
@@ -1373,7 +1407,7 @@ ProcessGraphManager::Status ProcessGraphManager::suspendProcess(std::string_view
  */
 ProcessGraphManager::Status ProcessGraphManager::resumeProcess(std::string_view instance_id) {
     std::string instanceKey = makeInstanceKey_(instance_id);
-    auto blob = db_.get(instanceKey);
+    auto blob = checkedProcessGraphRead(db_, instanceKey);
     if (!blob) {
         return Status::Error("Process instance not found");
     }
@@ -1400,7 +1434,7 @@ ProcessGraphManager::Status ProcessGraphManager::terminateProcess(
     std::string_view reason
 ) {
     std::string instanceKey = makeInstanceKey_(instance_id);
-    auto blob = db_.get(instanceKey);
+    auto blob = checkedProcessGraphRead(db_, instanceKey);
     if (!blob) {
         return Status::Error("Process instance not found");
     }
@@ -1450,7 +1484,7 @@ ProcessGraphManager::Status ProcessGraphManager::signalEvent(
         
         // Get the current node to check if it's an event node
         std::string nodeKey = makeNodeKey_(instance.process_definition_id, token.current_node);
-        auto nodeBlob = db_.get(nodeKey);
+        auto nodeBlob = checkedProcessGraphRead(db_, nodeKey);
         if (!nodeBlob) {
           continue;
         }
@@ -1684,7 +1718,7 @@ ProcessGraphManager::getNodeHistory(
         
         // Get instance to check process_id
         std::string instanceKey = makeInstanceKey_(instanceId);
-        auto instanceBlob = db_.get(instanceKey);
+        auto instanceBlob = checkedProcessGraphRead(db_, instanceKey);
         if (!instanceBlob) {
           return true;
         }
@@ -1812,7 +1846,7 @@ ProcessGraphManager::getProcessMetrics(std::string_view process_id) const {
         
         // Check if this instance belongs to the target process
         std::string instanceKey = makeInstanceKey_(instanceId);
-        auto instanceBlob = db_.get(instanceKey);
+        auto instanceBlob = checkedProcessGraphRead(db_, instanceKey);
         if (!instanceBlob) {
           return true;
         }
@@ -2259,7 +2293,8 @@ ProcessGraphManager::queryTasksByFormData(
         const std::string instanceId = keyStr.substr(14, p1 - 14);
 
         // Verify the instance belongs to the target process.
-        const auto instBlob = db_.get(makeInstanceKey_(instanceId));
+        const auto instBlob = checkedProcessGraphRead(
+            db_, makeInstanceKey_(instanceId));
         if (!instBlob) {
           return true;
         }
@@ -2417,7 +2452,8 @@ ProcessGraphManager::joinWithCollection(
         }
         const std::string instanceId = keyStr.substr(14, p1 - 14);
 
-        const auto instBlob = db_.get(makeInstanceKey_(instanceId));
+        const auto instBlob = checkedProcessGraphRead(
+            db_, makeInstanceKey_(instanceId));
         if (!instBlob) {
           return true;
         }
@@ -2554,7 +2590,8 @@ ProcessGraphManager::aggregateByField(
         }
         const std::string instanceId = keyStr.substr(14, p1 - 14);
 
-        const auto instBlob = db_.get(makeInstanceKey_(instanceId));
+        const auto instBlob = checkedProcessGraphRead(
+            db_, makeInstanceKey_(instanceId));
         if (!instBlob) {
           return true;
         }
@@ -2763,7 +2800,8 @@ ProcessGraphManager::findSimilarTasks(
     }
 
     // Get the process_definition_id for this instance.
-    const auto instBlob = db_.get(makeInstanceKey_(instance_id));
+    const auto instBlob = checkedProcessGraphRead(
+        db_, makeInstanceKey_(instance_id));
     if (!instBlob) return {Status::Error("Instance not found"), result};
     const BaseEntity instEntity = BaseEntity::deserialize(instId, *instBlob);
     const std::string pid = instEntity.getFieldAsString("process_id").value_or("");
@@ -2784,7 +2822,7 @@ ProcessGraphManager::findSimilarTasks(
         const std::string iid = keyStr.substr(14, p1 - 14);
         if (iid == instId) return true; // skip the source instance itself
 
-        const auto ib = db_.get(makeInstanceKey_(iid));
+        const auto ib = checkedProcessGraphRead(db_, makeInstanceKey_(iid));
         if (!ib) {
           return true;
         }
@@ -2958,7 +2996,7 @@ ProcessGraphManager::detectAnomalies(
         }
         const std::string iid = keyStr.substr(14, p1 - 14);
 
-        const auto ib = db_.get(makeInstanceKey_(iid));
+        const auto ib = checkedProcessGraphRead(db_, makeInstanceKey_(iid));
         if (!ib) {
           return true;
         }
@@ -3223,7 +3261,7 @@ static void scanProcessTokens(
         }
         const std::string iid = keyStr.substr(14, p1 - 14);
 
-        const auto ib = db.get(makeInstanceKey(iid));
+        const auto ib = checkedProcessGraphRead(db, makeInstanceKey(iid));
         if (!ib) {
           return true;
         }
@@ -3451,7 +3489,7 @@ ProcessGraphManager::validateLocationConstraint(
 
     // Load the node definition to get location_constraint and max_distance_km.
     const std::string nodeKey = makeNodeKey_(instance.process_definition_id, task_node);
-    const auto nodeBlob = db_.get(nodeKey);
+    const auto nodeBlob = checkedProcessGraphRead(db_, nodeKey);
     if (!nodeBlob) {
         // Node not found — no constraint; allow execution.
         return {Status::OK(), true};
@@ -3501,7 +3539,8 @@ ProcessGraphManager::getRegionalParameters(
     if (!db_.isOpen()) return {Status::Error("Database not open"), nlohmann::json::object()};
 
     // Load the process definition.
-    const auto procBlob = db_.get(makeProcessKey_(process_id));
+    const auto procBlob = checkedProcessGraphRead(
+        db_, makeProcessKey_(process_id));
     if (!procBlob) return {Status::Error("Process definition not found"), nlohmann::json::object()};
     const BaseEntity procEntity = BaseEntity::deserialize(std::string(process_id), *procBlob);
 

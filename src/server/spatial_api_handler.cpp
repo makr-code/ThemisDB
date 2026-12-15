@@ -157,7 +157,8 @@ http::response<http::string_body> SpatialApiHandler::handleIndexRebuild(
         size_t skipped = 0;
         const std::string scan_prefix = table + ":";
         if (storage_) {
-            storage_->scanPrefix(scan_prefix, [&](std::string_view key, std::string_view value) -> bool {
+            std::vector<std::pair<std::string, geo::GeoSidecar>> entries_to_index;
+            const auto scan = storage_->scanPrefix(scan_prefix, [&](std::string_view key, std::string_view value) -> bool {
                 try {
                     // Deserialize entity and look up geometry field
                     auto entity = BaseEntity::fromJson(key, value);
@@ -205,14 +206,22 @@ http::response<http::string_body> SpatialApiHandler::handleIndexRebuild(
                     if (pk.size() > scan_prefix.size()) {
                         pk = pk.substr(scan_prefix.size());
                     }
-                    auto ins = spatial_index.insert(table, pk, sidecar);
-                    if (ins.ok) { ++indexed; } else { ++skipped; }
+                    entries_to_index.emplace_back(std::string(pk), std::move(sidecar));
                 } catch (const std::exception& ex) {
                     THEMIS_WARN("SpatialRebuild: skipping key={} – {}", key, ex.what());
                     ++skipped;
                 }
                 return true; // continue scan
             });
+            if (!scan) {
+                span.setStatus(false, scan.error().message());
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Spatial rebuild scan failed: " + scan.error().message(), req);
+            }
+            for (const auto& [pk, sidecar] : entries_to_index) {
+                auto ins = spatial_index.insert(table, pk, sidecar);
+                if (ins.ok) { ++indexed; } else { ++skipped; }
+            }
         }
 
         THEMIS_INFO("SpatialIndexRebuild: table={}, indexed={}, skipped={}", table, indexed, skipped);

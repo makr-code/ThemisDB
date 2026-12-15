@@ -56,6 +56,7 @@
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 
 namespace fs = std::filesystem;
 
@@ -176,8 +177,8 @@ public:
         // Warmup reads
         KeyGenerator warmup_kg(kW8CanonicalSeed + 1);
         for (int i = 0; i < kWarmupIterations; ++i) {
-            std::string val = {};
-            db_->get(warmup_kg.NextKey(kDefaultRecordCount), val);
+            themis::bench::readRequiredForSetup(
+                *db_, warmup_kg.NextKey(kDefaultRecordCount));
         }
     }
 
@@ -206,8 +207,12 @@ BENCHMARK_DEFINE_F(IncidentCRUDFixture, IRS01_BurstReadSpike)(benchmark::State& 
     KeyGenerator kg(kW8CanonicalSeed + 10);
     for (auto _ : state) {
         const std::string key = kg.NextKey(hot_window);
-        std::string val = {};
-        benchmark::DoNotOptimize(db_->get(key, val));
+        const auto value =
+            themis::bench::readStringRequired(*db_, key, state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
 }
@@ -232,8 +237,12 @@ BENCHMARK_DEFINE_F(IncidentCRUDFixture, IRS03_ReadAfterWrite)(benchmark::State& 
         const std::string key = kg.NextKey(kDefaultRecordCount);
         const std::string val = "raw_" + std::to_string(counter++);
         db_->put(key, val);
-        std::string read_val = {};
-        benchmark::DoNotOptimize(db_->get(key, read_val));
+        const auto read =
+            themis::bench::readStringRequired(*db_, key, state);
+        if (!read) {
+            return;
+        }
+        benchmark::DoNotOptimize(read.value());
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
 }
@@ -259,8 +268,16 @@ BENCHMARK_DEFINE_F(IncidentCRUDFixture, IRS07_DeleteTombstoneReadCost)(benchmark
     KeyGenerator kg(kW8CanonicalSeed + 70);
     for (auto _ : state) {
         const std::string key = kg.NextKey(kDefaultRecordCount);
-        std::string val = {};
-        benchmark::DoNotOptimize(db_->get(key, val));
+        const auto read = db_->getString(key);
+        if (!read) {
+            state.SkipWithError(read.error().message().c_str());
+            return;
+        }
+        if (read.value()) {
+            benchmark::DoNotOptimize(read.value().value());
+        } else {
+            benchmark::DoNotOptimize(false);
+        }
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
 }
@@ -401,8 +418,10 @@ public:
 
         // Warmup
         for (int i = 0; i < kWarmupIterations; ++i) {
-            std::string val = {};
-            db_->get("hot_prefix_" + std::to_string(i % kHotPrefixRange), val);
+            themis::bench::readRequiredForSetup(
+                *db_,
+                "hot_prefix_" + std::to_string(i % kHotPrefixRange) + "_" +
+                    std::to_string(i));
         }
     }
 
@@ -502,8 +521,16 @@ BENCHMARK_DEFINE_F(IngestReadFixture, IRS05_IngestWithConcurrentRead)(benchmark:
         try {
             KeyGenerator rkg(kW8CanonicalSeed + 500);
             while (!stop_reader.load(std::memory_order_relaxed)) {
-                std::string val = {};
-                db_->get(rkg.NextKey(kDefaultRecordCount), val);
+                const auto read =
+                    db_->getString(rkg.NextKey(kDefaultRecordCount));
+                if (!read) {
+                    throw std::runtime_error(
+                        "W8A reader error: " + read.error().message());
+                }
+                if (!read.value()) {
+                    throw std::runtime_error("W8A reader key not found");
+                }
+                benchmark::DoNotOptimize(read.value().value());
                 read_ops.fetch_add(1, std::memory_order_relaxed);
             }
         } catch (...) {
@@ -640,8 +667,8 @@ public:
         }
         // Warmup
         for (int i = 0; i < 200; ++i) {
-            std::string val = {};
-            db_->get("large_" + std::to_string(i % 5'000), val);
+            themis::bench::readRequiredForSetup(
+                *db_, "large_" + std::to_string(i % 5'000));
         }
     }
 
@@ -672,9 +699,14 @@ BENCHMARK_DEFINE_F(LargePayloadFixture, IRS08_LargePayloadMixed)(benchmark::Stat
         if (mix(mix_rng) < 40) {
             db_->put("large_new_" + std::to_string(write_ctr++), kg.NextLargeValue());
         } else {
-            std::string val = {};
-            benchmark::DoNotOptimize(
-                db_->get("large_" + std::to_string(write_ctr % 5'000), val));
+            const auto read = themis::bench::readStringRequired(
+                *db_,
+                "large_" + std::to_string(write_ctr % 5'000),
+                state);
+            if (!read) {
+                return;
+            }
+            benchmark::DoNotOptimize(read.value());
         }
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));

@@ -346,9 +346,14 @@ void runConcurrentCommitProfile(benchmark::State& state,
             return;
         }
 
-        const auto version = txn->getEntityVersion("txn_concurrency", key);
+        const auto version_result =
+            txn->getEntityVersion("txn_concurrency", key);
+        const auto& version = version_result
+            ? version_result.value()
+            : std::optional<uint64_t>{};
         const auto entity_json = txn->readEntityJson("txn_concurrency", key);
-        if (!version.has_value() || *version == 0 || !entity_json.has_value()) {
+        if (!version_result || !version.has_value() || *version == 0 ||
+            !entity_json.has_value()) {
             if (!tx_manager.rollbackTransaction(txn_id)) {
                 state.SkipWithError(
                     "Concurrent commit benchmark failed to roll back missing-entity transaction");
@@ -450,9 +455,14 @@ void runConcurrentAbortProfile(benchmark::State& state) {
             return;
         }
 
-        const auto version = txn->getEntityVersion("txn_concurrency", key);
+        const auto version_result =
+            txn->getEntityVersion("txn_concurrency", key);
+        const auto& version = version_result
+            ? version_result.value()
+            : std::optional<uint64_t>{};
         const auto entity_json = txn->readEntityJson("txn_concurrency", key);
-        if (!version.has_value() || *version == 0 || !entity_json.has_value()) {
+        if (!version_result || !version.has_value() || *version == 0 ||
+            !entity_json.has_value()) {
             if (!tx_manager.rollbackTransaction(txn_id)) {
                 state.SkipWithError(
                     "Concurrent abort benchmark failed to roll back missing-entity transaction");
@@ -1478,9 +1488,13 @@ BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, OccReadVersionAndUpdate)(benchma
             return;
         }
 
-        auto ver = txn->getEntityVersion("occ_rmw", pk);
+        auto version_result = txn->getEntityVersion("occ_rmw", pk);
+        const auto& ver = version_result
+            ? version_result.value()
+            : std::optional<uint64_t>{};
         const auto entity_json = txn->readEntityJson("occ_rmw", pk);
-        if (!ver.has_value() || *ver == 0 || !entity_json.has_value()) {
+        if (!version_result || !ver.has_value() || *ver == 0 ||
+            !entity_json.has_value()) {
             tx_manager_->rollbackTransaction(txn_id);
             state.SkipWithError("OccReadVersionAndUpdate: seeded entity or version is missing");
             return;

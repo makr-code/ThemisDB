@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <stdexcept>
 
 #include "index/vector_index.h"
 #include "index/vector_auto_buffer.h"
@@ -13,6 +14,8 @@
 
 #include <chrono>
 #include <algorithm>
+#include <barrier>
+#include <future>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -65,13 +68,18 @@ protected:
 
     void TearDown() override {
         index.reset();
-        if (db) db->close();
+        if (db) (void)db->close();
         db.reset();
         std::filesystem::remove_all(path);
     }
 
     std::optional<std::vector<uint8_t>> stored(const char* pk) {
-        return db->get(themis::KeySchema::makeVectorKey("docs", pk));
+        auto read =
+            db->get(themis::KeySchema::makeVectorKey("docs", pk));
+        if (!read) {
+            throw std::runtime_error(read.error().message());
+        }
+        return std::move(read.value());
     }
 
     void expectOldUnchanged(const std::vector<uint8_t>& original) {
@@ -499,7 +507,7 @@ TEST_F(VectorWriteValidation, ScopedNamespacesAreLengthPrefixedAndIsolated) {
 #endif
 
     std::vector<std::string> physical_keys;
-    ASSERT_TRUE(db->scanPrefixChecked("v2:vec:", [&](std::string_view key, std::string_view) {
+    ASSERT_TRUE(db->scanPrefix("v2:vec:", [&](std::string_view key, std::string_view) {
         physical_keys.emplace_back(key);
         return true;
     }));
@@ -553,12 +561,12 @@ TEST_F(VectorWriteValidation, ScopedWriterLeaseFencesRawAndPreviouslyStagedWrite
 
         std::string vector_key;
         std::string manifest_key;
-        ASSERT_TRUE(db->scanPrefixChecked(
+        ASSERT_TRUE(db->scanPrefix(
             "v2:vec:", [&](std::string_view key, std::string_view) {
                 if (key.ends_with("owned")) vector_key.assign(key);
                 return true;
             }));
-        ASSERT_TRUE(db->scanPrefixChecked(
+        ASSERT_TRUE(db->scanPrefix(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 manifest_key.assign(key);
                 return true;
@@ -611,15 +619,17 @@ TEST_F(VectorWriteValidation, ScopedManifestBindsIdentityDimensionAndMetric) {
         themis::VectorIndexManager scoped(*db);
         ASSERT_TRUE(scoped.initScoped(scope, "docs", 3,
                                       themis::VectorIndexManager::Metric::L2).ok);
-        ASSERT_TRUE(db->scanPrefixChecked(
+        ASSERT_TRUE(db->scanPrefix(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 manifest_key.assign(key);
                 return true;
             }));
         ASSERT_FALSE(manifest_key.empty());
         const auto stored = db->get(manifest_key);
-        ASSERT_TRUE(stored.has_value());
-        const std::string value(stored->begin(), stored->end());
+        ASSERT_TRUE(stored);
+        ASSERT_TRUE(stored.value().has_value());
+        const std::string value(
+            stored.value()->begin(), stored.value()->end());
         const auto expected = nlohmann::json{
             {"format", "themis.scoped-vector-namespace"},
             {"schema_version", 1},
@@ -653,7 +663,7 @@ TEST_F(VectorWriteValidation, ScopedInitRejectsRecordsWithoutManifest) {
             "durable", {1, 0, 0}, scope.tenant_id, scope.collection)).ok);
     }
 
-    ASSERT_TRUE(db->scanPrefixChecked(
+    ASSERT_TRUE(db->scanPrefix(
         "v2:vec-meta:", [&](std::string_view key, std::string_view) {
             manifest_key.assign(key);
             return true;
@@ -676,7 +686,7 @@ TEST_F(VectorWriteValidation, ScopedRebuildRejectsCorruptManifest) {
         "durable", {1, 0, 0}, scope.tenant_id, scope.collection)).ok);
 
     std::string manifest_key;
-    ASSERT_TRUE(db->scanPrefixChecked(
+    ASSERT_TRUE(db->scanPrefix(
         "v2:vec-meta:", [&](std::string_view key, std::string_view) {
             manifest_key.assign(key);
             return true;
@@ -743,7 +753,7 @@ TEST_F(VectorWriteValidation, ScopedNamespaceRejectsEncodedVectorRepresentations
     ASSERT_TRUE(scoped.addEntity(ownedEntity("persisted", {1, 0, 0},
                                               scope.tenant_id, scope.collection)).ok);
     std::string persisted_key;
-    ASSERT_TRUE(db->scanPrefixChecked("v2:vec:", [&](std::string_view key, std::string_view) {
+    ASSERT_TRUE(db->scanPrefix("v2:vec:", [&](std::string_view key, std::string_view) {
         if (key.ends_with("persisted")) persisted_key.assign(key);
         return true;
     }));
@@ -817,7 +827,7 @@ TEST_F(VectorWriteValidation, ScopedRebuildFailureLeavesManagerUnavailable) {
 
     std::string physical_key;
     size_t records = 0;
-    ASSERT_TRUE(db->scanPrefixChecked("v2:vec:", [&](std::string_view key, std::string_view) {
+    ASSERT_TRUE(db->scanPrefix("v2:vec:", [&](std::string_view key, std::string_view) {
         physical_key.assign(key);
         ++records;
         return true;
@@ -848,7 +858,7 @@ TEST_F(VectorWriteValidation, ScopedRecoveryFailsClosedOnWrongPersistedOwner) {
         ASSERT_TRUE(writer.addEntity(ownedEntity("corrupt", {0, 1, 0},
                                                  scope.tenant_id, scope.collection)).ok);
     }
-    ASSERT_TRUE(db->scanPrefixChecked("v2:vec:", [&](std::string_view key, std::string_view) {
+    ASSERT_TRUE(db->scanPrefix("v2:vec:", [&](std::string_view key, std::string_view) {
         if (key.size() >= 8 && key.substr(key.size() - 4) == "good" &&
             static_cast<unsigned char>(key[key.size() - 8]) == 0 &&
             static_cast<unsigned char>(key[key.size() - 7]) == 0 &&
@@ -864,7 +874,7 @@ TEST_F(VectorWriteValidation, ScopedRecoveryFailsClosedOnWrongPersistedOwner) {
 
     // Replace the v2 value directly while retaining its exact physical key.
     std::string corruptKey;
-    ASSERT_TRUE(db->scanPrefixChecked("v2:vec:", [&](std::string_view key, std::string_view) {
+    ASSERT_TRUE(db->scanPrefix("v2:vec:", [&](std::string_view key, std::string_view) {
         if (key.size() >= 11 && key.substr(key.size() - 7) == "corrupt" &&
             static_cast<unsigned char>(key[key.size() - 11]) == 0 &&
             static_cast<unsigned char>(key[key.size() - 10]) == 0 &&
@@ -884,6 +894,95 @@ TEST_F(VectorWriteValidation, ScopedRecoveryFailsClosedOnWrongPersistedOwner) {
     auto [search_status, results] = reopened.searchKnn({1, 0, 0}, 10);
     EXPECT_FALSE(search_status.ok);
     EXPECT_TRUE(results.empty());
+}
+
+TEST_F(VectorWriteValidation, ActiveScopedLeaseRejectsLifecycleInvalidation) {
+    const auto checkpoint_dir =
+        path.parent_path() /
+        (path.filename().string() + "-lease-checkpoint");
+    ASSERT_TRUE(db->put(
+        "lease-control",
+        std::vector<uint8_t>{'b', 'e', 'f', 'o', 'r', 'e'}));
+    ASSERT_TRUE(db->createCheckpoint(checkpoint_dir.string()));
+
+    {
+        const themis::VectorNamespaceIdentity scope{
+            "tenant", "collection"};
+        themis::VectorIndexManager scoped(*db);
+        ASSERT_TRUE(scoped.initScoped(
+            scope, "docs", 3,
+            themis::VectorIndexManager::Metric::L2).ok);
+
+        const auto close_result = db->close();
+        EXPECT_FALSE(close_result);
+        EXPECT_EQ(close_result.error().code(),
+                  themis::errors::ErrorCode::ERR_STORAGE_INVALID_STATE);
+        EXPECT_TRUE(db->isOpen());
+        EXPECT_FALSE(db->open());
+        EXPECT_TRUE(db->isOpen());
+        EXPECT_FALSE(db->createCheckpoint(
+            (path.parent_path() /
+             (path.filename().string() + "-lease-checkpoint-denied")).string()));
+        EXPECT_FALSE(db->restoreFromCheckpoint(checkpoint_dir.string()));
+        EXPECT_FALSE(db->createIncrementalBackup(
+            (path.parent_path() /
+             (path.filename().string() + "-lease-backup-denied")).string()));
+
+        const auto read = db->getString("lease-control");
+        ASSERT_TRUE(read);
+        ASSERT_TRUE(read.value());
+        EXPECT_EQ(*read.value(), "before");
+    }
+
+    ASSERT_TRUE(db->close());
+    EXPECT_FALSE(db->isOpen());
+    std::error_code ignored;
+    std::filesystem::remove_all(checkpoint_dir, ignored);
+}
+
+TEST_F(VectorWriteValidation,
+       ScopedLeaseAcquisitionAndCloseHaveAtomicOutcome) {
+    constexpr size_t kIterations = 32;
+    for (size_t iteration = 0; iteration < kIterations; ++iteration) {
+        if (!db->isOpen()) {
+            ASSERT_TRUE(db->open());
+        }
+        const themis::VectorNamespaceIdentity scope{
+            "tenant-" + std::to_string(iteration),
+            "collection-" + std::to_string(iteration)};
+        auto manager = std::make_unique<themis::VectorIndexManager>(*db);
+        std::barrier start(2);
+
+        auto acquisition = std::async(std::launch::async, [&] {
+            start.arrive_and_wait();
+            return manager->initScoped(
+                scope, "docs", 3,
+                themis::VectorIndexManager::Metric::L2);
+        });
+        auto closing = std::async(std::launch::async, [&] {
+            start.arrive_and_wait();
+            return db->close();
+        });
+
+        const auto init_result = acquisition.get();
+        const auto close_result = closing.get();
+
+        if (init_result.ok) {
+            ASSERT_FALSE(close_result)
+                << "close succeeded after acquiring the same scoped lease";
+            EXPECT_EQ(close_result.error().code(),
+                      themis::errors::ErrorCode::ERR_STORAGE_INVALID_STATE);
+            EXPECT_TRUE(db->isOpen());
+            manager.reset();
+            ASSERT_TRUE(db->close());
+        } else {
+            ASSERT_TRUE(close_result)
+                << "neither close nor lease acquisition established ownership";
+            EXPECT_FALSE(db->isOpen());
+            manager.reset();
+            ASSERT_TRUE(db->open());
+        }
+    }
 }
 
 } // namespace

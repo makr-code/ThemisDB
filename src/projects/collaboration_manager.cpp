@@ -13,6 +13,7 @@
 
 #include <chrono>
 #include <random>
+#include <stdexcept>
 
 namespace themis {
 namespace projects {
@@ -136,11 +137,16 @@ std::optional<Permission> CollaborationManager::getUserPermission(
     const std::string& user_id) const
 {
     const std::string key = "collab_share:" + project_id + ":" + user_id;
-    std::string val = {};
-    if (!storage_->get(key, val)) {
+    const auto read = storage_->getString(key);
+    if (!read) {
+        throw std::runtime_error(
+            "CollaborationManager permission read failed: " +
+            read.error().message());
+    }
+    if (!read.value()) {
       return std::nullopt;
     }
-    return permissionFromString(val);
+    return permissionFromString(read.value().value());
 }
 
 /**

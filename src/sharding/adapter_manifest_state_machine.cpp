@@ -588,7 +588,7 @@ AdapterManifestStateMachine::applyCommittedEntry(
         return result(Status::STORAGE_ERROR, {}, {},
                       "unable to lock manifest projection");
     }
-    const auto stored = transaction->getChecked(key);
+    const auto stored = transaction->get(key);
     if (!stored) {
         transaction->rollback();
         return result(Status::STORAGE_ERROR, {}, {},
@@ -1478,7 +1478,7 @@ AdapterManifestStateMachine::readProjection() const {
         return {Status::STORAGE_ERROR, {}, {},
                 "unable to begin manifest projection read"};
     }
-    const auto stored = transaction->getChecked(stateKey());
+    const auto stored = transaction->get(stateKey());
     transaction->rollback();
     if (!stored) {
         return {Status::STORAGE_ERROR, {}, {},

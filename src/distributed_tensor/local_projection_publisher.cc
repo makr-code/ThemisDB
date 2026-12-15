@@ -333,7 +333,7 @@ std::optional<ArtifactManifest> LocalProjectionPublisher::load(
   if (!transaction || !transaction->isActive()) {
     throw std::runtime_error("projection manifest read transaction unavailable");
   }
-  const auto stored = transaction->getChecked(manifestKey(principal_id, artifact_id));
+  const auto stored = transaction->get(manifestKey(principal_id, artifact_id));
   transaction->rollback();
   if (!stored) {
     throw std::runtime_error("projection manifest read failed: " + stored.error().message());

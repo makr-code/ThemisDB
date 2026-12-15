@@ -254,38 +254,37 @@ protected:
 };
 
 TEST_F(StoragePressureManagerTest, SPM01_GetCapacityMetricsNormal) {
-    mgr.updateCapacity(1000000, 500000);  // 50% utilization
-    auto metrics = mgr.getCapacityMetrics();
+    auto metrics = mgr.updateCapacity(1000000, 500000);  // 50% utilization
     EXPECT_EQ(metrics.total_capacity_bytes, 1000000);
     EXPECT_EQ(metrics.used_bytes, 500000);
     EXPECT_EQ(metrics.escalation_level, PressureEscalationLevel::NORMAL);
 }
 
 TEST_F(StoragePressureManagerTest, SPM02_CanAcceptWriteNormal) {
-    mgr.updateCapacity(1000000, 500000);  // 50% utilization
+    (void)mgr.updateCapacity(1000000, 500000);  // 50% utilization
     EXPECT_TRUE(mgr.canAcceptWrite(100000));
 }
 
 TEST_F(StoragePressureManagerTest, SPM03_CanAcceptWriteWhenExhausted) {
-    mgr.updateCapacity(1000000, 995000);  // 99.5% utilization
+    (void)mgr.updateCapacity(1000000, 995000);  // 99.5% utilization
     EXPECT_FALSE(mgr.canAcceptWrite(1000));
 }
 
 TEST_F(StoragePressureManagerTest, SPM04_PressureEscalation) {
-    mgr.updateCapacity(1000000, 700000);  // 70% — should be NORMAL
-    EXPECT_EQ(mgr.getCapacityMetrics().escalation_level, PressureEscalationLevel::NORMAL);
+    auto metrics = mgr.updateCapacity(1000000, 700000);  // 70% — should be NORMAL
+    EXPECT_EQ(metrics.escalation_level, PressureEscalationLevel::NORMAL);
 
-    mgr.updateCapacity(1000000, 800000);  // 80% — should be WARNING
-    EXPECT_EQ(mgr.getCapacityMetrics().escalation_level, PressureEscalationLevel::WARNING);
+    metrics = mgr.updateCapacity(1000000, 800000);  // 80% — should be WARNING
+    EXPECT_EQ(metrics.escalation_level, PressureEscalationLevel::WARNING);
 
-    mgr.updateCapacity(1000000, 900000);  // 90% — should be ALERT
-    EXPECT_EQ(mgr.getCapacityMetrics().escalation_level, PressureEscalationLevel::ALERT);
+    metrics = mgr.updateCapacity(1000000, 900000);  // 90% — should be ALERT
+    EXPECT_EQ(metrics.escalation_level, PressureEscalationLevel::ALERT);
 
-    mgr.updateCapacity(1000000, 970000);  // 97% — should be CRITICAL
-    EXPECT_EQ(mgr.getCapacityMetrics().escalation_level, PressureEscalationLevel::CRITICAL);
+    metrics = mgr.updateCapacity(1000000, 970000);  // 97% — should be CRITICAL
+    EXPECT_EQ(metrics.escalation_level, PressureEscalationLevel::CRITICAL);
 
-    mgr.updateCapacity(1000000, 995000);  // 99.5% — should be EXHAUSTED
-    EXPECT_EQ(mgr.getCapacityMetrics().escalation_level, PressureEscalationLevel::EXHAUSTED);
+    metrics = mgr.updateCapacity(1000000, 995000);  // 99.5% — should be EXHAUSTED
+    EXPECT_EQ(metrics.escalation_level, PressureEscalationLevel::EXHAUSTED);
 }
 
 TEST_F(StoragePressureManagerTest, SPM05_ReportStorageExhausted) {
@@ -297,12 +296,12 @@ TEST_F(StoragePressureManagerTest, SPM05_ReportStorageExhausted) {
 }
 
 TEST_F(StoragePressureManagerTest, SPM06_CanStartBackupNormal) {
-    mgr.updateCapacity(1000000, 500000);  // 50% utilization
+    (void)mgr.updateCapacity(1000000, 500000);  // 50% utilization
     EXPECT_TRUE(mgr.canStartBackup(100000, 0));  // 0 active backups
 }
 
 TEST_F(StoragePressureManagerTest, SPM07_CanStartBackupLimitExceeded) {
-    mgr.updateCapacity(1000000, 500000);
+    (void)mgr.updateCapacity(1000000, 500000);
     EXPECT_FALSE(mgr.canStartBackup(100000, kMaxConcurrentBackups));
 }
 
@@ -350,18 +349,16 @@ TEST_F(StoragePhase3IntegrationTest, E2E_CapacityManagementFlow) {
     StoragePressureManager mgr;
     
     // Start with normal capacity
-    mgr.updateCapacity(10000000, 5000000);  // 50%
+    (void)mgr.updateCapacity(10000000, 5000000);  // 50%
     EXPECT_TRUE(mgr.canAcceptWrite(1000000));
     
     // Gradually increase utilization
-    mgr.updateCapacity(10000000, 8000000);  // 80%
-    auto metrics = mgr.getCapacityMetrics();
+    auto metrics = mgr.updateCapacity(10000000, 8000000);  // 80%
     EXPECT_EQ(metrics.escalation_level, PressureEscalationLevel::WARNING);
     EXPECT_TRUE(mgr.canAcceptWrite(100000));
     
     // Reach critical level
-    mgr.updateCapacity(10000000, 9600000);  // 96%
-    metrics = mgr.getCapacityMetrics();
+    metrics = mgr.updateCapacity(10000000, 9600000);  // 96%
     EXPECT_EQ(metrics.escalation_level, PressureEscalationLevel::CRITICAL);
     
     // Report storage exhausted

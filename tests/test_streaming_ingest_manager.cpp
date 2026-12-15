@@ -98,9 +98,10 @@ TEST_F(StreamingIngestManagerTest, SM03_IngestSingleEventFlushVerify) {
 
     ASSERT_TRUE(mgr.flush());
 
-    std::string val = {};
-    auto get = db_->get("k:hello", val);
-    ASSERT_TRUE(get) << "key not found after ingest+flush";
+    auto get = db_->getString("k:hello");
+    ASSERT_TRUE(get.has_value()) << get.error().message();
+    ASSERT_TRUE(get.value().has_value()) << "key not found after ingest+flush";
+    const auto val = std::move(get.value().value());
     EXPECT_EQ(val, "world");
 }
 
@@ -125,9 +126,10 @@ TEST_F(StreamingIngestManagerTest, SM04_IngestBatchWritesAll) {
     ASSERT_TRUE(mgr.flush());
 
     for (int i = 0; i < 100; ++i) {
-        std::string val = {};
-        EXPECT_TRUE(db_->get("key_" + std::to_string(i), val));
-        EXPECT_EQ(val, "val_" + std::to_string(i));
+        auto read = db_->getString("key_" + std::to_string(i));
+        ASSERT_TRUE(read.has_value()) << read.error().message();
+        ASSERT_TRUE(read.value().has_value());
+        EXPECT_EQ(read.value().value(), "val_" + std::to_string(i));
     }
 }
 
@@ -148,8 +150,9 @@ TEST_F(StreamingIngestManagerTest, SM05_StopDrainsBuffer) {
     // After stop(), all events must be persisted.
     int found = 0;
     for (int i = 0; i < 50; ++i) {
-        std::string val = {};
-        if (db_->get("drain_" + std::to_string(i), val)) {
+        auto read = db_->getString("drain_" + std::to_string(i));
+        ASSERT_TRUE(read.has_value()) << read.error().message();
+        if (read.value().has_value()) {
             ++found;
         }
     }
@@ -280,9 +283,12 @@ TEST_F(StreamingIngestManagerTest, SM11_IngestBatchIsAllOrNothingOnBackpressure)
     EXPECT_EQ(mgr->stats().events_ingested, 2u);
 
     ASSERT_TRUE(mgr->flush());
-    std::string value;
-    EXPECT_TRUE(db_->get("accepted-1", value));
-    EXPECT_FALSE(db_->get("rejected-1", value));
+    auto accepted_read = db_->getString("accepted-1");
+    ASSERT_TRUE(accepted_read.has_value()) << accepted_read.error().message();
+    EXPECT_TRUE(accepted_read.value().has_value());
+    auto rejected_read = db_->getString("rejected-1");
+    ASSERT_TRUE(rejected_read.has_value()) << rejected_read.error().message();
+    EXPECT_FALSE(rejected_read.value().has_value());
     ASSERT_TRUE(mgr->stop());
 }
 
@@ -308,11 +314,14 @@ TEST_F(StreamingIngestManagerTest, SM12_FailedFlushRetainsBatchForRetry) {
     ASSERT_TRUE(db_->open());
     ASSERT_TRUE(mgr->flush());
     EXPECT_EQ(mgr->stats().events_flushed, 2u);
-    std::string value;
-    ASSERT_TRUE(db_->get("retry-1", value));
-    EXPECT_EQ(value, "v1");
-    ASSERT_TRUE(db_->get("retry-2", value));
-    EXPECT_EQ(value, "v2");
+    auto retry_one = db_->getString("retry-1");
+    ASSERT_TRUE(retry_one.has_value()) << retry_one.error().message();
+    ASSERT_TRUE(retry_one.value().has_value());
+    EXPECT_EQ(retry_one.value().value(), "v1");
+    auto retry_two = db_->getString("retry-2");
+    ASSERT_TRUE(retry_two.has_value()) << retry_two.error().message();
+    ASSERT_TRUE(retry_two.value().has_value());
+    EXPECT_EQ(retry_two.value().value(), "v2");
 }
 
 TEST_F(StreamingIngestManagerTest, SM13_FullUnstartedManagerRejectsBatchWithoutWaiting) {

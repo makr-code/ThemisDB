@@ -314,8 +314,10 @@ TEST_F(IndexRecommenderPersistTest, PersistStatsWritesRocksDBKeys) {
     rec.persistStats();
 
     // Verify the key exists in RocksDB
-    std::string value = {};
-    ASSERT_TRUE(db_->get("meta_idx_stats::orders", value));
+    auto read = db_->getString("meta_idx_stats::orders");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    ASSERT_TRUE(read.value().has_value());
+    const std::string value = std::move(read.value().value());
     EXPECT_FALSE(value.empty());
 
     // Verify it is valid JSON
@@ -336,8 +338,10 @@ TEST_F(IndexRecommenderPersistTest, PersistStatsTotalQueriesKey) {
     rec.recordAccess("t", "c", IndexRecommender::AccessType::FILTER, 0.1);
     rec.persistStats();
 
-    std::string value = {};
-    ASSERT_TRUE(db_->get("meta_idx_stats::__total_queries__", value));
+    auto read = db_->getString("meta_idx_stats::__total_queries__");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    ASSERT_TRUE(read.value().has_value());
+    const auto value = std::move(read.value().value());
     EXPECT_EQ(std::stoull(value), 42u);
 }
 
@@ -371,13 +375,16 @@ TEST_F(IndexRecommenderPersistTest, ResetDeletesRocksDBKeys) {
     rec.persistStats();
 
     // Confirm key exists before reset
-    std::string value = {};
-    ASSERT_TRUE(db_->get("meta_idx_stats::items", value));
+    auto before_reset = db_->getString("meta_idx_stats::items");
+    ASSERT_TRUE(before_reset.has_value()) << before_reset.error().message();
+    ASSERT_TRUE(before_reset.value().has_value());
 
     rec.reset();
 
     // After reset, key should be gone
-    EXPECT_FALSE(db_->get("meta_idx_stats::items", value));
+    auto after_reset = db_->getString("meta_idx_stats::items");
+    ASSERT_TRUE(after_reset.has_value()) << after_reset.error().message();
+    EXPECT_FALSE(after_reset.value().has_value());
     EXPECT_TRUE(rec.getAccessStats("items").empty());
 }
 
@@ -392,8 +399,10 @@ TEST_F(IndexRecommenderPersistTest, DestructorFlushesToDB) {
         // Destructor fires here — no explicit persistStats() call
     }
 
-    std::string value = {};
-    ASSERT_TRUE(db_->get("meta_idx_stats::products", value));
+    auto read = db_->getString("meta_idx_stats::products");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    ASSERT_TRUE(read.value().has_value());
+    const auto value = std::move(read.value().value());
     auto arr = nlohmann::json::parse(value);
     ASSERT_EQ(arr.size(), 1u);
     EXPECT_EQ(arr[0]["filter_count"].get<uint64_t>(), 5u);
@@ -436,17 +445,20 @@ TEST_F(IndexRecommenderPersistTest, BackgroundThreadPersistsWithinInterval) {
     }
 
     // Poll with a generous timeout (2s) to avoid flakiness on slow CI runners
-    std::string value = {};
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    std::optional<std::string> persisted;
     while (std::chrono::steady_clock::now() < deadline) {
-        if (db_->get("meta_idx_stats::bg_tbl", value)) {
+        auto read = db_->getString("meta_idx_stats::bg_tbl");
+        ASSERT_TRUE(read.has_value()) << read.error().message();
+        if (read.value().has_value()) {
+          persisted = std::move(read.value());
           break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 
-    EXPECT_TRUE(db_->get("meta_idx_stats::bg_tbl", value));
-    auto arr = nlohmann::json::parse(value);
+    ASSERT_TRUE(persisted.has_value());
+    auto arr = nlohmann::json::parse(*persisted);
     ASSERT_FALSE(arr.empty());
     EXPECT_EQ(arr[0]["column_name"], "col");
 }

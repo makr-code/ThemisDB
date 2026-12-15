@@ -472,18 +472,27 @@ std::vector<FeedbackEntry> FeedbackCollector::getFeedbackInTimeRange(
         auto end_plus = end + std::chrono::microseconds(1);
         std::string range_end   = std::string(IDX_TIME_PREFIX) + prompt_id + ":"
                                 + formatTimestampKey(end_plus) + ":";
-        db_->scanRange(range_start, range_end,
+        const auto scan = db_->scanRange(range_start, range_end,
             [&](std::string_view /*idx_key*/, std::string_view primary_key) -> bool {
-                std::optional<std::vector<uint8_t>> raw = db_->get(primary_key);
-                if (raw.has_value()) {
+                auto raw_read = db_->get(primary_key);
+                if (!raw_read) {
+                    throw std::runtime_error(raw_read.error().message());
+                }
+                if (raw_read.value()) {
                     try {
                         auto j = nlohmann::json::parse(
-                            std::string(raw->begin(), raw->end()));
+                            std::string(
+                                raw_read.value()->begin(),
+                                raw_read.value()->end()));
                         result.push_back(FeedbackEntry::fromJson(j));
                     } catch (...) {}
                 }
                 return true;
             });
+        if (!scan) {
+            THEMIS_WARN("Failed to scan feedback time range: {}", scan.error().message());
+            return {};
+        }
         return result;
     }
 
@@ -514,25 +523,13 @@ size_t FeedbackCollector::pruneOldFeedback(
 ) {
     std::lock_guard<std::mutex> lock(mutex_);
     
-    size_t deleted = 0;
-    
-    for (auto& [prompt_id, entries] : feedback_) {
-        auto it = std::remove_if(entries.begin(), entries.end(),
-            [&](const FeedbackEntry& entry) {
-                return entry.timestamp < older_than;
-            });
-        
-        deleted += std::distance(it, entries.end());
-        entries.erase(it, entries.end());
-    }
-    
     // Also delete from DB if available: delete both primary records and index entries
-    if (db_ && deleted > 0) {
+    if (db_) {
         // Collect entries to delete by scanning; we need the full entry to
         // also remove the time-index key.
         std::vector<FeedbackEntry> to_delete;
         std::string prefix = KEY_PREFIX;
-        db_->scanPrefix(prefix, [&](std::string_view, std::string_view value) -> bool {
+        const auto scan = db_->scanPrefix(prefix, [&](std::string_view, std::string_view value) -> bool {
             try {
                 auto j = nlohmann::json::parse(std::string(value));
                 if (!j.contains("timestamp") || !j["timestamp"].is_number()) {
@@ -548,10 +545,25 @@ size_t FeedbackCollector::pruneOldFeedback(
             }
             return true;
         });
+        if (!scan) {
+            THEMIS_WARN("Failed to scan feedback entries for prune: {}", scan.error().message());
+            return 0;
+        }
         for (const auto& e : to_delete) {
             deleteFromDB(e);
         }
         THEMIS_DEBUG("Pruned {} old feedback entries from DB",to_delete.size());
+    }
+
+    size_t deleted = 0;
+    for (auto& [prompt_id, entries] : feedback_) {
+        auto it = std::remove_if(entries.begin(), entries.end(),
+            [&](const FeedbackEntry& entry) {
+                return entry.timestamp < older_than;
+            });
+
+        deleted += std::distance(it, entries.end());
+        entries.erase(it, entries.end());
     }
     
     THEMIS_INFO("Pruned {} old feedback entries", deleted);
@@ -573,26 +585,30 @@ size_t FeedbackCollector::clearFeedback(const std::string& prompt_id) {
         return 0;
     }
     
-    size_t count = it->second.size();
-    feedback_.erase(it);
-    
     // Delete from DB if available: delete both primary records and index entries
     if (db_) {
         std::string prompt_prefix = std::string(KEY_PREFIX) + prompt_id + ":";
         // Collect full entries so we can also remove the secondary index keys
         std::vector<FeedbackEntry> to_delete;
-        db_->scanPrefix(prompt_prefix, [&](std::string_view, std::string_view value) -> bool {
+        const auto scan = db_->scanPrefix(prompt_prefix, [&](std::string_view, std::string_view value) -> bool {
             try {
                 auto j = nlohmann::json::parse(std::string(value));
                 to_delete.push_back(FeedbackEntry::fromJson(j));
             } catch (...) {}
             return true;
         });
+        if (!scan) {
+            THEMIS_WARN("Failed to scan feedback entries for clear: {}", scan.error().message());
+            return 0;
+        }
         for (const auto& e : to_delete) {
             deleteFromDB(e);
         }
         THEMIS_DEBUG("Deleted {} feedback DB entries for prompt '{}'",to_delete.size(), prompt_id);
     }
+
+    size_t count = it->second.size();
+    feedback_.erase(it);
     
     THEMIS_INFO("Cleared {} feedback entries for prompt '{}'", count, prompt_id);
     
@@ -836,18 +852,24 @@ void FeedbackCollector::loadFromDB() {
     
     std::string prefix = KEY_PREFIX;
     size_t loaded = 0;
-    
-    db_->scanPrefix(prefix, [this, &loaded](std::string_view /*key*/, std::string_view value) -> bool {
+    auto loaded_feedback = feedback_;
+
+    const auto scan = db_->scanPrefix(prefix, [&loaded_feedback, &loaded](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             auto j = nlohmann::json::parse(std::string(value));
             auto entry = FeedbackEntry::fromJson(j);
-            feedback_[entry.prompt_id].push_back(entry);
+            loaded_feedback[entry.prompt_id].push_back(entry);
             loaded++;
         } catch (const std::exception& e) {
             THEMIS_WARN("Failed to parse feedback entry from DB: {}", e.what());
         }
         return true; // continue scanning
     });
+    if (!scan) {
+        THEMIS_WARN("Failed to scan feedback entries from DB: {}", scan.error().message());
+        return;
+    }
+    feedback_.swap(loaded_feedback);
     
     THEMIS_INFO("Loaded {} feedback entries from DB", loaded);
 }

@@ -128,7 +128,7 @@ protected:
         graph_index_.reset();
         secondary_index_.reset();
         if (db_) {
-            db_->close();
+            EXPECT_TRUE(db_->close());
             db_.reset();
         }
     }
@@ -136,6 +136,12 @@ protected:
     bool reopenStorage() {
         closeStorage();
         return openStorage(false);
+    }
+
+    [[nodiscard]] std::optional<std::vector<uint8_t>> read(std::string_view key) {
+        auto result = db_->get(key);
+        EXPECT_TRUE(result) << (result ? "" : result.error().message());
+        return result ? std::move(result.value()) : std::nullopt;
     }
 
     static void addUpsert(themis::api::BatchWriteRequest& request,
@@ -207,7 +213,7 @@ TEST_F(GrpcBatchTransactionTest, DocumentCallsDenyAnonymousSpoofedAndReadOnlyWri
         EXPECT_EQ(server.stub().BatchWrite(&batch_context, batch, &batch_response).error_code(), expected);
     }
     ASSERT_TRUE(transactions_->commitTransaction(id).ok);
-    EXPECT_FALSE(db_->get("entity:items:denied"));
+    EXPECT_FALSE(read("entity:items:denied"));
     const auto [status, keys] = secondary_index_->scanKeysEqual("items", "email", "denied@example.test");
     ASSERT_TRUE(status.ok);
     EXPECT_TRUE(keys.empty());
@@ -235,7 +241,7 @@ TEST_F(GrpcBatchTransactionTest, MissingValidatorAndDuplicateCredentialsFailClos
     themis::api::BatchWriteResponse response;
     EXPECT_EQ(server.stub().BatchWrite(&context, request, &response).error_code(),
               grpc::StatusCode::UNAUTHENTICATED);
-    EXPECT_FALSE(db_->get("entity:items:denied"));
+    EXPECT_FALSE(read("entity:items:denied"));
 }
 
 TEST_F(GrpcBatchTransactionTest, AnonymousDocumentReadsCannotUseSpoofedIdentity) {
@@ -276,7 +282,7 @@ TEST_F(GrpcBatchTransactionTest, VerifiedTenantAutocommitCannotWriteGlobalNamesp
         ASSERT_TRUE(response.success());
     }
     ASSERT_TRUE(reopenStorage());
-    EXPECT_FALSE(db_->get("entity:items:tenant-owned"));
+    EXPECT_FALSE(read("entity:items:tenant-owned"));
     const auto id = transactions_->beginTransaction("other");
     const auto txn = transactions_->getTransaction(id);
     ASSERT_TRUE(txn);
@@ -325,18 +331,22 @@ TEST_F(GrpcBatchTransactionTest, AuthorizedAutocommitUsesSharedOCCAndRejectsStal
         themis::api::DeleteDocumentResponse stale_delete;
         EXPECT_EQ(server.stub().DeleteDocument(&stale_delete_context, erase, &stale_delete).error_code(),
                   grpc::StatusCode::ABORTED);
-        ASSERT_TRUE(db_->get("entity:items:versioned"));
+        EXPECT_FALSE(read("entity:items:versioned"));
+        ASSERT_TRUE(read(themis::KeySchema::makeRelationalKey(
+            "items", "versioned")));
 
         erase.set_expected_version(updated.version());
         grpc::ClientContext delete_context;
         delete_context.AddMetadata("authorization", "Bearer test-writer");
         themis::api::DeleteDocumentResponse deleted;
-        ASSERT_TRUE(server.stub().DeleteDocument(&delete_context, erase, &deleted).ok());
+        const auto delete_status =
+            server.stub().DeleteDocument(&delete_context, erase, &deleted);
+        ASSERT_TRUE(delete_status.ok()) << delete_status.error_message();
         ASSERT_TRUE(deleted.success());
     }
     ASSERT_TRUE(reopenStorage());
-    EXPECT_FALSE(db_->get("entity:items:versioned"));
-    EXPECT_FALSE(db_->get(themis::KeySchema::makeRelationalKey("items", "versioned")));
+    EXPECT_FALSE(read("entity:items:versioned"));
+    EXPECT_FALSE(read(themis::KeySchema::makeRelationalKey("items", "versioned")));
     const auto [status, keys] = secondary_index_->scanKeysEqual("items", "email", "two@example.test");
     ASSERT_TRUE(status.ok);
     EXPECT_TRUE(keys.empty());
@@ -362,8 +372,8 @@ TEST_F(GrpcBatchTransactionTest,
         ASSERT_TRUE(response.success()) << response.error().message();
         EXPECT_EQ(response.upserted_count(), 1);
         EXPECT_EQ(response.deleted_count(), 0);
-        EXPECT_FALSE(db_->get("entity:items:committed").has_value());
-        EXPECT_FALSE(db_->get(
+        EXPECT_FALSE(read("entity:items:committed").has_value());
+        EXPECT_FALSE(read(
             themis::KeySchema::makeRelationalKey("items", "committed")).has_value());
     }
 
@@ -371,8 +381,8 @@ TEST_F(GrpcBatchTransactionTest,
     ASSERT_TRUE(commit.ok) << commit.message;
     ASSERT_TRUE(reopenStorage());
 
-    EXPECT_TRUE(db_->get("entity:items:committed").has_value());
-    EXPECT_TRUE(db_->get(
+    EXPECT_FALSE(read("entity:items:committed").has_value());
+    EXPECT_TRUE(read(
         themis::KeySchema::makeRelationalKey("items", "committed")).has_value());
     const auto [index_status, keys] = secondary_index_->scanKeysEqual(
         "items", "email", "committed@example.test");
@@ -427,8 +437,8 @@ TEST_F(GrpcBatchTransactionTest,
               themis::TransactionManager::RollbackOutcome::RolledBack);
     ASSERT_TRUE(reopenStorage());
 
-    EXPECT_FALSE(db_->get("entity:items:rolled-back").has_value());
-    EXPECT_FALSE(db_->get(
+    EXPECT_FALSE(read("entity:items:rolled-back").has_value());
+    EXPECT_FALSE(read(
         themis::KeySchema::makeRelationalKey("items", "rolled-back")).has_value());
     const auto [index_status, keys] = secondary_index_->scanKeysEqual(
         "items", "email", "rollback@example.test");
@@ -469,8 +479,8 @@ TEST_F(GrpcBatchTransactionTest,
     EXPECT_FALSE(transactions_->commitTransaction(transaction_id).ok);
     ASSERT_TRUE(reopenStorage());
 
-    EXPECT_FALSE(db_->get("entity:items:first").has_value());
-    EXPECT_FALSE(db_->get(
+    EXPECT_FALSE(read("entity:items:first").has_value());
+    EXPECT_FALSE(read(
         themis::KeySchema::makeRelationalKey("items", "first")).has_value());
     const auto [index_status, keys] = secondary_index_->scanKeysEqual(
         "items", "email", "first@example.test");
@@ -513,16 +523,16 @@ TEST_F(GrpcBatchTransactionTest,
     EXPECT_FALSE(commit.ok);
     ASSERT_TRUE(reopenStorage());
 
-    EXPECT_FALSE(db_->get("entity:items:first").has_value());
-    EXPECT_FALSE(db_->get("entity:items:conflict").has_value());
-    EXPECT_FALSE(db_->get("entity:items:must-not-run").has_value());
-    EXPECT_FALSE(db_->get(
+    EXPECT_FALSE(read("entity:items:first").has_value());
+    EXPECT_FALSE(read("entity:items:conflict").has_value());
+    EXPECT_FALSE(read("entity:items:must-not-run").has_value());
+    EXPECT_FALSE(read(
         themis::KeySchema::makeRelationalKey("items", "first")).has_value());
-    EXPECT_FALSE(db_->get(
+    EXPECT_FALSE(read(
         themis::KeySchema::makeRelationalKey("items", "conflict")).has_value());
-    EXPECT_FALSE(db_->get(
+    EXPECT_FALSE(read(
         themis::KeySchema::makeRelationalKey("items", "must-not-run")).has_value());
-    EXPECT_TRUE(db_->get("entity:items:reserved").has_value());
+    EXPECT_TRUE(read("entity:items:reserved").has_value());
 
     const auto [first_status, first_keys] = secondary_index_->scanKeysEqual(
         "items", "email", "first@example.test");

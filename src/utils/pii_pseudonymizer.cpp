@@ -165,11 +165,14 @@ std::optional<std::string> PIIPseudonymizer::revealPII(const std::string& pii_uu
     // Load mapping
     auto mapping_str = db_->get(dbKey(pii_uuid));
     if (!mapping_str) {
+        throw std::runtime_error(mapping_str.error().message());
+    }
+    if (!mapping_str.value()) {
         return std::nullopt;
     }
     
     try {
-        auto mapping = nlohmann::json::parse(*mapping_str);
+        auto mapping = nlohmann::json::parse(*mapping_str.value());
         // Respect soft-delete flag
         bool active = mapping.value("active", true);
         if (!active) {
@@ -220,6 +223,10 @@ bool PIIPseudonymizer::erasePII(const std::string& pii_uuid) {
         }
         auto mapping_opt = txn->get(dbKey(pii_uuid));
         if (!mapping_opt) {
+            txn->rollback();
+            return false;
+        }
+        if (!mapping_opt.value()) {
             txn->rollback();
             return false;
         }
@@ -284,8 +291,14 @@ bool PIIPseudonymizer::softDeletePII(const std::string& pii_uuid, const std::str
             txn->rollback();
             return false;
         }
+        if (!mapping_opt.value()) {
+            txn->rollback();
+            return false;
+        }
         try {
-            std::string json_str(reinterpret_cast<const char*>(mapping_opt->data()), mapping_opt->size());
+            std::string json_str(
+                reinterpret_cast<const char*>(mapping_opt.value()->data()),
+                mapping_opt.value()->size());
             auto mapping = nlohmann::json::parse(json_str);
             mapping["active"] = false;
             mapping["deleted_at"] = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -335,11 +348,14 @@ std::vector<std::string> PIIPseudonymizer::findPIIForEntity(const std::string& e
     
     auto index_str = db_->get(entityIndexKey(entity_pk));
     if (!index_str) {
+        throw std::runtime_error(index_str.error().message());
+    }
+    if (!index_str.value()) {
         return {};
     }
     
     try {
-        auto index = nlohmann::json::parse(*index_str);
+        auto index = nlohmann::json::parse(*index_str.value());
         return index["pii_uuids"].get<std::vector<std::string>>();
     } catch (const nlohmann::json::exception &) {
         return {};

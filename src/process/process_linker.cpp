@@ -274,11 +274,17 @@ bool ProcessLinker::detachObject(std::string_view attachment_id) {
     }
 
     // Read the attachment document to extract fields needed for index cleanup.
-    std::string existing = {};
-    if (!db_.get(sid, existing)) {
+    const auto read = db_.getString(sid);
+    if (!read) {
+        throw std::runtime_error(
+            "ProcessLinker attachment read failed: " +
+            read.error().message());
+    }
+    if (!read.value()) {
         SPDLOG_WARN("[process_linker] detachObject: attachment key '{}' not found", sid);
         return false;
     }
+    const auto& existing = read.value().value();
 
     // Remove the secondary reverse-lookup index entry.
     try {
@@ -317,7 +323,7 @@ std::vector<ProcessAttachment> ProcessLinker::getAttachments(
     std::vector<ProcessAttachment> results;
     const std::string prefix = "proc:attach:" + std::string(instance_id) + ":";
 
-    db_.scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             auto doc = json::parse(value);
             if (doc.value("deleted", false)) {
@@ -332,6 +338,10 @@ std::vector<ProcessAttachment> ProcessLinker::getAttachments(
         }
         return true;
     });
+    if (!scan) {
+        SPDLOG_WARN("[process_linker] getAttachments storage scan failed: {}", scan.error().message());
+        return {};
+    }
 
     return results;
 }
@@ -372,13 +382,17 @@ std::vector<std::string> ProcessLinker::findInstancesWithObject(
         "proc:obj_idx:" + std::string(object_id) + ":" +
         std::string(object_collection) + ":";
 
-    db_.scanPrefix(prefix, [&](std::string_view key, std::string_view /*value*/) -> bool {
+    const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view /*value*/) -> bool {
         // The instance_id is the suffix after the prefix.
         if (key.size() > prefix.size()) {
             instances.emplace_back(key.substr(prefix.size()));
         }
         return true;
     });
+    if (!scan) {
+        SPDLOG_WARN("[process_linker] findInstancesWithObject storage scan failed: {}", scan.error().message());
+        return {};
+    }
 
     // Index entries are unique per (object_id, collection, instance_id) triple,
     // but sort for stable ordering.
@@ -457,7 +471,7 @@ std::vector<ProcessLink> ProcessLinker::getLinks(
     std::vector<ProcessLink> results;
     const std::string prefix = "proc:link:" + std::string(process_id) + ":";
 
-    db_.scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             auto doc = json::parse(value);
             if (doc.value("deleted", false)) {
@@ -472,6 +486,10 @@ std::vector<ProcessLink> ProcessLinker::getLinks(
         }
         return true;
     });
+    if (!scan) {
+        SPDLOG_WARN("[process_linker] getLinks storage scan failed: {}", scan.error().message());
+        return {};
+    }
 
     return results;
 }
@@ -531,7 +549,7 @@ std::vector<json> ProcessLinker::getRequiredDocuments(
     const std::string prefix =
         "proc:req_doc:" + std::string(model_id) + ":" + std::string(node_id) + ":";
 
-    db_.scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             results.push_back(json::parse(value));
         } catch (const std::exception& ex) {
@@ -539,6 +557,10 @@ std::vector<json> ProcessLinker::getRequiredDocuments(
         }
         return true;
     });
+    if (!scan) {
+        SPDLOG_WARN("[process_linker] getRequiredDocuments storage scan failed: {}", scan.error().message());
+        return {};
+    }
 
     return results;
 }
@@ -677,8 +699,13 @@ void ProcessLinker::LinkOperationGuard::recordModification(std::string_view key)
         std::chrono::system_clock::now().time_since_epoch()
     ).count();
 
-    std::string prior_value = {};
-    const bool existed_before = linker_.db_.get(key, prior_value);
+    const auto prior = linker_.db_.getString(key);
+    if (!prior) {
+        throw std::runtime_error(
+            "ProcessLinker preimage read failed: " +
+            prior.error().message());
+    }
+    const bool existed_before = prior.value().has_value();
 
     ConflictRecord record{
         operation_id_,
@@ -686,7 +713,7 @@ void ProcessLinker::LinkOperationGuard::recordModification(std::string_view key)
         now_ms,
         1,
         existed_before,
-        existed_before ? std::move(prior_value) : std::string{}
+        existed_before ? std::move(prior.value().value()) : std::string{}
     };
 
     modifications_.push_back(record);
@@ -707,8 +734,13 @@ bool ProcessLinker::detectLinkingConflict_(
     std::shared_lock<std::shared_mutex> lock(link_state_lock_);
     
     // Try to read the current value to detect if it's been modified
-    std::string current_value = {};
-    if (!db_.get(key, current_value)) {
+    const auto current = db_.getString(key);
+    if (!current) {
+        throw std::runtime_error(
+            "ProcessLinker conflict read failed: " +
+            current.error().message());
+    }
+    if (!current.value()) {
         // Key doesn't exist; conflict only if we expected a version
         return expected_version.has_value();
     }
@@ -716,7 +748,7 @@ bool ProcessLinker::detectLinkingConflict_(
     // If we have an expected version, verify it matches (simple versioning)
     if (expected_version.has_value()) {
         try {
-            auto doc = json::parse(current_value);
+            auto doc = json::parse(current.value().value());
             uint64_t current_version = doc.value("_version", uint64_t{0});
             return current_version != *expected_version;
         } catch (...) {
@@ -784,7 +816,7 @@ DiagnosticRecord ProcessLinker::detectStaleLinkAtReadTime(
     bool found = false;
     ProcessLink found_link;
     
-    db_.scanPrefix("proc:link:", [&](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix("proc:link:", [&](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             auto doc = json::parse(value);
             std::string stored_id = doc.value("link_id", "");
@@ -801,6 +833,13 @@ DiagnosticRecord ProcessLinker::detectStaleLinkAtReadTime(
         }
         return true;
     });
+    if (!scan) {
+        return ProcessDiagnostics::createRetrievalIncident(
+            ProcError::kRetrievalFailed,
+            link_id,
+            "Link storage scan failed: " + scan.error().message()
+        );
+    }
     
     if (!found) {
         return ProcessDiagnostics::createMissingTargetIncident(
@@ -841,7 +880,7 @@ DiagnosticRecord ProcessLinker::detectStaleLinkAtReadTime(
 std::vector<std::string> ProcessLinker::findStaleLinkReferences() const {
     std::vector<std::string> stale_links;
     
-    db_.scanPrefix("proc:link:", [&](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix("proc:link:", [&](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             auto doc = json::parse(value);
             auto link = ProcessLink::fromDocument(doc);
@@ -857,6 +896,10 @@ std::vector<std::string> ProcessLinker::findStaleLinkReferences() const {
         }
         return true;
     });
+    if (!scan) {
+        SPDLOG_WARN("[process_linker] findStaleLinkReferences storage scan failed: {}", scan.error().message());
+        return {};
+    }
     
     return stale_links;
 }
@@ -874,7 +917,7 @@ std::pair<int32_t, std::string> ProcessLinker::cleanupOrphanedLinks(
         bool found = false;
         std::string link_key_to_delete = {};
         
-        db_.scanPrefix("proc:link:", [&](std::string_view key, std::string_view value) -> bool {
+        const auto scan = db_.scanPrefix("proc:link:", [&](std::string_view key, std::string_view value) -> bool {
             try {
                 auto doc = json::parse(value);
                 std::string stored_id = doc.value("link_id", "");
@@ -900,6 +943,9 @@ std::pair<int32_t, std::string> ProcessLinker::cleanupOrphanedLinks(
             }
             return true;
         });
+        if (!scan) {
+            return {count_removed, "storage scan failed: " + scan.error().message()};
+        }
         
         if (found) {
             if (db_.del(link_key_to_delete)) {
@@ -924,7 +970,7 @@ std::pair<int32_t, int32_t> ProcessLinker::verifyLinkIntegrity() const {
     int32_t total_links = 0;
     int32_t links_with_issues = 0;
     
-    db_.scanPrefix("proc:link:", [&](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix("proc:link:", [&](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             auto doc = json::parse(value);
             auto link = ProcessLink::fromDocument(doc);
@@ -943,6 +989,10 @@ std::pair<int32_t, int32_t> ProcessLinker::verifyLinkIntegrity() const {
         }
         return true;
     });
+    if (!scan) {
+        SPDLOG_WARN("[process_linker] verifyLinkIntegrity storage scan failed: {}", scan.error().message());
+        return {-1, -1};
+    }
     
     SPDLOG_INFO("[process_linker] Link integrity verification: {} total links, {} with issues",
                total_links, links_with_issues);

@@ -34,6 +34,14 @@
 
 namespace fs = std::filesystem;
 
+std::optional<std::vector<uint8_t>> checkedBlob(
+    themis::RocksDBWrapper& db, std::string_view key) {
+    auto result = db.getBlob(key);
+    EXPECT_TRUE(result) << (result ? "" : result.error().message());
+    if (!result) return std::nullopt;
+    return std::move(result.value());
+}
+
 // ── Fixture ──────────────────────────────────────────────────────────────────
 
 class BlobStreamingTest : public ::testing::Test {
@@ -89,7 +97,7 @@ TEST_F(BlobStreamingTest, SmallBlobFallbackRoundTrip) {
     auto data = makeBlob(small_size, 0x11);
     ASSERT_TRUE(db_->putBlob("small_key", data));
 
-    auto result = db_->getBlob("small_key");
+    auto result = checkedBlob(*db_, "small_key");
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(result->size(), small_size);
     EXPECT_EQ(*result, data);
@@ -102,7 +110,7 @@ TEST_F(BlobStreamingTest, ExactThresholdUsesStreamingPath) {
     auto data = makeBlob(threshold, 0x22);
     ASSERT_TRUE(db_->putBlob("threshold_key", data));
 
-    auto result = db_->getBlob("threshold_key");
+    auto result = checkedBlob(*db_, "threshold_key");
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(result->size(), threshold);
     EXPECT_EQ(*result, data);
@@ -114,7 +122,7 @@ TEST_F(BlobStreamingTest, OneBelowThresholdRegularPath) {
     auto data = makeBlob(below, 0x33);
     ASSERT_TRUE(db_->putBlob("below_key", data));
 
-    auto result = db_->getBlob("below_key");
+    auto result = checkedBlob(*db_, "below_key");
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(result->size(), below);
     EXPECT_EQ(*result, data);
@@ -126,7 +134,7 @@ TEST_F(BlobStreamingTest, OneMBRoundTripIntegrity) {
     auto data = makeBlob(one_mb, 0x42);
     ASSERT_TRUE(db_->putBlob("blob_1mb", data));
 
-    auto result = db_->getBlob("blob_1mb");
+    auto result = checkedBlob(*db_, "blob_1mb");
     ASSERT_TRUE(result.has_value());
     ASSERT_EQ(result->size(), one_mb);
     EXPECT_EQ(*result, data);
@@ -138,7 +146,7 @@ TEST_F(BlobStreamingTest, FourMBRoundTripIntegrity) {
     auto data = makeBlob(four_mb, 0x55);
     ASSERT_TRUE(db_->putBlob("blob_4mb", data));
 
-    auto result = db_->getBlob("blob_4mb");
+    auto result = checkedBlob(*db_, "blob_4mb");
     ASSERT_TRUE(result.has_value());
     ASSERT_EQ(result->size(), four_mb);
     EXPECT_EQ(*result, data);
@@ -150,7 +158,7 @@ TEST_F(BlobStreamingTest, ZeroLengthBlobRoundTrip) {
     ASSERT_TRUE(db_->putBlob("empty_blob", empty));
 
     // An empty blob is below the threshold so uses the regular path.
-    auto result = db_->getBlob("empty_blob");
+    auto result = checkedBlob(*db_, "empty_blob");
     ASSERT_TRUE(result.has_value());
     EXPECT_TRUE(result->empty());
 }
@@ -168,7 +176,7 @@ TEST_F(BlobStreamingTest, StreamingDisabledFallback) {
     auto data = makeBlob(one_mb, 0x66);
     ASSERT_TRUE(db2->putBlob("no_stream_key", data));
 
-    auto result = db2->getBlob("no_stream_key");
+    auto result = checkedBlob(*db2, "no_stream_key");
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(result->size(), one_mb);
     EXPECT_EQ(*result, data);
@@ -179,7 +187,7 @@ TEST_F(BlobStreamingTest, StreamingDisabledFallback) {
 
 // 8. getBlob on a non-existent key returns nullopt.
 TEST_F(BlobStreamingTest, GetBlobNotFound) {
-    auto result = db_->getBlob("nonexistent_key");
+    auto result = checkedBlob(*db_, "nonexistent_key");
     EXPECT_FALSE(result.has_value());
 }
 
@@ -192,7 +200,7 @@ TEST_F(BlobStreamingTest, OverwriteUpdatesValue) {
     ASSERT_TRUE(db_->putBlob("overwrite_key", data1));
     ASSERT_TRUE(db_->putBlob("overwrite_key", data2));
 
-    auto result = db_->getBlob("overwrite_key");
+    auto result = checkedBlob(*db_, "overwrite_key");
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(*result, data2);
 }
@@ -204,7 +212,7 @@ TEST_F(BlobStreamingTest, DelBlobRemovesEntry) {
     ASSERT_TRUE(db_->putBlob("del_key", data));
 
     ASSERT_TRUE(db_->delBlob("del_key"));
-    auto result = db_->getBlob("del_key");
+    auto result = checkedBlob(*db_, "del_key");
     EXPECT_FALSE(result.has_value());
 }
 
@@ -221,7 +229,8 @@ TEST_F(BlobStreamingTest, MultipleBlobsIndependent) {
     }
 
     for (int i = 0; i < num_blobs; ++i) {
-        auto result = db_->getBlob("multi_" + std::to_string(i));
+        auto result = checkedBlob(
+            *db_, "multi_" + std::to_string(i));
         ASSERT_TRUE(result.has_value()) << "Missing blob " << i;
         EXPECT_EQ(*result, blobs[i]) << "Data mismatch for blob " << i;
     }
@@ -240,7 +249,7 @@ TEST_F(BlobStreamingTest, CustomChunkSize64KB) {
     auto data = makeBlob(blob_size, 0x77);
     ASSERT_TRUE(db2->putBlob("custom_chunk_key", data));
 
-    auto result = db2->getBlob("custom_chunk_key");
+    auto result = checkedBlob(*db2, "custom_chunk_key");
     ASSERT_TRUE(result.has_value());
     ASSERT_EQ(result->size(), blob_size);
     EXPECT_EQ(*result, data);
@@ -262,7 +271,7 @@ TEST_F(BlobStreamingTest, SingleThreadStreamingRoundTrip) {
     auto data = makeBlob(one_mb, 0x88);
     ASSERT_TRUE(db2->putBlob("single_thread_key", data));
 
-    auto result = db2->getBlob("single_thread_key");
+    auto result = checkedBlob(*db2, "single_thread_key");
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(*result, data);
 
@@ -293,7 +302,8 @@ TEST_F(BlobStreamingTest, ParallelWritesAllReadable) {
     }
 
     for (int i = 0; i < num_parallel; ++i) {
-        auto result = db_->getBlob("par_" + std::to_string(i));
+        auto result = checkedBlob(
+            *db_, "par_" + std::to_string(i));
         ASSERT_TRUE(result.has_value()) << "Missing parallel blob " << i;
         EXPECT_EQ(*result, blobs[i]) << "Parallel data mismatch for blob " << i;
     }
@@ -304,7 +314,7 @@ TEST_F(BlobStreamingTest, SingleByteBlob) {
     std::vector<uint8_t> one_byte = {0xFF};
     ASSERT_TRUE(db_->putBlob("one_byte_key", one_byte));
 
-    auto result = db_->getBlob("one_byte_key");
+    auto result = checkedBlob(*db_, "one_byte_key");
     ASSERT_TRUE(result.has_value());
     ASSERT_EQ(result->size(), 1u);
     EXPECT_EQ((*result)[0], 0xFF);
@@ -317,7 +327,7 @@ TEST_F(BlobStreamingTest, NonAlignedBlobSizeRoundTrip) {
     auto data = makeBlob(unaligned, 0x99);
     ASSERT_TRUE(db_->putBlob("unaligned_key", data));
 
-    auto result = db_->getBlob("unaligned_key");
+    auto result = checkedBlob(*db_, "unaligned_key");
     ASSERT_TRUE(result.has_value());
     ASSERT_EQ(result->size(), unaligned);
     EXPECT_EQ(*result, data);
@@ -389,7 +399,8 @@ TEST_F(BlobStreamingTest, MemoryBoundedParallelWrites) {
 
     // Verify all blobs are readable after parallel writes.
     for (int i = 0; i < num_parallel; ++i) {
-        auto result = db_->getBlob("mem_par_" + std::to_string(i));
+        auto result = checkedBlob(
+            *db_, "mem_par_" + std::to_string(i));
         ASSERT_TRUE(result.has_value()) << "Missing blob " << i;
         EXPECT_EQ(*result, blobs[i]);
     }

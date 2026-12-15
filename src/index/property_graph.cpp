@@ -27,6 +27,16 @@ namespace themis {
 
 namespace {
 
+std::optional<std::vector<uint8_t>> checkedPropertyGraphRead(
+    RocksDBWrapper& db, std::string_view key) {
+    auto read = db.get(key);
+    if (!read) {
+        throw std::runtime_error(
+            "PropertyGraph storage read failed: " + read.error().message());
+    }
+    return std::move(read.value());
+}
+
 [[nodiscard]] std::string encodeLabelsField(const std::vector<std::string>& labels) {
     return nlohmann::json(labels).dump();
 }
@@ -296,7 +306,7 @@ PropertyGraphManager::Status PropertyGraphManager::addNodeLabel(std::string_view
 
     // Load node
     std::string nodeKey = makeNodeKey_(graph_id, pk);
-    auto blob = db_.get(nodeKey);
+    auto blob = checkedPropertyGraphRead(db_, nodeKey);
     if (!blob.has_value()) {
         return Status::Error("addNodeLabel: Node not found");
     }
@@ -345,7 +355,7 @@ PropertyGraphManager::Status PropertyGraphManager::removeNodeLabel(std::string_v
 
     // Load node
     std::string nodeKey = makeNodeKey_(graph_id, pk);
-    auto blob = db_.get(nodeKey);
+    auto blob = checkedPropertyGraphRead(db_, nodeKey);
     if (!blob.has_value()) {
         return Status::Error("removeNodeLabel: Node not found");
     }
@@ -385,7 +395,7 @@ std::pair<PropertyGraphManager::Status, bool> PropertyGraphManager::hasNodeLabel
 
     // Check label index
     std::string labelKey = makeLabelIndexKey_(graph_id, label, pk);
-    auto blob = db_.get(labelKey);
+    auto blob = checkedPropertyGraphRead(db_, labelKey);
     return {Status::OK(), blob.has_value()};
 }
 
@@ -428,7 +438,7 @@ std::pair<PropertyGraphManager::Status, std::vector<std::string>> PropertyGraphM
 
     // Load node and extract labels
     std::string nodeKey = makeNodeKey_(graph_id, pk);
-    auto blob = db_.get(nodeKey);
+    auto blob = checkedPropertyGraphRead(db_, nodeKey);
     if (!blob.has_value()) {
         return {Status::Error("getNodeLabels: Node not found"), {}};
     }
@@ -520,7 +530,7 @@ PropertyGraphManager::Status PropertyGraphManager::deleteEdge(std::string_view e
 
     // Load edge to get _from, _to, _type
     std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
-    auto blob = db_.get(edgeKey);
+    auto blob = checkedPropertyGraphRead(db_, edgeKey);
     if (!blob.has_value()) {
         return Status::OK();  // Already deleted (idempotent)
     }
@@ -632,7 +642,7 @@ std::pair<PropertyGraphManager::Status, std::string> PropertyGraphManager::getEd
     }
 
     std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
-    auto blob = db_.get(edgeKey);
+    auto blob = checkedPropertyGraphRead(db_, edgeKey);
     if (!blob.has_value()) {
         return {Status::Error("getEdgeType: Edge not found"), ""};
     }
@@ -1014,7 +1024,7 @@ PropertyGraphManager::traverseBFS(
 
     // Check if start node exists
     std::string nodeKey = makeNodeKey_(graph_id, start_node_pk);
-    if (!db_.get(nodeKey).has_value()) {
+    if (!checkedPropertyGraphRead(db_, nodeKey).has_value()) {
         return {Status::Error("traverseBFS: Start node not found"), {}};
     }
 
@@ -1070,7 +1080,7 @@ PropertyGraphManager::traverseDFS(
 
     // Check if start node exists
     std::string nodeKey = makeNodeKey_(graph_id, start_node_pk);
-    if (!db_.get(nodeKey).has_value()) {
+    if (!checkedPropertyGraphRead(db_, nodeKey).has_value()) {
         return {Status::Error("traverseDFS: Start node not found"), {}};
     }
 
@@ -1137,10 +1147,10 @@ PropertyGraphManager::findShortestPath(
     std::string fromKey = makeNodeKey_(graph_id, from_pk);
     std::string toKey = makeNodeKey_(graph_id, to_pk);
     
-    if (!db_.get(fromKey).has_value()) {
+    if (!checkedPropertyGraphRead(db_, fromKey).has_value()) {
         return {Status::Error("findShortestPath: Start node not found"), {}};
     }
-    if (!db_.get(toKey).has_value()) {
+    if (!checkedPropertyGraphRead(db_, toKey).has_value()) {
         return {Status::Error("findShortestPath: Target node not found"), {}};
     }
 
@@ -1229,7 +1239,7 @@ PropertyGraphManager::getNode(
     }
 
     std::string nodeKey = makeNodeKey_(graph_id, pk);
-    auto blob = db_.get(nodeKey);
+    auto blob = checkedPropertyGraphRead(db_, nodeKey);
     
     if (!blob.has_value()) {
         return {Status::Error("getNode: Node not found"), BaseEntity("")};
@@ -1249,7 +1259,7 @@ PropertyGraphManager::getEdge(
     }
 
     std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
-    auto blob = db_.get(edgeKey);
+    auto blob = checkedPropertyGraphRead(db_, edgeKey);
     
     if (!blob.has_value()) {
         return {Status::Error("getEdge: Edge not found"), BaseEntity("")};
@@ -1294,7 +1304,7 @@ PropertyGraphManager::getOutgoingEdges(
         
         // Load edge to get type
         std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
-        auto blob = db_.get(edgeKey);
+        auto blob = checkedPropertyGraphRead(db_, edgeKey);
         if (!blob.has_value()) {
           return true;
         }
@@ -1351,7 +1361,7 @@ PropertyGraphManager::getIncomingEdges(
         
         // Load edge to get type
         std::string edgeKey = makeEdgeKey_(graph_id, edgeId);
-        auto blob = db_.get(edgeKey);
+        auto blob = checkedPropertyGraphRead(db_, edgeKey);
         if (!blob.has_value()) {
           return true;
         }

@@ -238,11 +238,17 @@ void SagaOperation::putEntityWithCompensation(
 ) {
     // Check if key exists (for idempotency)
     auto existing = db.get(key);
+    if (!existing) {
+        throw std::runtime_error(
+            "SAGA compensation read failed: " +
+            existing.error().message());
+    }
     
     // Compensating action: restore old value or delete
-    if (existing.has_value()) {
+    if (existing.value()) {
         // Update case: restore old value
-        std::vector<uint8_t> old_value = std::move(*existing);
+        std::vector<uint8_t> old_value =
+            std::move(existing.value().value());
         saga.addStep("putEntity:" + key, [&db, key, old_value]() {
             db.put(key, old_value);
             THEMIS_DEBUG("SAGA: Restored old value for key '{}'", key);
@@ -270,13 +276,19 @@ void SagaOperation::deleteEntityWithCompensation(
 ) {
     // Save current value for restore
     auto existing = db.get(key);
+    if (!existing) {
+        throw std::runtime_error(
+            "SAGA delete compensation read failed: " +
+            existing.error().message());
+    }
     
-    if (!existing.has_value()) {
+    if (!existing.value()) {
         THEMIS_WARN("SAGA: Delete of non-existent key '{}' - no compensation needed", key);
         return;
     }
     
-    std::vector<uint8_t> old_value = std::move(*existing);
+    std::vector<uint8_t> old_value =
+        std::move(existing.value().value());
     
     // Compensating action: restore deleted value
     saga.addStep("deleteEntity:" + key, [&db, key, old_value]() {

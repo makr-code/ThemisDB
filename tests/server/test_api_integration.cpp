@@ -952,11 +952,16 @@ TEST_F(ApiIntegrationTest, EntityHttpWritersAdvanceSharedOccVersion) {
             return std::nullopt;
         }
 
-        const auto version = transaction->getEntityVersion("users", pk);
+        const auto version_result =
+            transaction->getEntityVersion("users", pk);
         EXPECT_EQ(
             tx_manager_->rollbackTransactionOutcome(transaction_id),
             themis::TransactionManager::RollbackOutcome::RolledBack);
-        return version;
+        if (!version_result) {
+            ADD_FAILURE() << version_result.error().message();
+            return std::nullopt;
+        }
+        return version_result.value();
     };
 
     const auto created = post(
@@ -1508,11 +1513,16 @@ TEST_F(ApiIntegrationTest, EntityBatch_ValidOperations_Returns200) {
             ADD_FAILURE() << "Failed to create batch OCC read transaction";
             return std::nullopt;
         }
-        const auto version = transaction->getEntityVersion(table, pk);
+        const auto version_result =
+            transaction->getEntityVersion(table, pk);
         EXPECT_EQ(
             tx_manager_->rollbackTransactionOutcome(transaction_id),
             themis::TransactionManager::RollbackOutcome::RolledBack);
-        return version;
+        if (!version_result) {
+            ADD_FAILURE() << version_result.error().message();
+            return std::nullopt;
+        }
+        return version_result.value();
     };
 
     const auto single_write = put(

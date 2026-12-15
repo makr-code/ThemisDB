@@ -40,10 +40,11 @@ namespace themis {
  * read was issued.  It must be served by the Raft **leader** (or by a follower
  * that has confirmed the leader's commit index via a lease read).
  *
- * ```cpp
- * auto [value, ok] = bridge.linearizableRead("user:42");
- * // ok == false if this node is not the leader → caller must retry on leader
- * ```
+ * @code{.cpp}
+ * auto read = bridge.linearizableRead("user:42");
+ * if (read && read->is_leader) { use(read->value); }
+ * // A successful non-leader result redirects; an outer error is storage failure.
+ * @endcode
  *
  * ### Snapshot reads at a Raft-consistent timestamp
  * A snapshot read returns a consistent view of the data as of the moment the
@@ -51,19 +52,19 @@ namespace themis {
  * index into an HLC timestamp that is guaranteed to be ≥ any HLC timestamp of
  * a write that was reflected in that commit index.
  *
- * ```cpp
+ * @code{.cpp}
  * HLCTimestamp snap_ts = bridge.snapshotTimestamp();
  * auto val = bridge.snapshotRead("user:42", snap_ts);
- * ```
+ * @endcode
  *
  * ### Raft-aware writes
  * After proposing a new value to Raft, the bridge calls `putWithTimestamp` on
  * the MVCCStore using the HLC timestamp at the moment of the Raft proposal.
  * This keeps the HLC and the Raft log causally consistent.
  *
- * ```cpp
+ * @code{.cpp}
  * HLCTimestamp commit_ts = bridge.raftAwareWrite("user:42", new_value);
- * ```
+ * @endcode
  *
  * ## Timestamp conversion
  *
@@ -147,9 +148,11 @@ public:
      * `DistributedTimeCoordinator` / its underlying `ConsensusModule`.
      *
      * @param key  The logical record key.
-     * @return `LinearizableResult` with `is_leader` and optionally `value`.
+     * @return `LinearizableResult` on a served/redirect decision, or a typed
+     *         storage error. A follower returns a successful redirect result.
      */
-    LinearizableResult linearizableRead(std::string_view key);
+    [[nodiscard]] Result<LinearizableResult> linearizableRead(
+        std::string_view key);
 
     /**
      * @brief Snapshot read at a specific HLC timestamp.
@@ -160,9 +163,10 @@ public:
      *
      * @param key  The logical record key.
      * @param ts   The snapshot point (from `snapshotTimestamp()`).
-     * @return The value bytes, or `std::nullopt` if no version exists ≤ ts.
+     * @return The value bytes, successful empty optional if no version exists
+     *         ≤ ts, or a typed storage error.
      */
-    std::optional<std::vector<uint8_t>> snapshotRead(
+    [[nodiscard]] Result<std::optional<std::vector<uint8_t>>> snapshotRead(
         std::string_view key,
         HLCTimestamp     ts
     );

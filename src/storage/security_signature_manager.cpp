@@ -98,9 +98,16 @@ std::optional<SecuritySignature> SecuritySignatureManager::getSignature(const st
                 THEMIS_ERROR("SecuritySignatureManager::getSignature rejected because no backend is available");
                 return std::nullopt;
             }
-            if (!db_->get(key, value)) {
+            auto read = db_->getString(key);
+            if (!read) {
+                THEMIS_ERROR("SecuritySignatureManager::getSignature read failed: {}",
+                             read.error().message());
                 return std::nullopt;
             }
+            if (!read.value()) {
+                return std::nullopt;
+            }
+            value = std::move(read.value().value());
         }
         
         return SecuritySignature::deserialize(value);

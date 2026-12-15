@@ -2,6 +2,7 @@
 #include "transaction/transaction_manager.h"
 #include "transaction/lock_manager.h"
 #include "storage/rocksdb_wrapper.h"
+#include "storage/key_schema.h"
 #include "storage/base_entity.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
@@ -70,8 +71,9 @@ TEST_F(OccTest, GetVersionNonExistentIsZero) {
     ASSERT_NE(txn, nullptr);
 
     auto ver = txn->getEntityVersion("users", "u1");
-    ASSERT_TRUE(ver.has_value());
-    EXPECT_EQ(*ver, 0u);
+    ASSERT_TRUE(ver);
+    ASSERT_TRUE(ver.value());
+    EXPECT_EQ(*ver.value(), 0u);
 
     mgr_->rollbackTransaction(id);
 }
@@ -84,7 +86,8 @@ TEST_F(OccTest, MalformedVersionMarkerDoesNotBecomeZero) {
     ASSERT_NE(txn, nullptr);
 
     const auto version = txn->getEntityVersion("users", "u-corrupt");
-    EXPECT_FALSE(version.has_value());
+    ASSERT_FALSE(version);
+    EXPECT_EQ(version.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
 
     const auto status = txn->optimisticPut("users", makeEntity("u-corrupt"), 0);
     EXPECT_FALSE(status.ok);
@@ -92,7 +95,10 @@ TEST_F(OccTest, MalformedVersionMarkerDoesNotBecomeZero) {
         << status.message;
 
     mgr_->rollbackTransaction(id);
-    EXPECT_FALSE(db_->get("entity:users:u-corrupt").has_value());
+    const auto stored = db_->get(
+        KeySchema::makeRelationalKey("users", "u-corrupt"));
+    ASSERT_TRUE(stored);
+    EXPECT_FALSE(stored.value());
 }
 
 TEST_F(OccTest, OptimisticEraseRejectsMalformedVersionBeforeMutation) {
@@ -127,8 +133,9 @@ TEST_F(OccTest, GetVersionAfterOptimisticPutIsOne) {
     auto id2 = mgr_->beginTransaction();
     auto txn2 = mgr_->getTransaction(id2);
     auto ver = txn2->getEntityVersion("users", "u1");
-    ASSERT_TRUE(ver.has_value());
-    EXPECT_EQ(*ver, 1u);
+    ASSERT_TRUE(ver);
+    ASSERT_TRUE(ver.value());
+    EXPECT_EQ(*ver.value(), 1u);
     mgr_->rollbackTransaction(id2);
 }
 
@@ -165,10 +172,12 @@ TEST_F(OccTest, NormalAndBulkWritersAdvanceTheSharedOccVersion) {
     ASSERT_NE(txn, nullptr);
     const auto deleted_version = txn->getEntityVersion("users", "u-normal");
     const auto live_version = txn->getEntityVersion("users", "u-bulk");
-    ASSERT_TRUE(deleted_version.has_value());
-    ASSERT_TRUE(live_version.has_value());
-    EXPECT_EQ(*deleted_version, 3u);
-    EXPECT_EQ(*live_version, 1u);
+    ASSERT_TRUE(deleted_version);
+    ASSERT_TRUE(live_version);
+    ASSERT_TRUE(deleted_version.value());
+    ASSERT_TRUE(live_version.value());
+    EXPECT_EQ(*deleted_version.value(), 3u);
+    EXPECT_EQ(*live_version.value(), 1u);
     mgr_->rollbackTransaction(id);
 }
 
@@ -180,7 +189,9 @@ TEST_F(OccTest, LegacyEntityWithoutMarkerFailsClosedUntilNormalRewrite) {
         const auto id = mgr_->beginTransaction();
         auto txn = mgr_->getTransaction(id);
         ASSERT_NE(txn, nullptr);
-        EXPECT_FALSE(txn->getEntityVersion("users", "legacy").has_value());
+        const auto version = txn->getEntityVersion("users", "legacy");
+        ASSERT_TRUE(version);
+        EXPECT_FALSE(version.value());
         const auto status =
             txn->optimisticPut("users", makeEntity("legacy", "unsafe"), 0);
         EXPECT_FALSE(status.ok);
@@ -199,8 +210,9 @@ TEST_F(OccTest, LegacyEntityWithoutMarkerFailsClosedUntilNormalRewrite) {
 
     const auto id = mgr_->beginTransaction();
     const auto version = mgr_->getTransaction(id)->getEntityVersion("users", "legacy");
-    ASSERT_TRUE(version.has_value());
-    EXPECT_EQ(*version, 1u);
+    ASSERT_TRUE(version);
+    ASSERT_TRUE(version.value());
+    EXPECT_EQ(*version.value(), 1u);
     mgr_->rollbackTransaction(id);
 }
 
@@ -217,8 +229,9 @@ TEST_F(OccTest, BulkAndNormalWritersRejectStaleOptimisticUpdate) {
     auto stale_txn = mgr_->getTransaction(stale_id);
     ASSERT_NE(stale_txn, nullptr);
     const auto observed_version = stale_txn->getEntityVersion("users", "u-stale");
-    ASSERT_TRUE(observed_version.has_value());
-    ASSERT_EQ(*observed_version, 1u);
+    ASSERT_TRUE(observed_version);
+    ASSERT_TRUE(observed_version.value());
+    ASSERT_EQ(*observed_version.value(), 1u);
 
     {
         const auto id = mgr_->beginTransaction();
@@ -233,9 +246,12 @@ TEST_F(OccTest, BulkAndNormalWritersRejectStaleOptimisticUpdate) {
     EXPECT_FALSE(status.ok) << "a stale transaction must not overwrite the bulk update";
     mgr_->rollbackTransaction(stale_id);
 
-    const auto persisted = db_->get("entity:users:u-stale");
-    ASSERT_TRUE(persisted.has_value());
-    const std::string persisted_json(persisted->begin(), persisted->end());
+    const auto persisted =
+        db_->get(KeySchema::makeRelationalKey("users", "u-stale"));
+    ASSERT_TRUE(persisted);
+    ASSERT_TRUE(persisted.value());
+    const std::string persisted_json(
+        persisted.value()->begin(), persisted.value()->end());
     EXPECT_NE(persisted_json.find("v2"), std::string::npos);
 }
 
@@ -258,11 +274,19 @@ TEST_F(OccTest, DeleteAndRecreateRetainMonotonicVersion) {
         const auto id = mgr_->beginTransaction();
         auto txn = mgr_->getTransaction(id);
         ASSERT_NE(txn, nullptr);
-        ASSERT_EQ(txn->getEntityVersion("users", "u-aba"), 2u);
+        const auto deleted_version =
+            txn->getEntityVersion("users", "u-aba");
+        ASSERT_TRUE(deleted_version);
+        ASSERT_TRUE(deleted_version.value());
+        ASSERT_EQ(*deleted_version.value(), 2u);
         const auto status =
             txn->optimisticPut("users", makeEntity("u-aba", "recreated"), 2);
         ASSERT_TRUE(status.ok) << status.message;
-        ASSERT_EQ(txn->getEntityVersion("users", "u-aba"), 3u);
+        const auto recreated_version =
+            txn->getEntityVersion("users", "u-aba");
+        ASSERT_TRUE(recreated_version);
+        ASSERT_TRUE(recreated_version.value());
+        ASSERT_EQ(*recreated_version.value(), 3u);
         ASSERT_TRUE(mgr_->commitTransaction(id).ok);
     }
 }
@@ -341,8 +365,9 @@ TEST_F(OccTest, OptimisticPutUpdateWithCorrectVersion) {
     {
         auto id = mgr_->beginTransaction();
         auto ver = mgr_->getTransaction(id)->getEntityVersion("users", "u99");
-        ASSERT_TRUE(ver.has_value());
-        EXPECT_EQ(*ver, 2u);
+        ASSERT_TRUE(ver);
+        ASSERT_TRUE(ver.value());
+        EXPECT_EQ(*ver.value(), 2u);
         mgr_->rollbackTransaction(id);
     }
 }
@@ -417,8 +442,9 @@ TEST_F(OccTest, OptimisticEraseSuccess) {
     {
         auto id = mgr_->beginTransaction();
         auto ver = mgr_->getTransaction(id)->getEntityVersion("items", "i1");
-        ASSERT_TRUE(ver.has_value());
-        EXPECT_EQ(*ver, 2u);
+        ASSERT_TRUE(ver);
+        ASSERT_TRUE(ver.value());
+        EXPECT_EQ(*ver.value(), 2u);
         mgr_->rollbackTransaction(id);
     }
 }
@@ -467,9 +493,11 @@ TEST_F(OccTest, ReadVersionThenOptimisticPutPattern) {
         auto txn = mgr_->getTransaction(id);
 
         auto ver = txn->getEntityVersion("counters", "c1");
-        ASSERT_TRUE(ver.has_value());
+        ASSERT_TRUE(ver);
+        ASSERT_TRUE(ver.value());
 
-        auto st = txn->optimisticPut("counters", makeEntity("c1", "1"), *ver);
+        auto st = txn->optimisticPut(
+            "counters", makeEntity("c1", "1"), *ver.value());
         if (st.ok) {
             auto commit_st = mgr_->commitTransaction(id);
             committed = commit_st.ok;
@@ -494,8 +522,9 @@ TEST_F(OccTest, OccWorksWithAllIsolationLevels) {
 
         // getEntityVersion
         auto ver = txn->getEntityVersion("iso_table", pk);
-        ASSERT_TRUE(ver.has_value());
-        EXPECT_EQ(*ver, 0u);
+        ASSERT_TRUE(ver);
+        ASSERT_TRUE(ver.value());
+        EXPECT_EQ(*ver.value(), 0u);
 
         // optimisticPut
         auto st = txn->optimisticPut("iso_table", makeEntity(pk), 0);
@@ -514,5 +543,6 @@ TEST_F(OccTest, GetVersionReturnsNulloptWhenFinished) {
 
     // Transaction is finished — mvcc_txn_ is no longer active
     auto ver = txn->getEntityVersion("users", "u1");
-    EXPECT_FALSE(ver.has_value());
+    EXPECT_FALSE(ver);
+    EXPECT_EQ(ver.error().code(), errors::ErrorCode::ERR_STORAGE_INVALID_STATE);
 }

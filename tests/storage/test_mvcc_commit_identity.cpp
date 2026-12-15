@@ -234,7 +234,9 @@ TEST_F(MvccCommitIdentityTest, LegacyMvccScansIgnoreIdentityNamespaceRecords) {
               MVCCStore::VersionWriteOutcome::APPLIED);
     ASSERT_TRUE(transaction->commit());
 
-    EXPECT_FALSE(store_->getLatest("entity/key").has_value());
+    auto legacy_read = store_->getLatest("entity/key");
+    ASSERT_TRUE(legacy_read);
+    EXPECT_FALSE(legacy_read.value().has_value());
 
     std::vector<std::string> discovered_keys;
     store_->scanBaseKeys([&](std::string_view key) {

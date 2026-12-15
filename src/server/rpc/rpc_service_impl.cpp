@@ -390,15 +390,19 @@ json ThemisRPCService::handleGetInternal(
         std::string key = collection + ":" + model + ":" + uuid;
         
         // Get value from storage
-        std::string value = {};
-        bool found = storage->get(key, value);
-        
-        if (!found) {
+        auto read = storage->getString(key);
+        if (!read) {
+            return createError(
+                themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
+                read.error().message());
+        }
+        if (!read.value()) {
             json result = {
                 {"found", false}
             };
             return createSuccess(result);
         }
+        const auto& value = read.value().value();
         
         // Parse the stored JSON entity
         json entity;
@@ -726,8 +730,13 @@ json ThemisRPCService::handleDeleteInternal(
         std::string key = collection + ":" + model + ":" + uuid;
 
         // Check entity existence before attempting deletion
-        std::string existing_value = {};
-        if (!storage->get(key, existing_value)) {
+        auto existing_read = storage->getString(key);
+        if (!existing_read) {
+            return createError(
+                themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
+                existing_read.error().message());
+        }
+        if (!existing_read.value()) {
             json result = {
                 {"found", false},
                 {"deleted_count", 0}
@@ -968,7 +977,13 @@ json ThemisRPCService::handleBatchGetInternal(
         }
         
         // Perform batch get
-        auto values = storage->multiGet(keys);
+        auto values_result = storage->multiGet(keys);
+        if (!values_result) {
+            return createError(
+                themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
+                values_result.error().message());
+        }
+        const auto& values = values_result.value();
         
         // Build results
         for (size_t i = 0; i < values.size(); ++i) {
@@ -979,10 +994,16 @@ json ThemisRPCService::handleBatchGetInternal(
                 );
             }
             json result_item = {};
-            if (values[i].has_value()) {
+            if (!values[i]) {
+                result_item = {
+                    {"found", false},
+                    {"error", values[i].error().message()}
+                };
+            } else if (values[i].value().has_value()) {
                 // Parse JSON entity directly from vector<uint8_t>
                 try {
-                    json entity = json::parse(values[i]->begin(), values[i]->end());
+                    json entity = json::parse(values[i].value()->begin(),
+                                              values[i].value()->end());
                     result_item = {
                         {"found", true},
                         {"entity", entity}
@@ -2529,15 +2550,19 @@ json ThemisRPCService::handleUpdateEntityInternal(
         std::string key = collection + ":" + model + ":" + uuid;
         
         // Get existing entity
-        std::string value = {};
-        bool found = storage->get(key, value);
-        
-        if (!found) {
+        auto read = storage->getString(key);
+        if (!read) {
+            return createError(
+                themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
+                read.error().message());
+        }
+        if (!read.value()) {
             return createError(
                 themis::plugins::rpc::RPCErrorCode::ENTITY_NOT_FOUND,
                 "Entity not found"
             );
         }
+        const auto& value = read.value().value();
         
         // Parse existing entity
         json entity;
@@ -2672,12 +2697,16 @@ json ThemisRPCService::handleBatchUpdateInternal(
             std::string key = collection + ":" + model + ":" + uuid;
             
             // Get existing entity
-            std::string value = {};
-            bool found = storage->get(key, value);
-            
-            if (!found) {
+            auto read = storage->getString(key);
+            if (!read) {
+                return createError(
+                    themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
+                    read.error().message());
+            }
+            if (!read.value()) {
                 continue; // Skip non-existent entities
             }
+            const auto& value = read.value().value();
             
             // Parse and update entity
             try {
@@ -2906,7 +2935,7 @@ json ThemisRPCService::handleGetIndexOperationsInternal(
         size_t scanned_keys = 0;
         bool deadline_exceeded = false;
 
-        storage->scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view value) -> bool {
+        const auto scan = storage->scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view value) -> bool {
             ++scanned_keys;
             if (shouldCheckDeadline(scanned_keys) && isDeadlineExceeded(deadline)) {
                 deadline_exceeded = true;
@@ -2920,6 +2949,12 @@ json ThemisRPCService::handleGetIndexOperationsInternal(
             }
             return true; // continue scanning
         });
+        if (!scan) {
+            return createError(
+                themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
+                "Index operations scan failed: " + scan.error().message()
+            );
+        }
 
         if (deadline_exceeded) {
             return createError(
@@ -3371,8 +3406,13 @@ json ThemisRPCService::handleDropIndexInternal(
 
         // Verify the index exists in the database
         std::string meta_key = "_idx_meta:" + collection + ":" + index_name;
-        std::string existing = {};
-        if (!storage->get(meta_key, existing)) {
+        auto existing_read = storage->getString(meta_key);
+        if (!existing_read) {
+            return createError(
+                themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
+                existing_read.error().message());
+        }
+        if (!existing_read.value()) {
             return createError(
                 themis::plugins::rpc::RPCErrorCode::ENTITY_NOT_FOUND,
                 "Index not found: " + index_name
@@ -3503,7 +3543,7 @@ json ThemisRPCService::handleGetCollectionMetadataInternal(
             std::string idx_prefix = "_idx_meta:" + collection + ":";
             size_t scanned_index_metadata = 0;
             bool deadline_exceeded = false;
-            storage->scanPrefix(
+            const auto scan = storage->scanPrefix(
                 idx_prefix,
                 [&](std::string_view /*key*/, std::string_view value) -> bool {
                     ++scanned_index_metadata;
@@ -3518,6 +3558,12 @@ json ThemisRPCService::handleGetCollectionMetadataInternal(
                     }
                     return true;
                 });
+            if (!scan) {
+                return createError(
+                    themis::plugins::rpc::RPCErrorCode::INTERNAL_ERROR,
+                    "Collection metadata index scan failed: " + scan.error().message()
+                );
+            }
             if (deadline_exceeded) {
                 return createError(
                     themis::plugins::rpc::RPCErrorCode::QUERY_TIMEOUT,

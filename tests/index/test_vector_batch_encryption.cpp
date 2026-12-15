@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <stdexcept>
 
 #include "index/ann_index.h"
 #include "index/vector_index.h"
@@ -196,12 +197,12 @@ protected:
 
 TEST_F(VectorBatchEncryption, CheckedStorageReadsDistinguishMissingErrorsAndCommits) {
     const std::string key("binary\0key", 10);
-    auto missing = db->getWithStatus(key);
+    auto missing = db->get(key);
     ASSERT_TRUE(missing);
     EXPECT_FALSE(missing.value());
     const std::vector<uint8_t> initial{0, 1, 255};
     ASSERT_TRUE(db->put(key, initial));
-    auto present = db->getWithStatus(key);
+    auto present = db->get(key);
     ASSERT_TRUE(present);
     ASSERT_TRUE(present.value());
     EXPECT_EQ(*present.value(), initial);
@@ -209,16 +210,16 @@ TEST_F(VectorBatchEncryption, CheckedStorageReadsDistinguishMissingErrorsAndComm
         auto transaction = db->beginTransaction();
         ASSERT_TRUE(transaction->isActive());
         ASSERT_TRUE(transaction->put(key, {9, 8}));
-        auto staged = db->getWithStatus(key);
+        auto staged = db->get(key);
         ASSERT_TRUE(staged);
         EXPECT_EQ(staged.value(), initial);
         ASSERT_TRUE(transaction->commit());
     }
-    auto committed = db->getWithStatus(key);
+    auto committed = db->get(key);
     ASSERT_TRUE(committed);
     EXPECT_EQ(committed.value(), (std::vector<uint8_t>{9, 8}));
     db->close();
-    EXPECT_FALSE(db->getWithStatus(key));
+    EXPECT_FALSE(db->get(key));
     ASSERT_TRUE(db->open());
 }
 
@@ -231,7 +232,7 @@ TEST_F(VectorBatchEncryption, CheckedStorageReadsCanRaceWithClose) {
     auto reader = std::async(std::launch::async, [&] {
         started.set_value();
         while (!stop.load()) {
-            auto result = db->getWithStatus("read-close");
+            auto result = db->get("read-close");
             if (result && result.value() != std::vector<uint8_t>{1, 2, 3}) {
                 invalid.store(true);
             }
@@ -242,7 +243,7 @@ TEST_F(VectorBatchEncryption, CheckedStorageReadsCanRaceWithClose) {
     stop.store(true);
     reader.get();
     EXPECT_FALSE(invalid.load());
-    EXPECT_FALSE(db->getWithStatus("read-close"));
+    EXPECT_FALSE(db->get("read-close"));
     ASSERT_TRUE(db->open());
 }
 
@@ -448,20 +449,37 @@ TEST_F(VectorBatchEncryption, MultiReadsExcludePreparedWrites) {
         ASSERT_TRUE(status.ok()) << status.ToString();
 
         const std::vector<std::string> keys{"existing", "inserted", "missing"};
+        const auto expectMultiGet =
+            [&keys](const RocksDBWrapper::MultiReadResult& read,
+                    const std::vector<std::optional<std::vector<uint8_t>>>& expected) {
+                ASSERT_TRUE(read);
+                ASSERT_EQ(read.value().size(), keys.size());
+                ASSERT_EQ(read.value().size(), expected.size());
+                for (size_t i = 0; i < expected.size(); ++i) {
+                    ASSERT_TRUE(read.value()[i]);
+                    EXPECT_EQ(read.value()[i].value(), expected[i]);
+                }
+            };
         const std::vector<std::optional<std::vector<uint8_t>>> before{
             std::vector<uint8_t>{'o', 'l', 'd'}, std::nullopt, std::nullopt};
-        EXPECT_EQ(database.multiGet(keys), before);
-        EXPECT_EQ(database.multiGetWithAsyncIO(keys), before);
-        EXPECT_EQ(database.getBlob("blob"), (std::vector<uint8_t>{'a', 'b', 'c', 'd'}));
+        expectMultiGet(database.multiGet(keys), before);
+        expectMultiGet(database.multiGetWithAsyncIO(keys), before);
+        auto blob = database.getBlob("blob");
+        ASSERT_TRUE(blob);
+        EXPECT_EQ(blob.value(), std::optional<std::vector<uint8_t>>(
+            std::vector<uint8_t>{'a', 'b', 'c', 'd'}));
 
         status = transaction->Commit();
         ASSERT_TRUE(status.ok()) << status.ToString();
         const std::vector<std::optional<std::vector<uint8_t>>> after{
             std::vector<uint8_t>{'n', 'e', 'w'}, std::vector<uint8_t>{'n', 'e', 'w'},
             std::nullopt};
-        EXPECT_EQ(database.multiGet(keys), after);
-        EXPECT_EQ(database.multiGetWithAsyncIO(keys), after);
-        EXPECT_EQ(database.getBlob("blob"), (std::vector<uint8_t>{'x', 'y', 'c', 'd'}));
+        expectMultiGet(database.multiGet(keys), after);
+        expectMultiGet(database.multiGetWithAsyncIO(keys), after);
+        blob = database.getBlob("blob");
+        ASSERT_TRUE(blob);
+        EXPECT_EQ(blob.value(), std::optional<std::vector<uint8_t>>(
+            std::vector<uint8_t>{'x', 'y', 'c', 'd'}));
     }
 }
 
@@ -479,11 +497,19 @@ TEST_F(VectorBatchEncryption, BlobReadsDoNotMixConcurrentVersions) {
     const std::vector<uint8_t> second(1024, 'b');
     ASSERT_TRUE(database.putBlob("blob", first));
     ASSERT_TRUE(database.put("plain", std::string_view("plain")));
-    EXPECT_EQ(database.getBlob("plain"), (std::vector<uint8_t>{'p', 'l', 'a', 'i', 'n'}));
-    EXPECT_FALSE(database.getBlob("missing"));
+    auto plain = database.getBlob("plain");
+    ASSERT_TRUE(plain);
+    EXPECT_EQ(plain.value(), std::optional<std::vector<uint8_t>>(
+        std::vector<uint8_t>{'p', 'l', 'a', 'i', 'n'}));
+    auto missing = database.getBlob("missing");
+    ASSERT_TRUE(missing);
+    EXPECT_FALSE(missing.value());
     ASSERT_TRUE(database.put("broken", std::string_view("stale")));
     ASSERT_TRUE(database.put("__tmbs_m__:broken", std::string_view("invalid")));
-    EXPECT_FALSE(database.getBlob("broken"));
+    auto broken = database.getBlob("broken");
+    ASSERT_FALSE(broken);
+    EXPECT_EQ(broken.error().code(),
+              themis::errors::ErrorCode::ERR_STORAGE_CORRUPTION);
 
     std::promise<void> started;
     auto ready = started.get_future();
@@ -501,7 +527,8 @@ TEST_F(VectorBatchEncryption, BlobReadsDoNotMixConcurrentVersions) {
     bool mixed = false;
     for (int i = 0; i < 500; ++i) {
         const auto value = database.getBlob("blob");
-        if (!value || (*value != first && *value != second)) {
+        if (!value || !value.value() ||
+            (*value.value() != first && *value.value() != second)) {
             mixed = true;
             break;
         }

@@ -32,6 +32,18 @@
 
 namespace themis {
 
+namespace {
+std::optional<std::vector<uint8_t>> checkedInvertedRead(
+    RocksDBWrapper& db, std::string_view key) {
+    auto read = db.get(key);
+    if (!read) {
+        throw std::runtime_error(
+            "InvertedIndex storage read failed: " + read.error().message());
+    }
+    return std::move(read.value());
+}
+} // namespace
+
 // ============================================================================
 // Construction
 // ============================================================================
@@ -206,13 +218,14 @@ InvertedIndex::Status InvertedIndex::drop(std::string_view table,
 
 bool InvertedIndex::exists(std::string_view table,
                            std::string_view column) const {
-    return db_.get(makeMetaKey(table, column)).has_value();
+    return checkedInvertedRead(
+        db_, makeMetaKey(table, column)).has_value();
 }
 
 std::optional<InvertedIndex::Config>
 InvertedIndex::getConfig(std::string_view table,
                          std::string_view column) const {
-    auto val = db_.get(makeMetaKey(table, column));
+    auto val = checkedInvertedRead(db_, makeMetaKey(table, column));
     if (!val) {
       return std::nullopt;
     }
@@ -319,7 +332,7 @@ void InvertedIndex::removePostings_(std::string_view table,
     // Read the reverse-index key to discover which tokens are currently stored
     // for this pk, then delete each posting + TF entry.
     auto revKey = makeRevKey(table, column, pk);
-    auto val = db_.get(revKey);
+    auto val = checkedInvertedRead(db_, revKey);
     if (val && !val->empty()) {
         try {
             std::string s(val->begin(), val->end());
@@ -460,13 +473,19 @@ InvertedIndex::computeBM25_(std::string_view table, std::string_view column,
     postings.reserve(tokens.size());
     for (const auto& tok : tokens) {
         std::unordered_set<std::string> pks;
-        db_.scanPrefix(makeIndexPrefix(table, column, tok),
-                       [&pks](std::string_view key, std::string_view) {
-                           auto pos = key.rfind(':');
-                           if (pos != std::string_view::npos)
-                               pks.insert(std::string(key.substr(pos + 1)));
-                           return true;
-                       });
+        const auto scan = db_.scanPrefix(
+            makeIndexPrefix(table, column, tok),
+            [&pks](std::string_view key, std::string_view) {
+                auto pos = key.rfind(':');
+                if (pos != std::string_view::npos)
+                    pks.insert(std::string(key.substr(pos + 1)));
+                return true;
+            });
+        if (!scan) {
+            return {Status::Error("InvertedIndex::search: posting scan failed: " +
+                                  scan.error().message()),
+                    {}};
+        }
         postings.push_back(std::move(pks));
     }
 
@@ -496,7 +515,8 @@ InvertedIndex::computeBM25_(std::string_view table, std::string_view column,
     std::unordered_map<std::string, double> docLen;
     double totalLen = 0.0;
     for (const auto& pk : universe) {
-        auto v = db_.get(makeDocLenKey(table, column, pk));
+        auto v = checkedInvertedRead(
+            db_, makeDocLenKey(table, column, pk));
         double dl = 0.0;
         if (v && !v->empty()) {
             std::string s(v->begin(), v->end());
@@ -529,7 +549,8 @@ InvertedIndex::computeBM25_(std::string_view table, std::string_view column,
         for (size_t i = 0; i < tokens.size(); ++i) {
             double df  = std::max(1.0, dfs[i]);
             double idf = std::log((N - df + 0.5) / (df + 0.5) + 1.0);
-            auto tfv = db_.get(makeTFKey(table, column, tokens[i], pk));
+            auto tfv = checkedInvertedRead(
+                db_, makeTFKey(table, column, tokens[i], pk));
             double tf = 1.0;
             if (tfv && !tfv->empty()) {
                 std::string s(tfv->begin(), tfv->end());
@@ -586,13 +607,20 @@ InvertedIndex::searchPhrase(std::string_view table, std::string_view column,
     std::vector<std::unordered_set<std::string>> postings;
     for (const auto& tok : tokens) {
         std::unordered_set<std::string> pks;
-        db_.scanPrefix(makeIndexPrefix(table, column, tok),
-                       [&pks](std::string_view key, std::string_view) {
-                           auto pos = key.rfind(':');
-                           if (pos != std::string_view::npos)
-                               pks.insert(std::string(key.substr(pos + 1)));
-                           return true;
-                       });
+        const auto scan = db_.scanPrefix(
+            makeIndexPrefix(table, column, tok),
+            [&pks](std::string_view key, std::string_view) {
+                auto pos = key.rfind(':');
+                if (pos != std::string_view::npos)
+                    pks.insert(std::string(key.substr(pos + 1)));
+                return true;
+            });
+        if (!scan) {
+            return {Status::Error(
+                        "InvertedIndex::searchPhrase: posting scan failed: " +
+                        scan.error().message()),
+                    {}};
+        }
         postings.push_back(std::move(pks));
     }
 
@@ -618,7 +646,8 @@ InvertedIndex::searchPhrase(std::string_view table, std::string_view column,
     std::vector<SearchResult> results = {};
 
     for (const auto& pk : candidates) {
-        auto blob = db_.get(KeySchema::makeRelationalKey(table, pk));
+        auto blob = checkedInvertedRead(
+            db_, KeySchema::makeRelationalKey(table, pk));
         if (!blob || blob->empty()) {
           continue;
         }
@@ -703,7 +732,7 @@ InvertedIndex::searchFuzzy(std::string_view table, std::string_view column,
 
     std::unordered_map<std::string, double> pkScores;
 
-    db_.scanPrefix(prefix, [&](std::string_view key, std::string_view) {
+    const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view) {
         // Key format: ftidx:table:column:token:pk
         // The prefix already contains "ftidx:table:column:", so the remaining
         // part is "token:pk".  Use rfind to locate the last ':' which is the
@@ -732,6 +761,11 @@ InvertedIndex::searchFuzzy(std::string_view table, std::string_view column,
         }
         return true;
     });
+    if (!scan) {
+        return {Status::Error("InvertedIndex::searchFuzzy: index scan failed: " +
+                              scan.error().message()),
+                {}};
+    }
 
     std::vector<SearchResult> results = {};
 

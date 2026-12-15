@@ -383,7 +383,11 @@ void shutdownQueryResources(
     }
     if (storage) {
         try {
-            storage->close();
+            const auto close_result = storage->close();
+            if (!close_result) {
+                THEMIS_WARN("RocksDB close deferred: {}",
+                            close_result.error().message());
+            }
         } catch (const std::exception& e) {
             THEMIS_ERROR("RocksDB close failed: {}", e.what());
         } catch (...) {
@@ -15269,9 +15273,12 @@ http::response<http::string_body> HttpServer::handleContentFilterSchemaGet(
 
     try {
         auto v = storage_->get("config:content_filter_schema");
+        if (!v) {
+            throw std::runtime_error(v.error().message());
+        }
         json resp = {};
-        if (v) {
-            std::string s(v->begin(), v->end());
+        if (v.value()) {
+            std::string s(v.value()->begin(), v.value()->end());
             resp = json::parse(s);
         } else {
             resp = json{{"field_map", json::object()}};
@@ -15335,9 +15342,12 @@ http::response<http::string_body> HttpServer::handleContentConfigGet(
     
     try {
         auto v = storage_->get("config:content");
+        if (!v) {
+            throw std::runtime_error(v.error().message());
+        }
         json resp = {};
-        if (v) {
-            std::string s(v->begin(), v->end());
+        if (v.value()) {
+            std::string s(v.value()->begin(), v.value()->end());
             resp = json::parse(s);
         } else {
             // Return defaults
@@ -15379,8 +15389,11 @@ http::response<http::string_body> HttpServer::handleContentConfigPut(
         // Get current config or defaults
         json config;
         auto v = storage_->get("config:content");
-        if (v) {
-            std::string s(v->begin(), v->end());
+        if (!v) {
+            throw std::runtime_error(v.error().message());
+        }
+        if (v.value()) {
+            std::string s(v.value()->begin(), v.value()->end());
             config = json::parse(s);
         } else {
             config = {
@@ -15476,9 +15489,12 @@ http::response<http::string_body> HttpServer::handleEdgeWeightConfigGet(
 
     try {
         auto v = storage_->get("config:edge_weights");
+        if (!v) {
+            throw std::runtime_error(v.error().message());
+        }
         json resp = {};
-        if (v) {
-            std::string s(v->begin(), v->end());
+        if (v.value()) {
+            std::string s(v.value()->begin(), v.value()->end());
             resp = json::parse(s);
         } else {
             resp = json{{"weights", json{{"parent", 1.0}, {"next", 1.0}, {"prev", 1.0}}}};
@@ -15560,6 +15576,11 @@ http::response<http::string_body> HttpServer::handleEncryptionSchemaGet(
     try {
         auto schema_bytes = storage_->get("config:encryption_schema");
         if (!schema_bytes) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                schema_bytes.error().message(), req);
+        }
+        if (!schema_bytes.value()) {
             // Return empty schema if not configured
             json empty_schema = {
                 {"collections", json::object()}
@@ -15567,7 +15588,8 @@ http::response<http::string_body> HttpServer::handleEncryptionSchemaGet(
             return makeResponse(http::status::ok, empty_schema.dump(2), req);
         }
         
-        std::string schema_json(schema_bytes->begin(), schema_bytes->end());
+        std::string schema_json(
+            schema_bytes.value()->begin(), schema_bytes.value()->end());
         // Validate JSON before returning
         try {
             auto parsed = json::parse(schema_json);

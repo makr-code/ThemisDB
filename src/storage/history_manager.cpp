@@ -29,6 +29,16 @@ namespace themis {
 
 namespace {
 
+constexpr std::size_t kHistoryTimestampSize = sizeof(uint64_t);
+
+bool isExactHistoryVersionKey(
+    std::string_view key,
+    std::string_view prefix
+) {
+    return key.size() == prefix.size() + kHistoryTimestampSize &&
+           key.starts_with(prefix);
+}
+
 /**
  * @brief Compute CRC32 over [data, data+len).
  * @param[in] data Input parameter.
@@ -305,7 +315,7 @@ std::optional<HLCTimestamp> HistoryManager::recordDel(
 
 // ── Time-travel reads ─────────────────────────────────────────────────────────
 
-std::optional<HistoryRecord> HistoryManager::getAtTimestamp(
+Result<std::optional<HistoryRecord>> HistoryManager::getAtTimestamp(
     std::string_view base_key,
     HLCTimestamp ts
 ) const {
@@ -324,11 +334,13 @@ std::optional<HistoryRecord> HistoryManager::getAtTimestamp(
 
     auto iter_result = db_->newSafeIterator();
     if (!iter_result.has_value()) {
-      return std::nullopt;
+      return tl::unexpected(iter_result.error());
     }
     auto& it = iter_result.value();
     if (!it) {
-      return std::nullopt;
+      return Err<std::optional<HistoryRecord>>(
+          errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+          "History iterator is unavailable");
     }
 
     it.Seek(seek_key);
@@ -339,35 +351,70 @@ std::optional<HistoryRecord> HistoryManager::getAtTimestamp(
         it.Prev();
     }
 
-    if (!it.Valid()) {
-      return std::nullopt;
+    while (it.Valid()) {
+        const std::string_view found_key = it.key();
+        if (found_key < std::string_view(prefix)) {
+            return std::optional<HistoryRecord>{};
+        }
+        if (!isExactHistoryVersionKey(found_key, prefix)) {
+            it.Prev();
+            continue;
+        }
+
+        const HLCTimestamp found_ts = MVCCStore::decodeTimestamp(found_key);
+        if (found_ts > ts) {
+            it.Prev();
+            continue;
+        }
+
+        auto record = deserializeHistoryRecord(it.value());
+        if (!record || record->base_key != std::string(base_key) ||
+            record->timestamp != found_ts) {
+            return Err<std::optional<HistoryRecord>>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "Malformed history record for " + std::string(base_key));
+        }
+        return record;
     }
 
-    std::string_view found_key = it.key();
-    if (found_key.size() <prefix.size() ||
-        found_key.substr(0,prefix.size()) != std::string_view(prefix)) {
-        return std::nullopt;
+    const auto status = it.status();
+    if (!status) {
+        return Err<std::optional<HistoryRecord>>(
+            status.error().code(), status.error().context());
     }
-
-    // Verify the timestamp is within the requested range.
-    HLCTimestamp found_ts = MVCCStore::decodeTimestamp(found_key);
-    if (found_ts > ts) {
-      return std::nullopt;
-    }
-
-    return deserializeHistoryRecord(it.value());
+    return std::optional<HistoryRecord>{};
 }
 
-std::vector<HistoryRecord> HistoryManager::listVersions(std::string_view base_key) const {
+Result<std::vector<HistoryRecord>> HistoryManager::listVersions(
+    std::string_view base_key) const {
     std::string prefix = historyPrefix(base_key);
     std::vector<HistoryRecord> result;
-    db_->scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view val) -> bool {
-        auto rec = deserializeHistoryRecord(val);
-        if (rec) {
-          result.push_back(std::move(*rec));
+    std::optional<Error> decode_error;
+    auto scan = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view val) -> bool {
+        // A base key containing the embedded separator can make another base
+        // key's version keys share this prefix. Only the exact fixed-size
+        // format belongs to the requested base key.
+        if (!isExactHistoryVersionKey(key, prefix)) {
+            return true;
         }
+        auto rec = deserializeHistoryRecord(val);
+        const auto version_ts = MVCCStore::decodeTimestamp(key);
+        if (!rec || rec->base_key != std::string(base_key) ||
+            rec->timestamp != version_ts) {
+          decode_error.emplace(
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+              "Malformed history record for " + std::string(base_key));
+          return false;
+        }
+        result.push_back(std::move(*rec));
         return true;
     });
+    if (!scan) {
+        return tl::unexpected(scan.error());
+    }
+    if (decode_error) {
+        return tl::unexpected(std::move(*decode_error));
+    }
     return result;
 }
 
@@ -477,7 +524,7 @@ std::optional<ConflictRecord> ConflictManager::deserializeConflictRecord(std::st
  * @details Calls: empty(), now(), std::to_string(), physical(), logical(), conflictKey(), serializeConflictRecord(), put().
  */
 
-std::string ConflictManager::storeConflict(ConflictRecord& record) {
+Result<std::string> ConflictManager::storeConflict(ConflictRecord& record) {
     if (record.conflict_id.empty()) {
         // Generate a unique ID from the HLC clock.
         HLCTimestamp ts = clock_->now();
@@ -487,32 +534,57 @@ std::string ConflictManager::storeConflict(ConflictRecord& record) {
     }
     auto ckey = conflictKey(record.conflict_id);
     auto cval = serializeConflictRecord(record);
-    db_->put(ckey, cval);
+    if (!db_->put(ckey, cval)) {
+        return Err<std::string>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Failed to persist conflict " + record.conflict_id);
+    }
     return record.conflict_id;
 }
 
 // ── Read ──────────────────────────────────────────────────────────────────────
 
-std::optional<ConflictRecord> ConflictManager::getConflict(std::string_view conflict_id) const {
+Result<std::optional<ConflictRecord>> ConflictManager::getConflict(
+    std::string_view conflict_id) const {
     auto ckey = conflictKey(conflict_id);
     auto raw = db_->get(ckey);
     if (!raw) {
-      return std::nullopt;
+        return tl::unexpected(raw.error());
     }
-    return deserializeConflictRecord(
-        std::string_view(reinterpret_cast<const char*>(raw->data()), raw->size())
-    );
+    if (!raw.value()) {
+        return std::optional<ConflictRecord>{};
+    }
+    const auto& bytes = raw.value().value();
+    auto record = deserializeConflictRecord(
+        std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    if (!record) {
+        return Err<std::optional<ConflictRecord>>(
+            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+            "Malformed conflict " + std::string(conflict_id));
+    }
+    return record;
 }
 
-std::vector<ConflictRecord> ConflictManager::listConflicts() const {
+Result<std::vector<ConflictRecord>> ConflictManager::listConflicts() const {
     std::vector<ConflictRecord> result;
-    db_->scanPrefix("conflict:", [&](std::string_view /*key*/, std::string_view val) -> bool {
+    std::optional<Error> decode_error;
+    auto scan = db_->scanPrefix("conflict:", [&](std::string_view /*key*/, std::string_view val) -> bool {
         auto rec = deserializeConflictRecord(val);
-        if (rec) {
-          result.push_back(std::move(*rec));
+        if (!rec) {
+          decode_error.emplace(
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+              "Malformed conflict record");
+          return false;
         }
+        result.push_back(std::move(*rec));
         return true;
     });
+    if (!scan) {
+        return tl::unexpected(scan.error());
+    }
+    if (decode_error) {
+        return tl::unexpected(std::move(*decode_error));
+    }
     return result;
 }
 
@@ -571,7 +643,7 @@ std::optional<ConflictSet> ConflictManager::deserializeConflictSet(std::string_v
  * @details Calls: empty(), now(), std::to_string(), physical(), logical(), conflictSetKey(), serializeConflictSet(), put().
  */
 
-std::string ConflictManager::storeConflictSet(ConflictSet& set) {
+Result<std::string> ConflictManager::storeConflictSet(ConflictSet& set) {
     if (set.conflict_set_id.empty()) {
         HLCTimestamp ts = clock_->now();
         set.conflict_set_id = std::to_string(ts.physical()) + "_" +
@@ -580,30 +652,55 @@ std::string ConflictManager::storeConflictSet(ConflictSet& set) {
     }
     auto ckey = conflictSetKey(set.conflict_set_id);
     auto cval = serializeConflictSet(set);
-    db_->put(ckey, cval);
+    if (!db_->put(ckey, cval)) {
+        return Err<std::string>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Failed to persist conflict set " + set.conflict_set_id);
+    }
     return set.conflict_set_id;
 }
 
-std::optional<ConflictSet> ConflictManager::getConflictSet(std::string_view conflict_set_id) const {
+Result<std::optional<ConflictSet>> ConflictManager::getConflictSet(
+    std::string_view conflict_set_id) const {
     auto ckey = conflictSetKey(conflict_set_id);
     auto raw = db_->get(ckey);
     if (!raw) {
-      return std::nullopt;
+        return tl::unexpected(raw.error());
     }
-    return deserializeConflictSet(
-        std::string_view(reinterpret_cast<const char*>(raw->data()), raw->size())
-    );
+    if (!raw.value()) {
+        return std::optional<ConflictSet>{};
+    }
+    const auto& bytes = raw.value().value();
+    auto set = deserializeConflictSet(
+        std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    if (!set) {
+        return Err<std::optional<ConflictSet>>(
+            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+            "Malformed conflict set " + std::string(conflict_set_id));
+    }
+    return set;
 }
 
-std::vector<ConflictSet> ConflictManager::listConflictSets() const {
+Result<std::vector<ConflictSet>> ConflictManager::listConflictSets() const {
     std::vector<ConflictSet> result;
-    db_->scanPrefix("conflictset:", [&](std::string_view /*key*/, std::string_view val) -> bool {
+    std::optional<Error> decode_error;
+    auto scan = db_->scanPrefix("conflictset:", [&](std::string_view /*key*/, std::string_view val) -> bool {
         auto set = deserializeConflictSet(val);
-        if (set) {
-          result.push_back(std::move(*set));
+        if (!set) {
+          decode_error.emplace(
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+              "Malformed conflict set record");
+          return false;
         }
+        result.push_back(std::move(*set));
         return true;
     });
+    if (!scan) {
+        return tl::unexpected(scan.error());
+    }
+    if (decode_error) {
+        return tl::unexpected(std::move(*decode_error));
+    }
     return result;
 }
 

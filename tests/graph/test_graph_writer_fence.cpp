@@ -152,11 +152,16 @@ TEST_F(GraphWriterFenceTest, ConcurrentManagersKeepPropertyEdgeRecordAndAdjacenc
         const auto edge = db_->get("edge:" + graph_id + ":" + edge_id);
         const auto out = db_->get("graph:out:" + graph_id + ":root:" + edge_id);
         const auto in = db_->get("graph:in:" + graph_id + ":target:" + edge_id);
-        EXPECT_EQ(edge.has_value(), out.has_value());
-        EXPECT_EQ(edge.has_value(), in.has_value());
-        if (edge) {
-            EXPECT_EQ(std::string(out->begin(), out->end()), "target");
-            EXPECT_EQ(std::string(in->begin(), in->end()), "root");
+        ASSERT_TRUE(edge);
+        ASSERT_TRUE(out);
+        ASSERT_TRUE(in);
+        EXPECT_EQ(edge.value().has_value(), out.value().has_value());
+        EXPECT_EQ(edge.value().has_value(), in.value().has_value());
+        if (edge.value()) {
+            EXPECT_EQ(std::string(
+                out.value()->begin(), out.value()->end()), "target");
+            EXPECT_EQ(std::string(
+                in.value()->begin(), in.value()->end()), "root");
         }
     }
 }
@@ -188,11 +193,19 @@ TEST_F(GraphWriterFenceTest, GenericWrapperBatchAndTransactionWritesRejectGraphP
 
     for (const auto& [key, unused] : graph_keys) {
         (void)unused;
-        EXPECT_FALSE(db_->get(key)) << key;
+        const auto read = db_->get(key);
+        ASSERT_TRUE(read) << key << ": " << read.error().message();
+        EXPECT_FALSE(read.value()) << key;
     }
-    EXPECT_FALSE(db_->get("edge:g:from-batch"));
-    EXPECT_FALSE(db_->get("graph:in:g:n:e"));
-    EXPECT_FALSE(db_->get("edge:g:from-transaction"));
+    const auto batch_read = db_->get("edge:g:from-batch");
+    const auto indexed_read = db_->get("graph:in:g:n:e");
+    const auto transaction_read = db_->get("edge:g:from-transaction");
+    ASSERT_TRUE(batch_read);
+    ASSERT_TRUE(indexed_read);
+    ASSERT_TRUE(transaction_read);
+    EXPECT_FALSE(batch_read.value());
+    EXPECT_FALSE(indexed_read.value());
+    EXPECT_FALSE(transaction_read.value());
 }
 
 TEST_F(GraphWriterFenceTest, CallerOwnedGraphBatchAndTransactionFailClosed) {
@@ -203,8 +216,12 @@ TEST_F(GraphWriterFenceTest, CallerOwnedGraphBatchAndTransactionFailClosed) {
     EXPECT_FALSE(batch_status.ok);
     EXPECT_NE(batch_status.message.find("caller-owned graph batches"), std::string::npos);
     ASSERT_TRUE(batch->commit());
-    EXPECT_TRUE(db_->get("sentinel:batch"));
-    EXPECT_FALSE(db_->get("edge:batch-edge"));
+    const auto sentinel_batch = db_->get("sentinel:batch");
+    const auto rejected_batch = db_->get("edge:batch-edge");
+    ASSERT_TRUE(sentinel_batch);
+    ASSERT_TRUE(rejected_batch);
+    EXPECT_TRUE(sentinel_batch.value());
+    EXPECT_FALSE(rejected_batch.value());
 
     auto txn = db_->beginTransaction();
     ASSERT_TRUE(txn && txn->isActive());
@@ -213,8 +230,12 @@ TEST_F(GraphWriterFenceTest, CallerOwnedGraphBatchAndTransactionFailClosed) {
     EXPECT_FALSE(txn_status.ok);
     EXPECT_NE(txn_status.message.find("caller-owned graph transactions"), std::string::npos);
     ASSERT_TRUE(txn->commit());
-    EXPECT_TRUE(db_->get("sentinel:transaction"));
-    EXPECT_FALSE(db_->get("edge:txn-edge"));
+    const auto sentinel_transaction = db_->get("sentinel:transaction");
+    const auto rejected_transaction = db_->get("edge:txn-edge");
+    ASSERT_TRUE(sentinel_transaction);
+    ASSERT_TRUE(rejected_transaction);
+    EXPECT_TRUE(sentinel_transaction.value());
+    EXPECT_FALSE(rejected_transaction.value());
 }
 
 TEST_F(GraphWriterFenceTest, TransactionDbOpenExcludesAnotherProcessOnTheSamePath) {
@@ -243,7 +264,9 @@ TEST_F(GraphWriterFenceTest, KnownLimitationRawMutableHandleCanWriteGraphPrefix)
     const auto status = db_->getRawDB()->Put(
         rocksdb::WriteOptions{}, "edge:raw:escape", rocksdb::Slice("value"));
     ASSERT_TRUE(status.ok()) << status.ToString();
-    EXPECT_TRUE(db_->get("edge:raw:escape"));
+    const auto escaped = db_->get("edge:raw:escape");
+    ASSERT_TRUE(escaped);
+    EXPECT_TRUE(escaped.value());
 }
 
 TEST_F(GraphWriterFenceTest, NodePropertiesDistinguishesMissingUnavailableAndDecodeFailure) {

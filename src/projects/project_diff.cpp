@@ -140,9 +140,16 @@ DeltaSet ProjectDiff::diff(
     // Load content of both snapshots
     auto loadContent = [this](const SnapshotId& snap_id) -> json {
         const auto snap_uuid = snap_id.substr(5); // strip "snap:"
-        std::string content_str = {};
-        if (!storage_->get("snap_data:" + snap_uuid, content_str))
+        const auto read =
+            storage_->getString("snap_data:" + snap_uuid);
+        if (!read) {
+            throw std::runtime_error(
+                "ProjectDiff snapshot read failed: " +
+                read.error().message());
+        }
+        if (!read.value())
             return json::array();
+        const auto& content_str = read.value().value();
         try { return json::parse(content_str); }
         catch (const nlohmann::json::exception &) { return json::array(); }
         catch (const std::exception &) { return json::array(); }

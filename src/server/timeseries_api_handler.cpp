@@ -10,6 +10,7 @@
 
 
 #include "server/timeseries_api_handler.h"
+#include <stdexcept>
 #include "storage/rocksdb_wrapper.h"
 #include "timeseries/tsstore.h"
 #include "timeseries/continuous_agg.h"
@@ -303,9 +304,12 @@ http::response<http::string_body> TimeSeriesApiHandler::handleConfigGet(
     try {
         // Prefer persisted config if present so settings survive restarts
         auto stored = storage_->get("config:timeseries");
+        if (!stored) {
+            throw std::runtime_error(stored.error().message());
+        }
         nlohmann::json response;
-        if (stored) {
-            std::string s(stored->begin(), stored->end());
+        if (stored.value()) {
+            std::string s(stored.value()->begin(), stored.value()->end());
             response = nlohmann::json::parse(s);
         } else {
             const auto& config = ts_store.getConfig();
@@ -347,8 +351,11 @@ http::response<http::string_body> TimeSeriesApiHandler::handleConfigPut(
         // Load current persisted config if present, otherwise use in-memory defaults
         nlohmann::json persisted;
         auto v = storage_->get("config:timeseries");
-        if (v) {
-            std::string s(v->begin(), v->end());
+        if (!v) {
+            throw std::runtime_error(v.error().message());
+        }
+        if (v.value()) {
+            std::string s(v.value()->begin(), v.value()->end());
             persisted = nlohmann::json::parse(s);
         } else {
             const auto& cur = ts_store.getConfig();
@@ -492,7 +499,7 @@ http::response<http::string_body> TimeSeriesApiHandler::handleAggregatesGet(
 
         nlohmann::json materialized = nlohmann::json::array();
         if (storage_) {
-            storage_->scanPrefix("wm:cagg:", [&materialized](std::string_view key, std::string_view value) {
+            const auto scan = storage_->scanPrefix("wm:cagg:", [&materialized](std::string_view key, std::string_view value) {
                 const std::string key_str(key);
                 constexpr std::string_view kPrefix = "wm:cagg:";
                 if (key_str.rfind(kPrefix, 0) == 0 && key_str.size() > kPrefix.size()) {
@@ -503,6 +510,11 @@ http::response<http::string_body> TimeSeriesApiHandler::handleAggregatesGet(
                 }
                 return true;
             });
+            if (!scan) {
+                span.setStatus(false, scan.error().message());
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Materialized aggregate scan failed: " + scan.error().message(), req);
+            }
         }
 
         if (!materialized.empty()) {
@@ -571,8 +583,12 @@ http::response<http::string_body> TimeSeriesApiHandler::handleRetentionGet(
             degraded_mode = true;
             if (storage_) {
                 auto stored = storage_->get("config:timeseries");
-                if (stored) {
-                    std::string serialized(stored->begin(), stored->end());
+                if (!stored) {
+                    throw std::runtime_error(stored.error().message());
+                }
+                if (stored.value()) {
+                    std::string serialized(
+                        stored.value()->begin(), stored.value()->end());
                     nlohmann::json cfg = nlohmann::json::parse(serialized, nullptr, false);
                     if (!cfg.is_discarded()) {
                         if (cfg.contains("retention_policies") && cfg["retention_policies"].is_array()) {

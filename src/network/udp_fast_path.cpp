@@ -326,16 +326,18 @@ std::vector<uint8_t> UDPFastPath::dispatchGet(uint32_t           request_id,
                              R"({"error":"key must not be empty"})");
     }
 
-    std::string value = {};
-    const bool found = storage_->get(key, value);
-    if (!found) {
+    const auto read = storage_->getString(key);
+    if (!read) {
+        return buildResponse(request_id, UdpStatus::FAILURE, read.error().message());
+    }
+    if (!read.value()) {
         return buildResponse(request_id, UdpStatus::NOT_FOUND,
                              R"({"error":"key not found"})");
     }
 
     json result;
     result["key"]   = key;
-    result["value"] = value;
+    result["value"] = read.value().value();
     return buildResponse(request_id, UdpStatus::OK, result.dump());
 }
 

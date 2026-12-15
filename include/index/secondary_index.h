@@ -525,9 +525,9 @@ public:
     // bleibt. Am Ende wird in einem einzigen WriteBatch atomar auf den Live-Prefix umgeschaltet.
     // throttle_us: Mikrosekunden Pause alle 100 Entities (0 = kein Throttling)
     // progress: optionaler Callback progress(done,total) -> true=weiter, false=abbrechen
-    void rebuildIndexOnline(const std::string& table, const std::string& column,
-                            uint32_t throttle_us = 0,
-                            std::function<bool(size_t,size_t)> progress = nullptr);
+    Status rebuildIndexOnline(const std::string& table, const std::string& column,
+                              uint32_t throttle_us = 0,
+                              std::function<bool(size_t,size_t)> progress = nullptr);
     
     // Rebuild aller Indizes einer Tabelle
     void reindexTable(const std::string& table);
@@ -675,13 +675,20 @@ private:
                                    const BaseEntity* oldEntityOpt,
                                    RocksDBWrapper::TransactionWrapper& txn);
     
-    std::unordered_set<std::string> loadIndexedColumns_(std::string_view table) const;
-    std::unordered_set<std::string> loadRangeIndexedColumns_(std::string_view table) const;
-    std::unordered_set<std::string> loadSparseIndexedColumns_(std::string_view table) const;
-    std::unordered_set<std::string> loadGeoIndexedColumns_(std::string_view table) const;
-    std::unordered_set<std::string> loadTTLIndexedColumns_(std::string_view table) const;
-    std::unordered_set<std::string> loadFulltextIndexedColumns_(std::string_view table) const;
-    std::unordered_map<std::string, std::string> loadPartialIndexedColumns_(std::string_view table) const;
+    Result<std::unordered_set<std::string>>
+    loadIndexedColumns_(std::string_view table) const;
+    Result<std::unordered_set<std::string>>
+    loadRangeIndexedColumns_(std::string_view table) const;
+    Result<std::unordered_set<std::string>>
+    loadSparseIndexedColumns_(std::string_view table) const;
+    Result<std::unordered_set<std::string>>
+    loadGeoIndexedColumns_(std::string_view table) const;
+    Result<std::unordered_set<std::string>>
+    loadTTLIndexedColumns_(std::string_view table) const;
+    Result<std::unordered_set<std::string>>
+    loadFulltextIndexedColumns_(std::string_view table) const;
+    Result<std::unordered_map<std::string, std::string>>
+    loadPartialIndexedColumns_(std::string_view table) const;
     
     // TTL-Helpers
     int64_t getTTLSeconds_(std::string_view table, std::string_view column) const;

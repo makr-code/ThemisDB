@@ -93,7 +93,7 @@ std::optional<std::string> encryptEntityFields(
     BaseEntity& entity)
 {
     try {
-        const auto schema_result = storage.getWithStatus("config:encryption_schema");
+        const auto schema_result = storage.get("config:encryption_schema");
         if (!schema_result) {
             return "Failed to read the field-encryption schema";
         }
@@ -489,18 +489,24 @@ http::response<http::string_body> EntityApiHandler::handleGet(
 
         // OP-LATENCY-001: Measure storage read latency
         auto read_start = std::chrono::steady_clock::now();
-        auto blob_opt = storage_->get(KeySchema::makeRelationalKey(table, pk));
+        auto blob_read = storage_->get(KeySchema::makeRelationalKey(table, pk));
         auto read_latency = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - read_start);
         
-        if (!blob_opt.has_value()) {
+        if (!blob_read) {
+            span.setStatus(false, "Entity read failed");
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                blob_read.error().message(), req);
+        }
+        if (!blob_read.value().has_value()) {
             span.setStatus(false, "Entity not found");
             // OP-AUDIT-002: Log not-found with latency
             THEMIS_INFO("Entity GET not found (correlation_id={}, latency_ms={}, key={})", 
                        correlation_id, read_latency.count(), key);
             return makeErrorResponse(http::status::not_found, "Entity not found", req);
         }
-        const auto& blob_vec = blob_opt.value();
+        const auto& blob_vec = blob_read.value().value();
         std::string blob_str(blob_vec.begin(), blob_vec.end());
         span.setAttribute("entity.size_bytes", static_cast<int64_t>(blob_str.size()));
 
@@ -547,8 +553,15 @@ http::response<http::string_body> EntityApiHandler::handleGet(
 
         try {
             auto schema_bytes = storage_->get("config:encryption_schema");
-            if (schema_bytes) {
-                std::string schema_json(schema_bytes->begin(), schema_bytes->end());
+            if (!schema_bytes) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    schema_bytes.error().message(), req);
+            }
+            if (schema_bytes.value()) {
+                std::string schema_json(
+                    schema_bytes.value()->begin(),
+                    schema_bytes.value()->end());
                 auto schema = nlohmann::json::parse(schema_json);
                 if (schema.contains("collections") && schema["collections"].contains(table)) {
                     auto coll = schema["collections"][table];
@@ -768,8 +781,14 @@ http::response<http::string_body> EntityApiHandler::handlePut(
 
         if (changefeed_ && config_.feature_cdc) {
             auto old_bytes = storage_->get(KeySchema::makeRelationalKey(table, pk));
-            if (old_bytes.has_value()) {
-                cdc_before_snapshot = std::string(old_bytes->begin(), old_bytes->end());
+            if (!old_bytes) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    old_bytes.error().message(), req);
+            }
+            if (old_bytes.value().has_value()) {
+                cdc_before_snapshot = std::string(
+                    old_bytes.value()->begin(), old_bytes.value()->end());
             }
         }
 
@@ -797,12 +816,13 @@ http::response<http::string_body> EntityApiHandler::handlePut(
 
         std::optional<std::string> geo_before_snapshot;
         if (spatial_index_ && config_.feature_geo) {
-            try {
-                geo_before_snapshot = transaction->readEntityJson(table, pk);
-            } catch (const std::exception& e) {
-                THEMIS_WARN("Entity geo preimage read failed for {}:{}: {}",
-                            table, pk, e.what());
+            auto preimage = transaction->readEntityJson(table, pk);
+            if (!preimage) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    preimage.error().message(), req);
             }
+            geo_before_snapshot = std::move(preimage.value());
         }
 
         auto st = transaction->putEntity(table, entity);
@@ -1118,8 +1138,14 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
 
         if (changefeed_ && config_.feature_cdc) {
             auto old_bytes = storage_->get(KeySchema::makeRelationalKey(table, pk));
-            if (old_bytes.has_value()) {
-                cdc_before_snapshot = std::string(old_bytes->begin(), old_bytes->end());
+            if (!old_bytes) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    old_bytes.error().message(), req);
+            }
+            if (old_bytes.value().has_value()) {
+                cdc_before_snapshot = std::string(
+                    old_bytes.value()->begin(), old_bytes.value()->end());
             }
         }
 
@@ -1147,12 +1173,13 @@ http::response<http::string_body> EntityApiHandler::handleDelete(
 
         std::optional<std::string> geo_before_snapshot;
         if (spatial_index_ && config_.feature_geo) {
-            try {
-                geo_before_snapshot = transaction->readEntityJson(table, pk);
-            } catch (const std::exception& e) {
-                THEMIS_WARN("Entity geo delete preimage read failed for {}:{}: {}",
-                            table, pk, e.what());
+            auto preimage = transaction->readEntityJson(table, pk);
+            if (!preimage) {
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    preimage.error().message(), req);
             }
+            geo_before_snapshot = std::move(preimage.value());
         }
 
         auto st = transaction->eraseEntity(table, pk);
@@ -1493,13 +1520,14 @@ http::response<http::string_body> EntityApiHandler::handleBatch(
             for (auto& operation : executable_ops) {
                 if ((changefeed_ && config_.feature_cdc) ||
                     (spatial_index_ && config_.feature_geo)) {
-                    try {
-                        operation.before_snapshot =
-                            transaction->readEntityJson(operation.table, operation.pk);
-                    } catch (const std::exception& e) {
-                        THEMIS_WARN("Entity batch preimage read failed for {}: {}",
-                                    operation.key, e.what());
+                    auto preimage = transaction->readEntityJson(
+                        operation.table, operation.pk);
+                    if (!preimage) {
+                        return makeErrorResponse(
+                            http::status::service_unavailable,
+                            preimage.error().message(), req);
                     }
+                    operation.before_snapshot = std::move(preimage.value());
                 }
 
                 const auto status = operation.op_type == "put"

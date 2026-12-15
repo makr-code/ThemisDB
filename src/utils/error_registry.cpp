@@ -130,6 +130,97 @@ void ErrorRegistry::registerDefaultErrors() {
         {"/docs/transactions.md", "/docs/troubleshooting.md"},
         {"transaction", "commit", "rollback", "storage", "database"}
     });
+
+    registerError({
+        ErrorCode::ERR_STORAGE_NOT_OPEN,
+        "Storage",
+        "Error",
+        "Storage database is not open",
+        "The database is closed or not yet opened, so the operation was not started.",
+        "1. Open the database and retry\n"
+        "2. Avoid retrying while shutdown is in progress\n"
+        "3. Verify the owner lifecycle and shutdown ordering",
+        {"/docs/troubleshooting.md"},
+        {"storage", "database", "closed", "lifecycle"}
+    });
+
+    registerError({
+        ErrorCode::ERR_STORAGE_IO_ERROR,
+        "Storage",
+        "Critical",
+        "Storage I/O failed",
+        "The backend reported an I/O failure. The result is not a missing key.",
+        "1. Inspect storage and filesystem health\n"
+        "2. Stop affected writes if corruption is suspected\n"
+        "3. Restore after resolving the underlying device or filesystem failure",
+        {"/docs/troubleshooting.md", "/docs/recovery.md"},
+        {"storage", "io", "backend"}
+    });
+
+    registerError({
+        ErrorCode::ERR_STORAGE_INVALID_STATE,
+        "Storage",
+        "Error",
+        "Storage operation is invalid in the current state",
+        "The storage lifecycle or transaction state does not permit this operation.",
+        "1. Inspect database and transaction lifecycle state\n"
+        "2. Resolve pending cleanup before retrying\n"
+        "3. Recreate the operation in the required state",
+        {"/docs/troubleshooting.md", "/docs/transactions.md"},
+        {"storage", "invalid", "state", "lifecycle"}
+    });
+
+    registerError({
+        ErrorCode::ERR_STORAGE_TIMEOUT,
+        "Storage",
+        "Error",
+        "Storage operation timed out",
+        "A backend operation or lock wait exceeded its configured timeout.",
+        "1. Retry only if the operation is idempotent\n"
+        "2. Reduce contention or adjust the documented timeout\n"
+        "3. Inspect backend lock and latency metrics",
+        {"/docs/troubleshooting.md", "/docs/performance.md"},
+        {"storage", "timeout", "database"}
+    });
+
+    registerError({
+        ErrorCode::ERR_STORAGE_CANCELLED,
+        "Storage",
+        "Error",
+        "Storage operation was cancelled",
+        "The caller or backend cancelled the storage operation; it is not a missing key.",
+        "1. Honor the cancellation at the caller\n"
+        "2. Do not report the operation as found or missing\n"
+        "3. Retry only with a new request when appropriate",
+        {"/docs/troubleshooting.md"},
+        {"storage", "cancelled", "database"}
+    });
+
+    registerError({
+        ErrorCode::ERR_STORAGE_BACKEND_ERROR,
+        "Storage",
+        "Error",
+        "Storage backend failed",
+        "The backend failed for a reason not classified more specifically. The result is not absence.",
+        "1. Inspect the backend status in the error context\n"
+        "2. Check backend logs and health\n"
+        "3. Retry only according to the operation's idempotency contract",
+        {"/docs/troubleshooting.md"},
+        {"storage", "backend", "database"}
+    });
+
+    registerError({
+        ErrorCode::ERR_STORAGE_CLOSING,
+        "Storage",
+        "Error",
+        "Storage database is closing",
+        "The database is draining admitted operations and rejects new operations.",
+        "1. Allow shutdown to complete\n"
+        "2. Reopen the database before retrying\n"
+        "3. Do not retry from an in-flight shutdown callback",
+        {"/docs/troubleshooting.md"},
+        {"storage", "database", "closing", "lifecycle"}
+    });
     
     registerError({
         ErrorCode::ERR_STORAGE_CACHE_ERROR,

@@ -32,6 +32,16 @@ namespace themis {
 
 namespace {
 
+std::optional<std::vector<uint8_t>> checkedGraphRead(
+	RocksDBWrapper& db, std::string_view key) {
+	auto read = db.get(key);
+	if (!read) {
+		throw std::runtime_error(
+			"GraphIndex storage read failed: " + read.error().message());
+	}
+	return std::move(read.value());
+}
+
 bool hasGraphIdControlCharacter(std::string_view value) {
     for (std::size_t i = 0; i < value.size(); ++i) {
         const auto ch = static_cast<unsigned char>(value[i]);
@@ -86,7 +96,7 @@ std::optional<int64_t> parseTemporalFieldForEdge(const BaseEntity& edge,
 
 std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
                                                       std::string_view edgeId) {
-	const auto stored = db.getWithStatus(KeySchema::makeGraphEdgeKey(edgeId));
+	const auto stored = db.get(KeySchema::makeGraphEdgeKey(edgeId));
 	if (!stored) {
 		return "cannot verify existing edge: " + stored.error().message();
 	}
@@ -296,7 +306,13 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge) {
 	const std::string& from = *fromOpt;
 	const std::string& to = *toOpt;
 	auto raw = db_.get(KeySchema::makeGraphOutdexKey(from, eid));
-	THEMIS_INFO("addEdge: from={} to={} edge={} raw_present={} raw_size={}", from, to, eid, raw.has_value(), raw ? raw->size() : 0);
+	if (!raw) {
+		return Status::Error("addEdge: post-commit read failed: " +
+							 raw.error().message());
+	}
+	THEMIS_INFO("addEdge: from={} to={} edge={} raw_present={} raw_size={}",
+				from, to, eid, raw.value().has_value(),
+				raw.value() ? raw.value()->size() : 0);
 	return Status::OK();
 }
 
@@ -325,7 +341,7 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId)
 	}
 
 	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
-	auto blob = db_.get(edgeKey);
+	auto blob = checkedGraphRead(db_, edgeKey);
 	if (!blob) {
 		// Idempotent: nichts zu löschen
 		return Status::OK();
@@ -549,7 +565,7 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId,
 		return Status::Error("deleteEdge(tx): ambiguous legacy graph edge ID");
 	}
 	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
-	auto blob = db_.get(edgeKey);
+	auto blob = checkedGraphRead(db_, edgeKey);
 	if (!blob) {
 	  return Status::OK();
 	}
@@ -603,7 +619,10 @@ GraphIndexManager::outNeighbors(std::string_view fromPk) const {
 		// Topology may be stale or partially populated after a mutation. Repair from
 		// RocksDB before deciding the node has no outgoing edges.
 		const auto rebuild = const_cast<GraphIndexManager*>(this)->rebuildTopology();
-		if (rebuild.ok) {
+		if (!rebuild.ok) {
+			return {rebuild, {}};
+		}
+		{
 			/**
 			 * @brief Lock.
 			 * @param[in] topology_mutex_ Input parameter.
@@ -625,10 +644,16 @@ GraphIndexManager::outNeighbors(std::string_view fromPk) const {
 	// Fallback to RocksDB scan (O(log N))
 	std::vector<std::string> result;
 	const std::string prefix = std::string("graph:out:") + std::string(fromPk) + ":";
-	db_.scanPrefix(prefix, [&result](std::string_view /*key*/, std::string_view val){
+	const auto scan = db_.scanPrefix(prefix, [&result](std::string_view /*key*/, std::string_view val){
 		result.emplace_back(std::string(val));
 		return true;
 	});
+	if (!scan) {
+		return {
+			Status::Error("outNeighbors: storage scan failed: " +
+			              scan.error().message()),
+			{}};
+	}
 	
 	// Phase 1: Audit log for bulk node access (threshold: 100+ neighbors)
 	if (result.size() >= 100) {
@@ -1307,10 +1332,6 @@ GraphIndexManager::Status GraphIndexManager::rebuildTopology() {
 	// LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
 	std::lock_guard<std::shared_mutex> lock(topology_mutex_);
 
-	// Clear existing topology
-	outEdges_.clear();
-	inEdges_.clear();
-
 	// W5: Materialize edge topology locally to avoid [this] capture and mutable state closure
 	std::unordered_map<std::string, std::vector<GraphIndexManager::AdjacencyInfo>> local_out_edges;
 	std::unordered_map<std::string, std::vector<GraphIndexManager::AdjacencyInfo>> local_in_edges;
@@ -1318,7 +1339,9 @@ GraphIndexManager::Status GraphIndexManager::rebuildTopology() {
 	// Scan all outgoing edges: graph:out:<graph_id>:<fromPk>:<edgeId> -> toPk
 	size_t out_scan_count = 0;
 	// W5: Non-capturing lambda with explicit local container; db access via outer scope
-	db_.scanPrefix("graph:out:", [&local_out_edges, &out_scan_count, this](std::string_view key, std::string_view val) {
+	const auto outScan = db_.scanPrefix(
+		"graph:out:",
+		[&local_out_edges, &out_scan_count, this](std::string_view key, std::string_view val) {
 		std::string graphId, fromPk, edgeId;
 		const std::string keyStr(key);
 		const size_t lastColon = keyStr.rfind(':');
@@ -1327,7 +1350,8 @@ GraphIndexManager::Status GraphIndexManager::rebuildTopology() {
 		}
 		edgeId = keyStr.substr(lastColon + 1);
 		// W5: Use db_ from outer scope through this - limited to data access only
-		if (auto blob = db_.get(KeySchema::makeGraphEdgeKey(edgeId)); blob.has_value()) {
+		if (auto blob = checkedGraphRead(
+				db_, KeySchema::makeGraphEdgeKey(edgeId)); blob.has_value()) {
 			BaseEntity edge = BaseEntity::deserialize(edgeId, *blob);
 			fromPk = edge.getFieldAsString("_from").value_or("");
 			graphId = edge.getFieldAsString("_graph").value_or("");
@@ -1341,11 +1365,17 @@ GraphIndexManager::Status GraphIndexManager::rebuildTopology() {
 		++out_scan_count;
 		return true;
 	});
+	if (!outScan) {
+		return Status::Error("rebuildTopology: outgoing edge scan failed: " +
+							 outScan.error().message());
+	}
 	THEMIS_INFO("rebuildTopology: scanned {} outgoing edge keys", out_scan_count);
 
 	// Scan all incoming edges: graph:in:<graph_id>:<toPk>:<edgeId> -> fromPk
 	// W5: Non-capturing lambda with explicit local container; db access via outer scope
-	db_.scanPrefix("graph:in:", [&local_in_edges, this](std::string_view key, std::string_view val) {
+	const auto inScan = db_.scanPrefix(
+		"graph:in:",
+		[&local_in_edges, this](std::string_view key, std::string_view val) {
 		std::string graphId, toPk, edgeId;
 		const std::string keyStr(key);
 		const size_t lastColon = keyStr.rfind(':');
@@ -1354,7 +1384,8 @@ GraphIndexManager::Status GraphIndexManager::rebuildTopology() {
 		}
 		edgeId = keyStr.substr(lastColon + 1);
 		// W5: Use db_ from outer scope through this - limited to data access only
-		if (auto blob = db_.get(KeySchema::makeGraphEdgeKey(edgeId)); blob.has_value()) {
+		if (auto blob = checkedGraphRead(
+				db_, KeySchema::makeGraphEdgeKey(edgeId)); blob.has_value()) {
 			BaseEntity edge = BaseEntity::deserialize(edgeId, *blob);
 			toPk = edge.getFieldAsString("_to").value_or("");
 			graphId = edge.getFieldAsString("_graph").value_or("");
@@ -1367,6 +1398,10 @@ GraphIndexManager::Status GraphIndexManager::rebuildTopology() {
 		local_in_edges[toPk].push_back({edgeId, fromPk, graphId});
 		return true;
 	});
+	if (!inScan) {
+		return Status::Error("rebuildTopology: incoming edge scan failed: " +
+							 inScan.error().message());
+	}
 
 	// W5: Update members only after scan completes; preserve atomic topologyLoaded_ behavior
 	outEdges_ = std::move(local_out_edges);
@@ -1586,10 +1621,10 @@ std::vector<std::string> GraphIndexManager::getAllVertices() const {
 double GraphIndexManager::getEdgeWeight_(std::string_view graphId, std::string_view edgeId) const {
 	// Try both storage formats: with graphId (edge:<graphId>:<edgeId>) and without (edge:<edgeId>)
 	const std::string edgeKeyWithGid = std::string("edge:") + std::string(graphId) + ":" + std::string(edgeId);
-	auto blob = db_.get(edgeKeyWithGid);
+	auto blob = checkedGraphRead(db_, edgeKeyWithGid);
 	if (!blob.has_value()) {
 		const std::string edgeKey = std::string("edge:") + std::string(edgeId);
-		blob = db_.get(edgeKey);
+		blob = checkedGraphRead(db_, edgeKey);
 		if (!blob.has_value()) return 1.0; // Default weight
 	}
 
@@ -1645,10 +1680,10 @@ double GraphIndexManager::getEdgeWeight(std::string_view graphId, std::string_vi
                                        std::string_view weightAttribute) const {
 	// Try both storage formats: with graphId (edge:<graphId>:<edgeId>) and without (edge:<edgeId>)
 	const std::string edgeKeyWithGid = std::string("edge:") + std::string(graphId) + ":" + std::string(edgeId);
-	auto blob = db_.get(edgeKeyWithGid);
+	auto blob = checkedGraphRead(db_, edgeKeyWithGid);
 	if (!blob.has_value()) {
 		const std::string edgeKey = std::string("edge:") + std::string(edgeId);
-		blob = db_.get(edgeKey);
+		blob = checkedGraphRead(db_, edgeKey);
 		if (!blob.has_value()) return 1.0; // Default weight
 	}
 
@@ -1707,7 +1742,7 @@ std::optional<std::string> GraphIndexManager::getEdgeField(
 	// iterate over all known graphIds.  Prefer the format without graphId for
 	// simplicity (matches the common single-graph use-case).
 	const std::string edgeKey = std::string("edge:") + std::string(edgeId);
-	auto blob = db_.get(edgeKey);
+	auto blob = checkedGraphRead(db_, edgeKey);
 	if (!blob.has_value()) {
 		/**
 		 * @brief Try the topology keys in the in-memory edge map to find a graphId LOCK: Tier 1 (Global topology protection, read-only) — Phase 3 A-5
@@ -1720,7 +1755,7 @@ std::optional<std::string> GraphIndexManager::getEdgeField(
 				if (adj.edgeId == edgeId && !adj.graphId.empty()) {
 					const std::string edgeKeyWithGid =
 						std::string("edge:") + adj.graphId + ":" + std::string(edgeId);
-					blob = db_.get(edgeKeyWithGid);
+					blob = checkedGraphRead(db_, edgeKeyWithGid);
 					if (blob.has_value()) {
 					  break;
 					}
@@ -1742,7 +1777,7 @@ std::optional<std::string> GraphIndexManager::getEdgeField(
 std::optional<std::string> GraphIndexManager::getNodeField(
 	std::string_view vertexId, std::string_view fieldName) const {
 	const std::string nodeKey = KeySchema::makeGraphNodeKey(vertexId);
-	auto blob = db_.get(nodeKey);
+	auto blob = checkedGraphRead(db_, nodeKey);
 	if (!blob.has_value()) {
 	  return std::nullopt;
 	}
@@ -1759,9 +1794,10 @@ GraphIndexManager::NodePropertiesResult GraphIndexManager::getNodeProperties(
     }
 
     const std::string nodeKey = KeySchema::makeGraphNodeKey(vertexId);
-    const auto read = db_.getWithStatus(nodeKey);
+    const auto read = db_.get(nodeKey);
     if (!read) {
-        return {read.error().code() == errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED
+        return {(read.error().code() == errors::ErrorCode::ERR_STORAGE_NOT_OPEN ||
+                 read.error().code() == errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED)
                     ? NodePropertiesStatus::DatabaseUnavailable
                     : NodePropertiesStatus::StorageError,
                 {}};
@@ -1787,10 +1823,10 @@ GraphIndexManager::NodePropertiesResult GraphIndexManager::getNodeProperties(
 std::string GraphIndexManager::getEdgeType_(std::string_view graphId, std::string_view edgeId) const {
 	// Try both storage formats: with graphId (edge:<graphId>:<edgeId>) and without (edge:<edgeId>)
 	const std::string edgeKeyWithGid = std::string("edge:") + std::string(graphId) + ":" + std::string(edgeId);
-	auto blob = db_.get(edgeKeyWithGid);
+	auto blob = checkedGraphRead(db_, edgeKeyWithGid);
 	if (!blob.has_value()) {
 		const std::string edgeKey = std::string("edge:") + std::string(edgeId);
-		blob = db_.get(edgeKey);
+		blob = checkedGraphRead(db_, edgeKey);
 		if (!blob.has_value()) return ""; // No type
 	}
 
@@ -2537,7 +2573,12 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId,
 	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
 	
 	// Read edge from MVCC snapshot
-	auto blob = txn.get(edgeKey);
+	auto blob_result = txn.get(edgeKey);
+	if (!blob_result) {
+		return Status::Error("deleteEdge(mvcc): storage read failed: " +
+							 blob_result.error().message());
+	}
+	const auto& blob = blob_result.value();
 	if (!blob) {
 	  return Status::OK();
 	}
@@ -2602,7 +2643,7 @@ GraphIndexManager::bfsAtTime(std::string_view startPk, int64_t timestamp_ms, int
 		for (const auto& info : adj) {
 			// Load edge to check temporal validity
 			std::string edgeKey = KeySchema::makeGraphEdgeKey(info.edgeId);
-			auto blob = db_.get(edgeKey);
+			auto blob = checkedGraphRead(db_, edgeKey);
 			if (!blob) {
 			  continue;
 			}
@@ -2701,7 +2742,7 @@ GraphIndexManager::dijkstraAtTime(
 			}
 			for (const auto& info : adjacency) {
 				const std::string edgeKey = KeySchema::makeGraphEdgeKey(info.edgeId);
-				auto blob = db_.get(edgeKey);
+				auto blob = checkedGraphRead(db_, edgeKey);
 				if (!blob) {
 					continue;
 				}
@@ -2778,7 +2819,7 @@ GraphIndexManager::dijkstraAtTime(
 		for (const auto& info : adj) {
 			// Load edge to check temporal validity and weight
 			std::string edgeKey = KeySchema::makeGraphEdgeKey(info.edgeId);
-			auto blob = db_.get(edgeKey);
+			auto blob = checkedGraphRead(db_, edgeKey);
 			if (!blob) {
 			  continue;
 			}
@@ -2875,7 +2916,7 @@ GraphIndexManager::getEdgesInTimeRange(int64_t range_start_ms, int64_t range_end
 
 		// Load edge entity to check temporal fields (edges use "edge:" prefix, not "entity:")
 		std::string edgeKey = "edge:" + edgeId;
-		auto blob = db_.get(edgeKey);
+		auto blob = checkedGraphRead(db_, edgeKey);
 		if (!blob.has_value()) {
 		  return true;
 		}
@@ -2934,7 +2975,7 @@ GraphIndexManager::getOutEdgesInTimeRange(std::string_view fromPk, int64_t range
 
 		// Load edge entity to check temporal fields (edges use "edge:" prefix, not "entity:")
 		std::string edgeKey = "edge:" + edgeId;
-		auto blob = db_.get(edgeKey);
+		auto blob = checkedGraphRead(db_, edgeKey);
 		if (!blob.has_value()) {
 		  return true;
 		}
@@ -3008,11 +3049,11 @@ GraphIndexManager::aggregateEdgePropertyInTimeRange(std::string_view property, A
 		// Older or other parts of the code sometimes expect "edge:<graphId>:<edgeId>",
 		// so attempt both forms to be robust.
 		std::string edgeKeyWithGid = std::string("edge:") + graphId + ":" + edgeId;
-		auto blob = db_.get(edgeKeyWithGid);
+		auto blob = checkedGraphRead(db_, edgeKeyWithGid);
 		if (!blob.has_value()) {
 			// Fallback to edge without graph id
 			std::string edgeKey = std::string("edge:") + edgeId;
-			blob = db_.get(edgeKey);
+			blob = checkedGraphRead(db_, edgeKey);
 			if (!blob.has_value()) {
 			  return true;
 			}
@@ -3116,7 +3157,7 @@ GraphIndexManager::getTemporalStats(int64_t range_start_ms, int64_t range_end_ms
 
 		// Load edge entity to check temporal fields
 		std::string edgeKey = "edge:" + edgeId;
-		auto blob = db_.get(edgeKey);
+		auto blob = checkedGraphRead(db_, edgeKey);
 		if (!blob.has_value()) {
 		  return true;
 		}

@@ -51,6 +51,7 @@
 #include <vector>
 
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 #include "index/vector_index.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -85,6 +86,16 @@ std::unique_ptr<RocksDBWrapper> openDb(const std::string& path, bool wal) {
         throw std::runtime_error("W2C: failed to open DB at " + path);
     }
     return db;
+}
+
+bool closeDb(RocksDBWrapper& db, benchmark::State& state) {
+    const auto result = db.close();
+    if (result) {
+        return true;
+    }
+    state.SkipWithError(
+        ("W2C failed to close RocksDB: " + result.error().message()).c_str());
+    return false;
 }
 
 std::vector<float> randomVec(int dim, std::mt19937& rng) {
@@ -127,7 +138,9 @@ static void BM_W2C_ColdRead(benchmark::State& state) {
         for (int i = 0; i < numKeys; ++i) {
             db->put("k_" + std::to_string(i), std::string(128, 'c'));
         }
-        db->close();
+        if (!closeDb(*db, state)) {
+            return;
+        }
     }
 
     std::mt19937 rng(77);
@@ -142,16 +155,19 @@ static void BM_W2C_ColdRead(benchmark::State& state) {
 
         // Timed: cold read
         std::string key = "k_" + std::to_string(keyDist(rng));
-        std::string out = {};
         const auto read_start = std::chrono::steady_clock::now();
-        bool found = db->get(key, out);
+        const auto out = themis::bench::readStringRequired(*db, key, state);
+        if (!out) {
+            return;
+        }
         total_read_latency_us += std::chrono::duration<double, std::micro>(
             std::chrono::steady_clock::now() - read_start).count();
-        benchmark::DoNotOptimize(found);
         benchmark::DoNotOptimize(out);
 
         state.PauseTiming();
-        db->close();
+        if (!closeDb(*db, state)) {
+            return;
+        }
         state.ResumeTiming();
     }
 
@@ -195,13 +211,16 @@ public:
         }
         // Warm the block cache
         for (int i = 0; i < kWarmupReads; ++i) {
-            std::string out = {};
-            db_->get("k_" + std::to_string(i % kWarmKeys), out);
+            themis::bench::readRequiredForSetup(
+                *db_, "k_" + std::to_string(i % kWarmKeys));
         }
     }
 
     void TearDown(::benchmark::State& state) override {
-        db_->close();
+        const auto close_result = db_->close();
+        if (!close_result) {
+            state.SkipWithError(close_result.error().message().c_str());
+        }
         db_.reset();
         std::error_code cleanup_error;
         if (!db_directory_->cleanup(cleanup_error)) {
@@ -229,12 +248,13 @@ BENCHMARK_DEFINE_F(W2C_WarmReadFixture, WarmRead)(benchmark::State& state) {
 
     for (auto _ : state) {
         std::string key = "k_" + std::to_string(keyDist(rng));
-        std::string out = {};
         const auto read_start = std::chrono::steady_clock::now();
-        bool found = db_->get(key, out);
+        const auto out = themis::bench::readStringRequired(*db_, key, state);
+        if (!out) {
+            return;
+        }
         total_read_latency_us += std::chrono::duration<double, std::micro>(
             std::chrono::steady_clock::now() - read_start).count();
-        benchmark::DoNotOptimize(found);
         benchmark::DoNotOptimize(out);
     }
 
@@ -267,19 +287,27 @@ static void BM_W2C_ReopenLatency_NoWAL(benchmark::State& state) {
         for (int i = 0; i < numKeys; ++i) {
             db->put("r_" + std::to_string(i), std::string(64, 'r'));
         }
-        db->close();
+        if (!closeDb(*db, state)) {
+            return;
+        }
     }
 
     std::unique_ptr<RocksDBWrapper> db = {};
 
     for (auto _ : state) {
         // Timed: full close + reopen round-trip
-        if (db) { db->close(); db.reset(); }
+        if (db && !closeDb(*db, state)) {
+            return;
+        }
+        db.reset();
         db = openDb(dbPath, /*wal=*/false);
         benchmark::DoNotOptimize(db.get());
     }
 
-    if (db) { db->close(); db.reset(); }
+    if (db && !closeDb(*db, state)) {
+        return;
+    }
+    db.reset();
     std::error_code cleanup_error;
     if (!db_directory->cleanup(cleanup_error)) {
         state.counters["cleanup_failed"] = 1.0;
@@ -320,19 +348,25 @@ static void BM_W2C_WalReplayRead(benchmark::State& state) {
             for (int i = 0; i < numKeys; ++i) {
                 db->put("wal_" + std::to_string(i), std::string(64, 'd'));
             }
-            db->close();
+            if (!closeDb(*db, state)) {
+                return;
+            }
         }
         state.ResumeTiming();
 
         // Timed: reopen (WAL replay) + first read
         auto db = openDb(dbPath, /*wal=*/true);
-        std::string out = {};
-        bool found = db->get("wal_0", out);
-        benchmark::DoNotOptimize(found);
+        const auto out =
+            themis::bench::readStringRequired(*db, "wal_0", state);
+        if (!out) {
+            return;
+        }
         benchmark::DoNotOptimize(out);
 
         state.PauseTiming();
-        db->close();
+        if (!closeDb(*db, state)) {
+            return;
+        }
         db.reset();
         std::error_code cleanup_error;
         if (!db_directory->cleanup(cleanup_error)) {
@@ -396,7 +430,9 @@ static void BM_W2C_AnnSearch_Cold(benchmark::State& state) {
 
         state.PauseTiming();
         vix.reset();
-        db->close();
+        if (!closeDb(*db, state)) {
+            return;
+        }
         db.reset();
         std::error_code cleanup_error;
         if (!db_directory->cleanup(cleanup_error)) {
@@ -454,7 +490,10 @@ public:
 
     void TearDown(::benchmark::State& state) override {
         vix_.reset();
-        db_->close();
+        const auto close_result = db_->close();
+        if (!close_result) {
+            state.SkipWithError(close_result.error().message().c_str());
+        }
         db_.reset();
         std::error_code cleanup_error;
         if (!db_directory_->cleanup(cleanup_error)) {

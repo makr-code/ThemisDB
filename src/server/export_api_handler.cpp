@@ -224,7 +224,7 @@ http::response<http::string_body> ExportApiHandler::handleExportJsonlLlm(
             constexpr size_t MAX_EXPORT_RECORDS = 100000;
             size_t record_count = 0;
 
-            storage_->scanAll([&](std::string_view key, std::string_view value) -> bool {
+            const auto scan = storage_->scanAll([&](std::string_view key, std::string_view value) -> bool {
                 if (record_count >= MAX_EXPORT_RECORDS) { return false; }
 
                 // Deserialize entity
@@ -277,6 +277,12 @@ http::response<http::string_body> ExportApiHandler::handleExportJsonlLlm(
                 ++record_count;
                 return true; // continue scan
             });
+            if (!scan) {
+                entities.clear();
+                return errorResponse(
+                    http::status::internal_server_error,
+                    "Export storage scan failed: " + scan.error().message());
+            }
         }
         
         // Perform export

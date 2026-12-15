@@ -67,10 +67,14 @@ SchedulerError TaskResultStore::store(const TaskExecutionResult& result) {
         std::vector<std::string> all_keys;
         
         // Scan existing results for this task
-        storage_.scanPrefix(prefix, [&](std::string_view k, std::string_view) {
+        const auto scan = storage_.scanPrefix(prefix, [&](std::string_view k, std::string_view) {
             all_keys.emplace_back(k);
             return true;  // continue scan
         });
+        if (!scan) {
+            THEMIS_ERROR("TaskResultStore: retention scan failed: {}", scan.error().message());
+            return SchedulerError::kInternalError;
+        }
 
         // If at capacity, reject the new result atomically (fail-closed)
         if (all_keys.size() >= max_per_task_) {
@@ -108,10 +112,14 @@ SchedulerError TaskResultStore::store(const TaskExecutionResult& result) {
     if (max_per_task_ > 0) {
         const std::string prefix = makeTaskPrefix(result.task_id);
         std::vector<std::string> all_keys;
-        storage_.scanPrefix(prefix, [&](std::string_view k, std::string_view) {
+        const auto scan = storage_.scanPrefix(prefix, [&](std::string_view k, std::string_view) {
             all_keys.emplace_back(k);
             return true;  // continue scan
         });
+        if (!scan) {
+            THEMIS_ERROR("TaskResultStore: post-write scan failed: {}", scan.error().message());
+            return SchedulerError::kInternalError;
+        }
 
         // Keys are lexicographically ordered (oldest first due to zero-padded ts).
         // Delete excess entries to restore to max_per_task_ count
@@ -147,10 +155,13 @@ std::vector<TaskExecutionResult> TaskResultStore::getResults(
     const std::string prefix = makeTaskPrefix(task_id);
     std::vector<std::pair<std::string, std::string>> entries;
 
-    storage_.scanPrefix(prefix, [&](std::string_view k, std::string_view v) {
+    const auto scan = storage_.scanPrefix(prefix, [&](std::string_view k, std::string_view v) {
         entries.emplace_back(std::string(k), std::string(v));
         return true;
     });
+    if (!scan) {
+        return {};
+    }
 
     // Entries are oldest-first; reverse so newest come first, then cap.
     std::vector<TaskExecutionResult> results = {};
@@ -182,11 +193,14 @@ std::optional<TaskExecutionResult> TaskResultStore::getLatestResult(
     // Collect all keys for the task to find the last (newest) one.
     std::string last_key = {};
     std::string last_value = {};
-    storage_.scanPrefix(prefix, [&](std::string_view k, std::string_view v) {
+    const auto scan = storage_.scanPrefix(prefix, [&](std::string_view k, std::string_view v) {
         last_key   = std::string(k);
         last_value = std::string(v);
         return true;  // continue to find the lexicographically largest key
     });
+    if (!scan) {
+        return std::nullopt;
+    }
 
     if (last_key.empty()) {
         return std::nullopt;

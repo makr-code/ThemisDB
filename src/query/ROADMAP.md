@@ -229,14 +229,10 @@ Read-query parser, optimizer, execution, federation, and query plan caching are 
   from cancellation, no-match and index-not-found. Cover vector-plus-filter
   and spatial-plus-filter AQL ingress; the existing root `VectorGeo` fixture
   does not set `extra_filters` and is not sufficient coverage.
-- [ ] **P0: Preserve storage errors in primary-key execution**
-  (Target: v2.5.0). `executeAndKeys` in `src/query/query_engine.cpp` requires
-  `db_` and maps the optional wrapper read to an empty successful result on
-  any read failure. Use the agreed status-aware storage contract from
-  [storage](../storage/ROADMAP.md), preserve real not-found behavior and
-  propagate backend failures through both request-aware and ordinary callers.
-  Acceptance: focused query tests cover found, absent, closed database and
-  injected RocksDB read error; failure is never an empty success.
+- [~] **P0: Preserve storage errors in primary-key execution — source complete; execution pending**
+  (Target: v2.5.0). Query hydration and MultiGet paths inspect checked storage
+  outcomes, preserving only confirmed NotFound as absence and propagating
+  backend failures. Focused real-RocksDB query fault execution remains open.
 - [ ] **QRY-KEY-01: Remove unprefixed storage-key reads from query paths**
   (Target: v2.5.0 beta). Query-specific cleanup is coordinated with the
   canonical parser and one-time migration decision in

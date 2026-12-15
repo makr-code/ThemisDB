@@ -98,9 +98,10 @@ TEST_F(StreamingIngestManagerTest, SM03_IngestSingleEventFlushVerify) {
 
     ASSERT_TRUE(mgr.flush());
 
-    std::string val = {};
-    auto get = db_->get("k:hello", val);
-    ASSERT_TRUE(get) << "key not found after ingest+flush";
+    auto get = db_->getString("k:hello");
+    ASSERT_TRUE(get.has_value()) << get.error().message();
+    ASSERT_TRUE(get.value().has_value()) << "key not found after ingest+flush";
+    const auto val = std::move(get.value().value());
     EXPECT_EQ(val, "world");
 }
 
@@ -125,9 +126,10 @@ TEST_F(StreamingIngestManagerTest, SM04_IngestBatchWritesAll) {
     ASSERT_TRUE(mgr.flush());
 
     for (int i = 0; i < 100; ++i) {
-        std::string val = {};
-        EXPECT_TRUE(db_->get("key_" + std::to_string(i), val));
-        EXPECT_EQ(val, "val_" + std::to_string(i));
+        auto read = db_->getString("key_" + std::to_string(i));
+        ASSERT_TRUE(read.has_value()) << read.error().message();
+        ASSERT_TRUE(read.value().has_value());
+        EXPECT_EQ(read.value().value(), "val_" + std::to_string(i));
     }
 }
 
@@ -148,8 +150,9 @@ TEST_F(StreamingIngestManagerTest, SM05_StopDrainsBuffer) {
     // After stop(), all events must be persisted.
     int found = 0;
     for (int i = 0; i < 50; ++i) {
-        std::string val = {};
-        if (db_->get("drain_" + std::to_string(i), val)) {
+        auto read = db_->getString("drain_" + std::to_string(i));
+        ASSERT_TRUE(read.has_value()) << read.error().message();
+        if (read.value().has_value()) {
             ++found;
         }
     }

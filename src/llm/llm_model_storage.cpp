@@ -27,6 +27,18 @@
 namespace themis {
 namespace llm {
 
+namespace {
+std::optional<std::vector<uint8_t>> checkedModelStorageRead(
+    RocksDBWrapper& db, std::string_view key) {
+    auto read = db.get(key);
+    if (!read) {
+        throw std::runtime_error(
+            "LLM model storage read failed: " + read.error().message());
+    }
+    return std::move(read.value());
+}
+} // namespace
+
 using json = nlohmann::json;
 
 class LLMModelStorage::Impl {
@@ -220,7 +232,7 @@ public:
             
             // Retrieve from RocksDB
             std::string key = config_.key_prefix + model_id;
-            auto data = config_.db->get(key);
+            auto data = checkedModelStorageRead(*config_.db, key);
             
             if (!data) {
                 spdlog::warn("Model {} not found", model_id);
@@ -384,7 +396,7 @@ public:
             
             // Retrieve entity from RocksDB
             std::string key = config_.key_prefix + model_id;
-            auto data = config_.db->get(key);
+            auto data = checkedModelStorageRead(*config_.db, key);
             
             if (!data) {
                 spdlog::warn("Model {} not found", model_id);
@@ -522,7 +534,7 @@ public:
             
             // Load metadata directly without going through loadModel() to avoid deadlock
             std::string key = config_.key_prefix + model_id;
-            auto data = config_.db->get(key);
+            auto data = checkedModelStorageRead(*config_.db, key);
             if (data && config_.blob_manager) {
                 try {
                     // Decrypt if needed
@@ -587,7 +599,7 @@ public:
         }
         
         std::string key = config_.key_prefix + model_id;
-        auto data = config_.db->get(key);
+        auto data = checkedModelStorageRead(*config_.db, key);
         return data.has_value();
     }
     
@@ -605,7 +617,7 @@ public:
         }
 
         const std::string prefix = config_.key_prefix;
-        config_.db->scanPrefix(prefix, [&](std::string_view key, std::string_view /*value*/) {
+        const auto scan = config_.db->scanPrefix(prefix, [&](std::string_view key, std::string_view /*value*/) {
             if (key.size() <= prefix.size()) {
                 return true;
             }
@@ -622,6 +634,10 @@ public:
             model_ids.push_back(model_id);
             return true;
         });
+        if (!scan) {
+            spdlog::error("Failed to scan stored models: {}", scan.error().message());
+            return {};
+        }
         
         return model_ids;
     }
@@ -643,7 +659,7 @@ public:
             
             // Load metadata directly
             std::string key = config_.key_prefix + model_id;
-            auto data = config_.db->get(key);
+            auto data = checkedModelStorageRead(*config_.db, key);
             
             if (!data) {
                 spdlog::warn("Model {} not found", model_id);
@@ -733,7 +749,7 @@ public:
         }
         
         std::string key = config_.key_prefix + model_id;
-        auto data = config_.db->get(key);
+        auto data = checkedModelStorageRead(*config_.db, key);
         
         if (!data) {
             return std::nullopt;
@@ -846,7 +862,7 @@ public:
         try {
             // Scan all edge keys for this model using RocksDBWrapper::scanPrefix.
             const std::string edge_prefix = config_.key_prefix + "edge:";
-            config_.db->scanPrefix(edge_prefix, [&](std::string_view key, std::string_view) -> bool {
+            const auto scan = config_.db->scanPrefix(edge_prefix, [&](std::string_view key, std::string_view) -> bool {
                 // Key format after edge_prefix: from:to:type
                 std::string key_suffix(key.substr(edge_prefix.size()));
                 auto first_colon = key_suffix.find(':');
@@ -866,7 +882,7 @@ public:
                     return true;
                 }
                 
-                auto edge_data = config_.db->get(key);
+                auto edge_data = checkedModelStorageRead(*config_.db, key);
                 if (edge_data) {
                     try {
                         std::string edge_str(edge_data->begin(), edge_data->end());
@@ -892,6 +908,10 @@ public:
                 }
                 return true;
             });
+            if (!scan) {
+                spdlog::error("Failed to scan model edges: {}", scan.error().message());
+                return {};
+            }
             
             return edges;
         } catch (const std::exception& e) {
@@ -968,7 +988,8 @@ public:
         try {
             // Get embedding for the query model
             std::string embedding_key = config_.key_prefix + "embedding:" + model_id;
-            auto query_data = config_.db->get(embedding_key);
+            auto query_data = checkedModelStorageRead(
+                *config_.db, embedding_key);
             
             if (!query_data || query_data->empty()) {
                 spdlog::warn("No embedding found for model {}", model_id);
@@ -1002,13 +1023,13 @@ public:
             const std::string embedding_prefix = config_.key_prefix + "embedding:";
             std::vector<std::pair<std::string, std::vector<float>>> all_embeddings;
             
-            config_.db->scanPrefix(embedding_prefix, [&](std::string_view key, std::string_view /*value*/) -> bool {
+            const auto scan = config_.db->scanPrefix(embedding_prefix, [&](std::string_view key, std::string_view /*value*/) -> bool {
                 std::string model_id_from_key(key.substr(embedding_prefix.size()));
                 if (model_id_from_key == model_id) {
                     return true; // Skip self
                 }
                 
-                auto data = config_.db->get(key);
+                auto data = checkedModelStorageRead(*config_.db, key);
                 if (data && !data->empty()) {
                     try {
                         std::string json_str(data->begin(), data->end());
@@ -1026,6 +1047,10 @@ public:
                 }
                 return true;
             });
+            if (!scan) {
+                spdlog::error("Failed to scan model embeddings: {}", scan.error().message());
+                return {};
+            }
             
             // Calculate cosine similarity and find top-k
             auto cosine_similarity = [](const std::vector<float>& a, const std::vector<float>& b) -> float {

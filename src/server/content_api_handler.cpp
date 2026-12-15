@@ -784,9 +784,12 @@ http::response<http::string_body> ContentApiHandler::handleConfigGet(
     
     try {
         auto v = storage_->get("config:content");
+        if (!v) {
+            throw std::runtime_error(v.error().message());
+        }
         nlohmann::json resp;
-        if (v) {
-            std::string s(v->begin(), v->end());
+        if (v.value()) {
+            std::string s(v.value()->begin(), v.value()->end());
             resp = nlohmann::json::parse(s);
         } else {
             // Return defaults
@@ -824,8 +827,11 @@ http::response<http::string_body> ContentApiHandler::handleConfigPut(
         // Get current config or defaults
         nlohmann::json config;
         auto v = storage_->get("config:content");
-        if (v) {
-            std::string s(v->begin(), v->end());
+        if (!v) {
+            throw std::runtime_error(v.error().message());
+        }
+        if (v.value()) {
+            std::string s(v.value()->begin(), v.value()->end());
             config = nlohmann::json::parse(s);
         } else {
             config = {
@@ -917,9 +923,12 @@ http::response<http::string_body> ContentApiHandler::handleContentFilterSchemaGe
 ) {
     try {
         auto v = storage_->get("config:content_filter_schema");
+        if (!v) {
+            throw std::runtime_error(v.error().message());
+        }
         nlohmann::json resp;
-        if (v) {
-            std::string s(v->begin(), v->end());
+        if (v.value()) {
+            std::string s(v.value()->begin(), v.value()->end());
             resp = nlohmann::json::parse(s);
         } else {
             resp = nlohmann::json{{"field_map", nlohmann::json::object()}};
@@ -973,9 +982,12 @@ http::response<http::string_body> ContentApiHandler::handleEdgeWeightConfigGet(
 ) {
     try {
         auto v = storage_->get("config:edge_weights");
+        if (!v) {
+            throw std::runtime_error(v.error().message());
+        }
         nlohmann::json resp;
-        if (v) {
-            std::string s(v->begin(), v->end());
+        if (v.value()) {
+            std::string s(v.value()->begin(), v.value()->end());
             resp = nlohmann::json::parse(s);
         } else {
             resp = nlohmann::json{{"weights", nlohmann::json{{"parent", 1.0}, {"next", 1.0}, {"prev", 1.0}}}};
@@ -1037,6 +1049,11 @@ http::response<http::string_body> ContentApiHandler::handleEncryptionSchemaGet(
     try {
         auto schema_bytes = storage_->get("config:encryption_schema");
         if (!schema_bytes) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                schema_bytes.error().message(), req);
+        }
+        if (!schema_bytes.value()) {
             // Return empty schema if not configured
             nlohmann::json empty_schema = {
                 {"collections", nlohmann::json::object()}
@@ -1044,7 +1061,8 @@ http::response<http::string_body> ContentApiHandler::handleEncryptionSchemaGet(
             return makeResponse(http::status::ok, empty_schema.dump(2), req);
         }
         
-        std::string schema_json(schema_bytes->begin(), schema_bytes->end());
+        std::string schema_json(
+            schema_bytes.value()->begin(), schema_bytes.value()->end());
         // Validate JSON before returning
         try {
             auto parsed = nlohmann::json::parse(schema_json);
