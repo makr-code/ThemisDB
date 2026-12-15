@@ -324,7 +324,6 @@ runs:
           if (op === 'upsert_issue') {
             const finalLabelsToAdd = ensureArrayUnique([...labelsToAdd, ...statusGroup]);
             let issue = await resolveIssue();
-            const body = `${issueBody}${buildAuditSuffix()}`;
             if (!issue && allowMissing) {
               out.action_result = 'unchanged';
               setOutputs();
