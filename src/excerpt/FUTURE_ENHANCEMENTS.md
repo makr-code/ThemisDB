@@ -108,6 +108,14 @@ the operation crosswalk, source inventory and migration acceptance contract.
 
 ## Test Strategy
 
+- Exercise disclosure leases for acquisition, async hold, final
+  revalidation, expiry, binding revocation, missing revalidation providers,
+  authentication failure and cross-tenant fallback. HTTP 401/403/503 mappings
+  must be explicit and must never expose tenant/entity/source details. Invalid
+  JSON and selectors return 400. Binding revisions must accept only positive
+  decimal `uint64_t` values with no sign or overflow. Keep lease pruning
+  bounded and verify eviction/revoke/reacquisition remain fail-closed.
+
 - Keep codec tests for valid/invalid Domain and Personal aggregates, malformed
   revisions, foreign-tenant references and bounded input. Source contract
   codecs must also reject unsupported schema versions, unsupported digest
@@ -126,9 +134,11 @@ the operation crosswalk, source inventory and migration acceptance contract.
 - The filesystem inventory utility tests recognized candidate shapes,
   content-free reports, missing page/source artifacts, duplicate JSON-key
   rejection, deterministic output, symlink exclusion and CLI status for
-  known/unsupported shapes. The standalone `mvp-1` artifact checks cover
-  chunk counts, dimension mismatches, redacted reports and CLI mode. These
-  tests do not establish snapshot consistency or deployed-format coverage.
+  known/unsupported shapes. Added disposition tests reconcile one workspace
+  or index-artifact unit as quarantined, with converted/excluded/unclassified
+  counts explicit. The standalone `mvp-1` artifact checks cover chunk counts,
+  dimension mismatches, redacted reports and CLI mode. These tests do not
+  establish snapshot consistency or deployed-format coverage.
 - Verify every migration input unit has exactly one reconciled disposition;
   no raw personal content appears in normal reports, and unknown or
   rights-unverified material is never published.

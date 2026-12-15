@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 #include "storage/key_schema.h"
+#include "server/policy_engine.h"
 #include <set>
 
 using namespace themis;
@@ -268,4 +269,17 @@ TEST(KeySchemaV15Test, AllKeyTypesUnique) {
     // Collect all keys in a set to ensure uniqueness
     std::set<std::string> key_set = {rel, doc, node, edge, vec, idx, outdex, index};
     EXPECT_EQ(key_set.size(), 8) << "All key types should be unique";
+}
+TEST(KeySchemaTest, RejectsReservedColonNamespaceComponents) {
+    EXPECT_FALSE(KeySchema::isValidNamespaceComponent(""));
+    EXPECT_FALSE(KeySchema::isValidNamespaceComponent("tenant:a"));
+    EXPECT_FALSE(KeySchema::isValidNamespaceComponent("rel:tenant:a"));
+    EXPECT_FALSE(KeySchema::isValidNamespaceComponent("users:records"));
+    EXPECT_FALSE(KeySchema::isValidNamespaceComponent("bad\nname"));
+    EXPECT_TRUE(KeySchema::isValidNamespaceComponent("tenant-a"));
+    EXPECT_TRUE(KeySchema::isValidNamespaceComponent("excerpt_entity"));
+    EXPECT_FALSE(themis::PolicyEngine::canonicalTenantCollectionResource(
+        "tenant:a", "users"));
+    EXPECT_FALSE(themis::PolicyEngine::canonicalTenantCollectionResource(
+        "tenant-a", "rel:tenant:a"));
 }

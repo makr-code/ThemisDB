@@ -10,6 +10,7 @@
 
 
 #include "server/policy_engine.h"
+#include "storage/key_schema.h"
 #include <algorithm>
 #include <stdexcept>
 #include <limits>
@@ -346,19 +347,8 @@ void PolicyEngine::setOpaEvaluator(IPolicyEvaluator* evaluator) {
 std::optional<std::string> PolicyEngine::canonicalTenantCollectionResource(
     std::string_view tenant_id,
     std::string_view collection) {
-    const auto valid_component = [](std::string_view value, bool allow_colon) {
-        if (value.empty() || value.size() > 1024) {
-            return false;
-        }
-        for (const unsigned char ch : value) {
-            if (ch < 0x20 || ch == 0x7f || (!allow_colon && ch == ':')) {
-                return false;
-            }
-        }
-        return true;
-    };
-    if (!valid_component(tenant_id, true) ||
-        !valid_component(collection, false)) {
+    if (!KeySchema::isValidNamespaceComponent(tenant_id) ||
+        !KeySchema::isValidNamespaceComponent(collection)) {
         return std::nullopt;
     }
 

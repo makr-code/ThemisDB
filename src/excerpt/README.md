@@ -27,6 +27,19 @@ a synthesis keeps support, counterevidence and open questions distinct. These
 codecs now also include versioned `SourceRevision` and `EntitySourceBinding`
 shapes. They do not verify source fidelity or rights, authorize access, create
 durable entities, publish, ingest sources or execute skills.
+The optional `SourceProvider` SPI provides exact revision and current-rights
+lookups to `admitEntitySourceBinding`. Admission is fail-closed and requires
+the candidate to be the latest active binding with explicitly allowed current
+rights that are fresh at a caller-supplied trusted-host observation. Rights
+must not be stale or dated in the future, and an optional provider-owned
+`valid_from_ms` / `valid_until_ms` window must contain both the resolution and
+observation. Each boundary is independently optional: `0` means unbounded,
+so valid-from-only, valid-until-only, both-bounded and both-unbounded forms
+are supported. Age subtraction is guarded against future timestamps and
+`max_age_ms = 0` requires an exactly contemporaneous resolution. Without an
+observation, the compatibility overload fails closed.
+It does not provide a concrete provider or Wikipedia auto-admission;
+revoked, stale or unresolved providers/bindings/rights are denied.
 The source and synthesis reference checks validate exact revisions and entity
 scope against bounded caller-supplied snapshots; they do not resolve trusted
 storage or establish admission, authorization, freshness or publication

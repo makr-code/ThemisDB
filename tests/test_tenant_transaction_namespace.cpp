@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 
 using namespace themis;
@@ -108,6 +109,52 @@ TEST_F(TenantTxnTest, EmptyTenantId_FallsThroughToGlobalNamespace) {
     auto txn = mgr_->getTransaction(id);
     ASSERT_NE(txn, nullptr);
     EXPECT_TRUE(txn->getTenantId().empty());
+    mgr_->rollbackTransaction(id);
+}
+
+TEST_F(TenantTxnTest, RejectsColonAndReservedNamespaceAliases) {
+    for (const std::string tenant : {"tenant:a", "rel:tenant:a"}) {
+        auto id = mgr_->beginTransaction(tenant, IsolationLevel::ReadCommitted);
+        EXPECT_EQ(id, 0U) << "Reserved tenant alias must not begin a transaction";
+    }
+}
+
+TEST_F(TenantTxnTest, AllowsOrdinaryTenantPrefixedCollectionName) {
+    auto id = mgr_->beginTransaction("tenant-a");
+    auto txn = mgr_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    EXPECT_TRUE(txn->putEntity(
+        "tenant_users", makeEntity("ordinary-1", "allowed")).ok);
+    mgr_->rollbackTransaction(id);
+}
+
+TEST_F(TenantTxnTest, PublicTransactionConstructorRejectsInvalidTenant) {
+    EXPECT_THROW(
+        (TransactionManager::Transaction(
+            4242U, *db_, *sec_idx_, *graph_idx_, *vec_idx_,
+            IsolationLevel::ReadCommitted, nullptr, "tenant:a")),
+        std::invalid_argument);
+}
+
+TEST_F(TenantTxnTest, StageEntityPutRejectsInvalidTableOrPrimaryKey) {
+    auto id = mgr_->beginTransaction("tenant-a");
+    auto txn = mgr_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+
+    EXPECT_FALSE(txn->putEntity("tenant:users", makeEntity("1", "bad")).ok);
+    EXPECT_FALSE(txn->putEntity("users", makeEntity("bad:key", "bad")).ok);
+
+    mgr_->rollbackTransaction(id);
+}
+
+TEST_F(TenantTxnTest, StageEntityEraseRejectsInvalidTableOrPrimaryKey) {
+    auto id = mgr_->beginTransaction("tenant-a");
+    auto txn = mgr_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+
+    EXPECT_FALSE(txn->eraseEntity("tenant:users", "1").ok);
+    EXPECT_FALSE(txn->eraseEntity("users", "bad:key").ok);
+
     mgr_->rollbackTransaction(id);
 }
 

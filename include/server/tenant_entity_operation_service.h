@@ -9,7 +9,9 @@
 #include "server/tenant_manager.h"
 
 #include <memory>
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <cstdint>
@@ -47,6 +49,7 @@ public:
         AuthenticationRequired,
         AuthorizationDenied,
         TenantUnavailable,
+        NotFound,
         TransactionFailure
     };
 
@@ -60,6 +63,15 @@ public:
         }
     };
 
+    /// @brief Exact stored row that must remain unchanged until commit.
+    struct CompareAndPutFence {
+        std::string collection;
+        std::string primary_key;
+        std::string expected_json;
+    };
+
+    using ApprovedPublicationValidator = std::function<Result()>;
+
     /**
      * @brief Creates a service borrowing policy and tenant managers.
      * @param transactions Shared transaction manager; it must outlive requests.
@@ -72,6 +84,70 @@ public:
         std::shared_ptr<AuthMiddleware> auth,
         PolicyEngine* policies,
         TenantManager* tenants);
+
+    /**
+     * @brief Read one tenant-mapped entity under an exact `read` grant.
+     * @param identity Middleware-issued principal, tenant and credential revision.
+     * @param collection Logical collection name without namespace separators.
+     * @param primary_key Unqualified entity primary key.
+     * @return The stored JSON object or a fail-closed operation result.
+     * @note Policy, credential revision and tenant directory are revalidated
+     *       before opening and completing the coherent read transaction.
+     */
+    [[nodiscard]] Result read(
+        const Identity& identity,
+        std::string_view collection,
+        std::string_view primary_key) const;
+
+    /**
+     * @brief Atomically replace an entity only when its current JSON matches.
+     * @param expected_json Current JSON, or nullopt for an absent row.
+     * @param entity_json Replacement JSON object.
+     * @return Success after fenced commit, or Conflict/Unauthorized on mismatch.
+     */
+    [[nodiscard]] Result compareAndPut(
+        const Identity& identity,
+        std::string_view collection,
+        std::string_view primary_key,
+        const std::optional<std::string>& expected_json,
+        std::string_view entity_json) const;
+
+    [[nodiscard]] Result compareAndPutApproved(
+        const Identity& reviewer,
+        const Identity& approver,
+        std::string_view collection,
+        std::string_view primary_key,
+        const std::optional<std::string>& expected_json,
+        std::string_view entity_json) const;
+
+    /**
+     * @brief Atomically publish one approved row while fencing dependent rows.
+     * @param reviewer Authenticated reviewer; must hold write on the target and
+     *        read on every distinct fence collection.
+     * @param approver Distinct same-tenant approver with a live approval grant.
+     * @param collection Target logical collection.
+     * @param primary_key Target unqualified primary key.
+     * @param expected_json Current target JSON, or nullopt when absent.
+     * @param entity_json Replacement target JSON.
+     * @param fences Exact dependent rows. Each row is re-read in the publication
+     *        transaction and staged unchanged so a concurrent replacement or
+     *        revocation conflicts with the publication commit.
+     * @param validate_before_finalize Optional validation invoked after every
+     *        dependency is staged and immediately before transaction
+     *        finalization. It must not perform unfenced persistence lookups.
+     * @return Success only after target, approval and all fences commit together.
+     * @note Fences are not authorization sources. Callers must derive and freshly
+     *       validate every expected row before entering this API.
+     */
+    [[nodiscard]] Result compareAndPutApproved(
+        const Identity& reviewer,
+        const Identity& approver,
+        std::string_view collection,
+        std::string_view primary_key,
+        const std::optional<std::string>& expected_json,
+        std::string_view entity_json,
+        std::span<const CompareAndPutFence> fences,
+        const ApprovedPublicationValidator& validate_before_finalize = {}) const;
 
     /**
      * @brief Stages and commits one tenant-mapped entity upsert.

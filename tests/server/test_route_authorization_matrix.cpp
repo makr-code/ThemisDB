@@ -45,6 +45,27 @@ TEST(RouteAuthorizationRegistry, MaintenanceBoundaryDoesNotMatchLookalikes) {
     EXPECT_FALSE(isMaintenanceResource("/other/api/v1/maintenance"));
 }
 
+TEST(RouteAuthorizationRegistry, ExcerptDisclosureScopesAreReadAndWriteSeparate) {
+    const auto entity = findRouteAuthPolicy("ExcerptEntityGet");
+    const auto draft = findRouteAuthPolicy("ExcerptDraftGet");
+    const auto synthesis = findRouteAuthPolicy("ExcerptSynthesisGet");
+    const auto disclosure = findRouteAuthPolicy("ExcerptDisclosurePost");
+    const auto publication_read = findRouteAuthPolicy("ExcerptPublicationGet");
+    const auto publication_write = findRouteAuthPolicy("ExcerptPublicationPost");
+    ASSERT_NE(entity, nullptr);
+    ASSERT_NE(draft, nullptr);
+    ASSERT_NE(synthesis, nullptr);
+    ASSERT_NE(disclosure, nullptr);
+    ASSERT_NE(publication_read, nullptr);
+    ASSERT_NE(publication_write, nullptr);
+    EXPECT_EQ(entity->scope, "data:read");
+    EXPECT_EQ(draft->scope, "data:read");
+    EXPECT_EQ(synthesis->scope, "data:read");
+    EXPECT_EQ(disclosure->scope, "data:write");
+    EXPECT_EQ(publication_read->scope, "data:read");
+    EXPECT_EQ(publication_write->scope, "data:write");
+}
+
 TEST(RouteAuthorizationRegistry, UpgradePathsAreExactAndFailClosed) {
     for (const auto& policy : kWebSocketAuthPolicies) {
         EXPECT_EQ(websocketAuthPolicy(policy.name), &policy);

@@ -437,6 +437,75 @@ class ExcerptMigrationInventoryTests(unittest.TestCase):
             report = json.loads(result.stdout)
             self.assertTrue(report["inventory_complete"])
             self.assertFalse(report["conversion_ready"])
+            self.assertEqual(
+                report["migration_disposition"]["unit_disposition"],
+                "quarantined",
+            )
+            self.assertEqual(
+                report["migration_disposition"]["counts"],
+                {
+                    "converted": 0,
+                    "quarantined": 1,
+                    "excluded": 0,
+                    "unclassified": 0,
+                },
+            )
+            self.assertFalse(
+                report["migration_disposition"]["reconciliation_complete"]
+            )
+
+    def test_unknown_workspace_is_quarantined_with_unverified_reason_codes(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="excerpt-wiki-disposition-") as temp_dir:
+            root = Path(temp_dir)
+            state_path = root / "wiki" / "state.json"
+            state_path.parent.mkdir(parents=True)
+            state_path.write_text('{"version":"future","items":[]}', encoding="utf-8")
+
+            report = inventory_workspace(root)
+            disposition = report["migration_disposition"]
+
+            self.assertFalse(report["inventory_complete"])
+            self.assertEqual(disposition["counted_unit"], "filesystem_workspace")
+            self.assertEqual(disposition["unit_disposition"], "quarantined")
+            self.assertEqual(disposition["counts"]["converted"], 0)
+            self.assertEqual(disposition["counts"]["excluded"], 0)
+            self.assertIn(
+                "inventory_issues_require_quarantine",
+                disposition["reason_codes"],
+            )
+
+    def test_index_artifact_disposition_is_quarantined_without_exposing_content(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="excerpt-index-disposition-") as temp_dir:
+            root = Path(temp_dir)
+            source_root = root / "sources"
+            source_root.mkdir()
+            (source_root / "private.md").write_text(
+                "# Private\nPRIVATE_DISPOSITION_TEXT",
+                encoding="utf-8",
+            )
+            artifact_path = root / "index.json"
+            legacy_wiki_mvp.build_index(
+                source_root=source_root,
+                output_path=artifact_path,
+                provider_name="mock",
+                dimensions=32,
+                max_tokens=40,
+                overlap_tokens=5,
+            )
+
+            report = inventory_index_artifact(artifact_path)
+            serialized = json.dumps(report)
+            disposition = report["migration_disposition"]
+
+            self.assertTrue(report["inventory_complete"])
+            self.assertFalse(report["conversion_ready"])
+            self.assertEqual(
+                disposition["counted_unit"],
+                "standalone_index_artifact",
+            )
+            self.assertEqual(disposition["unit_disposition"], "quarantined")
+            self.assertEqual(disposition["counts"]["quarantined"], 1)
+            self.assertNotIn("PRIVATE_DISPOSITION_TEXT", serialized)
 
 
 if __name__ == "__main__":

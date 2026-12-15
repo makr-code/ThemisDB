@@ -1,7 +1,38 @@
 #include <excerpt/knowledge_entity.h>
 #include <excerpt/excerpt_draft.h>
 #include <excerpt/source_binding.h>
+#include <excerpt/source_provider.h>
 #include <excerpt/synthesis_draft.h>
+
+#include <string_view>
+#include <vector>
+
+namespace {
+class ConsumerSourceProvider final : public themis::excerpt::SourceProvider {
+public:
+    themis::excerpt::KnowledgeEntityResult<themis::excerpt::SourceRevision>
+    resolveRevision(std::string_view source_id,
+                    std::string_view source_revision_id) const override {
+        if (source_id != "source-1" || source_revision_id != "revision-1") {
+            return themis::excerpt::KnowledgeEntityError("source unavailable");
+        }
+        return themis::excerpt::SourceRevision{
+            1, "source-1", "revision-1",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "origin-1", 1760000000000ULL, "rights-1"};
+    }
+
+    themis::excerpt::KnowledgeEntityResult<themis::excerpt::SourceRightsSnapshot>
+    resolveCurrentRights(std::string_view rights_record_ref) const override {
+        if (rights_record_ref != "rights-1") {
+            return themis::excerpt::KnowledgeEntityError("rights unavailable");
+        }
+        return themis::excerpt::SourceRightsSnapshot{
+            1, "rights-1", themis::excerpt::SourceRightsDecision::Allowed,
+            1760000000001ULL, 1760000000000ULL, 1760000100001ULL};
+    }
+};
+}
 
 int main() {
     const auto result = themis::excerpt::decodeKnowledgeEntity(R"({
@@ -60,6 +91,14 @@ int main() {
         "state": "active", "created_at_ms": 1760000000000
     })");
     if (!binding || binding->knowledge_entity_ref.knowledge_entity_id != "entity-1") {
+        return 1;
+    }
+    ConsumerSourceProvider provider;
+    const std::vector<themis::excerpt::EntitySourceBinding> binding_history{*binding};
+    if (!themis::excerpt::admitEntitySourceBinding(
+            provider, *binding, binding_history,
+            themis::excerpt::SourceRightsObservation{
+                1760000000001ULL, 1000ULL})) {
         return 1;
     }
     const auto synthesis = themis::excerpt::decodeSynthesisDraft(R"({

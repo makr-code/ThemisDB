@@ -1579,6 +1579,15 @@ HttpServer::HttpServer(
     );
     THEMIS_INFO("Entity API Handler initialized (RAID: {})", entity_config.feature_raid ? "enabled" : "disabled");
 
+    // Excerpt disclosure has no default revalidator. The lease manager is
+    // constructed without a provider, so the four routes fail closed with 503
+    // until a trusted source/binding revalidator is injected explicitly.
+    excerpt_disclosure_leases_ =
+        std::make_unique<themis::excerpt::DisclosureLeaseManager>(nullptr);
+    excerpt_disclosure_api_ =
+        std::make_unique<themis::server::ExcerptDisclosureApiHandler>(
+            auth_, excerpt_disclosure_leases_.get());
+
     // Initialize ProcessGraphManager for BPMN/EPK workflow engine
     try {
         process_graph_ = std::make_shared<ProcessGraphManager>(*storage_);
@@ -3636,6 +3645,12 @@ namespace {
         EntitiesDelete,
         EntitiesPost,
         EntitiesBatchPost,
+        ExcerptEntityGet,
+        ExcerptDraftGet,
+        ExcerptSynthesisGet,
+        ExcerptDisclosurePost,
+        ExcerptPublicationGet,
+        ExcerptPublicationPost,
         V2DocumentsBulkPost,        // POST /v2/documents - bulk insert via NDJSON
         QueryPost,
         QueryAqlPost,
@@ -4151,6 +4166,45 @@ namespace {
     if (target == "/admin/restore" && method == http::verb::post) {
       return Route::AdminRestorePost;
     }
+        if (path_only.rfind("/api/v1/excerpts/entities/", 0) == 0 &&
+            method == http::verb::get) {
+            const auto id =
+                path_only.substr(std::string_view{
+                    "/api/v1/excerpts/entities/"}.size());
+            if (!id.empty() && id.find('/') == std::string_view::npos) {
+                return Route::ExcerptEntityGet;
+            }
+        }
+        if (path_only.rfind("/api/v1/excerpts/drafts/", 0) == 0 &&
+            method == http::verb::get) {
+            const auto id =
+                path_only.substr(std::string_view{
+                    "/api/v1/excerpts/drafts/"}.size());
+            if (!id.empty() && id.find('/') == std::string_view::npos) {
+                return Route::ExcerptDraftGet;
+            }
+        }
+        if (path_only.rfind("/api/v1/excerpts/synthesis/", 0) == 0 &&
+            method == http::verb::get) {
+            const auto id =
+                path_only.substr(std::string_view{
+                    "/api/v1/excerpts/synthesis/"}.size());
+            if (!id.empty() && id.find('/') == std::string_view::npos) {
+                return Route::ExcerptSynthesisGet;
+            }
+        }
+        if (path_only == "/api/v1/excerpts/disclosures" &&
+            method == http::verb::post) {
+            return Route::ExcerptDisclosurePost;
+        }
+        if (path_only.rfind("/api/v1/excerpts/publications/", 0) == 0 &&
+            method == http::verb::get) {
+            return Route::ExcerptPublicationGet;
+        }
+        if (path_only == "/api/v1/excerpts/publications" &&
+            method == http::verb::post) {
+            return Route::ExcerptPublicationPost;
+        }
 
         // Exact matches for /entities endpoints BEFORE parametrized routes
         if (target == "/entities" && method == http::verb::post) {
@@ -5873,6 +5927,84 @@ void HttpServer::setTensorIndexManager(
     std::shared_ptr<themis::tensor::TensorIndexManager> manager) {
     std::lock_guard<std::mutex> lock(tensor_index_manager_mutex_);
     tensor_index_manager_ = std::move(manager);
+}
+
+void HttpServer::setExcerptDisclosureRevalidator(
+    themis::excerpt::IDisclosureRevalidator* revalidator) {
+    excerpt_disclosure_revalidator_ = revalidator;
+    excerpt_disclosure_leases_ =
+        std::make_unique<themis::excerpt::DisclosureLeaseManager>(revalidator);
+    excerpt_disclosure_api_ =
+        std::make_unique<themis::server::ExcerptDisclosureApiHandler>(
+            auth_, excerpt_disclosure_leases_.get(),
+            excerpt_disclosure_materializer_);
+}
+
+void HttpServer::setExcerptDisclosureMaterializer(
+    themis::excerpt::IDisclosureMaterializer* materializer) {
+    excerpt_disclosure_materializer_ = materializer;
+    excerpt_disclosure_api_ =
+        std::make_unique<themis::server::ExcerptDisclosureApiHandler>(
+            auth_, excerpt_disclosure_leases_.get(),
+            excerpt_disclosure_materializer_);
+}
+
+void HttpServer::configureExcerptDisclosure(
+    std::shared_ptr<themis::excerpt::SourceProvider> source_provider,
+    std::uint64_t rights_max_age_ms) {
+    if (!source_provider || !auth_ || !policy_engine_ || !tx_manager_ ||
+        rights_max_age_ms == 0) {
+        setExcerptDisclosureRevalidator(nullptr);
+        setExcerptDisclosureMaterializer(nullptr);
+        return;
+    }
+
+    excerpt_source_provider_ = std::move(source_provider);
+    excerpt_entity_operations_ =
+        std::make_shared<TenantEntityOperationService>(
+            tx_manager_, auth_, policy_engine_.get(),
+            &themis::TenantManager::instance());
+    excerpt_binding_store_ =
+        std::make_unique<ExcerptBindingStore>(*excerpt_entity_operations_);
+    excerpt_rights_store_ =
+        std::make_unique<ExcerptRightsStore>(
+            *excerpt_entity_operations_, *excerpt_source_provider_);
+    excerpt_draft_store_ =
+        std::make_unique<ExcerptDraftStore>(
+            *excerpt_entity_operations_, *excerpt_binding_store_);
+    excerpt_synthesis_store_ =
+        std::make_unique<SynthesisDraftStore>(
+            *excerpt_entity_operations_, *excerpt_draft_store_);
+    excerpt_publication_store_ =
+        std::make_unique<ExcerptPublicationStore>(
+            *excerpt_entity_operations_,
+            *excerpt_draft_store_,
+            *excerpt_synthesis_store_,
+            *excerpt_binding_store_,
+            *excerpt_rights_store_,
+            rights_max_age_ms);
+    excerpt_durable_revalidator_ =
+        std::make_unique<excerpt::SourceBindingDisclosureRevalidator>(
+            *excerpt_rights_store_,
+            *excerpt_binding_store_,
+            excerpt::SourceRightsObservation{0, rights_max_age_ms});
+    excerpt_entity_repository_ =
+        std::make_unique<TrustedExcerptEntityRepository>(
+            *excerpt_entity_operations_);
+    excerpt_materializer_ =
+        std::make_unique<ExcerptDisclosureMaterializer>(
+            *excerpt_entity_repository_,
+            excerpt_binding_store_.get(),
+            excerpt_draft_store_.get(),
+            excerpt_synthesis_store_.get(),
+            excerpt_rights_store_.get(),
+            rights_max_age_ms);
+
+    setExcerptDisclosureRevalidator(excerpt_durable_revalidator_.get());
+    setExcerptDisclosureMaterializer(excerpt_materializer_.get());
+    excerpt_publication_api_ =
+        std::make_unique<ExcerptPublicationApiHandler>(
+            auth_, excerpt_publication_store_.get());
 }
 
 http::response<http::string_body> HttpServer::handleTensorIndexRequest(
@@ -7904,6 +8036,52 @@ http::response<http::string_body> HttpServer::routeRequest(
                 break;
             }
             response = admin_api_->handleRestore(req);
+            break;
+        case Route::ExcerptEntityGet:
+            if (!ensure_handler_ready("Excerpt disclosure API handler",
+                                      excerpt_disclosure_api_.get())) {
+                break;
+            }
+            response = excerpt_disclosure_api_->handleEntityGet(req);
+            break;
+        case Route::ExcerptDraftGet:
+            if (!ensure_handler_ready("Excerpt disclosure API handler",
+                                      excerpt_disclosure_api_.get())) {
+                break;
+            }
+            response = excerpt_disclosure_api_->handleDraftGet(req);
+            break;
+        case Route::ExcerptSynthesisGet:
+            if (!ensure_handler_ready("Excerpt disclosure API handler",
+                                      excerpt_disclosure_api_.get())) {
+                break;
+            }
+            response = excerpt_disclosure_api_->handleSynthesisGet(req);
+            break;
+        case Route::ExcerptDisclosurePost:
+            if (!ensure_handler_ready("Excerpt disclosure API handler",
+                                      excerpt_disclosure_api_.get())) {
+                break;
+            }
+            response = excerpt_disclosure_api_->handleDisclosurePost(req);
+            break;
+        case Route::ExcerptPublicationGet:
+            if (!excerpt_publication_api_) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Excerpt publication is unavailable", req);
+                break;
+            }
+            response = excerpt_publication_api_->handleGet(req);
+            break;
+        case Route::ExcerptPublicationPost:
+            if (!excerpt_publication_api_) {
+                response = makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Excerpt publication is unavailable", req);
+                break;
+            }
+            response = excerpt_publication_api_->handlePost(req);
             break;
         case Route::EntitiesGet:
             if (!ensure_handler_ready("Entity API handler", entity_api_.get())) {

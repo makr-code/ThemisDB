@@ -2392,6 +2392,13 @@ set(THEMIS_CORE_SOURCES
     ../src/server/entity_api_handler.cpp
     ../src/server/tenant_entity_operation_service.cpp
     ../src/server/excerpt_entity_repository.cpp
+    ../src/server/excerpt_disclosure_api_handler.cpp
+    ../src/server/excerpt_binding_store.cpp
+    ../src/server/excerpt_rights_store.cpp
+    ../src/server/excerpt_disclosure_materializer.cpp
+    ../src/server/excerpt_draft_store.cpp
+    ../src/server/excerpt_publication_store.cpp
+    ../src/server/excerpt_publication_api_handler.cpp
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp
     ../src/server/chunked_response_writer.cpp

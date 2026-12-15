@@ -13,6 +13,18 @@
 
 namespace themis {
 
+bool KeySchema::isValidNamespaceComponent(std::string_view value) {
+    if (value.empty() || value.size() > 1024) {
+        return false;
+    }
+    for (const unsigned char ch : value) {
+        if (ch < 0x20 || ch == 0x7f || ch == ':') {
+            return false;
+        }
+    }
+    return true;
+}
+
 /**
  * @brief Make Relational Key.
  * @param[in] table Input parameter.

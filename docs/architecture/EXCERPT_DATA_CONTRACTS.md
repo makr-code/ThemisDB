@@ -289,6 +289,29 @@ snapshot match is not permission by itself. Shared use requires a distinct
 explicit grant; neither storage co-location nor a source license label grants
 entity access.
 
+The minimal `SourceProvider` SPI exposes exact revision resolution and
+`resolveCurrentRights`; `admitEntitySourceBinding` combines provider evidence
+with authoritative append-only binding history. Admission requires the
+candidate to be the latest active revision and requires an explicit
+`Allowed` current-rights snapshot whose reference matches the resolved
+revision. Revocation, stale candidates, lookup mismatch, denied rights and
+missing/ambiguous rights evidence fail closed. Rights admission additionally
+requires a positive trusted-host observation and bounded maximum age; evidence
+dated after the observation or older than the maximum age is rejected.
+Providers may publish each boundary independently: `valid_from_ms` and
+`valid_until_ms` are optional, and `0` means unbounded on that side. A from-only
+window accepts resolution and observation at or after `valid_from_ms`; a
+until-only window accepts both at or before `valid_until_ms`; both-bounded
+windows require both timestamps inside the inclusive interval; both-zero is
+unbounded. Resolution and observation must separately fit every configured side.
+Evidence age is `observation.observed_at_ms - resolved_at_ms` with no overflow:
+a future resolution is rejected and the subtraction is performed only after
+that check. `max_age_ms = 0` permits only an exactly contemporaneous resolution.
+The compatibility overload
+without an observation deliberately fails closed. The SPI has no concrete
+provider implementation and does not add Wikipedia or other source
+auto-admission.
+
 The source provider owns revision identity, digest calculation, origin
 resolution, locator interpretation and the current rights-record lookup. The
 trusted host owns source admission and per-operation authorization. Excerpt

@@ -2,7 +2,16 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     cmake_minimum_required(VERSION 3.20)
     project(themis_excerpt LANGUAGES CXX)
     get_filename_component(THEMIS_ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
-    find_package(nlohmann_json CONFIG REQUIRED)
+    find_package(nlohmann_json CONFIG QUIET)
+    if(NOT TARGET nlohmann_json::nlohmann_json)
+        if(EXISTS "${THEMIS_ROOT_DIR}/include/nlohmann/json.hpp")
+            add_library(nlohmann_json::nlohmann_json INTERFACE IMPORTED)
+            set_target_properties(nlohmann_json::nlohmann_json PROPERTIES
+                INTERFACE_INCLUDE_DIRECTORIES "${THEMIS_ROOT_DIR}/include")
+        else()
+            message(FATAL_ERROR "nlohmann_json headers are required")
+        endif()
+    endif()
     include(CTest)
     if(BUILD_TESTING)
         find_package(GTest CONFIG REQUIRED)
@@ -12,7 +21,9 @@ endif()
 add_library(themis_excerpt STATIC
     knowledge_entity.cpp
     source_binding.cpp
+    source_provider.cpp
     synthesis_draft.cpp
+    disclosure_lease.cpp
 )
 include(CMakePackageConfigHelpers)
 configure_package_config_file(
@@ -43,6 +54,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     install(FILES "${THEMIS_ROOT_DIR}/include/excerpt/knowledge_entity.h"
                   "${THEMIS_ROOT_DIR}/include/excerpt/excerpt_draft.h"
                   "${THEMIS_ROOT_DIR}/include/excerpt/source_binding.h"
+                  "${THEMIS_ROOT_DIR}/include/excerpt/source_provider.h"
                   "${THEMIS_ROOT_DIR}/include/excerpt/synthesis_draft.h"
+                  "${THEMIS_ROOT_DIR}/include/excerpt/disclosure_lease.h"
         DESTINATION include/excerpt COMPONENT development)
 endif()

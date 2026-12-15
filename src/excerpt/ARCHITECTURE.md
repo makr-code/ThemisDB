@@ -26,6 +26,14 @@ runtime data.
 
 ### Provides
 
+- `SourceProvider` SPI and `admitEntitySourceBinding`: exact source revision
+  resolution, current-rights lookup and fail-closed binding admission. Admission
+  requires a trusted-host `SourceRightsObservation` and rejects stale, future,
+  or provider validity-window mismatches. Each provider validity boundary is
+  independently optional (`0` is unbounded); the check supports from-only,
+  until-only, both-bounded and both-unbounded windows, and uses overflow-safe
+  resolved/observed age comparison. The SPI has no concrete Wikipedia or
+  other provider implementation in this module.
 - `decodeKnowledgeEntity` / `encodeKnowledgeEntity`: strict base plus exactly
   one matching domain or personal profile.
 - `decodeExcerptDraft` / `encodeExcerptDraft`: draft-only quotations or
@@ -76,6 +84,70 @@ interface, does not persist source bindings, and has no production ingress or
 host attachment.
 
 ### Trusted-server adapter and authorization boundary
+
+### Disclosure lease prototype
+
+The four Excerpt HTTP operations share `DisclosureLeaseManager` and
+`IDisclosureRevalidator`. They are:
+
+- `GET /api/v1/excerpts/entities/{id}`
+- `GET /api/v1/excerpts/drafts/{id}`
+- `GET /api/v1/excerpts/synthesis/{id}`
+- `POST /api/v1/excerpts/disclosures`
+
+The trusted host must provide the central revalidator. Acquisition and final
+response completion revalidate binding/source state; missing revalidators,
+unknown rights, revocation and expiry fail closed. Cross-tenant input is 403,
+and a missing host materializer also fails closed with 503. The host attaches
+both dependencies through explicit `HttpServer` setters; no 200 success response
+is synthesized by the disclosure handler itself.
+`SourceBindingDisclosureRevalidator` bridges an injected `SourceProvider` and
+durable `BindingHistoryProvider` into `IDisclosureRevalidator`. It does not
+create a default provider or binding store; deployed hosts must inject
+authoritative implementations. Without those implementations, disclosure
+remains 503.
+`SnapshotSourceProvider` and `SnapshotBindingHistoryProvider` are bounded
+host-held adapters for already-authoritative revisions, current-rights records
+and immutable binding histories. They reject duplicate, missing and out-of-scope
+records. `CompositeSourceProvider` routes exact source IDs to unique borrowed
+providers. These adapters do not discover, fetch or durably persist authority.
+The server also provides `ExcerptBindingStore`, which persists append-only
+binding revisions through tenant-exact authorization and OCC. This establishes
+durable history, but does not establish external source-rights authority.
+`ExcerptRightsStore` persists host-authoritative current-rights snapshots under
+tenant-exact authorization and OCC, including Allowed/Denied/Unavailable
+transitions. It remains fail-closed without a trusted disclosure identity and
+does not infer or discover rights.
+`HttpServer::configureExcerptDisclosure()` composes these stores with
+`SourceBindingDisclosureRevalidator` and `ExcerptDisclosureMaterializer`.
+Successful materialization covers entity, excerpt-draft and synthesis reads
+after a fresh durable binding and rights decision. Publication is a separate
+reviewed operation and is not enabled by a read route.
+Durable `ExcerptDraftStore` and `SynthesisDraftStore` are now available under
+tenant-exact authorization and OCC. The disclosure materializer serves these
+draft records only after the enclosing entity binding/rights admission; excerpt
+locators must exactly match the selected binding and source revision, while
+synthesis references must resolve exact persisted excerpt revisions.
+`ExcerptPublicationStore` requires two distinct same-tenant identities, exact
+`write` and `approve` grants, a live Allowed rights record, exact artifact
+revision, SHA-256 digest and append-only publication revision. No HTTP
+publication enablement is implied by the store.
+`ExcerptPublicationApiHandler` exposes reviewed-only GET/POST adapter routes.
+The POST body requires a separate approver bearer credential; the store repeats
+tenant, scope and credential validation. Without explicit
+`HttpServer::configureExcerptDisclosure()`, both routes fail closed with 503.
+The configured real-HTTP path is evidence-backed for entity read and reviewed
+publication GET/POST; Draft/Synthesis writes and external provider certification
+remain separate gates.
+authentication failure is 401, and unavailable revalidation is 503. The routes
+have no enable switch and never materialize source content when final
+revalidation is denied.
+POST disclosure materialization requires `data:write`; the three read
+operations require `data:read`. Malformed JSON, non-object bodies and invalid or
+empty entity/binding/source selectors return HTTP 400. Binding revisions are
+strict positive decimal `uint64_t` values: signs, fractions, whitespace,
+overflow and zero are rejected. Lease retention is bounded and expired entries
+are pruned; capacity eviction and explicit revocation remain fail-closed.
 
 [`PolicyEngine::authorizeTenantCollection`](../../include/server/policy_engine.h)
 grants an exact principal/tenant/collection/action tuple for `read`, `write`,
