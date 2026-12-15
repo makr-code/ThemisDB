@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -40,9 +40,15 @@ Report vulnerabilities via the repository root `SECURITY.md` process.
 
 ## Known Limitations
 
-- The module does not provide tenant isolation, privilege separation, or sandboxing for submitted callables.
+- The module does not authenticate or authorize callers, enforce tenant
+  isolation, or sandbox submitted callables. The host must perform those checks
+  before admitting work.
 - There is no built-in cancellation or eviction of expired scheduler entries, so upstream code must decide how to handle late work.
-- Metrics are in-memory only; exporting them securely is a responsibility of the integrating component.
+- Metrics are in-memory only; exporting them securely is a responsibility of
+  the integrating component. No secure metrics transport or durable audit
+  surface is implemented here.
+- Retry, idempotency, and side-effect deduplication belong to the host. A task
+  exception is counted, not returned, and the pool does not retry it.
 - The current thread pool does not yet provide separate per-worker queues, so all pending work shares one dispatch queue mutex.
 
 ## Sourcecode Verification (Module: execution/security)

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,8 +27,9 @@ maintainer review. No implementation drift was reported by the issue.
 |---|---|---|---|---|---|
 | EX-ARCH-001 | contract ambiguity | Medium | open | `WorkStealingThreadPool` retains a work-stealing name and configuration fields for behavior not active in the current runtime | implement the behavior or narrow the public contract through a separately reviewed change |
 | EX-DOXY-001 | missing Doxygen artifact | Medium | open | No execution Doxygen XML is tracked, and the local direct checker cannot run without `build/module-doxygen`; `doxygen` is unavailable in this environment. Historical local counts without a reproducible artifact are not current findings. | generate module XML from current headers, assess the resulting findings, and attach clean gate evidence |
-| EX-VALID-001 | validation evidence | Medium | open | The 2026-12-01 local checkout had no configured `windows-release` test build; the requested CTest command discovered no tests. | attach a successful focused execution CTest run from a configured Windows/CI build and maintainer sign-off |
+| EX-VALID-001 | validation evidence | Medium | open | The 2026-12-15 local checkout had no execution tests discovered by the `windows-release` preset; the requested CTest command discovered no tests. | attach a successful focused execution CTest run from a configured Windows/CI build and maintainer sign-off |
 | EX-PERF-001 | performance evidence | Low | open | The dedicated benchmark uses standalone queue models rather than the production scheduler or pool | publish representative-hardware production-runtime baselines before making release performance claims |
+| EX-ARCH-002 | architecture drift | Medium | closed | Active root architecture and operator docs described request dispatch, active work stealing, dynamic scaling, and tools not present in source. | resolved by generated lifecycle-only wiring and archival; keep archive labels aligned with source during future reviews |
 
 ## Closed Documentation Findings
 
@@ -45,6 +46,10 @@ maintainer review. No implementation drift was reported by the issue.
   local models rather than exercising the production scheduler or pool.
 - No execution Doxygen XML is tracked in this checkout; no direct-check counts
   are treated as current API findings without a reproducible artifact.
+- `docs/ARCHIVED/execution/RUNBOOK_EXECUTION_ENGINE.md` and
+  `docs/ARCHIVED/execution/RESOURCE_POOLING.md` are historical only. Their
+  claimed CLI, metrics, dynamic scaling, force shutdown, self-healing, and
+  work-stealing behavior are not active contracts.
 
 ## Evidence
 

@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-15
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -103,8 +103,10 @@ When configured with its plugin options, `src/image_analysis/CMakeLists.txt` can
   The focused fixture is not real-model evidence.
 - **Contract:** Instances own their backend state; shutdown/in-flight safety
   differs between implementations as traced below.
-  Initialization may succeed without a runtime while detection returns an
-  error; without OpenCV the input handling limitations above apply. The
+  Missing required native runtime/model/configuration state makes
+  initialization, readiness and health fail; inference remains a structured
+  failure. Without OpenCV, both concrete plugins reject initialization when
+  their native runtime is compiled in. The
   [OCR header](../../include/plugins/tesseract_ocr_plugin.h) prohibits sharing
   an instance across threads; the
   [YOLO header](../../include/plugins/yolov8_onnx_plugin.h) restricts
@@ -185,13 +187,15 @@ See [IMG-FUNC-01](ROADMAP.md#img-func-01).
    negative or nonfinite boxes are not fully validated. Greedy confidence-
    sorted NMS suppresses **same-class** candidates only when IoU is strictly
    greater than the configured threshold, then caps returned detections.
-   Zero/negative `max_detections` and out-of-range thresholds are unchecked.
+   Zero/negative `max_detections` and out-of-range thresholds are rejected
+   during initialization.
 
 For valid boxes under this stretch transform, normalized coordinates map back
 to the decoded image by multiplying each axis by its original dimension.
 The saved original dimensions are otherwise unused in postprocessing and not
 returned; a letterboxed export would need a different inverse transform.
-Configurable input sizes do not change the fixed 8400-anchor parser.
+The conventional model emits 8400 anchors, but the parser derives the anchor
+count from tensor dimension 2 and bounds the total copied output.
 Results contain label strings, not class IDs or a truncation flag, and
 `model_name="yolov8"` does not identify the loaded artifact.
 See [IMG-FUNC-02](ROADMAP.md#img-func-02).
@@ -212,8 +216,10 @@ The actual direct callers found are in
 plugins, pass an embedded white JPEG and inspect result shape and OCR cached
 success. Empty detection loops can pass; YOLO setup supplies **no model**.
 The [test CMake file](../../tests/image_analysis/CMakeLists.txt) compiles both
-sources directly but does not itself enable/link Tesseract or ONNX Runtime;
-it optionally enables OpenCV. This is not decoded-image/model-backed proof.
+sources directly and enables/links OpenCV, Tesseract, or ONNX Runtime when
+each dependency is discovered. Real OCR or ONNX inference still additionally
+requires usable language/model assets; registration and source presence are
+not decoded-image/model-backed proof.
 The high-cardinality stress file and integration soak use local stubs; the
 root interface/quality tests use mock/deterministic plugins.
 
@@ -239,15 +245,19 @@ See [IMG-FUNC-03](ROADMAP.md#img-func-03) and
 
 ### Effective capability and configuration
 
-`PluginConfig::get()` silently returns defaults on missing/wrongly typed values
-([shared header](../../include/plugins/image_analysis_interface.h), lines
-245–266). Both plugins advertise detection and may report ready/healthy with
-their inference runtime absent. These are configuration/lifecycle states,
-not proof that an image can be processed. OCR applies DPI/PSM and attempts the
-whitelist setting without checking its return. YOLO documents
+`PluginConfig::get()` silently returns defaults on missing/wrongly typed values;
+the concrete plugins use `getValidated()` so present wrong-typed values fail
+initialization
+([shared header](../../include/plugins/image_analysis_interface.h)).
+Both plugins advertise detection, but absent required runtime, model, decoder,
+or valid configuration leaves readiness and health false. These lifecycle
+signals do not prove that every request can be processed. OCR applies DPI/PSM
+and attempts the whitelist setting without checking its return. YOLO documents
 `enable_mmap_loading` but does not read it; the code requests one intra-op
-thread. Only CUDA/AUTO attempt a CUDA provider; other requested backend enum
-values can remain reported even though no matching provider is attached.
+thread. Only CUDA/AUTO attempt a CUDA provider. Explicit CUDA fails initialization if
+the provider cannot be attached; AUTO falls back to CPU. Other requested
+backend enum values can remain reported even though no matching provider is
+attached.
 Even successful CUDA attachment is not evidence that every graph node ran
 on CUDA. Static format/capability flags do not reflect decoder/runtime
 availability. Correct effective reporting remains [IMG-FUNC-03](ROADMAP.md#img-func-03).

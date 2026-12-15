@@ -2362,6 +2362,7 @@
   "analysis": {
     "isolated_modules": [
       "access_model",
+      "cache",
       "cdc",
       "chaos",
       "chimera",
@@ -2415,10 +2416,6 @@
       },
       {
         "count": 1,
-        "label": "caches"
-      },
-      {
-        "count": 1,
         "label": "config bootstrap"
       },
       {
@@ -2435,19 +2432,11 @@
       },
       {
         "count": 1,
-        "label": "dispatches"
-      },
-      {
-        "count": 1,
         "label": "distributed"
       },
       {
         "count": 1,
         "label": "distributes"
-      },
-      {
-        "count": 1,
-        "label": "executes"
       },
       {
         "count": 1,
@@ -2472,6 +2461,10 @@
       {
         "count": 1,
         "label": "lifecycle"
+      },
+      {
+        "count": 1,
+        "label": "lifecycle only"
       },
       {
         "count": 1,
@@ -2531,10 +2524,6 @@
       },
       {
         "count": 1,
-        "label": "reads/writes"
-      },
-      {
-        "count": 1,
         "label": "replica I/O"
       },
       {
@@ -2563,10 +2552,6 @@
       },
       {
         "count": 1,
-        "label": "uses"
-      },
-      {
-        "count": 1,
         "label": "utilities"
       },
       {
@@ -2590,11 +2575,6 @@
         "to_tier": "T1"
       },
       {
-        "count": 7,
-        "from_tier": "T1",
-        "to_tier": "T1"
-      },
-      {
         "count": 5,
         "from_tier": "T3",
         "to_tier": "T0"
@@ -2603,6 +2583,11 @@
         "count": 4,
         "from_tier": "T0",
         "to_tier": "T0"
+      },
+      {
+        "count": 3,
+        "from_tier": "T1",
+        "to_tier": "T1"
       },
       {
         "count": 1,
@@ -2615,7 +2600,6 @@
         "consumed_by": [
           "analytics",
           "content",
-          "execution",
           "index",
           "metadata",
           "rag",
@@ -2624,7 +2608,7 @@
           "training",
           "transaction"
         ],
-        "count": 10,
+        "count": 9,
         "module": "storage"
       },
       {
@@ -2649,15 +2633,6 @@
         ],
         "count": 4,
         "module": "llm"
-      },
-      {
-        "consumed_by": [
-          "execution",
-          "retrieval",
-          "search"
-        ],
-        "count": 3,
-        "module": "index"
       },
       {
         "consumed_by": [
@@ -2695,11 +2670,11 @@
       },
       {
         "consumed_by": [
-          "cache",
-          "server"
+          "retrieval",
+          "search"
         ],
         "count": 2,
-        "module": "execution"
+        "module": "index"
       },
       {
         "consumed_by": [
@@ -2715,6 +2690,13 @@
         ],
         "count": 1,
         "module": "aql"
+      },
+      {
+        "consumed_by": [
+          "server"
+        ],
+        "count": 1,
+        "module": "execution"
       },
       {
         "consumed_by": [
@@ -2753,13 +2735,6 @@
       },
       {
         "consumed_by": [
-          "execution"
-        ],
-        "count": 1,
-        "module": "query"
-      },
-      {
-        "consumed_by": [
           "llm_wiki"
         ],
         "count": 1,
@@ -2774,15 +2749,6 @@
       }
     ],
     "top_outgoing_dependencies": [
-      {
-        "consumes": [
-          "index",
-          "query",
-          "storage"
-        ],
-        "count": 3,
-        "module": "execution"
-      },
       {
         "consumes": [
           "llm",
@@ -2903,13 +2869,6 @@
       },
       {
         "consumes": [
-          "execution"
-        ],
-        "count": 1,
-        "module": "cache"
-      },
-      {
-        "consumes": [
           "core"
         ],
         "count": 1,
@@ -2928,26 +2887,40 @@
         ],
         "count": 1,
         "module": "index"
+      },
+      {
+        "consumes": [
+          "llama_cpp"
+        ],
+        "count": 1,
+        "module": "llm"
+      },
+      {
+        "consumes": [
+          "storage"
+        ],
+        "count": 1,
+        "module": "metadata"
       }
     ]
   },
   "developer_wiki": {
-    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-11\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `a6450150f1ccc21a`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
+    "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-14\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `e73a3ba4977fe9fc`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
-    "source_count": 9698,
-    "wiki_generated_at": "2026-12-11T15:58:58+00:00",
-    "wiki_source_hash": "963fca4e09b44b18ccf4dd4f526bb4e71418945d39330380f65f5691b205f45d"
+    "source_count": 9692,
+    "wiki_generated_at": "2026-12-14T03:03:11+00:00",
+    "wiki_source_hash": "ca885e189b85c00f38205a3f8d3379c1859d6667193177897d5f75c69c0bfe22"
   },
   "documentation_sources": [
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "119c4385ba712bf0"
+      "sha256_prefix": "2c1b5d3affc9fafc"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "bc08a16c5adfecd6"
+      "sha256_prefix": "68c001a12aa8c934"
     },
     {
       "category": "governance",
@@ -4147,7 +4120,7 @@
     {
       "category": "docs",
       "path": "docs/architecture/QUERY_SCHEDULING.md",
-      "sha256_prefix": "befb7140ff107aba"
+      "sha256_prefix": "8ab1c8f5fe452ffe"
     },
     {
       "category": "docs",
@@ -4173,11 +4146,6 @@
       "category": "docs",
       "path": "docs/architecture/RELEASE_ARCHITECTURE_STATUS.md",
       "sha256_prefix": "66f6f64520569a57"
-    },
-    {
-      "category": "docs",
-      "path": "docs/architecture/RESOURCE_POOLING.md",
-      "sha256_prefix": "9d0078133a6c0673"
     },
     {
       "category": "docs",
@@ -4902,7 +4870,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "cad79f6b76eafe50"
+      "sha256_prefix": "995d1fc2f86d689b"
     },
     {
       "category": "docs",
@@ -7391,11 +7359,6 @@
     },
     {
       "category": "docs",
-      "path": "docs/operability/RUNBOOK_EXECUTION_ENGINE.md",
-      "sha256_prefix": "997d09f8955323e7"
-    },
-    {
-      "category": "docs",
       "path": "docs/operability/RUNBOOK_EXPORTERS.md",
       "sha256_prefix": "d2f81a487d28dbbd"
     },
@@ -9440,7 +9403,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-14T02:02:12.324570+00:00",
+  "generated_at": "2026-12-15T06:55:53.737003+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -9542,9 +9505,7 @@
     {
       "api_contracts": [],
       "consumed_by": [],
-      "consumes": [
-        "execution"
-      ],
+      "consumes": [],
       "has_private_plugin": false,
       "has_public_plugin": false,
       "name": "cache",
@@ -9556,14 +9517,9 @@
     {
       "api_contracts": [],
       "consumed_by": [
-        "cache",
         "server"
       ],
-      "consumes": [
-        "index",
-        "query",
-        "storage"
-      ],
+      "consumes": [],
       "has_private_plugin": false,
       "has_public_plugin": false,
       "name": "execution",
@@ -9695,7 +9651,6 @@
         }
       ],
       "consumed_by": [
-        "execution",
         "retrieval",
         "search"
       ],
@@ -9726,9 +9681,7 @@
     },
     {
       "api_contracts": [],
-      "consumed_by": [
-        "execution"
-      ],
+      "consumed_by": [],
       "consumes": [
         "aql"
       ],
@@ -9795,7 +9748,6 @@
       "consumed_by": [
         "analytics",
         "content",
-        "execution",
         "index",
         "metadata",
         "rag",
@@ -11103,33 +11055,9 @@
       "type": "dependency"
     },
     {
-      "from": "execution",
-      "label": "executes",
-      "to": "query",
-      "type": "dependency"
-    },
-    {
-      "from": "execution",
-      "label": "reads/writes",
-      "to": "storage",
-      "type": "dependency"
-    },
-    {
-      "from": "execution",
-      "label": "uses",
-      "to": "index",
-      "type": "dependency"
-    },
-    {
       "from": "index",
       "label": "persists",
       "to": "storage",
-      "type": "dependency"
-    },
-    {
-      "from": "cache",
-      "label": "caches",
-      "to": "execution",
       "type": "dependency"
     },
     {
@@ -11188,7 +11116,7 @@
     },
     {
       "from": "server",
-      "label": "dispatches",
+      "label": "lifecycle only",
       "to": "execution",
       "type": "dependency"
     },
@@ -11375,25 +11303,25 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "119c4385ba712bf0",
+    "ARCHITECTURE.md": "2c1b5d3affc9fafc",
     "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "bc08a16c5adfecd6",
+    "ROADMAP.md": "68c001a12aa8c934",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "3f0cc5fc8b9cc476",
-    "ai_context/developer_llm_wiki/": "c3f6e5746e0aca5c",
+    "ai_context/developer_llm_wiki/": "3e443092f6ea9354",
     "ai_working/": "11bc1436b13a5439",
-    "docs/": "0ae9f126d6a15c78"
+    "docs/": "ac93e39b55b50973"
   },
   "statistics": {
     "ai_working_artifact_count": 393,
-    "documentation_source_count": 1300,
-    "isolated_module_count": 30,
+    "documentation_source_count": 1298,
+    "isolated_module_count": 31,
     "modules_with_api_contracts": 6,
     "modules_with_private_plugin": 4,
     "modules_with_public_plugin": 10,
     "total_modules": 68,
-    "total_relationships": 47
+    "total_relationships": 43
   },
   "tier_summary": {
     "T0": [
