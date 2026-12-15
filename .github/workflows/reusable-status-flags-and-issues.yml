@@ -70,7 +70,7 @@ on:
         default: completed
         type: string
       allow-missing:
-        description: If true, skip operation when issue cannot be resolved
+        description: If true, skip operation when issue cannot be resolved (including update-only upserts)
         required: false
         default: 'false'
         type: string

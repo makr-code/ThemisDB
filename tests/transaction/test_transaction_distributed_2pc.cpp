@@ -1805,7 +1805,7 @@ TEST_F(DistributedTxnManagerTest, DTM1_RemoteParticipantWithoutTransportsIsRejec
         std::invalid_argument);
 }
 
-TEST_F(DistributedTxnManagerTest, DTM1_Phase1BridgeWithoutPhase2FailsAtConstruction) {
+TEST_F(DistributedTxnManagerTest, DTM1_Phase1BridgeWithoutPhase2FailsAtAdmission) {
     DistributedTxnManagerConfig cfg;
     cfg.phase1_rpc_fn = [](
         const std::string&, const std::string&,
@@ -1813,9 +1813,65 @@ TEST_F(DistributedTxnManagerTest, DTM1_Phase1BridgeWithoutPhase2FailsAtConstruct
         return true;
     };
 
-    EXPECT_THROW(
-        (void)DistributedTransactionManager("incomplete-bridge", cfg),
-        std::invalid_argument);
+    DistributedTransactionManager manager("incomplete-bridge", cfg);
+    EXPECT_THROW(manager.beginDistributed({
+        makeRemoteParticipant("remote-node")
+    }), std::invalid_argument);
+    EXPECT_EQ(manager.activeTransactionCount(), 0u);
+}
+
+TEST_F(DistributedTxnManagerTest,
+       DTM1_PerManagerPhase2BridgeIsUsedAndSnapshotted) {
+    ScopedTempWalDir wal_dir("per-manager-phase2");
+    DistributedTxnManagerConfig cfg;
+    cfg.wal_directory = wal_dir.path();
+    cfg.commit_timestamp_provider =
+        [](const std::string&) -> std::optional<int64_t> { return 123456789; };
+    cfg.phase1_rpc_fn = [](
+        const std::string&, const std::string&,
+        const std::set<std::string>&) {
+        return true;
+    };
+
+    DistributedTransactionManager manager("per-manager-phase2", cfg);
+    std::atomic<int> admitted_bridge_calls{0};
+    std::atomic<int> replacement_bridge_calls{0};
+    manager.setRemotePhase2Fn(
+        [&admitted_bridge_calls](const std::string&, const std::string&, bool,
+                                 std::optional<int64_t>) {
+            ++admitted_bridge_calls;
+        });
+
+    const auto txn_id =
+        manager.beginDistributed({makeRemoteParticipant("remote-node")});
+    manager.setRemotePhase2Fn(
+        [&replacement_bridge_calls](const std::string&, const std::string&, bool,
+                                   std::optional<int64_t>) {
+            ++replacement_bridge_calls;
+        });
+
+    ASSERT_TRUE(manager.prepareDistributed(txn_id).ok);
+    EXPECT_TRUE(manager.commitDistributed(txn_id).ok);
+    EXPECT_EQ(admitted_bridge_calls.load(), 1);
+    EXPECT_EQ(replacement_bridge_calls.load(), 0);
+}
+
+TEST_F(DistributedTxnManagerTest,
+       DTM1_EmptyPerManagerPhase2BridgeIsUnavailable) {
+    DistributedTxnManagerConfig cfg;
+    cfg.phase1_rpc_fn = [](
+        const std::string&, const std::string&,
+        const std::set<std::string>&) {
+        return true;
+    };
+
+    DistributedTransactionManager manager("empty-per-manager-phase2", cfg);
+    manager.setRemotePhase2Fn({});
+
+    EXPECT_THROW(manager.beginDistributed({
+        makeRemoteParticipant("remote-node")
+    }), std::invalid_argument);
+    EXPECT_EQ(manager.activeTransactionCount(), 0u);
 }
 
 TEST_F(DistributedTxnManagerTest, DTM1_RemoteParticipantWithoutEndpointIsRejected) {

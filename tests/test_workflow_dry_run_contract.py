@@ -1562,6 +1562,35 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("${LOOKBACK_DAYS} days", issue_job["steps"][1]["run"])
 
+    def test_recovered_gate_upserts_do_not_create_missing_tracker_issues(self) -> None:
+        action = yaml.safe_load(
+            (ROOT / ".github" / "actions" / "status-flags-and-issues" / "action.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        script = action["runs"]["steps"][0]["with"]["script"]
+        upsert = script[
+            script.index("if (op === 'upsert_issue')"):
+            script.index("const issue = await resolveIssue();")
+        ]
+        self.assertIn("if (!issue && allowMissing)", upsert)
+        self.assertIn("out.action_result = 'unchanged'", upsert)
+
+        for workflow_name, step_name in (
+            ("gate-pr-doc-metadata.yml", "Update tracker issue on metadata PASS"),
+            ("gate-pr-doxygen-governance.yml", "Resolve tracker issue on Doxygen PASS"),
+        ):
+            workflow = load_workflow(workflow_name)
+            step = next(
+                step
+                for job in workflow["jobs"].values()
+                for step in job.get("steps", [])
+                if step.get("name") == step_name
+            )
+            with self.subTest(workflow=workflow_name):
+                self.assertEqual(step["with"]["operation"], "upsert_issue")
+                self.assertEqual(step["with"]["allow-missing"], "true")
+
     def test_build_error_manual_dry_run_suppresses_mutations_and_preserves_analysis(self) -> None:
         workflow = load_workflow("maintenance-build-issues.yml")
         triggers = workflow.get(True, workflow.get("on"))

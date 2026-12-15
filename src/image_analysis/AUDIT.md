@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-15
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -12,11 +12,11 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: current | source reviewed: 2026-12-01; requested gates attempted without available artifacts -->
+<!-- Status: current | source reviewed: 2026-12-15; requested gates attempted without available artifacts -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 
-## Audit Summary (2026-10-31)
+## Audit Summary (2026-12-15)
 
 **Status:** Source review | plugin-backed implementation | release validation outstanding
 
@@ -27,7 +27,7 @@ Exact model backend not verifiable from final document text alone.
 | **Test source files found** | 7 across `tests/image_analysis/`, `tests/integration/`, `tests/legacy/image/`, and `tests/`; source presence is not execution evidence |
 | **Benchmark source files found** | 3; all exercise mock/synthetic plugins, not the Tesseract or YOLOv8 implementation |
 | **Validation performed for this audit** | Static source and documentation review only |
-| **Open findings** | Root-build integration for the plugin targets, real-runtime/input-decoding coverage, and representative performance evidence remain unverified |
+| **Open findings** | Dependency-enabled runtime/input-decoding coverage, a production caller, and representative performance evidence remain unverified |
 
 ## Scope
 
@@ -95,8 +95,9 @@ defaults that option to `OFF`. None is real-backend performance evidence.
 
 ## Generated Doxygen Inventory
 
-The generated 2026-09-20 `DOXYGEN.md` snapshot was archived because it points
-to a stale machine-local XML/warnings directory. Regenerate module Doxygen from
+The generated 2026-09-20 `DOXYGEN.md` snapshot is retained as
+[`IMAGE_ANALYSIS_DOXYGEN_2026-09-20.md`](../../docs/ARCHIVED/image-analysis/IMAGE_ANALYSIS_DOXYGEN_2026-09-20.md)
+because its machine-local XML/warnings paths are stale. Regenerate module Doxygen from
 the configured workflow or with `scripts/generate_module_doxygen_xml.py` before
 claiming direct symbol coverage; do not restore the historical generated file
 as active module evidence.
@@ -116,4 +117,7 @@ as active module evidence.
 - Benchmark sources: `benchmarks/image_analysis/`
 - Registration sources: root `CMakeLists.txt`, `cmake/CMakeLists.txt`, `tests/CMakeLists.txt`, `tests/integration/CMakeLists.txt`, and `benchmarks/CMakeLists.txt`
 
-No test or benchmark result is asserted by this audit.
+No test or benchmark result is asserted by this audit. On 2026-12-15 the
+requested CTest command found no configured tests and the direct-Doxygen gate
+found no `image_analysis` XML artifact; the documentation metadata suite
+passed 13/13.
