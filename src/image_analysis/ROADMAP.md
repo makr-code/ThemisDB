@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-15
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: plugin-backed implementation | source review: 2026-12-01; requested focused validation attempted, evidence unavailable -->
+<!-- Status: plugin-backed implementation | source review: 2026-12-15; requested focused validation attempted, evidence unavailable -->
 <!-- Links: README.md · ARCHITECTURE.md · FUTURE_ENHANCEMENTS.md · CMakeLists.txt -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 <!-- Canonical sources: include/plugins/{image_analysis_interface.h,tesseract_ocr_plugin.h,yolov8_onnx_plugin.h,image_analysis_manager.h}; src/image_analysis/{tesseract_ocr_plugin.cpp,yolov8_onnx_plugin.cpp,CMakeLists.txt}; tests/image_analysis/{CMakeLists.txt,test_image_analysis_phase1_focused.cpp} -->
@@ -260,7 +260,7 @@ registered under benchmark module `image_analysis` are
 - [x] Align module README/architecture and roadmap to the actual plugin builds, optional dependencies, and evidence scope
 - [ ] Run the final module acceptance gate once the benchmark and fallback evidence is captured in the current build environment
 
-### Validation evidence (2026-12-01)
+### Validation evidence (2026-12-15)
 
 - `ctest --preset windows-release -R 'image_analysis' --output-on-failure`
   completed with "No tests were found" because this checkout has no configured
@@ -268,10 +268,10 @@ registered under benchmark module `image_analysis` are
 - `python scripts/check_module_direct_doxygen.py --module image_analysis`
   could not run because `build/module-doxygen` has no `image_analysis` XML
   artifact. CI-generated Doxygen evidence remains required.
-- A Linux fallback configure with the diagnostic
-  `community-release-allow-missing-rocksdb` preset and tests enabled stopped
-  at the critical dependency check because `fmt` is unavailable. It therefore
-  did not produce an alternate configured CTest directory.
+- `python tests/test_doc_metadata_gate.py` completed successfully with all
+  13 documentation metadata tests passing.
+- No matching CTest or Doxygen artifact exists in this checkout, so the
+  source/test/benchmark registration inventory remains static evidence only.
 
 ## Production Readiness Checklist
 
