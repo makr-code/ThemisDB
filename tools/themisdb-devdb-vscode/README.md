@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-27"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-15"
 Status: "preview"
 AI_Used: true
 AI_Models: "unknown"
@@ -123,8 +123,24 @@ Palette. It is also available from **Open Security and Capabilities**.
    With the optional model it additionally sends one fixed, non-sensitive
    eight-token inference request, with a 120-second request timeout.
    A failed start/check stops that window's process and retains installed
-   files/data for diagnosis. Only after successful checks can you apply the
-   new URL. MCP is not enabled and no issue/PR/chat corpus is imported.
+   files/data for diagnosis. MCP compatibility must also succeed before the
+   setup is recorded as healthy or the new URL can be applied. MCP is not
+   enabled and no issue/PR/chat corpus is imported.
+
+The setup state is persisted in explicit, independently recorded phases:
+`NOT_INSTALLED`, `REVIEWED`, `INSTALLED`, `HEALTHY`, and `MCP_ENABLED`.
+A setup cannot skip a phase. The manifest records the reviewed origin and
+available package, release, source, package digest, executable/configuration
+digests, plus the exact healthy server and DevDB MCP compatibility evidence.
+MCP enablement is accepted only for the recorded healthy origin while the live
+compatibility manifest still matches. Disabling or changing the origin returns
+the manifest to `HEALTHY` only when the persisted origin still matches;
+otherwise it fails closed to `NOT_INSTALLED`.
+
+Use **Show Sanitized Setup State** or the matching button in **Open Security
+and Capabilities** to write the allowlisted state manifest to the extension
+output channel. The manifest intentionally omits bearer tokens, secret storage,
+and credentials.
 
 ### Installation, model and lifecycle boundaries
 
@@ -706,6 +722,18 @@ was not fully isolated and should not be repeated until their automatic startup
 can be suppressed. This verifies the VS Code MCP client test only—not a
 natural-language Copilot-session tool call, real DevDB access, or Docker
 end-to-end behavior.
+
+On 2026-12-15, the host scenario was updated for the persisted setup-state gate
+and was rerun with isolated user data and an isolated extension/workspace.
+The host recorded real provider registration, setup health, the compatibility
+manifest, `MCP_ENABLED`, and the enable-MCP command. When VS Code entered the
+real MCP discovery/start boundary, the test window terminated its extension
+host before tool discovery; isolated reruns with trust disabled in either the
+launch arguments or user settings did not execute the remaining test body.
+The process exit code alone is therefore not accepted as host evidence.
+Provider registration and stdio MCP behavior are covered by automated tests,
+but a clean-host tool invocation and natural-language Copilot tool selection
+remain release gates.
 
 For the installed VS Code 1.148.0 build inspected on 2026-11-30,
 `--disable-extensions` disables user extensions, not built-in extensions.

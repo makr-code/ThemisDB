@@ -7,6 +7,10 @@ import { createInterface } from "node:readline";
 import { once } from "node:events";
 import { test } from "node:test";
 import { mcpOrigin } from "../mcpSecurity";
+import {
+  DEVDB_MCP_ADAPTER_VERSION,
+  DEVDB_MCP_CONTRACT_VERSION
+} from "../mcpCompatibility";
 
 test("MCP rejects hostnames and non-loopback origins", () => {
   assert.throws(() => mcpOrigin("http://localhost:28091"), /numeric loopback/);
@@ -21,7 +25,8 @@ test("live pilot MCP traces stored issue and PR snapshots", {
 }, async () => {
   const child = spawn(process.execPath, [
     resolve(__dirname, "../mcpServer.js"),
-    process.env.THEMIS_DEVDB_LIVE_URL ?? "http://127.0.0.1:28091", "15000"
+    process.env.THEMIS_DEVDB_LIVE_URL ?? "http://127.0.0.1:28091", "15000",
+    String(DEVDB_MCP_CONTRACT_VERSION), DEVDB_MCP_ADAPTER_VERSION
   ], {
     env: {
       ...process.env, THEMIS_DEVDB_BEARER_TOKEN: "", NODE_OPTIONS: "", NODE_PATH: "",
@@ -106,6 +111,14 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
           results: [{ pk: "42", score: 1.25 }]
         }));
       });
+    } else if (request.url === "/api/capabilities") {
+      response.end(JSON.stringify({
+        devdb_mcp: {
+          contract_version: 1, read_tools_version: 1,
+          provider_name: "ThemisDB DevDB", database_schema_version: 1,
+          embedding_generation: "not-used-for-read-only-snapshot-tools"
+        }
+      }));
     } else if (request.url === "/entities/prs:42") {
       response.end(JSON.stringify({ blob: JSON.stringify({
         id: "pr:42", number: 42, title: "PR", url: "https://github.com/makr-code/ThemisDB/pull/42",
@@ -161,7 +174,10 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
   http.listen(0, "127.0.0.1");
   await once(http, "listening");
   const port = (http.address() as AddressInfo).port;
-  const child = spawn(process.execPath, [resolve(__dirname, "../mcpServer.js"), `http://127.0.0.1:${port}`, "2000"], {
+  const child = spawn(process.execPath, [
+    resolve(__dirname, "../mcpServer.js"), `http://127.0.0.1:${port}`, "2000",
+    String(DEVDB_MCP_CONTRACT_VERSION), DEVDB_MCP_ADAPTER_VERSION
+  ], {
     env: { ...process.env, THEMIS_DEVDB_BEARER_TOKEN: "must-not-be-used" },
     stdio: ["pipe", "pipe", "pipe"]
   });
@@ -277,7 +293,10 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
         name: "themis_analyze_pr_path_scope", arguments: args
       })).result.isError, true);
     }
-    assert.equal(requests.length, 0);
+    assert.deepEqual(
+      requests.map((request) => request.path).sort(),
+      ["/api/capabilities", "/health", "/version"]
+    );
     assert.equal((await request(6, "tools/call", { name: "themis_health", arguments: {} })).result.isError, false);
     const trace = await request(7, "tools/call", { name: "themis_trace_pr", arguments: { number: 42 } });
     assert.equal(trace.result.isError, false);
@@ -377,7 +396,9 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
       "/entities/issues:11",
       "/entities/prs:43", "/entities/prs:42", "/entities/prs:44",
       "/entities/issues:7", "/search/fulltext", "/entities/issues:7", "/entities/prs:42",
-      "/entities/prs:42", "/entities/issues:10", "/health", "/version",
+      "/entities/prs:42", "/entities/issues:10", "/health", "/health",
+      "/version", "/version",
+      "/api/capabilities",
       "/query/aql", "/query/aql", "/query/aql"
     ].sort());
     assert.equal(requests.every((r) => (r.method === "GET" ||
@@ -393,7 +414,10 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
 
 test("server refuses invalid origins before processing MCP input", async () => {
   for (const origin of ["http://localhost:1234", "http://private-user:private-token@example.test"]) {
-    const child = spawn(process.execPath, [resolve(__dirname, "../mcpServer.js"), origin, "2000"], {
+    const child = spawn(process.execPath, [
+      resolve(__dirname, "../mcpServer.js"), origin, "2000",
+      String(DEVDB_MCP_CONTRACT_VERSION), DEVDB_MCP_ADAPTER_VERSION
+    ], {
       stdio: ["pipe", "pipe", "pipe"]
     });
     let stdout = "";
@@ -410,7 +434,8 @@ test("server refuses invalid origins before processing MCP input", async () => {
 
 test("oversized stdio input fails with a fixed, non-data-bearing stderr message", async () => {
   const child = spawn(process.execPath, [
-    resolve(__dirname, "../mcpServer.js"), "http://127.0.0.1:28091", "2000"
+    resolve(__dirname, "../mcpServer.js"), "http://127.0.0.1:28091", "2000",
+    String(DEVDB_MCP_CONTRACT_VERSION), DEVDB_MCP_ADAPTER_VERSION
   ], { stdio: ["pipe", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";

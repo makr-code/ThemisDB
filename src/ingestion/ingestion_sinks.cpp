@@ -796,6 +796,7 @@ Result<void> VectorIndexSinkAdapter::writeVectors(
             return tl::make_unexpected(
                 Error(errors::ErrorCode::ERR_INDEX_CREATION_FAILED, status.message));
         }
+        last_written_records_[record.chunk_id] = record;
 
         const auto source_status = source_index_->put("ingestion_sources", source);
         if (!source_status.ok) {
@@ -804,7 +805,6 @@ Result<void> VectorIndexSinkAdapter::writeVectors(
                       "vector persisted but failed to persist ingestion source '" + record.chunk_id +
                       "': " + source_status.message));
         }
-        last_written_records_[record.chunk_id] = record;
     }
     return {};
 }

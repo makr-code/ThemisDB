@@ -181,11 +181,47 @@ TEST(GrpcApiServerTest, TlsEnabledWithMissingCertFailsToStart) {
     cfg.tls_cert_path = "/nonexistent/cert.pem";
     cfg.tls_key_path  = "/nonexistent/key.pem";
 
-    ASSERT_TRUE(srv.initialize(cfg));
-
-    // start() fails closed and reports the credential error via a false return.
-    EXPECT_FALSE(srv.start());
+    EXPECT_FALSE(srv.initialize(cfg));
     EXPECT_FALSE(srv.isRunning());
+}
+
+TEST(GrpcApiServerTest, MtlsCredentialsMustBeExplicitAndReadable) {
+    GrpcServerConfig cfg = makeInsecureConfig();
+    cfg.tls_enabled = true;
+    cfg.tls_cert_path = __FILE__;
+    cfg.tls_key_path = __FILE__;
+    cfg.require_client_cert = true;
+
+    {
+        GrpcApiServer srv;
+        EXPECT_FALSE(srv.initialize(cfg));
+    }
+
+    cfg.tls_ca_cert_path = "/nonexistent/ca.pem";
+    {
+        GrpcApiServer srv;
+        EXPECT_FALSE(srv.initialize(cfg));
+    }
+
+    cfg.tls_ca_cert_path = __FILE__;
+    cfg.tls_key_path = "/nonexistent/key.pem";
+    {
+        GrpcApiServer srv;
+        EXPECT_FALSE(srv.initialize(cfg));
+    }
+
+    cfg.tls_key_path = __FILE__;
+    cfg.tls_cert_path = "/nonexistent/cert.pem";
+    {
+        GrpcApiServer srv;
+        EXPECT_FALSE(srv.initialize(cfg));
+    }
+
+    cfg.tls_cert_path = __FILE__;
+    {
+        GrpcApiServer srv;
+        EXPECT_TRUE(srv.initialize(cfg));
+    }
 }
 
 // ============================================================================

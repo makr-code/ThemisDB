@@ -667,6 +667,60 @@ TEST_F(ConfigSchemaValidatorTest, MainConfigJsonPassesOfficialSchema) {
                               << result.formatErrors();
 }
 
+TEST_F(ConfigSchemaValidatorTest, ScopedVectorContractPassesOfficialSchema) {
+    std::ifstream schema_file("config/schema/themisdb.config.schema.json");
+    if (!schema_file.is_open()) {
+        GTEST_SKIP() << "official config schema not available";
+    }
+    const auto schema = nlohmann::json::parse(schema_file);
+    const auto config = R"({
+        "vector_index": {
+            "dimension": 3,
+            "metric": "COSINE",
+            "scoped_collections": [{
+                "collection": "docs",
+                "logical_index_name": "docs-vectors",
+                "embedding_model_id": "model",
+                "embedding_model_hash": "model-hash",
+                "embedding_dim": 3,
+                "chunking_profile_id": "chunks",
+                "chunking_profile_hash": "chunks-hash",
+                "index_schema_version": "2.0",
+                "ann_backend": "brute-force"
+            }]
+        }
+    })";
+    const auto result =
+        ConfigSchemaValidator::validateFromString(config, false, schema);
+    EXPECT_TRUE(result.valid) << result.formatErrors();
+}
+
+TEST_F(ConfigSchemaValidatorTest, ScopedVectorContractRequiresEveryField) {
+    std::ifstream schema_file("config/schema/themisdb.config.schema.json");
+    if (!schema_file.is_open()) {
+        GTEST_SKIP() << "official config schema not available";
+    }
+    const auto schema = nlohmann::json::parse(schema_file);
+    const auto config = R"({
+        "vector_index": {
+            "dimension": 3,
+            "scoped_collections": [{
+                "collection": "docs",
+                "logical_index_name": "docs-vectors",
+                "embedding_model_id": "model",
+                "embedding_dim": 3,
+                "chunking_profile_id": "chunks",
+                "chunking_profile_hash": "chunks-hash",
+                "index_schema_version": "2.0",
+                "ann_backend": "brute-force"
+            }]
+        }
+    })";
+    const auto result =
+        ConfigSchemaValidator::validateFromString(config, false, schema);
+    EXPECT_FALSE(result.valid);
+}
+
 // ═══════════════════════════════════════════════════════════
 // validate – allOf
 // ═══════════════════════════════════════════════════════════

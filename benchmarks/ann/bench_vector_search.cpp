@@ -12,6 +12,7 @@
 #include <cmath>
 
 #include "../benchmark_cleanup.h"
+#include "index/detail/vector_ownership_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/vector_index.h"
@@ -154,6 +155,108 @@ struct SearchEnv {
 };
 
 } // namespace
+
+static void BM_ScopedHnswSearchTailLatency(benchmark::State& state) {
+    constexpr int kDimension = 128;
+    constexpr std::size_t kIndexSize = 5'000;
+    constexpr std::size_t kK = 10;
+
+    themis::bench::ScopedBenchmarkDirectory directory(
+        std::filesystem::temp_directory_path(),
+        "themis_bench_scoped_hnsw");
+    RocksDBWrapper::Config config;
+    config.db_path = directory.path().string();
+    config.memtable_size_mb = 128;
+    config.block_cache_size_mb = 256;
+    config.compression_default = "lz4";
+    config.compression_bottommost = "zstd";
+
+    auto db = std::make_shared<RocksDBWrapper>(config);
+    if (!db->open()) {
+        state.SkipWithError("RocksDB open failed");
+        return;
+    }
+    themis::VectorGenerationContract contract;
+    contract.embedding_model_id = "benchmark-scoped-hnsw";
+    contract.embedding_model_hash = "benchmark-scoped-hnsw-v1";
+    contract.embedding_dim = kDimension;
+    contract.chunking_profile_id = "benchmark-fixed-chunks";
+    contract.chunking_profile_hash = "benchmark-fixed-chunks-v1";
+    contract.index_schema_version = "2.0";
+    contract.ann_backend = "hnsw";
+
+    auto index = std::make_shared<VectorIndexManager>(*db);
+    const themis::VectorNamespaceIdentity scope{"benchmark-tenant", "benchmark_docs"};
+    const auto initialized = index->initScoped(
+        scope, "benchmark_hnsw", kDimension,
+        VectorIndexManager::Metric::COSINE, 16, 200, 64, "", contract);
+    if (!initialized.ok) {
+        state.SkipWithError(initialized.message.c_str());
+        return;
+    }
+
+    std::mt19937 rng(20261214);
+    std::vector<std::vector<float>> queries;
+    queries.reserve(kIndexSize / 100);
+    for (std::size_t i = 0; i < kIndexSize; ++i) {
+        auto vector = VecUtil::randomVec(kDimension, rng);
+        if (i % 100 == 0) {
+            queries.push_back(vector);
+        }
+        BaseEntity entity("scoped_" + std::to_string(i));
+        entity.setField("embedding", themis::Value{vector});
+        const themis::index::detail::VectorOwnership ownership{
+            themis::index::detail::VectorOwnership::kCurrentSchemaVersion,
+            scope.tenant_id, scope.collection, entity.getPrimaryKey()};
+        const auto encoded =
+            themis::index::detail::encodeVectorOwnership(ownership);
+        if (!encoded) {
+            state.SkipWithError("TVOWN encoding failed");
+            return;
+        }
+        entity.setField("vector_ownership", *encoded);
+        const auto added = index->addEntity(entity);
+        if (!added.ok) {
+            state.SkipWithError(added.message.c_str());
+            return;
+        }
+    }
+
+    std::vector<double> latency_us;
+    latency_us.reserve(static_cast<std::size_t>(state.max_iterations));
+    std::size_t query_index = 0;
+    for (auto _ : state) {
+        const auto started = std::chrono::steady_clock::now();
+        const auto [status, results] =
+            index->searchKnn(queries[query_index++ % queries.size()], kK);
+        const auto finished = std::chrono::steady_clock::now();
+        if (!status.ok) {
+            state.SkipWithError(status.message.c_str());
+            return;
+        }
+        benchmark::DoNotOptimize(results);
+        latency_us.push_back(
+            std::chrono::duration<double, std::micro>(finished - started)
+                .count());
+    }
+
+    std::sort(latency_us.begin(), latency_us.end());
+    const auto percentile = [&](double quantile) {
+        if (latency_us.empty()) {
+            return 0.0;
+        }
+        const auto index =
+            std::min(latency_us.size() - 1,
+                     static_cast<std::size_t>(latency_us.size() * quantile));
+        return latency_us[index];
+    };
+    state.counters["vectors"] = static_cast<double>(kIndexSize);
+    state.counters["dimension"] = static_cast<double>(kDimension);
+    state.counters["k"] = static_cast<double>(kK);
+    state.counters["p50_us"] = percentile(0.50);
+    state.counters["p95_us"] = percentile(0.95);
+    state.counters["p99_us"] = percentile(0.99);
+}
 
 // ---------------------------------------------------------------------------
 // Search benchmark: sweep efSearch; k aus Args
@@ -364,6 +467,11 @@ BENCHMARK(BM_VectorInsert_Batch100)
     ->Args({128}) // dim=128
     ->Unit(benchmark::kMillisecond)
     ->UseRealTime();
+
+BENCHMARK(BM_ScopedHnswSearchTailLatency)
+    ->Unit(benchmark::kMicrosecond)
+    ->UseRealTime()
+    ->MinTime(0.5);
 
 BENCHMARK(BM_L2Distance_1000_512)->Unit(benchmark::kMillisecond)->UseRealTime();
 BENCHMARK(BM_CosineDistance_1000_512)->Unit(benchmark::kMillisecond)->UseRealTime();

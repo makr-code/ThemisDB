@@ -174,6 +174,25 @@ ReindexDecision ReindexDecisionEngine::decide_reindex(
     return {true, "embedding_model_change", 3600.0, true};
   }
 
+  if (!old_metadata.embedding_hash.empty() &&
+      !new_metadata.embedding_hash.empty() &&
+      old_metadata.embedding_hash != new_metadata.embedding_hash) {
+    spdlog::info("[ReindexDecisionEngine] Embedding artifact hash change detected");
+    return {true, "embedding_model_hash_change", 3600.0, true};
+  }
+
+  if (!old_metadata.embedding_provider.empty() &&
+      !new_metadata.embedding_provider.empty() &&
+      old_metadata.embedding_provider != new_metadata.embedding_provider) {
+    spdlog::info("[ReindexDecisionEngine] Embedding provider change detected");
+    return {true, "embedding_provider_change", 3600.0, true};
+  }
+
+  if (old_metadata.embedding_normalized != new_metadata.embedding_normalized) {
+    spdlog::info("[ReindexDecisionEngine] Embedding normalization change detected");
+    return {true, "embedding_normalization_change", 3600.0, true};
+  }
+
   // Trigger 2: Embedding dimensionality change
   // Example: 384 -> 1024
   if (old_metadata.embedding_dim != new_metadata.embedding_dim) {
@@ -192,6 +211,18 @@ ReindexDecision ReindexDecisionEngine::decide_reindex(
     return {true, "chunking_profile_change", 1800.0, true};
   }
 
+  if (old_chunking.chunk_size_bytes != new_chunking.chunk_size_bytes ||
+      old_chunking.chunk_overlap_bytes != new_chunking.chunk_overlap_bytes ||
+      old_chunking.chunking_strategy != new_chunking.chunking_strategy ||
+      old_chunking.preserve_sentence_boundaries !=
+          new_chunking.preserve_sentence_boundaries ||
+      old_chunking.min_chunk_size != new_chunking.min_chunk_size ||
+      old_chunking.max_chunk_size != new_chunking.max_chunk_size ||
+      old_chunking.version != new_chunking.version) {
+    spdlog::info("[ReindexDecisionEngine] Chunking profile parameters changed");
+    return {true, "chunking_profile_parameters_change", 1800.0, true};
+  }
+
   // Trigger 4: Index schema major version change
   // Example: 1.x -> 2.0
   int old_major = old_schema.major_version();
@@ -201,6 +232,18 @@ ReindexDecision ReindexDecisionEngine::decide_reindex(
         "[ReindexDecisionEngine] Index schema major version change detected: {}.x -> {}.x",
         old_major, new_major);
     return {true, "index_schema_major_change", 7200.0, true};
+  }
+
+  if (old_schema.index_type != new_schema.index_type ||
+      old_schema.bm25_k1 != new_schema.bm25_k1 ||
+      old_schema.bm25_b != new_schema.bm25_b ||
+      old_schema.bm25_delta != new_schema.bm25_delta ||
+      old_schema.hnsw_m != new_schema.hnsw_m ||
+      old_schema.hnsw_ef_construction != new_schema.hnsw_ef_construction ||
+      old_schema.hnsw_metric != new_schema.hnsw_metric ||
+      old_schema.rrf_fusion_k != new_schema.rrf_fusion_k) {
+    spdlog::info("[ReindexDecisionEngine] Index schema parameters changed");
+    return {true, "index_schema_parameters_change", 7200.0, true};
   }
 
   // No reindex needed
@@ -214,6 +257,12 @@ ReindexDecision ReindexDecisionEngine::decide_reindex_embedding_only(
   
   if (old_metadata.embedding_model_id != new_metadata.embedding_model_id) {
     return {true, "embedding_model_change", 3600.0, true};
+  }
+
+  if (!old_metadata.embedding_hash.empty() &&
+      !new_metadata.embedding_hash.empty() &&
+      old_metadata.embedding_hash != new_metadata.embedding_hash) {
+    return {true, "embedding_model_hash_change", 3600.0, true};
   }
 
   if (old_metadata.embedding_dim != new_metadata.embedding_dim) {
@@ -231,6 +280,13 @@ ReindexDecision ReindexDecisionEngine::decide_reindex_chunking_only(
     return {true, "chunking_profile_change", 1800.0, true};
   }
 
+  if (old_chunking.chunk_size_bytes != new_chunking.chunk_size_bytes ||
+      old_chunking.chunk_overlap_bytes != new_chunking.chunk_overlap_bytes ||
+      old_chunking.chunking_strategy != new_chunking.chunking_strategy ||
+      old_chunking.version != new_chunking.version) {
+    return {true, "chunking_profile_parameters_change", 1800.0, true};
+  }
+
   return {false, "no_reindex_needed", 0.0, true};
 }
 
@@ -242,6 +298,12 @@ ReindexDecision ReindexDecisionEngine::decide_reindex_schema_only(
   int new_major = new_schema.major_version();
   if (old_major != new_major) {
     return {true, "index_schema_major_change", 7200.0, true};
+  }
+
+  if (old_schema.index_type != new_schema.index_type ||
+      old_schema.hnsw_m != new_schema.hnsw_m ||
+      old_schema.hnsw_metric != new_schema.hnsw_metric) {
+    return {true, "index_schema_parameters_change", 7200.0, true};
   }
 
   return {false, "no_reindex_needed", 0.0, true};

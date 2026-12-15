@@ -48,22 +48,32 @@ Status: Active
   Its AQL RPCs currently accept only one static collection scan.
 - `ExecuteAQL` and `StreamAQL` have authorized listener tests; the additive
   process test also exercises collection-bound `FullTextSearch` and
-  sparse-only `HybridSearch`. The focused service and process CTests pass 2/2
-  in the Windows Debug isolated tree. Denied collection requests are covered
-  before query-provider execution.
+  sparse-only, dense-only, and combined `HybridSearch`. Denied collection
+  requests are covered before query-provider execution.
 - Sparse-only `HybridSearch` requires a wired AQL engine. Without one it
   returns `UNIMPLEMENTED`, even when a vector provider is present.
-- Keep `VectorSearch`, `FilteredVectorSearch`, and dense `HybridSearch`
-  fail-closed. The unscoped vector manager used by the current RPC path keys by
-  configured index name plus caller PK; ingestion does not infer trusted
-  collection identity from `chunk_id`. A separate manager-bound C++ API,
+- `VectorSearch` now resolves only the exact authorized tenant/collection
+  through the host-owned scoped registry; it never accepts a client index name
+  and has no global fallback. Provider failures are `UNAVAILABLE` with no hits.
+  `FilteredVectorSearch` uses that same exact resolver and passes a validated
+  narrow comparator evaluator into manager-local evaluator-aware search. Its
+  proto subset is conjunctive exact top-level `eq`/`ne`/ordered/`in` filtering;
+  malformed and unsupported filters fail before provider resolution. Dense
+  `HybridSearch` is implemented only for the same exact scoped reader plus
+  optional exact-collection AQL. It performs deterministic key deduplication
+  and rank fusion, supports dense-only and sparse-only requests, and fails
+  closed on provider/AQL errors or malformed AQL result rows. Dense requests
+  reject `fetch_docs=true`; multi-collection access and ANN production
+  benchmark gates remain outside this bounded RPC slice.
+  The manager-bound C++ API,
   `VectorIndexManager::initScoped()`, now uses length-prefixed `v2:vec:` keys,
   strict matching TVOWN v1, and manager-local cache/candidate generation. Its
   startup and rebuild validate one exact-prefix RocksDB snapshot before
   publication. It accepts plaintext `embedding` only and rejects encrypted,
   SQ8, and lossless-compression representation fields. It does not fence raw
   writers or other managers, provide migration/generation/backup guarantees,
-  or enable gRPC; RPCs still do not resolve or use a scoped manager.
+  or replace gRPC scope authorization. The gRPC resolver reuses the same exact
+  configured managers already owned by the host.
   The normal vector ingestion sink now requires explicit typed tenant and target-
   collection context and stores TVOWN v1 in the same vector entity using its
   actual logical PK. Never post-filter global ANN candidates or infer ownership
@@ -549,7 +559,7 @@ Status: Active
 
 ## include/agent_skills/skill_registry.h
 - Kategorie: modules_and_api
-- Hash: `3b747068fb6b3f1a`
+- Hash: `28a105c401ea55f0`
 - Titel: (binary or unreadable)
 
 ## include/ai/ai_plugin_generator.h

@@ -30,6 +30,9 @@ export interface Installation {
   executableSha256: string;
   config: string;
   configSha256: string;
+  packageName: string;
+  packageSource: string;
+  packageSha256: string;
   model: boolean;
   tag: string;
   port: number;
@@ -178,7 +181,8 @@ export async function installBackend(
     await fs.writeFile(config, JSON.stringify(backendConfig(directory, port, model), null, 2), { flag: "wx", mode: 0o600 });
     const installation: Installation = {
       directory, executable, config, model, tag: release.tag, port,
-      executableSha256: await hashFile(executable, signal), configSha256: await hashFile(config, signal)
+      executableSha256: await hashFile(executable, signal), configSha256: await hashFile(config, signal),
+      packageName: asset.name, packageSource: asset.source, packageSha256: asset.sha256
     };
     await fs.writeFile(join(directory, "receipt.json"), JSON.stringify({
       ...installation, asset: asset.name, source: asset.source, sha256: asset.sha256, modelSha256: model ? SMOKE_MODEL.sha256 : null
@@ -209,7 +213,10 @@ export async function loadInstallation(root: string, directory: string, signal: 
       typeof value.tag !== "string" || !/^v[0-9][A-Za-z0-9._-]{0,100}$/.test(value.tag) ||
       typeof value.model !== "boolean" || typeof value.port !== "number" ||
       typeof value.executableSha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.executableSha256) ||
-      typeof value.configSha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.configSha256)) throw new Error("Invalid backend receipt.");
+      typeof value.configSha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.configSha256) ||
+      typeof value.asset !== "string" || value.asset.length === 0 ||
+      typeof value.source !== "string" || value.source.length === 0 ||
+      typeof value.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.sha256)) throw new Error("Invalid backend receipt.");
   const executable = await findBackend(join(actual, "backend"), process.platform === "win32");
   if (executable !== value.executable || await fs.realpath(executable) !== executable ||
       await fs.realpath(value.config) !== value.config ||
@@ -221,7 +228,8 @@ export async function loadInstallation(root: string, directory: string, signal: 
   backendConfig(actual, value.port, value.model);
   return {
     directory: actual, executable, config: value.config, tag: value.tag, model: value.model, port: value.port,
-    executableSha256: value.executableSha256, configSha256: value.configSha256
+    executableSha256: value.executableSha256, configSha256: value.configSha256,
+    packageName: value.asset, packageSource: value.source, packageSha256: value.sha256
   };
 }
 

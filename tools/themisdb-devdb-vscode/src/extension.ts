@@ -7,10 +7,19 @@ import {
 import { LEGACY_SECRET_KEY, profileId, secretKey, userOrigin } from "./security";
 import { isAbsolute, join } from "node:path";
 import { mcpOrigin } from "./mcpSecurity";
+import {
+  DEVDB_MCP_ADAPTER_VERSION,
+  DEVDB_MCP_CONTRACT_VERSION
+} from "./mcpCompatibility";
 import { openSecurityDashboard } from "./securityDashboard";
 import { downloadModel, MAX_MODEL_BYTES, resolveDirectory, validateFilename, validateSource } from "./modelDownload";
 import { pullOllamaModel, validateOllamaModel, validateOllamaPort } from "./ollamaPull";
 import { registerSetup } from "./setupWizard";
+import {
+  evidenceFromCompatibility, invalidateSetupState, persistSetupState,
+  readSetupState, sanitizeSetupState, setupHealthyEvidenceMatches,
+  transitionSetupState, withdrawMcpState
+} from "./setupState";
 
 const OUTPUT_CHANNEL_NAME = "ThemisDB DevDB Preview";
 const MCP_WITHDRAWAL_NOTICE = "This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.";
@@ -22,7 +31,14 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(output);
   registerSetup(context, output);
   context.subscriptions.push(vscode.commands.registerCommand(
-    "themisdbDevdb.openSecurityDashboard", openSecurityDashboard
+    "themisdbDevdb.openSecurityDashboard", () => openSecurityDashboard()
+  ));
+  context.subscriptions.push(vscode.commands.registerCommand(
+    "themisdbDevdb.showSetupState", () => {
+      output.show(true);
+      output.appendLine("=== DevDB setup state manifest (sanitized) ===");
+      output.appendLine(JSON.stringify(sanitizeSetupState(readSetupState(context.globalState)), null, 2));
+    }
   ));
   context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.pullOllamaModel", async () => {
     try {
@@ -172,8 +188,30 @@ export function activate(context: vscode.ExtensionContext): void {
   const disableMcp = async () => {
     generation++;
     mcpDefinition = undefined;
-    await vscode.commands.executeCommand("setContext", "themisdbDevdb.mcpEnabled", false);
+    const state = readSetupState(context.globalState);
+    let next = state;
+    try {
+      const origin = mcpOrigin(configuredOrigin());
+      if (state.evidence.origin !== null && state.evidence.origin !== origin) {
+        next = invalidateSetupState(state);
+      } else if (state.phase === "MCP_ENABLED") {
+        next = withdrawMcpState(state);
+      }
+    } catch {
+      if (state.phase !== "NOT_INSTALLED") {
+        next = invalidateSetupState(state);
+      }
+    }
+    const contextUpdate = vscode.commands.executeCommand(
+      "setContext",
+      "themisdbDevdb.mcpEnabled",
+      false
+    );
     changed.fire();
+    if (next !== state) {
+      await persistSetupState(context.globalState, next);
+    }
+    await contextUpdate;
   };
   void vscode.commands.executeCommand("setContext", "themisdbDevdb.mcpEnabled", false);
   context.subscriptions.push(changed, vscode.lm.registerMcpServerDefinitionProvider("themisdbDevdbReadOnly", {
@@ -199,6 +237,14 @@ export function activate(context: vscode.ExtensionContext): void {
       const origin = mcpOrigin(configuredOrigin());
       const timeoutSetting = vscode.workspace.getConfiguration("themisdbDevdb").inspect<number>("requestTimeoutMs");
       const timeout = timeoutSetting?.globalValue ?? timeoutSetting?.defaultValue ?? 15_000;
+      const setupState = readSetupState(context.globalState);
+      if ((setupState.phase !== "HEALTHY" && setupState.phase !== "MCP_ENABLED") ||
+          setupState.evidence.origin !== origin) {
+        if (setupState.evidence.origin !== null && setupState.evidence.origin !== origin) {
+          await persistSetupState(context.globalState, invalidateSetupState(setupState));
+        }
+        throw new DevDbError("DevDB MCP requires a healthy setup for the exact configured origin.");
+      }
       // Validate before publishing a definition; no stored credentials are loaded.
       new DevDbClient(origin, undefined, timeout);
       const choice = await vscode.window.showWarningMessage(
@@ -209,13 +255,26 @@ export function activate(context: vscode.ExtensionContext): void {
       if (choice !== "Enable MCP" || generation !== requestGeneration || configuredOrigin() !== origin) {
         return;
       }
+      const compatibility =
+        await new DevDbClient(origin, undefined, timeout)
+          .checkMcpCompatibility(DEVDB_MCP_CONTRACT_VERSION);
+      if (generation !== requestGeneration || configuredOrigin() !== origin) {
+        await disableMcp();
+        return;
+      }
+      const currentState = readSetupState(context.globalState);
+      if (!setupHealthyEvidenceMatches(currentState, origin, compatibility)) {
+        await persistSetupState(context.globalState, invalidateSetupState(currentState));
+        throw new DevDbError("The live DevDB compatibility manifest no longer matches the healthy setup.");
+      }
       mcpDefinition = new vscode.McpStdioServerDefinition(
         "ThemisDB DevDB Read Only", process.execPath,
-        [join(context.extensionPath, "dist", "mcpServer.js"), origin, String(timeout)],
+        [join(context.extensionPath, "dist", "mcpServer.js"), origin, String(timeout),
+          String(DEVDB_MCP_CONTRACT_VERSION), DEVDB_MCP_ADAPTER_VERSION],
         { ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "", NODE_PATH: "", NODE_USE_ENV_PROXY: "",
           THEMIS_DEVDB_BEARER_TOKEN: "", HTTP_PROXY: "", HTTPS_PROXY: "",
           http_proxy: "", https_proxy: "", ALL_PROXY: "", all_proxy: "" },
-        "0.1.0"
+        DEVDB_MCP_ADAPTER_VERSION
       );
       changed.fire();
       await Promise.resolve();
@@ -224,7 +283,21 @@ export function activate(context: vscode.ExtensionContext): void {
         await disableMcp();
         return;
       }
-      vscode.window.showInformationMessage("Read-only MCP enabled; select it in the Copilot session's MCP tools.");
+      await persistSetupState(
+        context.globalState,
+        transitionSetupState(
+          readSetupState(context.globalState),
+          "MCP_ENABLED",
+          {
+            ...readSetupState(context.globalState).evidence,
+            compatibility: evidenceFromCompatibility(compatibility)
+          }
+        )
+      );
+      vscode.window.showInformationMessage(
+        `Read-only MCP enabled (contract v${compatibility.contract_version}); ` +
+        "select it in the Copilot session's MCP tools."
+      );
     } catch (error) {
       await disableMcp();
       vscode.window.showErrorMessage(errorMessage(error));

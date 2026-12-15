@@ -6,6 +6,12 @@ import {
   platformAsset, publishedReleases, SMOKE_MODEL
 } from "./backendSetup";
 import { DevDbClient, normalizeBaseUrl } from "./devdbClient";
+import { DEVDB_MCP_CONTRACT_VERSION } from "./mcpCompatibility";
+import {
+  beginSetupReview, evidenceFromCompatibility, persistSetupState, readSetupState,
+  setupEvidence, transitionSetupState, type SetupEvidence,
+  type SetupInstallationEvidence, type SetupState
+} from "./setupState";
 
 const LAST_INSTALLATION = "themisdbDevdb.lastSetupDirectory";
 class SetupCancelled extends Error {}
@@ -63,10 +69,12 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
         if (await vscode.window.showInformationMessage(
           `Check ${normalized} without credentials?`, { modal: true, detail: "Only GET /health and GET /version are requested. No records are read, imported or written." }, "Check backend"
         ) !== "Check backend") return;
+        let state = await reviewState(context, normalized, null);
         const result = await new DevDbClient(normalized, undefined, 15_000).checkHealth();
         output.appendLine(JSON.stringify(result, null, 2));
         if (result.status !== "reachable") throw new Error("Health/version are not both reachable. Settings were not changed; check the output or configure authentication.");
-        await offerConnection(normalized, false);
+        state = await nextState(context, state, "INSTALLED");
+        await offerConnection(context, normalized, false, state);
         return;
       }
       if (!vscode.workspace.isTrusted) throw new Error("Backend installation/start requires a trusted window. You can still connect an existing backend.");
@@ -126,12 +134,29 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
         if (await vscode.window.showWarningMessage(
           "ThemisDB setup (4/4): download and install?", { modal: true, detail }, "Install separate backend"
         ) !== "Install separate backend") return;
+        await reviewState(
+          context,
+          `http://127.0.0.1:${portText}`,
+          installationEvidenceFromSelection(selected.release.tag, asset)
+        );
         installation = await progressTask("Installing isolated ThemisDB backend", (signal, report) =>
           installBackend(root, selected.release, asset, Number(portText), model.enabled, signal, report));
         output.appendLine(`Installed ${installation.tag}: ${installation.directory}`);
         await context.globalState.update(LAST_INSTALLATION, installation.directory);
       }
       const origin = `http://127.0.0.1:${installation.port}`;
+      let state = readSetupState(context.globalState);
+      if (choice.action === "resume") {
+        state = await reviewState(context, origin, installationEvidence(installation));
+      }
+      if (state.phase === "REVIEWED") {
+        state = await nextState(context, state, "INSTALLED", {
+          ...state.evidence,
+          installation: installationEvidence(installation)
+        });
+      } else {
+        throw new Error("Managed backend installation did not complete the reviewed setup phase.");
+      }
       if (await vscode.window.showWarningMessage(
         `Start ${installation.tag} on ${origin}?`,
         { modal: true, detail: `Runs downloaded native code as your user, NOT sandboxed.\nInstallation/data: ${installation.directory}\nNo credentials are forwarded. HTTP is loopback-only and unauthenticated; gRPC insecure mode is not enabled. The backend may still perform its own external I/O.\n\nThis window owns the process and stops it on normal deactivation; crashes can leave it behind. Stop Backend stops only this window's process. No automatic startup on VS Code launch.\n\n${installation.model ? "A fixed, non-sensitive 8-token test prompt will be sent to the local inference endpoint. Failure stops this process; files/data are retained." : "Checks GET /health and /version only; no model readiness is claimed."}` },
@@ -142,7 +167,7 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
       await progressTask("Starting and checking local ThemisDB", signal =>
         backend.start(verified, signal, message => output.appendLine(message)));
       try {
-        if (!await offerConnection(origin, installation.model)) {
+        if (!await offerConnection(context, origin, installation.model, state)) {
           void vscode.window.showInformationMessage(`Backend is running at ${origin}; DevDB settings are unchanged. Use Stop Backend Started by This Window when finished.`);
         }
       } catch (error) {
@@ -159,7 +184,20 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
   }));
 }
 
-async function offerConnection(origin: string, inference: boolean): Promise<boolean> {
+async function offerConnection(
+  context: vscode.ExtensionContext,
+  origin: string,
+  inference: boolean,
+  state: SetupState
+): Promise<boolean> {
+  const compatibility = await new DevDbClient(origin, undefined, 15_000)
+    .checkMcpCompatibility(DEVDB_MCP_CONTRACT_VERSION);
+  const healthy = transitionSetupState(
+    state,
+    "HEALTHY",
+    setupEvidence(state, evidenceFromCompatibility(compatibility))
+  );
+  await persistSetupState(context.globalState, healthy);
   const choice = await vscode.window.showInformationMessage(
     `${origin}: health/version reachable${inference ? "; basic text inference returned tokens" : ""}.`,
     { modal: true, detail: "This does not establish traceability API compatibility, imported data, semantic-search quality or Copilot Chat E2E. Apply this URL to user settings? MCP stays disabled unless separately enabled; existing stored credentials retain their normal per-request consent." },
@@ -169,6 +207,55 @@ async function offerConnection(origin: string, inference: boolean): Promise<bool
   await vscode.workspace.getConfiguration("themisdbDevdb").update("baseUrl", origin, vscode.ConfigurationTarget.Global);
   void vscode.window.showInformationMessage("DevDB URL saved in user settings. No data was imported and MCP was not enabled.");
   return true;
+}
+
+async function reviewState(
+  context: vscode.ExtensionContext,
+  origin: string,
+  installation: SetupInstallationEvidence | null
+): Promise<SetupState> {
+  const state = beginSetupReview(
+    readSetupState(context.globalState),
+    { origin, installation }
+  );
+  await persistSetupState(context.globalState, state);
+  return state;
+}
+
+async function nextState(
+  context: vscode.ExtensionContext,
+  state: SetupState,
+  phase: "INSTALLED",
+  evidence: SetupEvidence = state.evidence
+): Promise<SetupState> {
+  const next = transitionSetupState(state, phase, evidence);
+  await persistSetupState(context.globalState, next);
+  return next;
+}
+
+function installationEvidence(installation: Installation): SetupInstallationEvidence {
+  return {
+    package: installation.packageName,
+    release: installation.tag,
+    source: installation.packageSource,
+    sha256: installation.packageSha256,
+    executable_sha256: installation.executableSha256,
+    config_sha256: installation.configSha256
+  };
+}
+
+function installationEvidenceFromSelection(
+  release: string,
+  asset: { name: string; source: string; sha256: string }
+): SetupInstallationEvidence {
+  return {
+    package: asset.name,
+    release,
+    source: asset.source,
+    sha256: asset.sha256,
+    executable_sha256: null,
+    config_sha256: null
+  };
 }
 
 async function progressTask<T>(

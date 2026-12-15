@@ -204,6 +204,14 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/src
     )
     set(_server_test_libs ${TEST_LIBS})
+    if(WIN32 AND _stem STREQUAL "test_scoped_vector_writer_registry")
+        target_sources(${_target} PRIVATE
+            "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
+        list(REMOVE_ITEM _server_test_libs GTest::gtest_main)
+        if(TARGET GTest::gtest)
+            list(APPEND _server_test_libs GTest::gtest)
+        endif()
+    endif()
     # These tests do not use GMock; its Windows DLL can carry a separate GTest registry.
     if((_stem STREQUAL "test_api_integration"
         OR _stem STREQUAL "test_rag_collection_policy"

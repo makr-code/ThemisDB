@@ -19,7 +19,8 @@
  *  - Fail-closed guards (QW-42): all config parameters validated before initialization
  *  - Port must be in [1, 65535]; max_message_size_bytes clamped to 100 MB
  *  - Host field must be non-empty and <= 256 chars (prevents resource exhaustion)
- *  - TLS: if enabled, cert_path and key_path must be non-empty
+ *  - TLS: cert and key paths must be non-empty and readable
+ *  - mTLS: a readable CA path is required when client certificates are required
  *
  * ### Lifecycle
  * ```cpp

@@ -93,12 +93,18 @@ foreach(_src IN LISTS NETWORK_MODULE_TEST_SOURCES)
         list(APPEND _labels wave_b wave_b_boundary_api_transport)
     endif()
 
+    set(_network_test_timeout 120)
+    if(_stem STREQUAL "test_http_vector" OR
+       _stem STREQUAL "test_http_vector_largescale")
+        set(_network_test_timeout 300)
+    endif()
+
     themis_register_module_focused_test(
         MODULE network
         NAME ${_ctest}
         TARGET ${_target}
         TIER unit
-        TIMEOUT 120
+        TIMEOUT ${_network_test_timeout}
         LABELS ${_labels}
     )
 

@@ -225,6 +225,56 @@ TEST(ReindexDecisionEngineTest, RINDEX_08_SchemaOnlyAPI) {
   EXPECT_EQ(decision.reason, "index_schema_major_change");
 }
 
+TEST(ReindexDecisionEngineTest, ModelArtifactHashChangeTriggersReindex) {
+  ReindexDecisionEngine engine;
+  EmbeddingMetadata old_metadata;
+  old_metadata.embedding_model_id = "model-a";
+  old_metadata.embedding_dim = 384;
+  old_metadata.embedding_hash = "hash-a";
+  EmbeddingMetadata new_metadata = old_metadata;
+  new_metadata.embedding_hash = "hash-b";
+
+  const auto decision =
+      engine.decide_reindex_embedding_only(old_metadata, new_metadata);
+
+  EXPECT_TRUE(decision.reindex_required);
+  EXPECT_EQ(decision.reason, "embedding_model_hash_change");
+}
+
+TEST(ReindexDecisionEngineTest, ChunkParametersChangeTriggersReindex) {
+  ReindexDecisionEngine engine;
+  ChunkingMetadata old_chunking;
+  old_chunking.chunking_profile_id = "profile-a";
+  old_chunking.chunk_size_bytes = 256;
+  old_chunking.chunk_overlap_bytes = 32;
+  ChunkingMetadata new_chunking = old_chunking;
+  new_chunking.chunk_size_bytes = 512;
+  new_chunking.chunk_overlap_bytes = 64;
+
+  const auto decision =
+      engine.decide_reindex_chunking_only(old_chunking, new_chunking);
+
+  EXPECT_TRUE(decision.reindex_required);
+  EXPECT_EQ(decision.reason, "chunking_profile_parameters_change");
+}
+
+TEST(ReindexDecisionEngineTest, IndexBackendParametersChangeTriggersReindex) {
+  ReindexDecisionEngine engine;
+  IndexSchema old_schema;
+  old_schema.schema_version = "2.0";
+  old_schema.index_type = "hnsw";
+  old_schema.hnsw_m = 16;
+  old_schema.hnsw_metric = "cosine";
+  IndexSchema new_schema = old_schema;
+  new_schema.hnsw_m = 32;
+
+  const auto decision =
+      engine.decide_reindex_schema_only(old_schema, new_schema);
+
+  EXPECT_TRUE(decision.reindex_required);
+  EXPECT_EQ(decision.reason, "index_schema_parameters_change");
+}
+
 // ============================================================================
 // JSON Serialization Tests
 // ============================================================================

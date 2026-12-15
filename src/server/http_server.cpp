@@ -2629,12 +2629,15 @@ HttpServer::HttpServer(
     // DELETE /vector/by-filter - supports exact PK and prefix deletion
     request_validator_->registerSchema("DELETE", "/vector/by-filter", {
         {"type", "object"},
+        {"required", {"collection"}},
         {"properties", {
-            {"filter", {{"type", "object"}}},
-            {"pks", {{"type", "array"}, {"items", {{"type", "string"}}}}},
-            {"prefix", {{"type", "string"}}},
-            {"collection", {{"type", "string"}}},
-            {"logical_index_name", {{"type", "string"}}}
+            {"collection", {{"type", "string"}, {"minLength", 1}}},
+            {"logical_index_name", {{"type", "string"}, {"minLength", 1}}},
+            {"pks", {
+                {"type", "array"},
+                {"items", {{"type", "string"}}}
+            }},
+            {"prefix", {{"type", "string"}}}
         }}
     });
 
@@ -2894,6 +2897,21 @@ HttpServer::~HttpServer() {
 #endif
 }
 
+void HttpServer::setScopedVectorWriterRegistry(
+    std::shared_ptr<ScopedVectorWriterRegistry> registry) {
+    scoped_vector_writer_registry_ = std::move(registry);
+    if (vector_api_) {
+        vector_api_->setScopedVectorWriterContext(
+            scoped_vector_writer_registry_,
+            policy_engine_.get(),
+            config_.entity_tenant_id);
+    }
+}
+
+/**
+ * @brief Start.
+ * @details Calls: THEMIS_WARN(), net::ip::make_address(), open(), protocol(), set_option(), net::socket_base::reuse_address(), bind(), listen().
+ */
 void HttpServer::start() {
     if (running_) {
         THEMIS_WARN("Server already running");

@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-14 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, the LLM/RAG WikiIndexStore namespace boundary, and source-wired pinned read-only Skill-to-RAG security gates)
+**Last Updated:** 2026-12-15 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, the LLM/RAG WikiIndexStore namespace boundary, and source-wired pinned read-only Skill-to-RAG security gates)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -1452,6 +1452,41 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 - [ ] Per-Query Retrieval Guardrails (`PerQueryRetrievalGuardrails`): federated cost/pruning interface; SLO-validated benchmarks; gate: ≤5 % throughput regression vs no-guardrail baseline. (Target: Q3 2026)
 
 #### HybridSearch Production Hardening (#1323)
+- [x] gRPC bounded dense/sparse slice: exact scoped vector provider plus
+  exact-collection AQL, deterministic key/rank fusion, dense-only and
+  sparse-only paths, and fail-closed provider/result handling. (2026-12)
+- [x] Scoped vector E2E/readiness slice: strict v2 generation manifests,
+  HNSW snapshot save/reopen/restore, generation-bound backup restore,
+  bounded HTTP and gRPC Vector/Filtered/Hybrid routes, tenant-bound sparse
+  and full-text document fetch, mTLS process transport, legacy assessment
+  and staging, and fail-closed gRPC startup readiness. (2026-12-14)
+
+**Bounded assessment (2026-12-14):** the delivered vector lane is
+**functional single-node bounded slice E2E-verified; it is not product-,
+multi-node-, or cluster-production-ready**. The scoped HNSW benchmark on the
+session's Windows Release F build recorded p50 **119.8 us**, p95 **172 us**,
+and p99 **219 us** for 5,000 vectors, dimension 128, `k=10`, across three
+repetitions. This is local latency evidence, not an SLA or recall result.
+
+Session build/CTest evidence used for this assessment (full shell transcripts
+are not retained in this document):
+
+- `cmake --build F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-hnsw-isolated --config Debug` / focused targets: PASS.
+- `ctest --test-dir F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-hnsw-isolated -C Debug -R "test_vector_write_validation_IndexFocusedTests|test_vector_legacy_assessment_IndexFocusedTests|test_api_grpc_search_cancellation_api_FocusedTests|GrpcApiServerTests|grpc_main_server_query_process_e2e|grpc_main_server_startup_failure_e2e|test_ingestion_filesystem_workflow_publication_ingestion_FocusedTests|test_http_vector_network_FocusedTests|test_scoped_vector_writer_http_network_FocusedTests"`: scoped CTests reported PASS for their registered cases in this session; snapshot and backup/restore cases are inside the HNSW/vector focused suite, and TLS/mTLS file/config checks are inside the gRPC service CTests plus the process E2E.
+- Developer-Wiki verification for the resulting source/docs delta: **0 findings** in the sync's delta report.
+
+The individual release gates remain open:
+
+- [ ] authoritative live cutover, source-writer stop/fence, parity proof, and
+  rollback for legacy migration;
+- [ ] certificate-to-principal and certificate-to-tenant mapping;
+- [ ] multi-node/cluster fencing and network-production evidence;
+- [ ] recall, concurrency, representative-hardware and SLA evidence;
+- [ ] tenantless document migration;
+- [ ] HA and ANN orchestration;
+- [ ] power-loss/fsync and directory-durability evidence;
+- [ ] full multi-domain release sign-off.
+- [ ] gRPC dense `fetch_docs` and multi-collection hybrid search.
 - [ ] `SearchStats` struct: add `p50_ms`, `p95_ms`, `p99_ms`, `guardrail_deny_count`, `layer_skip_count` fields. (Target: Q3 2026)
 - [ ] Configurable metric selection via `HybridSearchConfig::distance_metric` (L2 / Cosine / IP); strict validation — reject unknown metric at construction time with `SearchError::INVALID_METRIC`. (Target: Q3 2026)
 - [ ] Activate `PerQueryRetrievalGuardrails` with SLO benchmarks; gate in bench_search_release_gates.cpp SRCP-7. (Target: Q3 2026)

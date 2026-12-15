@@ -87,13 +87,31 @@ bool GrpcApiServer::initialize(const GrpcServerConfig& config) {
         return false;  // Fail-closed: reject and return error
     }
 
-    // Guard 3: TLS path validation when TLS is enabled
+    // Guard 3: TLS credential validation when TLS or mTLS is enabled.
+    // Validate independently here rather than relying on gRPC's builder, so
+    // callers cannot observe a partially accepted public configuration.
+    if (config.require_client_cert && config.tls_ca_cert_path.empty()) {
+        THEMIS_ERROR(
+            "GrpcApiServer::initialize - client certificate requirement needs CA path");
+        return false;
+    }
     if (config.tls_enabled) {
         if (config.tls_cert_path.empty() || config.tls_key_path.empty()) {
             THEMIS_ERROR("GrpcApiServer::initialize - TLS enabled but cert/key path empty");
             return false;  // Fail-closed: reject TLS without paths
         }
-        // Optional: Add file existence check here in future hardening
+        try {
+            (void)loadFile(config.tls_cert_path);
+            (void)loadFile(config.tls_key_path);
+            if (config.require_client_cert) {
+                (void)loadFile(config.tls_ca_cert_path);
+            }
+        } catch (const std::exception& ex) {
+            THEMIS_ERROR(
+                std::string("GrpcApiServer::initialize - unreadable TLS credential: ") +
+                ex.what());
+            return false;
+        }
     }
 
     // Guard 4: Max message size reasonable bounds (prevent OOM)
@@ -346,7 +364,7 @@ std::shared_ptr<grpc::ServerCredentials> GrpcApiServer::buildCredentials() const
 
         grpc::SslServerCredentialsOptions ssl_opts;
 
-        if (config_.require_client_cert && !config_.tls_ca_cert_path.empty()) {
+        if (config_.require_client_cert) {
             ssl_opts.pem_root_certs = loadFile(config_.tls_ca_cert_path);
             ssl_opts.client_certificate_request =
                 GRPC_SSL_REQUEST_AND_REQUIRE_CLIENT_CERTIFICATE_AND_VERIFY;

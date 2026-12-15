@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -28,6 +28,21 @@ For full implementation-level changes (source files, tests, build system) see:
 ---
 
 ## [Unreleased]
+
+### Changed
+- `ThemisDBGrpcService` and `ThemisDBGrpcServiceFactory` now accept an exact
+  `ScopedVectorReaderResolver` instead of a global `IVectorIndex`.
+- gRPC `VectorSearch`, `FilteredVectorSearch`, and bounded dense/sparse
+  `HybridSearch` use exact server tenant + authorized collection resolution.
+  Hybrid fusion is deterministic rank fusion by exact key; dense hydration,
+  multi-collection search, and ANN production benchmark gates remain bounded
+  exclusions.
+
+### Migration Notes
+- Replace `withVectorIndex(index)` with
+  `withScopedVectorReaderResolver(resolver)`. A resolver must bind only
+  host-configured tenant/collection pairs; global-index fallbacks are not
+  retained because they cannot establish collection-bounded candidate isolation.
 
 ### In Progress
 - `graphql.h::Parser` supports named fragments and `@include`/`@skip`; inline fragments and other directives remain unsupported — Issue #1491

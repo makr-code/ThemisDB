@@ -57,6 +57,14 @@ export async function run(): Promise<void> {
         head_sha: sha, base_sha: sha, files_complete: true, file_count: files.length,
         changed_path_count: files.length, files
       }) }));
+    } else if (request.url === "/api/capabilities") {
+      response.end(JSON.stringify({
+        devdb_mcp: {
+          contract_version: 1, read_tools_version: 1,
+          provider_name: "ThemisDB DevDB", database_schema_version: 1,
+          embedding_generation: "not-used-for-read-only-snapshot-tools"
+        }
+      }));
     } else {
       response.end('{"marker":"host-test"}');
     }
@@ -79,6 +87,20 @@ export async function run(): Promise<void> {
       return "Enable MCP";
     }
   });
+  Object.defineProperty(window, "showQuickPick", {
+    value: async (choices: Array<{ action?: string }>) =>
+      choices.find((choice) => choice.action === "connect")
+  });
+  Object.defineProperty(window, "showInputBox", {
+    value: async () => origin
+  });
+  Object.defineProperty(window, "showInformationMessage", {
+    value: async (message: string) => {
+      if (message.startsWith("Check ")) return "Check backend";
+      if (message.startsWith(`${origin}:`)) return "Use this backend";
+      return undefined;
+    }
+  });
   const lm = Object.create(vscode.lm) as typeof vscode.lm;
   Object.defineProperty(lm, "registerMcpServerDefinitionProvider", {
     value: (id: string, actual: vscode.McpServerDefinitionProvider<vscode.McpStdioServerDefinition>) => {
@@ -89,8 +111,11 @@ export async function run(): Promise<void> {
   });
   const wrapped = { ...vscode, window, lm } as typeof vscode;
   const cancellation = new vscode.CancellationTokenSource();
+  const extensionDist = resolve(__dirname, "..").toLowerCase();
   loader._load = function (request, parent, isMain) {
-    return request === "vscode" && parent?.filename?.toLowerCase() === resolve(__dirname, "../extension.js").toLowerCase()
+    const parentPath = parent?.filename?.toLowerCase();
+    return request === "vscode" && parentPath !== undefined &&
+      parentPath.startsWith(`${extensionDist}\\`)
       ? wrapped : originalLoad.call(this, request, parent, isMain);
   };
   try {
@@ -104,18 +129,16 @@ export async function run(): Promise<void> {
     const initial = await provider.provideMcpServerDefinitions(cancellation.token);
     assert.deepEqual(initial, []);
     assert.ok((await vscode.commands.getCommands(true)).includes("themisdbDevdb.enableMcp"));
+    await vscode.commands.executeCommand("themisdbDevdb.setup");
     await vscode.commands.executeCommand("themisdbDevdb.enableMcp");
     assert.equal(approvalShown, true);
     const definitions = await provider.provideMcpServerDefinitions(cancellation.token);
     assert.equal(definitions?.length, 1);
     assert.equal(definitions[0].args[1], origin);
     assert.equal(definitions[0].env.THEMIS_DEVDB_BEARER_TOKEN, "");
-    assert.deepEqual(requests, []);
     console.log("HOST PASS: real provider registration, inactive default, opt-in and definition; confirmation simulated");
 
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    const id = "makr-code.themisdb-devdb-vscode-preview/ThemisDB DevDB Read Only";
-    await vscode.commands.executeCommand("workbench.mcp.startServer", id);
     const deadline = Date.now() + 15000;
     let tool = vscode.lm.tools.find((item) => item.name.includes("themis_health"));
     while (!tool && Date.now() < deadline) {
@@ -133,7 +156,27 @@ export async function run(): Promise<void> {
     if (!invoked) {
       throw new Error("HOST BLOCKED: VS Code MCP tool invocation did not complete within 10 seconds");
     }
-    assert.deepEqual(requests.sort(), ["GET /health", "GET /version"]);
+    assert.deepEqual(
+      requests.filter((item) =>
+        item === "GET /health" ||
+        item === "GET /version" ||
+        item === "GET /api/capabilities").sort(),
+      [
+        "GET /api/capabilities",
+        "GET /api/capabilities",
+        "GET /api/capabilities",
+        "GET /health",
+        "GET /health",
+        "GET /health",
+        "GET /health",
+        "GET /health",
+        "GET /version",
+        "GET /version",
+        "GET /version",
+        "GET /version",
+        "GET /version"
+      ]
+    );
     assert.match(JSON.stringify(invoked.result), /host-test/);
     console.log("HOST PASS: VS Code MCP client invoked health against isolated fake service");
     const issueTool = vscode.lm.tools.find((item) => item.name.includes("themis_trace_issue"));

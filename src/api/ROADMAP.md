@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,10 +55,9 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   built-in gRPC and its distinct plugin-hosted RPC counterpart. Existing
   optional or unwired adapters must remain explicitly unavailable until their
   own gates pass. For built-in gRPC, `main_server` constructs a host-owned
-  `QueryEngine` adapter and injects it into `ThemisDBGrpcService`. After a
-  configured vector index initializes successfully, it also wraps that same
-  `VectorIndexManager` in the internal `VectorIndexAdapter` and injects the
-  resulting `IVectorIndex`. `ThemisDBGrpcService` receives the HTTP server's
+  `QueryEngine` adapter and injects it into `ThemisDBGrpcService`. It injects
+  the exact configured scoped-manager registry as `ScopedVectorReaderResolver`.
+  `ThemisDBGrpcService` receives the HTTP server's
   borrowed `PolicyEngine` and configured entity tenant. All six query/search
   RPCs first preserve the verified bearer `data:read` gate, then require an
   exact read grant for verified principal, configured tenant, and collection;
@@ -67,18 +66,18 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   `FOR var IN collection RETURN var` form, rejecting nested, graph, CTE,
   mutation, dynamic and unenumerable forms before engine execution.
   `FullTextSearch` and sparse-only `HybridSearch` authorize their exact
-  collection. Vector and filtered-vector calls return `UNIMPLEMENTED` after
-  authorization but before the global vector provider, because the injected
-  `IVectorIndex` adapter remains unscoped. A separate
-  `VectorIndexManager::initScoped()` core now uses `v2:vec:` keys and
-  manager-local candidate generation, but the host does not resolve or inject
-  it for RPC requests; its raw-writer, migration, generation and
-  backup/restore gates also remain open. Dense hybrid therefore still fails
-  closed. This boundary is source-backed: the wired `VectorIndexManager` persists
-  under configured `objectName` plus caller-supplied primary key, while
-  ingestion writes `chunk_id` as that key without a trusted tenant/collection
-  owner. Index namespaces and key spelling therefore cannot establish a
-  requested collection. `src/index/detail/vector_ownership_schema.h` defines
+  collection. `VectorSearch` resolves the exact `VectorIndexManager::initScoped()`
+  binding and uses manager-local candidate generation. `FilteredVectorSearch`
+  resolves that same exact binding and passes a narrow validated JSON-context
+  comparator evaluator into manager-local evaluator-aware search; unsupported
+  forms fail before resolution and no global fallback exists. Dense `HybridSearch`
+  now supports bounded deterministic rank fusion with optional
+  exact-collection AQL; dense hydration and multi-collection search remain
+  closed. Raw-writer, migration, durability, cluster and operational gates
+  remain open for the broader vector lifecycle.
+  The legacy unscoped path can persist caller primary keys without a trusted
+  tenant/collection owner; index namespaces and key spelling therefore cannot
+  establish a requested collection. `src/index/detail/vector_ownership_schema.h` defines
   and tests a strict version-1 binary ownership value for
   `(tenant_id, collection, logical_pk)`. The normal ingestion vector sink now
   requires explicit typed operation context and stores that value in the same
@@ -94,7 +93,7 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   does not establish ownership for other connectors or external writes.
   External transactional writes still cannot publish cache/ANN state
   commit-safely. Require authoritative migration/rebuild and namespace-bounded
-  candidate generation across every writer and reader before enabling provider
+  candidate generation across every writer and reader before broadening provider
   access. Never dual-read, infer owners from keys, or post-filter global ANN
   candidates.
   Focused direct-service tests cover explicit grants/denials, zero provider
@@ -105,12 +104,18 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   ungranted collection reads. The current additive process-test extension also
   exercises authorized `StreamAQL`, `FullTextSearch`, and sparse-only
   `HybridSearch` through the listener, with exact-grant denial checks. The
-  focused service and process tests pass 2/2 in
-  `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-isolated`. The process
-  fixture prepares a real RocksDB full-text index and data, then verifies
-  listener results; it does not establish tenant-isolated storage.
-  TLS/mTLS, provider-present collection-scoped vector search, and listener
-  deadline/cancellation coverage remain open. Coordinate broader AQL execution
+  process fixture prepares real full-text and generation-contract-bound scoped
+  vector data, then verifies listener results; it does not establish
+  tenant-isolated storage.
+  The process fixture now seeds a generation-contract-bound scoped vector and
+  verifies one real gRPC hit. The full-host process CTest also generates an
+  isolated CA/server/client credential set and proves that a trusted-root-only
+  TLS client is rejected before an application RPC, while the mTLS client
+  reaches the existing bearer and exact tenant/collection authorization tests
+  with no insecure fallback. mTLS peer identity secures the transport only:
+  the certificate is not mapped to an application principal or tenant, and
+  bearer verification plus exact policy remain authoritative. Broader listener
+  deadline/cancellation coverage remains open. Coordinate broader AQL execution
   authorization with [server roadmap](../server/ROADMAP.md#in-progress);
   this gRPC narrow parser does not close QueryEngine's general authorization
   contract.
@@ -244,32 +249,44 @@ Production API adapter surfaces exist for GraphQL, gRPC, WebSocket, tracing midd
   from a failed storage read or corrupt serialized entity. Preserve NotFound
   behavior where applicable; on storage or deserialization failure, return
   non-OK `INTERNAL`, `success=false`, and no partial hits. The built-in
-  `VectorSearch`, `FilteredVectorSearch`, and dense `HybridSearch` currently
-  return `UNIMPLEMENTED` before index or document access because the wired
-  provider does not use the manager-bound scoped index core, and that core does
-  not yet cover the full host and persistence lifecycle. Tests that assert
-  these RPCs do not touch global index/storage do not verify document-resolution
-  error semantics.
-  Sparse-only `HybridSearch` remains available, but its `fetch_docs` success,
-  missing-document, closed-storage, and corrupt-entity cases still need
-  focused coverage. Resume the vector/filtered-vector document-resolution
-  cases only after a safe collection-scoped candidate path is implemented.
-  This is separate from owner-agreement keyspace reconciliation; do not change
-  document identity or fallback behavior here.
+  `VectorSearch` now resolves the exact manager-bound scoped provider and
+  rejects `fetch_docs=true`, so document resolution is not entered.
+  `FilteredVectorSearch` now supports the bounded proto comparator subset
+  through exact scoped provider evaluation. Dense `HybridSearch` now performs
+  bounded deterministic rank fusion from the exact provider and optional
+  exact-collection AQL. Dense hydration and multi-collection search remain
+  unsupported, and the scoped ANN production/benchmark gate is still open.
+  Provider errors are explicit and return `UNAVAILABLE` with no hits. Tests
+  must continue to verify exact scope isolation, denial before resolution and
+  no global fallback.
+  Sparse-only `HybridSearch` and `FullTextSearch` now tenant-bind document
+  attachments: AQL keys are resolved through storage, stored direct JSON or
+  BaseEntity data must carry the exact configured `tenant_id`, and no AQL body
+  is attached directly. Sparse missing documents are omitted; tenant mismatch
+  is `FAILED_PRECONDITION`, storage/deserialization failure is `INTERNAL`, and
+  failures clear partial hits. Dense/vector/filtered-vector hydration remains
+  unsupported. Focused real-RocksDB tests cover direct and BaseEntity records,
+  valid/missing/mismatched tenants, and all-hit clearing. A migration remains
+  required for pre-existing tenantless records; no legacy tenantless fallback
+  is permitted. This is separate from owner-agreement keyspace reconciliation;
+  do not change document identity or fallback behavior here.
 - [~] **P0: Bind built-in gRPC document calls to verified application identity**
   (Target: v2.5.0). Document CRUD and batch now verify bearer static-token/JWT
   identity with injected `AuthMiddleware`, enforce `data:read`/`data:write`,
   reject duplicate credentials, and bind explicit transactions to the verified
   tenant. Missing middleware fails closed. Client identity/tenant metadata and
-  TLS/mTLS alone never grant access. `main_server` passes the HTTP middleware;
-  full-host compilation/runtime qualification remains pending.
+  TLS/mTLS alone never grant access. `main_server` passes the HTTP middleware.
+  The full-host process E2E now qualifies mTLS composition with bearer and
+  tenant/resource policy, but does not map the certificate peer to an
+  application identity.
   Real insecure loopback tests in `test_api_grpc_batch_transaction.cpp` passed
   strict Windows Debug CTest for anonymous/spoofed/scope/tenant denials and
   authorized indexed writes, rollback and tenant-isolated autocommit.
-  Remaining: full-host TLS/mTLS tests, collection/resource authorization and
-  transaction principal ownership; tenant reads without explicit transactions
-  currently return `FAILED_PRECONDITION`. No certificate-to-principal mapping
-  is implemented or implied.
+  Remaining: certificate-to-principal/tenant mapping, broader
+  collection/resource authorization and transaction principal ownership;
+  tenant reads without explicit transactions currently return
+  `FAILED_PRECONDITION`. No certificate-to-principal mapping is implemented or
+  implied by the transport E2E.
   Acceptance: real enabled gRPC tests cover anonymous/insecure mode, TLS
   without client cert, verified mTLS peer with and without a mapped principal,
   tenant mismatch, read/write/delete scope mismatch and admin policy. Denials

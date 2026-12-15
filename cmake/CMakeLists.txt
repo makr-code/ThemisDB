@@ -2367,6 +2367,7 @@ set(THEMIS_CORE_SOURCES
     ../src/server/cache_admin_api_handler.cpp
     ../src/server/admin_api_handler.cpp
     ../src/server/vector_api_handler.cpp
+    ../src/server/scoped_vector_writer_registry.cpp
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/model_artifact_api_handler.cpp>
     ../src/server/rope_api_handler.cpp
     ../src/server/spatial_api_handler.cpp

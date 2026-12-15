@@ -1036,7 +1036,8 @@ private:
      *
      * Generic storage mutation APIs are rejected for a leased scoped namespace.
      * The capability is acquired only by VectorIndexManager and is valid only
-     * for the exact vector prefix and descriptor key captured at initialization.
+     * for the exact vector prefix, descriptor key and generation key captured
+     * at initialization.
      */
     class ScopedVectorWriteGuard {
     public:
@@ -1046,12 +1047,13 @@ private:
 
     private:
         ScopedVectorWriteGuard(RocksDBWrapper& db, std::string vector_prefix,
-                               std::string manifest_key);
+                               std::string manifest_key, std::string generation_key);
         [[nodiscard]] bool ownsKey(std::string_view key) const noexcept;
 
         RocksDBWrapper* db_;
         std::string vector_prefix_;
         std::string manifest_key_;
+        std::string generation_key_;
         friend class RocksDBWrapper;
         friend class WriteBatchWrapper;
         friend class VectorIndexManager;
@@ -1059,14 +1061,22 @@ private:
 
     [[nodiscard]] std::unique_ptr<ScopedVectorWriteGuard>
     acquireScopedVectorWriteGuard(std::string vector_prefix,
-                                  std::string manifest_key);
+                                  std::string manifest_key,
+                                  std::string generation_key);
     [[nodiscard]] std::unique_ptr<WriteBatchWrapper>
     createScopedVectorWriteBatch(const ScopedVectorWriteGuard& guard);
     [[nodiscard]] bool putScopedVector(
         const ScopedVectorWriteGuard& guard, std::string_view key,
-        const std::vector<uint8_t>& value);
+        const std::vector<uint8_t>& value, std::string_view generation_key,
+        const std::vector<uint8_t>& generation_value,
+        std::string_view manifest_key,
+        const std::vector<uint8_t>& manifest_value);
     [[nodiscard]] bool delScopedVector(
-        const ScopedVectorWriteGuard& guard, std::string_view key);
+        const ScopedVectorWriteGuard& guard, std::string_view key,
+        std::string_view generation_key,
+        const std::vector<uint8_t>& generation_value,
+        std::string_view manifest_key,
+        const std::vector<uint8_t>& manifest_value);
     [[nodiscard]] bool isScopedVectorWriteAllowedLocked(
         std::string_view key, const ScopedVectorWriteGuard* guard) const;
     [[nodiscard]] bool hasActiveScopedVectorWriteGuards() const;

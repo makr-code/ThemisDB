@@ -34,6 +34,7 @@ Exact model backend not verifiable from final document text alone.
 | Target ID | Expectation | Benchmark case |
 |---|---|---|
 | IDXP-1 | core vector search and insert throughput paths remain bounded | BM_VectorSearch_efSearch, BM_VectorInsert_Batch100, BM_L2Distance_1000_512, BM_CosineDistance_1000_512, BM_TopK_5000_50 |
+| IDXP-7 | scoped production HNSW query tail remains measured and generation-bound | BM_ScopedHnswSearchTailLatency |
 | IDXP-2 | GPU vector index build and search pathways remain bounded | BM_IndexBuild_CPU, BM_IndexBuild_VULKAN, BM_Search_CPU, BM_Search_VULKAN, BM_BatchSearch_CPU, BM_BatchSearch_VULKAN, BM_ANN_ExplicitVulkanPath, BM_DistanceMetric_L2, BM_DistanceMetric_Cosine |
 | IDXP-3 | secondary/fulltext/range/sparse index rebuild paths remain bounded | RebuildFixture/Rebuild_Regular_Email, RebuildFixture/Rebuild_Composite_CityAge, RebuildFixture/Rebuild_Range_Salary, RebuildFixture/Rebuild_Sparse_Nickname, RebuildFixture/Rebuild_TTL_ExpiresAt, RebuildFixture/Rebuild_Fulltext_Bio, RebuildFixture/ReindexEntireTable |
 | IDXP-4 | spatial index build/query behavior remains bounded against linear baseline | BM_RTree_BulkLoad, BM_RTree_Intersects, BM_LinearScan_Intersects, BM_RTree_Contains, BM_RTree_IncrementalInsert |

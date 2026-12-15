@@ -22,6 +22,11 @@ class RocksDBWrapper;
 class TransactionManager;
 class IQueryEngine;
 class IVectorIndex;
+class AuthMiddleware;
+class PolicyEngine;
+namespace server {
+class ScopedVectorReaderResolver;
+}
 } // namespace themis
 
 namespace themis {
@@ -68,14 +73,48 @@ public:
     }
 
     /**
-     * @brief With Vector Index.
-     * @param[in] index Input parameter.
+     * @brief With exact scoped vector reader resolver.
+     * @param[in] resolver Input parameter.
      * @return Return value.
      * @details Calls: std::move().
      */
-    ThemisDBGrpcServiceFactory& withVectorIndex(
-        std::shared_ptr<themis::IVectorIndex> index) {
-        vector_index_ = std::move(index);
+    ThemisDBGrpcServiceFactory& withScopedVectorReaderResolver(
+        std::shared_ptr<themis::server::ScopedVectorReaderResolver> resolver) {
+        vector_reader_ = std::move(resolver);
+        return *this;
+    }
+
+    /**
+     * @brief Configure the bearer-credential verifier.
+     * @param auth Shared verifier retained by the produced service.
+     * @return This factory for fluent chaining.
+     * @note A null verifier leaves protected service methods fail-closed.
+     */
+    ThemisDBGrpcServiceFactory& withAuth(
+        std::shared_ptr<AuthMiddleware> auth) {
+        auth_ = std::move(auth);
+        return *this;
+    }
+
+    /**
+     * @brief Configure exact tenant/collection read policy authority.
+     * @param policy_engine Borrowed engine that must outlive the service.
+     * @return This factory for fluent chaining.
+     */
+    ThemisDBGrpcServiceFactory& withPolicyEngine(
+        PolicyEngine* policy_engine) {
+        policy_engine_ = policy_engine;
+        return *this;
+    }
+
+    /**
+     * @brief Configure the server-owned entity tenant.
+     * @param entity_tenant_id Exact tenant identity; empty disables scoped reads.
+     * @return This factory for fluent chaining.
+     */
+    ThemisDBGrpcServiceFactory& withEntityTenantId(
+        std::string entity_tenant_id) {
+        entity_tenant_id_ = std::move(entity_tenant_id);
         return *this;
     }
 
@@ -84,7 +123,10 @@ public:
             db_,
             txn_mgr_,
             aql_engine_,
-            vector_index_
+            vector_reader_,
+            auth_,
+            policy_engine_,
+            entity_tenant_id_
         );
     }
 
@@ -92,7 +134,10 @@ private:
     std::shared_ptr<RocksDBWrapper>         db_;
     std::shared_ptr<TransactionManager>     txn_mgr_;
     std::shared_ptr<themis::IQueryEngine>   aql_engine_;
-    std::shared_ptr<themis::IVectorIndex>   vector_index_;
+    std::shared_ptr<themis::server::ScopedVectorReaderResolver> vector_reader_;
+    std::shared_ptr<AuthMiddleware>         auth_;
+    PolicyEngine*                            policy_engine_ = nullptr;
+    std::string                             entity_tenant_id_;
 };
 
 } // namespace api

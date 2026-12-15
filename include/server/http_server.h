@@ -506,6 +506,15 @@ public:
         return config_.entity_tenant_id;
     }
 
+    /**
+     * @brief Install the host-owned scoped vector writer registry.
+     * @param registry Exact writer map built from configured scoped managers.
+     * @note The server retains the registry while running; writer routes fail
+     *       closed when it is absent. Configure before admitting requests.
+     */
+    void setScopedVectorWriterRegistry(
+        std::shared_ptr<ScopedVectorWriterRegistry> registry);
+
     std::shared_ptr<themis::utils::AuditLogger> getAuditLogger() const {
         return audit_logger_;
     }
@@ -1799,6 +1808,8 @@ private:
     std::shared_ptr<SecondaryIndexManager> secondary_index_;
     std::shared_ptr<GraphIndexManager> graph_index_;
     std::shared_ptr<VectorIndexManager> vector_index_;
+    std::shared_ptr<ScopedVectorWriterRegistry>
+        scoped_vector_writer_registry_;
     std::shared_ptr<themis::tensor::TensorIndexManager> tensor_index_manager_;
     std::shared_ptr<ProcessGraphManager> process_graph_;
     std::shared_ptr<TransactionManager> tx_manager_;

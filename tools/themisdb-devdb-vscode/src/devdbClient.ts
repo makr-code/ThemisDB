@@ -133,6 +133,17 @@ export interface HealthCheck {
   errors: string[];
 }
 
+export interface CompatibilityCheck {
+  status: "compatible";
+  contract_version: number;
+  read_tools_version: 1;
+  provider_name: string;
+  database_schema_version: 1;
+  embedding_generation: "not-used-for-read-only-snapshot-tools";
+  server_version: unknown;
+  capabilities: Record<string, unknown>;
+}
+
 export class DevDbError extends Error {
   constructor(message: string, readonly statusCode?: number, readonly kind: "invalid" | "read_error" = "read_error") {
     super(message);
@@ -223,6 +234,55 @@ export class DevDbClient {
           ? "unavailable"
           : "partial";
     return result;
+  }
+
+  async checkMcpCompatibility(expectedContractVersion: number): Promise<CompatibilityCheck> {
+    if (!Number.isInteger(expectedContractVersion) || expectedContractVersion < 1) {
+      throw new DevDbError("MCP contract version is invalid.", undefined, "invalid");
+    }
+    const [health, capabilities] = await Promise.all([
+      this.checkHealth(),
+      this.get("/api/capabilities")
+    ]);
+    if (health.status !== "reachable") {
+      throw new DevDbError(
+        `DevDB is not fully reachable for MCP: ${health.errors.join("; ") || "health/version failed"}.`
+      );
+    }
+    if (!isRecord(capabilities)) {
+      throw new DevDbError("DevDB capabilities response is invalid.");
+    }
+    const devdbMcp = capabilities.devdb_mcp;
+    if (!isRecord(devdbMcp) || devdbMcp.contract_version !== expectedContractVersion) {
+      const actual = isRecord(devdbMcp) && typeof devdbMcp.contract_version === "number"
+        ? devdbMcp.contract_version
+        : "missing";
+      throw new DevDbError(
+        `DevDB MCP contract mismatch: extension requires ${expectedContractVersion}, backend reports ${actual}.`
+      );
+    }
+    if (devdbMcp.read_tools_version !== 1) {
+      throw new DevDbError("DevDB read-tool contract is incompatible with this adapter.");
+    }
+    if (typeof devdbMcp.provider_name !== "string" || devdbMcp.provider_name.length === 0) {
+      throw new DevDbError("DevDB MCP provider_name is missing or invalid.");
+    }
+    if (devdbMcp.database_schema_version !== 1) {
+      throw new DevDbError("DevDB database schema contract is incompatible with this adapter.");
+    }
+    if (devdbMcp.embedding_generation !== "not-used-for-read-only-snapshot-tools") {
+      throw new DevDbError("DevDB embedding generation contract is incompatible with this adapter.");
+    }
+    return {
+      status: "compatible",
+      contract_version: expectedContractVersion,
+      read_tools_version: 1,
+      provider_name: devdbMcp.provider_name,
+      database_schema_version: 1,
+      embedding_generation: "not-used-for-read-only-snapshot-tools",
+      server_version: health.version,
+      capabilities
+    };
   }
 
   async readEntity(table: string, number: number): Promise<Record<string, unknown>> {
