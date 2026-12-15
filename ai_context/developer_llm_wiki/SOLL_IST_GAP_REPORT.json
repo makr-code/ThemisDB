@@ -1,6 +1,6 @@
 {
   "tool": "sync_soll_ist_gaps.py",
-  "generated_at": "2026-12-15T07:29:08Z",
+  "generated_at": "2026-12-15T07:35:35Z",
   "totals": {
     "modules": 72,
     "docs_gap_modules": 4,
@@ -5382,23 +5382,15 @@
     {
       "module": "llm_streaming",
       "docs": {
-        "status": "LOW",
-        "score_percent": 30,
-        "missing_doc_types": [
-          "AUDIT",
-          "CHANGELOG",
-          "FUTURE",
-          "GAPS",
-          "PERF",
-          "PROD",
-          "SEC"
-        ],
-        "gap_open": true,
-        "gap_open_by_status": true,
-        "gap_open_by_alignment": true
+        "status": "OK",
+        "score_percent": 100,
+        "missing_doc_types": [],
+        "gap_open": false,
+        "gap_open_by_status": false,
+        "gap_open_by_alignment": false
       },
       "developer_docs_alignment": {
-        "status": "stale",
+        "status": "ok",
         "required_core_docs": [
           "README.md",
           "ROADMAP.md",
@@ -5408,22 +5400,38 @@
         ],
         "found_core_docs": [
           "ARCHITECTURE.md",
+          "CHANGELOG.md",
+          "FUTURE_ENHANCEMENTS.md",
           "README.md",
           "ROADMAP.md"
         ],
-        "missing_core_docs": [
-          "CHANGELOG.md",
-          "FUTURE_ENHANCEMENTS.md"
-        ],
+        "missing_core_docs": [],
         "doc_files": {
           "src": [
+            "src/llm_streaming/API.md",
             "src/llm_streaming/ARCHITECTURE.md",
+            "src/llm_streaming/AUDIT.md",
+            "src/llm_streaming/CHANGELOG.md",
             "src/llm_streaming/DOXYGEN.md",
+            "src/llm_streaming/EMBEDDING.md",
+            "src/llm_streaming/FEATURES.md",
+            "src/llm_streaming/FUTURE_ENHANCEMENTS.md",
+            "src/llm_streaming/IMPLEMENTATION.md",
+            "src/llm_streaming/MODELING.md",
+            "src/llm_streaming/MODULE_GAPS.md",
+            "src/llm_streaming/MODULE_GUIDE.md",
+            "src/llm_streaming/OPERATIONS.md",
+            "src/llm_streaming/PERFORMANCE_EXPECTATIONS.md",
+            "src/llm_streaming/PRODUCTION_REQUIREMENTS.md",
             "src/llm_streaming/README.md",
-            "src/llm_streaming/ROADMAP.md"
+            "src/llm_streaming/RESEARCH.md",
+            "src/llm_streaming/ROADMAP.md",
+            "src/llm_streaming/RUNBOOK.md",
+            "src/llm_streaming/SECURITY.md",
+            "src/llm_streaming/TRUST.md"
           ]
         },
-        "gap_open": true
+        "gap_open": false
       },
       "implementation": {
         "actionable_total": 0,

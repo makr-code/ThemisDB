@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -80,6 +80,12 @@ handling but not successful authenticated generation or event delivery.
 `tests/llm/test_openai_compat_adapter.cpp` additionally checks parsed formatter
 payloads, policy/lifecycle logs and HTTP 429 admission behavior, not successful
 provider-to-consumer SSE reconstruction.
+
+The 2026-12-15 reconciliation found no implementation file in the
+documentation-only `src/llm_streaming/` path and no source change that requires
+a new runtime owner. The unresolved implementation work remains in the owning
+`llm` and `server` subsystems and is tracked in [ROADMAP.md](ROADMAP.md) and
+[MODULE_GAPS.md](MODULE_GAPS.md).
 
 ## Concrete helper and runtime flows
 

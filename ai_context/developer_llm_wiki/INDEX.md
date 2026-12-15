@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Index
 
-Datum: 2026-12-14
+Datum: 2026-12-15
 Status: Active
 Bezug: CI-verwaltete Entwickler-Wissensbasis fuer Coder-LLMs
 Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_ENHANCEMENTS.md, ai_context/COPILOT_INSTRUCTIONS.md
@@ -22,9 +22,9 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 ## Scope
 
 - Ziel: Onboarding- und Coding-relevantes Wissen fuer Entwickler-LLMs
-- Laufmodus: INCREMENTAL
-- Quellen gesamt: 9692
-- Quellen-Hash: `ca885e189b85c00f38205a3f8d3379c1859d6667193177897d5f75c69c0bfe22`
+- Laufmodus: FULL_SYNC
+- Quellen gesamt: 9690
+- Quellen-Hash: `57c6c277657d4777a0c659b3eb4977ba61766b5c53686232c31622f31d951713`
 
 ## Status And Source-of-Truth Governance
 
@@ -65,9 +65,9 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 
 ## Source Distribution
 
-- modules_and_api: 3895
+- modules_and_api: 3896
 - build_test_ci: 215
-- governance_and_docs: 5582
+- governance_and_docs: 5579
 - misc: 0
 
 ## Source-Priority / Konfliktregel
