@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -65,9 +65,11 @@ derived wiki. This is a source review, not runtime or performance evidence.
   `registry_AgentSkillsFocusedTests` (120-second timeout). Root
   [test discovery](../../tests/CMakeLists.txt) lines 286–310 discovers module
   folders; the LLM fixture separately registers `LlmSkillRegistryFocusedTests`
-  at lines 15068–15074. Scoped searches of `src/`, `include/`, and `examples/`
-  found no production registry construction or `registerSkillTools()` call:
-  the inspected activation callers are tests, not a serving host.
+  at lines 15068–15074.     scoped searches of `src/`, `include/`, and `examples/` found no production
+  `registerSkillTools()` call. `HttpServer` constructs the registry when an
+  operator configures its root. The optional ToolRegistry adapter remains
+  unregistered; the separate HTTP RAG route accepts one explicitly pinned
+  skill as read-only context.
 - The [module benchmark](../../benchmarks/agent_skills/bench_agent_skills_registry.cpp)
   creates 1,000 packages outside the measured window and runs 20
   single-iteration repetitions for refresh, list and one explicit load. It
@@ -89,6 +91,11 @@ flowchart LR
     Host --> Load[load/readResource]
     Snapshot --> Load
     Load --> Native[Validated native handle]
+    Client -->|pinned skill + collection| RAG[HttpServer RAG]
+    RAG -->|llm.skill.read + data.read| Policy[PolicyEngine]
+    Policy -->|same principal and tenant| Load
+    Load -->|untrusted instructions| RAG
+    RAG -->|retrieval + generation only| Model[LLM plugin]
 ```
 
 **Kurzinterpretation:** Discovery erzeugt ausschließlich einen atomisch publizierten
@@ -191,6 +198,47 @@ authority. [Adapter fixtures](../../tests/llm/test_skill_registry.cpp) lines
 744–845 cover mode gates, errors and a preexisting-name conflict, not a
 production end-to-end handoff.
 
+### 4. HttpServer read-only catalog surface
+
+When `THEMIS_AGENT_SKILLS_ROOT` is configured, `main_server` passes the absolute
+operator-managed root to `HttpServer::Config`. The server constructs and
+refreshes one owned `SkillRegistry` during startup; invalid or failed scans
+abort construction. An unset root leaves the catalog endpoints unavailable.
+The server does not refresh the snapshot until restart.
+
+The authenticated LLM ingress exposes `GET /api/v1/llm/skills` for metadata and
+`POST /api/v1/llm/skills/load` for a selected name plus exact manifest SHA-256.
+Both require the general `llm` access gate and a policy action:
+`llm.skill.list` on the catalog path or `llm.skill.read` on the exact selected
+skill path. Authorization uses the verified principal and optional tenant;
+payload fields never select identity. Responses omit filesystem paths. Load
+returns instructions as untrusted text and calls only the registry.
+
+`POST /api/v1/llm/rag` can additionally take one `skill_name` and its exact
+`skill_revision_sha256`. The route checks `data.read` for the requested
+collection and `llm.skill.read` for the selected package, then requires the
+same non-empty verified principal and non-empty tenant from both decisions
+before loading the skill or embedding the query. A selected skill is capped at
+16 KiB by default and is added to the existing bounded RAG context as untrusted
+data.
+Response provenance contains only the name and pinned digest. The flow creates
+no reusable capability: authorization is request-scoped and rechecked for each
+request. It performs retrieval and generation only; it does not dispatch tools,
+invoke scripts, mutate data, or publish results. When no skill is selected, the
+existing RAG path is unchanged.
+
+Policy revocation applies to subsequent requests after the active policy engine
+has accepted the change; an in-flight request can finish. Static policy-file
+changes require the host's supported reload or restart. A changed or removed
+pinned manifest fails its next load; new packages require restart to enter the
+registry snapshot. Request-local selection is not a time-bounded delegation
+lease, and the existing cooperative retrieval deadline does not cancel
+synchronous inference. The operator-trusted root, package signing, immutable
+multi-file revisions, tool delegation, Excerpt evidence, federation, and
+platform qualification remain outside this read-only slice. See the
+[server API contract](../server/API.md) and
+[SKILL-HOST-01](ROADMAP.md#priority-action-packets).
+
 ## Data, failure and trust boundaries
 
 Each configured root contains package directories with a `SKILL.md` manifest.
@@ -286,10 +334,11 @@ pin resources across calls or implement an atomic multi-file package revision.
 Preserve flat composition: host -> typed `SkillRegistry`, optionally host ->
 existing `ToolRegistry` adapter. Keep parser/path helpers internal and policy
 decisions host-owned; do not introduce a universal provider/result/facade,
-service locator or another delegation mechanism. Revision identity, atomic
-filesystem strategy, remaining concurrency/performance bounds and host
-activation remain decisions with acceptance work in
-[SKILL-FUNC-01–04](ROADMAP.md#priority-action-packets).
+service locator or another delegation mechanism. The optional HTTP catalog and pinned read-only RAG guidance slice are
+source-wired, but test execution, request-lifetime/timeout qualification,
+remaining concurrency/performance bounds and any host-to-operation tool
+execution flow remain open under
+[SKILL-FUNC-01–04 and SKILL-HOST-01](ROADMAP.md#priority-action-packets).
 
 This new module directory currently contains three Markdown documents,
 `CMakeLists.txt` and one implementation source. There are no module-local

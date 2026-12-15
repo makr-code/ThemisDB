@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-12-13"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -61,7 +61,8 @@ host-supplied error-registry linkage for the current scan-limit contract.
 A fresh Windows/MSVC Debug standalone build passed the same two CTests after
 the package consumer harness was updated to propagate spdlog's transitive
 `fmt_DIR` and scope the vcpkg runtime DLL path for the nested CTest. The
-Ubuntu/WSL2 pair passed again after that change; production host activation
+Ubuntu/WSL2 pair passed again after that change. A later source-wired
+read-only `HttpServer` catalog path is described below; production qualification
 and an exhaustive platform matrix remain open.
 
 The optional `registerSkillTools()` helper exposes `list_skills`, `load_skill`,
@@ -207,6 +208,23 @@ installed under `/usr/bin/config/agent_skills`. Windows installs and ZIP
 packages carry it under `config/agent_skills` at the install/package root.
 These paths describe current packaging behavior, not a default registry root.
 
+`src/main_server.cpp` now accepts an explicit `THEMIS_AGENT_SKILLS_ROOT`
+environment setting and passes it to `HttpServer`. A configured root must be
+absolute and successfully scan at startup or server construction fails; the
+snapshot is refreshed only by restarting the server. With no root configured,
+the endpoints return unavailable. The authenticated HTTP catalog exposes
+`GET /api/v1/llm/skills` (metadata only) and
+`POST /api/v1/llm/skills/load` (exact listed manifest SHA-256 required).
+Requests require the general `llm` access gate plus explicit
+`llm.skill.list`/`llm.skill.read` policy grants over the catalog or exact skill
+resource. Verified principal and optional tenant come from the authorization
+result, not request payloads. Loaded instructions are returned as
+`trust_level: "untrusted"`; this route does not invoke an LLM, ToolRegistry,
+RAG, script, Excerpt operation, or publication. Operator-managed roots remain
+trusted admission inputs and should not be writable by untrusted processes.
+This closes only a read-only host attachment slice, not production
+qualification or the planned action/delegation flow.
+
 ## AutoML artifact inference skill
 
 The `automl-artifact-inference` skill is guidance for authorized, version-pinned
@@ -338,9 +356,24 @@ qualification.
 
 `SKILL-OPEN-01` is implemented: POSIX uses a full `openat`/`O_NOFOLLOW` chain,
 Windows rejects reparse components and validates each opened handle against
-the expected final path, and the cross-platform registry suites pass.
-
-On 2026-12-12, `main_server` activation was narrowed to a process-owned
+the expected final path, and the cross-platform registry suites pass. Approval
+to proceed with `SKILL-HOST-01` was accepted by `makr-code` on 2026-12-14.
+The authenticated `HttpServer` has an opt-in catalog and a separate pinned,
+read-only Skill-to-RAG handoff through `THEMIS_AGENT_SKILLS_ROOT`. RAG requires
+skill-read plus collection-read authorization for the same non-empty verified
+principal and non-empty tenant, allows one 16 KiB-default skill body per
+request, and treats it as untrusted context only. Each new request rechecks the
+active policy; policy reload timing and in-flight cancellation are not
+guaranteed, and the existing
+retrieval deadline does not cancel synchronous inference. No tool execution,
+scripts, or mutations are enabled. The HTTP source and focused tests are
+present, but this run has not qualified their execution or supported platforms.
+Package signatures/immutable multi-file revisions and operation-level
+delegated authorization remain open. MCP network handler dispatch remains
+disabled pending resource authorization. Excerpt operations remain blocked on
+their separate admission, rights and ingress gates. See the
+[Agent Skills roadmap](../../src/agent_skills/ROADMAP.md).
+Separately, on 2026-12-12, `main_server` activation was narrowed to a process-owned
 runtime. It performs initial refresh plus mode-spec validation before listener
 readiness and retains catalog/orchestrator/issuer lifetime. The approved
 authenticated HTTP transport is `GET/POST /api/v1/agent/skills`; its route is
@@ -423,8 +456,8 @@ The Windows root modular Debug build
 host runtime cases cover disabled/default startup, required versus optional
 activation failures, explicit packaged-root selection, atomic selection-tool
 publication, stale manifest/resource rejection, serialized refresh/activation,
-and terminal shutdown. No HTTP or network MCP Agent Skills route is enabled by
-this evidence.
+and terminal shutdown. This evidence alone does not establish HTTP or network
+MCP Agent Skills route coverage.
 
 The main Draft-7 schema now models `llm.orchestrator` under
 `llm.properties` rather than as an unknown keyword inside the Agent Skills

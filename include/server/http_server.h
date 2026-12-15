@@ -101,6 +101,7 @@ namespace themis { namespace server { class ModelArtifactApiHandler; } }
 namespace themis { namespace server { class LoRAApiHandler; } }
 namespace themis { namespace llm { class AgentSkillsHostRuntime; } }
 namespace themis { namespace llm { namespace lora { class LoRAOrchestrator; } } }
+namespace themis { namespace llm { class SkillRegistry; } }
 namespace themis::server::detail { class McpSubscriptionManager; }
 namespace themis::performance::phase3 { class BaoOptimizer; }
 namespace themis::performance { class WorkloadAdaptiveOptimizer; }
@@ -343,6 +344,18 @@ public:
         bool health_error_service_enabled = true; // Enable separate health/error service
         std::string health_error_service_bind_address = "127.0.0.1"; // Bind to localhost by default
         uint16_t health_error_service_port = 9090; // Default health/error service port
+        /**
+         * @brief Optional absolute path to the operator-managed Agent Skills root.
+         * @note Empty disables the catalog. A configured root is scanned during
+         *       construction; scan failure aborts server startup.
+         */
+        std::string agent_skills_root;
+        /**
+         * @brief Maximum instruction bytes accepted for one Agent Skill.
+         * @note The default 16 KiB bound applies to catalog loads and optional
+         *       read-only RAG guidance; larger packages fail closed at startup.
+         */
+        std::size_t agent_skills_max_instruction_bytes = 16 * 1024;
         
         Config() = default;
         Config(std::string h, uint16_t p, size_t threads = 0) 
@@ -1640,7 +1653,27 @@ private:
     std::optional<http::response<http::string_body>> requireRegisteredAccess(
         const http::request<http::string_body>& req,
         bool websocket_upgrade = false);
-
+#if THEMIS_ENABLE_LLM
+    /**
+     * @brief Serve read-only Agent Skills catalog requests after ingress authentication.
+     * @param req Request that has already passed the LLM ingress scope check;
+     *        the method also requires an explicit route/action policy.
+     * @param path_only Canonical request path without query parameters; only
+     *        the catalog and exact-revision load paths are handled.
+     * @param method HTTP method; list accepts GET and load accepts POST.
+     * @return An HTTP response for a recognized skills path, or `std::nullopt`
+     *         for unrelated paths. Invalid input, policy denial, unavailable
+     *         catalog, missing skill and stale revision receive error responses.
+     * @note Identity and optional tenant come from the verified authorization
+     *       decision. Listing exposes metadata only; loading returns untrusted
+     *       text at an exact manifest digest without invoking tools or actions.
+     */
+    [[nodiscard]] std::optional<http::response<http::string_body>>
+    handleAgentSkillsRequest(
+        const http::request<http::string_body>& req,
+        std::string_view path_only,
+        http::verb method);
+#endif
     /**
      * @brief Authorize exact GET-only native HTTP/2 CDC subscriptions.
      * @param req Subscription request with headers and an unmodified target.
@@ -1666,7 +1699,8 @@ private:
      * @param[in] resource_path Path to the resource.
      * @param[in] require_explicit_policy When true, authenticated non-admin
      *        requests are denied if no policy explicitly authorizes the resource.
-     *        Maintenance resources always require explicit policy, including admin.
+     *        Maintenance resources and explicit skill list/read decisions require
+     *        policy evaluation for admin as well.
      * @param[out] auth_context Receives the identity from the same successful
      *        authorization decision; remains empty when authentication is disabled.
      * @param[in] client_ip_override Trusted client IP for policy evaluation, if
@@ -1789,6 +1823,9 @@ private:
     std::shared_ptr<LLMInteractionStore> llm_store_;
     rocksdb::ColumnFamilyHandle* llm_cf_handle_ = nullptr;
     std::shared_ptr<themis::server::LoRAApiHandler> lora_api_handler_;
+#if THEMIS_ENABLE_LLM
+    std::shared_ptr<themis::llm::SkillRegistry> agent_skills_registry_;
+#endif
     // Prompt Manager for managing prompt templates (in-memory or RocksDB-backed)
     std::shared_ptr<themis::prompt_engineering::PromptManager> prompt_manager_;
     rocksdb::ColumnFamilyHandle* prompt_cf_handle_ = nullptr;

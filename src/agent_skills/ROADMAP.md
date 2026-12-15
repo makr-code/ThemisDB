@@ -397,12 +397,45 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 - [x] **SKILL-OPEN-01 — approved atomic-open strategy and owner.** Selected
   one reviewed, cross-platform strategy that binds path validation to the file
   handle, rejects symlink/reparse replacement, and supplies deterministic
-  replacement fixtures. Owner: Agent Skills core maintainer. Windows/MSVC and
-  WSL2/GCC registry suites and the WSL replacement stress test pass. The
-  trusted-root rule remains only as a source-admission invariant and can be
-  replaced independently by a reviewed package-admission/identity policy under
-  `SKILL-HOST-01`.
-- [~] **SKILL-HOST-01 — process host and authenticated HTTP transport implemented; production gates open.**
+  replacement fixtures. Owner: Agent Skills core maintainer. Windows/MSVC and WSL2/GCC registry suites and the WSL
+  replacement stress test pass. The trusted-root rule remains only as a
+  source-admission invariant and can be replaced independently by a reviewed
+  package-admission/identity policy under `SKILL-HOST-01`.
+- [~] **SKILL-HOST-01 — production host activation.** Approval to proceed was
+  accepted by `makr-code` on 2026-12-14. The implementation target is the
+  authenticated LLM/RAG ingress owned by `HttpServer` (including
+  `POST /api/v1/llm/aql/rag`); the owning module is `server`, while an
+  individual maintainer is not recorded. This approval authorizes
+  implementation against that seam; it does not mean activation is complete.
+  `HttpServer` owns a read-only `SkillRegistry` when the operator supplies
+  absolute `THEMIS_AGENT_SKILLS_ROOT`; startup scans once and aborts if the
+  configured root is invalid. The catalog endpoints use `llm.skill.list` and
+  exact-name `llm.skill.read`; exact manifest SHA-256 is required and loaded
+  instructions are marked untrusted. The additional opt-in
+  `POST /api/v1/llm/rag` handoff accepts one selected skill only when both
+  `llm.skill.read` for that exact package and `data.read` for the requested
+  collection succeed for the same non-empty verified principal and non-empty
+  tenant; missing either value denies a selected-skill request. Its default
+  instruction budget is 16 KiB, selection is request-scoped, each incoming
+  request rechecks authorization, and no reusable delegation capability is
+  created. The skill is untrusted RAG context only; tools, scripts, mutations,
+  and publication remain disabled.
+  **Revocation and expiry decision:** selection ends with the request and is
+  never carried into later requests; there is no user-selected TTL or persistent
+  grant. Revoking a grant affects subsequent requests after the active policy
+  engine accepts the update; an in-flight request cannot be recalled. Static
+  policy-file changes require the host's supported reload or restart. A changed
+  or removed pinned package fails its next load; new package discovery requires
+  restart. The current retrieval deadline is cooperative and does not bound
+  synchronous inference. Thus the host flow is source-wired, not production
+  qualified. Test execution, request lifetime/timeout, operational root
+  protection and supported-platform qualification remain open. No tool
+  handlers are registered and no Excerpt bridge is added; MCP network handler
+  dispatch remains disabled pending resource authorization. Keep Excerpt data
+  and operations unavailable until their admission, rights and ingress gates
+  pass.
+  Separately, a process host and authenticated HTTP transport are implemented;
+  production gates remain open.
   `AgentSkillsHostRuntime` in `src/llm/` is owned by `main_server`; it uses an
   explicit configured root, synchronous startup refresh, validated mode spec,
   required/optional readiness policy and a retained selection issuer. The

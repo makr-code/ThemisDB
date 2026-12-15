@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-11 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, and the LLM/RAG WikiIndexStore namespace boundary)
+**Last Updated:** 2026-12-14 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, the LLM/RAG WikiIndexStore namespace boundary, and source-wired pinned read-only Skill-to-RAG security gates)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -32,7 +32,7 @@ Exact model backend not verifiable from final document text alone.
 >
 > Cross-module architecture evidence:
 > - [Modular server and provider/consumer rollout](src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md) — proposed, not implemented; module-local roadmaps own execution.
-> - [Separate Agent Skills and Excerpt module boundaries](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries) — the version-1 standalone contract library and initial trusted-server RocksDB/TransactionManager base-profile adapter are implemented; production ingress wiring, source rights, migration, and G3-G6 evidence remain pending.
+> - [Separate Agent Skills and Excerpt module boundaries](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries) — the version-1 standalone contract library and initial trusted-server RocksDB/TransactionManager base-profile adapter are implemented; authenticated read-only Skill-to-RAG source wiring is present, while production qualification, source rights, migration, and G3-G6 evidence remain pending.
 > - `docs/architecture/MODULE_ARCHITECTURE.md`
 > - `docs/architecture/MODULE_INTEGRATION_CONTRACTS.md`
 > - `docs/architecture/DATA_FLOW_PATHS.md`
@@ -783,12 +783,17 @@ See the [LLM hybrid boundary](src/llm/ARCHITECTURE.md) and
 - [~] **P1 -- Portable Agent Skill packages:** implement the file-based MVP for
   **metadata-only, progressively disclosed** `SKILL.md` catalog and bounded
   `SkillRegistry` integration with existing LLM modes and allowlisted tools.
-  The initial implementation and three opt-in guidance packages are present;
-  race-safe path opening, zero-body-byte discovery, focused build/test evidence,
-  and representative performance evidence remain pending. Preserve the
-  distinction between untrusted procedural instructions and executable, authorized tools;
-  no arbitrary bundled script execution or database persistence in the initial
-  scope (Target: Q2 2027 proposal). The `agent_skills` registry module is separate
+  The initial implementation, three opt-in guidance packages, race-safe path
+  opening, and registry-focused build/test evidence are present. An opt-in,
+  exact-revision, read-only Skill-to-RAG path is source-wired with separate
+  skill-read and collection-read policies, same-principal/tenant binding, one
+  selected skill, and a 16 KiB default instruction cap; its HTTP tests still
+  require execution and release/platform qualification. Zero-body-byte
+  discovery and representative performance evidence remain pending. Preserve
+  the distinction between untrusted procedural instructions and executable,
+  authorized tools; no arbitrary bundled script execution or database
+  persistence in the initial scope (Target: Q2 2027 proposal). The
+  `agent_skills` registry module is separate
   from the future `excerpt` entity/evidence module; a trusted host coordinates
   them without a direct module dependency. See the [module-boundary ADR](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries),
   [LLM module roadmap](src/llm/ROADMAP.md) and
