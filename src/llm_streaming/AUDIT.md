@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-07"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -50,6 +50,12 @@ certification or maintainer sign-off.
 
 ## Validation results
 
+- 2026-12-15: the module-local governance inventory was rechecked. The seven
+  required files `AUDIT.md`, `CHANGELOG.md`, `FUTURE_ENHANCEMENTS.md`,
+  `MODULE_GAPS.md`, `PERFORMANCE_EXPECTATIONS.md`,
+  `PRODUCTION_REQUIREMENTS.md`, and `SECURITY.md` are present. The stale
+  compliance-table state must therefore be regenerated rather than treated as
+  current evidence.
 - 2026-12-07: documentation was reviewed against the four runtime files above;
   no existing claim in `README.md`, `ARCHITECTURE.md`, `ROADMAP.md`,
   `SECURITY.md`, or `PRODUCTION_REQUIREMENTS.md` was found to contradict them.

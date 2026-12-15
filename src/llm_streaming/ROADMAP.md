@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -113,28 +113,24 @@ This cross-linking does not close any production-readiness gate.
 
 Source review: **2026-11-30**; level1, SOT **module-behavior / api-contract**
 (build-test for registration). Milestone: `DOC-WEEKLY-2026-49`, not a release
-commitment. These four **OPEN** packets refine existing Waves 1–2 callback,
-terminal/error and real-route tasks below; they do not add another buffering,
-route, security or benchmark program. Historical waves, phases and gates remain
-open. See [the three traced flows](ARCHITECTURE.md#source-traced-event-contracts-2026-11-30).
+commitment. The packets below reconcile earlier findings with the live source;
+they do not add another buffering, route, security or benchmark program.
+Implemented source behavior is not the same as retained end-to-end execution
+evidence. See [the three traced flows](ARCHITECTURE.md#source-traced-event-contracts-2026-11-30).
 No runtime source belongs in this documentation-only directory.
 
 ### STREAM-FUNC-01 — Truthful provider outcome and terminal contract
 
-**Priority / status:** P0 / OPEN. **Owner:** server response handling with llm
-provider-outcome ownership; retain the existing Wave 2 GET dispatch prerequisite.
+**Priority / status:** P0 / implementation present; end-to-end evidence open.
+**Owner:** server response handling with llm provider-outcome ownership.
 
-**Observed vs target:** GET loses status through a `.text`-only API; OpenAI
-discards the plugin response entirely. Nonthrowing `success=false` can become
-done/`"stop"` plus HTTP 200. GET retains partial buffered events on a thrown
-standard exception; OpenAI discards them for JSON 500 (429 for admission).
-Target: inspect the existing typed result and distinguish failed, partial and
-successful completion, without promising that buffered partials were delivered.
-Native return-status correction is shared with `llm` INF-C2, not duplicated.
-**2026-12-01 update:** `EmbeddedLLM::generateStreaming` now throws on a
+**Current source-backed state:** `EmbeddedLLM::generateStreaming` throws on a
 provider-declared failure and avoids re-emitting returned text after callback
-deltas. Both server routes inspect failure, reject limit overflow, discard
-buffered partial output, and return HTTP 502 without success framing.
+deltas. The GET, AQL-explain, and OpenAI server paths inspect failure or catch
+provider errors, reject limit overflow, discard buffered partial output, and
+return HTTP 502 without success framing. OpenAI admission rejection remains
+HTTP 429. This closes the original false-success source finding, but not route
+publication or authenticated consumer-delivery evidence.
 
 **Exact affected files / evidence:**
 [`src/server/llm_api_handler.cpp:921–963,2443–2489`](../server/llm_api_handler.cpp#L2443-L2489),
@@ -174,13 +170,14 @@ not substring/log matching. Do not add a local replacement streaming runtime.
 
 ### STREAM-FUNC-02 — Exactly-once text and correlated completion fields
 
-**Priority / status:** P0 / OPEN. **Owner:** llm bridge callbacks and server's
-OpenAI adapter. Refines Wave 1 wire fields and Wave 2 backend-difference tests.
+**Priority / status:** P0 / bounded implementation evidence; route evidence
+open. **Owner:** llm bridge callbacks and server's OpenAI adapter.
 
-**Observed vs target:** native regular callbacks are pieces; both EmbeddedLLM
-and LlamaCppPlugin bridges can emit the whole returned text after the bridge
-has already streamed. OpenAI relabels every string as `delta.content`, retains
-the requested model, hardcodes final `"stop"` and emits no usage. Target:
+**Observed vs target:** native regular callbacks are pieces. The bridges track
+callback delivery to avoid re-emitting a successful full result after deltas,
+and focused tests cover selected duplicate-delta cases. OpenAI still relabels
+every callback string as `delta.content`, retains the requested model, hardcodes
+final `"stop"` and emits no usage. Target:
 explicit delta-only callback semantics with one emission owner and truthful
 effective model/finish/usage status; unavailable fields stay explicitly
 unavailable, not invented or inferred from strings.
@@ -254,14 +251,13 @@ consumer lifetime. Refines existing callback/slow-consumer tests, not a new
 queue, facade, scheduler or broad transport redesign.
 
 **Observed vs target:** helper sink exceptions propagate after allocating an
-index; bridge retries up to three times can duplicate an accepted event;
-native standard callback exceptions are logged and generation continues.
-EmbeddedLLM calls its bridge and sink while holding `callback_mutex_`; reentry
-to lock-taking APIs can deadlock. Server lambdas borrow stack body/IDs, with no
-established asynchronous drain contract. Body `reserve(64 KiB)` is not a cap.
+index; bridge retry/callback exception policies differ by owning provider.
+Server lambdas borrow stack state while requests execute synchronously, and
+the callback lifetime/concurrency contract is not stated for asynchronous use.
+All three HTTP streaming paths now enforce a 1 MiB accumulated response-body
+ceiling, so `reserve(64 KiB)` is capacity preparation rather than the bound.
 Target: explicit synchronous callback quiescence or owned drain, consumer-order
-semantics, non-replayed failure, and a server-owned response-byte ceiling
-because arbitrary bridge callbacks can outgrow token-count limits.
+semantics, and non-replayed sink failure.
 
 **Exact affected files / evidence:**
 [`include/llm/streaming_handler.h`](../../include/llm/streaming_handler.h),
@@ -615,12 +611,10 @@ are not carried forward as production targets.
   `AsyncInferenceEngine` cancellation/deadline APIs.
 - No successful authenticated route test, route-level performance result, or
   actual streaming-runtime benchmark was found in the reviewed paths.
-- `ai_context/developer_llm_wiki/WIKI_STATUS.json` records
-  `2026-11-30T19:03:26+00:00`, source count 8126 and one changed source,
-  `STORAGE.md`. This is a historical inventory snapshot, not worktree proof.
-  No dedicated streaming wiki page was found; `MODULES_AND_APIS.md` links this
-  module's boundary work. Repository source takes precedence; no wiki refresh
-  is made here.
+- `ai_context/developer_llm_wiki/WIKI_STATUS.json` is a freshness and inventory
+  signal, not execution proof. The active derived summary is
+  `ai_context/developer_llm_wiki/LLM_STREAMING.md`; repository source and the
+  module-local roadmap remain authoritative.
 - The referenced 2026 measurement-bias work is an arXiv preprint. Reassess
   external research and standards at design approval; avoid treating it as a
   normative specification.
@@ -646,11 +640,11 @@ are not carried forward as production targets.
    cancellation, backpressure, or concurrent delivery guarantees.
 5. No production streaming SLO, deployment limit, stream-specific metrics,
    operational procedure, or v3.0.0 product requirement is established.
-6. [STREAM-FUNC-01–04](#bounded-functional-contract-packets) remain OPEN:
-   discarded failure status, possible bridge full-text duplication, UTF-8
-   event loss and inconsistent sink failure/lifetime behavior require actual
-   consumer assertions. Existing OpenAI lifecycle/admission tests do not prove
-   successful SSE delivery; host publication of these handlers is unestablished.
+6. STREAM-FUNC-01 is implemented at the reviewed handler/provider boundary but
+   lacks retained authenticated consumer-delivery evidence. STREAM-FUNC-02 has
+   bounded duplicate-delta tests but lacks full route reconstruction and
+   truthful provider finish/usage coverage. UTF-8 handling, callback
+   failure/lifetime guarantees, and handler host publication remain open.
 
 ## Breaking Changes
 
