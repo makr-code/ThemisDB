@@ -130,7 +130,10 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             cache.write_text(
                 '#!/bin/sh\n'
                 'echo "$1" >> "$CALLS"\n'
-                '[ "$1" != "--show-stats" ] || [ "$CACHE_HEALTHY" = true ]\n',
+                'case "$1" in\n'
+                '  --show-stats) exit 0 ;;\n'
+                '  --zero-stats) [ "$CACHE_HEALTHY" = true ] ;;\n'
+                'esac\n',
                 encoding="utf-8",
             )
             cache.chmod(0o755)
@@ -143,7 +146,8 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             )
             cmake.chmod(0o755)
             for enabled, healthy, build_status in (
-                (True, True, 0), (True, False, 0), (True, False, 7), (False, False, 0)
+                (True, True, 0), (True, True, 7), (True, False, 0),
+                (True, False, 7), (False, False, 0), (False, False, 7)
             ):
                 with self.subTest(enabled=enabled, healthy=healthy, build_status=build_status):
                     calls = root / "calls"
@@ -165,7 +169,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                         cwd=root, env=env, capture_output=True, text=True,
                     )
                     self.assertEqual(result.returncode, build_status, result.stderr)
-                    expected = ["--show-stats"] if enabled else []
+                    expected = ["--zero-stats"] if enabled else []
                     if enabled and not healthy:
                         expected.append("--stop-server")
                     expected.append(
@@ -2045,6 +2049,21 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(
             scanner["if"],
             "github.event_name != 'workflow_dispatch' || inputs.dry_run != true",
+        )
+        self.assertEqual(
+            {name: scanner["env"][name] for name in (
+                "FOD_TENANT", "FOD_USER", "FOD_PASSWORD", "SSC_URL",
+                "SSC_TOKEN", "SC_SAST_TOKEN", "DEBRICKED_TOKEN",
+            )},
+            {
+                "FOD_TENANT": "${{ secrets.FOD_TENANT }}",
+                "FOD_USER": "${{ secrets.FOD_USER }}",
+                "FOD_PASSWORD": "${{ secrets.FOD_PAT }}",
+                "SSC_URL": "${{ vars.SSC_URL }}",
+                "SSC_TOKEN": "${{ secrets.SSC_TOKEN }}",
+                "SC_SAST_TOKEN": "${{ secrets.SC_CLIENT_AUTH_TOKEN }}",
+                "DEBRICKED_TOKEN": "${{ secrets.DEBRICKED_TOKEN }}",
+            },
         )
         skipped = next(step for step in fortify_steps if step.get("name") == "Report intentional vendor-scan skip")
         self.assertEqual(

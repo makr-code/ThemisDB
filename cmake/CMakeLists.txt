@@ -5302,6 +5302,7 @@ if(THEMIS_ENABLE_LLM)
         
         # LoRA Adapter Framework (Issue #319) - RE-ENABLED WITH FIXED APIs
         ../src/llm/lora_framework/lora_orchestrator.cpp       # LoRA CRUD orchestrator
+        ../src/llm/lora_framework/domain_follower.cpp          # Owner/consumer Raft reconciliation
         ../src/llm/lora_framework/peft_subprocess_backend.cpp # PEFT subprocess training backend
         ../src/llm/lora_framework/adapter_manifest_command.cpp # Strict Raft manifest command codec
         ../src/llm/lora_framework/adapter_blob_store.cpp       # File-backed local adapter CAS

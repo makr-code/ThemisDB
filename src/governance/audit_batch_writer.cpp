@@ -12,6 +12,7 @@
 #include <fstream>
 #include <chrono>
 #include <numeric>
+#include <utility>
 #include <openssl/sha.h>
 
 namespace themis {
@@ -108,6 +109,10 @@ IdempotencyToken IdempotencyToken::fromJson(const nlohmann::json& j) {
 // ============================================================================
 // AuditBatchWriter Implementation
 // ============================================================================
+
+AuditBatchWriter::AuditBatchWriter(
+    std::shared_ptr<AuditIntegrityManager> manager
+) : AuditBatchWriter(std::move(manager), Config{}) {}
 
 AuditBatchWriter::AuditBatchWriter(
     std::shared_ptr<AuditIntegrityManager> manager,

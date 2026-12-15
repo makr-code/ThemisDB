@@ -1,5 +1,16 @@
 # Sharding module test registration (large extraction from root tests/CMakeLists.txt)
 
+add_executable(test_tensor_fragment_stream_framer
+    test_tensor_fragment_stream_framer.cpp)
+target_include_directories(test_tensor_fragment_stream_framer PRIVATE
+    ${THEMIS_ROOT_DIR}/src)
+target_link_libraries(test_tensor_fragment_stream_framer PRIVATE
+    GTest::gtest GTest::gtest_main)
+themis_register_module_focused_test(
+    MODULE sharding NAME TensorFragmentStreamFramerTests
+    TARGET test_tensor_fragment_stream_framer
+    TIER unit TIMEOUT 30 LABELS transport streaming)
+
 add_executable(test_dis03_routing_contract_focused
     test_dis03_routing_contract_focused.cpp)
 target_link_libraries(test_dis03_routing_contract_focused PRIVATE
@@ -31,6 +42,25 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         TARGET test_shard_transfer_store TIER integration TIMEOUT 60
         ARGS --gtest_filter=ShardArtifactFragmentProcessRecovery.CommittedBatchSurvivesImmediateExit
         LABELS distributed_tensor process crash-recovery)
+endif()
+
+if(WIN32 AND THEMIS_ENABLE_GRPC
+   AND TARGET themis_shard_proto AND TARGET gRPC::grpc++)
+    add_executable(test_shard_transfer_grpc_windows
+        test_shard_transfer_grpc_windows.cpp)
+    target_link_libraries(test_shard_transfer_grpc_windows PRIVATE
+        GTest::gtest GTest::gtest_main
+        themis_core themis_shard_proto
+        gRPC::grpc++ OpenSSL::Crypto Ws2_32)
+    if(THEMIS_BUILD_MODULAR AND TARGET themis_sharding)
+        target_link_libraries(test_shard_transfer_grpc_windows PRIVATE
+            themis_sharding)
+    endif()
+    themis_register_module_focused_test(
+        MODULE sharding NAME ShardTransferGrpcWindowsTests
+        TARGET test_shard_transfer_grpc_windows
+        TIER integration TIMEOUT 60
+        LABELS DIS-03 transport mtls production)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND THEMIS_ENABLE_GRPC
