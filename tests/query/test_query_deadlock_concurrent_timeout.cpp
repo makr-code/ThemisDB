@@ -12,6 +12,7 @@
 #include <chrono>
 #include <filesystem>
 #include <future>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -297,6 +298,49 @@ TEST_F(ParallelExecutorDeadlockTest, ConcurrentScansWithTimeoutPressureDontBlock
     EXPECT_TRUE(scan_future.get());
 }
 
+TEST_F(ParallelExecutorDeadlockTest, ConcurrentConfigurationSnapshotsStayConsistent) {
+    ParallelExecutor executor(defaultConfig());
+    ParallelExecutor::Table input;
+    input.reserve(400);
+    for (int i = 0; i < 400; ++i) {
+        input.push_back(createTestEntity("id_" + std::to_string(i), i));
+    }
+
+    const auto filter = [](const BaseEntity& entity) {
+        return entity.getFieldAsInt("value").has_value();
+    };
+    std::atomic<bool> start{false};
+    std::atomic<bool> scan_ok{true};
+    std::thread reconfigurer([&] {
+        while (!start.load(std::memory_order_acquire)) {
+            std::this_thread::yield();
+        }
+        for (size_t iteration = 0; iteration < 500; ++iteration) {
+            auto config = defaultConfig();
+            config.max_threads = (iteration % 4) + 1;
+            config.morsel_size = (iteration % 16) + 1;
+            executor.setConfig(config);
+            std::this_thread::yield();
+        }
+    });
+    std::thread scanner([&] {
+        start.store(true, std::memory_order_release);
+        for (size_t iteration = 0; iteration < 100; ++iteration) {
+            auto result = executor.parallelScan(input, filter);
+            if (!result || result->empty()) {
+                scan_ok.store(false, std::memory_order_release);
+            }
+        }
+    });
+
+    reconfigurer.join();
+    scanner.join();
+
+    EXPECT_TRUE(scan_ok.load(std::memory_order_acquire));
+    EXPECT_GE(executor.getConfig().max_threads, 1u);
+    EXPECT_GE(executor.getConfig().morsel_size, 1u);
+}
+
 /**
  * @test ParallelExecutorDeadlockTest::ParallelHashJoinNoDeadlock
  * @brief Verify parallel hash join doesn't deadlock on completion.
@@ -452,6 +496,103 @@ TEST(QueryConfigurationDeadlockTest, AccessCheckerMayReconfigureEngine) {
     EXPECT_FALSE(reconfigured);
     EXPECT_EQ(reconfigured.error().code(),
               errors::ErrorCode::ERR_QUERY_ACCESS_DENIED);
+
+    db.close();
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(db_path, cleanup_error);
+}
+
+TEST(QueryConfigurationDeadlockTest, AccessCheckerCopyMayReconfigureEngine) {
+    const auto db_path =
+        std::filesystem::temp_directory_path() /
+        ("themis_query_lock_copy_" +
+         std::to_string(std::chrono::steady_clock::now()
+                            .time_since_epoch().count()));
+    RocksDBWrapper::Config config;
+    config.db_path = db_path.string();
+    config.enable_blobdb = false;
+    RocksDBWrapper db(config);
+    ASSERT_TRUE(db.open());
+    SecondaryIndexManager index(db);
+    QueryEngine engine(db, index);
+
+    struct ReentrantCopyChecker {
+        QueryEngine* engine;
+        std::shared_ptr<std::atomic<bool>> armed;
+
+        bool operator()(const std::string&, const std::string&) const {
+            return true;
+        }
+
+        ReentrantCopyChecker(QueryEngine* target,
+                             std::shared_ptr<std::atomic<bool>> state)
+            : engine(target), armed(std::move(state)) {}
+
+        ReentrantCopyChecker(const ReentrantCopyChecker& other)
+            : engine(other.engine), armed(other.armed) {
+            if (armed->exchange(false, std::memory_order_acq_rel)) {
+                engine->setCollectionAccessChecker(
+                    [](const std::string&, const std::string&) { return true; },
+                    "copy-reconfigured");
+            }
+        }
+    };
+
+    auto armed = std::make_shared<std::atomic<bool>>(false);
+    engine.setCollectionAccessChecker(
+        ReentrantCopyChecker{&engine, armed}, "initial");
+    armed->store(true, std::memory_order_release);
+
+    ConjunctiveQuery query;
+    query.table = "items";
+    query.pk_eq = "missing";
+    auto result = engine.executeAndKeys(query);
+    ASSERT_TRUE(result);
+
+    db.close();
+    std::error_code cleanup_error;
+    std::filesystem::remove_all(db_path, cleanup_error);
+}
+
+TEST(QueryConfigurationDeadlockTest, AccessCheckerDestructionMayReconfigureEngine) {
+    const auto db_path =
+        std::filesystem::temp_directory_path() /
+        ("themis_query_lock_destruction_" +
+         std::to_string(std::chrono::steady_clock::now()
+                            .time_since_epoch().count()));
+    RocksDBWrapper::Config config;
+    config.db_path = db_path.string();
+    config.enable_blobdb = false;
+    RocksDBWrapper db(config);
+    ASSERT_TRUE(db.open());
+    SecondaryIndexManager index(db);
+    QueryEngine engine(db, index);
+
+    struct ReentrantDestructorChecker {
+        QueryEngine* engine;
+        std::shared_ptr<std::atomic<bool>> armed;
+
+        bool operator()(const std::string&, const std::string&) const {
+            return true;
+        }
+
+        ~ReentrantDestructorChecker() {
+            if (armed && armed->exchange(false, std::memory_order_acq_rel)) {
+                engine->setCollectionAccessChecker(
+                    [](const std::string&, const std::string&) { return true; },
+                    "destructor-reconfigured");
+            }
+        }
+    };
+
+    auto armed = std::make_shared<std::atomic<bool>>(false);
+    engine.setCollectionAccessChecker(
+        ReentrantDestructorChecker{&engine, armed}, "initial");
+    armed->store(true, std::memory_order_release);
+    engine.setCollectionAccessChecker(
+        [](const std::string&, const std::string&) { return true; },
+        "replacement");
+    EXPECT_FALSE(armed->load(std::memory_order_acquire));
 
     db.close();
     std::error_code cleanup_error;

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,6 +44,11 @@ production performance evidence. TTFT/inter-token tail latency, representative
 hardware baselines, authenticated GET transport coverage, concurrency order,
 and disconnect cancellation remain release gaps.
 
-Canonical details: `src/llm_streaming/API.md`,
+The required module governance set is restored under `src/llm_streaming/`.
+That inventory closes documentation-presence drift only. It does not establish
+test execution, transport publication, security approval, or release readiness.
+
+Canonical details: `src/llm_streaming/README.md`,
+`src/llm_streaming/ARCHITECTURE.md`,
 `src/llm_streaming/PRODUCTION_REQUIREMENTS.md`, and
 `src/llm_streaming/ROADMAP.md`.

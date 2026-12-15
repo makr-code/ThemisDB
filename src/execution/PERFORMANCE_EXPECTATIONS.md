@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -55,8 +55,10 @@ production scheduler or pool. Treat them as harness metadata, not release gates.
 ## Validation
 
 Relevant source: `benchmarks/execution/bench_execution_dedicated_gates.cpp`.
-Scheduler runtime tests are in `tests/execution/`; the broader
-`tests/integration/test_resource_pooling.cpp` suite exercises the thread pool.
-`tests/execution/test_execution_highcardinality_stress.cpp` is a local-model
-simulation, not a production stress test. A successful run and a production
-runtime baseline have not been attached in this checkout.
+Scheduler runtime tests are registered in `tests/execution/`; the broader
+`tests/integration/test_resource_pooling.cpp` suite exercises the production
+thread pool. Test registration is not retained pass evidence.
+`tests/execution/test_execution_highcardinality_stress.cpp` and the dedicated
+benchmark use local models, not the production scheduler or pool. A current
+configured test run and a production-runtime performance baseline are not
+available in this checkout.

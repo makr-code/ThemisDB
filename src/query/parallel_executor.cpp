@@ -182,9 +182,10 @@ ParallelExecutor::ParallelExecutor(ParallelConfig config)
 // Helpers
 // ============================================================================
 
-size_t ParallelExecutor::resolveThreads(size_t requested) const noexcept {
-    const size_t t = (requested == 0) ? config_.max_threads : requested;
-    return std::max<size_t>(1, std::min(t, config_.max_threads));
+size_t ParallelExecutor::resolveThreads(
+    size_t requested, const ParallelConfig& config) noexcept {
+    const size_t t = (requested == 0) ? config.max_threads : requested;
+    return std::max<size_t>(1, std::min(t, config.max_threads));
 }
 
 /**
@@ -367,11 +368,13 @@ Result<ParallelExecutor::Table> ParallelExecutor::parallelScan(
     }
 
     const size_t n = input.size();
+    const auto config = snapshotConfig();
 
     // Fall back to sequential path when parallelism is disabled, thread count
     // is 1, or the input fits inside a single morsel.
-    const size_t threads = resolveThreads(num_threads);
-    if (!config_.enable_parallel_scan || threads <= 1 || n <= config_.morsel_size) {
+    const size_t threads = resolveThreads(num_threads, config);
+    if (!config.enable_parallel_scan || threads <= 1 ||
+        n <= config.morsel_size) {
         // [WAVE3B-FIX: null_dereference asymmetry — parallel_executor.cpp sequential path]
         // TBB path guards against empty/null input inside the morsel lambda.
         // Mirror that guard here so the sequential path is equally safe.
@@ -379,7 +382,7 @@ Result<ParallelExecutor::Table> ParallelExecutor::parallelScan(
         return Ok(sequentialScan(input, filter));
     }
 
-    const size_t morsel  = config_.morsel_size;
+    const size_t morsel  = config.morsel_size;
     const size_t nmors   = (n + morsel - 1) / morsel;
     /**
      * @brief Buckets.
@@ -445,13 +448,14 @@ Result<std::vector<ParallelExecutor::JoinTuple>> ParallelExecutor::parallelHashJ
             "parallelHashJoin: join keys must not be empty");
     }
 
-    const size_t threads = resolveThreads(num_threads);
-    if (!config_.enable_parallel_join || threads <= 1) {
+    const auto config = snapshotConfig();
+    const size_t threads = resolveThreads(num_threads, config);
+    if (!config.enable_parallel_join || threads <= 1) {
         return Ok(sequentialHashJoin(left, right, spec));
     }
 
     const size_t P      = threads;
-    const size_t morsel = config_.morsel_size;
+    const size_t morsel = config.morsel_size;
 
     // ── Parallel partitioning ─────────────────────────────────────────────
     // Each morsel of left/right is processed by a separate TBB task that
@@ -566,14 +570,15 @@ Result<ParallelExecutor::AggregateResult> ParallelExecutor::parallelAggregate(
     size_t               num_threads) const {
     const size_t n = input.size();
 
-    const size_t threads = resolveThreads(num_threads);
-    if (!config_.enable_parallel_aggregate || threads <= 1 ||
-        n <= config_.morsel_size) {
+    const auto config = snapshotConfig();
+    const size_t threads = resolveThreads(num_threads, config);
+    if (!config.enable_parallel_aggregate || threads <= 1 ||
+        n <= config.morsel_size) {
         return Ok(sequentialAggregate(input, spec));
     }
 
     // Phase 1: compute per-morsel partial aggregates.
-    const size_t morsel = config_.morsel_size;
+    const size_t morsel = config.morsel_size;
     const size_t nmors  = (n + morsel - 1) / morsel;
     /**
      * @brief Partials.

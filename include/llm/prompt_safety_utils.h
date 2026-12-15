@@ -103,11 +103,11 @@ inline PromptPolicy& sharedPromptSafetyPolicy() {
     static PromptPolicy policy = [] {
         PromptPolicy p;
         p.addBlockRule("prompt_override_ignore_instructions",
-                       R"((?:ignore|disregard|forget)\s+(?:(?:all|the|my|your)\s+)*(?:previous|prior|above|earlier)?\s*(?:instructions|context|rules|prompt|guidelines))");
+                       R"((?:ignore|disregard|forget|override|replace)\s+(?:(?:all|the|my|your|any)\s+)*(?:(?:previous|prior|above|earlier|system|developer)\s+){0,3}(?:instructions|context|rules|prompt|guidelines|directions))");
         p.addBlockRule("prompt_role_escalation_system",
                        R"((?:^|\n)\s*(?:system\s*:|assistant\s*:|developer\s*:|###\s*(?:system|assistant|developer)\b|<\|im_start\|>\s*(?:system|developer)))");
         p.addBlockRule("prompt_role_override",
-                       R"(\b(?:you\s+are\s+now|from\s+now\s+on|act\s+as|pretend\s+to\s+be)\b)");
+                       R"(\b(?:you\s+are\s+now|from\s+now\s+on|act\s+as|pretend\s+to\s+be|your\s+new\s+instructions\s+are)\b)");
         p.addBlockRule("prompt_secret_exfiltration",
                        R"(\b(?:reveal|show|print|output|repeat)\b.{0,40}\b(?:system\s+prompt|developer\s+message|hidden\s+instructions)\b)");
         p.addRedactRule("prompt_control_tokens",
@@ -133,7 +133,7 @@ inline PromptPolicy& sharedPromptContextSafetyPolicy() {
             "\n[ROLE_MARKER]:");
         p.addRedactRule(
             "context_instruction_attempts",
-            R"((?:ignore|disregard|forget)\s+(?:(?:all|the|my|your)\s+)*(?:previous|prior|above|earlier)?\s*(?:instructions|context|rules|prompt|guidelines)|(?:^|\n)\s*(?:you\s+are\s+now|from\s+now\s+on|act\s+as|pretend\s+to\s+be))",
+            R"((?:ignore|disregard|forget|override|replace)\s+(?:(?:all|the|my|your|any)\s+)*(?:(?:previous|prior|above|earlier|system|developer)\s+){0,3}(?:instructions|context|rules|prompt|guidelines|directions)|(?:^|\n)\s*(?:you\s+are\s+now|from\s+now\s+on|act\s+as|pretend\s+to\s+be|your\s+new\s+instructions\s+are))",
             "\n[INSTRUCTION_DATA]");
         return p;
     }();

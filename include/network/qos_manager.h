@@ -560,7 +560,13 @@ public:
      * @brief Configuration for Linux Traffic Control (tc) integration.
      */
     struct TcConfig {
-        /** Network interface to configure (e.g. "eth0"). */
+        /**
+         * Network interface to configure (e.g. "eth0").
+         *
+         * Must contain 1-15 ASCII characters, include an alphanumeric
+         * character, and use only `[A-Za-z0-9._-]`. Leading/trailing `.` or `-`
+         * and embedded `..` are invalid.
+         */
         std::string interface_name;
 
         /** Enable tc integration (Linux only; no-op on other platforms). */
@@ -573,14 +579,13 @@ public:
     /**
      * @brief Apply an HTB qdisc configuration on a Linux network interface.
      *
-     * Issues `tc qdisc` and `tc class` commands to set up a Hierarchical Token
-     * Bucket on the specified interface.  On non-Linux platforms this function
-     * returns false without doing anything.
+     * Spawns `tc qdisc` and `tc class` directly, without a shell, to set up a
+     * Hierarchical Token Bucket on the specified interface. On non-Linux
+     * platforms this function returns false without doing anything.
      *
      * Requires the process to have sufficient privileges (CAP_NET_ADMIN).
-     * Interface names are validated before any command execution and names that
-     * are empty, longer than Linux `IFNAMSIZ - 1` (15 usable characters), start
-     * with `-`, or contain characters outside `[A-Za-z0-9._-]` are rejected.
+     * Interface names are validated before the `tc` executable is inspected or
+     * spawned. Invalid names are rejected as documented by TcConfig.
      *
      * @param tc_config  tc configuration parameters.
      * @return true if tc commands succeeded; false if tc is disabled, the

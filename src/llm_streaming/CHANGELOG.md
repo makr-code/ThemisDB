@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-07"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,6 +30,11 @@ project release record; this directory has no runtime code of its own.
 
 ### Changed
 
+- Reconciled the governance inventory and module README/architecture/roadmap
+  with the buffered, fail-safe GET, AQL-explain, and OpenAI streaming behavior.
+- Archived the stale `docs/de/llm_streaming` and
+  `docs/en/llm_streaming` landing/inventory pages by removing the unreferenced
+  claims from active documentation.
 - Cross-linked the governance documents from `FUTURE_ENHANCEMENTS.md`.
 - Documentation-only; no C++ or test changes. Runtime ownership remains in
   `include/llm/streaming_handler.h`, `src/llm/streaming_handler.cpp`,

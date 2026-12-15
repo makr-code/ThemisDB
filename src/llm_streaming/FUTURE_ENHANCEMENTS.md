@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,7 +26,8 @@ are tracked in [`MODULE_GAPS.md`](MODULE_GAPS.md); measurement status is in
 
 **Proposed / unverified:** decide whether the existing route's complete-body
 buffering is acceptable or whether incremental transport delivery is required.
-Product owner and delivery milestone are TODO.
+The API owner must record the decision in `ROADMAP.md` before implementation work
+starts; the proposed decision target is v2.5.0.
 
 ## Design Constraints
 
@@ -40,8 +41,9 @@ the current API. The existing route returns a `string_body` after generation.
 
 **Proposed / pending owner:** determine whether the owning runtime needs
 session/lifecycle, cancellation, backpressure, incremental transport,
-configuration, or diagnostic interfaces. No such interfaces are established by the current
-`StreamingHandler` API; details remain TODO rather than specified contracts.
+configuration, or diagnostic interfaces. No such interfaces are established by
+the current `StreamingHandler` API. Any approved interface must name its owner,
+input/output semantics, failure result, and callback lifetime.
 
 ## Implementation Notes
 
@@ -60,11 +62,12 @@ recommendations, not evidence that the broader tests exist or pass.
 
 ## Performance Targets
 
-**TODO / pending:** no measurable production target, hardware profile, or
-performance owner has been agreed or verified. The dedicated benchmark's
-numeric labels are attached to stub operations only; they are not executable
-gates, accepted thresholds, runtime measurements, or release baselines.
-Confirm whether any values should become targets before adopting them.
+**Open evidence requirement:** no measurable production target, hardware
+profile, or performance owner has been agreed or verified. Before setting a
+v2.5.0 gate, record model/backend, host profile, concurrency, prompt/output
+distribution, p50/p95/p99 TTFT and inter-token latency, throughput, peak RSS,
+and error rate for the real route. The dedicated benchmark's numeric labels
+remain stub labels, not release baselines.
 
 ## Security / Reliability
 

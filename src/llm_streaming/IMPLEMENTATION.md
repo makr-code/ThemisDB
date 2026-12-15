@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,23 +43,25 @@ the inference request; `LlamaWrapper::generate` invokes that callback as token
 text is produced. `generateStreamingSSE` formats callback values through
 `LlamaWrapper::formatStreamTokenAsSSE`.
 
-The server handler appends SSE events to an in-memory string, appends a done
-event after normal generation (or an error event if generation throws), then
-returns an HTTP `string_body` response with `text/event-stream`. The HTTP body
-is therefore buffered until generation completes. The handler parses
+The server handler appends SSE events to an in-memory string, appends one done
+event after normal generation, then returns an HTTP `string_body` response with
+`text/event-stream`. Provider failure, output overflow, or an exception returns
+an HTTP 502 JSON response without publishing the accumulated SSE body. The HTTP
+body is therefore buffered until generation completes. The handler parses
 `prompt`, optional `request_id`, and `max_tokens`; the default is 512, and only
 values from 1 through 4096 replace that default. The `EmbeddedLLM` stub path
 does not generate token events: it calls `generate` once and invokes its
 callback with a terminal-style event. No stream-specific runtime configuration,
 client-disconnect cancellation, or bounded transport backpressure was found.
 
-The OpenAI-compatible `POST /v1/chat/completions` handler implements an
-independent streaming mode. When the request body has `stream: true`, it sets
+The OpenAI-compatible `POST /v1/chat/completions` handler implements an independent streaming mode.
+When the request body has `stream: true`, it sets
 `InferenceRequest::stream_callback`, calls `LLMPluginManager::generate`, and
 appends formatted OpenAI-compatible chunks to a string. On success it appends a
 final chunk and `[DONE]`, then returns an HTTP `string_body` SSE response. The
-route also buffers until generation completes; exceptions produce a JSON error
-response rather than an SSE terminal chunk.
+route also buffers until generation completes. Provider failure returns HTTP
+502, admission rejection returns HTTP 429, and exceptions produce a JSON error
+response; none publish success terminal framing.
 `tests/llm/test_llm_aql_explain_stream_api.cpp` only checks unauthenticated
 dispatch/auth behavior for the general stream route; it does not verify
 successful authenticated generation or SSE delivery.

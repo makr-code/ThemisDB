@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -26,6 +26,8 @@ headers and `ARCHITECTURE.md`.
 - Preserve the current fail-closed submission behavior when capacity or shutdown conditions reject work.
 - Keep queue growth and worker lifecycle bounded by explicit configuration; no hidden unbounded retries.
 - Preserve earliest-deadline ordering and query-id tie-breaking; specify deterministic selection rules before adding steal behavior.
+- Establish a production-runtime baseline and close configured test/Doxygen
+  gates before changing the public policy or enabling a request consumer.
 - Avoid introducing compatibility-only legacy paths; new execution behavior must replace or clearly supersede the current reserved extension hooks.
 
 ## Required Interfaces
