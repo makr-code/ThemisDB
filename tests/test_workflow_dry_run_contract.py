@@ -121,6 +121,66 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn('"$PYTHON" tools/ci/summarize_ctest_evidence.py', summary_step["run"])
 
+    @unittest.skipUnless(os.name == "posix" and shutil.which("timeout"), "requires POSIX timeout")
+    def test_linux_ctest_build_falls_back_when_github_sccache_is_unavailable(self) -> None:
+        gate = load_workflow("reusable-mainline-validation-gates.yml")["jobs"]["linux-ctest"]["with"]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache = root / "sccache"
+            cache.write_text(
+                '#!/bin/sh\n'
+                'echo "$1" >> "$CALLS"\n'
+                'case "$1" in\n'
+                '  --show-stats) exit 0 ;;\n'
+                '  --zero-stats) [ "$CACHE_HEALTHY" = true ] ;;\n'
+                'esac\n',
+                encoding="utf-8",
+            )
+            cache.chmod(0o755)
+            cmake = root / "cmake"
+            cmake.write_text(
+                '#!/bin/sh\n'
+                'echo "$*:$SCCACHE_GHA_ENABLED" >> "$CALLS"\n'
+                'exit "$BUILD_STATUS"\n',
+                encoding="utf-8",
+            )
+            cmake.chmod(0o755)
+            for enabled, healthy, build_status in (
+                (True, True, 0), (True, True, 7), (True, False, 0),
+                (True, False, 7), (False, False, 0), (False, False, 7)
+            ):
+                with self.subTest(enabled=enabled, healthy=healthy, build_status=build_status):
+                    calls = root / "calls"
+                    github_env = root / "github-env"
+                    calls.write_text("")
+                    github_env.write_text("")
+                    env = {
+                        **os.environ,
+                        "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                        "SCCACHE_PATH": str(cache),
+                        "SCCACHE_GHA_ENABLED": str(enabled).lower(),
+                        "GITHUB_ENV": str(github_env),
+                        "CALLS": str(calls),
+                        "CACHE_HEALTHY": str(healthy).lower(),
+                        "BUILD_STATUS": str(build_status),
+                    }
+                    result = subprocess.run(
+                        ["bash", "-c", gate["build_command"]],
+                        cwd=root, env=env, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, build_status, result.stderr)
+                    expected = ["--zero-stats"] if enabled else []
+                    if enabled and not healthy:
+                        expected.append("--stop-server")
+                    expected.append(
+                        f"--build build-mainline-ctest --parallel 16:{str(enabled and healthy).lower()}"
+                    )
+                    self.assertEqual(calls.read_text().splitlines(), expected)
+                    self.assertEqual(
+                        github_env.read_text(),
+                        "SCCACHE_GHA_ENABLED=false\n" if enabled and not healthy else "",
+                    )
+
     @unittest.skipUnless(
         os.name == "posix" and all(shutil.which(tool) for tool in ("bash", "cmake", "ninja", "cc", "ctest")),
         "requires bash, CMake, Ninja, a C compiler and CTest",
@@ -152,6 +212,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             )
             env = os.environ.copy()
             env["GITHUB_WORKSPACE"] = str(root)
+            env["SCCACHE_GHA_ENABLED"] = "false"
 
             def run(command: str) -> subprocess.CompletedProcess:
                 return subprocess.run(
@@ -1988,6 +2049,21 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(
             scanner["if"],
             "github.event_name != 'workflow_dispatch' || inputs.dry_run != true",
+        )
+        self.assertEqual(
+            {name: scanner["env"][name] for name in (
+                "FOD_TENANT", "FOD_USER", "FOD_PASSWORD", "SSC_URL",
+                "SSC_TOKEN", "SC_SAST_TOKEN", "DEBRICKED_TOKEN",
+            )},
+            {
+                "FOD_TENANT": "${{ secrets.FOD_TENANT }}",
+                "FOD_USER": "${{ secrets.FOD_USER }}",
+                "FOD_PASSWORD": "${{ secrets.FOD_PAT }}",
+                "SSC_URL": "${{ vars.SSC_URL }}",
+                "SSC_TOKEN": "${{ secrets.SSC_TOKEN }}",
+                "SC_SAST_TOKEN": "${{ secrets.SC_CLIENT_AUTH_TOKEN }}",
+                "DEBRICKED_TOKEN": "${{ secrets.DEBRICKED_TOKEN }}",
+            },
         )
         skipped = next(step for step in fortify_steps if step.get("name") == "Report intentional vendor-scan skip")
         self.assertEqual(

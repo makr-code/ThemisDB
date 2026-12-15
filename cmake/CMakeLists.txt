@@ -4905,11 +4905,18 @@ endif()
 
 # v1.1.0: Link mimalloc (20-40% memory boost, drop-in replacement)
 if(THEMIS_ENABLE_MIMALLOC AND mimalloc_FOUND)
-    # Use DLL version on Windows (mimalloc-static not available in vcpkg binary cache)
     if(WIN32)
+        if(TARGET mimalloc)
+            target_link_libraries(themis_core PUBLIC mimalloc)
+        else()
+            message(FATAL_ERROR "THEMIS_ENABLE_MIMALLOC=ON on Windows but target 'mimalloc' is unavailable")
+        endif()
+    elseif(TARGET mimalloc-static)
+        target_link_libraries(themis_core PUBLIC mimalloc-static)
+    elseif(TARGET mimalloc)
         target_link_libraries(themis_core PUBLIC mimalloc)
     else()
-        target_link_libraries(themis_core PUBLIC mimalloc-static)
+        message(FATAL_ERROR "THEMIS_ENABLE_MIMALLOC=ON but no usable mimalloc target is available (expected mimalloc-static or mimalloc)")
     endif()
     target_compile_definitions(themis_core PUBLIC THEMIS_ENABLE_MIMALLOC)
     message(STATUS "mimalloc linked to themis_core")
@@ -5295,6 +5302,7 @@ if(THEMIS_ENABLE_LLM)
         
         # LoRA Adapter Framework (Issue #319) - RE-ENABLED WITH FIXED APIs
         ../src/llm/lora_framework/lora_orchestrator.cpp       # LoRA CRUD orchestrator
+        ../src/llm/lora_framework/domain_follower.cpp          # Owner/consumer Raft reconciliation
         ../src/llm/lora_framework/peft_subprocess_backend.cpp # PEFT subprocess training backend
         ../src/llm/lora_framework/adapter_manifest_command.cpp # Strict Raft manifest command codec
         ../src/llm/lora_framework/adapter_blob_store.cpp       # File-backed local adapter CAS

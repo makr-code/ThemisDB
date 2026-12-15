@@ -111,12 +111,8 @@ public:
                 error = "Unknown LoRA adapter '" + adapter_id + "'";
                 return false;
             }
-            if (!manager->initializeLoRAWithModel(adapter_id, model, identity)) {
-                error = "LoRA adapter '" + adapter_id +
-                        "' could not be loaded onto the base model (incompatible or invalid adapter)";
-                return false;
-            }
-            if (!manager->applyLoRA(adapter_id, ctx)) {
+            if (!manager->bindLoRAForContext(
+                    adapter_id, model, ctx, identity)) {
                 error = "LoRA adapter '" + adapter_id + "' could not be applied to the inference context";
                 return false;
             }
@@ -672,6 +668,7 @@ bool LlamaWrapper::loadModel(
     const std::string& model_path,
     const json& config
 ) {
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     
     // Transition to LOADING state
@@ -1108,6 +1105,7 @@ bool LlamaWrapper::loadModelFromThemisDB(
  * @details Calls: lock(), empty(), spdlog::info(), transitionToState(), unloadDraftModel(), recordModelUnloaded(), get(), spdlog::warn().
  */
 void LlamaWrapper::unloadModel() {
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     
     if (current_model_id_.empty()) {
@@ -1258,6 +1256,7 @@ bool LlamaWrapper::loadLoRA(
     const std::string& lora_path,
     float scale
 ) {
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     
     if (current_model_id_.empty()) {
@@ -1304,6 +1303,7 @@ bool LlamaWrapper::loadLoRA(
  * @details Calls: lock(), get().
  */
 bool LlamaWrapper::unloadLoRA(const std::string& lora_id) {
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     auto* lora_manager = lora_manager_.get();
     if (!lora_manager) {
@@ -1336,6 +1336,11 @@ std::vector<LoRAInfo> LlamaWrapper::listLoRAs() const {
  */
 
 InferenceResponse LlamaWrapper::generate(const InferenceRequest& request) {
+    // llama_context and all LoRA attachments are not reentrant.  The state
+    // mutex protects wrapper lifecycle; this recursive mutex serializes these
+    // inference and lifecycle calls while allowing the vision path's nested
+    // generate() call for the image-less text phase.
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::unique_lock<std::mutex> lock(mutex_);
 
     InferenceRequest effective_request = request;
@@ -1507,6 +1512,7 @@ ILLMPlugin::DraftTokensResult LlamaWrapper::generateDraftTokens(
         throw std::invalid_argument("generateDraftTokens requires k > 0");
     }
 
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
 
     if (current_model_id_.empty() && !configured_model_id_.empty()) {
@@ -1621,6 +1627,7 @@ std::vector<std::vector<float>> LlamaWrapper::computeTargetLogitsForTokens(
     const InferenceRequest& request,
     const std::vector<int>& draft_token_ids
 ) {
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
 
     if (current_model_id_.empty() && !configured_model_id_.empty()) {
@@ -1716,6 +1723,7 @@ std::vector<std::vector<float>> LlamaWrapper::computeTargetLogitsForTokens(
 
 CausalLmForwardBatch LlamaWrapper::forwardCausalBatchForTraining(
     const std::vector<int>& token_ids) {
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     if (token_ids.empty()) {
         throw std::invalid_argument("Causal training batch must contain at least one token");
@@ -1913,11 +1921,13 @@ InferenceResponse LlamaWrapper::generateRAG(
  * @details Calls: lock(), empty(), spdlog::debug(), length(), get(), getOrLoadModelShared(), tokenizeInternal(), llama_batch_get_one().
  */
 std::vector<float> LlamaWrapper::embed(const std::string& text) {
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     return embedLocked(text, nullptr);
 }
 
 IdentifiedEmbedding LlamaWrapper::embedIdentified(const std::string& text) {
+    std::lock_guard<std::recursive_mutex> inference_lock(inference_mutex_);
     std::lock_guard<std::mutex> lock(mutex_);
     if (text.empty()) {
         throw std::invalid_argument("Embedding text must not be empty");

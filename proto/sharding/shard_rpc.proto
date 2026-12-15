@@ -55,6 +55,9 @@ service ShardService {
     // manifest consumer and checks the applied cursor against local Raft commit.
     rpc GetLoRAManifestState(GetLoRAManifestStateRequest)
         returns (GetLoRAManifestStateResponse);
+    // Publish one strict manifest command to the authenticated owner Raft group.
+    rpc PublishLoRAManifest(PublishLoRAManifestRequest)
+        returns (PublishLoRAManifestResponse);
     
     // Status & Health
     rpc GetShardStatus(StatusRequest) returns (StatusResponse);
@@ -583,6 +586,28 @@ message GetLoRAManifestStateResponse {
     bytes canonical_projection = 4;
     // Lowercase SHA-256 over canonical_projection.
     string projection_sha256 = 5;
+}
+
+message PublishLoRAManifestRequest {
+    string shard_id = 1;
+    string tenant_id = 2;
+    string proposer_node_id = 3;
+    string base_model_sha256 = 4;
+    string request_id = 5;
+    bytes canonical_payload = 6;
+    string correlation_id = 7;
+}
+
+message PublishLoRAManifestResponse {
+    string shard_id = 1;
+    string request_id = 2;
+    bool applied = 3;
+    uint64 raft_index = 4;
+    uint64 raft_term = 5;
+    bytes canonical_projection = 6;
+    string projection_sha256 = 7;
+    string error = 8;
+    string correlation_id = 9;
 }
 
 // Snapshot isolation levels

@@ -88,6 +88,28 @@ public:
         std::string property_value;  ///< Exact certificate identity value for that property.
         std::string shard_id;        ///< Logical manifest/Raft group permitted to this identity.
         std::string principal_id;    ///< Configured principal label bound to this certificate identity.
+        std::string tenant_id;       ///< Exclusive tenant projection visible to this identity.
+    };
+
+    /**
+     * @brief Exact mTLS binding for one owner-manifest publication authority.
+     */
+    struct LoRAManifestPublishIdentityBinding {
+        std::string property_name;
+        std::string property_value;
+        std::string owner_shard_id;
+        std::string principal_id;
+        std::string tenant_id;
+        std::string proposer_node_id;
+        std::string base_model_sha256;
+    };
+
+    struct LoRAManifestPublishResult {
+        bool applied = false;
+        uint64_t raft_index = 0;
+        uint64_t raft_term = 0;
+        nlohmann::json projection;
+        std::string error;
     };
     
     /**
@@ -151,6 +173,20 @@ public:
             uint64_t max_bytes)>;
 
         /**
+         * @brief Opens a metadata-bound bounded-memory fragment source.
+         * @note Called concurrently. Implementations must authorize the mTLS
+         *       principal and return a producer that emits exactly the declared
+         *       byte count synchronously without retaining the sink.
+         */
+        using TensorFragmentStreamReader = std::function<
+            std::optional<TensorFragmentStreamSource>(
+                const std::string& principal_id,
+                const std::string& tenant_id,
+                const std::string& shard_id,
+                const std::string& artifact_id,
+                uint64_t max_bytes)>;
+
+        /**
          * @brief Enumerates a principal/tenant-scoped page of fresh publications.
          * @param principal_id Principal resolved from the verified mTLS identity.
          * @param tenant_id Tenant resolved from the same operator-managed binding.
@@ -194,9 +230,23 @@ public:
         std::function<std::shared_ptr<themis::llm::lora::AdapterManifestStateMachine>(
             const std::string& shard_id)> lora_manifest_state_machine_resolver;
 
-        /// Exact X.509 identity-to-principal/group bindings for manifest reads only.
+        /// Exact X.509 identity-to-principal/group/tenant bindings for manifest reads only.
         std::vector<LoRAManifestReadIdentityBinding>
             lora_manifest_read_identity_bindings;
+
+        /// Exact owner-publish identities; proposal metadata must match.
+        std::vector<LoRAManifestPublishIdentityBinding>
+            lora_manifest_publish_identity_bindings;
+
+        /**
+         * @brief Propose and verify one strict owner publish command.
+         * @note The callback must not perform consumer follow or blob transfer.
+         */
+        std::function<LoRAManifestPublishResult(
+            const std::string& shard_id,
+            const nlohmann::json& payload,
+            std::chrono::milliseconds timeout)>
+            lora_manifest_owner_publish_handler;
 
         /// Resolve the durable snapshot directory for the requested Raft group.
         std::function<std::shared_ptr<themisdb::sharding::RaftSnapshotManager>(
@@ -238,6 +288,8 @@ public:
         std::string tensor_fragment_shard_id;
         /// Storage-owner callback. If absent, the fragment RPC is unavailable.
         TensorFragmentReader tensor_fragment_reader;
+        /// Bounded-memory source; mutually exclusive with tensor_fragment_reader.
+        TensorFragmentStreamReader tensor_fragment_stream_reader;
         /// Catalog callback. If absent, artifact discovery fails closed.
         TensorArtifactCatalogReader tensor_artifact_catalog_reader;
         /// Explicit client certificate identities mapped to a single-tenant principal.

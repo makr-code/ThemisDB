@@ -388,6 +388,36 @@ MultiLoRAManager::~MultiLoRAManager() {
         spdlog::debug("LoRA {} cleaned up: freed {} MB", id, lora->vram_bytes / (1024*1024));
     }
     loras_.clear();
+    for (const auto& [id, lora] : staged_loras_) {
+        (void)id;
+        if (!lora) {
+            continue;
+        }
+        lora->adapter_handle = nullptr;
+        lora->bound_model = nullptr;
+        lora->applied_contexts.clear();
+        if (lora->vram_bytes > 0 &&
+            total_vram_bytes_ >= lora->vram_bytes) {
+            total_vram_bytes_ -= lora->vram_bytes;
+        }
+    }
+    staged_loras_.clear();
+    for (auto& [id, retired_slots] : retired_loras_) {
+        for (auto& retired : retired_slots) {
+            if (!retired) {
+                continue;
+            }
+            retired->adapter_handle = nullptr;
+            retired->bound_model = nullptr;
+            retired->applied_contexts.clear();
+            if (retired->vram_bytes > 0 &&
+                total_vram_bytes_ >= retired->vram_bytes) {
+                total_vram_bytes_ -= retired->vram_bytes;
+            }
+        }
+        (void)id;
+    }
+    retired_loras_.clear();
     bound_adapter_handles_.clear();
     
     spdlog::info("MultiLoRAManager destroyed, all LoRAs unloaded");
@@ -397,6 +427,8 @@ MultiLoRAManager::MultiLoRAManager(MultiLoRAManager&& other) noexcept
     : bound_adapter_handles_(std::move(other.bound_adapter_handles_)),
       config_(std::move(other.config_)),
       loras_(std::move(other.loras_)),
+      staged_loras_(std::move(other.staged_loras_)),
+      retired_loras_(std::move(other.retired_loras_)),
       total_vram_bytes_(other.total_vram_bytes_),
       eviction_thread_(std::move(other.eviction_thread_)),
       eviction_thread_running_(other.eviction_thread_running_.load()),
@@ -443,6 +475,8 @@ MultiLoRAManager& MultiLoRAManager::operator=(MultiLoRAManager&& other) noexcept
             
             // Drop all existing LoRA handle references (owned by their models).
             loras_.clear();
+            staged_loras_.clear();
+            retired_loras_.clear();
             bound_adapter_handles_.clear();
         }
         
@@ -450,6 +484,8 @@ MultiLoRAManager& MultiLoRAManager::operator=(MultiLoRAManager&& other) noexcept
         bound_adapter_handles_ = std::move(other.bound_adapter_handles_);
         config_ = std::move(other.config_);
         loras_ = std::move(other.loras_);
+        staged_loras_ = std::move(other.staged_loras_);
+        retired_loras_ = std::move(other.retired_loras_);
         total_vram_bytes_ = other.total_vram_bytes_;
         eviction_thread_ = std::move(other.eviction_thread_);
         eviction_thread_running_.store(other.eviction_thread_running_.load());
@@ -525,8 +561,273 @@ bool MultiLoRAManager::loadLoRA(
     float scale
 ) {
     std::lock_guard<std::mutex> lock(mutex_);
-    return loadLoRALocked(lora_id, lora_path, base_model_id,
-                          config_.quantization.enabled, GPUPlacement::SINGLE_GPU, scale);
+    const auto staged_it = staged_loras_.find(lora_id);
+    if (staged_it != staged_loras_.end()) {
+        auto* staged = staged_it->second.get();
+        if (staged && !releaseAdapterBinding(*staged)) {
+            return false;
+        }
+        if (staged && staged->vram_bytes > 0 &&
+            total_vram_bytes_ >= staged->vram_bytes) {
+            total_vram_bytes_ -= staged->vram_bytes;
+        }
+        staged_loras_.erase(staged_it);
+        updateGPUMemoryTracking();
+    }
+    if (!loadLoRALocked(
+            lora_id, lora_path, base_model_id,
+            config_.quantization.enabled,
+            GPUPlacement::SINGLE_GPU,
+            scale)) {
+        return false;
+    }
+    return true;
+}
+
+bool MultiLoRAManager::loadLoRAStaged(
+    const std::string& lora_id,
+    const std::string& lora_path,
+    const std::string& base_model_id,
+    float scale) {
+    std::unique_lock<std::shared_mutex> lifecycle_lock(
+        adapter_state_lock_);
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::unique_ptr<LoRASlot> staged;
+    std::string staging_id;
+    bool pinned_active_was_changed = false;
+    bool original_active_pinned = false;
+    const auto configured_slot_limit = config_.max_lora_slots;
+    bool configured_slot_limit_changed = false;
+    try {
+        const auto staged_it = staged_loras_.find(lora_id);
+        if (staged_it != staged_loras_.end()) {
+            auto* staged_slot = staged_it->second.get();
+            if (staged_slot &&
+                staged_slot->path == lora_path &&
+                staged_slot->base_model_id == base_model_id) {
+                return true;
+            }
+            if (staged_slot && !releaseAdapterBinding(*staged_slot)) {
+                return false;
+            }
+            if (staged_slot && staged_slot->vram_bytes > 0 &&
+                total_vram_bytes_ >= staged_slot->vram_bytes) {
+                total_vram_bytes_ -= staged_slot->vram_bytes;
+            }
+            staged_loras_.erase(staged_it);
+        }
+
+        loras_.reserve(loras_.size() + 1U);
+        staged_loras_.reserve(staged_loras_.size() + 1U);
+        const bool active_was_present =
+            loras_.find(lora_id) != loras_.end();
+        auto active_it = loras_.find(lora_id);
+        if (active_it != loras_.end() && active_it->second) {
+            original_active_pinned = active_it->second->keep_loaded;
+            pinned_active_was_changed =
+                !original_active_pinned;
+            active_it->second->keep_loaded = true;
+            if (!active_it->second->applied_contexts.empty()) {
+                auto& retired = retired_loras_[lora_id];
+                retired.reserve(retired.size() + 1U);
+            }
+        }
+        staging_id = lora_id + ".__raft_stage__";
+        while (loras_.contains(staging_id) ||
+               staged_loras_.contains(staging_id)) {
+            staging_id.push_back('_');
+        }
+        config_.max_lora_slots =
+            std::max(config_.max_lora_slots, loras_.size() + 1U);
+        configured_slot_limit_changed =
+            config_.max_lora_slots != configured_slot_limit;
+        const bool loaded = loadLoRALocked(
+            staging_id, lora_path, base_model_id,
+            config_.quantization.enabled,
+            GPUPlacement::SINGLE_GPU,
+            scale);
+        config_.max_lora_slots = configured_slot_limit;
+        configured_slot_limit_changed = false;
+        auto restored_active_it = loras_.find(lora_id);
+        if (restored_active_it != loras_.end() &&
+            restored_active_it->second) {
+            restored_active_it->second->keep_loaded =
+                original_active_pinned;
+            pinned_active_was_changed = false;
+        }
+        if (!loaded) {
+            return false;
+        }
+        auto new_it = loras_.find(staging_id);
+        if (new_it == loras_.end() || !new_it->second) {
+            throw std::runtime_error(
+                "LoRA staging load produced no runtime slot");
+        }
+        staged = std::move(new_it->second);
+        staged->lora_id = lora_id;
+        loras_.erase(new_it);
+        if (!active_was_present) {
+            loras_.emplace(lora_id, nullptr);
+        }
+
+        const auto active_slots = std::count_if(
+            loras_.begin(), loras_.end(),
+            [](const auto& entry) {
+                return static_cast<bool>(entry.second);
+            });
+        const std::size_t aggregate_slots =
+            active_slots + staged_loras_.size() + 1U +
+            std::accumulate(
+                retired_loras_.begin(), retired_loras_.end(),
+                std::size_t{0},
+                [](std::size_t total, const auto& entry) {
+                    return total + entry.second.size();
+                });
+        const auto max_vram_bytes =
+            config_.max_lora_vram_mb > 0
+                ? config_.max_lora_vram_mb * 1024U * 1024U
+                : std::numeric_limits<std::size_t>::max();
+        if (aggregate_slots > config_.max_lora_slots ||
+            total_vram_bytes_ > max_vram_bytes) {
+            if (staged->vram_bytes > 0 &&
+                total_vram_bytes_ >= staged->vram_bytes) {
+                total_vram_bytes_ -= staged->vram_bytes;
+            }
+            (void)releaseAdapterBinding(*staged);
+            staged.reset();
+            if (!active_was_present) {
+                loras_.erase(lora_id);
+            }
+            updateGPUMemoryTracking();
+            spdlog::error(
+                "Cannot stage LoRA {}: aggregate slot or VRAM budget exceeded",
+                lora_id);
+            return false;
+        }
+        if (!staged_loras_.emplace(
+                lora_id, std::move(staged)).second) {
+            throw std::runtime_error(
+                "LoRA staging registry insertion conflicted");
+        }
+        updateGPUMemoryTracking();
+        return true;
+    } catch (...) {
+        if (configured_slot_limit_changed) {
+            config_.max_lora_slots = configured_slot_limit;
+        }
+        if (pinned_active_was_changed) {
+            const auto active_it = loras_.find(lora_id);
+            if (active_it != loras_.end() && active_it->second) {
+                active_it->second->keep_loaded =
+                    original_active_pinned;
+            }
+        }
+        if (staged && staged->vram_bytes > 0 &&
+            total_vram_bytes_ >= staged->vram_bytes) {
+            total_vram_bytes_ -= staged->vram_bytes;
+            (void)releaseAdapterBinding(*staged);
+        }
+        auto staging_it = loras_.find(staging_id);
+        if (staging_it != loras_.end()) {
+            if (staging_it->second) {
+                (void)releaseAdapterBinding(
+                    *staging_it->second);
+                if (staging_it->second->vram_bytes > 0 &&
+                    total_vram_bytes_ >=
+                        staging_it->second->vram_bytes) {
+                    total_vram_bytes_ -=
+                        staging_it->second->vram_bytes;
+                }
+            }
+            loras_.erase(staging_it);
+        }
+        updateGPUMemoryTracking();
+        throw;
+    }
+}
+
+bool MultiLoRAManager::admitLoRA(const std::string& lora_id) {
+    std::unique_lock<std::shared_mutex> lifecycle_lock(
+        adapter_state_lock_);
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto staged_it = staged_loras_.find(lora_id);
+    if (staged_it == staged_loras_.end()) {
+        const auto active_it = loras_.find(lora_id);
+        return active_it != loras_.end() &&
+            static_cast<bool>(active_it->second);
+    }
+    auto active_it = loras_.find(lora_id);
+    if (active_it == loras_.end()) {
+        return false;
+    }
+    auto* active = active_it->second.get();
+    if (!active) {
+        std::swap(active_it->second, staged_it->second);
+    } else {
+        if (!active->applied_contexts.empty()) {
+            auto retired_it = retired_loras_.find(lora_id);
+            if (retired_it == retired_loras_.end() ||
+                retired_it->second.size() == retired_it->second.capacity()) {
+                return false;
+            }
+            std::swap(active_it->second, staged_it->second);
+            retired_it->second.push_back(
+                std::move(staged_it->second));
+        } else {
+            std::swap(active_it->second, staged_it->second);
+            if (active->vram_bytes > 0 &&
+                total_vram_bytes_ >= active->vram_bytes) {
+                total_vram_bytes_ -= active->vram_bytes;
+            }
+        }
+    }
+    staged_loras_.erase(staged_it);
+    updateGPUMemoryTracking();
+    return true;
+}
+
+bool MultiLoRAManager::discardStagedLoRA(const std::string& lora_id) {
+    std::unique_lock<std::shared_mutex> lifecycle_lock(
+        adapter_state_lock_);
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto staged_it = staged_loras_.find(lora_id);
+    if (staged_it == staged_loras_.end()) {
+        const auto placeholder = loras_.find(lora_id);
+        if (placeholder != loras_.end() &&
+            !placeholder->second) {
+            loras_.erase(placeholder);
+        }
+        return false;
+    }
+    auto* staged = staged_it->second.get();
+    if (staged && !releaseAdapterBinding(*staged)) {
+        return false;
+    }
+    if (staged && staged->vram_bytes > 0 &&
+        total_vram_bytes_ >= staged->vram_bytes) {
+        total_vram_bytes_ -= staged->vram_bytes;
+    }
+    staged_loras_.erase(staged_it);
+    updateGPUMemoryTracking();
+    return true;
+}
+
+bool MultiLoRAManager::isLoRAStaged(const std::string& lora_id) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto it = staged_loras_.find(lora_id);
+    return it != staged_loras_.end() &&
+        static_cast<bool>(it->second);
+}
+
+bool MultiLoRAManager::bindLoRAForContext(
+    const std::string& lora_id,
+    llama_model* model,
+    llama_context* context,
+    const lora_gguf::BaseModelIdentity& identity) {
+    std::shared_lock<std::shared_mutex> lifecycle_lock(
+        adapter_state_lock_);
+    return initializeLoRAWithModel(lora_id, model, identity) &&
+        applyLoRA(lora_id, context);
 }
 
 /**
@@ -727,6 +1028,48 @@ std::size_t MultiLoRAManager::invalidateModelBindings(const llama_model* model) 
             ++dropped;
         }
     }
+    const auto invalidate_slot =
+        [model, &dropped](std::unique_ptr<LoRASlot>& slot) {
+            if (slot && slot->adapter_handle &&
+                (model == nullptr || slot->bound_model == model)) {
+                slot->applied_contexts.clear();
+                slot->adapter_handle = nullptr;
+                slot->bound_model = nullptr;
+                slot->bound_model_generation = 0;
+                slot->is_active = false;
+                ++dropped;
+            }
+        };
+    for (auto& [id, slot] : staged_loras_) {
+        (void)id;
+        invalidate_slot(slot);
+    }
+    for (auto& [id, slots] : retired_loras_) {
+        (void)id;
+        slots.erase(
+            std::remove_if(
+                slots.begin(), slots.end(),
+                [&](std::unique_ptr<LoRASlot>& slot) {
+                    if (!slot ||
+                        !(model == nullptr ||
+                          slot->bound_model == model)) {
+                        return false;
+                    }
+                    slot->applied_contexts.clear();
+                    slot->adapter_handle = nullptr;
+                    slot->bound_model = nullptr;
+                    if (slot->vram_bytes > 0 &&
+                        total_vram_bytes_ >= slot->vram_bytes) {
+                        total_vram_bytes_ -= slot->vram_bytes;
+                    }
+                    ++dropped;
+                    return true;
+                }),
+            slots.end());
+    }
+    std::erase_if(
+        retired_loras_,
+        [](const auto& entry) { return entry.second.empty(); });
     bound_adapter_handles_.erase(
         std::remove_if(bound_adapter_handles_.begin(), bound_adapter_handles_.end(),
                        [model](const BoundAdapterHandle& e) {
@@ -1054,6 +1397,45 @@ bool MultiLoRAManager::removeLoRA(const std::string& lora_id, llama_context* con
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
+    const auto retired_it = retired_loras_.find(lora_id);
+    if (retired_it != retired_loras_.end()) {
+        for (auto slot_it = retired_it->second.begin();
+             slot_it != retired_it->second.end();
+             ++slot_it) {
+            auto* retired = slot_it->get();
+            if (!retired ||
+                std::find(
+                    retired->applied_contexts.begin(),
+                    retired->applied_contexts.end(),
+                    context) == retired->applied_contexts.end()) {
+                continue;
+            }
+            if (retired->adapter_handle &&
+                !replaceContextAdaptersLocked(
+                    context, nullptr, retired)) {
+                return false;
+            }
+            retired->applied_contexts.erase(
+                std::remove(
+                    retired->applied_contexts.begin(),
+                    retired->applied_contexts.end(),
+                    context),
+                retired->applied_contexts.end());
+            if (retired->applied_contexts.empty()) {
+                (void)releaseAdapterBinding(*retired);
+                if (retired->vram_bytes > 0 &&
+                    total_vram_bytes_ >= retired->vram_bytes) {
+                    total_vram_bytes_ -= retired->vram_bytes;
+                }
+                retired_it->second.erase(slot_it);
+                if (retired_it->second.empty()) {
+                    retired_loras_.erase(retired_it);
+                }
+                updateGPUMemoryTracking();
+            }
+            return true;
+        }
+    }
     auto it = loras_.find(lora_id);
     if (it == loras_.end()) {
         return false;
@@ -2946,23 +3328,44 @@ void MultiLoRAManager::updateGPUMemoryTracking() {
         gpu_vram_usage_[gpu_id] = 0;
     }
     
-    for (const auto& [_, lora] : loras_) {
-        if (!lora) {
-            continue;
-        }
-        if (lora->gpu_placement == GPUPlacement::SINGLE_GPU) {
-            gpu_vram_usage_[lora->primary_gpu] += lora->vram_bytes;
+    const auto account_slot = [this](const LoRASlot& lora) {
+        if (lora.gpu_placement == GPUPlacement::SINGLE_GPU) {
+            gpu_vram_usage_[lora.primary_gpu] += lora.vram_bytes;
         } else {
             // Multi-GPU placement
-            for (int gpu_id : lora->assigned_gpus) {
+            for (int gpu_id : lora.assigned_gpus) {
                 if (config_.multi_gpu.strategy == MultiGPUStrategy::DATA_PARALLEL) {
                     // Full copy on each GPU
-                    gpu_vram_usage_[gpu_id] += lora->vram_bytes;
+                    gpu_vram_usage_[gpu_id] += lora.vram_bytes;
                 } else {
                     // Split across GPUs
-                    size_t chunk = lora->vram_bytes / lora->assigned_gpus.size();
+                    const auto chunk =
+                        lora.assigned_gpus.empty()
+                            ? 0U
+                            : lora.vram_bytes /
+                                lora.assigned_gpus.size();
                     gpu_vram_usage_[gpu_id] += chunk;
                 }
+            }
+        }
+    };
+    for (const auto& [id, lora] : loras_) {
+        (void)id;
+        if (lora) {
+            account_slot(*lora);
+        }
+    }
+    for (const auto& [id, lora] : staged_loras_) {
+        (void)id;
+        if (lora) {
+            account_slot(*lora);
+        }
+    }
+    for (const auto& [id, slots] : retired_loras_) {
+        (void)id;
+        for (const auto& lora : slots) {
+            if (lora) {
+                account_slot(*lora);
             }
         }
     }
