@@ -17,6 +17,7 @@
 #include "sharding/shard_transfer_store.h"
 #include "llm/lora_framework/adapter_manifest_state_machine.h"
 #include "core/production_mode.h"
+#include "detail/tensor_fragment_stream_framer.h"
 #include "shard_rpc_tls_validation.h"
 #include "utils/logger.h"
 #include "utils/file_utils.h"
@@ -28,6 +29,7 @@
 #include <chrono>
 #include <mutex>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 
@@ -210,7 +212,36 @@ resolveLoRAManifestReadIdentity(
             }
             if (resolved &&
                 (resolved->shard_id != binding.shard_id ||
-                 resolved->principal_id != binding.principal_id)) {
+                 resolved->principal_id != binding.principal_id ||
+                 resolved->tenant_id != binding.tenant_id)) {
+                return std::nullopt;
+            }
+            resolved = binding;
+        }
+    }
+    return resolved;
+}
+
+std::optional<ShardRPCServer::LoRAManifestPublishIdentityBinding>
+resolveLoRAManifestPublishIdentity(
+    const AuthenticatedPeerIdentity& peer_identity,
+    const std::vector<
+        ShardRPCServer::LoRAManifestPublishIdentityBinding>& bindings) {
+    std::optional<ShardRPCServer::LoRAManifestPublishIdentityBinding> resolved;
+    for (const auto& binding : bindings) {
+        if (binding.property_name != peer_identity.property_name) {
+            continue;
+        }
+        for (const auto& value : peer_identity.values) {
+            if (binding.property_value != value) {
+                continue;
+            }
+            if (resolved &&
+                (resolved->owner_shard_id != binding.owner_shard_id ||
+                 resolved->principal_id != binding.principal_id ||
+                 resolved->tenant_id != binding.tenant_id ||
+                 resolved->proposer_node_id != binding.proposer_node_id ||
+                 resolved->base_model_sha256 != binding.base_model_sha256)) {
                 return std::nullopt;
             }
             resolved = binding;
@@ -267,6 +298,8 @@ public:
         std::vector<ShardRPCServer::CoordinatorIdentityBinding> transfer_bindings,
         std::string tensor_fragment_shard_id,
         ShardRPCServer::Config::TensorFragmentReader tensor_fragment_reader,
+        ShardRPCServer::Config::TensorFragmentStreamReader
+            tensor_fragment_stream_reader,
         ShardRPCServer::Config::TensorArtifactCatalogReader
             tensor_artifact_catalog_reader,
         std::vector<ShardRPCServer::Config::FragmentFetchIdentityBinding>
@@ -281,6 +314,12 @@ public:
             const std::string&)> lora_manifest_state_machine_resolver,
         std::vector<ShardRPCServer::LoRAManifestReadIdentityBinding>
             lora_manifest_read_identity_bindings,
+        std::vector<ShardRPCServer::LoRAManifestPublishIdentityBinding>
+            lora_manifest_publish_identity_bindings,
+        std::function<ShardRPCServer::LoRAManifestPublishResult(
+            const std::string&,
+            const nlohmann::json&,
+            std::chrono::milliseconds)> lora_manifest_owner_publish_handler,
         std::function<std::shared_ptr<themisdb::sharding::RaftSnapshotManager>(
             const std::string&)> raft_snapshot_manager_resolver,
         ShardRPCServer::Config::RaftSnapshotInstallHandler
@@ -293,6 +332,8 @@ public:
           transfer_bindings_(std::move(transfer_bindings)),
           tensor_fragment_shard_id_(std::move(tensor_fragment_shard_id)),
           tensor_fragment_reader_(std::move(tensor_fragment_reader)),
+          tensor_fragment_stream_reader_(
+              std::move(tensor_fragment_stream_reader)),
           tensor_artifact_catalog_reader_(
               std::move(tensor_artifact_catalog_reader)),
           tensor_fragment_identity_bindings_(
@@ -306,6 +347,10 @@ public:
               std::move(lora_manifest_state_machine_resolver)),
           lora_manifest_read_identity_bindings_(
               std::move(lora_manifest_read_identity_bindings)),
+          lora_manifest_publish_identity_bindings_(
+              std::move(lora_manifest_publish_identity_bindings)),
+          lora_manifest_owner_publish_handler_(
+              std::move(lora_manifest_owner_publish_handler)),
           raft_snapshot_manager_resolver_(
               std::move(raft_snapshot_manager_resolver)),
           raft_snapshot_install_handler_(
@@ -389,7 +434,10 @@ public:
         grpc::ServerContext* context,
         const proto::FetchTensorFragmentRequest* request,
         grpc::ServerWriter<proto::FetchTensorFragmentChunk>* writer) override {
-        return withFragmentPrincipal(context, [&](const std::string& principal) {
+        return withFragmentPrincipal(
+            context,
+            [&](const ShardRPCServer::Config::FragmentFetchIdentityBinding&
+                    identity) {
             if (request->shard_id() != tensor_fragment_shard_id_) {
                 return grpc::Status(grpc::StatusCode::PERMISSION_DENIED,
                                     "requested shard is not served by this endpoint");
@@ -402,10 +450,142 @@ public:
                                     "invalid tensor fragment request bounds");
             }
 
+            if (tensor_fragment_stream_reader_) {
+                std::optional<TensorFragmentStreamSource> source;
+                try {
+                    source = tensor_fragment_stream_reader_(
+                        identity.principal_id, identity.tenant_id,
+                        tensor_fragment_shard_id_,
+                        request->artifact_id(), request->max_bytes());
+                } catch (const std::invalid_argument&) {
+                    return grpc::Status(
+                        grpc::StatusCode::INVALID_ARGUMENT,
+                        "invalid tensor fragment request");
+                } catch (const std::exception& error) {
+                    THEMIS_ERROR(
+                        "Tensor fragment streaming source failed: {}",
+                        error.what());
+                    return grpc::Status(
+                        grpc::StatusCode::INTERNAL,
+                        "tensor fragment storage read failed");
+                } catch (...) {
+                    return grpc::Status(
+                        grpc::StatusCode::INTERNAL,
+                        "tensor fragment storage read failed");
+                }
+                if (!source) {
+                    return grpc::Status(
+                        grpc::StatusCode::NOT_FOUND,
+                        "tensor fragment not found");
+                }
+                if (source->size_bytes > request->max_bytes() ||
+                    source->size_bytes > max_tensor_fragment_bytes_) {
+                    return grpc::Status(
+                        grpc::StatusCode::RESOURCE_EXHAUSTED,
+                        "tensor fragment exceeds the requested limit");
+                }
+                if (!isLowercaseSha256(source->sha256) || !source->stream) {
+                    return grpc::Status(
+                        grpc::StatusCode::FAILED_PRECONDITION,
+                        "storage reader returned invalid stream metadata");
+                }
+
+                uint64_t sequence = 0;
+                bool interrupted = false;
+                bool exceeded_frame_limit = false;
+                try {
+                    detail::TensorFragmentStreamFramer framer(
+                        source->size_bytes, tensor_fragment_chunk_bytes_);
+                    const auto emit =
+                        [&](std::span<const char> bytes, bool final) {
+                            if (context->IsCancelled()) {
+                                interrupted = true;
+                                throw std::runtime_error(
+                                    "tensor fragment stream cancelled");
+                            }
+                            if (sequence >= 4096) {
+                                exceeded_frame_limit = true;
+                                throw std::length_error(
+                                    "tensor fragment stream exceeds frame limit");
+                            }
+                            proto::FetchTensorFragmentChunk frame;
+                            frame.set_shard_id(tensor_fragment_shard_id_);
+                            frame.set_artifact_id(request->artifact_id());
+                            frame.set_correlation_id(request->correlation_id());
+                            frame.set_sequence(sequence++);
+                            frame.set_total_size_bytes(source->size_bytes);
+                            frame.set_content_sha256(source->sha256);
+                            frame.set_is_final(final);
+                            if (!bytes.empty()) {
+                                frame.set_payload(bytes.data(), bytes.size());
+                            }
+                            if (!writer->Write(frame)) {
+                                interrupted = true;
+                                throw std::runtime_error(
+                                    "tensor fragment stream interrupted");
+                            }
+                        };
+                    TensorFragmentStreamControl control;
+                    const auto system_deadline = context->deadline();
+                    if (system_deadline !=
+                            std::chrono::system_clock::time_point::max()) {
+                        control.deadline =
+                            std::chrono::steady_clock::now() +
+                            std::chrono::ceil<
+                                std::chrono::steady_clock::duration>(
+                                system_deadline -
+                                std::chrono::system_clock::now());
+                    }
+                    source->stream(
+                        control,
+                        [&](std::span<const char> bytes) {
+                            if (context->IsCancelled()) {
+                                interrupted = true;
+                                throw std::runtime_error(
+                                    "tensor fragment stream cancelled");
+                            }
+                            framer.append(bytes, emit);
+                        });
+                    framer.finish(emit);
+                } catch (const std::exception& error) {
+                    if (interrupted || context->IsCancelled()) {
+                        return grpc::Status(
+                            grpc::StatusCode::CANCELLED,
+                            "tensor fragment stream interrupted");
+                    }
+                    if (exceeded_frame_limit) {
+                        return grpc::Status(
+                            grpc::StatusCode::RESOURCE_EXHAUSTED,
+                            "tensor fragment stream exceeds frame limit");
+                    }
+                    THEMIS_ERROR(
+                        "Tensor fragment stream source failed: {}", error.what());
+                    return grpc::Status(
+                        grpc::StatusCode::INTERNAL,
+                        "tensor fragment storage read failed");
+                } catch (...) {
+                    if (interrupted || context->IsCancelled()) {
+                        return grpc::Status(
+                            grpc::StatusCode::CANCELLED,
+                            "tensor fragment stream interrupted");
+                    }
+                    if (exceeded_frame_limit) {
+                        return grpc::Status(
+                            grpc::StatusCode::RESOURCE_EXHAUSTED,
+                            "tensor fragment stream exceeds frame limit");
+                    }
+                    return grpc::Status(
+                        grpc::StatusCode::INTERNAL,
+                        "tensor fragment storage read failed");
+                }
+                return grpc::Status::OK;
+            }
+
             std::optional<TensorFragmentPayload> payload;
             try {
                 payload = tensor_fragment_reader_(
-                    principal, tensor_fragment_shard_id_, request->artifact_id(),
+                    identity.principal_id, tensor_fragment_shard_id_,
+                    request->artifact_id(),
                     request->max_bytes());
             } catch (const std::invalid_argument&) {
                 return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT,
@@ -654,7 +834,20 @@ public:
                 }
             }
 
-            const auto canonical_projection = projection.projection.dump();
+            auto tenant_projection = projection.projection;
+            for (auto alias_it = tenant_projection["aliases"].begin();
+                 alias_it != tenant_projection["aliases"].end();) {
+                if (!alias_it.value().is_object() ||
+                    alias_it.value().value("tenant_id", "") !=
+                        identity->tenant_id) {
+                    alias_it = tenant_projection["aliases"].erase(alias_it);
+                } else {
+                    ++alias_it;
+                }
+            }
+            tenant_projection["dedup"] = nlohmann::json::object();
+            tenant_projection["outcomes"] = nlohmann::json::array();
+            const auto canonical_projection = tenant_projection.dump();
             constexpr std::size_t kMaxManifestProjectionBytes = 16U * 1024U * 1024U;
             if (canonical_projection.empty() ||
                 canonical_projection.size() > kMaxManifestProjectionBytes) {
@@ -682,6 +875,147 @@ public:
         } catch (...) {
             return {grpc::StatusCode::INTERNAL,
                     "manifest-state read failed"};
+        }
+    }
+
+    grpc::Status PublishLoRAManifest(
+        grpc::ServerContext* context,
+        const proto::PublishLoRAManifestRequest* request,
+        proto::PublishLoRAManifestResponse* response) override {
+        const auto now = std::chrono::system_clock::now();
+        if (!context || context->deadline() <= now ||
+            context->deadline() > now + std::chrono::seconds(5)) {
+            return {grpc::StatusCode::INVALID_ARGUMENT,
+                    "manifest publish deadline is missing or exceeds five seconds"};
+        }
+        if (!request || !response ||
+            request->shard_id().empty() ||
+            request->shard_id().size() > 256 ||
+            request->tenant_id().empty() ||
+            request->tenant_id().size() > 256 ||
+            request->proposer_node_id().empty() ||
+            request->proposer_node_id().size() > 256 ||
+            !isLowercaseSha256(request->base_model_sha256()) ||
+            request->request_id().empty() ||
+            request->request_id().size() > 256 ||
+            request->correlation_id().size() > 256 ||
+            request->canonical_payload().empty() ||
+            request->canonical_payload().size() > 16U * 1024U * 1024U) {
+            return {grpc::StatusCode::INVALID_ARGUMENT,
+                    "manifest publish request fields are invalid"};
+        }
+
+        const auto peer = getAuthenticatedPeerIdentity(context);
+        if (!peer) {
+            return {grpc::StatusCode::UNAUTHENTICATED,
+                    "manifest publish requires an authenticated X.509 peer"};
+        }
+        const auto identity = resolveLoRAManifestPublishIdentity(
+            *peer, lora_manifest_publish_identity_bindings_);
+        if (!identity || identity->principal_id.empty()) {
+            return {grpc::StatusCode::PERMISSION_DENIED,
+                    "authenticated identity has no manifest-publish binding"};
+        }
+        if (identity->owner_shard_id != request->shard_id() ||
+            identity->tenant_id != request->tenant_id() ||
+            identity->proposer_node_id != request->proposer_node_id() ||
+            identity->base_model_sha256 != request->base_model_sha256()) {
+            return {grpc::StatusCode::PERMISSION_DENIED,
+                    "manifest publish metadata is not bound to the authenticated owner"};
+        }
+        if (!lora_manifest_owner_publish_handler_) {
+            return {grpc::StatusCode::FAILED_PRECONDITION,
+                    "manifest owner-publish handler is not configured"};
+        }
+
+        nlohmann::json payload;
+        try {
+            payload = nlohmann::json::parse(request->canonical_payload());
+        } catch (const std::exception&) {
+            return {grpc::StatusCode::INVALID_ARGUMENT,
+                    "manifest publish canonical payload is not valid JSON"};
+        }
+        if (!payload.is_object() ||
+            payload.dump() != request->canonical_payload() ||
+            payload.value("schema", "") != "themisdb.lora.manifest.v1" ||
+            payload.value("op", "") != "publish" ||
+            payload.value("shard_id", "") != request->shard_id() ||
+            payload.value("tenant_id", "") != request->tenant_id() ||
+            payload.value("proposer_node_id", "") !=
+                request->proposer_node_id() ||
+            payload.value("request_id", "") != request->request_id() ||
+            !payload.contains("base_model") ||
+            !payload["base_model"].is_object() ||
+            payload["base_model"].value("gguf_sha256", "") !=
+                request->base_model_sha256()) {
+            return {grpc::StatusCode::INVALID_ARGUMENT,
+                    "manifest publish canonical payload or metadata mismatch"};
+        }
+
+        try {
+            const auto remaining_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    context->deadline() - now).count();
+            const auto result = lora_manifest_owner_publish_handler_(
+                request->shard_id(), payload,
+                std::chrono::milliseconds{
+                    std::min<std::int64_t>(5000, remaining_ms)});
+            response->set_shard_id(request->shard_id());
+            response->set_request_id(request->request_id());
+            response->set_applied(result.applied);
+            response->set_raft_index(result.raft_index);
+            response->set_raft_term(result.raft_term);
+            response->set_error(result.error);
+            response->set_correlation_id(request->correlation_id());
+            if (result.applied) {
+                if (!result.projection.is_object()) {
+                    return {grpc::StatusCode::INTERNAL,
+                            "manifest owner-publish returned an invalid projection"};
+                }
+                auto tenant_projection = result.projection;
+                if (!tenant_projection.contains("aliases") ||
+                    !tenant_projection["aliases"].is_object()) {
+                    return {grpc::StatusCode::INTERNAL,
+                            "manifest owner-publish projection aliases are invalid"};
+                }
+                for (auto alias_it =
+                         tenant_projection["aliases"].begin();
+                     alias_it !=
+                         tenant_projection["aliases"].end();) {
+                    if (!alias_it.value().is_object() ||
+                        alias_it.value().value("tenant_id", "") !=
+                            identity->tenant_id) {
+                        alias_it =
+                            tenant_projection["aliases"].erase(
+                                alias_it);
+                    } else {
+                        ++alias_it;
+                    }
+                }
+                tenant_projection["dedup"] =
+                    nlohmann::json::object();
+                tenant_projection["outcomes"] =
+                    nlohmann::json::array();
+                const auto canonical_projection =
+                    tenant_projection.dump();
+                if (canonical_projection.empty() ||
+                    canonical_projection.size() > 16U * 1024U * 1024U) {
+                    return {grpc::StatusCode::INTERNAL,
+                            "manifest owner-publish projection exceeds the limit"};
+                }
+                response->set_canonical_projection(canonical_projection);
+                response->set_projection_sha256(
+                    sha256Hex(canonical_projection));
+            }
+            return grpc::Status::OK;
+        } catch (const std::exception& error) {
+            THEMIS_ERROR(
+                "LoRA manifest owner-publish RPC failed: {}", error.what());
+            return {grpc::StatusCode::INTERNAL,
+                    "manifest owner-publish failed"};
+        } catch (...) {
+            return {grpc::StatusCode::INTERNAL,
+                    "manifest owner-publish failed"};
         }
     }
 
@@ -1294,7 +1628,7 @@ private:
     template <typename Operation>
     grpc::Status withFragmentPrincipal(grpc::ServerContext* context,
                                        Operation&& operation) {
-        if (!tensor_fragment_reader_) {
+        if (!tensor_fragment_reader_ && !tensor_fragment_stream_reader_) {
             return {grpc::StatusCode::FAILED_PRECONDITION,
                     "no tensor fragment storage reader configured"};
         }
@@ -1311,13 +1645,13 @@ private:
                 return {grpc::StatusCode::UNAUTHENTICATED,
                         "verified X.509 peer required"};
             }
-            const auto principal = resolveFragmentPrincipal(
+            const auto identity = resolveFragmentIdentity(
                 *peer, tensor_fragment_identity_bindings_);
-            if (!principal) {
+            if (!identity) {
                 return {grpc::StatusCode::PERMISSION_DENIED,
                         "no matching tensor fragment principal"};
             }
-            return operation(*principal);
+            return operation(*identity);
         } catch (const std::exception& error) {
             THEMIS_ERROR("Tensor fragment RPC failed: {}", error.what());
             return {grpc::StatusCode::INTERNAL, "tensor fragment RPC failed"};
@@ -1369,6 +1703,8 @@ private:
     std::vector<ShardRPCServer::CoordinatorIdentityBinding> transfer_bindings_;
     std::string tensor_fragment_shard_id_;
     ShardRPCServer::Config::TensorFragmentReader tensor_fragment_reader_;
+    ShardRPCServer::Config::TensorFragmentStreamReader
+        tensor_fragment_stream_reader_;
     ShardRPCServer::Config::TensorArtifactCatalogReader
         tensor_artifact_catalog_reader_;
     std::vector<ShardRPCServer::Config::FragmentFetchIdentityBinding>
@@ -1383,6 +1719,12 @@ private:
         const std::string&)> lora_manifest_state_machine_resolver_;
     std::vector<ShardRPCServer::LoRAManifestReadIdentityBinding>
         lora_manifest_read_identity_bindings_;
+    std::vector<ShardRPCServer::LoRAManifestPublishIdentityBinding>
+        lora_manifest_publish_identity_bindings_;
+    std::function<ShardRPCServer::LoRAManifestPublishResult(
+        const std::string&,
+        const nlohmann::json&,
+        std::chrono::milliseconds)> lora_manifest_owner_publish_handler_;
     std::function<std::shared_ptr<themisdb::sharding::RaftSnapshotManager>(
         const std::string&)> raft_snapshot_manager_resolver_;
     ShardRPCServer::Config::RaftSnapshotInstallHandler
@@ -1462,21 +1804,33 @@ bool ShardRPCServer::start() {
 
         const bool has_tensor_fragment_reader =
             static_cast<bool>(impl_->config.tensor_fragment_reader);
+        const bool has_tensor_fragment_stream_reader =
+            static_cast<bool>(
+                impl_->config.tensor_fragment_stream_reader);
+        const bool has_tensor_fragment_source =
+            has_tensor_fragment_reader ||
+            has_tensor_fragment_stream_reader;
         const bool has_tensor_artifact_catalog_reader =
             static_cast<bool>(impl_->config.tensor_artifact_catalog_reader);
-        if (has_tensor_artifact_catalog_reader && !has_tensor_fragment_reader) {
+        if (has_tensor_fragment_reader &&
+            has_tensor_fragment_stream_reader) {
+            throw std::runtime_error(
+                "ShardRPCServer: configure exactly one tensor fragment reader");
+        }
+        if (has_tensor_artifact_catalog_reader &&
+            !has_tensor_fragment_source) {
             throw std::runtime_error(
                 "ShardRPCServer: tensor artifact discovery requires the authenticated fragment reader");
         }
-        if (has_tensor_fragment_reader !=
+        if (has_tensor_fragment_source !=
                 !impl_->config.tensor_fragment_identity_bindings.empty() ||
-            has_tensor_fragment_reader !=
+            has_tensor_fragment_source !=
                 !impl_->config.tensor_fragment_shard_id.empty()) {
             throw std::runtime_error(
                 "ShardRPCServer: tensor fragment serving requires a local shard ID, "
                 "storage reader, and explicit identity bindings");
         }
-        if (has_tensor_fragment_reader &&
+        if (has_tensor_fragment_source &&
             (!impl_->config.enable_mtls || !impl_->config.tls_require_client_cert ||
              impl_->config.max_tensor_fragment_bytes == 0 ||
              impl_->config.max_tensor_fragment_bytes > (1ULL << 30) ||
@@ -1528,6 +1882,7 @@ bool ShardRPCServer::start() {
             if (binding.property_name.rfind("x509_", 0) != 0 ||
                 binding.property_value.empty() || binding.shard_id.empty() ||
                 binding.principal_id.empty() ||
+                binding.tenant_id.empty() ||
                 !lora_manifest_read_identities.emplace(
                     binding.property_name, binding.property_value).second) {
                 throw std::runtime_error(
@@ -1536,7 +1891,36 @@ bool ShardRPCServer::start() {
             }
         }
 
-        std::set<std::pair<std::string, std::string>> fragment_identities;
+        std::set<std::pair<std::string, std::string>>         lora_manifest_publish_identities;
+        for (const auto& binding :
+         impl_->config.lora_manifest_publish_identity_bindings) {
+        if (binding.property_name.rfind("x509_", 0) != 0 ||
+            binding.property_value.empty() ||
+            binding.owner_shard_id.empty() ||
+            binding.principal_id.empty() ||
+            binding.tenant_id.empty() ||
+            binding.proposer_node_id.empty() ||
+            !isLowercaseSha256(binding.base_model_sha256) ||
+            !lora_manifest_publish_identities.emplace(
+                binding.property_name, binding.property_value).second) {
+            throw std::runtime_error(
+                "ShardRPCServer: LoRA manifest-publish identities must be "
+                "unique, non-empty owner/tenant/node/base-model bindings");
+        }
+        }
+        if ((!impl_->config.lora_manifest_publish_identity_bindings.empty() ||
+         impl_->config.lora_manifest_owner_publish_handler) &&
+        (!impl_->config.enable_mtls ||
+         !impl_->config.tls_require_client_cert ||
+         !impl_->config.lora_manifest_owner_publish_handler ||
+         impl_->config.lora_manifest_publish_identity_bindings.empty())) {
+        throw std::runtime_error(
+            "ShardRPCServer: LoRA manifest owner-publish requires verified "
+            "mTLS, an explicit publish identity binding and a handler");
+        }
+
+        std::set<std::pair<std::string, std::string>>
+        fragment_identities;
         std::map<std::string, std::string> fragment_principal_tenants;
         for (const auto& binding :
              impl_->config.tensor_fragment_identity_bindings) {
@@ -1599,6 +1983,7 @@ bool ShardRPCServer::start() {
             impl_->config.transfer_store, impl_->config.transfer_identity_bindings,
             impl_->config.tensor_fragment_shard_id,
             impl_->config.tensor_fragment_reader,
+            impl_->config.tensor_fragment_stream_reader,
             impl_->config.tensor_artifact_catalog_reader,
             impl_->config.tensor_fragment_identity_bindings,
             impl_->config.max_tensor_fragment_bytes,
@@ -1607,6 +1992,8 @@ bool ShardRPCServer::start() {
             impl_->config.raft_group_resolver, impl_->config.raft_identity_bindings,
             impl_->config.lora_manifest_state_machine_resolver,
             impl_->config.lora_manifest_read_identity_bindings,
+            impl_->config.lora_manifest_publish_identity_bindings,
+            impl_->config.lora_manifest_owner_publish_handler,
             impl_->config.raft_snapshot_manager_resolver,
             impl_->config.raft_snapshot_install_handler,
             impl_->config.max_raft_snapshot_bytes,
@@ -1615,7 +2002,8 @@ bool ShardRPCServer::start() {
         
         grpc::ServerBuilder builder;
         if (impl_->config.lora_manifest_state_machine_resolver ||
-            !impl_->config.lora_manifest_read_identity_bindings.empty()) {
+            !impl_->config.lora_manifest_read_identity_bindings.empty() ||
+            !impl_->config.lora_manifest_publish_identity_bindings.empty()) {
             // Leave room for protobuf framing around the 16 MiB bounded JSON
             // projection payload.
             builder.SetMaxSendMessageSize(17 * 1024 * 1024);

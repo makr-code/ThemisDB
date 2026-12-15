@@ -1733,6 +1733,72 @@ TEST_F(SnapshotPinWriteFailureTest, LoadAdapterRegistersStoredGgufAndMarksLoaded
     EXPECT_TRUE(orchestrator.isLoaded("registered"));
 }
 
+TEST_F(SnapshotPinWriteFailureTest, RegistersOnlyDigestMatchedReplicatedAdapter) {
+    const auto root = uniqueTempDir("register_replicated");
+    const auto gguf = root / "replicated.gguf";
+    {
+        std::ofstream out(gguf, std::ios::binary);
+        out << "GGUF-replicated-adapter";
+    }
+    const auto serving_sha =
+        SafetensorsPackageValidator::sha256OfFile(gguf.string());
+    const std::string base_sha(64, 'a');
+
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    config.training.base_model_gguf = "models/default.gguf";
+    config.training.base_model_gguf_sha256 = base_sha;
+    LoRAOrchestrator orchestrator(config);
+    bool registered = false;
+    orchestrator.setAdapterRegistrar(
+        [&](const std::string& adapter_id,
+            const std::string& path,
+            const json& metadata,
+            std::string& error) {
+            registered =
+                adapter_id == "replicated" &&
+                path == gguf.string() &&
+                metadata.value("themis.adapter.version", "") == "v7";
+            if (!registered) {
+                error = "unexpected replicated metadata";
+            }
+            return registered;
+        });
+
+    json manifest = {
+        {"adapter_id", "replicated"},
+        {"tenant_id", "tenant-a"},
+        {"method", "adalora"},
+        {"base_model", {
+            {"name", "default"},
+            {"gguf_sha256", base_sha},
+        }},
+        {"domain", {{"name", "docs"}}},
+        {"artifacts", json::array({
+            {{"role", "serving"},
+             {"format", "gguf"},
+             {"sha256", serving_sha},
+             {"size", std::filesystem::file_size(gguf)}},
+        })},
+    };
+
+    std::string error;
+    ASSERT_TRUE(orchestrator.registerReplicatedAdapter(
+        "replicated", 7, manifest, gguf.string(), error)) << error;
+    EXPECT_TRUE(registered);
+    EXPECT_TRUE(orchestrator.isLoaded("replicated"));
+    ASSERT_TRUE(orchestrator.getAdapter("replicated").has_value());
+    EXPECT_EQ(orchestrator.getAdapter("replicated")->version, "v7");
+
+    {
+        std::ofstream out(gguf, std::ios::binary | std::ios::app);
+        out << "-changed";
+    }
+    EXPECT_FALSE(orchestrator.registerReplicatedAdapter(
+        "replicated", 8, manifest, gguf.string(), error));
+    EXPECT_EQ(error, "replicated serving GGUF SHA-256 mismatch");
+}
+
 TEST_F(SnapshotPinWriteFailureTest, UnloadAdapterClearsRuntimeAndRegistryState) {
     const auto root = uniqueTempDir("unload_registered");
     const auto gguf = root / "adapter.gguf";

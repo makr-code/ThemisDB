@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-11
+Datum: 2026-12-14
 Status: Active
 
 ## Linux packaged runtime prerequisites
@@ -630,7 +630,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-llama-submodule.yml
 - Kategorie: build_test_ci
-- Hash: `9e126638c6a76a43`
+- Hash: `cd4f3231d5709257`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-llm-inference.yml
@@ -640,7 +640,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `0891b0f4c8b456bf`
+- Hash: `318cedb9cc083d8f`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-ollama-router.yml
@@ -695,7 +695,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `a80b0c26965ce5e9`
+- Hash: `f625e78fea34c018`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
@@ -913,6 +913,11 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Hash: `11e52c2b47b31d1c`
 - Titel: (binary or unreadable)
 
+## .github/workflows/maintenance-source-audit.yml
+- Kategorie: build_test_ci
+- Hash: `e19010b737bf6405`
+- Titel: (binary or unreadable)
+
 ## .github/workflows/maintenance-workflow-guardrails-observe.yml
 - Kategorie: build_test_ci
 - Hash: `583f638ec15bf4a5`
@@ -945,7 +950,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/release-devdb-vscode.yml
 - Kategorie: build_test_ci
-- Hash: `3fc1559749e7083a`
+- Hash: `f74a4fc018cff1cd`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-docker-approval.yml
@@ -991,9 +996,4 @@ wiring is not a substitute for a green workflow run on the target commit.
 ## .github/workflows/release-promote.yml
 - Kategorie: build_test_ci
 - Hash: `73f6461397803be4`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-rollback.yml
-- Kategorie: build_test_ci
-- Hash: `fa6423b3a69ad992`
 - Titel: (binary or unreadable)

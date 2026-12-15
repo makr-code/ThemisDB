@@ -396,7 +396,7 @@ TEST_F(RaftDbStateMachineTest, ManifestConsumerReplaysCommittedPrefixAndSurvives
     EXPECT_EQ(applied.cursor.index, 2U);
     EXPECT_EQ(applied.cursor.term, 1U);
     ASSERT_EQ(applied.projection.at("aliases").size(), 1U);
-    const auto& alias = applied.projection.at("aliases").begin().value();
+    const auto alias = applied.projection.at("aliases").begin().value();
     EXPECT_EQ(alias.at("publication_high_water"), 1U);
     EXPECT_EQ(alias.at("versions").at("1").at("state"), "PUBLISHED");
     EXPECT_EQ(alias.at("open_round").at("round_id"), "r2");
@@ -494,7 +494,7 @@ TEST_F(RaftDbStateMachineTest,
         << projection.error;
     EXPECT_EQ(projection.cursor.index, 2U);
     ASSERT_EQ(projection.projection.at("aliases").size(), 1U);
-    const auto& alias =
+    const auto alias =
         projection.projection.at("aliases").begin().value();
     EXPECT_EQ(alias.at("publication_high_water"), 1U);
     EXPECT_EQ(alias.at("versions").at("1").at("receipts")
@@ -510,17 +510,43 @@ TEST_F(RaftDbStateMachineTest,
     }
     ASSERT_TRUE(raft->isLeader());
     ASSERT_TRUE(raft->hasQuorum());
+    auto activate_payload =
+        makeManifestControlPayload(
+            "activate", manifestRequestId(28));
+    activate_payload["version"] = 1;
+    activate_payload["round_id"] = manifestRoundId(1);
+    activate_payload["expected_alias_generation"] = 0;
+    const auto activate =
+        manager.proposeAndVerifyAdapterManifest(
+            "group-a", activate_payload,
+            std::chrono::milliseconds{5000});
+    ASSERT_TRUE(activate.applied) << activate.error;
+
     const auto publish_payload =
-        makePublishPayload(*federation, manifestRequestId(28));
+        makePublishPayload(*federation, manifestRequestId(29));
+    auto publish_after_restore = publish_payload;
+    publish_after_restore["expected_prev_version"] = 1;
     const auto publish =
         manager.proposeAndVerifyAdapterManifest(
-            "group-a", publish_payload, std::chrono::milliseconds{5000});
+            "group-a", publish_after_restore,
+            std::chrono::milliseconds{5000});
     EXPECT_TRUE(publish.applied) << publish.error;
     EXPECT_GT(publish.raft_index, 2U);
     EXPECT_GT(publish.raft_term, 0U);
     if (publish.applied) {
         EXPECT_EQ(publish.projection.at("cursor").at("index").get<uint64_t>(),
                   publish.raft_index);
+        auto rejected_payload =
+            makePublishPayload(*federation, manifestRequestId(30));
+        rejected_payload["expected_prev_version"] = 99;
+        const auto rejected =
+            manager.proposeAndVerifyAdapterManifest(
+                "group-a", rejected_payload,
+                std::chrono::milliseconds{5000});
+        EXPECT_FALSE(rejected.applied);
+        EXPECT_TRUE(rejected.error.find("rejected:") !=
+                    std::string::npos);
+        EXPECT_GT(rejected.raft_index, 0U);
     }
 }
 
@@ -748,7 +774,7 @@ TEST_F(RaftDbStateMachineTest, ManifestRequestIdDuplicateAndConflictAreDetermini
 
     const auto state = state_machine->readProjection();
     ASSERT_EQ(state.status, AdapterManifestStateMachine::Status::READY);
-    const auto& alias = state.projection.at("aliases").begin().value();
+    const auto alias = state.projection.at("aliases").begin().value();
     EXPECT_EQ(state.cursor.index, 3U);
     EXPECT_EQ(alias.at("publication_high_water"), 1U);
     EXPECT_EQ(state.projection.at("dedup").size(), 1U);
@@ -818,7 +844,7 @@ TEST_F(RaftDbStateMachineTest, ManifestReceiptSequenceAndActivationBarriersAreEn
         << activated.error << activated.outcome;
     const auto state = state_machine->readProjection();
     ASSERT_EQ(state.status, AdapterManifestStateMachine::Status::READY);
-    const auto& alias = state.projection.at("aliases").begin().value();
+    const auto alias = state.projection.at("aliases").begin().value();
     EXPECT_EQ(alias.at("active_version"), 1U);
     EXPECT_EQ(alias.at("alias_generation"), 1U);
     EXPECT_EQ(alias.at("versions").at("1").at("state"), "ACTIVE");
@@ -874,7 +900,7 @@ TEST_F(RaftDbStateMachineTest, ManifestFollowUsesPinnedConsumerVotersAndRejectsS
     EXPECT_EQ(rejected.outcome, "rejected:follow_cursor_stale");
     const auto state = state_machine->readProjection();
     ASSERT_EQ(state.status, AdapterManifestStateMachine::Status::READY);
-    const auto& alias = state.projection.at("aliases").begin().value();
+    const auto alias = state.projection.at("aliases").begin().value();
     EXPECT_EQ(alias.at("role"), "consumer");
     EXPECT_EQ(alias.at("last_followed").at("owner_version"), 4U);
     EXPECT_EQ(alias.at("versions").at("4").at("voters"),
@@ -959,7 +985,7 @@ TEST_F(RaftDbStateMachineTest, ManifestRetirePurgeAndErasureHoldFollowStateTrans
               AdapterManifestStateMachine::Status::APPLIED);
     const auto state = state_machine->readProjection();
     ASSERT_EQ(state.status, AdapterManifestStateMachine::Status::READY);
-    const auto& alias = state.projection.at("aliases").begin().value();
+    const auto alias = state.projection.at("aliases").begin().value();
     EXPECT_EQ(alias.at("active_version"), 0U);
     EXPECT_EQ(alias.at("alias_generation"), 2U);
     EXPECT_EQ(alias.at("versions").at("1").at("state"), "PURGED");
