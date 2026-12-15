@@ -172,6 +172,15 @@ ILLMPlugin* LLMPluginManager::getDefaultPlugin() const {
     return getDefaultPluginLocked();
 }
 
+std::shared_ptr<ILLMPlugin> LLMPluginManager::getDefaultPluginHandle() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (default_plugin_name_.empty()) {
+        return {};
+    }
+    const auto it = plugins_.find(default_plugin_name_);
+    return it == plugins_.end() ? std::shared_ptr<ILLMPlugin>{} : it->second.plugin;
+}
+
 ILLMPlugin* LLMPluginManager::getDefaultPluginLocked() const {
     if (default_plugin_name_.empty()) {
         return nullptr;
@@ -450,17 +459,12 @@ InferenceResponse LLMPluginManager::generateRAG(
 
 std::shared_ptr<ILLMPlugin> LLMPluginManager::getPluginHandleForModel(
     const std::string& model_id) const {
+    if (model_id.empty() || model_id == "default") {
+        return getDefaultPluginHandle();
+    }
     std::vector<std::shared_ptr<ILLMPlugin>> candidates;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (model_id.empty() || model_id == "default") {
-            if (default_plugin_name_.empty()) {
-                return {};
-            }
-            const auto it = plugins_.find(default_plugin_name_);
-            return it == plugins_.end() ? std::shared_ptr<ILLMPlugin>{} : it->second.plugin;
-        }
-
         const auto named = plugins_.find(model_id);
         if (named != plugins_.end()) {
             return named->second.plugin;

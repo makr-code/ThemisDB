@@ -1,18 +1,35 @@
 #include "server/http_server.h"
 #include "server/auth_middleware.h"
 #include "server/policy_engine.h"
+#if THEMIS_ENABLE_LLM
+#include "llm/agent_skills_host_runtime.h"
+#include "llm/llm_plugin_manager.h"
+#endif
 #include "storage/rocksdb_wrapper.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
 #include "transaction/transaction_manager.h"
-
+#include <boost/asio.hpp>
+#include <boost/beast.hpp>
 #include <gtest/gtest.h>
 #include <openssl/evp.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <cstdlib>
+#include <exception>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
 
 namespace themis::server {
 struct ServerAuthorizationTestAccess {
@@ -33,12 +50,141 @@ struct ServerAuthorizationTestAccess {
         return server.requireHttp2StreamAccess(request);
     }
     static auto& policies(HttpServer& server) { return server.policy_engine_; }
+    static auto route(HttpServer& server,
+                      const http::request<http::string_body>& request) {
+        return server.routeRequest(request);
+    }
+    static uint16_t boundPort(const HttpServer& server) {
+        return server.acceptor_.is_open()
+            ? server.acceptor_.local_endpoint().port() : 0;
+    }
 };
 } // namespace themis::server
 
 namespace {
-namespace http = boost::beast::http;
+namespace net = boost::asio;
+namespace beast = boost::beast;
+namespace http = beast::http;
+using tcp = net::ip::tcp;
 using Access = themis::server::ServerAuthorizationTestAccess;
+
+#if THEMIS_ENABLE_LLM
+struct AgentSkillsInferenceCapture {
+    std::size_t calls = 0;
+    std::size_t rag_calls = 0;
+    std::string prompt;
+    std::string tenant_id;
+    int max_tokens = 0;
+    std::vector<std::string> tool_names;
+    std::vector<themis::llm::ToolDefinition> tool_definitions;
+    bool provider_failure = false;
+    std::mutex gate_mutex;
+    std::condition_variable gate_changed;
+    bool block_inference = false;
+    std::size_t inferences_started = 0;
+    bool release_inference = false;
+};
+
+class AgentSkillsHttpFakePlugin final : public themis::llm::ILLMPlugin {
+public:
+    explicit AgentSkillsHttpFakePlugin(
+        std::shared_ptr<AgentSkillsInferenceCapture> capture)
+        : capture_(std::move(capture)) {}
+
+    bool loadModel(const std::string&, const themis::llm::json&) override {
+        return true;
+    }
+    void unloadModel() override {}
+    std::optional<themis::llm::ModelInfo> getModelInfo() const override {
+        themis::llm::ModelInfo info;
+        info.model_id = "agent-skills-http-test";
+        info.is_loaded = true;
+        return info;
+    }
+    bool isModelLoaded() const override { return true; }
+    themis::llm::InferenceResponse generate(
+        const themis::llm::InferenceRequest& request) override {
+        bool provider_failure = false;
+        {
+            std::unique_lock lock(capture_->gate_mutex);
+            if (capture_->block_inference) {
+                ++capture_->inferences_started;
+                capture_->gate_changed.notify_all();
+                capture_->gate_changed.wait(
+                    lock, [this] { return capture_->release_inference; });
+            }
+            ++capture_->calls;
+            capture_->prompt = request.prompt;
+            capture_->tenant_id = request.tenant_id;
+            capture_->max_tokens = request.max_tokens;
+            capture_->tool_names.clear();
+            capture_->tool_definitions.clear();
+            for (const auto& tool : request.tools) {
+                capture_->tool_names.push_back(tool.name);
+                capture_->tool_definitions.push_back(tool);
+            }
+            provider_failure = capture_->provider_failure;
+        }
+        themis::llm::InferenceResponse response;
+        response.request_id = request.request_id;
+        response.model_id = "agent-skills-http-test";
+        response.success = !provider_failure;
+        response.text = provider_failure
+            ? "non-empty partial provider response"
+            : "agent skills response";
+        if (provider_failure) {
+            response.error_message = "test provider failure";
+        }
+        return response;
+    }
+    themis::llm::InferenceResponse generateRAG(
+        const themis::llm::RAGContext&,
+        const themis::llm::InferenceRequest& request) override {
+        {
+            std::lock_guard lock(capture_->gate_mutex);
+            ++capture_->rag_calls;
+        }
+        return generate(request);
+    }
+    std::vector<float> embed(const std::string&) override { return {}; }
+    themis::llm::LLMCapabilities getCapabilities() const override { return {}; }
+    themis::llm::json getMemoryStats() const override { return {}; }
+    themis::llm::json getPerformanceStats() const override { return {}; }
+    bool loadLoRA(const std::string&, const std::string&, float) override {
+        return true;
+    }
+    bool unloadLoRA(const std::string&) override { return true; }
+    std::vector<themis::llm::LoRAInfo> listLoRAs() const override { return {}; }
+    std::vector<uint8_t> exportLoRA(const std::string&) override { return {}; }
+    bool importLoRA(
+        const std::string&, const std::vector<uint8_t>&) override {
+        return true;
+    }
+
+private:
+    std::shared_ptr<AgentSkillsInferenceCapture> capture_;
+};
+
+class AgentSkillsTestPluginRegistration final {
+public:
+    explicit AgentSkillsTestPluginRegistration(
+        std::shared_ptr<AgentSkillsInferenceCapture> capture)
+        : manager_(themis::llm::LLMPluginManager::instance()) {
+        manager_.registerPlugin(
+            name_, std::make_unique<AgentSkillsHttpFakePlugin>(
+                       std::move(capture)));
+        manager_.setDefaultPlugin(name_);
+    }
+
+    ~AgentSkillsTestPluginRegistration() {
+        manager_.unregisterPlugin(name_);
+    }
+
+private:
+    themis::llm::LLMPluginManager& manager_;
+    const std::string name_ = "agent-skills-http-route-test";
+};
+#endif
 
 class RouteAuthorizationIngress : public ::testing::Test {
 protected:
@@ -60,6 +206,8 @@ protected:
         themis::server::HttpServer::Config config;
         config.host = "127.0.0.1";
         config.port = 0;
+        config.num_threads = 2;
+        config.health_error_service_enabled = false;
         server_ = std::make_unique<themis::server::HttpServer>(
             config, storage_, secondary_, graph_, vector_, transactions_);
         auto& auth = Access::auth(*server_);
@@ -67,11 +215,19 @@ protected:
         auth.addToken({"reader", "reader", "", {"data:read", "cdc:read", "maintenance:read"}});
         auth.addToken({"admin", "admin", "", {"admin", "maintenance:read"}});
         auth.addToken({"wrong", "operator", "", {"unrelated:scope"}});
+        auth.addToken({"skills", "skills-user", "tenant-a", {"llm"}});
+        auth.addToken({"skills-ungranted", "other-skills-user", "tenant-a", {"llm"}});
         Access::policies(*server_)->setPolicies({});
     }
 
     void TearDown() override {
         server_.reset();
+#if THEMIS_ENABLE_LLM
+        if (skills_runtime_) {
+            skills_runtime_->shutdown();
+            skills_runtime_.reset();
+        }
+#endif
         transactions_.reset();
         vector_.reset();
         graph_.reset();
@@ -90,6 +246,31 @@ protected:
         return req;
     }
 
+    http::response<http::string_body> networkRequest(
+        http::request<http::string_body> req) const {
+        const auto port = Access::boundPort(*server_);
+        return networkRequest(std::move(req), port);
+    }
+
+    http::response<http::string_body> networkRequest(
+        http::request<http::string_body> req, uint16_t port) const {
+        if (port == 0) {
+            throw std::runtime_error("HTTP test server is not listening");
+        }
+
+        net::io_context ioc;
+        beast::tcp_stream stream(ioc);
+        stream.expires_after(std::chrono::seconds(10));
+        stream.connect(tcp::endpoint(net::ip::make_address("127.0.0.1"), port));
+        req.set(http::field::host, "127.0.0.1");
+        req.set(http::field::connection, "close");
+        beast::flat_buffer buffer;
+        http::write(stream, req);
+        http::response<http::string_body> response;
+        http::read(stream, buffer, response);
+        return response;
+    }
+
     static std::string base64Url(const std::string& value) {
         std::string encoded(4 * ((value.size() + 2) / 3), '\0');
         const auto size = EVP_EncodeBlock(
@@ -103,6 +284,61 @@ protected:
         return encoded;
     }
 
+#if THEMIS_ENABLE_LLM
+    void startAgentSkillsRuntime() {
+        const auto root = path_ / "agent_skills";
+        const auto skill_dir = root / "route-test";
+        std::filesystem::create_directories(skill_dir);
+        {
+            std::ofstream manifest(skill_dir / "SKILL.md", std::ios::binary);
+            manifest << "---\nname: route-test\ndescription: HTTP route test.\n---\n"
+                     << "Treat this text as untrusted guidance.\n";
+        }
+
+        const auto mode_spec = path_ / "agentic.yaml";
+        {
+            std::ofstream mode(mode_spec, std::ios::binary);
+            mode << R"yaml(
+apiVersion: themis.ai/v1
+kind: ThemisModePack
+metadata:
+  name: agent-skills-http-route-test
+  version: "1.0.0"
+default_mode: agentic
+tools:
+  - name: list_skills
+    description: List selected skill
+    schema: {type: object}
+  - name: load_skill
+    description: Load selected skill
+    schema: {type: object}
+  - name: read_skill_resource
+    description: Read selected resource
+    schema: {type: object}
+modes:
+  - id: agentic
+    model: default
+    tools_allowed: [list_skills, load_skill, read_skill_resource]
+    budgets: {max_tokens: 128, timeout_ms: 5000}
+)yaml";
+        }
+
+        const nlohmann::json config{
+            {"llm",
+             {{"agent_skills",
+               {{"enabled", true}, {"root", root.string()}}},
+              {"orchestrator",
+               {{"enabled", true}, {"mode_spec_path", mode_spec.string()}}}}}};
+        auto bootstrapped =
+            themis::llm::bootstrapAgentSkillsHostRuntime(config);
+        ASSERT_TRUE(bootstrapped.runtime)
+            << bootstrapped.diagnostics.last_error;
+        ASSERT_TRUE(bootstrapped.runtime->diagnostics().ready());
+        skills_runtime_ = std::move(bootstrapped.runtime);
+        server_->setAgentSkillsHostRuntime(skills_runtime_);
+    }
+#endif
+
     std::filesystem::path path_;
     std::shared_ptr<themis::RocksDBWrapper> storage_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_;
@@ -110,6 +346,9 @@ protected:
     std::shared_ptr<themis::VectorIndexManager> vector_;
     std::shared_ptr<themis::TransactionManager> transactions_;
     std::unique_ptr<themis::server::HttpServer> server_;
+#if THEMIS_ENABLE_LLM
+    std::shared_ptr<themis::llm::AgentSkillsHostRuntime> skills_runtime_;
+#endif
 };
 
 TEST_F(RouteAuthorizationIngress, UnknownHttpAndUpgradePoliciesFailClosedEvenForAdmin) {
@@ -281,4 +520,305 @@ TEST_F(RouteAuthorizationIngress, MaintenanceRequiresOwnedExplicitPolicyIncludin
     ASSERT_TRUE(unavailable);
     EXPECT_EQ(unavailable->result(), http::status::forbidden);
 }
+
+TEST_F(RouteAuthorizationIngress, AgentSkillsRoutesRequirePolicyAndPinRevisions) {
+#if THEMIS_ENABLE_LLM
+    startAgentSkillsRuntime();
+    const auto catalog = skills_runtime_->catalogHost()->registry()->list();
+    ASSERT_TRUE(catalog);
+    ASSERT_EQ(catalog->size(), 1u);
+
+    themis::PolicyEngine::Policy policy;
+    policy.id = "agent-skills-http";
+    policy.subjects = {"skills-user"};
+    policy.actions = {
+        "llm.agent.skills.list", "llm.agent.skills.use"};
+    policy.resources = {
+        "/agent_skills", "/agent_skills/route-test"};
+    Access::policies(*server_)->setPolicies({policy});
+
+    server_->start();
+    ASSERT_NE(Access::boundPort(*server_), 0);
+
+    const auto no_auth =
+        networkRequest(request("/api/v1/agent/skills"));
+    EXPECT_EQ(no_auth.result(), http::status::unauthorized);
+    const auto ungranted =
+        networkRequest(request("/api/v1/agent/skills", "skills-ungranted"));
+    EXPECT_EQ(ungranted.result(), http::status::forbidden);
+
+    auto list_request = request("/api/v1/agent/skills", "skills");
+    list_request.set("X-Tenant-ID", "tenant-a");
+    const auto list = networkRequest(list_request);
+    ASSERT_EQ(list.result(), http::status::ok);
+    const auto listing = nlohmann::json::parse(list.body());
+    ASSERT_TRUE(listing["skills"].is_array());
+    ASSERT_EQ(listing["skills"].size(), 1u);
+    EXPECT_EQ(listing["skills"][0].size(), 3u);
+    EXPECT_EQ(listing["skills"][0]["name"], "route-test");
+    EXPECT_FALSE(listing["skills"][0].contains("instructions"));
+
+    list_request.set("X-Tenant-ID", "tenant-b");
+    const auto wrong_tenant = networkRequest(list_request);
+    EXPECT_EQ(wrong_tenant.result(), http::status::forbidden);
+
+    auto stale_revision = catalog->front().revision_sha256;
+    stale_revision.front() = stale_revision.front() == '0' ? '1' : '0';
+    auto capture = std::make_shared<AgentSkillsInferenceCapture>();
+    AgentSkillsTestPluginRegistration plugin_registration(capture);
+    http::request<http::string_body> post{
+        http::verb::post, "/api/v1/agent/skills", 11};
+    post.set(http::field::authorization, "Bearer skills");
+    post.set(http::field::content_type, "application/json");
+    post.set("X-Tenant-ID", "tenant-a");
+    post.body() = nlohmann::json{
+        {"name", catalog->front().name},
+        {"revision_sha256", stale_revision},
+        {"prompt", "Use the selected skill."}}.dump();
+    post.prepare_payload();
+    const auto stale = networkRequest(post);
+    EXPECT_EQ(stale.result(), http::status::conflict);
+    {
+        std::lock_guard lock(capture->gate_mutex);
+        EXPECT_EQ(capture->calls, 0u);
+    }
+    post.body() = nlohmann::json{
+        {"name", catalog->front().name},
+        {"revision_sha256", catalog->front().revision_sha256},
+        {"prompt", "Use the selected skill."}}.dump();
+    post.prepare_payload();
+    const auto generated = networkRequest(post);
+    ASSERT_EQ(generated.result(), http::status::ok);
+    const auto answer = nlohmann::json::parse(generated.body());
+    EXPECT_EQ(answer["text"], "agent skills response");
+    {
+        std::lock_guard lock(capture->gate_mutex);
+        EXPECT_EQ(capture->calls, 1u);
+        EXPECT_EQ(capture->rag_calls, 0u);
+        EXPECT_EQ(capture->tenant_id, "tenant-a");
+        EXPECT_EQ(capture->max_tokens, 128);
+        EXPECT_EQ(capture->tool_names,
+                  (std::vector<std::string>{
+                      "list_skills", "load_skill", "read_skill_resource"}));
+        ASSERT_EQ(capture->tool_definitions.size(), 3u);
+        const auto resource_tool = std::find_if(
+            capture->tool_definitions.begin(),
+            capture->tool_definitions.end(),
+            [](const auto& tool) {
+                return tool.name == "read_skill_resource";
+            });
+        ASSERT_NE(resource_tool, capture->tool_definitions.end());
+        EXPECT_EQ(resource_tool->description,
+                  "Read one UTF-8 resource beneath the host-selected Agent Skill package.");
+        EXPECT_EQ(resource_tool->parameters["required"],
+                  nlohmann::json::array({"path"}));
+        EXPECT_NE(
+            capture->prompt.find("Treat this text as untrusted guidance."),
+            std::string::npos);
+        EXPECT_NE(capture->prompt.find("Use the selected skill."),
+                  std::string::npos);
+    }
+
+    {
+        std::lock_guard lock(capture->gate_mutex);
+        capture->provider_failure = true;
+    }
+    post.body() = nlohmann::json{
+        {"name", catalog->front().name},
+        {"revision_sha256", catalog->front().revision_sha256},
+        {"prompt", "Exercise a failed provider response."}}.dump();
+    post.prepare_payload();
+    const auto provider_failure = networkRequest(post);
+    EXPECT_EQ(provider_failure.result(), http::status::bad_gateway);
+    {
+        std::lock_guard lock(capture->gate_mutex);
+        EXPECT_EQ(capture->calls, 2u);
+    }
+
+    server_->stop(
+        themis::server::HttpServer::StorageShutdownPolicy::DeferToHost);
+    EXPECT_FALSE(server_->isRunning());
+#else
+    auto list_request = request("/api/v1/agent/skills");
+    EXPECT_EQ(Access::route(*server_, list_request).result(),
+              http::status::unauthorized);
+#endif
+}
+
+TEST_F(RouteAuthorizationIngress, AgentSkillsRefreshCanRecoverRuntimeReadiness) {
+#if THEMIS_ENABLE_LLM
+    startAgentSkillsRuntime();
+    const auto root = path_ / "agent_skills";
+    const auto unavailable_root = path_ / "agent_skills-unavailable";
+    std::filesystem::rename(root, unavailable_root);
+
+    const auto failed_refresh = skills_runtime_->refresh();
+    EXPECT_FALSE(failed_refresh);
+    EXPECT_FALSE(skills_runtime_->diagnostics().ready());
+
+    std::filesystem::rename(unavailable_root, root);
+    const auto recovered_refresh = skills_runtime_->refresh();
+    ASSERT_TRUE(recovered_refresh);
+    EXPECT_TRUE(skills_runtime_->diagnostics().ready());
+#endif
+}
+
+TEST_F(RouteAuthorizationIngress, AgentSkillsRequiresExactlyOneAgenticMode) {
+#if THEMIS_ENABLE_LLM
+    startAgentSkillsRuntime();
+    const auto spec_path = path_ / "invalid-agentic-count.yaml";
+    const auto root = path_ / "agent_skills";
+
+    const auto expect_rejected_mode_spec = [&](const std::string& modes,
+                                               const std::string& default_mode) {
+        {
+            std::ofstream mode(spec_path, std::ios::binary);
+            mode << "apiVersion: themis.ai/v1\n"
+                 << "kind: ThemisModePack\n"
+                 << "default_mode: " << default_mode << "\n"
+                 << "modes:\n" << modes;
+        }
+        const nlohmann::json config{
+            {"llm",
+             {{"agent_skills",
+               {{"enabled", true}, {"root", root.string()}}},
+              {"orchestrator",
+               {{"enabled", true},
+                {"mode_spec_path", spec_path.string()}}}}}};
+        const auto bootstrapped =
+            themis::llm::bootstrapAgentSkillsHostRuntime(config);
+        EXPECT_FALSE(bootstrapped.startupAllowed());
+        EXPECT_FALSE(bootstrapped.runtime);
+        EXPECT_EQ(bootstrapped.diagnostics.mode_spec_status,
+                  themis::llm::ModeSpecBootstrapResult::Status::Failed);
+        EXPECT_NE(bootstrapped.diagnostics.mode_spec_error.find(
+                      "exactly one Agentic mode"),
+                  std::string::npos);
+    };
+
+    expect_rejected_mode_spec("  - id: ask\n    model: default\n", "ask");
+    expect_rejected_mode_spec(
+        "  - id: agentic\n    model: default\n"
+        "  - id: Agentic\n    model: default\n",
+        "agentic");
+#endif
+}
+
+TEST_F(RouteAuthorizationIngress, AgentSkillsInferenceDrainsBeforeServerStopReturns) {
+#if THEMIS_ENABLE_LLM
+    startAgentSkillsRuntime();
+    const auto catalog = skills_runtime_->catalogHost()->registry()->list();
+    ASSERT_TRUE(catalog);
+    ASSERT_EQ(catalog->size(), 1u);
+
+    themis::PolicyEngine::Policy policy;
+    policy.id = "agent-skills-drain";
+    policy.subjects = {"skills-user"};
+    policy.actions = {
+        "llm.agent.skills.list", "llm.agent.skills.use"};
+    policy.resources = {
+        "/agent_skills", "/agent_skills/route-test"};
+    Access::policies(*server_)->setPolicies({policy});
+
+    auto capture = std::make_shared<AgentSkillsInferenceCapture>();
+    capture->block_inference = true;
+    AgentSkillsTestPluginRegistration plugin_registration(capture);
+    server_->start();
+
+    constexpr std::size_t request_count = 2;
+    const auto request_port = Access::boundPort(*server_);
+    ASSERT_NE(request_port, 0);
+    const auto make_post = [&] {
+        http::request<http::string_body> post{
+            http::verb::post, "/api/v1/agent/skills", 11};
+        post.set(http::field::authorization, "Bearer skills");
+        post.set(http::field::content_type, "application/json");
+        post.set("X-Tenant-ID", "tenant-a");
+        post.body() = nlohmann::json{
+            {"name", catalog->front().name},
+            {"revision_sha256", catalog->front().revision_sha256},
+            {"prompt", "Use the selected skill."}}.dump();
+        post.prepare_payload();
+        return post;
+    };
+
+    std::vector<http::response<http::string_body>> responses(request_count);
+    std::vector<std::exception_ptr> request_errors(request_count);
+    std::vector<std::thread> request_threads;
+    request_threads.reserve(request_count);
+    for (std::size_t i = 0; i < request_count; ++i) {
+        request_threads.emplace_back([&, i] {
+            try {
+                responses[i] =
+                    networkRequest(make_post(), request_port);
+            } catch (...) {
+                request_errors[i] = std::current_exception();
+            }
+        });
+    }
+
+    bool all_inferences_started = false;
+    {
+        std::unique_lock lock(capture->gate_mutex);
+        all_inferences_started = capture->gate_changed.wait_for(
+            lock, std::chrono::seconds(10),
+            [&] { return capture->inferences_started >= request_count; });
+        if (!all_inferences_started) {
+            capture->release_inference = true;
+        }
+    }
+    if (!all_inferences_started) {
+        capture->gate_changed.notify_all();
+        for (auto& request_thread : request_threads) {
+            request_thread.join();
+        }
+        FAIL() << "Both Agent Skills inferences did not start";
+    }
+
+    std::atomic<bool> stop_returned{false};
+    std::thread stop_thread([&] {
+        server_->stop(
+            themis::server::HttpServer::StorageShutdownPolicy::DeferToHost);
+        stop_returned.store(true, std::memory_order_release);
+    });
+    const auto stop_deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (server_->isRunning() &&
+           std::chrono::steady_clock::now() < stop_deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const bool stop_began = !server_->isRunning();
+    if (stop_began) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    const bool stop_waited_for_inference =
+        !stop_returned.load(std::memory_order_acquire);
+
+    {
+        std::lock_guard lock(capture->gate_mutex);
+        capture->release_inference = true;
+    }
+    capture->gate_changed.notify_all();
+    for (auto& request_thread : request_threads) {
+        request_thread.join();
+    }
+    stop_thread.join();
+
+    for (const auto& request_error : request_errors) {
+        if (request_error) {
+            std::rethrow_exception(request_error);
+        }
+    }
+    EXPECT_TRUE(stop_began) << "HTTP server stop did not begin";
+    EXPECT_TRUE(stop_waited_for_inference);
+    for (const auto& response : responses) {
+        EXPECT_EQ(response.result(), http::status::ok);
+    }
+    {
+        std::lock_guard lock(capture->gate_mutex);
+        EXPECT_EQ(capture->calls, request_count);
+    }
+#endif
+}
+
 } // namespace

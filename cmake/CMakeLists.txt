@@ -5294,6 +5294,7 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/model_loader.cpp          # Ollama-style lazy loading
         ../src/llm/model_quantization_pipeline.cpp  # GGUF/AWQ/GPTQ quantization pipeline (Phase 3)
         ../src/llm/multi_lora_manager.cpp    # vLLM-style multi-LoRA
+        ../src/llm/llama_lora_adapter.cpp    # GGUF metadata/read and base-model compatibility
         ../src/llm/async_inference_engine.cpp # Async threading (independent from DB)
         ../src/llm/shared_worker_pool.cpp    # Shared work-stealing thread pool (Phase 2)
         # v1.3.1: Cache Reuse Integration (Phase 2)
@@ -5395,6 +5396,9 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/mode_spec_loader.cpp           # ThemisModePack YAML loader + validator
         ../src/llm/ai_orchestrator.cpp            # Orchestrator runtime with ToolRegistry and mode pipelines
         ../src/llm/skill_tool_adapter.cpp         # Optional Agent Skill tools
+        ../src/llm/agent_skills_host_bootstrap.cpp # Opt-in Agent Skill host configuration/lifecycle
+        ../src/llm/agent_skills_host_runtime.cpp  # Process-owned validated-mode host composition
+        ../src/llm/skill_selection_association.cpp # Host-owned pinned skill selection association
         ../src/llm/mode_spec_bootstrap.cpp        # Server bootstrap: llm.orchestrator.mode_spec_path / --mode-spec resolution
 
         # MCP ↔ Orchestrator bridge (compiled when both THEMIS_ENABLE_LLM and THEMIS_ENABLE_MCP are active)

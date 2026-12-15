@@ -106,7 +106,11 @@
 #include "server/server_activation_profile.h"
 #include "server/server_listen_settings.h"
 #include "server/raid_config.h"
+#include "server/policy_engine.h"
 #include "server/process_worker_stop.h"
+#if THEMIS_ENABLE_LLM
+#include "llm/agent_skills_host_runtime.h"
+#endif
 #include "config/config_path_resolver.h"
 #include "config/config_metrics_exporter.h"
 #include "sharding/wal_applier.h"
@@ -160,7 +164,6 @@
 #include "llm/detail/default_model_path.h"
 #include "llm/model_downloader.h"
 #include "llm/ai_orchestrator.h"
-#include "llm/mode_spec_bootstrap.h"
 #include "themis/llm/llm_factory.h"
 #include "llm/lora_framework/lora_orchestrator.h"
 #include "llm/lora_framework/peft_subprocess_backend.h"
@@ -183,11 +186,15 @@
 #include <memory>
 #include <optional>
 #include <string_view>
-#include <thread>
+#include <condition_variable>
+#include <mutex>
 #include <atomic>
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <map>
+#include <stdexcept>
+#include <thread>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include <yaml-cpp/yaml.h>
@@ -320,6 +327,7 @@ struct ServerCommandLineOptions {
     bool show_build_info = false;
     bool show_license_info = false;
     std::optional<std::string> server_profile;
+    std::optional<std::string> mode_spec_path;
 };
 
 using themis::cli::is_help_flag;
@@ -340,6 +348,7 @@ void print_usage(std::ostream& out, const char* prog) {
         << "  --port PORT          Server port (env THEMIS_PORT, default: 8765)\n"
         << "  --threads N          Number of worker threads (env THEMIS_WORKER_THREADS, default: auto)\n"
         << "  --config FILE        Load server/storage config from JSON or YAML file (env THEMIS_CONFIG)\n"
+        << "  --mode-spec FILE     Load and validate the LLM orchestrator mode pack\n"
         << "Precedence: CLI > environment > config file > default.\n"
         << "  --server-profile P   Server activation profile: minimal|standard|enterprise\n"
         << "  --allow-stub-hsm     Allow insecure stub HSM provider (development only)\n"
@@ -368,6 +377,7 @@ bool parse_server_command_line(int argc,
     constexpr std::string_view kDataDirPrefix = "--data-dir=";
     constexpr std::string_view kConfigPrefix = "--config=";
     constexpr std::string_view kServerProfilePrefix = "--server-profile=";
+    constexpr std::string_view kModeSpecPrefix = "--mode-spec=";
 
     for (int index = 1; index < argc; ++index) {
         const std::string arg = argv[index];
@@ -476,6 +486,22 @@ bool parse_server_command_line(int argc,
 
         if (arg_view.rfind(kServerProfilePrefix, 0) == 0) {
             options.server_profile = arg.substr(kServerProfilePrefix.size());
+            continue;
+        }
+
+        if (arg_view == "--mode-spec") {
+            std::string mode_spec_value;
+            if (!consume_next_value(
+                    argc, argv, index, arg_view,
+                    mode_spec_value, error_message)) {
+                return false;
+            }
+            options.mode_spec_path = std::move(mode_spec_value);
+            continue;
+        }
+
+        if (arg_view.rfind(kModeSpecPrefix, 0) == 0) {
+            options.mode_spec_path = arg.substr(kModeSpecPrefix.size());
             continue;
         }
 
@@ -875,6 +901,9 @@ void stopHSMWarningThread() {
  * @details Implements main without additional internal calls.
  */
 int main(int argc, char* argv[]) {
+#if defined(THEMIS_ENABLE_LLM)
+    std::shared_ptr<themis::llm::MultiLoRAManager> lora_runtime_manager;
+#endif
 #ifdef _WIN32
     // Install a process-wide unhandled exception filter for early diagnostics.
     SetUnhandledExceptionFilter(windows_unhandled_exception_filter);
@@ -1193,6 +1222,8 @@ int main(int argc, char* argv[]) {
         };
 
         std::optional<json> cfg = {};
+        [[maybe_unused]] std::optional<std::string> loaded_config_path =
+            config_path;
 
         if (config_path) {
             cfg = load_config(*config_path);
@@ -1210,7 +1241,76 @@ int main(int argc, char* argv[]) {
                     std::string("/etc/themis/config.yaml"), std::string("/etc/themis/config.yml"), std::string("/etc/themis/config.json"),
                     std::string("/etc/vccdb/config.yaml"), std::string("/etc/vccdb/config.yml"), std::string("/etc/vccdb/config.json")}) {
                 cfg = load_config(p);
-                if (cfg) { THEMIS_INFO("Loaded config from {}", p); break; }
+                if (cfg) {
+                    loaded_config_path = p;
+                    THEMIS_INFO("Loaded config from {}", p);
+                    break;
+                }
+            }
+        }
+
+#if !THEMIS_ENABLE_LLM
+        // Match the Agent Skills bootstrap's disabled/default and failure-policy
+        // semantics even when the host implementation is not compiled.
+        if (cfg) {
+            std::string skills_error;
+            bool optional = false;
+            if (!cfg->is_object()) {
+                skills_error = "top-level configuration must be an object";
+            } else if (const auto llm = cfg->find("llm");
+                       llm != cfg->end() && !llm->is_null()) {
+                if (!llm->is_object()) {
+                    skills_error = "llm must be an object";
+                } else if (const auto skills = llm->find("agent_skills");
+                           skills != llm->end() && !skills->is_null()) {
+                    if (!skills->is_object()) {
+                        skills_error = "llm.agent_skills must be an object";
+                    } else if (const auto enabled = skills->find("enabled");
+                               enabled != skills->end()) {
+                        if (!enabled->is_boolean()) {
+                            skills_error = "llm.agent_skills.enabled must be a boolean";
+                        } else if (enabled->get<bool>()) {
+                            const auto policy = skills->find("startup_failure_policy");
+                            if (policy != skills->end() &&
+                                (!policy->is_string() ||
+                                 (*policy != "required" && *policy != "optional"))) {
+                                skills_error =
+                                    "llm.agent_skills.startup_failure_policy must be 'required' or 'optional'";
+                            } else {
+                                optional =
+                                    policy != skills->end() && *policy == "optional";
+                                skills_error = "Agent Skills host unavailable: THEMIS_ENABLE_LLM=OFF";
+                            }
+                        }
+                    }
+                }
+            }
+            if (!skills_error.empty()) {
+                if (!optional) {
+                    THEMIS_CRITICAL(
+                        "Required Agent Skills host activation failed before listener readiness: {}",
+                        skills_error);
+                    return 1;
+                }
+                THEMIS_WARN(
+                    "Optional Agent Skills process host is unavailable: {}", skills_error);
+            }
+        }
+#endif
+
+        if (cfg && cfg->contains("vector_index") &&
+            (*cfg)["vector_index"].is_object() &&
+            (*cfg)["vector_index"].contains("scoped_collections")) {
+            const auto& scoped_collections =
+                (*cfg)["vector_index"]["scoped_collections"];
+            if (!scoped_collections.is_array()) {
+                throw std::invalid_argument(
+                    "vector_index.scoped_collections must be an array");
+            }
+            if (!scoped_collections.empty()) {
+                throw std::runtime_error(
+                    "vector_index.scoped_collections is unsupported because "
+                    "the scoped-vector gRPC host integration is unavailable");
             }
         }
 
@@ -1755,7 +1855,10 @@ int main(int argc, char* argv[]) {
                         "server tensor ingestion toolbox not initialized");
         }
 
-#ifdef THEMIS_ENABLE_LLM
+#if THEMIS_ENABLE_LLM
+        std::shared_ptr<themis::llm::AgentSkillsHostRuntime>
+            agent_skills_host_runtime;
+
         // Register the full-module LoRA provider before any request handlers can
         // resolve the lightweight factory API.
         themis::llm::lora::LoRAOrchestrator::Config lora_config;
@@ -1769,8 +1872,41 @@ int main(int argc, char* argv[]) {
         if (const char* cas_root = std::getenv("THEMIS_LORA_CAS_ROOT")) {
             lora_config.training.cas_root = cas_root;
         }
+        lora_config.training.base_model =
+            std::getenv("THEMIS_LORA_BASE_MODEL")
+                ? std::getenv("THEMIS_LORA_BASE_MODEL")
+                : "tinyllama-1.1b";
+        lora_config.training.base_model_gguf =
+            std::getenv("THEMIS_LORA_BASE_GGUF")
+                ? std::getenv("THEMIS_LORA_BASE_GGUF")
+                : "models/default.gguf";
+        if (const char* base_sha = std::getenv("THEMIS_LORA_BASE_SHA256")) {
+            lora_config.training.base_model_gguf_sha256 = base_sha;
+        }
+        if (cfg && cfg->contains("llm") && (*cfg)["llm"].is_object()) {
+            const auto& llm_cfg = (*cfg)["llm"];
+            lora_config.training.base_model =
+                llm_cfg.value("model_id", lora_config.training.base_model);
+            lora_config.training.base_model_gguf =
+                llm_cfg.value("model_path", lora_config.training.base_model_gguf);
+            if (llm_cfg.contains("base_model_sha256")) {
+                lora_config.training.base_model_gguf_sha256 =
+                    llm_cfg.value("base_model_sha256", std::string{});
+            }
+        }
         auto lora_orchestrator =
             std::make_shared<themis::llm::lora::LoRAOrchestrator>(lora_config);
+#ifdef THEMIS_ENABLE_GRPC
+        themis::llm::MultiLoRAManager::Config runtime_config;
+        runtime_config.lora_base_dir =
+            lora_config.training.cas_root;
+        runtime_config.max_lora_vram_mb =
+            lora_config.training.cas_root.empty() ? 2048U : 4096U;
+        runtime_config.max_lora_slots = 16;
+        lora_runtime_manager =
+            std::make_shared<themis::llm::MultiLoRAManager>(runtime_config);
+        lora_orchestrator->setMultiLoRAManager(lora_runtime_manager);
+#endif
         {
             themis::llm::lora::PeftSubprocessBackendConfig peft_config;
             if (const char* python = std::getenv("THEMIS_LORA_PYTHON")) {
@@ -1795,20 +1931,9 @@ int main(int argc, char* argv[]) {
             peft_config.work_root = std::getenv("THEMIS_LORA_WORK_ROOT")
                 ? std::getenv("THEMIS_LORA_WORK_ROOT")
                 : "data/lora_training";
-            peft_config.base_model = std::getenv("THEMIS_LORA_BASE_MODEL")
-                ? std::getenv("THEMIS_LORA_BASE_MODEL")
-                : std::string{"tinyllama-1.1b"};
-            peft_config.base_model_gguf = std::getenv("THEMIS_LORA_BASE_GGUF")
-                ? std::getenv("THEMIS_LORA_BASE_GGUF")
-                : std::string{"models/default.gguf"};
-
-            if (cfg && cfg->contains("llm")) {
-                const auto& llm_cfg = (*cfg)["llm"];
-                peft_config.base_model =
-                    llm_cfg.value("model_id", peft_config.base_model);
-                peft_config.base_model_gguf =
-                    llm_cfg.value("model_path", peft_config.base_model_gguf);
-            }
+            peft_config.base_model = lora_config.training.base_model;
+            peft_config.base_model_gguf =
+                lora_config.training.base_model_gguf;
 
             const bool scripts_available =
                 std::filesystem::is_regular_file(peft_config.script_path) &&
@@ -1982,6 +2107,49 @@ int main(int argc, char* argv[]) {
             }
         } else {
             THEMIS_INFO("No LLM configuration found, LLM features disabled");
+        }
+
+        themis::llm::AgentSkillsPlatformRoots skill_roots;
+#ifdef _WIN32
+        if (loaded_config_path) {
+            auto config_dir =
+                std::filesystem::path(*loaded_config_path).parent_path();
+            for (auto candidate = config_dir;
+                 !candidate.empty() && candidate != candidate.parent_path();
+                 candidate = candidate.parent_path()) {
+                if (candidate.filename() == "config") {
+                    config_dir = candidate;
+                    break;
+                }
+            }
+            skill_roots.windows = config_dir / "agent_skills";
+        }
+#else
+        skill_roots.posix = "/usr/etc/themisdb/agent_skills";
+#endif
+        const auto skills_runtime =
+            themis::llm::bootstrapAgentSkillsHostRuntime(
+                cfg.value_or(json::object()),
+                skill_roots,
+                command_line_options.mode_spec_path);
+        if (!skills_runtime.startupAllowed()) {
+            THEMIS_CRITICAL(
+                "Required Agent Skills host activation failed before listener readiness: {}",
+                skills_runtime.diagnostics.last_error);
+            return 1;
+        }
+        agent_skills_host_runtime = skills_runtime.runtime;
+        if (agent_skills_host_runtime) {
+            if (skills_runtime.diagnostics.ready()) {
+                THEMIS_INFO(
+                    "Agent Skills process host ready ({} package(s), mode spec '{}')",
+                    skills_runtime.diagnostics.catalog.discovered_packages,
+                    skills_runtime.diagnostics.mode_spec_path);
+            } else {
+                THEMIS_WARN(
+                    "Optional Agent Skills process host is unavailable: {}",
+                    skills_runtime.diagnostics.last_error);
+            }
         }
 #else
         THEMIS_INFO("LLM support not compiled (THEMIS_ENABLE_LLM=OFF)");
@@ -4622,6 +4790,7 @@ int main(int argc, char* argv[]) {
         g_server->setTensorIndexManager(tensor_index_mgr);
 #ifdef THEMIS_ENABLE_LLM
         g_server->setLoRAOrchestrator(lora_orchestrator);
+        g_server->setAgentSkillsHostRuntime(agent_skills_host_runtime);
         if (const char* tenant_env = std::getenv("THEMIS_LORA_TRAIN_TENANT")) {
             const std::string tenant_id = tenant_env;
             if (!tenant_id.empty()) {
@@ -5888,6 +6057,12 @@ int main(int argc, char* argv[]) {
 #endif
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         g_server->stop(server::HttpServer::StorageShutdownPolicy::DeferToHost);
+#endif
+#if THEMIS_ENABLE_LLM
+        if (agent_skills_host_runtime) {
+            agent_skills_host_runtime->shutdown();
+            agent_skills_host_runtime.reset();
+        }
 #endif
         
         THEMIS_INFO("=================================================");

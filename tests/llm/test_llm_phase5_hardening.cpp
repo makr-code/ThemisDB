@@ -1035,6 +1035,78 @@ TEST(EXSHardeningTest_Standalone, EXS26_UnregisterDestroysPluginOutsideManagerLo
     EXPECT_FALSE(mgr.hasPlugin("reentrant"));
 }
 
+TEST(LLMPluginManagerDefaultHandleTest, RetainsSelectedPluginAcrossChangesAndManagerDestruction) {
+    std::shared_ptr<ILLMPlugin> retained;
+    std::shared_ptr<ILLMPlugin> retained_on_destruction;
+    std::weak_ptr<ILLMPlugin> old_plugin;
+    {
+        LLMPluginManager mgr;
+        EXPECT_FALSE(mgr.getDefaultPluginHandle());
+        mgr.registerPlugin("first", std::make_unique<P5MockPlugin>("first"));
+        mgr.registerPlugin("second", std::make_unique<P5MockPlugin>("second"));
+        retained = mgr.getDefaultPluginHandle();
+        ASSERT_TRUE(retained);
+        old_plugin = retained;
+
+        mgr.setDefaultPlugin("second");
+        EXPECT_NE(mgr.getDefaultPluginHandle(), retained);
+        mgr.unregisterPlugin("first");
+        EXPECT_FALSE(old_plugin.expired());
+        InferenceRequest request;
+        EXPECT_EQ(retained->generate(request).text, "first");
+
+        retained_on_destruction = mgr.getDefaultPluginHandle();
+    }
+    EXPECT_FALSE(old_plugin.expired());
+    ASSERT_TRUE(retained_on_destruction);
+    InferenceRequest request;
+    EXPECT_EQ(retained_on_destruction->generate(request).text, "second");
+    retained.reset();
+    EXPECT_TRUE(old_plugin.expired());
+}
+
+TEST(LLMPluginManagerDefaultHandleTest, ReplacementAndRemovalKeepExistingSnapshotAlive) {
+    LLMPluginManager mgr;
+    mgr.registerPlugin("default", std::make_unique<P5MockPlugin>("old"));
+    auto old = mgr.getDefaultPluginHandle();
+    ASSERT_TRUE(old);
+    mgr.registerPlugin("default", std::make_unique<P5MockPlugin>("new"));
+    auto replacement = mgr.getDefaultPluginHandle();
+    ASSERT_TRUE(replacement);
+    EXPECT_NE(old, replacement);
+    mgr.unregisterPlugin("default");
+    EXPECT_FALSE(mgr.getDefaultPluginHandle());
+    InferenceRequest request;
+    EXPECT_EQ(old->generate(request).text, "old");
+    EXPECT_EQ(replacement->generate(request).text, "new");
+}
+
+TEST(LLMPluginManagerDefaultHandleTest, ConcurrentSelectionReturnsOwnedSnapshot) {
+    LLMPluginManager mgr;
+    mgr.registerPlugin("first", std::make_unique<P5MockPlugin>("first"));
+    mgr.registerPlugin("second", std::make_unique<P5MockPlugin>("second"));
+    std::atomic<bool> invalid_handle{false};
+    std::thread writer([&] {
+        for (int i = 0; i < 2000; ++i) {
+            mgr.setDefaultPlugin(i % 2 == 0 ? "first" : "second");
+        }
+    });
+    for (int i = 0; i < 2000; ++i) {
+        auto handle = mgr.getDefaultPluginHandle();
+        if (!handle) {
+            invalid_handle.store(true, std::memory_order_relaxed);
+        } else {
+            InferenceRequest request;
+            const auto response = handle->generate(request);
+            if (response.text != "first" && response.text != "second") {
+                invalid_handle.store(true, std::memory_order_relaxed);
+            }
+        }
+    }
+    writer.join();
+    EXPECT_FALSE(invalid_handle.load(std::memory_order_relaxed));
+}
+
 // ── EXS-27 ───────────────────────────────────────────────────────────────────
 
 /**
