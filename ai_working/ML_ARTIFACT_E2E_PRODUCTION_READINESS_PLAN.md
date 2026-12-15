@@ -196,4 +196,3 @@ bounded and read-only.
   load, pinned AQL inference and retired active inference.
 - Recovery: crash at every publish/delete/purge boundary and orphan/missing/
   corrupt payload handling.
-
