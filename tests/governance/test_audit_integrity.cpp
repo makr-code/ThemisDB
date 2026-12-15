@@ -13,6 +13,7 @@
  */
 
 #include <gtest/gtest.h>
+#include "governance/audit_batch_writer.h"
 #include "governance/governance_audit_integrity.h"
 
 #include <chrono>
@@ -120,6 +121,72 @@ protected:
         return entry;
     }
 };
+
+// ============================================================================
+// Audit batch writer constructor regression coverage
+// ============================================================================
+
+TEST_F(AuditIntegrityTest, BatchWriterUsesDefaultConfigWithImplicitConstruction) {
+    auto manager = std::make_shared<AuditIntegrityManager>(retention_policy_, signer_);
+    AuditBatchWriter writer = manager;
+
+    const AuditBatchWriter::Config defaults{};
+    const auto& config = writer.getConfig();
+    EXPECT_EQ(config.buffer_size, defaults.buffer_size);
+    EXPECT_EQ(config.batch_size, defaults.batch_size);
+    EXPECT_EQ(config.flush_interval_ms, defaults.flush_interval_ms);
+    EXPECT_EQ(config.enable_checkpoints, defaults.enable_checkpoints);
+    EXPECT_EQ(config.checkpoint_dir, defaults.checkpoint_dir);
+    EXPECT_EQ(config.checkpoint_retention_ms, defaults.checkpoint_retention_ms);
+    EXPECT_EQ(config.enable_metrics, defaults.enable_metrics);
+    EXPECT_EQ(config.metrics_interval_ms, defaults.metrics_interval_ms);
+    EXPECT_EQ(config.enable_backpressure, defaults.enable_backpressure);
+    EXPECT_EQ(config.backpressure_wait_ms, defaults.backpressure_wait_ms);
+    EXPECT_EQ(writer.getBufferStats()["buffer_capacity"], defaults.buffer_size);
+    EXPECT_EQ(writer.getBufferStats()["pending_entries"], 0);
+    EXPECT_FALSE(writer.isRunning());
+    EXPECT_EQ(writer.submitEntry(createTestEntry("default", "rule", "update", "user")),
+              "Writer not running");
+}
+
+TEST_F(AuditIntegrityTest, BatchWriterCopiesExplicitConfigAndSharesManager) {
+    auto manager = std::make_shared<AuditIntegrityManager>(retention_policy_, signer_);
+    AuditBatchWriter::Config config;
+    config.buffer_size = 7;
+    config.batch_size = 3;
+    config.flush_interval_ms = 1;
+    config.enable_checkpoints = false;
+    config.checkpoint_dir = "./custom_audit_checkpoints";
+    config.checkpoint_retention_ms = 1234;
+    config.enable_metrics = false;
+    config.metrics_interval_ms = 5678;
+    config.enable_backpressure = false;
+    config.backpressure_wait_ms = 9;
+    AuditBatchWriter writer(manager, config);
+    manager.reset();
+
+    config.buffer_size = 99;
+    const auto& stored = writer.getConfig();
+    EXPECT_EQ(stored.buffer_size, 7);
+    EXPECT_EQ(stored.batch_size, 3);
+    EXPECT_EQ(stored.flush_interval_ms, 1);
+    EXPECT_EQ(stored.enable_checkpoints, config.enable_checkpoints);
+    EXPECT_EQ(stored.checkpoint_dir, config.checkpoint_dir);
+    EXPECT_EQ(stored.checkpoint_retention_ms, config.checkpoint_retention_ms);
+    EXPECT_EQ(stored.enable_metrics, config.enable_metrics);
+    EXPECT_EQ(stored.metrics_interval_ms, config.metrics_interval_ms);
+    EXPECT_EQ(stored.enable_backpressure, config.enable_backpressure);
+    EXPECT_EQ(stored.backpressure_wait_ms, config.backpressure_wait_ms);
+    EXPECT_EQ(writer.getBufferStats()["buffer_capacity"], 7);
+    EXPECT_EQ(writer.getBufferStats()["pending_entries"], 0);
+    EXPECT_FALSE(writer.isRunning());
+
+    ASSERT_EQ(writer.start(), "OK");
+    ASSERT_EQ(writer.submitEntry(createTestEntry("configured", "rule", "update", "user")), "OK");
+    EXPECT_EQ(writer.shutdown(), "OK");
+    EXPECT_FALSE(writer.isRunning());
+    EXPECT_EQ(writer.getMetrics()["total_entries_flushed"], 1);
+}
 
 // ============================================================================
 // GOV-Audit-01: Cryptographic Signing
