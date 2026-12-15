@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -154,10 +154,12 @@ reporting a conflict; corruption returns 500. If the stored payload exceeds the
 current limit, PUT returns 413 without verifying its integrity, even when the
 new request itself fits. Tombstoned identities still return 409.
 
-The adapter authorizes with `analytics:artifacts:read` or
-`analytics:artifacts:write` and derives tenant identity from the authorized
-token result. It ignores `X-Tenant-ID`; a missing authenticated tenant fails
-closed. `THEMIS_MAX_BODY_BYTES` bounds buffered request/response payloads, and
+The adapter authorizes with `analytics:artifacts:read`,
+`analytics:artifacts:write`, or the separate `analytics:artifacts:purge` scope
+and derives tenant identity from the authorized token result. Purge is not
+equivalent to ordinary artifact mutation. It ignores `X-Tenant-ID`; a missing
+authenticated tenant fails closed. `THEMIS_MAX_BODY_BYTES` bounds buffered
+request/response payloads, and
 `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` sets the list cap (default 100).
 These limits do not establish a model-size SLO or per-tenant storage quota.
 The adapter treats the bytes as opaque: it does not validate serializer
@@ -199,10 +201,37 @@ cursors. Each page uses its own RocksDB snapshot; corrupt records or storage
 failures return no partial page. Run creation accepts only an internal dataset
 collection/revision reference; no authoritative dataset-revision provider
 exists, so the store does not validate the reference or claim authoritative
-dataset lineage. The authenticated server exposes a read-only list at
-`GET /api/v1/ml/artifacts/training-runs`; each returned revision reference is
-explicitly marked unverified. HTTP run creation remains unwired.
-Retention/purge and recovery remain unimplemented.
+dataset lineage. The authenticated server exposes idempotent `POST`, bounded
+read-only `GET`, and CAS `PATCH` operations at
+`/api/v1/ml/artifacts/training-runs`. Production run creation captures the
+tenant-namespaced collection in one RocksDB snapshot and persists exact
+sequence, count, bounded encoded bytes and SHA-256. It marks
+`dataset_revision_verified=true` only on that successful capture. The metadata
+fingerprint and the captured rows are stored atomically as a restart-durable
+snapshot blob. A transition to `RUNNING` revalidates that blob against its
+metadata and fails closed if bytes are missing or corrupt. Run creation does
+not schedule training automatically. The trusted internal
+`executeAutoMLTraining()` boundary enforces snapshot SHA-256 integrity, one
+finite numeric feature schema and task/algorithm compatibility, trains through
+AutoML and returns a serializable model. Durable worker orchestration and
+output-artifact binding are provided by `executeAutoMLTrainingRun()`: queued
+runs are CAS-claimed, running runs resume after restart, success atomically
+publishes the immutable artifact and completion metadata, and training failures
+persist a bounded error before the run becomes terminal. The training-run list
+returns exact output identity/digest and terminal execution error when present.
+`dispatchAutoMLTrainingRuns()` is the bounded in-process scheduling boundary:
+it scans at most one configured page for one tenant, skips terminal runs and
+invokes only worker-policy-approved requests. It is not an HTTP route,
+background thread, queue or cross-process ownership mechanism.
+HTTP hard purge uses the dedicated purge scope and an empty JSON request body.
+The server owns the configured retention duration and rejects caller overrides;
+recovery and cross-process reference coordination remain open.
+Successful HTTP run metadata creation and transition, artifact publication and
+alias promotion emit `DATA_WRITE`; tombstone and physical purge emit `DATA_DELETE`. Events
+contain the authenticated actor, tenant, operation outcome and correlation
+context. Unchanged and failed operations are not duplicated. Audit logging is
+best-effort and does not establish transactional coupling to the artifact
+operation.
 The HTTP adapter now supports tenant-scoped compare-and-swap alias promotion and
 resolution to verified bytes; this does not automatically load the
 `ModelServingEngine` cache. Authenticated AQL provides pinned, read-only
@@ -220,9 +249,9 @@ evidence for this slice.
 | Create/import | Authenticate and derive tenant from request context; validate model format, schema and limits; accept an idempotency key; persist immutable payload and metadata; publish `READY` only after digest verification. |
 | Read/list | Authorize before payload access; scope every query by tenant; return metadata with stable pagination; verify SHA-256 before deserialization. Not-found is distinct from backend-unavailable and corrupt/incompatible data. |
 | Update | Never replace a published version. Create a new immutable version with explicit parent/source lineage. |
-| Train/run | Internal storage records a dataset collection plus an opaque trusted-caller revision reference and validates run-state CAS transitions. Authenticated HTTP can list these records, with revisions marked unverified; no authoritative revision provider or HTTP run-creation route exists. Metadata is not proof that training ran or completed. Scheduling/training remains separate. |
+| Train/run | Internal storage records a dataset collection plus an opaque revision reference and validates run-state CAS transitions. Authenticated HTTP can create idempotently and list tenant-scoped records, with revisions marked unverified; no authoritative revision provider exists. Metadata is not proof that training ran or completed. Scheduling/training remains separate. |
 | Promote/serve | HTTP compare-and-swaps an alias to an exact active version and resolves it to verified bytes. It does not automatically activate the in-memory serving cache. AQL inference remains read-only, bounded, collection-authorized and pinned to an immutable version. |
-| Delete | Idempotently tombstone and prevent new loads; hard purge is deferred until retention and serving references/in-flight leases permit it. |
+| Delete | Idempotently tombstone and prevent new loads. Physical purge requires the dedicated scope, server-owned retention, no alias reference and no active serving lease; cross-process coordination and recovery remain open. |
 
 Target identity is `(authenticated tenant, artifact kind, opaque ID,
 immutable version)`. Metadata carries schema and serialization versions,

@@ -14,6 +14,7 @@
 #include "analytics/forecasting.h"
 #include "analytics/model_artifact_store.h"
 #include "analytics/model_serving.h"
+#include "analytics/automl_training_executor.h"
 #include "storage/base_entity.h"
 #include "training/training_interfaces.h"
 
@@ -1026,6 +1027,296 @@ TEST_F(ModelArtifactStoreTest, PersistsTenantScopedTrainingRunAsBaseEntityAcross
     EXPECT_EQ(restored.run->dataset.revision, dataset.revision);
     EXPECT_EQ(restored.run->status, JobStatus::Running);
     EXPECT_GE(restored.run->updated_at_unix_ms, restored.run->created_at_unix_ms);
+}
+
+TEST_F(ModelArtifactStoreTest, CapturesAndPersistsVerifiedDatasetSnapshot) {
+    const TrainingRunIdentity identity{"tenant-a", "snapshot-run"};
+    const InternalDatasetRevisionRef dataset{"sales", "opaque-revision"};
+    const auto entity = themis::BaseEntity::fromJson(
+        "row-1", R"({"value":42})");
+    ASSERT_TRUE(db_->put(
+        "tenant:tenant-a:entity:sales:row-1", entity.serialize()));
+
+    const auto captured = store_->captureDatasetSnapshot("tenant-a", "sales");
+    ASSERT_EQ(captured.status,
+              ModelArtifactStore::DatasetSnapshotStatus::Captured);
+    ASSERT_TRUE(captured.snapshot);
+    EXPECT_GT(captured.snapshot->rocksdb_sequence, 0U);
+    EXPECT_EQ(captured.snapshot->record_count, 1U);
+    EXPECT_GT(captured.snapshot->encoded_bytes, 0U);
+    EXPECT_EQ(captured.snapshot->sha256.size(), 64U);
+    ASSERT_EQ(store_->createTrainingRun(identity, dataset, *captured.snapshot),
+              ModelArtifactStore::TrainingRunCreateStatus::Created);
+
+    EXPECT_EQ(store_->captureDatasetSnapshot("tenant-b", "sales").status,
+              ModelArtifactStore::DatasetSnapshotStatus::NotFound);
+    EXPECT_EQ(store_->captureDatasetSnapshot("tenant:a", "sales").status,
+              ModelArtifactStore::DatasetSnapshotStatus::InvalidInput);
+    ASSERT_TRUE(db_->put(
+        "tenant:tenant-a:entity:broken:row-1",
+        std::vector<uint8_t>{0x01, 0x02, 0x03}));
+    EXPECT_EQ(store_->captureDatasetSnapshot("tenant-a", "broken").status,
+              ModelArtifactStore::DatasetSnapshotStatus::Corrupt);
+    {
+        ModelArtifactStore tiny_store(db_, 32, 2);
+        EXPECT_EQ(tiny_store.captureDatasetSnapshot("tenant-a", "sales").status,
+                  ModelArtifactStore::DatasetSnapshotStatus::TooLarge);
+    }
+
+    store_.reset();
+    db_.reset();
+    ASSERT_TRUE(openDatabase());
+    store_ = std::make_unique<ModelArtifactStore>(db_, 1024, 2);
+
+    const auto restored = store_->getTrainingRun(identity);
+    ASSERT_EQ(restored.status, ModelArtifactStore::TrainingRunReadStatus::Found);
+    ASSERT_TRUE(restored.run);
+    EXPECT_TRUE(restored.run->dataset_revision_verified);
+    EXPECT_EQ(restored.run->dataset_snapshot_sequence,
+              captured.snapshot->rocksdb_sequence);
+    EXPECT_EQ(restored.run->dataset_snapshot_record_count,
+              captured.snapshot->record_count);
+    EXPECT_EQ(restored.run->dataset_snapshot_encoded_bytes,
+              captured.snapshot->encoded_bytes);
+    EXPECT_EQ(restored.run->dataset_snapshot_sha256, captured.snapshot->sha256);
+    const auto materialized = store_->getTrainingSnapshot(identity);
+    ASSERT_EQ(materialized.status,
+              ModelArtifactStore::TrainingSnapshotReadStatus::Found);
+    ASSERT_TRUE(materialized.snapshot);
+    EXPECT_EQ(materialized.snapshot->encoded_records,
+              captured.snapshot->encoded_records);
+
+    const auto idempotent =
+        store_->createTrainingRun(identity, dataset, *captured.snapshot);
+    EXPECT_EQ(idempotent, ModelArtifactStore::TrainingRunCreateStatus::Unchanged);
+    ASSERT_TRUE(db_->put("tenant:tenant-a:entity:other:row-1",
+                         entity.serialize()));
+    const auto later_sequence = store_->captureDatasetSnapshot(
+        "tenant-a", "sales");
+    ASSERT_EQ(later_sequence.status,
+              ModelArtifactStore::DatasetSnapshotStatus::Captured);
+    ASSERT_TRUE(later_sequence.snapshot);
+    EXPECT_GT(later_sequence.snapshot->rocksdb_sequence,
+              captured.snapshot->rocksdb_sequence);
+    EXPECT_EQ(store_->createTrainingRun(
+                  identity, dataset, *later_sequence.snapshot),
+              ModelArtifactStore::TrainingRunCreateStatus::Unchanged);
+    const auto changed_entity = themis::BaseEntity::fromJson(
+        "row-1", R"({"value":43})");
+    ASSERT_TRUE(db_->put(
+        "tenant:tenant-a:entity:sales:row-1", changed_entity.serialize()));
+    const auto changed_snapshot = store_->captureDatasetSnapshot(
+        "tenant-a", "sales");
+    ASSERT_EQ(changed_snapshot.status,
+              ModelArtifactStore::DatasetSnapshotStatus::Captured);
+    ASSERT_TRUE(changed_snapshot.snapshot);
+    EXPECT_EQ(store_->createTrainingRun(
+                  identity, dataset, *changed_snapshot.snapshot),
+              ModelArtifactStore::TrainingRunCreateStatus::Conflict);
+
+    ASSERT_TRUE(db_->del(
+        "_ml_training_snapshots:74656e616e742d61:736e617073686f742d72756e"));
+    EXPECT_EQ(store_->transitionTrainingRun(
+                  identity, themis::training::JobStatus::Queued,
+                  themis::training::JobStatus::Running),
+              ModelArtifactStore::TrainingRunTransitionStatus::Corrupt);
+}
+
+TEST_F(ModelArtifactStoreTest, ExecutesAutoMLFromMaterializedSnapshot) {
+    for (int index = 0; index < 12; ++index) {
+        const auto key = "row-" + std::to_string(index);
+        const auto entity = themis::BaseEntity::fromJson(
+            key,
+            nlohmann::json{
+                {"x", static_cast<double>(index % 2)},
+                {"label", index % 2 == 0 ? "even" : "odd"}
+            }.dump());
+        ASSERT_TRUE(db_->put(
+            "tenant:tenant-a:entity:train:" + key, entity.serialize()));
+    }
+
+    const auto captured = store_->captureDatasetSnapshot(
+        "tenant-a", "train");
+    ASSERT_EQ(captured.status,
+              ModelArtifactStore::DatasetSnapshotStatus::Captured);
+    ASSERT_TRUE(captured.snapshot);
+
+    themisdb::analytics::AutoMLTrainingExecutionConfig config;
+    config.target = "label";
+    config.task = themisdb::analytics::AutoMLTask::CLASSIFICATION;
+    config.algorithm =
+        themisdb::analytics::ModelAlgorithm::LOGISTIC_REGRESSION;
+    config.max_trials = 1;
+    config.cross_validation_folds = 2;
+    const auto result =
+        themisdb::analytics::executeAutoMLTraining(*captured.snapshot, config);
+    ASSERT_EQ(result.status,
+              themisdb::analytics::AutoMLTrainingExecutionStatus::Succeeded)
+        << result.error;
+    EXPECT_EQ(result.record_count, 12U);
+    EXPECT_EQ(result.feature_names, std::vector<std::string>{"x"});
+    EXPECT_FALSE(result.serialized_model.empty());
+    EXPECT_NO_THROW(
+        themisdb::analytics::AutoMLModel::deserialize(result.serialized_model));
+
+    config.target = "missing";
+    EXPECT_EQ(themisdb::analytics::executeAutoMLTraining(
+                  *captured.snapshot, config).status,
+              themisdb::analytics::AutoMLTrainingExecutionStatus::InvalidInput);
+
+    config.target = "label";
+    auto corrupted = *captured.snapshot;
+    corrupted.encoded_records.back() ^= 0xff;
+    EXPECT_EQ(themisdb::analytics::executeAutoMLTraining(
+                  corrupted, config).status,
+              themisdb::analytics::AutoMLTrainingExecutionStatus::CorruptSnapshot);
+}
+
+TEST_F(ModelArtifactStoreTest, DurableWorkerClaimsExecutesAndPublishesTrainingRun) {
+    const TrainingRunIdentity run{"tenant-a", "worker-run"};
+    const InternalDatasetRevisionRef dataset{"worker-data", "revision-1"};
+    for (int index = 0; index < 6; ++index) {
+        const auto key = "r" + std::to_string(index);
+        const auto entity = themis::BaseEntity::fromJson(
+            key, nlohmann::json{
+                {"x", static_cast<double>(index % 2)},
+                {"y", index % 2 == 0 ? "negative" : "positive"}
+            }.dump());
+        ASSERT_TRUE(db_->put(
+            "tenant:tenant-a:entity:worker-data:" + key,
+            entity.serialize()));
+    }
+    const auto snapshot =
+        store_->captureDatasetSnapshot("tenant-a", "worker-data");
+    ASSERT_EQ(snapshot.status,
+              ModelArtifactStore::DatasetSnapshotStatus::Captured);
+    ASSERT_TRUE(snapshot.snapshot);
+    ASSERT_EQ(store_->createTrainingRun(run, dataset, *snapshot.snapshot),
+              ModelArtifactStore::TrainingRunCreateStatus::Created);
+
+    themisdb::analytics::AutoMLTrainingRunRequest request;
+    request.identity = run;
+    request.config.target = "y";
+    request.config.algorithm =
+        themisdb::analytics::ModelAlgorithm::LOGISTIC_REGRESSION;
+    request.config.task =
+        themisdb::analytics::AutoMLTask::CLASSIFICATION;
+    request.config.max_trials = 1;
+    request.config.cross_validation_folds = 2;
+    request.output_identity = {
+        "tenant-a", "automl", "worker-model", "v1"};
+
+    const auto executed =
+        themisdb::analytics::executeAutoMLTrainingRun(*store_, request);
+    ASSERT_EQ(executed.status,
+              themisdb::analytics::AutoMLTrainingRunStatus::Succeeded)
+        << executed.error;
+    EXPECT_EQ(executed.record_count, 6U);
+    EXPECT_EQ(executed.artifact_sha256.size(), 64U);
+
+    const auto stored_run = store_->getTrainingRun(run);
+    ASSERT_EQ(stored_run.status,
+              ModelArtifactStore::TrainingRunReadStatus::Found);
+    ASSERT_TRUE(stored_run.run);
+    EXPECT_EQ(stored_run.run->status, themis::training::JobStatus::Completed);
+    ASSERT_TRUE(stored_run.run->output_artifact);
+    EXPECT_EQ(stored_run.run->output_artifact->model_id, "worker-model");
+    EXPECT_EQ(stored_run.run->output_artifact_sha256,
+              executed.artifact_sha256);
+    const auto artifact =
+        store_->get(request.output_identity, 1024 * 1024);
+    ASSERT_EQ(artifact.status,
+              ModelArtifactStore::ReadStatus::Found);
+    ASSERT_TRUE(artifact.artifact);
+    EXPECT_NO_THROW(
+        themisdb::analytics::AutoMLModel::deserialize(
+            std::string(artifact.artifact->payload.begin(),
+                        artifact.artifact->payload.end())));
+
+    const auto retried =
+        themisdb::analytics::executeAutoMLTrainingRun(*store_, request);
+    EXPECT_EQ(retried.status,
+              themisdb::analytics::AutoMLTrainingRunStatus::AlreadyFinished);
+
+    auto second = request;
+    second.identity = {"tenant-a", "worker-failure"};
+    ASSERT_EQ(store_->createTrainingRun(
+                  second.identity, dataset, *snapshot.snapshot),
+              ModelArtifactStore::TrainingRunCreateStatus::Created);
+    second.config.target = "missing";
+    const auto failed =
+        themisdb::analytics::executeAutoMLTrainingRun(*store_, second);
+    EXPECT_EQ(failed.status,
+              themisdb::analytics::AutoMLTrainingRunStatus::TrainingFailed);
+    const auto failed_run = store_->getTrainingRun(second.identity);
+    ASSERT_EQ(failed_run.status,
+              ModelArtifactStore::TrainingRunReadStatus::Found);
+    ASSERT_TRUE(failed_run.run);
+    EXPECT_EQ(failed_run.run->status, themis::training::JobStatus::Failed);
+    EXPECT_FALSE(failed_run.run->execution_error.empty());
+}
+
+TEST_F(ModelArtifactStoreTest, DispatchesBoundedTenantTrainingRuns) {
+    const InternalDatasetRevisionRef dataset{"dispatch", "revision-1"};
+    for (int index = 0; index < 3; ++index) {
+        const auto key = "d" + std::to_string(index);
+        ASSERT_TRUE(db_->put(
+            "tenant:tenant-a:entity:dispatch:" + key,
+            themis::BaseEntity::fromJson(
+                key,
+                nlohmann::json{
+                    {"x", static_cast<double>(index % 2)},
+                    {"label", index % 2 == 0 ? "a" : "b"}
+                }.dump()).serialize()));
+    }
+    const auto snapshot = store_->captureDatasetSnapshot(
+        "tenant-a", "dispatch");
+    ASSERT_TRUE(snapshot.snapshot);
+    for (const auto* run_id : {"dispatch-1", "dispatch-2"}) {
+        ASSERT_EQ(store_->createTrainingRun(
+                      {"tenant-a", run_id}, dataset, *snapshot.snapshot),
+                  ModelArtifactStore::TrainingRunCreateStatus::Created);
+    }
+
+    const auto result =
+        themisdb::analytics::dispatchAutoMLTrainingRuns(
+            *store_, "tenant-a", 2,
+            [](const themisdb::analytics::TrainingRunRecord& run)
+                -> std::optional<
+                    themisdb::analytics::AutoMLTrainingRunRequest> {
+                themisdb::analytics::AutoMLTrainingRunRequest request;
+                request.identity = run.identity;
+                request.config.target = "label";
+                request.config.task =
+                    themisdb::analytics::AutoMLTask::CLASSIFICATION;
+                request.config.algorithm =
+                    themisdb::analytics::ModelAlgorithm::LOGISTIC_REGRESSION;
+                request.config.max_trials = 1;
+                request.config.cross_validation_folds = 2;
+                request.output_identity = {
+                    run.identity.tenant_id, "automl",
+                    run.identity.run_id, "v1"};
+                return request;
+            });
+    EXPECT_EQ(result.scanned, 2U);
+    EXPECT_EQ(result.attempted, 2U);
+    EXPECT_EQ(result.completed, 2U);
+    EXPECT_EQ(result.failed, 0U);
+    ASSERT_EQ(result.items.size(), 2U);
+    for (const auto& item : result.items) {
+        EXPECT_EQ(item.status,
+                  themisdb::analytics::AutoMLTrainingRunStatus::Succeeded);
+    }
+
+    const auto noop =
+        themisdb::analytics::dispatchAutoMLTrainingRuns(
+            *store_, "tenant-b", 2,
+            [](const themisdb::analytics::TrainingRunRecord&) {
+                return std::optional<
+                    themisdb::analytics::AutoMLTrainingRunRequest>{};
+            });
+    EXPECT_EQ(noop.scanned, 0U);
+    EXPECT_EQ(noop.attempted, 0U);
 }
 
 TEST_F(ModelArtifactStoreTest, IdempotentTrainingRunCreationSurvivesTransitionAndRestart) {

@@ -28,8 +28,13 @@ constexpr std::string_view kLeaseCollection = "_ml_model_artifact_leases:";
 constexpr std::string_view kLeaseEntityType = "ML_MODEL_ARTIFACT_LEASE";
 constexpr std::string_view kTrainingRunCollection = "_ml_training_runs:";
 constexpr std::string_view kTrainingRunEntityType = "ML_TRAINING_RUN";
+constexpr std::string_view kTrainingSnapshotCollection = "_ml_training_snapshots:";
+constexpr std::string_view kTrainingSnapshotEntityType = "ML_TRAINING_SNAPSHOT";
 constexpr uint64_t kMaxIdentifierBytes = 1024;
-constexpr int64_t kEntitySchemaVersion = 1;
+constexpr int64_t kTrainingRunEntitySchemaVersion = 2;
+constexpr int64_t kArtifactEntitySchemaVersion = 1;
+constexpr int64_t kEntitySchemaVersion = kArtifactEntitySchemaVersion;
+constexpr std::size_t kMaxSnapshotRecords = 100000;
 constexpr std::string_view kActiveState = "ACTIVE";
 constexpr std::string_view kTombstonedState = "TOMBSTONED";
 
@@ -107,6 +112,23 @@ bool isLowercaseSha256(std::string_view digest) noexcept {
            std::all_of(digest.begin(), digest.end(), [](unsigned char ch) {
                return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
            });
+}
+
+bool isSnapshotNamespaceComponent(std::string_view value) noexcept {
+    return !value.empty() && value.size() <= kMaxIdentifierBytes &&
+           std::all_of(value.begin(), value.end(), [](unsigned char ch) {
+               return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                      (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' ||
+                      ch == '.' || ch == '~';
+           });
+}
+
+void appendLengthDelimited(std::string& output, std::string_view value) {
+    const auto size = static_cast<uint64_t>(value.size());
+    for (int shift = 56; shift >= 0; shift -= 8) {
+        output.push_back(static_cast<char>((size >> shift) & 0xffU));
+    }
+    output.append(value);
 }
 
 std::string sha256Hex(std::string_view value) {
@@ -385,6 +407,12 @@ std::string makeTrainingRunKey(const TrainingRunIdentity& identity) {
     return key;
 }
 
+std::string makeTrainingSnapshotKey(const TrainingRunIdentity& identity) {
+    return std::string(kTrainingSnapshotCollection) +
+           encodeKeyComponent(identity.tenant_id) + ":" +
+           encodeKeyComponent(identity.run_id);
+}
+
 std::optional<TrainingRunIdentity> identityFromTrainingRunKey(
     std::string_view key,
     std::string_view tenant_prefix,
@@ -425,8 +453,11 @@ std::optional<TrainingRunRecord> decodeTrainingRun(
         if (stored_status) {
             status = parseJobStatus(*stored_status);
         }
+        const bool verified_schema =
+            schema_version && *schema_version == kTrainingRunEntitySchemaVersion;
         if (!entity_type || *entity_type != kTrainingRunEntityType ||
-            !schema_version || *schema_version != kEntitySchemaVersion ||
+            !schema_version ||
+            (*schema_version != kArtifactEntitySchemaVersion && !verified_schema) ||
             !tenant || *tenant != expected_identity.tenant_id ||
             !run_id || *run_id != expected_identity.run_id ||
             !dataset_collection || dataset_collection->empty() ||
@@ -438,7 +469,7 @@ std::optional<TrainingRunRecord> decodeTrainingRun(
             entity.hasField("payload")) {
             return std::nullopt;
         }
-        return TrainingRunRecord{
+        TrainingRunRecord run{
             expected_identity,
             InternalDatasetRevisionRef{
                 *dataset_collection, *dataset_revision},
@@ -446,6 +477,75 @@ std::optional<TrainingRunRecord> decodeTrainingRun(
             *created_at,
             *updated_at
         };
+        if (verified_schema) {
+            const auto snapshot_sequence =
+                readEntityField<int64_t>(entity, "dataset_snapshot_sequence");
+            const auto snapshot_record_count =
+                readEntityField<int64_t>(entity, "dataset_snapshot_record_count");
+            const auto snapshot_encoded_bytes =
+                readEntityField<int64_t>(entity, "dataset_snapshot_encoded_bytes");
+            const auto snapshot_sha256 =
+                readEntityField<std::string>(entity, "dataset_snapshot_sha256");
+            if (!snapshot_sequence || *snapshot_sequence <= 0 ||
+                !snapshot_record_count || *snapshot_record_count <= 0 ||
+                !snapshot_encoded_bytes || *snapshot_encoded_bytes <= 0 ||
+                !snapshot_sha256 || !isLowercaseSha256(*snapshot_sha256)) {
+                return std::nullopt;
+            }
+            run.dataset_revision_verified = true;
+            run.dataset_snapshot_sequence =
+                static_cast<uint64_t>(*snapshot_sequence);
+            run.dataset_snapshot_record_count =
+                static_cast<uint64_t>(*snapshot_record_count);
+            run.dataset_snapshot_encoded_bytes =
+                static_cast<uint64_t>(*snapshot_encoded_bytes);
+            run.dataset_snapshot_sha256 = *snapshot_sha256;
+        }
+        const auto output_kind =
+            readEntityField<std::string>(entity, "output_artifact_kind");
+        const auto output_model =
+            readEntityField<std::string>(entity, "output_model_id");
+        const auto output_version =
+            readEntityField<std::string>(entity, "output_artifact_version");
+        const auto output_sha256 =
+            readEntityField<std::string>(entity, "output_artifact_sha256");
+        const auto execution_error =
+            readEntityField<std::string>(entity, "execution_error");
+        const auto output_fields =
+            static_cast<int>(output_kind.has_value()) +
+            static_cast<int>(output_model.has_value()) +
+            static_cast<int>(output_version.has_value()) +
+            static_cast<int>(output_sha256.has_value());
+        if (output_fields != 0 && output_fields != 4) {
+            return std::nullopt;
+        }
+        if (output_kind &&
+            (output_kind->empty() || output_kind->size() > kMaxIdentifierBytes ||
+             output_model->empty() || output_model->size() > kMaxIdentifierBytes ||
+             output_version->empty() ||
+             output_version->size() > kMaxIdentifierBytes ||
+             !isLowercaseSha256(*output_sha256))) {
+            return std::nullopt;
+        }
+        if (execution_error && (execution_error->empty() ||
+                                execution_error->size() > 4096)) {
+            return std::nullopt;
+        }
+        if (((output_kind || execution_error) &&
+             run.status != themis::training::JobStatus::Completed &&
+             run.status != themis::training::JobStatus::Failed)) {
+            return std::nullopt;
+        }
+        if (output_kind) {
+            run.output_artifact = ModelArtifactIdentity{
+                expected_identity.tenant_id, *output_kind, *output_model,
+                *output_version};
+            run.output_artifact_sha256 = *output_sha256;
+        }
+        if (execution_error) {
+            run.execution_error = *execution_error;
+        }
+        return run;
     } catch (const std::runtime_error&) {
         return std::nullopt;
     }
@@ -458,9 +558,11 @@ std::vector<uint8_t> encodeTrainingRun(
     if (status.empty()) {
         throw std::invalid_argument("Unsupported training JobStatus");
     }
-    const themis::BaseEntity::FieldMap fields{
+    themis::BaseEntity::FieldMap fields{
         {"_type", std::string(kTrainingRunEntityType)},
-        {"schema_version", kEntitySchemaVersion},
+        {"schema_version", run.dataset_revision_verified
+            ? kTrainingRunEntitySchemaVersion
+            : kArtifactEntitySchemaVersion},
         {"tenant_id", run.identity.tenant_id},
         {"run_id", run.identity.run_id},
         {"dataset_collection", run.dataset.collection},
@@ -468,6 +570,93 @@ std::vector<uint8_t> encodeTrainingRun(
         {"status", std::string(status)},
         {"created_at_unix_ms", run.created_at_unix_ms},
         {"updated_at_unix_ms", run.updated_at_unix_ms}
+    };
+    if (run.dataset_revision_verified) {
+        fields.emplace("dataset_snapshot_sequence",
+            static_cast<int64_t>(run.dataset_snapshot_sequence));
+        fields.emplace("dataset_snapshot_record_count",
+            static_cast<int64_t>(run.dataset_snapshot_record_count));
+        fields.emplace("dataset_snapshot_encoded_bytes",
+            static_cast<int64_t>(run.dataset_snapshot_encoded_bytes));
+        fields.emplace("dataset_snapshot_sha256", run.dataset_snapshot_sha256);
+    }
+    if (run.output_artifact) {
+        fields.emplace("output_artifact_kind",
+                       run.output_artifact->artifact_kind);
+        fields.emplace("output_model_id", run.output_artifact->model_id);
+        fields.emplace("output_artifact_version",
+                       run.output_artifact->version);
+        fields.emplace("output_artifact_sha256", run.output_artifact_sha256);
+    }
+    if (!run.execution_error.empty()) {
+        fields.emplace("execution_error", run.execution_error);
+    }
+    const themis::BaseEntity entity(key, fields);
+    return entity.serialize();
+}
+
+std::optional<ModelArtifactStore::DatasetSnapshot> decodeTrainingSnapshot(
+    std::string_view key,
+    std::vector<uint8_t> bytes,
+    const TrainingRunIdentity& expected_identity,
+    uint64_t payload_limit) {
+    try {
+        const themis::BaseEntity entity(key, std::move(bytes));
+        const auto entity_type = readEntityField<std::string>(entity, "_type");
+        const auto schema_version = readEntityField<int64_t>(entity, "schema_version");
+        const auto tenant = readEntityField<std::string>(entity, "tenant_id");
+        const auto run_id = readEntityField<std::string>(entity, "run_id");
+        const auto sequence =
+            readEntityField<int64_t>(entity, "dataset_snapshot_sequence");
+        const auto record_count =
+            readEntityField<int64_t>(entity, "dataset_snapshot_record_count");
+        const auto encoded_bytes =
+            readEntityField<int64_t>(entity, "dataset_snapshot_encoded_bytes");
+        const auto sha256 =
+            readEntityField<std::string>(entity, "dataset_snapshot_sha256");
+        const auto payload = readEntityField<std::vector<uint8_t>>(
+            entity, "payload");
+        if (!entity_type || *entity_type != kTrainingSnapshotEntityType ||
+            !schema_version || *schema_version != kEntitySchemaVersion ||
+            !tenant || *tenant != expected_identity.tenant_id ||
+            !run_id || *run_id != expected_identity.run_id ||
+            !sequence || *sequence <= 0 ||
+            !record_count || *record_count <= 0 ||
+            !encoded_bytes || *encoded_bytes <= 0 ||
+            static_cast<uint64_t>(*encoded_bytes) > payload_limit ||
+            !sha256 || !isLowercaseSha256(*sha256) || !payload ||
+            payload->size() != static_cast<std::size_t>(*encoded_bytes) ||
+            sha256Hex(byteView(*payload)) != *sha256) {
+            return std::nullopt;
+        }
+        return ModelArtifactStore::DatasetSnapshot{
+            static_cast<uint64_t>(*sequence),
+            static_cast<uint64_t>(*record_count),
+            static_cast<uint64_t>(*encoded_bytes),
+            *sha256,
+            std::move(*payload)};
+    } catch (const std::runtime_error&) {
+        return std::nullopt;
+    }
+}
+
+std::vector<uint8_t> encodeTrainingSnapshot(
+    std::string_view key,
+    const TrainingRunIdentity& identity,
+    const ModelArtifactStore::DatasetSnapshot& snapshot) {
+    const themis::BaseEntity::FieldMap fields{
+        {"_type", std::string(kTrainingSnapshotEntityType)},
+        {"schema_version", kEntitySchemaVersion},
+        {"tenant_id", identity.tenant_id},
+        {"run_id", identity.run_id},
+        {"dataset_snapshot_sequence",
+         static_cast<int64_t>(snapshot.rocksdb_sequence)},
+        {"dataset_snapshot_record_count",
+         static_cast<int64_t>(snapshot.record_count)},
+        {"dataset_snapshot_encoded_bytes",
+         static_cast<int64_t>(snapshot.encoded_bytes)},
+        {"dataset_snapshot_sha256", snapshot.sha256},
+        {"payload", snapshot.encoded_records}
     };
     const themis::BaseEntity entity(key, fields);
     return entity.serialize();
@@ -1484,12 +1673,117 @@ ModelArtifactStore::ListPage ModelArtifactStore::listPage(
     return page;
 }
 
+ModelArtifactStore::DatasetSnapshotResult
+ModelArtifactStore::captureDatasetSnapshot(
+    std::string_view tenant_id,
+    std::string_view collection) const {
+    DatasetSnapshotResult result;
+    if (!isSnapshotNamespaceComponent(tenant_id) ||
+        !isSnapshotNamespaceComponent(collection)) {
+        result.status = DatasetSnapshotStatus::InvalidInput;
+        return result;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        result.status = DatasetSnapshotStatus::StorageError;
+        return result;
+    }
+
+    auto snapshot_result = storage_->createSnapshot();
+    if (!snapshot_result) {
+        result.status = DatasetSnapshotStatus::StorageError;
+        return result;
+    }
+    auto snapshot = std::move(snapshot_result).value();
+    auto iterator_result = storage_->newSafeIterator(snapshot);
+    if (!iterator_result) {
+        result.status = DatasetSnapshotStatus::StorageError;
+        return result;
+    }
+    auto& iterator = iterator_result.value();
+    const std::string prefix =
+        "tenant:" + std::string(tenant_id) + ":entity:" +
+        std::string(collection) + ":";
+    std::string canonical;
+    uint64_t record_count = 0;
+    uint64_t encoded_bytes = 0;
+    for (iterator.Seek(prefix); iterator.Valid(); iterator.Next()) {
+        const auto key = iterator.key();
+        if (key.substr(0, prefix.size()) != prefix) {
+            break;
+        }
+        const auto value = iterator.value();
+        if (record_count == kMaxSnapshotRecords ||
+            value.size() > max_payload_bytes_ ||
+            key.size() > max_payload_bytes_ ||
+            encoded_bytes > max_payload_bytes_ ||
+            key.size() + value.size() + 16 >
+                max_payload_bytes_ - encoded_bytes) {
+            result.status = DatasetSnapshotStatus::TooLarge;
+            return result;
+        }
+        try {
+            auto entity = themis::BaseEntity::deserialize(
+                std::string(key.substr(prefix.size())),
+                std::vector<uint8_t>(value.begin(), value.end()));
+            if (!entity.isParseSuccessful()) {
+                result.status = DatasetSnapshotStatus::Corrupt;
+                return result;
+            }
+        } catch (const std::runtime_error&) {
+            result.status = DatasetSnapshotStatus::Corrupt;
+            return result;
+        }
+        appendLengthDelimited(canonical, key);
+        appendLengthDelimited(canonical, value);
+        encoded_bytes += static_cast<uint64_t>(key.size() + value.size() + 16);
+        ++record_count;
+    }
+    if (!iterator.statusMessage().empty()) {
+        result.status = DatasetSnapshotStatus::StorageError;
+        return result;
+    }
+    if (record_count == 0) {
+        result.status = DatasetSnapshotStatus::NotFound;
+        return result;
+    }
+
+    result.snapshot = DatasetSnapshot{
+        snapshot.sequenceNumber(), record_count, encoded_bytes,
+        sha256Hex(canonical),
+        std::vector<uint8_t>(canonical.begin(), canonical.end())};
+    result.status = DatasetSnapshotStatus::Captured;
+    return result;
+}
+
 ModelArtifactStore::TrainingRunCreateStatus ModelArtifactStore::createTrainingRun(
     const TrainingRunIdentity& identity,
     const InternalDatasetRevisionRef& dataset) {
+    return createTrainingRun(identity, dataset, DatasetSnapshot{});
+}
+
+ModelArtifactStore::TrainingRunCreateStatus ModelArtifactStore::createTrainingRun(
+    const TrainingRunIdentity& identity,
+    const InternalDatasetRevisionRef& dataset,
+    const DatasetSnapshot& snapshot) {
     if (!validRunIdentity(identity) ||
         !validIdentifier(dataset.collection) ||
         !validIdentifier(dataset.revision)) {
+        return TrainingRunCreateStatus::InvalidInput;
+    }
+    const bool verified = !snapshot.sha256.empty();
+    if (verified &&
+        (snapshot.rocksdb_sequence == 0 ||
+         snapshot.rocksdb_sequence >
+             static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) ||
+         snapshot.record_count == 0 ||
+         snapshot.record_count >
+             static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) ||
+         snapshot.encoded_bytes == 0 ||
+         snapshot.encoded_bytes >
+             static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) ||
+         snapshot.encoded_records.size() != snapshot.encoded_bytes ||
+         !isLowercaseSha256(snapshot.sha256) ||
+         sha256Hex(byteView(snapshot.encoded_records)) != snapshot.sha256)) {
         return TrainingRunCreateStatus::InvalidInput;
     }
     if (!storage_ || !storage_->isOpen()) {
@@ -1518,24 +1812,57 @@ ModelArtifactStore::TrainingRunCreateStatus ModelArtifactStore::createTrainingRu
             transaction->rollback();
             return TrainingRunCreateStatus::Corrupt;
         }
-        transaction->rollback();
         if (run->dataset.collection == dataset.collection &&
-            run->dataset.revision == dataset.revision) {
+            run->dataset.revision == dataset.revision &&
+            run->dataset_revision_verified == verified &&
+            (!verified ||
+             (run->dataset_snapshot_record_count == snapshot.record_count &&
+              run->dataset_snapshot_encoded_bytes == snapshot.encoded_bytes &&
+              run->dataset_snapshot_sha256 == snapshot.sha256))) {
+            if (verified) {
+                const auto snapshot_key = makeTrainingSnapshotKey(identity);
+                auto existing_snapshot = transaction->getChecked(snapshot_key);
+                if (!existing_snapshot || !*existing_snapshot ||
+                    !decodeTrainingSnapshot(
+                        snapshot_key, std::move(**existing_snapshot), identity,
+                        max_payload_bytes_)) {
+                    transaction->rollback();
+                    return TrainingRunCreateStatus::Corrupt;
+                }
+            }
+            transaction->rollback();
             return TrainingRunCreateStatus::Unchanged;
         }
+        transaction->rollback();
         return TrainingRunCreateStatus::Conflict;
     }
 
     const auto now = currentUnixMillis();
-    const TrainingRunRecord run{
+    TrainingRunRecord run{
         identity,
         dataset,
         themis::training::JobStatus::Queued,
         now,
         now
     };
+    if (verified) {
+        run.dataset_revision_verified = true;
+        run.dataset_snapshot_sequence = snapshot.rocksdb_sequence;
+        run.dataset_snapshot_record_count = snapshot.record_count;
+        run.dataset_snapshot_encoded_bytes = snapshot.encoded_bytes;
+        run.dataset_snapshot_sha256 = snapshot.sha256;
+    }
     const auto entity_bytes = encodeTrainingRun(key, run);
-    if (!transaction->put(key, entity_bytes) || !transaction->commit()) {
+    if (verified) {
+        const auto snapshot_key = makeTrainingSnapshotKey(identity);
+        if (!transaction->getForUpdate(snapshot_key) ||
+            !transaction->put(
+                snapshot_key, encodeTrainingSnapshot(snapshot_key, identity, snapshot)) ||
+            !transaction->put(key, entity_bytes) || !transaction->commit()) {
+            transaction->rollback();
+            return TrainingRunCreateStatus::StorageError;
+        }
+    } else if (!transaction->put(key, entity_bytes) || !transaction->commit()) {
         transaction->rollback();
         return TrainingRunCreateStatus::StorageError;
     }
@@ -1575,6 +1902,40 @@ ModelArtifactStore::TrainingRunReadResult ModelArtifactStore::getTrainingRun(
         return {TrainingRunReadStatus::Corrupt, std::nullopt};
     }
     return {TrainingRunReadStatus::Found, std::move(run)};
+}
+
+ModelArtifactStore::TrainingSnapshotReadResult
+ModelArtifactStore::getTrainingSnapshot(
+    const TrainingRunIdentity& identity) const {
+    if (!validRunIdentity(identity)) {
+        return {TrainingSnapshotReadStatus::InvalidInput, std::nullopt};
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return {TrainingSnapshotReadStatus::StorageError, std::nullopt};
+    }
+    const auto key = makeTrainingSnapshotKey(identity);
+    auto transaction = storage_->beginTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive()) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return {TrainingSnapshotReadStatus::StorageError, std::nullopt};
+    }
+    auto bytes = transaction->getChecked(key);
+    transaction->rollback();
+    if (!bytes) {
+        return {TrainingSnapshotReadStatus::StorageError, std::nullopt};
+    }
+    if (!*bytes) {
+        return {TrainingSnapshotReadStatus::NotFound, std::nullopt};
+    }
+    auto snapshot = decodeTrainingSnapshot(
+        key, std::move(**bytes), identity, max_payload_bytes_);
+    if (!snapshot) {
+        return {TrainingSnapshotReadStatus::Corrupt, std::nullopt};
+    }
+    return {TrainingSnapshotReadStatus::Found, std::move(snapshot)};
 }
 
 ModelArtifactStore::TrainingRunPage ModelArtifactStore::listTrainingRuns(
@@ -1706,6 +2067,24 @@ ModelArtifactStore::transitionTrainingRun(
         transaction->rollback();
         return TrainingRunTransitionStatus::InvalidTransition;
     }
+    if (desired_status == themis::training::JobStatus::Running &&
+        run->dataset_revision_verified) {
+        const auto snapshot_key = makeTrainingSnapshotKey(identity);
+        auto snapshot_bytes = transaction->getChecked(snapshot_key);
+        auto snapshot = snapshot_bytes && *snapshot_bytes
+            ? decodeTrainingSnapshot(
+                  snapshot_key, std::move(**snapshot_bytes), identity,
+                  max_payload_bytes_)
+            : std::nullopt;
+        if (!snapshot ||
+            snapshot->rocksdb_sequence != run->dataset_snapshot_sequence ||
+            snapshot->record_count != run->dataset_snapshot_record_count ||
+            snapshot->encoded_bytes != run->dataset_snapshot_encoded_bytes ||
+            snapshot->sha256 != run->dataset_snapshot_sha256) {
+            transaction->rollback();
+            return TrainingRunTransitionStatus::Corrupt;
+        }
+    }
     if (run->updated_at_unix_ms == std::numeric_limits<int64_t>::max()) {
         transaction->rollback();
         return TrainingRunTransitionStatus::StorageError;
@@ -1720,6 +2099,185 @@ ModelArtifactStore::transitionTrainingRun(
         return TrainingRunTransitionStatus::StorageError;
     }
     return TrainingRunTransitionStatus::Updated;
+}
+
+ModelArtifactStore::TrainingRunFinalizeStatus
+ModelArtifactStore::completeTrainingRun(
+    const TrainingRunIdentity& identity,
+    const ModelArtifactIdentity& output_identity,
+    std::string_view serialized_model) {
+    if (!validRunIdentity(identity) || !validIdentity(output_identity) ||
+        output_identity.tenant_id != identity.tenant_id ||
+        serialized_model.empty() || serialized_model.size() > max_payload_bytes_) {
+        return TrainingRunFinalizeStatus::InvalidInput;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+
+    const auto run_key = trainingRunKey(identity);
+    const auto artifact_key = artifactKey(output_identity);
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(run_key) ||
+        !transaction->getForUpdate(artifact_key)) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+    auto run_bytes = transaction->getChecked(run_key);
+    if (!run_bytes) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+    if (!*run_bytes) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::NotFound;
+    }
+    auto run = decodeTrainingRun(run_key, std::move(**run_bytes), identity);
+    if (!run) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::Corrupt;
+    }
+    if (run->status != themis::training::JobStatus::Running &&
+        run->status != themis::training::JobStatus::Completed) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::InvalidTransition;
+    }
+    if (run->status == themis::training::JobStatus::Completed &&
+        (!run->output_artifact ||
+         run->output_artifact->tenant_id != output_identity.tenant_id ||
+         run->output_artifact->artifact_kind != output_identity.artifact_kind ||
+         run->output_artifact->model_id != output_identity.model_id ||
+         run->output_artifact->version != output_identity.version)) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::Conflict;
+    }
+
+    const auto digest = sha256Hex(serialized_model);
+    if (run->status == themis::training::JobStatus::Completed &&
+        run->output_artifact_sha256 != digest) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::Conflict;
+    }
+
+    auto existing_bytes = transaction->getChecked(artifact_key);
+    if (!existing_bytes) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+    bool artifact_unchanged = false;
+    if (*existing_bytes) {
+        auto existing = decodeArtifact(
+            artifact_key, std::move(**existing_bytes), output_identity, true);
+        if (!existing || !existing->payload ||
+            existing->metadata.state != ArtifactState::Active) {
+            transaction->rollback();
+            return TrainingRunFinalizeStatus::Conflict;
+        }
+        artifact_unchanged =
+            existing->metadata.sha256 == digest &&
+            byteView(*existing->payload) == serialized_model;
+        if (!artifact_unchanged) {
+            transaction->rollback();
+            return TrainingRunFinalizeStatus::Conflict;
+        }
+    }
+
+    if (run->status == themis::training::JobStatus::Completed) {
+        if (!artifact_unchanged) {
+            transaction->rollback();
+            return TrainingRunFinalizeStatus::Corrupt;
+        }
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::Updated;
+    }
+
+    const Metadata metadata{
+        static_cast<uint64_t>(serialized_model.size()), digest,
+        ArtifactState::Active, std::nullopt};
+    if (!transaction->put(
+            artifact_key,
+            encodeArtifact(
+                artifact_key, output_identity, metadata, serialized_model))) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+    if (run->updated_at_unix_ms ==
+        std::numeric_limits<int64_t>::max()) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+    run->status = themis::training::JobStatus::Completed;
+    run->updated_at_unix_ms = std::max(
+        currentUnixMillis(), run->updated_at_unix_ms + 1);
+    run->output_artifact = output_identity;
+    run->output_artifact_sha256 = digest;
+    run->execution_error.clear();
+    if (!transaction->put(run_key, encodeTrainingRun(run_key, *run)) ||
+        !transaction->commit()) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+    return TrainingRunFinalizeStatus::Updated;
+}
+
+ModelArtifactStore::TrainingRunFinalizeStatus
+ModelArtifactStore::failTrainingRun(
+    const TrainingRunIdentity& identity,
+    std::string_view error) {
+    if (!validRunIdentity(identity) || error.empty() || error.size() > 4096) {
+        return TrainingRunFinalizeStatus::InvalidInput;
+    }
+    if (!storage_ || !storage_->isOpen()) {
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+    const auto key = trainingRunKey(identity);
+    auto transaction = storage_->beginDurableTransaction(
+        themis::RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    if (!transaction || !transaction->isActive() ||
+        !transaction->getForUpdate(key)) {
+        if (transaction) {
+            transaction->rollback();
+        }
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+    auto bytes = transaction->getChecked(key);
+    if (!bytes) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+    if (!*bytes) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::NotFound;
+    }
+    auto run = decodeTrainingRun(key, std::move(**bytes), identity);
+    if (!run) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::Corrupt;
+    }
+    if (run->status == themis::training::JobStatus::Failed &&
+        run->execution_error == error) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::Updated;
+    }
+    if (run->status != themis::training::JobStatus::Running ||
+        run->updated_at_unix_ms == std::numeric_limits<int64_t>::max()) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::InvalidTransition;
+    }
+    run->status = themis::training::JobStatus::Failed;
+    run->updated_at_unix_ms = std::max(
+        currentUnixMillis(), run->updated_at_unix_ms + 1);
+    run->execution_error = std::string(error);
+    if (!transaction->put(key, encodeTrainingRun(key, *run)) ||
+        !transaction->commit()) {
+        transaction->rollback();
+        return TrainingRunFinalizeStatus::StorageError;
+    }
+    return TrainingRunFinalizeStatus::Updated;
 }
 
 } // namespace themisdb::analytics

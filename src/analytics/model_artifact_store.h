@@ -83,6 +83,14 @@ struct TrainingRunRecord {
     themis::training::JobStatus status{};
     int64_t created_at_unix_ms = 0;
     int64_t updated_at_unix_ms = 0;
+    bool dataset_revision_verified = false;
+    uint64_t dataset_snapshot_sequence = 0;
+    uint64_t dataset_snapshot_record_count = 0;
+    uint64_t dataset_snapshot_encoded_bytes = 0;
+    std::string dataset_snapshot_sha256;
+    std::optional<ModelArtifactIdentity> output_artifact;
+    std::string output_artifact_sha256;
+    std::string execution_error;
 };
 
 class ModelArtifactStore final {
@@ -234,6 +242,51 @@ public:
 
     /** @brief Outcomes of a compare-and-swap training-run state transition. */
     enum class TrainingRunTransitionStatus {
+        Updated,
+        Conflict,
+        InvalidTransition,
+        NotFound,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
+    enum class DatasetSnapshotStatus {
+        Captured,
+        NotFound,
+        TooLarge,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
+    struct DatasetSnapshot {
+        uint64_t rocksdb_sequence = 0;
+        uint64_t record_count = 0;
+        uint64_t encoded_bytes = 0;
+        std::string sha256;
+        std::vector<uint8_t> encoded_records;
+    };
+
+    struct DatasetSnapshotResult {
+        DatasetSnapshotStatus status = DatasetSnapshotStatus::StorageError;
+        std::optional<DatasetSnapshot> snapshot;
+    };
+
+    enum class TrainingSnapshotReadStatus {
+        Found,
+        NotFound,
+        InvalidInput,
+        Corrupt,
+        StorageError
+    };
+
+    struct TrainingSnapshotReadResult {
+        TrainingSnapshotReadStatus status = TrainingSnapshotReadStatus::StorageError;
+        std::optional<DatasetSnapshot> snapshot;
+    };
+
+    enum class TrainingRunFinalizeStatus {
         Updated,
         Conflict,
         InvalidTransition,
@@ -469,12 +522,55 @@ public:
      * @note The run ID is the tenant-scoped idempotency key. A retry never resets a
      *       transitioned run. This stores metadata only; it does not schedule training,
      *       authorize the caller, or verify, retain, or make the revision readable.
-     *       Concurrent attempts may return StorageError and require retry. No HTTP
-     *       creation route or authoritative revision provider is wired.
+     *       Concurrent attempts may return StorageError and require retry. The HTTP
+     *       route supplies request authorization and stores references without
+     *       establishing authoritative revision provenance.
      */
     [[nodiscard]] TrainingRunCreateStatus createTrainingRun(
         const TrainingRunIdentity& identity,
         const InternalDatasetRevisionRef& dataset);
+
+    /**
+     * @brief Captures an authoritative point-in-time collection fingerprint.
+     * @param tenant_id Non-empty authenticated tenant identifier.
+     * @param collection Non-empty collection name.
+     * @return Captured snapshot bound to one RocksDB sequence, or an explicit
+     *         absence, limit, corruption or storage outcome.
+     * @note This scans only `tenant:<tenant>:entity:<collection>:` records in
+     *       one RocksDB snapshot. It verifies serialized BaseEntity framing and
+     *       bounds work to the same maximum configured for artifact payloads and
+     *       records. The caller remains responsible for retention of the source
+     *       revisions used by a future training executor.
+     */
+    [[nodiscard]] DatasetSnapshotResult captureDatasetSnapshot(
+        std::string_view tenant_id,
+        std::string_view collection) const;
+
+    /**
+     * @brief Creates a run bound to an already captured authoritative snapshot.
+     * @param identity Non-empty tenant and run identifier.
+     * @param dataset Internal collection/revision reference.
+     * @param snapshot Snapshot captured for the same tenant and collection.
+     * @return The same statuses as createTrainingRun().
+     * @throws std::invalid_argument if the snapshot digest is malformed.
+     * @note Snapshot capture does not authorize the collection or retain source
+     *       MVCC versions. The caller must establish those deployment policies.
+     */
+    [[nodiscard]] TrainingRunCreateStatus createTrainingRun(
+        const TrainingRunIdentity& identity,
+        const InternalDatasetRevisionRef& dataset,
+        const DatasetSnapshot& snapshot);
+
+    /**
+     * @brief Reads the restart-durable materialized snapshot of one verified run.
+     * @param identity Tenant and run identity.
+     * @return Found with exact captured records, or an explicit absence, validation,
+     *         corruption or storage outcome.
+     * @note Payload is bounded by the configured artifact payload limit and is
+     *       integrity-checked against metadata. Missing materialized bytes fail closed.
+     */
+    [[nodiscard]] TrainingSnapshotReadResult getTrainingSnapshot(
+        const TrainingRunIdentity& identity) const;
 
     /**
      * @brief Reads one run record from the requested tenant namespace.
@@ -509,12 +605,39 @@ public:
      *        Queued->Cancelled, or Running->Completed/Failed/Cancelled.
      * @return Updated, Conflict for a stale expected status, InvalidTransition for a
      *         disallowed edge, or an explicit absence, validation, corruption, or storage
-     *         status. Terminal states cannot transition again.
+     *         status. Terminal states cannot transition again. Authentication,
+     *         authorization and audit correlation are supplied by the HTTP handler
+     *         or other trusted caller; this store method does not enforce them.
      */
     [[nodiscard]] TrainingRunTransitionStatus transitionTrainingRun(
         const TrainingRunIdentity& identity,
         themis::training::JobStatus expected_status,
         themis::training::JobStatus desired_status);
+
+    /**
+     * @brief Atomically publishes one exact model artifact and completes its run.
+     * @param identity Tenant-scoped run currently in `RUNNING`.
+     * @param output_identity Exact immutable artifact identity in the same tenant.
+     * @param serialized_model Trained and serializable model bytes.
+     * @return Updated, Conflict for stale run/artifact state, or an explicit
+     *         validation, corruption or storage outcome.
+     * @note Existing identical bytes are accepted for crash/restart retry. A
+     *       different artifact payload or a tombstoned identity conflicts.
+     */
+    [[nodiscard]] TrainingRunFinalizeStatus completeTrainingRun(
+        const TrainingRunIdentity& identity,
+        const ModelArtifactIdentity& output_identity,
+        std::string_view serialized_model);
+
+    /**
+     * @brief Atomically records a bounded executor failure and marks a run `FAILED`.
+     * @param identity Tenant-scoped run currently in `RUNNING`.
+     * @param error Sanitized operational error, non-empty and at most 4096 bytes.
+     * @return Updated, or an explicit stale, validation, corruption or storage outcome.
+     */
+    [[nodiscard]] TrainingRunFinalizeStatus failTrainingRun(
+        const TrainingRunIdentity& identity,
+        std::string_view error);
 
 private:
     [[nodiscard]] static bool validIdentifier(std::string_view value) noexcept;

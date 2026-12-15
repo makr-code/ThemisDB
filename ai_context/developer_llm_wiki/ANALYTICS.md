@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-07"
-Last Updated: "2026-12-08"
+Last Updated: "2026-12-14"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -48,7 +48,8 @@ metadata and opaque bytes together in one `BaseEntity` value. It provides
 tenant-keyed read/write/list/tombstone operations, SHA-256 integrity checking,
 and compare-and-swap alias promotion/resolution. Tenant key separation is not
 authentication; the HTTP host derives tenant identity from the authenticated
-principal and applies the artifact read/write scopes. An `ACTIVE` artifact is
+principal and applies the artifact read/write or dedicated purge scope. An
+`ACTIVE` artifact is
 retrievable, not proof that its model format is valid or loaded for serving.
 SHA-256 detects content changes but does not establish signer provenance.
 
@@ -78,17 +79,25 @@ On 2026-12-09, the isolated Windows focused executable for
 `module_analytics_test_model_artifact_store_focused` passed 30/30 GTests,
 including retention, tombstone, alias, training-run idempotency and restart
 coverage. The live HTTP integration executable passed the authenticated
-alias and training-run-listing cases individually (1/1 each). HTTP run
-creation remains unwired because no authoritative dataset revision provider
-exists.
+alias and training-run-listing cases individually (1/1 each). On 2026-12-14,
+the isolated F:-drive lifecycle CTests passed the focused authenticated
+run-creation/purge ingress and model-artifact handler suites (2/2 registered
+CTest targets).
 The authenticated endpoint now accepts idempotent HTTP run creation with
-`run_id`, `dataset_collection`, and `dataset_revision_ref`. The response and
-stored listing explicitly mark `dataset_revision_verified=false`; this is
-metadata admission, not lineage authority.
-The authenticated endpoint also lists runs read-only;
-returned dataset revision references are explicitly unverified, and HTTP run
-creation remains unwired. No authoritative collection-wide dataset revision
-provider is connected. The additive MVCC-v2 per-key identity primitive does
+`run_id`, `dataset_collection`, and `dataset_revision_ref`. Production
+`HttpServer` wiring requires a successful tenant-scoped RocksDB snapshot
+capture and stores exact sequence, count, bounded encoded bytes and SHA-256;
+only then is `dataset_revision_verified=true`. This proves the point-in-time
+metadata binding. The captured rows are atomically materialized for delayed
+execution, and `RUNNING` transitions fail closed if that blob is missing or
+corrupt.
+The authenticated endpoint also lists runs read-only and exposes durable
+compare-and-swap transitions at
+`PATCH /api/v1/ml/artifacts/training-runs/{run_id}`. Returned references are
+backed by the captured point-in-time fingerprint in production server wiring.
+The snapshot is restart-durable but no separate trusted training executor is
+connected. The additive
+MVCC-v2 per-key identity primitive does
 not establish complete collection history or make those references
 authoritative; the confirmed commit-version contract still has outstanding
 implementation and history-completeness gates. Do not treat
@@ -100,14 +109,23 @@ durations do not pass for undated tombstones or a clock behind the tombstone.
 Conditional alias removal is internal and does not prove all references have
 drained. Source now provides durable serving leases, alias snapshot checks,
 retention-gated physical purge for BaseEntity payloads, and in-process serving
-retirement plus active-inference counts. These paths await focused rebuild and
-runtime execution. Shared cross-process serving leases, staged blob-provider
+retirement plus active-inference counts. The focused HTTP and handler CTests
+cover the local request path, but not recovery or distributed ownership.
+Shared cross-process serving leases, staged blob-provider
 recovery, and automatic loading into the in-memory serving engine remain open.
 Do not interpret elapsed retention as permission to delete or as recovery evidence.
-The HTTP purge route is authenticated and write-scoped. It accepts a positive
-finite retention window and only purges tombstoned, elapsed, alias-free,
-lease-free local BaseEntity payloads. It is not a blob-provider purge, a
+The HTTP purge route is authenticated and requires the dedicated purge scope.
+It accepts an empty JSON object, applies the server-owned
+`THEMIS_ANALYTICS_ARTIFACT_PURGE_MIN_RETENTION_MS` value (default 30 days), and
+only purges tombstoned, elapsed, alias-free, lease-free local BaseEntity
+payloads. Caller retention overrides are rejected. It is not a blob-provider purge, a
 cross-process serving drain, or dataset-revision authority.
+Successful HTTP run creation and transition, artifact publication and alias
+promotion emit actor/tenant/resource-scoped `DATA_WRITE` events; tombstone and physical purge
+emit `DATA_DELETE`. Correlation IDs are included when available. Unchanged and
+failed operations do not add duplicate lifecycle audit events. Emission is
+best-effort and does not make the underlying lifecycle operation transactional
+with the audit sink.
 
 ## Focused validation
 

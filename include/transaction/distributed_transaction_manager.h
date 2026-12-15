@@ -434,13 +434,21 @@ public:
 
 
     /**
-     * @brief Set Remote Phase2 Fn.
-     * @param[in] fn Input parameter.
-     * @details Calls: lock(), std::move().
+     * @brief Configure the per-manager Phase-2 delivery bridge.
+     * @param fn Callable receiving the participant endpoint, coordinator
+     *        transaction ID, decision, and optional commit timestamp. An empty
+     *        callable removes the bridge.
+     * @note The callback is thread-safe to replace, but admitted transactions
+     *       retain the bridge that was active at admission. Remote participants
+     *       still require a separate Phase-1 transport.
      */
     void setRemotePhase2Fn(RemotePhase2Fn fn) {
         std::lock_guard<std::mutex> lock(mutex_);
-        remote_phase2_fn_ = std::move(fn);
+        if (fn) {
+            remote_phase2_fn_ = std::move(fn);
+        } else {
+            remote_phase2_fn_.reset();
+        }
     }
 
 
@@ -542,6 +550,7 @@ private:
     struct StaticRpcBridgeSnapshot {
         std::optional<RpcPhase1Fn> phase1;
         std::optional<RpcPhase2Fn> phase2;
+        std::optional<RemotePhase2Fn> remote_phase2;
     };
 
     /**

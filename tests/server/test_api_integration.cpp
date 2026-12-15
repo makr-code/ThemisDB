@@ -189,7 +189,11 @@ private:
 // ---------------------------------------------------------------------------
 static constexpr uint16_t kPort = 18096;
 static const std::string  kHost = "127.0.0.1";
-static const std::string  kDbPath = "data/themis_api_integration_test";
+static const std::string kDbPath =
+    (std::filesystem::temp_directory_path() /
+     ("themis_api_integration_test_" +
+      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())))
+        .string();
 
 // ===========================================================================
 // Test fixture
@@ -399,6 +403,39 @@ protected:
         } catch (const std::exception& e) {
             ADD_FAILURE() << "PUT " << target << " failed: " << e.what();
             return http::response<http::string_body>{http::status::internal_server_error, 11};
+        }
+    }
+
+    http::response<http::string_body> patch(const std::string& target,
+                                            const json& body,
+                                            const std::string& auth = "") {
+        try {
+            net::io_context ioc;
+            tcp::resolver resolver(ioc);
+            beast::tcp_stream stream(ioc);
+            stream.connect(resolver.resolve(kHost, std::to_string(serverPort())));
+
+            http::request<http::string_body> req{http::verb::patch, target, 11};
+            req.set(http::field::host, kHost);
+            req.set(http::field::content_type, "application/json");
+            req.set(http::field::connection, "close");
+            if (!auth.empty()) {
+                req.set(http::field::authorization, auth);
+            }
+            req.body() = body.dump();
+            req.prepare_payload();
+            http::write(stream, req);
+
+            beast::flat_buffer buf;
+            http::response<http::string_body> res;
+            http::read(stream, buf, res);
+            beast::error_code ec;
+            stream.socket().shutdown(tcp::socket::shutdown_both, ec);
+            return res;
+        } catch (const std::exception& e) {
+            ADD_FAILURE() << "PATCH " << target << " failed: " << e.what();
+            return http::response<http::string_body>{
+                http::status::internal_server_error, 11};
         }
     }
 
@@ -636,6 +673,8 @@ protected:
             "THEMIS_TOKEN_RAG", "crud-llm-token"));
         environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
             "THEMIS_TOKEN_RAG_TENANT", "tenant-alpha"));
+        environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
+            "THEMIS_ANALYTICS_ARTIFACT_PURGE_MIN_RETENTION_MS", "1"));
         environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
             "THEMIS_ENTITY_TENANT_ID", "tenant-alpha"));
         environment_.push_back(std::make_unique<ScopedEnvironmentVariable>(
@@ -1199,6 +1238,11 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactAliasUsesAuthenticatedHttpI
 TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress) {
     const std::string run_path = "/api/v1/ml/artifacts/training-runs";
     const std::string admin = "Bearer crud-admin-token";
+    const auto dataset_entity = themis::BaseEntity::fromJson(
+        "row-1", R"({"value":"training-row"})");
+    ASSERT_TRUE(storage_->put(
+        "tenant:tenant-alpha:entity:sales:row-1",
+        dataset_entity.serialize()));
     const json create_request = {
         {"run_id", "run-live"},
         {"dataset_collection", "sales"},
@@ -1209,14 +1253,20 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactTrainingRunListingUsesAuthe
     ASSERT_EQ(created.result(), http::status::created) << created.body();
     const auto created_body = json::parse(created.body());
     EXPECT_EQ(created_body.at("run_id"), "run-live");
-    EXPECT_FALSE(created_body.at("dataset_revision_verified").get<bool>());
+    EXPECT_TRUE(created_body.at("dataset_revision_verified").get<bool>());
+    EXPECT_TRUE(created_body.at("dataset_snapshot_materialized").get<bool>());
+    EXPECT_GT(created_body.at("dataset_snapshot_sequence").get<uint64_t>(), 0U);
+    EXPECT_EQ(created_body.at("dataset_snapshot_record_count").get<uint64_t>(), 1U);
+    EXPECT_GT(created_body.at("dataset_snapshot_encoded_bytes").get<uint64_t>(), 0U);
+    EXPECT_EQ(created_body.at("dataset_snapshot_sha256").get<std::string>().size(), 64U);
 
     const auto retry = post(run_path, create_request, admin);
     ASSERT_EQ(retry.result(), http::status::ok) << retry.body();
     const auto retry_body = json::parse(retry.body());
     EXPECT_TRUE(retry_body.at("unchanged").get<bool>());
     EXPECT_EQ(retry_body.at("status"), "QUEUED");
-    EXPECT_FALSE(retry_body.at("dataset_revision_verified").get<bool>());
+    EXPECT_TRUE(retry_body.at("dataset_revision_verified").get<bool>());
+    EXPECT_TRUE(retry_body.at("dataset_snapshot_materialized").get<bool>());
 
     auto changed_request = create_request;
     changed_request["dataset_revision_ref"] = "different-revision";
@@ -1228,6 +1278,34 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactTrainingRunListingUsesAuthe
     EXPECT_EQ(post(run_path, json{{"run_id", "incomplete"}}, admin).result(),
               http::status::bad_request);
 
+    const std::string transition_path = run_path + "/run-live";
+    EXPECT_EQ(patch(
+                  transition_path,
+                  json{{"expected_status", "QUEUED"},
+                       {"status", "COMPLETED"}},
+                  admin).result(),
+              http::status::conflict);
+
+    const auto running = patch(
+        transition_path,
+        json{{"expected_status", "QUEUED"}, {"status", "RUNNING"}},
+        admin);
+    ASSERT_EQ(running.result(), http::status::ok) << running.body();
+    EXPECT_EQ(json::parse(running.body()).at("status"), "RUNNING");
+
+    EXPECT_EQ(patch(
+                  transition_path,
+                  json{{"expected_status", "QUEUED"},
+                       {"status", "CANCELLED"}},
+                  admin).result(),
+              http::status::conflict);
+    EXPECT_EQ(patch(
+                  transition_path,
+                  json{{"expected_status", "RUNNING"},
+                       {"status", "CANCELLED"}},
+                  "Bearer crud-readonly-token").result(),
+              http::status::forbidden);
+
     const auto listed = get(
         "/api/v1/ml/artifacts/training-runs?page_size=2", "Bearer crud-admin-token");
     ASSERT_EQ(listed.result(), http::status::ok) << listed.body();
@@ -1236,7 +1314,10 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactTrainingRunListingUsesAuthe
     EXPECT_EQ(body.at("runs")[0].at("run_id"), "run-live");
     EXPECT_EQ(body.at("runs")[0].at("dataset_collection"), "sales");
     EXPECT_EQ(body.at("runs")[0].at("dataset_revision_ref"), "opaque-revision");
-    EXPECT_FALSE(body.at("runs")[0].at("dataset_revision_verified").get<bool>());
+    EXPECT_TRUE(body.at("runs")[0].at("dataset_revision_verified").get<bool>());
+    EXPECT_TRUE(body.at("runs")[0].at("dataset_snapshot_materialized").get<bool>());
+    EXPECT_EQ(body.at("runs")[0].at("dataset_snapshot_record_count"), 1U);
+    EXPECT_EQ(body.at("runs")[0].at("status"), "RUNNING");
 
     const auto foreign_tenant = get(
         "/api/v1/ml/artifacts/training-runs", "Bearer crud-readonly-token");
@@ -1263,12 +1344,12 @@ TEST_F(AuthenticatedApiIntegrationTest, ModelArtifactPurgeUsesAuthenticatedHttpI
     ASSERT_EQ(store.acquireServingLease(identity, "active-serving", 60'000),
               themisdb::analytics::ModelArtifactStore::ServingLeaseStatus::Acquired);
 
-    const json purge_request = {{"minimum_retention_ms", 1}};
+    const json purge_request = json::object();
     EXPECT_EQ(post(purge_path, purge_request, admin).result(), http::status::conflict);
     EXPECT_EQ(post(purge_path, purge_request, "Bearer crud-readonly-token").result(),
               http::status::forbidden);
     EXPECT_EQ(post(purge_path, purge_request).result(), http::status::unauthorized);
-    EXPECT_EQ(post(purge_path, json{{"minimum_retention_ms", 0}}, admin).result(),
+    EXPECT_EQ(post(purge_path, json{{"minimum_retention_ms", 1}}, admin).result(),
               http::status::bad_request);
 
     const auto tombstoned = del(artifact_path, admin);

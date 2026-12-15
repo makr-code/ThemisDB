@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-10"
-Last Updated: "2026-12-08"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -90,29 +90,50 @@ Exact model backend not verifiable from final document text alone.
 ### Implementation Notes
 - Model identity: `(authenticated tenant, artifact kind, opaque ID, immutable version)`; dataset identity includes collection and authoritative snapshot/revision.
 - State transitions: staged payload -> verified/published; training-run states change only through permitted transitions; deletion tombstones first and purges only after retention and references drain. The current internal run-record slice uses `training::JobStatus` and CAS transitions (`Queued -> Running|Cancelled`, `Running -> Completed|Failed|Cancelled`); terminal states do not transition.
+- Trusted execution boundary: `executeAutoMLTraining()` consumes only a
+  restart-durable verified snapshot, validates one finite numeric feature schema,
+  verifies snapshot SHA-256, executes an allowed classification/regression
+  algorithm and returns a serializable model. `executeAutoMLTrainingRun()`
+  idempotently claims queued runs, resumes running jobs and atomically publishes
+  immutable model bytes plus completion metadata; terminal failures persist a
+  bounded error.
+- Dispatcher boundary: `dispatchAutoMLTrainingRuns()` provides bounded one-page
+  tenant dispatch through a trusted request policy factory. Queue ownership,
+  concurrency, cron/service scheduling and cross-node fencing remain deployment
+  concerns.
 - The internal retention gate defaults to indefinite retention; finite positive durations assess the first recorded tombstone time only. Missing timestamps and clocks behind that time fail closed. Elapsed retention is not a purge authorization, including because clock trust, other aliases, and serving leases are not established. Conditional alias removal is available internally, not as an HTTP management operation.
-- HTTP purge is an authenticated write operation at
-  `/api/v1/ml/artifacts/{kind}/{model_id}/{version}/purge`. It requires
-  `minimum_retention_ms > 0` and a tombstoned, retention-elapsed, alias-free,
-  lease-free artifact. It deletes only the local RocksDB BaseEntity payload;
+- HTTP purge requires the dedicated `analytics:artifacts:purge` scope at
+  `/api/v1/ml/artifacts/{kind}/{model_id}/{version}/purge`. The request body is
+  `{}`; callers cannot shorten retention. The server applies
+  `THEMIS_ANALYTICS_ARTIFACT_PURGE_MIN_RETENTION_MS` (default 30 days) and
+  requires a tombstoned, retention-elapsed, alias-free, lease-free artifact.
+  It deletes only the local RocksDB BaseEntity payload;
   staged blob-provider recovery and cross-process reference coordination remain open.
+- Successful HTTP run creation and transition, artifact publication and alias
+  promotion emit correlated DATA_WRITE records; tombstone and physical purge emit
+  DATA_DELETE.
+  Unchanged and failed operations do not add duplicate lifecycle audit records.
+  Audit emission remains best-effort; it is not an artifact-transaction
+  durability or recovery guarantee.
 - Physical purge is implemented only for tombstoned, retention-elapsed,
   alias-free and live-lease-free BaseEntity artifacts in the local RocksDB
   store. Durable serving leases have positive TTLs and expired records are
   deleted atomically with the artifact. The in-process serving registry exposes
   retirement and active-inference counts. Staged blob recovery and external
   serving-lease coordination remain open.
-- HTTP run creation is now wired for tenant-scoped opaque metadata with
-  idempotency and explicit `dataset_revision_verified=false`. It must not be
-  represented as authoritative lineage. Dataset revision authority is not
-  currently provided by Analytics or its connected dataset owner. The additive
+- HTTP run creation now captures tenant-scoped entity records from one
+  RocksDB snapshot, persists exact sequence/count/bytes/SHA-256, and sets
+  `dataset_revision_verified=true` only on successful capture. The captured
+  rows are atomically materialized as a restart-durable snapshot blob; entry to
+  `RUNNING` revalidates blob integrity and fails closed. This is a point-in-time
+  collection binding, not independently verified caller lineage. The additive
   MVCC-v2 identity primitive is not a provider: it records per-key versions,
   while training snapshot reads still use the legacy namespace and ordinary
   write paths do not establish complete collection history. The 2PC
   commit-version ADR is confirmed, but its implementation and
-  history-completeness gates are not complete. Until collection-level
-  completeness, authorization binding and durability are established, an
-  internal opaque revision remains unverified. See the
+  history-completeness gates are not complete. A caller-supplied opaque
+  revision remains an application reference alongside the authoritative
+  captured fingerprint. See the
   [storage roadmap](../storage/ROADMAP.md#in-progress) and
   [commit-version ADR](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md).
 - Create retries with the same idempotency key and canonical request digest return the original result; the same key with changed content conflicts.

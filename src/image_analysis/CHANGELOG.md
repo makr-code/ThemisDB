@@ -1,6 +1,6 @@
 > WARNING: Historical changelog entries describe implementation state at the time they were recorded.
 
-<!-- Status: current | synchronized: 2026-12-01 -->
+<!-- Status: current | synchronized: 2026-12-15 -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 
@@ -8,7 +8,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-15
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -24,6 +24,11 @@ The format is based on Keep a Changelog.
 ## [Unreleased]
 
 ### Changed
+- Reconciled current readiness, runtime-failure, ONNX tensor-shape, explicit
+  CUDA fallback, and test-registration claims with the 2026-12-15 source.
+- Recorded the available 2026-12-15 validation boundary: metadata tests pass,
+  while the requested CTest and direct-Doxygen checks have no configured
+  execution/XML artifacts in this checkout.
 - Restored and reconciled the required module governance documents against the live plugin sources, including the declaration-only manager boundary, explicit dependency-absent behavior, and the distinction between source/test registration and real-runtime evidence.
 - Corrected CMake documentation: root CMake adds `src/image_analysis/` when either image plugin option is enabled; [`tests/CMakeLists.txt`](../../tests/CMakeLists.txt) independently auto-discovers focused module tests.
 - Archived the stale machine-local generated Doxygen snapshot and retained Doxygen regeneration as a CI/local-artifact requirement.
