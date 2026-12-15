@@ -42,6 +42,7 @@ constexpr const char* kLlmNotConfiguredError =
     if (error_code == "cooldown" ||
         error_code == "max_switches_per_request" ||
         error_code == "service_rejected" ||
+        error_code == "adapter_switch_in_flight" ||
         error_code == "load_failed") {
         return "retryable";
     }
@@ -243,6 +244,7 @@ public:
         ResolverReturnedEmpty,
         UnloadFailed,
         LoadFailed,
+        SwitchInFlight,
     };
 
     /**
@@ -266,6 +268,18 @@ public:
     [[nodiscard]] bool applyAdapter(const std::string& adapter_id,
                                     const std::string& tenant,
                                     float              scale) override {
+        bool expected = false;
+        if (!switch_in_flight_.compare_exchange_strong(
+                expected, true, std::memory_order_acq_rel)) {
+            std::lock_guard<std::mutex> lock(mutex_);
+            last_error_ = ErrorCode::SwitchInFlight;
+            return false;
+        }
+        struct SwitchGuard {
+            std::atomic<bool>& flag;
+            ~SwitchGuard() { flag.store(false, std::memory_order_release); }
+        } guard{switch_in_flight_};
+
         auto plugin = plugin_.lock();
         if (!plugin || adapter_id.empty()) {
             /**
@@ -388,6 +402,8 @@ public:
                 return "unload_failed";
             case ErrorCode::LoadFailed:
                 return "load_failed";
+            case ErrorCode::SwitchInFlight:
+                return "adapter_switch_in_flight";
             default:
                 return "unknown";
         }
@@ -396,6 +412,7 @@ public:
 private:
     std::weak_ptr<ILLMPlugin> plugin_;
     mutable std::mutex        mutex_;
+    std::atomic<bool>         switch_in_flight_{false};
     std::string               current_adapter_;
     AdapterPathResolverFn     path_resolver_;
     ErrorCode                 last_error_ = ErrorCode::None;
@@ -856,10 +873,10 @@ void AIOrchestrator::setQueryEngine(std::shared_ptr<query::QueryEngine> engine) 
  * @details Calls: std::move(), lock(), setPathResolver().
  */
 void AIOrchestrator::setLLMPlugin(std::shared_ptr<ILLMPlugin> plugin) {
+    std::unique_lock lock(impl_->provider_mutex);
     impl_->plugin = std::move(plugin);
 
     // Install a default runtime adapter-apply bridge when none is configured.
-    std::unique_lock lock(impl_->provider_mutex);
     if (!impl_->adapter_apply_service && impl_->plugin) {
         auto bridge = std::make_shared<PluginAdapterApplyService>(impl_->plugin);
         bridge->setPathResolver(impl_->adapter_path_resolver);
@@ -908,9 +925,12 @@ void AIOrchestrator::setAdapterPathResolver(AdapterPathResolverFn resolver) {
     std::unique_lock lock(impl_->provider_mutex);
     impl_->adapter_path_resolver = std::move(resolver);
 
-    auto* bridge = dynamic_cast<PluginAdapterApplyService*>(impl_->adapter_apply_service.get());
+    auto bridge = std::dynamic_pointer_cast<PluginAdapterApplyService>(
+        impl_->adapter_apply_service);
     if (bridge) {
-        bridge->setPathResolver(impl_->adapter_path_resolver);
+        const auto resolver_copy = impl_->adapter_path_resolver;
+        lock.unlock();
+        bridge->setPathResolver(resolver_copy);
     }
 }
 
@@ -1146,7 +1166,12 @@ OrchestratorResult AIOrchestrator::runAsk(const OrchestratorContext& ctx,
 
     auto t_start = std::chrono::steady_clock::now();
 
-    if (!impl_->plugin) {
+    std::shared_ptr<ILLMPlugin> plugin;
+    {
+        std::shared_lock lock(impl_->provider_mutex);
+        plugin = impl_->plugin;
+    }
+    if (!plugin) {
         // No generator attached: report an explicit failure instead of a
         // fabricated answer so callers never mistake it for model output.
         result.success           = false;
@@ -1165,7 +1190,7 @@ OrchestratorResult AIOrchestrator::runAsk(const OrchestratorContext& ctx,
     req.prompt            = assemblePrompt(ctx.query, {}, mode);
 
     auto t_llm = std::chrono::steady_clock::now();
-    InferenceResponse resp = impl_->plugin->managedGenerate(req);
+    InferenceResponse resp = plugin->managedGenerate(req);
     auto t_llm_end = std::chrono::steady_clock::now();
 
     if (!resp.success) {
@@ -1219,12 +1244,14 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
     std::shared_ptr<IAdapterApplyService> apply_service;
     std::shared_ptr<IRagCostModelService> cost_service;
     std::shared_ptr<query::QueryEngine> query_engine;
+    std::shared_ptr<ILLMPlugin> plugin;
     {
         std::shared_lock lock(impl_->provider_mutex);
         provider = impl_->adapter_candidate_provider;
         apply_service = impl_->adapter_apply_service;
         cost_service = impl_->rag_cost_model_service;
         query_engine = impl_->query_engine;
+        plugin = impl_->plugin;
     }
 
     AdapterSwitchPolicy policy_copy;
@@ -1334,13 +1361,13 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
         if (ctx.retrieval_request) {
             retrieval_request = *ctx.retrieval_request;
         } else {
-            if (!impl_->plugin) {
+            if (!plugin) {
                 throw std::runtime_error(kLlmNotConfiguredError);
             }
             query::VectorGeoQuery vector_query;
             vector_query.table = ctx.extra.value("collection", std::string{"default"});
             vector_query.vector_field = ctx.extra.value("vector_field", std::string{"embedding"});
-            vector_query.query_vector = impl_->plugin->managedEmbed(ctx.query);
+            vector_query.query_vector = plugin->managedEmbed(ctx.query);
             retrieval_request.query = std::move(vector_query);
             retrieval_request.max_candidates = static_cast<std::size_t>(effective_top_k);
         }
@@ -1675,7 +1702,7 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
     }
 
     // Step 2: LLM generation with assembled context
-    if (!impl_->plugin) {
+    if (!plugin) {
         // Retrieval/adapter metadata above stays populated for diagnostics, but
         // no answer text is produced without a real generator.
         result.success = false;
@@ -1701,7 +1728,7 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
     rag_ctx.documents        = docs;
 
     auto t_llm = std::chrono::steady_clock::now();
-    InferenceResponse resp   = impl_->plugin->managedGenerateRAG(rag_ctx, req);
+    InferenceResponse resp   = plugin->managedGenerateRAG(rag_ctx, req);
     auto t_llm_end = std::chrono::steady_clock::now();
     if (!resp.success) {
         throw std::runtime_error("RAG generation failed: " + resp.error_message);

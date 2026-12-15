@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -99,7 +99,8 @@ provides bounded admission/dequeue and completion accounting;
 provides bounded task submission and owns worker threads.
 [`HttpServer`](../server/http_server.cpp) constructs and shuts down both
 behind `THEMIS_EXECUTION_MODULE`, but the inspected request path does not
-submit work or connect them.
+submit work or connect them. This option controls server lifecycle
+initialization only; the execution implementations remain part of `themis_core`.
 
 **Consumes:** A host supplies callables and owns their captured dependencies;
 it must handle timeout/rejection and report completion. Shutdown drains

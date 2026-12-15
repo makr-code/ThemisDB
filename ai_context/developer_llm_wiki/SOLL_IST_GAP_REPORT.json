@@ -1,11 +1,11 @@
 {
   "tool": "sync_soll_ist_gaps.py",
-  "generated_at": "2026-12-07T08:21:50Z",
+  "generated_at": "2026-12-15T07:29:08Z",
   "totals": {
     "modules": 72,
-    "docs_gap_modules": 5,
-    "docs_gap_modules_by_status": 5,
-    "docs_gap_modules_by_alignment": 5,
+    "docs_gap_modules": 4,
+    "docs_gap_modules_by_status": 4,
+    "docs_gap_modules_by_alignment": 4,
     "impl_gap_modules": 4,
     "release_gate_gap_modules": 0
   },
@@ -4335,23 +4335,15 @@
     {
       "module": "image_analysis",
       "docs": {
-        "status": "LOW",
-        "score_percent": 30,
-        "missing_doc_types": [
-          "AUDIT",
-          "CHANGELOG",
-          "FUTURE",
-          "GAPS",
-          "PERF",
-          "PROD",
-          "SEC"
-        ],
-        "gap_open": true,
-        "gap_open_by_status": true,
-        "gap_open_by_alignment": true
+        "status": "OK",
+        "score_percent": 100,
+        "missing_doc_types": [],
+        "gap_open": false,
+        "gap_open_by_status": false,
+        "gap_open_by_alignment": false
       },
       "developer_docs_alignment": {
-        "status": "stale",
+        "status": "ok",
         "required_core_docs": [
           "README.md",
           "ROADMAP.md",
@@ -4369,20 +4361,29 @@
         "missing_core_docs": [],
         "doc_files": {
           "src": [
+            "src/image_analysis/API.md",
             "src/image_analysis/ARCHITECTURE.md",
             "src/image_analysis/AUDIT.md",
             "src/image_analysis/CHANGELOG.md",
-            "src/image_analysis/DOXYGEN.md",
+            "src/image_analysis/EMBEDDING.md",
+            "src/image_analysis/FEATURES.md",
             "src/image_analysis/FUTURE_ENHANCEMENTS.md",
+            "src/image_analysis/IMPLEMENTATION.md",
+            "src/image_analysis/MODELING.md",
             "src/image_analysis/MODULE_GAPS.md",
+            "src/image_analysis/MODULE_GUIDE.md",
+            "src/image_analysis/OPERATIONS.md",
             "src/image_analysis/PERFORMANCE_EXPECTATIONS.md",
             "src/image_analysis/PRODUCTION_REQUIREMENTS.md",
             "src/image_analysis/README.md",
+            "src/image_analysis/RESEARCH.md",
             "src/image_analysis/ROADMAP.md",
-            "src/image_analysis/SECURITY.md"
+            "src/image_analysis/RUNBOOK.md",
+            "src/image_analysis/SECURITY.md",
+            "src/image_analysis/TRUST.md"
           ]
         },
-        "gap_open": true
+        "gap_open": false
       },
       "implementation": {
         "actionable_total": 0,

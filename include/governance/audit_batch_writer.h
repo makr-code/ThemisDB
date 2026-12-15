@@ -120,9 +120,29 @@ public:
         nlohmann::json metrics;                // Additional timing info
     };
     
+    /**
+     * @brief Construct a stopped writer using the default Config values.
+     * @param[in] manager Audit manager whose ownership is shared by the writer;
+     * must be non-null before entries are flushed (not validated here).
+     * @note Equivalent to passing Config{}. Construction performs no I/O and
+     * starts no background thread; call start() to enable entry submission.
+     * @throws std::bad_alloc If storing the configuration cannot allocate memory.
+     */
+    AuditBatchWriter(std::shared_ptr<AuditIntegrityManager> manager);
+
+    /**
+     * @brief Construct a stopped writer with a copy of the supplied configuration.
+     * @param[in] manager Audit manager whose ownership is shared by the writer;
+     * must be non-null before entries are flushed (not validated here).
+     * @param[in] config Settings copied into the writer without validation;
+     * the caller need not retain the configuration after construction.
+     * @note Construction performs no I/O and starts no background thread;
+     * call start() to enable entry submission.
+     * @throws std::bad_alloc If copying the configuration cannot allocate memory.
+     */
     AuditBatchWriter(
         std::shared_ptr<AuditIntegrityManager> manager,
-        const Config& config = Config{}
+        const Config& config
     );
     
     ~AuditBatchWriter();

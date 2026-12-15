@@ -1,3 +1,21 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-09-16"
+Last Updated: "2026-12-15"
+Status: "archived"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
+> **Archived:** This document described planned operational interfaces that are
+> not present in the implementation. Use
+> [the source-aligned runbook](../../../src/execution/RUNBOOK.md) instead.
+
 # Runbook: Execution Engine — Operator Remediation Guide
 
 <!-- Status: current | Created: 2026-09-16 | Wave D delivery -->

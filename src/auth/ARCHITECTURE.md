@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-24"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -78,7 +78,8 @@ is incremental, not proof of this worktree.
   with API-key auth enabled, a token containing a dot reaches API-key
   authorization before JWT, while validation can continue to JWT.
 * [`ModelArtifactApiHandler`](../server/model_artifact_api_handler.cpp) calls
-  `authorize` with `analytics:artifacts:read` or `analytics:artifacts:write`,
+  `authorize` with `analytics:artifacts:read`, `analytics:artifacts:write`,
+  or the separate `analytics:artifacts:purge` scope,
   requires its returned tenant, and assigns it to the artifact identity passed
   to [`ModelArtifactStore`](../analytics/model_artifact_store.cpp) backed by
   RocksDB. It does not derive tenant from a request header. Provider subject,

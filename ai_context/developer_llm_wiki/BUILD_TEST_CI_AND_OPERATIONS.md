@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,8 +14,20 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-14
+Datum: 2026-12-15
 Status: Active
+
+## Linux CTest compiler-cache health
+
+- The Linux CTest lane in `.github/workflows/reusable-mainline-validation-gates.yml`
+  probes sccache with bounded `--zero-stats` before compiling. Unlike
+  `--show-stats`, this connects to or starts the server instead of returning
+  empty statistics successfully when no server is running.
+- On probe failure, the lane stops the server and disables the GitHub cache
+  backend for this and subsequent steps, retaining the local compiler cache.
+  Build failures still propagate. `tests/test_workflow_dry_run_contract.py`
+  exercises healthy, unavailable, and disabled cache states with successful
+  and failed builds; this is not evidence of a passing full Mainline run.
 
 ## Linux packaged runtime prerequisites
 

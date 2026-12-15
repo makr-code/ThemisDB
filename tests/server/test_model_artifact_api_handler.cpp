@@ -19,6 +19,15 @@ namespace {
 
 namespace http = boost::beast::http;
 
+class CapturingAuditLogger final : public themis::utils::AuditLogger {
+public:
+    void logEvent(const nlohmann::json& event) override {
+        events.push_back(event);
+    }
+
+    std::vector<nlohmann::json> events;
+};
+
 class ModelArtifactApiHandlerTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -38,15 +47,18 @@ protected:
 
         auth_ = std::make_shared<themis::AuthMiddleware>();
         addToken("writer-a", "writer-a", "tenant-a",
-                 {"analytics:artifacts:read", "analytics:artifacts:write"});
+                 {"analytics:artifacts:read", "analytics:artifacts:write",
+                  "analytics:artifacts:purge"});
         addToken("writer-b", "writer-b", "tenant-b",
-                 {"analytics:artifacts:read", "analytics:artifacts:write"});
+                 {"analytics:artifacts:read", "analytics:artifacts:write",
+                  "analytics:artifacts:purge"});
         addToken("reader-a", "reader-a", "tenant-a",
                  {"analytics:artifacts:read"});
         addToken("no-tenant", "no-tenant", "",
                  {"analytics:artifacts:read", "analytics:artifacts:write"});
+        audit_ = std::make_shared<CapturingAuditLogger>();
         handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
-            storage_, auth_, 4, 1);
+            storage_, auth_, 4, 1, 1, audit_);
     }
 
     void TearDown() override {
@@ -86,6 +98,7 @@ protected:
     std::string db_path_;
     std::shared_ptr<themis::RocksDBWrapper> storage_;
     std::shared_ptr<themis::AuthMiddleware> auth_;
+    std::shared_ptr<CapturingAuditLogger> audit_;
     std::unique_ptr<themis::server::ModelArtifactApiHandler> handler_;
 };
 
@@ -148,7 +161,7 @@ TEST_F(ModelArtifactApiHandlerTest, RetainsTenantScopedCrudAndTombstoneAcrossRes
             return false;
         }
         handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
-            storage_, auth_, 4, 1);
+            storage_, auth_, 4, 1, 1, audit_);
         return true;
     };
     ASSERT_TRUE(reopen());
@@ -199,6 +212,9 @@ TEST_F(ModelArtifactApiHandlerTest, FailsClosedAndRejectsUnsupportedBoundsAndMed
     auto page_too_large = makeRequest(
         http::verb::get, "/api/v1/ml/artifacts?page_size=2", "reader-a");
     EXPECT_EQ(handler_->handle(page_too_large).result(), http::status::bad_request);
+    EXPECT_THROW(
+        themis::server::ModelArtifactApiHandler(storage_, auth_, 4, 1, 0),
+        std::invalid_argument);
 }
 
 TEST_F(ModelArtifactApiHandlerTest, DistinguishesCorruptionAndLoweredStoredPayloadLimit) {
@@ -208,13 +224,13 @@ TEST_F(ModelArtifactApiHandlerTest, DistinguishesCorruptionAndLoweredStoredPaylo
     ASSERT_EQ(handler_->handle(put).result(), http::status::created);
 
     handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
-        storage_, auth_, 3, 1);
+        storage_, auth_, 3, 1, 1, audit_);
     auto shorter = makeRequest(http::verb::put, target, "writer-a", "new");
     shorter.set(http::field::content_type, "application/octet-stream");
     EXPECT_EQ(handler_->handle(shorter).result(), http::status::payload_too_large);
 
     handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
-        storage_, auth_, 4, 1);
+        storage_, auth_, 4, 1, 1, audit_);
     const std::string key = "_ml_model_artifacts:74656e616e742d61/6175746f6d6c/7269736b/7631";
     const auto bytes = storage_->get(key);
     ASSERT_TRUE(bytes);
@@ -276,24 +292,56 @@ TEST_F(ModelArtifactApiHandlerTest, PurgesOnlyTombstonedRetentionElapsedArtifact
         http::verb::post,
         "/api/v1/ml/artifacts/automl/risk/v1/purge",
         "writer-a",
-        R"({"minimum_retention_ms":1})");
+        R"({})");
     before.set(http::field::content_type, "application/json");
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
     const auto before_response = handler_->handle(before);
-    EXPECT_TRUE(before_response.result() == http::status::ok ||
-                before_response.result() == http::status::conflict);
+    ASSERT_EQ(before_response.result(), http::status::ok);
 
-    if (before_response.result() == http::status::ok) {
-        EXPECT_EQ(store.get(identity, 4096).status,
-                  themisdb::analytics::ModelArtifactStore::ReadStatus::NotFound);
-    }
+    EXPECT_EQ(store.get(identity, 4096).status,
+              themisdb::analytics::ModelArtifactStore::ReadStatus::NotFound);
+    ASSERT_EQ(audit_->events.size(), 1U);
+    EXPECT_EQ(audit_->events[0].at("event_type"), "DATA_DELETE");
+    EXPECT_EQ(audit_->events[0].at("details").at("operation"), "artifact_purge");
+    EXPECT_EQ(audit_->events[0].at("details").at("correlation_id"), "unavailable");
 
     auto missing = makeRequest(
         http::verb::post,
         "/api/v1/ml/artifacts/automl/risk/missing/purge",
         "writer-a",
-        R"({"minimum_retention_ms":1})");
+        R"({})");
     missing.set(http::field::content_type, "application/json");
     EXPECT_EQ(handler_->handle(missing).result(), http::status::not_found);
+}
+
+TEST_F(ModelArtifactApiHandlerTest, PurgeRequiresDedicatedScope) {
+    themisdb::analytics::ModelArtifactStore store(storage_, 4096, 1);
+    const themisdb::analytics::ModelArtifactIdentity identity{
+        "tenant-a", "automl", "risk", "v1"};
+    ASSERT_EQ(store.put(identity, "data"),
+              themisdb::analytics::ModelArtifactStore::PutStatus::Stored);
+    ASSERT_EQ(store.tombstone(identity),
+              themisdb::analytics::ModelArtifactStore::TombstoneStatus::Tombstoned);
+
+    addToken("writer-no-purge", "writer-no-purge", "tenant-a",
+             {"analytics:artifacts:read", "analytics:artifacts:write"});
+    auto denied = makeRequest(
+        http::verb::post,
+        "/api/v1/ml/artifacts/automl/risk/v1/purge",
+        "writer-no-purge",
+        R"({})");
+    denied.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(denied).result(), http::status::forbidden);
+}
+
+TEST_F(ModelArtifactApiHandlerTest, PurgeRejectsClientRetentionOverride) {
+    auto override = makeRequest(
+        http::verb::post,
+        "/api/v1/ml/artifacts/automl/risk/v1/purge",
+        "writer-a",
+        R"({"minimum_retention_ms":1})");
+    override.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(override).result(), http::status::bad_request);
 }
 
 TEST_F(ModelArtifactApiHandlerTest, ListsTrustedTrainingRunsWithTenantScopedCursors) {
@@ -355,6 +403,11 @@ TEST_F(ModelArtifactApiHandlerTest, ListsTrustedTrainingRunsWithTenantScopedCurs
     const auto created_json = nlohmann::json::parse(created.body());
     EXPECT_EQ(created_json.at("run_id").get<std::string>(), "http-run-1");
     EXPECT_FALSE(created_json.at("dataset_revision_verified").get<bool>());
+    ASSERT_EQ(audit_->events.size(), 1U);
+    EXPECT_EQ(audit_->events[0].at("event_type"), "DATA_WRITE");
+    EXPECT_EQ(audit_->events[0].at("user_id"), "writer-a");
+    EXPECT_EQ(audit_->events[0].at("details").at("operation"), "training_run_create");
+    EXPECT_EQ(audit_->events[0].at("details").at("tenant_id"), "tenant-a");
 
     auto retry = makeRequest(
         http::verb::post,
@@ -365,6 +418,7 @@ TEST_F(ModelArtifactApiHandlerTest, ListsTrustedTrainingRunsWithTenantScopedCurs
     const auto retried = handler_->handle(retry);
     ASSERT_EQ(retried.result(), http::status::ok) << retried.body();
     EXPECT_TRUE(nlohmann::json::parse(retried.body()).at("unchanged").get<bool>());
+    EXPECT_EQ(audit_->events.size(), 1U);
 
     auto conflict = makeRequest(
         http::verb::post,
@@ -373,6 +427,41 @@ TEST_F(ModelArtifactApiHandlerTest, ListsTrustedTrainingRunsWithTenantScopedCurs
         R"({"run_id":"http-run-1","dataset_collection":"sales","dataset_revision_ref":"opaque-2"})");
     conflict.set(http::field::content_type, "application/json");
     EXPECT_EQ(handler_->handle(conflict).result(), http::status::conflict);
+    EXPECT_EQ(audit_->events.size(), 1U);
+
+    auto invalid_transition = makeRequest(
+        http::verb::patch,
+        "/api/v1/ml/artifacts/training-runs/http-run-1",
+        "writer-a",
+        R"({"expected_status":"QUEUED","status":"COMPLETED"})");
+    invalid_transition.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(invalid_transition).result(), http::status::conflict);
+    EXPECT_EQ(audit_->events.size(), 1U);
+
+    auto transition = makeRequest(
+        http::verb::patch,
+        "/api/v1/ml/artifacts/training-runs/http-run-1",
+        "writer-a",
+        R"({"expected_status":"QUEUED","status":"RUNNING"})");
+    transition.set(http::field::content_type, "application/json");
+    const auto transitioned = handler_->handle(transition);
+    ASSERT_EQ(transitioned.result(), http::status::ok) << transitioned.body();
+    EXPECT_EQ(nlohmann::json::parse(transitioned.body()).at("status"), "RUNNING");
+    ASSERT_EQ(audit_->events.size(), 2U);
+    EXPECT_EQ(audit_->events[1].at("event_type"), "DATA_WRITE");
+    EXPECT_EQ(audit_->events[1].at("details").at("operation"),
+              "training_run_transition");
+    EXPECT_EQ(audit_->events[1].at("details").at("from_status"), "QUEUED");
+    EXPECT_EQ(audit_->events[1].at("details").at("to_status"), "RUNNING");
+
+    auto stale_transition = makeRequest(
+        http::verb::patch,
+        "/api/v1/ml/artifacts/training-runs/http-run-1",
+        "writer-a",
+        R"({"expected_status":"QUEUED","status":"CANCELLED"})");
+    stale_transition.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(stale_transition).result(), http::status::conflict);
+    EXPECT_EQ(audit_->events.size(), 2U);
 }
 
 TEST_F(ModelArtifactApiHandlerTest, RejectsMalformedAndDuplicateEncodedQueryParameters) {
@@ -446,7 +535,7 @@ TEST_F(ModelArtifactApiHandlerTest, PromotesAndReadsTenantScopedVersionAliases) 
     storage_ = std::make_shared<themis::RocksDBWrapper>(config);
     ASSERT_TRUE(storage_->open());
     handler_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
-        storage_, auth_, 4, 1);
+        storage_, auth_, 4, 1, 1, audit_);
     response = handler_->handle(read);
     EXPECT_EQ(response.result(), http::status::ok);
     EXPECT_EQ(response.body(), "new");
@@ -455,6 +544,24 @@ TEST_F(ModelArtifactApiHandlerTest, PromotesAndReadsTenantScopedVersionAliases) 
     auto remove = makeRequest(http::verb::delete_, v2_path, "writer-a");
     ASSERT_EQ(handler_->handle(remove).result(), http::status::ok);
     EXPECT_EQ(handler_->handle(read).result(), http::status::gone);
+
+    ASSERT_EQ(audit_->events.size(), 5U);
+    EXPECT_EQ(audit_->events[0].at("details").at("operation"), "artifact_publish");
+    EXPECT_EQ(audit_->events[1].at("details").at("operation"), "artifact_publish");
+    EXPECT_EQ(audit_->events[2].at("event_type"), "DATA_WRITE");
+    EXPECT_EQ(audit_->events[2].at("details").at("operation"),
+              "artifact_alias_promote");
+    EXPECT_EQ(audit_->events[2].at("details").at("version"), "v1");
+    EXPECT_EQ(audit_->events[3].at("details").at("operation"),
+              "artifact_alias_promote");
+    EXPECT_EQ(audit_->events[3].at("details").at("version"), "v2");
+    EXPECT_EQ(audit_->events[4].at("event_type"), "DATA_DELETE");
+    EXPECT_EQ(audit_->events[4].at("details").at("operation"),
+              "artifact_tombstone");
+
+    auto remove_again = makeRequest(http::verb::delete_, v2_path, "writer-a");
+    ASSERT_EQ(handler_->handle(remove_again).result(), http::status::ok);
+    EXPECT_EQ(audit_->events.size(), 5U);
 }
 
 TEST_F(ModelArtifactApiHandlerTest, RejectsMalformedAliasPromotionRequests) {

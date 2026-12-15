@@ -1114,11 +1114,15 @@ acceptance.
 - `THEMIS_TOKEN_RAG` configures a static `rag_reader` identity with only `llm` and `data:read` scopes for deployments that need a dedicated RAG caller. Its value must differ from configured admin, readonly, and analyst tokens; a collision fails server construction.
 - `THEMIS_TOKEN_RAG_TENANT` optionally binds that static RAG identity to one configured tenant. It is trusted server configuration, not a request-header value; it has no effect unless `THEMIS_TOKEN_RAG` is set. Without it, the RAG token has no tenant scope.
 - The Analytics artifact HTTP adapter exposes `GET /api/v1/ml/artifacts`,
-  `GET /api/v1/ml/artifacts/training-runs`,
+  `GET|POST /api/v1/ml/artifacts/training-runs`,
+  `PATCH /api/v1/ml/artifacts/training-runs/{run_id}`,
   `GET|PUT|DELETE /api/v1/ml/artifacts/{kind}/{model_id}/{version}`. It
   requires `analytics:artifacts:read` for GET and
-  `analytics:artifacts:write` for PUT/DELETE, derives tenant scope from the
-  authorized token result, and ignores `X-Tenant-ID`. Static admin, readonly
+  `analytics:artifacts:write` for PUT/DELETE and run creation. Physical purge
+  requires `analytics:artifacts:purge`, a separate scope granted to the static
+  admin token; other callers must be authorized for that scope. The adapter
+  derives tenant scope from the authorized token and ignores `X-Tenant-ID`.
+  Static admin, readonly
   and analyst role tokens receive the matching artifact scopes; optional
   `THEMIS_TOKEN_ADMIN_TENANT`, `THEMIS_TOKEN_READONLY_TENANT` and
   `THEMIS_TOKEN_ANALYST_TENANT` bind those configured tokens to a tenant.
@@ -1138,9 +1142,38 @@ acceptance.
   `dataset_revision_verified` is always false because no authoritative revision
   provider is wired. Pages use separate RocksDB snapshots, so cursor traversal
   is not a point-in-time listing. Invalid cursors return 400, corrupt records
-  return 500, and storage failures return 503 without partial results. Run
-  records can only be created by trusted internal callers; this endpoint
-  neither creates nor starts training runs.
+  return 500, and storage failures return 503 without partial results.
+  `POST /api/v1/ml/artifacts/training-runs` accepts `run_id`,
+  `dataset_collection`, and `dataset_revision_ref`, derives tenant scope from
+  the authenticated principal, and creates idempotent metadata in the
+  `QUEUED` state. The response and stored listing always mark
+  `dataset_revision_verified=false` only when the internal adapter is built
+  without snapshot verification. The production `HttpServer` requires
+  verification: it captures the authenticated tenant's
+  `tenant:<tenant>:entity:<collection>:` records in one RocksDB snapshot and
+  persists its exact sequence, record count, bounded encoded bytes and SHA-256.
+  Missing, corrupt or over-limit collections fail closed. The fingerprint and
+  captured rows are committed atomically as a restart-durable snapshot blob. A
+  transition to `RUNNING` revalidates that blob and fails closed if it is
+  missing or corrupt. Run creation does not schedule or execute training.
+  `PATCH /api/v1/ml/artifacts/training-runs/{run_id}` accepts exactly
+  `expected_status` and `status` and performs a durable compare-and-swap
+  transition. It permits `QUEUED -> RUNNING|CANCELLED` and
+  `RUNNING -> COMPLETED|FAILED|CANCELLED`; stale expectations and disallowed
+  edges return 409, and successful changes are auditable.
+  `POST /api/v1/ml/artifacts/{kind}/{model_id}/{version}/purge` requires a
+  JSON `{}` body. `THEMIS_ANALYTICS_ARTIFACT_PURGE_MIN_RETENTION_MS` sets the
+  positive server-owned retention (default 30 days); invalid configured values
+  fail server construction. Caller attempts to supply or shorten
+  `minimum_retention_ms` return 400. The route does not establish blob
+  recovery or cross-process serving-drain authority.
+  Successful HTTP run creation and transition, immutable artifact publication
+  and alias promotion emit `DATA_WRITE`; tombstone and physical purge emit
+  `DATA_DELETE`.
+  Audit records contain tenant, actor, immutable   operation identity, outcome and
+  request correlation ID when tracing is available. Unchanged and failed
+  operations are not duplicated into lifecycle audit events. Audit availability
+  does not make lifecycle deletion more durable.
   `GET /api/v1/ml/artifacts/{kind}/{model_id}/aliases/{alias}` resolves the
   alias to verified binary bytes and returns the immutable target version in
   `X-Themis-Artifact-Version`. `PUT` on that route requires JSON

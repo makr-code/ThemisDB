@@ -6,6 +6,7 @@
 
 #include "analytics/model_artifact_store.h"
 #include "server/auth_middleware.h"
+#include "utils/audit_logger.h"
 
 #include <boost/beast/http.hpp>
 
@@ -28,15 +29,25 @@ public:
      * @param max_payload_bytes Maximum request and response payload size; must be positive.
      * @param max_page_size Maximum number of artifact or training-run summaries returned by
      *        one list request; must be positive.
-     * @throws std::invalid_argument if the storage is unavailable or a limit is zero.
+     * @param purge_min_retention_ms Server-owned minimum tombstone retention for physical
+     *        purge; must be positive and cannot be overridden by a request body.
+     * @param audit_logger Optional audit sink; lifecycle decisions are logged when present.
+     * @param verify_dataset_snapshots When true, training-run creation requires a
+     *        non-empty tenant-bound collection to be captured from one RocksDB snapshot;
+     *        verification failures reject the request.
+     * @throws std::invalid_argument if the storage is unavailable or a limit is not positive.
      * @note This adapter derives tenant scope only from an authorized token result. It does
      *       not validate model serialization formats or make stored bytes serveable.
+     *       Physical purge requires the separate `analytics:artifacts:purge` scope.
      */
     ModelArtifactApiHandler(
         std::shared_ptr<themis::RocksDBWrapper> storage,
         std::shared_ptr<::themis::AuthMiddleware> auth,
         uint64_t max_payload_bytes,
-        std::size_t max_page_size);
+        std::size_t max_page_size,
+        int64_t purge_min_retention_ms,
+        std::shared_ptr<::themis::utils::AuditLogger> audit_logger = nullptr,
+        bool verify_dataset_snapshots = false);
 
     /**
      * @brief Handles authenticated artifact, alias, or training-run list requests.
@@ -45,7 +56,8 @@ public:
      * @return JSON metadata/list response, verified binary payload, or an explicit HTTP error.
      * @note Payload transfer is buffered by Beast and bounded by max_payload_bytes. A list
      *       cursor is opaque and must be reused only with the same authenticated tenant.
-     *       Training-run revision references are explicitly reported as unverified.
+     *       Training-run revision references are explicitly marked with the active
+     *       server snapshot-verification policy.
      */
     [[nodiscard]] http::response<http::string_body> handle(
         const http::request<http::string_body>& req);
@@ -65,12 +77,22 @@ private:
         const http::request<http::string_body>& req,
         std::string_view required_scope,
         std::string& tenant_id,
+        std::string& actor_id,
         http::response<http::string_body>& error) const;
 
+    void auditLifecycleEvent(
+        ::themis::utils::SecurityEventType event_type,
+        const std::string& actor_id,
+        const std::string& resource,
+        const nlohmann::json& details) const;
+
     std::shared_ptr<::themis::AuthMiddleware> auth_;
+    std::shared_ptr<::themis::utils::AuditLogger> audit_logger_;
     themisdb::analytics::ModelArtifactStore store_;
     uint64_t max_payload_bytes_;
     std::size_t max_page_size_;
+    int64_t purge_min_retention_ms_;
+    bool verify_dataset_snapshots_;
 };
 
 } // namespace themis::server

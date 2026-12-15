@@ -206,6 +206,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         OR _stem STREQUAL "test_rag_collection_policy"
         OR _stem STREQUAL "test_excerpt_entity_repository"
         OR _stem STREQUAL "test_lora_api_handler_focused"
+        OR _stem STREQUAL "test_model_artifact_api_handler"
         OR _stem MATCHES "^test_route_authorization_"
         OR _stem MATCHES "^test_mcp_")
        AND TEST_GMOCK_LIB)
@@ -288,6 +289,15 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIMEOUT 120
             ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*
             LABELS release_critical server transaction http_ingress rollback
+        )
+        themis_register_module_focused_test(
+            MODULE server
+            NAME test_api_integration_automl_lifecycle_server_FocusedTests
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 240
+            ARGS --gtest_filter=AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress
+            LABELS automl_lifecycle server http_ingress model_artifact
         )
     elseif(_stem STREQUAL "test_wave4a_server_hardening2")
         themis_register_module_focused_test(
@@ -405,6 +415,15 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TIER unit
             TIMEOUT 120
             LABELS wave_b release_critical server mcp search
+        )
+    elseif(_stem STREQUAL "test_model_artifact_api_handler")
+        themis_register_module_focused_test(
+            MODULE server
+            NAME ${_ctest}
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 240
+            LABELS automl_lifecycle server api
         )
     else()
         themis_register_module_focused_test(

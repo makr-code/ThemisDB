@@ -58,6 +58,7 @@ foreach(_src IN LISTS GOVERNANCE_MODULE_TEST_SOURCES)
     # from governance_audit_integrity.cpp.
     if(_stem STREQUAL "test_audit_integrity")
         target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/src/governance/audit_batch_writer.cpp
             ${THEMIS_ROOT_DIR}/src/governance/governance_audit_integrity.cpp
         )
     endif()

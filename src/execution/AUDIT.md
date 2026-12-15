@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -58,7 +58,7 @@ than treating the old report as current evidence.
   thresholds.
 - The high-cardinality stress file also exercises local stub queue/pool models,
   not `QueryScheduler` or `WorkStealingThreadPool`.
-- On 2026-12-01, the requested `ctest --preset windows-release -R 'execution'
+- On 2026-12-15, the requested `ctest --preset windows-release -R 'execution'
   --output-on-failure` command completed with no discovered tests because this
   checkout did not contain a configured Windows build. This is environment
   evidence, not a pass. A successful configured-build or CI run and maintainer
@@ -66,6 +66,10 @@ than treating the old report as current evidence.
 - No execution Doxygen XML is tracked in this checkout. Direct validation
   remains open in the module roadmap and gap list; do not infer a pass from the
   issue's historical status.
+- The root generated architecture and stale operator documents previously
+  implied dispatch, work stealing, dynamic scaling, and operational tooling
+  that are not implemented. This pass removes those active claims and archives
+  the stale documents as historical evidence.
 
 ## Follow-up
 

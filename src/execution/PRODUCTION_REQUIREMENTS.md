@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,6 +17,9 @@ Exact model backend not verifiable from final document text alone.
 ## Purpose and Scope
 
 This document defines the minimum deployment-time and operational requirements for the current execution module implementation.
+The two execution sources are compiled into `themis_core`; the
+`THEMIS_EXECUTION_MODULE` option controls conditional `HttpServer` lifecycle
+initialization.
 
 It applies to:
 - `themis::execution::QueryScheduler`
@@ -35,6 +38,9 @@ It applies to:
 - **MUST NOT:** assume the pool grows beyond `min_threads` at runtime in the current implementation.
 - **MUST NOT:** assume queued scheduler entries are auto-expired or auto-cancelled after their SLA window elapses.
 - **MUST NOT:** assume `HttpServer` routes request work through these primitives; its current integration is construction and teardown only.
+- **MUST NOT:** treat disabling `THEMIS_EXECUTION_MODULE` as removal of the
+  public headers or implementation from `themis_core`; it disables only the
+  server-owned initialization path.
 
 ## Configuration Constraints
 
