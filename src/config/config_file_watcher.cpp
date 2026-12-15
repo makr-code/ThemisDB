@@ -626,9 +626,21 @@ void ConfigFileWatcher::watchLoopKqueue() {
             const std::string &path = it->second;
             bool is_dir             = directory_config_files.count(path) != 0;
             if (events[i].fflags & (NOTE_DELETE | NOTE_RENAME)) {
-                invalidated_fds.insert(it->first);
-                if (is_dir && !directory_config_files[path].empty()) {
-                    scheduleCallback();
+                bool watch_invalidated = true;
+                if (is_dir) {
+                    struct stat watched_stat{};
+                    struct stat current_stat{};
+                    watch_invalidated =
+                        ::fstat(it->first, &watched_stat) != 0 ||
+                        ::stat(path.c_str(), &current_stat) != 0 ||
+                        watched_stat.st_dev != current_stat.st_dev ||
+                        watched_stat.st_ino != current_stat.st_ino;
+                }
+                if (watch_invalidated) {
+                    invalidated_fds.insert(it->first);
+                    if (is_dir && !directory_config_files[path].empty()) {
+                        scheduleCallback();
+                    }
                 }
             }
 
