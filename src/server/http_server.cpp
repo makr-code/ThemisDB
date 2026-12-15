@@ -1026,6 +1026,7 @@ HttpServer::HttpServer(
             "admin","config:read","config:write","cdc:read","cdc:admin",
             "metrics:read","data:read","data:write","audit:read",
             "analytics:artifacts:read","analytics:artifacts:write",
+            "analytics:artifacts:purge",
             // PII feature scopes
             "pii:read","pii:write","pii:reveal"
         };
@@ -2694,12 +2695,30 @@ HttpServer::HttpServer(
                     "THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE must be a positive integer");
             }
         }
+        constexpr int64_t kDefaultArtifactPurgeMinRetentionMs =
+            30LL * 24 * 60 * 60 * 1000;
+        int64_t artifact_purge_min_retention_ms =
+            kDefaultArtifactPurgeMinRetentionMs;
+        if (const char* configured_retention = std::getenv(
+                "THEMIS_ANALYTICS_ARTIFACT_PURGE_MIN_RETENTION_MS")) {
+            const std::string_view value(configured_retention);
+            const auto [end, error] = std::from_chars(
+                value.data(), value.data() + value.size(),
+                artifact_purge_min_retention_ms);
+            if (error != std::errc{} || end != value.data() + value.size() ||
+                artifact_purge_min_retention_ms <= 0) {
+                throw std::invalid_argument(
+                    "THEMIS_ANALYTICS_ARTIFACT_PURGE_MIN_RETENTION_MS must be a positive integer");
+            }
+        }
         if (max_body_bytes_ > 0 && storage_ && storage_->isOpen()) {
             model_artifact_api_ = std::make_unique<themis::server::ModelArtifactApiHandler>(
-                storage_, auth_, static_cast<uint64_t>(max_body_bytes_), artifact_page_limit);
+                storage_, auth_, static_cast<uint64_t>(max_body_bytes_),
+                artifact_page_limit, artifact_purge_min_retention_ms, audit_logger_,
+                true);
             THEMIS_INFO(
-                "Analytics model artifact API initialized (max_payload_bytes={}, max_page_size={})",
-                max_body_bytes_, artifact_page_limit);
+                "Analytics model artifact API initialized (max_payload_bytes={}, max_page_size={}, purge_min_retention_ms={}, dataset_snapshot_verification=true)",
+                max_body_bytes_, artifact_page_limit, artifact_purge_min_retention_ms);
         } else {
             THEMIS_WARN(
                 "Analytics model artifact API is unavailable because storage is not open or "
@@ -3668,6 +3687,7 @@ namespace {
         ModelArtifactItemDelete,
         ModelArtifactPurgePost,
         ModelArtifactTrainingRunPost,
+        ModelArtifactTrainingRunPatch,
         // Beta endpoints
         CacheQueryPost,
         CachePutPost,
@@ -4274,6 +4294,10 @@ namespace {
         if (path_only == "/api/v1/ml/artifacts/training-runs" &&
             method == http::verb::post) {
           return Route::ModelArtifactTrainingRunPost;
+        }
+        if (path_only.rfind("/api/v1/ml/artifacts/training-runs/", 0) == 0 &&
+            method == http::verb::patch) {
+          return Route::ModelArtifactTrainingRunPatch;
         }
         if (path_only.rfind("/api/v1/ml/artifacts/", 0) == 0) {
           if (method == http::verb::post &&
@@ -7651,6 +7675,7 @@ http::response<http::string_body> HttpServer::routeRequest(
         case Route::ModelArtifactItemDelete:
         case Route::ModelArtifactPurgePost:
         case Route::ModelArtifactTrainingRunPost:
+        case Route::ModelArtifactTrainingRunPatch:
                  if (model_artifact_api_) {
                      response = model_artifact_api_->handle(req);
                  } else {
@@ -17822,6 +17847,8 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
                          "List tenant-scoped training-run metadata"});
     endpoints.push_back({"POST", "/api/v1/ml/artifacts/training-runs",
                          "Create tenant-scoped training-run metadata with explicitly unverified dataset revision"});
+    endpoints.push_back({"PATCH", "/api/v1/ml/artifacts/training-runs/{run_id}",
+                         "Compare-and-swap a tenant-scoped training-run lifecycle state"});
     endpoints.push_back({"GET", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",
                          "Read a tenant-scoped ML artifact"});
     endpoints.push_back({"PUT", "/api/v1/ml/artifacts/{kind}/{model_id}/{version}",

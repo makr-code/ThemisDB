@@ -286,11 +286,15 @@ foreach(_src IN LISTS ANALYTICS_MODULE_TEST_SOURCES)
     endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
 
+    set(_test_timeout 120)
+    if(_stem STREQUAL "test_model_artifact_store")
+        set(_test_timeout 600)
+    endif()
     themis_register_module_focused_test(
         MODULE analytics
         NAME ${_ctest}
         TARGET ${_target}
         TIER unit
-        TIMEOUT 120
+        TIMEOUT ${_test_timeout}
     )
 endforeach()

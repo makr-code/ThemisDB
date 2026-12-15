@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-06"
-Last Updated: "2026-12-08"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -258,18 +258,24 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   active-inference counting alongside snapshot restore and serving behavior.
   HTTP run creation now accepts
   `run_id`, `dataset_collection`, and `dataset_revision_ref` through the
-  authenticated write route, stores idempotent tenant-scoped metadata and
-  explicitly reports `dataset_revision_verified=false`. It does not turn an
-  opaque revision into authoritative lineage. Dataset revision references from
-  this route are accepted only as caller-supplied, unverified metadata until
-  the general collection-revision provider exists.
-  No authoritative dataset-revision provider exists, so the reference is not
-  verified lineage, and HTTP run creation remains unwired. The additive
+  authenticated write route, captures the tenant-scoped collection in one
+  RocksDB snapshot and stores idempotent metadata with exact sequence,
+  record count, bounded encoded bytes and SHA-256. Production `HttpServer`
+  wiring reports `dataset_revision_verified=true` only after that capture.
+  This does not turn the caller's opaque revision alias into independent
+  lineage. Captured rows are atomically materialized for delayed execution, and
+  `RUNNING` transitions revalidate the blob against the stored fingerprint.
+  The additive
   MVCC-v2 identity primitive is not that provider: it records per-key versions,
   while the training snapshot reader still selects from the legacy namespace;
   ordinary write paths and collection-wide history completeness are not
   covered. The 2PC ADR is confirmed, but its implementation and completeness
   gates remain outstanding; ratification does not establish a dataset provider.
+  `executeAutoMLTraining()` now consumes the verified materialized snapshot,
+  and `executeAutoMLTrainingRun()` now provides durable worker claim, restart
+  resume, immutable output publication, exact output identity/digest binding and
+  terminal failure persistence. Network admission and external worker scheduling
+  remain separate deployment decisions.
   See the [storage roadmap](../storage/ROADMAP.md#in-progress) and
   [commit-version ADR](../../audit/ADR_2PC_MVCC_COMMIT_VERSION.md). The focused source
   tests cover purge/lease/alias retention gates and are in
@@ -277,7 +283,8 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   `POST /api/v1/ml/artifacts/{kind}/{model_id}/{version}/purge` with a positive
   finite retention window. It fails closed unless the artifact is tombstoned,
   retention elapsed, no alias references the exact version, and no live lease
-  record exists. HTTP run creation remains unwired until dataset lineage exists.
+  record exists. HTTP run creation is wired with restart-durable point-in-time
+  snapshot materialization; a trusted executor remains open.
   tests cover allowed/denied transitions, stale-status CAS, tenant isolation,
   BaseEntity fields and RocksDB restart. The store now also provides bounded,
   key-ordered tenant-scoped run listing; focused tests cover pagination,
@@ -328,11 +335,16 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   therefore remain unverified; build success is not test evidence. Feature
   meaning and provenance still require independent evidence.
   A bounded HTTP adapter now
-  exposes list/read/immutable-put/tombstone at `/api/v1/ml/artifacts`. It
+  exposes list/read/immutable-put/tombstone and physical purge at
+  `/api/v1/ml/artifacts`. It
   derives tenant identity from the authorized token result, requires
-  `analytics:artifacts:read` / `analytics:artifacts:write`, ignores
+  `analytics:artifacts:read` / `analytics:artifacts:write` and the separate
+  `analytics:artifacts:purge` scope for physical purge, ignores
   caller-supplied tenant headers, and maps immutable retry/conflict, tombstone,
-  size, corruption and storage outcomes to explicit HTTP statuses. Request
+  size, corruption and storage outcomes to explicit HTTP statuses. Purge uses
+  an empty JSON request body and server-owned retention configured by
+  `THEMIS_ANALYTICS_ARTIFACT_PURGE_MIN_RETENTION_MS`; caller retention overrides
+  are rejected. Request
   bodies use the existing `THEMIS_MAX_BODY_BYTES` bound; list size is
   configurable with `THEMIS_ANALYTICS_ARTIFACT_MAX_PAGE_SIZE` (default 100).
   This adapter persists opaque bytes only: it does not validate model
@@ -373,10 +385,16 @@ Phase 2 (Core Implementation) delivered 40 production implementations closing al
   registry targets in the existing `build-msvc-windows-debug` directory after
   the final CAS change and lineage addition. The selected CMake Tools test
   invocation returned only
-  `Fehler beim Buildvorgang`; no current-run test results were available, and
-  the Problems panel showed only unrelated warnings. The live-server alias
-  ingress test is therefore compiled but not execution evidence. Do not treat
-  source or build success as test, network, or recovery evidence. These
+  `Fehler beim Buildvorgang`; that historical result is not execution evidence.
+  On 2026-12-14, the isolated F:-drive
+  `automl-lifecycle-windows-debug` CMake Tools configuration passed the
+  label-scoped `test_api_integration_automl_lifecycle_server_FocusedTests`
+  in 6.0 s and `test_model_artifact_api_handler_server_FocusedTests` in
+  8.3 s. The latter required removing a second Windows GMock/GTest registry
+  from the executable before real test cases were linked. This evidence covers
+  the focused authenticated run/purge HTTP path and handler cases only. The
+  broader live-server suite, source registration and build success must not be
+  treated as replacement evidence. These
   additions do not complete Phase 2 acceptance or provide evidence for
   authoritative dataset lineage, purge or crash recovery. This slice does not
   complete Phase 2 acceptance.

@@ -3,7 +3,9 @@
  * @brief Authenticated HTTP access to tenant-scoped Analytics artifacts and run metadata.
  */
 #include "server/model_artifact_api_handler.h"
+#include "api/tracing_middleware.h"
 #include "training/training_interfaces.h"
+#include "utils/logger.h"
 
 #include <algorithm>
 #include <charconv>
@@ -26,6 +28,7 @@ constexpr std::string_view kTrainingRunCollectionPath{
 constexpr std::string_view kItemPathPrefix{"/api/v1/ml/artifacts/"};
 constexpr std::string_view kReadScope{"analytics:artifacts:read"};
 constexpr std::string_view kWriteScope{"analytics:artifacts:write"};
+constexpr std::string_view kPurgeScope{"analytics:artifacts:purge"};
 constexpr std::size_t kMaxCursorBytes = 16 * 1024;
 constexpr std::size_t kMaxAliasRequestBytes = 16 * 1024;
 
@@ -268,17 +271,38 @@ std::optional<std::string_view> trainingRunStatusName(
     return std::nullopt;
 }
 
+std::optional<themis::training::JobStatus> trainingRunStatusFromName(
+    std::string_view status) noexcept {
+    using themis::training::JobStatus;
+    if (status == "QUEUED") return JobStatus::Queued;
+    if (status == "RUNNING") return JobStatus::Running;
+    if (status == "COMPLETED") return JobStatus::Completed;
+    if (status == "FAILED") return JobStatus::Failed;
+    if (status == "CANCELLED") return JobStatus::Cancelled;
+    return std::nullopt;
+}
+
 } // namespace
 
 ModelArtifactApiHandler::ModelArtifactApiHandler(
     std::shared_ptr<themis::RocksDBWrapper> storage,
     std::shared_ptr<::themis::AuthMiddleware> auth,
     uint64_t max_payload_bytes,
-    std::size_t max_page_size)
+    std::size_t max_page_size,
+    int64_t purge_min_retention_ms,
+    std::shared_ptr<::themis::utils::AuditLogger> audit_logger,
+    bool verify_dataset_snapshots)
     : auth_(std::move(auth))
+    , audit_logger_(std::move(audit_logger))
     , store_(std::move(storage), max_payload_bytes, max_page_size)
     , max_payload_bytes_(max_payload_bytes)
-    , max_page_size_(max_page_size) {
+    , max_page_size_(max_page_size)
+    , purge_min_retention_ms_(purge_min_retention_ms)
+    , verify_dataset_snapshots_(verify_dataset_snapshots) {
+    if (purge_min_retention_ms_ <= 0) {
+        throw std::invalid_argument(
+            "purge_min_retention_ms must be a positive integer");
+    }
 }
 
 http::response<http::string_body> ModelArtifactApiHandler::handle(
@@ -287,14 +311,19 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
     const auto path = pathOnly(target);
     const bool is_collection = path == kCollectionPath;
     const bool is_training_run_collection = path == kTrainingRunCollectionPath;
+    const bool is_training_run_transition =
+        path.size() > kTrainingRunCollectionPath.size() + 1 &&
+        path.substr(0, kTrainingRunCollectionPath.size()) ==
+            kTrainingRunCollectionPath &&
+        path[kTrainingRunCollectionPath.size()] == '/';
     const bool is_alias = isAliasRoute(path);
     const bool is_purge = isPurgeRoute(path);
     const bool is_training_run_create =
         is_training_run_collection && req.method() == http::verb::post;
     const bool is_item = !is_purge && !is_alias && !is_training_run_collection &&
-                         path.size() > kItemPathPrefix.size() &&
+                         !is_training_run_transition && path.size() > kItemPathPrefix.size() &&
                          path.substr(0, kItemPathPrefix.size()) == kItemPathPrefix;
-    if (!is_collection && !is_training_run_collection &&
+    if (!is_collection && !is_training_run_collection && !is_training_run_transition &&
         !is_item && !is_alias && !is_purge) {
         return makeErrorResponse(http::status::not_found, "Artifact route not found", req);
     }
@@ -307,6 +336,7 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
         (is_alias && req.method() == http::verb::put) ||
         (is_purge && (req.method() == http::verb::post ||
                       req.method() == http::verb::delete_)) ||
+        (is_training_run_transition && req.method() == http::verb::patch) ||
         is_training_run_create;
     if (!is_list && !is_read && !is_write) {
         return makeErrorResponse(http::status::method_not_allowed,
@@ -314,10 +344,98 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
     }
 
     std::string tenant_id;
+    std::string actor_id;
     http::response<http::string_body> auth_error;
-    const auto required_scope = (is_list || is_read) ? kReadScope : kWriteScope;
-    if (!resolveTenant(req, required_scope, tenant_id, auth_error)) {
+    const auto required_scope =
+        is_purge ? kPurgeScope :
+        (is_list || is_read) ? kReadScope :
+        kWriteScope;
+    if (!resolveTenant(req, required_scope, tenant_id, actor_id, auth_error)) {
         return auth_error;
+    }
+
+    if (is_training_run_transition) {
+        if (target.find('?') != std::string_view::npos) {
+            return makeErrorResponse(http::status::bad_request,
+                "Training-run transitions do not accept query parameters", req);
+        }
+        const auto run_id = std::string(path.substr(
+            kTrainingRunCollectionPath.size() + 1));
+        if (!isPathSegment(run_id)) {
+            return makeErrorResponse(http::status::bad_request,
+                "Training-run path must contain one non-empty URL-unreserved run ID", req);
+        }
+        if (req.body().size() > kMaxAliasRequestBytes) {
+            return makeErrorResponse(http::status::payload_too_large,
+                "Training-run transition exceeds the configured maximum", req);
+        }
+        const auto content_type = req[http::field::content_type];
+        if (!isJsonContentType(
+                std::string_view(content_type.data(), content_type.size()))) {
+            return makeErrorResponse(http::status::unsupported_media_type,
+                "Content-Type must be application/json", req);
+        }
+        const auto document = json::parse(req.body(), nullptr, false);
+        if (document.is_discarded() || !document.is_object() ||
+            document.size() != 2 || !document.contains("expected_status") ||
+            !document.contains("status") ||
+            !document["expected_status"].is_string() ||
+            !document["status"].is_string()) {
+            return makeErrorResponse(http::status::bad_request,
+                "Transition body requires expected_status and status", req);
+        }
+        const auto expected_status_name =
+            document["expected_status"].get<std::string>();
+        const auto desired_status_name =
+            document["status"].get<std::string>();
+        const auto expected_status =
+            trainingRunStatusFromName(expected_status_name);
+        const auto desired_status =
+            trainingRunStatusFromName(desired_status_name);
+        if (!expected_status || !desired_status) {
+            return makeErrorResponse(http::status::bad_request,
+                "Training-run status is not recognized", req);
+        }
+
+        const themisdb::analytics::TrainingRunIdentity identity{
+            tenant_id, run_id};
+        const auto status = store_.transitionTrainingRun(
+            identity, *expected_status, *desired_status);
+        using TransitionStatus =
+            themisdb::analytics::ModelArtifactStore::TrainingRunTransitionStatus;
+        switch (status) {
+            case TransitionStatus::Updated:
+                auditLifecycleEvent(
+                    ::themis::utils::SecurityEventType::DATA_WRITE,
+                    actor_id, "ml/artifacts/training-runs/" + run_id,
+                    json{{"operation", "training_run_transition"},
+                         {"tenant_id", tenant_id},
+                         {"outcome", "updated"},
+                         {"run_id", run_id},
+                         {"from_status", expected_status_name},
+                         {"to_status", desired_status_name}});
+                return makeResponse(http::status::ok,
+                    json{{"run_id", run_id},
+                         {"status", desired_status_name}}.dump(), req);
+            case TransitionStatus::Conflict:
+                return makeErrorResponse(http::status::conflict,
+                    "Expected training-run status no longer matches current state", req);
+            case TransitionStatus::InvalidTransition:
+                return makeErrorResponse(http::status::conflict,
+                    "Requested training-run transition is not permitted", req);
+            case TransitionStatus::NotFound:
+                return makeErrorResponse(http::status::not_found,
+                    "Training run not found", req);
+            case TransitionStatus::InvalidInput:
+                return makeErrorResponse(http::status::bad_request,
+                    "Invalid training-run transition", req);
+            case TransitionStatus::Corrupt:
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Training-run record failed integrity validation", req);
+            case TransitionStatus::StorageError:
+                return makeErrorResponse(http::status::service_unavailable,
+                    "Training-run storage is unavailable", req);
+        }
     }
 
     if (is_training_run_create) {
@@ -358,14 +476,96 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
             tenant_id, run_id};
         const themisdb::analytics::InternalDatasetRevisionRef dataset{
             collection, revision};
-        const auto status = store_.createTrainingRun(identity, dataset);
+        std::optional<themisdb::analytics::ModelArtifactStore::DatasetSnapshot>
+            captured_snapshot;
+        if (verify_dataset_snapshots_) {
+            auto snapshot_result = store_.captureDatasetSnapshot(
+                tenant_id, collection);
+            using SnapshotStatus =
+                themisdb::analytics::ModelArtifactStore::DatasetSnapshotStatus;
+            switch (snapshot_result.status) {
+                case SnapshotStatus::Captured:
+                    captured_snapshot = std::move(snapshot_result.snapshot);
+                    break;
+                case SnapshotStatus::NotFound:
+                    return makeErrorResponse(http::status::not_found,
+                        "Training dataset collection is empty or does not exist", req);
+                case SnapshotStatus::TooLarge:
+                    return makeErrorResponse(http::status::payload_too_large,
+                        "Training dataset snapshot exceeds configured limits", req);
+                case SnapshotStatus::InvalidInput:
+                    return makeErrorResponse(http::status::bad_request,
+                        "Invalid tenant-scoped dataset collection", req);
+                case SnapshotStatus::Corrupt:
+                    return makeErrorResponse(http::status::internal_server_error,
+                        "Training dataset snapshot contains corrupt records", req);
+                case SnapshotStatus::StorageError:
+                    return makeErrorResponse(http::status::service_unavailable,
+                        "Unable to capture training dataset snapshot", req);
+            }
+            if (!captured_snapshot) {
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Training dataset snapshot did not contain captured metadata", req);
+            }
+        }
+        const auto status = captured_snapshot
+            ? store_.createTrainingRun(identity, dataset, *captured_snapshot)
+            : store_.createTrainingRun(identity, dataset);
         using CreateStatus =
             themisdb::analytics::ModelArtifactStore::TrainingRunCreateStatus;
         switch (status) {
             case CreateStatus::Created:
+                auditLifecycleEvent(
+                    ::themis::utils::SecurityEventType::DATA_WRITE,
+                    actor_id, "ml/artifacts/training-runs/" + run_id,
+                    json{{"operation", "training_run_create"},
+                         {"tenant_id", tenant_id},
+                         {"outcome", "created"},
+                         {"run_id", run_id},
+                         {"dataset_collection", collection},
+                         {"dataset_revision_ref", revision},
+                         {"dataset_revision_verified",
+                          captured_snapshot.has_value()},
+                         {"dataset_snapshot_materialized",
+                          captured_snapshot.has_value()},
+                         {"dataset_snapshot_sequence",
+                          captured_snapshot
+                              ? json(captured_snapshot->rocksdb_sequence)
+                              : json(nullptr)},
+                         {"dataset_snapshot_record_count",
+                          captured_snapshot
+                              ? json(captured_snapshot->record_count)
+                              : json(nullptr)},
+                         {"dataset_snapshot_encoded_bytes",
+                          captured_snapshot
+                              ? json(captured_snapshot->encoded_bytes)
+                              : json(nullptr)},
+                         {"dataset_snapshot_sha256",
+                          captured_snapshot
+                              ? json(captured_snapshot->sha256)
+                              : json(nullptr)}});
                 return makeResponse(http::status::created,
                     json{{"run_id", run_id},
-                         {"dataset_revision_verified", false},
+                         {"dataset_revision_verified",
+                          captured_snapshot.has_value()},
+                         {"dataset_snapshot_materialized",
+                          captured_snapshot.has_value()},
+                         {"dataset_snapshot_sequence",
+                          captured_snapshot
+                              ? json(captured_snapshot->rocksdb_sequence)
+                              : json(nullptr)},
+                         {"dataset_snapshot_record_count",
+                          captured_snapshot
+                              ? json(captured_snapshot->record_count)
+                              : json(nullptr)},
+                         {"dataset_snapshot_encoded_bytes",
+                          captured_snapshot
+                              ? json(captured_snapshot->encoded_bytes)
+                              : json(nullptr)},
+                         {"dataset_snapshot_sha256",
+                          captured_snapshot
+                              ? json(captured_snapshot->sha256)
+                              : json(nullptr)},
                          {"status", "QUEUED"}}.dump(), req);
             case CreateStatus::Unchanged:
                 {
@@ -384,7 +584,26 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
                     return makeResponse(http::status::ok,
                         json{{"run_id", run_id},
                              {"unchanged", true},
-                             {"dataset_revision_verified", false},
+                             {"dataset_revision_verified",
+                              existing.run->dataset_revision_verified},
+                             {"dataset_snapshot_materialized",
+                              existing.run->dataset_revision_verified},
+                             {"dataset_snapshot_sequence",
+                              existing.run->dataset_revision_verified
+                                  ? json(existing.run->dataset_snapshot_sequence)
+                                  : json(nullptr)},
+                             {"dataset_snapshot_record_count",
+                              existing.run->dataset_revision_verified
+                                  ? json(existing.run->dataset_snapshot_record_count)
+                                  : json(nullptr)},
+                             {"dataset_snapshot_encoded_bytes",
+                              existing.run->dataset_revision_verified
+                                  ? json(existing.run->dataset_snapshot_encoded_bytes)
+                                  : json(nullptr)},
+                             {"dataset_snapshot_sha256",
+                              existing.run->dataset_revision_verified
+                                  ? json(existing.run->dataset_snapshot_sha256)
+                                  : json(nullptr)},
                              {"status", std::string(*existing_status)}}.dump(), req);
                 }
             case CreateStatus::Conflict:
@@ -460,10 +679,40 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
                     {"run_id", run.identity.run_id},
                     {"dataset_collection", run.dataset.collection},
                     {"dataset_revision_ref", run.dataset.revision},
-                    {"dataset_revision_verified", false},
+                    {"dataset_revision_verified", run.dataset_revision_verified},
+                    {"dataset_snapshot_materialized",
+                     run.dataset_revision_verified},
+                    {"dataset_snapshot_sequence",
+                     run.dataset_revision_verified
+                         ? json(run.dataset_snapshot_sequence)
+                         : json(nullptr)},
+                    {"dataset_snapshot_record_count",
+                     run.dataset_revision_verified
+                         ? json(run.dataset_snapshot_record_count)
+                         : json(nullptr)},
+                    {"dataset_snapshot_encoded_bytes",
+                     run.dataset_revision_verified
+                         ? json(run.dataset_snapshot_encoded_bytes)
+                         : json(nullptr)},
+                    {"dataset_snapshot_sha256",
+                     run.dataset_revision_verified
+                         ? json(run.dataset_snapshot_sha256)
+                         : json(nullptr)},
                     {"status", std::string(*status)},
                     {"created_at_unix_ms", run.created_at_unix_ms},
-                    {"updated_at_unix_ms", run.updated_at_unix_ms}
+                    {"updated_at_unix_ms", run.updated_at_unix_ms},
+                    {"output_artifact",
+                     run.output_artifact
+                         ? json{{"artifact_kind",
+                                 run.output_artifact->artifact_kind},
+                                {"model_id", run.output_artifact->model_id},
+                                {"version", run.output_artifact->version},
+                                {"sha256", run.output_artifact_sha256}}
+                         : json(nullptr)},
+                    {"execution_error",
+                     run.execution_error.empty()
+                         ? json(nullptr)
+                         : json(run.execution_error)}
                 });
             }
             return makeResponse(http::status::ok,
@@ -569,6 +818,19 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
             *alias_identity, version, std::move(expected_version));
         switch (status) {
             case AliasPromoteStatus::Promoted:
+                auditLifecycleEvent(
+                    ::themis::utils::SecurityEventType::DATA_WRITE,
+                    actor_id,
+                    "ml/artifacts/" + alias_identity->artifact_kind + "/" +
+                        alias_identity->model_id + "/aliases/" +
+                        alias_identity->alias,
+                    json{{"operation", "artifact_alias_promote"},
+                         {"tenant_id", tenant_id},
+                         {"outcome", "promoted"},
+                         {"artifact_kind", alias_identity->artifact_kind},
+                         {"model_id", alias_identity->model_id},
+                         {"alias", alias_identity->alias},
+                         {"version", version}});
                 return makeResponse(http::status::ok,
                     json{{"promoted", true}, {"version", version}}.dump(), req);
             case AliasPromoteStatus::Unchanged:
@@ -624,33 +886,32 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
                 "Content-Type must be application/json", req);
         }
         const auto document = json::parse(req.body(), nullptr, false);
-        if (document.is_discarded() || !document.is_object() ||
-            document.size() != 1 ||
-            !document.contains("minimum_retention_ms") ||
-            !document["minimum_retention_ms"].is_number_integer()) {
+        if (document.is_discarded() || !document.is_object() || !document.empty()) {
             return makeErrorResponse(http::status::bad_request,
-                "Purge body must contain positive minimum_retention_ms", req);
-        }
-        int64_t retention_ms = 0;
-        try {
-            retention_ms = document["minimum_retention_ms"].get<int64_t>();
-        } catch (const json::exception&) {
-            return makeErrorResponse(http::status::bad_request,
-                "minimum_retention_ms must be a positive integer", req);
-        }
-        if (retention_ms <= 0) {
-            return makeErrorResponse(http::status::bad_request,
-                "minimum_retention_ms must be positive", req);
+                "Purge body must be an empty JSON object", req);
         }
 
         const auto status = store_.purge(
             *identity, themisdb::analytics::ModelArtifactRetentionPolicy{
-                retention_ms});
+                purge_min_retention_ms_});
         using PurgeStatus = themisdb::analytics::ModelArtifactStore::PurgeStatus;
         switch (status) {
             case PurgeStatus::Purged:
+                auditLifecycleEvent(
+                    ::themis::utils::SecurityEventType::DATA_DELETE,
+                    actor_id,
+                    "ml/artifacts/" + identity->artifact_kind + "/" +
+                        identity->model_id + "/" + identity->version,
+                    json{{"operation", "artifact_purge"},
+                         {"tenant_id", tenant_id},
+                         {"outcome", "purged"},
+                         {"artifact_kind", identity->artifact_kind},
+                         {"model_id", identity->model_id},
+                         {"version", identity->version},
+                         {"minimum_retention_ms", purge_min_retention_ms_}});
                 return makeResponse(http::status::ok,
-                    json{{"purged", true}, {"minimum_retention_ms", retention_ms}}.dump(), req);
+                    json{{"purged", true},
+                         {"minimum_retention_ms", purge_min_retention_ms_}}.dump(), req);
             case PurgeStatus::AlreadyPurged:
             case PurgeStatus::NotFound:
                 return makeErrorResponse(http::status::not_found,
@@ -728,6 +989,18 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
         using PutStatus = themisdb::analytics::ModelArtifactStore::PutStatus;
         switch (status) {
             case PutStatus::Stored:
+                auditLifecycleEvent(
+                    ::themis::utils::SecurityEventType::DATA_WRITE,
+                    actor_id,
+                    "ml/artifacts/" + identity->artifact_kind + "/" +
+                        identity->model_id + "/" + identity->version,
+                    json{{"operation", "artifact_publish"},
+                         {"tenant_id", tenant_id},
+                         {"outcome", "stored"},
+                         {"artifact_kind", identity->artifact_kind},
+                         {"model_id", identity->model_id},
+                         {"version", identity->version},
+                         {"payload_size", req.body().size()}});
                 return makeResponse(http::status::created,
                     json{{"stored", true}}.dump(), req);
             case PutStatus::Unchanged:
@@ -755,6 +1028,19 @@ http::response<http::string_body> ModelArtifactApiHandler::handle(
     using TombstoneStatus = themisdb::analytics::ModelArtifactStore::TombstoneStatus;
     switch (status) {
         case TombstoneStatus::Tombstoned:
+            auditLifecycleEvent(
+                ::themis::utils::SecurityEventType::DATA_DELETE,
+                actor_id,
+                "ml/artifacts/" + identity->artifact_kind + "/" +
+                    identity->model_id + "/" + identity->version,
+                json{{"operation", "artifact_tombstone"},
+                     {"tenant_id", tenant_id},
+                     {"outcome", "tombstoned"},
+                     {"artifact_kind", identity->artifact_kind},
+                     {"model_id", identity->model_id},
+                     {"version", identity->version}});
+            return makeResponse(http::status::ok,
+                json{{"tombstoned", true}}.dump(), req);
         case TombstoneStatus::AlreadyTombstoned:
             return makeResponse(http::status::ok,
                 json{{"tombstoned", true}}.dump(), req);
@@ -805,6 +1091,7 @@ bool ModelArtifactApiHandler::resolveTenant(
     const http::request<http::string_body>& req,
     std::string_view required_scope,
     std::string& tenant_id,
+    std::string& actor_id,
     http::response<http::string_body>& error) const {
     if (!auth_ || !auth_->isEnabled()) {
         error = makeErrorResponse(http::status::service_unavailable,
@@ -839,7 +1126,30 @@ bool ModelArtifactApiHandler::resolveTenant(
     }
 
     tenant_id = authorization.tenant_id;
+    actor_id = authorization.user_id;
     return true;
+}
+
+void ModelArtifactApiHandler::auditLifecycleEvent(
+    ::themis::utils::SecurityEventType event_type,
+    const std::string& actor_id,
+    const std::string& resource,
+    const nlohmann::json& details) const {
+    if (!audit_logger_) {
+        return;
+    }
+    auto enriched = details;
+    const auto& correlation_id =
+        ::themis::api::TracingMiddleware::currentCorrelationId();
+    enriched["correlation_id"] = correlation_id.empty()
+        ? "unavailable"
+        : correlation_id;
+    try {
+        audit_logger_->logSecurityEvent(event_type, actor_id, resource, enriched);
+    } catch (const std::exception& error) {
+        THEMIS_WARN("Model artifact lifecycle audit failed for '{}': {}",
+                    resource, error.what());
+    }
 }
 
 } // namespace themis::server

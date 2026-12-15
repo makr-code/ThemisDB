@@ -842,6 +842,7 @@ set(THEMIS_QUERY_SOURCES
     # Model Serving and Online Inference Pipeline (Issue #1477)
     ../src/analytics/model_serving.cpp
     ../src/analytics/model_artifact_store.cpp
+    ../src/analytics/automl_training_executor.cpp
     ../src/analytics/distributed_analytics.cpp
 
     # Arrow Flight RPC support for remote analytics (Issue #1472)
