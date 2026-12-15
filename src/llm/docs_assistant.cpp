@@ -699,12 +699,7 @@ std::string DocsAssistant::generateAnswer(const std::string& query,
  */
 DocsQueryResult DocsAssistant::query(const std::string& query) {
     DocsQueryResult result = {};
-    
-    if (!isReady()) {
-        result.generated_answer = "Documentation database not loaded. Please ensure docs_database.json is available.";
-        return result;
-    }
-    
+
     // [W3-SEC-06] Prompt injection guard: validate query length and content before use
     constexpr size_t kMaxQueryLen = 2048;
     if (query.empty()) {
@@ -712,7 +707,7 @@ DocsQueryResult DocsAssistant::query(const std::string& query) {
         result.confidence_score = 0.0f;
         return result;
     }
-    
+
     if (query.size() > kMaxQueryLen) {
         THEMIS_WARN("DocsAssistant::query: rejecting query longer than {} chars (size={})", 
                     kMaxQueryLen, query.size());
@@ -731,6 +726,11 @@ DocsQueryResult DocsAssistant::query(const std::string& query) {
                     blocked_rule, blocked_reason);
         result.generated_answer = "Your query was blocked by content safety policy. Please rephrase your question.";
         result.confidence_score = 0.0f;
+        return result;
+    }
+
+    if (!isReady()) {
+        result.generated_answer = "Documentation database not loaded. Please ensure docs_database.json is available.";
         return result;
     }
     
