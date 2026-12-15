@@ -21,7 +21,6 @@
 
 #if defined(__linux__)
 #include <filesystem>
-#include <fstream>
 #include <stdlib.h>
 #include <system_error>
 #endif
