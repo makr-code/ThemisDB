@@ -125,6 +125,15 @@
 #ifdef THEMIS_ENABLE_GRPC
 #include "sharding/shard_artifact_fragment_store.h"
 #include "sharding/shard_rpc_server.h"
+#ifdef THEMIS_ENABLE_LLM
+#include "sharding/raft_shard_manager.h"
+#include "sharding/static_federation_config.h"
+#include "llm/lora_framework/adapter_manifest_command.h"
+#include "llm/lora_framework/adapter_manifest_state_machine.h"
+#include "llm/lora_framework/adapter_blob_store.h"
+#include "llm/lora_framework/adapter_merkle.h"
+#include "llm/lora_framework/domain_follower.h"
+#endif
 #endif
 #include "core/concerns/concerns_context.h"
 #include "utils/retention_manager.h"
@@ -163,6 +172,8 @@
 #endif
 
 #include <iostream>
+#include <condition_variable>
+#include <span>
 #include <fstream>
 #include <sstream>
 #include <iomanip>
@@ -973,8 +984,8 @@ int main(int argc, char* argv[]) {
         std::string line = {};
         while (std::getline(iss, line)) {
             THEMIS_INFO("{}", line);
-        }
-    } catch (const std::exception& e) {
+            }
+        } catch (const std::exception& e) {
         THEMIS_WARN("Failed to display build configuration: {}", e.what());
     }
     
@@ -1748,6 +1759,13 @@ int main(int argc, char* argv[]) {
         // Register the full-module LoRA provider before any request handlers can
         // resolve the lightweight factory API.
         themis::llm::lora::LoRAOrchestrator::Config lora_config;
+        if (cfg && cfg->contains("sharding") &&
+            (*cfg)["sharding"].contains("lora_manifest_rpc") &&
+            (*cfg)["sharding"]["lora_manifest_rpc"].is_object()) {
+            lora_config.training.cas_root =
+                (*cfg)["sharding"]["lora_manifest_rpc"].value(
+                    "cas_root", lora_config.training.cas_root);
+        }
         if (const char* cas_root = std::getenv("THEMIS_LORA_CAS_ROOT")) {
             lora_config.training.cas_root = cas_root;
         }
@@ -1934,6 +1952,15 @@ int main(int argc, char* argv[]) {
                     THEMIS_INFO("  Threads: {}", llm_config.n_threads);
                     
                     themis::llm::EmbeddedLLMManager::instance().initialize(llm_config);
+                    if (auto* const runtime_lora =
+                            THEMIS_LLM().loraManager()) {
+                        lora_orchestrator->setMultiLoRAManager(
+                            std::shared_ptr<themis::llm::MultiLoRAManager>(
+                                runtime_lora,
+                                [](themis::llm::MultiLoRAManager*) {}));
+                        THEMIS_INFO(
+                            "LoRA orchestrator bound to the live serving manager");
+                    }
                     
                     if (THEMIS_LLM().isReady()) {
                         THEMIS_INFO("EmbeddedLLM initialized successfully: {}", THEMIS_LLM().getModelInfo());
@@ -1993,6 +2020,17 @@ int main(int argc, char* argv[]) {
 #ifdef THEMIS_ENABLE_GRPC
     std::shared_ptr<themis::sharding::ShardArtifactFragmentStore> tensor_fragment_store;
     std::unique_ptr<themis::sharding::ShardRPCServer> tensor_fragment_rpc_server;
+#ifdef THEMIS_ENABLE_LLM
+    std::unique_ptr<themis::sharding::ShardRPCServer> lora_manifest_rpc_server;
+    std::shared_ptr<themisdb::sharding::RaftShardManager> lora_raft_manager;
+    std::shared_ptr<themis::sharding::StaticFederationConfig> lora_federation;
+    std::shared_ptr<themis::llm::lora::AdapterBlobStore>
+        lora_adapter_blob_store;
+    std::unique_ptr<themis::llm::lora::DomainFollower> lora_domain_follower;
+    std::jthread lora_domain_follower_thread;
+    std::shared_ptr<themis::llm::lora::AdapterManifestStateMachine>
+        lora_manifest_state_machine;
+#endif
     std::string tensor_fragment_rpc_listen_address;
     std::jthread tensor_projection_refresh_thread;
     uint64_t tensor_projection_refresh_interval_ms = 0;
@@ -2006,6 +2044,1686 @@ int main(int argc, char* argv[]) {
     uint64_t tensor_projection_top_k = 10;
     themis::tensor::AdapterSnapshotLimits tensor_projection_snapshot_limits;
 #endif
+    if (cfg && cfg->contains("sharding") &&
+        (*cfg)["sharding"].contains("lora_manifest_rpc")) {
+        const auto& lora_rpc_cfg =
+            (*cfg)["sharding"]["lora_manifest_rpc"];
+        if (!lora_rpc_cfg.is_object()) {
+            THEMIS_CRITICAL("sharding.lora_manifest_rpc must be an object");
+            return 1;
+        }
+#ifdef THEMIS_ENABLE_LLM
+        if (lora_rpc_cfg.value("enabled", false)) {
+#ifdef THEMIS_ENABLE_GRPC
+            if (!lora_rpc_cfg.contains("federation") ||
+                !lora_rpc_cfg["federation"].is_object()) {
+                THEMIS_CRITICAL(
+                    "lora_manifest_rpc requires sharding.lora_manifest_rpc.federation");
+                return 1;
+            }
+            try {
+                lora_federation =
+                    std::make_shared<themis::sharding::StaticFederationConfig>(
+                        themis::sharding::StaticFederationConfig::fromJson(
+                            lora_rpc_cfg["federation"].dump()));
+            } catch (const std::exception& error) {
+                THEMIS_CRITICAL(
+                    "Invalid LoRA manifest federation configuration: {}",
+                    error.what());
+                return 1;
+            }
+
+            const auto local_node_id =
+                lora_rpc_cfg.value(
+                    "local_node_id",
+                    std::string(
+                        std::getenv("SHARD_NODE_ID")
+                            ? std::getenv("SHARD_NODE_ID")
+                            : ""));
+            if (local_node_id.empty() || local_shard_id.empty()) {
+                THEMIS_CRITICAL(
+                    "LoRA manifest RPC requires local_node_id and sharding.shard_id");
+                return 1;
+            }
+
+            auto cas_root =
+                lora_rpc_cfg.value(
+                    "cas_root",
+                    std::string{"data/lora_adapter_cas"});
+            if (const char* cas_root_env =
+                    std::getenv("THEMIS_LORA_CAS_ROOT")) {
+                cas_root = cas_root_env;
+            }
+            const auto max_blob_bytes = lora_rpc_cfg.value(
+                "max_blob_bytes",
+                1ULL * 1024ULL * 1024ULL * 1024ULL);
+            if (max_blob_bytes == 0 ||
+                max_blob_bytes >
+                    1ULL * 1024ULL * 1024ULL * 1024ULL) {
+                THEMIS_CRITICAL(
+                    "lora_manifest_rpc.max_blob_bytes must be in "
+                    "[1, 1 GiB] to match ShardRPC transport limits");
+                return 1;
+            }
+            try {
+                lora_adapter_blob_store =
+                    std::make_shared<themis::llm::lora::AdapterBlobStore>(
+                        cas_root,
+                        themis::llm::lora::AdapterBlobStore::Limits{
+                            max_blob_bytes,
+                            lora_rpc_cfg.value(
+                                "max_store_bytes",
+                                32ULL * 1024ULL * 1024ULL * 1024ULL)});
+                lora_orchestrator->setAdapterBlobStore(
+                    lora_adapter_blob_store);
+            } catch (const std::exception& error) {
+                THEMIS_CRITICAL(
+                    "Unable to initialize LoRA adapter CAS: {}",
+                    error.what());
+                return 1;
+            }
+
+            lora_manifest_state_machine =
+                std::make_shared<themis::llm::lora::AdapterManifestStateMachine>(
+                    themis::llm::lora::AdapterManifestStateMachine::Config{
+                        local_shard_id, db, lora_federation});
+
+            themisdb::sharding::RaftShardManager::Config manager_cfg;
+            manager_cfg.replication_factor =
+                lora_rpc_cfg.value("replication_factor", size_t{1});
+            manager_cfg.enable_auto_start = false;
+            manager_cfg.raft_config.raft_config.node_id = local_node_id;
+            manager_cfg.raft_config.raft_config.persistence_path =
+                lora_rpc_cfg.value(
+                    "raft_journal_path",
+                    (std::filesystem::path(db_path) /
+                     ("lora-raft-" + local_shard_id)).string());
+            manager_cfg.static_federation_config = lora_federation;
+            manager_cfg.delegated_command_prefixes = {
+                std::string(
+                    themis::llm::lora::AdapterManifestCommand::kPrefix)};
+            manager_cfg.adapter_manifest_state_machine_resolver =
+                [state = lora_manifest_state_machine, local_shard_id](
+                    const std::string& shard_id) {
+                    return shard_id == local_shard_id ? state : nullptr;
+                };
+
+            lora_raft_manager =
+                std::make_shared<themisdb::sharding::RaftShardManager>(
+                    manager_cfg);
+            std::vector<std::string> replica_ids;
+            for (const auto& shard : lora_federation->shards()) {
+                if (shard.shard_id == local_shard_id) {
+                    replica_ids = shard.voters;
+                    break;
+                }
+            }
+            if (!lora_raft_manager->initializeShard(
+                    local_shard_id, replica_ids) ||
+                !lora_raft_manager->startShard(local_shard_id)) {
+                THEMIS_CRITICAL(
+                    "LoRA manifest Raft manager rejected local shard startup");
+                return 1;
+            }
+            if (const auto persisted =
+                    lora_manifest_state_machine->readProjection();
+                persisted.status ==
+                    themis::llm::lora::
+                        AdapterManifestStateMachine::Status::READY) {
+                for (const auto& [storage_key, alias] :
+                     persisted.projection["aliases"].items()) {
+                    (void)storage_key;
+                    if (!alias.is_object() ||
+                        alias.value("role", "") != "owner" ||
+                        !alias.contains("open_round") ||
+                        alias["open_round"].is_null() ||
+                        alias["open_round"].value("kind", "") !=
+                            "publish") {
+                        continue;
+                    }
+                    const auto version =
+                        alias["open_round"].value(
+                            "version", std::uint64_t{0});
+                    const auto round_id =
+                        alias["open_round"].value(
+                            "round_id", std::string{});
+                    const auto abort_identity =
+                        local_shard_id + "\n" +
+                        alias.value("adapter_id", std::string{}) +
+                        "\n" + std::to_string(version) +
+                        "\n" + round_id;
+                    const auto abort_digest =
+                        themis::llm::lora::AdapterMerkle::toHex(
+                            themis::llm::lora::AdapterMerkle::sha256(
+                                std::as_bytes(std::span(
+                                    abort_identity.data(),
+                                    abort_identity.size()))));
+                    const auto abort_request_id =
+                        abort_digest.substr(0, 8) + "-" +
+                        abort_digest.substr(8, 4) + "-4" +
+                        abort_digest.substr(13, 3) + "-8" +
+                        abort_digest.substr(16, 3) + "-" +
+                        abort_digest.substr(19, 12);
+                    nlohmann::json abort_payload = {
+                        {"schema", "themisdb.lora.manifest.v1"},
+                        {"op", "abort_activation"},
+                        {"request_id", abort_request_id},
+                        {"tenant_id",
+                         alias.value("tenant_id", std::string{})},
+                        {"shard_id", local_shard_id},
+                        {"adapter_id",
+                         alias.value("adapter_id", std::string{})},
+                        {"proposer_node_id", local_node_id},
+                        {"version", version},
+                        {"round_id", round_id},
+                        {"reason", "operator"},
+                    };
+                    const auto proof =
+                        lora_raft_manager
+                            ->proposeAndVerifyAdapterManifest(
+                                local_shard_id, abort_payload);
+                    if (!proof.applied) {
+                        THEMIS_CRITICAL(
+                            "Unable to abort recovered owner activation "
+                            "round {}: {}",
+                            round_id, proof.error);
+                        return 1;
+                    }
+                    THEMIS_WARN(
+                        "Aborted recovered unactivated owner round {} "
+                        "for adapter {}",
+                        round_id,
+                        alias.value("adapter_id", std::string{}));
+                }
+#ifdef THEMIS_ENABLE_LLM
+                if (lora_rpc_cfg.contains("owner_publish")) {
+                    std::unordered_set<std::string>
+                        restored_runtime_adapter_ids;
+                    for (const auto& [storage_key, alias] :
+                         persisted.projection["aliases"].items()) {
+                        (void)storage_key;
+                        if (!alias.is_object() ||
+                            alias.value("role", "") != "owner" ||
+                            alias.value(
+                                "active_version",
+                                std::uint64_t{0}) == 0U ||
+                            !alias.contains("versions")) {
+                            continue;
+                        }
+                        const auto version =
+                            alias.at("active_version")
+                                .get<std::uint64_t>();
+                        const auto version_key =
+                            std::to_string(version);
+                        if (!alias["versions"].contains(
+                                version_key)) {
+                            THEMIS_CRITICAL(
+                                "Active owner adapter version {} is "
+                                "missing from persisted manifest state",
+                                version);
+                            return 1;
+                        }
+                        const auto& record =
+                            alias["versions"][version_key];
+                        if (record.value("state", "") != "ACTIVE" ||
+                            !record.contains("manifest")) {
+                            THEMIS_CRITICAL(
+                                "Active owner adapter version {} is "
+                                "not ACTIVE",
+                                version);
+                            return 1;
+                        }
+                        const auto& manifest = record["manifest"];
+                        const auto adapter_id =
+                            manifest.value(
+                                "adapter_id", std::string{});
+                        if (!restored_runtime_adapter_ids
+                                 .insert(adapter_id).second) {
+                            THEMIS_CRITICAL(
+                                "Active owner adapter ID {} is not "
+                                "globally unique across the pinned "
+                                "federation",
+                                adapter_id);
+                            return 1;
+                        }
+                        const auto* serving_artifact =
+                            static_cast<const nlohmann::json*>(
+                                nullptr);
+                        for (const auto& artifact :
+                             manifest["artifacts"]) {
+                            if (artifact.value("role", "") ==
+                                    "serving" &&
+                                artifact.value("format", "") ==
+                                    "gguf") {
+                                serving_artifact = &artifact;
+                                break;
+                            }
+                        }
+                        if (!serving_artifact) {
+                            THEMIS_CRITICAL(
+                                "Active owner adapter {} has no "
+                                "serving GGUF",
+                                adapter_id);
+                            return 1;
+                        }
+                        const auto serving_path =
+                            lora_adapter_blob_store
+                                ->verifiedBlobPath(
+                                    serving_artifact->value(
+                                        "sha256", std::string{}),
+                                    "gguf");
+                        std::string restore_error;
+                        if (!serving_path ||
+                            !lora_orchestrator
+                                 ->registerReplicatedAdapter(
+                                     adapter_id,
+                                     version,
+                                     manifest,
+                                     serving_path->string(),
+                                     restore_error) ||
+                            !lora_orchestrator
+                                 ->admitReplicatedAdapter(
+                                     adapter_id,
+                                     restore_error)) {
+                            THEMIS_CRITICAL(
+                                "Unable to restore ACTIVE owner "
+                                "adapter {}: {}",
+                                adapter_id, restore_error);
+                            return 1;
+                        }
+                    }
+                }
+#endif
+            } else {
+                THEMIS_CRITICAL(
+                    "Unable to inspect persisted LoRA manifest state "
+                    "during startup: {}",
+                    persisted.error);
+                return 1;
+            }
+
+            themis::sharding::ShardRPCServer::Config lora_server_cfg;
+            lora_server_cfg.listen_address =
+                lora_rpc_cfg.value("listen_address", std::string{});
+            lora_server_cfg.enable_mtls = true;
+            lora_server_cfg.tls_require_client_cert = true;
+            lora_server_cfg.tls_cert_path =
+                lora_rpc_cfg.value("tls_cert_path", std::string{});
+            lora_server_cfg.tls_key_path =
+                lora_rpc_cfg.value("tls_key_path", std::string{});
+            lora_server_cfg.tls_ca_cert_path =
+                lora_rpc_cfg.value("tls_ca_cert_path", std::string{});
+            lora_server_cfg.raft_group_resolver =
+                [manager = lora_raft_manager](const std::string& shard_id) {
+                    return manager->getRaftInstance(shard_id);
+                };
+            lora_server_cfg.lora_manifest_state_machine_resolver =
+                [state = lora_manifest_state_machine, local_shard_id](
+                    const std::string& shard_id) {
+                    return shard_id == local_shard_id ? state : nullptr;
+                };
+            lora_server_cfg.tensor_fragment_shard_id = local_shard_id;
+            lora_server_cfg.max_tensor_fragment_bytes =
+                max_blob_bytes;
+            lora_server_cfg.tensor_fragment_chunk_bytes =
+                lora_rpc_cfg.value(
+                    "blob_chunk_bytes", uint32_t{1024U * 1024U});
+            lora_server_cfg.tensor_fragment_max_deadline_ms =
+                lora_rpc_cfg.value(
+                    "blob_max_deadline_ms", uint32_t{30000U});
+            lora_server_cfg.tensor_fragment_stream_reader =
+                [store = lora_adapter_blob_store,
+                 state = lora_manifest_state_machine](
+                    const std::string&,
+                    const std::string& tenant_id,
+                    const std::string& shard_id,
+                    const std::string& artifact_id,
+                    uint64_t max_bytes)
+                    -> std::optional<
+                        themis::sharding::TensorFragmentStreamSource> {
+                    if (artifact_id.size() != 64U) {
+                        return std::nullopt;
+                    }
+                    const auto grants = store->publicationGrants();
+                    const bool published = std::any_of(
+                        grants.begin(), grants.end(),
+                        [&](const auto& grant) {
+                            return grant.shard_id == shard_id &&
+                                std::binary_search(
+                                    grant.digests.begin(),
+                                    grant.digests.end(),
+                                    artifact_id);
+                        });
+                    if (!published) {
+                        return std::nullopt;
+                    }
+                    const auto projection = state->readProjection();
+                    if (projection.status !=
+                            themis::llm::lora::
+                                AdapterManifestStateMachine::Status::READY ||
+                        !projection.projection.contains("aliases") ||
+                        !projection.projection["aliases"].is_object()) {
+                        return std::nullopt;
+                    }
+                    bool tenant_committed = false;
+                    for (auto alias_it =
+                             projection.projection["aliases"].begin();
+                         alias_it !=
+                             projection.projection["aliases"].end();
+                         ++alias_it) {
+                        const auto& alias = alias_it.value();
+                        if (!alias.is_object() ||
+                            alias.value("tenant_id", "") != tenant_id ||
+                            alias.value(
+                                "active_version",
+                                std::uint64_t{0}) == 0U ||
+                            !alias.contains("versions") ||
+                            !alias["versions"].is_object()) {
+                            continue;
+                        }
+                        const auto active_key = std::to_string(
+                            alias.value(
+                                "active_version",
+                                std::uint64_t{0}));
+                        if (!alias["versions"].contains(active_key)) {
+                            continue;
+                        }
+                        const auto& record =
+                            alias["versions"][active_key];
+                        if (record.value("state", "") != "ACTIVE" ||
+                            !record.contains("manifest")) {
+                            continue;
+                        }
+                        const auto& manifest = record["manifest"];
+                        if (manifest.value("tenant_id", "") != tenant_id ||
+                            manifest.value("shard_id", "") != shard_id ||
+                            !manifest.contains("artifacts") ||
+                            !manifest["artifacts"].is_array()) {
+                            continue;
+                        }
+                        for (const auto& artifact :
+                             manifest["artifacts"]) {
+                            if (artifact.value(
+                                    "sha256", std::string{}) ==
+                                artifact_id) {
+                                tenant_committed = true;
+                                break;
+                            }
+                        }
+                        if (tenant_committed) {
+                            break;
+                        }
+                    }
+                    if (!tenant_committed) {
+                        return std::nullopt;
+                    }
+                    for (const char* extension :
+                         {"gguf", "safetensors"}) {
+                        const auto blob =
+                            store->inspectBlob(artifact_id, extension);
+                        if (!blob) {
+                            continue;
+                        }
+                        const auto metadata =
+                            themis::llm::lora::AdapterBlobStore::
+                                ReceiveMetadata{
+                                    blob->sha256,
+                                    extension,
+                                    blob->size_bytes,
+                                    blob->chunk_count,
+                                    blob->merkle_root};
+                        return themis::sharding::TensorFragmentStreamSource{
+                            blob->size_bytes,
+                            blob->sha256,
+                            [store, metadata, max_bytes](
+                                const themis::sharding::
+                                    TensorFragmentStreamControl& control,
+                                const themis::sharding::
+                                    TensorFragmentSink& sink) {
+                                if (metadata.size_bytes > max_bytes) {
+                                    throw std::length_error(
+                                        "adapter blob exceeds request limit");
+                                }
+                                constexpr std::uint64_t max_range_chunks = 256;
+                                for (std::uint64_t first = 0;
+                                     first < metadata.chunk_count;
+                                     first += max_range_chunks) {
+                                    store->fetchRangeToSink(
+                                        metadata,
+                                        first,
+                                        std::min(
+                                            max_range_chunks,
+                                            metadata.chunk_count - first),
+                                        themis::llm::lora::
+                                            AdapterBlobStore::
+                                                RangeReadControl{
+                                                    control.cancellation,
+                                                    control.deadline},
+                                        [&sink](
+                                            std::span<const std::byte> bytes,
+                                            const auto&) {
+                                            sink(std::span<const char>(
+                                                reinterpret_cast<const char*>(
+                                                    bytes.data()),
+                                                bytes.size()));
+                                        });
+                                }
+                            }};
+                    }
+                    return std::nullopt;
+                };
+
+            if (!lora_rpc_cfg.contains("read_identity_bindings") ||
+                !lora_rpc_cfg["read_identity_bindings"].is_array()) {
+                THEMIS_CRITICAL(
+                    "lora_manifest_rpc requires read_identity_bindings");
+                return 1;
+            }
+            for (const auto& binding :
+                 lora_rpc_cfg["read_identity_bindings"]) {
+                lora_server_cfg
+                    .lora_manifest_read_identity_bindings.push_back({
+                        binding.value("property_name", std::string{}),
+                        binding.value("property_value", std::string{}),
+                        binding.value("shard_id", std::string{}),
+                        binding.value("principal_id", std::string{}),
+                        binding.value("tenant_id", std::string{})});
+            }
+            if (lora_rpc_cfg.contains("blob_identity_bindings") &&
+                lora_rpc_cfg["blob_identity_bindings"].is_array()) {
+                for (const auto& binding :
+                     lora_rpc_cfg["blob_identity_bindings"]) {
+                    lora_server_cfg
+                        .tensor_fragment_identity_bindings.push_back({
+                            binding.value(
+                                "property_name", std::string{}),
+                            binding.value(
+                                "property_value", std::string{}),
+                            binding.value(
+                                "principal_id", std::string{}),
+                            binding.value(
+                                "tenant_id", std::string{})});
+                }
+            }
+
+            if (!lora_rpc_cfg.contains("publish_identity_bindings") ||
+                !lora_rpc_cfg["publish_identity_bindings"].is_array()) {
+                THEMIS_CRITICAL(
+                    "lora_manifest_rpc requires publish_identity_bindings");
+                return 1;
+            }
+            for (const auto& binding :
+                 lora_rpc_cfg["publish_identity_bindings"]) {
+                lora_server_cfg
+                    .lora_manifest_publish_identity_bindings.push_back({
+                        binding.value("property_name", std::string{}),
+                        binding.value("property_value", std::string{}),
+                        binding.value("owner_shard_id", std::string{}),
+                        binding.value("principal_id", std::string{}),
+                        binding.value("tenant_id", std::string{}),
+                        binding.value("proposer_node_id", std::string{}),
+                        binding.value(
+                            "base_model_sha256", std::string{})});
+            }
+            lora_server_cfg.lora_manifest_owner_publish_handler =
+                [manager = lora_raft_manager,
+                 store = lora_adapter_blob_store,
+                 local_shard_id](
+                    const std::string& shard_id,
+                    const nlohmann::json& payload,
+                    std::chrono::milliseconds timeout)
+                    -> themis::sharding::ShardRPCServer::
+                        LoRAManifestPublishResult {
+                    if (shard_id != local_shard_id) {
+                        return {
+                            false, 0, 0, {},
+                            "publish requested for non-local owner"};
+                    }
+                    if (!payload.contains("artifacts") ||
+                        !payload["artifacts"].is_array() ||
+                        payload["artifacts"].empty()) {
+                        return {
+                            false, 0, 0, {},
+                            "manifest has no CAS artifacts"};
+                    }
+                    std::vector<std::string> digests;
+                    for (const auto& artifact : payload["artifacts"]) {
+                        const auto digest =
+                            artifact.value("sha256", std::string{});
+                        const auto format =
+                            artifact.value("format", std::string{});
+                        const auto blob =
+                            store->inspectBlob(digest, format);
+                        if (!blob ||
+                            blob->sha256 != digest ||
+                            blob->size_bytes !=
+                                artifact.value("size", uint64_t{0}) ||
+                            blob->chunk_count !=
+                                artifact.value(
+                                    "chunk_count", uint64_t{0}) ||
+                            themis::llm::lora::AdapterMerkle::toHex(
+                                blob->merkle_root) !=
+                                artifact.value(
+                                    "chunk_merkle_root",
+                                    std::string{})) {
+                            return {
+                                false, 0, 0, {},
+                                "manifest CAS artifact is not durably verified"};
+                        }
+                        digests.push_back(digest);
+                    }
+                    std::sort(digests.begin(), digests.end());
+                    digests.erase(
+                        std::unique(digests.begin(), digests.end()),
+                        digests.end());
+                    const auto request_id =
+                        payload.value("request_id", std::string{});
+                    (void)store->createPublicationGrant({
+                            shard_id, digests, request_id, 0});
+                    const auto proof =
+                        manager->proposeAndVerifyAdapterManifest(
+                            shard_id, payload, timeout);
+                    if (!proof.applied &&
+                        (proof.outcome.starts_with("rejected:") ||
+                         proof.outcome.starts_with(
+                             "duplicate:rejected:"))) {
+                        (void)store->releasePublicationGrant(request_id);
+                    }
+                    return {
+                        proof.applied, proof.raft_index, proof.raft_term,
+                        proof.projection, proof.error};
+                };
+
+#ifdef THEMIS_ENABLE_LLM
+            if (lora_rpc_cfg.contains("owner_publish")) {
+                if (!lora_rpc_cfg["owner_publish"].is_object()) {
+                    THEMIS_CRITICAL(
+                        "lora_manifest_rpc.owner_publish must be an object");
+                    return 1;
+                }
+                const auto owner_publish_cfg =
+                    lora_rpc_cfg["owner_publish"];
+                const auto owner_incarnation =
+                    owner_publish_cfg.value(
+                        "node_incarnation", std::string{});
+                if (owner_incarnation.size() != 32U ||
+                    !std::all_of(
+                        owner_incarnation.begin(),
+                        owner_incarnation.end(),
+                        [](unsigned char ch) {
+                            return (ch >= '0' && ch <= '9') ||
+                                (ch >= 'a' && ch <= 'f');
+                        })) {
+                    THEMIS_CRITICAL(
+                        "lora_manifest_rpc.owner_publish.node_incarnation "
+                        "must be 32 lowercase hex characters");
+                    return 1;
+                }
+                lora_orchestrator->setAdapterOwnerPublisher(
+                    [manager = lora_raft_manager,
+                     state = lora_manifest_state_machine,
+                     federation = lora_federation,
+                     store = lora_adapter_blob_store,
+                     owner_publish_cfg,
+                     local_shard_id,
+                     local_node_id](
+                        const std::string& adapter_id,
+                        const std::string& artifact_version,
+                        const nlohmann::json& metadata,
+                        std::string& publication_request_id,
+                        std::string& error) -> bool {
+                        try {
+                            const auto required_string =
+                                [&metadata](const char* key) {
+                                    if (!metadata.contains(key) ||
+                                        !metadata[key].is_string() ||
+                                        metadata[key].get<std::string>()
+                                            .empty()) {
+                                        throw std::invalid_argument(
+                                            std::string(
+                                                "missing adapter metadata: ") +
+                                            key);
+                                    }
+                                    return metadata[key]
+                                        .get<std::string>();
+                                };
+                            const auto base_name = required_string(
+                                "themis.base_model.name");
+                            const auto base_sha = required_string(
+                                "themis.base_model.sha256");
+                            const auto tenant_id = required_string(
+                                "themis.training.snapshot.tenant_id");
+                            const auto snapshot_root = required_string(
+                                "themis.training.snapshot.merkle_root");
+                            const auto snapshot_hlc = required_string(
+                                "themis.training.snapshot.hlc_ts");
+                            const auto method = required_string(
+                                "themis.adapter.method");
+                            const auto adapter_value = required_string(
+                                "themis.adapter.id");
+                            if (adapter_value != adapter_id) {
+                                throw std::invalid_argument(
+                                    "adapter identity metadata mismatch");
+                            }
+                            const auto domain_name =
+                                owner_publish_cfg.value(
+                                    "domain", std::string{});
+                            const auto ownership = std::find_if(
+                                federation->domains().begin(),
+                                federation->domains().end(),
+                                [&](const auto& candidate) {
+                                    return candidate.tenant_id ==
+                                               tenant_id &&
+                                        candidate.domain == domain_name &&
+                                        candidate.base_model_digest ==
+                                            base_sha &&
+                                        candidate.owner_shard ==
+                                            local_shard_id;
+                                });
+                            if (ownership ==
+                                federation->domains().end()) {
+                                throw std::invalid_argument(
+                                    "training artifact domain is not "
+                                    "authorized by pinned federation");
+                            }
+
+                            const auto group = std::find_if(
+                                federation->shards().begin(),
+                                federation->shards().end(),
+                                [&](const auto& candidate) {
+                                    return candidate.shard_id ==
+                                        local_shard_id;
+                                });
+                            if (group == federation->shards().end() ||
+                                group->voters.empty()) {
+                                throw std::invalid_argument(
+                                    "owner shard voters are unavailable");
+                            }
+                            auto voters = group->voters;
+                            std::sort(voters.begin(), voters.end());
+                            if (voters.size() != 1U ||
+                                voters.front() != local_node_id) {
+                                throw std::invalid_argument(
+                                    "owner publication requires exactly one "
+                                    "configured local voter until remote "
+                                    "receipt coordination is available");
+                            }
+
+                            if (!metadata.contains("artifact") ||
+                                !metadata["artifact"].is_object() ||
+                                !metadata["artifact"].contains(
+                                    "cas_artifacts") ||
+                                !metadata["artifact"]["cas_artifacts"]
+                                     .is_array()) {
+                                throw std::invalid_argument(
+                                    "training artifact has no CAS descriptors");
+                            }
+                            const auto artifacts =
+                                metadata["artifact"]["cas_artifacts"];
+                            if (!metadata.contains("metrics") ||
+                                !metadata["metrics"].is_object() ||
+                                !metadata["metrics"].contains(
+                                    "rank_pattern") ||
+                                !metadata["metrics"]["rank_pattern"]
+                                     .is_array() ||
+                                !metadata["metrics"].contains(
+                                    "eval_loss") ||
+                                !metadata["metrics"].contains(
+                                    "baseline_eval_loss")) {
+                                throw std::invalid_argument(
+                                    "training artifact has incomplete metrics");
+                            }
+                            const auto rank_bytes =
+                                metadata["metrics"]["rank_pattern"].dump();
+                            const auto rank_pattern_sha =
+                                themis::llm::lora::AdapterMerkle::toHex(
+                                    themis::llm::lora::AdapterMerkle::sha256(
+                                        std::as_bytes(std::span(
+                                            rank_bytes.data(),
+                                            rank_bytes.size()))));
+                            std::uint64_t final_rank = 0;
+                            for (const auto& rank :
+                                 metadata["metrics"]["rank_pattern"]) {
+                                if (!rank.is_number_unsigned()) {
+                                    throw std::invalid_argument(
+                                        "rank pattern contains invalid rank");
+                                }
+                                const auto value =
+                                    rank.get<std::uint64_t>();
+                                if (value >
+                                    std::numeric_limits<
+                                        std::uint64_t>::max() -
+                                        final_rank) {
+                                    throw std::overflow_error(
+                                        "rank pattern overflow");
+                                }
+                                final_rank += value;
+                            }
+
+                            std::uint64_t expected_previous = 0;
+                            const auto projection = state->readProjection();
+                            if (projection.status !=
+                                themis::llm::lora::
+                                    AdapterManifestStateMachine::Status::
+                                        READY) {
+                                throw std::runtime_error(
+                                    "owner manifest projection is not ready");
+                            }
+                            if (projection.projection.contains(
+                                    "aliases") &&
+                                projection.projection["aliases"]
+                                    .is_object()) {
+                                for (const auto& [storage_key, alias] :
+                                     projection.projection["aliases"]
+                                         .items()) {
+                                    (void)storage_key;
+                                     if (alias.is_object() &&
+                                         alias.value(
+                                             "adapter_id", "") ==
+                                             adapter_id &&
+                                         (alias.value(
+                                              "tenant_id", "") !=
+                                              tenant_id ||
+                                          alias.value(
+                                              "domain",
+                                              nlohmann::json{})
+                                              .value(
+                                                  "name", "") !=
+                                              domain_name)) {
+                                         throw std::invalid_argument(
+                                             "adapter ID is already used by "
+                                             "another tenant/domain");
+                                     }
+                                    if (alias.is_object() &&
+                                        alias.value(
+                                            "tenant_id", "") ==
+                                            tenant_id &&
+                                        alias.value(
+                                            "adapter_id", "") ==
+                                            adapter_id &&
+                                        alias.value(
+                                            "domain",
+                                            nlohmann::json{})
+                                            .value("name", "") ==
+                                            domain_name &&
+                                        alias.value(
+                                            "base_model",
+                                            nlohmann::json{})
+                                            .value(
+                                                "gguf_sha256", "") ==
+                                            base_sha) {
+                                        expected_previous =
+                                            alias.value(
+                                                "publication_high_water",
+                                                0U);
+                                        break;
+                                    }
+                                }
+                            }
+
+                            std::uint64_t record_count = 0;
+                            const auto record_text = required_string(
+                                "themis.training.snapshot.record_count");
+                            std::size_t parsed = 0;
+                            record_count = std::stoull(
+                                record_text, &parsed);
+                            if (parsed != record_text.size()) {
+                                throw std::invalid_argument(
+                                    "snapshot record count is malformed");
+                            }
+
+                            const auto identity =
+                                adapter_id + "\n" + artifact_version +
+                                "\n" + tenant_id + "\n" +
+                                snapshot_root + "\n" +
+                                base_sha + "\n" +
+                                artifacts[0].value(
+                                    "sha256", std::string{});
+                            const auto request_digest =
+                                themis::llm::lora::AdapterMerkle::toHex(
+                                    themis::llm::lora::
+                                        AdapterMerkle::sha256(
+                                            std::as_bytes(std::span(
+                                                identity.data(),
+                                                identity.size()))));
+                            const auto request_id =
+                                request_digest.substr(0, 8) + "-" +
+                                request_digest.substr(8, 4) + "-4" +
+                                request_digest.substr(13, 3) + "-8" +
+                                request_digest.substr(16, 3) + "-" +
+                                request_digest.substr(19, 12);
+                            publication_request_id = request_id;
+
+                            const nlohmann::json manifest = {
+                                {"schema",
+                                 "themisdb.lora.manifest.v1"},
+                                {"op", "publish"},
+                                {"request_id", request_id},
+                                {"tenant_id", tenant_id},
+                                {"shard_id", local_shard_id},
+                                {"adapter_id", adapter_id},
+                                {"proposer_node_id", local_node_id},
+                                {"expected_prev_version",
+                                 expected_previous},
+                                {"domain", {
+                                    {"name", domain_name},
+                                    {"owner_epoch", 1},
+                                    {"domain_config_sha256",
+                                     themis::llm::lora::
+                                         AdapterManifestStateMachine::
+                                             computeDomainConfigDigest(
+                                                 *ownership)}}},
+                                {"base_model", {
+                                    {"name", base_name},
+                                    {"gguf_sha256", base_sha},
+                                    {"architecture",
+                                     owner_publish_cfg.value(
+                                         "architecture",
+                                         std::string{"llama"})}}},
+                                {"method", method},
+                                {"engine",
+                                 owner_publish_cfg.value(
+                                     "engine", std::string{"peft"})},
+                                {"scope",
+                                 owner_publish_cfg.value(
+                                     "scope",
+                                     std::string{"attn+mlp"})},
+                                {"rank_pattern_sha256",
+                                 rank_pattern_sha},
+                                {"final_rank", final_rank},
+                                {"metrics", {
+                                    {"eval_loss",
+                                     metadata["metrics"].value(
+                                         "eval_loss",
+                                         std::numeric_limits<double>::
+                                             quiet_NaN())},
+                                    {"baseline_eval_loss",
+                                     metadata["metrics"].value(
+                                         "baseline_eval_loss",
+                                         std::numeric_limits<double>::
+                                             quiet_NaN())}}},
+                                {"training_snapshot", {
+                                    {"merkle_root", snapshot_root},
+                                    {"hlc_ts", snapshot_hlc},
+                                    {"record_count", record_count},
+                                    {"classification",
+                                     owner_publish_cfg.value(
+                                         "classification",
+                                         std::string{"internal"})}}},
+                                {"voters", voters},
+                                {"group_config_sha256",
+                                 themis::llm::lora::
+                                     AdapterManifestStateMachine::
+                                         computeGroupConfigDigest(
+                                             local_shard_id,
+                                             voters)},
+                                {"artifacts", artifacts},
+                                {"provenance", {
+                                    {"canonical_sha256",
+                                     required_string(
+                                         "themis.provenance."
+                                         "canonical_sha256")},
+                                    {"signature",
+                                     required_string(
+                                         "themis.provenance."
+                                         "signature")},
+                                    {"key_id",
+                                     required_string(
+                                         "themis.provenance.key_id")},
+                                    {"alg",
+                                     required_string(
+                                         "themis.provenance.alg")}}},
+                                {"activation", {
+                                    {"policy", "all_voters"},
+                                    {"deadline_ms",
+                                     owner_publish_cfg.value(
+                                         "activation_deadline_ms",
+                                         300000U)}}}};
+
+                            std::vector<std::string> digests;
+                            for (const auto& artifact : artifacts) {
+                                const auto digest =
+                                    artifact.value(
+                                        "sha256", std::string{});
+                                const auto blob = store->inspectBlob(
+                                    digest,
+                                    artifact.value(
+                                        "format", std::string{}));
+                                if (!blob ||
+                                    blob->sha256 != digest ||
+                                    blob->size_bytes !=
+                                        artifact.value(
+                                            "size", uint64_t{0}) ||
+                                    blob->chunk_count !=
+                                        artifact.value(
+                                            "chunk_count",
+                                            uint64_t{0}) ||
+                                    themis::llm::lora::
+                                            AdapterMerkle::toHex(
+                                                blob->merkle_root) !=
+                                        artifact.value(
+                                            "chunk_merkle_root",
+                                            std::string{})) {
+                                    error =
+                                        "training CAS artifact does not "
+                                        "match the Raft descriptor";
+                                    return false;
+                                }
+                                digests.push_back(digest);
+                            }
+                            std::sort(digests.begin(), digests.end());
+
+                            (void)store->createPublicationGrant({
+                                    local_shard_id,
+                                    digests,
+                                    request_id,
+                                    0});
+                            const auto proof =
+                                manager->proposeAndVerifyAdapterManifest(
+                                    local_shard_id,
+                                    manifest,
+                                    std::chrono::milliseconds(
+                                        owner_publish_cfg.value(
+                                            "proposal_timeout_ms",
+                                            5000U)));
+                            if (!proof.applied) {
+                                if (proof.outcome.starts_with(
+                                        "rejected:") ||
+                                    proof.outcome.starts_with(
+                                        "duplicate:rejected:")) {
+                                    (void)store->releasePublicationGrant(
+                                        request_id);
+                                }
+                                error = proof.error;
+                                return false;
+                            }
+                            return true;
+                        } catch (const std::exception& exception) {
+                            error = exception.what();
+                            return false;
+                        }
+                    });
+                lora_orchestrator->setAdapterOwnerActivator(
+                    [manager = lora_raft_manager,
+                     state = lora_manifest_state_machine,
+                     owner_publish_cfg,
+                     local_shard_id,
+                     local_node_id](
+                        const std::string& adapter_id,
+                        const std::string&,
+                        const nlohmann::json&,
+                        const std::string& publication_request_id,
+                        std::string& error) -> bool {
+                        try {
+                            const auto projection = state->readProjection();
+                            if (projection.status !=
+                                themis::llm::lora::
+                                    AdapterManifestStateMachine::
+                                        Status::READY) {
+                                error =
+                                    "owner activation projection is not ready";
+                                return false;
+                            }
+                            const nlohmann::json* alias = nullptr;
+                            const nlohmann::json* record = nullptr;
+                            for (const auto& [storage_key, candidate] :
+                                 projection.projection["aliases"].items()) {
+                                (void)storage_key;
+                                if (!candidate.is_object() ||
+                                    candidate.value("adapter_id", "") !=
+                                        adapter_id ||
+                                    !candidate.contains("versions") ||
+                                    !candidate["versions"].is_object()) {
+                                    continue;
+                                }
+                                for (const auto& [version_key,
+                                                  candidate_record] :
+                                     candidate["versions"].items()) {
+                                    (void)version_key;
+                                    if (candidate_record.is_object() &&
+                                        candidate_record.contains(
+                                            "manifest") &&
+                                        candidate_record["manifest"]
+                                                .value(
+                                                    "request_id", "") ==
+                                            publication_request_id) {
+                                        alias = &candidate;
+                                        record = &candidate_record;
+                                        break;
+                                    }
+                                }
+                                if (record) {
+                                    break;
+                                }
+                            }
+                            if (!alias || !record ||
+                                record->value("state", "") !=
+                                    "PUBLISHED" ||
+                                !record->contains("round_id") ||
+                                !record->contains("serving_sha256") ||
+                                !alias->contains("open_round") ||
+                                alias->at("open_round").is_null()) {
+                                error =
+                                    "owner publication round is unavailable";
+                                return false;
+                            }
+                            const auto voters = record->value(
+                                "voters", nlohmann::json::array());
+                            if (!voters.is_array() ||
+                                voters.size() != 1U ||
+                                voters.front().get<std::string>() !=
+                                    local_node_id) {
+                                error =
+                                    "owner activation requires one local "
+                                    "voter; distributed owner receipts are "
+                                    "not configured";
+                                return false;
+                            }
+                            const auto version =
+                                alias->at("publication_high_water")
+                                    .get<std::uint64_t>();
+                            const auto round_id =
+                                record->at("round_id")
+                                    .get<std::string>();
+                            const auto serving_sha =
+                                record->at("serving_sha256")
+                                    .get<std::string>();
+                            const auto tenant_id =
+                                record->at("manifest")
+                                    .value("tenant_id", std::string{});
+                            const auto make_request_id =
+                                [publication_request_id](
+                                    std::string_view operation) {
+                                    const auto identity =
+                                        publication_request_id + ":" +
+                                        std::string(operation);
+                                    const auto digest =
+                                        themis::llm::lora::
+                                            AdapterMerkle::toHex(
+                                                themis::llm::lora::
+                                                    AdapterMerkle::sha256(
+                                                        std::as_bytes(
+                                                            std::span(
+                                                                identity
+                                                                    .data(),
+                                                                identity
+                                                                    .size()))));
+                                    return digest.substr(0, 8) +
+                                        "-" + digest.substr(8, 4) +
+                                        "-4" + digest.substr(13, 3) +
+                                        "-8" + digest.substr(16, 3) +
+                                        "-" + digest.substr(19, 12);
+                                };
+                            const auto abort_round =
+                                [manager,
+                                 local_shard_id,
+                                 local_node_id,
+                                 adapter_id,
+                                 tenant_id,
+                                 version,
+                                 round_id,
+                                 &make_request_id,
+                                 &owner_publish_cfg]() {
+                                    nlohmann::json abort = {
+                                        {"schema",
+                                         "themisdb.lora.manifest.v1"},
+                                        {"op", "abort_activation"},
+                                        {"request_id",
+                                         make_request_id("abort")},
+                                        {"tenant_id", tenant_id},
+                                        {"shard_id", local_shard_id},
+                                        {"adapter_id", adapter_id},
+                                        {"proposer_node_id",
+                                         local_node_id},
+                                        {"version", version},
+                                        {"round_id", round_id},
+                                        {"reason", "operator"},
+                                    };
+                                    try {
+                                        return manager
+                                            ->proposeAndVerifyAdapterManifest(
+                                                local_shard_id,
+                                                abort,
+                                                std::chrono::milliseconds(
+                                                    owner_publish_cfg.value(
+                                                        "proposal_timeout_ms",
+                                                        5000U)))
+                                            .applied;
+                                    } catch (...) {
+                                        return false;
+                                    }
+                                };
+                            nlohmann::json receipt = {
+                                {"schema",
+                                 "themisdb.lora.manifest.v1"},
+                                {"op", "receipt"},
+                                {"request_id",
+                                 make_request_id("receipt")},
+                                {"tenant_id", tenant_id},
+                                {"shard_id", local_shard_id},
+                                {"adapter_id", adapter_id},
+                                {"proposer_node_id", local_node_id},
+                                {"version", version},
+                                {"round_id", round_id},
+                                {"node_id", local_node_id},
+                                {"node_incarnation",
+                                 owner_publish_cfg.value(
+                                     "node_incarnation",
+                                     std::string{})},
+                                {"seq",
+                                 projection.cursor.index + 1U},
+                                {"node_state", "loaded"},
+                                {"serving_sha256", serving_sha},
+                            };
+                            const auto receipt_proof =
+                                manager
+                                    ->proposeAndVerifyAdapterManifest(
+                                        local_shard_id,
+                                        receipt,
+                                        std::chrono::milliseconds(
+                                            owner_publish_cfg.value(
+                                                "proposal_timeout_ms",
+                                                5000U)));
+                            if (!receipt_proof.applied) {
+                                const bool aborted = abort_round();
+                                error =
+                                    "owner receipt apply failed: " +
+                                    receipt_proof.error +
+                                    (aborted
+                                         ? "; activation round aborted"
+                                         : "; activation round abort failed");
+                                return false;
+                            }
+                            nlohmann::json activate = {
+                                {"schema",
+                                 "themisdb.lora.manifest.v1"},
+                                {"op", "activate"},
+                                {"request_id",
+                                 make_request_id("activate")},
+                                {"tenant_id", tenant_id},
+                                {"shard_id", local_shard_id},
+                                {"adapter_id", adapter_id},
+                                {"proposer_node_id", local_node_id},
+                                {"version", version},
+                                {"round_id", round_id},
+                                {"expected_alias_generation",
+                                 alias->value(
+                                     "alias_generation",
+                                     std::uint64_t{0})},
+                            };
+                            const auto activate_proof =
+                                manager
+                                    ->proposeAndVerifyAdapterManifest(
+                                        local_shard_id,
+                                        activate,
+                                        std::chrono::milliseconds(
+                                            owner_publish_cfg.value(
+                                                "proposal_timeout_ms",
+                                                5000U)));
+                            if (!activate_proof.applied) {
+                                nlohmann::json latest_projection;
+                                std::string latest_error;
+                                if (manager->readAdapterManifestProjection(
+                                        local_shard_id,
+                                        latest_projection,
+                                        latest_error)) {
+                                    bool already_active = false;
+                                    for (const auto& [storage_key,
+                                                      active_alias] :
+                                         latest_projection["aliases"]
+                                             .items()) {
+                                        (void)storage_key;
+                                        if (active_alias.value(
+                                                "adapter_id", "") ==
+                                                adapter_id &&
+                                            active_alias.value(
+                                                "active_version",
+                                                std::uint64_t{0}) ==
+                                                version) {
+                                            already_active = true;
+                                            break;
+                                        }
+                                    }
+                                    if (already_active) {
+                                        return true;
+                                    }
+                                }
+                                const bool aborted = abort_round();
+                                error =
+                                    "owner activation apply failed: " +
+                                    activate_proof.error +
+                                    (aborted
+                                         ? "; activation round aborted"
+                                         : "; activation round abort failed");
+                                return false;
+                            }
+                            bool active = false;
+                            for (const auto& [storage_key,
+                                              active_alias] :
+                                 activate_proof.projection["aliases"]
+                                     .items()) {
+                                (void)storage_key;
+                                if (active_alias.value(
+                                        "adapter_id", "") ==
+                                        adapter_id &&
+                                    active_alias.value(
+                                        "active_version",
+                                        std::uint64_t{0}) ==
+                                        version) {
+                                    active = true;
+                                    break;
+                                }
+                            }
+                            if (!active) {
+                                error =
+                                    "owner activation projection did not "
+                                    "activate the published version";
+                                return false;
+                            }
+                            return true;
+                        } catch (const std::exception& exception) {
+                            error = exception.what();
+                            return false;
+                        }
+                    });
+            }
+#else
+            if (lora_rpc_cfg.contains("owner_publish")) {
+                THEMIS_CRITICAL(
+                    "lora_manifest_rpc.owner_publish requires LLM runtime support");
+                return 1;
+            }
+#endif
+
+            if (lora_rpc_cfg.contains("consumer_follow") &&
+                lora_rpc_cfg["consumer_follow"].is_object()) {
+#ifdef THEMIS_ENABLE_LLM
+                const auto& follow_cfg =
+                    lora_rpc_cfg["consumer_follow"];
+                const auto owner_endpoint =
+                    follow_cfg.value("owner_endpoint", std::string{});
+                const auto owner_node_id =
+                    follow_cfg.value("owner_node_id", std::string{});
+                const auto owner_shard_id =
+                    follow_cfg.value("owner_shard_id", std::string{});
+                const auto tenant_id =
+                    follow_cfg.value("tenant_id", std::string{});
+                const auto domain =
+                    follow_cfg.value("domain", std::string{});
+                const auto adapter_id =
+                    follow_cfg.value("adapter_id", std::string{});
+                const auto base_sha =
+                    follow_cfg.value(
+                        "base_model_sha256", std::string{});
+                const auto owner_identity_value =
+                    follow_cfg.value(
+                        "owner_identity_value", std::string{});
+                const auto node_incarnation =
+                    follow_cfg.value(
+                        "node_incarnation", std::string{});
+                if (owner_endpoint.empty() ||
+                    owner_node_id.empty() ||
+                    owner_shard_id.empty() ||
+                    tenant_id.empty() ||
+                    domain.empty() ||
+                    adapter_id.empty() ||
+                    node_incarnation.size() != 32U ||
+                    !std::all_of(
+                        node_incarnation.begin(),
+                        node_incarnation.end(),
+                        [](unsigned char ch) {
+                            return (ch >= '0' && ch <= '9') ||
+                                (ch >= 'a' && ch <= 'f');
+                        }) ||
+                    base_sha.size() != 64U ||
+                    owner_identity_value.empty()) {
+                    THEMIS_CRITICAL(
+                        "LoRA consumer_follow requires owner endpoint/node/"
+                        "shard, tenant/domain/base SHA and owner DNS SAN");
+                    return 1;
+                }
+
+                themis::sharding::ShardRPCClient::Config owner_client_cfg;
+                owner_client_cfg.endpoint = owner_endpoint;
+                owner_client_cfg.shard_id = owner_shard_id;
+                owner_client_cfg.timeout_ms =
+                    follow_cfg.value("timeout_ms", 5000);
+                owner_client_cfg.enable_mtls = true;
+                owner_client_cfg.allow_insecure = false;
+                owner_client_cfg.tls_cert_path =
+                    follow_cfg.value(
+                        "tls_cert_path",
+                        lora_rpc_cfg.value(
+                            "tls_cert_path", std::string{}));
+                owner_client_cfg.tls_key_path =
+                    follow_cfg.value(
+                        "tls_key_path",
+                        lora_rpc_cfg.value(
+                            "tls_key_path", std::string{}));
+                owner_client_cfg.tls_ca_cert_path =
+                    follow_cfg.value(
+                        "tls_ca_cert_path",
+                        lora_rpc_cfg.value(
+                            "tls_ca_cert_path", std::string{}));
+                owner_client_cfg.tls_verify_server = true;
+                owner_client_cfg.local_node_id = local_node_id;
+                owner_client_cfg.expected_peer_node_id = owner_node_id;
+                owner_client_cfg.expected_peer_identity_property =
+                    "x509_subject_alternative_name";
+                owner_client_cfg.expected_peer_identity_value =
+                    owner_identity_value;
+                auto owner_client =
+                    std::make_shared<themis::sharding::ShardRPCClient>(
+                        owner_client_cfg);
+
+                themis::llm::lora::DomainFollower::Config follower_cfg;
+                follower_cfg.owner_shard_id = owner_shard_id;
+                follower_cfg.owner_node_id = owner_node_id;
+                follower_cfg.consumer_shard_id = local_shard_id;
+                follower_cfg.consumer_node_id = local_node_id;
+                follower_cfg.node_incarnation = node_incarnation;
+                follower_cfg.tenant_id = tenant_id;
+                follower_cfg.domain = domain;
+                follower_cfg.adapter_id = adapter_id;
+                follower_cfg.base_model_sha256 = base_sha;
+                follower_cfg.read_timeout_ms =
+                    follow_cfg.value("timeout_ms", 5000);
+                follower_cfg.proposal_timeout =
+                    std::chrono::milliseconds(
+                        follow_cfg.value(
+                            "proposal_timeout_ms", 5000));
+                follower_cfg.blob_retention_handler =
+                    [store = lora_adapter_blob_store,
+                     owner_node_id,
+                     owner_shard_id,
+                     timeout_ms = follow_cfg.value(
+                         "timeout_ms", 5000)](
+                        const std::string& shard_id,
+                        const nlohmann::json& manifest,
+                        const std::string& request_id,
+                        std::uint64_t owner_version,
+                        themis::sharding::ShardRPCClient& owner_client)
+                    -> bool {
+                        if (!manifest.contains("artifacts") ||
+                            !manifest["artifacts"].is_array()) {
+                            return false;
+                        }
+                        std::vector<std::string> digests;
+                        for (const auto& artifact :
+                             manifest["artifacts"]) {
+                            const auto digest =
+                                artifact.value(
+                                    "sha256", std::string{});
+                            const auto format =
+                                artifact.value(
+                                    "format", std::string{});
+                            const auto size =
+                                artifact.value("size", uint64_t{0});
+                            const auto chunk_size =
+                                artifact.value(
+                                    "chunk_size", uint64_t{0});
+                            const auto chunk_count =
+                                artifact.value(
+                                    "chunk_count", uint64_t{0});
+                            const auto merkle_root =
+                                artifact.value(
+                                    "chunk_merkle_root",
+                                    std::string{});
+                            const auto expected_chunks =
+                                size /
+                                    themis::llm::lora::
+                                        AdapterMerkle::kChunkBytes +
+                                (size %
+                                     themis::llm::lora::
+                                         AdapterMerkle::kChunkBytes != 0U
+                                     ? 1U
+                                     : 0U);
+                            if (digest.size() != 64U ||
+                                (format != "gguf" &&
+                                 format != "safetensors") ||
+                                size == 0 ||
+                                size >
+                                    4ULL * 1024ULL * 1024ULL *
+                                        1024ULL ||
+                                chunk_size !=
+                                    themis::llm::lora::
+                                        AdapterMerkle::kChunkBytes ||
+                                chunk_count != expected_chunks ||
+                                merkle_root.size() != 64U) {
+                                return false;
+                            }
+
+                            auto blob =
+                                store->inspectBlob(digest, format);
+                            if (!blob) {
+                                blob = store->putStream(
+                                    digest, format, size,
+                                    [&](const auto& sink) {
+                                        const auto stream =
+                                            owner_client
+                                                .fetchTensorFragmentToSink(
+                                                    owner_node_id,
+                                                    owner_shard_id,
+                                                    digest,
+                                                    size,
+                                                    timeout_ms,
+                                                    request_id,
+                                                    sink);
+                                        if (stream.sha256 != digest ||
+                                            stream.size_bytes != size) {
+                                            throw std::runtime_error(
+                                                "fetched adapter does not "
+                                                "match pinned manifest");
+                                        }
+                                    });
+                            }
+                            if (blob->sha256 != digest ||
+                                blob->size_bytes != size ||
+                                blob->chunk_count != chunk_count ||
+                                themis::llm::lora::AdapterMerkle::
+                                        toHex(blob->merkle_root) !=
+                                    merkle_root) {
+                                return false;
+                            }
+                            digests.push_back(digest);
+                        }
+                        std::sort(digests.begin(), digests.end());
+                        digests.erase(
+                            std::unique(
+                                digests.begin(), digests.end()),
+                            digests.end());
+                        if (digests.empty()) {
+                            return false;
+                        }
+                        (void)store->retainVersionReference({
+                                shard_id,
+                                manifest.value(
+                                    "adapter_id", std::string{}),
+                                owner_version,
+                                digests});
+                        return true;
+                    };
+                follower_cfg.runtime_activation_handler =
+                    [lora_orchestrator, store = lora_adapter_blob_store](
+                        const std::string&,
+                        const nlohmann::json& manifest,
+                        const std::string&,
+                        std::uint64_t owner_version) -> bool {
+                        const auto adapter_id =
+                            manifest.value(
+                                "adapter_id", std::string{});
+                        if (adapter_id.empty() ||
+                            !manifest.contains("artifacts") ||
+                            !manifest["artifacts"].is_array()) {
+                            return false;
+                        }
+                        for (const auto& artifact :
+                             manifest["artifacts"]) {
+                            if (artifact.value("role", "") !=
+                                    "serving" ||
+                                artifact.value("format", "") !=
+                                    "gguf") {
+                                continue;
+                            }
+                            const auto digest =
+                                artifact.value(
+                                    "sha256", std::string{});
+                            if (digest.size() != 64U) {
+                                return false;
+                            }
+                            std::string error;
+                            const auto verified_path =
+                                store->verifiedBlobPath(
+                                    digest, "gguf");
+                            if (!verified_path) {
+                                THEMIS_ERROR(
+                                    "LoRA consumer serving artifact {} "
+                                    "is no longer verified",
+                                    digest);
+                                return false;
+                            }
+                            if (!lora_orchestrator
+                                     ->registerReplicatedAdapter(
+                                         adapter_id,
+                                         owner_version,
+                                         manifest,
+                                         verified_path->string(),
+                                         error)) {
+                                THEMIS_ERROR(
+                                    "LoRA consumer activation failed "
+                                    "for {}: {}",
+                                    adapter_id, error);
+                                return false;
+                            }
+                            return true;
+                        }
+                        return false;
+                    };
+                follower_cfg.runtime_commit_handler =
+                    [lora_orchestrator, store = lora_adapter_blob_store](
+                        const std::string& shard_id,
+                        const nlohmann::json& manifest,
+                        const std::string& request_id,
+                        std::uint64_t) -> bool {
+                        const auto adapter_id =
+                            manifest.value(
+                                "adapter_id", std::string{});
+                        std::string error;
+                        std::vector<std::string> digests;
+                        for (const auto& artifact :
+                             manifest.value(
+                                 "artifacts",
+                                 nlohmann::json::array())) {
+                            const auto digest =
+                                artifact.value(
+                                    "sha256", std::string{});
+                            if (digest.size() == 64U) {
+                                digests.push_back(digest);
+                            }
+                        }
+                        std::sort(digests.begin(), digests.end());
+                        digests.erase(
+                            std::unique(
+                                digests.begin(), digests.end()),
+                            digests.end());
+                        if (digests.empty()) {
+                            return false;
+                        }
+                        (void)store->createPublicationGrant({
+                            shard_id,
+                            std::move(digests),
+                            request_id,
+                            0});
+                        if (!lora_orchestrator->admitReplicatedAdapter(
+                                adapter_id, error)) {
+                            THEMIS_ERROR(
+                                "LoRA consumer Raft admission failed for "
+                                "{}: {}",
+                                adapter_id, error);
+                            return false;
+                        }
+                        return true;
+                    };
+                follower_cfg.runtime_rollback_handler =
+                    [lora_orchestrator](
+                        const std::string&,
+                        const std::string& adapter_id) -> bool {
+                        std::string error;
+                        if (!lora_orchestrator
+                                 ->rollbackReplicatedAdapter(
+                                     adapter_id, error)) {
+                            THEMIS_ERROR(
+                                "LoRA consumer runtime rollback failed for "
+                                "{}: {}",
+                                adapter_id, error);
+                            return false;
+                        }
+                        return true;
+                    };
+
+                lora_domain_follower =
+                    std::make_unique<
+                        themis::llm::lora::DomainFollower>(
+                        std::move(follower_cfg),
+                        lora_raft_manager,
+                        lora_federation);
+                lora_domain_follower_thread =
+                    std::jthread(
+                        [follower = lora_domain_follower.get(),
+                         owner_client,
+                         interval =
+                             std::chrono::milliseconds(
+                                 follow_cfg.value(
+                                     "interval_ms", 5000U))](
+                            std::stop_token stop) {
+                            std::condition_variable_any condition;
+                            std::mutex mutex;
+                            std::string last_error;
+                            while (!stop.stop_requested()) {
+                                const auto result =
+                                    follower->reconcile(
+                                        *owner_client);
+                                if (!result.reconciled &&
+                                    result.error != last_error) {
+                                    last_error = result.error;
+                                    THEMIS_WARN(
+                                        "LoRA consumer reconciliation "
+                                        "failed: {}",
+                                        result.error);
+                                }
+                                if (result.reconciled) {
+                                    last_error.clear();
+                                }
+                                std::unique_lock lock(mutex);
+                                condition.wait_for(
+                                    lock, stop, interval,
+                                    [] { return false; });
+                            }
+                        });
+#else
+                THEMIS_CRITICAL(
+                    "LoRA consumer_follow requires LLM runtime support");
+                return 1;
+#endif
+            }
+
+            lora_manifest_rpc_server =
+                std::make_unique<themis::sharding::ShardRPCServer>(
+                    lora_server_cfg);
+#else
+            THEMIS_CRITICAL(
+                "LoRA manifest RPC requires a build with gRPC support");
+            return 1;
+#endif
+        }
+#else
+        if (lora_rpc_cfg.value("enabled", false)) {
+            THEMIS_CRITICAL(
+                "sharding.lora_manifest_rpc requires LLM runtime support");
+            return 1;
+        }
+#endif
+    }
     if (cfg && cfg->contains("sharding") &&
         (*cfg)["sharding"].contains("tensor_fragment_rpc")) {
         const auto& fragment_rpc_cfg = (*cfg)["sharding"]["tensor_fragment_rpc"];
@@ -2304,6 +4022,18 @@ int main(int argc, char* argv[]) {
 
 #ifdef THEMIS_ENABLE_GRPC
     // Keep the fragment endpoint unavailable until startup publication succeeds.
+#ifdef THEMIS_ENABLE_LLM
+    if (lora_manifest_rpc_server) {
+        if (!lora_manifest_rpc_server->start()) {
+            THEMIS_CRITICAL(
+                "LoRA manifest ShardRPC server failed to start; startup aborted");
+            return 1;
+        }
+        THEMIS_INFO(
+            "LoRA manifest ShardRPC server listening for shard {}",
+            local_shard_id);
+    }
+#endif
     if (tensor_fragment_rpc_server) {
         if (!tensor_fragment_rpc_server->start()) {
             THEMIS_CRITICAL("Tensor fragment ShardRPC server failed to start; startup aborted");
@@ -3250,7 +4980,7 @@ int main(int argc, char* argv[]) {
                 g_server ? g_server->getPolicyEngine() : nullptr,
                 g_server ? g_server->getEntityTenantId() : std::string{});
 #else
-                nullptr, nullptr, {});
+                nullptr, nullptr, std::string{});
 #endif
 #ifdef THEMIS_HAS_PROMETHEUS
         if (g_themisdb_grpc_service && g_config_prom_registry) {
@@ -4111,6 +5841,22 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("Shutdown signal received, initiating graceful shutdown...");
 
 #ifdef THEMIS_ENABLE_GRPC
+#ifdef THEMIS_ENABLE_LLM
+        if (lora_domain_follower_thread.joinable()) {
+            lora_domain_follower_thread.request_stop();
+            lora_domain_follower_thread.join();
+        }
+        lora_domain_follower.reset();
+        if (lora_manifest_rpc_server) {
+            THEMIS_INFO("Stopping LoRA manifest ShardRPC server...");
+            lora_manifest_rpc_server->stop();
+            lora_manifest_rpc_server.reset();
+        }
+        if (lora_raft_manager) {
+            lora_raft_manager->stopShard(local_shard_id);
+            lora_raft_manager.reset();
+        }
+#endif
         if (tensor_projection_refresh_thread.joinable()) {
             THEMIS_INFO("Stopping tensor projection refresh worker...");
             tensor_projection_refresh_thread.request_stop();
@@ -4231,7 +5977,6 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("=================================================");
         THEMIS_INFO("Shutdown complete. All data saved.");
         THEMIS_INFO("=================================================");
-        
     } catch (const std::exception& e) {
         THEMIS_ERROR("Fatal error: {}", e.what());
         return 1;

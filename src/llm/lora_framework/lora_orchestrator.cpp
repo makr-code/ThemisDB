@@ -10,6 +10,7 @@
 
 
 #include "llm/lora_framework/lora_orchestrator.h"
+#include "llm/lora_framework/adapter_blob_store.h"
 #include "llm/lora_framework/lora_safetensors_package.h"
 #include "llm/lora_framework/adapter_artifact_preparation.h"
 #include "llm/lora_framework/lora_dataset_loader.h"
@@ -413,6 +414,8 @@ public:
     mutable std::shared_mutex state_mutex;
     std::condition_variable_any job_cv;  ///< Signalled on every job state change (with state_mutex).
     std::unordered_map<std::string, AdapterInfo> adapters;
+    std::unordered_map<std::string, AdapterInfo> pending_previous_adapters;
+    std::unordered_set<std::string> pending_new_adapters;
     std::unordered_map<std::string, std::vector<std::string>> versions;
     std::unordered_map<std::string, int> version_counter;
     std::unordered_map<std::string, JobInfo> jobs;
@@ -423,8 +426,11 @@ public:
     // Training / dynamic loading integration (guarded by state_mutex)
     std::shared_ptr<ILoRATrainingBackend> backend;
     AdapterRegistrar registrar;
+    AdapterOwnerPublisher owner_publisher;
+    AdapterOwnerActivator owner_activator;
     AdapterConverter converter;
     std::shared_ptr<MultiLoRAManager> lora_manager;
+    std::shared_ptr<AdapterBlobStore> adapter_blob_store;
 
     // Training-data snapshot provenance & signing (guarded by state_mutex)
     std::shared_ptr<TrainingSnapshotReader> snapshot_reader;
@@ -450,22 +456,26 @@ public:
     bool stopping = false;
 
     /// Invoke event callbacks without holding any lock.
-    void fire(EventType type, const std::string& adapter_id, const json& payload) {
-        std::vector<EventCallback> cbs;
-        {
-            std::shared_lock<std::shared_mutex> lock(state_mutex);
-            cbs = callbacks;
-        }
-        for (const auto& cb : cbs) {
-            try {
-                if (cb) {
-                    cb(type, adapter_id, payload);
-                }
-            } catch (const std::exception& e) {
-                spdlog::warn("LoRAOrchestrator: event callback threw: {}", e.what());
-            } catch (...) {
-                spdlog::warn("LoRAOrchestrator: event callback threw a non-standard exception");
+    void fire(EventType type, const std::string& adapter_id, const json& payload) noexcept {
+        try {
+            std::vector<EventCallback> cbs;
+            {
+                std::shared_lock<std::shared_mutex> lock(state_mutex);
+                cbs = callbacks;
             }
+            for (const auto& cb : cbs) {
+                if (cb) {
+                    try {
+                        cb(type, adapter_id, payload);
+                    } catch (const std::exception& e) {
+                        spdlog::warn("LoRAOrchestrator: event callback threw: {}", e.what());
+                    } catch (...) {
+                        spdlog::warn("LoRAOrchestrator: event callback threw a non-standard exception");
+                    }
+                }
+            }
+        } catch (...) {
+            spdlog::warn("LoRAOrchestrator: event dispatch allocation failed");
         }
     }
 
@@ -627,6 +637,9 @@ public:
         } catch (const std::exception& e) {
             error = std::string("adapter registrar threw: ") + e.what();
             return false;
+        } catch (...) {
+            error = "adapter registrar threw a non-standard exception";
+            return false;
         }
     }
 
@@ -706,7 +719,19 @@ void LoRAOrchestrator::Impl::workerLoop() {
             item = std::move(queue.front());
             queue.pop_front();
         }
-        runJob(item);
+        try {
+            runJob(item);
+        } catch (const std::exception& error) {
+            finishJob(
+                item.job_id, JobStatus::Failed,
+                std::string("training worker exception: ") + error.what(),
+                {});
+        } catch (...) {
+            finishJob(
+                item.job_id, JobStatus::Failed,
+                "training worker threw a non-standard exception",
+                {});
+        }
     }
 }
 
@@ -922,9 +947,25 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
         if (gguf_sha.empty() || safetensors_sha.empty()) {
             throw std::runtime_error("cannot derive whole-file CAS digests");
         }
-        AdapterBlobStore cas_store(item.defaults.cas_root);
+        std::shared_ptr<AdapterBlobStore> cas_store;
+        {
+            std::unique_lock<std::shared_mutex> lock(state_mutex);
+            if (std::filesystem::weakly_canonical(
+                    item.defaults.cas_root) !=
+                std::filesystem::weakly_canonical(
+                    config.training.cas_root)) {
+                throw std::runtime_error(
+                    "training job CAS root differs from the orchestrator store");
+            }
+            if (!adapter_blob_store) {
+                adapter_blob_store =
+                    std::make_shared<AdapterBlobStore>(
+                        config.training.cas_root);
+            }
+            cas_store = adapter_blob_store;
+        }
         const json cas_artifacts = prepareAdapterArtifacts(
-            cas_store,
+            *cas_store,
             AdapterArtifactInput{art.gguf, gguf_sha},
             AdapterArtifactInput{art.safetensors, safetensors_sha});
         art.adapter_meta["artifact"]["cas_artifacts"] = cas_artifacts;
@@ -946,10 +987,120 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
         fail_job(std::string("adapter CAS preparation failed: ") + error.what());
         return;
     }
-    lease_guard.keep = true;
 
+    AdapterOwnerPublisher owner_publisher_snapshot;
+    AdapterOwnerActivator owner_activator_snapshot;
+    {
+        std::shared_lock<std::shared_mutex> lock(state_mutex);
+        owner_publisher_snapshot = owner_publisher;
+        owner_activator_snapshot = owner_activator;
+    }
+    std::string publication_request_id;
+    if (owner_publisher_snapshot) {
+        if (!owner_activator_snapshot) {
+            fail_job("adapter owner activation callback is not configured");
+            return;
+        }
+    }
     std::string reg_error;
+    if (owner_publisher_snapshot) {
+        art.adapter_meta["themis.raft.activation_pending"] = true;
+    }
     const bool registered = registerArtifact(adapter_id, art, reg_error);
+    if (owner_publisher_snapshot && !registered) {
+        fail_job("adapter owner publication runtime registration failed: " +
+                 reg_error);
+        return;
+    }
+    if (owner_publisher_snapshot) {
+        {
+            std::shared_lock<std::shared_mutex> lock(state_mutex);
+            if (!lora_manager ||
+                !lora_manager->isLoRAStaged(adapter_id)) {
+                fail_job(
+                    "adapter owner activation requires a staged runtime adapter");
+                return;
+            }
+        }
+        try {
+            std::string publish_error;
+            if (owner_publisher_snapshot(
+                    adapter_id, item.version, art.adapter_meta,
+                    publication_request_id, publish_error)) {
+                // Continue with activation below.
+            } else {
+                throw std::runtime_error(
+                    publish_error.empty()
+                        ? "adapter owner Raft publication failed"
+                        : publish_error);
+            }
+        } catch (...) {
+            std::shared_ptr<MultiLoRAManager> manager;
+            {
+                std::shared_lock<std::shared_mutex> lock(state_mutex);
+                manager = lora_manager;
+            }
+            if (manager) {
+                (void)manager->discardStagedLoRA(adapter_id);
+            }
+            std::error_code ec;
+            fs::remove_all(art.version_dir, ec);
+            try {
+                throw;
+            } catch (const std::exception& error) {
+                fail_job(error.what());
+            } catch (...) {
+                fail_job(
+                    "adapter owner Raft publication threw a "
+                    "non-standard exception");
+            }
+            return;
+        }
+        try {
+            std::string activation_error;
+            if (!owner_activator_snapshot(
+                    adapter_id, item.version, art.adapter_meta,
+                    publication_request_id, activation_error)) {
+                throw std::runtime_error(
+                    activation_error.empty()
+                        ? "adapter owner activation failed"
+                        : activation_error);
+            }
+        } catch (...) {
+            std::shared_ptr<MultiLoRAManager> manager;
+            {
+                std::shared_lock<std::shared_mutex> lock(state_mutex);
+                manager = lora_manager;
+            }
+            if (manager) {
+                (void)manager->discardStagedLoRA(adapter_id);
+            }
+            try {
+                throw;
+            } catch (const std::exception& error) {
+                fail_job(error.what());
+            } catch (...) {
+                fail_job(
+                    "adapter owner activation threw a "
+                    "non-standard exception");
+            }
+            return;
+        }
+        std::shared_ptr<MultiLoRAManager> manager;
+        {
+            std::shared_lock<std::shared_mutex> lock(state_mutex);
+            manager = lora_manager;
+        }
+        if (!manager || !manager->admitLoRA(adapter_id)) {
+            if (manager) {
+                (void)manager->discardStagedLoRA(adapter_id);
+            }
+            fail_job("adapter reached Raft ACTIVE but runtime admission failed");
+            return;
+        }
+        art.adapter_meta["themis.raft.activation_pending"] = false;
+    }
+    lease_guard.keep = true;
     if (!registered) {
         spdlog::warn("LoRAOrchestrator: adapter '{}' {} published but not registered: {}",
                      adapter_id, item.version, reg_error);
@@ -1060,6 +1211,10 @@ std::string LoRAOrchestrator::Impl::finalizeProvenance(WorkItem& item, const Ver
     } catch (const std::exception& e) {
         conv_result = TrainingJobResult{};
         conv_result.error = std::string("converter threw: ") + e.what();
+    } catch (...) {
+        conv_result = TrainingJobResult{};
+        conv_result.error =
+            "converter threw a non-standard exception";
     }
     if (conv_result.success && !conv_result.gguf_adapter_path.empty() &&
         fs::path(conv_result.gguf_adapter_path) != art.gguf) {
@@ -1214,9 +1369,244 @@ void LoRAOrchestrator::setTrainingBackend(std::shared_ptr<ILoRATrainingBackend> 
     impl_->backend = std::move(backend);
 }
 
+void LoRAOrchestrator::setAdapterBlobStore(
+    std::shared_ptr<AdapterBlobStore> store) {
+    std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+    impl_->adapter_blob_store = std::move(store);
+}
+
 void LoRAOrchestrator::setAdapterRegistrar(AdapterRegistrar registrar) {
     std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
     impl_->registrar = std::move(registrar);
+}
+
+void LoRAOrchestrator::setAdapterOwnerPublisher(
+    AdapterOwnerPublisher publisher) {
+    std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+    impl_->owner_publisher = std::move(publisher);
+}
+
+void LoRAOrchestrator::setAdapterOwnerActivator(
+    AdapterOwnerActivator activator) {
+    std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+    impl_->owner_activator = std::move(activator);
+}
+
+bool LoRAOrchestrator::registerReplicatedAdapter(
+    const std::string& adapter_id,
+    uint64_t version,
+    const json& manifest,
+    const std::string& gguf_path,
+    std::string& error) {
+    error.clear();
+    if (!isValidAdapterId(adapter_id) ||
+        version == 0 ||
+        !manifest.is_object() ||
+        manifest.value("adapter_id", "") != adapter_id) {
+        throw std::invalid_argument(
+            "replicated adapter identity or manifest is invalid");
+    }
+    if (!manifest.contains("base_model") ||
+        !manifest["base_model"].is_object() ||
+        !manifest.contains("artifacts") ||
+        !manifest["artifacts"].is_array()) {
+        throw std::invalid_argument(
+            "replicated adapter manifest lacks base-model or artifact metadata");
+    }
+
+    const auto& base_model = manifest["base_model"];
+    const auto base_name = base_model.value("name", std::string{});
+    const auto base_gguf_sha =
+        base_model.value("gguf_sha256", std::string{});
+    if (base_name.empty() || base_gguf_sha.size() != 64) {
+        throw std::invalid_argument(
+            "replicated adapter base-model identity is invalid");
+    }
+    if (!impl_->config.training.base_model_gguf_sha256.empty() &&
+        impl_->config.training.base_model_gguf_sha256 != base_gguf_sha) {
+        error = "replicated adapter base-model SHA-256 mismatch";
+        return false;
+    }
+
+    const json* serving_artifact = nullptr;
+    for (const auto& artifact : manifest["artifacts"]) {
+        if (artifact.is_object() &&
+            artifact.value("role", "") == "serving" &&
+            artifact.value("format", "") == "gguf") {
+            serving_artifact = &artifact;
+            break;
+        }
+    }
+    if (!serving_artifact) {
+        throw std::invalid_argument(
+            "replicated adapter manifest lacks a serving GGUF artifact");
+    }
+    const auto serving_sha =
+        serving_artifact->value("sha256", std::string{});
+    if (serving_sha.size() != 64) {
+        throw std::invalid_argument(
+            "replicated serving GGUF digest is invalid");
+    }
+
+    std::error_code filesystem_error;
+    if (gguf_path.empty() ||
+        !std::filesystem::is_regular_file(gguf_path, filesystem_error) ||
+        filesystem_error) {
+        error = "replicated serving GGUF is missing";
+        return false;
+    }
+    if (SafetensorsPackageValidator::sha256OfFile(gguf_path) != serving_sha) {
+        error = "replicated serving GGUF SHA-256 mismatch";
+        return false;
+    }
+
+    AdapterRegistrar registrar;
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
+        registrar = impl_->registrar;
+    }
+    if (!registrar) {
+        error = "no adapter registrar configured";
+        return false;
+    }
+
+    const auto version_name = "v" + std::to_string(version);
+    json custom_metadata = {
+        {"themis.adapter.id", adapter_id},
+        {"themis.adapter.version", version_name},
+        {"themis.adapter.method",
+         manifest.value("method", std::string{"adalora"})},
+        {"themis.base_model.name", base_name},
+        {"themis.base_model.sha256", base_gguf_sha},
+        {"themis.raft.activation_pending", true},
+        {"themis.base_model.gguf",
+         impl_->config.training.base_model_gguf},
+        {"artifact", {
+            {"version_dir",
+             std::filesystem::path(gguf_path).parent_path().string()},
+            {"gguf_path", gguf_path},
+            {"gguf_sha256", serving_sha},
+            {"gguf_bytes",
+             serving_artifact->value("size", uint64_t{0})},
+        }},
+        {"themis.replicated", {
+            {"tenant_id", manifest.value("tenant_id", std::string{})},
+            {"domain", manifest.value("domain", json::object())},
+            {"owner_shard", manifest.value("shard_id", std::string{})},
+            {"owner_version", version},
+        }},
+    };
+    try {
+        if (!registrar(adapter_id, gguf_path, custom_metadata, error)) {
+            return false;
+        }
+    } catch (const std::exception& exception) {
+        error = "replicated adapter registrar threw: " +
+            std::string(exception.what());
+        return false;
+    } catch (...) {
+        error =
+            "replicated adapter registrar threw a non-standard exception";
+        return false;
+    }
+
+    const auto now = Clock::now();
+    AdapterMetadata metadata;
+    metadata.adapter_id = adapter_id;
+    metadata.version = version_name;
+    metadata.base_model = base_name;
+    metadata.description = "Raft-replicated AdaLoRA adapter";
+    metadata.created_at = now;
+    metadata.updated_at = now;
+    metadata.custom_metadata = custom_metadata;
+    metadata.checksum = serving_sha;
+
+    AdapterInfo info;
+    info.adapter_id = adapter_id;
+    info.version = version_name;
+    info.base_model = base_name;
+    info.description = metadata.description;
+    info.is_loaded = false;
+    info.metadata = metadata;
+
+    {
+        std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+        const auto existing = impl_->adapters.find(adapter_id);
+        if (!impl_->pending_new_adapters.contains(adapter_id) &&
+            existing != impl_->adapters.end()) {
+            impl_->pending_previous_adapters[adapter_id] = existing->second;
+        }
+        impl_->pending_new_adapters.insert(adapter_id);
+        impl_->adapters[adapter_id] = info;
+    }
+
+    return true;
+}
+
+bool LoRAOrchestrator::admitReplicatedAdapter(
+    const std::string& adapter_id,
+    std::string& error) {
+    json event_payload{{"replicated", true}, {"raft_active", true}};
+    {
+        std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+        const auto it = impl_->adapters.find(adapter_id);
+        if (it == impl_->adapters.end()) {
+            error = "replicated adapter registry entry is missing";
+            return false;
+        }
+        auto& versions = impl_->versions[adapter_id];
+        const auto version = it->second.metadata.version;
+        const auto version_exists =
+            std::find(versions.begin(), versions.end(), version) !=
+            versions.end();
+        if (!version_exists) {
+            versions.reserve(versions.size() + 1U);
+            versions.push_back(version);
+        }
+        it->second.is_loaded = true;
+        it->second.metadata.custom_metadata[
+            "themis.raft.activation_pending"] = false;
+        if (!impl_->pending_new_adapters.contains(adapter_id) ||
+            !impl_->lora_manager ||
+            !impl_->lora_manager->admitLoRA(adapter_id)) {
+            if (!version_exists && !versions.empty()) {
+                versions.pop_back();
+            }
+            it->second.is_loaded = false;
+            it->second.metadata.custom_metadata[
+                "themis.raft.activation_pending"] = true;
+            error = "replicated adapter is not loaded for Raft admission";
+            return false;
+        }
+        impl_->pending_previous_adapters.erase(adapter_id);
+        impl_->pending_new_adapters.erase(adapter_id);
+    }
+    impl_->fire(EventType::AdapterLoaded, adapter_id, event_payload);
+    error.clear();
+    return true;
+}
+
+bool LoRAOrchestrator::rollbackReplicatedAdapter(
+    const std::string& adapter_id,
+    std::string& error) {
+    std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+    if (!impl_->lora_manager ||
+        (!impl_->lora_manager->discardStagedLoRA(adapter_id) &&
+         !impl_->lora_manager->getLoRAInfo(adapter_id).has_value())) {
+        error = "replicated staged runtime adapter is unavailable";
+        return false;
+    }
+    const auto previous =
+        impl_->pending_previous_adapters.find(adapter_id);
+    if (previous != impl_->pending_previous_adapters.end()) {
+        impl_->adapters[adapter_id] = previous->second;
+        impl_->pending_previous_adapters.erase(previous);
+    } else {
+        impl_->adapters.erase(adapter_id);
+    }
+    impl_->pending_new_adapters.erase(adapter_id);
+    error.clear();
+    return true;
 }
 
 void LoRAOrchestrator::setMultiLoRAManager(std::shared_ptr<MultiLoRAManager> manager) {
@@ -1238,14 +1628,28 @@ void LoRAOrchestrator::setMultiLoRAManager(std::shared_ptr<MultiLoRAManager> man
             error = "MultiLoRAManager no longer available";
             return false;
         }
-        // Replace a previously loaded version: loadLoRA() treats an existing id as a cache hit.
-        if (mgr->getLoRAInfo(adapter_id) && !mgr->unloadLoRA(adapter_id, /*force=*/true)) {
-            error = "MultiLoRAManager could not unload the previous adapter version " + adapter_id;
-            return false;
-        }
         const std::string base = adapter_metadata.value("themis.base_model.gguf", configured_base);
-        if (!mgr->loadLoRA(adapter_id, gguf_path, base)) {
-            error = "MultiLoRAManager::loadLoRA failed for " + gguf_path;
+        const bool staged =
+            adapter_metadata.value("themis.raft.activation_pending", false);
+        if (const auto current = mgr->getLoRAInfo(adapter_id)) {
+            if (current->path == gguf_path && current->base_model == base) {
+                return true;
+            }
+            if (!staged &&
+                !mgr->unloadLoRA(adapter_id, /*force=*/true)) {
+                error =
+                    "MultiLoRAManager could not unload the previous adapter version " +
+                    adapter_id;
+                return false;
+            }
+        }
+        const bool loaded = staged
+            ? mgr->loadLoRAStaged(adapter_id, gguf_path, base)
+            : mgr->loadLoRA(adapter_id, gguf_path, base);
+        if (!loaded) {
+            error = staged
+                ? "MultiLoRAManager::loadLoRAStaged failed for " + gguf_path
+                : "MultiLoRAManager::loadLoRA failed for " + gguf_path;
             return false;
         }
         return true;
@@ -1516,6 +1920,10 @@ LoRAOrchestrator::ImportResult LoRAOrchestrator::importAdapterPackage(
     } catch (const std::exception& e) {
         conv_result = TrainingJobResult{};
         conv_result.error = std::string("converter threw: ") + e.what();
+    } catch (...) {
+        conv_result = TrainingJobResult{};
+        conv_result.error =
+            "converter threw a non-standard exception";
     }
     std::error_code ec;
     if (conv_result.success && !conv_result.gguf_adapter_path.empty() &&
@@ -1898,6 +2306,10 @@ std::string LoRAOrchestrator::loadAdapter(const std::string& adapter_id, bool as
                                        info.metadata.custom_metadata, error);
             } catch (const std::exception& e) {
                 error = std::string("adapter registrar threw: ") + e.what();
+                registered = false;
+            } catch (...) {
+                error =
+                    "adapter registrar threw a non-standard exception";
                 registered = false;
             }
         }
