@@ -1241,6 +1241,55 @@ int main(int argc, char* argv[]) {
             }
         }
 
+#if !THEMIS_ENABLE_LLM
+        // Match the Agent Skills bootstrap's disabled/default and failure-policy
+        // semantics even when the host implementation is not compiled.
+        if (cfg) {
+            std::string skills_error;
+            bool optional = false;
+            if (!cfg->is_object()) {
+                skills_error = "top-level configuration must be an object";
+            } else if (const auto llm = cfg->find("llm");
+                       llm != cfg->end() && !llm->is_null()) {
+                if (!llm->is_object()) {
+                    skills_error = "llm must be an object";
+                } else if (const auto skills = llm->find("agent_skills");
+                           skills != llm->end() && !skills->is_null()) {
+                    if (!skills->is_object()) {
+                        skills_error = "llm.agent_skills must be an object";
+                    } else if (const auto enabled = skills->find("enabled");
+                               enabled != skills->end()) {
+                        if (!enabled->is_boolean()) {
+                            skills_error = "llm.agent_skills.enabled must be a boolean";
+                        } else if (enabled->get<bool>()) {
+                            const auto policy = skills->find("startup_failure_policy");
+                            if (policy != skills->end() &&
+                                (!policy->is_string() ||
+                                 (*policy != "required" && *policy != "optional"))) {
+                                skills_error =
+                                    "llm.agent_skills.startup_failure_policy must be 'required' or 'optional'";
+                            } else {
+                                optional =
+                                    policy != skills->end() && *policy == "optional";
+                                skills_error = "Agent Skills host unavailable: THEMIS_ENABLE_LLM=OFF";
+                            }
+                        }
+                    }
+                }
+            }
+            if (!skills_error.empty()) {
+                if (!optional) {
+                    THEMIS_CRITICAL(
+                        "Required Agent Skills host activation failed before listener readiness: {}",
+                        skills_error);
+                    return 1;
+                }
+                THEMIS_WARN(
+                    "Optional Agent Skills process host is unavailable: {}", skills_error);
+            }
+        }
+#endif
+
         if (cfg && cfg->contains("vector_index") &&
             (*cfg)["vector_index"].is_object() &&
             (*cfg)["vector_index"].contains("scoped_collections")) {

@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-13"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
+AI_Contributor: "GitHub Copilot; OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
@@ -22,7 +22,7 @@ standalone target and focused tests do not establish deployment or release
 qualification.
 
 Source level: **level1**, SOT: **module-behavior / build-test**;
-documentation milestone: **DOC-WEEKLY-2026-49**. Canonical call/data evidence is
+documentation milestone: **DOC-WEEKLY-2026-W51**. Canonical call/data evidence is
 indexed in the [architecture](ARCHITECTURE.md#three-call-and-data-flows).
 
 On 2026-12-01, the standalone Windows/MSVC registry target passed 16 cases;
@@ -416,9 +416,12 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   supplies selected instructions as untrusted guidance, and exposes only the
   three read-only selection-bound tools with a 512-token maximum. Tool JSON
   cannot supply caller identity or replace the selected package identity.
-  The modular LLM source inventory now includes `domain_follower.cpp`, fixing
-  the missing `DomainFollower` link definitions. The Windows Debug
-  `themis_server` target built successfully on 2026-12-12.
+  The modular LLM inventory previously included `domain_follower.cpp` to
+  address missing `DomainFollower` link definitions. Review fix `3760d019`
+  removed that incomplete integration and deleted the file; the current
+  [modular inventory](../../cmake/ModularBuild.cmake) no longer includes it.
+  The Windows Debug `themis_server` target built successfully on 2026-12-12,
+  before the rollback; it does not validate the current LoRA RPC startup path.
   `test_route_authorization_ingress_server_FocusedTests` passed 1/1 and
   exercises the actual loopback TCP listener for metadata-only listing,
   missing authentication, missing exact policy grant, tenant mismatch, stale

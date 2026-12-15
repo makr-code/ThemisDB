@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -142,7 +142,7 @@ Canonical_References:
   - "../../src/server/excerpt_entity_repository.cpp"
   - "../../include/server/tenant_entity_operation_service.h"
   - "../../docs/architecture/EXCERPT_DATA_CONTRACTS.md"
-Related_Milestone: "DOC-WEEKLY-2026-W49"
+Related_Milestone: "DOC-WEEKLY-2026-W51"
 ---
 
 Exact model backend not verifiable from final document text alone.
@@ -253,6 +253,8 @@ recovery guarantees remain outside this adapter. See the
 [Excerpt data contract](../../docs/architecture/EXCERPT_DATA_CONTRACTS.md#proposed-entity-repository-contract)
 and [module architecture](../excerpt/ARCHITECTURE.md).
 
+<!-- Historical description retained for audit; the handler claim is incorrect
+for this checkout.
 The dedicated `ExcerptEntityApiHandler` provides the in-process
 create/read/replace/resolve operations. It requires bearer identity, exact
 tenant binding and the existing live credential/policy/tenant fences. It does not use
@@ -260,6 +262,16 @@ generic `/entities` CRUD or infer source rights, evidence authorization,
 publication or legacy Wiki migration. Restoring network ingress requires a
 bounded transport disclosure fence and revocation, cancellation and shutdown
 evidence; no unsafe enable switch is provided.
+-->
+
+No dedicated `ExcerptEntityApiHandler` is implemented in this checkout.
+The internal [`TrustedExcerptEntityRepository`](excerpt_entity_repository.h)
+provides in-process create/read/replace/resolve operations for trusted callers,
+not a bearer-authenticated transport handler. The
+[`HttpServer` route dispatch](http_server.cpp) returns `503` for these routes.
+Restoring network ingress requires a bounded transport disclosure fence and
+revocation, cancellation and shutdown evidence; no unsafe enable switch is
+provided.
 
 The default MCP tool set also contains none of the Group 4 operations:
 `health_check`, `metrics_snapshot`, `shard_status`, `compaction_trigger` or

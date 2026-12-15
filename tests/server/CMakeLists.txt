@@ -591,6 +591,24 @@ if(TARGET themis_server AND THEMIS_ENABLE_LLM AND Python3_Interpreter_FOUND)
     )
 endif()
 
+# These cases require a real HTTP listener to distinguish successful startup
+# from early rejection; no-HTTP server builds must not run this process test.
+if(TARGET themis_server AND NOT THEMIS_ENABLE_LLM AND
+   THEMIS_ENABLE_HTTP_SERVER AND Python3_Interpreter_FOUND)
+    add_test(
+        NAME agent_skills_server_process_no_llm
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_agent_skills_server_process.py"
+            --binary "$<TARGET_FILE:themis_server>"
+            --llm-disabled-only
+    )
+    set_tests_properties(agent_skills_server_process_no_llm PROPERTIES
+        LABELS "module:server;server;agent-skills;integration"
+        WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+        TIMEOUT 1200
+    )
+endif()
+
 if(WIN32 AND TARGET module_server_test_mcp_graph_query_focused)
     if(Python3_Interpreter_FOUND)
         foreach(_case normal partial concurrent overflow)
