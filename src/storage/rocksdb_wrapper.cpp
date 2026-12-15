@@ -824,6 +824,16 @@ bool RocksDBWrapper::open() {
         return false;
     }
 
+    {
+        std::lock_guard<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
+        std::lock_guard<std::mutex> scoped_lock(scoped_vector_write_mutex_);
+        if (!active_scoped_vector_leases_.empty()) {
+            THEMIS_ERROR("RocksDBWrapper::open: scoped vector managers are still active");
+            return false;
+        }
+        closing_.store(true, std::memory_order_release);
+    }
+
     // If already open, close cleanly to avoid stale handles before reopen
     if (db_) {
         close();
@@ -1026,7 +1036,12 @@ void RocksDBWrapper::close() {
         // refuse to start new operations.  This eliminates the TOCTOU window where a
         // new guard could start after the lock was released but before db_.reset().
         {
-            std::lock_guard<std::mutex> lock(db_lifecycle_mutex_);
+            std::lock_guard<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
+            std::lock_guard<std::mutex> scoped_lock(scoped_vector_write_mutex_);
+            if (!active_scoped_vector_leases_.empty()) {
+                THEMIS_ERROR("RocksDBWrapper::close: scoped vector managers are still active");
+                return;
+            }
             closing_.store(true, std::memory_order_release);
         }
         
@@ -1955,7 +1970,11 @@ RocksDBWrapper::acquireScopedVectorWriteGuard(
         return nullptr;
     }
 
+    std::lock_guard<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
     std::lock_guard<std::mutex> lock(scoped_vector_write_mutex_);
+    if (!db_ || closing_.load(std::memory_order_acquire)) {
+        return nullptr;
+    }
     if (active_scoped_vector_leases_.contains(manifest_key)) {
         return nullptr;
     }

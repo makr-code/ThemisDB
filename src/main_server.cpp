@@ -1506,11 +1506,6 @@ int main(int argc, char* argv[]) {
                 throw std::invalid_argument(
                     "vector_index.scoped_collections must be an array");
             }
-            if (!scoped_collections.empty()) {
-                throw std::runtime_error(
-                    "vector_index.scoped_collections is unsupported because "
-                    "the scoped-vector gRPC host integration is unavailable");
-            }
         }
 
         themis::server::ServerListenCliOverrides listen_cli{};

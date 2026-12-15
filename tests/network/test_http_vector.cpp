@@ -289,7 +289,7 @@ TEST_F(HttpVectorApiTest, VectorBatchInsertFailsClosedWithoutScopedWriter) {
     ASSERT_TRUE(resp.contains("error"));
     EXPECT_TRUE(resp["error"].get<bool>());
     EXPECT_FALSE(
-        storage_->get("test_docs:sec1").value().has_value());
+        storage_->get("test_docs:sec1").has_value());
 }
 
 TEST_F(HttpVectorApiTest, VectorIndexConfigGet_ReturnsCurrentConfig) {
@@ -587,11 +587,9 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_RejectsUnverifiableIdentityBeforeAny
                       "Field 'model_id' cannot be verified by the vector index");
             EXPECT_FALSE(storage_->get(
                 themis::KeySchema::makeVectorKey("test_docs", "identity-first"))
-                             .value()
                              .has_value());
             EXPECT_FALSE(storage_->get(
                 themis::KeySchema::makeVectorKey("test_docs", "identity-second"))
-                             .value()
                              .has_value());
             const auto search = httpPostResponse("/vector/search", {{"vector", {1.0, 0.0, 0.0}}, {"k", 10}});
             ASSERT_EQ(search.result(), http::status::ok) << search.body();
@@ -616,7 +614,6 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_IdentityPreflightPrecedesAutoInit) {
     EXPECT_LE(uninitialized->getDimension(), 0);
     EXPECT_FALSE(storage_->get(
         themis::KeySchema::makeVectorKey("vectors", "first"))
-                     .value()
                      .has_value());
 }
 

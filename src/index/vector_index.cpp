@@ -5694,7 +5694,7 @@ std::vector<std::string> VectorIndexManager::listPrimaryKeys() const {
 	const auto prefix = scoped_namespace_
 		? makeScopedVectorPrefix(*scoped_namespace_, objectName_)
 		: KeySchema::makeVectorKey(objectName_, "");
-	const auto scan = db_.scanPrefix(prefix, [&](std::string_view key,
+	const auto scan = db_.scanPrefixChecked(prefix, [&](std::string_view key,
 	                                                    std::string_view) {
 		std::string pk;
 		if (scoped_namespace_) {
@@ -5710,7 +5710,7 @@ std::vector<std::string> VectorIndexManager::listPrimaryKeys() const {
 		return true;
 	});
 	if (!scan) {
-		keys.clear();
+		return {};
 	}
 	return keys;
 }

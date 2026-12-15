@@ -339,7 +339,6 @@ TEST_F(VectorWriteValidation, RotatedWritesRejectCustomFieldBeforeRotationOrMuta
     EXPECT_NE(relational.message.find("embedding"), std::string::npos);
     EXPECT_FALSE(db->get(
         themis::KeySchema::makeVectorKey("rotations", "rotated"))
-                     .value()
                      .has_value());
 }
 
@@ -560,7 +559,7 @@ TEST_F(VectorWriteValidation, ScopedNamespacesAreLengthPrefixedAndIsolated) {
 #endif
 
     std::vector<std::string> physical_keys;
-    ASSERT_TRUE(db->scanPrefix("v2:vec:", [&](std::string_view key, std::string_view) {
+    ASSERT_TRUE(db->scanPrefixChecked("v2:vec:", [&](std::string_view key, std::string_view) {
         physical_keys.emplace_back(key);
         return true;
     }));
@@ -618,12 +617,12 @@ TEST_F(VectorWriteValidation, ScopedWriterLeaseFencesRawAndPreviouslyStagedWrite
 
         std::string vector_key;
         std::string manifest_key;
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec:", [&](std::string_view key, std::string_view) {
                 if (key.ends_with("owned")) vector_key.assign(key);
                 return true;
             }));
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 if (!key.ends_with(":generation")) manifest_key.assign(key);
                 return true;
@@ -660,15 +659,15 @@ TEST_F(VectorWriteValidation, ScopedWriterLeaseFencesRawAndPreviouslyStagedWrite
             "batch", {1, 0, 0}, scope.tenant_id, scope.collection)}).ok);
         ASSERT_TRUE(scoped.removeBatch({"batch"}).ok);
         ASSERT_TRUE(scoped.removeByPk("owned").ok);
-        EXPECT_FALSE(db->get(vector_key).value().has_value());
-        EXPECT_FALSE(db->get(staged_key).value().has_value());
+        EXPECT_FALSE(db->get(vector_key).has_value());
+        EXPECT_FALSE(db->get(staged_key).has_value());
 
         EXPECT_FALSE(staged_batch->commit());
         EXPECT_FALSE(staged_indexed_batch->commit());
         EXPECT_FALSE(staged_transaction->commit());
     }
 
-    EXPECT_FALSE(db->get(staged_key).value().has_value());
+    EXPECT_FALSE(db->get(staged_key).has_value());
 }
 
 #if __has_include(<rocksdb/utilities/backup_engine.h>)
@@ -689,7 +688,7 @@ TEST_F(VectorWriteValidation,
                         scope.tenant_id, scope.collection),
             ownedEntity("before-b", {0, 1, 0},
                         scope.tenant_id, scope.collection)}).ok);
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 if (!key.ends_with(":generation")) {
                     manifest_key.assign(key);
@@ -728,10 +727,8 @@ TEST_F(VectorWriteValidation,
 
     const auto manifest_bytes = db->get(manifest_key);
     ASSERT_TRUE(manifest_bytes);
-    ASSERT_TRUE(manifest_bytes.value().has_value());
     const auto manifest = nlohmann::json::parse(
-        std::string(
-            manifest_bytes.value()->begin(), manifest_bytes.value()->end()));
+        std::string(manifest_bytes->begin(), manifest_bytes->end()));
     EXPECT_EQ(manifest.at("schema_version").get<int>(), 2);
     EXPECT_EQ(manifest.at("entry_count").get<uint64_t>(), 2u);
     EXPECT_EQ(manifest.at("content_sha256").get<std::string>().size(), 64u);
@@ -859,15 +856,14 @@ TEST_F(VectorWriteValidation,
 
     rewriteScopedSnapshot(snapshot_path, original_envelope);
     std::string manifest_key;
-    ASSERT_TRUE(db->scanPrefix(
+    ASSERT_TRUE(db->scanPrefixChecked(
         "v2:vec-meta:", [&](std::string_view key, std::string_view) {
             if (!key.ends_with(":generation")) manifest_key.assign(key);
             return true;
         }));
     const auto manifest_bytes = db->get(manifest_key);
     ASSERT_TRUE(manifest_bytes);
-    ASSERT_TRUE(manifest_bytes.value().has_value());
-    auto manifest = nlohmann::json::parse(*manifest_bytes.value());
+    auto manifest = nlohmann::json::parse(*manifest_bytes);
     manifest["entry_count"] = 99;
     const auto encoded = manifest.dump();
     ASSERT_TRUE(db->getRawDB()->Put(
@@ -912,7 +908,7 @@ TEST_F(VectorWriteValidation, ScopedManifestBindsIdentityDimensionAndMetric) {
         themis::VectorIndexManager scoped(*db);
         ASSERT_TRUE(scoped.initScoped(scope, "docs", 3,
                                       themis::VectorIndexManager::Metric::L2).ok);
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 if (!key.ends_with(":generation")) manifest_key.assign(key);
                 return true;
@@ -970,7 +966,7 @@ TEST_F(VectorWriteValidation, ScopedGenerationContractRequiresCompleteIdentity) 
         scope, "docs", 3, themis::VectorIndexManager::Metric::L2,
         16, 200, 64, "", partial).ok);
     bool persisted = false;
-    ASSERT_TRUE(db->scanPrefix(
+    ASSERT_TRUE(db->scanPrefixChecked(
         "v2:vec-meta:", [&](std::string_view, std::string_view) {
             persisted = true;
             return true;
@@ -1009,7 +1005,7 @@ TEST_F(VectorWriteValidation, ScopedCommitGenerationTracksAtomicMutationBatches)
         themis::VectorIndexManager scoped(*db);
         ASSERT_TRUE(scoped.initScoped(scope, "docs", 3,
                                       themis::VectorIndexManager::Metric::L2).ok);
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 if (!key.ends_with(":generation")) manifest_key.assign(key);
                 return true;
@@ -1018,10 +1014,8 @@ TEST_F(VectorWriteValidation, ScopedCommitGenerationTracksAtomicMutationBatches)
         const auto generationValue = [&]() {
             const auto stored = db->get(manifest_key + ":generation");
             EXPECT_TRUE(stored);
-            EXPECT_TRUE(stored && stored.value().has_value());
-            return stored && stored.value()
-                ? std::string(
-                      stored.value()->begin(), stored.value()->end())
+            return stored
+                ? std::string(stored->begin(), stored->end())
                 : std::string{};
         };
         EXPECT_EQ(generationValue(), "themis.scoped-vector-generation:v1:0");
@@ -1071,7 +1065,7 @@ TEST_F(VectorWriteValidation, ScopedManifestTracksCountAndDigestOnMutation) {
         themis::VectorIndexManager scoped(*db);
         ASSERT_TRUE(scoped.initScoped(
             scope, "docs", 3, themis::VectorIndexManager::Metric::L2).ok);
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 if (!key.ends_with(":generation")) manifest_key.assign(key);
                 return true;
@@ -1084,8 +1078,7 @@ TEST_F(VectorWriteValidation, ScopedManifestTracksCountAndDigestOnMutation) {
         }).ok);
         const auto added_bytes = db->get(manifest_key);
         ASSERT_TRUE(added_bytes);
-        ASSERT_TRUE(added_bytes.value().has_value());
-        const auto added = nlohmann::json::parse(*added_bytes.value());
+        const auto added = nlohmann::json::parse(*added_bytes);
         EXPECT_EQ(added["entry_count"].get<uint64_t>(), 2u);
         const auto added_digest = added["content_sha256"].get<std::string>();
         EXPECT_EQ(added_digest.size(), 64u);
@@ -1093,8 +1086,7 @@ TEST_F(VectorWriteValidation, ScopedManifestTracksCountAndDigestOnMutation) {
         ASSERT_TRUE(scoped.removeByPk("a").ok);
         const auto removed_bytes = db->get(manifest_key);
         ASSERT_TRUE(removed_bytes);
-        ASSERT_TRUE(removed_bytes.value().has_value());
-        const auto removed = nlohmann::json::parse(*removed_bytes.value());
+        const auto removed = nlohmann::json::parse(*removed_bytes);
         EXPECT_EQ(removed["entry_count"].get<uint64_t>(), 1u);
         EXPECT_NE(removed["content_sha256"].get<std::string>(), added_digest);
     }
@@ -1114,7 +1106,7 @@ TEST_F(VectorWriteValidation, ScopedStartupRejectsCountAndDigestMutation) {
             scope, "docs", 3, themis::VectorIndexManager::Metric::L2).ok);
         ASSERT_TRUE(scoped.addEntity(ownedEntity(
             "record", {1, 0, 0}, scope.tenant_id, scope.collection)).ok);
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 if (!key.ends_with(":generation")) manifest_key.assign(key);
                 return true;
@@ -1124,8 +1116,7 @@ TEST_F(VectorWriteValidation, ScopedStartupRejectsCountAndDigestMutation) {
 
     const auto count_bytes = db->get(manifest_key);
     ASSERT_TRUE(count_bytes);
-    ASSERT_TRUE(count_bytes.value().has_value());
-    auto count_manifest = nlohmann::json::parse(*count_bytes.value());
+    auto count_manifest = nlohmann::json::parse(*count_bytes);
     count_manifest["entry_count"] = 2;
     auto encoded = count_manifest.dump();
     ASSERT_TRUE(db->put(
@@ -1159,7 +1150,7 @@ TEST_F(VectorWriteValidation, ScopedRebuildRejectsMutatedManifest) {
         "record", {1, 0, 0}, scope.tenant_id, scope.collection)).ok);
 
     std::string manifest_key;
-    ASSERT_TRUE(db->scanPrefix(
+    ASSERT_TRUE(db->scanPrefixChecked(
         "v2:vec-meta:", [&](std::string_view key, std::string_view) {
             if (!key.ends_with(":generation")) manifest_key.assign(key);
             return true;
@@ -1167,8 +1158,7 @@ TEST_F(VectorWriteValidation, ScopedRebuildRejectsMutatedManifest) {
     ASSERT_FALSE(manifest_key.empty());
     const auto manifest_bytes = db->get(manifest_key);
     ASSERT_TRUE(manifest_bytes);
-    ASSERT_TRUE(manifest_bytes.value().has_value());
-    auto manifest = nlohmann::json::parse(*manifest_bytes.value());
+    auto manifest = nlohmann::json::parse(*manifest_bytes);
     manifest["entry_count"] = 2;
     const auto encoded = manifest.dump();
     ASSERT_TRUE(db->getRawDB()->Put(
@@ -1188,7 +1178,7 @@ TEST_F(VectorWriteValidation, ScopedSchemaV1WithGenerationFailsClosed) {
         themis::VectorIndexManager scoped(*db);
         ASSERT_TRUE(scoped.initScoped(
             scope, "docs", 3, themis::VectorIndexManager::Metric::L2).ok);
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 if (!key.ends_with(":generation")) manifest_key.assign(key);
                 return true;
@@ -1197,8 +1187,7 @@ TEST_F(VectorWriteValidation, ScopedSchemaV1WithGenerationFailsClosed) {
     ASSERT_FALSE(manifest_key.empty());
     const auto manifest_bytes = db->get(manifest_key);
     ASSERT_TRUE(manifest_bytes);
-    ASSERT_TRUE(manifest_bytes.value().has_value());
-    auto manifest = nlohmann::json::parse(*manifest_bytes.value());
+    auto manifest = nlohmann::json::parse(*manifest_bytes);
     manifest["schema_version"] = 1;
     const auto encoded = manifest.dump();
     ASSERT_TRUE(db->put(
@@ -1219,7 +1208,7 @@ TEST_F(VectorWriteValidation, ScopedStartupRejectsMissingOrMalformedGeneration) 
         themis::VectorIndexManager scoped(*db);
         ASSERT_TRUE(scoped.initScoped(scope, "docs", 3,
                                       themis::VectorIndexManager::Metric::L2).ok);
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 if (!key.ends_with(":generation")) manifest_key.assign(key);
                 return true;
@@ -1256,7 +1245,7 @@ TEST_F(VectorWriteValidation, ScopedStartupRejectsOrphanGenerationWithoutRecords
         themis::VectorIndexManager scoped(*db);
         ASSERT_TRUE(scoped.initScoped(scope, "docs", 3,
                                       themis::VectorIndexManager::Metric::L2).ok);
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 if (!key.ends_with(":generation")) manifest_key.assign(key);
                 return true;
@@ -1286,7 +1275,7 @@ TEST_F(VectorWriteValidation, ScopedInitRejectsRecordsWithoutManifest) {
             "durable", {1, 0, 0}, scope.tenant_id, scope.collection)).ok);
     }
 
-    ASSERT_TRUE(db->scanPrefix(
+    ASSERT_TRUE(db->scanPrefixChecked(
         "v2:vec-meta:", [&](std::string_view key, std::string_view) {
             if (!key.ends_with(":generation")) manifest_key.assign(key);
             return true;
@@ -1309,7 +1298,7 @@ TEST_F(VectorWriteValidation, ScopedStartupRejectsCorruptManifest) {
                                       themis::VectorIndexManager::Metric::L2).ok);
         ASSERT_TRUE(scoped.addEntity(ownedEntity(
             "durable", {1, 0, 0}, scope.tenant_id, scope.collection)).ok);
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec-meta:", [&](std::string_view key, std::string_view) {
                 if (!key.ends_with(":generation")) manifest_key.assign(key);
                 return true;
@@ -1353,11 +1342,9 @@ TEST_F(VectorWriteValidation, ScopedWritesRequireExactOwnerTuple) {
     EXPECT_EQ(scoped.getVectorCount(), 0u);
     EXPECT_FALSE(db->get(
         themis::KeySchema::makeVectorKey("owned", "missing-owner"))
-                     .value()
                      .has_value());
     EXPECT_FALSE(db->get(
         themis::KeySchema::makeVectorKey("owned", "wrong-owner"))
-                     .value()
                      .has_value());
 }
 
@@ -1386,7 +1373,7 @@ TEST_F(VectorWriteValidation, ScopedNamespaceRejectsEncodedVectorRepresentations
 
         ASSERT_TRUE(scoped.addEntity(ownedEntity("persisted", {1, 0, 0},
                                                   scope.tenant_id, scope.collection)).ok);
-        ASSERT_TRUE(db->scanPrefix(
+        ASSERT_TRUE(db->scanPrefixChecked(
             "v2:vec:", [&](std::string_view key, std::string_view) {
                 if (key.ends_with("persisted")) persisted_key.assign(key);
                 return true;
@@ -1462,7 +1449,7 @@ TEST_F(VectorWriteValidation, ScopedManagerRemainsAvailableWhenRawMutationIsFenc
 
     std::string physical_key;
     size_t records = 0;
-    ASSERT_TRUE(db->scanPrefix("v2:vec:", [&](std::string_view key, std::string_view) {
+    ASSERT_TRUE(db->scanPrefixChecked("v2:vec:", [&](std::string_view key, std::string_view) {
         physical_key.assign(key);
         ++records;
         return true;
@@ -1494,7 +1481,7 @@ TEST_F(VectorWriteValidation, ScopedRecoveryFailsClosedOnWrongPersistedOwner) {
         ASSERT_TRUE(writer.addEntity(ownedEntity("corrupt", {0, 1, 0},
                                                  scope.tenant_id, scope.collection)).ok);
     }
-    ASSERT_TRUE(db->scanPrefix("v2:vec:", [&](std::string_view key, std::string_view) {
+    ASSERT_TRUE(db->scanPrefixChecked("v2:vec:", [&](std::string_view key, std::string_view) {
         if (key.size() >= 8 && key.substr(key.size() - 4) == "good" &&
             static_cast<unsigned char>(key[key.size() - 8]) == 0 &&
             static_cast<unsigned char>(key[key.size() - 7]) == 0 &&
@@ -1510,7 +1497,7 @@ TEST_F(VectorWriteValidation, ScopedRecoveryFailsClosedOnWrongPersistedOwner) {
 
     // Replace the v2 value directly while retaining its exact physical key.
     std::string corruptKey;
-    ASSERT_TRUE(db->scanPrefix("v2:vec:", [&](std::string_view key, std::string_view) {
+    ASSERT_TRUE(db->scanPrefixChecked("v2:vec:", [&](std::string_view key, std::string_view) {
         if (key.size() >= 11 && key.substr(key.size() - 7) == "corrupt" &&
             static_cast<unsigned char>(key[key.size() - 11]) == 0 &&
             static_cast<unsigned char>(key[key.size() - 10]) == 0 &&
