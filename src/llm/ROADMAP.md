@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -397,7 +397,7 @@ envelope or silently emulate unsupported provider capabilities.
 - [~] Add host-side skill delegation contexts with exact permission attenuation, fixed principal/tenant, monotonic expiry, and shared aggregate budgets; delegated ToolRegistry/agentic dispatch and first native executor enforcement are implemented, while RAG enforcement and focused CTest execution remain pending (Target: Q2 2027 proposal).
 - [~] Add opt-in native cross-model skill executors beginning with `asset-impact-analysis`: graph-scoped outgoing traversal plus host-bound TSStore window comparison now has delegated registration and shared candidate/content metering; focused CTest execution remains pending (Target: Q2 2027 proposal).
 - [ ] Integrate tokenizer-exact final RAG admission and verify ordinary database availability and p95/p99 under concurrent native inference (Target: Q2 2027 proposal).
-- [ ] Qualify AdaLoRA artifact promotion and Multi-LoRA request activation/
+- [~] Qualify AdaLoRA artifact promotion and Multi-LoRA request activation/
   composition separately, including base compatibility, cache validity,
   in-flight lifecycle and explicit required-adapter failure
   (Target: Q2 2027 proposal).
@@ -424,10 +424,15 @@ envelope or silently emulate unsupported provider capabilities.
     retain blobs or establish authority. A separate bounded preparation entry
     point requires signed portable binding v1 for tensor descriptors, metadata
     and data first; it does not bind the GGUF or validate LoRA semantics.
-    WP-D1 remains open for `TransferBlob` server/client
-    integration, authorization and stream correlation. Committed manifest apply
-    exists as an opt-in consumer; owner authority, runtime activation and
-    cross-shard publication remain unavailable.
+    The production orchestrator publication path now prepares both CAS
+    artifacts, waits for owner commit/apply and persists a shard publication
+    grant. mTLS ShardRPC exposes strict manifest read/publish and bounded blob
+    streaming with explicit identity bindings. Consumer follow validates pinned
+    federation/domain identity, verifies and retains blobs before consumer Raft,
+    then activates only after consumer apply. Native AdaLoRA GGUF/checkpoint
+    training remains a separate local path because it has no signed portable
+    artifact. Remaining qualification is multi-process mTLS/restart, failover,
+    throughput and tenant-scoped HTTP admission.
   - Providers/consumers: training orchestrator, HTTP ingress, manifest/transport
     and Multi-LoRA runtime. Invariant: a tenant/domain/model has one fenced
     owner and consumers serve only a verified, committed compatible digest;

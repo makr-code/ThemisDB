@@ -394,6 +394,7 @@ public:
         uint64_t raft_index = 0;
         uint64_t raft_term = 0;
         nlohmann::json projection;
+        std::string outcome;
         std::string error;
     };
     [[nodiscard]] AdapterManifestApplyProof
@@ -401,6 +402,19 @@ public:
         const std::string& shard_id,
         const nlohmann::json& payload,
         std::chrono::milliseconds timeout = std::chrono::milliseconds{5000});
+
+    /**
+     * @brief Read the registered local manifest consumer projection.
+     * @param shard_id Registered local manifest group.
+     * @param[out] projection Durable projection when the consumer is READY.
+     * @param[out] error Explicit lookup/read failure.
+     * @return True only for a READY local projection.
+     * @note No Raft mutex is held while the consumer reads RocksDB.
+     */
+    bool readAdapterManifestProjection(
+        const std::string& shard_id,
+        nlohmann::json& projection,
+        std::string& error) const;
 
     /**
      * @brief Create an opt-in Participant ApplyOperationsCallback.

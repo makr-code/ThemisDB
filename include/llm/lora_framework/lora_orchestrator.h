@@ -34,6 +34,7 @@ namespace themis {
 namespace llm {
 namespace lora {
 
+class AdapterBlobStore;
 using json = nlohmann::json;
 
 /**
@@ -124,6 +125,33 @@ public:
                                                 const std::string& gguf_path,
                                                 const json& adapter_metadata,
                                                 std::string& error)>;
+
+    /**
+     * @brief Publishes prepared adapter metadata into the authoritative owner Raft group.
+     * @param adapter_id Logical adapter ID.
+     * @param version Stored artifact version identifier.
+     * @param artifact_metadata Verified `themis.*`, CAS and provenance metadata.
+     * @param[out] error Explicit publication failure reason.
+     * @return True only after durable owner commit/apply evidence is available.
+     */
+    using AdapterOwnerPublisher = std::function<bool(
+        const std::string& adapter_id,
+        const std::string& version,
+        const json& artifact_metadata,
+        std::string& request_id,
+        std::string& error)>;
+
+    /**
+     * @brief Completes the owner activation round after local runtime loading.
+     * @return True only after all configured owner-voter receipts are accepted
+     *         and the adapter version is ACTIVE.
+     */
+    using AdapterOwnerActivator = std::function<bool(
+        const std::string& adapter_id,
+        const std::string& version,
+        const json& artifact_metadata,
+        const std::string& request_id,
+        std::string& error)>;
 
     /**
      * @brief Converts a safetensors PEFT package directory into a GGUF adapter
@@ -226,15 +254,72 @@ public:
     void setTrainingBackend(std::shared_ptr<ILoRATrainingBackend> backend);
 
     /**
+     * @brief Inject the authoritative CAS instance used by training and serving.
+     * @param store Non-null shared store. A null store detaches injection and
+     *        lets the orchestrator create one lazily from training.cas_root.
+     * @note The injected instance must own the configured training CAS root and
+     *       outlive all concurrent jobs. One instance serializes quota accounting.
+     */
+    void setAdapterBlobStore(std::shared_ptr<AdapterBlobStore> store);
+
+    /**
      * @brief Inject the registrar used to make published adapters loadable.
      * @note Overrides the registrar installed by setMultiLoRAManager().
      */
     void setAdapterRegistrar(AdapterRegistrar registrar);
 
     /**
-     * @brief Attach a MultiLoRAManager; installs a registrar that (re)loads the
-     *        published GGUF by path (unloadLoRA + loadLoRA) and makes
-     *        unloadAdapter()/deleteAdapter() release the runtime slot.
+     * @brief Install the optional authoritative Raft owner publisher.
+     * @param publisher Null detaches publication. When present, completed
+     *        training jobs require a successful owner publish.
+     */
+    void setAdapterOwnerPublisher(AdapterOwnerPublisher publisher);
+
+    /**
+     * @brief Install the owner activation callback paired with the publisher.
+     * @note Required when an owner publisher is configured.
+     */
+    void setAdapterOwnerActivator(AdapterOwnerActivator activator);
+
+    /**
+     * @brief Register one replicated serving artifact from verified local CAS.
+     * @param adapter_id Logical adapter identifier from the verified manifest.
+     * @param version Immutable consumer version from the manifest projection.
+     * @param manifest Strict replicated manifest payload.
+     * @param gguf_path Existing verified GGUF CAS file on this consumer.
+     * @param[out] error Explicit rejection or runtime registrar failure reason.
+     * @return True only after runtime registration and local version recording.
+     * @throws std::invalid_argument for malformed identity or manifest fields.
+     * @note No fallback model or synthesized loaded state is permitted.
+     */
+    [[nodiscard]] bool registerReplicatedAdapter(
+        const std::string& adapter_id,
+        uint64_t version,
+        const json& manifest,
+        const std::string& gguf_path,
+        std::string& error);
+
+    /**
+     * @brief Admit a previously staged replicated adapter after Raft ACTIVE.
+     * @param adapter_id Replicated adapter identifier.
+     * @param[out] error Explicit admission failure.
+     * @return True only after the live manager and local registry are admitted.
+     */
+    [[nodiscard]] bool admitReplicatedAdapter(
+        const std::string& adapter_id,
+        std::string& error);
+
+    /**
+     * @brief Roll back a staged replicated adapter after activation failure.
+     * @return True when staged runtime and registry state are discarded.
+     */
+    [[nodiscard]] bool rollbackReplicatedAdapter(
+        const std::string& adapter_id,
+        std::string& error);
+
+    /**
+     * @brief Attach a MultiLoRAManager and install the replicated registrar.
+     * @note Identical paths/models are no-ops; changed artifacts unload first.
      */
     void setMultiLoRAManager(std::shared_ptr<MultiLoRAManager> manager);
 
