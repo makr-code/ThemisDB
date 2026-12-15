@@ -1,8 +1,20 @@
+[docs](../README.md) > [architecture](QUERY_SCHEDULING.md)
+**Datum:** 2026-12-15
+**Status:** stable
+**Primary (Quelle der Wahrheit):**
+- `src/execution/README.md`
+- `src/execution/ARCHITECTURE.md`
+
+**Bezug / Reference:**
+- Issue: [#9075](https://github.com/makr-code/ThemisDB/issues/9075)
+
+---
+
 # Query Scheduling & Load Balancing Architecture — P3-04
 
-**Version:** 1.0.0  
-**Status:** Implemented  
-**Phase:** Phase 3 — Block B  
+**Version:** 1.0.0
+**Status:** stable
+**Phase:** Phase 3 — Block B
 **Maturity Score:** 7/10
 
 ---
@@ -154,7 +166,7 @@ Categories:
 
 ## See Also
 
-- `docs/architecture/RESOURCE_POOLING.md` — P3-03 resource pool design
+- `docs/ARCHIVED/execution/RESOURCE_POOLING.md` — historical P3-03 resource-pool design (non-normative)
 - `ai_working/PHASE3_OPTIMIZATION_DETAILED_PLAN.md` — acceptance criteria
 - `include/sharding/shard_load_balancer.h` — ShardLoadBalancer API
 - `include/execution/query_scheduler.h` — QueryScheduler API

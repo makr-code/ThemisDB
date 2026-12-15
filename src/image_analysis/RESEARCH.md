@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-30
-Last Updated: 2026-12-01
+Last Updated: 2026-12-15
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -37,9 +37,11 @@ proof that performance gates passed.
 * **Detection:** `YOLOv8OnnxPlugin` runs an ONNX Runtime session, preprocesses
   to a configured tensor size (640×640 by default), selects the highest class
   score per candidate, applies confidence filtering and per-class greedy NMS,
-  then returns normalized boxes. The postprocessor assumes the standard
-  80-class YOLOv8 output with 8,400 anchors; it is not a general ONNX detector
-  adapter.
+  then returns normalized boxes. The parser accepts a float rank-3 tensor,
+  derives class and anchor counts from dimensions 1 and 2, rejects labels or
+  totals incompatible with its configured processing budget, and then applies
+  standard YOLO channel-major output semantics. The conventional 80-class
+  export has 8,400 anchors, but that anchor count is not hard-coded.
 * **Input assumption:** callers supply image bytes. OpenCV, when found at
   configure time, decodes those bytes. The no-OpenCV paths have important
   caveats documented in [IMPLEMENTATION.md](IMPLEMENTATION.md); do not infer

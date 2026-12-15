@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-21"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -11,20 +11,6 @@ Human_Author: "ThemisDB Team"
 ---
 
 Exact model backend not verifiable from final document text alone.
-
----
-Author: "ThemisDB Contributors"
-Created: "2026-10-31"
-Last Updated: "2026-12-05"
-Status: "review"
-AI_Used: true
-AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
-Human_Review: false
-Human_Author: "ThemisDB Contributors"
----
-
-> Exact model backend not verifiable from final document text alone.
 
 # Execution Module Roadmap
 
@@ -41,7 +27,7 @@ constructed by `HttpServer` is not equivalent to a real query request path,
 in-flight cancellation or drain contract. The
 seven governance documents are present and their stale status claims have been
 corrected. No
-execution Doxygen XML is tracked in this checkout, and the 2026-12-01 local
+execution Doxygen XML is tracked in this checkout, and the 2026-12-15 local
 `windows-release` CTest attempt had no configured test build to discover.
 Validation and maintainer acceptance evidence therefore remain pending. The
 next implementation work is true work stealing, elastic worker scaling, and
@@ -260,7 +246,10 @@ range, not a delivery commitment.
 - Work stealing, elasticity, and cancellation increase algorithmic complexity and alter lifecycle/ordering contracts. Prefer the fixed-worker central queue if measured workload gains do not justify those costs.
 - The candidate 10%/5% targets in Wave 4 are proposed decision thresholds, not existing release commitments; confirm or revise them against Wave 1 measurement variance before implementation.
 - The v2.5.0/v3.0.0 release association is inferred from root enhancement governance; dates, exact scope, integration owner, hardware matrix, and API/ABI policy remain unconfirmed.
-- `ai_context/developer_llm_wiki/` has no curated execution-module context in its current index. `WIKI_STATUS.json` was generated on 2026-12-01 from 9,609 sources with seven changed inputs and no delta additions or removals. This freshness signal does not substitute for source evidence or an execution-specific page.
+- `ai_context/developer_llm_wiki/` has no curated execution-module context in
+  its current index. `WIKI_STATUS.json` was generated on 2026-12-14 from 9,692
+  sources with 1,079 changed inputs. This freshness signal does not substitute
+  for source evidence or an execution-specific page.
 
 ## Implementation Phases
 

@@ -39,7 +39,7 @@
 | governance | OK | 100% | - | 0 | 0 | 0 | 0 | 40 | 7 | 0 | 0 |
 | gpu | OK | 100% | - | 0 | 0 | 0 | 0 | 145 | 32 | 0 | 0 |
 | graph | OK | 100% | - | 0 | 0 | 0 | 0 | 106 | 8 | 0 | 0 |
-| image_analysis | LOW | 30% | AUDIT, CHANGELOG, FUTURE, GAPS, PERF, PROD, SEC | 0 | 0 | 0 | 0 | 7 | 3 | 0 | 0 |
+| image_analysis | OK | 100% | - | 0 | 0 | 0 | 0 | 7 | 3 | 0 | 0 |
 | importers | OK | 100% | - | 0 | 0 | 0 | 0 | 15 | 4 | 0 | 0 |
 | index | OK | 100% | - | 0 | 0 | 0 | 0 | 108 | 15 | 0 | 0 |
 | ingestion | OK | 100% | - | 0 | 0 | 0 | 0 | 81 | 7 | 0 | 0 |

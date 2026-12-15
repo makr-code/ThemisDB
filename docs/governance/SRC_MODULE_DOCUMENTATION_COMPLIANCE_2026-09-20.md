@@ -492,7 +492,7 @@ Release-Gate.
 | governance | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | gpu | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | graph | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
-| image_analysis | Y | Y | Y | N | N | N | N | N | N | N | 30% | LOW |
+| image_analysis | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | importers | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | index | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | ingestion | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
