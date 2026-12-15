@@ -444,7 +444,11 @@ public:
      */
     void setRemotePhase2Fn(RemotePhase2Fn fn) {
         std::lock_guard<std::mutex> lock(mutex_);
-        remote_phase2_fn_ = std::move(fn);
+        if (fn) {
+            remote_phase2_fn_ = std::move(fn);
+        } else {
+            remote_phase2_fn_.reset();
+        }
     }
 
 

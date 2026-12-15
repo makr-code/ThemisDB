@@ -435,7 +435,7 @@ DistributedTransactionManager::beginDistributed(
     std::optional<RemotePhase2Fn> instance_phase2_fn;
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (remote_phase2_fn_) {
+        if (remote_phase2_fn_ && *remote_phase2_fn_) {
             instance_phase2_fn = remote_phase2_fn_;
         }
     }
@@ -2152,7 +2152,7 @@ bool DistributedTransactionManager::runPhase2Unlocked(
             static_phase2_fn = bridge_it->second.phase2;
             instance_phase2_fn = bridge_it->second.remote_phase2;
         }
-        if (!has_admission_snapshot && remote_phase2_fn_) {
+        if (!has_admission_snapshot && remote_phase2_fn_ && *remote_phase2_fn_) {
             instance_phase2_fn = remote_phase2_fn_;
         }
     }
