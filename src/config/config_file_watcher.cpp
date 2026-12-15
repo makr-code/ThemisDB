@@ -627,16 +627,19 @@ void ConfigFileWatcher::watchLoopKqueue() {
             bool is_dir             = directory_config_files.count(path) != 0;
             if (events[i].fflags & (NOTE_DELETE | NOTE_RENAME)) {
                 invalidated_fds.insert(it->first);
-                struct stat watched_stat{};
-                struct stat current_stat{};
-                const bool directory_replaced =
-                    is_dir &&
-                    (::fstat(it->first, &watched_stat) != 0 ||
-                     ::stat(path.c_str(), &current_stat) != 0 ||
-                     watched_stat.st_dev != current_stat.st_dev ||
-                     watched_stat.st_ino != current_stat.st_ino);
-                if (directory_replaced && !directory_config_files[path].empty()) {
-                    scheduleCallback();
+                if (is_dir && !directory_config_files[path].empty()) {
+                    // kqueue can report directory invalidation alongside child
+                    // changes; notify only when the watched directory itself
+                    // disappeared or was replaced.
+                    struct stat watched_stat{}, current_stat{};
+                    const bool path_changed =
+                        ::fstat(it->first, &watched_stat) != 0 ||
+                        ::stat(path.c_str(), &current_stat) != 0 ||
+                        watched_stat.st_dev != current_stat.st_dev ||
+                        watched_stat.st_ino != current_stat.st_ino;
+                    if (path_changed) {
+                        scheduleCallback();
+                    }
                 }
             }
 
