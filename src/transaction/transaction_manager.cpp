@@ -1862,9 +1862,7 @@ TransactionManager::Transaction::readEntityJsonChecked(
             "readEntityJsonChecked: invalid entity byte limit");
     }
     const auto key = KeySchema::makeRelationalKey(makeNamespacedTable(table), pk);
-    auto value = max_entity_bytes == std::numeric_limits<std::size_t>::max()
-        ? mvcc_txn_->getChecked(key)
-        : mvcc_txn_->getChecked(key, max_entity_bytes);
+    auto value = mvcc_txn_->getChecked(key, max_entity_bytes);
     if (!value) {
         return ::tl::unexpected(value.error());
     }

@@ -375,7 +375,7 @@ void registerTenantCollectionDescriptionSkillTool(
             std::size_t entities = 0;
             std::size_t source_bytes = 0;
             bool limit_exceeded = false;
-            const auto scan = db->scanPrefixChecked(
+            const auto scan = db->scanPrefix(
                 prefix,
                 [&](std::string_view key, std::string_view value) {
                     if (++entities > 64 || value.size() > 64 * 1024 ||
