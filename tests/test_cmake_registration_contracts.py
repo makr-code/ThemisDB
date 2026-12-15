@@ -18,6 +18,36 @@ ROOT = Path(__file__).resolve().parents[1]
     "CMake, CTest and Ninja are required",
 )
 class CMakeRegistrationContracts(unittest.TestCase):
+    def test_embedded_llm_stub_defines_lora_manager_contract(self):
+        header = (ROOT / "include" / "llm" / "embedded_llm.h").read_text(
+            encoding="utf-8"
+        )
+        stub = (ROOT / "src" / "llm" / "embedded_llm_stub.cpp").read_text(
+            encoding="utf-8"
+        )
+        modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn(
+            "[[nodiscard]] MultiLoRAManager* loraManager() noexcept;", header
+        )
+        self.assertIn(
+            "[[nodiscard]] const MultiLoRAManager* loraManager() const noexcept;",
+            header,
+        )
+        self.assertRegex(
+            stub,
+            r"MultiLoRAManager\*\s+EmbeddedLLM::loraManager\(\)\s+noexcept\s*"
+            r"\{\s*return nullptr;\s*\}",
+        )
+        self.assertRegex(
+            stub,
+            r"const MultiLoRAManager\*\s+EmbeddedLLM::loraManager\(\)\s+const\s+"
+            r"noexcept\s*\{\s*return nullptr;\s*\}",
+        )
+        self.assertIn("../src/llm/embedded_llm_stub.cpp", modular)
+
     def test_query_lora_provider_uses_lightweight_factory_boundary(self):
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(encoding="utf-8")
         query_source = (
