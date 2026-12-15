@@ -68,8 +68,48 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("libboost-filesystem-dev", packages)
         self.assertIn("libcpp-httplib-dev", packages)
         self.assertIn("libcurl4-openssl-dev", packages)
+        self.assertIn("libmimalloc-dev", packages)
         self.assertIn("libpugixml-dev", packages)
         self.assertIn("libyaml-cpp-dev", packages)
+
+    @unittest.skipUnless(shutil.which("cmake"), "requires CMake")
+    def test_core_mimalloc_link_selects_available_target(self):
+        source = (ROOT / "cmake/CMakeLists.txt").read_text()
+        block = source.split("# v1.1.0: Link mimalloc (20-40% memory boost, drop-in replacement)", 1)[1]
+        block = block.split("# Phase 3: Link jemalloc", 1)[0]
+        for windows, targets, expected, error in (
+            (False, ("mimalloc-static", "mimalloc"), "mimalloc-static", None),
+            (False, ("mimalloc",), "mimalloc", None),
+            (False, (), None, "no usable mimalloc target"),
+            (True, ("mimalloc-static", "mimalloc"), "mimalloc", None),
+            (True, ("mimalloc-static",), None, "target 'mimalloc' is unavailable"),
+        ):
+            with self.subTest(windows=windows, targets=targets), tempfile.TemporaryDirectory() as temp:
+                directory = Path(temp)
+                (directory / "empty.c").write_text("int dummy;\n", encoding="utf-8")
+                (directory / "CMakeLists.txt").write_text(
+                    "cmake_minimum_required(VERSION 3.20)\n"
+                    "project(MimallocLink C)\n"
+                    "add_library(themis_core STATIC empty.c)\n"
+                    + "".join(f"add_library({target} INTERFACE IMPORTED)\n" for target in targets)
+                    + "set(THEMIS_ENABLE_MIMALLOC ON)\nset(mimalloc_FOUND TRUE)\n"
+                    + f"set(WIN32 {'TRUE' if windows else 'FALSE'})\n"
+                    + block
+                    + '\nget_target_property(linked themis_core LINK_LIBRARIES)\n'
+                    + (f'if(NOT linked STREQUAL "{expected}")\n'
+                       '  message(FATAL_ERROR "Unexpected allocator target: ${linked}")\n'
+                       "endif()\n" if expected else ""),
+                    encoding="utf-8",
+                )
+                result = subprocess.run(
+                    ["cmake", "-S", str(directory), "-B", str(directory / "build")],
+                    capture_output=True, text=True,
+                )
+                if expected:
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertIn(error, result.stdout + result.stderr)
 
     @unittest.skipUnless(shutil.which("cmake"), "requires CMake")
     def test_zlib_release_library_populates_imported_link_interface(self):
@@ -1364,6 +1404,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
         detect = step("release-winget.yml", "detect-release", "detect")
         self.assertEqual(detect["env"]["REPOSITORY"], "${{ github.repository }}")
         self.assertIn("scripts/release/resolve_release_metadata.py", detect["run"])
+        self.assertIn("--validate-runtime-asset windows-zip", detect["run"])
         metadata_upload = next(s for s in jobs["detect-release"]["steps"]
                                if s.get("uses", "").startswith("actions/upload-artifact"))
         self.assertIn({"name": metadata_upload["with"]["name"], "path": "release-metadata/"},
@@ -1379,14 +1420,29 @@ class DeploymentWorkflowTests(unittest.TestCase):
             directory = Path(temp)
             (directory / "scripts/release").mkdir(parents=True)
             shutil.copy(ROOT / "scripts/release/resolve_release_metadata.py", directory / "scripts/release")
+            shutil.copy(ROOT / "scripts/release/validate_runtime_payload.py", directory / "scripts/release")
             shutil.copy(ROOT / "LICENSE", directory)
+            package = directory / "runtime.zip"
+            model = directory / "tinyllama.gguf"
+            with model.open("wb") as stream:
+                stream.write(b"GGUF")
+                stream.truncate(100_000_001)
+            with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("data/docs.db/CURRENT", "MANIFEST-000001\n")
+                archive.writestr("data/docs.db/MANIFEST-000001", "manifest")
+                archive.writestr("data/docs.db/000002.sst", "documents")
+                archive.write(model, "models/tinyllama.gguf")
             binaries = directory / "bin"
             binaries.mkdir()
             gh = binaries / "gh"
             gh.write_text(
                 "#!/usr/bin/env python3\n"
-                "import json, os, sys\n"
+                "import json, os, shutil, sys\n"
                 "open(os.environ['GH_CALL_LOG'], 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+                "if sys.argv[1:3] == ['release', 'download']:\n"
+                "    name = sys.argv[sys.argv.index('--pattern') + 1]\n"
+                "    directory = sys.argv[sys.argv.index('--dir') + 1]\n"
+                "    shutil.copyfile('runtime.zip', os.path.join(directory, name)); sys.exit(0)\n"
                 "path = sys.argv[-1]\n"
                 "repo = 'repos/makr-code/ThemisDB'\n"
                 "if path == repo:\n"

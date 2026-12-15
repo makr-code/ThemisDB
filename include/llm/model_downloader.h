@@ -63,7 +63,8 @@ public:
     /**
      * @brief Download one model artifact from a validated HTTP(S) URL.
      * @param url Direct HTTPS URL, or a loopback-only HTTP URL.
-     * @param output_path Absolute normalized destination path without traversal.
+     * @param output_path Destination path without traversal; relative paths are
+     *        resolved from the process working directory.
      * @param progress_callback Optional progress observer.
      * @return A result describing success or the validation/network/filesystem
      *         failure. Unsafe URLs, redirects, and paths are rejected before I/O.

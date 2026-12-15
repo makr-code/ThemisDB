@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 
@@ -14,10 +15,18 @@ RESOLVER = ROOT / "scripts/release/resolve_release_metadata.py"
 REPO = "makr-code/ThemisDB"
 
 FAKE_GH = """#!/usr/bin/env python3
-import json, os, sys
+import json, os, shutil, sys
 with open(os.environ["GH_CALL_LOG"], "a", encoding="utf-8") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
 responses = json.load(open(os.environ["FAKE_GH_RESPONSES"], encoding="utf-8"))
+if sys.argv[1:3] == ["release", "download"]:
+    name = sys.argv[sys.argv.index("--pattern") + 1]
+    directory = sys.argv[sys.argv.index("--dir") + 1]
+    if responses["downloads"].get(sys.argv[3]) is None:
+        print("Simulated asset download failure", file=sys.stderr)
+        sys.exit(1)
+    shutil.copyfile(responses["downloads"][sys.argv[3]], os.path.join(directory, name))
+    sys.exit(0)
 path = sys.argv[-1]
 if sys.argv[1] != "api" or path not in responses:
     print("gh: Not Found (HTTP 404)", file=sys.stderr)
@@ -232,6 +241,106 @@ class ReleaseMetadataResolverTests(unittest.TestCase):
         self.assertEqual(metadata["tag"], "v2.4.0-alpha")
         self.assertEqual(outputs["is-prerelease"], "true")
 
+    def create_runtime_archive(self, name, *, docs=True, model=True):
+        package = self.directory / name
+        with zipfile.ZipFile(package, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            if docs:
+                for filename, content in (
+                    ("CURRENT", "MANIFEST-000001\n"),
+                    ("MANIFEST-000001", "manifest"),
+                    ("000002.sst", "documents"),
+                ):
+                    archive.writestr(f"ThemisDB/data/docs.db/{filename}", content)
+            if model:
+                source = self.directory / "tinyllama.gguf"
+                with source.open("wb") as stream:
+                    stream.write(b"GGUF")
+                    stream.truncate(100_000_001)
+                archive.write(source, "ThemisDB/models/tinyllama.gguf")
+        return str(package)
+
+    def test_runtime_selection_skips_old_incomplete_release_and_validates_explicit_version(self):
+        self.set_releases(
+            release_response("v1.3.0", published_at="2026-12-01T00:00:00Z"),
+            release_response("v2.4.0", published_at="2026-11-01T00:00:00Z"),
+        )
+        self.responses["downloads"] = {
+            "v1.3.0": self.create_runtime_archive("old.zip", docs=False),
+            "v2.4.0": self.create_runtime_archive("complete.zip"),
+        }
+        requirements = ("--require-asset", r"windows-zip=windows.*\.zip$",
+                        "--validate-runtime-asset", "windows-zip")
+        result, metadata, outputs = self.run_resolver(*requirements)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(metadata["tag"], "v2.4.0")
+        self.assertEqual(outputs["source"], "latest-published")
+        self.assertIn("Skipping v1.3.0", result.stderr)
+        self.assertIn("no compiled data/docs.db", result.stderr)
+
+        result, metadata, outputs = self.run_resolver("--version", "1.3.0", *requirements)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("v1.3.0 runtime asset", result.stderr)
+        self.assertIsNone(metadata)
+        self.assertEqual(outputs, {})
+
+    def test_runtime_selection_checks_only_newest_compatible_candidate(self):
+        self.set_releases(
+            release_response("v1.3.0", published_at="2025-12-01T00:00:00Z"),
+            release_response("v2.4.0", published_at="2026-11-01T00:00:00Z"),
+        )
+        self.responses["downloads"] = {"v2.4.0": self.create_runtime_archive("complete.zip")}
+        result, metadata, _ = self.run_resolver(
+            "--require-asset", r"zip=windows.*\.zip$", "--validate-runtime-asset", "zip")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(metadata["tag"], "v2.4.0")
+        calls = (self.directory / "gh-calls").read_text()
+        self.assertEqual(calls.count("release download"), 1)
+
+    def test_runtime_selection_preserves_preview_opt_in_and_model_requirement(self):
+        requirements = ("--require-asset", r"zip=windows.*\.zip$",
+                        "--validate-runtime-asset", "zip")
+        for prerelease in (False, True):
+            for model in (False, True):
+                with self.subTest(prerelease=prerelease, model=model):
+                    self.set_releases(release_response("v2.4.0", prerelease=prerelease))
+                    self.responses["downloads"] = {
+                        "v2.4.0": self.create_runtime_archive("preview.zip", docs=False, model=model),
+                    }
+                    for allow in (False, True):
+                        result, metadata, outputs = self.run_resolver(
+                            *requirements, *(("--allow-prerelease",) if allow else ()))
+                        self.assertEqual(result.returncode == 0, prerelease and model and allow, result.stderr)
+                        if result.returncode:
+                            self.assertIsNone(metadata)
+                            self.assertEqual(outputs, {})
+                            self.assertIn("publish a compatible release", result.stderr)
+                        else:
+                            self.assertTrue(metadata["is_prerelease"])
+
+    def test_runtime_download_failure_does_not_select_an_older_release(self):
+        self.set_releases(
+            release_response("v2.4.0", published_at="2026-12-01T00:00:00Z"),
+            release_response("v1.3.0", published_at="2025-12-01T00:00:00Z"),
+        )
+        self.responses["downloads"] = {"v2.4.0": None, "v1.3.0": None}
+        result, metadata, outputs = self.run_resolver(
+            "--require-asset", r"zip=windows.*\.zip$", "--validate-runtime-asset", "zip")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Could not download runtime asset", result.stderr)
+        self.assertNotIn("Skipping v2.4.0", result.stderr)
+        self.assertEqual((self.directory / "gh-calls").read_text().count("release download"), 1)
+        self.assertIsNone(metadata)
+        self.assertEqual(outputs, {})
+
+    def test_explicit_prerelease_opt_out_does_not_download_payload(self):
+        self.set_releases(release_response("v2.4.0", prerelease=True))
+        result, metadata, _ = self.run_resolver(
+            "--version", "2.4.0", "--require-asset", r"zip=windows.*\.zip$",
+            "--validate-runtime-asset", "zip")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(metadata["is_prerelease"])
+        self.assertNotIn("release download", (self.directory / "gh-calls").read_text())
+
     def test_explicit_release_must_exist_and_be_published(self):
         for overrides in ({"draft": True}, {"published_at": None}, {"published_at": ""}, {"published_at": "today"}):
             with self.subTest(**overrides):
@@ -273,6 +382,7 @@ class ReleaseMetadataResolverTests(unittest.TestCase):
             ((), "not-a-repo", "Invalid or missing repository"),
             (("--require-asset", "Bad=.*"), REPO, "Invalid --require-asset"),
             (("--require-asset", "zip=("), REPO, "Invalid regex"),
+            (("--validate-runtime-asset", "zip"), REPO, "must name a --require-asset key"),
         ]:
             with self.subTest(args=args, repo=repo):
                 calls = self.directory / "gh-calls"

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,8 +14,20 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-11
+Datum: 2026-12-15
 Status: Active
+
+## Linux CTest compiler-cache health
+
+- The Linux CTest lane in `.github/workflows/reusable-mainline-validation-gates.yml`
+  probes sccache with bounded `--zero-stats` before compiling. Unlike
+  `--show-stats`, this connects to or starts the server instead of returning
+  empty statistics successfully when no server is running.
+- On probe failure, the lane stops the server and disables the GitHub cache
+  backend for this and subsequent steps, retaining the local compiler cache.
+  Build failures still propagate. `tests/test_workflow_dry_run_contract.py`
+  exercises healthy, unavailable, and disabled cache states with successful
+  and failed builds; this is not evidence of a passing full Mainline run.
 
 ## Linux packaged runtime prerequisites
 
@@ -585,7 +597,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 - The GitHub release gate checks the issue version and release assets, publishes the draft and creates or reuses one open downstream issue per version and registry. Restaging preserves the review checklist and calls for fresh review. Duplicate or closed downstream matches fail reconciliation. Registry wrappers skip closed-issue comments before environment approval and report the skip; the reusable gate fails if directly called with a closed issue. Neither reopens the issue. Legacy open issues receive updated guidance in an appended comment without overwriting their bodies. The mainline gate does not close the review issue.
 - On the corresponding downstream issue, use the standalone command `/publish-winget`, `/publish-docker`, `/publish-linux`, or `/publish-windows` (the `/approve-` and `@publish-` forms also work). Then approve the protected environment and monitor the separate downstream workflow. Hold, pause, reject, cancel, and rollback commands do not dispatch. An approval comment or wrapper summary confirms neither downstream success nor publication.
 - WinGet uses the version on its issue, not the latest release. For a suffix or a GitHub Release marked prerelease, set `**WinGet prerelease opt-in:** true` on that issue; missing or false opts out, while invalid or duplicate fields fail. The downstream workflow attempts a draft PR to `microsoft/winget-pkgs`; package availability requires upstream review, merge and verification. Manual/reusable calls retain their explicit `allow_prerelease` opt-in and dry-run defaults.
-- For manual/reusable WinGet calls with a blank version, `scripts/release/resolve_release_metadata.py` selects the newest eligible release by publication time with exactly one non-empty Windows x64/amd64 ZIP. Automatic selection skips releases that lack required assets or have empty/ambiguous matches, with warnings; if none qualify it fails. Explicit versions never substitute another release on asset-validation failure. Stable/prerelease and nightly filters remain in force. Sources: `.github/workflows/release-winget.yml`, `tests/test_release_metadata_resolver.py`, `tests/test_deployment_workflow_regressions.py`.
+- For manual/reusable WinGet calls with a blank version, `scripts/release/resolve_release_metadata.py` selects the newest eligible release by publication time with exactly one non-empty Windows x64/amd64 ZIP. WinGet sets `--validate-runtime-asset windows-zip` to download and validate candidate payloads before selection: stable ZIPs require compiled `data/docs.db` and TinyLlama; Preview ZIPs may omit the database but still require TinyLlama. Automatic selection skips missing, empty, ambiguous or payload-incompatible assets with warnings; if none qualify it fails with guidance to publish a compatible release. Download failures stop resolution rather than silently selecting an older release. Explicit versions never substitute another release on validation failure; opted-out prereleases skip payload downloads and submission. Job `150622649992` selected historical stable `v1.3.0` by filename alone and failed later because its ZIP lacked compiled `data/docs.db`; this fix does not repair published assets or prove a successful post-fix Actions run. Stable/prerelease opt-in, nightly filters and final payload validation remain in force. Sources: `.github/workflows/release-winget.yml`, `scripts/release/validate_runtime_payload.py`, `tests/test_release_metadata_resolver.py`, `tests/test_deployment_workflow_regressions.py`.
 - Issue reconciliation is idempotent, but repeated new approval comments can dispatch multiple runs. Failures are visible in workflow results and escalation issues; if GitHub publication succeeded before tracking reconciliation failed, the release remains public. Summaries report scoped job outcomes (`PASS`, `PASS WITH SKIPS`, `CANCELLED`, or `FAIL`), not the status of an asynchronously dispatched run.
 
 ## Isolated local Gemma 4 DevDB
@@ -630,7 +642,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-llama-submodule.yml
 - Kategorie: build_test_ci
-- Hash: `9e126638c6a76a43`
+- Hash: `cd4f3231d5709257`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-llm-inference.yml
@@ -640,7 +652,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `0891b0f4c8b456bf`
+- Hash: `318cedb9cc083d8f`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-ollama-router.yml
@@ -695,7 +707,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `a80b0c26965ce5e9`
+- Hash: `f625e78fea34c018`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
@@ -913,6 +925,11 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Hash: `11e52c2b47b31d1c`
 - Titel: (binary or unreadable)
 
+## .github/workflows/maintenance-source-audit.yml
+- Kategorie: build_test_ci
+- Hash: `e19010b737bf6405`
+- Titel: (binary or unreadable)
+
 ## .github/workflows/maintenance-workflow-guardrails-observe.yml
 - Kategorie: build_test_ci
 - Hash: `583f638ec15bf4a5`
@@ -945,7 +962,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/release-devdb-vscode.yml
 - Kategorie: build_test_ci
-- Hash: `3fc1559749e7083a`
+- Hash: `f74a4fc018cff1cd`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-docker-approval.yml
@@ -991,9 +1008,4 @@ wiring is not a substitute for a green workflow run on the target commit.
 ## .github/workflows/release-promote.yml
 - Kategorie: build_test_ci
 - Hash: `73f6461397803be4`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-rollback.yml
-- Kategorie: build_test_ci
-- Hash: `fa6423b3a69ad992`
 - Titel: (binary or unreadable)

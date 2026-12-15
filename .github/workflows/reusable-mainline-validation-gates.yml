@@ -55,8 +55,15 @@ jobs:
         -DTHEMIS_BUILD_TESTS=ON -DTHEMIS_BUILD_BENCHMARKS=OFF
         -DCMAKE_C_COMPILER_LAUNCHER="${SCCACHE_PATH:-sccache}"
         -DCMAKE_CXX_COMPILER_LAUNCHER="${SCCACHE_PATH:-sccache}"
-      build_command: >-
-        set -euo pipefail;
+      build_command: |-
+        set -euo pipefail
+        if [ "${SCCACHE_GHA_ENABLED:-false}" = "true" ] &&
+           ! timeout 30s "${SCCACHE_PATH:-sccache}" --zero-stats >/dev/null 2>&1; then
+          echo "::warning::GitHub sccache backend unavailable; using the local compiler cache"
+          timeout 10s "${SCCACHE_PATH:-sccache}" --stop-server >/dev/null 2>&1 || true
+          export SCCACHE_GHA_ENABLED=false
+          echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
+        fi
         cmake --build build-mainline-ctest --parallel 16
       validation_command: >-
         set -euo pipefail;

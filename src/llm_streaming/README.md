@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -78,6 +78,12 @@ and do not infer incremental network delivery from SSE-formatted output.
 | `tests/llm_streaming/test_llm_streaming_highcardinality_stress.cpp` | In-process stub stress tests |
 | `tests/integration/test_llm_streaming_soak.cpp` | In-process stub soak tests |
 | `benchmarks/llm_streaming/bench_llm_streaming_dedicated_gates.cpp` | In-process stub benchmark |
+
+The required governance inventory is present in this directory:
+`AUDIT.md`, `CHANGELOG.md`, `FUTURE_ENHANCEMENTS.md`, `MODULE_GAPS.md`,
+`PERFORMANCE_EXPECTATIONS.md`, `PRODUCTION_REQUIREMENTS.md`, and `SECURITY.md`.
+The inventory closes the documentation-presence gap only; it does not close
+runtime, transport, performance, security, or release evidence gates.
 
 The direct unit test covers helper behavior, not a server/transport path. The
 route smoke test checks unauthorized/missing-prompt requests but does not

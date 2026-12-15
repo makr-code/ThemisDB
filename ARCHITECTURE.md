@@ -2,22 +2,22 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-12-11T16:29:47.891083+00:00`
+> Generated: `2026-12-15T08:08:19.887770+00:00`
 
 ## Statistics
 
 | Metric | Value |
 |--------|-------|
 | Total modules | 68 |
-| Total relationships | 47 |
+| Total relationships | 43 |
 | Modules with public plugin | 10 |
 | Modules with private plugin | 4 |
 | Modules with API contracts | 6 |
 | Documentation sources scanned | 1298 |
-| Developer Wiki source files | 9698 |
+| Developer Wiki source files | 9692 |
 | Developer Wiki module/API entries | 80 |
-| Developer Wiki generated | `2026-12-11T15:58:58+00:00` |
-| ai_working artifacts | 391 |
+| Developer Wiki generated | `2026-12-14T03:03:11+00:00` |
+| ai_working artifacts | 393 |
 
 ## Module Architecture Diagram
 
@@ -119,10 +119,6 @@ flowchart LR
     mod_themis -->|"plugin loader"| mod_plugins
     mod_utils -->|"utilities"| mod_base
     mod_aql -->|"parses/plans"| mod_core
-    mod_cache -->|"caches"| mod_execution
-    mod_execution -->|"uses"| mod_index
-    mod_execution -->|"executes"| mod_query
-    mod_execution -->|"reads/writes"| mod_storage
     mod_index -->|"persists"| mod_storage
     mod_metadata -->|"schema store"| mod_storage
     mod_query -->|"optimizes"| mod_aql
@@ -137,7 +133,7 @@ flowchart LR
     mod_replication -->|"replica I/O"| mod_storage
     mod_retrieval -->|"vector search"| mod_index
     mod_search -->|"fulltext index"| mod_index
-    mod_server -->|"dispatches"| mod_execution
+    mod_server -->|"lifecycle only"| mod_execution
     mod_sharding -->|"partitions"| mod_storage
     mod_training -->|"model storage"| mod_storage
     mod_transaction -->|"data commit"| mod_storage
@@ -163,6 +159,10 @@ flowchart LR
     mod_transaction -->|"distributes"| mod_replication
 
     linkStyle 4 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
+    linkStyle 8 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
+    linkStyle 9 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
+    linkStyle 10 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
+    linkStyle 11 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
     linkStyle 12 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
     linkStyle 13 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
     linkStyle 14 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
@@ -174,10 +174,6 @@ flowchart LR
     linkStyle 20 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
     linkStyle 21 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
     linkStyle 22 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
-    linkStyle 23 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
-    linkStyle 24 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
-    linkStyle 25 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
-    linkStyle 26 stroke:#1E293B,stroke-width:1.3px,opacity:0.92;
 
     click mod_base href "https://github.com/makr-code/ThemisDB/blob/develop/src/base/ROADMAP.md" "themis::resource — module documentation" _blank
     click mod_core href "https://github.com/makr-code/ThemisDB/blob/develop/src/core/ROADMAP.md" "themis::core — module documentation" _blank
@@ -265,7 +261,6 @@ Top modules by outgoing dependency count:
 
 | Module | Provides to (count) | Consumes from |
 |--------|---------------------|---------------|
-| `execution` | 3 | `index`, `query`, `storage` |
 | `rag` | 3 | `llm`, `retrieval`, `storage` |
 | `transaction` | 3 | `core`, `replication`, `storage` |
 | `ai` | 2 | `llm`, `retrieval` |
@@ -281,32 +276,32 @@ Top modules by outgoing dependency count:
 | `analytics` | 1 | `storage` |
 | `aql` | 1 | `core` |
 | `auth` | 1 | `security` |
-| `cache` | 1 | `execution` |
 | `config` | 1 | `core` |
 | `content` | 1 | `storage` |
 | `index` | 1 | `storage` |
+| `llm` | 1 | `llama_cpp` |
+| `metadata` | 1 | `storage` |
 
 Top modules by incoming dependency count:
 
 | Module | Consumed by (count) | Consumer modules |
 |--------|----------------------|------------------|
-| `storage` | 10 | `analytics`, `content`, `execution`, `index`, `metadata`, `rag`, `replication`, `sharding`, `training`, `transaction` |
+| `storage` | 9 | `analytics`, `content`, `index`, `metadata`, `rag`, `replication`, `sharding`, `training`, `transaction` |
 | `core` | 7 | `aql`, `config`, `observability`, `process`, `security`, `themis`, `transaction` |
 | `llm` | 4 | `ai`, `llm_wiki`, `rag`, `training` |
-| `index` | 3 | `execution`, `retrieval`, `search` |
 | `replication` | 3 | `distributed_knowledge`, `sharding`, `transaction` |
 | `retrieval` | 3 | `ai`, `rag`, `search` |
 | `auth` | 2 | `api`, `governance` |
 | `base` | 2 | `plugins`, `utils` |
-| `execution` | 2 | `cache`, `server` |
+| `index` | 2 | `retrieval`, `search` |
 | `server` | 2 | `api`, `network` |
 | `aql` | 1 | `query` |
+| `execution` | 1 | `server` |
 | `gpu` | 1 | `acceleration` |
 | `graph` | 1 | `distributed_knowledge` |
 | `llama_cpp` | 1 | `llm` |
 | `observability` | 1 | `governance` |
 | `plugins` | 1 | `themis` |
-| `query` | 1 | `execution` |
 | `rag` | 1 | `llm_wiki` |
 | `security` | 1 | `auth` |
 
@@ -318,9 +313,9 @@ Inter-tier dependency flow counts:
 |---------------|---------------|--------------------|
 | T3 | T3 | 20 |
 | T3 | T1 | 10 |
-| T1 | T1 | 7 |
 | T3 | T0 | 5 |
 | T0 | T0 | 4 |
+| T1 | T1 | 3 |
 | T1 | T0 | 1 |
 
 Dependency label distribution:
@@ -332,32 +327,32 @@ Dependency label distribution:
 | `MVCC` | 1 |
 | `audit events` | 1 |
 | `authenticates` | 1 |
-| `caches` | 1 |
 | `config bootstrap` | 1 |
 | `content store` | 1 |
 | `crypto primitives` | 1 |
 | `data commit` | 1 |
-| `dispatches` | 1 |
 | `distributed` | 1 |
 | `distributes` | 1 |
-| `executes` | 1 |
 | `fine-tunes` | 1 |
 | `fulltext index` | 1 |
 | `generates` | 1 |
 | `knowledge graph` | 1 |
 | `knowledge store` | 1 |
 | `lifecycle` | 1 |
+| `lifecycle only` | 1 |
+| `local inference` | 1 |
+| `metrics hooks` | 1 |
 
-Isolated modules (no incoming/outgoing dependency): 30
-- `access_model`, `cdc`, `chaos`, `chimera`, `distributed_tensor`, `document`, `ethics_ai`, `evaluation`, `exporters`, `failover`, `geo`, `importers`, `ingestion`, `maintenance`, `onnx_clip`, `performance`, `projects`, `prompt_engineering`, `rpc_grpc`, `scheduler`, `scraper`, `stable_diffusion`, `temporal`, `tensor`, `timeseries`, `toolbox`, `updates`, `user_storage_encrypted`, `voice`, `whisper`
+Isolated modules (no incoming/outgoing dependency): 31
+- `access_model`, `cache`, `cdc`, `chaos`, `chimera`, `distributed_tensor`, `document`, `ethics_ai`, `evaluation`, `exporters`, `failover`, `geo`, `importers`, `ingestion`, `maintenance`, `onnx_clip`, `performance`, `projects`, `prompt_engineering`, `rpc_grpc`, `scheduler`, `scraper`, `stable_diffusion`, `temporal`, `tensor`, `timeseries`, `toolbox`, `updates`, `user_storage_encrypted`, `voice`, `whisper`
 
 
 ## Knowledge Sources
 
 ### Developer Wiki
-- Generated at: `2026-12-11T15:58:58+00:00`
-- Source hash: `963fca4e09b44b18ccf4dd4f526bb4e71418945d39330380f65f5691b205f45d`
-- Source file count: 9698
+- Generated at: `2026-12-14T03:03:11+00:00`
+- Source hash: `ca885e189b85c00f38205a3f8d3379c1859d6667193177897d5f75c69c0bfe22`
+- Source file count: 9692
 - Module/API entries indexed: 80
 
 ### ai_working Artifacts
@@ -371,12 +366,12 @@ JSON analysis artifacts: 42
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `17dad1f66219dd1e` |
+| `ARCHITECTURE.md` | `f6346be8bd59584e` |
 | `FUTURE_ENHANCEMENTS.md` | `04604948731bec24` |
-| `ROADMAP.md` | `bc08a16c5adfecd6` |
+| `ROADMAP.md` | `68c001a12aa8c934` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
 | `ai_context/MODULES_AND_NAMESPACES.md` | `b76a31687665bacf` |
 | `ai_context/api_contracts/` | `3f0cc5fc8b9cc476` |
-| `ai_context/developer_llm_wiki/` | `0d70e32137e359d7` |
-| `ai_working/` | `a54603306e92f036` |
-| `docs/` | `177c848e3713e622` |
+| `ai_context/developer_llm_wiki/` | `3e443092f6ea9354` |
+| `ai_working/` | `11bc1436b13a5439` |
+| `docs/` | `8a1016ade43aadc5` |

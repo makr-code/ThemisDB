@@ -23,6 +23,16 @@
 namespace themis { namespace llm { 
 namespace {
 
+TEST(P0HardeningSHI, LoRAManagerAccessorsAgree) {
+    EmbeddedLLM llm;
+    const EmbeddedLLM& const_llm = llm;
+
+    EXPECT_EQ(llm.loraManager(), const_llm.loraManager());
+    if (!llm.getStats().contains("model_backend_ready")) {
+        EXPECT_EQ(llm.loraManager(), nullptr);
+    }
+}
+
 // ============================================================================
 // SHI — Stub/Hardening Isolation tests
 // ============================================================================

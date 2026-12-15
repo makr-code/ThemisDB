@@ -21,7 +21,6 @@
 
 #if defined(__linux__)
 #include <filesystem>
-#include <fstream>
 #include <stdlib.h>
 #include <system_error>
 #endif
@@ -133,34 +132,20 @@ TEST_F(QoSManagerCommandInjectionTest, ShellPayloadIsNotExecuted) {
 
     struct TempDirectoryCleanup {
         std::filesystem::path path;
+        std::filesystem::path previous_path;
         ~TempDirectoryCleanup() {
             std::error_code cleanup_error;
+            std::filesystem::current_path(previous_path, cleanup_error);
             std::filesystem::remove_all(path, cleanup_error);
         }
-    } cleanup{created_dir};
+    } cleanup{created_dir, std::filesystem::current_path()};
 
-    const auto marker = cleanup.path / "marker";
-    {
-        std::ofstream marker_probe(marker);
-        ASSERT_TRUE(marker_probe.good());
-    }
-    std::error_code error;
-    std::filesystem::remove(marker, error);
-    ASSERT_FALSE(error);
-
-    std::string quoted_marker{"'"};
-    for (const char character : marker.string()) {
-        if (character == '\'') {
-            quoted_marker += "'\\''";
-        } else {
-            quoted_marker += character;
-        }
-    }
-    quoted_marker += '\'';
+    const auto marker = cleanup.path / "m";
+    std::filesystem::current_path(cleanup.path);
 
     TcConfig config;
     config.enabled = true;
-    config.interface_name = "eth0; touch " + quoted_marker + " #";
+    config.interface_name = "x;:>m;#";
     config.total_rate_bps = 1'000'000;
 
     EXPECT_FALSE(manager_.configureTc(config));

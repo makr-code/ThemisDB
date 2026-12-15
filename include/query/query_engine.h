@@ -374,19 +374,33 @@ public:
         stats_collector_ = sc;
     }
 
+    /**
+     * @brief Installs collection-level authorization for subsequent requests.
+     * @param[in] checker Callable evaluated without `config_mutex_`; an empty
+     *                    callable disables the collection check.
+     * @param[in] caller_id Identity forwarded to the checker.
+     * @note Callable copies and destruction occur outside the configuration
+     *       lock, so a stateful checker may safely re-enter configuration APIs.
+     */
     void setCollectionAccessChecker(
         std::function<bool(const std::string& collection,
                            const std::string& caller_id)> checker,
         std::string caller_id = "") noexcept
     {
-        /**
-         * @brief Lk.
-         * @param[in] config_mutex_ Input parameter.
-         * @return Return value.
-         */
-        std::lock_guard<std::mutex> lk(config_mutex_);
-        collection_access_checker_ = std::move(checker);
-        collection_access_caller_id_ = std::move(caller_id);
+        std::shared_ptr<const CollectionAccessConfigSnapshot> next;
+        try {
+            next = std::make_shared<const CollectionAccessConfigSnapshot>(
+                CollectionAccessConfigSnapshot{
+                    std::move(checker), std::move(caller_id)});
+        } catch (...) {
+            return;
+        }
+        std::shared_ptr<const CollectionAccessConfigSnapshot> previous;
+        {
+            std::lock_guard<std::mutex> lock(config_mutex_);
+            previous.swap(collection_access_config_);
+            collection_access_config_.swap(next);
+        }
     }
 
     void setAuditLogger(::themis::utils::AuditLogger* al) noexcept {
@@ -992,9 +1006,6 @@ private:
     SpatialIndexManager* spatialIdx_ = nullptr;  // Optional for Spatial pre-filtering
     StatisticsCollector* stats_collector_ = nullptr;  ///< Optional; for cardinality-based optimisation
     ::themis::utils::AuditLogger* audit_logger_ = nullptr;  ///< Optional non-owning audit sink for query phase telemetry
-    std::function<bool(const std::string&, const std::string&)> collection_access_checker_;
-    std::string collection_access_caller_id_;  ///< Caller identity forwarded to access checker
-
     struct AuditConfigSnapshot {
         ::themis::utils::AuditLogger* audit_logger;
         std::chrono::milliseconds query_timeout_ms;
@@ -1004,6 +1015,7 @@ private:
         std::function<bool(const std::string&, const std::string&)> checker;
         std::string caller_id;
     };
+    std::shared_ptr<const CollectionAccessConfigSnapshot> collection_access_config_;
 
     // ── Concurrency protection (Q4) ─────────────────────────────────────────
     mutable std::mutex config_mutex_;
@@ -1024,9 +1036,12 @@ private:
      * @note Callers must invoke the copied checker without holding `config_mutex_`.
      */
     [[nodiscard]] CollectionAccessConfigSnapshot snapshotCollectionAccessConfig() const {
-        std::lock_guard<std::mutex> lock(config_mutex_);
-        return CollectionAccessConfigSnapshot{
-            collection_access_checker_, collection_access_caller_id_};
+        std::shared_ptr<const CollectionAccessConfigSnapshot> snapshot;
+        {
+            std::lock_guard<std::mutex> lock(config_mutex_);
+            snapshot = collection_access_config_;
+        }
+        return snapshot ? *snapshot : CollectionAccessConfigSnapshot{};
     }
 
     std::chrono::milliseconds query_timeout_ms_{30000};

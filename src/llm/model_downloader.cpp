@@ -22,6 +22,8 @@
 #include <openssl/sha.h>
 #include <yaml-cpp/yaml.h>
 #include <cctype>
+#include <charconv>
+#include <limits>
 #include <stdexcept>
 
 namespace fs = std::filesystem;
@@ -37,11 +39,11 @@ namespace {
  * @param[out] safe_path Absolute, normalized path accepted for file writes.
  * @param[out] error_out Human-readable rejection reason when validation fails.
  * @param[in] label Friendly argument label used in message text.
- * @return True when the path is absolute, contains no traversal segments, and has
- *         no embedded NUL bytes; false otherwise.
- * @details Rejects empty values, relative paths, NULs, and any `..` component
- *          before a disk write is attempted. This prevents path-escape attempts
- *          such as `../..` or `..` segments in the configured model cache path.
+ * @return True when the path contains no traversal segments or embedded NUL
+ *         bytes and can be resolved to an absolute canonical path; false otherwise.
+ * @details Rejects empty values, NULs, and any `..` component before a disk
+ *          write is attempted. Relative paths are resolved from the process
+ *          working directory without allowing parent traversal.
  */
 [[nodiscard]] bool validateAndNormalizeOutputPath(
     const std::string& requested_path,
@@ -62,11 +64,6 @@ namespace {
 
     try {
         fs::path input_path(requested_path);
-        if (input_path.is_relative()) {
-            error_out = label + " must be an absolute path; relative paths are rejected";
-            return false;
-        }
-
         for (const auto& component : input_path) {
             if (component == "..") {
                 error_out = label + " must not contain parent-directory traversal segments";
@@ -77,6 +74,9 @@ namespace {
         // Resolve existing symlinks and normalize non-existing suffixes before
         // any filesystem write. This keeps ordinary platform paths such as a
         // symlinked /tmp usable while preventing ambiguous raw path spellings.
+        if (input_path.is_relative()) {
+            input_path = fs::current_path() / input_path;
+        }
         safe_path = fs::weakly_canonical(input_path);
         return true;
     } catch (const fs::filesystem_error& e) {
@@ -230,12 +230,40 @@ int progress_callback_wrapper(void* clientp, curl_off_t dltotal, curl_off_t dlno
     // ModelDownloadConfig::allow_insecure_http is explicitly set to true.
     // Rationale: unencrypted model weight transfers are trivially MITM-attacked.
     if (is_http) {
-        const bool is_local = host == "localhost" || host == "::1" ||
-                              (host.rfind("127.", 0) == 0 &&
-                               std::find_if_not(host.begin() + 4, host.end(),
-                                                [](unsigned char ch) {
-                                                    return std::isdigit(ch) || ch == '.';
-                                                }) == host.end());
+        std::string lowercase_host(host);
+        std::transform(lowercase_host.begin(), lowercase_host.end(), lowercase_host.begin(),
+                       [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+
+        auto is_loopback_ipv4 = [](std::string_view candidate) {
+            int octets[4]{};
+            std::size_t offset = 0;
+            for (int index = 0; index < 4; ++index) {
+                const auto dot = candidate.find('.', offset);
+                const auto end = index == 3 ? candidate.size() : dot;
+                if (end == std::string_view::npos || end == offset) {
+                    return false;
+                }
+                const auto component = candidate.substr(offset, end - offset);
+                int value = 0;
+                const auto parsed = std::from_chars(
+                    component.data(), component.data() + component.size(), value);
+                if (parsed.ec != std::errc{} ||
+                    parsed.ptr != component.data() + component.size() ||
+                    value < 0 || value > std::numeric_limits<unsigned char>::max()) {
+                    return false;
+                }
+                octets[index] = value;
+                if (index < 3) {
+                    offset = end + 1;
+                }
+            }
+            return candidate.find('.', offset) == std::string_view::npos &&
+                   octets[0] == 127;
+        };
+
+        const bool is_local = lowercase_host == "localhost" ||
+                              lowercase_host == "::1" ||
+                              is_loopback_ipv4(lowercase_host);
         if (!is_local) {
             if (!allow_insecure_http) {
                 THEMIS_WARN("validateOllamaUrl: plain HTTP rejected for non-local endpoint '{}' "
@@ -313,6 +341,13 @@ ModelDownloadResult ModelDownloader::downloadFromOllama(const ModelDownloadConfi
 
     // [W3-SEC-01] Warn at call-site if insecure-HTTP opt-in is active.
     warnInsecureConfigIfSet(config);
+
+    if (!validateOllamaUrl(config.ollama_url, config.allow_insecure_http)) {
+        result.error_message =
+            "Invalid ollama_url: must be http:// or https:// without embedded credentials";
+        THEMIS_WARN("downloadFromOllama: rejected config.ollama_url before filesystem access");
+        return result;
+    }
 
     // [W3-SEC-02] Validate model_name and the output directory before embedding
     // them into any filesystem path. This closes the remaining traversal gap when
@@ -905,6 +940,9 @@ std::optional<ModelDownloadConfig> loadModelConfigFromYAML(
         dl_config.download_dir = config["download_dir"]
             ? config["download_dir"].as<std::string>()
             : "";
+        dl_config.allow_insecure_http = config["allow_insecure_http"]
+            ? config["allow_insecure_http"].as<bool>()
+            : false;
         
         if (!config["models"]) {
             THEMIS_ERROR("No 'models' section in config: {}", config_path);
@@ -929,6 +967,10 @@ std::optional<ModelDownloadConfig> loadModelConfigFromYAML(
             }
             if (model["timeout_seconds"]) {
                 resolved.timeout_seconds = model["timeout_seconds"].as<int>();
+            }
+            if (model["allow_insecure_http"]) {
+                resolved.allow_insecure_http =
+                    model["allow_insecure_http"].as<bool>();
             }
 
             if (model["sources"] && model["sources"].IsMap() && model["sources"]["ollama"]) {

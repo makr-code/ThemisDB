@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-07"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -35,6 +35,8 @@ decisions belong to the root [`ROADMAP.md`](../../ROADMAP.md).
 
 ## Priorities
 
+- [x] Restore the required governance-document inventory and remove stale
+  active publication pages that described incremental delivery.
 - [ ] Decide buffered vs incremental delivery (LLMS-GAP-01).
 - [ ] Add authenticated route integration tests (LLMS-GAP-04).
 - [ ] Define cancellation, backpressure, and metrics behavior if incremental

@@ -366,6 +366,10 @@ public:
      * @throws std::invalid_argument if prompt processing is rejected or the
      *         prompt exceeds either loaded token limit.
      * @throws std::runtime_error if model loading or inference fails.
+     * @note Generation, draft/target logits, causal training forward,
+     *       embeddings, and model/LoRA load and unload are serialized with
+     *       each other. The recursive guard permits vision text re-entry and
+     *       lazy model reload. Other operations are not covered by this guarantee.
      */
     InferenceResponse generate(const InferenceRequest& request) override;
 
@@ -381,6 +385,7 @@ public:
      *         token limit.
      * @throws std::runtime_error if model loading or decoding fails.
      * @note Clears the model context's KV memory before evaluating the prompt.
+     *       Serializes with generation and the other guarded context operations.
      */
     [[nodiscard]] DraftTokensResult generateDraftTokens(
         const InferenceRequest& request,
@@ -418,6 +423,7 @@ public:
      *         draft token is outside the target vocabulary.
      * @throws std::runtime_error if model loading or decoding fails.
      * @note Clears the target context's KV memory before evaluating the prompt.
+     *       Serializes with generation and the other guarded context operations.
      */
     [[nodiscard]] std::vector<std::vector<float>> computeTargetLogitsForTokens(
         const InferenceRequest& request,
@@ -447,6 +453,7 @@ public:
      *         or if the resulting embedding is zero or non-finite.
      * @note Temporarily enables embedding extraction and clears context memory before and after evaluation.
      *       Outputs from previous first-token extraction must not be mixed with these vectors.
+     *       Serializes with generation and the other guarded context operations.
      */
     [[nodiscard]] std::vector<float> embed(const std::string& text) override;
 
@@ -456,7 +463,8 @@ public:
      * @return L2-normalized vector and content/algorithm identity.
      * @throws std::runtime_error if model identity or embedding is unavailable.
      * @throws std::invalid_argument if input exceeds the context or batch limit.
-     * @note Model files must remain immutable while loaded. Calls serialize with model changes.
+     * @note Model files must remain immutable while loaded. Calls serialize with
+     *       generation and the other guarded context operations.
      */
     [[nodiscard]] IdentifiedEmbedding embedIdentified(const std::string& text);
     
@@ -634,6 +642,7 @@ private:
     
     // Thread safety
     mutable std::mutex mutex_;
+    mutable std::recursive_mutex inference_mutex_;
     
     // Helper methods
     /**

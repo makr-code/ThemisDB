@@ -1,11 +1,11 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-11
+Datum: 2026-12-15
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
 - Kategorie: governance_and_docs
-- Hash: `a6450150f1ccc21a`
+- Hash: `e73a3ba4977fe9fc`
 - Titel: AI Wiki Integration Playbook fuer ThemisDB
 - Auszug:
   - ---
@@ -32,7 +32,7 @@ Status: Active
 
 ## DOCUMENTATION_GOVERNANCE.md
 - Kategorie: governance_and_docs
-- Hash: `14f40a49c5839f5a`
+- Hash: `75ec298f5e873fe4`
 - Titel: ThemisDB Documentation Governance
 - Auszug:
   - > Author: ThemisDB Contributors
@@ -408,6 +408,15 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-10-31"
 
+## ai_context/developer_llm_wiki/DEVELOPER_DOC_REFRESH_CONTRACT.md
+- Kategorie: governance_and_docs
+- Hash: `7eacc9f4cac2ff64`
+- Titel: Developer Documentation Refresh Contract
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-12"
+
 ## ai_context/developer_llm_wiki/DISTRIBUTED_TENSOR.md
 - Kategorie: governance_and_docs
 - Hash: `f2a8a74d0ce9449d`
@@ -482,7 +491,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `44acc62d215bf273`
+- Hash: `40efba56815bb453`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -491,7 +500,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_STREAMING.md
 - Kategorie: governance_and_docs
-- Hash: `8f1ec7d5ce885e38`
+- Hash: `c32df0c98c33a83b`
 - Titel: LLM Streaming Context
 - Auszug:
   - ---
@@ -527,7 +536,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/MODULE_DIRECT_DOXYGEN_CHECK.md
 - Kategorie: governance_and_docs
-- Hash: `fd6fe003b5d6310e`
+- Hash: `a4dd54fcc190fb5d`
 - Titel: Direct Doxygen Check: tensor
 - Auszug:
   - - Source mode: direct_doxygen_markers
@@ -554,7 +563,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/MODULE_DOXYGEN_COVERAGE_SUMMARY.md
 - Kategorie: governance_and_docs
-- Hash: `20c780ce4b468770`
+- Hash: `6a2978734889c425`
 - Titel: Module Doxygen Coverage Summary
 - Auszug:
   - - Module: tensor
@@ -635,12 +644,12 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/SOLL_IST_GAP_SUMMARY.md
 - Kategorie: governance_and_docs
-- Hash: `20bc2ec1bcd380c7`
+- Hash: `4fb945a809e5cd38`
 - Titel: Soll-Ist Gap Summary
 - Auszug:
-  - - Generated At: 2026-12-07T08:21:50Z
+  - - Generated At: 2026-12-15T07:35:35Z
   - - Modules: 72
-  - - Modules with docs gaps: 5
+  - - Modules with docs gaps: 4
 
 ## ai_context/developer_llm_wiki/STABLE_DIFFUSION.md
 - Kategorie: governance_and_docs
@@ -713,12 +722,3 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-10-31"
-
-## ai_context/developer_llm_wiki/USER_STORAGE_ENCRYPTED.md
-- Kategorie: governance_and_docs
-- Hash: `fbb4b2c80240286e`
-- Titel: User Storage Encrypted — Developer LLM Wiki
-- Auszug:
-  - ---
-  - Author: "ThemisDB Contributors"
-  - Created: "2026-11-01"

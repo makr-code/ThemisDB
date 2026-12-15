@@ -1,8 +1,8 @@
 # Soll-Ist Gap Summary
 
-- Generated At: 2026-12-07T08:21:50Z
+- Generated At: 2026-12-15T07:35:35Z
 - Modules: 72
-- Modules with docs gaps: 5
+- Modules with docs gaps: 4
 - Modules with implementation gaps: 4
 - Modules with release-gate gaps (tests/benchmarks): 0
 - Documentation `OK` means the required module-file inventory and alignment are
@@ -39,13 +39,13 @@
 | governance | OK | 100% | - | 0 | 0 | 0 | 0 | 40 | 7 | 0 | 0 |
 | gpu | OK | 100% | - | 0 | 0 | 0 | 0 | 145 | 32 | 0 | 0 |
 | graph | OK | 100% | - | 0 | 0 | 0 | 0 | 106 | 8 | 0 | 0 |
-| image_analysis | LOW | 30% | AUDIT, CHANGELOG, FUTURE, GAPS, PERF, PROD, SEC | 0 | 0 | 0 | 0 | 7 | 3 | 0 | 0 |
+| image_analysis | OK | 100% | - | 0 | 0 | 0 | 0 | 7 | 3 | 0 | 0 |
 | importers | OK | 100% | - | 0 | 0 | 0 | 0 | 15 | 4 | 0 | 0 |
 | index | OK | 100% | - | 0 | 0 | 0 | 0 | 108 | 15 | 0 | 0 |
 | ingestion | OK | 100% | - | 0 | 0 | 0 | 0 | 81 | 7 | 0 | 0 |
 | llama_cpp | OK | 100% | - | 0 | 0 | 0 | 0 | 10 | 2 | 0 | 0 |
 | llm | OK | 100% | - | 5 | 2 | 3 | 0 | 208 | 28 | 0 | 0 |
-| llm_streaming | LOW | 30% | AUDIT, CHANGELOG, FUTURE, GAPS, PERF, PROD, SEC | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 |
+| llm_streaming | OK | 100% | - | 0 | 0 | 0 | 0 | 2 | 1 | 0 | 0 |
 | llm_wiki | OK | 100% | - | 0 | 0 | 0 | 0 | 17 | 2 | 0 | 0 |
 | maintenance | OK | 100% | - | 0 | 0 | 0 | 0 | 13 | 11 | 0 | 0 |
 | metadata | OK | 100% | - | 0 | 0 | 0 | 0 | 51 | 4 | 0 | 0 |

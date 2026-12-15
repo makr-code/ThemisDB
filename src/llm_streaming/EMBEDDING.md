@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -50,10 +50,12 @@ under concurrent invocations.
 The helper takes a `std::function<void(const std::string&)>` sink; its caller
 owns that sink and its transport/threading contract. The HTTP route parses
 `prompt`, `request_id`, and `max_tokens` from the query string; `max_tokens`
-defaults to 512 and values above 4096 are ignored. It appends a terminal done
-event on the normal path and an error event if generation throws. The route
-does not expose per-stream cancellation, disconnect propagation, or bounded
-backpressure, and no stream-specific configuration keys were verified.
+defaults to 512 and accepts only 1..4096. Malformed or duplicate recognized
+fields return HTTP 400. The route appends one terminal done event on success;
+provider failure, exceptions, and output overflow return HTTP 502 JSON without
+publishing the buffered SSE body. The 1 MiB accumulation bound is not network
+backpressure. The route does not expose per-stream cancellation or disconnect
+propagation, and no stream-specific configuration keys were verified.
 
 `tests/llm/test_streaming_handler.cpp` directly covers helper formatting,
 callback delivery/indexing, and empty-sink rejection. The stress/soak tests and

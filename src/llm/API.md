@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-09"
+Last Updated: "2026-12-13"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -147,10 +147,43 @@ The PEFT subprocess backend reports a successful training result only when its
 GGUF, safetensors and the safetensors sibling `adapter_config.json` are regular
 files resolving within that job's output directory. This prevents a reported
 sidecar path from resolving outside the job at check time; it does not prevent
-hard links, concurrent replacement or subsequent mutation. The host must
-protect job files through downstream use. Package validation and authorization
-remain separate. The backend is available in the LLM build but is not
-constructed or injected by the current server path.
+hard links, concurrent replacement or subsequent mutation. The server
+constructs and injects this backend when the trainer and converter scripts are
+available. The host must still protect job files through downstream use;
+package validation and authorization remain separate gates.
+
+When `sharding.lora_manifest_rpc.owner_publish` is configured, a successful
+orchestrator job must additionally publish the verified GGUF/safetensors CAS
+descriptors and signed snapshot metadata into the local owner Raft group. The
+owner publication callback is fail-closed: it validates static federation
+authorization, constructs a strict `themisdb.lora.manifest.v1` publish command,
+waits for local commit/apply evidence, and only then creates the owner CAS
+publication grant. A publication failure makes the training job fail rather
+than registering an unpublished adapter.
+
+Consumer follow is configured separately under
+`sharding.lora_manifest_rpc.consumer_follow`. It reads the owner's committed
+projection through the mTLS-bound gRPC endpoint, verifies tenant, domain,
+adapter, owner shard/epoch and base-model identity, streams and verifies every
+CAS artifact, retains the owner version, proposes a strict consumer `follow`,
+waits for consumer commit/apply, activates the serving GGUF through the live
+`MultiLoRAManager`, and only then permits that consumer to serve the CAS
+artifacts onward. Blob transfer, Raft application and runtime activation are
+therefore distinct evidence gates; no legacy or migration fallback is used.
+
+Owner and consumer activation complete the state-machine round after local
+runtime loading: a valid `loaded` receipt is Raft-committed and the version is
+explicitly activated. The integrated host fails closed unless the configured
+group contains exactly one local voter; it never claims receipts from remote
+voters. Multi-voter receipt collection remains a separate implementation
+requirement.
+
+This Raft owner/consumer wiring applies to orchestrator training artifacts that
+have both a signed portable safetensors package and a serving GGUF. The native
+`AdaLoRATrainingPipeline` currently exports GGUF and its checkpoint directly,
+so it remains an explicitly separate local training path and must not be
+reported as Raft-distributed until a matching signed portable artifact is
+produced and admitted.
 
 On Windows the PEFT subprocess starts suspended and is resumed only after a
 kill-on-close Job has been configured and the child assigned. Job setup or
@@ -171,6 +204,15 @@ changed. These pathname operations do not provide race-safe ownership.
 
 ### Local adapter CAS range reads
 
+`AdapterBlobStore::putStream()` receives a bounded stream into store-managed
+staging and verifies its declared size and SHA-256 before publication.
+`AdapterBlobStore::inspectBlob()` verifies an existing exact digest and
+extension and returns its size and Merkle metadata, or no value if absent.
+`AdapterBlobStore::verifiedBlobPath()` returns a managed path only after that
+verification; callers must keep the store alive and treat external CAS
+mutation as unsupported. These operations do not authorize a cross-shard
+transfer.
+
 `AdapterBlobStore::fetchRangeToSink()` checks the exact expected blob size,
 SHA-256, chunk count and Merkle root before emitting an ordered range of 1–256
 chunks. It scans the complete file once per call, builds proofs from at most
@@ -184,6 +226,15 @@ incomplete streams and establish metadata authenticity and reader authorization
 separately. The file remains open during callbacks and concurrent GC may fail
 on Windows. External CAS mutation is unsupported. This local API does not
 implement or enable a blob RPC.
+
+`ShardRPCClient::fetchTensorFragmentToSink()` delivers only validated ordered
+frames to a borrowed-frame callback and checks the final declared size.
+`ShardRPCServer` accepts either a bounded in-memory reader or one synchronous
+`TensorFragmentStreamReader`; the latter is framed by
+`TensorFragmentStreamFramer` without buffering the complete artifact.
+The authenticated principal still requires an explicit fragment identity
+binding, and the server exposes only CAS digests covered by a durable
+publication grant for the requested shard.
 
 ### Vision encoder construction
 
@@ -207,6 +258,10 @@ and [roadmap](ROADMAP.md#wiki-secondary-index-phase-a-2026-07-27) distinguish
 this separate reader path from the current Wiki plugin query.
 
 ## `InferenceRequest` tenant, trace, and cancellation context
+
+`LlamaWrapper` serializes generation, draft and target logits, causal training
+forward, embeddings, and model/LoRA load and unload on its shared llama
+context. Other operations are not covered by this guarantee.
 
 `InferenceRequest::tenant_id` must come from trusted caller context. The
 `LlamaWrapper` rejects `enable_response_cache=true`: its request interface does

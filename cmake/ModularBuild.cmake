@@ -1416,6 +1416,7 @@ set(THEMIS_LLM_SOURCES
     
     # LoRA framework (core subset)
     ../src/llm/lora_framework/lora_orchestrator.cpp
+    ../src/llm/lora_framework/domain_follower.cpp
     ../src/llm/lora_framework/peft_subprocess_backend.cpp
     ../src/llm/lora_framework/adapter_manifest_command.cpp
     ../src/llm/lora_framework/adapter_blob_store.cpp

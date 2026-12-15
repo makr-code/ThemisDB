@@ -829,6 +829,42 @@ RaftShardManager::proposeAndVerifyAdapterManifest(
                 return proof;
             }
             proof.projection = projection.projection;
+            const auto request_id =
+                payload.value("request_id", std::string{});
+            if (!proof.projection.contains("dedup") ||
+                !proof.projection["dedup"].is_object() ||
+                !proof.projection["dedup"].contains(request_id) ||
+                !proof.projection["dedup"][request_id].is_object() ||
+                !proof.projection["dedup"][request_id].contains("result") ||
+                !proof.projection["dedup"][request_id]["result"].is_string()) {
+                proof.error =
+                    "adapter manifest apply has no durable request outcome";
+                return proof;
+            }
+            proof.outcome =
+                proof.projection["dedup"][request_id]["result"]
+                    .get<std::string>();
+            if (proof.outcome.starts_with("rejected:") ||
+                proof.outcome.starts_with("duplicate:rejected:")) {
+                proof.error =
+                    "adapter manifest transition rejected: " + proof.outcome;
+                return proof;
+            }
+            if (proof.outcome != "accepted:publish" &&
+                proof.outcome != "accepted:follow" &&
+                proof.outcome != "accepted:receipt" &&
+                proof.outcome != "accepted:activate" &&
+                proof.outcome != "accepted:begin_activation" &&
+                proof.outcome != "accepted:abort_activation" &&
+                proof.outcome != "accepted:erasure_hold" &&
+                proof.outcome != "accepted:retire" &&
+                proof.outcome != "accepted:purge" &&
+                !proof.outcome.starts_with("duplicate:accepted:")) {
+                proof.error =
+                    "adapter manifest command has an unsupported outcome: " +
+                    proof.outcome;
+                return proof;
+            }
             proof.applied = true;
             return proof;
         }
@@ -836,6 +872,33 @@ RaftShardManager::proposeAndVerifyAdapterManifest(
     }
     proof.error = "adapter manifest quorum commit has no matching local apply";
     return proof;
+}
+
+bool RaftShardManager::readAdapterManifestProjection(
+    const std::string& shard_id,
+    nlohmann::json& projection,
+    std::string& error) const {
+    std::shared_ptr<themis::llm::lora::AdapterManifestStateMachine> state_machine;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = adapter_manifest_state_machines_.find(shard_id);
+        if (it == adapter_manifest_state_machines_.end() || !it->second) {
+            error = "adapter manifest state machine is not registered";
+            return false;
+        }
+        state_machine = it->second;
+    }
+    const auto result = state_machine->readProjection();
+    if (result.status !=
+        themis::llm::lora::AdapterManifestStateMachine::Status::READY) {
+        error = result.error.empty()
+            ? "adapter manifest projection is not ready"
+            : result.error;
+        return false;
+    }
+    projection = std::move(result.projection);
+    error.clear();
+    return true;
 }
 
 RaftShardManager::TwoPhaseCommitApplyProof

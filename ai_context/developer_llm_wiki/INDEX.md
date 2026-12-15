@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-12"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Index
 
-Datum: 2026-12-12
+Datum: 2026-12-15
 Status: Active
 Bezug: CI-verwaltete Entwickler-Wissensbasis fuer Coder-LLMs
 Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_ENHANCEMENTS.md, ai_context/COPILOT_INSTRUCTIONS.md
@@ -22,9 +22,9 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 ## Scope
 
 - Ziel: Onboarding- und Coding-relevantes Wissen fuer Entwickler-LLMs
-- Laufmodus: INCREMENTAL
-- Quellen gesamt: 9710
-- Quellen-Hash: `33aea3a6e47faf88fbd08a1c7067bb6729a14c29a314b4637411a8920643af07`
+- Laufmodus: FULL_SYNC
+- Quellen gesamt: 9690
+- Quellen-Hash: `57c6c277657d4777a0c659b3eb4977ba61766b5c53686232c31622f31d951713`
 
 ## Status And Source-of-Truth Governance
 
@@ -38,7 +38,6 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 - [Provider/Consumer Wiring Gaps](../../src/PROVIDER_CONSUMER_WIRING_GAPS.md) — 16 source-backed cross-module wiring gaps with issue-ready acceptance packets
 - [BUILD_TEST_CI_AND_OPERATIONS.md](BUILD_TEST_CI_AND_OPERATIONS.md)
 - [GOVERNANCE_AND_ROADMAP.md](GOVERNANCE_AND_ROADMAP.md)
-- [DEVELOPER_DOC_REFRESH_CONTRACT.md](DEVELOPER_DOC_REFRESH_CONTRACT.md) — source/evidence refresh rules and human-review boundaries.
 - [Analytics module context](ANALYTICS.md) — runtime capabilities, AutoML artifact boundaries, lineage limits, and test evidence.
 - [VECTOR_WRITE_VALIDATION.md](VECTOR_WRITE_VALIDATION.md) — vector write/cache publication boundaries
 - [METADATA.md](METADATA.md) — schema override lifecycle, failure outcomes, and evidence limits
@@ -66,9 +65,9 @@ Primary (Quelle der Wahrheit): DOCUMENTATION_GOVERNANCE.md, ROADMAP.md, FUTURE_E
 
 ## Source Distribution
 
-- modules_and_api: 3903
+- modules_and_api: 3896
 - build_test_ci: 215
-- governance_and_docs: 5592
+- governance_and_docs: 5579
 - misc: 0
 
 ## Source-Priority / Konfliktregel

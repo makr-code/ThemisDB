@@ -121,6 +121,66 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn('"$PYTHON" tools/ci/summarize_ctest_evidence.py', summary_step["run"])
 
+    @unittest.skipUnless(os.name == "posix" and shutil.which("timeout"), "requires POSIX timeout")
+    def test_linux_ctest_build_falls_back_when_github_sccache_is_unavailable(self) -> None:
+        gate = load_workflow("reusable-mainline-validation-gates.yml")["jobs"]["linux-ctest"]["with"]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            cache = root / "sccache"
+            cache.write_text(
+                '#!/bin/sh\n'
+                'echo "$1" >> "$CALLS"\n'
+                'case "$1" in\n'
+                '  --show-stats) exit 0 ;;\n'
+                '  --zero-stats) [ "$CACHE_HEALTHY" = true ] ;;\n'
+                'esac\n',
+                encoding="utf-8",
+            )
+            cache.chmod(0o755)
+            cmake = root / "cmake"
+            cmake.write_text(
+                '#!/bin/sh\n'
+                'echo "$*:$SCCACHE_GHA_ENABLED" >> "$CALLS"\n'
+                'exit "$BUILD_STATUS"\n',
+                encoding="utf-8",
+            )
+            cmake.chmod(0o755)
+            for enabled, healthy, build_status in (
+                (True, True, 0), (True, True, 7), (True, False, 0),
+                (True, False, 7), (False, False, 0), (False, False, 7)
+            ):
+                with self.subTest(enabled=enabled, healthy=healthy, build_status=build_status):
+                    calls = root / "calls"
+                    github_env = root / "github-env"
+                    calls.write_text("")
+                    github_env.write_text("")
+                    env = {
+                        **os.environ,
+                        "PATH": f"{root}{os.pathsep}{os.environ['PATH']}",
+                        "SCCACHE_PATH": str(cache),
+                        "SCCACHE_GHA_ENABLED": str(enabled).lower(),
+                        "GITHUB_ENV": str(github_env),
+                        "CALLS": str(calls),
+                        "CACHE_HEALTHY": str(healthy).lower(),
+                        "BUILD_STATUS": str(build_status),
+                    }
+                    result = subprocess.run(
+                        ["bash", "-c", gate["build_command"]],
+                        cwd=root, env=env, capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, build_status, result.stderr)
+                    expected = ["--zero-stats"] if enabled else []
+                    if enabled and not healthy:
+                        expected.append("--stop-server")
+                    expected.append(
+                        f"--build build-mainline-ctest --parallel 16:{str(enabled and healthy).lower()}"
+                    )
+                    self.assertEqual(calls.read_text().splitlines(), expected)
+                    self.assertEqual(
+                        github_env.read_text(),
+                        "SCCACHE_GHA_ENABLED=false\n" if enabled and not healthy else "",
+                    )
+
     @unittest.skipUnless(
         os.name == "posix" and all(shutil.which(tool) for tool in ("bash", "cmake", "ninja", "cc", "ctest")),
         "requires bash, CMake, Ninja, a C compiler and CTest",
@@ -152,6 +212,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             )
             env = os.environ.copy()
             env["GITHUB_WORKSPACE"] = str(root)
+            env["SCCACHE_GHA_ENABLED"] = "false"
 
             def run(command: str) -> subprocess.CompletedProcess:
                 return subprocess.run(
@@ -389,6 +450,63 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertTrue(llm["jobs"]["run-inference-suite"]["steps"])
         self.assertTrue(llm["jobs"]["run-rag-suite"]["steps"])
         self.assertTrue(llm["jobs"]["run-adalora-suite"]["steps"])
+
+    def test_doxygen_tracker_recovery_only_updates_existing_issue(self) -> None:
+        workflow = load_workflow("gate-pr-doxygen-governance.yml")
+        steps = workflow["jobs"]["doxygen-governance"]["steps"]
+
+        for name in (
+            "Open tracker issue on Doxygen FAIL",
+            "Open tracker issue on Doxygen WARN",
+            "Resolve tracker issue on Doxygen PASS",
+        ):
+            step = next(step for step in steps if step.get("name") == name)
+            self.assertEqual(step["with"]["operation"], "upsert_issue")
+            self.assertNotIn("status-group", step["with"])
+
+        recovery = next(
+            step
+            for step in steps
+            if step.get("name") == "Resolve tracker issue on Doxygen PASS"
+        )
+        self.assertEqual(recovery["with"]["allow-missing"], "true")
+
+        expected_normalizations = {
+            "Normalize Doxygen FAIL tracker labels": (
+                "quality/doxygen-failed,status/needs-attention",
+                False,
+            ),
+            "Normalize Doxygen WARN tracker labels": (
+                "quality/doxygen-warning,status/needs-attention",
+                False,
+            ),
+            "Normalize Doxygen PASS tracker labels": (
+                "status/resolved",
+                True,
+            ),
+        }
+        for name, (labels, allow_missing) in expected_normalizations.items():
+            step = next(step for step in steps if step.get("name") == name)
+            self.assertEqual(step["with"]["operation"], "replace_status_group")
+            self.assertEqual(step["with"]["labels-to-add"], labels)
+            if allow_missing:
+                self.assertEqual(step["with"]["allow-missing"], "true")
+
+        action_text = (
+            ROOT / ".github" / "actions" / "status-flags-and-issues" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("if (!issue && allowMissing)", action_text)
+        self.assertLess(
+            action_text.index("if (!issue && allowMissing)"),
+            action_text.index("if (!issueTitle)"),
+        )
+        upsert_start = action_text.index("if (op === 'upsert_issue')")
+        missing_guard = action_text.index("if (!issue && allowMissing)", upsert_start)
+        first_label_write = action_text.index(
+            "for (const label of finalLabelsToAdd)",
+            upsert_start,
+        )
+        self.assertLess(missing_guard, first_label_write)
 
     def test_llm_real_model_lane_uses_verified_cache_and_fails_closed(self) -> None:
         llm = load_workflow("build-llm-inference.yml")
@@ -1444,6 +1562,35 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("${LOOKBACK_DAYS} days", issue_job["steps"][1]["run"])
 
+    def test_recovered_gate_upserts_do_not_create_missing_tracker_issues(self) -> None:
+        action = yaml.safe_load(
+            (ROOT / ".github" / "actions" / "status-flags-and-issues" / "action.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        script = action["runs"]["steps"][0]["with"]["script"]
+        upsert = script[
+            script.index("if (op === 'upsert_issue')"):
+            script.index("const issue = await resolveIssue();")
+        ]
+        self.assertIn("if (!issue && allowMissing)", upsert)
+        self.assertIn("out.action_result = 'unchanged'", upsert)
+
+        for workflow_name, step_name in (
+            ("gate-pr-doc-metadata.yml", "Update tracker issue on metadata PASS"),
+            ("gate-pr-doxygen-governance.yml", "Resolve tracker issue on Doxygen PASS"),
+        ):
+            workflow = load_workflow(workflow_name)
+            step = next(
+                step
+                for job in workflow["jobs"].values()
+                for step in job.get("steps", [])
+                if step.get("name") == step_name
+            )
+            with self.subTest(workflow=workflow_name):
+                self.assertEqual(step["with"]["operation"], "upsert_issue")
+                self.assertEqual(step["with"]["allow-missing"], "true")
+
     def test_build_error_manual_dry_run_suppresses_mutations_and_preserves_analysis(self) -> None:
         workflow = load_workflow("maintenance-build-issues.yml")
         triggers = workflow.get(True, workflow.get("on"))
@@ -1988,6 +2135,21 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertEqual(
             scanner["if"],
             "github.event_name != 'workflow_dispatch' || inputs.dry_run != true",
+        )
+        self.assertEqual(
+            {name: scanner["env"][name] for name in (
+                "FOD_TENANT", "FOD_USER", "FOD_PASSWORD", "SSC_URL",
+                "SSC_TOKEN", "SC_SAST_TOKEN", "DEBRICKED_TOKEN",
+            )},
+            {
+                "FOD_TENANT": "${{ secrets.FOD_TENANT }}",
+                "FOD_USER": "${{ secrets.FOD_USER }}",
+                "FOD_PASSWORD": "${{ secrets.FOD_PAT }}",
+                "SSC_URL": "${{ vars.SSC_URL }}",
+                "SSC_TOKEN": "${{ secrets.SSC_TOKEN }}",
+                "SC_SAST_TOKEN": "${{ secrets.SC_CLIENT_AUTH_TOKEN }}",
+                "DEBRICKED_TOKEN": "${{ secrets.DEBRICKED_TOKEN }}",
+            },
         )
         skipped = next(step for step in fortify_steps if step.get("name") == "Report intentional vendor-scan skip")
         self.assertEqual(

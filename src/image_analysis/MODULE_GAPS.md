@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-15
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: source review: 2026-12-01; requested gates attempted without available artifacts -->
+<!-- Status: source review: 2026-12-15; requested gates attempted without available artifacts -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md · AUDIT.md -->
 <!-- Source level: level 1 | SOT domain: module-behavior -->
 
@@ -37,7 +37,7 @@ The governance documents exist in this checkout; earlier status text incorrectly
 | `CHANGELOG.md` | Historical entries retained; current note corrected |
 | `FUTURE_ENHANCEMENTS.md` | Planned work distinguished from implemented behavior |
 | `AUDIT.md` | Evidence inventory and limitations corrected |
-| Doxygen evidence | The stale 2026-09-20 generated snapshot was archived; CI/local regeneration must provide a current XML artifact |
+| Doxygen evidence | The stale 2026-09-20 snapshot is retained under `docs/ARCHIVED/image-analysis/`; CI/local regeneration must provide a current XML artifact |
 | `SECURITY.md` | Implemented controls separated from unresolved risks |
 | `MODULE_GAPS.md` | This source-backed gap record |
 | `PERFORMANCE_EXPECTATIONS.md` | Unsupported numeric claims explicitly marked unverified |
@@ -57,8 +57,9 @@ The governance documents exist in this checkout; earlier status text incorrectly
 
 - `tests/image_analysis/test_image_analysis_phase1_focused.cpp` directly tests plugin lifecycle, result structures, statistics, and unsupported embedding behavior. This task did not run it.
 - `tests/image_analysis/test_image_analysis_highcardinality_stress.cpp` exercises local synthetic stubs, not the plugin implementations.
-- Focused sources now cover unavailable runtimes and invalid configuration.
-  They still do not establish native malformed-input execution or manager
+- Focused sources cover unavailable runtimes and invalid configuration.
+  Registration remains static until a matching build executes them; they still
+  do not establish native malformed-input execution or manager
   capability routing.
 - `tests/CMakeLists.txt` auto-discovers the module test CMake file, which registers both test sources as focused unit executables. They compile plugin sources directly and enable/link OpenCV, ONNX Runtime, or Tesseract when found. The integration soak has its own registration but uses stubs.
 
@@ -72,4 +73,7 @@ See `FUTURE_ENHANCEMENTS.md` for proposals. These are not delivered capabilities
 
 ## Next Review
 
-Revisit after focused plugin tests run with the intended optional dependencies and after real OCR/detection benchmark evidence is captured.
+Revisit after focused plugin tests run with the intended optional dependencies
+and after real OCR/detection benchmark evidence is captured. At this review,
+the requested CTest and Doxygen commands were attempted but lacked configured
+test/XML artifacts; `tests/test_doc_metadata_gate.py` passed 13/13.

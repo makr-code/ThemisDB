@@ -515,6 +515,14 @@ bool EmbeddedLLM::hasEthicalGuidelines() const {
     return false;
 }
 
+MultiLoRAManager* EmbeddedLLM::loraManager() noexcept {
+    return wrapper_ ? wrapper_->loraManager() : nullptr;
+}
+
+const MultiLoRAManager* EmbeddedLLM::loraManager() const noexcept {
+    return wrapper_ ? static_cast<const LlamaWrapper&>(*wrapper_).loraManager() : nullptr;
+}
+
 /**
  * @brief Create Request.
  * @param[in] prompt Input parameter.
