@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -69,7 +69,10 @@ security validation.
 
 The current source audit and unresolved security-adjacent gaps are tracked in
 [`AUDIT.md`](AUDIT.md) and [`MODULE_GAPS.md`](MODULE_GAPS.md). File presence
-or a documentation-only update does not constitute security sign-off.
+or a documentation-only update does not constitute security sign-off. The
+2026-12-15 closeout restores documentation evidence only and leaves
+authenticated route security, request-ID exposure, disconnect behavior, and
+production diagnostics as explicit follow-up work.
 
 ## Sources
 

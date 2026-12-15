@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,6 +51,8 @@ distinguish this current behavior from proposed acceptance work.
 
 - [x] current HTTP routes, callers, and buffered response behavior are mapped
       to source
+- [x] the required governance-document inventory is restored and the active
+      Soll-Ist record can be synchronized to it
 - [x] direct helper unit tests exist for escaping, indexes, sink behavior, and
       empty-sink exception semantics
 - [x] a server API smoke test checks unauthenticated route/auth behavior
@@ -95,4 +97,5 @@ requirement, and release milestone are not established by the sources reviewed.
 Current evidence and remaining work are summarized in
 [`AUDIT.md`](AUDIT.md), [`MODULE_GAPS.md`](MODULE_GAPS.md), and
 [`PERFORMANCE_EXPECTATIONS.md`](PERFORMANCE_EXPECTATIONS.md). Closing this
-documentation issue does not mark the unchecked acceptance items above as met.
+documentation issue does not mark the unchecked runtime, performance, or
+security acceptance items above as met.

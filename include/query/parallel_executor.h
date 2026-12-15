@@ -13,9 +13,11 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "storage/base_entity.h"
@@ -91,15 +93,27 @@ public:
      */
     explicit ParallelExecutor(ParallelConfig config);
 
-    const ParallelConfig& getConfig() const noexcept { return config_; }
     /**
-     * @brief Set Config.
-     * @param[in] cfg Input parameter.
-     * @details Calls: validateConfig().
+     * @brief Returns a stable snapshot of the executor configuration.
+     * @return The current configuration by value.
+     * @note Safe to call concurrently with execution and `setConfig()`.
+     */
+    ParallelConfig getConfig() const {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        return config_;
+    }
+
+    /**
+     * @brief Replaces the executor configuration with a validated snapshot.
+     * @param[in] cfg Requested configuration; zero thread and morsel counts
+     *                are normalized to one.
+     * @note Existing executions retain the snapshot captured at their start.
      */
     void setConfig(const ParallelConfig& cfg) {
-        config_ = cfg;
-        validateConfig(config_);
+        auto next = cfg;
+        validateConfig(next);
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        config_ = std::move(next);
     }
 
     // ========================================================================
@@ -124,6 +138,12 @@ public:
 
 private:
     ParallelConfig config_;
+    mutable std::mutex config_mutex_;
+
+    [[nodiscard]] ParallelConfig snapshotConfig() const {
+        std::lock_guard<std::mutex> lock(config_mutex_);
+        return config_;
+    }
 
     /**
      * @brief Resolve Threads.
@@ -131,7 +151,8 @@ private:
      * @return Return value.
      * @note Exception safety: noexcept.
      */
-    size_t resolveThreads(size_t requested) const noexcept;
+    static size_t resolveThreads(size_t requested,
+                                 const ParallelConfig& config) noexcept;
 
     /**
      * @brief Validate Config.

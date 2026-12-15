@@ -1,6 +1,6 @@
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-21
-**Last Updated:** 2026-12-03
+**Last Updated:** 2026-12-15
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -39,8 +39,9 @@ Out of scope in the current implementation:
 
 ## Quickstart (Build/Run)
 
-The execution module is built as part of the main ThemisDB library. It is enabled
-by default; configure with `THEMIS_EXECUTION_MODULE=ON` to enable it explicitly:
+The scheduler and pool sources are always compiled into the main ThemisDB
+library. `THEMIS_EXECUTION_MODULE` controls only whether `HttpServer`
+constructs and tears down its two execution instances; it defaults to `ON`:
 
 ```bash
 cmake -S . -B build -DTHEMIS_EXECUTION_MODULE=ON
@@ -67,12 +68,13 @@ The release-gate preset filters module-labelled tests. Once the
 ctest --preset windows-release -R 'execution' --output-on-failure
 ```
 
-On 2026-12-01 this checkout had no configured `windows-release` test build, so
+On 2026-12-15 this checkout had no configured `windows-release` tests, so
 the command could not provide pass/fail evidence. The absence of local test
 discovery is not a substitute for a successful CI or configured-build run.
 
 `tests/execution/test_execution_highcardinality_stress.cpp` is a local-model
-simulation and is not registered by `tests/execution/CMakeLists.txt` as a CTest target.
+simulation and is not registered by `tests/execution/CMakeLists.txt` as a
+CTest target. It is not production-runtime stress evidence.
 
 The dedicated benchmark target can be run when benchmarks are enabled:
 
@@ -157,7 +159,10 @@ production runtime code (see [PERFORMANCE_EXPECTATIONS.md](PERFORMANCE_EXPECTATI
 
 ## Integration Notes
 
-- `src/server/http_server.cpp` and `include/server/http_server.h` conditionally instantiate both execution primitives when `THEMIS_EXECUTION_MODULE` is enabled. Request-level submission and the scheduler-to-pool handoff are not wired there.
+- `src/server/http_server.cpp` and `include/server/http_server.h` conditionally
+  instantiate both execution primitives when `THEMIS_EXECUTION_MODULE` is
+  enabled. The option does not control compilation of the implementation.
+  Request-level submission and the scheduler-to-pool handoff are not wired.
 - Scheduler and thread-pool shutdown are coordinated during `HttpServer` teardown.
 - The current integration initializes the primitives and exposes them to the server, but request-level query submission/wiring remains higher-level integration work.
 

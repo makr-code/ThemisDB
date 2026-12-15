@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-15
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: source review: 2026-12-01; production acceptance not run -->
+<!-- Status: source review: 2026-12-15; production acceptance not run -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 
 ## Purpose and Scope
@@ -54,6 +54,8 @@ This document defines acceptance requirements, not a claim that the module curre
 - [x] Missing-runtime initialization and inference paths return structured errors
 - [x] The no-OpenCV path rejects encoded-image inference explicitly
 - [x] Encoded input byte budgets and model input dimensions are bounded and validated
+- [x] Present wrong-typed configuration, invalid ranges, incompatible ONNX
+      tensors, and missing required runtimes are rejected without reporting ready state
 - [ ] A wall-clock timeout/cancellation boundary is enforced for untrusted requests
 - [ ] Model/label path policy and model integrity are enforced
 - [ ] Manager routing implementation and capability selection are built and tested where used
@@ -62,5 +64,7 @@ This document defines acceptance requirements, not a claim that the module curre
 ## Evidence Boundary
 
 - Source reviewed: `src/image_analysis/{tesseract_ocr_plugin.cpp,yolov8_onnx_plugin.cpp,CMakeLists.txt}` and the canonical plugin headers under `include/plugins/`.
-- The focused test sources and benchmark sources were inspected, but no build, test, or benchmark was run for this production-readiness review.
+- The focused test sources and benchmark sources were inspected. On
+  2026-12-15, the requested CTest command found no configured test project and
+  the Doxygen gate found no module XML artifact; these are not passing gates.
 - The project-level `ROADMAP.md` records `image_analysis` as `HARDENING`; this does not replace the module's outstanding checks above or establish release acceptance.

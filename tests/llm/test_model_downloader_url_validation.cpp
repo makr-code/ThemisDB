@@ -14,6 +14,9 @@
 
 #include <gtest/gtest.h>
 #include "llm/model_downloader.h"
+#include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <string>
 
 namespace themis::llm {
@@ -160,6 +163,44 @@ TEST(ModelDownloaderUrlValidation, URL_VAL_10_PlainHttpNonLocalAllowedWithExplic
             << "URL validator should not reject non-local HTTP when allow_insecure_http=true; "
                "got: " << result.error_message;
     }
+}
+
+TEST(ModelDownloaderUrlValidation, URL_VAL_11_LoopbackLookalikeHostRejected) {
+    const auto result = attemptPull("http://127.example.com:11434");
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error_message.find("Invalid ollama_url"), std::string::npos);
+}
+
+TEST(ModelDownloaderUrlValidation, URL_VAL_12_MalformedLoopbackAddressRejected) {
+    const auto result = attemptPull("http://127.0.0.999:11434");
+    EXPECT_FALSE(result.success);
+    EXPECT_NE(result.error_message.find("Invalid ollama_url"), std::string::npos);
+}
+
+TEST(ModelDownloaderUrlValidation, URL_VAL_13_YamlPreservesExplicitInsecureOptIn) {
+    const auto path = std::filesystem::temp_directory_path() /
+        ("themis_model_download_" + std::to_string(
+            std::chrono::steady_clock::now().time_since_epoch().count()) + ".yaml");
+    {
+        std::ofstream file(path);
+        file << R"yaml(
+allow_insecure_http: true
+download_dir: ./models
+models:
+  test:
+    ollama_url: http://model-store.example.test:11434
+    sources:
+      ollama: test:latest
+)yaml";
+    }
+
+    const auto config = loadModelConfigFromYAML(path.string(), "test");
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+
+    ASSERT_TRUE(config.has_value());
+    EXPECT_TRUE(config->allow_insecure_http);
+    EXPECT_EQ(config->model_name, "test:latest");
 }
 
 } // namespace themis::llm

@@ -1,6 +1,6 @@
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-15
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -10,7 +10,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: proposals only | source review: 2026-12-01 -->
+<!-- Status: proposals only | source review: 2026-12-15 -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 
 # Image Analysis Module - Future Enhancements
@@ -38,6 +38,9 @@ Items below are proposals, not committed delivery dates, current features, or re
 | `IImageAnalysisBackend::generateEmbedding()` | embedding-capable consumer paths | must be explicit about feature dimension and compatibility |
 | `ImageAnalysisManager::getBestPluginForCapability()` | future selector integration | declared in the manager header; implementation/build integration and routing behavior need validation |
 | `PluginConfig` | all backends | configuration keys must be documented and versioned |
+
+These are contract proposals. The manager remains declaration-only, and the
+current OCR/YOLO plugins do not provide a production embedding path.
 
 ## Implementation Notes
 
@@ -82,10 +85,12 @@ Items below are proposals, not committed delivery dates, current features, or re
 - Continue to guarantee graceful degradation when a backend is overloaded or unavailable.
 
 ## Test Strategy
-- Add regression tests covering plugin manager selection logic and capability routing.
+- Add regression tests covering plugin manager selection logic and capability routing before treating the declaration as implemented.
 - Add negative tests for absent dependencies and malformed image payloads.
 - Extend benchmark coverage for OCR and detection under the actual release profile.
 - Keep parity checks whenever a new plugin backend changes the result schema or output dimensions.
+- Retain exact build flags, runtime/model versions, model/tessdata hashes, and
+  native-result artifacts with every release claim.
 
 ## Performance Targets
 - Establish real-plugin baselines before setting OCR or detection latency/throughput gates; existing benchmark sources use mock/synthetic plugins.
