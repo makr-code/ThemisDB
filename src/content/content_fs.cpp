@@ -129,9 +129,14 @@ Result<void> ContentFS::put(const std::string &pk, const std::vector<uint8_t> &d
         }
         // Optionally remove old chunks if any existed (best-effort): read old meta to know chunk count
         auto oldMeta = db_.get(metaKey(pk));
-        if (oldMeta) {
+        if (!oldMeta) {
+            return ErrVoid(oldMeta.error().code(),
+                           oldMeta.error().context());
+        }
+        if (oldMeta.value()) {
             try {
-                auto jm             = nlohmann::json::from_cbor(*oldMeta);
+                auto jm = nlohmann::json::from_cbor(
+                    *oldMeta.value());
                 uint64_t old_chunks = jm.value("chunks", static_cast<uint64_t>(0));
                 for (uint64_t i = 0; i < old_chunks; ++i) {
                   db_.del(chunkKey(pk, i));
@@ -163,20 +168,28 @@ Result<std::vector<uint8_t>> ContentFS::get(const std::string &pk) const {
     // Read meta first to decide storage format
     auto meta = db_.get(metaKey(pk));
     if (!meta) {
+        return Err<std::vector<uint8_t>>(
+            meta.error().code(), meta.error().context());
+    }
+    if (!meta.value()) {
         return Err<std::vector<uint8_t>>(errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND,
                                          fmt::format("get: content '{}' not found", pk));
     }
 
     try {
-        auto j          = nlohmann::json::from_cbor(*meta);
+        auto j          = nlohmann::json::from_cbor(*meta.value());
         uint64_t chunks = j.value("chunks", static_cast<uint64_t>(0));
         if (chunks == 0) {
             auto blob = db_.get(blobKey(pk));
             if (!blob) {
+                return Err<std::vector<uint8_t>>(
+                    blob.error().code(), blob.error().context());
+            }
+            if (!blob.value()) {
                 return Err<std::vector<uint8_t>>(errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND,
                                                  fmt::format("get: blob for '{}' not found", pk));
             }
-            return Ok(std::move(*blob));
+            return Ok(std::move(*blob.value()));
         } else {
             uint64_t total = j.value("size", static_cast<uint64_t>(0));
             std::vector<uint8_t> out;
@@ -184,10 +197,14 @@ Result<std::vector<uint8_t>> ContentFS::get(const std::string &pk) const {
             for (uint64_t i = 0; i < chunks; ++i) {
                 auto part = db_.get(chunkKey(pk, i));
                 if (!part) {
+                    return Err<std::vector<uint8_t>>(
+                        part.error().code(), part.error().context());
+                }
+                if (!part.value()) {
                     return Err<std::vector<uint8_t>>(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
                                                      fmt::format("get: missing chunk {} for '{}'", i, pk));
                 }
-                out.insert(out.end(), part->begin(), part->end());
+                out.insert(out.end(), part.value()->begin(), part.value()->end());
             }
             return Ok(std::move(out));
         }
@@ -203,12 +220,16 @@ Result<std::vector<uint8_t>> ContentFS::get(const std::string &pk) const {
 Result<std::vector<uint8_t>> ContentFS::getRange(const std::string &pk, uint64_t offset, uint64_t length) const {
     auto meta = db_.get(metaKey(pk));
     if (!meta) {
+        return Err<std::vector<uint8_t>>(
+            meta.error().code(), meta.error().context());
+    }
+    if (!meta.value()) {
         return Err<std::vector<uint8_t>>(errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND,
                                          fmt::format("getRange: content '{}' not found", pk));
     }
 
     try {
-        auto j          = nlohmann::json::from_cbor(*meta);
+        auto j          = nlohmann::json::from_cbor(*meta.value());
         uint64_t total  = j.value("size", static_cast<uint64_t>(0));
         uint64_t chunks = j.value("chunks", static_cast<uint64_t>(0));
 
@@ -228,11 +249,15 @@ Result<std::vector<uint8_t>> ContentFS::getRange(const std::string &pk, uint64_t
             // Unchunked: slice from full blob (fallback)
             auto blob = db_.get(blobKey(pk));
             if (!blob) {
+                return Err<std::vector<uint8_t>>(
+                    blob.error().code(), blob.error().context());
+            }
+            if (!blob.value()) {
                 return Err<std::vector<uint8_t>>(errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND,
                                                  fmt::format("getRange: blob for '{}' not found", pk));
             }
-            out.insert(out.end(), blob->begin() + static_cast<ptrdiff_t>(offset),
-                       blob->begin() + static_cast<ptrdiff_t>(end));
+            out.insert(out.end(), blob.value()->begin() + static_cast<ptrdiff_t>(offset),
+                       blob.value()->begin() + static_cast<ptrdiff_t>(end));
             return Ok(std::move(out));
         } else {
             uint64_t chunk_sz  = j.value("chunk_size", chunk_size_bytes_);
@@ -249,18 +274,22 @@ Result<std::vector<uint8_t>> ContentFS::getRange(const std::string &pk, uint64_t
             for (uint64_t i = start_idx; i <= end_idx; ++i) {
                 auto part = db_.get(chunkKey(pk, i));
                 if (!part) {
+                    return Err<std::vector<uint8_t>>(
+                        part.error().code(), part.error().context());
+                }
+                if (!part.value()) {
                     return Err<std::vector<uint8_t>>(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
                                                      fmt::format("getRange: missing chunk {} for '{}'", i, pk));
                 }
                 uint64_t chunk_off  = i * chunk_sz;
                 uint64_t part_start = (i == start_idx) ? (offset - chunk_off) : 0;
-                uint64_t part_end   = (i == end_idx) ? (end - chunk_off) : static_cast<uint64_t>(part->size());
-                if (part_end > part->size())
-                    part_end = static_cast<uint64_t>(part->size());
+                uint64_t part_end   = (i == end_idx) ? (end - chunk_off) : static_cast<uint64_t>(part.value()->size());
+                if (part_end > part.value()->size())
+                    part_end = static_cast<uint64_t>(part.value()->size());
                 if (part_start > part_end)
                     part_start = part_end;
-                out.insert(out.end(), part->begin() + static_cast<ptrdiff_t>(part_start),
-                           part->begin() + static_cast<ptrdiff_t>(part_end));
+                out.insert(out.end(), part.value()->begin() + static_cast<ptrdiff_t>(part_start),
+                           part.value()->begin() + static_cast<ptrdiff_t>(part_end));
             }
             return Ok(std::move(out));
         }
@@ -276,12 +305,15 @@ Result<std::vector<uint8_t>> ContentFS::getRange(const std::string &pk, uint64_t
 Result<ContentMeta> ContentFS::head(const std::string &pk) const {
     auto meta = db_.get(metaKey(pk));
     if (!meta) {
+        return Err<ContentMeta>(meta.error().code(), meta.error().context());
+    }
+    if (!meta.value()) {
         return Err<ContentMeta>(errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND,
                                 fmt::format("head: content '{}' not found", pk));
     }
 
     try {
-        auto j = nlohmann::json::from_cbor(*meta);
+        auto j = nlohmann::json::from_cbor(*meta.value());
         ContentMeta m;
         m.pk         = j.value("pk", pk);
         m.mime       = j.value("mime", std::string{});
@@ -308,9 +340,13 @@ Result<ContentMeta> ContentFS::head(const std::string &pk) const {
 Result<void> ContentFS::remove(const std::string &pk) {
     // Read meta to know if chunked
     uint64_t chunks = 0;
-    if (auto meta = db_.get(metaKey(pk))) {
+    auto meta = db_.get(metaKey(pk));
+    if (!meta) {
+        return ErrVoid(meta.error().code(), meta.error().context());
+    }
+    if (meta.value()) {
         try {
-            auto j = nlohmann::json::from_cbor(*meta);
+            auto j = nlohmann::json::from_cbor(*meta.value());
             chunks = j.value("chunks", static_cast<uint64_t>(0));
         } catch (const nlohmann::json::exception&) {
         } catch (...) {

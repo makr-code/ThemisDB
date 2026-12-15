@@ -298,6 +298,22 @@ private:
 };
 
 /**
+ * @brief Exception bridge for APIs that cannot express a Result.
+ * @note Carries the original typed storage error unchanged so a Result-based
+ *       boundary can translate it without guessing an error category.
+ */
+class StorageReadException final : public std::runtime_error {
+public:
+    explicit StorageReadException(Error error)
+        : std::runtime_error(error.message()), error_(std::move(error)) {}
+
+    [[nodiscard]] const Error& error() const noexcept { return error_; }
+
+private:
+    Error error_;
+};
+
+/**
  * Production-ready Result<T> type alias using tl::expected
  * 
  * This provides:

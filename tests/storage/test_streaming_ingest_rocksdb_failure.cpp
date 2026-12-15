@@ -198,11 +198,16 @@ TEST(StreamingIngestRocksDBFailure,
     EXPECT_NE(flush_error.find("total=3"), std::string::npos);
     EXPECT_EQ(manager->stats().events_flushed, 1u);
 
-    std::string value;
-    ASSERT_TRUE(db->get("committed-prefix", value));
-    EXPECT_EQ(value, "prefix");
-    EXPECT_FALSE(db->get("retry-key", value));
-    EXPECT_FALSE(db->get("retry-tail", value));
+    auto committed_read = db->getString("committed-prefix");
+    ASSERT_TRUE(committed_read.has_value()) << committed_read.error().message();
+    ASSERT_TRUE(committed_read.value().has_value());
+    EXPECT_EQ(committed_read.value().value(), "prefix");
+    auto retry_read = db->getString("retry-key");
+    ASSERT_TRUE(retry_read.has_value()) << retry_read.error().message();
+    EXPECT_FALSE(retry_read.value().has_value());
+    auto tail_read = db->getString("retry-tail");
+    ASSERT_TRUE(tail_read.has_value()) << tail_read.error().message();
+    EXPECT_FALSE(tail_read.value().has_value());
 
     // RocksDB keeps the failed WAL writer in an error state; reopen it before
     // retrying the retained suffix.
@@ -213,12 +218,18 @@ TEST(StreamingIngestRocksDBFailure,
 
     db->close();
     ASSERT_TRUE(db->open());
-    ASSERT_TRUE(db->get("committed-prefix", value));
-    EXPECT_EQ(value, "prefix");
-    ASSERT_TRUE(db->get("retry-key", value));
-    EXPECT_EQ(value, "newer-event");
-    ASSERT_TRUE(db->get("retry-tail", value));
-    EXPECT_EQ(value, "tail");
+    committed_read = db->getString("committed-prefix");
+    ASSERT_TRUE(committed_read.has_value()) << committed_read.error().message();
+    ASSERT_TRUE(committed_read.value().has_value());
+    EXPECT_EQ(committed_read.value().value(), "prefix");
+    retry_read = db->getString("retry-key");
+    ASSERT_TRUE(retry_read.has_value()) << retry_read.error().message();
+    ASSERT_TRUE(retry_read.value().has_value());
+    EXPECT_EQ(retry_read.value().value(), "newer-event");
+    tail_read = db->getString("retry-tail");
+    ASSERT_TRUE(tail_read.has_value()) << tail_read.error().message();
+    ASSERT_TRUE(tail_read.value().has_value());
+    EXPECT_EQ(tail_read.value().value(), "tail");
 }
 
 }  // namespace

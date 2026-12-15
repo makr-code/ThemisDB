@@ -19447,6 +19447,30 @@ macro(add_storage_build_alias target canonical_target)
     add_dependencies(${target} ${canonical_target})
 endmacro()
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/storage/test_rocksdb_typed_read_lifecycle.cpp")
+    add_executable(test_rocksdb_typed_read_lifecycle
+        storage/test_rocksdb_typed_read_lifecycle.cpp
+    )
+    target_include_directories(test_rocksdb_typed_read_lifecycle PRIVATE
+        ${THEMIS_ROOT_DIR}/include
+    )
+    target_link_libraries(test_rocksdb_typed_read_lifecycle PRIVATE
+        ${TEST_LIBS}
+        themis_core
+        RocksDB::rocksdb
+        spdlog::spdlog
+        Threads::Threads
+    )
+    target_compile_definitions(
+        test_rocksdb_typed_read_lifecycle PRIVATE THEMIS_TEST_BUILD=1)
+    add_test(NAME RocksDbTypedReadLifecycleTests
+        COMMAND $<TARGET_FILE:test_rocksdb_typed_read_lifecycle>)
+    set_tests_properties(RocksDbTypedReadLifecycleTests PROPERTIES
+        LABELS "storage;rocksdb;typed-errors;lifecycle;focused;unit"
+        TIMEOUT 120
+    )
+endif()
+
 add_storage_focused_alias(
     test_storage_audit_logger_focused
     module_storage_test_storage_audit_logger_focused

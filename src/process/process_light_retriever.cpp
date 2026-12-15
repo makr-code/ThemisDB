@@ -160,10 +160,17 @@ LightRetrievalResult ProcessLightRetriever::retrieve(
         // Resolve model_id from the instance record stored under proc:inst:<id>
         std::string model_id = {};
         {
-            std::string inst_val = {};
-            if (db_.get(std::string("proc:inst:") + std::string(instance_id), inst_val)) {
+            const auto read = db_.getString(
+                std::string("proc:inst:") + std::string(instance_id));
+            if (!read) {
+                throw std::runtime_error(
+                    "Process instance storage read failed: " +
+                    read.error().message());
+            }
+            if (read.value()) {
                 try {
-                    const auto inst_doc = nlohmann::json::parse(inst_val);
+                    const auto inst_doc =
+                        nlohmann::json::parse(read.value().value());
                     model_id = inst_doc.value("model_id",
                                inst_doc.value("process_definition_id", ""));
                 } catch (...) {

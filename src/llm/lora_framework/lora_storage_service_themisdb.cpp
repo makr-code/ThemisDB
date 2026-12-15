@@ -28,6 +28,18 @@ namespace themis {
 namespace llm {
 namespace lora {
 
+namespace {
+std::optional<std::vector<uint8_t>> checkedLoraStorageRead(
+    RocksDBWrapper& db, std::string_view key) {
+    auto read = db.get(key);
+    if (!read) {
+        throw std::runtime_error(
+            "LoRA storage read failed: " + read.error().message());
+    }
+    return std::move(read.value());
+}
+} // namespace
+
 namespace fs = std::filesystem;
 
 class LoRAStorageService::Impl {
@@ -148,7 +160,7 @@ public:
                 std::string key = makeCollectionKey(adapter_id);
                 
                 // First, retrieve metadata to get blob reference if it exists
-                auto data = config_.db->get(key);
+                auto data = checkedLoraStorageRead(*config_.db, key);
                 if (data && config_.blob_manager) {
                     try {
                         // Deserialize entity to extract blob reference
@@ -216,7 +228,7 @@ public:
     bool exists(const std::string& adapter_id) const {
         if (config_.backend == Backend::ThemisDB && config_.db) {
             std::string key = makeCollectionKey(adapter_id);
-            return config_.db->get(key).has_value();
+            return checkedLoraStorageRead(*config_.db, key).has_value();
         } else {
             fs::path adapter_dir = fs::path(config_.filesystem_path) / adapter_id;
             return fs::exists(adapter_dir / "weights.bin");
@@ -312,7 +324,8 @@ public:
         if (config_.backend == Backend::ThemisDB && config_.db) {
             // Load the versioned snapshot key, e.g. "collection:adapter_id:v2"
             std::string versioned_key = makeCollectionKey(adapter_id) + ":" + version;
-            auto data = config_.db->get(versioned_key);
+            auto data = checkedLoraStorageRead(
+                *config_.db, versioned_key);
             if (!data) {
                 spdlog::error("LoRAStorage: rollback failed – version '{}' not found for adapter '{}'",
                               version, adapter_id);
@@ -435,7 +448,7 @@ public:
             try {
                 // Load existing entity
                 std::string key = makeCollectionKey(adapter_id);
-                auto data = config_.db->get(key);
+                auto data = checkedLoraStorageRead(*config_.db, key);
                 if (!data) {
                     spdlog::error("Adapter {} not found", adapter_id);
                     return false;
@@ -778,7 +791,7 @@ private:
      */
     std::optional<AdapterWeights> loadFromThemisDB(const std::string& adapter_id) {
         std::string key = makeCollectionKey(adapter_id);
-        auto data = config_.db->get(key);
+        auto data = checkedLoraStorageRead(*config_.db, key);
         
         if (!data) {
             spdlog::warn("Adapter {} not found in ThemisDB", adapter_id);
@@ -855,7 +868,7 @@ private:
      */
     std::optional<AdapterMetadata> loadMetadataFromThemisDB(const std::string& adapter_id) {
         std::string key = makeCollectionKey(adapter_id);
-        auto data = config_.db->get(key);
+        auto data = checkedLoraStorageRead(*config_.db, key);
         
         if (!data) {
             return std::nullopt;

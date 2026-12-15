@@ -10,6 +10,7 @@
 
 
 #include "transaction/transaction_manager.h"
+#include <stdexcept>
 #include "transaction/crash_recovery_manager.h"
 #include "transaction/snapshot_manager.h"
 #include "storage/rocksdb_wrapper.h"
@@ -1435,8 +1436,15 @@ TransactionManager::Transaction::Transaction(
     if (!mvcc_txn_) {
         throw std::runtime_error("Failed to create MVCC transaction");
     }
-    if (const auto ddl_generation = db_.get("idxddl:generation")) {
-        const std::string raw(ddl_generation->begin(), ddl_generation->end());
+    const auto ddl_generation = db_.get("idxddl:generation");
+    if (!ddl_generation) {
+        throw std::runtime_error(
+            "Transaction initialization could not read DDL fence: " +
+            ddl_generation.error().message());
+    }
+    if (ddl_generation.value()) {
+        const std::string raw(ddl_generation.value()->begin(),
+                              ddl_generation.value()->end());
         try {
             ddl_generation_snapshot_ = std::stoull(raw);
         } catch (...) {
@@ -1653,11 +1661,17 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("putEntity: invalid tenant, table, or primary key");
     }
-    const std::string key = makeNamespacedKey(
-        std::string("entity:") + std::string(table) + ":" + pk);
+    const std::string key = KeySchema::makeRelationalKey(
+        makeNamespacedTable(table), pk);
 
-    if (const auto ddl_generation = db_.get("idxddl:generation")) {
-        const std::string raw(ddl_generation->begin(), ddl_generation->end());
+    const auto ddl_generation = db_.get("idxddl:generation");
+    if (!ddl_generation) {
+        return Status::Error("putEntity: DDL fence read failed: " +
+                             ddl_generation.error().message());
+    }
+    if (ddl_generation.value()) {
+        const std::string raw(ddl_generation.value()->begin(),
+                              ddl_generation.value()->end());
         try {
             const uint64_t current = std::stoull(raw);
             if (current != ddl_generation_snapshot_) {
@@ -1683,7 +1697,7 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
         return Status::Error("putEntity: failed to lock version marker");
     }
 
-    auto version_result = mvcc_txn_->getChecked(ver_key);
+    auto version_result = mvcc_txn_->get(ver_key);
     if (!version_result) {
         return Status::Error(
             "putEntity: failed to read version marker: " +
@@ -1699,7 +1713,7 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
         current_version = *decoded;
     }
 
-    const auto entity_result = mvcc_txn_->getChecked(key);
+    const auto entity_result = mvcc_txn_->get(key);
     if (!entity_result) {
         return Status::Error(
             "putEntity: failed to read entity: " +
@@ -1736,8 +1750,8 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
         return Status::Error("eraseEntity: invalid tenant, table, or primary key");
     }
 
-    const std::string key = makeNamespacedKey(
-        std::string("entity:") + std::string(table) + ":" + std::string(pk));
+    const std::string key = KeySchema::makeRelationalKey(
+        makeNamespacedTable(table), pk);
 
     // SSI: check for predicate conflict before writing
     auto conflict_msg = checkSerializableWriteConflict(key);
@@ -1750,7 +1764,7 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
         return Status::Error("eraseEntity: failed to lock version marker");
     }
 
-    auto version_result = mvcc_txn_->getChecked(ver_key);
+    auto version_result = mvcc_txn_->get(ver_key);
     if (!version_result) {
         return Status::Error(
             "eraseEntity: failed to read version marker: " +
@@ -1765,7 +1779,7 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
         }
         current_version = *decoded;
     }
-    const auto entity_result = mvcc_txn_->getChecked(key);
+    const auto entity_result = mvcc_txn_->get(key);
     if (!entity_result) {
         return Status::Error(
             "eraseEntity: failed to read entity: " +
@@ -1788,28 +1802,36 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
  * @return Return value.
  * @details Calls: isActive(), makeNamespacedKey(), std::string(), get(), BaseEntity::deserialize(), toJson().
  */
-std::optional<std::string> TransactionManager::Transaction::readEntityJson(
+Result<std::optional<std::string>>
+TransactionManager::Transaction::readEntityJson(
     std::string_view table,
     std::string_view pk
 ) {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
-        return std::nullopt;
+        return Err<std::optional<std::string>>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "readEntityJson requires an active transaction");
     }
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         THEMIS_WARN("readEntityJson: invalid tenant, table, or primary key");
-        return std::nullopt;
+        return Err<std::optional<std::string>>(
+            errors::ErrorCode::ERR_API_INVALID_REQUEST,
+            "readEntityJson: invalid tenant, table, or primary key");
     }
 
     const std::string relational_key = KeySchema::makeRelationalKey(
         makeNamespacedTable(table), pk);
     auto value = mvcc_txn_->get(relational_key);
     if (!value) {
-        return std::nullopt;
+        return tl::unexpected(value.error());
+    }
+    if (!value.value()) {
+        return std::optional<std::string>{};
     }
 
-    const auto entity = BaseEntity::deserialize(pk, *value);
-    return entity.toJson();
+    const auto entity = BaseEntity::deserialize(pk, *value.value());
+    return std::optional<std::string>{entity.toJson()};
 }
 
 Result<std::optional<std::string>>
@@ -2036,7 +2058,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     const std::string pk = entity.getPrimaryKey();
     const auto relational_key = KeySchema::makeRelationalKey(
         makeNamespacedTable(table), pk);
-    const auto preimage = mvcc_txn_->getChecked(relational_key);
+    const auto preimage = mvcc_txn_->get(relational_key);
     if (!preimage) {
         return Status::Error("putEntity: failed to read entity preimage: " +
                              preimage.error().message());
@@ -2054,8 +2076,13 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
         captureSavepointEntityState(relational_key);
         if (base_values_.count(relational_key) == 0) {
             auto base = mvcc_txn_->get(relational_key);
-            base_values_[relational_key] =
-                base ? std::move(*base) : std::vector<uint8_t>{};
+            if (!base) {
+                return Status::Error("putEntity: failed to capture base value: " +
+                                     base.error().message());
+            }
+            base_values_[relational_key] = base.value()
+                ? std::move(base.value().value())
+                : std::vector<uint8_t>{};
         }
         our_values_[relational_key] = serialized;
     }
@@ -2076,7 +2103,9 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
                 cleanup);
         }
     }
-    if (history_mgr_ && !history_mgr_->recordPut(*mvcc_txn_, key, serialized, id_)) {
+    if (history_mgr_ &&
+        !history_mgr_->recordPut(
+            *mvcc_txn_, relational_key, serialized, id_)) {
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
             ? "putEntity: history write failed; rollback confirmed"
@@ -2124,7 +2153,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
 {
     const auto relational_key = KeySchema::makeRelationalKey(
         makeNamespacedTable(table), pk);
-    const auto preimage = mvcc_txn_->getChecked(relational_key);
+    const auto preimage = mvcc_txn_->get(relational_key);
     if (!preimage) {
         return Status::Error("eraseEntity: failed to read entity preimage: " +
                              preimage.error().message());
@@ -2134,17 +2163,23 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
         return Status::Error("eraseEntity: malformed entity preimage");
     }
 
-    const std::string key = makeNamespacedKey(
+    const std::string legacy_key = makeNamespacedKey(
         std::string("entity:") + std::string(table) + ":" + std::string(pk));
     const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
 
     if (history_mgr_ || conflict_mgr_) {
-        captureSavepointEntityState(key);
-        if (base_values_.count(key) == 0) {
-            auto base = mvcc_txn_->get(key);
-            base_values_[key] = base ? std::move(*base) : std::vector<uint8_t>{};
+        captureSavepointEntityState(relational_key);
+        if (base_values_.count(relational_key) == 0) {
+            auto base = mvcc_txn_->get(relational_key);
+            if (!base) {
+                return Status::Error("eraseEntity: failed to capture base value: " +
+                                     base.error().message());
+            }
+            base_values_[relational_key] = base.value()
+                ? std::move(base.value().value())
+                : std::vector<uint8_t>{};
         }
-        our_values_[key] = {};
+        our_values_[relational_key] = {};
     }
 
     if (new_version != 0 &&
@@ -2155,14 +2190,15 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
             : "eraseEntity: MVCC conflict on version marker; rollback failed, unknown, or superseded",
             cleanup);
     }
-    if (!mvcc_txn_->del(key)) {
+    if (!mvcc_txn_->del(legacy_key)) {
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
             ? "eraseEntity: MVCC conflict detected; rollback confirmed"
             : "eraseEntity: MVCC conflict detected; rollback failed, unknown, or superseded",
             cleanup);
     }
-    if (history_mgr_ && !history_mgr_->recordDel(*mvcc_txn_, key, id_)) {
+    if (history_mgr_ &&
+        !history_mgr_->recordDel(*mvcc_txn_, relational_key, id_)) {
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
             ? "eraseEntity: history write failed; rollback confirmed"
@@ -2217,34 +2253,58 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
  *         exists. Returns nullopt on read/decode failure or for an existing
  *         legacy entity without a marker.
  */
-std::optional<uint64_t> TransactionManager::Transaction::getEntityVersion(
+Result<std::optional<uint64_t>>
+TransactionManager::Transaction::getEntityVersion(
     std::string_view table, std::string_view pk)
 {
     std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
     if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
-        return std::nullopt;
+        return Err<std::optional<uint64_t>>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "getEntityVersion requires an active transaction");
     }
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         THEMIS_WARN("getEntityVersion: invalid tenant, table, or primary key");
-        return std::nullopt;
+        return Err<std::optional<uint64_t>>(
+            errors::ErrorCode::ERR_API_INVALID_REQUEST,
+            "getEntityVersion: invalid tenant, table, or primary key");
     }
 
     const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
-    auto version_result = mvcc_txn_->getChecked(ver_key);
+    auto version_result = mvcc_txn_->get(ver_key);
     if (!version_result) {
-        return std::nullopt;
+        return tl::unexpected(version_result.error());
     }
     if (version_result.value()) {
-        return decodeVersion(*version_result.value());
+        const auto decoded = decodeVersion(*version_result.value());
+        if (!decoded) {
+            return Err<std::optional<uint64_t>>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "getEntityVersion: malformed version marker");
+        }
+        return std::optional<uint64_t>{*decoded};
     }
 
-    const std::string entity_key = makeNamespacedKey(
-        std::string("entity:") + std::string(table) + ":" + std::string(pk));
-    auto entity_result = mvcc_txn_->getChecked(entity_key);
-    if (!entity_result || entity_result.value()) {
-        return std::nullopt;
+    const auto relational_key = KeySchema::makeRelationalKey(
+        makeNamespacedTable(table), pk);
+    auto entity_result = mvcc_txn_->get(relational_key);
+    if (!entity_result) {
+        return tl::unexpected(entity_result.error());
     }
-    return 0;
+    if (entity_result.value()) {
+        return std::optional<uint64_t>{};
+    }
+
+    const std::string legacy_key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + std::string(pk));
+    auto legacy_result = mvcc_txn_->get(legacy_key);
+    if (!legacy_result) {
+        return tl::unexpected(legacy_result.error());
+    }
+    if (legacy_result.value()) {
+        return std::optional<uint64_t>{};
+    }
+    return std::optional<uint64_t>{0};
 }
 
 /**
@@ -2270,15 +2330,15 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
         return Status::Error("optimisticPut: invalid tenant, table, or primary key");
     }
     const std::string verKey = makeNamespacedKey(versionKey(table, pk));
-    const std::string entKey = makeNamespacedKey(
-        std::string("entity:") + std::string(table) + ":" + pk);
+    const std::string entKey = KeySchema::makeRelationalKey(
+        makeNamespacedTable(table), pk);
 
     // Lock the version marker so concurrent OCC writers cannot both validate
     // the same version before either stages its update.
     if (!mvcc_txn_->getForUpdate(verKey)) {
         return Status::Error("optimisticPut: failed to lock version marker");
     }
-    auto raw_result = mvcc_txn_->getChecked(verKey);
+    auto raw_result = mvcc_txn_->get(verKey);
     if (!raw_result) {
         return Status::Error(
             "optimisticPut: failed to read version marker: " +
@@ -2294,7 +2354,7 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
         current_version = *decoded;
     }
 
-    auto entity_result = mvcc_txn_->getChecked(entKey);
+    auto entity_result = mvcc_txn_->get(entKey);
     if (!entity_result) {
         return Status::Error(
             "optimisticPut: failed to read entity: " +
@@ -2302,6 +2362,18 @@ TransactionManager::Status TransactionManager::Transaction::optimisticPut(
     }
     const bool entity_exists = entity_result.value().has_value();
     if (!raw && entity_exists) {
+        return Status::Error(
+            "optimisticPut: existing legacy entity has no OCC version marker");
+    }
+    const std::string legacy_key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" + pk);
+    auto legacy_result = mvcc_txn_->get(legacy_key);
+    if (!legacy_result) {
+        return Status::Error(
+            "optimisticPut: failed to read legacy entity: " +
+            legacy_result.error().message());
+    }
+    if (!raw && legacy_result.value()) {
         return Status::Error(
             "optimisticPut: existing legacy entity has no OCC version marker");
     }
@@ -2359,14 +2431,14 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
         return Status::Error("optimisticErase: invalid tenant, table, or primary key");
     }
     const std::string verKey = makeNamespacedKey(versionKey(table, pk));
-    const std::string entKey = makeNamespacedKey(
-        std::string("entity:") + std::string(table) + ":" + std::string(pk));
+    const std::string entKey = KeySchema::makeRelationalKey(
+        makeNamespacedTable(table), pk);
 
     // Read current version
     if (!mvcc_txn_->getForUpdate(verKey)) {
         return Status::Error("optimisticErase: failed to lock version marker");
     }
-    auto raw_result = mvcc_txn_->getChecked(verKey);
+    auto raw_result = mvcc_txn_->get(verKey);
     if (!raw_result) {
         return Status::Error(
             "optimisticErase: failed to read version marker: " +
@@ -2382,7 +2454,7 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
         current_version = *decoded;
     }
 
-    auto entity_result = mvcc_txn_->getChecked(entKey);
+    auto entity_result = mvcc_txn_->get(entKey);
     if (!entity_result) {
         return Status::Error(
             "optimisticErase: failed to read entity: " +
@@ -2390,6 +2462,19 @@ TransactionManager::Status TransactionManager::Transaction::optimisticErase(
     }
     const bool entity_exists = entity_result.value().has_value();
     if (!raw && entity_exists) {
+        return Status::Error(
+            "optimisticErase: existing legacy entity has no OCC version marker");
+    }
+    const std::string legacy_key = makeNamespacedKey(
+        std::string("entity:") + std::string(table) + ":" +
+        std::string(pk));
+    auto legacy_result = mvcc_txn_->get(legacy_key);
+    if (!legacy_result) {
+        return Status::Error(
+            "optimisticErase: failed to read legacy entity: " +
+            legacy_result.error().message());
+    }
+    if (!raw && legacy_result.value()) {
         return Status::Error(
             "optimisticErase: existing legacy entity has no OCC version marker");
     }
@@ -2756,9 +2841,20 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
                 crec.ours_value  = ours;
                 // theirs = current committed value after conflict
                 auto theirs_raw = db_.get(key);
-                crec.theirs_value = theirs_raw ? std::move(*theirs_raw) : std::vector<uint8_t>{};
-                std::string cid = conflict_mgr_->storeConflict(crec);
-                conflict_record_ids.push_back(cid);
+                if (!theirs_raw) {
+                    THEMIS_ERROR(
+                        "Conflict diagnostic read failed for {}: {}",
+                        key, theirs_raw.error().message());
+                    continue;
+                }
+                if (theirs_raw.value()) {
+                    crec.theirs_value = std::move(*theirs_raw.value());
+                }
+                auto conflict_result = conflict_mgr_->storeConflict(crec);
+                if (conflict_result) {
+                    conflict_record_ids.push_back(
+                        std::move(conflict_result.value()));
+                }
             }
 
             // Persist a ConflictSet grouping all per-key ConflictRecords.
@@ -2766,7 +2862,14 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             cset.txn_id              = id_;
             cset.conflict_record_ids = conflict_record_ids;
             cset.affected_keys       = conflict_keys;
-            conflict_set_id = conflict_mgr_->storeConflictSet(cset);
+            if (!conflict_record_ids.empty()) {
+                auto conflict_set_result =
+                    conflict_mgr_->storeConflictSet(cset);
+                if (conflict_set_result) {
+                    conflict_set_id =
+                        std::move(conflict_set_result.value());
+                }
+            }
         }
 
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
@@ -3376,32 +3479,38 @@ TransactionManager::TimeTravelRecord toTimeTravelRecord(const HistoryRecord& rec
 }
 } // anonymous namespace
 
-std::optional<TransactionManager::TimeTravelRecord>
+Result<std::optional<TransactionManager::TimeTravelRecord>>
 TransactionManager::readEntityAtTimestamp(
     std::string_view table,
     std::string_view pk,
     HLCTimestamp ts) const
 {
     if (!history_mgr_) {
-      return std::nullopt;
+      return std::optional<TimeTravelRecord>{};
     }
     const std::string live_key =
         std::string("entity:") + std::string(table) + ":" + std::string(pk);
     auto rec = history_mgr_->getAtTimestamp(live_key, ts);
     if (!rec) {
-      return std::nullopt;
+      return tl::unexpected(rec.error());
     }
-    return toTimeTravelRecord(*rec);
+    if (!rec.value()) {
+      return std::optional<TimeTravelRecord>{};
+    }
+    return std::optional<TimeTravelRecord>{
+        toTimeTravelRecord(rec.value().value())};
 }
 
-std::optional<TransactionManager::TimeTravelRecord>
+Result<std::optional<TransactionManager::TimeTravelRecord>>
 TransactionManager::readEntityAtUnixMs(
     std::string_view table,
     std::string_view pk,
     int64_t unix_ms) const
 {
     if (unix_ms < 0) {
-      return std::nullopt;
+      return Err<std::optional<TimeTravelRecord>>(
+          errors::ErrorCode::ERR_API_INVALID_REQUEST,
+          "Unix timestamp cannot be negative");
     }
     // Build an HLC upper-bound: physical = unix_ms, logical = MAX_LOGICAL.
     // Using MAX_LOGICAL ensures this timestamp is strictly greater than any
@@ -3413,35 +3522,38 @@ TransactionManager::readEntityAtUnixMs(
     return readEntityAtTimestamp(table, pk, ts);
 }
 
-std::optional<TransactionManager::TimeTravelRecord>
+Result<std::optional<TransactionManager::TimeTravelRecord>>
 TransactionManager::readEntityAtSnapshot(
     std::string_view table,
     std::string_view pk,
     const std::string& tag_name) const
 {
     if (!snapshot_mgr_) {
-      return std::nullopt;
+      return std::optional<TimeTravelRecord>{};
     }
     auto ts_opt = snapshot_mgr_->getTimestampForTag(tag_name);
     if (!ts_opt) {
-      return std::nullopt;
+      return std::optional<TimeTravelRecord>{};
     }
     return readEntityAtUnixMs(table, pk, *ts_opt);
 }
 
-std::vector<TransactionManager::TimeTravelRecord>
+Result<std::vector<TransactionManager::TimeTravelRecord>>
 TransactionManager::listEntityVersions(
     std::string_view table,
     std::string_view pk) const
 {
-    if (!history_mgr_) return {};
+    if (!history_mgr_) return Ok(std::vector<TimeTravelRecord>{});
     const std::string live_key =
         std::string("entity:") + std::string(table) + ":" + std::string(pk);
     auto records = history_mgr_->listVersions(live_key);
+    if (!records) {
+        return tl::unexpected(records.error());
+    }
     std::vector<TimeTravelRecord> result = {};
 
-    result.reserve(records.size());
-    for (const auto& rec : records) {
+    result.reserve(records.value().size());
+    for (const auto& rec : records.value()) {
         result.push_back(toTimeTravelRecord(rec));
     }
     return result;

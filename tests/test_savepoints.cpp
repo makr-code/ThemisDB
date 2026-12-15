@@ -20,6 +20,7 @@
 #include "storage/history_manager.h"
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
+#include "storage/key_schema.h"
 #include "transaction/saga.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
@@ -56,17 +57,18 @@ protected:
     }
 
     void TearDown() override {
-        if (db_) { db_->close(); db_.reset(); }
+        if (db_) { EXPECT_TRUE(db_->close()); db_.reset(); }
         fs::remove_all(db_path_);
     }
 
     // Helper: read a string value from the DB (outside any transaction).
     std::optional<std::string> readRaw(std::string_view key) {
-        std::string out = {};
-        if (db_->get(std::string(key), out)) {
-          return out;
+        auto read = db_->getString(key);
+        if (!read.has_value()) {
+            ADD_FAILURE() << read.error().message();
+            return std::nullopt;
         }
-        return std::nullopt;
+        return std::move(read.value());
     }
 
     std::string                    db_path_;
@@ -251,7 +253,7 @@ protected:
         vec_idx_.reset();
         sec_idx_.reset();
         graph_idx_.reset();
-        if (db_) { db_->close(); db_.reset(); }
+        if (db_) { EXPECT_TRUE(db_->close()); db_.reset(); }
         fs::remove_all(db_path_);
     }
 
@@ -365,7 +367,10 @@ TEST_F(NamedSavepointTest, AnonymousRollbackKeepsNamedStackAligned) {
     EXPECT_TRUE(txn.rollbackToSavepoint("named").ok);
     EXPECT_TRUE(txn.getSavepoints().empty());
     ASSERT_TRUE(txn.commit().ok);
-    EXPECT_FALSE(db_->get("entity:users:mixed-a").has_value());
+    const auto stored = db_->get(
+        KeySchema::makeRelationalKey("users", "mixed-a"));
+    ASSERT_TRUE(stored);
+    EXPECT_FALSE(stored.value());
 }
 
 TEST_F(NamedSavepointTest, NamedPopKeepsOlderAnonymousStackAligned) {
@@ -379,7 +384,10 @@ TEST_F(NamedSavepointTest, NamedPopKeepsOlderAnonymousStackAligned) {
     EXPECT_TRUE(txn.getSavepoints().empty());
     EXPECT_TRUE(txn.rollbackToSavePoint().ok);
     ASSERT_TRUE(txn.commit().ok);
-    EXPECT_FALSE(db_->get("entity:users:mixed-b").has_value());
+    const auto stored = db_->get(
+        KeySchema::makeRelationalKey("users", "mixed-b"));
+    ASSERT_TRUE(stored);
+    EXPECT_FALSE(stored.value());
 }
 
 TEST_F(NamedSavepointTest, RollbackRestoresRepeatedEntityWritesAndWriteSet) {
@@ -394,9 +402,11 @@ TEST_F(NamedSavepointTest, RollbackRestoresRepeatedEntityWritesAndWriteSet) {
     EXPECT_TRUE(txn.rollbackToSavepoint("sp").ok);
     EXPECT_EQ(txn.explain().write_set.size(), 1u);
     ASSERT_TRUE(txn.commit().ok);
-    const auto stored = db_->get("entity:users:repeated");
-    ASSERT_TRUE(stored.has_value());
-    EXPECT_EQ(*stored, original.serialize());
+    const auto stored = db_->get(
+        KeySchema::makeRelationalKey("users", "repeated"));
+    ASSERT_TRUE(stored);
+    ASSERT_TRUE(stored.value());
+    EXPECT_EQ(*stored.value(), original.serialize());
 }
 
 TEST_F(NamedSavepointTest, RollbackRestoresHistoryAndPersistsAcrossReopen) {
@@ -413,20 +423,24 @@ TEST_F(NamedSavepointTest, RollbackRestoresHistoryAndPersistsAcrossReopen) {
         ASSERT_TRUE(txn.commit().ok);
     }
 
-    const std::string live_key = "entity:users:history-savepoint";
+    const std::string live_key =
+        KeySchema::makeRelationalKey("users", "history-savepoint");
     auto versions = history->listVersions(live_key);
-    ASSERT_EQ(versions.size(), 1u);
-    EXPECT_EQ(versions.front().value, original.serialize());
+    ASSERT_TRUE(versions);
+    ASSERT_EQ(versions.value().size(), 1u);
+    EXPECT_EQ(versions.value().front().value, original.serialize());
 
-    db_->close();
+    ASSERT_TRUE(db_->close());
     ASSERT_TRUE(db_->open());
     const auto stored = db_->get(live_key);
-    ASSERT_TRUE(stored.has_value());
-    EXPECT_EQ(*stored, original.serialize());
+    ASSERT_TRUE(stored);
+    ASSERT_TRUE(stored.value());
+    EXPECT_EQ(*stored.value(), original.serialize());
 
     versions = history->listVersions(live_key);
-    ASSERT_EQ(versions.size(), 1u);
-    EXPECT_EQ(versions.front().value, original.serialize());
+    ASSERT_TRUE(versions);
+    ASSERT_EQ(versions.value().size(), 1u);
+    EXPECT_EQ(versions.value().front().value, original.serialize());
     mgr_->setHistoryManager(nullptr);
 }
 
@@ -438,7 +452,10 @@ TEST_F(NamedSavepointTest, RollbackRestoresReadOnlyEligibility) {
 
     EXPECT_TRUE(txn.setReadOnly().ok);
     ASSERT_TRUE(txn.commit().ok);
-    EXPECT_FALSE(db_->get("entity:users:readonly").has_value());
+    const auto stored = db_->get(
+        KeySchema::makeRelationalKey("users", "readonly"));
+    ASSERT_TRUE(stored);
+    EXPECT_FALSE(stored.value());
 }
 
 TEST_F(NamedSavepointTest, ReleasingNamedSavepointRemovesNewerAnonymousEntries) {
@@ -451,7 +468,10 @@ TEST_F(NamedSavepointTest, ReleasingNamedSavepointRemovesNewerAnonymousEntries) 
     EXPECT_TRUE(txn.releaseSavepoint("outer").ok);
     EXPECT_TRUE(txn.getSavepoints().empty());
     ASSERT_TRUE(txn.commit().ok);
-    EXPECT_TRUE(db_->get("entity:users:released").has_value());
+    const auto stored = db_->get(
+        KeySchema::makeRelationalKey("users", "released"));
+    ASSERT_TRUE(stored);
+    EXPECT_TRUE(stored.value());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

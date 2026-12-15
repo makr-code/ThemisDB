@@ -490,7 +490,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
     std::set<std::string> activities;
 
     std::string prefix = std::string(collection) + ":";
-    db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
         ++log.scanned_documents;
         try {
             // Parse document
@@ -591,6 +591,9 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLog(std::s
         }
         return true;
     });
+    if (!scan) {
+        return {Status::Error("Event log storage scan failed: " + scan.error().message()), {}};
+    }
 
     // Convert to traces
     std::unordered_map<std::string, int> variant_counts;
@@ -671,7 +674,7 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLogFromGra
     std::set<std::string> activities;
 
     std::string prefix = std::string(edge_collection) + ":";
-    db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
         try {
             BaseEntity::Blob blob(value.begin(), value.end());
             /**
@@ -722,6 +725,9 @@ std::pair<ProcessMining::Status, EventLog> ProcessMining::extractEventLogFromGra
         }
         return true;
     });
+    if (!scan) {
+        return {Status::Error("Graph event log storage scan failed: " + scan.error().message()), {}};
+    }
 
     // Sort events within each case by timestamp
     for (auto &[caseId, events] : cases) {
@@ -765,7 +771,7 @@ ProcessMining::extractEventLogFromReferences(std::string_view start_collection,
 
     // Scan starting collection
     std::string prefix = std::string(start_collection) + ":";
-    db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
         try {
             BaseEntity::Blob blob(value.begin(), value.end());
             /**
@@ -821,10 +827,16 @@ ProcessMining::extractEventLogFromReferences(std::string_view start_collection,
 
                 // Load referenced entity
                 std::string nextKey = std::string(start_collection) + ":" + nextRef;
-                std::string nextValue = {};
-                if (!db_.get(nextKey, nextValue)) {
+                const auto nextRead = db_.getString(nextKey);
+                if (!nextRead) {
+                    throw std::runtime_error(
+                        "ProcessMining reference read failed: " +
+                        nextRead.error().message());
+                }
+                if (!nextRead.value()) {
                     break;
                 }
+                const auto& nextValue = nextRead.value().value();
 
                 BaseEntity::Blob nextBlob(nextValue.begin(), nextValue.end());
                 currentEntity = BaseEntity::deserialize(nextRef, nextBlob);
@@ -842,6 +854,9 @@ ProcessMining::extractEventLogFromReferences(std::string_view start_collection,
         }
         return true;
     });
+    if (!scan) {
+        return {Status::Error("Reference event log storage scan failed: " + scan.error().message()), {}};
+    }
 
     // Build traces
     for (auto &[caseId, events] : cases) {

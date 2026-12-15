@@ -412,10 +412,10 @@ Entity hydration performs relational-key `RocksDBWrapper::get` calls followed
 by `BaseEntity::deserialize`. The equality index scan uses the void
 `RocksDBWrapper::scanPrefix` facade, which logs a checked-iterator error but
 does not return it to `scanKeysEqual`; a partial key list can therefore appear
-successful. Hydration uses `RocksDBWrapper::get`, which collapses NotFound and
-other backend failures into `nullopt`; `QueryEngine` skips those rows and
-deserialization failures before returning `Ok`. `getWithStatus` can distinguish
-NotFound from backend failure but is not used by this path. The
+successful. Hydration uses checked `RocksDBWrapper::get`/MultiGet results.
+Confirmed NotFound can skip a row, but closed, I/O, corruption, invalid-state,
+timeout, cancellation, and backend failures propagate as query errors rather
+than empty success. The
 [index roadmap](../index/ROADMAP.md) tracks checked scan outcomes, while the
 [query roadmap](ROADMAP.md) tracks terminal-result semantics and checked
 hydration.

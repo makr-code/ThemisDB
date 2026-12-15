@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 
@@ -142,8 +143,8 @@ public:
         // Warmup
         KeyGenerator wkg(kW7CanonicalSeed + 99);
         for (int i = 0; i < kWarmup; ++i) {
-            std::string val = {};
-            db_->get(wkg.Next(kDatasetSize), val);
+            themis::bench::readRequiredForSetup(
+                *db_, wkg.Next(kDatasetSize));
         }
     }
     void TearDown(const ::benchmark::State&) override {
@@ -166,8 +167,12 @@ BENCHMARK_F(GuardrailBaseFixture, GVO01_ReadVarianceCV)(benchmark::State& state)
 
     for (auto _ : state) {
         auto t0 = std::chrono::steady_clock::now();
-        std::string val = {};
-        db_->get(kg.Next(kDatasetSize), val);
+        const auto value = themis::bench::readStringRequired(
+            *db_, kg.Next(kDatasetSize), state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
         auto t1 = std::chrono::steady_clock::now();
         double us = std::chrono::duration<double, std::micro>(t1 - t0).count();
         latencies.push_back(us);
@@ -260,8 +265,12 @@ BENCHMARK_F(GuardrailBaseFixture, GVO04_P99ReadGateAssertion)(benchmark::State& 
         latencies.clear();
         for (int i = 0; i < kSampleSize; ++i) {
             auto t0 = std::chrono::steady_clock::now();
-            std::string val = {};
-            db_->get(kg.Next(kDatasetSize), val);
+            const auto value = themis::bench::readStringRequired(
+                *db_, kg.Next(kDatasetSize), state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
             auto t1 = std::chrono::steady_clock::now();
             latencies.push_back(
                 std::chrono::duration<double, std::micro>(t1 - t0).count());
@@ -320,8 +329,12 @@ BENCHMARK_F(GuardrailBaseFixture, GVO06_IsolatedReadLatency)(benchmark::State& s
         state.PauseTiming();
         std::this_thread::yield();
         state.ResumeTiming();
-        std::string val = {};
-        benchmark::DoNotOptimize(db_->get(kg.Next(kDatasetSize), val));
+        const auto value = themis::bench::readStringRequired(
+            *db_, kg.Next(kDatasetSize), state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
 }
@@ -345,8 +358,12 @@ BENCHMARK_F(GuardrailBaseFixture, GVO07_RegressionDeltaBaseline)(benchmark::Stat
         lats.clear();
         for (int i = 0; i < kSamples; ++i) {
             auto t0 = std::chrono::steady_clock::now();
-            std::string val = {};
-            db_->get(kg.Next(kDatasetSize), val);
+            const auto value = themis::bench::readStringRequired(
+                *db_, kg.Next(kDatasetSize), state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
             auto t1 = std::chrono::steady_clock::now();
             lats.push_back(
                 std::chrono::duration<double, std::micro>(t1 - t0).count());
@@ -410,8 +427,12 @@ BENCHMARK_F(GuardrailBaseFixture, GVO08_OperabilityCounters)(benchmark::State& s
                     std::chrono::duration<double, std::micro>(t1 - t0).count());
             } else {
                 auto t0 = std::chrono::steady_clock::now();
-                std::string val = {};
-                db_->get(kg.Next(kDatasetSize), val);
+                const auto value = themis::bench::readStringRequired(
+                    *db_, kg.Next(kDatasetSize), state);
+                if (!value) {
+                    return;
+                }
+                benchmark::DoNotOptimize(value.value());
                 auto t1 = std::chrono::steady_clock::now();
                 read_lats.push_back(
                     std::chrono::duration<double, std::micro>(t1 - t0).count());

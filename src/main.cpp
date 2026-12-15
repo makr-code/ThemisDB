@@ -251,8 +251,9 @@ int main(int argc, char* argv[]) {
             
             // Retrieve and parse
             auto result = db.get(key);
-            if (result) {
-                BaseEntity retrieved = BaseEntity::deserialize("user_123", *result);
+            if (result && result.value()) {
+                BaseEntity retrieved = BaseEntity::deserialize(
+                    "user_123", *result.value());
                 THEMIS_INFO("Retrieved: {}", retrieved.toJson());
                 
                 // Test field access
@@ -340,8 +341,9 @@ int main(int argc, char* argv[]) {
             
             // Retrieve and verify vector
             auto result = db.get(key);
-            if (result) {
-                BaseEntity retrieved = BaseEntity::deserialize("doc_1", *result);
+            if (result && result.value()) {
+                BaseEntity retrieved = BaseEntity::deserialize(
+                    "doc_1", *result.value());
                 auto vec = retrieved.extractVector("embedding");
                 if (vec) {
                     THEMIS_INFO("Retrieved embedding vector with {} dimensions", vec->size());
@@ -461,8 +463,11 @@ int main(int argc, char* argv[]) {
             } else {
                 if (auto rebuild = vxim.rebuildFromStorage(); !rebuild.ok) {
                     THEMIS_ERROR("Vector rebuild failed: {}", rebuild.message);
-                } else if (auto blob = db.get(KeySchema::makeVectorKey("documents", "doc_1"))) {
-                    BaseEntity e = BaseEntity::deserialize("doc_1", *blob);
+                } else if (auto blob = db.get(
+                               KeySchema::makeVectorKey("documents", "doc_1"));
+                           blob && blob.value()) {
+                    BaseEntity e = BaseEntity::deserialize(
+                        "doc_1", *blob.value());
                     auto q = e.extractVector("embedding");
                     if (q) {
                         auto [st, hits] = vxim.searchKnn(*q, 2);
@@ -521,7 +526,11 @@ int main(int argc, char* argv[]) {
         
         // Close database
         THEMIS_INFO("Closing database...");
-        db.close();
+        const auto close_result = db.close();
+        if (!close_result) {
+            throw std::runtime_error(
+                "Database close failed: " + close_result.error().message());
+        }
         THEMIS_INFO("Database closed successfully");
         
     } catch (const std::exception& e) {

@@ -1202,8 +1202,9 @@ acceptance.
 - On the standard single-FOR, non-full-text `allow_full_scan` path, a checked
   prefix-iterator storage failure returns HTTP 500 with no result rows; its
   internal RocksDB details are logged, not sent in the response. Observed
-  cancellation and deadlines retain their timeout responses. Other AQL paths and
-  subsequent entity point reads do not gain this iterator-error guarantee.
+  cancellation and deadlines retain their timeout responses. Entity point
+  reads and MVCC/transaction reads return storage failure responses (503/5xx,
+  as applicable) rather than 404; 404 remains reserved for confirmed absence.
 - `server.aql_full_scan_entry_limit` in the `themis_server` startup JSON or
   YAML config sets an immutable per-scan entry budget; e.g.
   `server: { aql_full_scan_entry_limit: 10000 }`. It must be a non-negative

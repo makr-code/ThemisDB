@@ -989,7 +989,12 @@ http::response<http::string_body> TransactionApiHandler::handleGetVersion(
                 "Transaction " + std::to_string(txn_id) + " not found or already completed", req);
         }
 
-        auto version = txn->getEntityVersion(table, key);
+        auto version_result = txn->getEntityVersion(table, key);
+        if (!version_result) {
+            return makeErrorResponse(http::status::internal_server_error,
+                version_result.error().message(), req);
+        }
+        const auto& version = version_result.value();
         if (!version.has_value()) {
             return makeErrorResponse(http::status::internal_server_error,
                 "Entity version marker could not be read or decoded", req);

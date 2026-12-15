@@ -103,12 +103,14 @@ protected:
         themis::BaseEntity e1("doc1");
         e1.setField("vec", std::vector<float>{1.0f, 0.0f, 0.0f});
         e1.setField("content", "first document");
-        ASSERT_TRUE(vector_index_->addEntity(e1, "vec").ok);
+        const auto e1_status = vector_index_->addEntity(e1, "vec");
+        ASSERT_TRUE(e1_status.ok) << e1_status.message;
 
         themis::BaseEntity e2("doc2");
         e2.setField("vec", std::vector<float>{0.0f, 1.0f, 0.0f});
         e2.setField("content", "second document");
-        ASSERT_TRUE(vector_index_->addEntity(e2, "vec").ok);
+        const auto e2_status = vector_index_->addEntity(e2, "vec");
+        ASSERT_TRUE(e2_status.ok) << e2_status.message;
 
         themis::BaseEntity e3("doc3");
         e3.setField("vec", std::vector<float>{0.0f, 0.0f, 1.0f});
@@ -284,9 +286,11 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_EncryptsMetadata_WhenSchemaEnabled) 
     // Read back underlying entity from storage and verify encryption markers
     // Stored entity key uses object_name prefix (test_docs) + ':' + pk
     auto raw = storage_->get("test_docs:sec1");
-    ASSERT_TRUE(raw.has_value());
+    ASSERT_TRUE(raw);
+    ASSERT_TRUE(raw.value());
     // Native binary deserialization (entity stored via BaseEntity::serialize)
-    themis::BaseEntity ent = themis::BaseEntity::deserialize("sec1", *raw);
+    themis::BaseEntity ent =
+        themis::BaseEntity::deserialize("sec1", *raw.value());
     // Plaintext field "content" should have been replaced with monostate
     auto fContent = ent.getField("content");
     ASSERT_TRUE(fContent.has_value());

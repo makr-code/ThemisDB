@@ -45,6 +45,7 @@
 #include <vector>
 
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 #include "index/secondary_index.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -143,8 +144,8 @@ public:
         // Warmup
         KeyGenerator wkg(kW7CanonicalSeed + 1);
         for (int i = 0; i < kWarmup; ++i) {
-            std::string val = {};
-            db_->get(wkg.Next(kDatasetSize), val);
+            themis::bench::readRequiredForSetup(
+                *db_, wkg.Next(kDatasetSize));
         }
     }
 
@@ -168,8 +169,12 @@ BENCHMARK_DEFINE_F(DegradationBaseFixture, DFR01_LatencyInjectionReads)(benchmar
     KeyGenerator kg(kW7CanonicalSeed + 101);
     for (auto _ : state) {
         fi.MaybeInject();
-        std::string val = {};
-        benchmark::DoNotOptimize(db_->get(kg.Next(kDatasetSize), val));
+        const auto value = themis::bench::readStringRequired(
+            *db_, kg.Next(kDatasetSize), state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
 }
@@ -219,20 +224,39 @@ BENCHMARK_DEFINE_F(DegradationBaseFixture, DFR03_SaturationConcurrency)(benchmar
 
     for (auto _ : state) {
         std::atomic<int64_t> total_ops{0};
+        std::atomic<bool> read_error{false};
+        std::atomic<bool> read_missing{false};
         std::vector<std::thread> threads;
         threads.reserve(num_threads);
         for (int t = 0; t < num_threads; ++t) {
-            threads.emplace_back([this, t, ops_per_thread, &total_ops]() {
+            threads.emplace_back(
+                [this, t, ops_per_thread, &total_ops, &read_error, &read_missing]() {
                 KeyGenerator kg(kW7CanonicalSeed + 103 + static_cast<uint64_t>(t));
                 for (int i = 0; i < ops_per_thread; ++i) {
-                    std::string val = {};
-                    db_->get(kg.Next(kDatasetSize), val);
+                    const auto read = db_->getString(kg.Next(kDatasetSize));
+                    if (!read) {
+                        read_error.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    if (!read.value()) {
+                        read_missing.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    benchmark::DoNotOptimize(read.value().value());
                     ++total_ops;
                 }
             });
         }
         for (auto& th : threads) {
           th.join();
+        }
+        if (read_error.load(std::memory_order_relaxed)) {
+            state.SkipWithError("W7C saturation read encountered a RocksDB error");
+            return;
+        }
+        if (read_missing.load(std::memory_order_relaxed)) {
+            state.SkipWithError("W7C saturation read encountered a missing key");
+            return;
         }
         state.SetItemsProcessed(total_ops.load());
     }
@@ -314,8 +338,12 @@ protected:
 BENCHMARK_DEFINE_F(ColdStartFixture, DFR05_ColdStartReadLatency)(benchmark::State& state) {
     KeyGenerator kg(kW7CanonicalSeed + 105);
     for (auto _ : state) {
-        std::string val = {};
-        benchmark::DoNotOptimize(db_->get(kg.Next(kDatasetSize), val));
+        const auto value = themis::bench::readStringRequired(
+            *db_, kg.Next(kDatasetSize), state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
 }
@@ -336,18 +364,37 @@ BENCHMARK_DEFINE_F(DegradationBaseFixture, DFR06_HalfThreadsResourceReduction)(b
     constexpr int kOpsPerWorker       = 1'000;
     for (auto _ : state) {
         std::vector<std::thread> workers;
+        std::atomic<bool> read_error{false};
+        std::atomic<bool> read_missing{false};
         workers.reserve(kConstrainedThreads);
         for (int t = 0; t < kConstrainedThreads; ++t) {
-            workers.emplace_back([this, t]() {
+            workers.emplace_back(
+                [this, t, &read_error, &read_missing]() {
                 KeyGenerator kg(kW7CanonicalSeed + 106 + static_cast<uint64_t>(t));
                 for (int i = 0; i < kOpsPerWorker; ++i) {
-                    std::string val = {};
-                    db_->get(kg.Next(kDatasetSize), val);
+                    const auto read = db_->getString(kg.Next(kDatasetSize));
+                    if (!read) {
+                        read_error.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    if (!read.value()) {
+                        read_missing.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    benchmark::DoNotOptimize(read.value().value());
                 }
             });
         }
         for (auto& w : workers) {
           w.join();
+        }
+        if (read_error.load(std::memory_order_relaxed)) {
+            state.SkipWithError("W7C constrained read encountered a RocksDB error");
+            return;
+        }
+        if (read_missing.load(std::memory_order_relaxed)) {
+            state.SkipWithError("W7C constrained read encountered a missing key");
+            return;
         }
     }
     state.SetItemsProcessed(
@@ -379,8 +426,12 @@ BENCHMARK_DEFINE_F(DegradationBaseFixture, DFR07_RecoveryAfterCompaction)(benchm
             // Recovery read phase – measure whether latency has normalised
             KeyGenerator kg(kW7CanonicalSeed + 200 + static_cast<uint64_t>(iter));
             for (int i = 0; i < 1'000; ++i) {
-                std::string val = {};
-                benchmark::DoNotOptimize(db_->get(kg.Next(kDatasetSize), val));
+                const auto value = themis::bench::readStringRequired(
+                    *db_, kg.Next(kDatasetSize), state);
+                if (!value) {
+                    return;
+                }
+                benchmark::DoNotOptimize(value.value());
             }
         }
         state.counters["phase"] = (iter < 3) ? 0.0 : 1.0;
@@ -415,8 +466,12 @@ BENCHMARK_DEFINE_F(DegradationBaseFixture, DFR08_DegradedMixedWorkload)(benchmar
             }
         } else {
             read_fi.MaybeInject();
-            std::string val = {};
-            benchmark::DoNotOptimize(db_->get(kg.Next(kDatasetSize), val));
+            const auto value = themis::bench::readStringRequired(
+                *db_, kg.Next(kDatasetSize), state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
             ++successful_ops;
         }
     }

@@ -41,6 +41,7 @@
 #include <vector>
 
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 #include "index/secondary_index.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -112,12 +113,27 @@ private:
 };
 
 /// Run @p ops reads against @p db picking keys from [0, @p upper_bound).
-static void DoReads(RocksDBWrapper& db, int ops, int upper_bound, uint64_t seed) {
+static bool DoReads(
+    RocksDBWrapper& db,
+    int ops,
+    int upper_bound,
+    uint64_t seed,
+    benchmark::State* state = nullptr) {
     KeyGenerator kg(seed);
     for (int i = 0; i < ops; ++i) {
-        std::string val = {};
-        benchmark::DoNotOptimize(db.get(kg.Next(upper_bound), val));
+        const auto key = kg.Next(upper_bound);
+        if (state) {
+            const auto value =
+                themis::bench::readStringRequired(db, key, *state);
+            if (!value) {
+                return false;
+            }
+            benchmark::DoNotOptimize(value.value());
+        } else {
+            themis::bench::readRequiredForSetup(db, key);
+        }
     }
+    return true;
 }
 
 /// Run @p ops writes against @p db.
@@ -163,8 +179,11 @@ BENCHMARK_F(SteadyReadSoakFixture, SOK01_SteadyReadNoThroughputDrift)(benchmark:
         state.PauseTiming();
         ++seg;
         state.ResumeTiming();
-        DoReads(*db_, kOpsPerSegment, kSoakRecordCount,
-                kW7CanonicalSeed + static_cast<uint64_t>(seg));
+        if (!DoReads(*db_, kOpsPerSegment, kSoakRecordCount,
+                     kW7CanonicalSeed + static_cast<uint64_t>(seg),
+                     &state)) {
+            return;
+        }
     }
     state.SetItemsProcessed(
         static_cast<int64_t>(state.iterations()) * kOpsPerSegment);
@@ -253,8 +272,11 @@ BENCHMARK_F(BurstPeakFixture, SOK03_BurstPeakTailLatency)(benchmark::State& stat
         ++seg;
         state.ResumeTiming();
         const int ops_this_segment = kOpsPerSegment * phase_mult;
-        DoReads(*db_, ops_this_segment, kSoakRecordCount,
-                kW7CanonicalSeed + 300 + static_cast<uint64_t>(seg));
+        if (!DoReads(*db_, ops_this_segment, kSoakRecordCount,
+                     kW7CanonicalSeed + 300 + static_cast<uint64_t>(seg),
+                     &state)) {
+            return;
+        }
         total_ops += ops_this_segment;
     }
     state.SetItemsProcessed(total_ops);
@@ -281,8 +303,11 @@ BENCHMARK_F(BurstPeakFixture, SOK04_PeakRecoveryNormalisation)(benchmark::State&
         ++seg;
         state.ResumeTiming();
         const int ops_this_segment = kOpsPerSegment * mult;
-        DoReads(*db_, ops_this_segment, kSoakRecordCount,
-                kW7CanonicalSeed + 400 + static_cast<uint64_t>(seg));
+        if (!DoReads(*db_, ops_this_segment, kSoakRecordCount,
+                     kW7CanonicalSeed + 400 + static_cast<uint64_t>(seg),
+                     &state)) {
+            return;
+        }
         total_ops += ops_this_segment;
     }
     state.SetItemsProcessed(total_ops);
@@ -329,8 +354,12 @@ BENCHMARK_F(WriteHeavySoakFixture, SOK05_WriteHeavySoakAccumulationGuard)(benchm
         KeyGenerator kg(kW7CanonicalSeed + 500 + static_cast<uint64_t>(seg));
         for (int i = 0; i < kOpsPerSegment; ++i) {
             if (mix(mix_rng) < 10) {
-                std::string val = {};
-                benchmark::DoNotOptimize(db_->get(kg.Next(kSoakRecordCount), val));
+                const auto value = themis::bench::readStringRequired(
+                    *db_, kg.Next(kSoakRecordCount), state);
+                if (!value) {
+                    return;
+                }
+                benchmark::DoNotOptimize(value.value());
             } else {
                 db_->put(kg.Next(kSoakRecordCount * 4), "whs_" + std::to_string(w_ctr++));
             }
@@ -384,8 +413,12 @@ BENCHMARK_F(MixedOLTPSoakFixture, SOK06_MixedOLTPSoakStability)(benchmark::State
             if (mix(mix_rng) < 40) {
                 db_->put(kg.Next(kSoakRecordCount * 2), "mx_" + std::to_string(w_ctr++));
             } else {
-                std::string val = {};
-                benchmark::DoNotOptimize(db_->get(kg.Next(kSoakRecordCount), val));
+                const auto value = themis::bench::readStringRequired(
+                    *db_, kg.Next(kSoakRecordCount), state);
+                if (!value) {
+                    return;
+                }
+                benchmark::DoNotOptimize(value.value());
             }
         }
     }
@@ -433,20 +466,39 @@ BENCHMARK_F(ConcurrentReaderSoakFixture, SOK07_ConcurrentReaderSoak)(benchmark::
         state.ResumeTiming();
 
         std::vector<std::thread> threads;
+        std::atomic<bool> read_error{false};
+        std::atomic<bool> read_missing{false};
         threads.reserve(kThreads);
         for (int t = 0; t < kThreads; ++t) {
-            threads.emplace_back([this, t, seg]() {
+            threads.emplace_back([this, t, seg, &read_error, &read_missing]() {
                 KeyGenerator kg(kW7CanonicalSeed + 700 +
                                 static_cast<uint64_t>(t) * 1000 +
                                 static_cast<uint64_t>(seg));
                 for (int i = 0; i < kOpsPerThread; ++i) {
-                    std::string val = {};
-                    db_->get(kg.Next(kSoakRecordCount), val);
+                    const auto read =
+                        db_->getString(kg.Next(kSoakRecordCount));
+                    if (!read) {
+                        read_error.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    if (!read.value()) {
+                        read_missing.store(true, std::memory_order_relaxed);
+                        return;
+                    }
+                    benchmark::DoNotOptimize(read.value().value());
                 }
             });
         }
         for (auto& th : threads) {
           th.join();
+        }
+        if (read_error.load(std::memory_order_relaxed)) {
+            state.SkipWithError("W7B concurrent read encountered a RocksDB error");
+            return;
+        }
+        if (read_missing.load(std::memory_order_relaxed)) {
+            state.SkipWithError("W7B concurrent read encountered a missing key");
+            return;
         }
     }
     state.SetItemsProcessed(

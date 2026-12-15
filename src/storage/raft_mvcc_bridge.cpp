@@ -95,7 +95,7 @@ HLCTimestamp RaftMvccBridge::snapshotTimestamp() {
 // Reads
 // ─────────────────────────────────────────────────────────────────────────────
 
-RaftMvccBridge::LinearizableResult
+Result<RaftMvccBridge::LinearizableResult>
 RaftMvccBridge::linearizableRead(std::string_view key) {
     LinearizableResult result = {};
 
@@ -108,11 +108,15 @@ RaftMvccBridge::linearizableRead(std::string_view key) {
     }
 
     result.is_leader = true;
-    result.value     = mvcc_store_->getLatest(key);
+    auto read = mvcc_store_->getLatest(key);
+    if (!read) {
+        return tl::unexpected(read.error());
+    }
+    result.value = std::move(read.value());
     return result;
 }
 
-std::optional<std::vector<uint8_t>>
+Result<std::optional<std::vector<uint8_t>>>
 RaftMvccBridge::snapshotRead(std::string_view key, HLCTimestamp ts) {
     // unspecified_consistency scanner alert (line 100): snapshotRead reads from
     // the local MVCC store at a caller-supplied HLC timestamp; consistency

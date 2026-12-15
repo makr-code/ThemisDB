@@ -158,20 +158,14 @@ appears in tests, while the HTTP MVCC composition uses its separate
 `MVCCStore`. Consequently, the HTTP MVCC path does not establish history for
 transaction-managed entity writes. The transaction roadmap tracks the
 production ownership, timestamp, and availability decision.
-Configured history reads also have a lossy error contract:
-`getAtTimestamp()` returns `nullopt` if iterator creation fails and does not
-inspect iterator status after seeking; `listVersions()` ignores the
-log-only `scanPrefix()` outcome and skips records that fail deserialization.
-Callers therefore cannot reliably distinguish absent history from backend or
-record-integrity failures; this is included in the storage failure-identity
-roadmap item.
+Configured history reads return checked results. Absence is a successful empty
+optional/list, while iterator, scan, and record-integrity failures remain
+errors; list reads do not return a partial set after failure.
 `ConflictManager` stores `conflict:` and `conflictset:` artifacts separately
-from version history. Its write methods return generated IDs without checking
-the underlying `put()` result, while point reads collapse storage errors into
-absence and list reads use the log-only prefix scan while skipping malformed
-records. The transaction commit path currently treats the returned set ID as
-evidence that diagnostics were persisted; the storage and transaction
-roadmaps track checked outcomes and partial persistence semantics.
+from version history. Writes, point reads, and list reads now use checked
+outcomes; a generated ID is returned only after persistence succeeds and a
+malformed record fails the list instead of producing an incomplete success.
+The transaction commit path treats a returned set ID as persisted evidence.
 
 ### Core-to-client boundary: current and target
 
@@ -204,11 +198,13 @@ as a table name and its fixtures use bare `<table>:<pk>` keys; the correction
 is owned by [`META-CONTRACT-01`](../metadata/ROADMAP.md#meta-contract-01-keyspace-bound-discovery).
 
 The wrapper owns lifecycle, transactions and backend configuration, so its
-existence alone is not redundant. Its ordinary `get` overloads collapse a
-closed database, missing key and RocksDB read failure into `false` or
-`nullopt`; `getWithStatus` distinguishes an absent key from an error and
-holds an operation guard. `StorageEngine::get` currently uses the boolean
-overload and maps every false result to not-found. Raw `getRawDB()`/`getDB()`
+existence alone is not redundant. `get()` returns a checked optional: Found
+is engaged, NotFound is a successful empty optional, and closed, backend I/O,
+corruption, invalid-state, timeout, cancellation, and other backend failures
+remain errors. `multiGet()` uses an outer result plus one result per input,
+preserving order, duplicates and mixed outcomes. StorageEngine and public
+consumers propagate those errors rather than reporting not-found. Raw
+`getRawDB()`/`getDB()`
 access also allows consumers to bypass wrapper-level hooks. These accessors
 return `db_.get()` without an `OperationGuard`; `close()` drains only guarded
 wrapper operations, so callers using the raw pointer must serialize its use
@@ -263,8 +259,8 @@ inspected entry points, not a claim about every possible external caller.
 Configuration wiring and the durability contract are tracked in the
 [storage roadmap](ROADMAP.md).
 
-`WriteBatchWrapper::commit` delegates to `commitBatch`, and
-`WriteBatchWithIndexWrapper::commit` calls `DB::Write` directly; both use the
+`WriteBatchWrapper::commit` and `WriteBatchWithIndexWrapper::commit` delegate
+to `commitBatch`; both use the
 wrapper's shared `write_options_`. They remain in use for direct
 `SecondaryIndexManager::put/erase` callers and the HTTP multi-operation batch.
 Single HTTP entity PUT/DELETE now use `TransactionManager` and
@@ -280,8 +276,8 @@ acknowledged write. A successful batch or transaction return therefore
 establishes RocksDB write success under the selected options, not by itself
 power-loss durability.
 
-`TransactionWrapper::get` similarly collapses NotFound and read errors;
-`getChecked` distinguishes them. The transaction wrapper also borrows its
+`TransactionWrapper::get` returns the same checked optional contract. The
+transaction wrapper also borrows its
 database: its destructor intentionally releases the underlying transaction
 without destroying it if the database is already closed. Manager-owned
 transactions release the wrapper after a confirmed terminal storage outcome;
@@ -289,6 +285,24 @@ unresolved sessions retain it for cleanup retry. `HttpServer::stop()` defers
 query-resource/RocksDB shutdown while those sessions remain active. This
 protects that manager/server path, not arbitrary `TransactionWrapper` users;
 general close ordering with live transactions remains unestablished.
+The wrapper-level transaction guard is itself a close-quiescence participant:
+close waits for active transactions to reach a terminal state. Open, close and
+restore are serialized lifecycle transitions. Scoped-vector lease acquisition
+locks `db_lifecycle_mutex_` before `scoped_vector_write_mutex_`, verifies that
+the handle is open and not closing, and registers the lease under the same
+lock order. Close and maintenance use the same order, so an active lease either
+precedes the transition and is rejected without publishing `closing_`, or a
+lease started by a later caller observes the transition and fails. Close is a
+checked `Result<void>`; rejected callers can retry after releasing the lease
+instead of observing a void success-shaped refusal. Checkpoint/backup creation
+holds the lifecycle lock through the operation so a new lease cannot begin
+after its rejection check.
+
+Databases that configure external `db_paths` or `wal_dir` use the live-file
+storage snapshot API for checkpoint and incremental-backup creation. This is
+required because the native RocksDB checkpoint/backup engines in this build
+explicitly reject multiple external paths. The snapshot is copied to an
+openable isolated directory and restored with staged validation and rollback.
 
 The transaction wrapper now exposes `rollbackWithStatus()` so callers can
 distinguish a confirmed RocksDB rollback from inactive state or cleanup error;

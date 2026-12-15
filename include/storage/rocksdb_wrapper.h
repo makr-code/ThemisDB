@@ -321,14 +321,25 @@ public:
     RocksDBWrapper(RocksDBWrapper&&) noexcept;
     RocksDBWrapper& operator=(RocksDBWrapper&&) noexcept;
 
-    /// @brief Open the database.
-    /// @return true on success; false for unsupported read_only or other open failures.
-    /// @note A read_only request is rejected before closing an existing DB or
-    ///       creating directories; it does not open a read-only database.
+    /// @brief Serialize and perform an open or reopen transition.
+    /// @return true on success; false for unsupported read_only, an active
+    ///         scoped-vector lease, or another open failure.
+    /// @note Reopen closes the existing instance first and waits for guarded
+    ///       operations and transactions to drain. A failed open leaves the
+    ///       wrapper unavailable. Retry by calling open() again after fixing
+    ///       the reported cause.
     bool open();
 
-    /// @brief Close the database.
-    void close();
+    /// @brief Close with a quiescence barrier.
+    /// @return Success after the database is closed, or an error when a
+    ///         scoped-vector lease prevents invalidation.
+    /// @note open(), close(), and restore transitions are serialized. Closing
+    ///       rejects new guarded operations and waits without a timeout for
+    ///       admitted operations and transactions to finish. Close is refused
+    ///       while a scoped-vector lease is active, preserving its ownership
+    ///       of the namespace and database handle. A rejected close leaves
+    ///       the database open; the caller may retry after releasing the lease.
+    [[nodiscard]] Result<void> close();
 
     /// Check if database is open
     bool isOpen() const;
@@ -339,25 +350,35 @@ public:
 
     // ===== CRUD Operations =====
 
-    /// @brief Get a value by key.
-    /// @param key Lookup key.
-    /// @return Value bytes if the key exists; std::nullopt otherwise.
-    std::optional<std::vector<uint8_t>> get(std::string_view key);
+    /** A successful optional read: engaged for Found, disengaged for NotFound. */
+    using ReadValue = std::optional<std::vector<uint8_t>>;
+    /** Checked single-key read outcome. */
+    using ReadResult = Result<ReadValue>;
+    /** One checked result per MultiGet input position. */
+    using MultiReadValues = std::vector<ReadResult>;
+    /** Checked MultiGet outcome; outer errors prevent any per-key reads. */
+    using MultiReadResult = Result<MultiReadValues>;
 
-    /// @brief Read a committed value while retaining the database lifetime.
-    /// @param key Exact lookup key, which may contain arbitrary bytes.
-    /// @return Value bytes, an empty optional for a missing key, or an error
-    ///         if the database is closed or RocksDB cannot complete the read.
-    /// @note Concurrent close waits for the read, potentially without a
-    ///         timeout. The result is not a multi-key snapshot; the wrapper
-    ///         must outlive the call and open/close calls must be serialized.
-    [[nodiscard]] Result<std::optional<std::vector<uint8_t>>> getWithStatus(std::string_view key);
+    /**
+     * @brief Read one committed value without conflating absence and failure.
+     * @param key Exact binary-safe lookup key; empty keys are passed to RocksDB.
+     * @return Success with an engaged optional containing the bytes (Found),
+     *         success with an empty optional (NotFound), or a typed error for
+     *         closed/closing storage, timeout/cancellation, I/O, corruption,
+     *         invalid state, or another backend failure.
+     * @note Close waits for a read admitted before it begins. The wait has no
+     *       caller timeout. The wrapper must outlive the call. This is one
+     *       point read and does not establish a snapshot across other calls.
+     */
+    [[nodiscard]] ReadResult get(std::string_view key);
 
-    /// @brief Get a value as a string.
-    /// @param key Lookup key.
-    /// @param out Output string.
-    /// @return true if the key exists.
-    bool get(std::string_view key, std::string& out);
+    /**
+     * @brief Read one committed value as a string.
+     * @param key Exact binary-safe lookup key.
+     * @return Engaged string for Found, empty optional for NotFound, or the
+     *         same typed failures as get().
+     */
+    [[nodiscard]] Result<std::optional<std::string>> getString(std::string_view key);
 
     /// @brief Store a key-value pair.
     /// @param key Lookup key.
@@ -397,23 +418,30 @@ public:
 
     /// @brief Read a blob previously stored by putBlob() or put().
     /// @param key Logical blob key.
-    /// @return Blob bytes, or std::nullopt on missing data or a read failure.
+    /// @return Blob bytes for Found, successful empty optional for NotFound, or
+    ///         a typed storage/corruption error. Missing or malformed chunks
+    ///         referenced by a valid manifest are corruption, not absence.
     /// @note Reads the manifest, chunks and regular-key fallback from one
     ///       transaction-aware snapshot under a close guard. This does not
     ///       validate or repair inconsistent blob layouts already in storage.
-    std::optional<std::vector<uint8_t>> getBlob(std::string_view key);
+    [[nodiscard]] ReadResult getBlob(std::string_view key);
 
     /// @brief Delete a blob stored by putBlob() or put().
     /// @param key Logical blob key.
     /// @return true if at least one key was deleted.
     bool delBlob(std::string_view key);
 
-    /// @brief Transaction-aware multi-get batch read.
-    /// @param keys Lookup keys.
-    /// @return Values aligned with the input keys; missing keys and per-key
-    ///         failures are nullopt, and a closed database returns an empty vector.
-    /// @note Read errors are logged. A close guard is held for the read.
-    std::vector<std::optional<std::vector<uint8_t>>> multiGet(
+    /**
+     * @brief Read multiple transaction-aware keys with independent outcomes.
+     * @param keys Input keys in caller order; duplicates are retained.
+     * @return On success, exactly one Result per input position, including
+     *         Found, NotFound, and per-key backend errors. An outer error is
+     *         returned when the database is closed/closing or the batch cannot
+     *         start. Empty input is a successful empty vector.
+     * @note Close waits for an admitted MultiGet. No partial results are
+     *       discarded: callers must inspect every element.
+     */
+    [[nodiscard]] MultiReadResult multiGet(
         const std::vector<std::string>& keys
     );
 
@@ -486,8 +514,13 @@ public:
         /// @brief Get from batch only.
         std::optional<std::vector<uint8_t>> getFromBatch(std::string_view key) const;
 
-        /// @brief Get from batch first, then DB if not found.
-        std::optional<std::vector<uint8_t>> getFromBatchAndDB(std::string_view key) const;
+        /**
+         * @brief Get from batch first, then database.
+         * @param key Lookup key.
+         * @return Engaged value for Found, empty optional for NotFound, or a
+         *         typed storage error for unavailable backend or RocksDB failure.
+         */
+        [[nodiscard]] ReadResult getFromBatchAndDB(std::string_view key) const;
 
         /// @brief Commit the batch atomically.
         /// @return true on success.
@@ -546,19 +579,15 @@ public:
                            bool synchronous_wal);
         ~TransactionWrapper();
 
-        /// @brief Get a value with isolation-dependent behavior.
-        /// @param key Lookup key.
-        /// @return Value bytes if found.
-        std::optional<std::vector<uint8_t>> get(std::string_view key);
-
         /**
-         * @brief Read a transaction value without conflating absence with storage failure.
+         * @brief Read with isolation-dependent visibility and checked status.
          * @param key Lookup key.
-         * @return The value, an empty optional if the key is absent, or an error
-         *         if the transaction is inactive or RocksDB cannot read the key.
+         * @return Engaged optional for Found, empty optional for NotFound, or a
+         *         typed error for inactive/invalid transaction or backend read
+         *         failure.
+         * @note An active transaction retains a close guard until terminal.
          */
-        [[nodiscard]] Result<std::optional<std::vector<uint8_t>>> getChecked(
-            std::string_view key);
+        [[nodiscard]] ReadResult get(std::string_view key);
 
         /**
          * @brief Read a transaction value with a hard materialization bound.
@@ -774,9 +803,21 @@ public:
         /// @return Empty string when the iterator is healthy; otherwise its status.
         /// @note A default-constructed or moved-from iterator reports an explicit error.
         [[nodiscard]] std::string statusMessage() const;
+        /**
+         * @brief Return a typed iterator-health result.
+         * @return Success for a healthy iterator, or the classified RocksDB
+         *         lifecycle/I/O/corruption/invalid-state/backend error.
+         */
+        [[nodiscard]] Result<void> status() const;
 
         // Check if iterator is usable
         explicit operator bool() const { return iterator_ != nullptr; }
+        /// @brief Access the guarded native iterator for RocksDB iteration calls.
+        /// @return Borrowed native iterator; valid while this SafeIterator lives.
+        /// @note The pointer does not transfer ownership or extend this guard's
+        ///       lifetime beyond the SafeIterator object.
+        rocksdb::Iterator* operator->() noexcept { return iterator_.get(); }
+        const rocksdb::Iterator* operator->() const noexcept { return iterator_.get(); }
 
     private:
         friend class RocksDBWrapper;
@@ -818,20 +859,13 @@ public:
     using ScanCallback = std::function<bool(std::string_view key, std::string_view value)>;
     /// @brief Scan entries that share a prefix.
     /// @param prefix Prefix to match.
-    /// @param callback Callback invoked for each entry.
-    /// @note Uses transaction-aware visibility; errors are logged, not returned.
-    void scanPrefix(std::string_view prefix, ScanCallback callback);
-
-    /// @brief Scan a prefix with transaction-aware visibility.
-    /// @param prefix Borrowed prefix bytes, valid until the call returns.
-    /// @param callback Invoked synchronously for each matching key and value.
-    ///        Its views are borrowed and valid only during that invocation;
-    ///        return false to stop normally without visiting further entries.
-    /// @return Success on exhaustion or callback stop; ERR_STORAGE_TRANSACTION_FAILED
-    ///         if the database is unavailable or the iterator fails.
+    /// @param callback Invoked synchronously for each matching entry; return
+    ///        false to stop normally.
+    /// @return Success on exhaustion or callback stop, otherwise a typed
+    ///         lifecycle/backend iterator error.
     /// @note Callback side effects before an error are not rolled back.
     /// @throws Exceptions from the callback and allocation failures propagate.
-    [[nodiscard]] Result<void> scanPrefixChecked(std::string_view prefix, ScanCallback callback);
+    [[nodiscard]] Result<void> scanPrefix(std::string_view prefix, ScanCallback callback);
 
     /// @brief Create a prefix iterator for enumeration.
     /// @param prefix Prefix to search for.
@@ -842,59 +876,75 @@ public:
     /// @param start_key Range start.
     /// @param end_key Range end.
     /// @param callback Callback invoked for each entry.
-    /// @note Uses transaction-aware visibility; errors are not returned to the caller.
-    void scanRange(std::string_view start_key, std::string_view end_key, ScanCallback callback);
+    /// @return Success on exhaustion or callback stop, otherwise a typed
+    ///         lifecycle/backend iterator error.
+    [[nodiscard]] Result<void> scanRange(
+        std::string_view start_key, std::string_view end_key,
+        ScanCallback callback);
 
     /// @brief Iterate over a key range using a RocksDB iterator.
     /// @param start_key Range start.
     /// @param end_key Range end.
     /// @param callback Callback invoked for each entry.
-    /// @note Uses transaction-aware visibility; errors are not returned to the caller.
-    void iterateRange(std::string_view start_key, std::string_view end_key, ScanCallback callback);
+    /// @return Success on exhaustion or callback stop, otherwise a typed
+    ///         lifecycle/backend iterator error.
+    [[nodiscard]] Result<void> iterateRange(
+        std::string_view start_key, std::string_view end_key,
+        ScanCallback callback);
 
     /// @brief Scan the whole database.
     /// @param callback Callback invoked for each entry.
-    /// @note Uses transaction-aware visibility; errors are not returned to the caller.
-    void scanAll(ScanCallback callback);
+    /// @return Success on exhaustion or callback stop, otherwise a typed
+    ///         lifecycle/backend iterator error.
+    [[nodiscard]] Result<void> scanAll(ScanCallback callback);
 
     // v1.3.0 Phase 2: Async I/O Scan Operations
 
     /// @brief Scan with async I/O and prefetching.
     /// @param prefix Prefix to match.
     /// @param limit Maximum number of rows.
-    std::vector<std::pair<std::string, std::vector<uint8_t>>> scanWithAsyncIO(
-        std::string_view prefix, int limit = 1000);
+    /// @return All collected entries on success, otherwise a typed iterator
+    ///         creation or terminal-status error.
+    [[nodiscard]] Result<std::vector<
+        std::pair<std::string, std::vector<uint8_t>>>> scanWithAsyncIO(
+            std::string_view prefix, int limit = 1000);
 
     /// @brief Range query with async I/O.
     /// @param start_key Range start.
     /// @param end_key Range end.
     /// @return Key/value pairs in range order.
-    std::vector<std::pair<std::string, std::vector<uint8_t>>> rangeQueryWithAsyncIO(
-        std::string_view start_key, std::string_view end_key);
+    /// @note A terminal iterator error discards all partially collected rows.
+    [[nodiscard]] Result<std::vector<
+        std::pair<std::string, std::vector<uint8_t>>>> rangeQueryWithAsyncIO(
+            std::string_view start_key, std::string_view end_key);
 
     /// @brief Reverse scan with async I/O.
     /// @param start_key Range start.
     /// @param limit Maximum number of rows.
-    std::vector<std::pair<std::string, std::vector<uint8_t>>> reverseScanWithAsyncIO(
-        std::string_view start_key, int limit = 1000);
+    /// @note A terminal iterator error discards all partially collected rows.
+    [[nodiscard]] Result<std::vector<
+        std::pair<std::string, std::vector<uint8_t>>>> reverseScanWithAsyncIO(
+            std::string_view start_key, int limit = 1000);
 
     /// @brief Transaction-aware MultiGet with async I/O optimization.
-    /// @param keys Lookup keys.
-    /// @return Values aligned with the input keys; missing keys and per-key
-    ///         failures are nullopt, and a closed database returns an empty vector.
-    /// @note Read errors are logged. A close guard is held for the read.
-    std::vector<std::optional<std::vector<uint8_t>>> multiGetWithAsyncIO(
+    /// @param keys Input keys in caller order; duplicates are retained.
+    /// @return Exactly one checked per-key Result on batch success, or an outer
+    ///         typed error when the database is closed/closing.
+    /// @note Found is an engaged optional, NotFound is a successful empty
+    ///       optional, and each backend error remains attached to its input
+    ///       position. Async I/O is an optimization, not a weaker error contract.
+    [[nodiscard]] MultiReadResult multiGetWithAsyncIO(
         const std::vector<std::string>& keys);
 
     /// @brief Create a transaction-aware async iterator with prefetching.
-    /// @return Iterator or an error if the database is unavailable.
-    /// @note Callers must prevent database closure until the iterator is destroyed.
-    Result<std::unique_ptr<rocksdb::Iterator>> newAsyncIterator();
+    /// @return Lifecycle-guarded iterator or an error if unavailable.
+    /// @note Close waits until the returned SafeIterator is destroyed.
+    [[nodiscard]] Result<SafeIterator> newAsyncIterator();
 
-    /// @brief Create a transaction-aware iterator without lifecycle protection.
-    /// @return Iterator or an error if the database is unavailable.
-    /// @note Callers must prevent database closure until the iterator is destroyed.
-    Result<std::unique_ptr<rocksdb::Iterator>> newIterator();
+    /// @brief Create a transaction-aware iterator with lifecycle protection.
+    /// @return Lifecycle-guarded iterator or an error if unavailable.
+    /// @note Close waits until the returned SafeIterator is destroyed.
+    [[nodiscard]] Result<SafeIterator> newIterator();
 
     /// @brief Check if async I/O is enabled.
     bool isAsyncIOEnabled() const { return config_.enable_async_io; }
@@ -940,14 +990,22 @@ public:
     uint64_t getLatestSequenceNumber() const;
 
     // ===== Backup & Recovery (Checkpoints) =====
-    /// @brief Create a RocksDB checkpoint.
+    /// @brief Create a RocksDB checkpoint under serialized lifecycle ownership.
     /// @param checkpoint_dir Destination directory.
-    /// @return true on success.
+    /// @return true on success; false if storage is unavailable or a
+    ///         scoped-vector lease is active.
     bool createCheckpoint(const std::string& checkpoint_dir);
 
-    /// @brief Restore the database from a previously created checkpoint directory.
+    /// @brief Restore and reopen from a checkpoint as one serialized transition.
     /// @param checkpoint_dir Checkpoint directory.
-    /// @return true on success.
+    /// @return true only after restore and reopen succeed; false when input is
+    ///         invalid, a scoped-vector lease is active, or close/restore/open
+    ///         fails.
+    /// @note Existing guarded operations are drained before files are changed.
+    ///       A restored database is reopened with RocksDB's default local WAL
+    ///       and SST paths. Staged validation never consults the pre-restore
+    ///       wal_dir or db_paths; on failure those settings and the original
+    ///       database remain in force.
     bool restoreFromCheckpoint(const std::string& checkpoint_dir);
 
     // ===== v1.1.0: Advanced RocksDB Features =====
@@ -955,12 +1013,18 @@ public:
     /// @brief Create an incremental backup (only delta since last backup).
     /// @param backup_dir Directory to store backups.
     /// @param flush_before_backup Flush memtables before backup.
-    /// @return true on success.
+    /// @return true on success; false for unsupported backup support, backend
+    ///         failure, or an active scoped-vector lease.
     bool createIncrementalBackup(const std::string& backup_dir, bool flush_before_backup = true);
 
     /// @brief Restore from the latest backup.
     /// @param backup_dir Directory containing backups.
-    /// @return true on success.
+    /// @return true only after a staged restore validates and is atomically
+    ///         published; on failure the original path is preserved/reopened.
+    /// @note The live database remains open until staging and validation
+    ///       complete, and scoped-vector lease constraints still apply. Both
+    ///       staged and final opens use local WAL/SST paths, never the
+    ///       pre-restore wal_dir or db_paths.
     bool restoreFromBackup(const std::string& backup_dir);
 
     /// @brief Get number of backups available.
@@ -995,9 +1059,14 @@ public:
     /// @return Vector of CFInfo entries, or empty if the DB is not open.
     std::vector<CFInfo> listColumnFamilies() const;
 
-    /// @brief Get the raw RocksDB pointer.
+    /// @brief Get a borrowed raw RocksDB pointer for diagnostics only.
+    /// @note The pointer is valid only while this wrapper remains open and
+    ///       must never be retained across close(), open(), or wrapper
+    ///       destruction. Callers that need a stable lifetime must retain the
+    ///       owning RocksDBWrapper object and use its guarded operations.
     rocksdb::TransactionDB* getRawDB() { return db_.get(); }
-    /// @brief Get the raw RocksDB pointer.
+    /// @brief Get a borrowed const raw RocksDB pointer.
+    /// @copydetails getRawDB()
     const rocksdb::TransactionDB* getRawDB() const { return db_.get(); }
     /// @brief Backward-compatible alias for getRawDB().
     rocksdb::TransactionDB* getDB() { return getRawDB(); }
@@ -1026,7 +1095,11 @@ private:
 
         ~OperationGuard() {
             if (wrapper_ && db_) {
-                wrapper_->active_operations_.fetch_sub(1, std::memory_order_release);
+                std::lock_guard<std::mutex> lock(
+                    wrapper_->db_lifecycle_mutex_);
+                wrapper_->active_operations_.fetch_sub(
+                    1, std::memory_order_release);
+                wrapper_->operation_drained_cv_.notify_one();
             }
         }
 
@@ -1083,7 +1156,6 @@ private:
         const ScopedVectorWriteGuard& guard, std::string_view key);
     [[nodiscard]] bool isScopedVectorWriteAllowedLocked(
         std::string_view key, const ScopedVectorWriteGuard* guard) const;
-    [[nodiscard]] bool hasActiveScopedVectorWriteGuards() const;
     void releaseScopedVectorWriteGuard(const std::string& manifest_key) noexcept;
     static bool isScopedVectorStorageKey(std::string_view key) noexcept;
 
@@ -1138,8 +1210,14 @@ private:
     mutable std::mutex cf_handles_mutex_;
     // Mutex to protect db_ lifecycle (race condition fix #3)
     mutable std::mutex db_lifecycle_mutex_;
-    // Active operations counter for safe close (race condition fix #3)
+    // Active operations counter for safe close. Increment/decrement and the
+    // close wait predicate are all synchronized by db_lifecycle_mutex_.
     mutable std::atomic<int> active_operations_{0};
+    mutable std::condition_variable operation_drained_cv_;
+    // Serializes open/close/restore transitions. Operations use the narrower
+    // db_lifecycle_mutex_ to admit or reject work without extending the
+    // transition critical section through normal reads/writes.
+    mutable std::mutex lifecycle_transition_mutex_;
     // Set to true inside db_lifecycle_mutex_ when close() starts so that new
     // OperationGuards see it under the same lock and refuse to start (R-1 fix).
     mutable std::atomic<bool> closing_{false};
@@ -1167,7 +1245,11 @@ private:
     #endif
 
     void configureOptions();
+    bool openLocked();
+    [[nodiscard]] Result<void> closeLocked();
     bool commitBatch(rocksdb::WriteBatch* batch);
+    bool commitBatch(
+        rocksdb::WriteBatch* batch, rocksdb::TransactionDB* guarded_db);
 
     friend class VectorIndexManager;
 };

@@ -372,10 +372,14 @@ void PredictivePrefetcher::saveModel(RocksDBWrapper *db) {
     // Step 1: collect all existing keys under the prefix so we can delete
     //         stale (from,to) entries that are no longer in the in-memory table.
     std::vector<std::string> stale_keys;
-    db->scanPrefix(PREFETCH_MODEL_PREFIX, [&](std::string_view key, std::string_view /*value*/) {
+    const auto scan = db->scanPrefix(PREFETCH_MODEL_PREFIX, [&](std::string_view key, std::string_view /*value*/) {
         stale_keys.emplace_back(key);
         return true;
     });
+    if (!scan) {
+        THEMIS_WARN("PredictivePrefetcher::saveModel: scan failed: {}", scan.error().message());
+        return;
+    }
 
     // Step 2: batch-delete all existing prefix keys
     if (!stale_keys.empty()) {
@@ -438,6 +442,11 @@ void PredictivePrefetcher::loadModel(RocksDBWrapper *db) {
 
     std::lock_guard<std::mutex> lock(mutex_);
 
+    auto loaded_transitions = transitions_;
+    auto loaded_ordered_keys = ordered_keys_;
+    auto loaded_tod_buckets = tod_buckets_;
+    auto loaded_total_transitions = total_transitions_recorded_;
+
     auto load_row = [&](std::string_view raw_key, std::string_view raw_value) {
         // Strip the prefix to get "from::to"
         std::string_view pair_view = raw_key.substr(sizeof(PREFETCH_MODEL_PREFIX) - 1);
@@ -476,16 +485,16 @@ void PredictivePrefetcher::loadModel(RocksDBWrapper *db) {
         uint32_t count = val["count"].get<uint32_t>();
 
         // Ensure source key entry exists (no FIFO eviction during load)
-        if (transitions_.find(from) == transitions_.end()) {
-            if (ordered_keys_.size() < config_.max_tracked_keys) {
-                ordered_keys_.push_back(from);
-                transitions_[from] = {};
+        if (loaded_transitions.find(from) == loaded_transitions.end()) {
+            if (loaded_ordered_keys.size() < config_.max_tracked_keys) {
+                loaded_ordered_keys.push_back(from);
+                loaded_transitions[from] = {};
             } else {
                 return true; // Table full; skip
             }
         }
 
-        auto& successors = transitions_[from];
+        auto& successors = loaded_transitions[from];
         if (successors.size() < config_.max_successors_per_key || successors.find(to) != successors.end()) {
             // Merge: take the max of persisted vs. in-memory count and
             // update total_transitions_recorded_ only by the delta so that
@@ -494,12 +503,12 @@ void PredictivePrefetcher::loadModel(RocksDBWrapper *db) {
             uint32_t old_val = (existing_it != successors.end()) ? existing_it->second : 0;
             uint32_t new_val = std::max(old_val, count);
             successors[to] = new_val;
-            total_transitions_recorded_ += (new_val - old_val);
+            loaded_total_transitions += (new_val - old_val);
         }
 
         // Restore time-of-day histogram
         if (val.contains("tod") && val["tod"].is_array() && val["tod"].size() == 24) {
-            auto& arr = tod_buckets_[from][to];
+            auto& arr = loaded_tod_buckets[from][to];
             for (size_t h = 0; h < 24; ++h) {
                 arr[h] = std::max(arr[h], val["tod"][h].get<uint32_t>());
             }
@@ -508,10 +517,14 @@ void PredictivePrefetcher::loadModel(RocksDBWrapper *db) {
     };
 
     size_t prefix_rows_seen = 0;
-    db->scanPrefix(PREFETCH_MODEL_PREFIX, [&](std::string_view raw_key, std::string_view raw_value) {
+    const auto prefix_scan = db->scanPrefix(PREFETCH_MODEL_PREFIX, [&](std::string_view raw_key, std::string_view raw_value) {
         ++prefix_rows_seen;
         return load_row(raw_key, raw_value);
     });
+    if (!prefix_scan) {
+        THEMIS_WARN("PredictivePrefetcher::loadModel: prefix scan failed: {}", prefix_scan.error().message());
+        return;
+    }
 
     // Some RocksDB configurations may not return rows with prefix_same_as_start.
     // Fallback to a lexicographic range scan when the prefix scan yields no rows.
@@ -519,8 +532,17 @@ void PredictivePrefetcher::loadModel(RocksDBWrapper *db) {
         const std::string range_start = PREFETCH_MODEL_PREFIX;
         std::string range_end = range_start;
         range_end.push_back(static_cast<char>(0xFF));
-        db->scanRange(range_start, range_end, load_row);
+        const auto range_scan = db->scanRange(range_start, range_end, load_row);
+        if (!range_scan) {
+            THEMIS_WARN("PredictivePrefetcher::loadModel: range scan failed: {}", range_scan.error().message());
+            return;
+        }
     }
+
+    transitions_.swap(loaded_transitions);
+    ordered_keys_.swap(loaded_ordered_keys);
+    tod_buckets_.swap(loaded_tod_buckets);
+    total_transitions_recorded_ = loaded_total_transitions;
 }
 
 } // namespace cache

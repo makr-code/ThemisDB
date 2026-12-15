@@ -634,7 +634,7 @@ ModelArtifactStore::PutStatus ModelArtifactStore::put(
         return PutStatus::StorageError;
     }
 
-    auto existing_bytes = transaction->getChecked(key);
+    auto existing_bytes = transaction->get(key);
     if (!existing_bytes) {
         transaction->rollback();
         return PutStatus::StorageError;
@@ -702,7 +702,7 @@ ModelArtifactStore::ReadResult ModelArtifactStore::get(
         return {ReadStatus::StorageError, std::nullopt};
     }
 
-    auto entity_read = transaction->getChecked(key);
+    auto entity_read = transaction->get(key);
     transaction->rollback();
     if (!entity_read) {
         return {ReadStatus::StorageError, std::nullopt};
@@ -764,7 +764,7 @@ ModelArtifactStore::TombstoneStatus ModelArtifactStore::tombstone(
         return TombstoneStatus::StorageError;
     }
 
-    auto entity_read = transaction->getChecked(key);
+    auto entity_read = transaction->get(key);
     if (!entity_read) {
         transaction->rollback();
         return TombstoneStatus::StorageError;
@@ -829,7 +829,7 @@ ModelArtifactStore::RetentionStatus ModelArtifactStore::assessRetention(
         }
         return RetentionStatus::StorageError;
     }
-    auto entity_read = transaction->getChecked(key);
+    auto entity_read = transaction->get(key);
     transaction->rollback();
     if (!entity_read) {
         return RetentionStatus::StorageError;
@@ -885,8 +885,8 @@ ModelArtifactStore::AliasPromoteStatus ModelArtifactStore::promoteAlias(
         return AliasPromoteStatus::StorageError;
     }
 
-    auto alias_read = transaction->getChecked(key);
-    auto target_read = transaction->getChecked(target_key);
+    auto alias_read = transaction->get(key);
+    auto target_read = transaction->get(target_key);
     if (!alias_read || !target_read) {
         transaction->rollback();
         return AliasPromoteStatus::StorageError;
@@ -965,7 +965,7 @@ ModelArtifactStore::AliasRemoveStatus ModelArtifactStore::removeAlias(
         }
         return AliasRemoveStatus::StorageError;
     }
-    auto alias_read = transaction->getChecked(key);
+    auto alias_read = transaction->get(key);
     if (!alias_read) {
         transaction->rollback();
         return AliasRemoveStatus::StorageError;
@@ -1013,7 +1013,7 @@ ModelArtifactStore::ServingLeaseStatus ModelArtifactStore::acquireServingLease(
         return ServingLeaseStatus::StorageError;
     }
 
-    auto artifact_read = transaction->getChecked(artifact_key);
+    auto artifact_read = transaction->get(artifact_key);
     if (!artifact_read) {
         transaction->rollback();
         return ServingLeaseStatus::StorageError;
@@ -1043,7 +1043,7 @@ ModelArtifactStore::ServingLeaseStatus ModelArtifactStore::acquireServingLease(
         return ServingLeaseStatus::InvalidInput;
     }
 
-    auto lease_read = transaction->getChecked(lease_key);
+    auto lease_read = transaction->get(lease_key);
     if (!lease_read) {
         transaction->rollback();
         return ServingLeaseStatus::StorageError;
@@ -1089,7 +1089,7 @@ ModelArtifactStore::ServingLeaseStatus ModelArtifactStore::releaseServingLease(
         if (transaction) transaction->rollback();
         return ServingLeaseStatus::StorageError;
     }
-    auto lease_read = transaction->getChecked(lease_key);
+    auto lease_read = transaction->get(lease_key);
     if (!lease_read) {
         transaction->rollback();
         return ServingLeaseStatus::StorageError;
@@ -1240,7 +1240,7 @@ ModelArtifactStore::PurgeStatus ModelArtifactStore::purge(
         if (transaction) transaction->rollback();
         return PurgeStatus::StorageError;
     }
-    auto artifact_read = transaction->getChecked(artifact_key);
+    auto artifact_read = transaction->get(artifact_key);
     if (!artifact_read) {
         transaction->rollback();
         return PurgeStatus::StorageError;
@@ -1343,7 +1343,7 @@ ModelArtifactStore::AliasReadResult ModelArtifactStore::getAlias(
     }
 
     const auto key = aliasKey(identity);
-    auto alias_read = transaction->getChecked(key);
+    auto alias_read = transaction->get(key);
     if (!alias_read) {
         transaction->rollback();
         return {AliasReadStatus::StorageError, std::nullopt};
@@ -1361,7 +1361,7 @@ ModelArtifactStore::AliasReadResult ModelArtifactStore::getAlias(
     const ModelArtifactIdentity target_identity{
         identity.tenant_id, identity.artifact_kind, identity.model_id, *version};
     const auto target_key = artifactKey(target_identity);
-    auto target_read = transaction->getChecked(target_key);
+    auto target_read = transaction->get(target_key);
     transaction->rollback();
     if (!target_read) {
         return {AliasReadStatus::StorageError, std::nullopt};
@@ -1507,7 +1507,7 @@ ModelArtifactStore::TrainingRunCreateStatus ModelArtifactStore::createTrainingRu
         return TrainingRunCreateStatus::StorageError;
     }
 
-    auto existing = transaction->getChecked(key);
+    auto existing = transaction->get(key);
     if (!existing) {
         transaction->rollback();
         return TrainingRunCreateStatus::StorageError;
@@ -1561,7 +1561,7 @@ ModelArtifactStore::TrainingRunReadResult ModelArtifactStore::getTrainingRun(
         return {TrainingRunReadStatus::StorageError, std::nullopt};
     }
 
-    auto entity_read = transaction->getChecked(key);
+    auto entity_read = transaction->get(key);
     transaction->rollback();
     if (!entity_read) {
         return {TrainingRunReadStatus::StorageError, std::nullopt};
@@ -1683,7 +1683,7 @@ ModelArtifactStore::transitionTrainingRun(
         return TrainingRunTransitionStatus::StorageError;
     }
 
-    auto entity_read = transaction->getChecked(key);
+    auto entity_read = transaction->get(key);
     if (!entity_read) {
         transaction->rollback();
         return TrainingRunTransitionStatus::StorageError;

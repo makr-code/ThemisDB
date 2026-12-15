@@ -10,6 +10,7 @@
 
 
 #include "llm/lora_framework/lora_feedback_storage.h"
+#include <stdexcept>
 #include "storage/base_entity.h"
 #include "utils/logger.h"
 #include <spdlog/spdlog.h>
@@ -133,12 +134,15 @@ std::optional<Feedback> FeedbackStorageService::getFeedback(const std::string& i
         std::lock_guard<std::mutex> lock(mutex_);
         
         std::string key = makeFeedbackKey(id);
-        std::string value = {};
-        
-        bool success = config_.db->get(key, value);
-        if (!success) {
+        const auto read = config_.db->getString(key);
+        if (!read) {
+            throw std::runtime_error(
+                "Feedback storage read failed: " + read.error().message());
+        }
+        if (!read.value()) {
             return std::nullopt;
         }
+        const auto& value = read.value().value();
         
         auto j = json::parse(value);
         return Feedback::fromJSON(j);
@@ -163,7 +167,7 @@ std::vector<Feedback> FeedbackStorageService::listFeedback(const FeedbackFilter&
         const std::string prefix = config_.collection_name + ":";
         size_t skipped = 0;
         
-        config_.db->scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
+        const auto scan = config_.db->scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
             try {
                 // Parse JSON value into Feedback
                 json j = json::parse(value);
@@ -193,6 +197,10 @@ std::vector<Feedback> FeedbackStorageService::listFeedback(const FeedbackFilter&
             }
             return true; // continue
         });
+        if (!scan) {
+            spdlog::error("Failed to scan feedback entries: {}", scan.error().message());
+            return {};
+        }
         
         return results;
         
@@ -215,9 +223,13 @@ bool FeedbackStorageService::updateFeedback(const std::string& id, const Feedbac
         
         // Check if feedback exists
         std::string key = makeFeedbackKey(id);
-        std::string old_value = {};
-        bool exists = config_.db->get(key, old_value);
-        if (!exists) {
+        const auto existing = config_.db->getString(key);
+        if (!existing) {
+            throw std::runtime_error(
+                "Feedback existence read failed: " +
+                existing.error().message());
+        }
+        if (!existing.value()) {
             return false;
         }
         

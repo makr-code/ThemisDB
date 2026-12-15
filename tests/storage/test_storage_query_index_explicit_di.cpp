@@ -52,7 +52,8 @@ protected:
 
         ASSERT_TRUE(storage_->open(db_path_).has_value()) << "Failed to open explicit-DI StorageEngine";
 
-        auto db_alias = std::shared_ptr<RocksDBWrapper>(storage_, storage_->rawDB());
+        auto db_alias = storage_->rawDBShared();
+        ASSERT_TRUE(db_alias);
         index_manager_->setStorage(storage_);
         index_manager_->setRocksDB(db_alias);
         evaluator_engine_->setStorage(storage_);
@@ -60,7 +61,7 @@ protected:
         auto secondary_manager = index_manager_->getSecondaryIndexManager();
         ASSERT_NE(secondary_manager, nullptr) << "SecondaryIndexManager was not initialized";
 
-        query_engine_ = std::make_unique<QueryEngine>(*storage_->rawDB(), *secondary_manager);
+        query_engine_ = std::make_unique<QueryEngine>(*db_alias, *secondary_manager);
     }
 
     void TearDown() override {

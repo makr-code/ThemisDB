@@ -13,6 +13,7 @@
 // Copyright (c) 2026 ThemisDB Contributors
 
 #include "metadata/schema_manager.h"
+#include <stdexcept>
 #include "cdc/changefeed.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
@@ -1263,7 +1264,7 @@ SchemaManager::SchemaMutationResult SchemaManager::patchTableSchemaWithResult(
                 "Failed to lock schema patch"};
     }
 
-    const auto persisted_result = transaction->getChecked(key);
+    const auto persisted_result = transaction->get(key);
     if (!persisted_result) {
         transaction->rollback();
         return {SchemaMutationError::storage_failure,
@@ -1497,7 +1498,7 @@ bool SchemaManager::deleteTableSchema(std::string_view table_name) {
         spdlog::warn("SchemaManager: Failed to lock schema deletion for table '{}'", table_name);
         return false;
     }
-    const auto persisted = transaction->getChecked(key);
+    const auto persisted = transaction->get(key);
     if (!persisted || !persisted.value().has_value()) {
         transaction->rollback();
         spdlog::warn("SchemaManager: Persisted schema missing during deletion for table '{}'",

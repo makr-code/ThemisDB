@@ -54,6 +54,7 @@
 #include <vector>
 
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 #include "index/vector_index.h"
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
@@ -144,7 +145,10 @@ public:
         if (state.thread_index() != 0) {
           return;
         }
-        db_->close();
+        const auto close_result = db_->close();
+        if (!close_result) {
+            state.SkipWithError(close_result.error().message().c_str());
+        }
         db_.reset();
         std::error_code cleanup_error;
         if (!themis::bench::removeBenchmarkDirectory(dbPath_, cleanup_error)) {
@@ -249,10 +253,12 @@ BENCHMARK_DEFINE_F(W2B_KvWriteFixture, ConcurrentMixed_ReadWrite)(benchmark::Sta
             benchmark::DoNotOptimize(ok);
         } else {
             std::string key = "warm_" + std::to_string(readKeyDist(rng));
-            std::string out = {};
-            bool found = db_->get(key, out);
-            benchmark::DoNotOptimize(found);
-            benchmark::DoNotOptimize(out);
+            const auto out =
+                themis::bench::readStringRequired(*db_, key, state);
+            if (!out) {
+                return;
+            }
+            benchmark::DoNotOptimize(out.value());
         }
     }
 
@@ -311,7 +317,10 @@ public:
           return;
         }
         vix_.reset();
-        db_->close();
+        const auto close_result = db_->close();
+        if (!close_result) {
+            state.SkipWithError(close_result.error().message().c_str());
+        }
         db_.reset();
         std::error_code cleanup_error;
         if (!themis::bench::removeBenchmarkDirectory(dbPath_, cleanup_error)) {
@@ -395,6 +404,8 @@ static void BM_W2B_ReaderWriterFanout(benchmark::State& state) {
     std::atomic<bool> stop{false};
     std::atomic<int64_t> readOps{0};
     std::atomic<int64_t> writeOps{0};
+    std::atomic<bool> read_error{false};
+    std::atomic<bool> read_missing{false};
 
     // Launch dedicated reader threads
     std::vector<std::thread> readers;
@@ -407,9 +418,18 @@ static void BM_W2B_ReaderWriterFanout(benchmark::State& state) {
             std::uniform_int_distribution<int> keyDist(0, kWarmup - 1);
             while (!stop.load(std::memory_order_acquire)) {
                 std::string key = "warm_" + std::to_string(keyDist(rng));
-                std::string out = {};
-                bool found = db->get(key, out);
-                benchmark::DoNotOptimize(found);
+                const auto read = db->getString(key);
+                if (!read) {
+                    read_error.store(true, std::memory_order_relaxed);
+                    stop.store(true, std::memory_order_release);
+                    break;
+                }
+                if (!read.value()) {
+                    read_missing.store(true, std::memory_order_relaxed);
+                    stop.store(true, std::memory_order_release);
+                    break;
+                }
+                benchmark::DoNotOptimize(read.value().value());
                 readOps.fetch_add(1, std::memory_order_relaxed);
             }
         });
@@ -434,7 +454,14 @@ static void BM_W2B_ReaderWriterFanout(benchmark::State& state) {
     state.counters["read_ops"]          = static_cast<double>(readOps.load());
     state.counters["num_readers"]       = static_cast<double>(numReaders);
 
-    db->close();
+    const auto close_result = db->close();
+    if (read_error.load(std::memory_order_relaxed)) {
+        state.SkipWithError("W2B reader thread encountered a RocksDB error");
+    } else if (read_missing.load(std::memory_order_relaxed)) {
+        state.SkipWithError("W2B reader thread encountered a missing key");
+    } else if (!close_result) {
+        state.SkipWithError(close_result.error().message().c_str());
+    }
     db.reset();
     std::error_code cleanup_error;
     if (!themis::bench::removeBenchmarkDirectory(dbPath, cleanup_error)) {

@@ -5,6 +5,7 @@
 #include "timeseries/gorilla.h"
 #include "storage/rocksdb_wrapper.h"
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 #include <benchmark/benchmark.h>
 #include <exception>
 #include <filesystem>
@@ -42,10 +43,13 @@ public:
         }
     }
     
-    void TearDown(const ::benchmark::State& /*state*/) override {
+    void TearDown(::benchmark::State& state) override {
         tls_ts_store_.reset();
         if (tls_db_) {
-            tls_db_->close();
+            const auto close_result = tls_db_->close();
+            if (!close_result) {
+                state.SkipWithError(close_result.error().message().c_str());
+            }
         }
         tls_db_.reset();
         
@@ -516,10 +520,13 @@ static void BM_DownsamplingThroughput(benchmark::State& state) {
             int64_t bucket_count = 0;
             for (int64_t ts_ms = from_ms; ts_ms <= to_ms; ts_ms += 1000) {
                 std::string key = "ts:req_rate:ds_server:" + std::to_string(ts_ms);
-                std::string val = {};
-                if (db.get(key, val) && val.size() == sizeof(double)) {
+                const auto read = themis::bench::readRequired(db, key, state);
+                if (!read) {
+                    return;
+                }
+                if (read->size() == sizeof(double)) {
                     double v = 0.0;
-                    std::memcpy(&v, val.data(), sizeof(double));
+                    std::memcpy(&v, read->data(), sizeof(double));
                     bucket_sum += v;
                     ++bucket_count;
                 }
@@ -550,7 +557,10 @@ static void BM_DownsamplingThroughput(benchmark::State& state) {
             static_cast<double>(bucket_latencies_us[p99_idx]);
     }
 
-    db.close();
+    const auto close_result = db.close();
+    if (!close_result) {
+        state.SkipWithError(close_result.error().message().c_str());
+    }
 }
 
 BENCHMARK(BM_DownsamplingThroughput)

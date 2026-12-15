@@ -219,7 +219,13 @@ StoredRow readRow(
     std::string_view table,
     std::string_view primary_key) {
     StoredRow row;
-    const auto version = transaction.getEntityVersion(table, primary_key);
+    const auto version_result =
+        transaction.getEntityVersion(table, primary_key);
+    if (!version_result) {
+        row.error = true;
+        return row;
+    }
+    const auto& version = version_result.value();
     if (!version) {
         row.error = true;
         return row;
@@ -228,14 +234,14 @@ StoredRow readRow(
         return row;
     }
     const auto value = transaction.readEntityJson(table, primary_key);
-    if (!value) {
+    if (!value || !value.value()) {
         // A live OCC marker with no readable entity is never treated as absence.
         row.error = true;
         return row;
     }
     row.found = true;
     row.version = *version;
-    row.json = *value;
+    row.json = value.value().value();
     return row;
 }
 

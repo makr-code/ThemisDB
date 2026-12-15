@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <optional>
@@ -161,6 +162,12 @@ public:
     
     // IStorageEngine interface implementation
     Result<void> open(const std::string& db_path) override;
+    /**
+     * @brief Close through the checked RocksDB lifecycle contract.
+     * @note This interface method is void. If RocksDB refuses close because a
+     *       scoped-vector lease is active, the engine remains open and the
+     *       caller can invoke close() again after releasing the lease.
+     */
     void close() override;
     Result<void> put(const std::string& key, const std::string& value) override;
     Result<std::string> get(const std::string& key) override;
@@ -325,29 +332,55 @@ public:
     static IIndexManagerPtr createDefaultIndexManager();
 
     /**
-     * @brief Expose the mutable underlying RocksDB wrapper for advanced operations.
-     * @return Non-owning pointer to the live RocksDB wrapper, or nullptr if unopened.
+     * @brief Expose the underlying RocksDB wrapper for an advanced-operation
+     *        interval.
+     * @return Borrowed pointer, or nullptr if the engine is not open.
+     * @warning This pointer does not prevent close(). It must be used only
+     *          while the caller externally serializes close/open transitions.
+     *          Prefer rawDBShared() for retained ownership.
      */
-    RocksDBWrapper* rawDB() { return rocksdb_.get(); }
+    RocksDBWrapper* rawDB();
+    /// @copydoc rawDB()
+    const RocksDBWrapper* rawDB() const;
+
     /**
-     * @brief Expose the underlying RocksDB wrapper for read-only advanced operations.
-     * @return Non-owning pointer to the live RocksDB wrapper, or nullptr if unopened.
+     * @brief Retain ownership of the currently open RocksDB wrapper.
+     * @return Strong snapshot, or nullptr if the engine is closed/closing.
+     * @note The snapshot prevents wrapper destruction, but a concurrent close
+     *       can still close its native database; callers must use the
+     *       wrapper's guarded operations rather than its borrowed native handle.
      */
-    const RocksDBWrapper* rawDB() const { return rocksdb_.get(); }
+    [[nodiscard]] std::shared_ptr<RocksDBWrapper> rawDBShared() const;
 
 private:
+    static thread_local const StorageEngine* callback_engine_;
+    class CallbackScope;
+    enum class LifecycleState {
+        Closed,
+        Opening,
+        Open,
+        Closing
+    };
+
+    [[nodiscard]] Result<std::shared_ptr<RocksDBWrapper>>
+    storageSnapshot() const;
+    void completeDeferredClose();
+
     // Injected dependencies (interfaces, not concrete implementations)
     IExpressionEvaluatorPtr evaluator_;
     IFieldEncryptionPtr encryption_;
     IKeyProviderPtr key_provider_;
     IIndexManagerPtr index_manager_;
     
-    // Underlying RocksDB storage
+    // State publication, shared_ptr reset, and strong operation snapshots are
+    // serialized by this mutex.
+    mutable std::mutex lifecycle_mutex_;
     std::shared_ptr<RocksDBWrapper> rocksdb_;
+    bool deferred_close_requested_{false};
 
     // Internal storage state
     std::string db_path_;
-    bool is_open_ = false;
+    LifecycleState lifecycle_state_{LifecycleState::Closed};
 
     // Scan performance counters (lock-free atomics)
     mutable std::atomic<uint64_t> sc_calls_{0};

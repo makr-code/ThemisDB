@@ -165,9 +165,14 @@ std::optional<PromptManager::PromptTemplate> PromptManager::getTemplate(const st
     if (db_) {
         std::string key = std::string(KEY_PREFIX) + id;
         auto val_opt = db_->get(key);
-        if (val_opt.has_value()) {
+        if (!val_opt) {
+            throw std::runtime_error(val_opt.error().message());
+        }
+        if (val_opt.value()) {
             try {
-                std::string s(reinterpret_cast<const char*>(val_opt->data()), val_opt->size());
+                std::string s(
+                    reinterpret_cast<const char*>(val_opt.value()->data()),
+                    val_opt.value()->size());
                 auto j = nlohmann::json::parse(s);
                     PromptTemplate t;
                 // The PromptTemplate::fromJson isn't defined here; parse manually
@@ -206,7 +211,7 @@ std::vector<PromptManager::PromptTemplate> PromptManager::listTemplates() const 
     if (db_) {
         std::vector<PromptTemplate> out;
         std::string prefix = KEY_PREFIX;
-        db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
+        const auto scan = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
             // silence unused parameter warning
             try {
                 auto j = nlohmann::json::parse(std::string(value));
@@ -231,6 +236,10 @@ std::vector<PromptManager::PromptTemplate> PromptManager::listTemplates() const 
             }
             return true; // continue scanning
         });
+        if (!scan) {
+            THEMIS_WARN("Failed to scan prompt templates: {}", scan.error().message());
+            return {};
+        }
         return out;
     }
 

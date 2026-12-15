@@ -681,11 +681,14 @@ bool SchemaConstraints::loadTableFrom(RocksDBWrapper& db,
     try {
         std::string key = "config:constraints:" + std::string(table_name);
         auto result = db.get(key);
-        if (!result.has_value() || result->empty()) {
+        if (!result) {
+            throw std::runtime_error(result.error().message());
+        }
+        if (!result.value() || result.value()->empty()) {
             return false;
         }
 
-        std::string raw(result->begin(), result->end());
+        std::string raw(result.value()->begin(), result.value()->end());
         json t_obj = json::parse(raw);
 
         if (!t_obj.is_object()) {

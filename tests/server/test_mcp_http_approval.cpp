@@ -493,8 +493,10 @@ TEST(McpHttpApprovalTest, RequiresAuthenticationAndUsesVerifiedPrincipal) {
     const auto approved = themis::server::McpHttpTestAccess::route(server, request);
     EXPECT_EQ(approved.result(), http::status::service_unavailable) << approved.body();
     EXPECT_EQ(json::parse(approved.body())["error_code"], "AUTHORIZATION_REVALIDATION_REQUIRED");
-    std::string value;
-    EXPECT_TRUE(db->get("approval-key", value));
+    auto approval_after_revoke = db->getString("approval-key");
+    ASSERT_TRUE(approval_after_revoke.has_value())
+        << approval_after_revoke.error().message();
+    EXPECT_TRUE(approval_after_revoke.value().has_value());
     EXPECT_EQ(themis::server::McpServerTestAccess::pending(*mcp)["count"], 1);
     const auto repeated = themis::server::McpHttpTestAccess::route(server, request);
     EXPECT_EQ(repeated.result(), http::status::service_unavailable);
@@ -509,7 +511,10 @@ TEST(McpHttpApprovalTest, RequiresAuthenticationAndUsesVerifiedPrincipal) {
     const auto direct = themis::server::McpServerTestAccess::approve(*mcp, op_id);
     EXPECT_EQ(direct["status"], "error");
     EXPECT_EQ(direct["error_code"], "EXECUTION_FAILED");
-    EXPECT_TRUE(db->get("approval-key", value));
+    auto approval_after_failure = db->getString("approval-key");
+    ASSERT_TRUE(approval_after_failure.has_value())
+        << approval_after_failure.error().message();
+    EXPECT_TRUE(approval_after_failure.value().has_value());
     EXPECT_EQ(themis::server::McpServerTestAccess::approve(*mcp, op_id)["error_code"],
               "OPERATION_NOT_FOUND");
 
@@ -535,7 +540,9 @@ TEST(McpHttpApprovalTest, RequiresAuthenticationAndUsesVerifiedPrincipal) {
     const auto denied = themis::server::McpHttpTestAccess::route(server, deny_request);
     ASSERT_EQ(denied.result(), http::status::ok) << denied.body();
     EXPECT_EQ(json::parse(denied.body())["denied_by"], "admin");
-    EXPECT_TRUE(db->get("approval-key", value));
+    auto approval_after_deny = db->getString("approval-key");
+    ASSERT_TRUE(approval_after_deny.has_value()) << approval_after_deny.error().message();
+    EXPECT_TRUE(approval_after_deny.value().has_value());
     EXPECT_EQ(themis::server::McpHttpTestAccess::route(server, deny_request).result(),
               http::status::not_found);
 
@@ -555,7 +562,10 @@ TEST(McpHttpApprovalTest, RequiresAuthenticationAndUsesVerifiedPrincipal) {
     const auto snapshot_response = themis::server::McpServerTestAccess::approve(
         *mcp, snapshot_pending["operation_id"].get<std::string>());
     EXPECT_EQ(snapshot_response["error_code"], "SNAPSHOT_FAILED");
-    EXPECT_TRUE(db->get("approval-key", value));
+    auto approval_after_snapshot_failure = db->getString("approval-key");
+    ASSERT_TRUE(approval_after_snapshot_failure.has_value())
+        << approval_after_snapshot_failure.error().message();
+    EXPECT_TRUE(approval_after_snapshot_failure.value().has_value());
 
     guard_config.auto_snapshot = false;
     themis::server::McpServerTestAccess::setGuard(*mcp, guard_config);

@@ -42,6 +42,24 @@ Related milestone: DOC-WEEKLY-2026-W49
   maintenance methods such as `restoreFromCheckpoint()` with this config.
   Optional NVMe capability detection during construction may create a temporary
   probe file independently of `open()`.
+- `open()`, `close()`, checkpoint restore, and backup restore use one serialized
+  lifecycle transition. `close()` rejects new guarded operations, waits for
+  admitted reads, writes, write batches, snapshots, and transactions to drain,
+  and only then releases the RocksDB handle. `close()` is checked: callers
+  receive success only after release, or an error when a scoped-vector lease
+  prevents it. A rejected close leaves `closing_` false and the database open;
+  for databases that configure external `db_paths` or `wal_dir`, checkpoint
+  and incremental-backup creation use the live-file storage snapshot API
+  because this RocksDB build does not support native checkpoints/backup engines
+  across multiple external paths. The snapshot is openable and is restored
+  through the same staged validation and rollback contract.
+  callers retry after the lease owner releases its capability. Open/close
+  races therefore have a
+  deterministic transition order; callers retry a failed open after resolving
+  its cause. An active scoped-vector lease rejects close, checkpoint creation,
+  backup creation, checkpoint restore, and backup restore. This preserves the
+  lease's namespace ownership and prevents a returned success from referring
+  to an invalidated handle.
 - `RocksDBWrapper::open()` acquires a permanent
   `.themis-rocksdb.lock` lease before column-family enumeration or
   `TransactionDB::Open()`. A lease is retained for the wrapper lifetime and
@@ -72,6 +90,11 @@ Related milestone: DOC-WEEKLY-2026-W49
   nested fields cannot be recovered by this change. Consumers that assumed
   `serialize()` always returned binary must accept JSON-backed bytes as well.
 - `StorageEngine` implements `IStorageEngine` operations including `open`, `put`, `get`, `del`, and callback-based scans. CRUD forwards key/value bytes to `RocksDBWrapper`; it does not invoke the injected evaluator, encryption provider, key provider, or index manager. `scanPredicate()` uses its caller-supplied predicate. `apply_filter()`, `encrypt_field()`, and `decrypt_field()` are explicit standalone helpers, not an automatic CRUD or scan pipeline. The key provider is required by construction and the index manager is required in production mode, but neither currently participates in CRUD. `createDefault()` and `StorageEngineBuilder::standard()` share the same default factories; those default encryption/key/index implementations reject production mode.
+- `StorageEngine::close()` publishes the closing state and detaches the shared
+  wrapper under its lifecycle lock, then waits for the wrapper outside that lock.
+  Operations admitted before detachment retain a strong wrapper snapshot;
+  callback re-entry and other new operations receive
+  `ERR_STORAGE_CLOSING` immediately instead of joining the drain wait.
 - `MVCCStore` writes timestamped versions, offers transaction-aware history writes, and exposes snapshot/version-read operations. Its constructor takes an already-open `RocksDBWrapper`; a null clock causes an internal HLC to be created. The additive `putVersionInTxn()` / `getVersionInTxn()` pair stores explicit-timestamp versions with stable identities in a reserved v2 namespace. Identical retries require the same identity, timestamp, and payload; identity or payload collisions fail closed. Empty values are tombstones, HLC advancement is not rolled back with the storage transaction, and visibility requires transaction commit. The v2 records are deliberately excluded from legacy reads, key discovery, GC discovery, and snapshot export. `RaftDbStateMachine` stages primary v2 versions/tombstones for its 2PC batch in the same transaction as the current entity/index projection, receipt, and watermark. This does not provide secondary-index history, timestamp-bounded reads, or Participant COMMIT wiring.
 - `ITensorStorageBackend::readPrefixSnapshot()` returns all matching key/value
   pairs from one point-in-time view in ascending key order. The RocksDB backend
@@ -96,8 +119,8 @@ Related milestone: DOC-WEEKLY-2026-W49
   wrap the unbounded vector-returning API as a fallback. Both APIs add virtual
   slots to the backend interface; custom implementations and binary consumers
   must be rebuilt together.
-- `HistoryManager` writes immutable `hist:<base_key>\0<8-byte-HLC>` records only when called with an active transaction. It is not the same version store as `MVCCStore`, whose keys omit the `hist:` prefix; configuring one does not populate the other's reads. TransactionManager history is optional and currently has no production binding, as tracked in the [transaction roadmap](../transaction/ROADMAP.md). `getAtTimestamp()` currently collapses iterator-creation failure to `nullopt` and does not check iterator status after seeking; `listVersions()` ignores the log-only `scanPrefix()` outcome and silently omits records that fail deserialization. These APIs cannot yet distinguish absent history from backend or record-integrity failures; see the [storage roadmap](ROADMAP.md).
-- `ConflictManager` stores `conflict:` records and `conflictset:` groupings separately from version history. Its `storeConflict()` and `storeConflictSet()` currently ignore the boolean result from `RocksDBWrapper::put()` and return generated IDs even on write failure; getters and list methods also collapse or omit backend/deserialization failures. `listConflicts()` and `listConflictSets()` are O(N) full-prefix scans without pagination. Transaction commit currently treats a non-empty set ID as evidence that diagnostics were persisted. These error and partial-persistence contracts are tracked in the [transaction roadmap](../transaction/ROADMAP.md) and storage failure-identity task in the [storage roadmap](ROADMAP.md).
+- `HistoryManager` writes immutable `hist:<base_key>\0<8-byte-HLC>` records only when called with an active transaction. It is not the same version store as `MVCCStore`, whose keys omit the `hist:` prefix; configuring one does not populate the other's reads. TransactionManager history is optional. `getAtTimestamp()` and `listVersions()` return checked results: absence is a successful empty optional/list, while iterator, deserialization, and storage failures are errors and incomplete lists are never returned.
+- `ConflictManager` stores `conflict:` records and `conflictset:` groupings separately from version history. Store methods return checked IDs and do not report an ID when persistence fails. Point reads and list methods return checked outcomes, including corruption and incomplete-scan errors. List methods remain O(N) full-prefix scans without pagination. Transaction commit only records a conflict-set ID after the set write succeeds.
 - `MVCCStore::scanBaseKeysWithPrefix()` returns a checked result and delivers
   no callbacks if backend enumeration fails. `getVersionAtTimestamp()` returns
   `Result<optional<VersionEntry>>`, distinguishing absent versions from storage
@@ -124,12 +147,18 @@ Related milestone: DOC-WEEKLY-2026-W49
   cleanup unconfirmed after an injected WAL append error. The retry path now
   asks RocksDB to resume writes before retrying rollback; verification of that
   recovery step remains pending.
-- `RocksDBWrapper::scanPrefixChecked()` reports iterator creation, unavailable database,
-  and RocksDB iteration errors as `ERR_STORAGE_TRANSACTION_FAILED`, including the
+- `RocksDBWrapper::scanPrefix()`, `scanRange()`, `iterateRange()` and
+  `scanAll()` report unavailable storage as
+  `ERR_STORAGE_NOT_OPEN` and RocksDB iteration failures with their classified
+  storage error, including the
   RocksDB status in the error context when available. Callback `false` is a normal
-  successful stop; callback effects before an error are not rolled back. The older
-  `scanPrefix()` logs errors but does not return them; it cannot roll back
-  callback effects.
+  successful stop; callback effects before an error are not rolled back.
+- Async scan APIs return `Result<vector<...>>`. Partial rows are discarded when
+  iterator creation or terminal status fails.
+- Blob layout transitions are committed atomically: moving between regular and
+  chunked values removes obsolete manifest/chunk keys in the same transaction.
+- Backup restore stages and validates outside the live path, then publishes the
+  replacement while retaining the original for rollback and reopen.
 - `newSafeIterator()`, `newIterator()`, `newAsyncIterator()` and callback scans
   create iterators through `TransactionDB` rather than its base DB. Prepared
   writes are not exposed as committed data in the tested prepared and
@@ -137,16 +166,17 @@ Related milestone: DOC-WEEKLY-2026-W49
   callers of the other iterator factories must prevent database closure
   themselves. A supplied snapshot must outlive its iterator.
   `SafeIterator` layout changed; rebuild dependent binaries together.
-- `multiGet()`, `multiGetWithAsyncIO()` and chunk reads in `getBlob()` use
-  transaction-aware `TransactionDB` reads under a close guard. Multi-get
-  logs per-key read errors but represents them as missing values; it returns
-  an empty vector when closed. `getBlob()` reads its manifest, chunks and
-  regular-key fallback using one snapshot; this does not repair previously
-  inconsistent blob layouts or make all blob write transitions safe.
-- `RocksDBWrapper::getWithStatus()` distinguishes a missing key from a closed
-  database or RocksDB read failure. It reads through `TransactionDB` with an
-  operation guard, so close waits for the read; independent calls do not form
-  a multi-key snapshot.
+- `RocksDBWrapper::get()` is checked: an engaged optional means Found, a
+  successful empty optional means NotFound, and lifecycle/I/O/corruption/
+  invalid-state/timeout/cancellation/backend failures are outer errors. The
+  operation guard makes close wait for admitted reads.
+- `multiGet()` and `multiGetWithAsyncIO()` return an outer checked batch plus
+  exactly one checked Result per input position. Input order, cardinality,
+  duplicates, Found, NotFound, and per-key errors are preserved. A closed or
+  closing database is an outer `ERR_STORAGE_NOT_OPEN`, never an empty success.
+- `getBlob()` still reads its manifest, chunks and regular-key fallback using
+  one snapshot; this does not repair previously inconsistent blob layouts or
+  make all blob write transitions safe.
 - `RocksDBWrapper::createSnapshot()` returns a move-only `SnapshotHandle` owning one RocksDB snapshot. Its `sequenceNumber()` is the snapshot's sequence, and `newSafeIterator(snapshot)` reads from that exact view. The handle must outlive its iterator but not its wrapper; wrapper operation guards prevent database close while a snapshot is active.
 - `MVCCStore::beginSnapshot()` returns a move-only `SnapshotReader` with the RocksDB snapshot sequence and captured HLC watermark. `exportSnapshot()` enumerates and selects versions against that same snapshot, emitting at most the configured record and byte bounds. Records are ordered by logical key and use explicit `Put` or `Delete` kinds; the current empty-value encoding is a tombstone, so this API cannot represent an empty live `Put`.
 
@@ -174,16 +204,11 @@ Related milestone: DOC-WEEKLY-2026-W49
   the legacy NUL-at-`size - 9` shape; otherwise short identity fields can make
   a v2 record resemble a legacy version key. This isolation does not provide
   v2 snapshot reads, GC, secondary-index history, migration, or cutover.
-- `MVCCStore::getLatest()` selects from committed versions, including writes
-  by other stores and transactions, and returns no value for a tombstone.
-  It no longer uses the per-store timestamp cache; object-layout changes
-  require dependent binaries to be rebuilt. Its optional result still cannot
-  distinguish an absent value from a storage read error.
-- `MVCCStore::getAtTimestamp()` also returns `nullopt` when iterator creation
-  fails and does not check iterator status after seeking; it therefore cannot
-  distinguish no eligible version from a storage read failure. The MVCC HTTP
-  handler maps that `nullopt` to 404. `getVersionAtTimestamp()` is the checked
-  alternative and returns a storage error separately from no version.
+- `MVCCStore::getLatest()` and `getAtTimestamp()` return checked optionals:
+  missing versions/tombstones remain successful absence where applicable, and
+  backend errors are propagated. The MVCC HTTP handler maps those errors to
+  service failure, not 404. `getVersionAtTimestamp()` additionally returns the
+  selected version timestamp, including tombstones.
 - MVCC version scans and GC throw on incomplete storage scans or failed deletes.
   An incomplete per-key scan causes no GC deletes, but earlier successful
   deletions are not rolled back if a later deletion fails. Version-scan

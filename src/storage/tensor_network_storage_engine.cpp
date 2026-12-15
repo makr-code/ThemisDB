@@ -264,7 +264,7 @@ RocksDBTensorBackend::putIfAbsent(const std::string& key,
         return PutIfAbsentResult::Error;
     }
 
-    const auto existing = transaction->getChecked(key);
+    const auto existing = transaction->get(key);
     if (!existing) {
         transaction->rollback();
         return PutIfAbsentResult::Error;
@@ -300,7 +300,7 @@ RocksDBTensorBackend::get(const std::string& key) const
     if (!transaction || !transaction->isActive()) {
         throw std::runtime_error("RocksDBTensorBackend: unable to begin read transaction");
     }
-    auto result = transaction->getChecked(key);
+    auto result = transaction->get(key);
     transaction->rollback();
     if (!result) {
         throw std::runtime_error("RocksDBTensorBackend: read failed: " +

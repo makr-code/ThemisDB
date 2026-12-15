@@ -49,14 +49,17 @@ TEST_F(RocksDBWrapperMoveTest, MoveConstruction) {
     
     // New wrapper should work
     EXPECT_TRUE(wrapper2.isOpen());
-    std::string value = {};
-    EXPECT_TRUE(wrapper2.get("key1", value));
-    EXPECT_EQ(value, "value1");
+    auto value = wrapper2.getString("key1");
+    ASSERT_TRUE(value);
+    ASSERT_TRUE(value.value());
+    EXPECT_EQ(*value.value(), "value1");
     
     // Can still use wrapper2
     EXPECT_TRUE(wrapper2.put("key2", "value2"));
-    EXPECT_TRUE(wrapper2.get("key2", value));
-    EXPECT_EQ(value, "value2");
+    value = wrapper2.getString("key2");
+    ASSERT_TRUE(value);
+    ASSERT_TRUE(value.value());
+    EXPECT_EQ(*value.value(), "value2");
 }
 
 // Test 2: Move assignment operator
@@ -82,14 +85,17 @@ TEST_F(RocksDBWrapperMoveTest, MoveAssignment) {
     
     // wrapper2 should now have wrapper1's data
     EXPECT_TRUE(wrapper2.isOpen());
-    std::string value = {};
-    EXPECT_TRUE(wrapper2.get("key1", value));
-    EXPECT_EQ(value, "value1");
+    auto value = wrapper2.getString("key1");
+    ASSERT_TRUE(value);
+    ASSERT_TRUE(value.value());
+    EXPECT_EQ(*value.value(), "value1");
     
     // Can continue using wrapper2
     EXPECT_TRUE(wrapper2.put("key3", "value3"));
-    EXPECT_TRUE(wrapper2.get("key3", value));
-    EXPECT_EQ(value, "value3");
+    value = wrapper2.getString("key3");
+    ASSERT_TRUE(value);
+    ASSERT_TRUE(value.value());
+    EXPECT_EQ(*value.value(), "value3");
     
     // Cleanup
     std::error_code ec = {};
@@ -112,9 +118,10 @@ TEST_F(RocksDBWrapperMoveTest, SelfAssignment) {
     
     // Should still work
     EXPECT_TRUE(wrapper.isOpen());
-    std::string value = {};
-    EXPECT_TRUE(wrapper.get("key1", value));
-    EXPECT_EQ(value, "value1");
+    auto value = wrapper.getString("key1");
+    ASSERT_TRUE(value);
+    ASSERT_TRUE(value.value());
+    EXPECT_EQ(*value.value(), "value1");
 }
 
 // Test 4: Move from closed database
@@ -136,9 +143,10 @@ TEST_F(RocksDBWrapperMoveTest, MoveFromClosed) {
     
     // But can open and use
     EXPECT_TRUE(wrapper2.open());
-    std::string value = {};
-    EXPECT_TRUE(wrapper2.get("key1", value));
-    EXPECT_EQ(value, "value1");
+    auto value = wrapper2.getString("key1");
+    ASSERT_TRUE(value);
+    ASSERT_TRUE(value.value());
+    EXPECT_EQ(*value.value(), "value1");
 }
 
 // Test 5: Source object properly nullified after move

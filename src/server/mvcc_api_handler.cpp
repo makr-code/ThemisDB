@@ -128,7 +128,8 @@ void MvccApiHandler::handleGetKey(const httplib::Request& req,
     auto t_start = std::chrono::steady_clock::now();
 
     try {
-        std::optional<std::vector<uint8_t>> result;
+        Result<std::optional<std::vector<uint8_t>>> read_result =
+            Ok(std::optional<std::vector<uint8_t>>{});
         HLCTimestamp used_ts;
         std::string read_type = {};
 
@@ -143,13 +144,13 @@ void MvccApiHandler::handleGetKey(const httplib::Request& req,
                 return;
             }
             HLCTimestamp ts{ts_val};
-            result = store_->getAtTimestamp(key, ts);
+            read_result = store_->getAtTimestamp(key, ts);
             used_ts = ts;
             read_type = "snapshot";
             ++reads_snapshot_total_;
         } else {
             // Linearizable / latest read
-            result = store_->getLatest(key);
+            read_result = store_->getLatest(key);
             used_ts = store_->currentTimestamp();
             read_type = "latest";
             ++reads_latest_total_;
@@ -163,6 +164,11 @@ void MvccApiHandler::handleGetKey(const httplib::Request& req,
             metrics_->recordMvccRead(read_type, latency_ms);
         }
 
+        if (!read_result) {
+            sendError(res, 503, read_result.error().message());
+            return;
+        }
+        const auto& result = read_result.value();
         if (!result.has_value()) {
             if (read_type == "snapshot") {
                 sendError(res, 404,

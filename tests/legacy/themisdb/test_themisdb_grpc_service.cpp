@@ -312,14 +312,17 @@ TEST_F(GrpcTransactionPathTest, CreateDocumentTransactionDefersWriteUntilCommit)
     ASSERT_TRUE(status.ok());
     ASSERT_TRUE(resp.success());
 
-    std::string body = {};
-    EXPECT_FALSE(db_->get("entity:users:alice", body));
+    auto read = db_->getString("entity:users:alice");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_FALSE(read.value().has_value());
 
     const auto commit_status = txn_mgr_->commitTransaction(tx_id);
     ASSERT_TRUE(commit_status.ok) << commit_status.message;
 
-    ASSERT_TRUE(db_->get("entity:users:alice", body));
-    EXPECT_FALSE(body.empty());
+    read = db_->getString("entity:users:alice");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    ASSERT_TRUE(read.value().has_value());
+    EXPECT_FALSE(read.value()->empty());
 }
 
 TEST_F(GrpcTransactionPathTest, DeleteDocumentTransactionDefersDeleteUntilCommit) {
@@ -338,8 +341,9 @@ TEST_F(GrpcTransactionPathTest, DeleteDocumentTransactionDefersDeleteUntilCommit
     ASSERT_TRUE(create_resp.success());
     ASSERT_TRUE(txn_mgr_->commitTransaction(tx_create).ok);
 
-    std::string body = {};
-    ASSERT_TRUE(db_->get("entity:users:bob", body));
+    auto read = db_->getString("entity:users:bob");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    ASSERT_TRUE(read.value().has_value());
 
     const auto tx_delete = txn_mgr_->beginTransaction();
     themis::api::DeleteDocumentRequest delete_req;
@@ -353,11 +357,15 @@ TEST_F(GrpcTransactionPathTest, DeleteDocumentTransactionDefersDeleteUntilCommit
     ASSERT_TRUE(delete_status.ok());
     ASSERT_TRUE(delete_resp.success());
 
-    EXPECT_TRUE(db_->get("entity:users:bob", body));
+    read = db_->getString("entity:users:bob");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_TRUE(read.value().has_value());
 
     const auto commit_status = txn_mgr_->commitTransaction(tx_delete);
     ASSERT_TRUE(commit_status.ok) << commit_status.message;
-    EXPECT_FALSE(db_->get("entity:users:bob", body));
+    read = db_->getString("entity:users:bob");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_FALSE(read.value().has_value());
 }
 
 TEST_F(GrpcTransactionPathTest, GetDocumentTransactionReadsUncommittedWrite) {

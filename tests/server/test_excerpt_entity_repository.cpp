@@ -234,7 +234,7 @@ protected:
         graph_.reset();
         secondary_.reset();
         if (db_) {
-            db_->close();
+            (void)db_->close();
         }
         db_.reset();
     }
@@ -1095,12 +1095,17 @@ TEST_F(ExcerptEntityRepositoryTest, StoresOneBaseProfileAggregateRow) {
     }();
     const auto stored = transaction->readEntityJson("excerpt_entities", entity_key);
     ASSERT_TRUE(stored);
-    const auto shape = nlohmann::json::parse(*stored);
+    ASSERT_TRUE(stored.value());
+    const auto shape = nlohmann::json::parse(*stored.value());
     EXPECT_TRUE(shape.contains("base"));
     EXPECT_TRUE(shape.contains("domain_profile"));
     EXPECT_FALSE(shape.contains("personal_profile"));
     EXPECT_EQ(shape.size(), 2U);
-    EXPECT_EQ(transaction->getEntityVersion("excerpt_profiles", entity_key), 0U);
+    const auto profile_version =
+        transaction->getEntityVersion("excerpt_profiles", entity_key);
+    ASSERT_TRUE(profile_version);
+    ASSERT_TRUE(profile_version.value());
+    EXPECT_EQ(*profile_version.value(), 0U);
     EXPECT_EQ(transactions_->rollbackTransactionOutcome(transaction_id),
               TransactionManager::RollbackOutcome::RolledBack);
 }

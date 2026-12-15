@@ -228,8 +228,9 @@ TEST_F(RPCBatchOperationsTest, BatchPutIsAtomicOnCommit) {
     // All items must exist after commit
     for (int i = 0; i < n; ++i) {
         std::string key = "atomic:Obj:obj-" + std::to_string(i);
-        std::string val = {};
-        EXPECT_TRUE(db_->get(key, val)) << "Key " << key << " should exist";
+        auto read = db_->getString(key);
+        ASSERT_TRUE(read.has_value()) << read.error().message();
+        EXPECT_TRUE(read.value().has_value()) << "Key " << key << " should exist";
     }
 }
 
@@ -308,15 +309,17 @@ TEST_F(RPCBatchOperationsTest, BatchDeletePartialSetLeavesRemainder) {
     // Odd-indexed items must still exist
     for (int i : {1, 3}) {
         std::string key = "mixed:E:e-" + std::to_string(i);
-        std::string val = {};
-        EXPECT_TRUE(db_->get(key, val)) << key << " should still exist";
+        auto read = db_->getString(key);
+        ASSERT_TRUE(read.has_value()) << read.error().message();
+        EXPECT_TRUE(read.value().has_value()) << key << " should still exist";
     }
 
     // Even-indexed items must be gone
     for (int i : {0, 2}) {
         std::string key = "mixed:E:e-" + std::to_string(i);
-        std::string val = {};
-        EXPECT_FALSE(db_->get(key, val)) << key << " should have been deleted";
+        auto read = db_->getString(key);
+        ASSERT_TRUE(read.has_value()) << read.error().message();
+        EXPECT_FALSE(read.value().has_value()) << key << " should have been deleted";
     }
 }
 
@@ -345,8 +348,10 @@ TEST_F(RPCBatchOperationsTest, BatchUpdateMergesFields) {
     EXPECT_EQ(resp["result"]["count"].get<int>(), 1);
 
     // Read back and verify merge
-    std::string raw = {};
-    ASSERT_TRUE(db_->get("upd:T:t1", raw));
+    auto read = db_->getString("upd:T:t1");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    ASSERT_TRUE(read.value().has_value());
+    const auto raw = std::move(read.value().value());
     auto entity = json::parse(raw);
     EXPECT_EQ(entity["a"].get<int>(), 1);    // unchanged
     EXPECT_EQ(entity["b"].get<int>(), 99);   // updated
@@ -903,9 +908,12 @@ TEST_F(RPCBatchOperationsTest, DeleteInternalHonorsExpiredDeadlineDuringCascadeS
     EXPECT_EQ(resp["error"]["code"].get<int>(),
               static_cast<int>(themis::plugins::rpc::RPCErrorCode::QUERY_TIMEOUT));
 
-    std::string persisted_value = {};
-    EXPECT_TRUE(db_->get("cascade_timeout:Node:root", persisted_value));
-    EXPECT_TRUE(db_->get("cascade_timeout:Node:child-0", persisted_value));
+    auto root_read = db_->getString("cascade_timeout:Node:root");
+    ASSERT_TRUE(root_read.has_value()) << root_read.error().message();
+    EXPECT_TRUE(root_read.value().has_value());
+    auto child_read = db_->getString("cascade_timeout:Node:child-0");
+    ASSERT_TRUE(child_read.has_value()) << child_read.error().message();
+    EXPECT_TRUE(child_read.value().has_value());
 }
 
 TEST_F(RPCBatchOperationsTest, UpdateEntityInternalHonorsExpiredDeadline) {
@@ -926,9 +934,10 @@ TEST_F(RPCBatchOperationsTest, UpdateEntityInternalHonorsExpiredDeadline) {
     EXPECT_EQ(resp["error"]["code"].get<int>(),
               static_cast<int>(themis::plugins::rpc::RPCErrorCode::QUERY_TIMEOUT));
 
-    std::string persisted_value = {};
-    ASSERT_TRUE(db_->get("update_timeout:Doc:doc-1", persisted_value));
-    auto persisted = json::parse(persisted_value);
+    auto persisted_read = db_->getString("update_timeout:Doc:doc-1");
+    ASSERT_TRUE(persisted_read.has_value()) << persisted_read.error().message();
+    ASSERT_TRUE(persisted_read.value().has_value());
+    auto persisted = json::parse(std::move(persisted_read.value().value()));
     EXPECT_EQ(persisted.value("title", ""), "before");
 }
 
@@ -966,8 +975,9 @@ TEST_F(RPCBatchOperationsTest, PutInternalHonorsExpiredDeadline) {
               static_cast<int>(themis::plugins::rpc::RPCErrorCode::QUERY_TIMEOUT));
 
     // Verify the entity was not written
-    std::string val = {};
-    EXPECT_FALSE(db_->get("dl_put:E:e-1", val));
+    auto read = db_->getString("dl_put:E:e-1");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_FALSE(read.value().has_value());
 }
 
 TEST_F(RPCBatchOperationsTest, InsertInternalHonorsExpiredDeadline) {
@@ -985,8 +995,9 @@ TEST_F(RPCBatchOperationsTest, InsertInternalHonorsExpiredDeadline) {
               static_cast<int>(themis::plugins::rpc::RPCErrorCode::QUERY_TIMEOUT));
 
     // Verify the entity was not written
-    std::string val = {};
-    EXPECT_FALSE(db_->get("dl_insert:E:e-1", val));
+    auto read = db_->getString("dl_insert:E:e-1");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_FALSE(read.value().has_value());
 }
 
 TEST_F(RPCBatchOperationsTest, TransactionBeginInternalHonorsExpiredDeadline) {
@@ -1062,8 +1073,9 @@ TEST_F(RPCBatchOperationsTest, CreateIndexInternalHonorsExpiredDeadline) {
               static_cast<int>(themis::plugins::rpc::RPCErrorCode::QUERY_TIMEOUT));
 
     // Verify the index metadata was not written
-    std::string val = {};
-    EXPECT_FALSE(db_->get("_idx_meta:dl_idx:dl_idx_name_idx", val));
+    auto read = db_->getString("_idx_meta:dl_idx:dl_idx_name_idx");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_FALSE(read.value().has_value());
 }
 
 TEST_F(RPCBatchOperationsTest, DropIndexInternalHonorsExpiredDeadline) {
@@ -1084,8 +1096,9 @@ TEST_F(RPCBatchOperationsTest, DropIndexInternalHonorsExpiredDeadline) {
               static_cast<int>(themis::plugins::rpc::RPCErrorCode::QUERY_TIMEOUT));
 
     // Verify the index metadata was not deleted
-    std::string val = {};
-    EXPECT_TRUE(db_->get("_idx_meta:dl_drop_idx:dl_drop_idx_name_idx", val));
+    auto read = db_->getString("_idx_meta:dl_drop_idx:dl_drop_idx_name_idx");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_TRUE(read.value().has_value());
 }
 
 // ============================================================================

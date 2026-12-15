@@ -49,7 +49,7 @@ protected:
         secondary_index_.reset();
         graph_index_.reset();
         if (db_) {
-            db_->close();
+            EXPECT_TRUE(db_->close());
         }
         db_.reset();
 
@@ -65,6 +65,12 @@ protected:
     std::unique_ptr<GraphIndexManager> graph_index_;
     std::unique_ptr<VectorIndexManager> vector_index_;
     std::unique_ptr<TransactionManager> tx_manager_;
+
+    [[nodiscard]] std::optional<std::vector<uint8_t>> read(std::string_view key) {
+        auto result = db_->get(key);
+        EXPECT_TRUE(result) << (result ? "" : result.error().message());
+        return result ? std::move(result.value()) : std::nullopt;
+    }
 };
 
 // ===== Basic Transaction Tests =====
@@ -97,11 +103,11 @@ TEST_F(TransactionManagerTest, RejectedVectorOperationsDoNotStageEntityMutations
         EXPECT_FALSE(status.ok);
         EXPECT_NE(status.message.find("commit-aware"), std::string::npos);
         ASSERT_TRUE(tx_manager_->commitTransaction(id).ok);
-        EXPECT_FALSE(db_->get(new_key).has_value());
-        const auto actual = db_->get(existing_key);
+        EXPECT_FALSE(read(new_key).has_value());
+        const auto actual = read(existing_key);
         ASSERT_TRUE(actual);
         EXPECT_EQ(*actual, original_bytes);
-        EXPECT_TRUE(db_->get("rel:users:" + other_key).has_value());
+        EXPECT_TRUE(read("rel:users:" + other_key).has_value());
     }
 }
 
@@ -190,8 +196,9 @@ TEST_F(TransactionManagerTest, ReadEntityJsonReturnsUncommittedWriteInSameTransa
     ASSERT_TRUE(txn->putEntity("users", entity).ok);
 
     auto json = txn->readEntityJson("users", "user-read-1");
-    ASSERT_TRUE(json.has_value());
-    EXPECT_NE(json->find("Alice"), std::string::npos);
+    ASSERT_TRUE(json);
+    ASSERT_TRUE(json.value());
+    EXPECT_NE(json.value()->find("Alice"), std::string::npos);
 }
 
 TEST_F(TransactionManagerTest, ReadEntityJsonUsesCanonicalRelationalKey) {
@@ -204,8 +211,9 @@ TEST_F(TransactionManagerTest, ReadEntityJsonUsesCanonicalRelationalKey) {
     ASSERT_NE(txn, nullptr);
 
     const auto json = txn->readEntityJson("users", "user-canonical-read");
-    ASSERT_TRUE(json.has_value());
-    EXPECT_NE(json->find("Canonical"), std::string::npos);
+    ASSERT_TRUE(json);
+    ASSERT_TRUE(json.value());
+    EXPECT_NE(json.value()->find("Canonical"), std::string::npos);
     tx_manager_->rollbackTransaction(txn_id);
 }
 
@@ -283,8 +291,10 @@ TEST_F(TransactionManagerTest, PutEntityWritesOnlyCanonicalRelationalKey) {
     ASSERT_TRUE(txn->putEntity("users", entity).ok);
     ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
 
-    EXPECT_TRUE(db_->get("rel:users:user-canonical-write").has_value());
-    EXPECT_FALSE(db_->get("entity:users:user-canonical-write").has_value());
+    auto canonical = read("rel:users:user-canonical-write");
+    ASSERT_TRUE(canonical);
+    auto stale = read("entity:users:user-canonical-write");
+    EXPECT_FALSE(stale);
 
     const auto result = tx_manager_->explainTransaction(txn_id);
     ASSERT_TRUE(result.has_value());
@@ -307,9 +317,12 @@ TEST_F(TransactionManagerTest, PutEntityRejectsInvalidRelationalKeyComponents) {
         "users", {BaseEntity("valid"), entity}).ok);
     EXPECT_FALSE(txn->bulkEraseEntities("users", {"valid", "user:invalid"}).ok);
     EXPECT_FALSE(txn->readEntityJson("user:table", "user-valid").has_value());
-    EXPECT_FALSE(txn->getEntityVersion("users", "user:invalid").has_value());
-    EXPECT_FALSE(txn->readEntityJson("users", "valid").has_value());
-    EXPECT_FALSE(db_->get("entity:users:valid").has_value());
+    EXPECT_FALSE(txn->getEntityVersion("users", "user:invalid"));
+    auto missing = txn->readEntityJson("users", "valid");
+    ASSERT_TRUE(missing);
+    EXPECT_FALSE(missing.value());
+    auto entity_missing = read("entity:users:valid");
+    EXPECT_FALSE(entity_missing);
     tx_manager_->rollbackTransaction(txn_id);
 
     const auto invalid_tenant_id = tx_manager_->beginTransaction("tenant:invalid");
@@ -331,13 +344,15 @@ TEST_F(TransactionManagerTest, UnscopedTransactionsRejectTenantNamespaceTableNam
     ASSERT_NE(tenant_txn, nullptr);
     ASSERT_TRUE(tenant_txn->putEntity(logical_table, BaseEntity(std::string(primary_key))).ok);
     ASSERT_TRUE(tx_manager_->commitTransaction(tenant_txn_id).ok);
-    ASSERT_TRUE(db_->get("rel:tenant:a:users:shared-primary").has_value());
+    auto tenant_record =
+        read("rel:tenant:a:users:shared-primary");
+    ASSERT_TRUE(tenant_record);
 
     const auto global_txn_id = tx_manager_->beginTransaction();
     auto global_txn = tx_manager_->getTransaction(global_txn_id);
     ASSERT_NE(global_txn, nullptr);
 
-    EXPECT_FALSE(global_txn->readEntityJson(global_alias, primary_key).has_value());
+    EXPECT_FALSE(global_txn->readEntityJson(global_alias, primary_key));
     EXPECT_FALSE(global_txn->putEntity(global_alias, BaseEntity(std::string(primary_key))).ok);
     EXPECT_FALSE(global_txn->eraseEntity(global_alias, primary_key).ok);
     EXPECT_FALSE(global_txn->optimisticPut(
@@ -369,10 +384,13 @@ TEST_F(TransactionManagerTest, ReadEntityJsonSeesDeleteInSameTransaction) {
 
     ASSERT_TRUE(txn->eraseEntity("users", "user-read-2").ok);
     auto json = txn->readEntityJson("users", "user-read-2");
-    EXPECT_FALSE(json.has_value());
+    ASSERT_TRUE(json);
+    EXPECT_FALSE(json.value());
     ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
-    EXPECT_FALSE(db_->get("rel:users:user-read-2").has_value());
-    EXPECT_FALSE(db_->get("entity:users:user-read-2").has_value());
+    auto rel_deleted = read("rel:users:user-read-2");
+    EXPECT_FALSE(rel_deleted);
+    auto entity_deleted = read("entity:users:user-read-2");
+    EXPECT_FALSE(entity_deleted);
 }
 
 TEST_F(TransactionManagerTest, FailedEraseRollsBackItsStagingAndPreservesEarlierWrites) {
@@ -390,11 +408,11 @@ TEST_F(TransactionManagerTest, FailedEraseRollsBackItsStagingAndPreservesEarlier
     EXPECT_NE(erase_status.message.find("malformed entity preimage"), std::string::npos);
 
     EXPECT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
-    EXPECT_TRUE(db_->get(relational_key).has_value());
-    const auto legacy_value = db_->get("entity:users:malformed");
+    EXPECT_TRUE(read(relational_key).has_value());
+    const auto legacy_value = read("entity:users:malformed");
     ASSERT_TRUE(legacy_value.has_value());
     EXPECT_EQ(std::string(legacy_value->begin(), legacy_value->end()), "legacy-value");
-    EXPECT_TRUE(db_->get(KeySchema::makeRelationalKey(
+    EXPECT_TRUE(read(KeySchema::makeRelationalKey(
         "users", "staged-before-erase")).has_value());
 }
 
@@ -409,7 +427,7 @@ TEST_F(TransactionManagerTest, SecondaryIndexEraseRejectsMalformedPreimageWithou
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("corrupt"), std::string::npos);
     ASSERT_TRUE(txn->commit());
-    const auto stored = db_->get(relational_key);
+    const auto stored = read(relational_key);
     ASSERT_TRUE(stored.has_value());
     EXPECT_EQ(std::string(stored->begin(), stored->end()), "{\"broken\":");
 }
@@ -423,7 +441,7 @@ TEST_F(TransactionManagerTest, SecondaryIndexPutRejectsMalformedPreimageWithoutS
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("corrupt"), std::string::npos);
     ASSERT_TRUE(txn->commit());
-    const auto stored = db_->get(relational_key);
+    const auto stored = read(relational_key);
     ASSERT_TRUE(stored.has_value());
     EXPECT_EQ(std::string(stored->begin(), stored->end()), "{\"broken\":");
 }
@@ -439,10 +457,10 @@ TEST_F(TransactionManagerTest, FailedPutPreservesEarlierWritesOnMalformedPreimag
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("malformed entity preimage"), std::string::npos);
     ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
-    const auto stored = db_->get(relational_key);
+    const auto stored = read(relational_key);
     ASSERT_TRUE(stored.has_value());
     EXPECT_EQ(std::string(stored->begin(), stored->end()), "{\"broken\":");
-    EXPECT_TRUE(db_->get(KeySchema::makeRelationalKey("users", "staged-before-put")).has_value());
+    EXPECT_TRUE(read(KeySchema::makeRelationalKey("users", "staged-before-put")).has_value());
 }
 
 // ===== Atomicity Tests =====
@@ -534,8 +552,8 @@ TEST_F(TransactionManagerTest, FailedCommitFenceRollsBackStagedEntityWrite) {
     EXPECT_NE(result.message.find("authorization revalidation failed"),
               std::string::npos);
     EXPECT_TRUE(txn->isFinished());
-    EXPECT_FALSE(db_->get("entity:users:fenced-user").has_value());
-    EXPECT_FALSE(db_->get("rel:users:fenced-user").has_value());
+    EXPECT_FALSE(read("entity:users:fenced-user").has_value());
+    EXPECT_FALSE(read("rel:users:fenced-user").has_value());
 }
 
 TEST_F(TransactionManagerTest, FailedIndexFenceDoesNotCommitPartialEntityWrite) {
@@ -555,10 +573,10 @@ TEST_F(TransactionManagerTest, FailedIndexFenceDoesNotCommitPartialEntityWrite) 
 
     ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
 
-    const auto remaining_legacy_value = db_->get(legacy_key);
+    const auto remaining_legacy_value = read(legacy_key);
     ASSERT_TRUE(remaining_legacy_value.has_value());
     EXPECT_EQ(*remaining_legacy_value, legacy_value);
-    EXPECT_FALSE(db_->get("rel:users:partial-user").has_value());
+    EXPECT_FALSE(read("rel:users:partial-user").has_value());
 }
 
 TEST_F(TransactionManagerTest, IndexBackfillRejectsMalformedEntitiesWithoutReplacingExistingIndex) {
@@ -594,7 +612,7 @@ TEST_F(TransactionManagerTest, IndexBackfillRejectsMalformedEntitiesWithoutRepla
                                       : "sidx:" + table + ":first:";
         std::vector<std::pair<std::string, std::string>> before;
         const auto snapshot = [&](auto& entries) {
-            return db_->scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) {
+            return db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
                 entries.emplace_back(key, value);
                 return true;
             });
@@ -659,7 +677,7 @@ TEST_F(TransactionManagerTest, OlderSnapshotCannotWriteAcrossUniqueIndexDdl) {
     EXPECT_FALSE(put_status.ok);
     EXPECT_NE(put_status.message.find("DDL fence"), std::string::npos);
     tx_manager_->rollbackTransaction(txn_id);
-    EXPECT_FALSE(db_->get("rel:users:stale-writer").has_value());
+    EXPECT_FALSE(read("rel:users:stale-writer").has_value());
 }
 
 // ===== Graph Transaction Tests =====
@@ -689,14 +707,14 @@ TEST_F(TransactionManagerTest, RejectedGraphOperationsDoNotStageOrPoisonTransact
         EXPECT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
 
         const auto prefix = tenant.empty() ? std::string{} : "tenant:" + tenant + ":";
-        EXPECT_FALSE(db_->get(prefix + "graph:edge:new").has_value());
+        EXPECT_FALSE(read(prefix + "graph:edge:new").has_value());
         const std::string expected_entity_key =
             tenant.empty() ? "rel:users:preserved"
                            : "rel:tenant:" + tenant + ":users:preserved";
-        EXPECT_TRUE(db_->get(expected_entity_key).has_value());
+        EXPECT_TRUE(read(expected_entity_key).has_value());
     }
 
-    const auto existing = db_->get(existing_key);
+    const auto existing = read(existing_key);
     ASSERT_TRUE(existing.has_value());
     EXPECT_EQ(std::string(existing->begin(), existing->end()), "unchanged");
 }
@@ -904,7 +922,7 @@ TEST_F(TransactionManagerTest, ConcurrentCommitAndRollbackHaveOneWinner) {
                       TransactionManager::RollbackOutcome::RolledBack);
         }
         EXPECT_EQ(
-            db_->get("rel:users:terminal-" + std::to_string(iteration))
+            read("rel:users:terminal-" + std::to_string(iteration))
                 .has_value(),
             commit.ok);
         EXPECT_EQ(
@@ -934,7 +952,7 @@ TEST_F(TransactionManagerTest, TimeoutCommitPublishesConfirmedAbortOnlyOnce) {
     EXPECT_FALSE(status.ok);
     EXPECT_EQ(status.finalization_outcome,
               TransactionManager::FinalizationOutcome::RolledBack);
-    EXPECT_FALSE(db_->get("rel:users:timed-out-commit").has_value());
+    EXPECT_FALSE(read("rel:users:timed-out-commit").has_value());
 
     const auto stats = tx_manager_->getStats();
     EXPECT_EQ(stats.total_committed, 0u);
@@ -1000,7 +1018,7 @@ TEST_F(TransactionManagerTest, VectorAddTransaction) {
     entity.setField("embedding", std::vector<float>{0.1f, 0.2f, 0.3f});
     EXPECT_FALSE(txn->addVector(entity).ok);
     ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
-    EXPECT_FALSE(db_->get(KeySchema::makeVectorKey("documents", "doc1")));
+    EXPECT_FALSE(read(KeySchema::makeVectorKey("documents", "doc1")));
     EXPECT_FALSE(vector_index_->getVectorByPk("doc1"));
 }
 
@@ -1023,7 +1041,7 @@ TEST_F(TransactionManagerTest, VectorRollbackTransaction) {
     tx_manager_->rollbackTransaction(txn_id);
     
     const auto key = KeySchema::makeVectorKey("documents", "doc2");
-    auto value = db_->get(key);
+    auto value = read(key);
     EXPECT_FALSE(value.has_value());
     EXPECT_FALSE(vector_index_->getVectorByPk("doc2"));
 }
@@ -1039,7 +1057,7 @@ TEST_F(TransactionManagerTest, VectorUpdateTransaction) {
     entity1.setField("embedding", embedding1);
     ASSERT_TRUE(vector_index_->addEntity(entity1, "embedding").ok);
     const auto key = KeySchema::makeVectorKey("documents", "doc3");
-    const auto original = db_->get(key);
+    const auto original = read(key);
     ASSERT_TRUE(original);
     const auto original_vector = vector_index_->getVectorByPk("doc3");
     ASSERT_TRUE(original_vector);
@@ -1056,7 +1074,7 @@ TEST_F(TransactionManagerTest, VectorUpdateTransaction) {
     
     EXPECT_FALSE(txn->updateVector(entity2, "embedding").ok);
     ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
-    EXPECT_EQ(db_->get(key), original);
+    EXPECT_EQ(read(key), original);
     EXPECT_EQ(vector_index_->getVectorByPk("doc3"), original_vector);
 }
 
@@ -1071,7 +1089,7 @@ TEST_F(TransactionManagerTest, VectorRemoveTransaction) {
     entity.setField("embedding", embedding);
     ASSERT_TRUE(vector_index_->addEntity(entity, "embedding").ok);
     const auto key = KeySchema::makeVectorKey("documents", "doc4");
-    const auto original = db_->get(key);
+    const auto original = read(key);
     ASSERT_TRUE(original);
     const auto original_vector = vector_index_->getVectorByPk("doc4");
     ASSERT_TRUE(original_vector);
@@ -1083,7 +1101,7 @@ TEST_F(TransactionManagerTest, VectorRemoveTransaction) {
     
     EXPECT_FALSE(txn->removeVector("doc4").ok);
     ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
-    EXPECT_EQ(db_->get(key), original);
+    EXPECT_EQ(read(key), original);
     EXPECT_EQ(vector_index_->getVectorByPk("doc4"), original_vector);
 }
 

@@ -1910,8 +1910,9 @@ TEST_F(McpApprovalTest, ExpiredOperationCannotBeApprovedOrDenied) {
                    event["details"].value("operation_id", "") == id;
         }), events.end());
     }
-    std::string value;
-    EXPECT_TRUE(resources.database->get("approval-key", value));
+    const auto read = resources.database->getString("approval-key");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_TRUE(read.value().has_value());
 }
 
 TEST_F(McpApprovalTest, SnapshotCleanupFailsClosedWithoutDeletingSnapshots) {
@@ -2066,8 +2067,9 @@ TEST_F(McpApprovalTest, EntityToolsNeverFallBackToRawKeys) {
         {"value", {{"name", "blocked"}}}
     });
     EXPECT_EQ(blocked_put["status"], "blocked") << blocked_put.dump();
-    std::string value;
-    EXPECT_FALSE(resources.database->get("protected:record", value));
+    auto protected_read = resources.database->getString("protected:record");
+    ASSERT_TRUE(protected_read.has_value()) << protected_read.error().message();
+    EXPECT_FALSE(protected_read.value().has_value());
     const auto blocked_index = invokeTool(*resources.server, "create_index", {
         {"table", "protected"}, {"column", "name"}
     });
@@ -2078,19 +2080,25 @@ TEST_F(McpApprovalTest, EntityToolsNeverFallBackToRawKeys) {
         {"value", {{"name", "approved"}}}
     });
     ASSERT_EQ(pending_put["status"], "requires_approval") << pending_put.dump();
-    EXPECT_FALSE(resources.database->get("users:record", value));
+    auto users_read = resources.database->getString("users:record");
+    ASSERT_TRUE(users_read.has_value()) << users_read.error().message();
+    EXPECT_FALSE(users_read.value().has_value());
     const auto approved_put = themis::server::McpServerTestAccess::approve(
         *resources.server, pending_put["operation_id"].get<std::string>());
     EXPECT_EQ(approved_put["error_code"], "EXECUTION_FAILED") << approved_put.dump();
-    EXPECT_FALSE(resources.database->get("users:record", value));
+    users_read = resources.database->getString("users:record");
+    ASSERT_TRUE(users_read.has_value()) << users_read.error().message();
+    EXPECT_FALSE(users_read.value().has_value());
 
     ASSERT_TRUE(resources.database->put("users:record", R"({"name":"raw"})"));
     const auto raw_read = invokeTool(*resources.server, "get_entity", {
         {"collection", "users"}, {"key", "record"}
     });
     EXPECT_EQ(raw_read["status"], "error") << raw_read.dump();
-    ASSERT_TRUE(resources.database->get("users:record", value));
-    EXPECT_EQ(value, R"({"name":"raw"})");
+    users_read = resources.database->getString("users:record");
+    ASSERT_TRUE(users_read.has_value()) << users_read.error().message();
+    ASSERT_TRUE(users_read.value().has_value());
+    EXPECT_EQ(users_read.value().value(), R"({"name":"raw"})");
     EXPECT_TRUE(resources.database->del("users:record"));
 
     const auto pending_index = invokeTool(*resources.server, "create_index", {
@@ -2109,8 +2117,9 @@ TEST_F(McpApprovalTest, MissingGuardPreventsWrites) {
         {"value", {{"name", "blocked"}}}
     });
     EXPECT_EQ(result["error_code"], "OPERATION_GUARD_UNAVAILABLE");
-    std::string value;
-    EXPECT_FALSE(resources.database->get("users:record", value));
+    const auto read = resources.database->getString("users:record");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_FALSE(read.value().has_value());
 }
 
 TEST_F(McpApprovalTest, RollbackIsUnavailableWithoutSafeRestore) {
@@ -2124,10 +2133,11 @@ TEST_F(McpApprovalTest, RollbackIsUnavailableWithoutSafeRestore) {
     const auto result = themis::server::McpServerTestAccess::handleAiRollback(
         *resources.server, "snapshot");
     EXPECT_EQ(result["error_code"], "ROLLBACK_UNAVAILABLE");
-    std::string value;
     ASSERT_TRUE(resources.database->isOpen());
-    ASSERT_TRUE(resources.database->get("keep-key", value));
-    EXPECT_EQ(value, "keep-value");
+    const auto read = resources.database->getString("keep-key");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    ASSERT_TRUE(read.value().has_value());
+    EXPECT_EQ(read.value().value(), "keep-value");
 }
 
 TEST_F(McpApprovalTest, ApprovalQueueRejectsOversizeAndFullRequests) {
@@ -2180,8 +2190,9 @@ TEST_F(McpApprovalTest, ConcurrentApprovalConsumesUnconfiguredEntityOperationOnc
     EXPECT_EQ((a["error_code"] == "EXECUTION_FAILED") +
                   (b["error_code"] == "EXECUTION_FAILED"),
               1);
-    std::string value;
-    EXPECT_TRUE(resources.database->get("approval-key", value));
+    const auto read = resources.database->getString("approval-key");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_TRUE(read.value().has_value());
 }
 
 TEST_F(McpApprovalTest, PartialAuthorizationContextCannotExecuteApproval) {
@@ -2207,8 +2218,9 @@ TEST_F(McpApprovalTest, PartialAuthorizationContextCannotExecuteApproval) {
         EXPECT_EQ(response["error"]["code"], -32602) << response.dump();
         EXPECT_EQ(themis::server::McpServerTestAccess::pending(
                       *resources.server)["count"], 0);
-        std::string value;
-        EXPECT_TRUE(resources.database->get("approval-key", value));
+        const auto read = resources.database->getString("approval-key");
+        ASSERT_TRUE(read.has_value()) << read.error().message();
+        EXPECT_TRUE(read.value().has_value());
     }
 }
 
@@ -2219,8 +2231,9 @@ TEST_F(McpApprovalTest, ApprovalPreservesDryRun) {
     const auto result = themis::server::McpServerTestAccess::approve(
         *resources.server, pending["operation_id"].get<std::string>());
     EXPECT_EQ(result["status"], "dry_run");
-    std::string value;
-    EXPECT_TRUE(resources.database->get("approval-key", value));
+    const auto read = resources.database->getString("approval-key");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_TRUE(read.value().has_value());
 }
 
 TEST_F(McpApprovalTest, ApprovedHandlerExceptionIsAuditedWithoutExposingDetails) {
@@ -2261,12 +2274,15 @@ TEST_F(McpApprovalTest, ApprovalAndDenialRequireAnOperatorIdentity) {
                   *resources.server, operation_id, "")["error_code"], "IDENTITY_REQUIRED");
     EXPECT_EQ(themis::server::McpServerTestAccess::deny(
                   *resources.server, operation_id, "")["error_code"], "IDENTITY_REQUIRED");
-    std::string value;
-    EXPECT_TRUE(resources.database->get("approval-key", value));
+    auto approval_read = resources.database->getString("approval-key");
+    ASSERT_TRUE(approval_read.has_value()) << approval_read.error().message();
+    EXPECT_TRUE(approval_read.value().has_value());
     const auto approved = themis::server::McpServerTestAccess::approve(
         *resources.server, operation_id, "operator-42");
     EXPECT_EQ(approved["error_code"], "EXECUTION_FAILED");
-    EXPECT_TRUE(resources.database->get("approval-key", value));
+    approval_read = resources.database->getString("approval-key");
+    ASSERT_TRUE(approval_read.has_value()) << approval_read.error().message();
+    EXPECT_TRUE(approval_read.value().has_value());
     EXPECT_EQ(themis::server::McpServerTestAccess::approve(
                   *resources.server, operation_id, "operator-42")["error_code"],
               "OPERATION_NOT_FOUND");
@@ -2295,8 +2311,9 @@ TEST_F(McpApprovalTest, ApprovalUsesHandlerBoundAtRequestTime) {
         *resources.server, pending["operation_id"].get<std::string>());
     EXPECT_EQ(result["error_code"], "EXECUTION_FAILED");
     EXPECT_FALSE(replacement_called);
-    std::string value;
-    EXPECT_TRUE(resources.database->get("approval-key", value));
+    const auto read = resources.database->getString("approval-key");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_TRUE(read.value().has_value());
 }
 
 TEST_F(McpApprovalTest, DatabaseReattachmentInvalidatesPendingApprovals) {
@@ -2323,11 +2340,14 @@ TEST_F(McpApprovalTest, DatabaseReattachmentInvalidatesPendingApprovals) {
                event["details"].value("operation_id", "") == id &&
                event["details"].value("outcome", "") == "DATABASE_REATTACHED";
     }), events.end());
-    std::string value;
-    ASSERT_TRUE(resources.database->get("approval-key", value));
-    EXPECT_EQ(value, "original");
-    ASSERT_TRUE(replacement.database->get("approval-key", value));
-    EXPECT_EQ(value, "replacement");
+    const auto original_read = resources.database->getString("approval-key");
+    ASSERT_TRUE(original_read.has_value()) << original_read.error().message();
+    ASSERT_TRUE(original_read.value().has_value());
+    EXPECT_EQ(original_read.value().value(), "original");
+    auto replacement_read = replacement.database->getString("approval-key");
+    ASSERT_TRUE(replacement_read.has_value()) << replacement_read.error().message();
+    ASSERT_TRUE(replacement_read.value().has_value());
+    EXPECT_EQ(replacement_read.value().value(), "replacement");
 
     const auto second = queueDelete();
     ASSERT_EQ(second["status"], "requires_approval");
@@ -2336,7 +2356,9 @@ TEST_F(McpApprovalTest, DatabaseReattachmentInvalidatesPendingApprovals) {
         *resources.server, second["operation_id"].get<std::string>());
     EXPECT_EQ(same_db_result.value("error_code", ""), "OPERATION_NOT_FOUND")
         << same_db_result.dump();
-    EXPECT_TRUE(replacement.database->get("approval-key", value));
+    replacement_read = replacement.database->getString("approval-key");
+    ASSERT_TRUE(replacement_read.has_value()) << replacement_read.error().message();
+    EXPECT_TRUE(replacement_read.value().has_value());
 }
 
 TEST_F(McpApprovalTest, DatabaseReattachmentRejectsClaimedApproval) {
@@ -2438,8 +2460,9 @@ TEST_F(McpApprovalTest, RequiredSnapshotFailurePreventsExecution) {
     const auto operation_id = pending["operation_id"].get<std::string>();
     const auto result = themis::server::McpServerTestAccess::approve(*resources.server, operation_id);
     EXPECT_EQ(result["error_code"], "SNAPSHOT_FAILED");
-    std::string value;
-    EXPECT_TRUE(resources.database->get("approval-key", value));
+    const auto read = resources.database->getString("approval-key");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_TRUE(read.value().has_value());
     EXPECT_EQ(themis::server::McpServerTestAccess::approve(*resources.server, operation_id)["status"],
               "error");
 }
@@ -2460,8 +2483,9 @@ TEST_F(McpApprovalTest, RequiredSnapshotDoesNotEnableRawEntityMutation) {
     const auto result = themis::server::McpServerTestAccess::approve(
         *resources.server, pending["operation_id"].get<std::string>());
     EXPECT_EQ(result["error_code"], "EXECUTION_FAILED") << result.dump();
-    std::string value;
-    EXPECT_TRUE(resources.database->get("approval-key", value));
+    const auto read = resources.database->getString("approval-key");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_TRUE(read.value().has_value());
 }
 
 TEST_F(McpApprovalTest, ApprovalDoesNotBypassNewHardBlock) {
@@ -2476,8 +2500,9 @@ TEST_F(McpApprovalTest, ApprovalDoesNotBypassNewHardBlock) {
         *resources.server, pending["operation_id"].get<std::string>());
     EXPECT_EQ(result["status"], "error");
     EXPECT_EQ(result["error_code"], "EXECUTION_FAILED");
-    std::string value;
-    EXPECT_TRUE(resources.database->get("approval-key", value));
+    const auto read = resources.database->getString("approval-key");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_TRUE(read.value().has_value());
 }
 
 TEST_F(McpApprovalTest, GuardRecheckPrecedesBoundCustomHandler) {
@@ -2571,8 +2596,9 @@ TEST_F(McpApprovalTest, ExpiryDuringSnapshotAuditPreventsExecution) {
     EXPECT_EQ(result["error_code"], "OPERATION_EXPIRED") << result.dump();
     EXPECT_EQ(themis::server::McpServerTestAccess::approve(*resources.server, id)["error_code"],
               "OPERATION_NOT_FOUND");
-    std::string value;
-    EXPECT_TRUE(resources.database->get("approval-key", value));
+    const auto read = resources.database->getString("approval-key");
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_TRUE(read.value().has_value());
 }
 
 TEST_F(McpApprovalTest, ClaimedOperationCannotBeDenied) {

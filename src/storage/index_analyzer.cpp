@@ -605,11 +605,16 @@ IndexAnalysisReport IndexAnalyzer::computeReport(const std::string& index_name,
     // triggers an initial statistics update.
     {
         const std::string ts_key = kStatsTimestampPrefix + index_name;
-        std::string ts_str = {};
         uint32_t age_hours = kFallbackStatsAgeHours;
-        if (db_wrapper_->get(ts_key, ts_str) && !ts_str.empty()) {
+        const auto timestamp_read = db_wrapper_->getString(ts_key);
+        if (!timestamp_read) {
+            throw std::runtime_error(
+                "IndexAnalyzer: failed to read statistics timestamp: " +
+                timestamp_read.error().message());
+        }
+        if (timestamp_read.value() && !timestamp_read.value()->empty()) {
             try {
-                const int64_t stored_epoch = std::stoll(ts_str);
+                const int64_t stored_epoch = std::stoll(*timestamp_read.value());
                 const auto now_epoch = std::chrono::duration_cast<std::chrono::seconds>(
                     std::chrono::system_clock::now().time_since_epoch()).count();
                 const int64_t age_secs = now_epoch - stored_epoch;

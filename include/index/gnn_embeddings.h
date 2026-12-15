@@ -269,7 +269,7 @@ private:
     ) const;
 
     // Helper: Get neighbors for GNN aggregation
-    std::vector<std::string> getNeighbors_(
+    std::pair<Status, std::vector<std::string>> getNeighbors_(
         std::string_view node_pk,
         std::string_view graph_id,
         int hop_count = 1

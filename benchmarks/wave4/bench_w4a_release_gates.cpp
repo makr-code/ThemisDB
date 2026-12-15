@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "wave4_fixtures.h"
+#include "../benchmark_read_utils.h"
 #include "storage/rocksdb_wrapper.h"
 #include "index/vector_index.h"
 #include "index/graph_index.h"
@@ -123,7 +124,11 @@ BENCHMARK_DEFINE_F(StorageBenchFixture, W4A_02_ReadLatencyP99)(benchmark::State&
     // Warmup reads.
     WarmupProtocol::run(kDefaultWarmupIterations, [&] {
         auto idx = rng_.genInt(0, n - 1);
-        benchmark::DoNotOptimize(db_->get(keys[static_cast<std::size_t>(idx)]));
+        const auto value = themis::bench::readRequired(
+            *db_, keys[static_cast<std::size_t>(idx)], state);
+        if (value) {
+            benchmark::DoNotOptimize(value.value());
+        }
     });
 
     VarianceTracker vt;
@@ -134,7 +139,11 @@ BENCHMARK_DEFINE_F(StorageBenchFixture, W4A_02_ReadLatencyP99)(benchmark::State&
         state.ResumeTiming();
 
         auto t0 = std::chrono::steady_clock::now();
-        benchmark::DoNotOptimize(db_->get(keys[idx]));
+        const auto value = themis::bench::readRequired(*db_, keys[idx], state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
         vt.record(std::chrono::steady_clock::now() - t0);
         ++total_ops;
     }
@@ -333,10 +342,16 @@ static void BM_W4A_06_MixedConcurrent(benchmark::State& state) {
     // Warmup.
     for (int w = 0; w < kDefaultWarmupIterations; ++w) {
         db->put(seed_rng.genKey(16), seed_rng.genKey(64));
-        benchmark::DoNotOptimize(db->get("seed_0"));
+        const auto value = themis::bench::readRequired(*db, "seed_0", state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
     }
 
     std::atomic<int64_t> total_ops{0};
+    std::atomic<bool> read_error{false};
+    std::atomic<bool> read_missing{false};
 
     for (auto _ : state) {
         std::vector<std::thread> threads;
@@ -349,8 +364,19 @@ static void BM_W4A_06_MixedConcurrent(benchmark::State& state) {
                     if (local_rng.genInt(0, 99) < static_cast<int64_t>(kWriteRatio * 100.0)) {
                         db->put(local_rng.genKey(16), local_rng.genKey(64));
                     } else {
-                        benchmark::DoNotOptimize(
-                            db->get("seed_" + std::to_string(local_rng.genInt(0, 999))));
+                        const auto read =
+                            db->get("seed_" +
+                                   std::to_string(
+                                       local_rng.genInt(0, 999)));
+                        if (!read) {
+                            read_error.store(true, std::memory_order_relaxed);
+                            break;
+                        }
+                        if (!read.value()) {
+                            read_missing.store(true, std::memory_order_relaxed);
+                            break;
+                        }
+                        benchmark::DoNotOptimize(read.value().value());
                     }
                 }
                 total_ops.fetch_add(ops_per_thread, std::memory_order_relaxed);
@@ -359,6 +385,14 @@ static void BM_W4A_06_MixedConcurrent(benchmark::State& state) {
 
         for (auto& th : threads) {
           th.join();
+        }
+        if (read_error.load(std::memory_order_relaxed)) {
+            state.SkipWithError("W4A mixed workload read encountered an error");
+            return;
+        }
+        if (read_missing.load(std::memory_order_relaxed)) {
+            state.SkipWithError("W4A mixed workload read encountered a missing key");
+            return;
         }
     }
 

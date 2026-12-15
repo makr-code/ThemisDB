@@ -719,7 +719,7 @@ RaftDbStateMachine::Result RaftDbStateMachine::initializeEmptyDatabaseLocked() {
         return makeResult(Status::STORAGE_ERROR, "Unable to begin durable genesis transaction");
     }
 
-    const auto marker = transaction->getChecked(watermarkKey());
+    const auto marker = transaction->get(watermarkKey());
     if (!marker) {
         transaction->rollback();
         return makeResult(Status::STORAGE_ERROR,
@@ -980,7 +980,7 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
     if (!transaction || !transaction->isActive()) {
         return makeResult(Status::STORAGE_ERROR, "Unable to begin durable Raft apply transaction");
     }
-    const auto marker = transaction->getChecked(watermarkKey());
+    const auto marker = transaction->get(watermarkKey());
     if (!marker) {
         transaction->rollback();
         return makeResult(Status::STORAGE_ERROR,
@@ -997,7 +997,7 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
         return makeResult(Status::STORAGE_ERROR,
                           "Unable to lock Raft DB applied watermark");
     }
-    const auto locked_marker = transaction->getChecked(watermarkKey());
+    const auto locked_marker = transaction->get(watermarkKey());
     if (!locked_marker) {
         transaction->rollback();
         return makeResult(Status::STORAGE_ERROR,
@@ -1089,7 +1089,7 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
                 "Unable to lock Raft 2PC batch receipt",
                 current.value);
         }
-        const auto stored_receipt = transaction->getChecked(receipt_key);
+        const auto stored_receipt = transaction->get(receipt_key);
         if (!stored_receipt) {
             transaction->rollback();
             return makeResult(
@@ -1190,7 +1190,7 @@ RaftDbStateMachine::Result RaftDbStateMachine::applyCommittedEntryLocked(
             return makeResult(Status::STORAGE_ERROR, "Unable to lock Raft owner state",
                               current.value);
         }
-        const auto stored = transaction->getChecked(key);
+        const auto stored = transaction->get(key);
         if (!stored) {
             transaction->rollback();
             return makeResult(Status::STORAGE_ERROR,
@@ -1440,7 +1440,7 @@ RaftDbStateMachine::getTwoPhaseCommitReceipt(
                 "Unable to begin 2PC receipt read transaction"};
     }
 
-    const auto marker = transaction->getChecked(watermarkKey());
+    const auto marker = transaction->get(watermarkKey());
     if (!marker) {
         transaction->rollback();
         return {Status::STORAGE_ERROR, std::nullopt, std::nullopt,
@@ -1464,7 +1464,7 @@ RaftDbStateMachine::getTwoPhaseCommitReceipt(
 
     const auto receipt_key = twoPhaseCommitReceiptKey(
         config_.shard_id, coordinator_id, transaction_id);
-    const auto stored_receipt = transaction->getChecked(receipt_key);
+    const auto stored_receipt = transaction->get(receipt_key);
     if (!stored_receipt) {
         transaction->rollback();
         return {Status::STORAGE_ERROR, std::nullopt, watermark.value,
@@ -1545,8 +1545,8 @@ RaftDbStateMachine::OwnerReadResult RaftDbStateMachine::getOwnerState(
         return {Status::STORAGE_ERROR, std::nullopt, std::nullopt,
                 "Unable to begin Raft owner read transaction"};
     }
-    const auto marker = transaction->getChecked(watermarkKey());
-    const auto stored = transaction->getChecked(ownerStorageKey(config_.shard_id, key));
+    const auto marker = transaction->get(watermarkKey());
+    const auto stored = transaction->get(ownerStorageKey(config_.shard_id, key));
     transaction->rollback();
     if (!marker || !stored) {
         return {Status::STORAGE_ERROR, std::nullopt, std::nullopt,
@@ -1588,7 +1588,7 @@ RaftDbStateMachine::Result RaftDbStateMachine::getAppliedWatermarkLocked(
     if (!transaction || !transaction->isActive()) {
         return makeResult(Status::STORAGE_ERROR, "Unable to begin watermark read transaction");
     }
-    const auto marker = transaction->getChecked(watermarkKey());
+    const auto marker = transaction->get(watermarkKey());
     transaction->rollback();
     if (!marker) {
         return makeResult(Status::STORAGE_ERROR,

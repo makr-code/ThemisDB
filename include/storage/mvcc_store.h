@@ -356,12 +356,13 @@ public:
      * @brief Read the latest committed version of @p key.
      *
      * @param key Logical record key.
-     * @return The value bytes, or std::nullopt for a missing key, tombstone,
-     *         or an unsuccessful storage read; errors are not distinguished.
+     * @return The live value, a successful empty optional for a missing key or
+     *         tombstone, or the underlying typed storage error.
      * @note Reads from all stores sharing the database, including committed
      *       transaction writes. This is a live read, not a fenced snapshot.
      */
-    std::optional<std::vector<uint8_t>> getLatest(std::string_view key);
+    [[nodiscard]] Result<std::optional<std::vector<uint8_t>>> getLatest(
+        std::string_view key);
 
     /**
      * @brief Read the most-recent version of @p key committed at or before @p ts.
@@ -371,10 +372,11 @@ public:
      *
      * @param key  The logical record key.
      * @param ts   The read timestamp (snapshot point).
-     * @return The value bytes, or std::nullopt if no version exists at or
-     *         before @p ts.
+     * @return Stored bytes (including an empty stored tombstone value), a
+     *         successful empty optional if no version exists, or a typed
+     *         storage error. Backend failures never become absence.
      */
-    std::optional<std::vector<uint8_t>> getAtTimestamp(
+    [[nodiscard]] Result<std::optional<std::vector<uint8_t>>> getAtTimestamp(
         std::string_view key,
         HLCTimestamp ts
     );

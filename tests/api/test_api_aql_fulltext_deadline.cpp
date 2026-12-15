@@ -819,7 +819,7 @@ protected:
         corruptSst(first_block);
         ASSERT_FALSE(HasFatalFailure());
         size_t visited = 0;
-        const auto scan = db_->scanPrefixChecked(
+        const auto scan = db_->scanPrefix(
             themis::KeySchema::makeRelationalKey("items", ""),
             [&](std::string_view, std::string_view) { ++visited; return true; });
         ASSERT_FALSE(scan);

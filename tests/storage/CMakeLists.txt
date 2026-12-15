@@ -161,7 +161,8 @@ foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
         "${_src}"
         ${_extra_sources}
     )
-    if(_stem STREQUAL "test_rocksdb_read_only_rejection")
+    if(_stem STREQUAL "test_rocksdb_read_only_rejection"
+       OR _stem STREQUAL "test_rocksdb_typed_read_lifecycle")
         # Use one GTest registry even with Windows packages exporting separate DLLs.
         target_sources(${_target} PRIVATE "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
         set(_read_only_test_libs ${TEST_LIBS})
@@ -239,15 +240,20 @@ foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
     endif()
 
     set(_test_args)
-    if(_stem STREQUAL "test_rocksdb_read_only_rejection")
+    if(_stem STREQUAL "test_rocksdb_read_only_rejection"
+       OR _stem STREQUAL "test_rocksdb_typed_read_lifecycle")
         list(APPEND _test_args --gtest_fail_if_no_test_linked)
+    endif()
+    set(_test_timeout 120)
+    if(_stem STREQUAL "test_rocksdb_typed_read_lifecycle")
+        set(_test_timeout 240)
     endif()
     themis_register_module_focused_test(
         MODULE storage
         NAME ${_ctest}
         TARGET ${_target}
         TIER unit
-        TIMEOUT 120
+        TIMEOUT ${_test_timeout}
         LABELS ${_labels}
         ARGS ${_test_args}
     )

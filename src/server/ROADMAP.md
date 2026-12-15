@@ -852,13 +852,11 @@ and storage closes exactly once.
   (Target: v2.5.0). PUT/DELETE record CDC after the primary write and continue
   after recording failure. Batch now publishes only executable operations
   after the shared transaction commits; event recording remains a
-  best-effort post-commit action. Single-write paths capture before images
-  through `RocksDBWrapper::get()`, which collapses a missing key and a read
-  failure to `nullopt`. Batch uses `Transaction::readEntityJson` inside the
-  transaction, but that statusless API also returns `nullopt` for absence and
-  read failure. Distinguish confirmed absence from
-  unavailable snapshots and define how each image relates to the mutation's
-  committed state. For CDC-enabled single PUT, `EntityApiHandler` reads the
+  best-effort post-commit action. Single-write `RocksDBWrapper::get()` and batch
+  transactional reads now distinguish confirmed absence from read failure;
+  capture errors abort the request before mutation. Define how each successful
+  image relates to the mutation's committed state. For CDC-enabled single PUT,
+  `EntityApiHandler` reads the
   relational record for `before_snapshot`, then `SecondaryIndexManager::put`
   reads the same record again to clean old index entries. This duplicates a
   full RocksDB value read and can observe a different state under concurrent

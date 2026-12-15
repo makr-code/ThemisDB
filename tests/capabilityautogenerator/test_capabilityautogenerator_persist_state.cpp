@@ -246,9 +246,10 @@ TEST_F(CapGenPersistStateTests, RocksDBKeyFormatAfterConstructorLoad) {
     EXPECT_NO_THROW(CapabilityAutoGenerator gen(cfg, topology, nullptr, state_db_));
 
     // Entry should still be intact in DB
-    std::string raw;
-    ASSERT_TRUE(state_db_->get("utils_capgen_state:" + shard_id, raw));
-    auto loaded = nlohmann::json::parse(raw);
+    auto read = state_db_->getString("utils_capgen_state:" + shard_id);
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    ASSERT_TRUE(read.value().has_value());
+    auto loaded = nlohmann::json::parse(read.value().value());
     EXPECT_EQ(loaded["last_run_timestamp"].get<int64_t>(), ts);
     EXPECT_EQ(loaded["last_document_count"].get<uint64_t>(), count);
 }
@@ -351,12 +352,15 @@ TEST_F(CapGenPersistStateTests, MultipleShardStateEntriesAreIndependent) {
 
     EXPECT_NO_THROW(CapabilityAutoGenerator gen(cfg, topology, nullptr, state_db_));
 
-    std::string raw_a, raw_b;
-    ASSERT_TRUE(state_db_->get("utils_capgen_state:" + shard_a, raw_a));
-    ASSERT_TRUE(state_db_->get("utils_capgen_state:" + shard_b, raw_b));
+    auto read_a = state_db_->getString("utils_capgen_state:" + shard_a);
+    ASSERT_TRUE(read_a.has_value()) << read_a.error().message();
+    ASSERT_TRUE(read_a.value().has_value());
+    auto read_b = state_db_->getString("utils_capgen_state:" + shard_b);
+    ASSERT_TRUE(read_b.has_value()) << read_b.error().message();
+    ASSERT_TRUE(read_b.value().has_value());
 
-    auto ja = nlohmann::json::parse(raw_a);
-    auto jb = nlohmann::json::parse(raw_b);
+    auto ja = nlohmann::json::parse(read_a.value().value());
+    auto jb = nlohmann::json::parse(read_b.value().value());
     EXPECT_EQ(ja["last_run_timestamp"].get<int64_t>(), ts_a);
     EXPECT_EQ(jb["last_run_timestamp"].get<int64_t>(), ts_b);
     EXPECT_NE(ja["last_document_count"].get<uint64_t>(),
@@ -375,8 +379,9 @@ TEST_F(CapGenPersistStateTests, PersistStateWritesNewEntryToRocksDB) {
     CapabilityAutoGenerator gen(cfg, topology, nullptr, state_db_);
 
     // No entry should exist before we call persistState
-    std::string raw_before;
-    EXPECT_FALSE(state_db_->get("utils_capgen_state:" + shard_id, raw_before))
+    auto read_before = state_db_->getString("utils_capgen_state:" + shard_id);
+    ASSERT_TRUE(read_before.has_value()) << read_before.error().message();
+    EXPECT_FALSE(read_before.value().has_value())
         << "DB key should not exist before persistState()";
 
     int64_t  ts    = 555555555LL;
@@ -384,11 +389,12 @@ TEST_F(CapGenPersistStateTests, PersistStateWritesNewEntryToRocksDB) {
     gen.persistState(shard_id, ts, count);
 
     // After persistState the key must exist and contain correct values
-    std::string raw_after;
-    ASSERT_TRUE(state_db_->get("utils_capgen_state:" + shard_id, raw_after))
+    auto read_after = state_db_->getString("utils_capgen_state:" + shard_id);
+    ASSERT_TRUE(read_after.has_value()) << read_after.error().message();
+    ASSERT_TRUE(read_after.value().has_value())
         << "DB key should exist after persistState()";
 
-    auto loaded = nlohmann::json::parse(raw_after);
+    auto loaded = nlohmann::json::parse(read_after.value().value());
     EXPECT_EQ(loaded["last_run_timestamp"].get<int64_t>(), ts);
     EXPECT_EQ(loaded["last_document_count"].get<uint64_t>(), count);
 }
@@ -412,9 +418,10 @@ TEST_F(CapGenPersistStateTests, PersistStateOverwritesExistingEntry) {
     uint64_t new_count = 77777u;
     gen.persistState(shard_id, new_ts, new_count);
 
-    std::string raw;
-    ASSERT_TRUE(state_db_->get("utils_capgen_state:" + shard_id, raw));
-    auto loaded = nlohmann::json::parse(raw);
+    auto read = state_db_->getString("utils_capgen_state:" + shard_id);
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    ASSERT_TRUE(read.value().has_value());
+    auto loaded = nlohmann::json::parse(read.value().value());
     EXPECT_EQ(loaded["last_run_timestamp"].get<int64_t>(), new_ts);
     EXPECT_EQ(loaded["last_document_count"].get<uint64_t>(), new_count);
 }
@@ -466,9 +473,10 @@ TEST_F(CapGenPersistStateTests, ScheduleGateRespectsLastRunTimestamp) {
     gen.persistState(shard_id, now_s, 500u);
 
     // (a) Verify the key was written with the current timestamp
-    std::string raw;
-    ASSERT_TRUE(state_db_->get("utils_capgen_state:" + shard_id, raw));
-    auto loaded = nlohmann::json::parse(raw);
+    auto read = state_db_->getString("utils_capgen_state:" + shard_id);
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    ASSERT_TRUE(read.value().has_value());
+    auto loaded = nlohmann::json::parse(read.value().value());
     EXPECT_EQ(loaded["last_run_timestamp"].get<int64_t>(), now_s);
 
     // (b) Confirm elapsed is well within the 3600-second interval

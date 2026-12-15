@@ -668,10 +668,16 @@ std::optional<ProcessModelRecord> ProcessModelManager::load(
     std::string_view model_id) const
 {
     auto key = makeKey_(model_id);
-    std::string value = {};
-    if (!db_.get(key, value)) {
+    const auto read = db_.getString(key);
+    if (!read) {
+        throw std::runtime_error(
+            "ProcessModelManager storage read failed: " +
+            read.error().message());
+    }
+    if (!read.value()) {
         return std::nullopt;
     }
+    const auto& value = read.value().value();
 
     try {
         auto doc = json::parse(value);
@@ -721,7 +727,7 @@ std::vector<ProcessModelRecord> ProcessModelManager::list(
     std::vector<ProcessModelRecord> results;
 
     // Iterate over all proc:def: keys
-    db_.scanPrefix("proc:def:", [&](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix("proc:def:", [&](std::string_view /*key*/, std::string_view value) -> bool {
         // Skip versioned snapshots (keys contain ":rev:")
         // The prefix scan will include them; filter by key structure is handled
         // by the caller in the lambda — we check the document instead.
@@ -745,6 +751,9 @@ std::vector<ProcessModelRecord> ProcessModelManager::list(
         }
         return true;
     });
+    if (!scan) {
+        return {};
+    }
 
     return results;
 }
@@ -784,7 +793,7 @@ std::vector<ProcessModelRecord> ProcessModelManager::search(
 
     std::vector<ProcessModelRecord> results;
 
-    db_.scanPrefix("proc:def:", [&](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix("proc:def:", [&](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             auto doc = json::parse(std::string(value));
             if (!doc.contains("id")) {
@@ -808,6 +817,9 @@ std::vector<ProcessModelRecord> ProcessModelManager::search(
         } catch (...) {}
         return true;
     });
+    if (!scan) {
+        return {};
+    }
 
     return results;
 }
@@ -847,7 +859,7 @@ std::vector<std::pair<ProcessModelRecord, float>> ProcessModelManager::findSimil
     }
 
     // Fallback: linear cosine scan over all stored embeddings.
-    db_.scanPrefix("proc:def:", [&](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix("proc:def:", [&](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             auto doc = json::parse(std::string(value));
             if (!doc.contains("id") || !doc.contains("_embedding")) {
@@ -873,6 +885,9 @@ std::vector<std::pair<ProcessModelRecord, float>> ProcessModelManager::findSimil
         } catch (...) {}
         return true;
     });
+    if (!scan) {
+        return {};
+    }
 
     // Sort by descending similarity
     std::sort(candidates.begin(), candidates.end(),
@@ -1261,7 +1276,7 @@ nlohmann::json ProcessModelManager::getConsistencyDiagnostics() const
     size_t corrupted_count = 0;
     std::vector<std::string> corrupted_ids;
 
-    db_.scanPrefix("proc:def:", [&](std::string_view key, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix("proc:def:", [&](std::string_view key, std::string_view value) -> bool {
         // Skip versioned snapshots
         if (std::string(key).find(":rev:") != std::string::npos) {
             return true;
@@ -1284,6 +1299,14 @@ nlohmann::json ProcessModelManager::getConsistencyDiagnostics() const
         }
         return true;
     });
+    if (!scan) {
+        diag["total_models"] = 0;
+        diag["corrupted_count"] = 0;
+        diag["coherency_ok"] = false;
+        diag["corrupted_ids"] = nlohmann::json::array();
+        diag["storage_error"] = scan.error().message();
+        return diag;
+    }
 
     diag["total_models"] = model_count;
     diag["corrupted_count"] = corrupted_count;
@@ -1323,11 +1346,16 @@ bool ProcessModelManager::detectConflict_(std::string_view model_id, int expecte
     
     // Attempt to read current revision from database
     std::string key = makeKey_(model_id);
-    std::string doc_str = {};
-    if (!db_.get(key, doc_str)) {
+    const auto read = db_.getString(key);
+    if (!read) {
+        throw std::runtime_error(
+            "ProcessModel conflict read failed: " + read.error().message());
+    }
+    if (!read.value()) {
         // Model doesn't exist (or was deleted), conflict detected
         return true;
     }
+    const auto& doc_str = read.value().value();
 
     try {
         auto doc = json::parse(doc_str);
@@ -1350,8 +1378,15 @@ void ProcessModelManager::rollbackTransaction_(const TransactionContext& txn) {
     std::unique_lock<std::shared_mutex> lock(model_state_lock_);
     const std::string primary_key = makeKey_(txn.model_id);
     const std::string versioned_key = makeVersionedKey_(txn.model_id, txn.revision_at_start);
-    std::string prev_value = {};
-    const bool has_prev_value = db_.get(versioned_key, prev_value);
+    const auto previous = db_.getString(versioned_key);
+    if (!previous) {
+        throw std::runtime_error(
+            "ProcessModel rollback read failed: " +
+            previous.error().message());
+    }
+    const bool has_prev_value = previous.value().has_value();
+    const std::string prev_value =
+        has_prev_value ? previous.value().value() : std::string{};
 
     for (const auto& key : txn.modified_keys) {
         if (key != primary_key) {
@@ -1390,12 +1425,17 @@ ProcessModelManager::TransactionContext ProcessModelManager::createTransaction_(
     
     uint64_t txn_id = operation_counter_++;
     std::string key = makeKey_(model_id);
-    std::string doc_str = {};
     int revision = 0;
 
-    if (db_.get(key, doc_str)) {
+    const auto read = db_.getString(key);
+    if (!read) {
+        throw std::runtime_error(
+            "ProcessModel transaction read failed: " +
+            read.error().message());
+    }
+    if (read.value()) {
         try {
-            auto doc = json::parse(doc_str);
+            auto doc = json::parse(read.value().value());
             revision = doc.value("revision", 0);
         } catch (...) {
             // Use default revision

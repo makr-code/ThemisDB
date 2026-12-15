@@ -24,6 +24,16 @@ namespace themis {
 
 namespace {
 
+std::optional<std::vector<uint8_t>> checkedGnnRead(
+    RocksDBWrapper& db, std::string_view key) {
+    auto read = db.get(key);
+    if (!read) {
+        throw std::runtime_error(
+            "GNN embedding storage read failed: " + read.error().message());
+    }
+    return std::move(read.value());
+}
+
 /**
  * @brief Deserialize Entity Safe.
  * @param[in] entity_id Identifier of the entity.
@@ -150,7 +160,8 @@ GNNEmbeddingManager::parseEmbeddingKey_(std::string_view key) const {
     return result;
 }
 
-std::vector<std::string> GNNEmbeddingManager::getNeighbors_(
+std::pair<GNNEmbeddingManager::Status, std::vector<std::string>>
+GNNEmbeddingManager::getNeighbors_(
     std::string_view node_pk,
     std::string_view graph_id,
     int hop_count
@@ -179,7 +190,7 @@ std::vector<std::string> GNNEmbeddingManager::getNeighbors_(
             std::ostringstream outPrefix = {};
             outPrefix << "graph:out:" << graph_id << ":" << node << ":";
             
-            db_.scanPrefix(outPrefix.str(), [&](std::string_view /*key*/, std::string_view val) {
+            const auto out_scan = db_.scanPrefix(outPrefix.str(), [&](std::string_view /*key*/, std::string_view val) {
                 /**
                  * @brief Neighbor.
                  * @param[in] val Input parameter.
@@ -193,12 +204,15 @@ std::vector<std::string> GNNEmbeddingManager::getNeighbors_(
                 }
                 return true;
             });
+            if (!out_scan) {
+                return {Status::Error("Neighbor storage scan failed: " + out_scan.error().message()), {}};
+            }
             
             // Also get incoming neighbors for undirected graph treatment
             std::ostringstream inPrefix = {};
             inPrefix << "graph:in:" << graph_id << ":" << node << ":";
             
-            db_.scanPrefix(inPrefix.str(), [&](std::string_view /*key*/, std::string_view val) {
+            const auto in_scan = db_.scanPrefix(inPrefix.str(), [&](std::string_view /*key*/, std::string_view val) {
                 /**
                  * @brief Neighbor.
                  * @param[in] val Input parameter.
@@ -212,13 +226,16 @@ std::vector<std::string> GNNEmbeddingManager::getNeighbors_(
                 }
                 return true;
             });
+            if (!in_scan) {
+                return {Status::Error("Neighbor storage scan failed: " + in_scan.error().message()), {}};
+            }
         }
         
         current_level = std::move(next_level);
         if (current_level.empty()) break;  // No more neighbors
     }
     
-    return all_neighbors;
+    return {Status::OK(), std::move(all_neighbors)};
 }
 
 std::pair<GNNEmbeddingManager::Status, std::vector<float>>
@@ -261,7 +278,7 @@ GNNEmbeddingManager::computeEmbedding_(
             nodeKeyOss << "node:" << graph_id << ":" << neighbor_ids[i];
             std::string nodeKey = nodeKeyOss.str();
             
-            auto blob = db_.get(nodeKey);
+            auto blob = checkedGnnRead(db_, nodeKey);
             if (!blob.has_value()) {
               continue;
             }
@@ -488,7 +505,7 @@ GNNEmbeddingManager::Status GNNEmbeddingManager::updateNodeEmbedding(
     nodeKeyOss << "node:" << graph_id << ":" << node_pk;
     std::string nodeKey = nodeKeyOss.str();
     
-    auto blob = db_.get(nodeKey);
+    auto blob = checkedGnnRead(db_, nodeKey);
     if (!blob.has_value()) {
         return Status::Error("Node not found");
     }
@@ -503,7 +520,10 @@ GNNEmbeddingManager::Status GNNEmbeddingManager::updateNodeEmbedding(
     std::vector<float> features = extractFeatures_(node, feature_fields);
     
     // Get neighbors for GNN context
-    std::vector<std::string> neighbors = getNeighbors_(node_pk, graph_id, 1);
+    auto [neighbor_status, neighbors] = getNeighbors_(node_pk, graph_id, 1);
+    if (!neighbor_status.ok) {
+        return neighbor_status;
+    }
     
     // Compute embedding
     auto [st, embedding] = computeEmbedding_(model_name, features, neighbors, graph_id);
@@ -604,7 +624,7 @@ GNNEmbeddingManager::Status GNNEmbeddingManager::updateEdgeEmbedding(
     edgeKeyOss << "edge:" << graph_id << ":" << edge_id;
     std::string edgeKey = edgeKeyOss.str();
     
-    auto blob = db_.get(edgeKey);
+    auto blob = checkedGnnRead(db_, edgeKey);
     if (!blob.has_value()) {
         return Status::Error("Edge not found");
     }
@@ -679,7 +699,7 @@ GNNEmbeddingManager::generateGraphEmbedding(
     std::vector<std::vector<float>> node_embeddings;
     int embedding_dim = 0;
     
-    db_.scanPrefix(prefix.str(), [this, &node_embeddings, &embedding_dim](std::string_view key, std::string_view val) {
+    const auto scan = db_.scanPrefix(prefix.str(), [this, &node_embeddings, &embedding_dim](std::string_view key, std::string_view val) {
         // Load embedding entity
         /**
          * @brief Key Str.
@@ -702,6 +722,9 @@ GNNEmbeddingManager::generateGraphEmbedding(
         }
         return true;
     });
+    if (!scan) {
+        return {Status::Error("Node embedding storage scan failed: " + scan.error().message()), {}};
+    }
     
     if (node_embeddings.empty()) {
         return {Status::Error("No node embeddings found for graph"), {}};
@@ -750,7 +773,7 @@ GNNEmbeddingManager::getNodeEmbedding(
     std::string_view model_name
 ) const {
     std::string embKey = makeEmbeddingKey_("node", graph_id, node_pk, model_name);
-    auto blob = db_.get(embKey);
+    auto blob = checkedGnnRead(db_, embKey);
     
     if (!blob.has_value()) {
         return {Status::Error("Embedding not found"), {}};
@@ -787,7 +810,7 @@ GNNEmbeddingManager::getEdgeEmbedding(
     std::string_view model_name
 ) const {
     std::string embKey = makeEmbeddingKey_("edge", graph_id, edge_id, model_name);
-    auto blob = db_.get(embKey);
+    auto blob = checkedGnnRead(db_, embKey);
     
     if (!blob.has_value()) {
         return {Status::Error("Embedding not found"), {}};
@@ -1066,7 +1089,7 @@ GNNEmbeddingManager::getStats() const {
     stats.total_edge_embeddings = 0;
     
     // Scan all embeddings
-    db_.scanPrefix("gnn_emb:", [&stats](std::string_view key, std::string_view /*val*/) {
+    const auto scan = db_.scanPrefix("gnn_emb:", [&stats](std::string_view key, std::string_view /*val*/) {
         /**
          * @brief Key Str.
          * @param[in] key Input parameter.
@@ -1105,6 +1128,9 @@ GNNEmbeddingManager::getStats() const {
         
         return true;
     });
+    if (!scan) {
+        return {Status::Error("Embedding statistics storage scan failed: " + scan.error().message()), {}};
+    }
     
     return {Status::OK(), stats};
 }

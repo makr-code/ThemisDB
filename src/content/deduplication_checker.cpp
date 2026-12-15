@@ -111,7 +111,7 @@ std::optional<DuplicateOf> DeduplicationChecker::isDuplicateImage(
     // In practice the pHash index remains small (one entry per ingested image)
     // so a prefix scan is efficient enough; a VP-tree would be used at scale.
     static const std::string kPrefix = "phash_idx:";
-    storage_->scanPrefix(kPrefix, [&](std::string_view key, std::string_view value) -> bool {
+    const auto scan = storage_->scanPrefix(kPrefix, [&](std::string_view key, std::string_view value) -> bool {
         if (result) return false; // stop after first match
 
         std::string stored_hex(key.substr(kPrefix.size()));
@@ -133,6 +133,9 @@ std::optional<DuplicateOf> DeduplicationChecker::isDuplicateImage(
         }
         return true; // continue
     });
+    if (!scan) {
+        return std::nullopt;
+    }
 
     return result;
 }

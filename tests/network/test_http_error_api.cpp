@@ -48,10 +48,16 @@ protected:
     void TearDown() override {
         if (server_) {
           server_->stop();
+          server_.reset();
         }
+        tx_manager_.reset();
+        vector_index_.reset();
+        secondary_index_.reset();
+        graph_index_.reset();
         if (storage_) {
-          storage_->close();
+          ASSERT_TRUE(storage_->close());
         }
+        storage_.reset();
         const std::string db_path = "data/themis_http_error_api_test";
         if (std::filesystem::exists(db_path)) {
           std::filesystem::remove_all(db_path);
@@ -108,7 +114,7 @@ TEST_F(ErrorApiHttpTest, GetErrorByCodeReturnsErrorDetails) {
 
 TEST_F(ErrorApiHttpTest, GetErrorByCodeReturns404ForUnknownCode) {
     // Test with a non-existent error code
-    auto res = http_get("127.0.0.1", "18112", "/api/v1/errors/9999");
+    auto res = http_get("127.0.0.1", "18112", "/api/v1/errors/9998");
     ASSERT_EQ(res.result(), http::status::not_found) << res.body();
     auto body = nlohmann::json::parse(res.body());
     ASSERT_TRUE(body.contains("status"));

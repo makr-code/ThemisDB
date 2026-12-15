@@ -294,6 +294,10 @@ protected:
     }
 
     void TearDown() override {
+        if (db_ && db_->isOpen()) {
+            const auto close_result = db_->close();
+            EXPECT_TRUE(close_result) << close_result.error().message();
+        }
         db_.reset();
         fs::remove_all(db_path_);
     }
@@ -314,12 +318,13 @@ TEST_F(IndexRecommenderPersistTest, PersistStatsWritesRocksDBKeys) {
     rec.persistStats();
 
     // Verify the key exists in RocksDB
-    std::string value = {};
-    ASSERT_TRUE(db_->get("meta_idx_stats::orders", value));
-    EXPECT_FALSE(value.empty());
+    const auto read = db_->getString("meta_idx_stats::orders");
+    ASSERT_TRUE(read) << read.error().message();
+    ASSERT_TRUE(read.value());
+    EXPECT_FALSE(read.value()->empty());
 
     // Verify it is valid JSON
-    auto arr = nlohmann::json::parse(value);
+    auto arr = nlohmann::json::parse(read.value().value());
     ASSERT_TRUE(arr.is_array());
     ASSERT_EQ(arr.size(), 1u);
     EXPECT_EQ(arr[0]["column_name"], "status");
@@ -336,9 +341,10 @@ TEST_F(IndexRecommenderPersistTest, PersistStatsTotalQueriesKey) {
     rec.recordAccess("t", "c", IndexRecommender::AccessType::FILTER, 0.1);
     rec.persistStats();
 
-    std::string value = {};
-    ASSERT_TRUE(db_->get("meta_idx_stats::__total_queries__", value));
-    EXPECT_EQ(std::stoull(value), 42u);
+    const auto read = db_->getString("meta_idx_stats::__total_queries__");
+    ASSERT_TRUE(read) << read.error().message();
+    ASSERT_TRUE(read.value());
+    EXPECT_EQ(std::stoull(read.value().value()), 42u);
 }
 
 // AC-3: Constructor loads persisted stats from RocksDB (round-trip)
@@ -371,13 +377,16 @@ TEST_F(IndexRecommenderPersistTest, ResetDeletesRocksDBKeys) {
     rec.persistStats();
 
     // Confirm key exists before reset
-    std::string value = {};
-    ASSERT_TRUE(db_->get("meta_idx_stats::items", value));
+    const auto before = db_->getString("meta_idx_stats::items");
+    ASSERT_TRUE(before) << before.error().message();
+    ASSERT_TRUE(before.value());
 
     rec.reset();
 
     // After reset, key should be gone
-    EXPECT_FALSE(db_->get("meta_idx_stats::items", value));
+    const auto after = db_->getString("meta_idx_stats::items");
+    ASSERT_TRUE(after) << after.error().message();
+    EXPECT_FALSE(after.value());
     EXPECT_TRUE(rec.getAccessStats("items").empty());
 }
 
@@ -392,9 +401,10 @@ TEST_F(IndexRecommenderPersistTest, DestructorFlushesToDB) {
         // Destructor fires here — no explicit persistStats() call
     }
 
-    std::string value = {};
-    ASSERT_TRUE(db_->get("meta_idx_stats::products", value));
-    auto arr = nlohmann::json::parse(value);
+    const auto read = db_->getString("meta_idx_stats::products");
+    ASSERT_TRUE(read) << read.error().message();
+    ASSERT_TRUE(read.value());
+    auto arr = nlohmann::json::parse(read.value().value());
     ASSERT_EQ(arr.size(), 1u);
     EXPECT_EQ(arr[0]["filter_count"].get<uint64_t>(), 5u);
 }
@@ -436,17 +446,20 @@ TEST_F(IndexRecommenderPersistTest, BackgroundThreadPersistsWithinInterval) {
     }
 
     // Poll with a generous timeout (2s) to avoid flakiness on slow CI runners
-    std::string value = {};
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     while (std::chrono::steady_clock::now() < deadline) {
-        if (db_->get("meta_idx_stats::bg_tbl", value)) {
+        const auto read = db_->getString("meta_idx_stats::bg_tbl");
+        ASSERT_TRUE(read) << read.error().message();
+        if (read.value()) {
           break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 
-    EXPECT_TRUE(db_->get("meta_idx_stats::bg_tbl", value));
-    auto arr = nlohmann::json::parse(value);
+    const auto read = db_->getString("meta_idx_stats::bg_tbl");
+    ASSERT_TRUE(read) << read.error().message();
+    ASSERT_TRUE(read.value());
+    auto arr = nlohmann::json::parse(read.value().value());
     ASSERT_FALSE(arr.empty());
     EXPECT_EQ(arr[0]["column_name"], "col");
 }
@@ -465,6 +478,10 @@ protected:
     }
 
     void TearDown() override {
+        if (db_ && db_->isOpen()) {
+            const auto close_result = db_->close();
+            EXPECT_TRUE(close_result) << close_result.error().message();
+        }
         db_.reset();
         fs::remove_all(db_path_);
     }

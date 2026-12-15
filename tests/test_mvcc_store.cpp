@@ -16,8 +16,17 @@
 #include <chrono>
 #include <vector>
 #include <string>
+#include <stdexcept>
 
 using namespace themis;
+
+template <typename T>
+T checkedMvccResult(Result<T> result) {
+    if (!result) {
+        throw std::runtime_error(result.error().message());
+    }
+    return std::move(result.value());
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // HLCTimestamp tests
@@ -209,13 +218,13 @@ TEST_F(MVCCStoreTest, PutAndGetLatest) {
     auto v = bytes("hello");
     store_->put("key1", v);
 
-    auto result = store_->getLatest("key1");
+    auto result = checkedMvccResult(store_->getLatest("key1"));
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(*result, v);
 }
 
 TEST_F(MVCCStoreTest, GetLatest_MissingKey) {
-    auto result = store_->getLatest("nonexistent");
+    auto result = checkedMvccResult(store_->getLatest("nonexistent"));
     EXPECT_FALSE(result.has_value());
 }
 
@@ -228,7 +237,7 @@ TEST_F(MVCCStoreTest, MultipleVersions_LatestReturnsNewest) {
     store_->put("k", v2);
     store_->put("k", v3);
 
-    auto result = store_->getLatest("k");
+    auto result = checkedMvccResult(store_->getLatest("k"));
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(*result, v3);
 }
@@ -239,24 +248,24 @@ TEST_F(MVCCStoreTest, LatestObservesCommittedTransactionalWritesAndTombstones) {
     auto txn = rocksdb_->beginTransaction();
     ASSERT_TRUE(txn);
     other->putInTxn(*txn, "key", bytes("committed"));
-    EXPECT_EQ(store_->getLatest("key"), bytes("original"));
+    EXPECT_EQ(checkedMvccResult(store_->getLatest("key")), bytes("original"));
     ASSERT_TRUE(txn->commit());
-    EXPECT_EQ(store_->getLatest("key"), bytes("committed"));
+    EXPECT_EQ(checkedMvccResult(store_->getLatest("key")), bytes("committed"));
 
     txn = rocksdb_->beginTransaction();
     ASSERT_TRUE(txn);
     other->delInTxn(*txn, "key");
     ASSERT_TRUE(txn->commit());
-    EXPECT_FALSE(store_->getLatest("key").has_value());
+    EXPECT_FALSE(checkedMvccResult(store_->getLatest("key")).has_value());
 
     txn = rocksdb_->beginTransaction();
     ASSERT_TRUE(txn);
     other->putInTxn(*txn, "key", bytes("rolled back"));
     txn->rollback();
-    EXPECT_FALSE(store_->getLatest("key").has_value());
+    EXPECT_FALSE(checkedMvccResult(store_->getLatest("key")).has_value());
 
     other->put("key", bytes("restored"));
-    EXPECT_EQ(store_->getLatest("key"), bytes("restored"));
+    EXPECT_EQ(checkedMvccResult(store_->getLatest("key")), bytes("restored"));
 }
 
 TEST_F(MVCCStoreTest, GcAndScansRejectUnavailableStorage) {
@@ -395,7 +404,7 @@ TEST_F(MVCCStoreTest, GetAtTimestamp_ExactMatch) {
     auto v1 = bytes("version1");
     HLCTimestamp ts1 = store_->put("key", v1);
 
-    auto result = store_->getAtTimestamp("key", ts1);
+    auto result = checkedMvccResult(store_->getAtTimestamp("key", ts1));
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(*result, v1);
 }
@@ -405,7 +414,8 @@ TEST_F(MVCCStoreTest, GetAtTimestamp_BeforeFirstVersion) {
     HLCTimestamp ts = store_->put("key", v);
 
     // Read at timestamp strictly before the first version.
-    auto result = store_->getAtTimestamp("key", justBefore(ts));
+    auto result = checkedMvccResult(
+        store_->getAtTimestamp("key", justBefore(ts)));
     // No version exists at this point.
     EXPECT_FALSE(result.has_value());
 }
@@ -418,12 +428,12 @@ TEST_F(MVCCStoreTest, GetAtTimestamp_ReturnsCorrectVersion) {
     HLCTimestamp ts2 = store_->put("key", v2);
 
     // ts1 read should return v1.
-    auto r1 = store_->getAtTimestamp("key", ts1);
+    auto r1 = checkedMvccResult(store_->getAtTimestamp("key", ts1));
     ASSERT_TRUE(r1.has_value());
     EXPECT_EQ(*r1, v1);
 
     // ts2 read should return v2.
-    auto r2 = store_->getAtTimestamp("key", ts2);
+    auto r2 = checkedMvccResult(store_->getAtTimestamp("key", ts2));
     ASSERT_TRUE(r2.has_value());
     EXPECT_EQ(*r2, v2);
 }
@@ -439,7 +449,8 @@ TEST_F(MVCCStoreTest, GetAtTimestamp_BetweenVersions) {
     ASSERT_GT(ts2, ts1);
     HLCTimestamp between{ts1.value + 1};
     if (between < ts2) {
-        auto r = store_->getAtTimestamp("key", between);
+        auto r = checkedMvccResult(
+            store_->getAtTimestamp("key", between));
         ASSERT_TRUE(r.has_value());
         EXPECT_EQ(*r, v1);
     }
@@ -450,7 +461,7 @@ TEST_F(MVCCStoreTest, PutWithTimestamp_ExplicitTs) {
     auto v = bytes("explicit");
     store_->putWithTimestamp("key", v, ts);
 
-    auto r = store_->getAtTimestamp("key", ts);
+    auto r = checkedMvccResult(store_->getAtTimestamp("key", ts));
     ASSERT_TRUE(r.has_value());
     EXPECT_EQ(*r, v);
 }
@@ -524,7 +535,7 @@ TEST_F(MVCCStoreTest, GC_RemovesOldVersions) {
     EXPECT_EQ(deleted, 2u);
 
     // The latest version should still be accessible.
-    auto latest = store_->getLatest("key");
+    auto latest = checkedMvccResult(store_->getLatest("key"));
     ASSERT_TRUE(latest.has_value());
     EXPECT_EQ(*latest, v3);
 }
@@ -574,8 +585,8 @@ TEST_F(MVCCStoreTest, GcAll_AcrossMultipleKeys) {
     EXPECT_GE(deleted, 2u); // at least one old version per key
 
     // Latest versions must still be readable.
-    auto ra = store_->getLatest("a");
-    auto rb = store_->getLatest("b");
+    auto ra = checkedMvccResult(store_->getLatest("a"));
+    auto rb = checkedMvccResult(store_->getLatest("b"));
     ASSERT_TRUE(ra.has_value());
     ASSERT_TRUE(rb.has_value());
     EXPECT_EQ(*ra, bytes("new_a"));
@@ -611,8 +622,10 @@ TEST_F(MVCCStoreTest, IsolatedKeys) {
     HLCTimestamp ts_a = store_->put("keyA", va);
     HLCTimestamp ts_b = store_->put("keyB", vb);
 
-    auto ra = store_->getAtTimestamp("keyA", ts_a);
-    auto rb = store_->getAtTimestamp("keyB", ts_b);
+    auto ra = checkedMvccResult(
+        store_->getAtTimestamp("keyA", ts_a));
+    auto rb = checkedMvccResult(
+        store_->getAtTimestamp("keyB", ts_b));
 
     ASSERT_TRUE(ra.has_value());
     ASSERT_TRUE(rb.has_value());
@@ -622,7 +635,8 @@ TEST_F(MVCCStoreTest, IsolatedKeys) {
     // keyA should have no version at ts_b if ts_b > ts_a.
     if (ts_b > ts_a) {
         // keyA at ts_b should still return va (latest before ts_b).
-        auto ra2 = store_->getAtTimestamp("keyA", ts_b);
+        auto ra2 = checkedMvccResult(
+            store_->getAtTimestamp("keyA", ts_b));
         ASSERT_TRUE(ra2.has_value());
         EXPECT_EQ(*ra2, va);
     }

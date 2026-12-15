@@ -230,11 +230,14 @@ std::optional<BranchManager::Branch> BranchManager::getBranch(const std::string&
     std::lock_guard<std::mutex> lock(mutex_);
     
     auto data = db_.get(makeKey(branch_name));
-    if (!data.has_value()) {
+    if (!data) {
+        throw std::runtime_error(data.error().message());
+    }
+    if (!data.value()) {
         return std::nullopt;
     }
     
-    return deserialize(data.value());
+    return deserialize(data.value().value());
 }
 
 // List branches
@@ -616,7 +619,10 @@ MergeEngine::MergeResult BranchManager::resolveAndMergeBranches(
 // Check branch exists
 bool BranchManager::branchExists(const std::string& branch_name) const {
     auto data = db_.get(makeKey(branch_name));
-    return data.has_value();
+    if (!data) {
+        throw std::runtime_error(data.error().message());
+    }
+    return data.value().has_value();
 }
 
 // Get stats
@@ -775,8 +781,12 @@ std::optional<BranchManager::Branch> BranchManager::deserialize(const std::vecto
  */
 void BranchManager::loadActiveBranch() {
     auto data = db_.get(ACTIVE_BRANCH_KEY);
-    if (data.has_value()) {
-        std::string branch_name(data.value().begin(), data.value().end());
+    if (!data) {
+        throw std::runtime_error(data.error().message());
+    }
+    if (data.value()) {
+        std::string branch_name(
+            data.value()->begin(), data.value()->end());
         active_branch_ = branch_name;
     } else {
         active_branch_ = DEFAULT_BRANCH;
@@ -823,7 +833,11 @@ bool BranchManager::isBranchMerged(
     const std::string& target_branch
 ) const {
     std::string key = std::string(BRANCH_MERGED_PREFIX) + branch_name + ":" + target_branch;
-    return db_.get(key).has_value();
+    auto read = db_.get(key);
+    if (!read) {
+        throw std::runtime_error(read.error().message());
+    }
+    return read.value().has_value();
 }
 
 // Persist merge status

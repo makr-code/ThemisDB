@@ -37,6 +37,7 @@
 #include <vector>
 
 #include "wave4_fixtures.h"
+#include "../benchmark_read_utils.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
 #include "index/vector_index.h"
@@ -72,7 +73,11 @@ BENCHMARK_DEFINE_F(StorageBenchFixture, W4D_01_StorageThroughputSummary)(
 
     WarmupProtocol::run(kDefaultWarmupIterations, [&] {
         db_->put(rng_.genKey(16), rng_.genKey(64));
-        benchmark::DoNotOptimize(db_->get("diag_0"));
+        const auto value =
+            themis::bench::readRequired(*db_, "diag_0", state);
+        if (value) {
+            benchmark::DoNotOptimize(value.value());
+        }
     });
 
     VarianceTracker write_vt, read_vt;
@@ -94,7 +99,12 @@ BENCHMARK_DEFINE_F(StorageBenchFixture, W4D_01_StorageThroughputSummary)(
         }
         {
             auto t0 = std::chrono::steady_clock::now();
-            benchmark::DoNotOptimize(db_->get(rk));
+            const auto value =
+                themis::bench::readRequired(*db_, rk, state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
             read_vt.record(std::chrono::steady_clock::now() - t0);
             ++total_read;
         }
@@ -265,7 +275,8 @@ static void BM_W4D_03_PipelineHealthCheck(benchmark::State& state) {
 
         // Storage check.
         {
-            auto v = db->get("health_key");
+            const auto v = themis::bench::readRequired(
+                *db, "health_key", state);
             if (v && !v->empty()) {
               iter_mask |= 0x01u;
             }

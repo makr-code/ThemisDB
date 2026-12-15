@@ -23,6 +23,7 @@
 #include "storage/history_manager.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "transaction/transaction_manager.h"
 #include "transaction/snapshot_manager.h"
 #include "cdc/changefeed.h"
@@ -83,7 +84,7 @@ protected:
         gph_idx_.reset();
         sec_idx_.reset();
         history_.reset();
-        db_->close();
+        EXPECT_TRUE(db_->close());
         db_.reset();
         if (std::filesystem::exists(db_path_)) {
             std::filesystem::remove_all(db_path_);
@@ -103,10 +104,15 @@ protected:
         EXPECT_TRUE(txn->putEntity(table, e).ok);
         EXPECT_TRUE(tx_mgr_->commitTransaction(txn_id).ok);
 
-        const std::string live_key = "entity:" + table + ":" + pk;
+        const std::string live_key =
+            KeySchema::makeRelationalKey(table, pk);
         auto versions = history_->listVersions(live_key);
-        EXPECT_FALSE(versions.empty());
-        return versions.back().timestamp;
+        EXPECT_TRUE(versions);
+        if (!versions) {
+            return {};
+        }
+        EXPECT_FALSE(versions.value().empty());
+        return versions.value().back().timestamp;
     }
 
     std::string db_path_;
@@ -129,11 +135,12 @@ TEST_F(TimeTravelQueryTest, ReadEntityAtTimestamp_ReturnsCurrentVersion) {
     HLCTimestamp ts = writeEntity("products", "p1", "price", 100);
 
     auto result = tx_mgr_->readEntityAtTimestamp("products", "p1", ts);
-    ASSERT_TRUE(result.has_value());
-    EXPECT_EQ(result->op, "put");
-    EXPECT_EQ(result->base_key, "entity:products:p1");
-    EXPECT_FALSE(result->value.empty());
-    EXPECT_EQ(result->timestamp, ts);
+    ASSERT_TRUE(result);
+    ASSERT_TRUE(result.value());
+    EXPECT_EQ(result.value()->op, "put");
+    EXPECT_EQ(result.value()->base_key, "rel:products:p1");
+    EXPECT_FALSE(result.value()->value.empty());
+    EXPECT_EQ(result.value()->timestamp, ts);
 }
 
 TEST_F(TimeTravelQueryTest, ReadEntityAtTimestamp_ReturnsEarlierVersion) {
@@ -144,15 +151,17 @@ TEST_F(TimeTravelQueryTest, ReadEntityAtTimestamp_ReturnsEarlierVersion) {
 
     // Reading at ts1 should return the first version (price=50).
     auto r1 = tx_mgr_->readEntityAtTimestamp("products", "p2", ts1);
-    ASSERT_TRUE(r1.has_value());
-    EXPECT_EQ(r1->op, "put");
-    EXPECT_EQ(r1->timestamp, ts1);
+    ASSERT_TRUE(r1);
+    ASSERT_TRUE(r1.value());
+    EXPECT_EQ(r1.value()->op, "put");
+    EXPECT_EQ(r1.value()->timestamp, ts1);
 
     // Reading at ts2 should return the second version (price=75).
     auto r2 = tx_mgr_->readEntityAtTimestamp("products", "p2", ts2);
-    ASSERT_TRUE(r2.has_value());
-    EXPECT_EQ(r2->op, "put");
-    EXPECT_EQ(r2->timestamp, ts2);
+    ASSERT_TRUE(r2);
+    ASSERT_TRUE(r2.value());
+    EXPECT_EQ(r2.value()->op, "put");
+    EXPECT_EQ(r2.value()->timestamp, ts2);
 }
 
 TEST_F(TimeTravelQueryTest, ReadEntityAtTimestamp_BeforeFirstWrite_ReturnsNullopt) {
@@ -160,13 +169,15 @@ TEST_F(TimeTravelQueryTest, ReadEntityAtTimestamp_BeforeFirstWrite_ReturnsNullop
 
     // A timestamp before any write should return nullopt.
     auto r = tx_mgr_->readEntityAtTimestamp("products", "p3", HLCTimestamp{0});
-    EXPECT_FALSE(r.has_value());
+    ASSERT_TRUE(r);
+    EXPECT_FALSE(r.value());
 }
 
 TEST_F(TimeTravelQueryTest, ReadEntityAtTimestamp_UnknownEntity_ReturnsNullopt) {
     auto r = tx_mgr_->readEntityAtTimestamp("products", "nonexistent",
                                              HLCTimestamp{~0ULL});
-    EXPECT_FALSE(r.has_value());
+    ASSERT_TRUE(r);
+    EXPECT_FALSE(r.value());
 }
 
 TEST_F(TimeTravelQueryTest, ReadEntityAtTimestamp_NoHistoryManager_ReturnsNullopt) {
@@ -174,7 +185,8 @@ TEST_F(TimeTravelQueryTest, ReadEntityAtTimestamp_NoHistoryManager_ReturnsNullop
     tx_mgr_->setHistoryManager(nullptr);
     auto r = tx_mgr_->readEntityAtTimestamp("products", "p99",
                                              HLCTimestamp{~0ULL});
-    EXPECT_FALSE(r.has_value());
+    ASSERT_TRUE(r);
+    EXPECT_FALSE(r.value());
     // Re-enable for other tests that may share the fixture.
     tx_mgr_->setHistoryManager(history_.get());
 }
@@ -190,14 +202,16 @@ TEST_F(TimeTravelQueryTest, ReadEntityAtUnixMs_ReturnsVersion) {
 
     // Querying at or after that wall-clock time should find the record.
     auto r = tx_mgr_->readEntityAtUnixMs("orders", "o1", write_unix_ms);
-    ASSERT_TRUE(r.has_value());
-    EXPECT_EQ(r->op, "put");
+    ASSERT_TRUE(r);
+    ASSERT_TRUE(r.value());
+    EXPECT_EQ(r.value()->op, "put");
 }
 
 TEST_F(TimeTravelQueryTest, ReadEntityAtUnixMs_NegativeTimestamp_ReturnsNullopt) {
     writeEntity("orders", "o2", "qty", 5);
     auto r = tx_mgr_->readEntityAtUnixMs("orders", "o2", -1);
-    EXPECT_FALSE(r.has_value());
+    ASSERT_TRUE(r);
+    EXPECT_FALSE(r.value());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -219,23 +233,27 @@ TEST_F(TimeTravelQueryTest, ReadEntityAtSnapshot_ReturnsVersionAtTag) {
 
     // Time-travel to the snapshot: should see rev=1 (first version).
     auto r = tx_mgr_->readEntityAtSnapshot("catalog", "c1", "v1-tag");
-    ASSERT_TRUE(r.has_value());
-    EXPECT_EQ(r->op, "put");
+    ASSERT_TRUE(r);
+    ASSERT_TRUE(r.value());
+    EXPECT_EQ(r.value()->op, "put");
     // The record must be the first version (timestamp <= tag timestamp).
     int64_t tag_unix_ms = snap->timestamp_ms;
-    EXPECT_LE(static_cast<int64_t>(r->timestamp.physical()), tag_unix_ms);
+    EXPECT_LE(static_cast<int64_t>(r.value()->timestamp.physical()),
+              tag_unix_ms);
 }
 
 TEST_F(TimeTravelQueryTest, ReadEntityAtSnapshot_UnknownTag_ReturnsNullopt) {
     writeEntity("catalog", "c2", "rev", 1);
     auto r = tx_mgr_->readEntityAtSnapshot("catalog", "c2", "no-such-tag");
-    EXPECT_FALSE(r.has_value());
+    ASSERT_TRUE(r);
+    EXPECT_FALSE(r.value());
 }
 
 TEST_F(TimeTravelQueryTest, ReadEntityAtSnapshot_NoSnapshotManager_ReturnsNullopt) {
     tx_mgr_->setSnapshotManager(nullptr);
     auto r = tx_mgr_->readEntityAtSnapshot("catalog", "c3", "any-tag");
-    EXPECT_FALSE(r.has_value());
+    ASSERT_TRUE(r);
+    EXPECT_FALSE(r.value());
     tx_mgr_->setSnapshotManager(snapshot_mgr_.get());
 }
 
@@ -249,16 +267,19 @@ TEST_F(TimeTravelQueryTest, ListEntityVersions_MultipleWrites) {
     writeEntity("sessions", "s1", "count", 3);
 
     auto versions = tx_mgr_->listEntityVersions("sessions", "s1");
-    ASSERT_EQ(versions.size(), 3u);
+    ASSERT_TRUE(versions);
+    ASSERT_EQ(versions.value().size(), 3u);
 
     // Must be strictly ascending.
-    EXPECT_LT(versions[0].timestamp, versions[1].timestamp);
-    EXPECT_LT(versions[1].timestamp, versions[2].timestamp);
+    EXPECT_LT(versions.value()[0].timestamp,
+              versions.value()[1].timestamp);
+    EXPECT_LT(versions.value()[1].timestamp,
+              versions.value()[2].timestamp);
 
     // All should be "put".
-    for (const auto& v : versions) {
+    for (const auto& v : versions.value()) {
         EXPECT_EQ(v.op, "put");
-        EXPECT_EQ(v.base_key, "entity:sessions:s1");
+        EXPECT_EQ(v.base_key, "rel:sessions:s1");
         EXPECT_FALSE(v.value.empty());
     }
 }
@@ -273,20 +294,23 @@ TEST_F(TimeTravelQueryTest, ListEntityVersions_IncludesTombstone) {
     ASSERT_TRUE(tx_mgr_->commitTransaction(txn_id).ok);
 
     auto versions = tx_mgr_->listEntityVersions("sessions", "s2");
-    ASSERT_GE(versions.size(), 2u);
-    EXPECT_EQ(versions[0].op, "put");
-    EXPECT_EQ(versions.back().op, "del");
+    ASSERT_TRUE(versions);
+    ASSERT_GE(versions.value().size(), 2u);
+    EXPECT_EQ(versions.value()[0].op, "put");
+    EXPECT_EQ(versions.value().back().op, "del");
 }
 
 TEST_F(TimeTravelQueryTest, ListEntityVersions_EmptyForUnknownEntity) {
     auto versions = tx_mgr_->listEntityVersions("sessions", "nonexistent");
-    EXPECT_TRUE(versions.empty());
+    ASSERT_TRUE(versions);
+    EXPECT_TRUE(versions.value().empty());
 }
 
 TEST_F(TimeTravelQueryTest, ListEntityVersions_NoHistoryManager_ReturnsEmpty) {
     tx_mgr_->setHistoryManager(nullptr);
     auto versions = tx_mgr_->listEntityVersions("sessions", "s99");
-    EXPECT_TRUE(versions.empty());
+    ASSERT_TRUE(versions);
+    EXPECT_TRUE(versions.value().empty());
     tx_mgr_->setHistoryManager(history_.get());
 }
 
@@ -297,7 +321,8 @@ TEST_F(TimeTravelQueryTest, ListEntityVersions_NoHistoryManager_ReturnsEmpty) {
 TEST_F(TimeTravelQueryTest, TimeTravelRecord_TxnIdIsPopulated) {
     HLCTimestamp ts = writeEntity("audit", "a1", "action", 42);
     auto r = tx_mgr_->readEntityAtTimestamp("audit", "a1", ts);
-    ASSERT_TRUE(r.has_value());
+    ASSERT_TRUE(r);
+    ASSERT_TRUE(r.value());
     // txn_id must be non-zero: it is the ID assigned by beginTransaction().
-    EXPECT_GT(r->txn_id, 0u);
+    EXPECT_GT(r.value()->txn_id, 0u);
 }

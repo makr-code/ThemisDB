@@ -189,11 +189,17 @@ void LEKManager::ensureLEKExists(const std::string& date_str) {
     // Check if encrypted LEK exists in DB
     auto db_key_str = dbKey(date_str);
     auto encrypted_lek_opt = db_->get(db_key_str);
+    if (!encrypted_lek_opt) {
+        throw std::runtime_error(
+            "Failed to read encrypted LEK: " +
+            encrypted_lek_opt.error().message());
+    }
     
-    if (encrypted_lek_opt) {
+    if (encrypted_lek_opt.value()) {
         // Decrypt and load into KeyProvider
         try {
-            auto encrypted_lek_json = nlohmann::json::parse(*encrypted_lek_opt);
+            auto encrypted_lek_json =
+                nlohmann::json::parse(*encrypted_lek_opt.value());
             auto blob = themis::EncryptedBlob::fromJson(encrypted_lek_json);
             
             FieldEncryption enc(key_provider_);
@@ -420,10 +426,15 @@ bool LEKManager::migrateKey(const std::string& old_date, const std::string& new_
         // Copy the encrypted blob
         auto old_db_key = dbKey(old_date);
         auto new_db_key = dbKey(new_date);
-        std::string blob = {};
-        if (!db_->get(old_db_key, blob)) {
+        const auto read = db_->getString(old_db_key);
+        if (!read) {
+            throw std::runtime_error(
+                "LEK migration read failed: " + read.error().message());
+        }
+        if (!read.value()) {
           return false;
         }
+        const auto& blob = read.value().value();
         if (!db_->put(new_db_key, blob)) {
           return false;
         }

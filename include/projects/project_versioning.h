@@ -139,7 +139,7 @@ private:
     Sha256Digest computeChecksum(const std::string& data) const;
 
     /// Collect all doc keys for a project from storage
-    std::vector<std::string> collectProjectDocKeys(
+    Result<std::vector<std::string>> collectProjectDocKeys(
         const std::string& project_id) const;
 };
 

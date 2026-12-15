@@ -899,15 +899,17 @@ void PromptVersionControl::loadFromDB() {
     }
     
     size_t loaded_versions = 0;
+    auto loaded_version_map = versions_;
+    auto loaded_branches = branches_;
     // Load versions
-    db_->scanPrefix(KEY_PREFIX_VERSION, [this, &loaded_versions](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_->scanPrefix(KEY_PREFIX_VERSION, [&, this](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             auto j = nlohmann::json::parse(std::string(value));
             auto version = PromptVersion::fromJson(j);
-            versions_[version.version_id] = version;
+            loaded_version_map[version.version_id] = version;
             
             // Update branch tracking
-            branches_[version.prompt_id][version.branch] = version.version_id;
+            loaded_branches[version.prompt_id][version.branch] = version.version_id;
             
             loaded_versions++;
         } catch (const std::exception& e) {
@@ -915,6 +917,12 @@ void PromptVersionControl::loadFromDB() {
         }
         return true;
     });
+    if (!scan) {
+        THEMIS_WARN("Failed to scan prompt versions from DB: {}", scan.error().message());
+        return;
+    }
+    versions_.swap(loaded_version_map);
+    branches_.swap(loaded_branches);
     
     THEMIS_INFO("Loaded {} versions from DB", loaded_versions);
 }

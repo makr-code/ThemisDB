@@ -112,8 +112,10 @@ TEST_F(SagaOperationTest, PutEntityWithCompensation_InsertPath_DeletesKeyOnCompe
     // Compensate should delete the key
     saga.compensate();
 
-    std::string out;
-    EXPECT_FALSE(db_->get(key, out)) << "Key should have been deleted by compensation";
+    auto read = db_->get(key);
+    ASSERT_TRUE(read.has_value()) << read.error().message();
+    EXPECT_FALSE(read.value().has_value())
+        << "Key should have been deleted by compensation";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -139,8 +141,11 @@ TEST_F(SagaOperationTest, PutEntityWithCompensation_UpdatePath_RestoresOldValueO
     saga.compensate();
 
     auto result = db_->get(key);
-    ASSERT_TRUE(result.has_value()) << "Key should still exist after compensation";
-    EXPECT_EQ(*result, old_value) << "Old value should have been restored by compensation";
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_TRUE(result.value().has_value())
+        << "Key should still exist after compensation";
+    EXPECT_EQ(result.value().value(), old_value)
+        << "Old value should have been restored by compensation";
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -164,8 +169,10 @@ TEST_F(SagaOperationTest, DeleteEntityWithCompensation_RestoresDeletedKeyOnCompe
     saga.compensate();
 
     auto result = db_->get(key);
-    EXPECT_TRUE(result.has_value()) << "Key should have been restored by compensation";
-    EXPECT_EQ(*result, value);
+    ASSERT_TRUE(result.has_value()) << result.error().message();
+    ASSERT_TRUE(result.value().has_value())
+        << "Key should have been restored by compensation";
+    EXPECT_EQ(result.value().value(), value);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
