@@ -264,7 +264,19 @@ jobs:
             - Run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
             - Commit: `${{ github.sha }}`
           labels-to-add: 'quality/doxygen-failed,status/needs-attention'
-          status-group: 'quality/doxygen-failed,quality/doxygen-warning,status/needs-attention,status/resolved'
+          source-workflow: ${{ github.workflow }}
+          source-run-id: ${{ github.run_id }}
+          source-sha: ${{ github.sha }}
+
+      - name: Normalize Doxygen FAIL tracker labels
+        if: always() && !cancelled() && github.event_name == 'pull_request' && steps.gate_result.outputs.verdict == 'FAIL'
+        uses: ./.github/actions/status-flags-and-issues
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          operation: replace_status_group
+          issue-marker: '<!-- doxygen-gate:pr:${{ github.event.pull_request.number }} -->'
+          labels-to-add: 'quality/doxygen-failed,status/needs-attention'
+          status-group: 'quality/doxygen-failed,quality/doxygen-warning,status/needs-attention,status/needs-approval,status/resolved'
           source-workflow: ${{ github.workflow }}
           source-run-id: ${{ github.run_id }}
           source-sha: ${{ github.sha }}
@@ -293,7 +305,19 @@ jobs:
             - Run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
             - Commit: `${{ github.sha }}`
           labels-to-add: 'quality/doxygen-warning,status/needs-attention'
-          status-group: 'quality/doxygen-failed,quality/doxygen-warning,status/needs-attention,status/resolved'
+          source-workflow: ${{ github.workflow }}
+          source-run-id: ${{ github.run_id }}
+          source-sha: ${{ github.sha }}
+
+      - name: Normalize Doxygen WARN tracker labels
+        if: always() && !cancelled() && github.event_name == 'pull_request' && steps.gate_result.outputs.verdict == 'WARN'
+        uses: ./.github/actions/status-flags-and-issues
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          operation: replace_status_group
+          issue-marker: '<!-- doxygen-gate:pr:${{ github.event.pull_request.number }} -->'
+          labels-to-add: 'quality/doxygen-warning,status/needs-attention'
+          status-group: 'quality/doxygen-failed,quality/doxygen-warning,status/needs-attention,status/needs-approval,status/resolved'
           source-workflow: ${{ github.workflow }}
           source-run-id: ${{ github.run_id }}
           source-sha: ${{ github.sha }}
@@ -316,7 +340,20 @@ jobs:
             - Run: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
             - Commit: `${{ github.sha }}`
           labels-to-add: 'status/resolved'
-          status-group: 'quality/doxygen-failed,quality/doxygen-warning,status/needs-attention,status/resolved'
+          allow-missing: 'true'
+          source-workflow: ${{ github.workflow }}
+          source-run-id: ${{ github.run_id }}
+          source-sha: ${{ github.sha }}
+
+      - name: Normalize Doxygen PASS tracker labels
+        if: always() && !cancelled() && github.event_name == 'pull_request' && steps.gate_result.outputs.verdict == 'PASS'
+        uses: ./.github/actions/status-flags-and-issues
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          operation: replace_status_group
+          issue-marker: '<!-- doxygen-gate:pr:${{ github.event.pull_request.number }} -->'
+          labels-to-add: 'status/resolved'
+          status-group: 'quality/doxygen-failed,quality/doxygen-warning,status/needs-attention,status/needs-approval,status/resolved'
           allow-missing: 'true'
           source-workflow: ${{ github.workflow }}
           source-run-id: ${{ github.run_id }}
