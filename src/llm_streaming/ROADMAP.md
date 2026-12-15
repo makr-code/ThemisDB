@@ -127,13 +127,15 @@ No runtime source belongs in this documentation-only directory.
 **Current source-backed state:** `EmbeddedLLM::generateStreaming` throws on a
 provider-declared failure and avoids re-emitting returned text after callback
 deltas. The GET, AQL-explain, and OpenAI server paths inspect failure or catch
-provider errors, reject limit overflow, discard buffered partial output, and
-return HTTP 502 without success framing. OpenAI admission rejection remains
-HTTP 429. This closes the original false-success source finding, but not route
-publication or authenticated consumer-delivery evidence.
+provider errors, reject limit overflow, and discard buffered partial output
+without success framing. GET and AQL use HTTP 502 for provider/exception/limit
+failures. OpenAI uses HTTP 502 for provider failure or overflow, HTTP 429 for
+admission rejection, and HTTP 500 for an unclassified provider/handler
+exception. This closes the original false-success source finding, but not
+route publication or authenticated consumer-delivery evidence.
 
 **Exact affected files / evidence:**
-[`src/server/llm_api_handler.cpp:921–963,2443–2489`](../server/llm_api_handler.cpp#L2443-L2489),
+[`src/server/llm_api_handler.cpp:858–1020,2495–2607`](../server/llm_api_handler.cpp#L2495-L2607),
 [`src/llm/embedded_llm.cpp:301–324,360–438`](../llm/embedded_llm.cpp#L301-L438),
 [`include/llm/embedded_llm.h`](../../include/llm/embedded_llm.h),
 [`src/llm/embedded_llm_stub.cpp:266–277`](../llm/embedded_llm_stub.cpp#L266-L277),
