@@ -1,3 +1,22 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-10-30"
+Last Updated: "2026-12-15"
+Status: "archived"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
+> **Archived:** This design snapshot overstates active work stealing, force
+> shutdown, and thread-pool configuration. Use
+> [the source-aligned execution architecture](../../../src/execution/ARCHITECTURE.md)
+> for the current implementation.
+
 # Resource Pooling Architecture — P3-03
 
 **Version:** 1.0.0  
