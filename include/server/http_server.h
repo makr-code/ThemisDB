@@ -62,6 +62,12 @@
 #include "server/graph_api_handler.h"
 #include "server/index_api_handler.h"
 #include "server/entity_api_handler.h"
+#include "server/excerpt_disclosure_api_handler.h"
+#include "server/excerpt_disclosure_materializer.h"
+#include "server/excerpt_binding_store.h"
+#include "server/excerpt_rights_store.h"
+#include "server/excerpt_draft_store.h"
+#include "server/excerpt_publication_api_handler.h"
 #include "server/bpmn_api_handler.h"
 #include "server/content_api_handler.h"
 #include "server/changefeed_api_handler.h"
@@ -563,6 +569,38 @@ public:
      */
     void setTensorIndexManager(
         std::shared_ptr<themis::tensor::TensorIndexManager> manager);
+
+    /**
+     * @brief Attach the trusted Excerpt disclosure revalidator.
+     * @param revalidator Authoritative source/binding/revocation provider.
+     *        Null restores fail-closed 503 behavior.
+     * @note Call before starting the HTTP server. This is a host-owned
+     *       dependency; HttpServer never creates or infers one.
+     */
+    void setExcerptDisclosureRevalidator(
+        themis::excerpt::IDisclosureRevalidator* revalidator);
+
+    /**
+     * @brief Attach the trusted Excerpt disclosure materializer.
+     * @param materializer Host-owned entity/source content producer.
+     *        Null restores fail-closed 503 behavior.
+     * @note The materializer is invoked only after lease acquisition and final
+     *       revalidation. It must itself fail closed on missing rights or revocation.
+     */
+    void setExcerptDisclosureMaterializer(
+        themis::excerpt::IDisclosureMaterializer* materializer);
+
+    /**
+     * @brief Compose durable Excerpt disclosure from host-authoritative source providers.
+     * @param source_provider Certified provider for immutable source revisions and
+     *        rights references.
+     * @param rights_max_age_ms Maximum accepted age of source-rights snapshots.
+     * @note Call before start(). No provider is inferred or auto-enabled. Missing
+     *       dependencies or provider registration leave routes fail-closed.
+     */
+    void configureExcerptDisclosure(
+        std::shared_ptr<themis::excerpt::SourceProvider> source_provider,
+        std::uint64_t rights_max_age_ms);
 
     /**
      * @brief Return the server-owned cryptographic key provider.
@@ -1944,6 +1982,25 @@ private:
     std::unique_ptr<themis::server::IndexApiHandler> index_api_;
     // Entity API Handler
     std::unique_ptr<themis::server::EntityApiHandler> entity_api_;
+    // Excerpt disclosure API Handler
+    std::unique_ptr<themis::server::ExcerptDisclosureApiHandler>
+        excerpt_disclosure_api_;
+    std::unique_ptr<themis::excerpt::DisclosureLeaseManager>
+        excerpt_disclosure_leases_;
+    themis::excerpt::IDisclosureRevalidator* excerpt_disclosure_revalidator_ = nullptr;
+    themis::excerpt::IDisclosureMaterializer* excerpt_disclosure_materializer_ = nullptr;
+    std::shared_ptr<themis::excerpt::SourceProvider> excerpt_source_provider_;
+    std::shared_ptr<TenantEntityOperationService> excerpt_entity_operations_;
+    std::unique_ptr<ExcerptBindingStore> excerpt_binding_store_;
+    std::unique_ptr<ExcerptRightsStore> excerpt_rights_store_;
+    std::unique_ptr<ExcerptDraftStore> excerpt_draft_store_;
+    std::unique_ptr<SynthesisDraftStore> excerpt_synthesis_store_;
+    std::unique_ptr<ExcerptPublicationStore> excerpt_publication_store_;
+    std::unique_ptr<ExcerptPublicationApiHandler> excerpt_publication_api_;
+    std::unique_ptr<excerpt::SourceBindingDisclosureRevalidator>
+        excerpt_durable_revalidator_;
+    std::unique_ptr<TrustedExcerptEntityRepository> excerpt_entity_repository_;
+    std::unique_ptr<ExcerptDisclosureMaterializer> excerpt_materializer_;
     
     // BPMN API Handler
     std::unique_ptr<themis::server::BpmnApiHandler> bpmn_api_;

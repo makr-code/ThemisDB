@@ -66,6 +66,12 @@ cutover evidence complete.
   implement the complete boundary. Identify each deployed source family and
   verify its provider and revocation semantics before enabling it. (Target:
   source gate)
+- [~] Add the minimal `SourceProvider` SPI and fail-closed
+  `admitEntitySourceBinding` admission primitive. It requires an exact
+  provider-resolved revision, latest active binding history and explicit
+  `Allowed` current-rights state. Revoked/stale bindings and unavailable,
+  denied or contradictory rights fail closed. No concrete provider is admitted
+  by this change.
 - [ ] Implement source-specific `SourceRevision` providers and current-rights
   record lookups for inventoried source families. The selected responsibility
   split keeps source admission and per-operation authorization at the trusted
@@ -109,6 +115,47 @@ cutover evidence complete.
   evidence, and data migration before claiming complete EXC-E03/G2.
   Caller-supplied entity/context DTOs must never be treated as authority.
   (Target: integration gate G2)
+- [~] Implement the revocation-safe disclosure-lease prototype for the four
+  Excerpt HTTP operations. Central revalidation is mandatory before
+  materialization, leases remain held across async work and final response
+  completion, and missing or unavailable revalidators fail closed with 503.
+  Cross-tenant input returns 403, invalid credentials 401, and revoked or
+  expired leases 403/expired-status. POST uses `data:write`; read operations
+  use `data:read`. Malformed JSON/selectors return 400 and binding revisions
+  are strictly parsed as positive unsigned `uint64_t` values. Retained leases
+  are capacity-bounded and expired entries are pruned without weakening
+  revoke/revalidate behavior. No enable switch or legacy fallback is
+  implemented. `HttpServer` exposes explicit host-only revalidator and
+  materializer setters; a missing revalidator or producer remains
+  fail-closed with 503 and never synthesizes a success response.
+  `SourceBindingDisclosureRevalidator` now bridges an injected
+  `SourceProvider` and authoritative `BindingHistoryProvider` without
+  creating a default provider/store. Concrete deployed provider/store
+  implementations remain open.
+  Host-held snapshot adapters now implement the SPI with duplicate/missing
+  rejection and unique composite routing. They do not discover external
+  authority or provide durable deployed storage.
+  `ExcerptBindingStore` now persists append-only binding histories under
+  tenant/read/write authorization and OCC. External source-rights authority
+  and a production rights record store remain open.
+  `ExcerptRightsStore` now persists host-authoritative Allowed, Denied and
+  Unavailable snapshots with tenant fencing and OCC. External discovery and
+  provider certification remain open; revocation is represented by a new
+  durable snapshot.
+  Durable server composition now verifies binding + current rights and then
+  reads the entity through `TrustedExcerptEntityRepository`; draft, synthesis,
+  and external source-provider certification remain open.
+  Durable Excerpt and Synthesis draft stores now enforce tenant scope, OCC and
+  exact reference resolution before disclosure. `ExcerptPublicationStore`
+  requires a distinct approver, exact approve grant, fresh Allowed rights,
+  exact artifact revision, SHA-256 digest and append-only publication revision.
+  No HTTP publication enablement or external provider certification exists.
+  Publication GET/POST HTTP adapters now exist but remain fail-closed until
+  explicit server composition injects the durable store. There is no unsafe
+  enable switch or implicit provider. The real HTTP integration fixture proves
+  configured entity read and reviewed publication GET/POST; without explicit
+  composition the same routes remain 503.
+  (Target: integration gate G2)
 - [~] Rehearse versioned migration, quarantine, reindex and restore from
   identified deployed Wiki formats after consumer and ownership inventory.
   (Target: migration gate G4)
@@ -122,6 +169,11 @@ cutover evidence complete.
     snapshot consistency, inspects RocksDB, maps owners/rights, converts,
     reindexes or restores. Its report is discovery evidence only;
     deployed-format identification and G4 remain open.
+    Reports reconcile one counted scope unit as quarantined until owner,
+    rights, writer/snapshot identity and an authorized conversion result are
+    established. The inventory never emits `converted` or `excluded`
+    dispositions; explicit exclusions require an approved reason outside this
+    read-only tool.
   - The G1 crosswalk also identifies `llm::JsonWikiIndexReader` and
     `WikiRagSource` as a separate C++ retrieval consumer: it reads chunk text
     and source locations from a `chunks` envelope, ignores cached vectors, and

@@ -42,6 +42,13 @@
 #include "server/entity_api_handler.h"
 #include "server/auth_middleware.h"
 #include "server/policy_engine.h"
+#include "server/tenant_entity_operation_service.h"
+#include "server/excerpt_entity_repository.h"
+#include "server/excerpt_binding_store.h"
+#include "server/excerpt_rights_store.h"
+#include "server/excerpt_publication_store.h"
+#include "server/excerpt_draft_store.h"
+#include "excerpt/source_provider.h"
 #include "analytics/model_artifact_store.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/key_schema.h"
@@ -695,6 +702,290 @@ private:
     std::vector<std::unique_ptr<ScopedEnvironmentVariable>> environment_;
 };
 
+class ExcerptDurableApiIntegrationTest : public AuthenticatedApiIntegrationTest {
+protected:
+    void configureServer() override {
+        auto& tenants = themis::TenantManager::instance();
+        themis::TenantConfig tenant;
+        tenant.tenant_id = "tenant-alpha";
+        tenant.display_name = "tenant-alpha";
+        if (!tenants.getTenantSnapshot(tenant.tenant_id).has_value()) {
+            ASSERT_EQ(tenants.createTenant(tenant),
+                      themis::TenantManager::CreateResult::Success);
+            tenant_created_ = true;
+        }
+
+        auto auth = server_->getAuthMiddleware();
+        ASSERT_NE(auth, nullptr);
+        themis::AuthMiddleware::TokenConfig approver;
+        approver.token = "crud-approver-token";
+        approver.user_id = "approver";
+        approver.tenant_id = "tenant-alpha";
+        approver.scopes = {"data:write", "ai.approvals.write"};
+        auth->addToken(approver);
+
+        auto* policy = server_->getPolicyEngine();
+        ASSERT_NE(policy, nullptr);
+        themis::PolicyEngine::Policy grant;
+        grant.id = "excerpt-http-policy";
+        grant.name = grant.id;
+        grant.subjects = {"admin", "approver"};
+        grant.actions = {"read", "write", "approve"};
+        for (const auto& collection : {
+                 std::string("excerpt_656e746974792d31"),
+                 std::string("excerpt_source_bindings"),
+                 std::string("excerpt_source_rights"),
+                 std::string("excerpt_source_revisions"),
+                 std::string("excerpt_drafts"),
+                 std::string("excerpt_synthesis_drafts"),
+                 std::string("excerpt_publications")}) {
+            const auto resource =
+                themis::PolicyEngine::canonicalTenantCollectionResource(
+                    "tenant-alpha", collection);
+            ASSERT_TRUE(resource);
+            grant.resources.push_back(*resource);
+        }
+        policy->addPolicy(grant);
+
+        provider_ =
+            std::make_shared<themis::excerpt::SnapshotSourceProvider>(
+                std::vector<themis::excerpt::SourceRevision>{
+                    {1, "source-1", "revision-1",
+                     std::string(64, 'a'), "origin", 100, "rights-1"},
+                    {1, "source-2", "revision-2",
+                     std::string(64, 'b'), "origin", 100, "rights-2"}},
+                std::vector<themis::excerpt::SourceRightsSnapshot>{});
+        server_->configureExcerptDisclosure(provider_, 60000);
+
+        auto reviewer_auth =
+            auth->authorize("crud-admin-token", "data:write");
+        ASSERT_TRUE(reviewer_auth.authorized);
+        identity_ = {
+            reviewer_auth.user_id, reviewer_auth.tenant_id,
+            reviewer_auth.credential_revision_handle};
+        auto approver_auth =
+            auth->authorize("crud-approver-token", "ai.approvals.write");
+        ASSERT_TRUE(approver_auth.authorized);
+        approver_identity_ = {
+            approver_auth.user_id, approver_auth.tenant_id,
+            approver_auth.credential_revision_handle};
+
+        operations_ =
+            std::make_unique<themis::server::TenantEntityOperationService>(
+                tx_manager_, auth, policy, &tenants);
+        repository_ =
+            std::make_unique<themis::server::TrustedExcerptEntityRepository>(
+                *operations_);
+        bindings_ =
+            std::make_unique<themis::server::ExcerptBindingStore>(*operations_);
+        rights_ =
+            std::make_unique<themis::server::ExcerptRightsStore>(
+                *operations_, *provider_);
+        ASSERT_TRUE(rights_->putRevision(
+            identity_,
+            {1, "source-1", "revision-1",
+             std::string(64, 'a'), "origin", 100, "rights-1"}).ok());
+        ASSERT_TRUE(rights_->putRevision(
+            identity_,
+            {1, "source-2", "revision-2",
+             std::string(64, 'b'), "origin", 100, "rights-2"}).ok());
+
+        themis::excerpt::KnowledgeBaseEntity base;
+        base.schema_version = 1;
+        base.knowledge_entity_id = "entity-1";
+        base.kind = themis::excerpt::KnowledgeEntityKind::Domain;
+        base.tenant_id = "tenant-alpha";
+        base.workspace_id = "workspace";
+        base.owner_ref = "owner";
+        base.policy_ref = "policy";
+        base.revision = 1;
+        base.created_at_ms = 100;
+        base.updated_at_ms = 100;
+        themis::excerpt::DomainEntityProfile profile;
+        profile.schema_version = 1;
+        profile.knowledge_entity_ref = {
+            "tenant-alpha", "entity-1"};
+        profile.profile_revision = 1;
+        profile.domain_ref = "domain";
+        profile.scope = "scope";
+        ASSERT_TRUE(repository_->create(
+            identity_, {std::move(base), std::move(profile)},
+            "http-compose-create").ok());
+
+        themis::excerpt::EntitySourceBinding binding{
+            1, "binding-1", {"tenant-alpha", "entity-1"}, 1,
+            "source-1", "revision-1", "policy-1",
+            themis::excerpt::EntitySourceBindingState::Active, 100};
+        ASSERT_TRUE(bindings_->append(identity_, binding).ok());
+        const auto now = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count());
+        ASSERT_TRUE(rights_->put(
+            identity_,
+            {1, "rights-1",
+             themis::excerpt::SourceRightsDecision::Allowed,
+             now, 0, 0}).ok());
+        ASSERT_TRUE(rights_->put(
+            identity_,
+            {1, "rights-2",
+             themis::excerpt::SourceRightsDecision::Allowed,
+             now, 0, 0}).ok());
+    }
+
+    void TearDown() override {
+        rights_.reset();
+        bindings_.reset();
+        repository_.reset();
+        operations_.reset();
+        AuthenticatedApiIntegrationTest::TearDown();
+        if (tenant_created_) {
+            (void)themis::TenantManager::instance().deleteTenant(
+                "tenant-alpha");
+        }
+    }
+
+protected:
+    std::shared_ptr<themis::excerpt::SourceProvider> provider_;
+    themis::server::TenantEntityOperationService::Identity identity_;
+    themis::server::TenantEntityOperationService::Identity approver_identity_;
+    std::unique_ptr<themis::server::TenantEntityOperationService> operations_;
+    std::unique_ptr<themis::server::TrustedExcerptEntityRepository> repository_;
+    std::unique_ptr<themis::server::ExcerptBindingStore> bindings_;
+    std::unique_ptr<themis::server::ExcerptRightsStore> rights_;
+    bool tenant_created_ = false;
+};
+
+TEST_F(ExcerptDurableApiIntegrationTest, DurableConfiguredDisclosureReadsEntityOverHttp) {
+    const auto entity = get(
+        "/api/v1/excerpts/entities/entity-1"
+        "?binding_id=binding-1"
+        "&source_revision_id=revision-1"
+        "&binding_revision=1",
+        "Bearer crud-admin-token");
+    ASSERT_EQ(entity.result(), http::status::ok) << entity.body();
+    EXPECT_NE(entity.body().find("entity-1"), std::string::npos);
+
+    const auto disclosed = post(
+        "/api/v1/excerpts/disclosures",
+        json{
+            {"knowledge_entity_id", "entity-1"},
+            {"binding_id", "binding-1"},
+            {"source_revision_id", "revision-1"},
+            {"binding_revision", 1}},
+        "Bearer crud-admin-token");
+    ASSERT_EQ(disclosed.result(), http::status::ok) << disclosed.body();
+    EXPECT_NE(disclosed.body().find("entity-1"), std::string::npos);
+}
+
+TEST_F(ExcerptDurableApiIntegrationTest, PublicationHttpRequiresSeparateApproverAndAllowedRights) {
+    themis::server::ExcerptDraftStore drafts(*operations_, *bindings_);
+    const themis::excerpt::ExcerptDraft draft{
+        1, "draft-http", {"tenant-alpha", "entity-1"}, 1, "question",
+        {{themis::excerpt::ExcerptEntryKind::Quotation, "quoted",
+          {"source-1", "revision-1", "wiki", "locator"}}},
+        {}};
+    ASSERT_TRUE(drafts.put(identity_, draft).ok());
+
+    const auto denied = post(
+        "/api/v1/excerpts/publications",
+        json{
+            {"approver_token", "crud-admin-token"},
+            {"entity_id", "entity-1"},
+            {"artifact_id", "draft-http"},
+            {"artifact_revision", 1},
+            {"kind", "excerpt"}},
+        "Bearer crud-admin-token");
+    EXPECT_EQ(denied.result(), http::status::forbidden);
+
+    const auto published = post(
+        "/api/v1/excerpts/publications",
+        json{
+            {"approver_token", "crud-approver-token"},
+            {"entity_id", "entity-1"},
+            {"artifact_id", "draft-http"},
+            {"artifact_revision", 1},
+            {"kind", "excerpt"}},
+        "Bearer crud-admin-token");
+    ASSERT_EQ(published.result(), http::status::created) << published.body();
+
+    const auto latest = get(
+        "/api/v1/excerpts/publications/excerpt/draft-http"
+        "?knowledge_entity_id=entity-1",
+        "Bearer crud-admin-token");
+    ASSERT_EQ(latest.result(), http::status::ok) << latest.body();
+    EXPECT_EQ(json::parse(latest.body()).at("publication_revision"), 1);
+
+    const auto caller_rights = post(
+        "/api/v1/excerpts/publications",
+        json{
+            {"approver_token", "crud-approver-token"},
+            {"entity_id", "entity-1"},
+            {"artifact_id", "draft-http"},
+            {"artifact_revision", 1},
+            {"rights_record_ref", "unrelated-rights"},
+            {"kind", "excerpt"}},
+        "Bearer crud-admin-token");
+    EXPECT_EQ(caller_rights.result(), http::status::bad_request);
+
+    const auto wrong_type = post(
+        "/api/v1/excerpts/publications",
+        json{
+            {"approver_token", 42},
+            {"entity_id", "entity-1"},
+            {"artifact_id", "draft-http"},
+            {"artifact_revision", "1"},
+            {"kind", "excerpt"}},
+        "Bearer crud-admin-token");
+    EXPECT_EQ(wrong_type.result(), http::status::bad_request);
+}
+
+TEST_F(ExcerptDurableApiIntegrationTest,
+       SynthesisDisclosureRevalidatesCounterevidenceBindingOverHttp) {
+    themis::server::ExcerptDraftStore drafts(*operations_, *bindings_);
+    themis::server::SynthesisDraftStore syntheses(*operations_, drafts);
+    const themis::excerpt::ExcerptDraft support{
+        1, "support-http", {"tenant-alpha", "entity-1"}, 1, "support",
+        {{themis::excerpt::ExcerptEntryKind::Quotation, "supporting",
+          {"source-1", "revision-1", "wiki", "support-locator"}}},
+        {}};
+    ASSERT_TRUE(drafts.put(identity_, support).ok());
+
+    themis::excerpt::EntitySourceBinding counter_binding{
+        1, "binding-counter-http", {"tenant-alpha", "entity-1"}, 1,
+        "source-2", "revision-2", "policy-1",
+        themis::excerpt::EntitySourceBindingState::Active, 100};
+    ASSERT_TRUE(bindings_->append(identity_, counter_binding).ok());
+    const themis::excerpt::ExcerptDraft counter{
+        1, "counter-http", {"tenant-alpha", "entity-1"}, 1, "counter",
+        {{themis::excerpt::ExcerptEntryKind::Quotation, "countering",
+          {"source-2", "revision-2", "wiki", "counter-locator"}}},
+        {}};
+    ASSERT_TRUE(drafts.put(identity_, counter).ok());
+    const themis::excerpt::SynthesisDraft synthesis{
+        1, "synthesis-http", {"tenant-alpha", "entity-1"}, 1,
+        {themis::excerpt::SynthesisClaim{
+            "synthesized", {{"support-http", 1}},
+            {{"counter-http", 1}}}},
+        {}};
+    ASSERT_TRUE(syntheses.put(identity_, synthesis).ok());
+
+    counter_binding.binding_revision = 2;
+    counter_binding.state =
+        themis::excerpt::EntitySourceBindingState::Revoked;
+    counter_binding.created_at_ms = 101;
+    ASSERT_TRUE(bindings_->append(identity_, counter_binding).ok());
+
+    const auto denied = get(
+        "/api/v1/excerpts/synthesis/synthesis-http"
+        "?knowledge_entity_id=entity-1"
+        "&binding_id=binding-1"
+        "&source_revision_id=revision-1"
+        "&binding_revision=1",
+        "Bearer crud-admin-token");
+    EXPECT_EQ(denied.result(), http::status::service_unavailable);
+    EXPECT_EQ(denied.body().find("countering"), std::string::npos);
+}
+
 class AuthenticatedTensorIndexApiIntegrationTest
     : public AuthenticatedApiIntegrationTest {
 protected:
@@ -1038,6 +1329,33 @@ TEST_F(ApiIntegrationTest, EntityHttpWritersAdvanceSharedOccVersion) {
         "/entities", json{{"key", key}, {"blob", R"({"value":"recreated"})"}});
     ASSERT_EQ(recreated.result(), http::status::created) << recreated.body();
     EXPECT_EQ(read_version("http_occ"), std::optional<uint64_t>{4});
+}
+
+TEST_F(AuthenticatedApiIntegrationTest, ExcerptDisclosureRoutesFailClosedBeforeMaterialization) {
+    const std::string admin = "Bearer crud-admin-token";
+    const std::string entity_selector =
+        "?binding_id=binding-1&source_revision_id=source-1&binding_revision=7";
+
+    EXPECT_EQ(get("/api/v1/excerpts/entities/entity-1" + entity_selector, admin).result(),
+              http::status::service_unavailable);
+    const std::string draft_selector =
+        entity_selector + "&knowledge_entity_id=entity-1";
+    EXPECT_EQ(get("/api/v1/excerpts/drafts/draft-1" + draft_selector, admin).result(),
+              http::status::service_unavailable);
+    EXPECT_EQ(get("/api/v1/excerpts/synthesis/synthesis-1" + draft_selector, admin).result(),
+              http::status::service_unavailable);
+
+    const auto disclosure = post(
+        "/api/v1/excerpts/disclosures",
+        json{
+            {"knowledge_entity_id", "entity-1"},
+            {"binding_id", "binding-1"},
+            {"source_revision_id", "source-1"},
+            {"binding_revision", 7},
+        },
+        admin);
+    EXPECT_EQ(disclosure.result(), http::status::service_unavailable);
+    EXPECT_EQ(disclosure.body().find("\"lease_id\""), std::string::npos);
 }
 
 TEST_F(ApiIntegrationTest, NdjsonImportReportsRejectedStorageWrite) {
@@ -1793,7 +2111,7 @@ TEST_F(ApiIntegrationTest, EntityBatch_FieldEncryptionFailsClosedAndEncrypts) {
     EXPECT_EQ(json::parse(encrypted.body()).at("succeeded"), 1);
     const auto stored = storage_->get("entity:batch_encrypted:stored");
     ASSERT_TRUE(stored.has_value());
-    const auto entity = themis::BaseEntity::deserialize("stored", *stored);
+    const auto entity = themis::BaseEntity::deserialize("stored", **stored);
     const auto stored_json = entity.toJson();
     EXPECT_EQ(stored_json.find("must-not-persist"), std::string::npos);
     EXPECT_NE(stored_json.find("secret_encrypted"), std::string::npos);
@@ -1883,7 +2201,7 @@ TEST_F(ApiIntegrationTest, EntityPutAndBatchUseEncryptedGeoRepresentation) {
     const auto single_stored = storage_->get("entity:protected_geo:single");
     ASSERT_TRUE(single_stored.has_value());
     const auto single_entity =
-        themis::BaseEntity::deserialize("single", *single_stored);
+        themis::BaseEntity::deserialize("single", **single_stored);
     EXPECT_EQ(single_entity.toJson().find("single-secret"), std::string::npos);
     EXPECT_NE(single_entity.toJson().find("location_encrypted"), std::string::npos);
 
@@ -1909,7 +2227,7 @@ TEST_F(ApiIntegrationTest, EntityPutAndBatchUseEncryptedGeoRepresentation) {
     const auto batch_stored = storage_->get("entity:protected_geo:batch");
     ASSERT_TRUE(batch_stored.has_value());
     const auto batch_entity =
-        themis::BaseEntity::deserialize("batch", *batch_stored);
+        themis::BaseEntity::deserialize("batch", **batch_stored);
     EXPECT_EQ(batch_entity.toJson().find("batch-secret"), std::string::npos);
     EXPECT_NE(batch_entity.toJson().find("location_encrypted"), std::string::npos);
 
@@ -2541,7 +2859,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
               "storage_finalization_confirmed");
     const auto persisted_after_pending =
         storage_->get("entity:users:http-commit-publication-retry");
-    ASSERT_TRUE(persisted_after_pending.has_value());
+    ASSERT_TRUE(persisted_after_pending);
+    ASSERT_TRUE(*persisted_after_pending);
     EXPECT_EQ(tx_manager_->getTransaction(transaction_id), transaction);
     EXPECT_TRUE(transaction->isFinished());
     const auto pending_stats = tx_manager_->getStats();
@@ -2570,9 +2889,11 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     ASSERT_EQ(retried.result(), http::status::ok) << retried.body();
     const auto retried_body = json::parse(retried.body());
     EXPECT_EQ(retried_body.value("status", std::string{}), "committed");
-    EXPECT_EQ(
-        storage_->get("entity:users:http-commit-publication-retry"),
-        persisted_after_pending);
+    const auto persisted_after_retry =
+        storage_->get("entity:users:http-commit-publication-retry");
+    ASSERT_TRUE(persisted_after_retry);
+    ASSERT_TRUE(*persisted_after_retry);
+    EXPECT_EQ(**persisted_after_retry, **persisted_after_pending);
     EXPECT_EQ(tx_manager_->getTransaction(transaction_id), nullptr);
     const auto completed_stats = tx_manager_->getStats();
     EXPECT_EQ(completed_stats.active_count, 0u);

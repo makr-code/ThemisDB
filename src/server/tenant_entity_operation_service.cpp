@@ -2,6 +2,7 @@
 
 #include "storage/base_entity.h"
 #include "security/encryption.h"
+#include "storage/key_schema.h"
 #include "transaction/transaction_manager.h"
 
 #include <algorithm>
@@ -14,15 +15,7 @@ namespace themis::server {
 namespace {
 
 bool validPrimaryKey(std::string_view primary_key) {
-    if (primary_key.empty() || primary_key.size() > 1024) {
-        return false;
-    }
-    for (const unsigned char ch : primary_key) {
-        if (ch < 0x20 || ch == 0x7f || ch == ':') {
-            return false;
-        }
-    }
-    return true;
+    return KeySchema::isValidNamespaceComponent(primary_key);
 }
 
 bool validBoundedMetadataString(
@@ -81,6 +74,319 @@ TenantEntityOperationService::TenantEntityOperationService(
       auth_(std::move(auth)),
       policies_(policies),
       tenants_(tenants) {}
+
+TenantEntityOperationService::Result TenantEntityOperationService::read(
+    const Identity& identity,
+    std::string_view collection,
+    std::string_view primary_key) const {
+    Result authorization_failure;
+    auto authorization = authorize(
+        identity, nullptr, collection, "read", "data:read",
+        authorization_failure);
+    if (!authorization) {
+        return authorization_failure;
+    }
+    if (!validPrimaryKey(primary_key)) {
+        return {Failure::InvalidInput, "Invalid entity primary key", std::nullopt};
+    }
+
+    std::optional<std::uint64_t> transaction_id;
+    try {
+        transaction_id = transactions_->beginTransaction(identity.tenant_id);
+        auto transaction = transactions_->getTransaction(*transaction_id);
+        if (!transaction || transaction->getTenantId() != identity.tenant_id) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::TransactionFailure,
+                    "Tenant transaction could not be opened",
+                    std::nullopt};
+        }
+        const auto value = transaction->readEntityJson(collection, primary_key);
+        auto completed = complete(*transaction_id, *authorization);
+        if (!completed.ok()) {
+            return completed;
+        }
+        if (!value) {
+            return {Failure::TransactionFailure,
+                    "Tenant entity could not be read",
+                    std::nullopt};
+        }
+        if (!*value) {
+            return {Failure::NotFound,
+                    "Tenant entity was not found",
+                    std::nullopt};
+        }
+        completed.entity_json = **value;
+        return completed;
+    } catch (const std::exception&) {
+        if (transaction_id) {
+            transactions_->rollbackTransaction(*transaction_id);
+        }
+        return {Failure::TransactionFailure,
+                "Tenant entity read transaction failed",
+                std::nullopt};
+    }
+}
+
+TenantEntityOperationService::Result TenantEntityOperationService::compareAndPut(
+    const Identity& identity,
+    std::string_view collection,
+    std::string_view primary_key,
+    const std::optional<std::string>& expected_json,
+    std::string_view entity_json) const {
+    Result authorization_failure;
+    auto authorization = authorize(
+        identity, nullptr, collection, "write", "data:write",
+        authorization_failure);
+    if (!authorization) {
+        return authorization_failure;
+    }
+    if (!validPrimaryKey(primary_key)) {
+        return {Failure::InvalidInput, "Invalid entity primary key", std::nullopt};
+    }
+
+    std::optional<std::uint64_t> transaction_id;
+    try {
+        const auto parsed = nlohmann::json::parse(entity_json);
+        if (!parsed.is_object()) {
+            return {Failure::InvalidInput,
+                    "Entity value must be a JSON object",
+                    std::nullopt};
+        }
+        transaction_id = transactions_->beginTransaction(identity.tenant_id);
+        auto transaction = transactions_->getTransaction(*transaction_id);
+        if (!transaction || transaction->getTenantId() != identity.tenant_id) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::TransactionFailure,
+                    "Tenant transaction could not be opened",
+                    std::nullopt};
+        }
+        const auto version =
+            transaction->getEntityVersion(collection, primary_key);
+        if (!version) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::TransactionFailure,
+                    "Tenant entity version could not be read",
+                    std::nullopt};
+        }
+        if (!*version) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::TransactionFailure,
+                    "Tenant entity has no shared version",
+                    std::nullopt};
+        }
+        const auto current =
+            transaction->readEntityJson(collection, primary_key);
+        if (!current) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::TransactionFailure,
+                    "Tenant entity could not be read",
+                    std::nullopt};
+        }
+        if (**version == 0 ? expected_json.has_value()
+                          : !expected_json.has_value() ||
+                                !*current ||
+                                **current != *expected_json) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::AuthorizationDenied,
+                    "Entity compare-and-put precondition failed",
+                    std::nullopt};
+        }
+        auto entity =
+            BaseEntity::fromJson(std::string(primary_key), entity_json);
+        const auto staged =
+            transaction->optimisticPut(collection, entity, **version);
+        if (!staged.ok) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::AuthorizationDenied,
+                    "Entity compare-and-put precondition failed",
+                    std::nullopt};
+        }
+        return complete(*transaction_id, *authorization);
+    } catch (const std::exception&) {
+        if (transaction_id) {
+            transactions_->rollbackTransaction(*transaction_id);
+        }
+        return {Failure::TransactionFailure,
+                "Tenant entity compare-and-put transaction failed",
+                std::nullopt};
+    }
+}
+
+TenantEntityOperationService::Result
+TenantEntityOperationService::compareAndPutApproved(
+    const Identity& reviewer,
+    const Identity& approver,
+    std::string_view collection,
+    std::string_view primary_key,
+    const std::optional<std::string>& expected_json,
+    std::string_view entity_json) const {
+    return compareAndPutApproved(
+        reviewer, approver, collection, primary_key,
+        expected_json, entity_json, {}, {});
+}
+
+TenantEntityOperationService::Result
+TenantEntityOperationService::compareAndPutApproved(
+    const Identity& reviewer,
+    const Identity& approver,
+    std::string_view collection,
+    std::string_view primary_key,
+    const std::optional<std::string>& expected_json,
+    std::string_view entity_json,
+    std::span<const CompareAndPutFence> fences,
+    const ApprovedPublicationValidator& validate_before_finalize) const {
+    Result authorization_failure;
+    auto authorization = authorize(
+        reviewer, &approver, collection, "write", "data:write",
+        authorization_failure);
+    if (!authorization) {
+        return authorization_failure;
+    }
+    std::vector<std::string> fence_collections;
+    for (const auto& fence : fences) {
+        if (std::find(
+                fence_collections.begin(), fence_collections.end(),
+                fence.collection) == fence_collections.end()) {
+            fence_collections.push_back(fence.collection);
+        }
+    }
+    for (const auto& fence_collection : fence_collections) {
+        Result fence_authorization_failure;
+        auto fence_authorization = authorize(
+            reviewer, nullptr, fence_collection, "read", "data:read",
+            fence_authorization_failure);
+        if (!fence_authorization) {
+            return fence_authorization_failure;
+        }
+        for (const auto& grant : fence_authorization->grants) {
+            authorization->grants.push_back(grant);
+        }
+    }
+    if (!validPrimaryKey(primary_key)) {
+        return {Failure::InvalidInput, "Invalid entity primary key", std::nullopt};
+    }
+    std::optional<std::uint64_t> transaction_id;
+    try {
+        const auto parsed = nlohmann::json::parse(entity_json);
+        if (!parsed.is_object()) {
+            return {Failure::InvalidInput,
+                    "Entity value must be a JSON object",
+                    std::nullopt};
+        }
+        transaction_id = transactions_->beginTransaction(reviewer.tenant_id);
+        auto transaction = transactions_->getTransaction(*transaction_id);
+        if (!transaction || transaction->getTenantId() != reviewer.tenant_id) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::TransactionFailure,
+                    "Tenant transaction could not be opened",
+                    std::nullopt};
+        }
+        const auto version =
+            transaction->getEntityVersion(collection, primary_key);
+        if (!version) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::TransactionFailure,
+                    "Tenant entity version could not be read",
+                    std::nullopt};
+        }
+        if (!*version) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::TransactionFailure,
+                    "Tenant entity has no shared version",
+                    std::nullopt};
+        }
+        const auto current =
+            transaction->readEntityJson(collection, primary_key);
+        if (!current) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::TransactionFailure,
+                    "Tenant entity could not be read",
+                    std::nullopt};
+        }
+        if (**version == 0 ? expected_json.has_value()
+                          : !expected_json.has_value() ||
+                                !*current ||
+                                **current != *expected_json) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::AuthorizationDenied,
+                    "Entity compare-and-put precondition failed",
+                    std::nullopt};
+        }
+        auto entity =
+            BaseEntity::fromJson(std::string(primary_key), entity_json);
+        const auto staged =
+            transaction->optimisticPut(collection, entity, **version);
+        if (!staged.ok) {
+            transactions_->rollbackTransaction(*transaction_id);
+            return {Failure::AuthorizationDenied,
+                    "Entity compare-and-put precondition failed",
+                    std::nullopt};
+        }
+        std::vector<std::pair<std::string, std::string>> staged_fences;
+        for (const auto& fence : fences) {
+            if (!validPrimaryKey(fence.primary_key) ||
+                fence.collection.empty() ||
+                fence.expected_json.empty() ||
+                (fence.collection == collection &&
+                 fence.primary_key == primary_key)) {
+                transactions_->rollbackTransaction(*transaction_id);
+                return {Failure::InvalidInput,
+                        "Invalid publication fence",
+                        std::nullopt};
+            }
+            const auto identity = std::make_pair(
+                fence.collection, fence.primary_key);
+            if (std::find(
+                    staged_fences.begin(), staged_fences.end(), identity) !=
+                staged_fences.end()) {
+                transactions_->rollbackTransaction(*transaction_id);
+                return {Failure::InvalidInput,
+                        "Duplicate publication fence",
+                        std::nullopt};
+            }
+            const auto fence_version =
+                transaction->getEntityVersion(
+                    fence.collection, fence.primary_key);
+            const auto fence_json =
+                transaction->readEntityJson(
+                    fence.collection, fence.primary_key);
+            if (!fence_version || !*fence_version ||
+                !fence_json || !*fence_json ||
+                **fence_json != fence.expected_json) {
+                transactions_->rollbackTransaction(*transaction_id);
+                return {Failure::AuthorizationDenied,
+                        "Publication dependency changed",
+                        std::nullopt};
+            }
+            const auto fence_value =
+                BaseEntity::fromJson(fence.primary_key, **fence_json);
+            const auto fence_staged = transaction->optimisticPut(
+                fence.collection, fence_value, **fence_version);
+            if (!fence_staged.ok) {
+                transactions_->rollbackTransaction(*transaction_id);
+                return {Failure::AuthorizationDenied,
+                        "Publication dependency changed",
+                        std::nullopt};
+            }
+            staged_fences.push_back(identity);
+        }
+        if (validate_before_finalize) {
+            const auto validation = validate_before_finalize();
+            if (!validation.ok()) {
+                transactions_->rollbackTransaction(*transaction_id);
+                return validation;
+            }
+        }
+        return complete(*transaction_id, *authorization);
+    } catch (const std::exception&) {
+        if (transaction_id) {
+            transactions_->rollbackTransaction(*transaction_id);
+        }
+        return {Failure::TransactionFailure,
+                "Approved entity transaction failed",
+                std::nullopt};
+    }
+}
 
 std::optional<TenantEntityOperationService::Authorization>
 TenantEntityOperationService::authorize(

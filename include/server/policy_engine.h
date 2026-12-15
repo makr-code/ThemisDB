@@ -217,7 +217,7 @@ public:
 
     /**
      * @brief Encodes the tenant and collection as one unambiguous exact policy resource.
-     * @param[in] tenant_id Non-empty tenant identifier without control bytes.
+     * @param[in] tenant_id Non-empty tenant identifier without control bytes or ':'.
      * @param[in] collection Non-empty collection name without control bytes or ':'.
      * @return Canonical `tenant-collection:v1:<tenant-hex>:<collection-hex>` resource,
      *         or std::nullopt for invalid components.

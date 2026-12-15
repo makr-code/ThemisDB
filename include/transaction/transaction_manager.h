@@ -167,6 +167,23 @@ public:
 
     class Transaction {
     public:
+        /**
+         * @brief Constructs a direct or manager-owned transaction handle.
+         * @param id Transaction identifier.
+         * @param db RocksDB wrapper used for MVCC storage.
+         * @param secIdx Secondary-index manager.
+         * @param graphIdx Graph-index manager.
+         * @param vecIdx Vector-index manager.
+         * @param isolation Transaction isolation level.
+         * @param lock_manager Optional lock manager.
+         * @param tenant_id Optional tenant namespace component; empty selects
+         *        the global namespace. Every non-empty component must satisfy
+         *        the entity key namespace invariant (non-empty, no control
+         *        characters or ':' separators, and at most 1024 bytes).
+         * @throws std::invalid_argument if tenant_id is a reserved or invalid
+         *         namespace component.
+         * @throws std::runtime_error if the MVCC transaction cannot be created.
+         */
         Transaction(TransactionId id,
                     RocksDBWrapper& db,
                     SecondaryIndexManager& secIdx,
@@ -638,11 +655,24 @@ public:
         bool restoreSavepointBookkeeping(SavepointEntry& savepoint);
         /**
          * @brief Stages a versioned entity put and its transaction-owned side effects.
+         * @param table Entity table/collection; must satisfy the entity key
+         *        namespace invariant and must not use a reserved tenant alias.
+         * @param entity Entity whose primary key must satisfy the entity key
+         *        namespace invariant.
+         * @param new_version Monotonic OCC version assigned to the staged put.
+         * @return OK when staged; an error for invalid key components or storage,
+         *         history, index, or CDC write failures.
          */
         Status stageEntityPut(std::string_view table, const BaseEntity& entity,
                               uint64_t new_version);
         /**
          * @brief Stages an entity delete and preserves its version tombstone.
+         * @param table Entity table/collection; must satisfy the entity key
+         *        namespace invariant and must not use a reserved tenant alias.
+         * @param pk Primary key; must satisfy the entity key namespace invariant.
+         * @param new_version Monotonic OCC version assigned to the staged erase.
+         * @return OK when staged; an error for invalid key components or storage,
+         *         history, index, or CDC write failures.
          */
         Status stageEntityErase(std::string_view table, std::string_view pk,
                                 uint64_t new_version);
@@ -762,6 +792,16 @@ public:
     // Session-based transaction management
     TransactionId beginTransaction(IsolationLevel isolation = IsolationLevel::ReadCommitted);
 
+    /**
+     * @brief Begins a tenant-scoped managed transaction.
+     * @param tenant_id Tenant namespace component. Empty selects the global
+     *        namespace; non-empty values must contain no ':' or control
+     *        characters and must be at most 1024 bytes.
+     * @param isolation MVCC isolation level.
+     * @return A valid managed transaction ID, or 0 when tenant_id is invalid.
+     * @throws std::runtime_error if recovery publication fails for a valid
+     *         tenant transaction.
+     */
     TransactionId beginTransaction(std::string_view tenant_id,
                                    IsolationLevel isolation = IsolationLevel::ReadCommitted);
 

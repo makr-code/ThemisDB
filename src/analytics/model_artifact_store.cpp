@@ -1821,7 +1821,8 @@ ModelArtifactStore::TrainingRunCreateStatus ModelArtifactStore::createTrainingRu
               run->dataset_snapshot_sha256 == snapshot.sha256))) {
             if (verified) {
                 const auto snapshot_key = makeTrainingSnapshotKey(identity);
-                auto existing_snapshot = transaction->getChecked(snapshot_key);
+                auto existing_snapshot =
+                    transaction->getChecked(snapshot_key, max_payload_bytes_);
                 if (!existing_snapshot || !*existing_snapshot ||
                     !decodeTrainingSnapshot(
                         snapshot_key, std::move(**existing_snapshot), identity,
@@ -1922,7 +1923,7 @@ ModelArtifactStore::getTrainingSnapshot(
         }
         return {TrainingSnapshotReadStatus::StorageError, std::nullopt};
     }
-    auto bytes = transaction->getChecked(key);
+    auto bytes = transaction->getChecked(key, max_payload_bytes_);
     transaction->rollback();
     if (!bytes) {
         return {TrainingSnapshotReadStatus::StorageError, std::nullopt};
@@ -2070,7 +2071,8 @@ ModelArtifactStore::transitionTrainingRun(
     if (desired_status == themis::training::JobStatus::Running &&
         run->dataset_revision_verified) {
         const auto snapshot_key = makeTrainingSnapshotKey(identity);
-        auto snapshot_bytes = transaction->getChecked(snapshot_key);
+        auto snapshot_bytes =
+            transaction->getChecked(snapshot_key, max_payload_bytes_);
         auto snapshot = snapshot_bytes && *snapshot_bytes
             ? decodeTrainingSnapshot(
                   snapshot_key, std::move(**snapshot_bytes), identity,
@@ -2127,7 +2129,7 @@ ModelArtifactStore::completeTrainingRun(
         }
         return TrainingRunFinalizeStatus::StorageError;
     }
-    auto run_bytes = transaction->getChecked(run_key);
+    auto run_bytes = transaction->getChecked(run_key, max_payload_bytes_);
     if (!run_bytes) {
         transaction->rollback();
         return TrainingRunFinalizeStatus::StorageError;
@@ -2163,7 +2165,8 @@ ModelArtifactStore::completeTrainingRun(
         return TrainingRunFinalizeStatus::Conflict;
     }
 
-    auto existing_bytes = transaction->getChecked(artifact_key);
+    auto existing_bytes =
+        transaction->getChecked(artifact_key, max_payload_bytes_);
     if (!existing_bytes) {
         transaction->rollback();
         return TrainingRunFinalizeStatus::StorageError;
@@ -2244,7 +2247,7 @@ ModelArtifactStore::failTrainingRun(
         }
         return TrainingRunFinalizeStatus::StorageError;
     }
-    auto bytes = transaction->getChecked(key);
+    auto bytes = transaction->getChecked(key, max_payload_bytes_);
     if (!bytes) {
         transaction->rollback();
         return TrainingRunFinalizeStatus::StorageError;

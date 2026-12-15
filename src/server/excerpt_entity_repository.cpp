@@ -4,6 +4,7 @@
 #include "server/excerpt_entity_repository.h"
 
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "transaction/transaction_manager.h"
 
 #include <openssl/evp.h>
@@ -88,11 +89,11 @@ bool validIdempotencyKey(std::string_view key) {
 }
 
 bool validOpaqueId(std::string_view value) {
-    if (value.empty() || value.size() > 256) {
+    if (!KeySchema::isValidNamespaceComponent(value) || value.size() > 256) {
         return false;
     }
     for (const unsigned char ch : value) {
-        if (ch <= 0x20 || ch == 0x7f) {
+        if (ch <= 0x20) {
             return false;
         }
     }

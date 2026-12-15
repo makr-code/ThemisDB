@@ -55,6 +55,34 @@ def _reject_json_constant(value: str) -> None:
     raise ValueError(f"unsupported JSON constant: {value}")
 
 
+def _migration_disposition(
+    counted_unit: str,
+    inventory_complete: bool,
+) -> dict[str, Any]:
+    """Describe the inventory unit without claiming conversion or authorization."""
+    reason_codes = [
+        "conversion_not_performed",
+        "owner_mapping_not_inferred",
+        "snapshot_consistency_not_established",
+        "source_rights_not_verified",
+    ]
+    if not inventory_complete:
+        reason_codes.append("inventory_issues_require_quarantine")
+    return {
+        "counted_unit": counted_unit,
+        "counted_units": 1,
+        "unit_disposition": "quarantined",
+        "counts": {
+            "converted": 0,
+            "quarantined": 1,
+            "excluded": 0,
+            "unclassified": 0,
+        },
+        "reconciliation_complete": False,
+        "reason_codes": reason_codes,
+    }
+
+
 def _is_finite_number(value: Any) -> bool:
     if type(value) is int:
         try:
@@ -412,16 +440,21 @@ def inventory_workspace(workspace_root: Path) -> dict[str, Any]:
             for record in file_records
         ),
     }
+    inventory_complete = not issues
     return {
         "report_schema_version": 1,
         "tool": "excerpt-legacy-workspace-inventory",
         "scope": "filesystem_only",
         "read_only": True,
-        "inventory_complete": not issues,
+        "inventory_complete": inventory_complete,
         "conversion_ready": False,
         "snapshot_consistency": "not_established",
         "owner_mapping": "not_inferred",
         "source_rights": "not_verified",
+        "migration_disposition": _migration_disposition(
+            counted_unit="filesystem_workspace",
+            inventory_complete=inventory_complete,
+        ),
         "rocksdb_inspected": False,
         "state": state_report,
         "counts": counts,
@@ -594,16 +627,21 @@ def inventory_index_artifact(index_path: Path) -> dict[str, Any]:
 
     issues.sort(key=lambda issue: (issue["path"], issue["code"]))
     files = [file_record] if file_record is not None else []
+    inventory_complete = not issues
     return {
         "report_schema_version": 1,
         "tool": "excerpt-legacy-workspace-inventory",
         "scope": "standalone_index_artifact",
         "read_only": True,
-        "inventory_complete": not issues,
+        "inventory_complete": inventory_complete,
         "conversion_ready": False,
         "snapshot_consistency": "not_established",
         "owner_mapping": "not_inferred",
         "source_rights": "not_verified",
+        "migration_disposition": _migration_disposition(
+            counted_unit="standalone_index_artifact",
+            inventory_complete=inventory_complete,
+        ),
         "artifact": artifact_report,
         "counts": {
             "files": len(files),

@@ -17,6 +17,7 @@
 #include "storage/history_manager.h"
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
+#include "storage/detail/entity_table_namespace.h"
 #include "cdc/outbox.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
@@ -27,6 +28,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <stdexcept>
 #include <thread>
 
 namespace themis {
@@ -38,16 +40,23 @@ static std::string versionKey(std::string_view table, std::string_view pk);
 static bool validEntityKeyComponents(std::string_view tenant,
                                      std::string_view table,
                                      std::string_view pk) {
-    if (tenant.find(':') != std::string_view::npos ||
-        table.empty() || table.find(':') != std::string_view::npos ||
-        pk.empty() || pk.find(':') != std::string_view::npos) {
+    if (!tenant.empty() && !KeySchema::isValidNamespaceComponent(tenant)) {
+        return false;
+    }
+    if (!KeySchema::isValidNamespaceComponent(table) ||
+        !KeySchema::isValidNamespaceComponent(pk)) {
         return false;
     }
     if (tenant.empty() &&
-        (table.starts_with("tenant:") || table.starts_with("tenant_"))) {
+        (table.starts_with("tenant:") ||
+         detail::isTenantMappedRelationalTable(table))) {
         return false;
     }
     return true;
+}
+
+static bool validEntityTenant(std::string_view tenant) {
+    return tenant.empty() || KeySchema::isValidNamespaceComponent(tenant);
 }
 
 static TransactionManager::Status rollbackOperationError(
@@ -633,6 +642,9 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(
     // Delegate to the no-tenant overload when tenant_id is empty.
     if (tenant_id.empty()) {
       return beginTransaction(isolation);
+    }
+    if (!KeySchema::isValidNamespaceComponent(tenant_id)) {
+        return 0;
     }
 
     auto txn_id = generateTransactionId();
@@ -1420,6 +1432,10 @@ TransactionManager::Transaction::Transaction(
       start_time_(std::chrono::system_clock::now()),
       lock_manager_(lock_manager),
       tenant_id_(tenant_id) {
+    if (!validEntityTenant(tenant_id)) {
+        throw std::invalid_argument(
+            "Transaction: invalid tenant namespace component");
+    }
     // Map ThemisDB IsolationLevel to the appropriate RocksDB isolation level.
     // SERIALIZABLE and REPEATABLE_READ use snapshot isolation at the storage layer;
     // additional write-conflict checks are performed at commit time.
@@ -2054,6 +2070,9 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     std::string_view table, const BaseEntity& entity, uint64_t new_version)
 {
     const std::string pk = entity.getPrimaryKey();
+    if (!validEntityKeyComponents(tenant_id_, table, pk)) {
+        return Status::Error("putEntity: invalid tenant, table, or primary key");
+    }
     const auto relational_key = KeySchema::makeRelationalKey(
         makeNamespacedTable(table), pk);
     const auto preimage = mvcc_txn_->get(relational_key);
@@ -2149,6 +2168,9 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
 TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
     std::string_view table, std::string_view pk, uint64_t new_version)
 {
+    if (!validEntityKeyComponents(tenant_id_, table, pk)) {
+        return Status::Error("eraseEntity: invalid tenant, table, or primary key");
+    }
     const auto relational_key = KeySchema::makeRelationalKey(
         makeNamespacedTable(table), pk);
     const auto preimage = mvcc_txn_->get(relational_key);

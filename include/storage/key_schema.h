@@ -41,6 +41,13 @@ namespace themis {
 ///   The same restriction on ':' in components applies to legacy keys.
 class KeySchema {
 public:
+    /// @brief Validates one tenant, collection, or primary-key namespace component.
+    /// @param value Component to validate; it must be non-empty and at most 1024 bytes.
+    /// @return true when the component contains no control bytes or reserved namespace ':' separator.
+    /// @note This invariant prevents alias and relational namespaces such as `tenant:`
+    ///       and `rel:tenant:` from colliding with user-visible components.
+    [[nodiscard]] static bool isValidNamespaceComponent(std::string_view value);
+
     /// Key types for different data models
     enum class KeyType : uint8_t {
         RELATIONAL,   // table_name:pk_value
