@@ -500,6 +500,13 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             action_text.index("if (!issue && allowMissing)"),
             action_text.index("if (!issueTitle)"),
         )
+        upsert_start = action_text.index("if (op === 'upsert_issue')")
+        missing_guard = action_text.index("if (!issue && allowMissing)", upsert_start)
+        first_label_write = action_text.index(
+            "for (const label of finalLabelsToAdd)",
+            upsert_start,
+        )
+        self.assertLess(missing_guard, first_label_write)
 
     def test_llm_real_model_lane_uses_verified_cache_and_fails_closed(self) -> None:
         llm = load_workflow("build-llm-inference.yml")
