@@ -516,11 +516,11 @@ bool EmbeddedLLM::hasEthicalGuidelines() const {
 }
 
 MultiLoRAManager* EmbeddedLLM::loraManager() noexcept {
-    return wrapper_ ? wrapper_->loraManager() : nullptr;
+    return nullptr;
 }
 
 const MultiLoRAManager* EmbeddedLLM::loraManager() const noexcept {
-    return wrapper_ ? static_cast<const LlamaWrapper&>(*wrapper_).loraManager() : nullptr;
+    return nullptr;
 }
 
 /**
