@@ -353,25 +353,6 @@ DistributedTransactionManager::DistributedTransactionManager(
                     coordinator_id_, config_.wal_directory);
     }
 
-    // A configured PREPARE path is unsafe unless the matching decision path is
-    // available. Validate every injection mechanism, including the config-level
-    // adapter and the process-level compatibility hook, before starting workers.
-    const bool has_phase1_transport =
-        (config_.phase1_rpc_fn && static_cast<bool>(*config_.phase1_rpc_fn)) ||
-        static_cast<bool>(config_.remote_phase1_dispatch) ||
-        getExplicitRpcPhase1Fn().has_value();
-    const bool has_phase2_transport =
-        (config_.phase2_rpc_fn && static_cast<bool>(*config_.phase2_rpc_fn)) ||
-        static_cast<bool>(config_.remote_phase2_dispatch) ||
-        getExplicitRpcPhase2Fn().has_value();
-    if (has_phase1_transport && !has_phase2_transport) {
-        throw std::invalid_argument(
-            "DistributedTransactionManager [" + coordinator_id_ + "]: "
-            "a Phase-1 transport bridge is configured but no Phase-2 transport bridge is available "
-            "(set phase2_rpc_fn, remote_phase2_dispatch, or setRpcPhase2Fn). "
-            "A remote participant could otherwise remain PREPARED indefinitely.");
-    }
-
     // Start thread pool (PERF-D4).
     startThreadPool();
 
@@ -451,6 +432,13 @@ DistributedTransactionManager::beginDistributed(
     if (!has_config_phase2_rpc_fn && !config_.remote_phase2_dispatch) {
         static_phase2_fn = getExplicitRpcPhase2Fn();
     }
+    std::optional<RemotePhase2Fn> instance_phase2_fn;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (remote_phase2_fn_) {
+            instance_phase2_fn = remote_phase2_fn_;
+        }
+    }
     const bool has_phase1_transport =
         has_config_phase1_rpc_fn ||
         static_cast<bool>(config_.remote_phase1_dispatch) ||
@@ -458,6 +446,7 @@ DistributedTransactionManager::beginDistributed(
     const bool has_phase2_transport =
         has_config_phase2_rpc_fn ||
         static_cast<bool>(config_.remote_phase2_dispatch) ||
+        static_cast<bool>(instance_phase2_fn) ||
         static_cast<bool>(static_phase2_fn);
     for (const auto& participant : participants) {
         const bool is_remote_participant = participant.callback == nullptr;
@@ -479,7 +468,7 @@ DistributedTransactionManager::beginDistributed(
                     "DistributedTransactionManager::beginDistributed: remote participant '"
                     + participant.node_id
                     + "' has no Phase-2 transport bridge (set phase2_rpc_fn, "
-                      "remote_phase2_dispatch, or setRpcPhase2Fn)");
+                      "remote_phase2_dispatch, setRemotePhase2Fn, or setRpcPhase2Fn)");
             }
         }
     }
@@ -531,10 +520,12 @@ DistributedTransactionManager::beginDistributed(
         // This ensures all subsequent operations use the copied txn_id, not the moved object.
         // Pattern: Move object, access by ID; never access moved object.
         transactions_.emplace(txn_id, std::move(rec));
-        if (static_phase1_fn || static_phase2_fn) {
+        if (static_phase1_fn || static_phase2_fn || instance_phase2_fn) {
             static_rpc_bridges_.emplace(
                 txn_id, StaticRpcBridgeSnapshot{
-                    std::move(static_phase1_fn), std::move(static_phase2_fn)});
+                    std::move(static_phase1_fn),
+                    std::move(static_phase2_fn),
+                    std::move(instance_phase2_fn)});
         }
     }
 
@@ -2151,11 +2142,18 @@ bool DistributedTransactionManager::runPhase2Unlocked(
     }
 
     std::optional<RpcPhase2Fn> static_phase2_fn;
+    std::optional<RemotePhase2Fn> instance_phase2_fn;
+    bool has_admission_snapshot = false;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto bridge_it = static_rpc_bridges_.find(txn_id);
         if (bridge_it != static_rpc_bridges_.end()) {
+            has_admission_snapshot = true;
             static_phase2_fn = bridge_it->second.phase2;
+            instance_phase2_fn = bridge_it->second.remote_phase2;
+        }
+        if (!has_admission_snapshot && remote_phase2_fn_) {
+            instance_phase2_fn = remote_phase2_fn_;
         }
     }
 
@@ -2232,6 +2230,24 @@ bool DistributedTransactionManager::runPhase2Unlocked(
                                     tid, nid, ep, dc, commit_timestamp_ns);
                             },
                             "remote_phase2_dispatch", nid, tid, cid, dc),
+                        std::chrono::steady_clock::now()};
+                }));
+                continue;
+            }
+
+            if (instance_phase2_fn) {
+                auto remote_phase2 = *instance_phase2_fn;
+                futures.push_back(submitTask(
+                    [remote_phase2, ep, tid, dc, commit_timestamp_ns,
+                     nid, cid]() {
+                    return Phase2Result{
+                        deliverPhase2WithRetry(
+                            [&]() {
+                                remote_phase2(
+                                    ep, tid, dc, commit_timestamp_ns);
+                                return true;
+                            },
+                            "per-manager Phase-2 RPC", nid, tid, cid, dc),
                         std::chrono::steady_clock::now()};
                 }));
                 continue;
