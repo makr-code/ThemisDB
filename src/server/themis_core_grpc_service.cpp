@@ -269,7 +269,11 @@ private:
             }
             const std::string skey = storageKey(req->collection(), req->key());
             auto val = db_->get(skey);
-            if (!val.has_value()) {
+            if (!val) {
+                return grpc::Status(
+                    grpc::StatusCode::INTERNAL, val.error().message());
+            }
+            if (!val.value()) {
                 resp->set_success(false);
                 resp->mutable_error()->set_code(404);
                 resp->mutable_error()->set_message("document not found");
@@ -279,7 +283,7 @@ private:
             auto* doc = resp->mutable_document();
             doc->set_collection(req->collection());
             doc->set_key(req->key());
-            doc->set_data(val->data(), val->size());
+            doc->set_data(val.value()->data(), val.value()->size());
             return grpc::Status::OK;
         }
 
@@ -303,7 +307,12 @@ private:
             // Existence check when create_if_missing is false.
             if (!req->create_if_missing()) {
                 auto existing = db_->get(skey);
-                if (!existing.has_value()) {
+                if (!existing) {
+                    return grpc::Status(
+                        grpc::StatusCode::INTERNAL,
+                        existing.error().message());
+                }
+                if (!existing.value()) {
                     resp->set_success(false);
                     resp->mutable_error()->set_code(404);
                     resp->mutable_error()->set_message("document not found");
@@ -386,11 +395,17 @@ private:
             for (const auto& key : req->keys()) {
                 const std::string skey = storageKey(req->collection(), key);
                 auto val = db_->get(skey);
-                if (val.has_value()) {
+                if (!val) {
+                    resp->clear_documents();
+                    resp->set_success(false);
+                    return grpc::Status(
+                        grpc::StatusCode::INTERNAL, val.error().message());
+                }
+                if (val.value()) {
                     auto* doc = resp->add_documents();
                     doc->set_collection(req->collection());
                     doc->set_key(key);
-                    doc->set_data(val->data(), val->size());
+                    doc->set_data(val.value()->data(), val.value()->size());
                 }
             }
             resp->set_success(true);

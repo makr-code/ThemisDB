@@ -418,8 +418,10 @@ http::response<http::string_body> VectorApiHandler::handleBatchInsert(
         bool vector_enc_enabled = false;
         std::vector<std::string> vector_enc_fields;
         try {
-            auto schema_read = storage_->getWithStatus("config:encryption_schema");
-            if (!schema_read) throw std::runtime_error("encryption schema read failed");
+            auto schema_read = storage_->get("config:encryption_schema");
+            if (!schema_read) {
+                throw std::runtime_error(schema_read.error().message());
+            }
             if (schema_read.value()) {
                 const auto& schema_bytes = *schema_read.value();
                 std::string s(schema_bytes.begin(), schema_bytes.end());
@@ -680,16 +682,24 @@ http::response<http::string_body> VectorApiHandler::handleDeleteByFilter(
             }
             // Scan RocksDB for keys starting with objectName:prefix
             std::string fullPrefix = vector_index_->getObjectName() + ":" + prefix;
-            storage_->scanPrefix(fullPrefix, [&](std::string_view key, std::string_view /*value*/){
+            std::vector<std::string> pks;
+            const auto scan = storage_->scanPrefix(fullPrefix, [&](std::string_view key, std::string_view /*value*/){
                 try {
-                    std::string pk = KeySchema::extractPrimaryKey(key);
-                    auto st = vector_index_->removeByPk(pk);
-                    if (st.ok) {
-                      ++deleted;
-                    }
+                    pks.push_back(KeySchema::extractPrimaryKey(key));
                 } catch (...) {}
                 return true; // continue
             });
+            if (!scan) {
+                span.setStatus(false, scan.error().message());
+                return makeErrorResponse(http::status::internal_server_error,
+                    "Vector prefix scan failed: " + scan.error().message(), req);
+            }
+            for (const auto& pk : pks) {
+                auto st = vector_index_->removeByPk(pk);
+                if (st.ok) {
+                    ++deleted;
+                }
+            }
             json resp = {{"deleted", deleted}, {"method", "prefix"}, {"prefix", prefix}};
             span.setAttribute("deleted", static_cast<int64_t>(deleted));
             span.setStatus(true);

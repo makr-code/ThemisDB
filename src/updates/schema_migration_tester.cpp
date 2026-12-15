@@ -137,7 +137,11 @@ MigrationTestResult SchemaMigrationTester::testMigration(
     if (!builtins_ok) {
         result.error_message = "Built-in validation failed: " +
             (result.test_results.empty() ? "unknown" : result.test_results.back().error_message);
-        staging_db->close();
+        const auto close_result = staging_db->close();
+        if (!close_result) {
+            result.error_message += "; staging close failed: " +
+                                    close_result.error().message();
+        }
         if (config_.cleanup_staging_on_failure)
             fs::remove_all(result.staging_db_path);
         return result;
@@ -156,14 +160,23 @@ MigrationTestResult SchemaMigrationTester::testMigration(
         result.test_results.push_back(tr);
         if (!tr.passed) {
             result.error_message = "User test case '" + tc.name + "' failed: " + tr.error_message;
-            staging_db->close();
+            const auto close_result = staging_db->close();
+            if (!close_result) {
+                result.error_message += "; staging close failed: " +
+                                        close_result.error().message();
+            }
             if (config_.cleanup_staging_on_failure)
                 fs::remove_all(result.staging_db_path);
             return result;
         }
     }
 
-    staging_db->close();
+    const auto close_result = staging_db->close();
+    if (!close_result) {
+        result.error_message =
+            "Staging database close failed: " + close_result.error().message();
+        return result;
+    }
 
     // Cleanup on success
     if (config_.cleanup_staging_on_success) {

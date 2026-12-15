@@ -1,4 +1,5 @@
 #include "process/process_orchestration_registry.h"
+#include <stdexcept>
 
 #include "utils/logger.h"
 
@@ -339,8 +340,13 @@ ProcessModelResult ProcessOrchestrationRegistry::archiveProfile(std::string_view
     auto record = *record_opt;
     const auto domain_key = activeDomainKey(record.domain);
 
-    std::string active_id;
-    if (db_.get(domain_key, active_id) && trim(active_id) == record.id) {
+    const auto active_id = db_.getString(domain_key);
+    if (!active_id) {
+        return ProcessModelResult::failure(
+            "Failed to read active profile pointer: " +
+            active_id.error().message());
+    }
+    if (active_id.value() && trim(active_id.value().value()) == record.id) {
         db_.del(domain_key);
     }
 
@@ -357,13 +363,17 @@ ProcessModelResult ProcessOrchestrationRegistry::rollbackDomain(
 
 std::optional<OrchestrationProfileRecord> ProcessOrchestrationRegistry::getProfile(
     std::string_view profile_id) const {
-    std::string payload;
-    if (!db_.get(profileKey(profile_id), payload)) {
+    const auto read = db_.getString(profileKey(profile_id));
+    if (!read) {
+        throw std::runtime_error(
+            "Profile storage read failed: " + read.error().message());
+    }
+    if (!read.value()) {
         return std::nullopt;
     }
 
     try {
-        auto doc = nlohmann::json::parse(payload);
+        auto doc = nlohmann::json::parse(read.value().value());
         return OrchestrationProfileRecord::fromDocument(doc);
     } catch (...) {
         THEMIS_WARN("ProcessOrchestrationRegistry: malformed profile payload for id={}.",
@@ -374,11 +384,16 @@ std::optional<OrchestrationProfileRecord> ProcessOrchestrationRegistry::getProfi
 
 std::optional<OrchestrationProfileRecord> ProcessOrchestrationRegistry::getActiveProfile(
     std::string_view domain) const {
-    std::string id;
-    if (!db_.get(activeDomainKey(normalizeDomain(domain)), id)) {
+    const auto id = db_.getString(
+        activeDomainKey(normalizeDomain(domain)));
+    if (!id) {
+        throw std::runtime_error(
+            "Active profile pointer read failed: " + id.error().message());
+    }
+    if (!id.value()) {
         return std::nullopt;
     }
-    return getProfile(trim(id));
+    return getProfile(trim(id.value().value()));
 }
 
 std::vector<OrchestrationProfileRecord> ProcessOrchestrationRegistry::listProfiles(
@@ -389,7 +404,7 @@ std::vector<OrchestrationProfileRecord> ProcessOrchestrationRegistry::listProfil
     const auto prefix = std::string{"proc:orch:"};
     const auto normalized_domain = normalizeDomain(domain_filter);
 
-    db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
+    const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
         const std::string key_s(key);
         if (key_s.find(":rev:") != std::string::npos ||
             key_s.rfind("proc:orch:active:", 0) == 0) {
@@ -420,6 +435,11 @@ std::vector<OrchestrationProfileRecord> ProcessOrchestrationRegistry::listProfil
         }
         return true;
     });
+    if (!scan) {
+        THEMIS_WARN("ProcessOrchestrationRegistry: profile scan failed: {}",
+                    scan.error().message());
+        return {};
+    }
 
     std::sort(out.begin(), out.end(), [](const auto& lhs, const auto& rhs) {
         return lhs.updated_at_ms > rhs.updated_at_ms;

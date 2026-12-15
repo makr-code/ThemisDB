@@ -39,6 +39,7 @@
 #include <vector>
 
 #include "wave4_fixtures.h"
+#include "../benchmark_read_utils.h"
 #include "storage/base_entity.h"
 #include "index/vector_index.h"
 #include "index/graph_index.h"
@@ -118,8 +119,13 @@ BENCHMARK_DEFINE_F(DegradedStorageFixture, W4B_02_ReadsUnderBackpressure)(
 
     WarmupProtocol::run(kDefaultWarmupIterations, [&] {
         applyDegradation();
-        benchmark::DoNotOptimize(
-            db_->get("bp_key_" + std::to_string(rng_.genInt(0, kKeys - 1))));
+        const auto value = themis::bench::readRequired(
+            *db_,
+            "bp_key_" + std::to_string(rng_.genInt(0, kKeys - 1)),
+            state);
+        if (value) {
+            benchmark::DoNotOptimize(value.value());
+        }
     });
 
     VarianceTracker vt;
@@ -132,7 +138,11 @@ BENCHMARK_DEFINE_F(DegradedStorageFixture, W4B_02_ReadsUnderBackpressure)(
 
         applyDegradation();
         auto t0 = std::chrono::steady_clock::now();
-        benchmark::DoNotOptimize(db_->get(key));
+        const auto value = themis::bench::readRequired(*db_, key, state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
         vt.record(std::chrono::steady_clock::now() - t0);
         ++total_ops;
     }

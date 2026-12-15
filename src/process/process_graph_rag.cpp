@@ -1017,12 +1017,18 @@ ProcessGraphRag::findSimilarCases(std::string_view instance_id,
 
     // Try to load reference embedding
     std::string ref_emb_key = "proc:inst_emb:" + std::string(instance_id);
-    std::string ref_emb_val = {};
     std::vector<float> ref_embedding = {};
 
-    if (db_.get(ref_emb_key, ref_emb_val)) {
+    const auto reference_embedding_read = db_.getString(ref_emb_key);
+    if (!reference_embedding_read) {
+        throw std::runtime_error(
+            "Reference embedding storage read failed: " +
+            reference_embedding_read.error().message());
+    }
+    if (reference_embedding_read.value()) {
         try {
-            auto emb_json = json::parse(ref_emb_val);
+            auto emb_json =
+                json::parse(reference_embedding_read.value().value());
             if (emb_json.is_array()) {
                 ref_embedding.reserve(emb_json.size());
                 for (const auto& v : emb_json) {
@@ -1047,7 +1053,7 @@ ProcessGraphRag::findSimilarCases(std::string_view instance_id,
     std::vector<SimilarCase> candidates;
     const std::string emb_prefix = "proc:inst_emb:";
 
-    db_.scanPrefix(emb_prefix, [&](std::string_view key, std::string_view value) -> bool {
+    const auto embedding_scan = db_.scanPrefix(emb_prefix, [&](std::string_view key, std::string_view value) -> bool {
         // Extract instance id from key: "proc:inst_emb:<id>"
         std::string scan_iid = std::string(key).substr(emb_prefix.size());
         if (scan_iid == std::string(instance_id)) return true; // skip self
@@ -1091,11 +1097,16 @@ ProcessGraphRag::findSimilarCases(std::string_view instance_id,
         }
         return true;
     });
+    if (!embedding_scan) {
+        SPDLOG_WARN("[process_graph_rag] similar-case embedding scan failed: {}",
+                    embedding_scan.error().message());
+        return {};
+    }
 
     // Fallback: if no embedding-based candidates, use variable Jaccard
     if (candidates.empty()) {
         const std::string inst_prefix = "proc:inst:";
-        db_.scanPrefix(inst_prefix, [&](std::string_view key, std::string_view value) -> bool {
+        const auto instance_scan = db_.scanPrefix(inst_prefix, [&](std::string_view key, std::string_view value) -> bool {
             std::string scan_iid = std::string(key).substr(inst_prefix.size());
             if (scan_iid == std::string(instance_id)) {
               return true;
@@ -1142,6 +1153,11 @@ ProcessGraphRag::findSimilarCases(std::string_view instance_id,
             } catch (...) {}
             return true;
         });
+        if (!instance_scan) {
+            SPDLOG_WARN("[process_graph_rag] similar-case instance scan failed: {}",
+                        instance_scan.error().message());
+            return {};
+        }
     }
 
     // Sort by similarity descending and return top k
@@ -1553,9 +1569,14 @@ void ProcessGraphRag::recordNodeCompletion(
     // Load existing aggregate
     json agg = json::object();
     {
-        std::string val = {};
-        if (db_.get(key, val) && !val.empty()) {
-            try { agg = json::parse(val); }
+        const auto read = db_.getString(key);
+        if (!read) {
+            throw std::runtime_error(
+                "Dwell aggregate storage read failed: " +
+                read.error().message());
+        }
+        if (read.value() && !read.value()->empty()) {
+            try { agg = json::parse(read.value().value()); }
             catch (...) { agg = json::object(); }
         }
     }
@@ -1590,7 +1611,7 @@ std::vector<ProcessGraphRag::NodeDwellStats> ProcessGraphRag::analyzeBottlenecks
     const std::string prefix = "proc:dwell:" + std::string(model_id) + ":";
     std::vector<NodeDwellStats> result;
 
-    db_.scanPrefix(prefix,
+    const auto scan = db_.scanPrefix(prefix,
         [&](std::string_view key, std::string_view value) -> bool {
             // Extract node_id from key suffix
             std::string node_id = std::string(key).substr(prefix.size());
@@ -1626,6 +1647,10 @@ std::vector<ProcessGraphRag::NodeDwellStats> ProcessGraphRag::analyzeBottlenecks
             result.push_back(std::move(stats));
             return true;
         });
+    if (!scan) {
+        SPDLOG_WARN("[process_graph_rag] bottleneck scan failed: {}", scan.error().message());
+        return {};
+    }
 
     std::sort(result.begin(), result.end(),
               [](const NodeDwellStats& a, const NodeDwellStats& b) {

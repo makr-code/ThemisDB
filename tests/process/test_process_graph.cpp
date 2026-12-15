@@ -635,8 +635,10 @@ TEST_F(ProcessGraphTest, EventHandling) {
     // Add event_name to event node
     std::string eventKey = "process:node:event-test:event1";
     auto eventBlob = db_->get(eventKey);
-    if (eventBlob) {
-        themis::BaseEntity eventEntity = themis::BaseEntity::deserialize("event1", *eventBlob);
+    ASSERT_TRUE(eventBlob);
+    if (eventBlob.value()) {
+        themis::BaseEntity eventEntity =
+            themis::BaseEntity::deserialize("event1", *eventBlob.value());
         eventEntity.setField("event_name", "approval_received");
         db_->put(eventKey, eventEntity.serialize());
     }
@@ -674,8 +676,10 @@ TEST_F(ProcessGraphTest, EventHandling) {
     // Set token to WAITING state to simulate waiting for event
     std::string tokenKey = "process:token:" + instanceId + ":" + instance3.tokens[0].token_id;
     auto tokenBlob = db_->get(tokenKey);
-    if (tokenBlob) {
-        themis::BaseEntity tokenEntity = themis::BaseEntity::deserialize(instance3.tokens[0].token_id, *tokenBlob);
+    ASSERT_TRUE(tokenBlob);
+    if (tokenBlob.value()) {
+        themis::BaseEntity tokenEntity = themis::BaseEntity::deserialize(
+            instance3.tokens[0].token_id, *tokenBlob.value());
         tokenEntity.setField("state", "WAITING");
         db_->put(tokenKey, tokenEntity.serialize());
     }
@@ -731,8 +735,10 @@ TEST_F(ProcessGraphTest, TaskAssignmentQueries) {
     ASSERT_TRUE(instanceStatus2.ok) << instanceStatus2.message;
     std::string tokenKey = "process:token:" + instanceId + ":" + instance2.tokens[0].token_id;
     auto tokenBlob = db_->get(tokenKey);
-    if (tokenBlob) {
-        themis::BaseEntity tokenEntity = themis::BaseEntity::deserialize(instance2.tokens[0].token_id, *tokenBlob);
+    ASSERT_TRUE(tokenBlob);
+    if (tokenBlob.value()) {
+        themis::BaseEntity tokenEntity = themis::BaseEntity::deserialize(
+            instance2.tokens[0].token_id, *tokenBlob.value());
         tokenEntity.setField("assignee", "john");
         tokenEntity.setField("role", "manager");
         db_->put(tokenKey, tokenEntity.serialize());
@@ -826,8 +832,10 @@ TEST_F(ProcessGraphTest, ProcessMetrics) {
     ASSERT_TRUE(instanceStatus2.ok) << instanceStatus2.message;
     std::string tokenKey = "process:token:" + instanceId + ":" + instance2.tokens[0].token_id;
     auto tokenBlob = db_->get(tokenKey);
-    if (tokenBlob) {
-        themis::BaseEntity tokenEntity = themis::BaseEntity::deserialize(instance2.tokens[0].token_id, *tokenBlob);
+    ASSERT_TRUE(tokenBlob);
+    if (tokenBlob.value()) {
+        themis::BaseEntity tokenEntity = themis::BaseEntity::deserialize(
+            instance2.tokens[0].token_id, *tokenBlob.value());
         int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
         tokenEntity.setField("started_at", now - 1000);

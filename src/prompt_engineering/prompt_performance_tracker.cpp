@@ -252,16 +252,23 @@ bool PromptPerformanceTracker::resetMetrics(const std::string& prompt_id) {
  */
 void PromptPerformanceTracker::clearAllMetrics() {
     std::lock_guard<std::mutex> lock(metrics_mutex_);
-    
-    metrics_.clear();
-    
-    // Clear from DB if available
+
+    std::vector<std::string> keys;
     if (db_) {
         std::string prefix = KEY_PREFIX;
-        db_->scanPrefix(prefix, [this](std::string_view key, std::string_view) -> bool {
-            db_->del(std::string(key));
-            return true; // continue scanning
+        const auto scan = db_->scanPrefix(prefix, [&keys](std::string_view key, std::string_view) -> bool {
+            keys.emplace_back(key);
+            return true;
         });
+        if (!scan) {
+            THEMIS_WARN("Failed to scan prompt metrics for clear: {}", scan.error().message());
+            return;
+        }
+    }
+
+    metrics_.clear();
+    for (const auto& key : keys) {
+        db_->del(key);
     }
     
     THEMIS_INFO("Cleared all prompt metrics");
@@ -349,18 +356,24 @@ void PromptPerformanceTracker::loadFromDB() {
     
     std::string prefix = KEY_PREFIX;
     size_t loaded = 0;
-    
-    db_->scanPrefix(prefix, [this, &loaded](std::string_view /*key*/, std::string_view value) -> bool {
+    auto loaded_metrics = metrics_;
+
+    const auto scan = db_->scanPrefix(prefix, [&loaded_metrics, &loaded](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             auto j = nlohmann::json::parse(std::string(value));
             auto metrics = PromptMetrics::fromJson(j);
-            metrics_[metrics.prompt_id] = metrics;
+            loaded_metrics[metrics.prompt_id] = metrics;
             loaded++;
         } catch (const std::exception& e) {
             THEMIS_WARN("Failed to parse metrics from DB: {}", e.what());
         }
         return true; // continue scanning
     });
+    if (!scan) {
+        THEMIS_WARN("Failed to scan prompt metrics from DB: {}", scan.error().message());
+        return;
+    }
+    metrics_.swap(loaded_metrics);
     
     THEMIS_INFO("Loaded {} prompt metrics from DB", loaded);
 }

@@ -42,10 +42,7 @@ protected:
 
         // Reuse the engine-owned RocksDB handle to avoid file-lock conflicts
         // from opening the same DB path twice in one process.
-        db_ = std::shared_ptr<RocksDBWrapper>(
-            engine_->rawDB(),
-            [](RocksDBWrapper*) {}
-        );
+        db_ = engine_->rawDBShared();
         ASSERT_TRUE(db_ != nullptr);
 
         compaction_ = std::make_unique<CompactionManager>(db_);

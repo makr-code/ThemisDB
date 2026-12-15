@@ -45,24 +45,31 @@ struct LosslessCompressionConfig {
     float sparse_threshold = 0.95f;
     bool fallback_to_sq8 = true;
     
-    static LosslessCompressionConfig load(RocksDBWrapper& db) {
+    [[nodiscard]] static Result<LosslessCompressionConfig> load(
+        RocksDBWrapper& db) {
         LosslessCompressionConfig config;
-        
-        try {
-            if (auto cfg = db.get("config:vector_compression_lossless")) {
-                std::string s(cfg->begin(), cfg->end());
+        auto cfg_result = db.get("config:vector_compression_lossless");
+        if (!cfg_result) {
+            return Err<LosslessCompressionConfig>(
+                cfg_result.error().code(), cfg_result.error().context());
+        }
+        if (cfg_result.value()) {
+            try {
+                const auto& bytes = *cfg_result.value();
+                std::string s(bytes.begin(), bytes.end());
                 nlohmann::json j = nlohmann::json::parse(s);
                 
                 config.enabled = j.value("enabled", false);
                 config.mode = j.value("mode", std::string("auto"));
                 config.sparse_threshold = j.value("sparse_threshold", 0.95f);
                 config.fallback_to_sq8 = j.value("fallback_to_sq8", true);
+            } catch (const std::exception& e) {
+                return Err<LosslessCompressionConfig>(
+                    errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                    std::string("invalid vector compression config: ") + e.what());
             }
-        } catch (const std::exception& e) {
-            THEMIS_WARN("Failed to load lossless compression config: {}", e.what());
         }
-        
-        return config;
+        return Ok(config);
     }
 };
 
@@ -71,15 +78,20 @@ class VectorCompressionHelper {
 public:
     // Try to compress vector using lossless methods
     // Returns serialized entity with compressed embedding, or nullopt if not applicable
-    static std::optional<std::vector<uint8_t>> tryLosslessCompression(
+    [[nodiscard]] static Result<std::optional<std::vector<uint8_t>>>
+    tryLosslessCompression(
         const BaseEntity& e,
         const std::vector<float>& vec,
         RocksDBWrapper& db
     ) {
-        auto config = LosslessCompressionConfig::load(db);
-        
+        auto config_result = LosslessCompressionConfig::load(db);
+        if (!config_result) {
+            return Err<std::optional<std::vector<uint8_t>>>(
+                config_result.error().code(), config_result.error().context());
+        }
+        const auto& config = config_result.value();
         if (!config.enabled) {
-            return std::nullopt; // Lossless compression disabled
+            return Ok(std::optional<std::vector<uint8_t>>{});
         }
         
         // Determine compression method
@@ -98,7 +110,7 @@ public:
         }
         
         if (method == LosslessCompressionMethod::NONE) {
-            return std::nullopt; // No suitable lossless method
+            return Ok(std::optional<std::vector<uint8_t>>{});
         }
         
         // Apply compression
@@ -120,7 +132,8 @@ public:
                                 static_cast<float>(vec.size() * sizeof(float)) / serialized.size());
                     
                     BaseEntity compressed_entity = BaseEntity::fromFields(e.getPrimaryKey(), fields);
-                    return compressed_entity.serialize();
+                    return Ok(std::optional<std::vector<uint8_t>>{
+                        compressed_entity.serialize()});
                 }
                 
                 case LosslessCompressionMethod::DELTA_VARINT: {
@@ -132,7 +145,7 @@ public:
                         // Validate range to prevent overflow
                         if (f < -2147483648.0f || f > 2147483647.0f) {
                             THEMIS_WARN("Delta+VarInt: Value {} out of int32 range, skipping lossless compression", f);
-                            return std::nullopt;
+                            return Ok(std::optional<std::vector<uint8_t>>{});
                         }
                         int_vec.push_back(static_cast<int32_t>(std::round(f)));
                     }
@@ -148,7 +161,8 @@ public:
                                 static_cast<float>(vec.size() * sizeof(int32_t)) / compressed.size());
                     
                     BaseEntity compressed_entity = BaseEntity::fromFields(e.getPrimaryKey(), fields);
-                    return compressed_entity.serialize();
+                    return Ok(std::optional<std::vector<uint8_t>>{
+                        compressed_entity.serialize()});
                 }
                 
                 case LosslessCompressionMethod::DICTIONARY: {
@@ -175,15 +189,16 @@ public:
                                 dict_data.size() + indices_data.size());
                     
                     BaseEntity compressed_entity = BaseEntity::fromFields(e.getPrimaryKey(), fields);
-                    return compressed_entity.serialize();
+                    return Ok(std::optional<std::vector<uint8_t>>{
+                        compressed_entity.serialize()});
                 }
                 
                 default:
-                    return std::nullopt;
+                    return Ok(std::optional<std::vector<uint8_t>>{});
             }
         } catch (const std::exception& e) {
             THEMIS_WARN("Lossless compression failed: {}", e.what());
-            return std::nullopt;
+            return Ok(std::optional<std::vector<uint8_t>>{});
         }
     }
     

@@ -523,15 +523,12 @@ proven host composition and durable audit recovery.
   preservation, predicate-lock release, tenant/history, commit/rollback and
   database-content tests. Document any public API migration if the supported
   move contract changes.
-- [ ] **P0: Distinguish transactional read failure from absence**
-  (Target: v2.5.0). `readEntityJson` returns an empty optional for an inactive
-  transaction or failed `TransactionWrapper::get`, as well as a missing key.
-  Define a status-bearing API using the existing `getChecked` semantics,
-  migrate `src/api/themisdb_grpc_service.cpp` callers and document any public
-  API migration. Acceptance: present, missing, inactive and injected read
-  failure are distinct through the transaction and gRPC layers; failures
-  cannot become 404 or empty success. Use focused transaction and real
-  transport tests with isolated RocksDB fixtures.
+- [~] **P0: Distinguish transactional read failure from absence — source complete; execution pending**
+  (Target: v2.5.0). `TransactionWrapper::get()` and
+  `TransactionManager::Transaction::readEntityJson()` now return checked
+  optionals, with explicit inactive-state and backend errors. gRPC, entity HTTP,
+  batch and excerpt consumers inspect those results before reporting absence.
+  Focused real-RocksDB/fault transport execution remains open.
 - [ ] **P1: Publish a local commit durability matrix** (Target: v2.5.0).
   Trace ordinary versus durable transaction construction, WAL disable/sync
   settings and HTTP, gRPC and wire-protocol entry points. Include the HTTP
@@ -761,7 +758,7 @@ Priority is **P0 correctness/evidence**, then **P1 performance and operations**.
   - [~] Record benchmark command, build options, CPU/storage profile, dataset size, warm-up, repetitions, and raw JSON; derive release regression budgets from a reviewed baseline rather than inventing an absolute SLO (Target: v2.5.0 / Wave 1).
     - [x] Extend the MSVC runner manifest with exact selected CMake cache settings, storage volume/filesystem metadata, warm-up duration, benchmark arguments, output directory, and raw JSON paths.
     - [x] Record per-case sample CV for throughput and exported worker latency percentiles in the run manifest; CV > 5% is diagnostic only and never converted into a performance pass.
-    - [x] 2026-11-21 diagnostic repeat (10 repetitions each): HotKey/32 CVs for throughput/p50/p95/p99 were 7.8439%/8.6645%/8.8001%/11.7928%; LockWait/1 CVs were 3.8815%/2.9627%/9.7836%/20.4614%. [Raw manifest](../../benchmarks/benchmark_results/transaction-wave1-tail10/20261121_111020/run_manifest.json). The worktree was dirty; this is not a representative approved baseline, and no budget or pass/fail conclusion is inferred.
+    - [x] 2026-11-21 diagnostic repeat (10 repetitions each): HotKey/32 CVs for throughput/p50/p95/p99 were 7.8439%/8.6645%/8.8001%/11.7928%; LockWait/1 CVs were 3.8815%/2.9627%/9.7836%/20.4614%. The raw manifest is not retained in this revision. The worktree was dirty; this is not a representative approved baseline, and no budget or pass/fail conclusion is inferred.
     - [x] Document the transaction dataset and a reproducible five-repetition Release command; the runner retains per-run raw JSON and host/build metadata. A local five-repeat run recorded 75 samples across all 15 profile/worker cases; 3 throughput metrics and 9 latency-percentile metrics exceeded CV 5%, so no release budget is derived from these measurements.
     - [?] Review repeated-run variance on an approved representative host and derive regression budgets only from a reviewed baseline; the current local run used a dirty worktree and is not approved baseline evidence (Target: v2.5.0 / Wave 1).
 - **Dependencies:** Existing Google Benchmark registration and a reproducible representative test host.

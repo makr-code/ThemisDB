@@ -160,12 +160,16 @@ grpc::StatusCode mapThemisErrorCodeToGrpcStatusCode(themis::errors::ErrorCode co
 
         case ErrorCode::ERR_QUERY_TIMEOUT:
         [[fallthrough]];
+        case ErrorCode::ERR_STORAGE_TIMEOUT:
+        [[fallthrough]];
         case ErrorCode::ERR_NET_TIMEOUT:
         [[fallthrough]];
         case ErrorCode::ERR_LLM_INFERENCE_TIMEOUT:
             return grpc::StatusCode::DEADLINE_EXCEEDED;
 
         case ErrorCode::ERR_QUERY_CANCELLED:
+        [[fallthrough]];
+        case ErrorCode::ERR_STORAGE_CANCELLED:
             return grpc::StatusCode::CANCELLED;
 
         case ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED:
@@ -196,12 +200,20 @@ grpc::StatusCode mapThemisErrorCodeToGrpcStatusCode(themis::errors::ErrorCode co
 
         case ErrorCode::ERR_NET_CONNECTION_REFUSED:
         [[fallthrough]];
+        case ErrorCode::ERR_STORAGE_NOT_OPEN:
+        [[fallthrough]];
+        case ErrorCode::ERR_STORAGE_IO_ERROR:
+        [[fallthrough]];
+        case ErrorCode::ERR_STORAGE_BACKEND_ERROR:
+        [[fallthrough]];
         case ErrorCode::ERR_NET_DNS_FAILURE:
             return grpc::StatusCode::UNAVAILABLE;
 
         case ErrorCode::ERR_PLUGIN_INCOMPATIBLE:
         [[fallthrough]];
         case ErrorCode::ERR_QUERY_TYPE_MISMATCH:
+        [[fallthrough]];
+        case ErrorCode::ERR_STORAGE_INVALID_STATE:
         [[fallthrough]];
         case ErrorCode::ERR_SCHEMA_INVALID_TYPE:
             return grpc::StatusCode::FAILED_PRECONDITION;
@@ -692,7 +704,7 @@ private:
             }
 
             const std::string direct_key = std::string(collection) + "/" + std::string(key);
-            const auto direct = db_->getWithStatus(direct_key);
+            const auto direct = db_->get(direct_key);
             if (!direct) {
                 return grpc::Status(grpc::StatusCode::INTERNAL,
                                     "storage read failed: " + direct.error().message());
@@ -704,7 +716,7 @@ private:
             }
 
             const std::string entity_key = "entity:" + std::string(collection) + ":" + std::string(key);
-            const auto entity = db_->getWithStatus(entity_key);
+            const auto entity = db_->get(entity_key);
             if (!entity) {
                 return grpc::Status(grpc::StatusCode::INTERNAL,
                                     "storage read failed: " + entity.error().message());
@@ -766,11 +778,23 @@ private:
             if (active_txn) {
                 try {
                     auto entity = BaseEntity::fromJson(doc.key(), body);
-                    const auto version = active_txn->getEntityVersion(doc.collection(), doc.key());
+                    const auto version_result =
+                        active_txn->getEntityVersion(doc.collection(), doc.key());
+                    if (!version_result) {
+                        return {grpc::StatusCode::INTERNAL,
+                                version_result.error().message()};
+                    }
+                    const auto& version = version_result.value();
                     if (!version) {
                         return {grpc::StatusCode::FAILED_PRECONDITION, "Document version unavailable"};
                     }
-                    if (active_txn->readEntityJson(doc.collection(), doc.key())) {
+                    const auto existing =
+                        active_txn->readEntityJson(doc.collection(), doc.key());
+                    if (!existing) {
+                        return {grpc::StatusCode::INTERNAL,
+                                existing.error().message()};
+                    }
+                    if (existing.value()) {
                         return {grpc::StatusCode::ALREADY_EXISTS, "Document already exists"};
                     }
                     const auto st = active_txn->optimisticPut(doc.collection(), entity, *version);
@@ -789,7 +813,13 @@ private:
                     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, e.what());
                 }
 
-                const auto version = active_txn->getEntityVersion(doc.collection(), doc.key());
+                const auto version_result =
+                    active_txn->getEntityVersion(doc.collection(), doc.key());
+                if (!version_result) {
+                    return {grpc::StatusCode::INTERNAL,
+                            version_result.error().message()};
+                }
+                const auto& version = version_result.value();
                 if (!version) return {grpc::StatusCode::INTERNAL, "Document version unavailable"};
                 const auto commit = finishDocumentTransaction(transaction);
                 if (!commit.ok()) return commit;
@@ -840,13 +870,17 @@ private:
             if (active_txn) {
                 auto tx_body = active_txn->readEntityJson(req->collection(), req->key());
                 if (!tx_body) {
+                    return {grpc::StatusCode::INTERNAL,
+                            tx_body.error().message()};
+                }
+                if (!tx_body.value()) {
                     resp->set_success(false);
                     auto* err = resp->mutable_error();
                     err->set_code(404);
                     err->set_message("document not found");
                     return grpc::Status::OK;
                 }
-                body = std::move(*tx_body);
+                body = std::move(tx_body.value().value());
             } else {
                 bool found = false;
                 const auto read_status = resolveDocumentBody(req->collection(), req->key(), body, found);
@@ -916,14 +950,29 @@ private:
             if (active_txn) {
                 try {
                     auto entity = BaseEntity::fromJson(doc.key(), body);
-                    const auto version = active_txn->getEntityVersion(doc.collection(), doc.key());
+                    const auto version_result =
+                        active_txn->getEntityVersion(doc.collection(), doc.key());
+                    if (!version_result) {
+                        return {grpc::StatusCode::INTERNAL,
+                                version_result.error().message()};
+                    }
+                    const auto& version = version_result.value();
                     if (!version) return {grpc::StatusCode::FAILED_PRECONDITION, "Document version unavailable"};
                     if (doc.version() > 0 && *version != static_cast<uint64_t>(doc.version())) {
                         return {grpc::StatusCode::ABORTED, "Stale document version"};
                     }
-                    if (!req->create_if_missing() &&
-                        !active_txn->readEntityJson(doc.collection(), doc.key())) {
-                        return {grpc::StatusCode::NOT_FOUND, "Document not found"};
+                    if (!req->create_if_missing()) {
+                        const auto existing =
+                            active_txn->readEntityJson(
+                                doc.collection(), doc.key());
+                        if (!existing) {
+                            return {grpc::StatusCode::INTERNAL,
+                                    existing.error().message()};
+                        }
+                        if (!existing.value()) {
+                            return {grpc::StatusCode::NOT_FOUND,
+                                    "Document not found"};
+                        }
                     }
                     const auto st = active_txn->optimisticPut(doc.collection(), entity, *version);
                     if (!st.ok) {
@@ -941,7 +990,13 @@ private:
                     return grpc::Status(grpc::StatusCode::INVALID_ARGUMENT, e.what());
                 }
 
-                const auto version = active_txn->getEntityVersion(doc.collection(), doc.key());
+                const auto version_result =
+                    active_txn->getEntityVersion(doc.collection(), doc.key());
+                if (!version_result) {
+                    return {grpc::StatusCode::INTERNAL,
+                            version_result.error().message()};
+                }
+                const auto& version = version_result.value();
                 if (!version) return {grpc::StatusCode::INTERNAL, "Document version unavailable"};
                 const auto commit = finishDocumentTransaction(transaction);
                 if (!commit.ok()) return commit;
@@ -987,7 +1042,13 @@ private:
             }
 
             if (active_txn) {
-                const auto version = active_txn->getEntityVersion(req->collection(), req->key());
+                const auto version_result =
+                    active_txn->getEntityVersion(req->collection(), req->key());
+                if (!version_result) {
+                    return {grpc::StatusCode::INTERNAL,
+                            version_result.error().message()};
+                }
+                const auto& version = version_result.value();
                 if (!version) return {grpc::StatusCode::FAILED_PRECONDITION, "Document version unavailable"};
                 if (req->expected_version() > 0 &&
                     *version != static_cast<uint64_t>(req->expected_version())) {
@@ -1057,7 +1118,14 @@ private:
                             break;
                         }
                         auto entity = BaseEntity::fromJson(doc.key(), body);
-                        const auto version = active_txn->getEntityVersion(doc.collection(), doc.key());
+                        const auto version_result =
+                            active_txn->getEntityVersion(doc.collection(), doc.key());
+                        if (!version_result) {
+                            all_ok = false;
+                            failure_message = version_result.error().message();
+                            break;
+                        }
+                        const auto& version = version_result.value();
                         if (!version || (doc.version() > 0 &&
                             *version != static_cast<uint64_t>(doc.version()))) {
                             all_ok = false;
@@ -1192,8 +1260,15 @@ private:
                 bool found = false;
                 if (active_txn) {
                     auto tx_body = active_txn->readEntityJson(req->collection(), key);
-                    if (tx_body) {
-                        body = std::move(*tx_body);
+                    if (!tx_body) {
+                        resp->clear_documents();
+                        resp->clear_missing_keys();
+                        resp->set_success(false);
+                        return {grpc::StatusCode::INTERNAL,
+                                tx_body.error().message()};
+                    }
+                    if (tx_body.value()) {
+                        body = std::move(tx_body.value().value());
                         found = true;
                     }
                 } else {

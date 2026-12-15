@@ -564,7 +564,7 @@ std::vector<Mapping> validateMapping(const json& input,
 
 void checkReadResult(themis::RocksDBWrapper& db, std::string_view key,
                      std::optional<std::vector<std::uint8_t>>& value) {
-    auto result = db.getWithStatus(key);
+    auto result = db.get(key);
     if (!result) throw std::runtime_error("staging database read failed");
     value = std::move(result).value();
 }

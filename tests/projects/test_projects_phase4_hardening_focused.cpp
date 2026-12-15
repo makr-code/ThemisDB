@@ -318,12 +318,12 @@ TEST_F(ProjectsPhase4Test, PRH02M_ForcedFenceSupersedesAndIsAuditable) {
     EXPECT_TRUE(pl.activate(
         "forced-fence-proj", "current-owner", current).ok);
 
-    std::string event;
-    ASSERT_TRUE(storage_->get(
+    const auto event_read = storage_->getString(
         "lifecycle_fence_log:forced-fence-proj:" +
-            std::to_string(current.epoch),
-        event));
-    const auto parsed = nlohmann::json::parse(event);
+            std::to_string(current.epoch));
+    ASSERT_TRUE(event_read.has_value()) << event_read.error().message();
+    ASSERT_TRUE(event_read.value().has_value());
+    const auto parsed = nlohmann::json::parse(event_read.value().value());
     EXPECT_EQ(parsed.value("actor", ""), "admin");
     EXPECT_EQ(parsed.value("reason", ""), "node-a crash recovery");
 }
@@ -386,8 +386,10 @@ TEST_F(ProjectsPhase4Test, PRH04_SnapshotRestoreDetectsCorruption) {
     // Corrupt snapshot payload without updating metadata checksum.
     const std::string snap_uuid = snap_id.substr(5);
     const std::string data_key = "snap_data:" + snap_uuid;
-    std::string original_payload = {};
-    ASSERT_TRUE(storage_->get(data_key, original_payload));
+    const auto original_read = storage_->getString(data_key);
+    ASSERT_TRUE(original_read.has_value()) << original_read.error().message();
+    ASSERT_TRUE(original_read.value().has_value());
+    const auto& original_payload = original_read.value().value();
     ASSERT_TRUE(storage_->put(data_key, original_payload + "corrupt"));
 
     bool is_intact = pv.verifySnapshot(snap_id);

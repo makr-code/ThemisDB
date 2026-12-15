@@ -165,7 +165,7 @@ std::vector<std::pair<int64_t, std::string>> Hypertable::query(
     for ([[maybe_unused]] const auto& chunk_name : chunks_to_scan) {
         std::string prefix = ""; // Would use chunk-specific prefix in production
         
-        db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
+        const auto scan = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
             /**
              * @brief Parse timestamp from key
              * @param[in] key Input parameter.
@@ -193,6 +193,10 @@ std::vector<std::pair<int64_t, std::string>> Hypertable::query(
             }
             return true; // Continue scanning
         });
+        if (!scan) {
+            THEMIS_ERROR("Hypertable query scan failed: {}", scan.error().message());
+            return {};
+        }
     }
     
     // Sort by timestamp

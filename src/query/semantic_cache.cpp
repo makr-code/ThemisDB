@@ -12,6 +12,7 @@
 // Semantic Query Cache Implementation
 
 #include "query/semantic_cache.h"
+#include <stdexcept>
 #include "storage/base_entity.h"
 #include <sstream>
 #include <algorithm>
@@ -248,18 +249,24 @@ SemanticQueryCache::Status SemanticQueryCache::removeInternal_(std::string_view 
 SemanticQueryCache::Status SemanticQueryCache::clear() {
     std::lock_guard<std::mutex> lock(stats_mutex_);
     
-    // Clear LRU
+    // Collect all cache keys before changing either storage or in-memory state.
+    std::vector<std::string> keys;
+    const auto scan = db_.scanPrefix("qcache:", [&keys](std::string_view key, std::string_view /*val*/) {
+        keys.emplace_back(key);
+        return true;
+    });
+    if (!scan) {
+        return Status::Error("Semantic cache clear scan failed: " + scan.error().message());
+    }
+    for (const auto& key : keys) {
+        db_.del(key);
+    }
+
     {
         std::lock_guard<std::mutex> lruLock(lru_mutex_);
         lru_list_.clear();
         lru_map_.clear();
     }
-    
-    // Remove all cache entries from database
-    db_.scanPrefix("qcache:", [this](std::string_view key, std::string_view /*val*/) {
-        db_.del(std::string(key));
-        return true;
-    });
     
     // Reset stats
     stats_.current_entries = 0;
@@ -321,7 +328,7 @@ SemanticQueryCache::Status SemanticQueryCache::evictExpired() {
     std::vector<std::string> toRemove;
     
     // Scan all cache entries
-    db_.scanPrefix("qcache:entry:", [this, &toRemove](std::string_view key, std::string_view val) {
+    const auto scan = db_.scanPrefix("qcache:entry:", [this, &toRemove](std::string_view key, std::string_view val) {
         BaseEntity entity = BaseEntity::deserialize(std::string(key), 
                                                     std::vector<uint8_t>(val.begin(), val.end()));
         
@@ -342,6 +349,9 @@ SemanticQueryCache::Status SemanticQueryCache::evictExpired() {
         }
         return true;
     });
+    if (!scan) {
+        return Status::Error("Semantic cache eviction scan failed: " + scan.error().message());
+    }
     
     // Remove expired entries (using removeInternal_ since we hold stats_mutex_)
     for (const auto& query : toRemove) {
@@ -438,12 +448,17 @@ std::optional<SemanticQueryCache::CacheEntry>
 SemanticQueryCache::loadCacheEntry_(std::string_view query) const {
     std::string key = makeCacheEntryKey_(query);
     auto blob = db_.get(key);
+    if (!blob) {
+        throw std::runtime_error(
+            "SemanticQueryCache storage read failed: " +
+            blob.error().message());
+    }
     
-    if (!blob.has_value()) {
+    if (!blob.value().has_value()) {
         return std::nullopt;
     }
     
-    BaseEntity entity = BaseEntity::deserialize(key, *blob);
+    BaseEntity entity = BaseEntity::deserialize(key, *blob.value());
     
     CacheEntry entry;
     

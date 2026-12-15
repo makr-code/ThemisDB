@@ -64,8 +64,9 @@ TEST_F(OccTest, GetVersionNonExistentIsZero) {
     ASSERT_NE(txn, nullptr);
 
     auto ver = txn->getEntityVersion("users", "u1");
-    ASSERT_TRUE(ver.has_value());
-    EXPECT_EQ(*ver, 0u);
+    ASSERT_TRUE(ver);
+    ASSERT_TRUE(ver.value());
+    EXPECT_EQ(*ver.value(), 0u);
 
     mgr_->rollbackTransaction(id);
 }
@@ -78,7 +79,7 @@ TEST_F(OccTest, MalformedVersionMarkerDoesNotBecomeZero) {
     ASSERT_NE(txn, nullptr);
 
     const auto version = txn->getEntityVersion("users", "u-corrupt");
-    EXPECT_FALSE(version.has_value());
+    EXPECT_FALSE(version);
 
     const auto status = txn->optimisticPut("users", makeEntity("u-corrupt"), 0);
     EXPECT_FALSE(status.ok);
@@ -121,8 +122,9 @@ TEST_F(OccTest, GetVersionAfterOptimisticPutIsOne) {
     auto id2 = mgr_->beginTransaction();
     auto txn2 = mgr_->getTransaction(id2);
     auto ver = txn2->getEntityVersion("users", "u1");
-    ASSERT_TRUE(ver.has_value());
-    EXPECT_EQ(*ver, 1u);
+    ASSERT_TRUE(ver);
+    ASSERT_TRUE(ver.value());
+    EXPECT_EQ(*ver.value(), 1u);
     mgr_->rollbackTransaction(id2);
 }
 
@@ -175,8 +177,9 @@ TEST_F(OccTest, OptimisticPutUpdateWithCorrectVersion) {
     {
         auto id = mgr_->beginTransaction();
         auto ver = mgr_->getTransaction(id)->getEntityVersion("users", "u99");
-        ASSERT_TRUE(ver.has_value());
-        EXPECT_EQ(*ver, 2u);
+        ASSERT_TRUE(ver);
+        ASSERT_TRUE(ver.value());
+        EXPECT_EQ(*ver.value(), 2u);
         mgr_->rollbackTransaction(id);
     }
 }
@@ -251,8 +254,9 @@ TEST_F(OccTest, OptimisticEraseSuccess) {
     {
         auto id = mgr_->beginTransaction();
         auto ver = mgr_->getTransaction(id)->getEntityVersion("items", "i1");
-        ASSERT_TRUE(ver.has_value());
-        EXPECT_EQ(*ver, 0u);
+        ASSERT_TRUE(ver);
+        ASSERT_TRUE(ver.value());
+        EXPECT_EQ(*ver.value(), 0u);
         mgr_->rollbackTransaction(id);
     }
 }
@@ -301,9 +305,11 @@ TEST_F(OccTest, ReadVersionThenOptimisticPutPattern) {
         auto txn = mgr_->getTransaction(id);
 
         auto ver = txn->getEntityVersion("counters", "c1");
-        ASSERT_TRUE(ver.has_value());
+        ASSERT_TRUE(ver);
+        ASSERT_TRUE(ver.value());
 
-        auto st = txn->optimisticPut("counters", makeEntity("c1", "1"), *ver);
+        auto st = txn->optimisticPut(
+            "counters", makeEntity("c1", "1"), *ver.value());
         if (st.ok) {
             auto commit_st = mgr_->commitTransaction(id);
             committed = commit_st.ok;
@@ -328,8 +334,9 @@ TEST_F(OccTest, OccWorksWithAllIsolationLevels) {
 
         // getEntityVersion
         auto ver = txn->getEntityVersion("iso_table", pk);
-        ASSERT_TRUE(ver.has_value());
-        EXPECT_EQ(*ver, 0u);
+        ASSERT_TRUE(ver);
+        ASSERT_TRUE(ver.value());
+        EXPECT_EQ(*ver.value(), 0u);
 
         // optimisticPut
         auto st = txn->optimisticPut("iso_table", makeEntity(pk), 0);
@@ -348,5 +355,5 @@ TEST_F(OccTest, GetVersionReturnsNulloptWhenFinished) {
 
     // Transaction is finished — mvcc_txn_ is no longer active
     auto ver = txn->getEntityVersion("users", "u1");
-    EXPECT_FALSE(ver.has_value());
+    EXPECT_FALSE(ver);
 }

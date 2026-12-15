@@ -89,6 +89,11 @@ namespace themis {
 
 namespace {
 
+RocksDBWrapper::ReadResult checkedVectorRead(
+	RocksDBWrapper& db, std::string_view key) {
+	return db.get(key);
+}
+
 using detail::isFiniteVectorValue;
 using detail::validateVectorWrite;
 
@@ -509,7 +514,7 @@ VectorIndexManager::Status VectorIndexManager::validateAnnRemoval_(std::string_v
 		return Status::Error("ANN deletion is supported only for ScaNN");
 	}
 	if (pkToId_.find(std::string(pk)) != pkToId_.end()) return Status::OK();
-	auto stored = db_.getWithStatus(makeObjectKey(pk));
+	auto stored = db_.get(makeObjectKey(pk));
 	if (!stored) return Status::Error("ANN deletion: storage read failed: " + stored.error().message());
 	if (stored.value()) {
 		return Status::Error("ANN deletion: stored vector has no verified label mapping");
@@ -886,6 +891,29 @@ VectorIndexManager::Status readVectorConfig(RocksDBWrapper& db, nlohmann::json& 
 		auto setting = config.find("encryption_enabled");
 		if (setting != config.end() && !setting->is_boolean())
 			return Status::Error("config:vector encryption_enabled must be boolean");
+		auto quantization = config.find("quantization");
+		if (quantization != config.end() && !quantization->is_string())
+			return Status::Error("config:vector quantization must be string");
+		auto threshold = config.find("auto_threshold");
+		if (threshold != config.end() && !threshold->is_number_integer())
+			return Status::Error("config:vector auto_threshold must be integer");
+		auto whitelist_prefilter = config.find("whitelist_prefilter_enabled");
+		if (whitelist_prefilter != config.end() &&
+			!whitelist_prefilter->is_boolean())
+			return Status::Error(
+				"config:vector whitelist_prefilter_enabled must be boolean");
+		for (const auto* field : {
+				"whitelist_initial_factor", "whitelist_min_candidates",
+				"whitelist_max_attempts", "max_filter_scan_size"}) {
+			const auto it = config.find(field);
+			if (it != config.end() && !it->is_number_integer())
+				return Status::Error(
+					std::string("config:vector ") + field + " must be integer");
+		}
+		auto growth = config.find("whitelist_growth_factor");
+		if (growth != config.end() && !growth->is_number())
+			return Status::Error(
+				"config:vector whitelist_growth_factor must be number");
 		return Status::OK();
 	} catch (const std::exception& ex) {
 		return Status::Error("config:vector parse failed: " + std::string(ex.what()));
@@ -926,16 +954,18 @@ void VectorIndexManager::setVectorEncryptionEnabled(bool enabled) {
 
 // Phase 2: HNSW index encryption configuration
 bool VectorIndexManager::isHnswEncryptionEnabled() const {
-	try {
-		if (auto cfg = db_.get("config:hnsw")) {
-			std::string s(cfg->begin(), cfg->end());
-			nlohmann::json j = nlohmann::json::parse(s);
-			return j.value("encryption_enabled", false);
-		}
-	} catch (...) {
-		// If config doesn't exist or can't be parsed, default to disabled
+	auto read = db_.get("config:hnsw");
+	if (!read) {
+		throw std::runtime_error(
+			"isHnswEncryptionEnabled: " + read.error().message());
 	}
-	return false;  // Default: encryption disabled (backward compatible)
+	if (!read.value()) {
+		return false;
+	}
+	const std::string value(
+		read.value()->begin(), read.value()->end());
+	const auto config = nlohmann::json::parse(value);
+	return config.value("encryption_enabled", false);
 }
 
 void VectorIndexManager::setHnswEncryptionEnabled([[maybe_unused]] bool enabled) {
@@ -943,11 +973,15 @@ void VectorIndexManager::setHnswEncryptionEnabled([[maybe_unused]] bool enabled)
 		throw std::runtime_error("setHnswEncryptionEnabled: global HNSW settings cannot be changed by a scoped manager");
 	}
 	try {
-		nlohmann::json j;
-		// Read existing config if present
-		if (auto cfg = db_.get("config:hnsw")) {
-			std::string s(cfg->begin(), cfg->end());
-			j = nlohmann::json::parse(s);
+		nlohmann::json j = nlohmann::json::object();
+		auto read = db_.get("config:hnsw");
+		if (!read) {
+			throw std::runtime_error(read.error().message());
+		}
+		if (read.value()) {
+			const std::string value(
+				read.value()->begin(), read.value()->end());
+			j = nlohmann::json::parse(value);
 		}
 		
 		// Update encryption setting
@@ -963,6 +997,7 @@ void VectorIndexManager::setHnswEncryptionEnabled([[maybe_unused]] bool enabled)
 		THEMIS_INFO("VectorIndexManager: HNSW index encryption {}", enabled ? "ENABLED" : "DISABLED");
 	} catch (const std::exception& ex) {
 		THEMIS_ERROR("VectorIndexManager: Failed to set HNSW encryption config: {}", ex.what());
+		throw;
 	}
 }
 
@@ -1192,7 +1227,7 @@ VectorIndexManager::Status VectorIndexManager::validateOwnershipWrite_(
 			existing = *decoded.value;
 		}
 	} else {
-		const auto stored = db_.getWithStatus(makeObjectKey(pk));
+		const auto stored = db_.get(makeObjectKey(pk));
 		if (!stored) {
 			return Status::Error(
 				"vector ownership guard: storage read failed: " +
@@ -1290,7 +1325,9 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 		}
 		const auto manifestValue =
 			makeScopedVectorManifestValue(identity, objectName, dim, metricName);
-		if (!db_.putScopedVector(*scopedWriteGuard, manifestKey, manifestValue)) {
+		const std::vector<uint8_t> manifestBytes(
+			manifestValue.begin(), manifestValue.end());
+		if (!db_.putScopedVector(*scopedWriteGuard, manifestKey, manifestBytes)) {
 			return Status::Error("initScoped: cannot persist namespace manifest");
 		}
 	}
@@ -1803,7 +1840,14 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 	// Skip lossless compression attempt when encryption is enabled to reduce overhead
 	std::optional<std::vector<uint8_t>> losslessCompressed;
 	if (!encryptVectors && !scoped_namespace_) {
-		losslessCompressed = experimental::VectorCompressionHelper::tryLosslessCompression(e, *v, db_);
+		auto losslessResult =
+			experimental::VectorCompressionHelper::tryLosslessCompression(e, *v, db_);
+		if (!losslessResult) {
+			return Status::Error(
+				"addEntity: cannot load vector compression config: " +
+				losslessResult.error().message());
+		}
+		losslessCompressed = std::move(losslessResult.value());
 		if (!losslessCompressed.has_value()) {
 			THEMIS_DEBUG("VectorIndexManager: Lossless compression not applicable for pk={}, falling back", pk);
 		}
@@ -1813,20 +1857,19 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 	// NOTE: This is the EXISTING implementation (preserved, not deleted)
 	// If encryption is enabled, quantization is disabled (they are mutually exclusive)
 	// If lossless compression succeeded, this code path is skipped
+	nlohmann::json vector_config;
+	if (auto config_status = readVectorConfig(db_, vector_config);
+		!config_status.ok) {
+		return config_status;
+	}
 	auto shouldQuantize = [&]() -> bool {
 		if (scoped_namespace_) return false;
 		if (encryptVectors) return false; // Disable quantization when encryption is enabled
 		if (losslessCompressed.has_value()) return false; // Lossless takes precedence
 		
 		std::string mode = "auto"; int64_t threshold = 1000000;
-		try {
-			if (auto cfg = db_.get("config:vector")) {
-				std::string s(cfg->begin(), cfg->end());
-				nlohmann::json j = nlohmann::json::parse(s);
-				mode = j.value("quantization", std::string("auto"));
-				threshold = j.value("auto_threshold", 1000000);
-			}
-		} catch (...) {}
+		mode = vector_config.value("quantization", std::string("auto"));
+		threshold = vector_config.value("auto_threshold", 1000000);
 		if (mode == "none") {
 		  return false;
 		}
@@ -2012,7 +2055,7 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk) {
 	if (hnsw_inconsistent_) return Status::Error("removeByPk: HNSW state is inconsistent");
 	if (auto status = validateAnnRemoval_(pk); !status.ok) return status;
 	if (scoped_namespace_) {
-		auto stored = db_.getWithStatus(makeObjectKey(pk));
+		auto stored = db_.get(makeObjectKey(pk));
 		if (!stored) return Status::Error("removeByPk: scoped storage read failed: " + stored.error().message());
 		if (stored.value()) {
 			try {
@@ -2175,7 +2218,7 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 			const std::string& prefix = object_prefix;
 			size_t scanned = 0;
 			std::string scanFailure;
-			const auto scan = db_.scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) {
+			const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
 				if ((scanned++ % 64) == 0 && stopRequested()) {
 					return false;
 				}
@@ -2518,20 +2561,21 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 			int maxAttempts = 4;             // Iterationen
 			double growthFactor = 1.5;       // Multiplikator (reduziert von 2.0 für sanfteres Wachstum)
 			bool prefilterEnabled = true;    // Kann deaktiviert werden
-			try {
-				if (auto cfgBlob = db_.get("config:vector")) {
-					std::string s(cfgBlob->begin(), cfgBlob->end());
-					auto j = nlohmann::json::parse(s);
-					prefilterEnabled = j.value("whitelist_prefilter_enabled", true);
-					initialFactor = j.value("whitelist_initial_factor", 3);
-					minCandidatesFloor = j.value("whitelist_min_candidates", 32);
-					maxAttempts = j.value("whitelist_max_attempts", 4);
-					growthFactor = j.value("whitelist_growth_factor", 2.0);
-				}
-			} catch (const std::exception& ex) {
-				return {Status::Error("searchKnn: invalid whitelist prefilter configuration: " +
-				                      std::string(ex.what())), {}};
+			nlohmann::json vector_config;
+			if (auto config_status = readVectorConfig(db_, vector_config);
+				!config_status.ok) {
+				return {config_status, {}};
 			}
+			prefilterEnabled =
+				vector_config.value("whitelist_prefilter_enabled", true);
+			initialFactor =
+				vector_config.value("whitelist_initial_factor", 3);
+			minCandidatesFloor =
+				vector_config.value("whitelist_min_candidates", 32);
+			maxAttempts =
+				vector_config.value("whitelist_max_attempts", 4);
+			growthFactor =
+				vector_config.value("whitelist_growth_factor", 2.0);
 			if (initialFactor <= 0 || minCandidatesFloor <= 0 ||
 			    maxAttempts <= 0 || maxAttempts > 32 ||
 			    !std::isfinite(growthFactor) || growthFactor <= 1.0 || growthFactor > 8.0) {
@@ -2804,14 +2848,21 @@ VectorIndexManager::searchKnnEvaluatedImpl_(
 			return {Status::OK(), {}};
 		}
 		const auto& candidate = candidates[i];
-		auto entity_blob = db_.get(makeObjectKey(candidate.pk));
-		if (!entity_blob.has_value()) {
+		auto entity_blob = checkedVectorRead(
+			db_, makeObjectKey(candidate.pk));
+		if (!entity_blob) {
+			return {Status::Error(
+				"searchKnnEvaluated: storage read failed: " +
+					entity_blob.error().message()), {}};
+		}
+		if (!entity_blob.value()) {
 			continue;
 		}
 
 		nlohmann::json doc_json;
 		try {
-			BaseEntity entity = BaseEntity::deserialize(candidate.pk, *entity_blob);
+			BaseEntity entity = BaseEntity::deserialize(
+				candidate.pk, *entity_blob.value());
 			doc_json = nlohmann::json::parse(entity.toJson());
 			if (!doc_json.is_object()) {
 				continue;
@@ -2863,14 +2914,21 @@ VectorIndexManager::searchKnnRadiusEvaluated(
 
 	filtered.reserve(candidates.size());
 	for (const auto& candidate : candidates) {
-		auto entity_blob = db_.get(makeObjectKey(candidate.pk));
-		if (!entity_blob.has_value()) {
+		auto entity_blob = checkedVectorRead(
+			db_, makeObjectKey(candidate.pk));
+		if (!entity_blob) {
+			return {Status::Error(
+				"searchKnnRadiusEvaluated: storage read failed: " +
+					entity_blob.error().message()), {}};
+		}
+		if (!entity_blob.value()) {
 			continue;
 		}
 
 		nlohmann::json doc_json;
 		try {
-			BaseEntity entity = BaseEntity::deserialize(candidate.pk, *entity_blob);
+			BaseEntity entity = BaseEntity::deserialize(
+				candidate.pk, *entity_blob.value());
 			doc_json = nlohmann::json::parse(entity.toJson());
 			if (!doc_json.is_object()) {
 				continue;
@@ -2961,12 +3019,18 @@ VectorIndexManager::searchKnnFiltered(
 
 			for (const auto& candidate : candidates) {
 				std::string objKey = makeObjectKey(candidate.pk);
-				auto entity_opt = db_.get(objKey);
+				auto entity_opt = checkedVectorRead(db_, objKey);
 				if (!entity_opt) {
+					return {Status::Error(
+						"searchKnnFiltered: storage read failed: " +
+							entity_opt.error().message()), {}};
+				}
+				if (!entity_opt.value()) {
 				  continue;
 				}
 				
-				BaseEntity entity = BaseEntity::deserialize(candidate.pk, entity_opt.value());
+				BaseEntity entity = BaseEntity::deserialize(
+					candidate.pk, *entity_opt.value());
 				
 				// Apply all filters
 				bool passes = true;
@@ -3029,12 +3093,18 @@ VectorIndexManager::searchKnnFiltered(
 	
 	for (const auto& candidate : allResults) {
 		std::string objKey = makeObjectKey(candidate.pk);
-		auto entity_opt = db_.get(objKey);
+		auto entity_opt = checkedVectorRead(db_, objKey);
 		if (!entity_opt) {
+			return {Status::Error(
+				"searchKnnFiltered: storage read failed: " +
+					entity_opt.error().message()), {}};
+		}
+		if (!entity_opt.value()) {
 		  continue;
 		}
 		
-		BaseEntity entity = BaseEntity::deserialize(candidate.pk, entity_opt.value());
+		BaseEntity entity = BaseEntity::deserialize(
+			candidate.pk, *entity_opt.value());
 		
 		bool passes = true;
 		for (const auto& filter : filters) {
@@ -3122,16 +3192,13 @@ VectorIndexManager::searchKnnPreFiltered(
 
 	// Read config for max filter scan size
 	size_t maxFilterScanSize = 100000; // Default: 100k entities
-	try {
-		if (auto cfgBlob = db_.get("config:vector")) {
-			std::string s(cfgBlob->begin(), cfgBlob->end());
-			auto j = nlohmann::json::parse(s);
-			maxFilterScanSize = j.value<size_t>("max_filter_scan_size", 100000);
-		}
-	} catch (const std::exception& ex) {
-		return {Status::Error("searchKnnPreFiltered: invalid max_filter_scan_size configuration: " +
-		                      std::string(ex.what())), {}};
+	nlohmann::json vector_config;
+	if (auto config_status = readVectorConfig(db_, vector_config);
+		!config_status.ok) {
+		return {config_status, {}};
 	}
+	maxFilterScanSize =
+		vector_config.value<size_t>("max_filter_scan_size", 100000);
 	if (maxFilterScanSize == 0) {
 		return {Status::Error("searchKnnPreFiltered: max_filter_scan_size must be positive"), {}};
 	}
@@ -3423,16 +3490,13 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 	std::unordered_set<std::string> whitelistSet;
 
 	size_t maxFilterScanSize = 100000;
-	try {
-		if (auto cfgBlob = db_.get("config:vector")) {
-			std::string s(cfgBlob->begin(), cfgBlob->end());
-			auto j = nlohmann::json::parse(s);
-			maxFilterScanSize = j.value<size_t>("max_filter_scan_size", 100000);
-		}
-	} catch (const std::exception& ex) {
-		return {Status::Error("searchKnnRadiusPreFiltered: invalid max_filter_scan_size configuration: " +
-		                      std::string(ex.what())), {}};
+	nlohmann::json vector_config;
+	if (auto config_status = readVectorConfig(db_, vector_config);
+		!config_status.ok) {
+		return {config_status, {}};
 	}
+	maxFilterScanSize =
+		vector_config.value<size_t>("max_filter_scan_size", 100000);
 	if (maxFilterScanSize == 0) {
 		return {Status::Error("searchKnnRadiusPreFiltered: max_filter_scan_size must be positive"), {}};
 	}
@@ -3875,14 +3939,15 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 	bool shouldQuantize = false;
 	std::string quantMode = "auto";
 	int64_t quantThreshold = 1000000;
-	try {
-		if (auto cfg = db_.get("config:vector")) {
-			std::string s(cfg->begin(), cfg->end());
-			nlohmann::json j = nlohmann::json::parse(s);
-			quantMode = j.value("quantization", std::string("auto"));
-			quantThreshold = j.value("auto_threshold", 1000000);
-		}
-	} catch (...) {}
+	nlohmann::json vector_config;
+	if (auto config_status = readVectorConfig(db_, vector_config);
+		!config_status.ok) {
+		return config_status;
+	}
+	quantMode =
+		vector_config.value("quantization", std::string("auto"));
+	quantThreshold =
+		vector_config.value("auto_threshold", 1000000);
 	
 	if (encryptVectors) {
 		shouldQuantize = false;
@@ -4031,7 +4096,7 @@ VectorIndexManager::Status VectorIndexManager::removeBatch(
 	for (const auto& pk : pks) {
 		if (auto status = validateAnnRemoval_(pk); !status.ok) return status;
 		if (scoped_namespace_) {
-			auto stored = db_.getWithStatus(makeObjectKey(pk));
+			auto stored = db_.get(makeObjectKey(pk));
 			if (!stored) return Status::Error("removeBatch: scoped storage read failed: " + stored.error().message());
 			if (stored.value()) {
 				try {
@@ -4731,7 +4796,7 @@ VectorIndexManager::readVectorByPk_(std::string_view pk) const {
 	if (objectName_.empty() || dim_ <= 0) {
 		return {Status::Error("vector point read: manager not initialized"), std::nullopt};
 	}
-	auto read = db_.getWithStatus(makeObjectKey(pk));
+	auto read = db_.get(makeObjectKey(pk));
 	if (!read) {
 		return {Status::Error("vector point read: " + read.error().message()), std::nullopt};
 	}

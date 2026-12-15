@@ -30,6 +30,16 @@ namespace security {
 
 namespace {
 
+std::optional<std::vector<uint8_t>> checkedPkiStorageRead(
+    RocksDBWrapper& db, std::string_view key) {
+    auto read = db.get(key);
+    if (!read) {
+        throw std::runtime_error(
+            "PKI storage read failed: " + read.error().message());
+    }
+    return std::move(read.value());
+}
+
 // ── RAII Wrappers for OpenSSL objects ─────────────────────────────────────────
 struct PKI_BIO_Deleter {
     void operator()(BIO* p) const { if (p) BIO_free(p); }
@@ -181,7 +191,7 @@ std::vector<uint8_t> PKIKeyProvider::deriveKEK() {
 
     const std::string ikm_db_key = "kek:ikm:" + service_id_;
     std::vector<uint8_t> ikm_raw;
-    auto existing_opt = db_->get(ikm_db_key);
+    auto existing_opt = checkedPkiStorageRead(*db_, ikm_db_key);
     if (existing_opt.has_value()) {
         // Decode hex
         const std::string hex(existing_opt->begin(), existing_opt->end());
@@ -236,7 +246,7 @@ std::vector<uint8_t> PKIKeyProvider::loadOrCreateDEK(uint32_t version) {
      
     // Try load from DB
     auto db_key_str = dekDbKey(version);
-    auto encrypted_dek_opt = db_->get(db_key_str);
+    auto encrypted_dek_opt = checkedPkiStorageRead(*db_, db_key_str);
     
     if (encrypted_dek_opt) {
         // Decrypt DEK with KEK using AES-GCM
@@ -583,7 +593,7 @@ std::string PKIKeyProvider::groupMetadataDbKey(const std::string& group_name) co
 std::vector<uint8_t> PKIKeyProvider::loadOrCreateGroupDEK(const std::string& group_name, uint32_t version) {
     // Try load from DB
     auto db_key_str = groupDekDbKey(group_name, version);
-    auto encrypted_dek_opt = db_->get(db_key_str);
+    auto encrypted_dek_opt = checkedPkiStorageRead(*db_, db_key_str);
     
     std::vector<uint8_t> dek;
     
@@ -702,7 +712,7 @@ std::vector<uint8_t> PKIKeyProvider::getGroupDEK(const std::string& group_name) 
     } else {
         // Try load from metadata
         auto meta_key = groupMetadataDbKey(group_name);
-        auto meta_opt = db_->get(meta_key);
+        auto meta_opt = checkedPkiStorageRead(*db_, meta_key);
         if (meta_opt.has_value()) {
             std::string meta_str(meta_opt->begin(), meta_opt->end());
             size_t pos = meta_str.find('|');
@@ -774,7 +784,7 @@ uint32_t PKIKeyProvider::getGroupDEKVersion(const std::string& group_name) const
     
     // Try load from DB
     auto meta_key = groupMetadataDbKey(group_name);
-    auto meta_opt = db_->get(meta_key);
+    auto meta_opt = checkedPkiStorageRead(*db_, meta_key);
     if (meta_opt.has_value()) {
         std::string meta_str(meta_opt->begin(), meta_opt->end());
         size_t pos = meta_str.find('|');

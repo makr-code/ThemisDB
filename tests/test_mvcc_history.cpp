@@ -24,8 +24,17 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#include <stdexcept>
 
 using namespace themis;
+
+template <typename T>
+T checkedHistoryResult(Result<T> result) {
+    if (!result) {
+        throw std::runtime_error(result.error().message());
+    }
+    return std::move(result.value());
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Test fixture
@@ -166,11 +175,12 @@ TEST_F(HistoryManagerTest, RecordPutWrittenInTransaction) {
 
     // Verify live key persisted
     auto live = rocksdb_->get(key);
-    ASSERT_TRUE(live.has_value());
-    EXPECT_EQ(*live, value);
+    ASSERT_TRUE(live);
+    ASSERT_TRUE(live.value());
+    EXPECT_EQ(*live.value(), value);
 
     // Verify history entry persisted
-    auto versions = history_->listVersions(key);
+    auto versions = checkedHistoryResult(history_->listVersions(key));
     ASSERT_EQ(versions.size(), 1u);
     EXPECT_EQ(versions[0].op,    "put");
     EXPECT_EQ(versions[0].value, value);
@@ -190,10 +200,11 @@ TEST_F(HistoryManagerTest, RecordDelWrittenInTransaction) {
 
     // Live key deleted
     auto live = rocksdb_->get(key);
-    EXPECT_FALSE(live.has_value());
+    ASSERT_TRUE(live);
+    EXPECT_FALSE(live.value());
 
     // History shows a tombstone
-    auto versions = history_->listVersions(key);
+    auto versions = checkedHistoryResult(history_->listVersions(key));
     ASSERT_GE(versions.size(), 1u);
     EXPECT_EQ(versions.back().op, "del");
     EXPECT_EQ(versions.back().txn_id, 2u);
@@ -211,9 +222,10 @@ TEST_F(HistoryManagerTest, HistoryAbortedWhenTransactionRolledBack) {
 
     // Neither live key nor history entry should exist
     auto live = rocksdb_->get(key);
-    EXPECT_FALSE(live.has_value());
+    ASSERT_TRUE(live);
+    EXPECT_FALSE(live.value());
 
-    auto versions = history_->listVersions(key);
+    auto versions = checkedHistoryResult(history_->listVersions(key));
     EXPECT_TRUE(versions.empty());
 }
 
@@ -233,7 +245,8 @@ TEST_F(HistoryManagerTest, GetAtTimestamp_ExactMatch) {
     HLCTimestamp ts1 = *ts1_opt;
     ASSERT_TRUE(txn1->commit());
 
-    auto rec = history_->getAtTimestamp(key, ts1);
+    auto rec = checkedHistoryResult(
+        history_->getAtTimestamp(key, ts1));
     ASSERT_TRUE(rec.has_value());
     EXPECT_EQ(rec->value, val1);
     EXPECT_EQ(rec->op, "put");
@@ -261,12 +274,12 @@ TEST_F(HistoryManagerTest, GetAtTimestamp_ReturnsEarlierVersion) {
     ASSERT_GT(ts2, ts1);
 
     // Reading at ts1 should return val1
-    auto r1 = history_->getAtTimestamp(key, ts1);
+    auto r1 = checkedHistoryResult(history_->getAtTimestamp(key, ts1));
     ASSERT_TRUE(r1.has_value());
     EXPECT_EQ(r1->value, val1);
 
     // Reading at ts2 should return val2
-    auto r2 = history_->getAtTimestamp(key, ts2);
+    auto r2 = checkedHistoryResult(history_->getAtTimestamp(key, ts2));
     ASSERT_TRUE(r2.has_value());
     EXPECT_EQ(r2->value, val2);
 }
@@ -284,7 +297,8 @@ TEST_F(HistoryManagerTest, GetAtTimestamp_BeforeFirstVersion) {
 
     // Request at timestamp strictly before the first version
     HLCTimestamp before{ts.value > 0 ? ts.value - 1 : 0};
-    auto rec = history_->getAtTimestamp(key, before);
+    auto rec = checkedHistoryResult(
+        history_->getAtTimestamp(key, before));
     EXPECT_FALSE(rec.has_value());
 }
 
@@ -303,7 +317,7 @@ TEST_F(HistoryManagerTest, ListVersions_AscendingOrder) {
         txn->commit();
     }
 
-    auto versions = history_->listVersions(key);
+    auto versions = checkedHistoryResult(history_->listVersions(key));
     ASSERT_EQ(versions.size(), 3u);
     EXPECT_EQ(versions[0].value, values[0]);
     EXPECT_EQ(versions[1].value, values[1]);
@@ -315,8 +329,45 @@ TEST_F(HistoryManagerTest, ListVersions_AscendingOrder) {
 }
 
 TEST_F(HistoryManagerTest, ListVersions_EmptyForUnknownKey) {
-    auto versions = history_->listVersions("entity:does:not:exist");
+    auto versions = checkedHistoryResult(
+        history_->listVersions("entity:does:not:exist"));
     EXPECT_TRUE(versions.empty());
+}
+
+TEST_F(HistoryManagerTest, EmbeddedNullExtendedBaseDoesNotCollide) {
+    const std::string base("a");
+    const std::string extended(std::string("a\0extended", 10));
+    const HLCTimestamp base_ts{100};
+    const HLCTimestamp extended_ts{200};
+
+    HistoryRecord base_record;
+    base_record.base_key = base;
+    base_record.timestamp = base_ts;
+    base_record.op = "put";
+    base_record.value = bytes("base");
+    HistoryRecord extended_record = base_record;
+    extended_record.base_key = extended;
+    extended_record.timestamp = extended_ts;
+    extended_record.value = bytes("extended");
+
+    ASSERT_TRUE(rocksdb_->put(
+        HistoryManager::historyKey(base, base_ts),
+        HistoryManager::serializeHistoryRecord(base_record)));
+    ASSERT_TRUE(rocksdb_->put(
+        HistoryManager::historyKey(extended, extended_ts),
+        HistoryManager::serializeHistoryRecord(extended_record)));
+
+    const auto base_versions =
+        checkedHistoryResult(history_->listVersions(base));
+    ASSERT_EQ(base_versions.size(), 1u);
+    EXPECT_EQ(base_versions[0].base_key, base);
+    EXPECT_EQ(base_versions[0].value, bytes("base"));
+
+    const auto at_latest = checkedHistoryResult(
+        history_->getAtTimestamp(base, HLCTimestamp{UINT64_MAX}));
+    ASSERT_TRUE(at_latest);
+    EXPECT_EQ(at_latest->base_key, base);
+    EXPECT_EQ(at_latest->timestamp, base_ts);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -331,10 +382,11 @@ TEST_F(HistoryManagerTest, StoreAndRetrieveConflict) {
     rec.ours_value   = bytes("our_data");
     rec.theirs_value = bytes("their_data");
 
-    std::string cid = conflicts_->storeConflict(rec);
+    std::string cid = checkedHistoryResult(
+        conflicts_->storeConflict(rec));
     ASSERT_FALSE(cid.empty());
 
-    auto retrieved = conflicts_->getConflict(cid);
+    auto retrieved = checkedHistoryResult(conflicts_->getConflict(cid));
     ASSERT_TRUE(retrieved.has_value());
     EXPECT_EQ(retrieved->base_key,     "entity:users:u5");
     EXPECT_EQ(retrieved->txn_id,       99u);
@@ -347,15 +399,16 @@ TEST_F(HistoryManagerTest, ListConflicts) {
     for (int i = 0; i < 3; ++i) {
         ConflictRecord rec;
         rec.base_key = "entity:k" + std::to_string(i);
-        conflicts_->storeConflict(rec);
+        ASSERT_TRUE(conflicts_->storeConflict(rec));
     }
 
-    auto all = conflicts_->listConflicts();
+    auto all = checkedHistoryResult(conflicts_->listConflicts());
     EXPECT_GE(all.size(), 3u);
 }
 
 TEST_F(HistoryManagerTest, GetConflict_NotFound) {
-    auto result = conflicts_->getConflict("no_such_conflict_id");
+    auto result = checkedHistoryResult(
+        conflicts_->getConflict("no_such_conflict_id"));
     EXPECT_FALSE(result.has_value());
 }
 
@@ -438,7 +491,8 @@ TEST_F(MVCCStoreTxnTest, PutInTxn_CommitAndRead) {
     ASSERT_TRUE(txn->commit());
 
     // Should be readable via getAtTimestamp
-    auto result = store_->getAtTimestamp(key, ts);
+    auto result = checkedHistoryResult(
+        store_->getAtTimestamp(key, ts));
     ASSERT_TRUE(result.has_value());
     EXPECT_EQ(*result, value);
 }
@@ -452,7 +506,7 @@ TEST_F(MVCCStoreTxnTest, PutInTxn_RollbackMeansNotVisible) {
     store_->putInTxn(*txn, key, value);
     txn->rollback();
 
-    auto result = store_->getLatest(key);
+    auto result = checkedHistoryResult(store_->getLatest(key));
     EXPECT_FALSE(result.has_value());
 }
 
@@ -462,7 +516,8 @@ TEST_F(MVCCStoreTxnTest, DelInTxn_WritesTombstoneVersion) {
 
     // First, put a normal version
     HLCTimestamp ts1 = store_->put(key, value);
-    auto r1 = store_->getAtTimestamp(key, ts1);
+    auto r1 = checkedHistoryResult(
+        store_->getAtTimestamp(key, ts1));
     ASSERT_TRUE(r1.has_value());
     EXPECT_EQ(*r1, value);
 
@@ -474,12 +529,14 @@ TEST_F(MVCCStoreTxnTest, DelInTxn_WritesTombstoneVersion) {
     ASSERT_TRUE(txn->commit());
 
     // The tombstone version exists (empty value)
-    auto r2 = store_->getAtTimestamp(key, ts2);
+    auto r2 = checkedHistoryResult(
+        store_->getAtTimestamp(key, ts2));
     ASSERT_TRUE(r2.has_value());
     EXPECT_TRUE(r2->empty()); // tombstone is empty
 
     // Reading at ts1 still returns original value
-    auto r1b = store_->getAtTimestamp(key, ts1);
+    auto r1b = checkedHistoryResult(
+        store_->getAtTimestamp(key, ts1));
     ASSERT_TRUE(r1b.has_value());
     EXPECT_EQ(*r1b, value);
 }
@@ -559,10 +616,13 @@ TEST_F(TxMgrHistoryTest, PutEntity_WritesHistoryAtomically) {
 
     // Live key should exist.
     const std::string live_key = "entity:users:user1";
-    EXPECT_TRUE(db_->get(live_key).has_value());
+    const auto live = db_->get(live_key);
+    ASSERT_TRUE(live);
+    EXPECT_TRUE(live.value());
 
     // History keyspace must have exactly one "put" entry for this key.
-    auto versions = history_->listVersions(live_key);
+    auto versions = checkedHistoryResult(
+        history_->listVersions(live_key));
     ASSERT_EQ(versions.size(), 1u);
     EXPECT_EQ(versions[0].op, "put");
 }
@@ -590,10 +650,13 @@ TEST_F(TxMgrHistoryTest, EraseEntity_WritesTombstoneHistoryAtomically) {
 
     const std::string live_key = "entity:users:user2";
     // Live key should be deleted.
-    EXPECT_FALSE(db_->get(live_key).has_value());
+    const auto live = db_->get(live_key);
+    ASSERT_TRUE(live);
+    EXPECT_FALSE(live.value());
 
     // History must have at least two entries: "put" and "del".
-    auto versions = history_->listVersions(live_key);
+    auto versions = checkedHistoryResult(
+        history_->listVersions(live_key));
     ASSERT_GE(versions.size(), 2u);
     EXPECT_EQ(versions.back().op, "del");
 }
@@ -611,7 +674,8 @@ TEST_F(TxMgrHistoryTest, MultipleWritesSameEntity_HistoryOrdered) {
         ASSERT_TRUE(tx_mgr_->commitTransaction(txn_id).ok);
     }
 
-    auto versions = history_->listVersions(live_key);
+    auto versions = checkedHistoryResult(
+        history_->listVersions(live_key));
     ASSERT_EQ(versions.size(), 3u);
     // Timestamps must be strictly ascending.
     EXPECT_LT(versions[0].timestamp, versions[1].timestamp);
@@ -630,7 +694,8 @@ TEST_F(TxMgrHistoryTest, GetAtTimestamp_TimeTravelRead) {
     ASSERT_TRUE(txn1->putEntity("docs", e1).ok);
     ASSERT_TRUE(tx_mgr_->commitTransaction(txn_id1).ok);
 
-    auto v1s = history_->listVersions(live_key);
+    auto v1s = checkedHistoryResult(
+        history_->listVersions(live_key));
     ASSERT_EQ(v1s.size(), 1u);
     HLCTimestamp ts1 = v1s[0].timestamp;
 
@@ -642,12 +707,14 @@ TEST_F(TxMgrHistoryTest, GetAtTimestamp_TimeTravelRead) {
     ASSERT_TRUE(txn2->putEntity("docs", e2).ok);
     ASSERT_TRUE(tx_mgr_->commitTransaction(txn_id2).ok);
 
-    auto v2s = history_->listVersions(live_key);
+    auto v2s = checkedHistoryResult(
+        history_->listVersions(live_key));
     ASSERT_EQ(v2s.size(), 2u);
     HLCTimestamp ts2 = v2s[1].timestamp;
 
     // Time-travel: read at ts1 should return the first version.
-    auto rec_at_ts1 = history_->getAtTimestamp(live_key, ts1);
+    auto rec_at_ts1 = checkedHistoryResult(
+        history_->getAtTimestamp(live_key, ts1));
     ASSERT_TRUE(rec_at_ts1.has_value());
     EXPECT_EQ(rec_at_ts1->op, "put");
     // The value stored in the history entry is the serialized BaseEntity.
@@ -655,7 +722,8 @@ TEST_F(TxMgrHistoryTest, GetAtTimestamp_TimeTravelRead) {
     EXPECT_FALSE(rec_at_ts1->value.empty());
 
     // Time-travel: read at ts2 should return the second (most recent) version.
-    auto rec_at_ts2 = history_->getAtTimestamp(live_key, ts2);
+    auto rec_at_ts2 = checkedHistoryResult(
+        history_->getAtTimestamp(live_key, ts2));
     ASSERT_TRUE(rec_at_ts2.has_value());
     EXPECT_EQ(rec_at_ts2->op, "put");
     EXPECT_EQ(rec_at_ts2->timestamp, ts2);
@@ -678,9 +746,12 @@ TEST_F(TxMgrHistoryTest, FileManifestEntity_WritesHistory) {
     ASSERT_TRUE(tx_mgr_->commitTransaction(txn_id).ok);
 
     const std::string live_key = "entity:file_manifest:manifest1";
-    EXPECT_TRUE(db_->get(live_key).has_value());
+    const auto live = db_->get(live_key);
+    ASSERT_TRUE(live);
+    EXPECT_TRUE(live.value());
 
-    auto versions = history_->listVersions(live_key);
+    auto versions = checkedHistoryResult(
+        history_->listVersions(live_key));
     ASSERT_EQ(versions.size(), 1u);
     EXPECT_EQ(versions[0].op, "put");
     EXPECT_FALSE(versions[0].value.empty());
@@ -699,8 +770,11 @@ TEST_F(TxMgrHistoryTest, Rollback_NoHistoryPersisted) {
     tx_mgr_->rollbackTransaction(txn_id);
 
     const std::string live_key = "entity:users:user99";
-    EXPECT_FALSE(db_->get(live_key).has_value());
-    EXPECT_TRUE(history_->listVersions(live_key).empty());
+    const auto live = db_->get(live_key);
+    ASSERT_TRUE(live);
+    EXPECT_FALSE(live.value());
+    EXPECT_TRUE(checkedHistoryResult(
+        history_->listVersions(live_key)).empty());
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -724,10 +798,12 @@ TEST_F(TxMgrHistoryTest, ConflictRecord_PersistedWithBaseOursTheirs) {
     crec.ours_value   = {0x03, 0x04};  // serialized entity we tried to write
     crec.theirs_value = {0x05, 0x06};  // serialized entity committed by concurrent txn
 
-    std::string cid = conflicts_->storeConflict(crec);
+    std::string cid = checkedHistoryResult(
+        conflicts_->storeConflict(crec));
     ASSERT_FALSE(cid.empty());
 
-    auto stored = conflicts_->getConflict(cid);
+    auto stored = checkedHistoryResult(
+        conflicts_->getConflict(cid));
     ASSERT_TRUE(stored.has_value());
     EXPECT_EQ(stored->base_key,     crec.base_key);
     EXPECT_EQ(stored->txn_id,       crec.txn_id);
@@ -811,7 +887,8 @@ TEST_F(TxMgrHistoryTest, BaseValueNotOverwrittenOnMultipleWrites) {
 
     // After commit there should be 2 history entries: the original put from
     // the first txn plus 2 from the second txn (two writes in same txn).
-    auto versions = history_->listVersions(live_key);
+    auto versions = checkedHistoryResult(
+        history_->listVersions(live_key));
     EXPECT_EQ(versions.size(), 3u);
 }
 
@@ -862,10 +939,12 @@ TEST_F(HistoryManagerTest, ConflictSet_StoreAndRetrieve) {
     cs.conflict_record_ids  = {"cid_a", "cid_b"};
     cs.affected_keys        = {"entity:users:u1", "entity:users:u2"};
 
-    std::string set_id = conflicts_->storeConflictSet(cs);
+    std::string set_id = checkedHistoryResult(
+        conflicts_->storeConflictSet(cs));
     ASSERT_FALSE(set_id.empty());
 
-    auto retrieved = conflicts_->getConflictSet(set_id);
+    auto retrieved = checkedHistoryResult(
+        conflicts_->getConflictSet(set_id));
     ASSERT_TRUE(retrieved.has_value());
     EXPECT_EQ(retrieved->txn_id,              77u);
     EXPECT_EQ(retrieved->conflict_record_ids, cs.conflict_record_ids);
@@ -877,9 +956,9 @@ TEST_F(HistoryManagerTest, ConflictSet_ListConflictSets) {
     for (int i = 0; i < 3; ++i) {
         ConflictSet cs;
         cs.affected_keys = {"entity:k" + std::to_string(i)};
-        conflicts_->storeConflictSet(cs);
+        ASSERT_TRUE(conflicts_->storeConflictSet(cs));
     }
-    auto all = conflicts_->listConflictSets();
+    auto all = checkedHistoryResult(conflicts_->listConflictSets());
     EXPECT_GE(all.size(), 3u);
 }
 

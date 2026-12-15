@@ -282,7 +282,7 @@ roadmap until executed host evidence exists.
   without graph writes; unrelated non-graph commits show no graph-lock wait,
   and mixed graph/non-graph correctness tests preserve the graph
   preflight-to-commit invariant.
-- [ ] **P0: Make checkpoint restore staged and failure-safe**
+- [~] **P0: Make checkpoint restore staged and failure-safe**
   (Target: v2.5.0). `BackupManager` creates an actual RocksDB checkpoint,
   unlike `SnapshotManager` tags. However, `RocksDBWrapper::restoreFromCheckpoint`
   closes the database and removes its configured directory before copying
@@ -375,22 +375,24 @@ roadmap until executed host evidence exists.
   `tests/pitr/test_pitr_manager_comprehensive.cpp` path. Establish isolated
   paths and profile-appropriate registration before execution; manager tests
   do not prove the HTTP request/authorization boundary.
-- [ ] **P0: Preserve RocksDB failure identity across the storage boundary**
-  (Target: v2.5.0). `RocksDBWrapper::get` returns no value for both NotFound
-  and backend errors; `StorageEngine::get` turns either into not-found, and
+- [~] **P0: Preserve RocksDB failure identity across the storage boundary — implementation complete; host verification pending**
+  (Target: v2.5.0). The original gap was that `RocksDBWrapper::get` returned
+  no value for both NotFound and backend errors; `StorageEngine::get` turned
+  either into not-found, and
   boolean writes lose their underlying failure reason. `MVCCStore::getLatest`
   and `getAtTimestamp` also return `nullopt` for storage-read failures;
   `getAtTimestamp` does not inspect iterator status after seeking, and
-  `MvccApiHandler` maps the result to HTTP 404. `HistoryManager` has the same
+  `MvccApiHandler` maps the result to HTTP   404. `HistoryManager` has the same
   ambiguity: `getAtTimestamp()` returns `nullopt` on iterator-creation failure
   and does not check status after seeking; `listVersions()` ignores the
   log-only `scanPrefix()` outcome and silently drops records that fail
   deserialization. `ConflictManager` similarly returns generated IDs without
   checking conflict-artifact write results, and its reads/list scans do not
   distinguish missing records from backend or deserialization failures.
-  Define the supported result mapping using checked wrapper/MVCC/history/
-  conflict operations where applicable, without silently changing public API
-  or durability semantics.
+  The public mapping is now checked across wrapper, MVCC, history, conflict,
+  transaction, query, HTTP/MVCC, RPC and wire consumers. There is no legacy
+  boolean/optional read fallback. Binary consumers must rebuild. Real host
+  fault/lifecycle execution remains the closure gate.
   - Scope/evidence: `include/storage/rocksdb_wrapper.h`,
     `src/storage/rocksdb_wrapper.cpp`, `src/storage/storage_engine.cpp`,
     `include/storage/mvcc_store.h`, `src/storage/mvcc_store.cpp`,
@@ -416,6 +418,17 @@ roadmap until executed host evidence exists.
     `ctest --test-dir <build-dir> -R "test_storage_engine_prod_StorageFocusedTests|test_storage_engine_di_StorageFocusedTests" --output-on-failure`;
     extend the focused suite for fault injection and retain results. Existing
     source or registration alone is not execution evidence.
+- [~] **P0: Serialize RocksDB lifecycle and scoped-vector invalidation fences — source complete; execution pending.**
+  `open()`, `close()`, checkpoint restore, and backup restore now share one
+  serialized transition. Guarded reads, writes, write batches, snapshots, and
+  transactions participate in close quiescence. Active scoped-vector leases
+  reject close and backup/restore/checkpoint operations that would invalidate
+  ownership. Focused real-RocksDB tests cover a blocked table read, close
+  races, transaction/WriteBatch close,   restore draining, and lease rejection. Lease acquisition and close/restore
+  now share the exact lock order, and close is a checked Result so refusal can
+  be observed and retried.
+  Execution on supported Windows and Linux hosts, plus sanitizer/concurrent
+  stress, remains open.
 - [ ] **P1: Define MVCC key and clock identity for shared RocksDB** (Target:
   v3.0.0). `MVCCStore` encodes `<base_key>\0<8-byte-HLC>` without a dedicated
   namespace. `scanBaseKeys()` and snapshot export classify full-keyspace

@@ -16,6 +16,7 @@
 #include "utils/expected.h"
 #include "performance/prefetch_hints.h"
 #include <spdlog/spdlog.h>
+#include <fstream>
 
 #ifndef THEMIS_ROCKSDB_AVAILABLE
 #error "rocksdb_wrapper.cpp requires THEMIS_ROCKSDB_AVAILABLE with real RocksDB support."
@@ -102,6 +103,169 @@ using json = nlohmann::json;
 namespace {
 constexpr std::string_view kRocksDbOwnershipLockFile =
     ".themis-rocksdb.lock";
+
+errors::ErrorCode classifyRocksDbStatus(const rocksdb::Status& status) {
+    if (status.IsCorruption()) {
+        return errors::ErrorCode::ERR_STORAGE_CORRUPTION;
+    }
+    if (status.IsIOError()) {
+        return errors::ErrorCode::ERR_STORAGE_IO_ERROR;
+    }
+    if (status.IsTimedOut()) {
+        return errors::ErrorCode::ERR_STORAGE_TIMEOUT;
+    }
+    if (status.IsAborted()) {
+        return errors::ErrorCode::ERR_STORAGE_CANCELLED;
+    }
+    if (status.IsIncomplete() || status.IsBusy() || status.IsTryAgain() ||
+        status.IsInvalidArgument() || status.IsNotSupported()) {
+        return errors::ErrorCode::ERR_STORAGE_INVALID_STATE;
+    }
+    return errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR;
+}
+
+template <typename T>
+Result<T> rocksDbReadError(const rocksdb::Status& status) {
+    return Err<T>(classifyRocksDbStatus(status), status.ToString());
+}
+
+std::filesystem::path normalizedRestorePath(const std::filesystem::path& path) {
+    std::error_code error;
+    auto absolute = std::filesystem::absolute(path, error);
+    return (error ? path : absolute).lexically_normal();
+}
+
+bool restorePathsOverlap(
+    const std::filesystem::path& lhs,
+    const std::filesystem::path& rhs
+) {
+    const auto left = normalizedRestorePath(lhs);
+    const auto right = normalizedRestorePath(rhs);
+    if (left == right) {
+        return true;
+    }
+    const auto left_to_right = left.lexically_relative(right);
+    const auto right_to_left = right.lexically_relative(left);
+    const auto is_nested = [](const std::filesystem::path& relative) {
+        return !relative.empty() &&
+               *relative.begin() != std::filesystem::path("..");
+    };
+    return is_nested(left_to_right) || is_nested(right_to_left);
+}
+
+bool hasAmbiguousRestorePaths(const RocksDBWrapper::Config& config) {
+    const std::filesystem::path target(config.db_path);
+    if (!config.wal_dir.empty() && restorePathsOverlap(target, config.wal_dir)) {
+        return true;
+    }
+    return std::any_of(
+        config.db_paths.begin(), config.db_paths.end(),
+        [&](const auto& entry) {
+            return restorePathsOverlap(target, entry.path);
+        });
+}
+
+bool copyPortableLiveSnapshot(
+    rocksdb::DB* base_db,
+    const std::filesystem::path& snapshot_dir
+) {
+    if (!base_db) {
+        return false;
+    }
+
+    std::error_code ec;
+    std::filesystem::create_directories(snapshot_dir, ec);
+    if (ec) {
+        return false;
+    }
+
+    rocksdb::Status deleted_status = base_db->DisableFileDeletions();
+    if (!deleted_status.ok()) {
+        std::filesystem::remove_all(snapshot_dir, ec);
+        return false;
+    }
+
+    std::vector<rocksdb::LiveFileStorageInfo> files;
+    rocksdb::LiveFilesStorageInfoOptions live_options;
+    live_options.include_checksum_info = false;
+    live_options.wal_size_for_flush = 0;
+    live_options.atomic_flush = true;
+    rocksdb::Status live_status =
+        base_db->GetLiveFilesStorageInfo(live_options, &files);
+    if (!live_status.ok()) {
+        (void)base_db->EnableFileDeletions();
+        std::filesystem::remove_all(snapshot_dir, ec);
+        return false;
+    }
+
+    bool copied = true;
+    for (const auto& file : files) {
+        if (file.relative_filename.empty()) {
+            continue;
+        }
+        const std::filesystem::path destination =
+            snapshot_dir / file.relative_filename;
+        std::filesystem::create_directories(destination.parent_path(), ec);
+        if (ec) {
+            copied = false;
+            break;
+        }
+
+        if (!file.replacement_contents.empty()) {
+            std::ofstream output(destination, std::ios::binary | std::ios::trunc);
+            if (!output) {
+                copied = false;
+                break;
+            }
+            output.write(file.replacement_contents.data(),
+                         static_cast<std::streamsize>(
+                             file.replacement_contents.size()));
+            if (!output) {
+                copied = false;
+                break;
+            }
+            continue;
+        }
+
+        const std::filesystem::path source =
+            std::filesystem::path(file.directory) / file.relative_filename;
+        ec.clear();
+        std::filesystem::copy_file(
+            source,
+            destination,
+            std::filesystem::copy_options::overwrite_existing,
+            ec);
+        if (ec) {
+            copied = false;
+            break;
+        }
+
+        if (file.trim_to_size) {
+            std::fstream output(destination,
+                                std::ios::in | std::ios::out | std::ios::binary);
+            if (!output) {
+                copied = false;
+                break;
+            }
+            output.close();
+            std::filesystem::resize_file(
+                destination,
+                file.size,
+                ec);
+            if (ec) {
+                copied = false;
+                break;
+            }
+        }
+    }
+
+    (void)base_db->EnableFileDeletions();
+    if (!copied) {
+        std::filesystem::remove_all(snapshot_dir, ec);
+        return false;
+    }
+    return true;
+}
 }
 
 class RocksDBDatabaseLock {
@@ -322,7 +486,7 @@ RocksDBWrapper::~RocksDBWrapper() {
         THEMIS_WARN("RocksDBWrapper being destroyed while in move state!");
     }
     #endif
-    close();
+    (void)close();
 }
 
 RocksDBWrapper::RocksDBWrapper(RocksDBWrapper&& other) noexcept
@@ -374,7 +538,7 @@ RocksDBWrapper::RocksDBWrapper(RocksDBWrapper&& other) noexcept
 RocksDBWrapper& RocksDBWrapper::operator=(RocksDBWrapper&& other) noexcept {
     if (this != &other) {
         // Close our existing resources
-        close();
+        (void)close();
         
         // RACE CONDITION FIX: Lock mutex BEFORE checking/setting is_being_moved_ flags
         // This prevents another thread from accessing cf_handles_ between flag-set and lock
@@ -416,6 +580,8 @@ RocksDBWrapper& RocksDBWrapper::operator=(RocksDBWrapper&& other) noexcept {
         other.mvcc_pin_registry_live_ = false;
         
         cf_handles_ = std::move(other.cf_handles_);
+        closing_.store(db_ ? false : true, std::memory_order_release);
+        other.closing_.store(true, std::memory_order_release);
         
         // Clear source object's state to prevent double-free
         other.db_.reset();
@@ -819,14 +985,30 @@ void RocksDBWrapper::configureOptions() {
  * @details Calls: close(), dbp(), parent_path(), empty(), std::filesystem::create_directories(), std::string(), string(), message().
  */
 bool RocksDBWrapper::open() {
+    std::lock_guard<std::mutex> transition_lock(lifecycle_transition_mutex_);
+    return openLocked();
+}
+
+bool RocksDBWrapper::openLocked() {
     if (config_.read_only) {
         THEMIS_ERROR("RocksDBWrapper::open: read-only mode is unsupported for TransactionDB; refusing to open");
         return false;
     }
 
-    // If already open, close cleanly to avoid stale handles before reopen
+    // If already open, close atomically with respect to scoped-vector lease
+    // acquisition. closeLocked keeps closing_ false when it rejects a lease.
     if (db_) {
-        close();
+        if (!closeLocked()) {
+            return false;
+        }
+    } else {
+        // Serialize first-open publication with scoped lease acquisition.
+        std::lock_guard<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
+        std::lock_guard<std::mutex> vector_lock(scoped_vector_write_mutex_);
+        if (!active_scoped_vector_leases_.empty()) {
+            return false;
+        }
+        closing_.store(true, std::memory_order_release);
     }
 
     // Ensure target directories exist when using relative paths and tests run from build dir
@@ -975,11 +1157,6 @@ bool RocksDBWrapper::open() {
     // SECURITY FIX #12 (Phase 2): Prevent reopen leak
     // If db_ is already open (e.g., reopen after failed open), close it first
     // to avoid resource leak and ensure clean state
-    if (db_) {
-        THEMIS_WARN("Database already open during open() - closing existing connection first");
-        close();
-    }
-    
     // Reset closing_ flag under db_lifecycle_mutex_ before assigning the new db_,
     // so that OperationGuards created after this point are allowed to proceed (R-1 fix).
     {
@@ -1014,43 +1191,44 @@ bool RocksDBWrapper::open() {
  * @brief Close.
  * @details Calls: THEMIS_INFO(), lock(), store(), load(), std::this_thread::sleep_for(), std::chrono::milliseconds(), THEMIS_WARN(), size().
  */
-void RocksDBWrapper::close() {
+Result<void> RocksDBWrapper::close() {
+    std::lock_guard<std::mutex> transition_lock(lifecycle_transition_mutex_);
+    return closeLocked();
+}
+
+Result<void> RocksDBWrapper::closeLocked() {
+    std::unique_lock<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
+    std::unique_lock<std::mutex> vector_lock(scoped_vector_write_mutex_);
+    if (!active_scoped_vector_leases_.empty()) {
+        // Do not publish closing_ on rejection. The existing lease and all
+        // admitted operations continue against the current handle.
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "RocksDB close refused while a scoped-vector lease is active");
+    }
+    closing_.store(true, std::memory_order_release);
+    vector_lock.unlock();
+
     if (secondary_index_metadata_cache_) {
         secondary_index_metadata_cache_->clear();
     }
+
     if (db_) {
         THEMIS_INFO("Closing RocksDB");
-        
-        // RACE CONDITION FIX #3 + R-1: Set closing_ flag under db_lifecycle_mutex_ so
-        // that OperationGuard constructors observe it while holding the same lock and
-        // refuse to start new operations.  This eliminates the TOCTOU window where a
-        // new guard could start after the lock was released but before db_.reset().
-        {
-            std::lock_guard<std::mutex> lock(db_lifecycle_mutex_);
-            closing_.store(true, std::memory_order_release);
-        }
         
         // no_timeout scanner alert: this wait is intentionally unbounded because
         // close() is a quiescence barrier; OperationGuard blocks new operations
         // and active_operations_ is guaranteed to drain to zero.
-        // db_connection_leak scanner alert (line 737): active_operations_ is an
-        // atomic counter, not a resource handle; the while loop is a busy-wait
-        // quiescence barrier — no acquire/release lifecycle applies — false positive.
-        // performance scanner alert (line 738): the 10ms sleep is the intended
-        // polling interval for the quiescence wait; this is inside close(), which
-        // is not a hot path — false positive.
-        // Busy-wait for already-started operations to complete.
+        // Wait for already-started operations to complete. OperationGuard
+        // destruction notifies this condition variable.
         // No new OperationGuards can be created after closing_ is set (above), so
         // active_operations_ is guaranteed to reach zero.
-        int wait_count = 0;
-        while (active_operations_.load(std::memory_order_acquire) > 0) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            wait_count++;
-            if (wait_count % 100 == 0) {
-                THEMIS_WARN("Waiting for {} active operations to complete before closing DB", 
-                           active_operations_.load(std::memory_order_relaxed));
-            }
-        }
+        operation_drained_cv_.wait(
+            lifecycle_lock,
+            [this] {
+                return active_operations_.load(std::memory_order_acquire) == 0;
+            });
+        lifecycle_lock.unlock();
         
         // RACE CONDITION FIX #1: Protect cf_handles_ access during close
         std::lock_guard<std::mutex> lock(cf_handles_mutex_);
@@ -1075,6 +1253,7 @@ void RocksDBWrapper::close() {
         db_.reset();
     }
     ownership_lock_.reset();
+    return OkVoid();
 }
 
 SecondaryIndexMetadataCache& RocksDBWrapper::secondaryIndexMetadataCache() {
@@ -1085,6 +1264,7 @@ SecondaryIndexMetadataCache& RocksDBWrapper::secondaryIndexMetadataCache() {
 }
 
 bool RocksDBWrapper::isOpen() const {
+    std::lock_guard<std::mutex> lock(db_lifecycle_mutex_);
     return db_ != nullptr;
 }
 
@@ -1098,7 +1278,7 @@ void RocksDBWrapper::addEventListener(std::shared_ptr<rocksdb::EventListener> li
       return;
     }
     std::lock_guard<std::mutex> lock(db_lifecycle_mutex_);
-    if (isOpen()) {
+    if (db_) {
         THEMIS_WARN("addEventListener called after DB is already open; "
                     "listener will not take effect for the current database instance");
         return;
@@ -1112,36 +1292,21 @@ void RocksDBWrapper::addEventListener(std::shared_ptr<rocksdb::EventListener> li
  * @return Return value.
  * @details Calls: Get(), rocksdb::Slice(), data(), size(), ok(), begin(), end().
  */
-std::optional<std::vector<uint8_t>> RocksDBWrapper::get(std::string_view key) {
-    if (!db_) {
-      return std::nullopt;
-    }
-    
-    std::string value = {};
-    rocksdb::Status status = db_->Get(*read_options_, rocksdb::Slice(key.data(),key.size()), &value);
-    
-    if (status.ok()) {
-        return std::vector<uint8_t>(value.begin(), value.end());
-    }
-    
-    return std::nullopt;
-}
-
-Result<std::optional<std::vector<uint8_t>>> RocksDBWrapper::getWithStatus(std::string_view key) {
-    using Value = std::optional<std::vector<uint8_t>>;
+RocksDBWrapper::ReadResult RocksDBWrapper::get(std::string_view key) {
     OperationGuard guard(this);
     if (!guard) {
-        return Err<Value>(errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED, "RocksDB is not open");
+        return Err<ReadValue>(errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+                             "RocksDB is closed or closing");
     }
     std::string value;
     const auto status = guard.get()->Get(*read_options_, rocksdb::Slice(key.data(), key.size()), &value);
     if (status.IsNotFound()) {
-        return Value{};
+        return ReadValue{};
     }
     if (!status.ok()) {
-        return Err<Value>(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED, status.ToString());
+        return rocksDbReadError<ReadValue>(status);
     }
-    return Value{std::vector<uint8_t>(value.begin(), value.end())};
+    return ReadValue{std::vector<uint8_t>(value.begin(), value.end())};
 }
 
 /**
@@ -1151,17 +1316,23 @@ Result<std::optional<std::vector<uint8_t>>> RocksDBWrapper::getWithStatus(std::s
  * @return True when the operation succeeds.
  * @details Calls: Get(), rocksdb::Slice(), data(), size(), ok(), std::move().
  */
-bool RocksDBWrapper::get(std::string_view key, std::string& out) {
-    if (!db_) {
-      return false;
+Result<std::optional<std::string>> RocksDBWrapper::getString(std::string_view key) {
+    OperationGuard guard(this);
+    if (!guard) {
+        return Err<std::optional<std::string>>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "RocksDB is closed or closing");
     }
-    std::string value = {};
-    rocksdb::Status status = db_->Get(*read_options_, rocksdb::Slice(key.data(),key.size()), &value);
-    if (status.ok()) {
-        out = std::move(value);
-        return true;
+    std::string value;
+    const auto status = guard.get()->Get(
+        *read_options_, rocksdb::Slice(key.data(), key.size()), &value);
+    if (status.IsNotFound()) {
+        return std::optional<std::string>{};
     }
-    return false;
+    if (!status.ok()) {
+        return rocksDbReadError<std::optional<std::string>>(status);
+    }
+    return std::optional<std::string>{std::move(value)};
 }
 
 /**
@@ -1176,7 +1347,8 @@ bool RocksDBWrapper::put(std::string_view key, const std::vector<uint8_t>& value
         THEMIS_WARN("RocksDBWrapper::put: graph key writes require a graph-manager capability");
         return false;
     }
-    if (!db_) {
+    OperationGuard operation_guard(this);
+    if (!operation_guard) {
         themis::utils::Logger::error("RocksDBWrapper::put: db_ is null");
         return false;
     }
@@ -1215,7 +1387,8 @@ bool RocksDBWrapper::put(std::string_view key, std::string_view value) {
         THEMIS_WARN("RocksDBWrapper::put: graph key writes require a graph-manager capability");
         return false;
     }
-    if (!db_) {
+    OperationGuard operation_guard(this);
+    if (!operation_guard) {
         themis::utils::Logger::error("RocksDBWrapper::put (string_view): db_ is null");
         return false;
     }
@@ -1254,7 +1427,8 @@ bool RocksDBWrapper::del(std::string_view key) {
         THEMIS_WARN("RocksDBWrapper::del: graph key writes require a graph-manager capability");
         return false;
     }
-    if (!db_) {
+    OperationGuard operation_guard(this);
+    if (!operation_guard) {
         themis::utils::Logger::error("RocksDBWrapper::del: db_ is null");
         return false;
     }
@@ -1289,7 +1463,8 @@ bool RocksDBWrapper::del(std::string_view key) {
  * @details Calls: themis::utils::Logger::error(), empty(), createWriteBatch(), put(), commit().
  */
 bool RocksDBWrapper::putBatch(const std::vector<KeyValuePair>& pairs) {
-    if (!db_) {
+    OperationGuard operation_guard(this);
+    if (!operation_guard) {
         themis::utils::Logger::error("RocksDBWrapper::putBatch: db_ is null");
         return false;
     }
@@ -1435,15 +1610,138 @@ inline uint64_t readLE64(const uint8_t* src) {
  * @details Calls: THEMIS_ERROR(), size(), put(), std::max(), std::min(), encoded_chunks(), reserve(), emplace_back().
  */
 bool RocksDBWrapper::putBlob(std::string_view key, const std::vector<uint8_t>& data) {
-    if (!db_) {
-        THEMIS_ERROR("putBlob: database not open");
+    if (isGraphStorageKey(key) || isScopedVectorStorageKey(key)) {
+        THEMIS_WARN("putBlob: protected storage keys require a matching write capability");
         return false;
     }
 
-    // Small blobs: fall back to regular transactional put (backward compatible).
-    if (!config_.enable_blob_streaming ||
-        data.size() < config_.blob_streaming_threshold_bytes) {
-        return put(key, data);
+    OperationGuard operation_guard(this);
+    if (!operation_guard) {
+        THEMIS_ERROR("putBlob: database not open");
+        return false;
+    }
+    // Keep the protection decision valid through every small/chunked
+    // transaction and commit. This is the same lock order used by generic
+    // batch and transaction commits.
+    std::lock_guard<std::mutex> vector_lock(scoped_vector_write_mutex_);
+    std::lock_guard<std::mutex> graph_lock(graph_write_mutex_);
+    if (!isScopedVectorWriteAllowedLocked(key, nullptr)) {
+        return false;
+    }
+
+    const auto begin_blob_transaction = [&]() {
+        return std::unique_ptr<rocksdb::Transaction>(
+            operation_guard.get()->BeginTransaction(
+                *write_options_, *txn_options_));
+    };
+    const auto lock_key = [](rocksdb::Transaction& transaction,
+                             const rocksdb::ReadOptions& read_options,
+                             const std::string& key) {
+        std::string ignored;
+        return transaction.GetForUpdate(
+            read_options, rocksdb::Slice(key), &ignored, /*exclusive=*/true);
+    };
+    const auto remove_previous_chunk_layout =
+        [&](rocksdb::Transaction& transaction) -> rocksdb::Status {
+        const std::string prefix =
+            std::string("__tmbs_c__:") + std::string(key) + ":";
+        std::unique_ptr<rocksdb::Iterator> iterator(
+            operation_guard.get()->NewIterator(*read_options_));
+        if (!iterator) {
+            return rocksdb::Status::Aborted(
+                "failed to create blob chunk iterator");
+        }
+        std::vector<std::string> stale_chunks;
+        for (iterator->Seek(prefix);
+             iterator->Valid() &&
+                 iterator->key().starts_with(prefix);
+             iterator->Next()) {
+            const auto suffix = iterator->key().ToStringView().substr(
+                prefix.size());
+            if (suffix.empty() ||
+                !std::all_of(suffix.begin(), suffix.end(), [](char ch) {
+                    return ch >= '0' && ch <= '9';
+                })) {
+                continue;
+            }
+            stale_chunks.emplace_back(iterator->key().ToString());
+        }
+        const auto status = iterator->status();
+        if (!status.ok()) {
+            return status;
+        }
+        for (const auto& stale_chunk : stale_chunks) {
+            const auto delete_status =
+                transaction.Delete(rocksdb::Slice(stale_chunk));
+            if (!delete_status.ok()) {
+                return delete_status;
+            }
+        }
+        return rocksdb::Status::OK();
+    };
+
+    const bool use_chunked_layout =
+        config_.enable_blob_streaming &&
+        data.size() >= config_.blob_streaming_threshold_bytes;
+
+    // The layout transition itself is one RocksDB transaction.  This prevents
+    // snapshot readers from seeing the regular value while an old manifest is
+    // still visible, or vice versa.
+    if (!use_chunked_layout) {
+        auto blob_txn = begin_blob_transaction();
+        if (!blob_txn) {
+            THEMIS_ERROR("putBlob: BeginTransaction returned nullptr for key '{}'",
+                         std::string(key));
+            return false;
+        }
+
+        const std::string mk = blobManifestKey(key);
+        const std::string regular_key(key);
+        rocksdb::Status status = lock_key(*blob_txn, *read_options_, mk);
+        if (!status.ok() && !status.IsNotFound()) {
+            blob_txn->Rollback();
+            THEMIS_ERROR("putBlob: failed to lock manifest for key '{}': {}",
+                         std::string(key), status.ToString());
+            return false;
+        }
+        status = lock_key(*blob_txn, *read_options_, regular_key);
+        if (!status.ok() && !status.IsNotFound()) {
+            blob_txn->Rollback();
+            THEMIS_ERROR("putBlob: failed to lock regular key '{}': {}",
+                         std::string(key), status.ToString());
+            return false;
+        }
+        status = remove_previous_chunk_layout(*blob_txn);
+        if (!status.ok()) {
+            blob_txn->Rollback();
+            THEMIS_ERROR("putBlob: failed to enumerate old chunks for key '{}': {}",
+                         std::string(key), status.ToString());
+            return false;
+        }
+        status = blob_txn->Delete(rocksdb::Slice(mk));
+        if (!status.ok()) {
+            blob_txn->Rollback();
+            THEMIS_ERROR("putBlob: transaction Delete manifest failed for key '{}': {}",
+                         std::string(key), status.ToString());
+            return false;
+        }
+        status = blob_txn->Put(
+            rocksdb::Slice(regular_key),
+            rocksdb::Slice(
+                reinterpret_cast<const char*>(data.data()), data.size()));
+        if (!status.ok()) {
+            blob_txn->Rollback();
+            THEMIS_ERROR("putBlob: transaction Put regular key failed for key '{}': {}",
+                         std::string(key), status.ToString());
+            return false;
+        }
+        status = blob_txn->Commit();
+        if (!status.ok()) {
+            THEMIS_ERROR("putBlob: transaction Commit failed for key '{}': {}",
+                         std::string(key), status.ToString());
+            return false;
+        }
+        return true;
     }
 
     const size_t chunk_size = config_.blob_chunk_size_bytes;
@@ -1497,11 +1795,42 @@ bool RocksDBWrapper::putBlob(std::string_view key, const std::vector<uint8_t>& d
     // TransactionDB, concurrent transactions using GetForUpdate can see intermediate
     // sequence numbers between batch entries.  An explicit transaction gives a single
     // commit sequence number that no concurrent snapshot can interleave with.
-    std::unique_ptr<rocksdb::Transaction> blob_txn(
-        db_->BeginTransaction(*write_options_, *txn_options_));
+    std::unique_ptr<rocksdb::Transaction> blob_txn =
+        begin_blob_transaction();
     if (!blob_txn) {
         THEMIS_ERROR("putBlob: BeginTransaction returned nullptr for key '{}'",
                      std::string(key));
+        return false;
+    }
+
+    const std::string mk = blobManifestKey(key);
+    const std::string regular_key(key);
+    rocksdb::Status status = lock_key(*blob_txn, *read_options_, mk);
+    if (!status.ok() && !status.IsNotFound()) {
+        blob_txn->Rollback();
+        THEMIS_ERROR("putBlob: failed to lock manifest for key '{}': {}",
+                     std::string(key), status.ToString());
+        return false;
+    }
+    status = lock_key(*blob_txn, *read_options_, regular_key);
+    if (!status.ok() && !status.IsNotFound()) {
+        blob_txn->Rollback();
+        THEMIS_ERROR("putBlob: failed to lock regular key '{}': {}",
+                     std::string(key), status.ToString());
+        return false;
+    }
+    status = remove_previous_chunk_layout(*blob_txn);
+    if (!status.ok()) {
+        blob_txn->Rollback();
+        THEMIS_ERROR("putBlob: failed to enumerate old chunks for key '{}': {}",
+                     std::string(key), status.ToString());
+        return false;
+    }
+    status = blob_txn->Delete(rocksdb::Slice(regular_key));
+    if (!status.ok()) {
+        blob_txn->Rollback();
+        THEMIS_ERROR("putBlob: transaction Delete regular key failed for '{}': {}",
+                     std::string(key), status.ToString());
         return false;
     }
 
@@ -1532,7 +1861,6 @@ bool RocksDBWrapper::putBlob(std::string_view key, const std::vector<uint8_t>& d
         writeLE64(manifest_buf + 4,  cs);
         writeLE64(manifest_buf + 12, ts);
     }
-    const std::string mk = blobManifestKey(key);
     {
         rocksdb::Status s = blob_txn->Put(
             rocksdb::Slice(mk),
@@ -1560,11 +1888,12 @@ bool RocksDBWrapper::putBlob(std::string_view key, const std::vector<uint8_t>& d
  * @return Return value.
  * @details Calls: blobManifestKey(), Get(), rocksdb::Slice(), ok(), size(), data(), readLE32(), readLE64().
  */
-std::optional<std::vector<uint8_t>> RocksDBWrapper::getBlob(std::string_view key) {
+RocksDBWrapper::ReadResult RocksDBWrapper::getBlob(std::string_view key) {
     OperationGuard guard(this);
     if (!guard) {
-        THEMIS_ERROR("getBlob: database not open");
-        return std::nullopt;
+        return Err<ReadValue>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "getBlob: database is closed or closing");
     }
 
     const auto releaseSnapshot = [database = guard.get()](const rocksdb::Snapshot* snapshot) {
@@ -1573,8 +1902,9 @@ std::optional<std::vector<uint8_t>> RocksDBWrapper::getBlob(std::string_view key
     std::unique_ptr<const rocksdb::Snapshot, decltype(releaseSnapshot)> snapshot(
         guard.get()->GetSnapshot(), releaseSnapshot);
     if (!snapshot) {
-        THEMIS_ERROR("getBlob: failed to capture snapshot");
-        return std::nullopt;
+        return Err<ReadValue>(
+            errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR,
+            "getBlob: failed to capture snapshot");
     }
     rocksdb::ReadOptions options = *read_options_;
     options.snapshot = snapshot.get();
@@ -1587,8 +1917,10 @@ std::optional<std::vector<uint8_t>> RocksDBWrapper::getBlob(std::string_view key
 
     if (ms.ok()) {
         if (manifest_raw.size() != 20) {
-            THEMIS_ERROR("getBlob: corrupt manifest for key '{}'", std::string(key));
-            return std::nullopt;
+            return Err<ReadValue>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "getBlob: invalid manifest size for key '" +
+                    std::string(key) + "'");
         }
         // Decode manifest using explicit little-endian helpers (R-6).
         const auto* raw = reinterpret_cast<const uint8_t*>(manifest_raw.data());
@@ -1597,9 +1929,30 @@ std::optional<std::vector<uint8_t>> RocksDBWrapper::getBlob(std::string_view key
         uint64_t total_size = readLE64(raw + 12);
 
         if (num_chunks == 0 || chunk_size == 0 || total_size == 0) {
-            THEMIS_WARN("getBlob: corrupt manifest for key '{}'",
-                        std::string(key));
-            return std::nullopt;
+            return Err<ReadValue>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "getBlob: invalid manifest values for key '" +
+                    std::string(key) + "'");
+        }
+        if (chunk_size >
+                std::numeric_limits<uint64_t>::max() /
+                    static_cast<uint64_t>(num_chunks)) {
+            return Err<ReadValue>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "getBlob: manifest size overflow for key '" +
+                    std::string(key) + "'");
+        }
+        const uint64_t expected_total = chunk_size *
+            static_cast<uint64_t>(num_chunks);
+        if (chunk_size > std::numeric_limits<size_t>::max() ||
+            total_size > std::numeric_limits<size_t>::max() ||
+            expected_total < chunk_size ||
+            total_size > expected_total ||
+            total_size <= expected_total - chunk_size) {
+            return Err<ReadValue>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "getBlob: inconsistent manifest lengths for key '" +
+                    std::string(key) + "'");
         }
 
         // Build chunk key list for a single batched MultiGet call.
@@ -1628,30 +1981,38 @@ std::optional<std::vector<uint8_t>> RocksDBWrapper::getBlob(std::string_view key
         result.reserve(static_cast<size_t>(total_size));
         for (uint32_t i = 0; i < num_chunks; ++i) {
             if (!statuses[i].ok()) {
-                THEMIS_ERROR("getBlob: missing chunk {} for key '{}'",
-                             i, std::string(key));
-                return std::nullopt;
+                const auto code = statuses[i].IsNotFound()
+                    ? errors::ErrorCode::ERR_STORAGE_CORRUPTION
+                    : classifyRocksDbStatus(statuses[i]);
+                return Err<ReadValue>(
+                    code, "getBlob: chunk " + std::to_string(i) +
+                              " for key '" + std::string(key) + "': " +
+                              statuses[i].ToString());
             }
             const auto& cv = chunk_values[i];
             result.insert(result.end(), cv.begin(), cv.end());
         }
-        return result;
+        if (result.size() != total_size) {
+            return Err<ReadValue>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                "getBlob: reassembled size mismatch for key '" +
+                    std::string(key) + "'");
+        }
+        return ReadValue{std::move(result)};
     }
 
     if (!ms.IsNotFound()) {
-        THEMIS_ERROR("getBlob: manifest read failed for key '{}': {}", std::string(key), ms.ToString());
-        return std::nullopt;
+        return rocksDbReadError<ReadValue>(ms);
     }
 
     // ── Slow path: regular key (stored via put()) ─────────────────────────────
     std::string value;
     const auto status = guard.get()->Get(options, rocksdb::Slice(key.data(), key.size()), &value);
-    if (status.IsNotFound()) return std::nullopt;
+    if (status.IsNotFound()) return ReadValue{};
     if (!status.ok()) {
-        THEMIS_ERROR("getBlob: read failed for key '{}': {}", std::string(key), status.ToString());
-        return std::nullopt;
+        return rocksDbReadError<ReadValue>(status);
     }
-    return std::vector<uint8_t>(value.begin(), value.end());
+    return ReadValue{std::vector<uint8_t>(value.begin(), value.end())};
 }
 
 /**
@@ -1661,8 +2022,22 @@ std::optional<std::vector<uint8_t>> RocksDBWrapper::getBlob(std::string_view key
  * @details Calls: THEMIS_ERROR(), blobManifestKey(), Get(), rocksdb::Slice(), ok(), size(), std::memcpy(), data().
  */
 bool RocksDBWrapper::delBlob(std::string_view key) {
-    if (!db_) {
+    if (isGraphStorageKey(key) || isScopedVectorStorageKey(key)) {
+        THEMIS_WARN("delBlob: protected storage keys require a matching write capability");
+        return false;
+    }
+
+    OperationGuard operation_guard(this);
+    if (!operation_guard) {
         THEMIS_ERROR("delBlob: database not open");
+        return false;
+    }
+    // Hold the same scoped-lease and graph-write locks for manifest read,
+    // chunk enumeration, and commit so the admission check cannot change
+    // halfway through the blob lifecycle.
+    std::lock_guard<std::mutex> vector_lock(scoped_vector_write_mutex_);
+    std::lock_guard<std::mutex> graph_lock(graph_write_mutex_);
+    if (!isScopedVectorWriteAllowedLocked(key, nullptr)) {
         return false;
     }
 
@@ -1670,23 +2045,59 @@ bool RocksDBWrapper::delBlob(std::string_view key) {
     const std::string mk = blobManifestKey(key);
     std::string manifest_raw = {};
     rocksdb::Status ms =
-        db_->Get(*read_options_, rocksdb::Slice(mk), &manifest_raw);
+        operation_guard.get()->Get(
+            *read_options_, rocksdb::Slice(mk), &manifest_raw);
 
-    if (ms.ok() && manifest_raw.size() == 20) {
-        uint32_t num_chunks = 0;
-        std::memcpy(&num_chunks, manifest_raw.data(), 4);
+    if (!ms.ok() && !ms.IsNotFound()) {
+        THEMIS_ERROR("delBlob: manifest read failed for '{}': {}",
+                     key, ms.ToString());
+        return false;
+    }
+
+    if (ms.ok()) {
+        if (manifest_raw.size() != 20) {
+            THEMIS_ERROR("delBlob: invalid manifest size for '{}'", key);
+            return false;
+        }
+
+        const auto* raw =
+            reinterpret_cast<const uint8_t*>(manifest_raw.data());
+        const uint32_t num_chunks = readLE32(raw);
+        const uint64_t chunk_size = readLE64(raw + 4);
+        const uint64_t total_size = readLE64(raw + 12);
+        if (num_chunks == 0 || chunk_size == 0 || total_size == 0 ||
+            chunk_size >
+                std::numeric_limits<uint64_t>::max() /
+                    static_cast<uint64_t>(num_chunks)) {
+            THEMIS_ERROR("delBlob: invalid manifest values for '{}'", key);
+            return false;
+        }
+        const uint64_t expected_total =
+            chunk_size * static_cast<uint64_t>(num_chunks);
+        if (chunk_size > std::numeric_limits<size_t>::max() ||
+            total_size > std::numeric_limits<size_t>::max() ||
+            expected_total < chunk_size ||
+            total_size > expected_total ||
+            total_size <= expected_total - chunk_size) {
+            THEMIS_ERROR("delBlob: inconsistent manifest lengths for '{}'", key);
+            return false;
+        }
 
         rocksdb::WriteBatch batch;
         batch.Delete(rocksdb::Slice(mk));
+        batch.Delete(rocksdb::Slice(key.data(), key.size()));
         for (uint32_t i = 0; i < num_chunks; ++i) {
             const std::string ck = blobChunkKey(key, i);
             batch.Delete(rocksdb::Slice(ck));
         }
-        return commitBatch(&batch);
+        return commitBatch(&batch, operation_guard.get());
     }
 
-    // Fall back to regular delete.
-    return del(key);
+    // Fall back to a regular delete without recursively re-entering del(),
+    // which would acquire scoped_vector_write_mutex_ again.
+    rocksdb::WriteBatch batch;
+    batch.Delete(rocksdb::Slice(key.data(), key.size()));
+    return commitBatch(&batch, operation_guard.get());
 }
 
 /**
@@ -1695,13 +2106,19 @@ bool RocksDBWrapper::delBlob(std::string_view key) {
  * @return Return value.
  * @details Reads through TransactionDB for transaction-aware visibility.
  */
-std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGet(
+RocksDBWrapper::MultiReadResult RocksDBWrapper::multiGet(
     const std::vector<std::string>& keys
 ) {
-    std::vector<std::optional<std::vector<uint8_t>>> results;
     OperationGuard guard(this);
     if (!guard) {
-        THEMIS_ERROR("multiGet: database not open");
+        return Err<MultiReadValues>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "multiGet: RocksDB is closed or closing");
+    }
+
+    MultiReadValues results;
+    results.reserve(keys.size());
+    if (keys.empty()) {
         return results;
     }
 
@@ -1748,13 +2165,14 @@ std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGet(
             last_prefetched_index = std::max(last_prefetched_index, highest_prefetched);
         }
         
-        if (statuses[i].ok()) {
-            results.emplace_back(std::in_place, values[i].begin(), values[i].end());
-        } else if (statuses[i].IsNotFound()) {
-            results.emplace_back(std::nullopt);
+        if (statuses[i].IsNotFound()) {
+            results.emplace_back(ReadValue{});
+        } else if (statuses[i].ok()) {
+            results.emplace_back(
+                ReadValue{std::vector<uint8_t>(values[i].begin(), values[i].end())});
         } else {
             THEMIS_ERROR("multiGet error for key {}: {}", keys[i], statuses[i].ToString());
-            results.emplace_back(std::nullopt);
+            results.emplace_back(rocksDbReadError<ReadValue>(statuses[i]));
         }
     }
 
@@ -1864,6 +2282,12 @@ bool RocksDBWrapper::WriteBatchWrapper::commit() {
     if (graph_writer_) {
         return db_->commitBatch(batch_.get());
     }
+    // Admit the operation before taking scoped_vector_write_mutex_. Lifecycle
+    // transitions acquire db_lifecycle_mutex_ before the same scoped lock.
+    OperationGuard operation_guard(db_);
+    if (!operation_guard) {
+        return false;
+    }
     std::lock_guard<std::mutex> vector_lock(db_->scoped_vector_write_mutex_);
     for (const auto& key : mutation_keys_) {
         if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
@@ -1871,7 +2295,7 @@ bool RocksDBWrapper::WriteBatchWrapper::commit() {
         }
     }
     std::lock_guard<std::mutex> graph_lock(db_->graph_write_mutex_);
-    return db_->commitBatch(batch_.get());
+    return db_->commitBatch(batch_.get(), operation_guard.get());
 }
 
 /**
@@ -1939,7 +2363,14 @@ RocksDBWrapper::acquireScopedVectorWriteGuard(
         return nullptr;
     }
 
+    // Lock order is db_lifecycle_mutex_ -> scoped_vector_write_mutex_.
+    // Lifecycle transitions use the same order, so observing an open handle
+    // and !closing_ is atomic with registering the lease.
+    std::lock_guard<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
     std::lock_guard<std::mutex> lock(scoped_vector_write_mutex_);
+    if (!db_ || closing_.load(std::memory_order_acquire)) {
+        return nullptr;
+    }
     if (active_scoped_vector_leases_.contains(manifest_key)) {
         return nullptr;
     }
@@ -2025,11 +2456,6 @@ bool RocksDBWrapper::isScopedVectorWriteAllowedLocked(
     return true;
 }
 
-bool RocksDBWrapper::hasActiveScopedVectorWriteGuards() const {
-    std::lock_guard<std::mutex> lock(scoped_vector_write_mutex_);
-    return !active_scoped_vector_leases_.empty();
-}
-
 void RocksDBWrapper::releaseScopedVectorWriteGuard(
     const std::string& manifest_key) noexcept {
     std::lock_guard<std::mutex> lock(scoped_vector_write_mutex_);
@@ -2109,23 +2535,37 @@ std::optional<std::vector<uint8_t>> RocksDBWrapper::WriteBatchWithIndexWrapper::
     return std::nullopt;
 }
 
-std::optional<std::vector<uint8_t>> RocksDBWrapper::WriteBatchWithIndexWrapper::getFromBatchAndDB(std::string_view key) const {
-    if (!db_ || !db_->db_) {
-      return std::nullopt;
+RocksDBWrapper::ReadResult
+RocksDBWrapper::WriteBatchWithIndexWrapper::getFromBatchAndDB(
+    std::string_view key) const {
+    if (!db_) {
+        return Err<ReadValue>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "WriteBatchWithIndex: database wrapper is unavailable");
+    }
+    OperationGuard guard(db_);
+    if (!guard) {
+        return Err<ReadValue>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "WriteBatchWithIndex: database is closed or closing");
     }
     
     std::string value = {};
     rocksdb::Status status = batch_->GetFromBatchAndDB(
-        db_->db_.get(),
+        guard.get(),
         *db_->read_options_,
         rocksdb::Slice(key.data(),key.size()),
         &value
     );
     
-    if (status.ok()) {
-        return std::vector<uint8_t>(value.begin(), value.end());
+    if (status.IsNotFound()) {
+        return ReadValue{};
     }
-    return std::nullopt;
+    if (!status.ok()) {
+        return rocksDbReadError<ReadValue>(status);
+    }
+    return ReadValue{
+        std::vector<uint8_t>(value.begin(), value.end())};
 }
 
 /**
@@ -2151,6 +2591,10 @@ bool RocksDBWrapper::WriteBatchWithIndexWrapper::commit() {
     if (!wb) {
       return false;
     }
+    OperationGuard operation_guard(db_);
+    if (!operation_guard) {
+        return false;
+    }
     std::lock_guard<std::mutex> vector_lock(db_->scoped_vector_write_mutex_);
     for (const auto& key : mutation_keys_) {
         if (!db_->isScopedVectorWriteAllowedLocked(key, nullptr)) {
@@ -2158,8 +2602,7 @@ bool RocksDBWrapper::WriteBatchWithIndexWrapper::commit() {
         }
     }
     std::lock_guard<std::mutex> graph_lock(db_->graph_write_mutex_);
-    rocksdb::Status status = db_->db_->Write(*db_->write_options_, wb);
-    return status.ok();
+    return db_->commitBatch(wb, operation_guard.get());
 }
 
 /**
@@ -2246,40 +2689,11 @@ RocksDBWrapper::TransactionWrapper::~TransactionWrapper() {
  * @return Return value.
  * @details Calls: THEMIS_ERROR(), GetSnapshot(), Get(), rocksdb::Slice(), data(), size(), ok(), begin().
  */
-std::optional<std::vector<uint8_t>> RocksDBWrapper::TransactionWrapper::get(std::string_view key) {
-    if (!txn_) {
-      return std::nullopt;
-    }
-    if (state_ != State::Active) {
-        THEMIS_ERROR("TransactionWrapper::get: transaction not active");
-        return std::nullopt;
-    }
-
-    std::string value = {};
-    rocksdb::ReadOptions read_opts;
-    
-    // OPTIMIZATION: Only use snapshot for Snapshot isolation level
-    // ReadCommitted reads latest committed data without snapshot overhead
-    if (isolation_ == TransactionIsolationLevel::Snapshot) {
-        read_opts.snapshot = txn_->GetSnapshot();
-    }
-    // For ReadCommitted, snapshot is nullptr, reads latest committed data
-    
-    rocksdb::Status status = txn_->Get(read_opts, rocksdb::Slice(key.data(),key.size()), &value);
-    
-    if (status.ok()) {
-        return std::vector<uint8_t>(value.begin(), value.end());
-    }
-    
-    return std::nullopt;
-}
-
-Result<std::optional<std::vector<uint8_t>>>
-RocksDBWrapper::TransactionWrapper::getChecked(std::string_view key) {
-    using Value = std::optional<std::vector<uint8_t>>;
+RocksDBWrapper::ReadResult
+RocksDBWrapper::TransactionWrapper::get(std::string_view key) {
     if (!txn_ || state_ != State::Active) {
-        return Err<Value>(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-                          "TransactionWrapper::getChecked: transaction not active");
+        return Err<ReadValue>(errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+                              "TransactionWrapper::get: transaction not active");
     }
 
     rocksdb::ReadOptions read_options;
@@ -2290,13 +2704,12 @@ RocksDBWrapper::TransactionWrapper::getChecked(std::string_view key) {
     const auto status = txn_->Get(
         read_options, rocksdb::Slice(key.data(), key.size()), &value);
     if (status.IsNotFound()) {
-        return Value{};
+        return ReadValue{};
     }
     if (!status.ok()) {
-        return Err<Value>(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-                          "TransactionWrapper::getChecked: " + status.ToString());
+        return rocksDbReadError<ReadValue>(status);
     }
-    return Value{std::vector<uint8_t>(value.begin(), value.end())};
+    return ReadValue{std::vector<uint8_t>(value.begin(), value.end())};
 }
 
 /**
@@ -2502,6 +2915,8 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
         }
         
         state_ = State::Committed;
+        txn_.reset();
+        operation_guard_.reset();
         
         THEMIS_DEBUG("MVCC Transaction committed successfully");
         return true;
@@ -2549,6 +2964,8 @@ bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
             return false;
         }
         state_ = State::Rolledback;
+        txn_.reset();
+        operation_guard_.reset();
         THEMIS_DEBUG("MVCC Transaction rolled back");
         return true;
     } catch (const std::exception& e) {
@@ -2674,8 +3091,17 @@ std::unique_ptr<RocksDBWrapper::TransactionWrapper> RocksDBWrapper::beginDurable
  * @details Calls: Write(), ok().
  */
 bool RocksDBWrapper::commitBatch(rocksdb::WriteBatch* batch) {
-    if (!db_) {
+    OperationGuard guard(this);
+    if (!guard) {
       return false;
+    }
+    return commitBatch(batch, guard.get());
+}
+
+bool RocksDBWrapper::commitBatch(
+    rocksdb::WriteBatch* batch, rocksdb::TransactionDB* guarded_db) {
+    if (!guarded_db) {
+        return false;
     }
     
     // DESIGN NOTE: WriteBatch uses direct DB write (not Transaction) for performance
@@ -2683,7 +3109,7 @@ bool RocksDBWrapper::commitBatch(rocksdb::WriteBatch* batch) {
     // Batch operations are atomic at the RocksDB level but do not participate in
     // transaction isolation. For full MVCC isolation, use TransactionWrapper instead.
     
-    rocksdb::Status status = db_->Write(*write_options_, batch);
+    rocksdb::Status status = guarded_db->Write(*write_options_, batch);
     return status.ok();
 }
 
@@ -2693,22 +3119,12 @@ bool RocksDBWrapper::commitBatch(rocksdb::WriteBatch* batch) {
  * @param[in] callback Input parameter.
  * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
-void RocksDBWrapper::scanPrefix(std::string_view prefix, ScanCallback callback) {
-    auto result = scanPrefixChecked(prefix, std::move(callback));
-    if (!result) {
-        if (auto logger = spdlog::default_logger()) {
-            logger->error("scanPrefix failed: {}", result.error().context());
-        } else {
-            std::cerr << "scanPrefix failed: " << result.error().context() << '\n';
-        }
-    }
-}
-
-Result<void> RocksDBWrapper::scanPrefixChecked(std::string_view prefix, ScanCallback callback) {
+Result<void> RocksDBWrapper::scanPrefix(
+    std::string_view prefix, ScanCallback callback) {
     // RACE CONDITION FIX #3: Protect iterator lifetime with OperationGuard
     OperationGuard guard(this);
     if (!guard) {
-      return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+      return ErrVoid(errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
                      "Prefix scan: database unavailable");
     }
 
@@ -2726,7 +3142,7 @@ Result<void> RocksDBWrapper::scanPrefixChecked(std::string_view prefix, ScanCall
     std::unique_ptr<rocksdb::Iterator> it(guard.get()->NewIterator(scan_options));
     
     if (!it) {
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
                        "Prefix scan: failed to create iterator");
     }
     
@@ -2757,7 +3173,7 @@ Result<void> RocksDBWrapper::scanPrefixChecked(std::string_view prefix, ScanCall
     }
     const auto status = it->status();
     if (!status.ok()) {
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+        return ErrVoid(classifyRocksDbStatus(status),
                        "Prefix scan iterator: " + status.ToString());
     }
     return OkVoid();
@@ -2795,25 +3211,31 @@ Result<RocksDBWrapper::SafeIterator> RocksDBWrapper::prefixIterator(std::string_
  * @param[in] callback Input parameter.
  * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
-void RocksDBWrapper::scanRange(std::string_view start_key, std::string_view end_key, ScanCallback callback) {
+Result<void> RocksDBWrapper::scanRange(
+    std::string_view start_key, std::string_view end_key,
+    ScanCallback callback) {
     // RACE CONDITION FIX #3: Protect iterator lifetime with OperationGuard
     OperationGuard guard(this);
     if (!guard) {
-      return;
+      return ErrVoid(errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+                     "Range scan: database unavailable");
     }
 
     std::unique_ptr<rocksdb::Iterator> it(guard.get()->NewIterator(*read_options_));
     
     if (!it) {
-        THEMIS_ERROR("scanRange: failed to create iterator");
-        return;
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+                       "Range scan: failed to create iterator");
     }
     
     rocksdb::Slice start_slice(start_key.data(),start_key.size());
     rocksdb::Slice end_slice(end_key.data(),end_key.size());
     
     // v1.4.1: CPU prefetch hints for range scanning
-    for (it->Seek(start_slice); it->Valid() && it->key().compare(end_slice) < 0; it->Next()) {
+    for (it->Seek(start_slice);
+         it->Valid() &&
+             (end_key.empty() || it->key().compare(end_slice) < 0);
+         it->Next()) {
         std::string_view key(it->key().data(), it->key().size());
         std::string_view value(it->value().data(), it->value().size());
         
@@ -2832,6 +3254,12 @@ void RocksDBWrapper::scanRange(std::string_view start_key, std::string_view end_
             break;
         }
     }
+    const auto status = it->status();
+    if (!status.ok()) {
+        return ErrVoid(classifyRocksDbStatus(status),
+                       "Range scan iterator: " + status.ToString());
+    }
+    return OkVoid();
 }
 
 /**
@@ -2841,29 +3269,10 @@ void RocksDBWrapper::scanRange(std::string_view start_key, std::string_view end_
  * @param[in] callback Input parameter.
  * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
-void RocksDBWrapper::iterateRange(std::string_view start_key, std::string_view end_key, ScanCallback callback) {
-    // Protect iterator lifetime with OperationGuard
-    OperationGuard guard(this);
-    if (!guard) {
-      return;
-    }
-
-    std::unique_ptr<rocksdb::Iterator> it(guard.get()->NewIterator(*read_options_));
-    if (!it) {
-        THEMIS_ERROR("iterateRange: failed to create iterator");
-        return;
-    }
-
-    rocksdb::Slice start_slice(start_key.data(),start_key.size());
-    rocksdb::Slice end_slice(end_key.data(),end_key.size());
-
-    for (it->Seek(start_slice); it->Valid() && it->key().compare(end_slice) < 0; it->Next()) {
-        std::string_view key(it->key().data(), it->key().size());
-        std::string_view value(it->value().data(), it->value().size());
-        if (!callback(key, value)) {
-            break;
-        }
-    }
+Result<void> RocksDBWrapper::iterateRange(
+    std::string_view start_key, std::string_view end_key,
+    ScanCallback callback) {
+    return scanRange(start_key, end_key, std::move(callback));
 }
 
 /**
@@ -2871,18 +3280,19 @@ void RocksDBWrapper::iterateRange(std::string_view start_key, std::string_view e
  * @param[in] callback Input parameter.
  * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
-void RocksDBWrapper::scanAll(ScanCallback callback) {
+Result<void> RocksDBWrapper::scanAll(ScanCallback callback) {
     // RACE CONDITION FIX #3: Protect iterator lifetime with OperationGuard
     OperationGuard guard(this);
     if (!guard) {
-      return;
+      return ErrVoid(errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+                     "Full scan: database unavailable");
     }
 
     std::unique_ptr<rocksdb::Iterator> it(guard.get()->NewIterator(*read_options_));
     
     if (!it) {
-        THEMIS_ERROR("scanAll: failed to create iterator");
-        return;
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+                       "Full scan: failed to create iterator");
     }
     
     for (it->SeekToFirst(); it->Valid(); it->Next()) {
@@ -2893,14 +3303,21 @@ void RocksDBWrapper::scanAll(ScanCallback callback) {
             break;
         }
     }
+    const auto status = it->status();
+    if (!status.ok()) {
+        return ErrVoid(classifyRocksDbStatus(status),
+                       "Full scan iterator: " + status.ToString());
+    }
+    return OkVoid();
 }
 
 std::string RocksDBWrapper::getStats() const {
-    if (!db_) return R"({"error": "Database not open"})";
+    OperationGuard guard(this);
+    if (!guard) return R"({"error": "Database not open"})";
     
     // Get full RocksDB stats text
     std::string raw_stats = {};
-    db_->GetProperty("rocksdb.stats", &raw_stats);
+    guard.get()->GetProperty("rocksdb.stats", &raw_stats);
     
     // Get specific numeric properties for structured output
     uint64_t block_cache_usage = 0;
@@ -2917,23 +3334,23 @@ std::string RocksDBWrapper::getStats() const {
     // pointer_arithmetic scanner alert (line 1887): db_->GetIntProperty passes a
     // pointer to a uint64_t stack variable — all pointer targets are stack-allocated
     // and sized correctly; no out-of-bounds access is possible — false positive.
-    db_->GetIntProperty("rocksdb.block-cache-usage", &block_cache_usage);
-    db_->GetIntProperty("rocksdb.block-cache-capacity", &block_cache_capacity);
-    db_->GetIntProperty("rocksdb.estimate-num-keys", &estimate_keys);
-    db_->GetIntProperty("rocksdb.estimate-live-data-size", &estimate_live_data_size);
-    db_->GetIntProperty("rocksdb.estimate-pending-compaction-bytes", &estimate_pending_compaction_bytes);
-    db_->GetIntProperty("rocksdb.num-running-compactions", &num_running_compactions);
-    db_->GetIntProperty("rocksdb.num-running-flushes", &num_running_flushes);
-    db_->GetIntProperty("rocksdb.size-all-mem-tables", &memtable_size);
-    db_->GetIntProperty("rocksdb.cur-size-all-mem-tables", &cur_size_all_mem_tables);
-    db_->GetIntProperty("rocksdb.total-sst-files-size", &total_sst_files_size);
+    guard.get()->GetIntProperty("rocksdb.block-cache-usage", &block_cache_usage);
+    guard.get()->GetIntProperty("rocksdb.block-cache-capacity", &block_cache_capacity);
+    guard.get()->GetIntProperty("rocksdb.estimate-num-keys", &estimate_keys);
+    guard.get()->GetIntProperty("rocksdb.estimate-live-data-size", &estimate_live_data_size);
+    guard.get()->GetIntProperty("rocksdb.estimate-pending-compaction-bytes", &estimate_pending_compaction_bytes);
+    guard.get()->GetIntProperty("rocksdb.num-running-compactions", &num_running_compactions);
+    guard.get()->GetIntProperty("rocksdb.num-running-flushes", &num_running_flushes);
+    guard.get()->GetIntProperty("rocksdb.size-all-mem-tables", &memtable_size);
+    guard.get()->GetIntProperty("rocksdb.cur-size-all-mem-tables", &cur_size_all_mem_tables);
+    guard.get()->GetIntProperty("rocksdb.total-sst-files-size", &total_sst_files_size);
     
     // Get per-level file counts
     std::string num_files_at_levels = {};
     for (int level = 0; level < 7; ++level) {
         uint64_t num_files = 0;
         std::string prop = "rocksdb.num-files-at-level" + std::to_string(level);
-        db_->GetIntProperty(prop, &num_files);
+        guard.get()->GetIntProperty(prop, &num_files);
         if (level > 0) {
           num_files_at_levels += ", ";
         }
@@ -3002,12 +3419,13 @@ std::string RocksDBWrapper::getStats() const {
 }
 
 std::string RocksDBWrapper::getCompressionType() const {
-    if (!db_) {
+    OperationGuard guard(this);
+    if (!guard) {
       return "unknown (db closed)";
     }
     
     // Query the active compression type via column family options
-    auto cf_options = db_->GetOptions();
+    auto cf_options = guard.get()->GetOptions();
     
     auto fromCompression = [](rocksdb::CompressionType ct) -> std::string {
         switch (ct) {
@@ -3038,8 +3456,9 @@ std::string RocksDBWrapper::getCompressionType() const {
  */
 Result<void> RocksDBWrapper::compactRange(std::string_view start_key,
                                           std::string_view end_key) {
-    if (!db_) {
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+    OperationGuard guard(this);
+    if (!guard) {
+        return ErrVoid(errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
                        "Cannot compact range: database is not open");
     }
     
@@ -3049,12 +3468,12 @@ Result<void> RocksDBWrapper::compactRange(std::string_view start_key,
     rocksdb::CompactRangeOptions options;
     rocksdb::Status status;
     if (start_key.empty() && end_key.empty()) {
-        status = db_->CompactRange(options, nullptr, nullptr);
+        status = guard.get()->CompactRange(options, nullptr, nullptr);
     } else {
-        status = db_->CompactRange(options, &start, &end);
+        status = guard.get()->CompactRange(options, &start, &end);
     }
     if (!status.ok()) {
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+        return ErrVoid(classifyRocksDbStatus(status),
                        "RocksDB compaction failed: " + status.ToString());
     }
     return OkVoid();
@@ -3065,23 +3484,26 @@ Result<void> RocksDBWrapper::compactRange(std::string_view start_key,
  * @details Calls: Flush().
  */
 void RocksDBWrapper::flush() {
-    if (!db_) {
+    OperationGuard guard(this);
+    if (!guard) {
       return;
     }
     
     rocksdb::FlushOptions options;
-    db_->Flush(options);
+    (void)guard.get()->Flush(options);
 }
 
 uint64_t RocksDBWrapper::getApproximateSize() const {
-    if (!db_) {
+    OperationGuard guard(this);
+    if (!guard) {
       return 0;
     }
 
     // Use the total-sst-files-size property to get on-disk SST file size.
     // This covers all levels and matches what compaction/quota logic needs.
     uint64_t total_sst_size = 0;
-    if (db_->GetIntProperty("rocksdb.total-sst-files-size", &total_sst_size)) {
+    if (guard.get()->GetIntProperty("rocksdb.total-sst-files-size",
+                                    &total_sst_size)) {
         return total_sst_size;
     }
 
@@ -3094,15 +3516,17 @@ uint64_t RocksDBWrapper::getApproximateSize() const {
         rocksdb::Slice("\x00", 1),
         rocksdb::Slice("\xff\xff\xff\xff\xff\xff\xff\xff", 8));
     uint64_t approx_size = 0;
-    db_->GetApproximateSizes(&full_range, 1, &approx_size, kIncludeFiles);
+    guard.get()->GetApproximateSizes(
+        &full_range, 1, &approx_size, kIncludeFiles);
     return approx_size;
 }
 
 uint64_t RocksDBWrapper::getLatestSequenceNumber() const {
-    if (!db_) {
+    OperationGuard guard(this);
+    if (!guard) {
       return 0;
     }
-    return db_->GetLatestSequenceNumber();
+    return guard.get()->GetLatestSequenceNumber();
 }
 
 /**
@@ -3112,10 +3536,23 @@ uint64_t RocksDBWrapper::getLatestSequenceNumber() const {
  * @details Calls: THEMIS_ERROR(), cpp(), parent_path(), empty(), std::filesystem::create_directories(), string(), message(), rocksdb::Checkpoint::Create().
  */
 bool RocksDBWrapper::createCheckpoint(const std::string& checkpoint_dir) {
-    if (!db_) {
+    std::lock_guard<std::mutex> transition_lock(lifecycle_transition_mutex_);
+    std::unique_lock<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
+    {
+        std::lock_guard<std::mutex> vector_lock(scoped_vector_write_mutex_);
+        if (!active_scoped_vector_leases_.empty()) {
+            THEMIS_ERROR("createCheckpoint rejected while a scoped-vector lease is active");
+            return false;
+        }
+    }
+    if (!db_ || closing_.load(std::memory_order_acquire)) {
+        lifecycle_lock.unlock();
         THEMIS_ERROR("createCheckpoint failed: DB is not open");
         return false;
     }
+    // Hold db_lifecycle_mutex_ for the complete checkpoint. Lease acquisition
+    // uses this mutex before scoped_vector_write_mutex_, so no lease can begin
+    // after the rejection check.
     try {
         // Ensure parent directory exists, but do not pre-create the checkpoint directory itself
         std::error_code ec = {};
@@ -3129,7 +3566,23 @@ bool RocksDBWrapper::createCheckpoint(const std::string& checkpoint_dir) {
             }
         }
         rocksdb::Checkpoint* raw = nullptr;
-        auto st = rocksdb::Checkpoint::Create(db_.get(), &raw);
+        rocksdb::DB* base_db = db_->GetBaseDB();
+        if (!base_db) {
+            THEMIS_ERROR("RocksDB Checkpoint::Create failed: base DB is null");
+            return false;
+        }
+        if (!config_.db_paths.empty() || !config_.wal_dir.empty()) {
+            if (!copyPortableLiveSnapshot(
+                    base_db,
+                    std::filesystem::path(checkpoint_dir))) {
+                THEMIS_ERROR("Portable live snapshot creation failed for '{}'",
+                             checkpoint_dir);
+                return false;
+            }
+            THEMIS_INFO("Portable checkpoint created at '{}'", checkpoint_dir);
+            return true;
+        }
+        auto st = rocksdb::Checkpoint::Create(base_db, &raw);
         if (!st.ok()) {
             THEMIS_ERROR("RocksDB Checkpoint::Create failed: {}", st.ToString());
             return false;
@@ -3155,51 +3608,182 @@ bool RocksDBWrapper::createCheckpoint(const std::string& checkpoint_dir) {
  * @details Calls: std::filesystem::exists(), THEMIS_ERROR(), close(), std::filesystem::remove_all(), message(), std::filesystem::create_directories(), std::filesystem::copy(), open().
  */
 bool RocksDBWrapper::restoreFromCheckpoint(const std::string& checkpoint_dir) {
-    try {
-        if (!std::filesystem::exists(checkpoint_dir)) {
-            THEMIS_ERROR("restoreFromCheckpoint: checkpoint dir '{}' does not exist", checkpoint_dir);
-            return false;
-        }
-        // Close DB if open
-        if (db_) {
-            close();
-        }
-        const auto& target = config_.db_path;
-        std::error_code ec = {};
-        if (std::filesystem::exists(target)) {
-            std::filesystem::remove_all(target, ec);
-            if (ec) {
-                THEMIS_ERROR("Failed to remove existing DB path '{}': {}", target, ec.message());
-                return false;
-            }
-        }
-        std::filesystem::create_directories(target, ec);
-        if (ec) {
-            THEMIS_ERROR("Failed to create DB path '{}': {}", target, ec.message());
-            return false;
-        }
-        // Copy checkpoint contents into DB path
-        std::filesystem::copy(
-            checkpoint_dir,
-            target,
-            std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing,
-            ec
-        );
-        if (ec) {
-            THEMIS_ERROR("Failed to copy checkpoint '{}' to '{}': {}", checkpoint_dir, target, ec.message());
-            return false;
-        }
-        // Reopen DB
-        if (!open()) {
-            THEMIS_ERROR("Failed to reopen DB after restore from '{}'", checkpoint_dir);
-            return false;
-        }
-        THEMIS_INFO("Restored DB from checkpoint '{}' to '{}'", checkpoint_dir, target);
-        return true;
-    } catch (const std::exception& e) {
-        THEMIS_ERROR("restoreFromCheckpoint exception: {}", e.what());
+    std::lock_guard<std::mutex> transition_lock(lifecycle_transition_mutex_);
+    if (hasAmbiguousRestorePaths(config_)) {
+        THEMIS_ERROR(
+            "restoreFromCheckpoint rejected ambiguous WAL/SST paths overlapping the DB path");
         return false;
     }
+    if (!std::filesystem::exists(checkpoint_dir)) {
+        THEMIS_ERROR("restoreFromCheckpoint: checkpoint dir '{}' does not exist",
+                     checkpoint_dir);
+        return false;
+    }
+
+    const std::filesystem::path target(config_.db_path);
+    const std::string suffix =
+        std::to_string(std::chrono::steady_clock::now()
+                           .time_since_epoch()
+                           .count());
+    const std::filesystem::path parent =
+        target.parent_path().empty()
+            ? std::filesystem::path(".")
+            : target.parent_path();
+    const std::string base =
+        target.filename().empty()
+            ? "rocksdb"
+            : target.filename().string();
+    const std::filesystem::path staging =
+        parent / (base + ".restore-staging-" + suffix);
+    const std::filesystem::path original =
+        parent / (base + ".pre-restore-" + suffix);
+    const auto original_wal_dir = options_->wal_dir;
+    const auto original_options_db_paths = options_->db_paths;
+    const auto original_config_wal_dir = config_.wal_dir;
+    const auto original_config_db_paths = config_.db_paths;
+    bool using_local_restore_paths = false;
+    const auto use_local_restore_paths = [&] {
+        config_.wal_dir.clear();
+        config_.db_paths.clear();
+        options_->wal_dir.clear();
+        options_->db_paths.clear();
+        using_local_restore_paths = true;
+    };
+    const auto restore_external_paths = [&] {
+        if (!using_local_restore_paths) {
+            return;
+        }
+        config_.wal_dir = original_config_wal_dir;
+        config_.db_paths = original_config_db_paths;
+        options_->wal_dir = original_wal_dir;
+        options_->db_paths = original_options_db_paths;
+        using_local_restore_paths = false;
+    };
+
+    const auto close_result = closeLocked();
+    if (!close_result) {
+        THEMIS_ERROR("restoreFromCheckpoint rejected: {}",
+                     close_result.error().message());
+        return false;
+    }
+
+    std::error_code ec;
+    const auto reopen_original = [&]() -> bool {
+        restore_external_paths();
+        if (std::filesystem::exists(original, ec)) {
+            if (std::filesystem::exists(target, ec)) {
+                std::filesystem::remove_all(target, ec);
+            }
+            if (!ec) {
+                std::filesystem::rename(original, target, ec);
+            }
+        }
+        if (ec) {
+            THEMIS_ERROR("Failed to restore original DB path '{}': {}",
+                         target.string(), ec.message());
+            return false;
+        }
+        if (!openLocked()) {
+            THEMIS_ERROR("Failed to reopen original DB after restore failure");
+            return false;
+        }
+        return true;
+    };
+    const auto cleanup_staging = [&]() {
+        std::error_code ignored;
+        std::filesystem::remove_all(staging, ignored);
+    };
+
+    // 1. Build and validate a complete sibling replacement. The live DB path
+    // is untouched throughout this phase.
+    std::filesystem::create_directories(staging, ec);
+    if (ec) {
+        THEMIS_ERROR("Failed to create restore staging path '{}': {}",
+                     staging.string(), ec.message());
+        (void)reopen_original();
+        return false;
+    }
+    std::filesystem::copy(
+        checkpoint_dir, staging,
+        std::filesystem::copy_options::recursive |
+            std::filesystem::copy_options::overwrite_existing,
+        ec);
+    if (ec) {
+        THEMIS_ERROR("Failed to copy checkpoint '{}' to '{}': {}",
+                     checkpoint_dir, staging.string(), ec.message());
+        cleanup_staging();
+        (void)reopen_original();
+        return false;
+    }
+
+    {
+        auto validation_config = config_;
+        validation_config.db_path = staging.string();
+        validation_config.wal_dir.clear();
+        validation_config.db_paths.clear();
+        RocksDBWrapper validation_db(validation_config);
+        // Validation must never reinterpret arbitrary copied files as a newly
+        // created empty database.
+        validation_db.options_->create_if_missing = false;
+        if (!validation_db.open()) {
+            THEMIS_ERROR("Staged checkpoint '{}' failed validation",
+                         checkpoint_dir);
+            cleanup_staging();
+            (void)reopen_original();
+            return false;
+        }
+        const auto validation_close = validation_db.close();
+        if (!validation_close) {
+            THEMIS_ERROR("Staged checkpoint validation close failed: {}",
+                         validation_close.error().message());
+            cleanup_staging();
+            (void)reopen_original();
+            return false;
+        }
+    }
+
+    // 2. Atomic-ish sibling swap: retain the original directory while the
+    // replacement is published and reopened.
+    if (std::filesystem::exists(target, ec)) {
+        std::filesystem::rename(target, original, ec);
+        if (ec) {
+            THEMIS_ERROR("Failed to preserve original DB path '{}': {}",
+                         target.string(), ec.message());
+            cleanup_staging();
+            (void)reopen_original();
+            return false;
+        }
+    }
+    std::filesystem::rename(staging, target, ec);
+    if (ec) {
+        THEMIS_ERROR("Failed to publish staged restore '{}': {}",
+                     staging.string(), ec.message());
+        (void)reopen_original();
+        cleanup_staging();
+        return false;
+    }
+
+    use_local_restore_paths();
+    if (!openLocked()) {
+        THEMIS_ERROR("Restored DB failed to open; rolling back to original");
+        std::error_code rollback_ec;
+        if (std::filesystem::exists(target, rollback_ec)) {
+            std::filesystem::remove_all(target, rollback_ec);
+        }
+        ec.clear();
+        (void)reopen_original();
+        cleanup_staging();
+        return false;
+    }
+
+    std::filesystem::remove_all(original, ec);
+    if (ec) {
+        THEMIS_WARN("Restored DB opened, but original cleanup failed at '{}': {}",
+                    original.string(), ec.message());
+    }
+    THEMIS_INFO("Restored DB from checkpoint '{}' to '{}'",
+                checkpoint_dir, target.string());
+    return true;
 }
 
 /**
@@ -3214,7 +3798,8 @@ Result<rocksdb::ColumnFamilyHandle*> RocksDBWrapper::getOrCreateColumnFamily(con
     // by cf_handles_mutex_ across lookup/create/insert.
     std::lock_guard<std::mutex> lock(cf_handles_mutex_);
     
-    if (!db_) {
+    OperationGuard operation_guard(this);
+    if (!operation_guard) {
         THEMIS_ERROR("getOrCreateColumnFamily: DB not open");
         return Err<rocksdb::ColumnFamilyHandle*>(
             errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
@@ -3234,7 +3819,8 @@ Result<rocksdb::ColumnFamilyHandle*> RocksDBWrapper::getOrCreateColumnFamily(con
     rocksdb::ColumnFamilyOptions cf_opts;
     // Avoid OptimizeForPointLookup because it mutates multiple internals implicitly; stick to defaults
     rocksdb::ColumnFamilyHandle* cf_handle = nullptr;
-    rocksdb::Status s = db_->CreateColumnFamily(cf_opts, cf_name, &cf_handle);
+    rocksdb::Status s = operation_guard.get()->CreateColumnFamily(
+        cf_opts, cf_name, &cf_handle);
     
     if (!s.ok()) {
         THEMIS_ERROR("Failed to create column family '{}': {}", cf_name, s.ToString());
@@ -3252,15 +3838,16 @@ Result<rocksdb::ColumnFamilyHandle*> RocksDBWrapper::getOrCreateColumnFamily(con
 
 std::vector<RocksDBWrapper::CFInfo> RocksDBWrapper::listColumnFamilies() const {
     std::vector<CFInfo> result;
+    OperationGuard operation_guard(this);
+    if (!operation_guard) {
+        return result;
+    }
     /**
      * @brief Lock.
      * @param[in] cf_handles_mutex_ Input parameter.
      * @return Return value.
      */
     std::lock_guard<std::mutex> lock(cf_handles_mutex_);
-    if (!db_) {
-      return result;
-    }
     result.reserve(cf_handles_.size());
     for (auto* handle : cf_handles_) {
         if (!handle) {
@@ -3269,11 +3856,13 @@ std::vector<RocksDBWrapper::CFInfo> RocksDBWrapper::listColumnFamilies() const {
         CFInfo info;
         info.name = handle->GetName();
         uint64_t keys = 0;
-        if (db_->GetIntProperty(handle, "rocksdb.estimate-num-keys", &keys)) {
+        if (operation_guard.get()->GetIntProperty(
+                handle, "rocksdb.estimate-num-keys", &keys)) {
             info.estimated_keys = keys;
         }
         uint64_t size = 0;
-        if (db_->GetIntProperty(handle, "rocksdb.total-sst-files-size", &size)) {
+        if (operation_guard.get()->GetIntProperty(
+                handle, "rocksdb.total-sst-files-size", &size)) {
             info.approx_size_bytes = size;
         }
         result.emplace_back(std::move(info));
@@ -3296,7 +3885,16 @@ bool RocksDBWrapper::createIncrementalBackup(const std::string& backup_dir, bool
     THEMIS_WARN("Incremental backup not supported: rocksdb backup_engine.h not available at build time");
     return false;
 #else
-    if (!db_) {
+    std::lock_guard<std::mutex> transition_lock(lifecycle_transition_mutex_);
+    std::unique_lock<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
+    {
+        std::lock_guard<std::mutex> vector_lock(scoped_vector_write_mutex_);
+        if (!active_scoped_vector_leases_.empty()) {
+            THEMIS_ERROR("createIncrementalBackup rejected while a scoped-vector lease is active");
+            return false;
+        }
+    }
+    if (!db_ || closing_.load(std::memory_order_acquire)) {
         THEMIS_ERROR("createIncrementalBackup failed: database not open");
         return false;
     }
@@ -3305,6 +3903,30 @@ bool RocksDBWrapper::createIncrementalBackup(const std::string& backup_dir, bool
     if (!base_db) {
         THEMIS_ERROR("createIncrementalBackup failed: base DB is null");
         return false;
+    }
+
+    if (!config_.db_paths.empty() || !config_.wal_dir.empty()) {
+        if (flush_before_backup) {
+            rocksdb::FlushOptions flush_options;
+            const auto flush_status =
+                base_db->Flush(flush_options);
+            if (!flush_status.ok()) {
+                THEMIS_ERROR("Portable incremental backup flush failed: {}",
+                             flush_status.ToString());
+                return false;
+            }
+        }
+        if (!copyPortableLiveSnapshot(
+                base_db,
+                std::filesystem::path(backup_dir))) {
+            THEMIS_ERROR("Portable incremental backup creation failed for '{}'",
+                         backup_dir);
+            return false;
+        }
+        THEMIS_INFO("Created portable incremental backup in '{}' (flush={})",
+                    backup_dir,
+                    flush_before_backup);
+        return true;
     }
     
     try {
@@ -3355,7 +3977,123 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
     THEMIS_WARN("Backup restore not supported: rocksdb backup_engine.h not available at build time");
     return false;
 #else
+    std::lock_guard<std::mutex> transition_lock(lifecycle_transition_mutex_);
+    if (hasAmbiguousRestorePaths(config_)) {
+        THEMIS_ERROR(
+            "restoreFromBackup rejected ambiguous WAL/SST paths overlapping the DB path");
+        return false;
+    }
+    const std::filesystem::path target(config_.db_path);
+    const std::string suffix =
+        std::to_string(std::chrono::steady_clock::now()
+                           .time_since_epoch()
+                           .count());
+    const std::filesystem::path parent =
+        target.parent_path().empty()
+            ? std::filesystem::path(".")
+            : target.parent_path();
+    const std::string base =
+        target.filename().empty()
+            ? "rocksdb"
+            : target.filename().string();
+    const std::filesystem::path staging =
+        parent / (base + ".backup-restore-staging-" + suffix);
+    const std::filesystem::path original =
+        parent / (base + ".pre-backup-restore-" + suffix);
+    const auto original_wal_dir = options_->wal_dir;
+    const auto original_options_db_paths = options_->db_paths;
+    const auto original_config_wal_dir = config_.wal_dir;
+    const auto original_config_db_paths = config_.db_paths;
+    bool db_closed = false;
+    bool original_moved = false;
+    bool using_local_restore_paths = false;
+    const auto use_local_restore_paths = [&] {
+        config_.wal_dir.clear();
+        config_.db_paths.clear();
+        options_->wal_dir.clear();
+        options_->db_paths.clear();
+        using_local_restore_paths = true;
+    };
+    const auto restore_external_paths = [&] {
+        if (!using_local_restore_paths) {
+            return;
+        }
+        config_.wal_dir = original_config_wal_dir;
+        config_.db_paths = original_config_db_paths;
+        options_->wal_dir = original_wal_dir;
+        options_->db_paths = original_options_db_paths;
+        using_local_restore_paths = false;
+    };
+
+    const auto cleanup_staging = [&]() {
+        std::error_code ignored;
+        std::filesystem::remove_all(staging, ignored);
+    };
+    const auto reopen_original = [&]() -> bool {
+        std::error_code ec;
+        restore_external_paths();
+        if (original_moved && std::filesystem::exists(original, ec)) {
+            if (std::filesystem::exists(target, ec)) {
+                std::filesystem::remove_all(target, ec);
+            }
+            if (!ec) {
+                std::filesystem::rename(original, target, ec);
+                if (!ec) {
+                    original_moved = false;
+                }
+            }
+        }
+        if (ec) {
+            THEMIS_ERROR("Failed to republish original DB '{}': {}",
+                         target.string(), ec.message());
+            return false;
+        }
+        if (db_closed && !openLocked()) {
+            THEMIS_ERROR("Failed to reopen original DB after backup restore failure");
+            return false;
+        }
+        db_closed = false;
+        return true;
+    };
+
     try {
+        const std::filesystem::path backup_path(backup_dir);
+        const bool portable_snapshot =
+            std::filesystem::exists(backup_path / "CURRENT") &&
+            [&]() {
+                for (const auto& entry :
+                     std::filesystem::directory_iterator(backup_path)) {
+                    if (entry.is_regular_file() &&
+                        entry.path().filename().string().rfind("MANIFEST-", 0) == 0) {
+                        return true;
+                    }
+                }
+                return false;
+            }();
+
+        if (portable_snapshot) {
+            std::error_code copy_ec;
+            std::filesystem::create_directories(staging, copy_ec);
+            if (copy_ec) {
+                THEMIS_ERROR("Failed to create portable backup staging '{}': {}",
+                             staging.string(),
+                             copy_ec.message());
+                return false;
+            }
+            std::filesystem::copy(
+                backup_path,
+                staging,
+                std::filesystem::copy_options::recursive |
+                    std::filesystem::copy_options::overwrite_existing,
+                copy_ec);
+            if (copy_ec) {
+                THEMIS_ERROR("Failed to stage portable backup '{}': {}",
+                             backup_dir,
+                             copy_ec.message());
+                cleanup_staging();
+                return false;
+            }
+        } else {
         rocksdb::BackupEngineOptions backup_opts(backup_dir);
         rocksdb::BackupEngine* backup_engine_ptr = nullptr;
         rocksdb::Status s = rocksdb::BackupEngine::Open(
@@ -3370,31 +4108,99 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
         }
         
         std::unique_ptr<rocksdb::BackupEngine> backup_engine(backup_engine_ptr);
-        
-        // Close current DB before restore
-        if (db_) {
-            close();
-        }
-        
-        // Restore from latest backup
-        s = backup_engine->RestoreDBFromLatestBackup(config_.db_path, config_.db_path);
-        
+
+        // Restore and validate a complete sibling first. The live DB remains
+        // open, so failures in backup metadata or payload cannot disturb it.
+        s = backup_engine->RestoreDBFromLatestBackup(
+            staging.string(), staging.string());
         if (!s.ok()) {
-            THEMIS_ERROR("Failed to restore from backup: {}", s.ToString());
+            THEMIS_ERROR("Failed to stage backup restore: {}", s.ToString());
+            cleanup_staging();
             return false;
         }
-        
-        // Reopen DB
-        if (!open()) {
-            THEMIS_ERROR("Failed to reopen DB after restore from backup '{}'", backup_dir);
+        }
+
+        {
+            auto validation_config = config_;
+            validation_config.db_path = staging.string();
+            validation_config.wal_dir.clear();
+            validation_config.db_paths.clear();
+            RocksDBWrapper validation_db(validation_config);
+            validation_db.options_->create_if_missing = false;
+            if (!validation_db.open()) {
+                THEMIS_ERROR("Staged backup restore '{}' failed validation",
+                             backup_dir);
+                cleanup_staging();
+                return false;
+            }
+            const auto validation_close = validation_db.close();
+            if (!validation_close) {
+                THEMIS_ERROR("Staged backup validation close failed: {}",
+                             validation_close.error().message());
+                cleanup_staging();
+                return false;
+            }
+        }
+
+        const auto close_result = closeLocked();
+        if (!close_result) {
+            THEMIS_ERROR("restoreFromBackup rejected: {}",
+                         close_result.error().message());
+            cleanup_staging();
             return false;
         }
-        
-        THEMIS_INFO("Restored DB from backup '{}' to '{}'", backup_dir, config_.db_path);
+        db_closed = true;
+
+        std::error_code ec;
+        if (std::filesystem::exists(target, ec)) {
+            std::filesystem::rename(target, original, ec);
+            if (ec) {
+                THEMIS_ERROR("Failed to preserve original DB '{}': {}",
+                             target.string(), ec.message());
+                cleanup_staging();
+                (void)reopen_original();
+                return false;
+            }
+            original_moved = true;
+        }
+        std::filesystem::rename(staging, target, ec);
+        if (ec) {
+            THEMIS_ERROR("Failed to publish staged backup restore '{}': {}",
+                         staging.string(), ec.message());
+            cleanup_staging();
+            (void)reopen_original();
+            return false;
+        }
+
+        use_local_restore_paths();
+        if (!openLocked()) {
+            THEMIS_ERROR(
+                "Restored backup DB failed to open; rolling back to original");
+            std::error_code rollback_ec;
+            if (std::filesystem::exists(target, rollback_ec)) {
+                std::filesystem::remove_all(target, rollback_ec);
+            }
+            cleanup_staging();
+            (void)reopen_original();
+            return false;
+        }
+        db_closed = false;
+
+        std::filesystem::remove_all(original, ec);
+        if (ec) {
+            THEMIS_WARN("Restored backup opened, but original cleanup failed at '{}': {}",
+                        original.string(), ec.message());
+        }
+        THEMIS_INFO("Restored DB from backup '{}' to '{}'",
+                    backup_dir, config_.db_path);
         return true;
         
     } catch (const std::exception& e) {
         THEMIS_ERROR("restoreFromBackup exception: {}", e.what());
+        cleanup_staging();
+        if (db_closed) {
+            (void)reopen_original();
+        }
         return false;
     }
 #endif
@@ -3442,7 +4248,8 @@ uint32_t RocksDBWrapper::getBackupCount(const std::string& backup_dir) const {
 }
 
 std::string RocksDBWrapper::exportStatisticsJSON() const {
-    if (!db_) {
+    OperationGuard guard(this);
+    if (!guard) {
         return "{}";
     }
 
@@ -3488,7 +4295,8 @@ std::string RocksDBWrapper::exportStatisticsJSON() const {
 }
 
 uint64_t RocksDBWrapper::getStatistic(const std::string& ticker_name) const {
-    if (!db_) {
+    OperationGuard guard(this);
+    if (!guard) {
         return 0;
     }
 
@@ -3534,23 +4342,28 @@ uint64_t RocksDBWrapper::getStatistic(const std::string& ticker_name) const {
 
 // v1.3.0 Phase 2: Async I/O MultiScan Implementation
 
-std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::scanWithAsyncIO(
-    std::string_view prefix, int limit) {
+Result<std::vector<std::pair<std::string, std::vector<uint8_t>>>>
+RocksDBWrapper::scanWithAsyncIO(std::string_view prefix, int limit) {
     
     std::vector<std::pair<std::string, std::vector<uint8_t>>> results;
     if (limit > 0) {
         results.reserve(static_cast<size_t>(limit));
     }
     
-    if (!db_) {
-        THEMIS_ERROR("scanWithAsyncIO: database not open");
-        return results;
+    OperationGuard guard(this);
+    if (!guard) {
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "scanWithAsyncIO: database is closed or closing");
     }
 
-    auto* base_db = db_->GetBaseDB();
+    auto* base_db = guard.get()->GetBaseDB();
     if (!base_db) {
-        THEMIS_ERROR("scanWithAsyncIO: base DB is null");
-        return results;
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "scanWithAsyncIO: base DB is null");
     }
     
     // Configure read options with async I/O if enabled
@@ -3565,8 +4378,10 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::scanWi
     // Create iterator
     std::unique_ptr<rocksdb::Iterator> it(base_db->NewIterator(read_opts));
     if (!it) {
-        THEMIS_ERROR("scanWithAsyncIO: failed to create iterator");
-        return results;
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "scanWithAsyncIO: failed to create iterator");
     }
     
     // Seek to prefix or start of database
@@ -3594,27 +4409,37 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::scanWi
         count++;
     }
     
-    if (!it->status().ok()) {
-        THEMIS_ERROR("scanWithAsyncIO iterator error: {}", it->status().ToString());
+    const auto status = it->status();
+    if (!status.ok()) {
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            classifyRocksDbStatus(status),
+            "scanWithAsyncIO iterator: " + status.ToString());
     }
     
-    return results;
+    return Ok(std::move(results));
 }
 
-std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::rangeQueryWithAsyncIO(
+Result<std::vector<std::pair<std::string, std::vector<uint8_t>>>>
+RocksDBWrapper::rangeQueryWithAsyncIO(
     std::string_view start_key, std::string_view end_key) {
     
     std::vector<std::pair<std::string, std::vector<uint8_t>>> results;
     
-    if (!db_) {
-        THEMIS_ERROR("rangeQueryWithAsyncIO: database not open");
-        return results;
+    OperationGuard guard(this);
+    if (!guard) {
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "rangeQueryWithAsyncIO: database is closed or closing");
     }
 
-    auto* base_db = db_->GetBaseDB();
+    auto* base_db = guard.get()->GetBaseDB();
     if (!base_db) {
-        THEMIS_ERROR("rangeQueryWithAsyncIO: base DB is null");
-        return results;
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "rangeQueryWithAsyncIO: base DB is null");
     }
     
     // Configure read options with async I/O if enabled
@@ -3629,8 +4454,10 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::rangeQ
     // Create iterator
     std::unique_ptr<rocksdb::Iterator> it(base_db->NewIterator(read_opts));
     if (!it) {
-        THEMIS_ERROR("rangeQueryWithAsyncIO: failed to create iterator");
-        return results;
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "rangeQueryWithAsyncIO: failed to create iterator");
     }
     
     // Seek to start key
@@ -3652,14 +4479,19 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::rangeQ
         it->Next();
     }
     
-    if (!it->status().ok()) {
-        THEMIS_ERROR("rangeQueryWithAsyncIO iterator error: {}", it->status().ToString());
+    const auto status = it->status();
+    if (!status.ok()) {
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            classifyRocksDbStatus(status),
+            "rangeQueryWithAsyncIO iterator: " + status.ToString());
     }
     
-    return results;
+    return Ok(std::move(results));
 }
 
-std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::reverseScanWithAsyncIO(
+Result<std::vector<std::pair<std::string, std::vector<uint8_t>>>>
+RocksDBWrapper::reverseScanWithAsyncIO(
     std::string_view start_key, int limit) {
     
     std::vector<std::pair<std::string, std::vector<uint8_t>>> results;
@@ -3667,15 +4499,20 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::revers
         results.reserve(static_cast<size_t>(limit));
     }
     
-    if (!db_) {
-        THEMIS_ERROR("reverseScanWithAsyncIO: database not open");
-        return results;
+    OperationGuard guard(this);
+    if (!guard) {
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "reverseScanWithAsyncIO: database is closed or closing");
     }
 
-    auto* base_db = db_->GetBaseDB();
+    auto* base_db = guard.get()->GetBaseDB();
     if (!base_db) {
-        THEMIS_ERROR("reverseScanWithAsyncIO: base DB is null");
-        return results;
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "reverseScanWithAsyncIO: base DB is null");
     }
     
     // Configure read options with async I/O if enabled
@@ -3690,8 +4527,10 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::revers
     // Create iterator
     std::unique_ptr<rocksdb::Iterator> it(base_db->NewIterator(read_opts));
     if (!it) {
-        THEMIS_ERROR("reverseScanWithAsyncIO: failed to create iterator");
-        return results;
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "reverseScanWithAsyncIO: failed to create iterator");
     }
     
     // Seek to start key or last if empty
@@ -3716,11 +4555,15 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::revers
         count++;
     }
     
-    if (!it->status().ok()) {
-        THEMIS_ERROR("reverseScanWithAsyncIO iterator error: {}", it->status().ToString());
+    const auto status = it->status();
+    if (!status.ok()) {
+        return Err<std::vector<
+            std::pair<std::string, std::vector<uint8_t>>>>(
+            classifyRocksDbStatus(status),
+            "reverseScanWithAsyncIO iterator: " + status.ToString());
     }
     
-    return results;
+    return Ok(std::move(results));
 }
 
 /**
@@ -3729,15 +4572,18 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> RocksDBWrapper::revers
  * @return Return value.
  * @details Reads through TransactionDB for transaction-aware visibility.
  */
-std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGetWithAsyncIO(
+RocksDBWrapper::MultiReadResult RocksDBWrapper::multiGetWithAsyncIO(
     const std::vector<std::string>& keys) {
-    
-    std::vector<std::optional<std::vector<uint8_t>>> results;
-    results.reserve(keys.size());
-    
     OperationGuard guard(this);
     if (!guard) {
-        THEMIS_ERROR("multiGetWithAsyncIO: database not open");
+        return Err<MultiReadValues>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "multiGetWithAsyncIO: RocksDB is closed or closing");
+    }
+
+    MultiReadValues results;
+    results.reserve(keys.size());
+    if (keys.empty()) {
         return results;
     }
 
@@ -3766,14 +4612,15 @@ std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGetWithAsy
     
     // Process results
     for (size_t i = 0; i < keys.size(); ++i) {
-        if (statuses[i].ok()) {
-            results.emplace_back(std::in_place, values[i].begin(), values[i].end());
-        } else if (statuses[i].IsNotFound()) {
-            results.emplace_back(std::nullopt);
+        if (statuses[i].IsNotFound()) {
+            results.emplace_back(ReadValue{});
+        } else if (statuses[i].ok()) {
+            results.emplace_back(
+                ReadValue{std::vector<uint8_t>(values[i].begin(), values[i].end())});
         } else {
             THEMIS_ERROR("multiGetWithAsyncIO error for key {}: {}", 
                         keys[i], statuses[i].ToString());
-            results.emplace_back(std::nullopt);
+            results.emplace_back(rocksDbReadError<ReadValue>(statuses[i]));
         }
     }
     
@@ -3785,14 +4632,7 @@ std::vector<std::optional<std::vector<uint8_t>>> RocksDBWrapper::multiGetWithAsy
  * @return Return value.
  * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
-Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newAsyncIterator() {
-    if (!db_) {
-        return Err<std::unique_ptr<rocksdb::Iterator>>(
-            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
-            "RocksDB not opened for async iterator"
-        );
-    }
-
+Result<RocksDBWrapper::SafeIterator> RocksDBWrapper::newAsyncIterator() {
     // Configure read options with async I/O if enabled
     rocksdb::ReadOptions read_opts;
     if (config_.enable_async_io) {
@@ -3801,16 +4641,7 @@ Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newAsyncIterator() {
 #endif
         read_opts.readahead_size = config_.async_io_readahead_size_mb * 1024 * 1024;
     }
-    
-    auto it = std::unique_ptr<rocksdb::Iterator>(db_->NewIterator(read_opts));
-    if (!it) {
-        return Err<std::unique_ptr<rocksdb::Iterator>>(
-            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
-            "Failed to create async iterator"
-        );
-    }
-    
-    return Ok(std::move(it));
+    return newSafeIterator(&read_opts);
 }
 
 /**
@@ -3818,24 +4649,8 @@ Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newAsyncIterator() {
  * @return Return value.
  * @details Creates the iterator through TransactionDB for transaction-aware visibility.
  */
-Result<std::unique_ptr<rocksdb::Iterator>> RocksDBWrapper::newIterator() {
-    if (!db_) {
-        return Err<std::unique_ptr<rocksdb::Iterator>>(
-            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
-            "RocksDB not opened for iterator"
-        );
-    }
-
-    rocksdb::ReadOptions read_opts;
-    auto it = std::unique_ptr<rocksdb::Iterator>(db_->NewIterator(read_opts));
-    if (!it) {
-        return Err<std::unique_ptr<rocksdb::Iterator>>(
-            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
-            "Failed to create iterator"
-        );
-    }
-    
-    return Ok(std::move(it));
+Result<RocksDBWrapper::SafeIterator> RocksDBWrapper::newIterator() {
+    return newSafeIterator();
 }
 
 /**
@@ -3851,8 +4666,8 @@ Result<RocksDBWrapper::SafeIterator> RocksDBWrapper::newSafeIterator(const rocks
     if (!guard || !*guard) {
         // Database not open - return error
         return Err<SafeIterator>(
-            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
-            "RocksDB not opened for safe iterator"
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "RocksDB is closed or closing for safe iterator"
         );
     }
     
@@ -3863,7 +4678,7 @@ Result<RocksDBWrapper::SafeIterator> RocksDBWrapper::newSafeIterator(const rocks
     auto iter = std::unique_ptr<rocksdb::Iterator>(guard->get()->NewIterator(*opts));
     if (!iter) {
         return Err<SafeIterator>(
-            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
             "Failed to create safe iterator"
         );
     }
@@ -3918,8 +4733,8 @@ Result<RocksDBWrapper::SnapshotHandle> RocksDBWrapper::createSnapshot() const {
     auto guard = std::make_unique<OperationGuard>(this);
     if (!guard || !*guard) {
         return Err<SnapshotHandle>(
-            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
-            "RocksDB not opened for snapshot"
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "RocksDB is closed or closing for snapshot"
         );
     }
 
@@ -4026,11 +4841,31 @@ std::string RocksDBWrapper::SafeIterator::statusMessage() const {
     if (!iterator_) {
         return "Iterator is not initialized";
     }
+
 #if THEMIS_ROCKSDB_HEADERS_AVAILABLE
     const auto status = iterator_->status();
     return status.ok() ? std::string{} : status.ToString();
 #else
     return "RocksDB iterator support is unavailable";
+#endif
+}
+
+Result<void> RocksDBWrapper::SafeIterator::status() const {
+    if (!iterator_) {
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "SafeIterator is uninitialized or moved from");
+    }
+#if THEMIS_ROCKSDB_HEADERS_AVAILABLE
+    const auto status = iterator_->status();
+    if (!status.ok()) {
+        return rocksDbReadError<void>(status);
+    }
+    return OkVoid();
+#else
+    return ErrVoid(
+        errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR,
+        "RocksDB iterator support is unavailable");
 #endif
 }
 

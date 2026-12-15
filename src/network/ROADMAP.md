@@ -86,6 +86,11 @@ composition and identity tasks below own the conditional keep-or-remove path.
   denial, reconnect, revocation and backend non-invocation on denial. Include
   text/binary WebSocket handoff only if it remains supported: transfer trusted
   context and test pre-auth/denied operations before backend invocation.
+- [~] **P0: Preserve RocksDB read failure identity on legacy wire GET/batch paths — source complete; execution pending.**
+  GET/BATCH_GET and WebSocket binary/text GET now distinguish confirmed
+  absence from outer and per-key storage errors. Batch responses carry
+  `error_count`; backend errors are not counted as missing. Real transport and
+  injected-RocksDB execution remains open.
 - [~] Network hardening wave for protocol safety, transport resilience, and predictable latency behavior (Target: Q3 2026)
   - [x] Complete remaining failure-injection coverage for multi-transport edge cases (Target: Q3 2026) — NMT-01..NMT-08 in tests/network/test_network_hardening_phase2_focused.cpp
   - [x] Tighten auth/rate-limit/session guard behavior under sustained adversarial traffic (Target: Q3 2026) — NAG-01..NAG-08 in tests/network/test_network_hardening_phase2_focused.cpp

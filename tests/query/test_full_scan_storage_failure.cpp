@@ -210,14 +210,14 @@ TEST_F(FullScanStorageFailureTest, CallbackStopAndClosedDatabaseAreDistinct) {
     put("a");
     put("b");
     int calls = 0;
-    auto result = db->scanPrefixChecked(KeySchema::makeRelationalKey("items", ""),
+    auto result = db->scanPrefix(KeySchema::makeRelationalKey("items", ""),
         [&](std::string_view, std::string_view) { ++calls; return false; });
     ASSERT_TRUE(result) << result.error().message();
     EXPECT_EQ(calls, 1);
     db->close();
-    result = db->scanPrefixChecked("items", [](std::string_view, std::string_view) { return true; });
+    result = db->scanPrefix("items", [](std::string_view, std::string_view) { return true; });
     ASSERT_FALSE(result);
-    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
 }
 
 TEST_F(FullScanStorageFailureTest, MalformedEntityNeverReturnsPartialSuccess) {
@@ -244,16 +244,16 @@ TEST_F(FullScanStorageFailureTest, RealSstCorruptionDiscardsPartialResults) {
     corruptSst();
     ASSERT_FALSE(HasFatalFailure());
     size_t stopped_after = 0;
-    auto early_stop = db->scanPrefixChecked(KeySchema::makeRelationalKey("items", ""),
+    auto early_stop = db->scanPrefix(KeySchema::makeRelationalKey("items", ""),
         [&](std::string_view, std::string_view) { ++stopped_after; return false; });
     ASSERT_TRUE(early_stop) << early_stop.error().message();
     EXPECT_EQ(stopped_after, 1u);
     size_t visited = 0;
-    auto scan = db->scanPrefixChecked(KeySchema::makeRelationalKey("items", ""),
+    auto scan = db->scanPrefix(KeySchema::makeRelationalKey("items", ""),
         [&](std::string_view, std::string_view) { ++visited; return true; });
     ASSERT_FALSE(scan);
     EXPECT_GT(visited, 0u);
-    EXPECT_EQ(scan.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+    EXPECT_EQ(scan.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
     EXPECT_NE(scan.error().context().find("Prefix scan iterator:"), std::string::npos);
 
     RequestContext request;
@@ -264,24 +264,24 @@ TEST_F(FullScanStorageFailureTest, RealSstCorruptionDiscardsPartialResults) {
         for (bool optimize : {false, true}) {
             auto keys = engine->executeAndKeysWithFallback(query, optimize);
             ASSERT_FALSE(keys) << "fallback=" << fallback << " optimize=" << optimize;
-            EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
-            EXPECT_EQ(keys.error().context(), scan.error().context());
+            EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+            EXPECT_NE(keys.error().context().find("Corruption:"), std::string::npos);
             auto entities = engine->executeAndEntitiesWithFallback(query, optimize);
             ASSERT_FALSE(entities) << "fallback=" << fallback << " optimize=" << optimize;
-            EXPECT_EQ(entities.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
-            EXPECT_NE(entities.error().context().find("Prefix scan iterator:"), std::string::npos);
+            EXPECT_EQ(entities.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+            EXPECT_NE(entities.error().context().find("Corruption:"), std::string::npos);
         }
         for (bool output_reason : {false, true}) {
             StopReason reason = StopReason::Cancelled;
             auto keys = engine->executeAndKeysWithFallback(
                 query, false, request, output_reason ? &reason : nullptr);
             ASSERT_FALSE(keys) << "fallback=" << fallback;
-            EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+            EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
             if (output_reason) EXPECT_EQ(reason, StopReason::None);
             auto entities = engine->executeAndEntitiesWithFallback(
                 query, false, request, output_reason ? &reason : nullptr);
             ASSERT_FALSE(entities);
-            EXPECT_EQ(entities.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+            EXPECT_EQ(entities.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
             if (output_reason) EXPECT_EQ(reason, StopReason::None);
         }
         StopReason reason = StopReason::Cancelled;
@@ -293,7 +293,7 @@ TEST_F(FullScanStorageFailureTest, RealSstCorruptionDiscardsPartialResults) {
         auto storage_error = engine->executeAndKeysWithFallback(
             query, false, request.withFullScanEntryLimit(1000), &reason);
         ASSERT_FALSE(storage_error);
-        EXPECT_EQ(storage_error.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+        EXPECT_EQ(storage_error.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
         EXPECT_EQ(reason, StopReason::None);
     }
 }
@@ -339,7 +339,7 @@ TEST_F(FullScanStorageFailureTest, NestedJoinScanErrorDiscardsPartialResults) {
         nullptr, nullptr, request, &reason);
 
     ASSERT_FALSE(result);
-    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
     EXPECT_EQ(reason, StopReason::None);
 }
 
@@ -369,7 +369,7 @@ TEST_F(FullScanStorageFailureTest, RealSstCorruptionAtSeekReturnsError) {
     corruptSst(true);
     ASSERT_FALSE(HasFatalFailure());
     size_t visited = 0;
-    auto scan = db->scanPrefixChecked(KeySchema::makeRelationalKey("items", ""),
+    auto scan = db->scanPrefix(KeySchema::makeRelationalKey("items", ""),
         [&](std::string_view, std::string_view) { ++visited; return true; });
     ASSERT_FALSE(scan);
     EXPECT_EQ(visited, 0u);
@@ -378,19 +378,19 @@ TEST_F(FullScanStorageFailureTest, RealSstCorruptionAtSeekReturnsError) {
     StopReason reason = StopReason::Cancelled;
     auto result = engine->executeAndKeysWithFallback(query, false, RequestContext{}, &reason);
     ASSERT_FALSE(result);
-    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
     EXPECT_EQ(reason, StopReason::None);
     for (bool fallback : {false, true}) {
         query.predicates.clear();
         if (fallback) query.predicates.push_back({"unindexed", "yes"});
         auto keys = engine->executeAndKeysWithFallback(query, false);
         ASSERT_FALSE(keys) << "fallback=" << fallback;
-        EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
-        EXPECT_EQ(keys.error().context(), scan.error().context());
+        EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+        EXPECT_NE(keys.error().context().find("Corruption:"), std::string::npos);
         auto entities = engine->executeAndEntitiesWithFallback(query, false);
         ASSERT_FALSE(entities) << "fallback=" << fallback;
-        EXPECT_EQ(entities.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
-        EXPECT_NE(entities.error().context().find("Prefix scan iterator:"), std::string::npos);
+        EXPECT_EQ(entities.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+        EXPECT_NE(entities.error().context().find("Corruption:"), std::string::npos);
     }
 }
 
@@ -525,35 +525,32 @@ TEST_F(FullScanStorageFailureTest, VoidScanLogsFailureButNotCallbackStop) {
     } restore{logger, sink, previous_level};
     const auto prefix = KeySchema::makeRelationalKey("items", "");
     size_t visited = 0;
-    db->scanPrefix(prefix, [&](std::string_view, std::string_view) {
+    auto stopped = db->scanPrefix(prefix, [&](std::string_view, std::string_view) {
         ++visited;
         return false;
     });
+    ASSERT_TRUE(stopped);
     EXPECT_EQ(visited, 1u);
     EXPECT_EQ(output.str().find("scanPrefix failed:"), std::string::npos);
-    db->scanPrefix(prefix, [](std::string_view, std::string_view) { return true; });
-    EXPECT_NE(output.str().find("scanPrefix failed: Prefix scan iterator:"), std::string::npos);
+    auto corrupt = db->scanPrefix(
+        prefix, [](std::string_view, std::string_view) { return true; });
+    ASSERT_FALSE(corrupt);
+    EXPECT_EQ(corrupt.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
     output.str("");
     output.clear();
-    db->close();
-    db->scanPrefix(prefix, [](std::string_view, std::string_view) { return true; });
-    EXPECT_NE(output.str().find("scanPrefix failed: Prefix scan: database unavailable"),
-              std::string::npos);
+    ASSERT_TRUE(db->close());
+    auto closed = db->scanPrefix(
+        prefix, [](std::string_view, std::string_view) { return true; });
+    ASSERT_FALSE(closed);
+    EXPECT_EQ(closed.error().code(), errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
 }
 
-TEST_F(FullScanStorageFailureTest, VoidScanFallsBackToStderrWithoutDefaultLogger) {
-    db->close();
-    auto previous = spdlog::default_logger();
-    struct RestoreDefaultLogger {
-        std::shared_ptr<spdlog::logger> logger;
-        ~RestoreDefaultLogger() { spdlog::set_default_logger(logger); }
-    } restore{previous};
-    spdlog::set_default_logger(nullptr);
-    ::testing::internal::CaptureStderr();
-    db->scanPrefix("items", [](std::string_view, std::string_view) { return true; });
-    const auto output = ::testing::internal::GetCapturedStderr();
-    EXPECT_NE(output.find("scanPrefix failed: Prefix scan: database unavailable"),
-              std::string::npos);
+TEST_F(FullScanStorageFailureTest, VoidScanReturnsCheckedClosedError) {
+    ASSERT_TRUE(db->close());
+    auto result = db->scanPrefix(
+        "items", [](std::string_view, std::string_view) { return true; });
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
 }
 
 TEST_F(FullScanStorageFailureTest, ObservedCancellationIsNotAStorageFailure) {

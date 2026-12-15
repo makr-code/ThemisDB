@@ -914,8 +914,10 @@ protected:
         }
         EXPECT_EQ(calls->load(), 0);
         EXPECT_EQ(themis::server::McpHttpTestAccess::pendingApprovals(*server_)["count"], 0);
-        std::string stored;
-        ASSERT_TRUE(db_->get(key, stored));
+        auto read = db_->getString(key);
+        ASSERT_TRUE(read.has_value()) << read.error().message();
+        ASSERT_TRUE(read.value().has_value());
+        const auto stored = std::move(read.value().value());
         EXPECT_EQ(stored, value);
     }
 
@@ -2547,8 +2549,10 @@ TEST_F(McpNetworkTest, NetworkGateBlocksIndirectHandlersOverHttpAndWebSocket) {
     EXPECT_NE(direct_resource.dump().find("protected-value"), std::string::npos);
     EXPECT_NE(direct_prompt.dump().find("protected-value"), std::string::npos);
     EXPECT_EQ(calls->load(), 2);
-    std::string stored;
-    ASSERT_TRUE(db_->get("protected:alice", stored));
+    auto protected_read = db_->getString("protected:alice");
+    ASSERT_TRUE(protected_read.has_value()) << protected_read.error().message();
+    ASSERT_TRUE(protected_read.value().has_value());
+    const auto stored = std::move(protected_read.value().value());
     EXPECT_NE(stored.find("protected-value"), std::string::npos);
     beast::error_code error;
     stream.close(websocket::close_code::normal, error);
@@ -2648,8 +2652,9 @@ TEST_F(McpNetworkTest, HttpApprovalCannotBypassNetworkGate) {
     themis::server::McpHttpTestAccess::setAddressPolicy(*server_, false);
     EXPECT_EQ(themis::server::McpHttpTestAccess::routeWithVerifiedPeer(*server_, request).result(),
               http::status::forbidden);
-    std::string value;
-    EXPECT_TRUE(db_->get("approval-http-context-key", value));
+    auto approval_read = db_->getString("approval-http-context-key");
+    ASSERT_TRUE(approval_read.has_value()) << approval_read.error().message();
+    EXPECT_TRUE(approval_read.value().has_value());
 }
 
 TEST_F(McpNetworkTest, RestApprovalDoesNotClaimOrExecuteLocalPendingOperation) {
@@ -2688,8 +2693,10 @@ TEST_F(McpNetworkTest, RestApprovalDoesNotClaimOrExecuteLocalPendingOperation) {
     EXPECT_EQ(post("Bearer mcp-network-approver-token", "/v1/ai/approve/missing").result(),
               http::status::service_unavailable);
     EXPECT_EQ(calls->load(), 1);
-    std::string stored;
-    ASSERT_TRUE(db_->get("protected:approval-probe", stored));
+    auto initial_read = db_->getString("protected:approval-probe");
+    ASSERT_TRUE(initial_read.has_value()) << initial_read.error().message();
+    ASSERT_TRUE(initial_read.value().has_value());
+    const auto stored = std::move(initial_read.value().value());
     EXPECT_EQ(stored, R"({"secret":"unchanged"})");
 
     asio::io_context io;
@@ -2715,7 +2722,9 @@ TEST_F(McpNetworkTest, RestApprovalDoesNotClaimOrExecuteLocalPendingOperation) {
     const auto resumed = themis::server::McpHttpTestAccess::approve(*server_, id);
     EXPECT_EQ(resumed["status"], "executed") << resumed.dump();
     EXPECT_EQ(calls->load(), 2);
-    EXPECT_FALSE(db_->get("protected:approval-probe", stored));
+    auto removed_read = db_->getString("protected:approval-probe");
+    ASSERT_TRUE(removed_read.has_value()) << removed_read.error().message();
+    EXPECT_FALSE(removed_read.value().has_value());
     EXPECT_EQ(themis::server::McpHttpTestAccess::approve(*server_, id)["error_code"],
               "OPERATION_NOT_FOUND");
     EXPECT_EQ(post("Bearer mcp-network-approver-token", target).result(),
@@ -2731,7 +2740,9 @@ TEST_F(McpNetworkTest, RestApprovalDoesNotClaimOrExecuteLocalPendingOperation) {
                                     "/v1/ai/deny/" + deny_id);
     EXPECT_EQ(deny_response.result(), http::status::ok) << deny_response.body();
     EXPECT_EQ(json::parse(deny_response.body())["status"], "denied");
-    EXPECT_TRUE(db_->get("protected:approval-probe", stored));
+    auto denied_read = db_->getString("protected:approval-probe");
+    ASSERT_TRUE(denied_read.has_value()) << denied_read.error().message();
+    EXPECT_TRUE(denied_read.value().has_value());
     EXPECT_EQ(themis::server::McpHttpTestAccess::approve(*server_, deny_id)["error_code"],
               "OPERATION_NOT_FOUND");
 }
@@ -2911,8 +2922,9 @@ TEST_F(McpNetworkTest, CustomWebSocketCannotQueueApproval) {
     ASSERT_EQ(response["id"], "approval-ws");
     EXPECT_EQ(response["error"]["code"], -32602) << response.dump();
     EXPECT_EQ(themis::server::McpHttpTestAccess::pendingApprovals(*server_)["count"], 0);
-    std::string value;
-    EXPECT_TRUE(db_->get("approval-ws-key", value));
+    auto approval_read = db_->getString("approval-ws-key");
+    ASSERT_TRUE(approval_read.has_value()) << approval_read.error().message();
+    EXPECT_TRUE(approval_read.value().has_value());
 
     beast::error_code close_error;
     stream.close(websocket::close_code::normal, close_error);

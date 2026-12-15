@@ -76,6 +76,16 @@ using json = nlohmann::json;
 
 namespace {
 
+std::optional<std::vector<uint8_t>> checkedQueryApiRead(
+    RocksDBWrapper& storage, std::string_view key) {
+    auto read = storage.get(key);
+    if (!read) {
+        throw std::runtime_error(
+            "Query API storage read failed: " + read.error().message());
+    }
+    return std::move(read.value());
+}
+
 struct ResponseSizeLimitExceeded {};
 
 constexpr uint64_t kMaxAqlAutoMLArtifactBytes = 10ull * 1024ull * 1024ull;
@@ -888,7 +898,8 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                 // Lade Schema einmal
                 nlohmann::json schema;
                 try {
-                    if (auto schema_bytes = storage_->get("config:encryption_schema")) {
+                    if (auto schema_bytes = checkedQueryApiRead(
+                            *storage_, "config:encryption_schema")) {
                         std::string schema_json(schema_bytes->begin(), schema_bytes->end());
                         schema = nlohmann::json::parse(schema_json);
                     }
@@ -2120,7 +2131,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (field == "_key") {
                   return pk;
                 }
-                auto blob = storage_->get(pk);
+                auto blob = checkedQueryApiRead(*storage_, pk);
                 if (!blob) {
                   return std::nullopt;
                 }
@@ -2133,7 +2144,8 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (field == "id") {
                   return edgeId;
                 }
-                auto eblob = storage_->get(themis::KeySchema::makeGraphEdgeKey(edgeId));
+                auto eblob = checkedQueryApiRead(
+                    *storage_, themis::KeySchema::makeGraphEdgeKey(edgeId));
                 if (!eblob) {
                   return std::nullopt;
                 }
@@ -2731,7 +2743,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                         }
                     } else {
                         // Lade Entity und vergleiche typbewusst
-                        auto blob = storage_->get(pk);
+                        auto blob = checkedQueryApiRead(*storage_, pk);
                         if (!blob) {
                           return false;
                         }
@@ -2756,7 +2768,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (p.field == "_key") {
                     return cmp(pk, p.literal, p.op);
                 } else {
-                    auto blob = storage_->get(pk);
+                    auto blob = checkedQueryApiRead(*storage_, pk);
                     if (!blob) {
                       return false;
                     }
@@ -2788,7 +2800,8 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (!needLoad) {
                   return true;
                 }
-                auto blob = storage_->get(themis::KeySchema::makeGraphEdgeKey(edgeId));
+                auto blob = checkedQueryApiRead(
+                    *storage_, themis::KeySchema::makeGraphEdgeKey(edgeId));
                 if (!blob) {
                   return false;
                 }
@@ -2815,7 +2828,8 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (p.field == "id") {
                     return cmp(edgeId, p.literal, p.op);
                 }
-                auto blob = storage_->get(themis::KeySchema::makeGraphEdgeKey(edgeId));
+                auto blob = checkedQueryApiRead(
+                    *storage_, themis::KeySchema::makeGraphEdgeKey(edgeId));
                 if (!blob) {
                   return false;
                 }
@@ -3001,9 +3015,11 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             if (retMode == RetMode::Vertex) {
                 res["count"] = themis::utils::conversion::safe_size_to_int(resultVertices.size());
                 for (const auto& pk : resultVertices) {
-                    std::optional<std::vector<uint8_t>> blob = storage_->get(pk);
+                    std::optional<std::vector<uint8_t>> blob =
+                        checkedQueryApiRead(*storage_, pk);
                     if (!blob && pk.find(':') == std::string::npos) {
-                        blob = storage_->get(std::string("users:") + pk);
+                        blob = checkedQueryApiRead(
+                            *storage_, std::string("users:") + pk);
                     }
                     if (blob) {
                         try {
@@ -3020,7 +3036,8 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             } else if (retMode == RetMode::Edge) {
                 res["count"] = themis::utils::conversion::safe_size_to_int(resultEdgeIds.size());
                 for (const auto& eid : resultEdgeIds) {
-                    auto eblob = storage_->get(themis::KeySchema::makeGraphEdgeKey(eid));
+                    auto eblob = checkedQueryApiRead(
+                        *storage_, themis::KeySchema::makeGraphEdgeKey(eid));
                     if (eblob) {
                         try {
                             auto edgeEnt = themis::BaseEntity::deserialize(eid, *eblob);
@@ -3066,9 +3083,11 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
 
                     // Lade Vertex-Entities
                     for (const auto& pk : vertices) {
-                        std::optional<std::vector<uint8_t>> blob = storage_->get(pk);
+                        std::optional<std::vector<uint8_t>> blob =
+                            checkedQueryApiRead(*storage_, pk);
                         if (!blob && pk.find(':') == std::string::npos) {
-                            blob = storage_->get(std::string("users:") + pk);
+                            blob = checkedQueryApiRead(
+                                *storage_, std::string("users:") + pk);
                         }
                         if (blob) {
                             try {
@@ -3085,7 +3104,8 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
 
                     // Lade Edge-Entities
                     for (const auto& eid : edges) {
-                        auto eblob = storage_->get(themis::KeySchema::makeGraphEdgeKey(eid));
+                        auto eblob = checkedQueryApiRead(
+                            *storage_, themis::KeySchema::makeGraphEdgeKey(eid));
                         if (eblob) {
                             try {
                                 auto eent = themis::BaseEntity::deserialize(eid, *eblob);
@@ -3168,7 +3188,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             nlohmann::json entities = nlohmann::json::array();
             for (const auto& key : keys) {
                 auto pk = themis::KeySchema::makeRelationalKey(dq.table, key);
-                auto blob = storage_->get(pk);
+                auto blob = checkedQueryApiRead(*storage_, pk);
                 if (blob && !blob->empty()) {
                     try {
                         themis::BaseEntity::Blob entity_blob(blob->begin(), blob->end());
@@ -3326,7 +3346,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                         const std::string prefix = forNode.collection + ":";
                         // Minimal evaluator for LET + object projection
                         bool fallback_scan_timed_out = false;
-                        storage_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
+                        const auto fallback_scan = storage_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
                             if (timedOut()) {
                                 fallback_scan_timed_out = true;
                                 return false;
@@ -3404,6 +3424,13 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                             }
                             return true; // continue scan
                         });
+                        if (!fallback_scan) {
+                            entities.clear();
+                            joinSpan.setStatus(false, fallback_scan.error().message());
+                            span.setStatus(false, fallback_scan.error().message());
+                            return makeErrorResponse(http::status::internal_server_error,
+                                "Query fallback scan failed: " + fallback_scan.error().message(), req);
+                        }
                         if (fallback_scan_timed_out) {
                             joinSpan.setStatus(false, "timeout");
                             span.setStatus(false, "LET fallback scan timed out");
@@ -3553,12 +3580,19 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                             q.orderBy->cursor_pk = pk;
                         } else {
                             // Fallback: Entität laden, um Sortierspaltenwert zu extrahieren
-                            auto blob = storage_->get(themis::KeySchema::makeRelationalKey(table, pk));
-                            if (!blob.has_value()) {
+                            auto blob = storage_->get(
+                                themis::KeySchema::makeRelationalKey(table, pk));
+                            if (!blob) {
+                                throw std::runtime_error(
+                                    "Cursor anchor storage read failed: " +
+                                    blob.error().message());
+                            }
+                            if (!blob.value()) {
                                 early_empty_due_to_cursor = true;
                             } else {
                                 try {
-                                    auto entity = themis::BaseEntity::deserialize(pk, *blob);
+                                    auto entity = themis::BaseEntity::deserialize(
+                                        pk, *blob.value());
                                     // Sortierspalte extrahieren
                                     const std::string sortCol = q.orderBy->column;
                                     auto maybeVal = entity.extractField(sortCol);

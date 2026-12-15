@@ -22,6 +22,18 @@
 namespace themis {
 namespace index {
 
+namespace {
+std::optional<std::vector<uint8_t>> checkedSpatialRead(
+    RocksDBWrapper& db, std::string_view key) {
+    auto read = db.get(key);
+    if (!read) {
+        throw std::runtime_error(
+            "SpatialIndex storage read failed: " + read.error().message());
+    }
+    return std::move(read.value());
+}
+} // namespace
+
 using json = nlohmann::json;
 
 // Constants
@@ -346,7 +358,7 @@ SpatialIndexManager::Status SpatialIndexManager::ensureRTree(std::string_view ta
     std::unordered_map<std::string, geo::MBR> cache;
     std::string parse_error;
 
-    const auto scan = db_.scanPrefixChecked(pk_prefix,
+    const auto scan = db_.scanPrefix(pk_prefix,
         [&](std::string_view k, std::string_view v) {
             const auto is_hex = [](char c) {
                 return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
@@ -414,7 +426,7 @@ SpatialIndexManager::Status SpatialIndexManager::ensureRTree(std::string_view ta
 
 // Config persistence
 std::optional<RTreeConfig> SpatialIndexManager::getConfig(std::string_view table) const {
-    auto value = db_.get(getConfigKey(table));
+    auto value = checkedSpatialRead(db_, getConfigKey(table));
     if (!value) {
       return std::nullopt;
     }
@@ -515,15 +527,20 @@ SpatialIndexManager::Status SpatialIndexManager::createSpatialIndex(
  * @details Calls: del(), getConfigKey(), getSpatialKeyPrefix(), scanRange(), table_str(), lock(), erase(), Status::OK().
  */
 SpatialIndexManager::Status SpatialIndexManager::dropSpatialIndex(std::string_view table) {
-    // Delete config
-    db_.del(getConfigKey(table));
-    
-    // Delete all spatial keys (prefix scan + delete)
+    // Scan all spatial keys before changing storage state.
     std::string prefix = getSpatialKeyPrefix(table);
-    db_.scanRange(prefix, prefix + "~", [this](std::string_view key, std::string_view /*value*/){
-        db_.del(key);
+    std::vector<std::string> keys_to_delete;
+    const auto scan = db_.scanRange(prefix, prefix + "~", [&keys_to_delete](std::string_view key, std::string_view /*value*/){
+        keys_to_delete.emplace_back(key);
         return true;
     });
+    if (!scan) {
+        return Status::Error("Spatial index scan failed: " + scan.error().message());
+    }
+    db_.del(getConfigKey(table));
+    for (const auto& key : keys_to_delete) {
+        db_.del(key);
+    }
 
     // Clear in-memory R-tree state so stale entries are not returned if the
     // index is recreated later.
@@ -635,6 +652,18 @@ SpatialIndexManager::Status SpatialIndexManager::bulkLoad(
      */
     std::string table_str(table);
 
+    // Scan the keys to purge before changing any query-visible state.
+    const std::string spatial_prefix = getSpatialKeyPrefix(table);
+    std::vector<std::string> stale_keys;
+    const auto purge_scan = db_.scanRange(spatial_prefix, spatial_prefix + "~",
+        [&stale_keys](std::string_view key, std::string_view /*value*/) {
+            stale_keys.emplace_back(key);
+            return true;
+        });
+    if (!purge_scan) {
+        return Status::Error("Spatial index purge scan failed: " + purge_scan.error().message());
+    }
+
     // Purge all spatial keys (legacy Morton buckets + per-PK keys) so that
     // empty bulk-load fully clears query-visible state and restart rebuilds
     // cannot resurrect stale entries.
@@ -649,12 +678,9 @@ SpatialIndexManager::Status SpatialIndexManager::bulkLoad(
         mbr_cache_[table_str].clear();
         rtree_built_.erase(table_str);
     }
-    const std::string spatial_prefix = getSpatialKeyPrefix(table);
-    db_.scanRange(spatial_prefix, spatial_prefix + "~",
-        [this](std::string_view key, std::string_view /*value*/) {
-            db_.del(key);
-            return true;
-        });
+    for (const auto& key : stale_keys) {
+        db_.del(key);
+    }
 
     // Build per-PK RocksDB entries and collect in-memory data.
     // RocksDB writes and local cache/rtree construction happen outside the
@@ -776,7 +802,7 @@ SpatialIndexManager::Status SpatialIndexManager::insert(
     std::string key = makeSpatialKey(table, morton);
     
     // Get existing entries for this Morton bucket
-    auto value = db_.get(key);
+    auto value = checkedSpatialRead(db_, key);
     std::vector<SidecarEntry> entries;
     
     if (value) {
@@ -955,7 +981,7 @@ SpatialIndexManager::Status SpatialIndexManager::removeBatch(
     // Backward compatibility: update legacy Morton bucket key as well.
     // This prevents stale candidates when search falls back to bucket scans.
     std::string bucket_key = makeSpatialKey(table, morton);
-    if (auto bucket_value = db_.get(bucket_key)) {
+    if (auto bucket_value = checkedSpatialRead(db_, bucket_key)) {
         std::string s(reinterpret_cast<const char*>(bucket_value->data()), bucket_value->size());
         auto entries = parseSidecarList(s);
         entries.erase(
@@ -1045,7 +1071,7 @@ SpatialIndexManager::Status SpatialIndexManager::remove(
     );
     
     std::string key = makeSpatialKey(table, morton);
-    auto value = db_.get(key);
+    auto value = checkedSpatialRead(db_, key);
     
     if (!value) {
       return Status::OK();
@@ -1242,7 +1268,7 @@ std::vector<SpatialResult> SpatialIndexManager::searchIntersects(
                 exact_checks_this_query++;
                 try {
                     std::string entity_key = "entity:" + table_str + ":" + pk;
-                    auto blob = db_.get(entity_key);
+                    auto blob = checkedSpatialRead(db_, entity_key);
                     if (blob) {
                         std::string blob_str(reinterpret_cast<const char*>(blob->data()),
                                              blob->size());
@@ -1306,10 +1332,14 @@ std::vector<SpatialResult> SpatialIndexManager::searchIntersects(
         std::string end_key = makeSpatialKey(table, max_code);
 
         std::vector<std::pair<std::string,std::string>> kvs;
-        db_.scanRange(start_key, end_key, [&kvs](std::string_view k, std::string_view v){
+        const auto scan = db_.scanRange(start_key, end_key, [&kvs](std::string_view k, std::string_view v){
             kvs.emplace_back(std::string(k), std::string(v));
             return true;
         });
+        if (!scan) {
+            THEMIS_ERROR("Spatial search scan failed: {}", scan.error().message());
+            return {};
+        }
 
         for (const auto& [key, value] : kvs) {
             auto entries = parseSidecarList(value);
@@ -1326,7 +1356,7 @@ std::vector<SpatialResult> SpatialIndexManager::searchIntersects(
                     exact_checks_this_query++;
                     try {
                         std::string entity_key = "entity:" + std::string(table) + ":" + entry.primary_key;
-                        auto blob = db_.get(entity_key);
+                        auto blob = checkedSpatialRead(db_, entity_key);
                         if (blob) {
                             std::string blob_str(reinterpret_cast<const char*>(blob->data()), blob->size());
                             try {
@@ -1644,7 +1674,7 @@ std::vector<SpatialResult> SpatialIndexManager::searchZRange(
      */
     std::string table_str(table);
 
-    db_.scanRange(pk_prefix, pk_prefix + "~",
+    const auto scan = db_.scanRange(pk_prefix, pk_prefix + "~",
         [&](std::string_view k, std::string_view value) {
             constexpr std::size_t kMortonChars = 16;
             const std::size_t pk_strip = pk_prefix.size() + kMortonChars + 1; // +1 for ':'
@@ -1682,6 +1712,10 @@ std::vector<SpatialResult> SpatialIndexManager::searchZRange(
             } catch (...) {}
             return true;
         });
+    if (!scan) {
+        THEMIS_ERROR("Spatial Z-range scan failed: {}", scan.error().message());
+        return {};
+    }
 
     return results;
 }
@@ -1728,7 +1762,7 @@ std::vector<SpatialResult> SpatialIndexManager::searchIntersectsWithZ(
         snprintf(buf, sizeof(buf), "%016llx", static_cast<unsigned long long>(morton));
         std::string pk_key = pk_prefix + buf + ":" + cand.primary_key;
 
-        auto blob = db_.get(pk_key);
+        auto blob = checkedSpatialRead(db_, pk_key);
         if (!blob) {
             // No Z data: include conservatively.
             results.push_back(std::move(cand));
@@ -1772,7 +1806,7 @@ SpatialIndexManager::IndexStats SpatialIndexManager::getStats(std::string_view t
     size_t buckets = 0;
     double total_area = 0.0;
     const std::string per_pk_prefix = prefix + "pk:";
-    db_.scanRange(
+    const auto scan = db_.scanRange(
         prefix,
         prefix + "~",
         [this, &buckets, &total_area, &stats, &per_pk_prefix](
@@ -1788,6 +1822,10 @@ SpatialIndexManager::IndexStats SpatialIndexManager::getStats(std::string_view t
             }
             return true;
         });
+    if (!scan) {
+        THEMIS_ERROR("Spatial statistics scan failed: {}", scan.error().message());
+        return {};
+    }
     stats.morton_buckets = buckets;
     
     if (stats.entry_count > 0) {

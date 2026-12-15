@@ -37,7 +37,7 @@ Status selectAuditKey(
         const std::string candidate =
             "lifecycle_log:" + project_id + ":" +
             std::to_string(timestamp_ns + attempt);
-        auto existing = transaction.getChecked(candidate);
+        auto existing = transaction.get(candidate);
         if (!existing) {
             return Status::Error(
                 "failed to inspect lifecycle audit key: " +
@@ -238,7 +238,7 @@ ProjectLifecycle::acquireFencingToken(
             "acquireFencingToken: failed to lock lifecycle fence");
     }
 
-    auto persisted = transaction->getChecked(lease_key);
+    auto persisted = transaction->get(lease_key);
     if (!persisted) {
         return Status::Error(
             "acquireFencingToken: failed to read lifecycle fence: " +
@@ -310,7 +310,7 @@ ProjectLifecycle::forceAcquireFencingToken(
         return Status::Error(
             "forceAcquireFencingToken: failed to lock lifecycle fence");
     }
-    auto persisted = transaction->getChecked(lease_key);
+    auto persisted = transaction->get(lease_key);
     if (!persisted) {
         return Status::Error(
             "forceAcquireFencingToken: failed to read lifecycle fence: " +
@@ -418,7 +418,7 @@ Status ProjectLifecycle::validateFencingTokenLocked(
     }
     const std::string lease_key =
         "lifecycle_fence:" + token.project_id;
-    auto persisted = transaction.getChecked(lease_key);
+    auto persisted = transaction.get(lease_key);
     if (!persisted) {
         return Status::Error(
             "validateFencingToken: failed to read lifecycle fence: " +
@@ -457,7 +457,7 @@ Status ProjectLifecycle::rejectActiveFenceWithoutTokenLocked(
     const std::string& project_id) const
 {
     const std::string lease_key = "lifecycle_fence:" + project_id;
-    auto persisted = transaction.getChecked(lease_key);
+    auto persisted = transaction.get(lease_key);
     if (!persisted) {
         return Status::Error(
             "rejectActiveFence: failed to read lifecycle fence: " +
@@ -575,7 +575,7 @@ Status ProjectLifecycle::applyTransition(
             "applyTransition: failed to lock lifecycle state");
     }
 
-    auto persisted_state = transaction->getChecked(state_key);
+    auto persisted_state = transaction->get(state_key);
     if (!persisted_state) {
         return Status::Error(
             "applyTransition: failed to read lifecycle state: " +
@@ -711,7 +711,7 @@ Status ProjectLifecycle::initProject(
     if (!transaction->getForUpdate(state_key)) {
         return Status::Error("initProject: failed to lock lifecycle state");
     }
-    auto existing = transaction->getChecked(state_key);
+    auto existing = transaction->get(state_key);
     if (!existing) {
         return Status::Error(
             "initProject: failed to read lifecycle state: " +
@@ -886,10 +886,16 @@ std::optional<ProjectState> ProjectLifecycle::getState(
      * @return Return value.
      */
     std::shared_lock lock(mutex_);
-    std::string val = {};
-    if (!storage_->get("lifecycle:" + project_id, val))
+    const auto read =
+        storage_->getString("lifecycle:" + project_id);
+    if (!read) {
+        throw std::runtime_error(
+            "ProjectLifecycle state read failed: " +
+            read.error().message());
+    }
+    if (!read.value())
         return std::nullopt;
-    return projectStateFromString(val);
+    return projectStateFromString(read.value().value());
 }
 
 std::vector<ProjectStateTransition> ProjectLifecycle::getAuditTrail(
@@ -915,7 +921,7 @@ ProjectAuditTrailResult ProjectLifecycle::getAuditTrailChecked(
     }
 
     const std::string prefix = "lifecycle_log:" + project_id + ":";
-    auto scan = storage_->scanPrefixChecked(
+    auto scan = storage_->scanPrefix(
         prefix, [&](std::string_view, std::string_view val) {
             try {
                 auto entry = ProjectStateTransition::fromJson(

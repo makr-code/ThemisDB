@@ -52,6 +52,7 @@
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 
 namespace fs = std::filesystem;
 
@@ -177,8 +178,8 @@ public:
         }
         KeyGenerator wkg(kW8CanonicalSeed + 1);
         for (int i = 0; i < kWarmupIterations; ++i) {
-            std::string val = {};
-            db_->get(wkg.NextKey(kDatasetSize), val);
+            themis::bench::readRequiredForSetup(
+                *db_, wkg.NextKey(kDatasetSize));
         }
     }
 
@@ -218,8 +219,12 @@ BENCHMARK_F(OperabilityFixture, ORP01_TriageMetricCompleteness)(benchmark::State
 
         for (int i = 0; i < kOps; ++i) {
             const auto t0 = std::chrono::steady_clock::now();
-            std::string val = {};
-            db_->get(kg.NextKey(kDatasetSize), val);
+            const auto value = themis::bench::readStringRequired(
+                *db_, kg.NextKey(kDatasetSize), state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
             latencies.push_back(
                 std::chrono::duration<double, std::micro>(
                     std::chrono::steady_clock::now() - t0).count());
@@ -264,8 +269,12 @@ BENCHMARK_REGISTER_F(OperabilityFixture, ORP01_TriageMetricCompleteness)
 BENCHMARK_F(OperabilityFixture, ORP02_RootCauseContext)(benchmark::State& state) {
     KeyGenerator kg(kW8CanonicalSeed + 22);
     for (auto _ : state) {
-        std::string val = {};
-        benchmark::DoNotOptimize(db_->get(kg.NextKey(kDatasetSize), val));
+        const auto value = themis::bench::readStringRequired(
+            *db_, kg.NextKey(kDatasetSize), state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
     }
     // Context annotations
     state.counters["ctx_dataset_size"]    = static_cast<double>(kDatasetSize);
@@ -307,8 +316,12 @@ BENCHMARK_F(OperabilityFixture, ORP03_BeforeAfterComparison)(benchmark::State& s
             KeyGenerator kg(kW8CanonicalSeed + 33);
             for (int i = 0; i < kOps; ++i) {
                 const auto t0 = std::chrono::steady_clock::now();
-                std::string val = {};
-                db_->get(kg.NextKey(kDatasetSize), val);
+                const auto value = themis::bench::readStringRequired(
+                    *db_, kg.NextKey(kDatasetSize), state);
+                if (!value) {
+                    return;
+                }
+                benchmark::DoNotOptimize(value.value());
                 before_total += std::chrono::duration<double, std::micro>(
                     std::chrono::steady_clock::now() - t0).count();
             }
@@ -319,8 +332,12 @@ BENCHMARK_F(OperabilityFixture, ORP03_BeforeAfterComparison)(benchmark::State& s
             KeyGenerator kg(kW8CanonicalSeed + 33);
             for (int i = 0; i < kOps; ++i) {
                 const auto t0 = std::chrono::steady_clock::now();
-                std::string val = {};
-                db_->get(kg.NextKey(kDatasetSize), val);
+                const auto value = themis::bench::readStringRequired(
+                    *db_, kg.NextKey(kDatasetSize), state);
+                if (!value) {
+                    return;
+                }
+                benchmark::DoNotOptimize(value.value());
                 after_total += std::chrono::duration<double, std::micro>(
                     std::chrono::steady_clock::now() - t0).count();
             }
@@ -376,8 +393,12 @@ BENCHMARK_F(OperabilityFixture, ORP04_EscalationGateCounter)(benchmark::State& s
 
         for (int i = 0; i < kOps; ++i) {
             const auto t0 = std::chrono::steady_clock::now();
-            std::string val = {};
-            db_->get(kg.NextKey(kDatasetSize), val);
+            const auto value = themis::bench::readStringRequired(
+                *db_, kg.NextKey(kDatasetSize), state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
             latencies.push_back(
                 std::chrono::duration<double, std::micro>(
                     std::chrono::steady_clock::now() - t0).count());

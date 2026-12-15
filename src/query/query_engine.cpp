@@ -182,6 +182,13 @@ void parallel_invoke(F1&& f1, F2&& f2) {
 #endif
 
 namespace themis {
+
+namespace {
+Result<std::optional<std::vector<uint8_t>>> checkedStorageRead(
+    RocksDBWrapper& db, std::string_view key) {
+    return db.get(key);
+}
+} // namespace
 namespace query {
 
 using errors::ErrorCode;  // Make ErrorCode directly accessible
@@ -292,7 +299,7 @@ std::vector<std::string> QueryEngine::listCollections() const {
     // Key schema: "doc:<collection>:<pk>" or "rel:<table>:<pk>"
     // We scan all keys and extract the second segment.
 	for (const auto prefix : kCollectionPrefixes) {
-        db_->scanPrefix(prefix, [&](std::string_view key, std::string_view /*value*/) {
+        const auto scan = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view /*value*/) {
             // key looks like "doc:name:pk" — extract "name"
             std::string_view remainder = key.substr(prefix.size());
             auto sep = remainder.find(':');
@@ -301,6 +308,10 @@ std::vector<std::string> QueryEngine::listCollections() const {
             }
             return true;  // continue iteration
         });
+        if (!scan) {
+            THEMIS_ERROR("QueryEngine::listCollections storage scan failed: {}", scan.error().message());
+            return {};
+        }
     }
     std::vector<std::string> result(seen.begin(), seen.end());
     std::sort(result.begin(), result.end());
@@ -489,7 +500,14 @@ QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 	// This is the minimal-overhead 1:1 OLTP path (hotpath).
 	if (q.pk_eq.has_value()) {
 		const std::string& pk = *q.pk_eq;
-		auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+		auto blob_result = checkedStorageRead(
+			*db_, KeySchema::makeRelationalKey(q.table, pk));
+		if (!blob_result) {
+			return Err<std::vector<std::string>>(
+				blob_result.error().code(),
+				blob_result.error().context());
+		}
+		const auto& blob = blob_result.value();
 		span.setAttribute("query.pk_fast_path", true);
 		span.setStatus(true);
 		if (blob.has_value()) {
@@ -1016,7 +1034,14 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 	// get and deserialise in one step.
 	if (q.pk_eq.has_value()) {
 		const std::string& pk = *q.pk_eq;
-		auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+		auto blob_result = checkedStorageRead(
+			*db_, KeySchema::makeRelationalKey(q.table, pk));
+		if (!blob_result) {
+			return Err<std::vector<BaseEntity>>(
+				blob_result.error().code(),
+				blob_result.error().context());
+		}
+		const auto& blob = blob_result.value();
 		span.setAttribute("query.pk_fast_path", true);
 		span.setStatus(true);
 		if (!blob.has_value()) return Ok(std::vector<BaseEntity>{});
@@ -1053,7 +1078,14 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 	if (keys.size() < PARALLEL_THRESHOLD) {
 		// Sequential für kleine Mengen (weniger Overhead)
 		for (const auto& pk : keys) {
-			auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+			auto blob_result = checkedStorageRead(
+				*db_, KeySchema::makeRelationalKey(q.table, pk));
+			if (!blob_result) {
+				return Err<std::vector<BaseEntity>>(
+					blob_result.error().code(),
+					blob_result.error().context());
+			}
+			const auto& blob = blob_result.value();
 			if (!blob) {
 			  continue;
 			}
@@ -1067,10 +1099,13 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 
 		failed_deserialize_pks.reserve(keys.size() / 10 + 1);
 		std::mutex failed_deserialize_mutex = {};
+		std::optional<Error> storage_error;
 		tbb::task_group tg;
 
 		for (size_t batch_idx = 0; batch_idx < batches.size(); ++batch_idx) {
-			tg.run([this, &q, &keys, &batches, batch_idx, BATCH_SIZE, &failed_deserialize_pks, &failed_deserialize_mutex]() {
+			tg.run([this, &q, &keys, &batches, batch_idx, BATCH_SIZE,
+				&failed_deserialize_pks, &failed_deserialize_mutex,
+				&storage_error]() {
 				size_t start = batch_idx * BATCH_SIZE;
 				size_t end = std::min(start + BATCH_SIZE, keys.size());
 				std::vector<BaseEntity> local_entities;
@@ -1078,7 +1113,16 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 
 				for (size_t i = start; i < end; ++i) {
 					const auto& pk = keys[i];
-					auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+					auto blob_result = checkedStorageRead(
+						*db_, KeySchema::makeRelationalKey(q.table, pk));
+					if (!blob_result) {
+						std::lock_guard<std::mutex> lk(failed_deserialize_mutex);
+						if (!storage_error) {
+							storage_error.emplace(blob_result.error());
+						}
+						return;
+					}
+					const auto& blob = blob_result.value();
 					if (!blob) {
 					  continue;
 					}
@@ -1119,6 +1163,10 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 			}
 		}
 
+		if (storage_error) {
+			return Err<std::vector<BaseEntity>>(
+				storage_error->code(), storage_error->context());
+		}
 		logSortedDeserializeFailures(failed_deserialize_pks, "executeAndEntities");
 
 		// Merge batches
@@ -1329,7 +1377,14 @@ QueryEngine::executeAndEntities(
 		if ((i & 31U) == 0U && request.shouldStop()) {
 			return stopped(request.stopReason());
 		}
-		auto blob = db_->get(KeySchema::makeRelationalKey(q.table, keys[i]));
+		auto blob_result = checkedStorageRead(
+			*db_, KeySchema::makeRelationalKey(q.table, keys[i]));
+		if (!blob_result) {
+			return Err<std::vector<BaseEntity>>(
+				blob_result.error().code(),
+				blob_result.error().context());
+		}
+		const auto& blob = blob_result.value();
 		if (request.shouldStop()) {
 			return stopped(request.stopReason());
 		}
@@ -1590,7 +1645,14 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 
 	if (keys.size() < PARALLEL_THRESHOLD) {
 		for (const auto& pk : keys) {
-			auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+			auto blob_result = checkedStorageRead(
+				*db_, KeySchema::makeRelationalKey(q.table, pk));
+			if (!blob_result) {
+				return Err<std::vector<BaseEntity>>(
+					blob_result.error().code(),
+					blob_result.error().context());
+			}
+			const auto& blob = blob_result.value();
 			if (!blob) {
 			  continue;
 			}
@@ -1603,16 +1665,28 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 
 		failed_deserialize_pks.reserve(keys.size() / 10 + 1);
 		std::mutex failed_deserialize_mutex = {};
+		std::optional<Error> storage_error;
 		tbb::task_group tg;
 		for (size_t batch_idx = 0; batch_idx < batches.size(); ++batch_idx) {
-			tg.run([this, &q, &keys, &batches, batch_idx, BATCH_SIZE, &failed_deserialize_pks, &failed_deserialize_mutex]() {
+			tg.run([this, &q, &keys, &batches, batch_idx, BATCH_SIZE,
+				&failed_deserialize_pks, &failed_deserialize_mutex,
+				&storage_error]() {
 				size_t start = batch_idx * BATCH_SIZE;
 				size_t end = std::min(start + BATCH_SIZE, keys.size());
 				std::vector<BaseEntity> local_entities;
 				local_entities.reserve(end - start);
 				for (size_t i = start; i < end; ++i) {
 					const auto& pk = keys[i];
-					auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+					auto blob_result = checkedStorageRead(
+						*db_, KeySchema::makeRelationalKey(q.table, pk));
+					if (!blob_result) {
+						std::lock_guard<std::mutex> lk(failed_deserialize_mutex);
+						if (!storage_error) {
+							storage_error.emplace(blob_result.error());
+						}
+						return;
+					}
+					const auto& blob = blob_result.value();
 					if (!blob) {
 					  continue;
 					}
@@ -1651,7 +1725,10 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 				});
 			}
 		}
-	
+		if (storage_error) {
+			return Err<std::vector<BaseEntity>>(
+				storage_error->code(), storage_error->context());
+		}
 		logSortedDeserializeFailures(failed_deserialize_pks, "executeOrEntitiesWithFallback");
 		for (auto& batch : batches) {
 			out.insert(out.end(), std::make_move_iterator(batch.begin()), std::make_move_iterator(batch.end()));
@@ -1683,7 +1760,14 @@ QueryEngine::executeOrEntities(const DisjunctiveQuery& q) const {
 
 	if (keys.size() < PARALLEL_THRESHOLD) {
 		for (const auto& pk : keys) {
-			auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+			auto blob_result = checkedStorageRead(
+				*db_, KeySchema::makeRelationalKey(q.table, pk));
+			if (!blob_result) {
+				return Err<std::vector<BaseEntity>>(
+					blob_result.error().code(),
+					blob_result.error().context());
+			}
+			const auto& blob = blob_result.value();
 			if (!blob) {
 			  continue;
 			}
@@ -1696,10 +1780,13 @@ QueryEngine::executeOrEntities(const DisjunctiveQuery& q) const {
 
 		failed_deserialize_pks.reserve(keys.size() / 10 + 1);
 		std::mutex failed_deserialize_mutex = {};
+		std::optional<Error> storage_error;
 		tbb::task_group tg;
 
 		for (size_t batch_idx = 0; batch_idx < batches.size(); ++batch_idx) {
-			tg.run([this, &q, &keys, &batches, batch_idx, BATCH_SIZE, &failed_deserialize_pks, &failed_deserialize_mutex]() {
+			tg.run([this, &q, &keys, &batches, batch_idx, BATCH_SIZE,
+				&failed_deserialize_pks, &failed_deserialize_mutex,
+				&storage_error]() {
 				size_t start = batch_idx * BATCH_SIZE;
 				size_t end = std::min(start + BATCH_SIZE, keys.size());
 				std::vector<BaseEntity> local_entities;
@@ -1707,7 +1794,16 @@ QueryEngine::executeOrEntities(const DisjunctiveQuery& q) const {
 
 				for (size_t i = start; i < end; ++i) {
 					const auto& pk = keys[i];
-					auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+					auto blob_result = checkedStorageRead(
+						*db_, KeySchema::makeRelationalKey(q.table, pk));
+					if (!blob_result) {
+						std::lock_guard<std::mutex> lk(failed_deserialize_mutex);
+						if (!storage_error) {
+							storage_error.emplace(blob_result.error());
+						}
+						return;
+					}
+					const auto& blob = blob_result.value();
 					if (!blob) {
 					  continue;
 					}
@@ -1748,6 +1844,10 @@ QueryEngine::executeOrEntities(const DisjunctiveQuery& q) const {
 			}
 		}
 
+		if (storage_error) {
+			return Err<std::vector<BaseEntity>>(
+				storage_error->code(), storage_error->context());
+		}
 		logSortedDeserializeFailures(failed_deserialize_pks, "executeOrEntities");
 
 		for (auto& batch : batches) {
@@ -2000,7 +2100,14 @@ QueryEngine::executeAndEntitiesSequential(const std::string& table,
 	if (keys.size() < PARALLEL_THRESHOLD) {
 		// Sequential für kleine Mengen
 		for (const auto& pk : keys) {
-			auto blob = db_->get(KeySchema::makeRelationalKey(table, pk));
+			auto blob_result = checkedStorageRead(
+				*db_, KeySchema::makeRelationalKey(table, pk));
+			if (!blob_result) {
+				return Err<std::vector<BaseEntity>>(
+					blob_result.error().code(),
+					blob_result.error().context());
+			}
+			const auto& blob = blob_result.value();
 			if (!blob) {
 			  continue;
 			}
@@ -2014,10 +2121,13 @@ QueryEngine::executeAndEntitiesSequential(const std::string& table,
 
 		failed_deserialize_pks.reserve(keys.size() / 10 + 1);
 		std::mutex failed_deserialize_mutex = {};
+		std::optional<Error> storage_error;
 		tbb::task_group tg;
 
 		for (size_t batch_idx = 0; batch_idx < batches.size(); ++batch_idx) {
-			tg.run([this, &table, &keys, &batches, batch_idx, BATCH_SIZE, &failed_deserialize_pks, &failed_deserialize_mutex]() {
+			tg.run([this, &table, &keys, &batches, batch_idx, BATCH_SIZE,
+				&failed_deserialize_pks, &failed_deserialize_mutex,
+				&storage_error]() {
 				size_t start = batch_idx * BATCH_SIZE;
 				size_t end = std::min(start + BATCH_SIZE, keys.size());
 				std::vector<BaseEntity> local_entities;
@@ -2025,7 +2135,16 @@ QueryEngine::executeAndEntitiesSequential(const std::string& table,
 
 				for (size_t i = start; i < end; ++i) {
 					const auto& pk = keys[i];
-					auto blob = db_->get(KeySchema::makeRelationalKey(table, pk));
+					auto blob_result = checkedStorageRead(
+						*db_, KeySchema::makeRelationalKey(table, pk));
+					if (!blob_result) {
+						std::lock_guard<std::mutex> lk(failed_deserialize_mutex);
+						if (!storage_error) {
+							storage_error.emplace(blob_result.error());
+						}
+						return;
+					}
+					const auto& blob = blob_result.value();
 					if (!blob) {
 					  continue;
 					}
@@ -2051,6 +2170,10 @@ QueryEngine::executeAndEntitiesSequential(const std::string& table,
 				tbbWaitWithTimeout(tg, audit_config.audit_logger, audit_config.query_timeout_ms, "sequential_entity_loading");
 			}
 
+		if (storage_error) {
+			return Err<std::vector<BaseEntity>>(
+				storage_error->code(), storage_error->context());
+		}
 		logSortedDeserializeFailures(failed_deserialize_pks, "executeAndEntitiesSequential");
 
 		// Merge batches
@@ -2113,7 +2236,14 @@ QueryEngine::executeAndEntitiesSequential(
 			return stopped(request.stopReason());
 		}
 		const auto& pk = (*keys_result)[i];
-		auto blob = db_->get(KeySchema::makeRelationalKey(table, pk));
+		auto blob_result = checkedStorageRead(
+			*db_, KeySchema::makeRelationalKey(table, pk));
+		if (!blob_result) {
+			return Err<std::vector<BaseEntity>>(
+				blob_result.error().code(),
+				blob_result.error().context());
+		}
+		const auto& blob = blob_result.value();
 		if (request.shouldStop()) {
 			return stopped(request.stopReason());
 		}
@@ -3636,7 +3766,7 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 		bool scan_limit_exceeded = false;
 		bool deserialization_failed = false;
 		span.setAttribute("fullscan.mode", "request_aware_streaming");
-		auto scan_result = db_->scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) {
+		auto scan_result = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
 			if ((scanned_entries & 63U) == 0U && shouldStop()) {
 				return false;
 			}
@@ -3690,7 +3820,7 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 
 	std::vector<RawEntry> raw_entries;
 
-	auto scan_result = db_->scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) {
+	auto scan_result = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
 		std::string pk = KeySchema::extractPrimaryKey(key);
 		raw_entries.emplace_back(RawEntry{std::move(pk), {value.begin(), value.end()}});
 		return true;
@@ -3900,45 +4030,50 @@ QueryEngine::executeAndKeysWithFallbackImpl_(
 	// Try index-based path; on failure due to missing index, fallback to full scan
 	bool missingIndex = false;
 
-	// Prüfe Gleichheitsindizes
-	if (!q.predicates.empty()) {
-		size_t bestIdx = 0; size_t bestEst = SIZE_MAX; [[maybe_unused]] bool bestCapped=false;
-		for (size_t i=0;i<q.predicates.size();++i) {
+	try {
+		// Prüfe Gleichheitsindizes
+		if (!q.predicates.empty()) {
+			size_t bestIdx = 0; size_t bestEst = SIZE_MAX; [[maybe_unused]] bool bestCapped=false;
+			for (size_t i=0;i<q.predicates.size();++i) {
+				if (shouldStop()) {
+					return stopped();
+				}
+				bool capped=false; size_t est = secIdx_->estimateCountEqual(q.table, q.predicates[i].column, q.predicates[i].value, 16, &capped);
+				if (shouldStop()) {
+					return stopped();
+				}
+				size_t eff = capped ? 16 : est;
+				if (eff < bestEst) { bestEst = eff; bestIdx = i; bestCapped = capped; }
+			}
 			if (shouldStop()) {
 				return stopped();
 			}
-			bool capped=false; size_t est = secIdx_->estimateCountEqual(q.table, q.predicates[i].column, q.predicates[i].value, 16, &capped);
+			const auto& best_predicate = q.predicates[bestIdx];
+			const bool has_equality_index =
+				secIdx_->hasIndex(q.table, best_predicate.column) ||
+				secIdx_->hasSparseIndex(q.table, best_predicate.column);
 			if (shouldStop()) {
 				return stopped();
 			}
-			size_t eff = capped ? 16 : est;
-			if (eff < bestEst) { bestEst = eff; bestIdx = i; bestCapped = capped; }
+			if (!has_equality_index) {
+				missingIndex = true;
+			}
 		}
-		if (shouldStop()) {
-			return stopped();
-		}
-		const auto& best_predicate = q.predicates[bestIdx];
-		const bool has_equality_index =
-			secIdx_->hasIndex(q.table, best_predicate.column) ||
-			secIdx_->hasSparseIndex(q.table, best_predicate.column);
-		if (shouldStop()) {
-			return stopped();
-		}
-		if (!has_equality_index) {
-			missingIndex = true;
-		}
-	}
 
-	// Prüfe Range-Indizes
-	for (const auto& r : q.rangePredicates) {
-		if (shouldStop()) {
-			return stopped();
+		// Prüfe Range-Indizes
+		for (const auto& r : q.rangePredicates) {
+			if (shouldStop()) {
+				return stopped();
+			}
+			const bool has_range_index = secIdx_->hasRangeIndex(q.table, r.column);
+			if (shouldStop()) {
+				return stopped();
+			}
+			if (!has_range_index) { missingIndex = true; break; }
 		}
-		const bool has_range_index = secIdx_->hasRangeIndex(q.table, r.column);
-		if (shouldStop()) {
-			return stopped();
-		}
-		if (!has_range_index) { missingIndex = true; break; }
+	} catch (const StorageReadException& error) {
+		return Err<std::vector<std::string>>(
+			error.error().code(), error.error().context());
 	}
 
 	if (!missingIndex) {
@@ -4032,7 +4167,14 @@ QueryEngine::executeAndEntitiesWithFallback(const ConjunctiveQuery& q, bool opti
 	auto keys = std::move(*result);
 	std::vector<BaseEntity> out; out.reserve(keys.size());
 	for (const auto& pk : keys) {
-		auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+		auto blob_result = checkedStorageRead(
+			*db_, KeySchema::makeRelationalKey(q.table, pk));
+		if (!blob_result) {
+			return Err<std::vector<BaseEntity>>(
+				blob_result.error().code(),
+				blob_result.error().context());
+		}
+		const auto& blob = blob_result.value();
 		if (!blob) {
 			return Err<std::vector<BaseEntity>>(
 				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
@@ -4104,7 +4246,14 @@ QueryEngine::executeAndEntitiesWithFallback(
 		if ((i & 31U) == 0U && shouldStop()) {
 			return stopped(observed_stop_reason);
 		}
-		auto blob = db_->get(KeySchema::makeRelationalKey(q.table, keys[i]));
+		auto blob_result = checkedStorageRead(
+			*db_, KeySchema::makeRelationalKey(q.table, keys[i]));
+		if (!blob_result) {
+			return Err<std::vector<BaseEntity>>(
+				blob_result.error().code(),
+				blob_result.error().context());
+		}
+		const auto& blob = blob_result.value();
 		if (shouldStop()) {
 			return stopped(observed_stop_reason);
 		}
@@ -4248,7 +4397,14 @@ QueryEngine::executeAndKeysRangeAware_(
 				return stopped();
 			}
 			const auto& pk = (*matching_keys)[i];
-			auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+			auto blob_result = checkedStorageRead(
+				*db_, KeySchema::makeRelationalKey(q.table, pk));
+			if (!blob_result) {
+				return Err<std::vector<std::string>>(
+					blob_result.error().code(),
+					blob_result.error().context());
+			}
+			const auto& blob = blob_result.value();
 			if (!blob) {
 				continue;
 			}
@@ -4558,7 +4714,14 @@ QueryEngine::executeAndEntitiesRangeAware_(const ConjunctiveQuery& q) const {
 	auto& keys = *keysResult;
 	std::vector<BaseEntity> out; out.reserve(keys.size());
 	for (const auto& pk : keys) {
-		auto blob = db_->get(KeySchema::makeRelationalKey(q.table, pk));
+		auto blob_result = checkedStorageRead(
+			*db_, KeySchema::makeRelationalKey(q.table, pk));
+		if (!blob_result) {
+			return Err<std::vector<BaseEntity>>(
+				blob_result.error().code(),
+				blob_result.error().context());
+		}
+		const auto& blob = blob_result.value();
 		if (!blob) {
 		  continue;
 		}
@@ -4641,7 +4804,14 @@ QueryEngine::executeAndEntitiesRangeAware_(
 		if ((i & 31U) == 0U && shouldStop()) {
 			return stopped();
 		}
-		auto blob = db_->get(KeySchema::makeRelationalKey(q.table, keys[i]));
+		auto blob_result = checkedStorageRead(
+			*db_, KeySchema::makeRelationalKey(q.table, keys[i]));
+		if (!blob_result) {
+			return Err<std::vector<BaseEntity>>(
+				blob_result.error().code(),
+				blob_result.error().context());
+		}
+		const auto& blob = blob_result.value();
 		if (shouldStop()) {
 			return stopped();
 		}
@@ -5057,7 +5227,7 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				// Apply pushed-down filters for build side
 				auto build_filters = single_var_filters.find(build_for.variable);
 				
-				auto build_scan = db_->scanPrefixChecked(build_prefix, [&](std::string_view key, std::string_view value) -> bool {
+				auto build_scan = db_->scanPrefix(build_prefix, [&](std::string_view key, std::string_view value) -> bool {
 					if (shouldStopJoin()) {
 						return false;
 					}
@@ -5251,7 +5421,7 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				// Probe from table scan
 				const std::string probe_prefix = KeySchema::makeRelationalKey(probe_for.collection, "");
 				std::vector<nlohmann::json> ordered_probe_docs;
-				auto probe_scan = db_->scanPrefixChecked(probe_prefix, [&](std::string_view key, std::string_view value) -> bool {
+				auto probe_scan = db_->scanPrefix(probe_prefix, [&](std::string_view key, std::string_view value) -> bool {
 					if (shouldStopJoin()) {
 						return false;
 					}
@@ -5419,7 +5589,7 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 			size_t automl_scanned_entries = 0;
 			bool automl_scan_limit_exceeded = false;
 			
-			auto nested_scan = db_->scanPrefixChecked(prefix, [&](std::string_view key, std::string_view value) -> bool {
+			auto nested_scan = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
 				if (shouldStopJoin()) {
 					return false;
 				}
@@ -5581,7 +5751,7 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeGroupBy(
 	// Scan collection
 	const std::string prefix = KeySchema::makeRelationalKey(for_node.collection, "");
 	
-	db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
+	const auto scan = db_->scanPrefix(prefix, [&](std::string_view key, std::string_view value) -> bool {
 		std::string pk = KeySchema::extractPrimaryKey(key);
 		std::vector<uint8_t> blob(value.begin(), value.end());
 		
@@ -5620,6 +5790,9 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeGroupBy(
 		}
 		return true; // Continue iteration
 	});
+	if (!scan) {
+		return tl::unexpected(scan.error());
+	}
 	
 	// Compute aggregations
 	std::vector<nlohmann::json> results = {};
@@ -5914,12 +6087,30 @@ QueryEngine::executeRecursivePathQuery(const RecursivePathQuery& q) const {
 				vertexKeys.emplace_back(table + ":" + vertexPk);
 			}
 			
-			auto vertexDataList = db_->multiGet(vertexKeys);
+			auto vertexDataResult = db_->multiGet(vertexKeys);
+			if (!vertexDataResult) {
+				return Err<std::vector<std::vector<std::string>>>(
+					vertexDataResult.error().code(),
+					vertexDataResult.error().context());
+			}
+			const auto& vertexDataList = vertexDataResult.value();
+			for (const auto& read : vertexDataList) {
+				if (!read) {
+					return Err<std::vector<std::vector<std::string>>>(
+						read.error().code(), read.error().context());
+				}
+			}
 			
 			// Evaluate spatial filter for each vertex
 			for (size_t i = 0; i <pathResult.path.size(); ++i) {
 				const auto& vertexPk = pathResult.path[i];
-				const auto& vertexDataOpt = vertexDataList[i];
+				const auto& vertexDataRead = vertexDataList[i];
+				if (!vertexDataRead) {
+					return Err<std::vector<std::vector<std::string>>>(
+						vertexDataRead.error().code(),
+						vertexDataRead.error().context());
+				}
+				const auto& vertexDataOpt = vertexDataRead.value();
 				
 				if (!vertexDataOpt.has_value()) {
 					pathValid = false;
@@ -6007,7 +6198,19 @@ QueryEngine::executeRecursivePathQuery(const RecursivePathQuery& q) const {
 				}
 				vertexKeys.emplace_back(table + ":" + vertexPk);
 			}
-			auto vertexDataList = db_->multiGet(vertexKeys);
+			auto vertexDataResult = db_->multiGet(vertexKeys);
+			if (!vertexDataResult) {
+				return Err<std::vector<std::vector<std::string>>>(
+					vertexDataResult.error().code(),
+					vertexDataResult.error().context());
+			}
+			const auto& vertexDataList = vertexDataResult.value();
+			for (const auto& read : vertexDataList) {
+				if (!read) {
+					return Err<std::vector<std::vector<std::string>>>(
+						read.error().code(), read.error().context());
+				}
+			}
 			
 			// Evaluate spatial filter for each vertex (parallel)
 			const size_t n = reachableNodes.size();
@@ -6023,7 +6226,8 @@ QueryEngine::executeRecursivePathQuery(const RecursivePathQuery& q) const {
 					buf.reserve(end - start);
 					for (size_t i = start; i < end; ++i) {
 						const auto& vertexPk = reachableNodes[i];
-						const auto& vertexDataOpt = vertexDataList[i];
+						const auto& vertexDataRead = vertexDataList[i];
+						const auto& vertexDataOpt = vertexDataRead.value();
 						if (!vertexDataOpt.has_value()) {
 						  continue;
 						}
@@ -6118,11 +6322,15 @@ Result<std::optional<std::pair<std::string, std::int64_t>>> QueryEngine::readCon
 
 	const auto stored = db_->get(exact_source_key);
 	if (!stored) {
+		return tl::unexpected(stored.error());
+	}
+	if (!stored.value()) {
 		return Ok(std::optional<std::pair<std::string, std::int64_t>>{});
 	}
 
 	try {
-		const std::string serialized(stored->begin(), stored->end());
+		const std::string serialized(
+			stored.value()->begin(), stored.value()->end());
 		const auto chunk = nlohmann::json::parse(serialized);
 		if (!chunk.is_object()) {
 			return Err<std::optional<std::pair<std::string, std::int64_t>>>(
@@ -6171,11 +6379,15 @@ Result<std::optional<std::string>> QueryEngine::readIngestionSourceText(
 	const auto storage_key = KeySchema::makeRelationalKey("ingestion_sources", exact_source_key);
 	const auto stored = db_->get(storage_key);
 	if (!stored) {
+		return tl::unexpected(stored.error());
+	}
+	if (!stored.value()) {
 		return Ok(std::optional<std::string>{});
 	}
 
 	try {
-		const auto source = BaseEntity::deserialize(std::string(exact_source_key), *stored);
+		const auto source = BaseEntity::deserialize(
+			std::string(exact_source_key), *stored.value());
 		const auto source_file_id_field = source.getField("source_file_id");
 		const auto source_text_field = source.getField("content");
 		const auto* source_file_id = source_file_id_field
@@ -6309,19 +6521,37 @@ QueryEngine::executeGeneralTraversal(
 			}
 		}
 
+		const auto load_vertex = [&]() -> Result<std::optional<std::vector<uint8_t>>> {
+			std::vector<std::string> keys{
+				KeySchema::makeGraphNodeKey(current.vertex)};
+			if (slashPos != std::string::npos) {
+				keys.emplace_back(KeySchema::makeRelationalKey(
+					table, current.vertex.substr(slashPos + 1)));
+			}
+			keys.emplace_back(
+				KeySchema::makeRelationalKey(table, current.vertex));
+			keys.emplace_back(table + ":" + current.vertex);
+			for (const auto& key : keys) {
+				auto read = checkedStorageRead(*db_, key);
+				if (!read) {
+					return tl::unexpected(read.error());
+				}
+				if (read.value()) {
+					return std::move(read.value());
+				}
+			}
+			return std::optional<std::vector<uint8_t>>{};
+		};
+
 		nlohmann::json authorized_vertex_data;
 		if (authorizeVertex) {
-			auto vertex_data = db_->get(KeySchema::makeGraphNodeKey(current.vertex));
-			if (!vertex_data && slashPos != std::string::npos) {
-				vertex_data = db_->get(
-					KeySchema::makeRelationalKey(table, current.vertex.substr(slashPos + 1)));
+			auto vertex_read = load_vertex();
+			if (!vertex_read) {
+				return Err<std::vector<TraversalResult>>(
+					vertex_read.error().code(),
+					vertex_read.error().context());
 			}
-			if (!vertex_data) {
-				vertex_data = db_->get(KeySchema::makeRelationalKey(table, current.vertex));
-			}
-			if (!vertex_data) {
-				vertex_data = db_->get(table + ":" + current.vertex);
-			}
+			const auto& vertex_data = vertex_read.value();
 
 			authorized_vertex_data = nlohmann::json{{"_key", current.vertex}};
 			if (vertex_data.has_value()) {
@@ -6357,17 +6587,13 @@ QueryEngine::executeGeneralTraversal(
 			if (authorizeVertex) {
 				result.vertex_data = std::move(authorized_vertex_data);
 			} else {
-				auto vertexDataOpt = db_->get(KeySchema::makeGraphNodeKey(current.vertex));
-				if (!vertexDataOpt && slashPos != std::string::npos) {
-					vertexDataOpt = db_->get(
-						KeySchema::makeRelationalKey(table, current.vertex.substr(slashPos + 1)));
+				auto vertex_read = load_vertex();
+				if (!vertex_read) {
+					return Err<std::vector<TraversalResult>>(
+						vertex_read.error().code(),
+						vertex_read.error().context());
 				}
-				if (!vertexDataOpt) {
-					vertexDataOpt = db_->get(KeySchema::makeRelationalKey(table, current.vertex));
-				}
-				if (!vertexDataOpt) {
-					vertexDataOpt = db_->get(table + ":" + current.vertex);
-				}
+				const auto& vertexDataOpt = vertex_read.value();
 				if (vertexDataOpt.has_value()) {
 					try {
 						const auto entity = BaseEntity::deserialize(current.vertex, *vertexDataOpt);
@@ -6580,12 +6806,15 @@ struct HybridVGConfig {
  * @return Return value.
  * @details Calls: get(), has_value(), nlohmann::json::parse(), value(), contains(), THEMIS_WARN().
  */
-static HybridVGConfig loadHybridConfig_(RocksDBWrapper& db) {
+static Result<HybridVGConfig> loadHybridConfig_(RocksDBWrapper& db) {
 	HybridVGConfig cfg;
-	try {
-		auto result = db.get("config:hybrid_query");
-		if (result.has_value()) {
-			auto j = nlohmann::json::parse(result.value());
+	auto result = db.get("config:hybrid_query");
+	if (!result) {
+		return tl::unexpected(result.error());
+	}
+	if (result.value()) {
+		try {
+			auto j = nlohmann::json::parse(*result.value());
 			if (j.contains("vector_first_overfetch")) {
 			  cfg.overfetch = (std::max)(static_cast<size_t>(1), static_cast<size_t>(j.value("vector_first_overfetch", static_cast<int64_t>(cfg.overfetch))));
 			}
@@ -6598,12 +6827,13 @@ static HybridVGConfig loadHybridConfig_(RocksDBWrapper& db) {
 			if (j.contains("min_chunk_vector_bf")) {
 			  cfg.min_chunk_vector_bf = (std::max)(static_cast<size_t>(64), static_cast<size_t>(j.value("min_chunk_vector_bf", static_cast<int64_t>(cfg.min_chunk_vector_bf))));
 			}
+		} catch (const nlohmann::json::exception& e) {
+			return Err<HybridVGConfig>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				std::string("Malformed hybrid query config: ") + e.what());
 		}
-	} catch (...) {
-     THEMIS_WARN("query_engine::loadHybridConfig_: unhandled exception caught");
-		// keep defaults
 	}
-	return cfg;
+	return Ok(std::move(cfg));
 }
 
 // Simple cost model for Vector+Geo: decide whether to run spatial pre-filter first
@@ -6651,7 +6881,7 @@ enum class VGPlan { SpatialThenVector, VectorThenSpatial };
 namespace {
 
 // Hybrid access paths prefer canonical relational keys while retaining legacy reads.
-std::vector<std::optional<std::vector<uint8_t>>> readHybridEntityBlobs(
+Result<std::vector<std::optional<std::vector<uint8_t>>>> readHybridEntityBlobs(
     RocksDBWrapper& db, const std::string& table, const std::vector<std::string>& pks,
     const VectorIndexManager* vector_index = nullptr) {
 	std::vector<std::string> keys;
@@ -6659,25 +6889,42 @@ std::vector<std::optional<std::vector<uint8_t>>> readHybridEntityBlobs(
 	for (const auto& pk : pks) {
 		keys.push_back(KeySchema::makeRelationalKey(table, pk));
 	}
-	auto blobs = db.multiGet(keys);
+	auto batch = db.multiGet(keys);
+	if (!batch) {
+		return tl::unexpected(batch.error());
+	}
+	std::vector<std::optional<std::vector<uint8_t>>> blobs;
+	blobs.reserve(pks.size());
+	for (const auto& read : batch.value()) {
+		if (!read) {
+			return tl::unexpected(read.error());
+		}
+		blobs.push_back(read.value());
+	}
 	for (std::size_t i = 0; i < pks.size(); ++i) {
 		if (!blobs[i]) {
-			blobs[i] = db.get(table + ":" + pks[i]);
+			auto legacy = checkedStorageRead(db, table + ":" + pks[i]);
+			if (!legacy) return tl::unexpected(legacy.error());
+			blobs[i] = std::move(legacy.value());
 		}
 		if (!blobs[i] && vector_index && vector_index->getObjectName() == table) {
-			blobs[i] = db.get(KeySchema::makeVectorKey(table, pks[i]));
+			auto vector = checkedStorageRead(
+				db, KeySchema::makeVectorKey(table, pks[i]));
+			if (!vector) return tl::unexpected(vector.error());
+			blobs[i] = std::move(vector.value());
 		}
 	}
-	return blobs;
+	return Ok(std::move(blobs));
 }
 
-void scanHybridEntities(
+Result<void> scanHybridEntities(
     RocksDBWrapper& db, const std::string& table,
     const std::function<bool(const std::string&, std::string_view)>& visit) {
 	std::unordered_set<std::string> seen;
 	for (const auto& prefix : {KeySchema::makeRelationalKey(table, ""), table + ":"}) {
 		bool keep_scanning = true;
-		db.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
+		const auto scan = db.scanPrefix(
+			prefix, [&](std::string_view key, std::string_view value) {
 			const std::string pk(key.substr(prefix.size()));
 			if (!seen.insert(pk).second) {
 				return true;
@@ -6685,10 +6932,14 @@ void scanHybridEntities(
 			keep_scanning = visit(pk, value);
 			return keep_scanning;
 		});
+		if (!scan) {
+			return tl::unexpected(scan.error());
+		}
 		if (!keep_scanning) {
 			break;
 		}
 	}
+	return OkVoid();
 }
 
 } // namespace
@@ -6873,7 +7124,14 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 			for (auto& r : vr) {
 			  keys.emplace_back(r.pk);
 			}
-			auto blobs = readHybridEntityBlobs(*db_, q.table, keys, vectorIdx_);
+			auto blobs_result =
+				readHybridEntityBlobs(*db_, q.table, keys, vectorIdx_);
+			if (!blobs_result) {
+				return Err<std::vector<VectorGeoResult>>(
+					blobs_result.error().code(),
+					blobs_result.error().context());
+			}
+			const auto& blobs = blobs_result.value();
 			for (size_t i = 0; i < vr.size();++i) {
 				if (!blobs[i].has_value()) {
 				  continue;
@@ -6901,7 +7159,8 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 		}
 		// Brute-force Scan
 		std::vector<std::pair<std::string,float>> tmp;
-		scanHybridEntities(*db_, q.table, [&](const std::string& pk, std::string_view value) {
+		const auto scan = scanHybridEntities(
+			*db_, q.table, [&](const std::string& pk, std::string_view value) {
 			nlohmann::json doc;
 			try {
 				std::vector<uint8_t> blob(value.begin(), value.end());
@@ -6927,6 +7186,10 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 			tmp.emplace_back(pk, d);
 			return true;
 		});
+		if (!scan) {
+			return Err<std::vector<VectorGeoResult>>(
+				scan.error().code(), scan.error().context());
+		}
 		tbb::parallel_sort(tmp.begin(), tmp.end(), [](auto& a, auto& b) {
 			if (a.second == b.second) {
 				return a.first < b.first;
@@ -6937,8 +7200,14 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 			VectorGeoResult r;
 			r.pk = tmp[i].first;
 			r.vector_distance = tmp[i].second;
-			auto blobs = readHybridEntityBlobs(*db_, q.table, {tmp[i].first}, vectorIdx_);
-			const auto& val_opt = blobs.front();
+			auto blobs_result = readHybridEntityBlobs(
+				*db_, q.table, {tmp[i].first}, vectorIdx_);
+			if (!blobs_result) {
+				return Err<std::vector<VectorGeoResult>>(
+					blobs_result.error().code(),
+					blobs_result.error().context());
+			}
+			const auto& val_opt = blobs_result.value().front();
 			if (val_opt) {
 				try {
 					const auto entity = BaseEntity::deserialize(r.pk, *val_opt);
@@ -6954,7 +7223,12 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 	}
 	
 	// Optional: choose plan when vector index is available
-	auto cfg = loadHybridConfig_(*db_);  // Dereference pointer to reference
+	auto cfg_result = loadHybridConfig_(*db_);
+	if (!cfg_result) {
+		return Err<std::vector<VectorGeoResult>>(
+			cfg_result.error().code(), cfg_result.error().context());
+	}
+	const auto& cfg = cfg_result.value();
 	VGPlan plan = VGPlan::SpatialThenVector;
 	if (vectorIdx_) {
 		// Use cost model via QueryOptimizer
@@ -7000,7 +7274,14 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 			for (const auto& r : vr) {
 			  keys.emplace_back(r.pk);
 			}
-			auto blobs = readHybridEntityBlobs(*db_, q.table, keys, vectorIdx_);
+			auto blobs_result =
+				readHybridEntityBlobs(*db_, q.table, keys, vectorIdx_);
+			if (!blobs_result) {
+				return Err<std::vector<VectorGeoResult>>(
+					blobs_result.error().code(),
+					blobs_result.error().context());
+			}
+			const auto& blobs = blobs_result.value();
 
 			// Evaluate spatial filter in parallel
 			std::vector<VectorGeoResult> local = {};
@@ -7092,7 +7373,14 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 			for (const auto& r : indexResults) {
 			  keys.emplace_back(r.primary_key);
 			}
-			auto blobs = readHybridEntityBlobs(*db_, q.table, keys, vectorIdx_);
+			auto blobs_result =
+				readHybridEntityBlobs(*db_, q.table, keys, vectorIdx_);
+			if (!blobs_result) {
+				return Err<std::vector<VectorGeoResult>>(
+					blobs_result.error().code(),
+					blobs_result.error().context());
+			}
+			const auto& blobs = blobs_result.value();
 			for (size_t i = 0; i < indexResults.size(); ++i) {
 				const auto& r = indexResults[i];
 				if (!blobs[i].has_value()) {
@@ -7114,7 +7402,8 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 	// Fallback: Full scan with spatial filter (+ extra predicates)
 	if (!usedSpatialIndex) {
 		child1.setAttribute("method", "full_scan");
-		scanHybridEntities(*db_, q.table, [&](const std::string& pk, std::string_view value) {
+		const auto scan = scanHybridEntities(
+			*db_, q.table, [&](const std::string& pk, std::string_view value) {
 			
 			try {
 				std::vector<uint8_t> blob(value.begin(), value.end());
@@ -7142,6 +7431,10 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 			}
 			return true;
 		});
+		if (!scan) {
+			return Err<std::vector<VectorGeoResult>>(
+				scan.error().code(), scan.error().context());
+		}
 	}
 	
 	child1.setAttribute("spatial_candidates", static_cast<int64_t>(spatialCandidates.size()));
@@ -7151,7 +7444,8 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 	if (usedSpatialIndex && spatialCandidates.empty()) {
 		THEMIS_WARN("VectorGeo: spatial index returned 0 candidates, falling back to full-scan spatial evaluation");
 		std::unordered_map<std::string, nlohmann::json> tmpCache;
-		scanHybridEntities(*db_, q.table, [&](const std::string& pk, std::string_view value) {
+		const auto scan = scanHybridEntities(
+			*db_, q.table, [&](const std::string& pk, std::string_view value) {
 			try {
 				std::vector<uint8_t> blob(value.begin(), value.end());
 				BaseEntity ent = BaseEntity::deserialize(pk, blob);
@@ -7167,6 +7461,10 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 			} catch (...) { /* skip */ }
 			return true;
 		});
+		if (!scan) {
+			return Err<std::vector<VectorGeoResult>>(
+				scan.error().code(), scan.error().context());
+		}
 		// merge cache
 		for (auto &kv : tmpCache) { entityCache.try_emplace(kv.first, std::move(kv.second)); }
 		child1.setAttribute("spatial_candidates_fallback", static_cast<int64_t>(spatialCandidates.size()));
@@ -7350,7 +7648,13 @@ QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
 		std::vector<std::string> pks; pks.reserve(ftResults.size());
 		std::unordered_map<std::string,double> bm25; bm25.reserve(ftResults.size());
 		for (const auto &kv : ftResults) { keys.emplace_back(kv.pk); pks.emplace_back(kv.pk); bm25.try_emplace(kv.pk, kv.score); }
-		auto blobs = readHybridEntityBlobs(*db_, q.table, keys);
+		auto blobs_result = readHybridEntityBlobs(*db_, q.table, keys);
+		if (!blobs_result) {
+			return Err<std::vector<ContentGeoResult>>(
+				blobs_result.error().code(),
+				blobs_result.error().context());
+		}
+		const auto& blobs = blobs_result.value();
 		const size_t n = pks.size(); const size_t T = std::max<unsigned>(1, std::thread::hardware_concurrency()); const size_t CHUNK = std::max<std::size_t>(64,(n+T-1)/T);
 		std::vector<std::vector<ContentGeoResult>> buckets((n+CHUNK-1)/CHUNK); tbb::task_group tg;
 		for (size_t bi = 0; bi < buckets.size(); ++bi){ tg.run([&,bi](){ size_t start=bi*CHUNK; size_t end=std::min(start+CHUNK,n); std::vector<ContentGeoResult> buf; buf.reserve(end-start); for(size_t i=start;i<end;++i){ if(!blobs[i].has_value()) continue; nlohmann::json doc; try { auto entity = BaseEntity::deserialize(pks[i], *blobs[i]); doc = nlohmann::json::parse(entity.toJson()); } catch (...) { continue; } EvaluationContext ctx; ctx.bind("doc", doc); if(!evaluateCondition(q.spatial_filter, ctx)) continue; ContentGeoResult r; r.pk=pks[i]; const auto bm25_it = bm25.find(pks[i]); r.bm25_score = (bm25_it != bm25.end()) ? bm25_it->second : 0.0; r.entity=std::move(doc); if(q.boost_by_distance && q.center_point){ const auto& docRef=r.entity; if(docRef.contains(q.geom_field)){ nlohmann::json geom; if(docRef[q.geom_field].is_string()){ try { geom=nlohmann::json::parse(docRef[q.geom_field].get<std::string>()); } catch (...) {} } else if(docRef[q.geom_field].is_object()){ geom=docRef[q.geom_field]; } if(!geom.is_null() && geom.contains("type") && geom["type"]=="Point" && geom.contains("coordinates") && geom["coordinates"].is_array() && geom["coordinates"].size()>=2){ double x=geom["coordinates"][0].get<double>(); double y=geom["coordinates"][1].get<double>(); double cx=(*q.center_point)[0]; double cy=(*q.center_point)[1]; double dx=x-cx; double dy=y-cy; r.geo_distance=std::sqrt(dx*dx+dy*dy); } } } buf.emplace_back(std::move(r)); } buckets[bi]=std::move(buf); }); }
@@ -7380,7 +7684,14 @@ QueryEngine::executeContentGeoQuery(const ContentGeoQuery& q) const {
 				for (auto &r : indexResults) {
 				  keys.emplace_back(r.primary_key);
 				}
-				auto blobs = readHybridEntityBlobs(*db_, q.table, keys);
+				auto blobs_result =
+					readHybridEntityBlobs(*db_, q.table, keys);
+				if (!blobs_result) {
+					return Err<std::vector<ContentGeoResult>>(
+						blobs_result.error().code(),
+						blobs_result.error().context());
+				}
+				const auto& blobs = blobs_result.value();
 				for (size_t i = 0; i < indexResults.size();++i){ if(!blobs[i].has_value()) continue; try { auto entity = BaseEntity::deserialize(indexResults[i].primary_key, *blobs[i]); nlohmann::json doc = nlohmann::json::parse(entity.toJson()); spatialCandidates.emplace_back(indexResults[i].primary_key); cache.emplace(indexResults[i].primary_key, std::move(doc));} catch (...) {} }
 			} else {
 				childS.setAttribute("method","bbox_extract_failed_fallback_scan");

@@ -458,7 +458,11 @@ std::optional<AdaptiveQueryCache::CacheEntry> AdaptiveQueryCache::get(const std:
         std::optional<std::vector<uint8_t>> result;
 
         try {
-            result = l3_db_->get(l3_key);
+            auto read = l3_db_->get(l3_key);
+            if (!read) {
+                throw std::runtime_error(read.error().message());
+            }
+            result = std::move(read.value());
         } catch (const std::exception &e) {
             THEMIS_WARN("L3 cache read exception: {}", e.what());
             enhanced_metrics_.l3_read_errors++;
@@ -1045,7 +1049,7 @@ size_t AdaptiveQueryCache::invalidate(const std::string &pattern) {
             try {
                 // Scan to collect keys under the lock (protects l3_db_ pointer).
                 std::vector<std::string> keys_to_delete;
-                l3_db_->scanPrefix(QUERY_CACHE_PREFIX, [&](std::string_view key, std::string_view) {
+                const auto scan = l3_db_->scanPrefix(QUERY_CACHE_PREFIX, [&](std::string_view key, std::string_view) {
                     // Extract fingerprint from key (remove prefix)
                     std::string fingerprint(key.substr(QUERY_CACHE_PREFIX_LEN));
                     if (std::regex_search(fingerprint, re)) {
@@ -1053,6 +1057,12 @@ size_t AdaptiveQueryCache::invalidate(const std::string &pattern) {
                     }
                     return true; // Continue iteration
                 });
+                if (!scan) {
+                    THEMIS_WARN("Failed to scan L3 cache invalidation keys: {}", scan.error().message());
+                    keys_to_delete.clear();
+                    count = 0;
+                    throw StorageReadException(scan.error());
+                }
 
                 // [C-2] Copy l3_db_ into a local shared_ptr while holding the lock so
                 // that the pointer remains valid even if a concurrent circuit-breaker
@@ -2150,13 +2160,22 @@ size_t AdaptiveQueryCache::invalidateTenant(const std::string &tenant_id) {
             } else {
                 try {
                     // Collect keys under lock; deletes happen outside.
-                    l3_db_->scanPrefix(QUERY_CACHE_PREFIX, [&](std::string_view key, std::string_view) {
+                    const auto scan = l3_db_->scanPrefix(QUERY_CACHE_PREFIX, [&](std::string_view key, std::string_view) {
                         std::string key_str(key);
                         if (key_str.find(tenant_prefix) != std::string::npos) {
                             keys_to_delete.emplace_back(key_str);
                         }
                         return true;
                     });
+                    if (!scan) {
+                        keys_to_delete.clear();
+                        count = 0;
+                        cb_allowed = false;
+                        THEMIS_WARN("Failed to scan tenant keys in L3: {}", scan.error().message());
+                        if (l3_circuit_breaker_) {
+                            l3_circuit_breaker_->recordFailure();
+                        }
+                    }
                 } catch (const std::exception &e) {
                     THEMIS_WARN("Failed to scan tenant keys in L3: {}", e.what());
                     if (l3_circuit_breaker_) {
@@ -2315,7 +2334,7 @@ size_t AdaptiveQueryCache::invalidatePII(const std::string &pii_uuid) {
                 try {
                     const std::string pii_ref_prefix = "pii_ref:" + pii_uuid + ":";
                     // Scan under lock to snapshot keys; deletes happen outside.
-                    l3_db_->scanPrefix(pii_ref_prefix, [&](std::string_view key, std::string_view) {
+                    const auto scan = l3_db_->scanPrefix(pii_ref_prefix, [&](std::string_view key, std::string_view) {
                         pii_ref_keys.emplace_back(key);
                         std::string k(key);
                         if (k.size() > pii_ref_prefix.size()) {
@@ -2323,6 +2342,17 @@ size_t AdaptiveQueryCache::invalidatePII(const std::string &pii_uuid) {
                         }
                         return true;
                     });
+                    if (!scan) {
+                        pii_ref_keys.clear();
+                        cache_keys.clear();
+                        count = 0;
+                        cb_allowed = false;
+                        THEMIS_WARN("Failed L3 PII scan for uuid={}: {}", pii_uuid, scan.error().message());
+                        enhanced_metrics_.l3_read_errors++;
+                        if (l3_circuit_breaker_) {
+                            l3_circuit_breaker_->recordFailure();
+                        }
+                    }
                 } catch (const std::exception &e) {
                     THEMIS_WARN("Failed L3 PII scan for uuid={}: {}", pii_uuid, e.what());
                     enhanced_metrics_.l3_read_errors++;
@@ -2804,7 +2834,11 @@ bool AdaptiveQueryCache::remove(const std::string &fingerprint) {
         try {
             {
                 std::lock_guard<std::timed_mutex> lock(l3_mutex_);
-                l3_found = l3_db_->get(l3_key).has_value();
+                auto read = l3_db_->get(l3_key);
+                if (!read) {
+                    throw std::runtime_error(read.error().message());
+                }
+                l3_found = read.value().has_value();
             }
             if (l3_found) {
                 l3_db_->del(l3_key);
@@ -2859,7 +2893,12 @@ bool AdaptiveQueryCache::contains(const std::string &fingerprint) const {
              * @return Return value.
              */
             std::lock_guard<std::timed_mutex> lock(l3_mutex_);
-            return l3_db_->get(QUERY_CACHE_PREFIX + fingerprint).has_value();
+            auto read =
+                l3_db_->get(QUERY_CACHE_PREFIX + fingerprint);
+            if (!read) {
+                throw std::runtime_error(read.error().message());
+            }
+            return read.value().has_value();
         } catch (const std::exception &e) {
             THEMIS_DEBUG("AdaptiveQueryCache::contains: L3 lookup failed: {}", e.what());
         } catch (const std::string &e) {

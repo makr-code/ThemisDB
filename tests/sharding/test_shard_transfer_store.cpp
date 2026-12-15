@@ -631,16 +631,16 @@ TEST_F(ShardArtifactFragmentStoreTest, CheckedTransactionReadDistinguishesAbsenc
     auto transaction = database->beginTransaction();
     ASSERT_TRUE(transaction);
     ASSERT_TRUE(transaction->isActive());
-    const auto missing = transaction->getChecked("missing-key");
+    const auto missing = transaction->get("missing-key");
     ASSERT_TRUE(missing);
     EXPECT_FALSE(missing->has_value());
     ASSERT_TRUE(transaction->put("present-key", std::vector<uint8_t>{'x'}));
-    const auto present = transaction->getChecked("present-key");
+    const auto present = transaction->get("present-key");
     ASSERT_TRUE(present);
     ASSERT_TRUE(present->has_value());
     EXPECT_EQ(**present, (std::vector<uint8_t>{'x'}));
     transaction->rollback();
-    EXPECT_FALSE(transaction->getChecked("missing-key"));
+    EXPECT_FALSE(transaction->get("missing-key"));
 }
 
 TEST_F(ShardArtifactFragmentStoreTest, EnforcesImmutablePrincipalScopedManifestMapping) {

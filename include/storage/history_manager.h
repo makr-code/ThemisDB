@@ -191,17 +191,21 @@ public:
     /**
      * @brief Return the most-recent history record for @p base_key at or before @p ts.
      *
-     * @return HistoryRecord, or std::nullopt if no version exists at or before @p ts.
+     * @return HistoryRecord, successful empty optional if no version exists, or
+     *         a typed error for unavailable storage, scan failure, or corruption.
      */
-    std::optional<HistoryRecord> getAtTimestamp(
+    [[nodiscard]] Result<std::optional<HistoryRecord>> getAtTimestamp(
         std::string_view base_key,
         HLCTimestamp ts
     ) const;
 
     /**
      * @brief Return all history versions of @p base_key, oldest first.
+     * @return Complete version list, or an error. No partial list is returned
+     *         after scan or deserialization failure.
      */
-    std::vector<HistoryRecord> listVersions(std::string_view base_key) const;
+    [[nodiscard]] Result<std::vector<HistoryRecord>> listVersions(
+        std::string_view base_key) const;
 
     // ── Serialization helpers (public for testing) ────────────────────────────
 
@@ -265,9 +269,9 @@ public:
      * Assigns a unique conflict_id to @p record if it is empty, then writes
      * it to the conflict keyspace.
      *
-     * @return The assigned conflict_id.
+     * @return The assigned conflict_id, or the storage write error.
      */
-    std::string storeConflict(ConflictRecord& record);
+    [[nodiscard]] Result<std::string> storeConflict(ConflictRecord& record);
 
     /**
      * @brief Persist a ConflictSet using a fresh non-transactional write.
@@ -275,39 +279,41 @@ public:
      * Assigns a unique conflict_set_id to @p set if it is empty, then writes
      * it to the conflictset keyspace.
      *
-     * @return The assigned conflict_set_id.
+     * @return The assigned conflict_set_id, or the storage write error.
      */
-    std::string storeConflictSet(ConflictSet& set);
+    [[nodiscard]] Result<std::string> storeConflictSet(ConflictSet& set);
 
     // ── Read ──────────────────────────────────────────────────────────────────
 
     /**
      * @brief Retrieve a specific ConflictRecord by ID.
      *
-     * @return The record, or std::nullopt if not found.
+     * @return The record, successful empty optional if not found, or an error.
      */
-    std::optional<ConflictRecord> getConflict(std::string_view conflict_id) const;
+    [[nodiscard]] Result<std::optional<ConflictRecord>> getConflict(
+        std::string_view conflict_id) const;
 
     /**
      * @brief Retrieve a specific ConflictSet by ID.
      *
-     * @return The set, or std::nullopt if not found.
+     * @return The set, successful empty optional if not found, or an error.
      */
-    std::optional<ConflictSet> getConflictSet(std::string_view conflict_set_id) const;
+    [[nodiscard]] Result<std::optional<ConflictSet>> getConflictSet(
+        std::string_view conflict_set_id) const;
 
     /**
      * @brief List all stored conflict records, most-recent first.
      *
      * Note: this is an O(N) scan over all conflict entries.
      */
-    std::vector<ConflictRecord> listConflicts() const;
+    [[nodiscard]] Result<std::vector<ConflictRecord>> listConflicts() const;
 
     /**
      * @brief List all stored conflict sets, most-recent first.
      *
      * Note: this is an O(N) scan over all conflictset entries.
      */
-    std::vector<ConflictSet> listConflictSets() const;
+    [[nodiscard]] Result<std::vector<ConflictSet>> listConflictSets() const;
 
     // ── Serialization helpers (public for testing) ────────────────────────────
 

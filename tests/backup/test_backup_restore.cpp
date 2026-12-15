@@ -48,8 +48,9 @@ TEST(BackupRestoreTest, CreateAndRestoreCheckpoint) {
         ASSERT_TRUE(db.restoreFromCheckpoint(cp_path));
 
         auto val = db.get("test:key");
-        ASSERT_TRUE(val.has_value());
-        std::string s(val->begin(), val->end());
+        ASSERT_TRUE(val);
+        ASSERT_TRUE(val.value());
+        std::string s(val.value()->begin(), val.value()->end());
         EXPECT_EQ(s, "v1");
     }
 

@@ -59,11 +59,12 @@ protected:
 
     // Helper: read a string value from the DB (outside any transaction).
     std::optional<std::string> readRaw(std::string_view key) {
-        std::string out = {};
-        if (db_->get(std::string(key), out)) {
-          return out;
+        auto read = db_->getString(key);
+        if (!read.has_value()) {
+            ADD_FAILURE() << read.error().message();
+            return std::nullopt;
         }
-        return std::nullopt;
+        return std::move(read.value());
     }
 
     std::string                    db_path_;

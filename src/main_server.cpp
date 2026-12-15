@@ -2451,9 +2451,14 @@ int main(int argc, char* argv[]) {
         wal_applier->setApplyHandler([wal_manager, db](const themis::sharding::WALEntry& entry) {
             try {
                 const std::string marker_key = "replica_applied/" + entry.lsn.toString();
-                std::string existing = {};
                 // Idempotent: if already applied, skip
-                if (db->get(marker_key, existing)) {
+                const auto existing = db->get(marker_key);
+                if (!existing) {
+                    THEMIS_ERROR("Replica apply marker read failed: {}",
+                                 existing.error().message());
+                    return false;
+                }
+                if (existing.value()) {
                     return true;
                 }
 
@@ -2797,11 +2802,15 @@ int main(int argc, char* argv[]) {
                         try {
                             auto val = db_local->get(doc_id);
                             if (!val) {
+                              throw std::runtime_error(val.error().message());
+                            }
+                            if (!val.value()) {
                               return std::nullopt;
                             }
-                            return std::vector<uint8_t>(val->begin(), val->end());
+                            return std::vector<uint8_t>(
+                                val.value()->begin(), val.value()->end());
                         } catch (...) {
-                            return std::nullopt;
+                            throw;
                         }
                     };
 
@@ -3554,9 +3563,15 @@ int main(int argc, char* argv[]) {
                                             for (const auto& pk : pks) {
                                                 // Fetch entity to get created_at
                                                 auto entity_opt = db_ptr->get(pk);
-                                                if (entity_opt) {
+                                                if (!entity_opt) {
+                                                    throw std::runtime_error(
+                                                        entity_opt.error().message());
+                                                }
+                                                if (entity_opt.value()) {
                                                     try {
-                                                        std::string entity_str(entity_opt->begin(), entity_opt->end());
+                                                        std::string entity_str(
+                                                            entity_opt.value()->begin(),
+                                                            entity_opt.value()->end());
                                                         auto j = nlohmann::json::parse(entity_str);
                                                         if (j.contains("created_at")) {
                                                             // Parse ISO8601 or epoch timestamp
@@ -3644,6 +3659,10 @@ int main(int argc, char* argv[]) {
                                     // Retrieve the entity data before archival
                                     auto entity_opt = db_ptr->get(entity_id);
                                     if (!entity_opt) {
+                                        throw std::runtime_error(
+                                            entity_opt.error().message());
+                                    }
+                                    if (!entity_opt.value()) {
                                         THEMIS_WARN("[Retention] Entity {} not found for archival", entity_id);
                                         return false;
                                     }
@@ -3677,7 +3696,8 @@ int main(int argc, char* argv[]) {
                                     // Write entity as JSON line
                                     nlohmann::json archived_entity;
                                     archived_entity["entity_id"] = entity_id;
-                                    archived_entity["data"] = *entity_opt;
+                                    archived_entity["data"] =
+                                        *entity_opt.value();
                                     archived_entity["archived_timestamp"] = std::chrono::duration_cast<std::chrono::seconds>(
                                         now.time_since_epoch()
                                     ).count();
@@ -4190,8 +4210,21 @@ int main(int argc, char* argv[]) {
         // Step 4: Close the database if server shutdown deferred it.
         THEMIS_INFO("[4/5] Database cleanup...");
         if (db && db->isOpen()) {
-            db->close();
-            THEMIS_INFO("Database closed cleanly");
+            auto close_result = db->close();
+            if (!close_result) {
+                THEMIS_WARN("Database close deferred: {}",
+                            close_result.error().message());
+                // Releasing the scoped-vector owners permits a checked retry.
+                grpc_vector_index.reset();
+                vector_index.reset();
+                close_result = db->close();
+            }
+            if (close_result) {
+                THEMIS_INFO("Database closed cleanly");
+            } else {
+                THEMIS_ERROR("Database close remained deferred: {}",
+                             close_result.error().message());
+            }
         } else {
             THEMIS_INFO("Database already closed by server");
         }
@@ -4216,6 +4249,7 @@ int main(int argc, char* argv[]) {
             g_hsm_provider.reset();
         }
         
+        grpc_vector_index.reset();
         vector_index.reset();
         graph_index.reset();
         secondary_index.reset();

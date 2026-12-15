@@ -120,15 +120,18 @@ Sha256Digest ProjectVersioning::computeChecksum(const std::string& data) const {
     return oss.str();
 }
 
-std::vector<std::string> ProjectVersioning::collectProjectDocKeys(
+Result<std::vector<std::string>> ProjectVersioning::collectProjectDocKeys(
     const std::string& project_id) const
 {
     std::vector<std::string> keys;
     const std::string prefix = "doc_proj:" + project_id + ":";
-    storage_->scanPrefix(prefix, [&](std::string_view key, std::string_view) {
+    const auto scan = storage_->scanPrefix(prefix, [&](std::string_view key, std::string_view) {
         keys.emplace_back(key);
         return true;
     });
+    if (!scan) {
+        return tl::unexpected(scan.error());
+    }
     return keys;
 }
 
@@ -154,18 +157,30 @@ std::variant<SnapshotId, Status> ProjectVersioning::createSnapshot(
     const SnapshotId snap_id = "snap:" + snap_uuid;
 
     // Collect current document metadata for this project
-    auto doc_keys = collectProjectDocKeys(project_id);
+    auto doc_keys_result = collectProjectDocKeys(project_id);
+    if (!doc_keys_result) {
+        return Status::Error(
+            "createSnapshot: project document scan failed: " +
+            doc_keys_result.error().message());
+    }
+    const auto& doc_keys = doc_keys_result.value();
 
     json content_array = json::array();
     for (const auto& key : doc_keys) {
-        std::string val = {};
-        if (storage_->get(key, val)) {
-            const json parsed = safeJsonParse(val, "createSnapshot_doc");
+        const auto read = storage_->getString(key);
+        if (!read) {
+            return Status::Error(
+                "createSnapshot: storage read failed: " +
+                read.error().message());
+        }
+        if (read.value()) {
+            const json parsed =
+                safeJsonParse(read.value().value(), "createSnapshot_doc");
             if (!parsed.is_null()) {
                 content_array.push_back(parsed);
             } else {
                 // Fallback: store raw string as JSON string value
-                content_array.push_back(val);
+                content_array.push_back(read.value().value());
             }
         }
     }
@@ -218,10 +233,14 @@ std::optional<SnapshotMeta> ProjectVersioning::getSnapshot(
      * @return Return value.
      */
     std::shared_lock lock(mutex_);
-    std::string val = {};
-    if (!storage_->get(snap_id, val))
+    const auto read = storage_->getString(snap_id);
+    if (!read) {
+        throw std::runtime_error(
+            "getSnapshot storage read failed: " + read.error().message());
+    }
+    if (!read.value())
         return std::nullopt;
-    const json parsed = safeJsonParse(val, "getSnapshot");
+    const json parsed = safeJsonParse(read.value().value(), "getSnapshot");
     if (parsed.is_null() || !parsed.is_object())
         return std::nullopt;
     try {
@@ -243,16 +262,22 @@ std::vector<SnapshotMeta> ProjectVersioning::listSnapshots(
     std::vector<SnapshotMeta> result;
 
     const std::string prefix = "snap_idx:" + project_id + ":";
-    storage_->scanPrefix(prefix, [&](std::string_view key, std::string_view) {
+    const auto scan = storage_->scanPrefix(prefix, [&](std::string_view key, std::string_view) {
         // Extract snap_uuid from key  "snap_idx:<proj>:<uuid>"
         const auto pos = key.rfind(':');
         if (pos == std::string_view::npos) {
           return true;
         }
         const std::string snap_id = "snap:" + std::string(key.substr(pos + 1));
-        std::string val = {};
-        if (storage_->get(snap_id, val)) {
-            const json parsed = safeJsonParse(val, "listSnapshots");
+        const auto read = storage_->getString(snap_id);
+        if (!read) {
+            throw std::runtime_error(
+                "listSnapshots storage read failed: " +
+                read.error().message());
+        }
+        if (read.value()) {
+            const json parsed =
+                safeJsonParse(read.value().value(), "listSnapshots");
             if (!parsed.is_null() && parsed.is_object()) {
                 try {
                     result.push_back(SnapshotMeta::fromJson(parsed));
@@ -263,6 +288,9 @@ std::vector<SnapshotMeta> ProjectVersioning::listSnapshots(
         }
         return true;
     });
+    if (!scan) {
+        return {};
+    }
 
     // Sort newest first
     std::sort(result.begin(), result.end(),
@@ -287,9 +315,15 @@ Status ProjectVersioning::deleteSnapshot(const SnapshotId& snap_id) {
 
     std::unique_lock lock(mutex_);
 
-    std::string val = {};
-    if (!storage_->get(snap_id, val))
+    const auto read = storage_->getString(snap_id);
+    if (!read) {
+        return Status::Error(
+            "deleteSnapshot: storage read failed: " +
+            read.error().message());
+    }
+    if (!read.value())
         return Status::Error("deleteSnapshot: snapshot not found: " + snap_id);
+    const auto& val = read.value().value();
 
     SnapshotMeta meta;
     const json parsed = safeJsonParse(val, "deleteSnapshot");
@@ -344,9 +378,15 @@ Status ProjectVersioning::restoreSnapshot(
      */
     std::unique_lock lock(mutex_);
 
-    std::string meta_str = {};
-    if (!storage_->get(snap_id, meta_str))
+    const auto meta_read = storage_->getString(snap_id);
+    if (!meta_read) {
+        return Status::Error(
+            "restoreSnapshot: failed to read snapshot: " +
+            meta_read.error().message());
+    }
+    if (!meta_read.value())
         return Status::Error("restoreSnapshot: snapshot not found: " + snap_id);
+    const std::string& meta_str = meta_read.value().value();
 
     SnapshotMeta meta;
     const json meta_parsed = safeJsonParse(meta_str, "restoreSnapshot_metadata");
@@ -361,9 +401,16 @@ Status ProjectVersioning::restoreSnapshot(
     }
 
     const auto snap_uuid = snap_id.substr(5);
-    std::string content_str = {};
-    if (!storage_->get("snap_data:" + snap_uuid, content_str))
+    const auto content_read =
+        storage_->getString("snap_data:" + snap_uuid);
+    if (!content_read) {
+        return Status::Error(
+            "restoreSnapshot: failed to read snapshot data: " +
+            content_read.error().message());
+    }
+    if (!content_read.value())
         return Status::Error("restoreSnapshot: snapshot content missing for: " + snap_id);
+    const std::string& content_str = content_read.value().value();
 
     // ── Integrity check: verify snapshot content ──────────────────────────────
     const Sha256Digest actual = computeChecksum(content_str);
@@ -412,9 +459,15 @@ bool ProjectVersioning::verifySnapshot(const SnapshotId& snap_id) const {
     if (snap_id.empty() || !snap_id.starts_with("snap:"))
         return false;
 
-    std::string meta_str = {};
-    if (!storage_->get(snap_id, meta_str)) 
+    const auto meta_read = storage_->getString(snap_id);
+    if (!meta_read) {
+        throw std::runtime_error(
+            "verifySnapshot storage read failed: " +
+            meta_read.error().message());
+    }
+    if (!meta_read.value())
         return false;
+    const std::string& meta_str = meta_read.value().value();
 
     SnapshotMeta meta;
     const json parsed = safeJsonParse(meta_str, "verifySnapshot");
@@ -428,9 +481,16 @@ bool ProjectVersioning::verifySnapshot(const SnapshotId& snap_id) const {
     }
 
     const auto snap_uuid = snap_id.substr(5);
-    std::string content_str = {};
-    if (!storage_->get("snap_data:" + snap_uuid, content_str))
+    const auto content_read =
+        storage_->getString("snap_data:" + snap_uuid);
+    if (!content_read) {
+        throw std::runtime_error(
+            "verifySnapshot content read failed: " +
+            content_read.error().message());
+    }
+    if (!content_read.value())
         return false;
+    const auto& content_str = content_read.value().value();
 
     const Sha256Digest actual = computeChecksum(content_str);
     return actual == meta.checksum;

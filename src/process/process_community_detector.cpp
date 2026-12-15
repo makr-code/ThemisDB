@@ -489,7 +489,7 @@ std::vector<ProcessCommunity> ProcessCommunityDetector::loadCommunities(
     const std::string prefix = std::string("proc:community:") + std::string(model_id) + ":";
     std::vector<ProcessCommunity> result;
 
-    db_.scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view value) -> bool {
+    const auto scan = db_.scanPrefix(prefix, [&](std::string_view /*key*/, std::string_view value) -> bool {
         try {
             const auto doc = json::parse(value);
             ProcessCommunity c;
@@ -504,6 +504,11 @@ std::vector<ProcessCommunity> ProcessCommunityDetector::loadCommunities(
         }
         return true;  // continue scanning
     });
+    if (!scan) {
+        THEMIS_WARN("ProcessCommunityDetector::loadCommunities: scan failed: {}",
+                    scan.error().message());
+        return {};
+    }
 
     return result;
 }

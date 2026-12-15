@@ -42,6 +42,12 @@ component APIs, not production startup or deployment support.
 
 ## Validation and error handling
 
+The legacy wire GET and WebSocket GET/BINARY_GET handlers preserve checked
+storage outcomes: a confirmed missing key is `not_found`, while backend,
+closed, corruption, or timeout failures are protocol errors rather than
+not-found. `BATCH_GET` emits one item per input and includes `error_count`;
+per-key backend errors carry an item error and are not counted as missing keys.
+
 Frame validation and authentication behavior are implementation-specific and
 must be checked per handler. A session check does not establish trusted
 principal, tenant, or resource authorization; the legacy JSON path currently

@@ -252,7 +252,7 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
             return PutResult::StorageError;
         }
 
-        const auto revoked_read = transaction->getChecked(revoked_key);
+        const auto revoked_read = transaction->get(revoked_key);
         if (!revoked_read) {
             transaction->rollback();
             return PutResult::StorageError;
@@ -264,8 +264,8 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
             return PutResult::Conflict;
         }
 
-        const auto metadata_read = transaction->getChecked(metadata_key);
-        const auto payload_read = transaction->getChecked(payload_key);
+        const auto metadata_read = transaction->get(metadata_key);
+        const auto payload_read = transaction->get(payload_key);
         if (!metadata_read || !payload_read) {
             transaction->rollback();
             return PutResult::StorageError;
@@ -298,7 +298,7 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
             transaction->rollback();
             return PutResult::StorageError;
         }
-        const auto existing = transaction->getChecked(key);
+        const auto existing = transaction->get(key);
         if (!existing) {
             transaction->rollback();
             return PutResult::StorageError;
@@ -325,7 +325,7 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
         const auto prefix = keyPrefix(principal_id, shard_id, artifact_id);
         const auto metadata_key = prefix + std::string(kMetadataSuffix);
         const auto payload_key = prefix + std::string(kPayloadSuffix);
-        const auto metadata_read = transaction->getChecked(metadata_key);
+        const auto metadata_read = transaction->get(metadata_key);
         if (!metadata_read) {
             transaction->rollback();
             return PutResult::StorageError;
@@ -349,7 +349,7 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::putBatch(
         }
     }
     for (const auto& [key, record] : unique_extra) {
-        const auto existing = transaction->getChecked(key);
+        const auto existing = transaction->get(key);
         if (!existing) {
             transaction->rollback();
             return PutResult::StorageError;
@@ -495,7 +495,7 @@ bool ShardArtifactFragmentStore::isRevoked(
     if (!transaction || !transaction->isActive()) {
         throw std::runtime_error("Unable to begin tensor fragment revocation read");
     }
-    const auto revoked = transaction->getChecked(revoked_key);
+    const auto revoked = transaction->get(revoked_key);
     transaction->rollback();
     if (!revoked) {
         throw std::runtime_error("Unable to read tensor fragment revocation: " +
@@ -546,7 +546,7 @@ ShardArtifactFragmentStore::PutResult ShardArtifactFragmentStore::revokeBatch(
             transaction->rollback();
             return PutResult::StorageError;
         }
-        const auto existing = transaction->getChecked(revoked_key);
+        const auto existing = transaction->get(revoked_key);
         if (!existing) {
             transaction->rollback();
             return PutResult::StorageError;
@@ -596,7 +596,7 @@ std::optional<TensorFragmentPayload> ShardArtifactFragmentStore::read(
         throw std::runtime_error("Unable to begin tensor fragment read transaction");
     }
 
-    const auto revoked_read = transaction->getChecked(revoked_key);
+    const auto revoked_read = transaction->get(revoked_key);
     if (!revoked_read) {
         transaction->rollback();
         throw std::runtime_error("Unable to read tensor fragment revocation: " +
@@ -607,7 +607,7 @@ std::optional<TensorFragmentPayload> ShardArtifactFragmentStore::read(
         return std::nullopt;
     }
 
-    const auto metadata_read = transaction->getChecked(metadata_key);
+    const auto metadata_read = transaction->get(metadata_key);
     if (!metadata_read) {
         transaction->rollback();
         throw std::runtime_error("Unable to read tensor fragment metadata: " +
@@ -628,7 +628,7 @@ std::optional<TensorFragmentPayload> ShardArtifactFragmentStore::read(
         return std::nullopt;
     }
 
-    auto payload_read = transaction->getChecked(payload_key);
+    auto payload_read = transaction->get(payload_key);
     transaction->rollback();
     if (!payload_read) {
         throw std::runtime_error("Unable to read tensor fragment payload: " +

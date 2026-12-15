@@ -8,6 +8,7 @@
 //  - WAL records survive open/close cycles when backed by real storage
 
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include "storage/mvcc_store.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/hlc.h"
@@ -20,6 +21,14 @@
 
 namespace fs = std::filesystem;
 using namespace themis;
+
+template <typename T>
+T checkedMvccWalResult(Result<T> result) {
+    if (!result) {
+        throw std::runtime_error(result.error().message());
+    }
+    return std::move(result.value());
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fixture
@@ -77,7 +86,7 @@ protected:
 // ─────────────────────────────────────────────────────────────────────────────
 TEST_F(MVCCIntegrationTest, BasicPutGet) {
     mvcc_->put("hello", b("world"));
-    auto v = mvcc_->getLatest("hello");
+    auto v = checkedMvccWalResult(mvcc_->getLatest("hello"));
     ASSERT_TRUE(v.has_value());
     EXPECT_EQ(str(*v), "world");
 }
@@ -94,17 +103,19 @@ TEST_F(MVCCIntegrationTest, SnapshotRead_SeesOldValue) {
     EXPECT_NE(ts1, ts2);
 
     // Read at ts1 – must see v1
-    auto v1 = mvcc_->getAtTimestamp("snap_key", ts1);
+    auto v1 = checkedMvccWalResult(
+        mvcc_->getAtTimestamp("snap_key", ts1));
     ASSERT_TRUE(v1.has_value());
     EXPECT_EQ(str(*v1), "value_v1");
 
     // Read at ts2 – must see v2
-    auto v2 = mvcc_->getAtTimestamp("snap_key", ts2);
+    auto v2 = checkedMvccWalResult(
+        mvcc_->getAtTimestamp("snap_key", ts2));
     ASSERT_TRUE(v2.has_value());
     EXPECT_EQ(str(*v2), "value_v2");
 
     // Latest must be v2
-    auto latest = mvcc_->getLatest("snap_key");
+    auto latest = checkedMvccWalResult(mvcc_->getLatest("snap_key"));
     ASSERT_TRUE(latest.has_value());
     EXPECT_EQ(str(*latest), "value_v2");
 }
@@ -177,7 +188,8 @@ TEST_F(MVCCIntegrationTest, MultipleKeys_IsolatedVersioning) {
 
     // Read back at original timestamps – must see original values
     for (int i = 0; i < kKeys; ++i) {
-        auto v = mvcc_->getAtTimestamp("key_" + std::to_string(i), snapshots[i].first);
+        auto v = checkedMvccWalResult(mvcc_->getAtTimestamp(
+            "key_" + std::to_string(i), snapshots[i].first));
         ASSERT_TRUE(v.has_value()) << "key_" << i;
         EXPECT_EQ(str(*v), snapshots[i].second) << "key_" << i;
     }
@@ -196,12 +208,14 @@ TEST_F(MVCCIntegrationTest, PersistAndReopen_VersionsSurvive) {
     openDB();
 
     // v1 must still be readable at ts1
-    auto v1 = mvcc_->getAtTimestamp("persist_key", ts1);
+    auto v1 = checkedMvccWalResult(
+        mvcc_->getAtTimestamp("persist_key", ts1));
     ASSERT_TRUE(v1.has_value()) << "v1 must survive DB restart";
     EXPECT_EQ(str(*v1), "v1");
 
     // Latest must be v2
-    auto latest = mvcc_->getLatest("persist_key");
+    auto latest = checkedMvccWalResult(
+        mvcc_->getLatest("persist_key"));
     ASSERT_TRUE(latest.has_value());
     EXPECT_EQ(str(*latest), "v2");
 }
@@ -214,7 +228,8 @@ TEST_F(MVCCIntegrationTest, ReadBeforeFirstWrite_ReturnsEmpty) {
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
     mvcc_->put("new_key", b("new_val"));
 
-    auto v = mvcc_->getAtTimestamp("new_key", early_ts);
+    auto v = checkedMvccWalResult(
+        mvcc_->getAtTimestamp("new_key", early_ts));
     EXPECT_FALSE(v.has_value()) << "No version should exist before the first write";
 }
 
@@ -259,7 +274,8 @@ TEST_F(MVCCIntegrationTest, ConcurrentPuts_AllRetrievable) {
     int found = 0;
     for (int t = 0; t < kThreads; ++t) {
         for (int i = 0; i < kPerThread; ++i) {
-            auto v = mvcc_->getLatest("ct_" + std::to_string(t) + "_" + std::to_string(i));
+            auto v = checkedMvccWalResult(mvcc_->getLatest(
+                "ct_" + std::to_string(t) + "_" + std::to_string(i)));
             if (v.has_value()) {
               ++found;
             }
@@ -294,7 +310,8 @@ TEST_F(MVCCIntegrationTest, GCAll_RemovesOldVersionsAcrossAllKeys) {
 
     // Latest version of each key must still be readable
     for (int k = 0; k < kKeys; ++k) {
-        auto v = mvcc_->getLatest("gc_all_key_" + std::to_string(k));
+        auto v = checkedMvccWalResult(
+            mvcc_->getLatest("gc_all_key_" + std::to_string(k)));
         EXPECT_TRUE(v.has_value()) << "key_" << k << " must survive gcAll";
     }
 }

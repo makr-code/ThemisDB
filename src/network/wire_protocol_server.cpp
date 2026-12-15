@@ -1927,10 +1927,14 @@ void WireProtocolServer::Session::handleGet() {
         // Keys are stored as "<collection>:<key>" in RocksDB.
         std::string storage_key = collection + ":" + key;
         auto result = server_->storage_->get(storage_key);
+        if (!result) {
+            sendError(0x0007, result.error().message());
+            return;
+        }
 
         json response = {};
-        if (result.has_value()) {
-            const auto& value_bytes = result.value();
+        if (result.value()) {
+            const auto& value_bytes = result.value().value();
             // Try to parse value as JSON; fall back to base64-style string.
             std::string value_str(value_bytes.begin(), value_bytes.end());
             try {
@@ -2181,16 +2185,28 @@ void WireProtocolServer::Session::handleBatchGet() {
             storage_keys.push_back(collection + ":" + key);
         }
 
-        const auto multi_results = server_->storage_->multiGet(storage_keys);
+        const auto multi_results_result =
+            server_->storage_->multiGet(storage_keys);
+        if (!multi_results_result) {
+            sendError(0x0007, multi_results_result.error().message());
+            return;
+        }
+        const auto& multi_results = multi_results_result.value();
 
         json results = json::array();
         uint32_t found_count = 0;
         uint32_t not_found_count = 0;
+        uint32_t error_count = 0;
         for (size_t i = 0; i < client_keys.size(); ++i) {
             json item;
             item["key"] = client_keys[i];
-            if (i < multi_results.size() && multi_results[i].has_value()) {
-                const auto& value_bytes = multi_results[i].value();
+            if (i < multi_results.size() && !multi_results[i]) {
+                item["found"] = false;
+                item["error"] = multi_results[i].error().message();
+                ++error_count;
+            } else if (i < multi_results.size() &&
+                       multi_results[i].value().has_value()) {
+                const auto& value_bytes = multi_results[i].value().value();
                 std::string value_str(value_bytes.begin(), value_bytes.end());
                 try {
                     item["value"] = json::parse(value_str);
@@ -2210,6 +2226,7 @@ void WireProtocolServer::Session::handleBatchGet() {
         response["results"] = std::move(results);
         response["found_count"] = found_count;
         response["not_found_count"] = not_found_count;
+        response["error_count"] = error_count;
         response["collection"] = collection;
 
         std::string response_str = response.dump();

@@ -92,24 +92,17 @@ separate `MVCCStore` uses a different key layout and is not a fallback or
 bridge. Any production binding must define the manager lifetime and timestamp
 authority used by snapshot-tag reads. This production-composition gap is
 tracked in the [transaction roadmap](ROADMAP.md).
-Even with the manager configured, `HistoryManager::getAtTimestamp()` can
-return `nullopt` for iterator-creation failure and does not check status after
-seeking. `listVersions()` ignores the log-only `scanPrefix()` outcome and
-silently skips records that fail deserialization. Thus a missing version or
-empty list does not prove that the historical read completed successfully;
-the checked error contract is tracked in the
-[storage roadmap](../storage/ROADMAP.md).
+With the manager configured, `getAtTimestamp()`, `listVersions()`, and the
+manager's time-travel reads use checked results. Successful absence remains
+distinct from iterator, I/O, corruption, and incomplete-list errors.
 
 Conflict diagnostics are also optional and borrowed: `conflict_mgr_` defaults
 to null, and repository source uses `setConflictManager()` only in tests.
 When present, a failed commit writes individual `ConflictRecord`s and then a
-separate `ConflictSet`. `ConflictManager::storeConflict()` and
-`storeConflictSet()` ignore the boolean result from `RocksDBWrapper::put()`
-and return the generated ID regardless; `Transaction::commit()` treats a
-non-empty set ID as proof that diagnostics were recorded. A persistence
-failure can therefore produce a conflict status that overstates the durable
-diagnostic outcome. Production binding, checked persistence, and partial-set
-semantics are tracked in the [transaction roadmap](ROADMAP.md).
+separate `ConflictSet`. Both store methods return errors instead of generated
+IDs on persistence failure, and `Transaction::commit()` publishes a set ID only
+when the set write succeeds. Production binding and partial-set availability
+remain tracked in the [transaction roadmap](ROADMAP.md).
 
 Named and unnamed savepoint methods operate on one ordered RocksDB stack.
 Rollback restores the transaction write set and per-key conflict bookkeeping
@@ -420,9 +413,9 @@ and outbox failures and attach a finalization outcome distinguishing confirmed
 rollback from uncertain cleanup. This aborts the whole transaction session,
 not only the current operation; callers must not continue and commit earlier
 staged work after such an error. The required failure-injection and reopen
-coverage is tracked in [ROADMAP.md](ROADMAP.md). `readEntityJson` still uses
-the optional-returning transactional `get`, conflating absence and read
-failure. See [`transaction_manager.cpp`](transaction_manager.cpp) and the
+coverage is tracked in [ROADMAP.md](ROADMAP.md). `readEntityJson` returns a
+checked optional and preserves closed/backend read failures. See
+[`transaction_manager.cpp`](transaction_manager.cpp) and the
 [storage architecture](../storage/ARCHITECTURE.md).
 
 ### Critical Integration: Transaction ↔ Sharding (2PC Circular)

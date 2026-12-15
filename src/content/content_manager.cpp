@@ -38,6 +38,16 @@ namespace content {
 using namespace std::chrono;
 
 namespace {
+
+std::optional<std::vector<uint8_t>> checkedContentRead(
+    RocksDBWrapper& storage, std::string_view key) {
+    auto read = storage.get(key);
+    if (!read) {
+        throw std::runtime_error(
+            "ContentManager storage read failed: " + read.error().message());
+    }
+    return std::move(read.value());
+}
 constexpr std::string_view kFulltextChunkTable = "chunk";
 constexpr std::string_view kFulltextChunkTextColumn = "text";
 } // namespace
@@ -375,10 +385,16 @@ static std::vector<std::string> buildChunkWhitelist(
     // Load optional filter schema from config
     // Key: config:content_filter_schema, example: { "field_map": { "dataset": "user_metadata.dataset", "region": "user_metadata.region" } }
     std::unordered_map<std::string, std::string> fieldMap;
-    try {
-        auto v = storage.get("config:content_filter_schema");
-        if (v) {
-            std::string s(v->begin(), v->end());
+    auto schema_result = storage.get("config:content_filter_schema");
+    if (!schema_result) {
+        throw std::runtime_error(
+            "content filter schema read failed: " +
+            schema_result.error().message());
+    }
+    if (schema_result.value()) {
+        try {
+            const auto& bytes = *schema_result.value();
+            std::string s(bytes.begin(), bytes.end());
             json sc = json::parse(s);
             if (sc.contains("field_map") && sc["field_map"].is_object()) {
                 for (auto it = sc["field_map"].begin(); it != sc["field_map"].end(); ++it) {
@@ -387,11 +403,9 @@ static std::vector<std::string> buildChunkWhitelist(
                     }
                 }
             }
+        } catch (const json::exception&) {
+            // Ignore malformed schema config.
         }
-    } catch (const json::exception&) {
-        // Ignore malformed schema config.
-    } catch (...) {
-        // Ignore malformed schema config.
     }
 
     auto jsonPathEq = [](const json& j, const std::string& path, const json& expected) -> bool {
@@ -410,7 +424,7 @@ static std::vector<std::string> buildChunkWhitelist(
 
     std::vector<std::string> whitelist;
     // Scan all content metas
-    storage.scanPrefix("content:", [&](std::string_view /*key*/, std::string_view val){
+    const auto scan = storage.scanPrefix("content:", [&](std::string_view /*key*/, std::string_view val){
         // Ignore non-meta keys like content:chunks lists by checking JSON
         try {
             std::string s(val);
@@ -553,10 +567,16 @@ static std::vector<std::string> buildChunkWhitelist(
             // This content matches → add all its chunks to whitelist
             std::string id = m.id;
             std::string lkey = std::string("content_chunks:") + id;
-            auto lv = storage.get(lkey);
-            if (lv) {
+            auto lv_result = storage.get(lkey);
+            if (!lv_result) {
+                throw std::runtime_error(
+                    "content chunk-id list read failed: " +
+                    lv_result.error().message());
+            }
+            if (lv_result.value()) {
                 try {
-                    std::string ls(lv->begin(), lv->end());
+                    const auto& bytes = *lv_result.value();
+                    std::string ls(bytes.begin(), bytes.end());
                     json lj = json::parse(ls);
                     if (lj.contains("ids") && lj["ids"].is_array()) {
                         for (const auto& cid : lj["ids"]) {
@@ -573,11 +593,12 @@ static std::vector<std::string> buildChunkWhitelist(
             }
         } catch (const json::exception&) {
             // ignore parsing errors
-        } catch (...) {
-            // ignore parsing errors
         }
         return true;
     });
+    if (!scan) {
+        return {};
+    }
     return whitelist;
 }
 
@@ -854,7 +875,7 @@ std::string ContentManager::computeSHA256(const std::string& blob) {
 std::optional<std::string> ContentManager::checkDuplicateByHash(const std::string& hash) {
     // Simple secondary lookup: store mapping hash -> content_id list (first only)
     std::string key = std::string("content_hash:") + hash;
-    auto v = storage_->get(key);
+    auto v = checkedContentRead(*storage_, key);
     if (!v) {
       return std::nullopt;
     }
@@ -958,7 +979,8 @@ Status ContentManager::importContent(const json& spec, const std::optional<std::
             int zstd_level = 19;
             std::vector<std::string> skip_mimes = {"image/", "video/", "application/zip", "application/gzip"};
             try {
-                if (auto cfgv = storage_->get("config:content")) {
+                if (auto cfgv = checkedContentRead(
+                        *storage_, "config:content")) {
                     std::string s(cfgv->begin(), cfgv->end());
                     json cj = json::parse(s);
                     compress = cj.value("compress_blobs", false);
@@ -1067,7 +1089,8 @@ Status ContentManager::importContent(const json& spec, const std::optional<std::
             bool encrypt_blob = false;
             std::string encryption_key_id = {};
             try {
-                if (auto encv = storage_->get("config:content_encryption_schema")) {
+                if (auto encv = checkedContentRead(
+                        *storage_, "config:content_encryption_schema")) {
                     std::string es(encv->begin(), encv->end());
                     json ej = json::parse(es);
                     // Example schema: {"enabled":true, "key_id":"content_blob", "context":"user"}
@@ -1119,7 +1142,8 @@ Status ContentManager::importContent(const json& spec, const std::optional<std::
         bool auto_fulltext_index = false;
         SecondaryIndexManager::FulltextConfig fulltext_config;
         try {
-            if (auto cfgv = storage_->get("config:content")) {
+            if (auto cfgv = checkedContentRead(
+                    *storage_, "config:content")) {
                 std::string s(cfgv->begin(), cfgv->end());
                 json cj = json::parse(s);
                 auto_fulltext_index = cj.value("auto_fulltext_index", false);
@@ -1265,7 +1289,8 @@ Status ContentManager::importContent(const json& spec, const std::optional<std::
             bool meta_encrypt_enabled = false;
             std::vector<std::string> meta_fields = {};
 
-            if (auto mev = storage_->get("config:vector_metadata_encryption")) {
+            if (auto mev = checkedContentRead(
+                    *storage_, "config:vector_metadata_encryption")) {
                 std::string ms(mev->begin(), mev->end());
                 auto mcfg = json::parse(ms);
                 meta_encrypt_enabled = mcfg.value("enabled", false);
@@ -1366,7 +1391,7 @@ Status ContentManager::importContent(const json& spec, const std::optional<std::
             json hj = json{{"ids", json::array({meta.id})}};
             std::string hstr = hj.dump();
             // Only store if no entry exists yet (first writer wins).
-            if (!storage_->get(hkey)) {
+            if (!checkedContentRead(*storage_, hkey)) {
                 storage_->put(hkey, std::vector<uint8_t>(hstr.begin(), hstr.end()));
             }
         }
@@ -1413,7 +1438,7 @@ Status ContentManager::importContent(const json& spec, const std::optional<std::
 std::optional<ContentMeta> ContentManager::getContentMeta(const std::string& content_id, const std::string& user_context) {
     std::string id = normalizeId(content_id, "content:");
     std::string key = std::string("content:") + id;
-    auto v = storage_->get(key);
+    auto v = checkedContentRead(*storage_, key);
     if (!v) {
       return std::nullopt;
     }
@@ -1425,7 +1450,8 @@ std::optional<ContentMeta> ContentManager::getContentMeta(const std::string& con
             bool meta_encrypt_enabled = false;
             std::vector<std::string> meta_fields;
             try {
-                if (auto mev = storage_->get("config:vector_metadata_encryption")) {
+                if (auto mev = checkedContentRead(
+                        *storage_, "config:vector_metadata_encryption")) {
                     std::string cfgs(mev->begin(), mev->end());
                     auto mcfg = json::parse(cfgs);
                     meta_encrypt_enabled = mcfg.value("enabled", false);
@@ -1483,7 +1509,7 @@ std::optional<ContentMeta> ContentManager::getContentMeta(const std::string& con
 std::optional<std::string> ContentManager::getContentBlob(const std::string& content_id, const std::string& user_context) {
     std::string id = normalizeId(content_id, "content:");
     std::string key = std::string("content_blob:") + id;
-    auto v = storage_->get(key);
+    auto v = checkedContentRead(*storage_, key);
     if (!v) {
       return std::nullopt;
     }
@@ -1581,7 +1607,7 @@ std::vector<ChunkMeta> ContentManager::getContentChunks(const std::string& conte
     std::vector<ChunkMeta> out;
     std::string id = normalizeId(content_id, "content:");
     std::string lkey = std::string("content_chunks:") + id;
-    auto lv = storage_->get(lkey);
+    auto lv = checkedContentRead(*storage_, lkey);
     if (!lv) {
       return out;
     }
@@ -1598,7 +1624,8 @@ std::vector<ChunkMeta> ContentManager::getContentChunks(const std::string& conte
         return out;
     }
     for (const auto& cid : ids) {
-        auto v = storage_->get(std::string("chunk:") + cid);
+        auto v = checkedContentRead(
+            *storage_, std::string("chunk:") + cid);
         if (!v) {
           continue;
         }
@@ -1624,7 +1651,8 @@ std::vector<ChunkMeta> ContentManager::getContentChunks(const std::string& conte
  */
 std::optional<ChunkMeta> ContentManager::getChunk(const std::string& chunk_id) {
     std::string id = normalizeId(chunk_id, "chunk:");
-    auto v = storage_->get(std::string("chunk:") + id);
+    auto v = checkedContentRead(
+        *storage_, std::string("chunk:") + id);
     if (!v) {
       return std::nullopt;
     }
@@ -2217,7 +2245,7 @@ std::optional<std::string> ContentManager::resolvePath(const std::string& virtua
     }
     
     // Scan all content items for matching virtual_path
-    storage_->scanPrefix("content:", [&](std::string_view key, std::string_view value) {
+    const auto scan = storage_->scanPrefix("content:", [&](std::string_view key, std::string_view value) {
         try {
             json j = json::parse(value);
             if (j.contains("virtual_path") && j["virtual_path"].get<std::string>() == normalized) {
@@ -2234,6 +2262,9 @@ std::optional<std::string> ContentManager::resolvePath(const std::string& virtua
         return true; // Continue scanning
     });
     
+    if (!scan) {
+        return std::nullopt;
+    }
     return result;
 }
 
@@ -2261,7 +2292,7 @@ std::vector<ContentMeta> ContentManager::listDirectory(const std::string& virtua
     
     if (dir_id.has_value()) {
         // List children by parent_id
-        storage_->scanPrefix("content:", [&](std::string_view /*key*/, std::string_view value) {
+        const auto child_scan = storage_->scanPrefix("content:", [&](std::string_view /*key*/, std::string_view value) {
             try {
                 json j = json::parse(value);
                 if (j.contains("parent_id") && j["parent_id"].get<std::string>() == *dir_id) {
@@ -2272,6 +2303,9 @@ std::vector<ContentMeta> ContentManager::listDirectory(const std::string& virtua
             }
             return true;
         });
+        if (!child_scan) {
+            return {};
+        }
     } else {
         // If directory doesn't exist, list items directly under this path
         std::string prefix = dir_path;
@@ -2279,7 +2313,7 @@ std::vector<ContentMeta> ContentManager::listDirectory(const std::string& virtua
           prefix += "/";
         }
         
-        storage_->scanPrefix("content:", [&](std::string_view /*key*/, std::string_view value) {
+        const auto root_scan = storage_->scanPrefix("content:", [&](std::string_view /*key*/, std::string_view value) {
             try {
                 json j = json::parse(value);
                 if (j.contains("virtual_path")) {
@@ -2298,6 +2332,9 @@ std::vector<ContentMeta> ContentManager::listDirectory(const std::string& virtua
             }
             return true;
         });
+        if (!root_scan) {
+            return {};
+        }
     }
     
     return results;
@@ -2400,7 +2437,7 @@ Status ContentManager::registerPath(const std::string& content_id, const std::st
     
     // Load content metadata
     std::string key = "content:" + content_id;
-    auto val = storage_->get(key);
+    auto val = checkedContentRead(*storage_, key);
     if (!val.has_value()) {
         return Status::Error("Content not found: " + content_id);
     }
@@ -3279,7 +3316,8 @@ ContentManager::IngestResult ContentManager::ingestStream(
     bool auto_fulltext_index = false;
     SecondaryIndexManager::FulltextConfig fulltext_config;
     try {
-        if (auto cfgv = storage_->get("config:content")) {
+        if (auto cfgv = checkedContentRead(
+                *storage_, "config:content")) {
             std::string s(cfgv->begin(), cfgv->end());
             json cj = json::parse(s);
             auto_fulltext_index = cj.value("auto_fulltext_index", false);
@@ -3467,7 +3505,7 @@ ContentManager::IngestResult ContentManager::ingestStream(
         std::string hkey = std::string("content_hash:") + meta.hash_sha256;
         json hj = json{{"ids", json::array({meta.id})}};
         std::string hstr = hj.dump();
-        if (!storage_->get(hkey)) {
+        if (!checkedContentRead(*storage_, hkey)) {
             storage_->put(hkey, std::vector<uint8_t>(hstr.begin(), hstr.end()));
         }
     }
@@ -3501,8 +3539,14 @@ ContentManager::Stats ContentManager::getStats() {
     s.total_storage_bytes = static_cast<int64_t>(storage_->getApproximateSize());
 
     // naive count via scan
-    storage_->scanPrefix("content:", [&](std::string_view, std::string_view){ s.total_content_items++; return true; });
-    storage_->scanPrefix("chunk:", [&](std::string_view, std::string_view){ s.total_chunks++; return true; });
+    const auto content_scan = storage_->scanPrefix("content:", [&](std::string_view, std::string_view){ s.total_content_items++; return true; });
+    if (!content_scan) {
+        return {};
+    }
+    const auto chunk_scan = storage_->scanPrefix("chunk:", [&](std::string_view, std::string_view){ s.total_chunks++; return true; });
+    if (!chunk_scan) {
+        return {};
+    }
     // embeddings equal vector_index count if initialized
     if (vector_index_) {
       s.total_embeddings = static_cast<int>(vector_index_->getVectorCount());

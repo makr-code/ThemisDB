@@ -384,10 +384,13 @@ uint64_t SchemaVersionManager::readCurrentVersion(std::string_view table_name) c
     try {
         std::string key = currentVersionKey(table_name);
         auto result = db_.get(key);
-        if (!result.has_value() || result->empty()) {
+        if (!result) {
+            throw std::runtime_error(result.error().message());
+        }
+        if (!result.value() || result.value()->empty()) {
             return 0;
         }
-        std::string raw(result->begin(), result->end());
+        std::string raw(result.value()->begin(), result.value()->end());
         return static_cast<uint64_t>(std::stoull(raw));
     } catch (...) {
         return 0;
@@ -436,11 +439,14 @@ std::optional<SchemaChange> SchemaVersionManager::loadChange(
     try {
         std::string key = versionKey(table_name, version);
         auto result = db_.get(key);
-        if (!result.has_value() || result->empty()) {
+        if (!result) {
+            throw std::runtime_error(result.error().message());
+        }
+        if (!result.value() || result.value()->empty()) {
             return std::nullopt;
         }
 
-        std::string raw(result->begin(), result->end());
+        std::string raw(result.value()->begin(), result.value()->end());
         json j = json::parse(raw);
         return SchemaChange::fromJSON(j);
 

@@ -72,9 +72,10 @@ TEST_F(WriteAmplificationConfigTest, OpenWithOptimizedDefaults) {
     
     // Verify basic operations work
     EXPECT_TRUE(wrapper.put("test_key", "test_value"));
-    std::string value = {};
-    EXPECT_TRUE(wrapper.get("test_key", value));
-    EXPECT_EQ(value, "test_value");
+    auto read = wrapper.getString("test_key");
+    ASSERT_TRUE(read);
+    ASSERT_TRUE(read.value());
+    EXPECT_EQ(*read.value(), "test_value");
 }
 
 // Test 4: Verify configuration can be overridden
@@ -115,9 +116,10 @@ TEST_F(WriteAmplificationConfigTest, BackwardCompatibility) {
         << "RocksDB should maintain backward compatibility with old configs";
     
     EXPECT_TRUE(wrapper.put("legacy_key", "legacy_value"));
-    std::string value = {};
-    EXPECT_TRUE(wrapper.get("legacy_key", value));
-    EXPECT_EQ(value, "legacy_value");
+    auto read = wrapper.getString("legacy_key");
+    ASSERT_TRUE(read);
+    ASSERT_TRUE(read.value());
+    EXPECT_EQ(*read.value(), "legacy_value");
 }
 
 // Test 6: Verify async I/O functionality
@@ -137,7 +139,9 @@ TEST_F(WriteAmplificationConfigTest, AsyncIOFunctionality) {
     }
     
     // Test async scan
-    auto results = wrapper.scanWithAsyncIO("async_key_", 50);
+    auto scan = wrapper.scanWithAsyncIO("async_key_", 50);
+    ASSERT_TRUE(scan);
+    const auto& results = scan.value();
     // Note: scanWithAsyncIO may return 0-50 results depending on implementation
     // Just verify it doesn't crash and respects the limit
     EXPECT_LE(results.size(), 50) << "Async scan should respect limit";

@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 #include "index/graph_index.h"
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
@@ -165,8 +166,7 @@ public:
         KeyGenerator warmup_kg(kW7CanonicalSeed + 1);
         for (int i = 0; i < kWarmupIterations; ++i) {
             std::string key = warmup_kg.NextKey(kDefaultRecordCount);
-            std::string val = {};
-            db_->get(key, val);
+            themis::bench::readRequiredForSetup(*db_, key);
         }
     }
 
@@ -185,8 +185,11 @@ BENCHMARK_F(CRUDSignoffFixture, RCS01_PointRead)(benchmark::State& state) {
     KeyGenerator kg(kW7CanonicalSeed);
     for (auto _ : state) {
         const std::string key = kg.NextKey(kDefaultRecordCount);
-        std::string val = {};
-        benchmark::DoNotOptimize(db_->get(key, val));
+        const auto value = themis::bench::readStringRequired(*db_, key, state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
 }
@@ -224,8 +227,12 @@ BENCHMARK_F(CRUDSignoffFixture, RCS05_MixedOLTP)(benchmark::State& state) {
             db_->put(key, "w_" + std::to_string(write_ctr++));
         } else {
             const std::string key = kg.NextKey(kDefaultRecordCount);
-            std::string val = {};
-            benchmark::DoNotOptimize(db_->get(key, val));
+            const auto value =
+                themis::bench::readStringRequired(*db_, key, state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
         }
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
@@ -262,8 +269,8 @@ public:
 
         KeyGenerator wkg(kW7CanonicalSeed + 10);
         for (int i = 0; i < kWarmupIterations; ++i) {
-            std::string val = {};
-            db_->get(wkg.NextKey(kDefaultRecordCount), val);
+            themis::bench::readRequiredForSetup(
+                *db_, wkg.NextKey(kDefaultRecordCount));
         }
     }
 

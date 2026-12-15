@@ -278,7 +278,7 @@ MVCCStore::VersionWriteOutcome MVCCStore::putVersionInTxn(
     if (!txn.getForUpdate(slot_key)) {
         throw std::runtime_error("MVCC v2 could not lock the logical key/timestamp slot");
     }
-    const auto existing_slot = txn.getChecked(slot_key);
+    const auto existing_slot = txn.get(slot_key);
     if (!existing_slot) {
         throw std::runtime_error(
             "MVCC v2 failed to read the locked slot: " +
@@ -292,7 +292,7 @@ MVCCStore::VersionWriteOutcome MVCCStore::putVersionInTxn(
         if (!txn.getForUpdate(identity_key)) {
             throw std::runtime_error("MVCC v2 could not lock the stable identity");
         }
-        const auto stored_timestamp = txn.getChecked(identity_key);
+        const auto stored_timestamp = txn.get(identity_key);
         if (!stored_timestamp) {
             throw std::runtime_error(
                 "MVCC v2 failed to read the stable identity: " +
@@ -302,7 +302,7 @@ MVCCStore::VersionWriteOutcome MVCCStore::putVersionInTxn(
             bytesView(*stored_timestamp.value()) != encoded_timestamp) {
             throw std::runtime_error("MVCC v2 identity slot has no matching timestamp index");
         }
-        const auto existing_version = txn.getChecked(version_key);
+        const auto existing_version = txn.get(version_key);
         if (!existing_version) {
             throw std::runtime_error(
                 "MVCC v2 failed to read the existing version: " +
@@ -320,7 +320,7 @@ MVCCStore::VersionWriteOutcome MVCCStore::putVersionInTxn(
     if (!txn.getForUpdate(identity_key)) {
         throw std::runtime_error("MVCC v2 could not lock the stable identity");
     }
-    const auto stored_timestamp = txn.getChecked(identity_key);
+    const auto stored_timestamp = txn.get(identity_key);
     if (!stored_timestamp) {
         throw std::runtime_error(
             "MVCC v2 failed to read the stable identity: " +
@@ -335,7 +335,7 @@ MVCCStore::VersionWriteOutcome MVCCStore::putVersionInTxn(
 
     // An unindexed version row indicates corruption or an incomplete external
     // write. Never adopt it as a valid retry.
-    const auto orphan_version = txn.getChecked(version_key);
+    const auto orphan_version = txn.get(version_key);
     if (!orphan_version) {
         throw std::runtime_error(
             "MVCC v2 failed to check for an existing version: " +
@@ -369,7 +369,7 @@ std::optional<std::vector<uint8_t>> MVCCStore::getVersionInTxn(
     if (!txn.isActive()) {
         throw std::runtime_error("MVCC v2 read requires an active transaction");
     }
-    const auto slot = txn.getChecked(identitySlotKey(key, timestamp));
+    const auto slot = txn.get(identitySlotKey(key, timestamp));
     if (!slot) {
         throw std::runtime_error(
             "MVCC v2 failed to read the identity slot: " +
@@ -378,7 +378,7 @@ std::optional<std::vector<uint8_t>> MVCCStore::getVersionInTxn(
     if (!slot.value() || bytesView(*slot.value()) != encodeIdentity(identity)) {
         return std::nullopt;
     }
-    const auto stored_timestamp = txn.getChecked(identityOwnerKey(key, identity));
+    const auto stored_timestamp = txn.get(identityOwnerKey(key, identity));
     if (!stored_timestamp) {
         throw std::runtime_error(
             "MVCC v2 failed to read the stable identity index: " +
@@ -388,7 +388,7 @@ std::optional<std::vector<uint8_t>> MVCCStore::getVersionInTxn(
         bytesView(*stored_timestamp.value()) != timestamp.encodeToString()) {
         throw std::runtime_error("MVCC v2 identity slot has no matching timestamp index");
     }
-    const auto version = txn.getChecked(
+    const auto version = txn.get(
         identityVersionKey(key, timestamp, identity));
     if (!version) {
         throw std::runtime_error(
@@ -411,11 +411,16 @@ std::optional<std::vector<uint8_t>> MVCCStore::getVersionInTxn(
  * @return Return value.
  * @details The shared committed version chain is authoritative across stores.
  */
-std::optional<std::vector<uint8_t>> MVCCStore::getLatest(std::string_view key) {
+Result<std::optional<std::vector<uint8_t>>> MVCCStore::getLatest(
+    std::string_view key) {
     // A per-store write cache cannot observe commits by other transactions or stores.
-    auto latest = getAtTimestamp(key, HLCTimestamp(UINT64_MAX));
+    auto latest_result = getAtTimestamp(key, HLCTimestamp(UINT64_MAX));
+    if (!latest_result) {
+        return tl::unexpected(latest_result.error());
+    }
+    auto latest = std::move(latest_result.value());
     if (latest && latest->empty()) {
-        return std::nullopt;
+        return std::optional<std::vector<uint8_t>>{};
     }
     return latest;
 }
@@ -427,63 +432,19 @@ std::optional<std::vector<uint8_t>> MVCCStore::getLatest(std::string_view key) {
  * @return Return value.
  * @details Calls: encodeVersionPrefix(), std::string(), data(), size(), push_back(), encodeVersionedKey(), HLCTimestamp(), newSafeIterator().
  */
-std::optional<std::vector<uint8_t>> MVCCStore::getAtTimestamp(
+Result<std::optional<std::vector<uint8_t>>> MVCCStore::getAtTimestamp(
     std::string_view key,
     HLCTimestamp ts
 ) {
-    std::string prefix = encodeVersionPrefix(key);
-
-    // Build the exclusive seek target that is strictly greater than every
-    // versioned key for `key` with timestamp <= ts.
-    //
-    // For ts < UINT64_MAX:
-    //   seek_key = encodeVersionedKey(key, ts + 1)   [first key AFTER ts]
-    //
-    // For ts == UINT64_MAX:
-    //   seek_key = base_key + '\x01'   [which sorts after all base_key + '\x00' + ... entries]
-    //
-    // We then step backward one entry; if it still has `prefix`, that is
-    // the most-recent version committed at or before ts.
-    std::string seek_key = {};
-    if (ts.value == UINT64_MAX) {
-        // Append '\x01' (> '\x00') to step past all versions of this base key.
-        seek_key = std::string(key.data(),key.size());
-        seek_key.push_back('\x01');
-    } else {
-        seek_key = encodeVersionedKey(key, HLCTimestamp(ts.value + 1));
+    auto version_result = getVersionAtTimestamp(key, ts);
+    if (!version_result) {
+        return tl::unexpected(version_result.error());
     }
-
-    auto iter_result = db_->newSafeIterator();
-    if (!iter_result.has_value()) {
-        return std::nullopt;
+    if (!version_result.value()) {
+        return std::optional<std::vector<uint8_t>>{};
     }
-    auto& it = iter_result.value();
-    if (!it) {
-        return std::nullopt;
-    }
-
-    it.Seek(seek_key);
-
-    // Step back to find the entry just before seek_key.
-    if (!it.Valid()) {
-        // seek_key is past the end of the DB – step back from the last entry.
-        it.SeekToLast();
-    } else {
-        it.Prev();
-    }
-
-    while (it.Valid()) {
-        const auto found_key = it.key();
-        if (found_key.substr(0, prefix.size()) != prefix) {
-            break;
-        }
-        if (found_key.size() == prefix.size() + 8 && decodeTimestamp(found_key) <= ts) {
-            const auto raw_val = it.value();
-            return std::vector<uint8_t>(raw_val.begin(), raw_val.end());
-        }
-        it.Prev();
-    }
-    return std::nullopt;
+    return std::optional<std::vector<uint8_t>>{
+        std::move(version_result.value()->value)};
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -496,7 +457,7 @@ void MVCCStore::scanVersions(
 ) {
     std::string prefix = encodeVersionPrefix(key);
 
-    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view raw_val) -> bool {
+    auto scan = db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view raw_val) -> bool {
         if (vkey.size() != prefix.size() + 8) return true;
         VersionEntry entry;
         entry.timestamp = decodeTimestamp(vkey);
@@ -544,7 +505,7 @@ uint64_t MVCCStore::gcVersionsBefore(
     // order thanks to the big-endian encoding).
     std::vector<std::string> all_keys;
     std::vector<HLCTimestamp> all_ts;
-    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view) -> bool {
+    auto scan = db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view) -> bool {
         if (vkey.size() != prefix.size() + 8) return true;
         all_keys.emplace_back(vkey);
         all_ts.push_back(decodeTimestamp(vkey));
@@ -627,7 +588,7 @@ uint64_t MVCCStore::deleteVersionsGuarded(std::string_view key,
     }
     std::vector<HLCTimestamp> chain;
     const auto prefix = encodeVersionPrefix(key);
-    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view) -> bool {
+    auto scan = db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view) -> bool {
         if (vkey.size() != prefix.size() + 8) return true;
         chain.push_back(decodeTimestamp(vkey));
         return true;
@@ -728,7 +689,7 @@ Result<void> MVCCStore::scanBaseKeysWithPrefix(
     std::function<bool(std::string_view base_key)> callback
 ) {
     std::vector<std::string> base_keys;
-    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view) -> bool {
+    auto scan = db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view) -> bool {
         if (!isIdentityMvccNamespaceKey(vkey) &&
             vkey.size() >= prefix.size() + 9 &&
             static_cast<unsigned char>(vkey[vkey.size() - 9]) == '\x00') {
@@ -1055,7 +1016,7 @@ Result<std::optional<MVCCStore::VersionEntry>> MVCCStore::getVersionAtTimestamp(
 ) {
     std::optional<VersionEntry> visible;
     const auto prefix = encodeVersionPrefix(key);
-    auto scan = db_->scanPrefixChecked(prefix, [&](std::string_view vkey, std::string_view raw_val) -> bool {
+    auto scan = db_->scanPrefix(prefix, [&](std::string_view vkey, std::string_view raw_val) -> bool {
         if (vkey.size() != prefix.size() + 8) return true;
         const auto timestamp = decodeTimestamp(vkey);
         if (timestamp > ts) {

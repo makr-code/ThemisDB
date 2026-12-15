@@ -282,7 +282,7 @@ TEST(LegalDomainTests, SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrit
     ASSERT_TRUE(adapter.writeVectors(es.chunks, {"tenant-a", "collection-a"}));
     const auto key = KeySchema::makeVectorKey(
         "ingestion_chunks", es.chunks.front().chunk_id);
-    const auto first_stored = db->getWithStatus(key);
+    const auto first_stored = db->get(key);
     ASSERT_TRUE(first_stored);
     ASSERT_TRUE(first_stored.value());
     const auto first_entity = themis::BaseEntity::deserialize(
@@ -291,7 +291,7 @@ TEST(LegalDomainTests, SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrit
     ASSERT_TRUE(first_owner);
     const auto source_key = KeySchema::makeRelationalKey(
         "ingestion_sources", es.chunks.front().chunk_id);
-    const auto original_source_bytes = db->getWithStatus(source_key);
+    const auto original_source_bytes = db->get(source_key);
     ASSERT_TRUE(original_source_bytes);
     ASSERT_TRUE(original_source_bytes.value());
 
@@ -305,7 +305,7 @@ TEST(LegalDomainTests, SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrit
     EXPECT_NE(rejected.error().message().find("ownership guard"),
               std::string::npos);
 
-    const auto retained_vector_bytes = db->getWithStatus(key);
+    const auto retained_vector_bytes = db->get(key);
     ASSERT_TRUE(retained_vector_bytes);
     ASSERT_TRUE(retained_vector_bytes.value());
     const auto retained_vector = themis::BaseEntity::deserialize(
@@ -313,7 +313,7 @@ TEST(LegalDomainTests, SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrit
     EXPECT_EQ(retained_vector.extractVector("embedding"),
               es.chunks.front().embedding);
     EXPECT_EQ(retained_vector.getFieldAsString("vector_ownership"), first_owner);
-    const auto retained_source_bytes = db->getWithStatus(source_key);
+    const auto retained_source_bytes = db->get(source_key);
     ASSERT_TRUE(retained_source_bytes);
     ASSERT_TRUE(retained_source_bytes.value());
     EXPECT_EQ(*retained_source_bytes.value(), *original_source_bytes.value());
@@ -330,7 +330,7 @@ TEST(LegalDomainTests, SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrit
     same_owner_record.text_snippet = "same owner update";
     ASSERT_TRUE(adapter.writeVectors(
         {same_owner_record}, {"tenant-a", "collection-a"}));
-    const auto updated_vector_bytes = db->getWithStatus(key);
+    const auto updated_vector_bytes = db->get(key);
     ASSERT_TRUE(updated_vector_bytes);
     ASSERT_TRUE(updated_vector_bytes.value());
     const auto updated_vector = themis::BaseEntity::deserialize(
@@ -338,7 +338,7 @@ TEST(LegalDomainTests, SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrit
     EXPECT_EQ(updated_vector.extractVector("embedding"),
               same_owner_record.embedding);
     EXPECT_EQ(updated_vector.getFieldAsString("vector_ownership"), first_owner);
-    const auto updated_source_bytes = db->getWithStatus(source_key);
+    const auto updated_source_bytes = db->get(source_key);
     ASSERT_TRUE(updated_source_bytes);
     ASSERT_TRUE(updated_source_bytes.value());
     const auto updated_source = themis::BaseEntity::deserialize(
@@ -354,7 +354,7 @@ TEST(LegalDomainTests, SamePrimaryKeyRejectsDifferentOwnerWithoutPartialOverwrit
     fresh_owner_record.source_file_id = "collection-b-source";
     ASSERT_TRUE(adapter.writeVectors(
         {fresh_owner_record}, {"tenant-a", "collection-b"}));
-    const auto fresh_vector = db->getWithStatus(KeySchema::makeVectorKey(
+    const auto fresh_vector = db->get(KeySchema::makeVectorKey(
         "ingestion_chunks", fresh_owner_record.chunk_id));
     ASSERT_TRUE(fresh_vector);
     ASSERT_TRUE(fresh_vector.value());
@@ -395,7 +395,7 @@ TEST(LegalDomainTests, OwnedVectorManagerRejectsLegacyAdoptionAndOwnershipDowngr
     });
     ASSERT_TRUE(manager->addEntity(legacy).ok);
     const auto legacy_key = KeySchema::makeVectorKey(object_name, pk);
-    const auto legacy_before = db->getWithStatus(legacy_key);
+    const auto legacy_before = db->get(legacy_key);
     ASSERT_TRUE(legacy_before);
     ASSERT_TRUE(legacy_before.value());
 
@@ -409,7 +409,7 @@ TEST(LegalDomainTests, OwnedVectorManagerRejectsLegacyAdoptionAndOwnershipDowngr
     const auto adoption_status = manager->addEntity(adoption);
     EXPECT_FALSE(adoption_status.ok);
     EXPECT_NE(adoption_status.message.find("ownership guard"), std::string::npos);
-    const auto legacy_after = db->getWithStatus(legacy_key);
+    const auto legacy_after = db->get(legacy_key);
     ASSERT_TRUE(legacy_after);
     EXPECT_EQ(legacy_after.value(), legacy_before.value());
 
@@ -423,7 +423,7 @@ TEST(LegalDomainTests, OwnedVectorManagerRejectsLegacyAdoptionAndOwnershipDowngr
     });
     ASSERT_TRUE(manager->addEntity(owned).ok);
     const auto owned_key = KeySchema::makeVectorKey(object_name, owned_pk);
-    const auto owned_before = db->getWithStatus(owned_key);
+    const auto owned_before = db->get(owned_key);
     ASSERT_TRUE(owned_before);
     ASSERT_TRUE(owned_before.value());
 
@@ -435,7 +435,7 @@ TEST(LegalDomainTests, OwnedVectorManagerRejectsLegacyAdoptionAndOwnershipDowngr
     EXPECT_FALSE(add_status.ok);
     const auto update_status = manager->updateEntity(unowned_add);
     EXPECT_FALSE(update_status.ok);
-    const auto owned_after = db->getWithStatus(owned_key);
+    const auto owned_after = db->get(owned_key);
     ASSERT_TRUE(owned_after);
     EXPECT_EQ(owned_after.value(), owned_before.value());
 
@@ -455,7 +455,7 @@ TEST(LegalDomainTests, OwnedVectorManagerRejectsLegacyAdoptionAndOwnershipDowngr
     EXPECT_FALSE(downgrade_batch_status.ok);
     EXPECT_NE(downgrade_batch_status.message.find("ownership guard"),
               std::string::npos);
-    const auto after_batch_rejections = db->getWithStatus(owned_key);
+    const auto after_batch_rejections = db->get(owned_key);
     ASSERT_TRUE(after_batch_rejections);
     EXPECT_EQ(after_batch_rejections.value(), owned_before.value());
     EXPECT_EQ(manager->getVectorByPk(owned_pk),
@@ -469,7 +469,7 @@ TEST(LegalDomainTests, OwnedVectorManagerRejectsLegacyAdoptionAndOwnershipDowngr
         });
     const auto corrupt_key = KeySchema::makeVectorKey(object_name, corrupt_pk);
     ASSERT_TRUE(db->put(corrupt_key, corrupt_entity.serialize()));
-    const auto corrupt_before = db->getWithStatus(corrupt_key);
+    const auto corrupt_before = db->get(corrupt_key);
     ASSERT_TRUE(corrupt_before);
     ASSERT_TRUE(corrupt_before.value());
     const auto corrupt_update = themis::BaseEntity::fromFields(
@@ -479,7 +479,7 @@ TEST(LegalDomainTests, OwnedVectorManagerRejectsLegacyAdoptionAndOwnershipDowngr
     const auto corrupt_status = manager->addEntity(corrupt_update);
     EXPECT_FALSE(corrupt_status.ok);
     EXPECT_NE(corrupt_status.message.find("ownership guard"), std::string::npos);
-    const auto corrupt_after = db->getWithStatus(corrupt_key);
+    const auto corrupt_after = db->get(corrupt_key);
     ASSERT_TRUE(corrupt_after);
     EXPECT_EQ(corrupt_after.value(), corrupt_before.value());
 

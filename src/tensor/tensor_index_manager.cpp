@@ -373,7 +373,7 @@ bool TensorIndexManager::dropIndex(const std::string& tenant_id,
  * @brief Drop Tenant Indexes.
  * @param[in] tenant_id Identifier of the tenant.
  * @details Calls: lock(), begin(), end(), substr(), size(), erase(),
- *          scanPrefixChecked(), createWriteBatch(), emplace_back().
+ *          scanPrefix(), createWriteBatch(), emplace_back().
  */
 void TensorIndexManager::dropTenantIndexes(const std::string& tenant_id) {
     (void)tryDropTenantIndexes(tenant_id);
@@ -413,7 +413,7 @@ bool TensorIndexManager::tryDropTenantIndexes(const std::string& tenant_id) {
         const std::string idx_prefix = "__ttidx__:" + tenant_id + ":";
 
         for (const auto& pfx : {prefix, idx_prefix}) {
-            const auto scan = db_->scanPrefixChecked(
+            const auto scan = db_->scanPrefix(
                 pfx, [&](std::string_view key, std::string_view) -> bool {
                     to_del.emplace_back(key);
                     return true;

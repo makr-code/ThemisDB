@@ -178,7 +178,7 @@ TEST_F(SpatialCorrectnessTest, ColdMutationsRejectInvalidIndexWithoutWritesThenR
 
     auto snapshot = [&] {
         std::vector<std::pair<std::string, std::string>> values;
-        const auto status = db_->scanPrefixChecked(std::string("spatial:") + kTable + ":",
+        const auto status = db_->scanPrefix(std::string("spatial:") + kTable + ":",
             [&](std::string_view key, std::string_view value) {
                 values.emplace_back(key, value);
                 return true;

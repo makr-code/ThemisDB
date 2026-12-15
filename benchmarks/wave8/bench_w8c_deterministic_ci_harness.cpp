@@ -47,6 +47,7 @@
 #include "storage/base_entity.h"
 #include "storage/rocksdb_wrapper.h"
 #include "../benchmark_cleanup.h"
+#include "../benchmark_read_utils.h"
 
 namespace fs = std::filesystem;
 
@@ -142,8 +143,8 @@ public:
         // Standard warmup
         KeyGenerator wkg(kW8CanonicalSeed + 1);
         for (int i = 0; i < kWarmupIterations; ++i) {
-            std::string val = {};
-            db_->get(wkg.NextKey(kDatasetSize), val);
+            themis::bench::readRequiredForSetup(
+                *db_, wkg.NextKey(kDatasetSize));
         }
     }
 
@@ -321,15 +322,23 @@ BENCHMARK_F(CIHarnessFixture, DCH03_IterationCountStability)(benchmark::State& s
 
         for (int i = 0; i < kShortRun; ++i) {
             const auto t0 = std::chrono::steady_clock::now();
-            std::string val = {};
-            db_->get(kg.NextKey(kDatasetSize), val);
+            const auto value = themis::bench::readStringRequired(
+                *db_, kg.NextKey(kDatasetSize), state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
             short_total += std::chrono::duration<double, std::micro>(
                 std::chrono::steady_clock::now() - t0).count();
         }
         for (int i = 0; i < kLongRun; ++i) {
             const auto t0 = std::chrono::steady_clock::now();
-            std::string val = {};
-            db_->get(kg.NextKey(kDatasetSize), val);
+            const auto value = themis::bench::readStringRequired(
+                *db_, kg.NextKey(kDatasetSize), state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
             long_total += std::chrono::duration<double, std::micro>(
                 std::chrono::steady_clock::now() - t0).count();
         }
@@ -407,8 +416,12 @@ BENCHMARK_F(WarmupEffectFixture, DCH04_WarmupEfficacy)(benchmark::State& state) 
         // Cold phase
         for (int i = 0; i < kSampleOps; ++i) {
             const auto t0 = std::chrono::steady_clock::now();
-            std::string val = {};
-            db_->get(cold_kg.NextKey(kDatasetSize), val);
+            const auto value = themis::bench::readStringRequired(
+                *db_, cold_kg.NextKey(kDatasetSize), state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
             cold_total += std::chrono::duration<double, std::micro>(
                 std::chrono::steady_clock::now() - t0).count();
         }
@@ -417,16 +430,24 @@ BENCHMARK_F(WarmupEffectFixture, DCH04_WarmupEfficacy)(benchmark::State& state) 
         state.PauseTiming();
         KeyGenerator wkg(kW8CanonicalSeed + 1);
         for (int i = 0; i < kWarmupIterations; ++i) {
-            std::string val = {};
-            db_->get(wkg.NextKey(kDatasetSize), val);
+            const auto value = themis::bench::readStringRequired(
+                *db_, wkg.NextKey(kDatasetSize), state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
         }
         state.ResumeTiming();
 
         // Warm phase
         for (int i = 0; i < kSampleOps; ++i) {
             const auto t0 = std::chrono::steady_clock::now();
-            std::string val = {};
-            db_->get(warm_kg.NextKey(kDatasetSize), val);
+            const auto value = themis::bench::readStringRequired(
+                *db_, warm_kg.NextKey(kDatasetSize), state);
+            if (!value) {
+                return;
+            }
+            benchmark::DoNotOptimize(value.value());
             warm_total += std::chrono::duration<double, std::micro>(
                 std::chrono::steady_clock::now() - t0).count();
         }
@@ -550,13 +571,17 @@ BENCHMARK_F(ParallelIsolationFixture, DCH06_ParallelIsolation)(benchmark::State&
     int reads = 0, misses = 0;
     for (auto _ : state) {
         const std::string key = "pi_" + std::to_string(kg.NextKey(1000).back() % 1000);
-        std::string val = {};
-        const bool found = db_->get(key, val);
+        const auto read = db_->getString(key);
+        if (!read) {
+            state.SkipWithError(read.error().message().c_str());
+            return;
+        }
+        const bool found = read.value().has_value();
         ++reads;
         if (!found) {
           ++misses;
         }
-        benchmark::DoNotOptimize(found);
+        benchmark::DoNotOptimize(read.value());
     }
     state.counters["instance_id"]         = static_cast<double>(instance_id_);
     state.counters["isolation_miss_count"] = static_cast<double>(misses);
@@ -616,8 +641,12 @@ BENCHMARK_F(TeardownVerifyFixture, DCH07_TeardownCompleteness)(benchmark::State&
     KeyGenerator kg(kW8CanonicalSeed + 77);
     for (auto _ : state) {
         const std::string key = kg.NextKey(500);
-        std::string val = {};
-        benchmark::DoNotOptimize(db_->get("tv_" + key.substr(key.rfind('_') + 1), val));
+        const auto value = themis::bench::readStringRequired(
+            *db_, "tv_" + key.substr(key.rfind('_') + 1), state);
+        if (!value) {
+            return;
+        }
+        benchmark::DoNotOptimize(value.value());
     }
     state.SetItemsProcessed(static_cast<int64_t>(state.iterations()));
 }
@@ -656,10 +685,12 @@ BENCHMARK_F(CIHarnessFixture, DCH08_FlakeDetection)(benchmark::State& state) {
             std::mt19937_64 rng(kW8CanonicalSeed + 88);
             std::shuffle(keys.begin(), keys.end(), rng);
             for (const auto& key : keys) {
-                if (!db_->get(key, value)) {
-                    state.SkipWithError("W8C: DCH-08 warmup read failed");
+                const auto read =
+                    themis::bench::readStringRequired(*db_, key, state);
+                if (!read) {
                     return;
                 }
+                value = read.value();
             }
             state.ResumeTiming();
             warmed = true;
@@ -667,10 +698,12 @@ BENCHMARK_F(CIHarnessFixture, DCH08_FlakeDetection)(benchmark::State& state) {
 
         for (int i = 0; i < kTotalReads; ++i) {
             const auto key_index = static_cast<std::size_t>(i) % keys.size();
-            if (!db_->get(keys[key_index], value)) {
-                state.SkipWithError("W8C: DCH-08 measured read failed");
-                break;
+            const auto read = themis::bench::readStringRequired(
+                *db_, keys[key_index], state);
+            if (!read) {
+                return;
             }
+            value = read.value();
         }
         if (state.skipped()) {
             return;

@@ -313,12 +313,17 @@ void WireProtocolWebSocketSession::processTextMessage(const std::string& text) {
                 return;
             }
             auto result = server_->storage_->get(key);
+            if (!result) {
+                send(makeError(req_id, "get_response",
+                               result.error().message()));
+                return;
+            }
             json resp;
             resp["id"]   = req_id;
             resp["type"] = "get_response";
-            if (result.has_value()) {
+            if (result.value()) {
                 // Convert raw bytes to string
-                const auto& bytes = result.value();
+                const auto& bytes = result.value().value();
                 resp["status"]  = "ok";
                 resp["payload"] = std::string(bytes.begin(), bytes.end());
             } else {
@@ -504,12 +509,16 @@ void WireProtocolWebSocketSession::handleBinaryGet(const uint8_t* payload_data,
         }
 
         const auto result = server_->storage_->get(key);
+        if (!result) {
+            sendBinaryError(0x0007u, result.error().message());
+            return;
+        }
         ProtobufSerializer serializer = {};
-        if (result.has_value()) {
+        if (result.value()) {
             serializer.writeTag(1, 0);
             serializer.writeVarint(0);
             serializer.writeTag(2, 2);
-            serializer.writeLengthDelimited(result.value());
+            serializer.writeLengthDelimited(result.value().value());
         } else {
             serializer.writeTag(1, 0);
             serializer.writeVarint(1);

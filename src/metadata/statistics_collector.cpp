@@ -762,11 +762,15 @@ std::optional<TableStats> StatisticsCollector::loadStats(std::string_view table_
     try {
         std::string key = "stats:" + std::string(table_name);
         auto result = db_.get(key);
-        if (!result.has_value() || result->empty()) {
+        if (!result) {
+            throw std::runtime_error(result.error().message());
+        }
+        if (!result.value() || result.value()->empty()) {
             return std::nullopt;
         }
 
-        std::string json_str(result->begin(), result->end());
+        std::string json_str(
+            result.value()->begin(), result.value()->end());
         json j = json::parse(json_str);
 
         TableStats stats;
@@ -862,11 +866,15 @@ std::optional<std::vector<IndexStats>> StatisticsCollector::loadIndexStats(
     try {
         std::string key = "idxstats:" + std::string(table_name);
         auto result = db_.get(key);
-        if (!result.has_value() || result->empty()) {
+        if (!result) {
+            throw std::runtime_error(result.error().message());
+        }
+        if (!result.value() || result.value()->empty()) {
             return std::nullopt;
         }
 
-        std::string json_str(result->begin(), result->end());
+        std::string json_str(
+            result.value()->begin(), result.value()->end());
         json arr = json::parse(json_str);
         if (!arr.is_array()) {
             return std::nullopt;

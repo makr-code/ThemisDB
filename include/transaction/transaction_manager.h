@@ -272,12 +272,14 @@ public:
          * @brief Reads an entity as JSON from this transaction.
          * @param[in] table Non-empty table name without ':'.
          * @param[in] pk Non-empty primary key without ':'.
-         * @return JSON when found; nullopt for invalid keys, an inactive
-         *         transaction, a missing entity, or a storage read failure.
+         * @return Engaged JSON for Found, successful empty optional for a
+         *         confirmed missing entity, or a typed error for invalid input,
+         *         inactive transaction, or backend read failure.
+         * @note Callers must not map the outer error to 404 or empty success.
          * @note A non-empty transaction tenant ID must not contain ':'.
          */
-        std::optional<std::string> readEntityJson(std::string_view table,
-                              std::string_view pk);
+        [[nodiscard]] Result<std::optional<std::string>> readEntityJson(
+            std::string_view table, std::string_view pk);
 
         // Graph
         /**
@@ -365,13 +367,12 @@ public:
          * @brief Reads an entity's shared OCC version from this transaction snapshot.
          * @param table Non-empty entity table name without ':'.
          * @param pk Non-empty entity primary key without ':'.
-         * @return The live or tombstone version, or zero when neither entity nor
-         *         marker exists. Returns nullopt on read/decode failure or when
-         *         a legacy entity exists without a version marker; callers must
-         *         not treat nullopt as a create version. Invalid key components
-         *         and tenant IDs containing ':' also return nullopt.
+         * @return A successful optional containing the live/tombstone version
+         *         (zero for confirmed absence), or a successful empty optional
+         *         for an existing unversioned entity. Read, decode, lifecycle,
+         *         and invalid-input failures are outer typed errors.
          */
-        [[nodiscard]] std::optional<uint64_t> getEntityVersion(
+        [[nodiscard]] Result<std::optional<uint64_t>> getEntityVersion(
             std::string_view table, std::string_view pk);
 
         /**
@@ -1083,7 +1084,7 @@ public:
      * @param[in] ts Input parameter.
      * @return Return value.
      */
-    std::optional<TimeTravelRecord> readEntityAtTimestamp(
+    [[nodiscard]] Result<std::optional<TimeTravelRecord>> readEntityAtTimestamp(
         std::string_view table,
         std::string_view pk,
         HLCTimestamp ts) const;
@@ -1095,7 +1096,7 @@ public:
      * @param[in] unix_ms Input parameter.
      * @return Return value.
      */
-    std::optional<TimeTravelRecord> readEntityAtUnixMs(
+    [[nodiscard]] Result<std::optional<TimeTravelRecord>> readEntityAtUnixMs(
         std::string_view table,
         std::string_view pk,
         int64_t unix_ms) const;
@@ -1107,7 +1108,7 @@ public:
      * @param[in] tag_name Name of the tag.
      * @return Return value.
      */
-    std::optional<TimeTravelRecord> readEntityAtSnapshot(
+    [[nodiscard]] Result<std::optional<TimeTravelRecord>> readEntityAtSnapshot(
         std::string_view table,
         std::string_view pk,
         const std::string& tag_name) const;
@@ -1118,7 +1119,7 @@ public:
      * @param[in] pk Input parameter.
      * @return Return value.
      */
-    std::vector<TimeTravelRecord> listEntityVersions(
+    [[nodiscard]] Result<std::vector<TimeTravelRecord>> listEntityVersions(
         std::string_view table,
         std::string_view pk) const;
 

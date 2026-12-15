@@ -34,6 +34,13 @@ enum class ErrorCode {
     ERR_STORAGE_CACHE_ERROR = 1005,
     ERR_STORAGE_LOG_FULL = 1006,
     ERR_STORAGE_REDUNDANCY_FAILED = 1007,
+    ERR_STORAGE_NOT_OPEN = 1008,       ///< Database is closed or not opened.
+    ERR_STORAGE_IO_ERROR = 1009,       ///< Backend I/O failed; not an absent key.
+    ERR_STORAGE_INVALID_STATE = 1010,  ///< Storage operation is invalid for the current lifecycle/state.
+    ERR_STORAGE_TIMEOUT = 1011,        ///< Storage operation or lock wait timed out.
+    ERR_STORAGE_CANCELLED = 1012,      ///< Storage operation was cancelled.
+    ERR_STORAGE_BACKEND_ERROR = 1013,  ///< Unclassified backend failure; not an absent key.
+    ERR_STORAGE_CLOSING = 1014,        ///< Database is quiescing and rejects new operations.
     
     // Backup & Recovery Errors (1100-1199)
     ERR_BACKUP_CREATION_FAILED = 1100,

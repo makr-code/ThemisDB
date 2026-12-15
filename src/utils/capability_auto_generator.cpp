@@ -707,10 +707,15 @@ void CapabilityAutoGenerator::loadPersistedState() {
     end_key.back()++;  // e.g. "utils_capgen_state:" -> "utils_capgen_state;"
 
     std::vector<std::pair<std::string, std::string>> corrupt_entries;
+    decltype(last_run_timestamps_) loaded_run_timestamps;
+    decltype(last_document_counts_) loaded_document_counts;
+    std::optional<Error> scan_error;
 
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        state_db_->iterateRange(start_key, end_key,
+        loaded_run_timestamps = last_run_timestamps_;
+        loaded_document_counts = last_document_counts_;
+        const auto scan = state_db_->iterateRange(start_key, end_key,
             [&](std::string_view key, std::string_view value) -> bool {
                 if (key.size() <= STATE_KEY_PREFIX.size()) {
                   return true;
@@ -720,10 +725,10 @@ void CapabilityAutoGenerator::loadPersistedState() {
                 try {
                     auto j = nlohmann::json::parse(value);
                     if (j.contains("last_run_timestamp")) {
-                        last_run_timestamps_[shard_id] = j["last_run_timestamp"].get<int64_t>();
+                        loaded_run_timestamps[shard_id] = j["last_run_timestamp"].get<int64_t>();
                     }
                     if (j.contains("last_document_count")) {
-                        last_document_counts_[shard_id] = j["last_document_count"].get<uint64_t>();
+                        loaded_document_counts[shard_id] = j["last_document_count"].get<uint64_t>();
                     }
                 } catch (const std::exception& e) {
                     // Collect corrupted entries to log after releasing the lock
@@ -731,6 +736,19 @@ void CapabilityAutoGenerator::loadPersistedState() {
                 }
                 return true;  // continue iteration
             });
+        if (!scan) {
+            scan_error = scan.error();
+        } else {
+            last_run_timestamps_.swap(loaded_run_timestamps);
+            last_document_counts_.swap(loaded_document_counts);
+        }
+    }
+
+    if (scan_error) {
+        auditLog("capability_auto_generator",
+                 {{"warning", "Failed to load persisted state"},
+                  {"error", scan_error->message()}});
+        return;
     }
 
     // Log corrupted entries outside the lock to avoid I/O under mutex

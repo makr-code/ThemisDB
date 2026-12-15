@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <spdlog/spdlog.h>
 #include <openssl/sha.h>
 #include <iomanip>
@@ -26,6 +27,18 @@
 namespace themis {
 namespace plugins {
 namespace ethics {
+
+namespace {
+std::optional<std::vector<uint8_t>> checkedArgumentStoreRead(
+    RocksDBWrapper& db, std::string_view key) {
+    auto read = db.get(key);
+    if (!read) {
+        throw std::runtime_error(
+            "ArgumentStore storage read failed: " + read.error().message());
+    }
+    return std::move(read.value());
+}
+} // namespace
 
 // Bring the canonical query types into scope.
 using themis::query::ConjunctiveQuery;
@@ -216,7 +229,7 @@ std::variant<EthicalArgument, Status> ArgumentStore::getArgument(const std::stri
 
     // Load from RocksDB as BaseEntity
     std::string key = EthicsBaseEntityAdapter::makeArgumentKey(argument_id);
-    auto blob       = storage_->get(key);
+    auto blob       = checkedArgumentStoreRead(*storage_, key);
 
     if (!blob) {
         return Status::Error("Argument not found: " + argument_id);
@@ -229,7 +242,8 @@ std::variant<EthicalArgument, Status> ArgumentStore::getArgument(const std::stri
     // prevents a tampered blob from bypassing the check by adjusting its own hash).
     {
         std::optional<std::string> expected_hash;
-        auto hash_blob = storage_->get(makeIntegrityKey(key));
+        auto hash_blob = checkedArgumentStoreRead(
+            *storage_, makeIntegrityKey(key));
         if (hash_blob) {
             expected_hash = std::string(hash_blob->begin(), hash_blob->end());
         }
@@ -308,10 +322,12 @@ ArgumentStore::getArgumentsByPhilosophy(const std::string &philosophy_school,
                 // the check cannot be bypassed by adjusting a field inside the payload.
                 const std::string eid  = entity.getPrimaryKey();
                 const std::string ekey = EthicsBaseEntityAdapter::makeArgumentKey(eid);
-                auto entity_blob       = storage_->get(ekey);
+                auto entity_blob       = checkedArgumentStoreRead(
+                    *storage_, ekey);
                 if (entity_blob) {
                     std::optional<std::string> expected_hash;
-                    auto hash_blob = storage_->get(makeIntegrityKey(ekey));
+                    auto hash_blob = checkedArgumentStoreRead(
+                        *storage_, makeIntegrityKey(ekey));
                     if (hash_blob) {
                         expected_hash = std::string(hash_blob->begin(), hash_blob->end());
                     }
@@ -371,7 +387,8 @@ ArgumentStore::getArgumentsByPhilosophy(const std::string &philosophy_school,
         {
             std::string entity_key = std::string(key); // full key (has prefix)
             std::optional<std::string> expected_hash;
-            auto hash_blob = storage_->get(makeIntegrityKey(entity_key));
+            auto hash_blob = checkedArgumentStoreRead(
+                *storage_, makeIntegrityKey(entity_key));
             if (hash_blob) {
                 expected_hash = std::string(hash_blob->begin(), hash_blob->end());
             }
@@ -474,7 +491,7 @@ std::variant<EthicalDecision, Status> ArgumentStore::getDecision(const std::stri
 
     // Load from RocksDB
     std::string key = EthicsBaseEntityAdapter::makeDecisionKey(decision_id);
-    auto blob       = storage_->get(key);
+    auto blob       = checkedArgumentStoreRead(*storage_, key);
 
     if (!blob) {
         return Status::Error("Decision not found: " + decision_id);
@@ -486,7 +503,8 @@ std::variant<EthicalDecision, Status> ArgumentStore::getDecision(const std::stri
     // CRITICAL FIX: Verify model integrity using out-of-band hash.
     {
         std::optional<std::string> expected_hash;
-        auto hash_blob = storage_->get(makeIntegrityKey(key));
+        auto hash_blob = checkedArgumentStoreRead(
+            *storage_, makeIntegrityKey(key));
         if (hash_blob) {
             expected_hash = std::string(hash_blob->begin(), hash_blob->end());
         }
@@ -562,7 +580,7 @@ std::variant<PhilosophyProfile, Status> ArgumentStore::getPhilosophyProfile(cons
 
     // Load from RocksDB
     std::string key = EthicsBaseEntityAdapter::makeProfileKey(school);
-    auto blob       = storage_->get(key);
+    auto blob       = checkedArgumentStoreRead(*storage_, key);
 
     if (!blob) {
         return Status::Error("Profile not found: " + school);
@@ -574,7 +592,8 @@ std::variant<PhilosophyProfile, Status> ArgumentStore::getPhilosophyProfile(cons
     // CRITICAL FIX: Verify model integrity using out-of-band hash.
     {
         std::optional<std::string> expected_hash;
-        auto hash_blob = storage_->get(makeIntegrityKey(key));
+        auto hash_blob = checkedArgumentStoreRead(
+            *storage_, makeIntegrityKey(key));
         if (hash_blob) {
             expected_hash = std::string(hash_blob->begin(), hash_blob->end());
         }

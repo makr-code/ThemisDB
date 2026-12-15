@@ -22,6 +22,23 @@
 
 namespace themis {
 
+thread_local const StorageEngine* StorageEngine::callback_engine_ = nullptr;
+
+class StorageEngine::CallbackScope {
+public:
+    explicit CallbackScope(const StorageEngine* engine)
+        : previous_(callback_engine_) {
+        callback_engine_ = engine;
+    }
+
+    ~CallbackScope() {
+        callback_engine_ = previous_;
+    }
+
+private:
+    const StorageEngine* previous_;
+};
+
 // Default implementations for createDefault() factory
 // WARNING: These are NOT production-safe implementations!
 // They are provided for testing, development, and backward compatibility only.
@@ -314,12 +331,12 @@ std::shared_ptr<StorageEngine> StorageEngine::createDefault() {
  * @details Calls: ErrVoid(), reset(), OkVoid().
  */
 Result<void> StorageEngine::open(const std::string& db_path) {
-    if (is_open_) {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    if (lifecycle_state_ != LifecycleState::Closed) {
         return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED, 
-                       "Storage engine already open");
+                       "Storage engine is already open or transitioning");
     }
-    
-    db_path_ = db_path;
+    lifecycle_state_ = LifecycleState::Opening;
 
     // no_timeout scanner alerts for this block are false positives:
     // local RocksDB open is process-local disk initialization, not an unbounded
@@ -328,14 +345,16 @@ Result<void> StorageEngine::open(const std::string& db_path) {
     RocksDBWrapper::Config cfg;
     cfg.db_path    = db_path;
     cfg.enable_wal = true;
-    rocksdb_ = std::make_shared<RocksDBWrapper>(cfg);
-    if (!rocksdb_->open()) {
-        rocksdb_.reset();
+    auto candidate = std::make_shared<RocksDBWrapper>(cfg);
+    if (!candidate->open()) {
+        lifecycle_state_ = LifecycleState::Closed;
         return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
                        "Failed to open RocksDB at: " + db_path);
     }
 
-    is_open_ = true;
+    db_path_ = db_path;
+    rocksdb_ = std::move(candidate);
+    lifecycle_state_ = LifecycleState::Open;
     return OkVoid();
 }
 
@@ -344,16 +363,77 @@ Result<void> StorageEngine::open(const std::string& db_path) {
  * @details Calls: reset().
  */
 void StorageEngine::close() {
-    if (!is_open_) {
-        return; // Already closed
+    if (callback_engine_ == this) {
+        std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+        deferred_close_requested_ = true;
+        return;
     }
-    
-    if (rocksdb_) {
-        rocksdb_->close();
-        rocksdb_.reset();
+    std::shared_ptr<RocksDBWrapper> db;
+    {
+        std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+        if (lifecycle_state_ != LifecycleState::Open) {
+            return;
+        }
+        lifecycle_state_ = LifecycleState::Closing;
+        db = std::move(rocksdb_);
     }
 
-    is_open_ = false;
+    const auto close_result = db ? db->close() : OkVoid();
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    if (!close_result) {
+        THEMIS_ERROR("StorageEngine close failed: {}",
+                     close_result.error().message());
+        rocksdb_ = std::move(db);
+        lifecycle_state_ = LifecycleState::Open;
+        return;
+    }
+    lifecycle_state_ = LifecycleState::Closed;
+}
+
+void StorageEngine::completeDeferredClose() {
+    bool requested = false;
+    {
+        std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+        requested = deferred_close_requested_;
+        deferred_close_requested_ = false;
+    }
+    if (requested) {
+        close();
+    }
+}
+
+Result<std::shared_ptr<RocksDBWrapper>>
+StorageEngine::storageSnapshot() const {
+    std::lock_guard<std::mutex> lifecycle_lock(lifecycle_mutex_);
+    if (lifecycle_state_ == LifecycleState::Closing) {
+        return Err<std::shared_ptr<RocksDBWrapper>>(
+            errors::ErrorCode::ERR_STORAGE_CLOSING,
+            "Storage engine is closing");
+    }
+    if (lifecycle_state_ == LifecycleState::Opening) {
+        return Err<std::shared_ptr<RocksDBWrapper>>(
+            errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
+            "Storage engine is opening");
+    }
+    if (lifecycle_state_ != LifecycleState::Open || !rocksdb_) {
+        return Err<std::shared_ptr<RocksDBWrapper>>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "Storage engine not open");
+    }
+    return Ok(rocksdb_);
+}
+
+std::shared_ptr<RocksDBWrapper> StorageEngine::rawDBShared() const {
+    auto snapshot = storageSnapshot();
+    return snapshot ? std::move(snapshot.value()) : nullptr;
+}
+
+RocksDBWrapper* StorageEngine::rawDB() {
+    return rawDBShared().get();
+}
+
+const RocksDBWrapper* StorageEngine::rawDB() const {
+    return rawDBShared().get();
 }
 
 // ── Helper: update a min/max atomic (relaxed, best-effort) ──────────────────
@@ -394,15 +474,16 @@ Result<void> StorageEngine::put(const std::string& key, const std::string& value
     span.setAttribute("storage.key_size", static_cast<int64_t>(key.size()));
     span.setAttribute("storage.value_size", static_cast<int64_t>(value.size()));
     
-    if (!is_open_) {
+    auto db_result = storageSnapshot();
+    if (!db_result) {
         span.setStatus(false, "Storage not open");
         io_put_errors_.fetch_add(1, std::memory_order_relaxed);
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-                       "Storage engine not open");
+        return ErrVoid(db_result.error().code(), db_result.error().context());
     }
+    auto db = std::move(db_result.value());
 
     auto t0 = std::chrono::steady_clock::now();
-    bool ok = rocksdb_->put(key, value);
+    bool ok = db->put(key, value);
     uint64_t us = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - t0).count());
@@ -432,27 +513,34 @@ Result<std::string> StorageEngine::get(const std::string& key) {
     TracedSpan span("StorageEngine.get");
     span.setAttribute("storage.key_size", static_cast<int64_t>(key.size()));
     
-    if (!is_open_) {
+    auto db_result = storageSnapshot();
+    if (!db_result) {
         span.setStatus(false, "Storage not open");
         io_get_errors_.fetch_add(1, std::memory_order_relaxed);
-        return Err<std::string>(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-                                "Storage engine not open");
+        return Err<std::string>(
+            db_result.error().code(), db_result.error().context());
     }
+    auto db = std::move(db_result.value());
 
     auto t0 = std::chrono::steady_clock::now();
-    std::string out = {};
-    bool found = rocksdb_->get(key, out);
+    const auto read = db->getString(key);
     uint64_t us = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - t0).count());
 
-    if (found) {
+    if (read && read.value().has_value()) {
         io_get_ops_.fetch_add(1, std::memory_order_relaxed);
         io_get_latency_.fetch_add(us, std::memory_order_relaxed);
         atomicUpdateMin(io_get_min_, us);
         atomicUpdateMax(io_get_max_, us);
         span.setStatus(true);
-        return Ok(std::move(out));
+        return Ok(std::move(read.value().value()));
+    }
+
+    if (!read) {
+        io_get_errors_.fetch_add(1, std::memory_order_relaxed);
+        span.setStatus(false, "RocksDB read failed");
+        return Err<std::string>(read.error().code(), read.error().context());
     }
 
     io_get_errors_.fetch_add(1, std::memory_order_relaxed);
@@ -471,15 +559,16 @@ Result<void> StorageEngine::del(const std::string& key) {
     TracedSpan span("StorageEngine.del");
     span.setAttribute("storage.key_size", static_cast<int64_t>(key.size()));
     
-    if (!is_open_) {
+    auto db_result = storageSnapshot();
+    if (!db_result) {
         span.setStatus(false, "Storage not open");
         io_del_errors_.fetch_add(1, std::memory_order_relaxed);
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-                       "Storage engine not open");
+        return ErrVoid(db_result.error().code(), db_result.error().context());
     }
+    auto db = std::move(db_result.value());
 
     auto t0 = std::chrono::steady_clock::now();
-    bool ok = rocksdb_->del(key);
+    bool ok = db->del(key);
     uint64_t us = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::microseconds>(
             std::chrono::steady_clock::now() - t0).count());
@@ -554,23 +643,32 @@ Result<void> StorageEngine::scanRange(
     std::string_view end_key,
     std::function<bool(std::string_view, std::string_view)> callback)
 {
-    if (!is_open_) {
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-                       "Storage engine not open");
+    auto db_result = storageSnapshot();
+    if (!db_result) {
+        return tl::unexpected(db_result.error());
     }
+    auto db = std::move(db_result.value());
 
     sc_calls_.fetch_add(1, std::memory_order_relaxed);
     bool stopped_early = false;
-    rocksdb_->scanRange(start_key, end_key,
-        [&](std::string_view k, std::string_view v) -> bool {
-            sc_examined_.fetch_add(1, std::memory_order_relaxed);
-            bool cont = callback(k, v);
-            sc_returned_.fetch_add(1, std::memory_order_relaxed);
-            if (!cont) {
-              stopped_early = true;
-            }
-            return cont;
-        });
+    Result<void> scan;
+    {
+        CallbackScope callback_scope(this);
+        scan = db->scanRange(start_key, end_key,
+            [&](std::string_view k, std::string_view v) -> bool {
+                sc_examined_.fetch_add(1, std::memory_order_relaxed);
+                bool cont = callback(k, v);
+                sc_returned_.fetch_add(1, std::memory_order_relaxed);
+                if (!cont) {
+                  stopped_early = true;
+                }
+                return cont;
+            });
+    }
+    completeDeferredClose();
+    if (!scan) {
+        return tl::unexpected(scan.error());
+    }
     if (stopped_early) {
       sc_early_stops_.fetch_add(1, std::memory_order_relaxed);
     }
@@ -581,26 +679,34 @@ Result<void> StorageEngine::scanPrefix(
     std::string_view prefix,
     std::function<bool(std::string_view, std::string_view)> callback)
 {
-    if (!is_open_) {
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-                       "Storage engine not open");
+    auto db_result = storageSnapshot();
+    if (!db_result) {
+        return tl::unexpected(db_result.error());
     }
+    auto db = std::move(db_result.value());
 
     sc_calls_.fetch_add(1, std::memory_order_relaxed);
     bool stopped_early = false;
-    // null_dereference scanner alert: scanPrefix() returns early when is_open_ is
-    // false, and open()/close() maintain rocksdb_ consistently with is_open_, so
-    // rocksdb_ is valid on this call path — false positive.
-    rocksdb_->scanPrefix(prefix,
-        [&](std::string_view k, std::string_view v) -> bool {
-            sc_examined_.fetch_add(1, std::memory_order_relaxed);
-            bool cont = callback(k, v);
-            sc_returned_.fetch_add(1, std::memory_order_relaxed);
-            if (!cont) {
-              stopped_early = true;
-            }
-            return cont;
-        });
+    Result<void> scan;
+    {
+        CallbackScope callback_scope(this);
+        // The strong db snapshot above is established under lifecycle_mutex_ and
+        // outlives close's shared_ptr reset.
+        scan = db->scanPrefix(prefix,
+            [&](std::string_view k, std::string_view v) -> bool {
+                sc_examined_.fetch_add(1, std::memory_order_relaxed);
+                bool cont = callback(k, v);
+                sc_returned_.fetch_add(1, std::memory_order_relaxed);
+                if (!cont) {
+                  stopped_early = true;
+                }
+                return cont;
+            });
+    }
+    completeDeferredClose();
+    if (!scan) {
+        return tl::unexpected(scan.error());
+    }
     if (stopped_early) {
       sc_early_stops_.fetch_add(1, std::memory_order_relaxed);
     }
@@ -613,24 +719,33 @@ Result<void> StorageEngine::scanPredicate(
     std::function<bool(std::string_view, std::string_view)> predicate,
     std::function<bool(std::string_view, std::string_view)> callback)
 {
-    if (!is_open_) {
-        return ErrVoid(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
-                       "Storage engine not open");
+    auto db_result = storageSnapshot();
+    if (!db_result) {
+        return tl::unexpected(db_result.error());
     }
+    auto db = std::move(db_result.value());
 
     sc_calls_.fetch_add(1, std::memory_order_relaxed);
     bool stopped_early = false;
-    rocksdb_->scanRange(start_key, end_key,
-        [&](std::string_view k, std::string_view v) -> bool {
-            sc_examined_.fetch_add(1, std::memory_order_relaxed);
-            if (!predicate(k, v)) return true; // skip, but continue
-            sc_returned_.fetch_add(1, std::memory_order_relaxed);
-            bool cont = callback(k, v);
-            if (!cont) {
-              stopped_early = true;
-            }
-            return cont;
-        });
+    Result<void> scan;
+    {
+        CallbackScope callback_scope(this);
+        scan = db->scanRange(start_key, end_key,
+            [&](std::string_view k, std::string_view v) -> bool {
+                sc_examined_.fetch_add(1, std::memory_order_relaxed);
+                if (!predicate(k, v)) return true; // skip, but continue
+                sc_returned_.fetch_add(1, std::memory_order_relaxed);
+                bool cont = callback(k, v);
+                if (!cont) {
+                  stopped_early = true;
+                }
+                return cont;
+            });
+    }
+    completeDeferredClose();
+    if (!scan) {
+        return tl::unexpected(scan.error());
+    }
     if (stopped_early) {
       sc_early_stops_.fetch_add(1, std::memory_order_relaxed);
     }

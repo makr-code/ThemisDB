@@ -996,7 +996,7 @@ TEST_F(MvccSnapshotStoreTest, FailedVersionWritesDoNotReportSuccess) {
     EXPECT_THROW(store_->putInTxn(*txn, "graph:blocked", bytes("value")), std::runtime_error);
     EXPECT_THROW(store_->delInTxn(*txn, "graph:blocked"), std::runtime_error);
     txn->rollback();
-    const auto staged = db_->getWithStatus("staged");
+    const auto staged = db_->get("staged");
     ASSERT_TRUE(staged);
     EXPECT_FALSE(staged->has_value());
     EXPECT_THROW(store_->putInTxn(*txn, "key", bytes("value")), std::runtime_error);
@@ -1076,7 +1076,10 @@ TEST_F(MvccSnapshotStoreTest, BinaryKeyExtensionDoesNotJoinAnotherVersionChain) 
     ASSERT_TRUE(at);
     ASSERT_TRUE(at->has_value());
     EXPECT_EQ(at->value().timestamp.value, 30u);
-    EXPECT_EQ(store_->getAtTimestamp(key, HLCTimestamp(UINT64_MAX)),
+    auto latest = store_->getAtTimestamp(
+        key, HLCTimestamp(UINT64_MAX));
+    ASSERT_TRUE(latest);
+    EXPECT_EQ(latest.value(),
               std::optional<std::vector<uint8_t>>(bytes(sample("new", "a"))));
     std::vector<uint64_t> versions;
     store_->scanVersions(key, [&](const MVCCStore::VersionEntry& entry) {
@@ -1142,7 +1145,7 @@ TEST_F(MvccSnapshotStoreTest, VersionScanReportsRealSstErrorAfterProgress) {
     }
     ASSERT_TRUE(db_->open());
     size_t visited = 0;
-    auto scan = db_->scanPrefixChecked(MVCCStore::encodeVersionPrefix(key),
+    auto scan = db_->scanPrefix(MVCCStore::encodeVersionPrefix(key),
                                        [&](std::string_view, std::string_view) {
         ++visited;
         return true;
@@ -1202,7 +1205,7 @@ TEST_F(MvccSnapshotStoreTest, CorruptSstFailsAfterPartialScanAndRejectsOrchestra
     }
     ASSERT_TRUE(db_->open());
     size_t visited = 0;
-    auto raw_scan = db_->scanPrefixChecked(prefix, [&](std::string_view, std::string_view) {
+    auto raw_scan = db_->scanPrefix(prefix, [&](std::string_view, std::string_view) {
         ++visited;
         return true;
     });
@@ -1346,16 +1349,16 @@ protected:
         EXPECT_TRUE(fault_.triggered);
         EXPECT_TRUE(pins_->find(lease));
         const auto key = std::string(MVCCSnapshotPinRegistry::kKeyPrefix) + lease;
-        const auto persisted = pin_db_->getWithStatus(key);
+        const auto persisted = pin_db_->get(key);
         ASSERT_TRUE(persisted);
         EXPECT_TRUE(persisted->has_value());
         pin_db_->close();
         ASSERT_TRUE(pin_db_->open());
-        const auto reopened = pin_db_->getWithStatus(key);
+        const auto reopened = pin_db_->get(key);
         ASSERT_TRUE(reopened);
         EXPECT_TRUE(reopened->has_value());
         ASSERT_TRUE(pins_->release(lease));
-        const auto removed = pin_db_->getWithStatus(key);
+        const auto removed = pin_db_->get(key);
         ASSERT_TRUE(removed);
         EXPECT_FALSE(removed->has_value());
     }

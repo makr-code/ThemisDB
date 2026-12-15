@@ -15,6 +15,19 @@
 namespace fs = std::filesystem;
 using themis::RocksDBWrapper;
 
+bool checkedGet(RocksDBWrapper& db, std::string_view key, std::string& out) {
+    auto read = db.getString(key);
+    if (!read) {
+        ADD_FAILURE() << read.error().message();
+        return false;
+    }
+    if (!read.value()) {
+        return false;
+    }
+    out = std::move(read.value().value());
+    return true;
+}
+
 class RocksDBLibIntegrationTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -59,12 +72,12 @@ TEST_F(RocksDBLibIntegrationTest, BasicCRUDOperations) {
     
     // Test GET operation
     std::string value = {};
-    EXPECT_TRUE(wrapper.get("test_key", value));
+    EXPECT_TRUE(checkedGet(wrapper, "test_key", value));
     EXPECT_EQ(value, "test_value");
     
     // Test DELETE operation (new API: del() instead of remove())
     EXPECT_TRUE(wrapper.del("test_key"));
-    EXPECT_FALSE(wrapper.get("test_key", value));
+    EXPECT_FALSE(checkedGet(wrapper, "test_key", value));
 }
 
 // Test 3: Explicit transaction support
@@ -88,7 +101,7 @@ TEST_F(RocksDBLibIntegrationTest, ExplicitTransactions) {
     
     // Verify data persisted
     std::string value = {};
-    EXPECT_TRUE(wrapper.get("txn_key", value));
+    EXPECT_TRUE(checkedGet(wrapper, "txn_key", value));
     EXPECT_EQ(value, "txn_value");
 }
 
@@ -115,7 +128,7 @@ TEST_F(RocksDBLibIntegrationTest, TransactionRollback) {
     
     // Verify original value still present
     std::string value = {};
-    EXPECT_TRUE(wrapper.get("rollback_key", value));
+    EXPECT_TRUE(checkedGet(wrapper, "rollback_key", value));
     EXPECT_EQ(value, "initial_value");
 }
 
@@ -145,11 +158,11 @@ TEST_F(RocksDBLibIntegrationTest, WriteBatchOperations) {
     
     // Verify all values
     std::string value = {};
-    EXPECT_TRUE(wrapper.get("batch_key1", value));
+    EXPECT_TRUE(checkedGet(wrapper, "batch_key1", value));
     EXPECT_EQ(value, "value1");
-    EXPECT_TRUE(wrapper.get("batch_key2", value));
+    EXPECT_TRUE(checkedGet(wrapper, "batch_key2", value));
     EXPECT_EQ(value, "value2");
-    EXPECT_TRUE(wrapper.get("batch_key3", value));
+    EXPECT_TRUE(checkedGet(wrapper, "batch_key3", value));
     EXPECT_EQ(value, "value3");
 }
 
@@ -168,18 +181,21 @@ TEST_F(RocksDBLibIntegrationTest, MultiGetOperations) {
     
     // Multi-get
     std::vector<std::string> keys = {"key1", "key2", "key3", "key_nonexistent"};
-    auto results = wrapper.multiGet(keys);
+    auto results_read = wrapper.multiGet(keys);
+    ASSERT_TRUE(results_read);
+    const auto& results = results_read.value();
     
     EXPECT_EQ(results.size(), 4);
-    ASSERT_TRUE(results[0].has_value());
-    ASSERT_TRUE(results[1].has_value());
-    ASSERT_TRUE(results[2].has_value());
-    EXPECT_FALSE(results[3].has_value());
+    ASSERT_TRUE(results[0] && results[0].value());
+    ASSERT_TRUE(results[1] && results[1].value());
+    ASSERT_TRUE(results[2] && results[2].value());
+    ASSERT_TRUE(results[3]);
+    EXPECT_FALSE(results[3].value());
     
     // Convert to strings and verify
-    std::string val1(results[0]->begin(), results[0]->end());
-    std::string val2(results[1]->begin(), results[1]->end());
-    std::string val3(results[2]->begin(), results[2]->end());
+    std::string val1(results[0].value()->begin(), results[0].value()->end());
+    std::string val2(results[1].value()->begin(), results[1].value()->end());
+    std::string val3(results[2].value()->begin(), results[2].value()->end());
     
     EXPECT_EQ(val1, "value1");
     EXPECT_EQ(val2, "value2");
@@ -224,7 +240,7 @@ TEST_F(RocksDBLibIntegrationTest, ConcurrentTransactions) {
     
     // Verify a value is present
     std::string value = {};
-    EXPECT_TRUE(wrapper.get("concurrent_key", value));
+    EXPECT_TRUE(checkedGet(wrapper, "concurrent_key", value));
     EXPECT_TRUE(value == "txn1" || value == "txn2" || value == "initial");
 }
 
@@ -281,7 +297,7 @@ TEST_F(RocksDBLibIntegrationTest, WritePreparedPolicy) {
     
     // Verify
     std::string result = {};
-    EXPECT_TRUE(wrapper.get("wp_key", result));
+    EXPECT_TRUE(checkedGet(wrapper, "wp_key", result));
     EXPECT_EQ(result, "prepared");
 }
 
@@ -408,7 +424,7 @@ TEST_F(RocksDBLibIntegrationTest, TransactionAutoRollback) {
     
     // Verify original value is still present (auto-rollback worked)
     std::string value = {};
-    EXPECT_TRUE(wrapper.get("auto_key", value));
+    EXPECT_TRUE(checkedGet(wrapper, "auto_key", value));
     EXPECT_EQ(value, "initial");
 }
 
@@ -480,9 +496,9 @@ TEST_F(RocksDBLibIntegrationTest, MultipleTransactionOperationsWithState) {
         std::string value = {};
         
         if (i % 2 == 0) {
-            EXPECT_TRUE(wrapper.get(key, value)) << "Key " << key << " should exist";
+            EXPECT_TRUE(checkedGet(wrapper, key, value)) << "Key " << key << " should exist";
         } else {
-            EXPECT_FALSE(wrapper.get(key, value)) << "Key " << key << " should not exist";
+            EXPECT_FALSE(checkedGet(wrapper, key, value)) << "Key " << key << " should not exist";
         }
     }
 }

@@ -15,6 +15,8 @@
 #if 0
 
 using namespace themis;
+using AsyncScanValues =
+    std::vector<std::pair<std::string, std::vector<uint8_t>>>;
 
 class AsyncIOMultiScanTest : public ::testing::Test {
 protected:
@@ -58,7 +60,9 @@ TEST_F(AsyncIOMultiScanTest, BasicAsyncScan) {
     insertTestData(num_records);
 
     // Perform async scan
-    auto results = db_->scanWithAsyncIO("key_", 100);
+    auto scan = db_->scanWithAsyncIO("key_", 100);
+    ASSERT_TRUE(scan);
+    const auto& results = scan.value();
     
     EXPECT_EQ(results.size(), 100);
     for (const auto& [key, value] : results) {
@@ -74,7 +78,9 @@ TEST_F(AsyncIOMultiScanTest, LargeDatasetScan) {
     insertTestData(num_records, 1024);
 
     // Full scan with async I/O
-    auto results = db_->scanWithAsyncIO("", num_records);
+    auto scan = db_->scanWithAsyncIO("", num_records);
+    ASSERT_TRUE(scan);
+    const auto& results = scan.value();
     
     EXPECT_EQ(results.size(), num_records);
 }
@@ -87,7 +93,9 @@ TEST_F(AsyncIOMultiScanTest, PrefetchBufferTest) {
 
     // Scan with different readahead sizes
     auto start = std::chrono::high_resolution_clock::now();
-    auto results1 = db_->scanWithAsyncIO("", num_records);
+    auto scan = db_->scanWithAsyncIO("", num_records);
+    ASSERT_TRUE(scan);
+    const auto& results1 = scan.value();
     auto end = std::chrono::high_resolution_clock::now();
     auto duration1 = std::chrono::duration_cast<std::chrono::milliseconds>(end - start);
 
@@ -109,12 +117,15 @@ TEST_F(AsyncIOMultiScanTest, AsyncMultiGet) {
     }
 
     // Perform async MultiGet
-    auto results = db_->multiGetWithAsyncIO(keys);
+    auto read = db_->multiGetWithAsyncIO(keys);
+    ASSERT_TRUE(read);
+    const auto& results = read.value();
     
     EXPECT_EQ(results.size(), 100);
     for (const auto& result : results) {
-        EXPECT_TRUE(result.has_value());
-        EXPECT_FALSE(result->empty());
+        ASSERT_TRUE(result);
+        EXPECT_TRUE(result.value());
+        EXPECT_FALSE(result.value()->empty());
     }
 }
 
@@ -128,7 +139,7 @@ TEST_F(AsyncIOMultiScanTest, AsyncIterator) {
     auto it_result = db_->newAsyncIterator();
     ASSERT_TRUE(it_result.has_value()) << "Failed to create iterator: " << it_result.error().message();
     auto it = std::move(it_result.value());
-    ASSERT_NE(it, nullptr);
+    ASSERT_TRUE(it);
 
     int count = 0;
     it->SeekToFirst();
@@ -153,7 +164,9 @@ TEST_F(AsyncIOMultiScanTest, ReverseAsyncScan) {
     insertTestData(num_records);
 
     // Reverse scan with async I/O
-    auto results = db_->reverseScanWithAsyncIO("key_999", 100);
+    auto scan = db_->reverseScanWithAsyncIO("key_999", 100);
+    ASSERT_TRUE(scan);
+    const auto& results = scan.value();
     
     EXPECT_EQ(results.size(), 100);
     // Verify reverse order
@@ -175,7 +188,9 @@ TEST_F(AsyncIOMultiScanTest, PrefixAsyncScan) {
     }
 
     // Scan only prefix_a keys
-    auto results = db_->scanWithAsyncIO("prefix_a_", 500);
+    auto scan = db_->scanWithAsyncIO("prefix_a_", 500);
+    ASSERT_TRUE(scan);
+    const auto& results = scan.value();
     
     EXPECT_EQ(results.size(), 500);
     for (const auto& [key, value] : results) {
@@ -190,7 +205,7 @@ TEST_F(AsyncIOMultiScanTest, ConcurrentAsyncScans) {
     insertTestData(num_records);
 
     // Launch multiple concurrent scans
-    std::vector<std::future<std::vector<std::pair<std::string, std::vector<uint8_t>>>>> futures;
+    std::vector<std::future<Result<AsyncScanValues>>> futures;
     
     for (int i = 0; i < 4; ++i) {
         futures.push_back(std::async(std::launch::async, [this, i]() {
@@ -202,8 +217,9 @@ TEST_F(AsyncIOMultiScanTest, ConcurrentAsyncScans) {
     // Wait for all scans to complete
     int total_results = 0;
     for (auto& future : futures) {
-        auto results = future.get();
-        total_results += results.size();
+        auto scan = future.get();
+        ASSERT_TRUE(scan);
+        total_results += scan.value().size();
     }
 
     EXPECT_GT(total_results, 0);
@@ -216,7 +232,9 @@ TEST_F(AsyncIOMultiScanTest, RangeQueryWithAsyncIO) {
     insertTestData(num_records);
 
     // Range query: key_1000 to key_2000
-    auto results = db_->rangeQueryWithAsyncIO("key_1000", "key_2000");
+    auto scan = db_->rangeQueryWithAsyncIO("key_1000", "key_2000");
+    ASSERT_TRUE(scan);
+    const auto& results = scan.value();
     
     EXPECT_GT(results.size(), 0);
     EXPECT_LE(results.size(), 1001);  // Should be within range
@@ -236,7 +254,9 @@ TEST_F(AsyncIOMultiScanTest, LargeValueAsyncScan) {
     insertTestData(num_records, value_size);
 
     // Scan with async I/O
-    auto results = db_->scanWithAsyncIO("", num_records);
+    auto scan = db_->scanWithAsyncIO("", num_records);
+    ASSERT_TRUE(scan);
+    const auto& results = scan.value();
     
     EXPECT_EQ(results.size(), num_records);
     for (const auto& [key, value] : results) {
@@ -283,14 +303,18 @@ TEST_F(AsyncIOMultiScanTest, AsyncIODisabledFallback) {
     }
 
     // Scan should still work (fallback to sync I/O)
-    auto results = db2->scanWithAsyncIO("", num_records);
+    auto scan = db2->scanWithAsyncIO("", num_records);
+    ASSERT_TRUE(scan);
+    const auto& results = scan.value();
     EXPECT_EQ(results.size(), num_records);
 }
 
 // Test 13: Async Scan with Empty Database
 TEST_F(AsyncIOMultiScanTest, EmptyDatabaseScan) {
     // Don't insert any data
-    auto results = db_->scanWithAsyncIO("", 1000);
+    auto scan = db_->scanWithAsyncIO("", 1000);
+    ASSERT_TRUE(scan);
+    const auto& results = scan.value();
     
     EXPECT_TRUE(results.empty());
 }
@@ -301,7 +325,9 @@ TEST_F(AsyncIOMultiScanTest, NonExistentPrefixScan) {
     insertTestData(1000);
 
     // Scan with non-existent prefix
-    auto results = db_->scanWithAsyncIO("nonexistent_prefix_", 100);
+    auto scan = db_->scanWithAsyncIO("nonexistent_prefix_", 100);
+    ASSERT_TRUE(scan);
+    const auto& results = scan.value();
     
     EXPECT_TRUE(results.empty());
 }
@@ -314,7 +340,9 @@ TEST_F(AsyncIOMultiScanTest, SyncVsAsyncPerformance) {
 
     // Measure async scan performance
     auto start_async = std::chrono::high_resolution_clock::now();
-    auto results_async = db_->scanWithAsyncIO("", num_records);
+    auto scan = db_->scanWithAsyncIO("", num_records);
+    ASSERT_TRUE(scan);
+    const auto& results_async = scan.value();
     auto end_async = std::chrono::high_resolution_clock::now();
     auto duration_async = std::chrono::duration_cast<std::chrono::milliseconds>(end_async - start_async);
 

@@ -42,7 +42,7 @@ MVCCSnapshotPinRegistry::MVCCSnapshotPinRegistry(std::shared_ptr<RocksDBWrapper>
         throw std::logic_error("MVCC snapshot pin database already has an active registry");
     }
     std::string error;
-    auto scan = db_->scanPrefixChecked(kKeyPrefix, [&](std::string_view key, std::string_view value) -> bool {
+    auto scan = db_->scanPrefix(kKeyPrefix, [&](std::string_view key, std::string_view value) -> bool {
         std::string_view id = key.substr(kKeyPrefix.size());
         if (!isHexLeaseId(id) || value.size() < 8) {
             error = "MVCCSnapshotPinRegistry: malformed persisted pin record";

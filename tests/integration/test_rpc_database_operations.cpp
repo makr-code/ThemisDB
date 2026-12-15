@@ -29,6 +29,10 @@ protected:
     }
 
     void TearDown() override {
+        if (storage_ && storage_->isOpen()) {
+            const auto close_result = storage_->close();
+            EXPECT_TRUE(close_result) << close_result.error().message();
+        }
         storage_.reset();
         IntegrationTestFixture::TearDown();
     }
@@ -65,10 +69,11 @@ TEST_F(RPCDatabaseOperationsTest, HandlePutAndGet) {
     const std::string key = MakeKey("users", "User", "user-123");
     ASSERT_TRUE(storage_->put(key, entity.dump()));
 
-    std::string retrieved = {};
-    ASSERT_TRUE(storage_->get(key, retrieved));
+    const auto read = storage_->getString(key);
+    ASSERT_TRUE(read) << read.error().message();
+    ASSERT_TRUE(read.value());
 
-    auto retrieved_entity = json::parse(retrieved);
+    auto retrieved_entity = json::parse(read.value().value());
     EXPECT_EQ(retrieved_entity["name"], "Alice");
     EXPECT_EQ(retrieved_entity["email"], "alice@example.com");
     EXPECT_EQ(retrieved_entity["age"], 30);
@@ -87,9 +92,10 @@ TEST_F(RPCDatabaseOperationsTest, TransactionCommitPersistsData) {
     ASSERT_TRUE(tx->put(key, entity_vec));
     ASSERT_TRUE(tx->commit());
 
-    std::string value = {};
-    ASSERT_TRUE(storage_->get(key, value));
-    auto retrieved = json::parse(value);
+    const auto read = storage_->getString(key);
+    ASSERT_TRUE(read) << read.error().message();
+    ASSERT_TRUE(read.value());
+    auto retrieved = json::parse(read.value().value());
     EXPECT_EQ(retrieved["balance"], 100.0);
 }
 
@@ -106,8 +112,9 @@ TEST_F(RPCDatabaseOperationsTest, TransactionRollbackDiscardsData) {
     ASSERT_TRUE(tx->put(key, entity_vec));
     tx->rollback();
 
-    std::string value = {};
-    EXPECT_FALSE(storage_->get(key, value));
+    const auto read = storage_->getString(key);
+    ASSERT_TRUE(read) << read.error().message();
+    EXPECT_FALSE(read.value());
 }
 
 // get() optional API should return binary payload
@@ -117,8 +124,10 @@ TEST_F(RPCDatabaseOperationsTest, OptionalGetReturnsData) {
     ASSERT_TRUE(storage_->put(key, payload));
 
     auto result = storage_->get(key);
-    ASSERT_TRUE(result.has_value());
-    std::string restored(result->begin(), result->end());
+    ASSERT_TRUE(result) << result.error().message();
+    ASSERT_TRUE(result.value());
+    const auto& bytes = result.value().value();
+    std::string restored(bytes.begin(), bytes.end());
     EXPECT_EQ(restored, payload);
 }
 
