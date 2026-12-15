@@ -14072,6 +14072,8 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
     const bool maintenance_boundary =
         maintenance_request || server::isMaintenanceResource(boundary_path);
     require_explicit_policy = require_explicit_policy || maintenance_boundary;
+    const bool skill_policy_boundary = require_explicit_policy &&
+        (action == "llm.skill.list" || action == "llm.skill.read");
 
     // Authentication-disabled operation is permitted only when the server
     // explicitly established loopback/development mode at construction.
@@ -14183,7 +14185,7 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
     }
 
     if (require_explicit_policy && auth_enabled &&
-        (user_id != "admin" || maintenance_boundary) &&
+        (user_id != "admin" || maintenance_boundary || skill_policy_boundary) &&
         !policy_enabled) {
         http::response<http::string_body> res{http::status::forbidden, req.version()};
         res.set(http::field::content_type, "application/json");
@@ -14210,8 +14212,9 @@ std::optional<http::response<http::string_body>> HttpServer::requireAccess(
             res.prepare_payload();
             return res;
         }
-        // Admin users bypass policy checks by design
-        if (!maintenance_boundary && !user_id.empty() && user_id == "admin") {
+        // Maintenance and skill grants must also be evaluated for admin.
+        if (!maintenance_boundary && !skill_policy_boundary &&
+            !user_id.empty() && user_id == "admin") {
             THEMIS_INFO("Policy check bypass for admin user_id='{}'", user_id);
             if (audit_logger_) {
                 nlohmann::json entry;

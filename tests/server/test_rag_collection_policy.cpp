@@ -23,6 +23,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -193,13 +194,15 @@ class RagPolicyHttpFixture {
 public:
     static constexpr uint16_t kPort = 18107;
     static constexpr const char* kToken = "test-rag-policy-token";
+    static constexpr const char* kAdminLlmToken = "test-admin-llm-policy-token";
 
     bool start(const std::optional<std::string>& policy_json,
                bool duplicate_readonly_token = false,
                const std::optional<std::string>& rag_tenant_id = std::nullopt,
                uint32_t request_timeout_ms = 30000,
                bool enable_agent_skills = false,
-               std::size_t agent_skills_max_instruction_bytes = 16 * 1024) {
+               std::size_t agent_skills_max_instruction_bytes = 16 * 1024,
+               bool enable_admin_llm_token = false) {
         const auto suffix = std::to_string(
             std::chrono::steady_clock::now().time_since_epoch().count());
         base_path_ = std::filesystem::temp_directory_path() /
@@ -273,6 +276,14 @@ public:
         server_ = std::make_unique<themis::server::HttpServer>(
             server_config, storage_, secondary_index_, graph_index_,
             vector_index_, transaction_manager_);
+        if (enable_admin_llm_token) {
+            themis::AuthMiddleware::TokenConfig admin;
+            admin.token = kAdminLlmToken;
+            admin.user_id = "admin";
+            admin.tenant_id = "tenant-a";
+            admin.scopes = {"llm", "data:read"};
+            server_->getAuthMiddleware()->addToken(admin);
+        }
         server_->start();
         std::this_thread::sleep_for(std::chrono::milliseconds(120));
         return true;
@@ -361,7 +372,8 @@ http::response<http::string_body> postRagRequest(
     const std::optional<std::string>& untrusted_tenant = std::nullopt,
     const std::optional<std::string>& traceparent = std::nullopt,
     const std::optional<std::string>& skill_name = std::nullopt,
-    const std::optional<std::string>& skill_revision = std::nullopt) {
+    const std::optional<std::string>& skill_revision = std::nullopt,
+    const std::string& token = RagPolicyHttpFixture::kToken) {
     net::io_context ioc;
     tcp::resolver resolver(ioc);
     beast::tcp_stream stream(ioc);
@@ -372,7 +384,7 @@ http::response<http::string_body> postRagRequest(
         http::verb::post, route, 11};
     request.set(http::field::host, "127.0.0.1");
     request.set(http::field::authorization,
-                std::string("Bearer ") + RagPolicyHttpFixture::kToken);
+                std::string("Bearer ") + token);
     request.set(http::field::content_type, "application/json");
     if (traceparent.has_value()) {
         request.set("traceparent", *traceparent);
@@ -689,6 +701,79 @@ TEST(RagCollectionPolicyHttpTest, EmptyPolicySetDeniesAuthenticatedRagRequest) {
     const auto body = nlohmann::json::parse(response.body());
     EXPECT_EQ(body.value("error", ""), "policy_denied");
     EXPECT_EQ(body.value("message", ""), "no_policies_fail_closed");
+}
+
+TEST(RagCollectionPolicyHttpTest,
+     AgentSkillHostRequiresExplicitPolicyForAdmin) {
+    const auto load_body = nlohmann::json{
+        {"name", "weather"},
+        {"revision_sha256", std::string(64, '0')}}.dump();
+    for (const auto& effect : {"absent", "unmatched", "deny", "allow"}) {
+        SCOPED_TRACE(effect);
+        nlohmann::json policies = {{"policies", nlohmann::json::array()}};
+        if (std::string_view(effect) != "absent") {
+            const auto subject = std::string_view(effect) == "unmatched"
+                ? "another-user" : "admin";
+            for (const auto& [action, resource] : {
+                     std::pair{"llm.skill.list", "/api/v1/llm/skills"},
+                     std::pair{"llm.skill.read", "/api/v1/llm/skills/load/weather"}}) {
+                policies["policies"].push_back({
+                    {"id", action}, {"subjects", {subject}},
+                    {"actions", {action}}, {"resources", {resource}},
+                    {"effect", std::string_view(effect) == "deny" ? "deny" : "allow"}});
+            }
+        }
+        RagPolicyHttpFixture fixture;
+        ASSERT_TRUE(fixture.start(policies.dump(), false, "tenant-a",
+                                  30000, true, 16 * 1024, true));
+
+        const auto list = postJsonRequest("", true, "/api/v1/llm/skills",
+                                          http::verb::get,
+                                          RagPolicyHttpFixture::kAdminLlmToken);
+        const auto load = postJsonRequest(load_body, true, "/api/v1/llm/skills/load",
+                                          http::verb::post,
+                                          RagPolicyHttpFixture::kAdminLlmToken);
+        if (std::string_view(effect) == "allow") {
+            ASSERT_EQ(list.result(), http::status::ok) << list.body();
+            EXPECT_EQ(load.result(), http::status::conflict) << load.body();
+            const auto listed = nlohmann::json::parse(list.body());
+            ASSERT_EQ(listed.at("skills").size(), 1);
+            const auto authorized_load = postJsonRequest(
+                nlohmann::json{
+                    {"name", "weather"},
+                    {"revision_sha256", listed.at("skills").at(0).at("revision_sha256")}}
+                    .dump(),
+                true, "/api/v1/llm/skills/load", http::verb::post,
+                RagPolicyHttpFixture::kAdminLlmToken);
+            EXPECT_EQ(authorized_load.result(), http::status::ok)
+                << authorized_load.body();
+        } else {
+            EXPECT_EQ(list.result(), http::status::forbidden) << list.body();
+            EXPECT_EQ(load.result(), http::status::forbidden) << load.body();
+            EXPECT_EQ(nlohmann::json::parse(list.body()).value("error", ""),
+                      "policy_denied");
+            EXPECT_EQ(nlohmann::json::parse(load.body()).value("error", ""),
+                      "policy_denied");
+            const auto reason = std::string_view(effect) == "deny"
+                ? "matched_deny_policy"
+                : (std::string_view(effect) == "absent"
+                    ? "no_policies_fail_closed" : "no_matching_policy");
+            EXPECT_EQ(nlohmann::json::parse(list.body()).value("message", ""),
+                      reason);
+            EXPECT_EQ(nlohmann::json::parse(load.body()).value("message", ""),
+                      reason);
+            EXPECT_EQ(load.body().find("instructions"), std::string::npos);
+#if THEMIS_ENABLE_LLM
+            const auto rag = postRagRequest(
+                "docs", "/api/v1/llm/rag", std::nullopt, std::nullopt,
+                "weather", std::string(64, '0'),
+                RagPolicyHttpFixture::kAdminLlmToken);
+            EXPECT_EQ(rag.result(), http::status::forbidden) << rag.body();
+            EXPECT_EQ(nlohmann::json::parse(rag.body()).value("error", ""),
+                      "policy_denied");
+#endif
+        }
+    }
 }
 
 TEST(RagCollectionPolicyHttpTest,
