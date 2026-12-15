@@ -13,6 +13,7 @@
 #include <iterator>
 #include <limits>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -276,6 +277,129 @@ TEST(AdapterBlobStoreTests, PutAndFetchStreamWithVerifiedMerkleProof) {
     EXPECT_TRUE(AdapterMerkle::verifyChunk(
         chunk.chunk_index, chunk.chunk_count, fetched, chunk.proof,
         chunk.merkle_root));
+}
+
+TEST(AdapterBlobStoreTests, PutStreamBoundsInputAndVerifiesContent) {
+    TemporaryDirectory temporary;
+    AdapterBlobStore store(temporary.path() / "cas");
+    const std::string payload(256U * 1024U + 13U, 'a');
+    const auto payload_bytes =
+        std::as_bytes(std::span(payload.data(), payload.size()));
+    const auto expected_digest = digestOf(payload_bytes);
+
+    const auto blob = store.putStream(
+        expected_digest, "gguf", payload.size(),
+        [&payload](const AdapterBlobStore::BlobStreamSink& sink) {
+            constexpr std::size_t frame_bytes = 16U * 1024U;
+            for (std::size_t offset = 0; offset < payload.size();
+                 offset += frame_bytes) {
+                const auto frame_size =
+                    std::min(frame_bytes, payload.size() - offset);
+                sink(std::span<const char>(
+                    payload.data() + offset, frame_size));
+            }
+        });
+    EXPECT_EQ(blob.sha256, expected_digest);
+    EXPECT_EQ(blob.size_bytes, payload.size());
+    ASSERT_TRUE(store.inspectBlob(expected_digest, "gguf").has_value());
+    EXPECT_EQ(stagingEntryCount(temporary.path() / "cas"), 0U);
+
+    EXPECT_THROW(
+        store.putStream(
+            expected_digest, "gguf", payload.size(),
+            [](const AdapterBlobStore::BlobStreamSink& sink) {
+                sink(std::span<const char>("short", 5U));
+            }),
+        std::runtime_error);
+    EXPECT_THROW(
+        store.putStream(
+            expected_digest, "gguf", 4U,
+            [](const AdapterBlobStore::BlobStreamSink& sink) {
+                sink(std::span<const char>("oversized", 9U));
+            }),
+        std::length_error);
+    const std::string wrong_content(payload.size(), 'b');
+    EXPECT_THROW(
+        store.putStream(
+            expected_digest, "gguf", wrong_content.size(),
+            [&wrong_content](const AdapterBlobStore::BlobStreamSink& sink) {
+                sink(std::span<const char>(
+                    wrong_content.data(), wrong_content.size()));
+            }),
+        std::runtime_error);
+    EXPECT_EQ(stagingEntryCount(temporary.path() / "cas"), 0U);
+}
+
+TEST(AdapterBlobStoreTests, PutStreamCleansUpAfterProducerFailure) {
+    TemporaryDirectory temporary;
+    AdapterBlobStore store(temporary.path() / "cas");
+    const std::string payload = "adapter bytes";
+    const auto digest =
+        digestOf(std::as_bytes(std::span(payload.data(), payload.size())));
+
+    EXPECT_THROW(
+        (void)store.putStream(
+            digest, "gguf", payload.size(),
+            [&payload](const AdapterBlobStore::BlobStreamSink& sink) {
+                sink(std::span<const char>(payload.data(), 3U));
+                throw std::runtime_error("producer failed");
+            }),
+        std::runtime_error);
+    EXPECT_EQ(store.usedBytes(), 0U);
+    EXPECT_EQ(stagingEntryCount(temporary.path() / "cas"), 0U);
+    EXPECT_FALSE(store.inspectBlob(digest, "gguf").has_value());
+
+    const auto stored = store.putStream(
+        digest, "gguf", payload.size(),
+        [&payload](const AdapterBlobStore::BlobStreamSink& sink) {
+            sink(std::span<const char>(payload.data(), payload.size()));
+        });
+    EXPECT_EQ(stored.sha256, digest);
+    EXPECT_EQ(store.usedBytes(), payload.size());
+    EXPECT_EQ(stagingEntryCount(temporary.path() / "cas"), 0U);
+}
+
+TEST(AdapterBlobStoreTests, PutStreamRejectsInvalidSizeBeforeCallingProducer) {
+    TemporaryDirectory temporary;
+    AdapterBlobStore store(
+        temporary.path() / "cas", AdapterBlobStore::Limits{8U, 8U});
+    bool producer_called = false;
+    const auto producer = [&producer_called](
+                              const AdapterBlobStore::BlobStreamSink&) {
+        producer_called = true;
+    };
+    const std::string digest(64, 'a');
+
+    EXPECT_THROW((void)store.putStream(digest, "gguf", 0U, producer),
+                 std::invalid_argument);
+    EXPECT_THROW((void)store.putStream(digest, "gguf", 9U, producer),
+                 std::length_error);
+    EXPECT_FALSE(producer_called);
+    EXPECT_EQ(store.usedBytes(), 0U);
+    EXPECT_EQ(stagingEntryCount(temporary.path() / "cas"), 0U);
+}
+
+TEST(AdapterBlobStoreTests, InspectBlobReturnsVerifiedMetadataOrAbsence) {
+    TemporaryDirectory temporary;
+    const auto payload = makeBytes(AdapterMerkle::kChunkBytes + 17U);
+    const auto source = temporary.path() / "adapter.gguf";
+    writeFile(source, payload);
+    AdapterBlobStore store(temporary.path() / "cas");
+    const auto digest = digestOf(payload);
+
+    EXPECT_FALSE(store.inspectBlob(digest, "gguf").has_value());
+    const auto inserted = store.putFile(source, digest, "gguf");
+    const auto inspected = store.inspectBlob(digest, "gguf");
+
+    ASSERT_TRUE(inspected.has_value());
+    EXPECT_EQ(inspected->sha256, inserted.sha256);
+    EXPECT_EQ(inspected->size_bytes, inserted.size_bytes);
+    EXPECT_EQ(inspected->chunk_count, inserted.chunk_count);
+    EXPECT_EQ(inspected->merkle_root, inserted.merkle_root);
+    const auto path = store.verifiedBlobPath(digest, "gguf");
+    ASSERT_TRUE(path.has_value());
+    EXPECT_TRUE(std::filesystem::is_regular_file(*path));
+    EXPECT_FALSE(store.verifiedBlobPath(digest, "safetensors").has_value());
 }
 
 TEST(AdapterMerkleTests, RangeProofsMatchStreamingTreeAcrossOddWidths) {
@@ -572,6 +696,9 @@ TEST(AdapterBlobStoreTests, RejectsCorruptedStoredBytesBeforeCallingSink) {
     corrupted.front() ^= std::byte{1};
     writeFile(stored, corrupted);
 
+    EXPECT_THROW(
+        (void)store.inspectBlob(digest, "gguf"),
+        std::runtime_error);
     bool sink_called = false;
     EXPECT_THROW(
         (void)store.fetchChunkToSink(

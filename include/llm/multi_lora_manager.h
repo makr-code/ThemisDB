@@ -370,6 +370,59 @@ public:
     );
     
     /**
+     * @brief Load an adapter into a non-admitted staging state.
+     * @param lora_id Unique runtime adapter identifier.
+     * @param lora_path Verified immutable adapter path.
+     * @param base_model_id Exact base-model identity.
+     * @param scale Adapter scale.
+     * @return True when the adapter is loaded but still unavailable to
+     *         `applyLoRA()`.
+     * @note The load and staged marking occur under one manager lock.
+     */
+    [[nodiscard]] bool loadLoRAStaged(
+        const std::string& lora_id,
+        const std::string& lora_path,
+        const std::string& base_model_id,
+        float scale = 1.0f);
+
+    /**
+     * @brief Atomically admit a staged adapter for request application.
+     * @param lora_id Loaded staged adapter identifier.
+     * @return True when the adapter exists and is admitted, including an
+     *         already-admitted idempotent retry.
+     */
+    [[nodiscard]] bool admitLoRA(const std::string& lora_id);
+
+    /**
+     * @brief Discard a staged replacement and retain the active version.
+     * @return True when a staged adapter was removed, otherwise false.
+     */
+    [[nodiscard]] bool discardStagedLoRA(const std::string& lora_id);
+
+    /**
+     * @brief Whether an exact adapter slot is staged and ready for admission.
+     * @note Shared read only; does not reserve admission.
+     */
+    [[nodiscard]] bool isLoRAStaged(const std::string& lora_id) const;
+
+    /**
+     * @brief Atomically bind and apply one admitted adapter to a request context.
+     * @param lora_id Registered adapter identifier.
+     * @param model Base model that owns the context.
+     * @param context Context receiving the adapter set.
+     * @param identity Exact base-model generation identity.
+     * @return True only after binding and attachment complete without an
+     *         intervening staged admission.
+     * @note This is the request-facing variant; callers must still detach with
+     *       `removeLoRA()` before releasing the context.
+     */
+    [[nodiscard]] bool bindLoRAForContext(
+        const std::string& lora_id,
+        llama_model* model,
+        llama_context* context,
+        const lora_gguf::BaseModelIdentity& identity);
+
+    /**
      * @brief Register with an explicit quantization request.
      * @param lora_id Adapter identifier.
      * @param lora_path Trusted adapter file path.
@@ -869,6 +922,9 @@ private:
     Config config_;
     
     std::unordered_map<std::string, std::unique_ptr<LoRASlot>> loras_;
+    std::unordered_map<std::string, std::unique_ptr<LoRASlot>> staged_loras_;
+    std::unordered_map<
+        std::string, std::vector<std::unique_ptr<LoRASlot>>> retired_loras_;
     
     // LOCK HIERARCHY ENFORCEMENT (§3.1):
     // ┌─ adapter_state_lock_ : std::shared_mutex

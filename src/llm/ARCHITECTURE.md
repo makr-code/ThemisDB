@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -479,16 +479,45 @@ similarity without an exact tenant/model/adapter metadata partition and
 requires external isolation. Cache-hit authorization and freshness across
 revoke/replacement remain requirements before wrapper caching can be restored.
 
-**LoRA distribution status:** the standalone HTTP push sender and the separate
-in-memory shard distribution path have been removed. The generic
-`SecureTransportClient` remains available to its non-LoRA transport consumers;
-`LoRAStorageService` and `AdapterConsistencyChecker` remain available for local
-workflows. No Raft manifest state machine, blob reconciler, or distributed
-activation path is implemented, so cross-shard LoRA distribution is
-unavailable. The planned owner fencing, verified blob pull, activation and
-restart protocol is tracked in the
-[AdaLoRA/Raft plan](../../ai_working/E2E_ADALORA_RAFT_SHARD_PLAN.md); this
-status is not evidence of multi-node, restart, or throughput behavior.
+**LoRA distribution status:** `lora_manifest_rpc` now wires the strict
+`AdapterManifestCommand` stream into a per-shard `RaftShardManager` consumer.
+Owner publication verifies that all manifest CAS descriptors exist and match
+their stored digest, size, chunk count and Merkle root, then returns only
+commit/apply evidence. Consumer reconciliation is a separate path: the pinned
+static federation authorizes one exact tenant/domain/adapter/base-model tuple,
+the follower reads the owner's committed projection over mTLS, streams every
+blob into local CAS with bounded memory, verifies the complete blob set,
+retains the owner version, proposes a consumer `follow`, waits for local apply,
+and activates the serving GGUF through the live orchestrator registrar.
+
+Publication, follow application and activation remain distinct gates. The
+server does not expose a verified CAS digest until the shard has a durable
+publication grant, and client streams reject identity, framing, declared-size,
+digest, timeout and overrun failures. The consumer only creates its onward
+publication grant after runtime activation succeeds. This path intentionally
+has no compatibility or migration branch.
+
+The owner and consumer state machines do not treat commit/apply alone as
+activation. After local runtime loading, the host emits a `loaded` receipt and
+an explicit `activate` command, and only an `ACTIVE` projection authorizes
+further blob serving. The integrated host currently accepts this only for a
+single local voter; multi-voter receipt collection is not synthesized and
+remains an explicit qualification requirement.
+
+`MultiLoRAManager` loads a candidate replacement into a staged slot while the
+previous adapter remains request-admissible. `applyLoRA()` cannot select the
+staged slot. The orchestrator admits the staged replacement only after the Raft
+activation proof, and discards/restores the staged state on receipt, activation
+or runtime-admission failure. This avoids exposing a PUBLISHED adapter and
+preserves the prior serving version during failed activation attempts.
+
+Native `AdaLoRATrainingPipeline` output is still a local GGUF/checkpoint path;
+the strict Raft command currently requires both signed portable safetensors and
+serving GGUF. Therefore native training is validated for local
+training/Multi-LoRA serving, while the production Raft handoff currently uses
+the orchestrator PEFT artifact path. Multi-process mTLS, restart/replay and
+throughput qualification remain operational evidence requirements rather than
+claims supplied by this integration.
 
 ## Schnittstellen
 

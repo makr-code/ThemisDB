@@ -71,7 +71,7 @@ inputs:
     required: false
     default: 'completed'
   allow-missing:
-    description: 'If true, skip non-upsert operations when target issue cannot be resolved'
+    description: 'If true, skip the operation when target issue cannot be resolved'
     required: false
     default: 'false'
 
@@ -323,10 +323,15 @@ runs:
 
           if (op === 'upsert_issue') {
             const finalLabelsToAdd = ensureArrayUnique([...labelsToAdd, ...statusGroup]);
+            let issue = await resolveIssue();
+            if (!issue && allowMissing) {
+              out.action_result = 'unchanged';
+              setOutputs();
+              return;
+            }
             for (const label of finalLabelsToAdd) {
               await ensureLabel(label);
             }
-            let issue = await resolveIssue();
             const body = `${issueBody}${buildAuditSuffix()}`;
             if (issue) {
               const currentLabels = (issue.labels || []).map((l) => l.name);

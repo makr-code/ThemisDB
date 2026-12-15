@@ -12,9 +12,12 @@
 #pragma once
 
 #include <string>
+#include <chrono>
 #include <memory>
 #include <stdexcept>
 #include <functional>
+#include <span>
+#include <stop_token>
 #include <utility>
 #include <cstdint>
 #include <vector>
@@ -50,6 +53,51 @@ namespace themis::sharding {
 struct TensorFragmentPayload {
     std::vector<uint8_t> bytes;
     std::string sha256;
+};
+
+/**
+ * @brief Verified framing metadata for a tensor-fragment stream.
+ * @note The digest is asserted by the shard; compare it to trusted manifest
+ *       metadata and persist/validate all sink bytes before accepting it.
+ */
+struct TensorFragmentStreamMetadata {
+    uint64_t size_bytes = 0;
+    std::string sha256;
+};
+
+/** @brief Consumes one borrowed, ordered fragment frame. */
+using TensorFragmentSink =
+    std::function<void(std::span<const char> borrowed_chunk)>;
+
+/**
+ * @brief Cooperative transport controls for a synchronous stream producer.
+ * @note Deadlines are monotonic and checked between producer-owned work units.
+ *       Blocking I/O already in progress is not preempted.
+ */
+struct TensorFragmentStreamControl {
+    std::stop_token cancellation;
+    std::chrono::steady_clock::time_point deadline =
+        std::chrono::steady_clock::time_point::max();
+};
+
+/**
+ * @brief Synchronously emits exactly one complete artifact into a sink.
+ * @param sink Required callback; chunks remain valid only during the call.
+ */
+using TensorFragmentStreamProducer =
+    std::function<void(
+        const TensorFragmentStreamControl& control,
+        const TensorFragmentSink& sink)>;
+
+/**
+ * @brief Metadata-bound bounded-memory fragment source.
+ * @note The producer emits exactly `size_bytes` synchronously and never retains
+ *       or concurrently invokes the sink.
+ */
+struct TensorFragmentStreamSource {
+    uint64_t size_bytes = 0;
+    std::string sha256;
+    TensorFragmentStreamProducer stream;
 };
 
 /**
@@ -90,7 +138,7 @@ struct RaftSnapshotInstallResult {
 
 /**
  * @brief Verified durable manifest projection read from one logical shard.
- * @note `canonical_projection` is the canonical JSON projection at the
+ * @note `canonical_projection` is a canonical tenant-filtered view at the
  *       returned durable cursor; the transport digest protects these bytes but
  *       does not independently establish Raft membership or authorize blob reads.
  */
@@ -100,6 +148,22 @@ struct LoRAManifestState {
     uint64_t cursor_term = 0;          ///< Durable Raft term at the read boundary.
     std::string canonical_projection; ///< Canonical UTF-8 JSON bytes of the projection.
     std::string projection_sha256;     ///< Lowercase SHA-256 of canonical_projection.
+};
+
+/**
+ * @brief Verified owner-manifest commit/apply result.
+ * @note This proves only the owner group's local apply. Blob transfer and
+ *       consumer activation are separate reconciliation steps.
+ */
+struct LoRAManifestPublishResult {
+    std::string shard_id;
+    std::string request_id;
+    bool applied = false;
+    uint64_t raft_index = 0;
+    uint64_t raft_term = 0;
+    std::string canonical_projection;
+    std::string projection_sha256;
+    std::string error;
 };
 
 /**
@@ -412,6 +476,28 @@ public:
         const std::string& correlation_id);
 
     /**
+     * @brief Stream one bounded tensor fragment into a caller-owned sink.
+     * @param expected_peer_node_id Configured remote node bound to verified TLS.
+     * @param shard_id Exact shard expected in every response frame.
+     * @param artifact_id Immutable artifact identifier, never a storage path.
+     * @param max_bytes Positive response ceiling within client configuration.
+     * @param timeout_ms Positive deadline, capped at 30 seconds.
+     * @param correlation_id Request correlation identifier.
+     * @param sink Required callback for each borrowed response frame.
+     * @return Exact byte count and shard-asserted lowercase SHA-256 digest.
+     * @throws std::invalid_argument for invalid bounds or an empty sink.
+     * @throws std::runtime_error for identity, framing, RPC, timeout or sink errors.
+     */
+    [[nodiscard]] TensorFragmentStreamMetadata fetchTensorFragmentToSink(
+        const std::string& expected_peer_node_id,
+        const std::string& shard_id,
+        const std::string& artifact_id,
+        uint64_t max_bytes,
+        uint32_t timeout_ms,
+        const std::string& correlation_id,
+        const TensorFragmentSink& sink);
+
+    /**
      * @brief List fresh, non-revoked artifacts authorized for the mTLS identity.
      * @param expected_peer_node_id Expected authenticated remote node.
      * @param shard_id Exact shard served by that peer.
@@ -455,6 +541,22 @@ public:
     [[nodiscard]] LoRAManifestState getLoRAManifestState(
         const std::string& expected_peer_node_id,
         const std::string& shard_id,
+        uint32_t timeout_ms);
+
+    /**
+     * @brief Publish a strict manifest to the authenticated owner leader.
+     * @param expected_peer_node_id Configured owner node for this transport.
+     * @param shard_id Logical owner Raft group.
+     * @param payload Canonical strict manifest publish payload.
+     * @param timeout_ms Positive deadline, capped at five seconds.
+     * @return Verified owner commit/apply result.
+     * @throws std::runtime_error for identity, payload, response, timeout or RPC errors.
+     * @note This does not transfer blobs or activate consumer replicas.
+     */
+    [[nodiscard]] LoRAManifestPublishResult publishLoRAManifest(
+        const std::string& expected_peer_node_id,
+        const std::string& shard_id,
+        const nlohmann::json& payload,
         uint32_t timeout_ms);
 
     /**

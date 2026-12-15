@@ -357,6 +357,86 @@ TEST_F(LoRAAdapterTest, Loading_DefaultQuantizationUsesOneConcurrentConfigSnapsh
     EXPECT_EQ(failures, 0);
 }
 
+TEST_F(LoRAAdapterTest, StagedReplacementKeepsPreviousAdapterAdmitted) {
+    const auto previous = (test_dir_ / "staged-previous.gguf").string();
+    const auto replacement = (test_dir_ / "staged-replacement.gguf").string();
+    const auto write_adapter = [](const std::string& path, float value) {
+        std::unique_ptr<gguf_context, decltype(&gguf_free)>
+            gguf(gguf_init_empty(), gguf_free);
+        ggml_init_params params{1024 * 1024, nullptr, false};
+        std::unique_ptr<ggml_context, decltype(&ggml_free)>
+            ggml(ggml_init(params), ggml_free);
+        if (!gguf || !ggml) {
+            return false;
+        }
+        gguf_set_val_str(gguf.get(), "general.architecture", "llama");
+        gguf_set_val_str(gguf.get(), "adapter.type", "lora");
+        auto* tensor =
+            ggml_new_tensor_2d(ggml.get(), GGML_TYPE_F32, 2, 2);
+        if (!tensor) {
+            return false;
+        }
+        ggml_set_name(tensor, "blk.0.attn_q.weight.lora_a");
+        const std::array<float, 4> values{
+            value, value, -value, -value};
+        std::memcpy(tensor->data, values.data(), sizeof(values));
+        gguf_add_tensor(gguf.get(), tensor);
+        return gguf_write_to_file(
+            gguf.get(), path.c_str(), false);
+    };
+    ASSERT_TRUE(write_adapter(previous, 0.5f));
+    ASSERT_TRUE(write_adapter(replacement, 1.5f));
+    auto manager = createManager();
+    manager->setApplyAdapterFn(
+        [](const LoRASlot&) { return true; });
+
+    ASSERT_TRUE(manager->loadLoRA("adapter", previous, "model"));
+    ASSERT_EQ(manager->getLoRAInfo("adapter")->path, previous);
+    ASSERT_TRUE(manager->applyLoRA("adapter", nullptr));
+
+    ASSERT_TRUE(manager->loadLoRAStaged("adapter", replacement, "model"));
+    ASSERT_EQ(manager->getLoRAInfo("adapter")->path, previous)
+        << "the active registry must continue to expose the prior version";
+    EXPECT_TRUE(manager->applyLoRA("adapter", nullptr));
+
+    ASSERT_TRUE(manager->discardStagedLoRA("adapter"));
+    EXPECT_EQ(manager->getLoRAInfo("adapter")->path, previous);
+
+    ASSERT_TRUE(manager->loadLoRAStaged("adapter", replacement, "model"));
+    ASSERT_TRUE(manager->admitLoRA("adapter"));
+    EXPECT_EQ(manager->getLoRAInfo("adapter")->path, replacement);
+    EXPECT_TRUE(manager->applyLoRA("adapter", nullptr));
+}
+
+TEST_F(LoRAAdapterTest, MoveTransfersPendingStagedAdapter) {
+    const auto path = createMockAdapter("staged-move");
+    MultiLoRAManager::Config config;
+    config.lora_base_dir = test_dir_.string();
+    config.lora_ttl = std::chrono::seconds{0};
+    MultiLoRAManager source(config);
+    source.setApplyAdapterFn(
+        [](const LoRASlot&) { return true; });
+    ASSERT_TRUE(source.loadLoRAStaged("adapter", path, "model"));
+
+    MultiLoRAManager destination(std::move(source));
+    EXPECT_TRUE(destination.admitLoRA("adapter"));
+    ASSERT_TRUE(destination.getLoRAInfo("adapter").has_value());
+    EXPECT_EQ(destination.getLoRAInfo("adapter")->path, path);
+}
+
+TEST_F(LoRAAdapterTest, DiscardedNewStagingCannotBeAdmitted) {
+    const auto path = createMockAdapter("staged-discard-new");
+    MultiLoRAManager::Config config;
+    config.lora_base_dir = test_dir_.string();
+    config.lora_ttl = std::chrono::seconds{0};
+    config.max_lora_slots = 2;
+    MultiLoRAManager manager(config);
+    ASSERT_TRUE(manager.loadLoRAStaged("new", path, "model"));
+    ASSERT_TRUE(manager.discardStagedLoRA("new"));
+    EXPECT_FALSE(manager.admitLoRA("new"));
+    EXPECT_FALSE(manager.getLoRAInfo("new").has_value());
+}
+
 TEST_F(LoRAAdapterTest, Loading_RejectsReusedIdWithDifferentArtifactIdentity) {
     auto manager = createManager();
     const auto original_path = createMockAdapter("identity-original");

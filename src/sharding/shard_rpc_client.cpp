@@ -79,9 +79,9 @@ void configureShardRpcChannelArguments(
     args.SetInt(GRPC_ARG_HTTP2_MAX_PINGS_WITHOUT_DATA, 0);
     args.SetInt(GRPC_ARG_MAX_RECONNECT_BACKOFF_MS, 10000);
     args.SetInt(GRPC_ARG_INITIAL_RECONNECT_BACKOFF_MS, 1000);
-    if (manifest_state) {
-        args.SetInt(GRPC_ARG_MAX_RECEIVE_MESSAGE_LENGTH, 17 * 1024 * 1024);
-    }
+    args.SetInt(
+        GRPC_ARG_MAX_RECEIVE_MESSAGE_LENGTH,
+        manifest_state ? 17 * 1024 * 1024 : 5 * 1024 * 1024);
 }
 
 void setTransferDeadline(grpc::ClientContext& context, const ShardRPCClient::Config& config) {
@@ -1237,6 +1237,126 @@ TensorFragmentPayload ShardRPCClient::fetchTensorFragment(
 #endif
 }
 
+TensorFragmentStreamMetadata ShardRPCClient::fetchTensorFragmentToSink(
+    const std::string& expected_peer_node_id,
+    const std::string& shard_id,
+    const std::string& artifact_id,
+    uint64_t max_bytes,
+    uint32_t timeout_ms,
+    const std::string& correlation_id,
+    const TensorFragmentSink& sink) {
+#if THEMIS_HAS_SHARD_GRPC
+    validateTensorFragmentTransport(
+        impl_->config, expected_peer_node_id, shard_id, artifact_id,
+        max_bytes, timeout_ms, correlation_id);
+    if (!sink) {
+        throw std::invalid_argument(
+            "Tensor fragment streaming sink must be callable");
+    }
+    if (!impl_->stub) {
+        throw std::runtime_error(
+            "Tensor fragment fetch requires a gRPC transport");
+    }
+    if (impl_->config.enable_circuit_breaker &&
+        !impl_->circuit_breaker.allowRequest()) {
+        impl_->recordMetrics("FetchTensorFragment", "circuit_open", 0);
+        throw std::runtime_error(
+            "Tensor fragment RPC circuit breaker is open");
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    try {
+        proto::FetchTensorFragmentRequest request;
+        request.set_shard_id(shard_id);
+        request.set_artifact_id(artifact_id);
+        request.set_correlation_id(correlation_id);
+        request.set_max_bytes(max_bytes);
+
+        grpc::ClientContext context;
+        setTensorFragmentDeadline(context, impl_->config, timeout_ms);
+        auto reader = impl_->stub->FetchTensorFragment(&context, request);
+        proto::FetchTensorFragmentChunk chunk;
+        TensorFragmentStreamMetadata metadata;
+        std::optional<uint64_t> total_size;
+        uint64_t received_size = 0;
+        uint64_t expected_sequence = 0;
+        bool saw_final = false;
+        try {
+            while (reader->Read(&chunk)) {
+                if (saw_final ||
+                    chunk.shard_id() != shard_id ||
+                    chunk.artifact_id() != artifact_id ||
+                    chunk.correlation_id() != correlation_id ||
+                    expected_sequence >= 4096 ||
+                    chunk.sequence() != expected_sequence ||
+                    chunk.payload().size() > 4U * 1024U * 1024U ||
+                    chunk.total_size_bytes() > max_bytes ||
+                    chunk.total_size_bytes() >
+                        static_cast<uint64_t>(
+                            std::numeric_limits<std::size_t>::max()) ||
+                    (total_size &&
+                     *total_size != chunk.total_size_bytes()) ||
+                    (!metadata.sha256.empty() &&
+                     metadata.sha256 != chunk.content_sha256()) ||
+                    !isLowercaseSha256(chunk.content_sha256()) ||
+                    chunk.payload().size() > max_bytes - received_size) {
+                    throw std::runtime_error(
+                        "Tensor fragment response metadata or framing is invalid");
+                }
+                total_size = chunk.total_size_bytes();
+                metadata.sha256 = chunk.content_sha256();
+                received_size += chunk.payload().size();
+                sink(std::span<const char>(
+                    chunk.payload().data(), chunk.payload().size()));
+                saw_final = chunk.is_final();
+                ++expected_sequence;
+            }
+        } catch (...) {
+            context.TryCancel();
+            (void)reader->Finish();
+            throw;
+        }
+        const auto status = reader->Finish();
+        requireTensorFragmentStatus(status);
+        if (!saw_final || !total_size || received_size != *total_size) {
+            throw std::runtime_error(
+                "Tensor fragment stream ended before a complete final frame");
+        }
+        metadata.size_bytes = *total_size;
+
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordSuccess();
+        }
+        impl_->recordMetrics(
+            "FetchTensorFragment", "success",
+            static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - started).count()));
+        return metadata;
+    } catch (...) {
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordFailure();
+        }
+        impl_->recordMetrics(
+            "FetchTensorFragment", "error",
+            static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - started).count()));
+        throw;
+    }
+#else
+    (void)expected_peer_node_id;
+    (void)shard_id;
+    (void)artifact_id;
+    (void)max_bytes;
+    (void)timeout_ms;
+    (void)correlation_id;
+    (void)sink;
+    throw std::runtime_error(
+        "Tensor fragment fetch requires a gRPC-enabled build");
+#endif
+}
+
 TensorArtifactCatalogPage ShardRPCClient::listTensorArtifacts(
     const std::string& expected_peer_node_id,
     const std::string& shard_id,
@@ -1475,6 +1595,186 @@ LoRAManifestState ShardRPCClient::getLoRAManifestState(
     (void)timeout_ms;
     throw std::runtime_error(
         "LoRA manifest-state gRPC is not available in this build");
+#endif
+}
+
+LoRAManifestPublishResult ShardRPCClient::publishLoRAManifest(
+    const std::string& expected_peer_node_id,
+    const std::string& shard_id,
+    const nlohmann::json& payload,
+    uint32_t timeout_ms) {
+#if THEMIS_HAS_SHARD_GRPC
+    validateLoRAManifestStateTransport(
+        impl_->config, expected_peer_node_id, shard_id, timeout_ms);
+    if (!impl_->manifest_state_stub) {
+        throw std::runtime_error(
+            "LoRA manifest owner-publish requires a gRPC transport");
+    }
+    if (!payload.is_object() ||
+        payload.value("schema", "") != "themisdb.lora.manifest.v1" ||
+        payload.value("op", "") != "publish" ||
+        payload.value("shard_id", "") != shard_id ||
+        payload.value("tenant_id", "").empty() ||
+        payload.value("proposer_node_id", "").empty() ||
+        payload.value("request_id", "").empty() ||
+        !payload.contains("base_model") ||
+        !payload["base_model"].is_object() ||
+        !isLowercaseSha256(
+            payload["base_model"].value("gguf_sha256", ""))) {
+        throw std::runtime_error(
+            "LoRA manifest publish payload identity fields are invalid");
+    }
+    const auto tenant_id = payload.value("tenant_id", "");
+    const auto proposer_node_id = payload.value("proposer_node_id", "");
+    const auto request_id = payload.value("request_id", "");
+    const auto base_model_sha256 =
+        payload["base_model"].value("gguf_sha256", "");
+    if (tenant_id.size() > 256 ||
+        proposer_node_id.size() > 256 ||
+        request_id.size() > 256) {
+        throw std::runtime_error(
+            "LoRA manifest publish payload field exceeds size limit");
+    }
+
+    if (impl_->config.enable_circuit_breaker &&
+        !impl_->circuit_breaker.allowRequest()) {
+        impl_->recordMetrics("PublishLoRAManifest", "circuit_open", 0);
+        throw std::runtime_error(
+            "LoRA manifest owner-publish circuit breaker is open");
+    }
+
+    const auto started = std::chrono::steady_clock::now();
+    try {
+        proto::PublishLoRAManifestRequest request;
+        request.set_shard_id(shard_id);
+        request.set_tenant_id(tenant_id);
+        request.set_proposer_node_id(proposer_node_id);
+        request.set_base_model_sha256(base_model_sha256);
+        request.set_request_id(request_id);
+        const auto canonical_payload = payload.dump();
+        if (canonical_payload.size() > 16U * 1024U * 1024U) {
+            throw std::runtime_error(
+                "LoRA manifest publish payload exceeds size limit");
+        }
+        request.set_canonical_payload(canonical_payload);
+        request.set_correlation_id(request_id);
+
+        proto::PublishLoRAManifestResponse response;
+        grpc::ClientContext context;
+        setLoRAManifestStateDeadline(context, impl_->config, timeout_ms);
+        requireLoRAManifestStateStatus(
+            impl_->manifest_state_stub->PublishLoRAManifest(
+                &context, request, &response));
+
+        if (response.shard_id() != shard_id ||
+            response.request_id() != request_id ||
+            response.correlation_id() != request_id ||
+            (response.applied() &&
+             (!isLowercaseSha256(response.projection_sha256()) ||
+              response.raft_index() == 0 ||
+              response.raft_term() == 0))) {
+            throw std::runtime_error(
+                "LoRA manifest owner-publish response identity or apply proof is invalid");
+        }
+
+        LoRAManifestPublishResult result;
+        result.shard_id = response.shard_id();
+        result.request_id = response.request_id();
+        result.applied = response.applied();
+        result.raft_index = response.raft_index();
+        result.raft_term = response.raft_term();
+        result.error = response.error();
+        if (response.applied()) {
+            const auto& canonical_projection =
+                response.canonical_projection();
+            if (canonical_projection.empty() ||
+                canonical_projection.size() > 16U * 1024U * 1024U ||
+                sha256Hex(canonical_projection) !=
+                    response.projection_sha256()) {
+                throw std::runtime_error(
+                    "LoRA manifest owner-publish projection or digest is invalid");
+            }
+            const auto projection =
+                nlohmann::json::parse(canonical_projection);
+            if (!projection.is_object() ||
+                projection.dump() != canonical_projection ||
+                projection.value(
+                    "schema", "") !=
+                    "themisdb.lora.manifest-projection.v1" ||
+                projection.value("shard_id", "") != shard_id ||
+                !projection.contains("cursor") ||
+                !projection["cursor"].is_object() ||
+                projection["cursor"].value(
+                    "index", 0U) != response.raft_index() ||
+                projection["cursor"].value(
+                    "term", 0U) != response.raft_term() ||
+                !projection.contains("aliases") ||
+                !projection["aliases"].is_object()) {
+                throw std::runtime_error(
+                    "LoRA manifest owner-publish projection shape or "
+                    "Raft boundary is invalid");
+            }
+            bool published_manifest_found = false;
+            for (const auto& [storage_key, alias] :
+                 projection["aliases"].items()) {
+                (void)storage_key;
+                if (!alias.is_object() ||
+                    !alias.contains("versions") ||
+                    !alias["versions"].is_object()) {
+                    continue;
+                }
+                for (const auto& [version_key, record] :
+                     alias["versions"].items()) {
+                    (void)version_key;
+                    if (record.is_object() &&
+                        record.contains("manifest") &&
+                        record["manifest"].is_object() &&
+                        record["manifest"] == payload) {
+                        published_manifest_found = true;
+                        break;
+                    }
+                }
+                if (published_manifest_found) {
+                    break;
+                }
+            }
+            if (!published_manifest_found) {
+                throw std::runtime_error(
+                    "LoRA manifest owner-publish projection does not "
+                    "contain the exact committed payload");
+            }
+            result.canonical_projection = canonical_projection;
+            result.projection_sha256 = response.projection_sha256();
+        }
+
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordSuccess();
+        }
+        impl_->recordMetrics(
+            "PublishLoRAManifest",
+            result.applied ? "success" : "not_applied",
+            static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - started).count()));
+        return result;
+    } catch (...) {
+        if (impl_->config.enable_circuit_breaker) {
+            impl_->circuit_breaker.recordFailure();
+        }
+        impl_->recordMetrics(
+            "PublishLoRAManifest", "error",
+            static_cast<uint64_t>(
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - started).count()));
+        throw;
+    }
+#else
+    (void)expected_peer_node_id;
+    (void)shard_id;
+    (void)payload;
+    (void)timeout_ms;
+    throw std::runtime_error(
+        "LoRA manifest owner-publish gRPC is not available in this build");
 #endif
 }
 

@@ -97,6 +97,7 @@ jobs:
             nlohmann-json3-dev \
             libsimdjson-dev \
             libyaml-cpp-dev \
+            libmimalloc-dev \
             libbenchmark-dev \
             libcpp-httplib-dev \
             libpugixml-dev \

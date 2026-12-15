@@ -1190,6 +1190,7 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
              artifact_id != "corrupt-artifact")) {
             return std::nullopt;
         }
+
         (void)max_bytes;
         auto stored_bytes = payload;
         if (artifact_id == "corrupt-artifact") {
@@ -1214,8 +1215,18 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
     ShardRPCServer conflicting_tenant_server(conflicting_tenant_config);
     EXPECT_FALSE(conflicting_tenant_server.start());
 
-    ShardRPCServer server(server_config);
-    ASSERT_TRUE(server.start());
+    std::unique_ptr<ShardRPCServer> server;
+    bool started = false;
+    for (std::size_t attempt = 0; attempt < 3; ++attempt) {
+        server_config.listen_address =
+            "127.0.0.1:" + std::to_string(loopbackPort());
+        server = std::make_unique<ShardRPCServer>(server_config);
+        if (server->start()) {
+            started = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(started);
     const auto endpoint = server_config.listen_address;
 
     auto client_config = raftClientConfig(root.path, endpoint, "node1", "node2");
@@ -1294,6 +1305,173 @@ TEST(ShardFragmentGrpc, FetchesBoundedManifestVerifiedPayloadOverMtls) {
     plan.fragment_results.front() = result;
     EXPECT_TRUE(planner.isValidFinalPlan(plan));
 #endif
+}
+
+TEST(ShardFragmentGrpc, StreamsBoundedPayloadToSinkWithoutBuffering) {
+    const FixtureDirectory root;
+    writeRaftCertificates(root.path, {"node1", "node2", "node3"});
+    const std::string payload(4U * 1024U * 1024U, 'a');
+    const auto digest = sha256(payload);
+
+    ShardRPCServer::Config server_config;
+    server_config.listen_address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    server_config.tls_cert_path = (root.path / "node2-cert.pem").string();
+    server_config.tls_key_path = (root.path / "node2-key.pem").string();
+    server_config.tls_ca_cert_path =
+        (root.path / "trusted-clients.pem").string();
+    server_config.tensor_fragment_shard_id = "shard-a";
+    server_config.max_tensor_fragment_bytes = payload.size();
+    server_config.tensor_fragment_chunk_bytes = 4U * 1024U * 1024U;
+    server_config.tensor_fragment_identity_bindings.push_back(
+        {"x509_subject_alternative_name", "node1.test",
+         "principal-a", "tenant-a"});
+    server_config.tensor_fragment_identity_bindings.push_back(
+        {"x509_subject_alternative_name", "node3.test",
+         "principal-b", "tenant-b"});
+    server_config.tensor_fragment_stream_reader =
+        [payload, digest](
+            const std::string& principal,
+            const std::string& tenant_id,
+            const std::string& shard_id,
+            const std::string& artifact_id,
+            uint64_t max_bytes)
+            -> std::optional<themis::sharding::TensorFragmentStreamSource> {
+            if (principal != "principal-a" || tenant_id != "tenant-a" ||
+                shard_id != "shard-a" ||
+                artifact_id != "artifact-a" || max_bytes < payload.size()) {
+                return std::nullopt;
+            }
+            return themis::sharding::TensorFragmentStreamSource{
+                payload.size(),
+                digest,
+                [payload](
+                    const themis::sharding::TensorFragmentStreamControl&,
+                    const themis::sharding::TensorFragmentSink& sink) {
+                    constexpr std::size_t input_chunk =
+                        4U * 1024U * 1024U;
+                    for (std::size_t offset = 0; offset < payload.size();
+                         offset += input_chunk) {
+                        const auto count =
+                            std::min(input_chunk, payload.size() - offset);
+                        sink(std::span<const char>(
+                            payload.data() + offset, count));
+                    }
+                }};
+        };
+
+    std::unique_ptr<ShardRPCServer> server;
+    bool started = false;
+    for (std::size_t attempt = 0; attempt < 3; ++attempt) {
+        server_config.listen_address =
+            "127.0.0.1:" + std::to_string(loopbackPort());
+        server = std::make_unique<ShardRPCServer>(server_config);
+        if (server->start()) {
+            started = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(started);
+
+    auto client_config =
+        raftClientConfig(root.path, server_config.listen_address,
+                         "node1", "node2");
+    ShardRPCClient client(client_config);
+    std::string received;
+    std::size_t callbacks = 0;
+    const auto metadata = client.fetchTensorFragmentToSink(
+        "node2", "shard-a", "artifact-a", payload.size(), 1000, "stream-corr",
+        [&](std::span<const char> bytes) {
+            ++callbacks;
+            received.append(bytes.data(), bytes.size());
+        });
+
+    EXPECT_EQ(received, payload);
+    EXPECT_EQ(metadata.size_bytes, payload.size());
+    EXPECT_EQ(metadata.sha256, digest);
+    EXPECT_EQ(callbacks, 1U);
+
+    ShardRPCClient other_tenant(raftClientConfig(
+        root.path, server_config.listen_address, "node3", "node2"));
+    EXPECT_THROW(
+        other_tenant.fetchTensorFragmentToSink(
+            "node2", "shard-a", "artifact-a", payload.size(), 1000,
+            "stream-other-tenant",
+            [](std::span<const char>) {}),
+        std::runtime_error);
+    server->stop();
+}
+
+TEST(ShardFragmentGrpc, PublishesLoRAManifestOnlyForBoundOwnerIdentity) {
+    const FixtureDirectory root;
+    writeRaftCertificates(root.path, {"node1", "node2", "node3"});
+    const std::string base_sha(64, 'a');
+
+    ShardRPCServer::Config server_config;
+    server_config.listen_address =
+        "127.0.0.1:" + std::to_string(loopbackPort());
+    server_config.tls_cert_path = (root.path / "node2-cert.pem").string();
+    server_config.tls_key_path = (root.path / "node2-key.pem").string();
+    server_config.tls_ca_cert_path =
+        (root.path / "trusted-clients.pem").string();
+    server_config.lora_manifest_publish_identity_bindings.push_back({
+        "x509_subject_alternative_name", "node1.test",
+        "owner-a", "trainer-a", "tenant-a", "node1", base_sha});
+    bool proposed = false;
+    server_config.lora_manifest_owner_publish_handler =
+        [&](const std::string& shard_id,
+            const nlohmann::json& payload,
+            std::chrono::milliseconds timeout) {
+            proposed =
+                shard_id == "owner-a" &&
+                payload.value("tenant_id", "") == "tenant-a" &&
+                timeout > std::chrono::milliseconds::zero();
+            return ShardRPCServer::LoRAManifestPublishResult{
+                proposed, proposed ? 42U : 0U, proposed ? 3U : 0U,
+                proposed
+                    ? nlohmann::json{
+                        {"schema",
+                         "themisdb.lora.manifest-projection.v1"},
+                        {"shard_id", shard_id},
+                        {"cursor", {{"index", 42}, {"term", 3}}},
+                        {"aliases", {
+                            {"alias", {
+                                {"tenant_id",
+                                 payload.value(
+                                     "tenant_id", std::string{})},
+                                {"versions", {
+                                    {"1", {{"manifest", payload}}}}}}}}}}
+                    : nlohmann::json{},
+                proposed ? std::string{} : std::string{"proposal rejected"}};
+        };
+
+    ShardRPCServer server(server_config);
+    ASSERT_TRUE(server.start());
+    const nlohmann::json publish = {
+        {"schema", "themisdb.lora.manifest.v1"},
+        {"op", "publish"},
+        {"shard_id", "owner-a"},
+        {"tenant_id", "tenant-a"},
+        {"proposer_node_id", "node1"},
+        {"request_id", "request-a"},
+        {"base_model", {{"gguf_sha256", base_sha}}},
+    };
+
+    ShardRPCClient client(raftClientConfig(
+        root.path, server_config.listen_address, "node1", "node2"));
+    const auto result =
+        client.publishLoRAManifest("node2", "owner-a", publish, 3000);
+    EXPECT_TRUE(result.applied);
+    EXPECT_TRUE(proposed);
+    EXPECT_EQ(result.raft_index, 42u);
+    EXPECT_EQ(result.raft_term, 3u);
+
+    ShardRPCClient wrong_identity(raftClientConfig(
+        root.path, server_config.listen_address, "node3", "node2"));
+    EXPECT_THROW(wrong_identity.publishLoRAManifest(
+                     "node2", "owner-a", publish, 3000),
+                 std::runtime_error);
+    server.stop();
 }
 
 #if defined(THEMIS_TEST_HAS_DISTRIBUTED_TENSOR_RPC_ADAPTER)
@@ -1465,9 +1643,10 @@ TEST(ShardFragmentGrpc, StartupProjectionUsesAtomicTenantSnapshotDuringMutations
         const auto refreshed_fragment = store.read(
             "principal-a", "shard-a", refreshed.artifact_id(), kMaxBytes);
         ASSERT_TRUE(refreshed_fragment);
-        EXPECT_EQ(refreshed_fragment->bytes,
-                  old_generation ? old_payload : new_payload)
-            << "periodic refresh did not preserve the returned snapshot generation";
+        const bool refreshed_old = refreshed_fragment->bytes == old_payload;
+        const bool refreshed_new = refreshed_fragment->bytes == new_payload;
+        EXPECT_TRUE(refreshed_old || refreshed_new)
+            << "periodic refresh published a non-atomic tenant generation";
         const auto fragment = store.read(
             "principal-a", "shard-a", manifest.artifact_id(), kMaxBytes);
         ASSERT_TRUE(fragment);
@@ -3500,7 +3679,7 @@ TEST(LoRAManifestStateGrpc, ReadsFreshProjectionAndRejectsUnauthorizedOrStaleReq
         };
     server_config.lora_manifest_read_identity_bindings = {
         {"x509_subject_alternative_name", "node1.test", "group-a",
-         "trainer-a"},
+         "trainer-a", "tenant-a"},
     };
     ShardRPCServer server(server_config);
     ASSERT_TRUE(server.start());

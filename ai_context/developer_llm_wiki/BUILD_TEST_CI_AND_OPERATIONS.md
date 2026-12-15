@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,8 +14,20 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-11
+Datum: 2026-12-15
 Status: Active
+
+## Linux CTest compiler-cache health
+
+- The Linux CTest lane in `.github/workflows/reusable-mainline-validation-gates.yml`
+  probes sccache with bounded `--zero-stats` before compiling. Unlike
+  `--show-stats`, this connects to or starts the server instead of returning
+  empty statistics successfully when no server is running.
+- On probe failure, the lane stops the server and disables the GitHub cache
+  backend for this and subsequent steps, retaining the local compiler cache.
+  Build failures still propagate. `tests/test_workflow_dry_run_contract.py`
+  exercises healthy, unavailable, and disabled cache states with successful
+  and failed builds; this is not evidence of a passing full Mainline run.
 
 ## Linux packaged runtime prerequisites
 
@@ -630,7 +642,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-llama-submodule.yml
 - Kategorie: build_test_ci
-- Hash: `9e126638c6a76a43`
+- Hash: `cd4f3231d5709257`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-llm-inference.yml
@@ -640,7 +652,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `0891b0f4c8b456bf`
+- Hash: `318cedb9cc083d8f`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-ollama-router.yml
@@ -695,7 +707,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `a80b0c26965ce5e9`
+- Hash: `f625e78fea34c018`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
@@ -913,6 +925,11 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Hash: `11e52c2b47b31d1c`
 - Titel: (binary or unreadable)
 
+## .github/workflows/maintenance-source-audit.yml
+- Kategorie: build_test_ci
+- Hash: `e19010b737bf6405`
+- Titel: (binary or unreadable)
+
 ## .github/workflows/maintenance-workflow-guardrails-observe.yml
 - Kategorie: build_test_ci
 - Hash: `583f638ec15bf4a5`
@@ -945,7 +962,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/release-devdb-vscode.yml
 - Kategorie: build_test_ci
-- Hash: `3fc1559749e7083a`
+- Hash: `f74a4fc018cff1cd`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-docker-approval.yml
@@ -991,9 +1008,4 @@ wiring is not a substitute for a green workflow run on the target commit.
 ## .github/workflows/release-promote.yml
 - Kategorie: build_test_ci
 - Hash: `73f6461397803be4`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-rollback.yml
-- Kategorie: build_test_ci
-- Hash: `fa6423b3a69ad992`
 - Titel: (binary or unreadable)
