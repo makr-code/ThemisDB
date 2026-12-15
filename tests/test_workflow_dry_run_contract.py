@@ -451,6 +451,63 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertTrue(llm["jobs"]["run-rag-suite"]["steps"])
         self.assertTrue(llm["jobs"]["run-adalora-suite"]["steps"])
 
+    def test_doxygen_tracker_recovery_only_updates_existing_issue(self) -> None:
+        workflow = load_workflow("gate-pr-doxygen-governance.yml")
+        steps = workflow["jobs"]["doxygen-governance"]["steps"]
+
+        for name in (
+            "Open tracker issue on Doxygen FAIL",
+            "Open tracker issue on Doxygen WARN",
+            "Resolve tracker issue on Doxygen PASS",
+        ):
+            step = next(step for step in steps if step.get("name") == name)
+            self.assertEqual(step["with"]["operation"], "upsert_issue")
+            self.assertNotIn("status-group", step["with"])
+
+        recovery = next(
+            step
+            for step in steps
+            if step.get("name") == "Resolve tracker issue on Doxygen PASS"
+        )
+        self.assertEqual(recovery["with"]["allow-missing"], "true")
+
+        expected_normalizations = {
+            "Normalize Doxygen FAIL tracker labels": (
+                "quality/doxygen-failed,status/needs-attention",
+                False,
+            ),
+            "Normalize Doxygen WARN tracker labels": (
+                "quality/doxygen-warning,status/needs-attention",
+                False,
+            ),
+            "Normalize Doxygen PASS tracker labels": (
+                "status/resolved",
+                True,
+            ),
+        }
+        for name, (labels, allow_missing) in expected_normalizations.items():
+            step = next(step for step in steps if step.get("name") == name)
+            self.assertEqual(step["with"]["operation"], "replace_status_group")
+            self.assertEqual(step["with"]["labels-to-add"], labels)
+            if allow_missing:
+                self.assertEqual(step["with"]["allow-missing"], "true")
+
+        action_text = (
+            ROOT / ".github" / "actions" / "status-flags-and-issues" / "action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("if (!issue && allowMissing)", action_text)
+        self.assertLess(
+            action_text.index("if (!issue && allowMissing)"),
+            action_text.index("if (!issueTitle)"),
+        )
+        upsert_start = action_text.index("if (op === 'upsert_issue')")
+        missing_guard = action_text.index("if (!issue && allowMissing)", upsert_start)
+        first_label_write = action_text.index(
+            "for (const label of finalLabelsToAdd)",
+            upsert_start,
+        )
+        self.assertLess(missing_guard, first_label_write)
+
     def test_llm_real_model_lane_uses_verified_cache_and_fails_closed(self) -> None:
         llm = load_workflow("build-llm-inference.yml")
         cache = load_workflow("reusable-llm-model-cache.yml")

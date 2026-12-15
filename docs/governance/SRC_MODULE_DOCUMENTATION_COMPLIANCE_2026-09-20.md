@@ -498,7 +498,7 @@ Release-Gate.
 | ingestion | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llama_cpp | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llm | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
-| llm_streaming | Y | Y | Y | N | N | N | N | N | N | N | 30% | LOW |
+| llm_streaming | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | llm_wiki | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | maintenance | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |
 | metadata | Y | Y | Y | Y | Y | Y | Y | Y | Y | Y | 100% | OK |

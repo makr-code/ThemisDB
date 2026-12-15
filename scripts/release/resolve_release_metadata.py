@@ -16,6 +16,7 @@ Data sources, in precedence order:
 
 Automatic selection chooses the latest published release satisfying all required
 asset constraints. Explicit versions are validated without substituting a release.
+Opt-in runtime asset checks apply the packaging validator before selecting a release.
 
 Required values (repository URL, description, license, published release, required
 assets) fail with an ``::error::`` annotation and exit code 1. Optional values with
@@ -31,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -47,6 +49,10 @@ TAGS_MAX = 16
 
 class MetadataError(RuntimeError):
     """Raised for missing or invalid release metadata."""
+
+
+class RuntimePayloadError(MetadataError):
+    """Raised when a downloaded asset is incompatible with the payload contract."""
 
 
 def warn(message: str) -> None:
@@ -225,6 +231,7 @@ def match_required_assets(
 def select_release(
     repo: str, version: str | None, allow_prerelease: bool, include_nightly: bool,
     required_assets: list[tuple[str, re.Pattern[str]]],
+    runtime_asset: str = "",
 ) -> dict[str, Any]:
     if version:
         tag = f"v{version}"
@@ -233,15 +240,17 @@ def select_release(
             raise MetadataError(f"Unexpected release metadata for {tag}.")
         if not release_is_published(release):
             raise MetadataError(f"Release {tag} exists but is not published (draft or missing published_at).")
+        if runtime_asset and (allow_prerelease or not (release.get("prerelease") or "-" in tag)):
+            validate_runtime_asset(repo, release, required_assets, runtime_asset)
         return release
 
     releases = gh_api(f"repos/{repo}/releases?per_page=100")
     if not isinstance(releases, list):
         raise MetadataError(f"Unexpected release list for {repo}.")
-    candidates = []
-    for release in releases:
-        if not isinstance(release, dict) or not release_is_published(release):
-            continue
+    for release in sorted(
+        (item for item in releases if isinstance(item, dict) and release_is_published(item)),
+        key=lambda item: item.get("published_at") or "", reverse=True,
+    ):
         tag = release.get("tag_name") or ""
         if not COMMUNITY_TAG_RE.match(tag):
             continue
@@ -256,18 +265,55 @@ def select_release(
         except MetadataError as exc:
             warn(f"Skipping {tag} during automatic release selection: {exc}")
             continue
-        candidates.append(release)
-    if not candidates:
-        scope = "published release" if allow_prerelease else "published stable release"
-        requirements = (
-            f" satisfying required assets: {', '.join(key for key, _ in required_assets)}."
-            if required_assets else "."
+        if runtime_asset:
+            try:
+                validate_runtime_asset(repo, release, required_assets, runtime_asset)
+            except RuntimePayloadError as exc:
+                warn(f"Skipping {tag} during automatic release selection: {exc}")
+                continue
+        return release
+    scope = "published release" if allow_prerelease else "published stable release"
+    requirements = (
+        f" satisfying required assets: {', '.join(key for key, _ in required_assets)}."
+        if required_assets else "."
+    )
+    guidance = (
+        f"Runtime asset '{runtime_asset}' must pass payload validation; publish a compatible release."
+        if runtime_asset else "Pass an explicit version or enable prereleases."
+    )
+    raise MetadataError(
+        f"No {scope} with a canonical vX.Y.Z tag found for {repo}{requirements} {guidance}"
+    )
+
+
+def validate_runtime_asset(
+    repo: str, release: dict[str, Any],
+    required_assets: list[tuple[str, re.Pattern[str]]], key: str,
+) -> None:
+    tag = release["tag_name"]
+    assets = [asset for asset in release.get("assets") or []
+              if isinstance(asset, dict) and asset.get("name")]
+    name = match_required_assets(tag, assets, required_assets)[key]
+    if Path(name).name != name or name in {".", ".."} or "\\" in name:
+        raise MetadataError(f"Unsafe runtime asset name: {name}")
+    with tempfile.TemporaryDirectory(prefix="themis-release-") as directory:
+        download = subprocess.run(
+            ["gh", "release", "download", tag, "--repo", repo, "--pattern", name, "--dir", directory],
+            check=False, capture_output=True, text=True,
         )
-        raise MetadataError(
-            f"No {scope} with a canonical vX.Y.Z tag found for {repo}{requirements} "
-            "Pass an explicit version or enable prereleases."
-        )
-    return max(candidates, key=lambda item: item.get("published_at") or "")
+        if download.returncode:
+            raise MetadataError(f"Could not download runtime asset {name} for {tag}: {download.stderr.strip()}")
+        command = [
+            sys.executable, str(Path(__file__).with_name("validate_runtime_payload.py")),
+            str(Path(directory) / name),
+        ]
+        if release.get("prerelease") or "-" in tag:
+            command.append("--allow-missing-docs-db")
+        result = subprocess.run(command, check=False, capture_output=True, text=True)
+        if result.returncode:
+            raise RuntimePayloadError(
+                f"Release {tag} runtime asset {name} failed payload validation: {result.stderr.strip()}"
+            )
 
 
 def resolve_release(
@@ -276,8 +322,9 @@ def resolve_release(
     allow_prerelease: bool,
     include_nightly: bool,
     required_assets: list[tuple[str, re.Pattern[str]]],
+    runtime_asset: str = "",
 ) -> dict[str, Any]:
-    release = select_release(repo, version, allow_prerelease, include_nightly, required_assets)
+    release = select_release(repo, version, allow_prerelease, include_nightly, required_assets, runtime_asset)
     tag = release.get("tag_name") or ""
     match = COMMUNITY_TAG_RE.match(tag)
     if not match:
@@ -372,6 +419,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--include-nightly", action="store_true", help="Consider nightly tags during auto-resolution")
     parser.add_argument("--repository-only", action="store_true", help="Resolve repository metadata and VERSION only; no release lookup")
     parser.add_argument("--require-asset", action="append", default=[], metavar="KEY=REGEX", help="Require exactly one release asset matching REGEX")
+    parser.add_argument("--validate-runtime-asset", default="", metavar="KEY", help="Require a matched asset to pass runtime payload validation before release selection")
     parser.add_argument("--repo-root", default=".", help="Repository checkout root for LICENSE/VERSION")
     parser.add_argument("--output", default="", help="Write resolved metadata JSON to this path")
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""), help="Append step outputs to this file")
@@ -385,6 +433,8 @@ def main(argv: list[str] | None = None) -> int:
         required_assets = [parse_asset_spec(spec) for spec in args.require_asset]
         if args.repository_only and required_assets:
             raise MetadataError("--require-asset cannot be combined with --repository-only.")
+        if args.validate_runtime_asset and args.validate_runtime_asset not in dict(required_assets):
+            raise MetadataError("--validate-runtime-asset must name a --require-asset key.")
 
         metadata = resolve_repository(repo, repo_root)
         if args.repository_only:
@@ -393,7 +443,10 @@ def main(argv: list[str] | None = None) -> int:
             ref = metadata["default_branch"]
         else:
             explicit = normalize_version(args.version) if args.version.strip() else None
-            metadata.update(resolve_release(repo, explicit, args.allow_prerelease, args.include_nightly, required_assets))
+            metadata.update(resolve_release(
+                repo, explicit, args.allow_prerelease, args.include_nightly, required_assets,
+                args.validate_runtime_asset,
+            ))
             metadata["source"] = "explicit" if explicit else "latest-published"
             ref = metadata["tag"]
         metadata["license_url"] = f"{metadata['repository_url']}/blob/{ref}/LICENSE"
