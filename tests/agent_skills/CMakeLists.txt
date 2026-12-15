@@ -28,6 +28,22 @@ if(CMAKE_SOURCE_DIR STREQUAL "${THEMIS_ROOT_DIR}/src/agent_skills" AND NOT CMAKE
             -P "${CMAKE_CURRENT_SOURCE_DIR}/test_installed_package.cmake")
     set_tests_properties(agent_skills_installed_package_consumer PROPERTIES
         TIMEOUT 600 LABELS agent_skills)
+
+    add_executable(agent_skills_host_bootstrap_focused
+        "${THEMIS_ROOT_DIR}/tests/llm/test_agent_skills_host_bootstrap.cpp"
+        "${THEMIS_ROOT_DIR}/src/llm/agent_skills_host_bootstrap.cpp"
+        "${THEMIS_ROOT_DIR}/src/llm/skill_selection_association.cpp"
+        "${THEMIS_ROOT_DIR}/src/llm/skill_mode_policy.cpp"
+        "${THEMIS_ROOT_DIR}/src/utils/error_registry.cpp"
+        "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp"
+    )
+    target_link_libraries(agent_skills_host_bootstrap_focused PRIVATE
+        themis_agent_skills GTest::gtest
+    )
+    add_test(NAME agent_skills_host_bootstrap_focused
+        COMMAND agent_skills_host_bootstrap_focused)
+    set_tests_properties(agent_skills_host_bootstrap_focused PROPERTIES
+        TIMEOUT 120 LABELS "agent_skills;llm")
 endif()
 
 add_executable(module_agent_skills_registry_focused

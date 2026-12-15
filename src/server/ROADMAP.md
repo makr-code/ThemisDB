@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -1802,11 +1802,14 @@ and storage closes exactly once.
 - [x] GA evidence bundling and sign-off complete (Batch C) — retry/timeout/shutdown release-critical paths documented in `docs/governance/GA_PROMOTION_SIGN_OFF.md`
 - [x] Phase 6 documentation aligned — `include/server/server_api_contract.h` freezes all handler registration, auth gate, retry/timeout/backpressure, error taxonomy, lifecycle/ownership, and threading contracts
 - [x] noexcept build-blocker cleanup complete (2026-08-17) — A-5 ThreadSanitizer cleanup pass resolved all remaining noexcept-related build blockers
+- [x] Agent Skills HTTP entity-read slice is E2E gated — startup/key fail-closed, exact scope/route/tenant policy, bounded delegated read/shape, encrypted append-only governance commit, no-store response, shutdown and RocksDB reopen evidence in `tests/server/test_excerpt_entity_repository.cpp`
+- [~] Agent Skills server readiness is intentionally limited to the admitted entity-read family; cancellation, atomic external-policy revocation, publication reconciliation, retained-data operations, and all other data-tool families remain follow-up gates.
 
 ## Known Issues and Limitations
 - Plugin-based adapter loading still requires roadmap delivery.
 - Some advanced protocol features require additional soak/fault-injection validation before hard SLA commitments.
 - Cross-node consistency for globally distributed rate limits needs further hardening evidence.
+- Agent Skills synchronous providers do not implement forced cancellation, and client delivery is outside the committed governance transaction; accepted readiness therefore claims no publication exactly-once guarantee.
 
 ## Breaking Changes
 - REST versioning remains path-based and backward-compatible for v1 clients.

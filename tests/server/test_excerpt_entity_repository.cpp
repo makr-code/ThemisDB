@@ -2,10 +2,17 @@
 // Copyright (c) 2026 ThemisDB Contributors
 
 #include "excerpt/knowledge_entity.h"
+#include "agent_skills/skill_registry.h"
 #include "index/graph_index.h"
 #include "index/secondary_index.h"
 #include "index/vector_index.h"
 #include "server/auth_middleware.h"
+#if defined(THEMIS_ENABLE_LLM)
+#include "llm/agent_skills_host_bootstrap.h"
+#include "llm/ai_orchestrator.h"
+#include "server/tenant_entity_skill_tool_adapter.h"
+#include "server/http_server.h"
+#endif
 #include "server/excerpt_entity_repository.h"
 #include "server/policy_engine.h"
 #include "server/tenant_manager.h"
@@ -18,10 +25,30 @@
 #include <barrier>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
 #include <thread>
+
+#if defined(THEMIS_ENABLE_LLM)
+namespace themis::server {
+class AgentSkillsHttpTestAccess {
+public:
+    static auto route(
+        HttpServer& server,
+        const boost::beast::http::request<
+            boost::beast::http::string_body>& request) {
+        return server.routeRequest(request);
+    }
+    static void setAuditLogger(
+        HttpServer& server,
+        std::shared_ptr<themis::utils::AuditLogger> logger) {
+        server.audit_logger_ = std::move(logger);
+    }
+};
+} // namespace themis::server
+#endif
 
 namespace {
 
@@ -34,6 +61,51 @@ using themis::excerpt::PersonalEntityProfile;
 using themis::server::TenantEntityOperationService;
 using themis::server::TrustedExcerptEntityRepository;
 using themis::TransactionManager;
+
+#if defined(THEMIS_ENABLE_LLM)
+class TenantReadSkillPlugin final : public themis::llm::ILLMPlugin {
+public:
+    bool loadModel(const std::string&, const nlohmann::json&) override { return true; }
+    void unloadModel() override {}
+    std::optional<themis::llm::ModelInfo> getModelInfo() const override {
+        return std::nullopt;
+    }
+    bool isModelLoaded() const override { return true; }
+    themis::llm::InferenceResponse generate(
+        const themis::llm::InferenceRequest&) override {
+        themis::llm::InferenceResponse response;
+        response.success = true;
+        response.text =
+            R"({"name":"read_tenant_entity","arguments":{"collection":"excerpt_61","primary_key":"one"}})";
+        return response;
+    }
+    themis::llm::InferenceResponse generateRAG(
+        const themis::llm::RAGContext&,
+        const themis::llm::InferenceRequest& request) override {
+        return generate(request);
+    }
+    std::vector<float> embed(const std::string&) override { return {}; }
+    themis::llm::LLMCapabilities getCapabilities() const override { return {}; }
+    nlohmann::json getMemoryStats() const override { return {}; }
+    nlohmann::json getPerformanceStats() const override { return {}; }
+    bool loadLoRA(const std::string&, const std::string&, float) override { return true; }
+    bool unloadLoRA(const std::string&) override { return true; }
+    std::vector<themis::llm::LoRAInfo> listLoRAs() const override { return {}; }
+    std::vector<uint8_t> exportLoRA(const std::string&) override { return {}; }
+    bool importLoRA(const std::string&, const std::vector<uint8_t>&) override {
+        return true;
+    }
+};
+
+class RecordingAgentSkillsAuditLogger final : public themis::utils::AuditLogger {
+public:
+    void logEvent(const nlohmann::json& event) override {
+        events.push_back(event);
+    }
+
+    std::vector<nlohmann::json> events;
+};
+#endif
 
 KnowledgeEntityDocument makeDomainDocument(
     std::string tenant,
@@ -121,7 +193,7 @@ protected:
             authorization.credential_revision_handle};
 
         ASSERT_TRUE(openDatabase());
-        operations_ = std::make_unique<TenantEntityOperationService>(
+        operations_ = std::make_shared<TenantEntityOperationService>(
             transactions_, auth_, &policies_, &tenants_);
         repository_ =
             std::make_unique<TrustedExcerptEntityRepository>(*operations_);
@@ -129,6 +201,9 @@ protected:
 
     void TearDown() override {
         closeDatabase();
+        if (other_tenant_created_) {
+            (void)tenants_.deleteTenant(tenant_id_ + "-other");
+        }
         if (tenant_created_) {
             (void)tenants_.deleteTenant(tenant_id_);
         }
@@ -190,6 +265,7 @@ protected:
     std::filesystem::path path_;
     std::string tenant_id_;
     bool tenant_created_ = false;
+    bool other_tenant_created_ = false;
     themis::TenantManager& tenants_ = themis::TenantManager::instance();
     std::shared_ptr<themis::RocksDBWrapper> db_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_;
@@ -199,9 +275,794 @@ protected:
     std::shared_ptr<themis::AuthMiddleware> auth_;
     themis::PolicyEngine policies_;
     TenantEntityOperationService::Identity identity_;
-    std::unique_ptr<TenantEntityOperationService> operations_;
+    std::shared_ptr<TenantEntityOperationService> operations_;
     std::unique_ptr<TrustedExcerptEntityRepository> repository_;
 };
+
+TEST_F(ExcerptEntityRepositoryTest, TenantEntityReadReturnsFoundMissingAndEnforcesLimit) {
+    grantEntity("a");
+    ASSERT_TRUE(operations_->put(identity_, "excerpt_61", "one", R"({"name":"value"})").ok());
+    const auto found = operations_->read(identity_, "excerpt_61", "one", 1024);
+    ASSERT_TRUE(found.ok());
+    ASSERT_TRUE(found.entity_json);
+    EXPECT_EQ(nlohmann::json::parse(*found.entity_json)["name"], "value");
+    const auto exact = operations_->read(
+        identity_, "excerpt_61", "one", found.entity_json->size());
+    ASSERT_TRUE(exact.ok());
+    EXPECT_EQ(exact.entity_json, found.entity_json);
+    const auto below = operations_->read(
+        identity_, "excerpt_61", "one", found.entity_json->size() - 1);
+    EXPECT_EQ(below.failure, TenantEntityOperationService::Failure::ResultTooLarge);
+    EXPECT_FALSE(below.entity_json);
+
+    const auto missing = operations_->read(identity_, "excerpt_61", "missing", 1024);
+    ASSERT_TRUE(missing.ok());
+    EXPECT_FALSE(missing.entity_json);
+    const auto too_large = operations_->read(identity_, "excerpt_61", "one", 1);
+    EXPECT_EQ(too_large.failure, TenantEntityOperationService::Failure::ResultTooLarge);
+    EXPECT_FALSE(too_large.entity_json);
+    EXPECT_EQ(operations_->read(identity_, "excerpt_61", "one", 0).failure,
+              TenantEntityOperationService::Failure::InvalidInput);
+    EXPECT_EQ(operations_->read(identity_, "excerpt_61", "bad:key", 1024).failure,
+              TenantEntityOperationService::Failure::InvalidInput);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, TenantEntityReadRequiresExactLiveAuthorization) {
+    grantEntity("a");
+    ASSERT_TRUE(operations_->put(identity_, "excerpt_61", "one", R"({"name":"secret"})").ok());
+    EXPECT_EQ(operations_->read(identity_, "excerpt_62", "one", 1024).failure,
+              TenantEntityOperationService::Failure::AuthorizationDenied);
+    auto other_principal = identity_;
+    other_principal.principal = "other-user";
+    EXPECT_EQ(operations_->read(other_principal, "excerpt_61", "one", 1024).failure,
+              TenantEntityOperationService::Failure::AuthorizationDenied);
+
+    themis::AuthMiddleware::TokenConfig token;
+    token.token = "read-test-without-scope";
+    token.user_id = identity_.principal;
+    token.tenant_id = tenant_id_;
+    token.scopes = {"data:write"};
+    auth_->addToken(token);
+    const auto write_only = auth_->authorize(token.token, "data:write");
+    ASSERT_TRUE(write_only.authorized);
+    auto no_read_scope = identity_;
+    no_read_scope.credential_revision_handle = write_only.credential_revision_handle;
+    EXPECT_EQ(operations_->read(no_read_scope, "excerpt_61", "one", 1024).failure,
+              TenantEntityOperationService::Failure::AuthorizationDenied);
+
+    auth_->removeToken("excerpt-repository-test-token");
+    const auto revoked = operations_->read(identity_, "excerpt_61", "one", 1024);
+    EXPECT_EQ(revoked.failure, TenantEntityOperationService::Failure::AuthorizationDenied);
+    EXPECT_FALSE(revoked.entity_json);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, ReadPublicationLeaseRejectsChangedAuthorization) {
+    grantEntity("a");
+    TenantEntityOperationService::Result failure;
+    const auto snapshot = operations_->prepareReadAuthorization(
+        identity_, "excerpt_61", failure);
+    ASSERT_TRUE(snapshot) << failure.message;
+
+    policies_.setPolicies({});
+    EXPECT_FALSE(operations_->acquireReadPublicationLease(*snapshot));
+
+    grantEntity("a");
+    const auto second = operations_->prepareReadAuthorization(
+        identity_, "excerpt_61", failure);
+    ASSERT_TRUE(second) << failure.message;
+    EXPECT_TRUE(operations_->acquireReadPublicationLease(*second));
+}
+
+TEST_F(ExcerptEntityRepositoryTest, TenantEntityReadDoesNotTreatCorruptionAsAbsence) {
+    grantEntity("a");
+    ASSERT_TRUE(db_->put("rel:tenant:" + tenant_id_ + ":excerpt_61:corrupt", "not-json"));
+    const auto corrupt = operations_->read(identity_, "excerpt_61", "corrupt", 1024);
+    EXPECT_EQ(corrupt.failure, TenantEntityOperationService::Failure::TransactionFailure);
+    EXPECT_FALSE(corrupt.entity_json);
+    policies_.setPolicies({});
+    const auto denied = operations_->read(identity_, "excerpt_61", "corrupt", 1024);
+    EXPECT_EQ(denied.failure, TenantEntityOperationService::Failure::AuthorizationDenied);
+    EXPECT_FALSE(denied.entity_json);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, TenantEntityReadIsolatesTenantAndChecksCredentialBinding) {
+    grantEntity("a");
+    ASSERT_TRUE(operations_->put(identity_, "excerpt_61", "one", R"({"name":"secret"})").ok());
+    const auto other_id = tenant_id_ + "-other";
+    themis::TenantConfig tenant;
+    tenant.tenant_id = other_id;
+    tenant.display_name = other_id;
+    ASSERT_EQ(tenants_.createTenant(tenant), themis::TenantManager::CreateResult::Success);
+    other_tenant_created_ = true;
+    const auto resource = themis::PolicyEngine::canonicalTenantCollectionResource(
+        other_id, "excerpt_61");
+    ASSERT_TRUE(resource);
+    themis::PolicyEngine::Policy policy;
+    policy.id = "other-tenant-read";
+    policy.name = policy.id;
+    policy.subjects = {identity_.principal};
+    policy.actions = {"read"};
+    policy.resources = {*resource};
+    policies_.setPolicies({std::move(policy)});
+
+    auto other_identity = identity_;
+    other_identity.tenant_id = other_id;
+    EXPECT_EQ(operations_->read(other_identity, "excerpt_61", "one", 1024).failure,
+              TenantEntityOperationService::Failure::AuthorizationDenied);
+    themis::AuthMiddleware::TokenConfig token;
+    token.token = "other-tenant-read-token";
+    token.user_id = other_identity.principal;
+    token.tenant_id = other_id;
+    token.scopes = {"data:read"};
+    auth_->addToken(token);
+    const auto authenticated = auth_->authorize(token.token, "data:read");
+    ASSERT_TRUE(authenticated.authorized);
+    other_identity.credential_revision_handle = authenticated.credential_revision_handle;
+    const auto isolated = operations_->read(other_identity, "excerpt_61", "one", 1024);
+    ASSERT_TRUE(isolated.ok());
+    EXPECT_FALSE(isolated.entity_json);
+    ASSERT_TRUE(tenants_.setTenantEnabled(other_id, false));
+    EXPECT_EQ(operations_->read(other_identity, "excerpt_61", "one", 1024).failure,
+              TenantEntityOperationService::Failure::TenantUnavailable);
+}
+
+#if defined(THEMIS_ENABLE_LLM)
+TEST_F(ExcerptEntityRepositoryTest, DelegatedSkillReadUsesFixedIdentityAndBudgets) {
+    grantEntity("a");
+    ASSERT_TRUE(operations_->put(identity_, "excerpt_61", "one", R"({"name":"secret"})").ok());
+    themis::llm::ToolRegistry tools;
+    registerTenantEntityReadSkillTool(
+        tools, operations_, identity_, 1024,
+        [](std::string_view, std::string_view, const themis::llm::SkillPermission&) {
+            return true;
+        });
+    const auto resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            tenant_id_, "excerpt_61");
+    ASSERT_TRUE(resource);
+    auto delegation = themis::llm::SkillDelegationContext::createRoot(
+        identity_.principal, identity_.tenant_id,
+        themis::llm::SkillPermissionSet{
+            {"tool.invoke", "read_tenant_entity"},
+            {"entity.read", *resource}},
+        themis::llm::SkillDelegationContext::Clock::now() +
+            std::chrono::minutes(1),
+        themis::llm::SkillBudgetLimits{4, 4, 4096},
+        [](std::string_view principal, std::string_view tenant,
+           const themis::llm::SkillPermission&) {
+            return principal == "excerpt-user" && !tenant.empty();
+        });
+    ASSERT_TRUE(delegation);
+    themis::llm::ModeSpec mode;
+    mode.id = "skill";
+    mode.tools_allowed = {"read_tenant_entity"};
+
+    const auto found = tools.invokeTool(
+        "read_tenant_entity",
+        {{"collection", "excerpt_61"}, {"primary_key", "one"}}, mode, *delegation);
+    ASSERT_TRUE(found.contains("entity"));
+    EXPECT_TRUE(found["found"]);
+    EXPECT_EQ(nlohmann::json::parse(found["entity"].get<std::string>())["name"],
+              "secret");
+    const auto missing = tools.invokeTool(
+        "read_tenant_entity",
+        {{"collection", "excerpt_61"}, {"primary_key", "missing"}}, mode, *delegation);
+    EXPECT_FALSE(missing["found"]);
+
+    const auto injection = tools.invokeTool(
+        "read_tenant_entity",
+        {{"collection", "excerpt_61"}, {"primary_key", "one"},
+         {"tenant_id", tenant_id_ + "-other"}},
+        mode, *delegation);
+    EXPECT_TRUE(injection.contains("error"));
+    EXPECT_EQ(tools.invokeTool(
+                  "read_tenant_entity",
+                  {{"collection", "excerpt_61"}, {"primary_key", "one"}},
+                  mode, *delegation)["found"],
+              true);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, DelegatedSkillDescriptionReturnsShapeWithoutValues) {
+    grantEntity("a");
+    ASSERT_TRUE(operations_->put(
+        identity_, "excerpt_61", "one",
+        R"({"name":"ENC[DEK:v1]:ciphertext","count":3,"active":true})").ok());
+    themis::llm::ToolRegistry tools;
+    registerTenantEntityDescriptionSkillTool(
+        tools, operations_, identity_, 1024,
+        [](std::string_view, std::string_view,
+           const themis::llm::SkillPermission&) { return true; });
+    const auto resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            tenant_id_, "excerpt_61");
+    ASSERT_TRUE(resource);
+    auto delegation = themis::llm::SkillDelegationContext::createRoot(
+        identity_.principal, identity_.tenant_id,
+        themis::llm::SkillPermissionSet{
+            {"tool.invoke", "describe_tenant_entity"},
+            {"entity.read", *resource}},
+        themis::llm::SkillDelegationContext::Clock::now() +
+            std::chrono::minutes(1),
+        themis::llm::SkillBudgetLimits{1, 1, 4096},
+        [](std::string_view, std::string_view,
+           const themis::llm::SkillPermission&) { return true; });
+    ASSERT_TRUE(delegation);
+    themis::llm::ModeSpec mode;
+    mode.id = "skill";
+    mode.tools_allowed = {"describe_tenant_entity"};
+    const auto result = tools.invokeTool(
+        "describe_tenant_entity",
+        {{"collection", "excerpt_61"}, {"primary_key", "one"}},
+        mode, *delegation);
+    ASSERT_TRUE(result["found"]);
+    EXPECT_EQ(result["fields"].size(), 3u);
+    const auto dumped = result.dump();
+    EXPECT_EQ(dumped.find("ENC[DEK:v1]:ciphertext"), std::string::npos);
+    EXPECT_EQ(dumped.find("ciphertext"), std::string::npos);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, DelegatedCollectionSchemaIsTenantBoundAndValueFree) {
+    grantEntity("a");
+    ASSERT_TRUE(operations_->put(
+        identity_, "excerpt_61", "one",
+        R"({"name":"ENC[DEK:v1]:ciphertext","count":3})").ok());
+    ASSERT_TRUE(operations_->put(
+        identity_, "excerpt_61", "two",
+        R"({"name":"other","active":true})").ok());
+    themis::llm::ToolRegistry tools;
+    registerTenantCollectionDescriptionSkillTool(
+        tools, db_, identity_, "excerpt_61", 1024,
+        [](std::string_view, std::string_view,
+           const themis::llm::SkillPermission&) { return true; });
+    const auto resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            tenant_id_, "excerpt_61");
+    ASSERT_TRUE(resource);
+    auto delegation = themis::llm::SkillDelegationContext::createRoot(
+        identity_.principal, identity_.tenant_id,
+        themis::llm::SkillPermissionSet{
+            {"tool.invoke", "describe_tenant_collection"},
+            {"entity.read", *resource}},
+        themis::llm::SkillDelegationContext::Clock::now() +
+            std::chrono::minutes(1),
+        themis::llm::SkillBudgetLimits{1, 128, 1'000'000},
+        [](std::string_view, std::string_view,
+           const themis::llm::SkillPermission&) { return true; });
+    ASSERT_TRUE(delegation);
+    themis::llm::ModeSpec mode;
+    mode.id = "skill";
+    mode.tools_allowed = {"describe_tenant_collection"};
+    const auto result = tools.invokeTool(
+        "describe_tenant_collection", nlohmann::json::object(), mode,
+        *delegation);
+    ASSERT_FALSE(result.contains("error")) << result.dump();
+    EXPECT_EQ(result["entities_sampled"], 2);
+    ASSERT_EQ(result["fields"].size(), 3u);
+    const auto dumped = result.dump();
+    EXPECT_EQ(dumped.find("ENC[DEK:v1]:ciphertext"), std::string::npos);
+    EXPECT_EQ(dumped.find("ciphertext"), std::string::npos);
+    EXPECT_EQ(dumped.find("other"), std::string::npos);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, DelegatedSkillReadChargesContentBudget) {
+    grantEntity("a");
+    ASSERT_TRUE(operations_->put(identity_, "excerpt_61", "one", R"({"name":"secret"})").ok());
+    themis::llm::ToolRegistry tools;
+    registerTenantEntityReadSkillTool(
+        tools, operations_, identity_, 1024,
+        [](std::string_view, std::string_view, const themis::llm::SkillPermission&) {
+            return true;
+        });
+    const auto resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            tenant_id_, "excerpt_61");
+    ASSERT_TRUE(resource);
+    auto delegation = themis::llm::SkillDelegationContext::createRoot(
+        identity_.principal, identity_.tenant_id,
+        themis::llm::SkillPermissionSet{
+            {"tool.invoke", "read_tenant_entity"},
+            {"entity.read", *resource}},
+        themis::llm::SkillDelegationContext::Clock::now() +
+            std::chrono::minutes(1),
+        themis::llm::SkillBudgetLimits{1, 1, 1},
+        [](std::string_view, std::string_view, const themis::llm::SkillPermission&) {
+            return true;
+        });
+    ASSERT_TRUE(delegation);
+    themis::llm::ModeSpec mode;
+    mode.id = "skill";
+    mode.tools_allowed = {"read_tenant_entity"};
+    const auto denied = tools.invokeTool(
+        "read_tenant_entity",
+        {{"collection", "excerpt_61"}, {"primary_key", "one"}}, mode, *delegation);
+    EXPECT_TRUE(denied.contains("error"));
+    EXPECT_EQ(static_cast<themis::errors::ErrorCode>(
+                  denied["error_code"].get<int>()),
+              themis::errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, DelegatedSkillReadRejectsWrongIdentityAndOversize) {
+    grantEntity("a");
+    ASSERT_TRUE(operations_->put(identity_, "excerpt_61", "one", R"({"name":"secret"})").ok());
+    const auto resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            tenant_id_, "excerpt_61");
+    ASSERT_TRUE(resource);
+    themis::llm::ToolRegistry tools;
+    registerTenantEntityReadSkillTool(
+        tools, operations_, identity_, 1,
+        [](std::string_view, std::string_view, const themis::llm::SkillPermission&) {
+            return true;
+        });
+    auto identity_mismatch = themis::llm::SkillDelegationContext::createRoot(
+        "other-principal", identity_.tenant_id,
+        themis::llm::SkillPermissionSet{
+            {"tool.invoke", "read_tenant_entity"},
+            {"entity.read", *resource}},
+        themis::llm::SkillDelegationContext::Clock::now() +
+            std::chrono::minutes(1),
+        themis::llm::SkillBudgetLimits{1, 1, 1024},
+        [](std::string_view, std::string_view, const themis::llm::SkillPermission&) {
+            return true;
+        });
+    ASSERT_TRUE(identity_mismatch);
+    themis::llm::ModeSpec mode;
+    mode.id = "skill";
+    mode.tools_allowed = {"read_tenant_entity"};
+    const auto denied = tools.invokeTool(
+        "read_tenant_entity",
+        {{"collection", "excerpt_61"}, {"primary_key", "one"}},
+        mode, *identity_mismatch);
+    EXPECT_EQ(static_cast<themis::errors::ErrorCode>(
+                  denied["error_code"].get<int>()),
+              themis::errors::ErrorCode::ERR_QUERY_ACCESS_DENIED);
+
+    auto matching = themis::llm::SkillDelegationContext::createRoot(
+        identity_.principal, identity_.tenant_id,
+        themis::llm::SkillPermissionSet{
+            {"tool.invoke", "read_tenant_entity"},
+            {"entity.read", *resource}},
+        themis::llm::SkillDelegationContext::Clock::now() +
+            std::chrono::minutes(1),
+        themis::llm::SkillBudgetLimits{1, 1, 1024},
+        [](std::string_view, std::string_view, const themis::llm::SkillPermission&) {
+            return true;
+        });
+    ASSERT_TRUE(matching);
+    const auto oversized = tools.invokeTool(
+        "read_tenant_entity",
+        {{"collection", "excerpt_61"}, {"primary_key", "one"}},
+        mode, *matching);
+    EXPECT_EQ(static_cast<themis::errors::ErrorCode>(
+                  oversized["error_code"].get<int>()),
+              themis::errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED);
+}
+
+TEST_F(ExcerptEntityRepositoryTest, SelectedSkillExecutionReadsOneBoundEntity) {
+    grantEntity("a");
+    ASSERT_TRUE(operations_->put(identity_, "excerpt_61", "one", R"({"name":"secret"})").ok());
+    const auto roots = path_ / "skills";
+    const auto package = roots / "entity-reader";
+    ASSERT_TRUE(std::filesystem::create_directories(package));
+    {
+        std::ofstream manifest(package / "SKILL.md", std::ios::binary);
+        ASSERT_TRUE(manifest);
+        manifest << "---\nname: entity-reader\n"
+                    "description: Read one permitted entity.\n"
+                    "---\nRead the requested permitted entity.\n";
+    }
+    auto registry = std::make_shared<themis::llm::SkillRegistry>(
+        themis::llm::SkillRegistryOptions{.roots = {roots}});
+    ASSERT_TRUE(registry->refresh());
+    auto descriptors = registry->list();
+    ASSERT_TRUE(descriptors);
+    ASSERT_EQ(descriptors->size(), 1u);
+    themis::llm::SkillSelectionIssuer issuer(registry);
+    themis::llm::SkillSelectionRequest request;
+    request.package_root = package;
+    request.name = "entity-reader";
+    request.manifest_revision_sha256 = descriptors->front().revision_sha256;
+    request.authenticated_principal = identity_.principal;
+    request.tenant = identity_.tenant_id;
+    request.resolved_mode = "skill";
+    request.policy_decision =
+        themis::llm::SkillSelectionPolicyDecision::Allow;
+    request.evaluated_at = std::chrono::steady_clock::now();
+    const auto selection = issuer.issue(request);
+    ASSERT_TRUE(selection);
+
+    const auto resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            tenant_id_, "excerpt_61");
+    ASSERT_TRUE(resource);
+    const themis::llm::SkillPermissionSet permissions{
+        {"tool.invoke", "load_skill"},
+        {"skill.read", "entity-reader"},
+        {"tool.invoke", "read_tenant_entity"},
+        {"tool.invoke", "describe_tenant_entity"},
+        {"tool.invoke", "describe_tenant_collection"},
+        {"entity.read", *resource}};
+    const themis::llm::SkillDelegationContext::PermissionAuthorizer authorize =
+        [](std::string_view principal, std::string_view tenant,
+           const themis::llm::SkillPermission&) {
+            return principal == "excerpt-user" && !tenant.empty();
+        };
+    const auto delegation = themis::llm::SkillDelegationContext::createRoot(
+        identity_.principal, identity_.tenant_id, permissions,
+        themis::llm::SkillDelegationContext::Clock::now() +
+            std::chrono::minutes(1),
+        themis::llm::SkillBudgetLimits{4, 4, 4096}, authorize);
+    ASSERT_TRUE(delegation);
+    themis::llm::ModePack pack;
+    themis::llm::ModeSpec mode;
+    mode.id = "skill";
+    mode.mode_id = themis::llm::ModeId::Agentic;
+    mode.tools_allowed = {"load_skill", "read_tenant_entity"};
+    mode.tools_allowed.push_back("describe_tenant_entity");
+    mode.tools_allowed.push_back("describe_tenant_collection");
+    mode.budgets.max_tokens = 512;
+    pack.modes = {std::move(mode)};
+
+    auto execution = createTenantEntitySelectedSkillExecution(
+        pack, issuer, *selection,
+        std::make_shared<themis::llm::SkillDelegationContext>(*delegation),
+        authorize, std::make_shared<TenantReadSkillPlugin>(), operations_,
+        identity_, 1024, "excerpt_61", db_);
+    ASSERT_TRUE(execution);
+    const auto result = (*execution)->run("Read entity one");
+    ASSERT_TRUE(result.success) << result.error;
+    ASSERT_EQ(result.metadata.tool_calls_made,
+              std::vector<std::string>{"read_tenant_entity"});
+    const auto payload = nlohmann::json::parse(result.text);
+    ASSERT_TRUE(payload["found"]);
+    EXPECT_EQ(nlohmann::json::parse(payload["entity"].get<std::string>())["name"],
+              "secret");
+}
+
+TEST_F(ExcerptEntityRepositoryTest, HttpRouteRequiresExplicitPolicyAndExecutesBoundRead) {
+    grantEntity("a");
+    constexpr std::string_view ciphertext =
+        "ENC[DEK:v1]:base64-secret-ciphertext";
+    ASSERT_TRUE(operations_->put(
+        identity_, "excerpt_61", "one",
+        R"({"name":"ENC[DEK:v1]:base64-secret-ciphertext"})").ok());
+    const auto roots = path_ / "http-skills";
+    const auto package = roots / "entity-reader";
+    ASSERT_TRUE(std::filesystem::create_directories(package));
+    {
+        std::ofstream manifest(package / "SKILL.md", std::ios::binary);
+        ASSERT_TRUE(manifest);
+        manifest << "---\nname: entity-reader\n"
+                    "description: Read one permitted entity.\n"
+                    "---\nRead the requested permitted entity.\n";
+    }
+    auto catalog_result = themis::llm::bootstrapAgentSkillsHost(
+        {{"llm", {{"agent_skills", {
+            {"enabled", true},
+            {"root", roots.string()},
+            {"http_execution_enabled", true},
+            {"http_governance_key_id", "agent-skills-governance-test"}
+        }}}}});
+    ASSERT_TRUE(catalog_result.startupAllowed());
+    ASSERT_TRUE(catalog_result.host);
+
+    themis::llm::ModePack pack;
+    themis::llm::ModeSpec mode;
+    mode.id = "skill";
+    mode.mode_id = themis::llm::ModeId::Agentic;
+    mode.tools_allowed = {"load_skill", "read_tenant_entity"};
+    mode.tools_allowed.push_back("describe_tenant_entity");
+    mode.tools_allowed.push_back("describe_tenant_collection");
+    mode.budgets.max_tokens = 512;
+    mode.budgets.timeout_ms = 5000;
+    pack.modes = {std::move(mode)};
+
+    themis::server::HttpServer::Config config;
+    config.host = "127.0.0.1";
+    config.health_error_service_enabled = false;
+    themis::server::HttpServer server(
+        config, db_, secondary_, graph_, vector_, transactions_);
+    auto audit = std::make_shared<RecordingAgentSkillsAuditLogger>();
+    themis::server::AgentSkillsHttpTestAccess::setAuditLogger(server, audit);
+    auto auth = server.getAuthMiddleware();
+    ASSERT_TRUE(auth);
+    themis::AuthMiddleware::TokenConfig token;
+    token.token = "agent-skills-http-token";
+    token.user_id = identity_.principal;
+    token.tenant_id = tenant_id_;
+    token.scopes = {"llm.skills.execute", "data:read",
+                    "llm.skills.audit.write"};
+    auth->addToken(token);
+    auth->enableApiKeyAuth();
+    ASSERT_TRUE(auth->authorize(token.token, "llm.skills.execute").authorized);
+    ASSERT_TRUE(auth->authorize(token.token, "data:read").authorized);
+    ASSERT_TRUE(auth->authorize(
+        token.token, "llm.skills.audit.write").authorized);
+    const auto route_resource = "/api/v1/llm/skills/execute";
+    const auto collection_resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            tenant_id_, "excerpt_61");
+    ASSERT_TRUE(collection_resource);
+    themis::PolicyEngine::Policy route_policy;
+    route_policy.id = "agent-skills-route";
+    route_policy.name = route_policy.id;
+    route_policy.subjects = {identity_.principal};
+    route_policy.actions = {"skills.execute"};
+    route_policy.resources = {route_resource};
+    themis::PolicyEngine::Policy collection_policy;
+    collection_policy.id = "agent-skills-collection";
+    collection_policy.name = collection_policy.id;
+    collection_policy.subjects = {identity_.principal};
+    collection_policy.actions = {"read"};
+    collection_policy.resources = {*collection_resource};
+    const auto governance_resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            tenant_id_, "__agent_skill_runs");
+    ASSERT_TRUE(governance_resource);
+    themis::PolicyEngine::Policy governance_policy;
+    governance_policy.id = "agent-skills-governance";
+    governance_policy.name = governance_policy.id;
+    governance_policy.subjects = {identity_.principal};
+    governance_policy.actions = {"write"};
+    governance_policy.resources = {*governance_resource};
+    server.getPolicyEngine()->setPolicies(
+        {route_policy, collection_policy, governance_policy});
+    const auto route_decision =
+        server.getPolicyEngine()->authorizeWithEmptyPolicyDefault(
+            identity_.principal, "skills.execute", route_resource,
+            std::nullopt, std::nullopt, false, true);
+    ASSERT_TRUE(route_decision.allowed);
+    const auto grant = server.getPolicyEngine()->authorizeTenantCollection(
+        identity_.principal, tenant_id_, "excerpt_61", "read");
+    ASSERT_TRUE(grant.allowed);
+    const auto authenticated = auth->authorize(token.token, "llm.skills.execute");
+    ASSERT_TRUE(authenticated.authorized);
+    ASSERT_FALSE(authenticated.credential_revision_handle.empty());
+    themis::server::TenantEntityOperationService server_operations(
+        transactions_, auth, server.getPolicyEngine(), &tenants_);
+    const auto direct_read = server_operations.read(
+        {authenticated.user_id, authenticated.tenant_id,
+         authenticated.credential_revision_handle},
+        "excerpt_61", "one", 1024);
+    ASSERT_TRUE(direct_read.ok()) << direct_read.message;
+    ASSERT_NE(server.getKeyProvider(), nullptr);
+    server.getKeyProvider()->createKeyFromBytes(
+        "agent-skills-governance-test",
+        std::vector<std::uint8_t>(32, 0x5a));
+    EXPECT_THROW(
+        server.setAgentSkillsExecutionHost(
+            catalog_result.host, pack,
+            []() -> std::shared_ptr<themis::llm::ILLMPlugin> {
+                return std::make_shared<TenantReadSkillPlugin>();
+            },
+            1024, "missing-agent-skills-governance-key"),
+        std::invalid_argument);
+    server.setAgentSkillsExecutionHost(
+        catalog_result.host, pack,
+        []() -> std::shared_ptr<themis::llm::ILLMPlugin> {
+            return std::make_shared<TenantReadSkillPlugin>();
+        },
+        1024, "agent-skills-governance-test");
+
+    boost::beast::http::request<boost::beast::http::string_body> request;
+    request.method(boost::beast::http::verb::post);
+    request.target(route_resource);
+    request.set(boost::beast::http::field::content_type, "application/json");
+    request.body() = R"({"skill":"entity-reader","collection":"excerpt_61","prompt":"Read entity one"})";
+    request.prepare_payload();
+    request.set(boost::beast::http::field::authorization,
+                "Bearer " + token.token);
+    const auto response =
+        themis::server::AgentSkillsHttpTestAccess::route(server, request);
+    EXPECT_EQ(response.result(), boost::beast::http::status::ok) << response.body();
+    EXPECT_NE(response.body().find(ciphertext), std::string::npos);
+    EXPECT_EQ(response[boost::beast::http::field::cache_control], "no-store");
+    EXPECT_EQ(response[boost::beast::http::field::pragma], "no-cache");
+    std::vector<std::string> governance_values;
+    db_->scanPrefix(
+        "rel:tenant:" + tenant_id_ + ":__agent_skill_runs:",
+        [&governance_values](std::string_view, std::string_view value) {
+            governance_values.emplace_back(value);
+            return true;
+        });
+    ASSERT_EQ(governance_values.size(), 1u);
+    const auto governance = nlohmann::json::parse(governance_values.front());
+    EXPECT_EQ(governance["outcome"], "committed_pending_publication");
+    EXPECT_EQ(governance["tenant_id"], tenant_id_);
+    EXPECT_EQ(governance["principal"], identity_.principal);
+    EXPECT_EQ(governance["skill"], "entity-reader");
+    EXPECT_EQ(governance_values.front().find("Read entity one"),
+              std::string::npos);
+    EXPECT_EQ(governance_values.front().find(ciphertext), std::string::npos);
+    EXPECT_TRUE(governance.contains("skill_manifest_encrypted"));
+    EXPECT_TRUE(governance.contains("response_encrypted"));
+    EXPECT_TRUE(governance.contains("prompt_sha256"));
+    EXPECT_TRUE(governance.contains("response_sha256"));
+    auto field_encryption =
+        std::make_shared<themis::FieldEncryption>(server.getKeyProvider());
+    const auto encrypted_manifest = themis::EncryptedBlob::fromBase64(
+        governance["skill_manifest_encrypted"].get<std::string>());
+    const auto encrypted_response = themis::EncryptedBlob::fromBase64(
+        governance["response_encrypted"].get<std::string>());
+    const auto selected_document =
+        catalog_result.host->registry()->load("entity-reader");
+    ASSERT_TRUE(selected_document);
+    EXPECT_EQ(field_encryption->decryptToString(encrypted_manifest),
+              selected_document->manifest_bytes);
+    EXPECT_NE(field_encryption->decryptToString(encrypted_response)
+                  .find(ciphertext),
+              std::string::npos);
+
+    auto invalid_record = governance;
+    invalid_record["execution_id"] = "invalid-extra-field";
+    invalid_record["plaintext_prompt"] = "must never be persisted";
+    const auto invalid = server_operations.persistSkillExecutionRecord(
+        {authenticated.user_id, authenticated.tenant_id,
+         authenticated.credential_revision_handle},
+        "skillrun_invalid-extra-field", invalid_record.dump(),
+        "agent-skills-governance-test");
+    EXPECT_EQ(invalid.failure,
+              TenantEntityOperationService::Failure::InvalidInput);
+    auto wrong_key_record = governance;
+    const auto wrong_key = server_operations.persistSkillExecutionRecord(
+        {authenticated.user_id, authenticated.tenant_id,
+         authenticated.credential_revision_handle},
+        "skillrun_" + governance["execution_id"].get<std::string>(),
+        wrong_key_record.dump(), "another-governance-key");
+    EXPECT_EQ(wrong_key.failure,
+              TenantEntityOperationService::Failure::InvalidInput);
+    auto malformed_id_record = governance;
+    malformed_id_record["execution_id"] = "not-a-uuid";
+    const auto malformed_id = server_operations.persistSkillExecutionRecord(
+        {authenticated.user_id, authenticated.tenant_id,
+         authenticated.credential_revision_handle},
+        "skillrun_not-a-uuid", malformed_id_record.dump(),
+        "agent-skills-governance-test");
+    EXPECT_EQ(malformed_id.failure,
+              TenantEntityOperationService::Failure::InvalidInput);
+    auto malformed_time_record = governance;
+    malformed_time_record["created_at_unix_ms"] = 0;
+    const auto malformed_time =
+        server_operations.persistSkillExecutionRecord(
+            {authenticated.user_id, authenticated.tenant_id,
+             authenticated.credential_revision_handle},
+            "skillrun_" + governance["execution_id"].get<std::string>(),
+            malformed_time_record.dump(),
+            "agent-skills-governance-test");
+    EXPECT_EQ(malformed_time.failure,
+              TenantEntityOperationService::Failure::InvalidInput);
+    auto malformed_tools_record = governance;
+    malformed_tools_record["execution_metadata"]["tool_calls"] =
+        nlohmann::json::array();
+    for (std::size_t index = 0; index < 17; ++index) {
+        malformed_tools_record["execution_metadata"]["tool_calls"].push_back(
+            "read_tenant_entity");
+    }
+    const auto malformed_tools =
+        server_operations.persistSkillExecutionRecord(
+            {authenticated.user_id, authenticated.tenant_id,
+             authenticated.credential_revision_handle},
+            "skillrun_" + governance["execution_id"].get<std::string>(),
+            malformed_tools_record.dump(),
+            "agent-skills-governance-test");
+    EXPECT_EQ(malformed_tools.failure,
+              TenantEntityOperationService::Failure::InvalidInput);
+    auto malformed_blob_record = governance;
+    auto malformed_blob = themis::EncryptedBlob::fromBase64(
+        malformed_blob_record["response_encrypted"].get<std::string>());
+    malformed_blob.tag.clear();
+    malformed_blob_record["response_encrypted"] =
+        malformed_blob.toBase64();
+    const auto invalid_blob =
+        server_operations.persistSkillExecutionRecord(
+            {authenticated.user_id, authenticated.tenant_id,
+             authenticated.credential_revision_handle},
+            "skillrun_" + governance["execution_id"].get<std::string>(),
+            malformed_blob_record.dump(),
+            "agent-skills-governance-test");
+    EXPECT_EQ(invalid_blob.failure,
+              TenantEntityOperationService::Failure::InvalidInput);
+    const auto duplicate = server_operations.persistSkillExecutionRecord(
+        {authenticated.user_id, authenticated.tenant_id,
+         authenticated.credential_revision_handle},
+        "skillrun_" + governance["execution_id"].get<std::string>(),
+        governance.dump(), "agent-skills-governance-test");
+    EXPECT_EQ(duplicate.failure,
+              TenantEntityOperationService::Failure::TransactionFailure);
+    std::size_t records_after_rejection = 0;
+    db_->scanPrefix(
+        "rel:tenant:" + tenant_id_ + ":__agent_skill_runs:",
+        [&records_after_rejection](std::string_view, std::string_view) {
+            ++records_after_rejection;
+            return true;
+        });
+    EXPECT_EQ(records_after_rejection, 1u);
+
+    const auto repeated =
+        themis::server::AgentSkillsHttpTestAccess::route(server, request);
+    EXPECT_EQ(repeated.result(), boost::beast::http::status::ok)
+        << repeated.body();
+    std::size_t repeated_governance_count = 0;
+    db_->scanPrefix(
+        "rel:tenant:" + tenant_id_ + ":__agent_skill_runs:",
+        [&repeated_governance_count](std::string_view, std::string_view) {
+            ++repeated_governance_count;
+            return true;
+        });
+    EXPECT_EQ(repeated_governance_count, 2u);
+
+    server.getPolicyEngine()->setPolicies({route_policy, collection_policy});
+    const auto governance_denied =
+        themis::server::AgentSkillsHttpTestAccess::route(server, request);
+    EXPECT_EQ(governance_denied.result(),
+              boost::beast::http::status::service_unavailable);
+    EXPECT_EQ(governance_denied.body().find(ciphertext), std::string::npos);
+    std::size_t governance_count = 0;
+    db_->scanPrefix(
+        "rel:tenant:" + tenant_id_ + ":__agent_skill_runs:",
+        [&governance_count](std::string_view, std::string_view) {
+            ++governance_count;
+            return true;
+        });
+    EXPECT_EQ(governance_count, 2u);
+
+    server.getPolicyEngine()->setPolicies({route_policy});
+    const auto denied =
+        themis::server::AgentSkillsHttpTestAccess::route(server, request);
+    EXPECT_EQ(denied.result(), boost::beast::http::status::forbidden);
+
+    const auto audit_text = nlohmann::json(audit->events).dump();
+    EXPECT_EQ(audit_text.find("Read entity one"), std::string::npos);
+    EXPECT_EQ(audit_text.find(ciphertext), std::string::npos);
+    EXPECT_EQ(audit_text.find(token.token), std::string::npos);
+    EXPECT_NE(audit_text.find("agent_skill_execution_published"), std::string::npos);
+
+    server.getPolicyEngine()->setPolicies({route_policy, collection_policy});
+    auto injected = request;
+    injected.body() =
+        R"({"skill":"entity-reader","collection":"excerpt_61","prompt":"Read one","tenant_id":"other"})";
+    injected.prepare_payload();
+    const auto injection =
+        themis::server::AgentSkillsHttpTestAccess::route(server, injected);
+    EXPECT_EQ(injection.result(), boost::beast::http::status::bad_request);
+
+    auth->removeToken(token.token);
+    const auto revoked =
+        themis::server::AgentSkillsHttpTestAccess::route(server, request);
+    EXPECT_EQ(revoked.result(), boost::beast::http::status::unauthorized);
+
+    request.erase(boost::beast::http::field::authorization);
+    const auto unauthenticated =
+        themis::server::AgentSkillsHttpTestAccess::route(server, request);
+    EXPECT_EQ(unauthenticated.result(), boost::beast::http::status::unauthorized);
+
+    server.stop(
+        themis::server::HttpServer::StorageShutdownPolicy::DeferToHost);
+    catalog_result.host->shutdown();
+    db_->close();
+    themis::RocksDBWrapper::Config reopened_config;
+    reopened_config.db_path = (path_ / "db").string();
+    themis::RocksDBWrapper reopened(reopened_config);
+    ASSERT_TRUE(reopened.open());
+    std::vector<std::string> reopened_records;
+    reopened.scanPrefix(
+        "rel:tenant:" + tenant_id_ + ":__agent_skill_runs:",
+        [&reopened_records](std::string_view, std::string_view value) {
+            reopened_records.emplace_back(value);
+            return true;
+        });
+    EXPECT_EQ(reopened_records.size(), 2u);
+    for (const auto& serialized : reopened_records) {
+        const auto persisted = nlohmann::json::parse(serialized);
+        EXPECT_EQ(persisted["tenant_id"], tenant_id_);
+        EXPECT_EQ(persisted["outcome"], "committed_pending_publication");
+        EXPECT_EQ(serialized.find(ciphertext), std::string::npos);
+        EXPECT_TRUE(persisted["skill_manifest_encrypted"].is_string());
+        EXPECT_TRUE(persisted["response_encrypted"].is_string());
+    }
+    reopened.close();
+}
+#endif
 
 TEST_F(ExcerptEntityRepositoryTest, StoresOneBaseProfileAggregateRow) {
     auto document = makeDomainDocument(tenant_id_, "domain-entity");
@@ -443,7 +1304,7 @@ TEST_F(ExcerptEntityRepositoryTest, RetryAndRestartReturnDurableReplay) {
 
     closeDatabase();
     ASSERT_TRUE(openDatabase());
-    operations_ = std::make_unique<TenantEntityOperationService>(
+    operations_ = std::make_shared<TenantEntityOperationService>(
         transactions_, auth_, &policies_, &tenants_);
     repository_ =
         std::make_unique<TrustedExcerptEntityRepository>(*operations_);
@@ -455,6 +1316,93 @@ TEST_F(ExcerptEntityRepositoryTest, RetryAndRestartReturnDurableReplay) {
                   TrustedExcerptEntityRepository::Operation::Create,
                   "restart-key").outcome,
               TrustedExcerptEntityRepository::Outcome::Replay);
+}
+
+TEST_F(ExcerptEntityRepositoryTest,
+       GovernanceRecordsAreAppendOnlyAndSurviveRestart) {
+    themis::AuthMiddleware::TokenConfig token;
+    token.token = "skill-governance-recovery-token";
+    token.user_id = identity_.principal;
+    token.tenant_id = tenant_id_;
+    token.scopes = {"llm.skills.audit.write"};
+    auth_->addToken(token);
+    const auto authenticated =
+        auth_->authorize(token.token, "llm.skills.audit.write");
+    ASSERT_TRUE(authenticated.authorized);
+
+    const auto governance_resource =
+        themis::PolicyEngine::canonicalTenantCollectionResource(
+            tenant_id_, "__agent_skill_runs");
+    ASSERT_TRUE(governance_resource);
+    themis::PolicyEngine::Policy policy;
+    policy.id = "skill-governance-recovery";
+    policy.name = policy.id;
+    policy.subjects = {identity_.principal};
+    policy.actions = {"write"};
+    policy.resources = {*governance_resource};
+    policies_.setPolicies({policy});
+
+    themis::EncryptedBlob blob;
+    blob.key_id = "skill-governance-recovery-key";
+    blob.key_version = 1;
+    blob.iv.assign(12, 0x11);
+    blob.ciphertext = {0x21, 0x22, 0x23};
+    blob.tag.assign(16, 0x31);
+    const std::string execution_id =
+        "00000000-0000-4000-8000-000000000001";
+    const auto record_key = std::string("skillrun_") + execution_id;
+    const nlohmann::json record = {
+        {"record_version", 1},
+        {"execution_id", execution_id},
+        {"created_at_unix_ms", 1},
+        {"principal", identity_.principal},
+        {"tenant_id", tenant_id_},
+        {"skill", "entity-reader"},
+        {"manifest_revision_sha256", std::string(64, 'a')},
+        {"manifest_content_sha256", std::string(64, 'a')},
+        {"skill_manifest_encrypted", blob.toBase64()},
+        {"prompt_sha256", std::string(64, 'b')},
+        {"response_sha256", std::string(64, 'c')},
+        {"response_encrypted", blob.toBase64()},
+        {"mode", "skill"},
+        {"collection", "excerpt_61"},
+        {"outcome", "committed_pending_publication"},
+        {"governance_key_id", "skill-governance-recovery-key"},
+        {"execution_metadata", {
+            {"mode_id", "skill"},
+            {"model_id", "recovery-test"},
+            {"tool_calls", {"read_tenant_entity"}},
+            {"tokens_prompt", 1},
+            {"tokens_generated", 1},
+            {"latency_total_ms", 1}}}};
+    const TenantEntityOperationService::Identity authenticated_identity{
+        authenticated.user_id,
+        authenticated.tenant_id,
+        authenticated.credential_revision_handle};
+    const auto first = operations_->persistSkillExecutionRecord(
+        authenticated_identity, record_key, record.dump(),
+        "skill-governance-recovery-key");
+    ASSERT_TRUE(first.ok()) << first.message;
+    const auto duplicate = operations_->persistSkillExecutionRecord(
+        authenticated_identity, record_key, record.dump(),
+        "skill-governance-recovery-key");
+    EXPECT_EQ(duplicate.failure,
+              TenantEntityOperationService::Failure::TransactionFailure);
+
+    closeDatabase();
+    ASSERT_TRUE(openDatabase());
+    std::vector<std::string> recovered;
+    db_->scanPrefix(
+        "rel:tenant:" + tenant_id_ + ":__agent_skill_runs:",
+        [&recovered](std::string_view, std::string_view value) {
+            recovered.emplace_back(value);
+            return true;
+        });
+    ASSERT_EQ(recovered.size(), 1u);
+    const auto stored = nlohmann::json::parse(recovered.front());
+    EXPECT_EQ(stored["execution_id"], execution_id);
+    EXPECT_EQ(stored["tenant_id"], tenant_id_);
+    EXPECT_EQ(stored["outcome"], "committed_pending_publication");
 }
 
 } // namespace

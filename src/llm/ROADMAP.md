@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-21"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -490,6 +490,76 @@ mixed-workload baselines and owner approval. See
 [`FUTURE_ENHANCEMENTS.md`](FUTURE_ENHANCEMENTS.md); none of these targets asserts
 current end-to-end enforcement or new external-provider support.
 
+### Skill-accessible data toolbox (proposed; owner: `llm` and `server`)
+
+This work extends the portable skills MVP; it is not evidence that data tools
+are available to a skill or that an HTTP host has been merged. Existing MCP
+tools and ordinary `ToolRegistry` handlers do not automatically enforce
+`SkillDelegationContext`. Admission, operation authorization and execution
+must remain separate. The contract and test matrix are specified in
+[FUTURE_ENHANCEMENTS.md](FUTURE_ENHANCEMENTS.md#skill-accessible-data-toolbox).
+The `themisdb-data-tool-guidelines` package supplies optional instructions;
+it does not automatically attach to other skills or grant tool access.
+The HTTP server process bootstraps the opt-in catalog and shuts it down with
+the server when LLM and HTTP support are built. Pinned selection and
+non-expanding skill-mode restriction are composed by the separately opt-in
+HTTP one-shot execution route; they do not enable ordinary MCP or global
+provider access.
+
+- [ ] **TOOLBOX-01 — Inventory and classify data tools** (Target: v2.5.0).
+  Inventory MCP, native registry and module operations with their actual
+  registration, caller, provider, authorization, read/write effects and
+  limits; mark missing or unverified wiring unavailable. Include AQL,
+  entity/schema, graph, vector, time-series, ingestion and administrative
+  operations. Tool names alone are not authorization or read-only evidence.
+- [ ] **TOOLBOX-02 — Define host admission and execution contracts**
+  (Target: v2.5.0). Bind authenticated principal, tenant, selected skill and
+  revision to host-issued exact capabilities; intersect them with mode and
+  per-resource policy. Define schema, bounded budgets, deadline/cancellation,
+  result provenance and errors before exposing any new handler.
+- [ ] **TOOLBOX-03 — Integrate bounded read operations** (Target: v2.5.0).
+  Admit one data-operation family at a time through delegated handlers with
+  verified tenant/resource enforcement before provider access. Reject
+  unsupported or unscoped operations; ordinary MCP bridging is not a
+  delegation boundary. The internal fenced single-entity read is not admitted
+  to skills: it rejects oversized values before their result copy, but lacks a deadline,
+  and its direct leases do not cover later response publication.
+  The production host now opt-in registers one bounded single-entity adapter
+  behind authenticated HTTP one-shot execution. Exact mode intersection,
+  route policy, credential/tenant fencing, collection grants, budgets and
+  end-to-end composition are verified. The original exact read authorization
+  is fenced through response construction and sensitive responses are
+  non-cacheable with content-redacted audit records. Successful runs commit a
+  closed-schema, encrypted, append-only tenant governance record before HTTP
+  publication and survive storage restart; key, scope, collection-policy and
+  record-schema failures suppress the answer. Cancellation, atomic external-
+  policy revocation, at-rest field decryption semantics and all other data
+  families remain open.
+  Time-series admission is explicitly blocked: the current `TSStore` identity
+  is global `(metric, entity)`, so a collection grant cannot establish series
+  isolation. Do not wrap the ordinary `compare_timeseries_windows` registration
+  as a delegated tool until storage identity and migration are tenant-safe.
+- [!] Schema/metadata admission remains blocked. Build a dedicated
+  tenant-scoped metadata provider rather than delegating the ordinary
+  `SchemaManager` global scan/cache. Acceptance requires exact collection
+  policy before provider access, bounded sampled-row and output-byte limits,
+  values/ciphertext exclusion, corrupt-record failure semantics, cross-tenant
+  negative tests and publication revocation coverage.
+- [ ] **TOOLBOX-04 — Add a bounded multi-step host** (Target: v2.5.0).
+  Preserve the existing one-shot contract; add opt-in bounded orchestration
+  only after TOOLBOX-02/03, with explicit step, call, byte and time limits,
+  cancellation, provenance and end-to-end failure propagation.
+- [ ] **TOOLBOX-05 — Qualify effects separately** (Target: v2.5.0+).
+  For each mutation or administrative operation define exact permissions,
+  approval policy, idempotency, transaction outcomes and audit evidence.
+  Until individually qualified, no write or administrative operation is
+  granted through the skill host.
+- [ ] **TOOLBOX-06 — Verify and document** (Target: v2.5.0+).
+  Execute denied-before-provider, cross-tenant, prompt-injection, budget,
+  timeout, cancellation and concurrent-call tests for every admitted family,
+  plus end-to-end host tests and a reproducible performance baseline. Publish
+  operator guidelines and record unresolved platform and release gates.
+
 ### Portable Agent Skill Packages (MVP; Target: Q2 2027 proposal)
 
 The file-based MVP now provides metadata-only discovery results, explicit
@@ -841,6 +911,8 @@ automatically delegated or authorized.
 - [x] API contracts for inference and streaming verified against tests and docs — `include/llm/llm_api_contract.h` + `tests/llm/test_llm_api_contract_hardening_focused.cpp`
 - [x] Security and policy checks verified on all externally reachable LLM entry points — Phase 4 security review complete; pentest evidence in `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`
 - [x] Performance expectations validated by reproducible release-profile benchmarks — `benchmarks/llm/bench_llm_hotpaths.cpp` (LLM-01..LLM-08)
+- [x] Agent Skills tenant entity-read E2E path is release-gated for its admitted scope — exact bearer/route/collection/commit policy, pinned one-shot mode, bounded value-free shape access, encrypted append-only governance commit, response no-store semantics, shutdown and RocksDB reopen recovery (`tests/server/test_excerpt_entity_repository.cpp`)
+- [~] Broader Agent Skills data-toolbox production readiness remains family-specific — entity read is admitted; global schema, graph/search, time-series and mutation/administrative tools remain unavailable until tenant identity, cancellation, budgets, revocation and end-to-end provenance are independently proven.
 - [~] Failure handling validated for cooperative cancellation and timeout, with asynchronous backend-lifetime limits documented — `tests/llm/test_llm_timeout_cancellation.cpp` verifies prompt caller resolution, cooperative signal/deadline propagation, streaming cancellation, and success/boundary behavior. Non-cooperative synchronous plugins cannot be forcibly interrupted; backend-degradation evidence remains deployment-specific.
 - [x] Audit and changelog documentation synchronized with implementation delta — CHANGELOG.md P5-L01/P5-L02 entries present; `src/llm/ROADMAP.md` up to date
 
@@ -850,6 +922,7 @@ automatically delegated or authorized.
 - Runtime behavior can vary with enabled backend/plugin combinations and available hardware acceleration.
 - Not all benchmark targets currently represent transport- or topology-specific production mixes.
 - Async inference timeouts resolve the caller future promptly but do not hard-stop a non-cooperative synchronous plugin call. Shutdown or resource release can therefore occur later than the caller-observed timeout.
+- Agent Skills HTTP production readiness currently covers only the bounded tenant entity-read/shape family. Synchronous provider work is not cancellable, external route-policy evaluation is snapshot-based rather than atomically fenced with response construction, and other data families remain deliberately unadmitted.
 
 ## Wave 3 Gap-Closure Tracking (2026-08-31)
 

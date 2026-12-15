@@ -326,6 +326,9 @@ public:
      */
     std::optional<ToolSpec> getSpec(const std::string& tool_name) const;
 
+    /// @brief Return true only when the exact name is a delegated registration.
+    [[nodiscard]] bool isDelegatedTool(const std::string& tool_name) const;
+
     /**
      * @brief Is Plugin Tool.
      * @param[in] name Input parameter.
@@ -648,6 +651,8 @@ public:
      *         `error` starting with `llm_not_configured` and
      *         `metadata.extra["generation_status"] == "llm_not_configured"`;
      *         retrieval/adapter metadata gathered before generation is preserved.
+     *         Ask-based pipelines also return failure and no generated text when
+     *         the plugin reports an inference error; agentic dispatch is skipped.
      */
 
     OrchestratorResult run(const OrchestratorContext& ctx) const;

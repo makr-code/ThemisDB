@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -81,6 +81,45 @@ administrative YAML file; it does not claim automatic model changes.
 The similar-case research skill coordinates only separately authorized
 retrieval and document-read capabilities; it does not provide an executor,
 automatically fuse search paths, or establish source completeness.
+The `themisdb-data-tool-guidelines` package provides opt-in guidance for
+bounded use and reporting across data-tool families. It does not expose
+tools, enforce policy, or automatically attach itself to other skills.
+The internal tenant entity read acquires policy, credential and tenant fences
+before its checked storage read. Oversized values are rejected before their
+result copy, but it has no deadline. The Agent Skills HTTP host separately
+acquires the same fence set for publication and holds it through response
+construction.
+An internal delegated single-entity adapter fixes host identity and limits and
+requires exact resource grants and budgets. Current policy is rechecked around
+the provider read. An opt-in HTTP route composes it with the pinned one-shot
+execution after live scope, exact route-policy and tenant/collection checks.
+The companion shape tool returns only field names and JSON type names, never
+stored values or ciphertext.
+Startup and HTTP execution remain disabled by default, and MCP exposure remains
+absent. The provider operation is still not cancellable. Successful HTTP
+execution first commits an encrypted, tenant-scoped `__agent_skill_runs`
+governance record through fenced `TransactionManager` commit, then acquires a
+publication lease before building HTTP 200. The configured governance key must
+exist; missing scopes, exact write policy, invalid key material or commit
+failure suppress publication. The persisted record contains the full pinned
+`SKILL.md` and response only as encrypted blobs, plus bounded integrity and
+execution metadata. Network delivery remains outside the database transaction.
+The C++ `bootstrapAgentSkillsHost()` helper can initialize an opt-in catalog;
+`SkillSelectionIssuer` binds host-supplied identity and a selected manifest,
+optionally a resource, to digest-checked revalidation. The HTTP server uses
+these primitives only when execution is separately enabled; the issuer does
+not itself authenticate a caller. The HTTP process stops its intake before
+shutting down the catalog so in-flight routes cannot outlive their registry.
+`restrictToSkillMode()` preserves configured denials while restricting a
+validated mode pack to catalog tools; a host must explicitly apply it.
+`registerSelectedSkillTool()` provides delegated access to one pinned
+manifest or resource with exact grants and a live host policy callback checked
+before and after bounded reads. Checks are snapshots, not atomic revocation;
+it does not wire a server or authorize database operations.
+`SelectedSkillExecution` is an isolated one-shot orchestrator. The base
+constructor remains manifest-only, while an explicit host overload admits only
+named delegated tools already allowed by the mode. The tenant entity host
+composes the one bounded read provider through that overload.
 Some skill bodies name optional reusable guidance dependencies. They are
 advisory text, not registry-validated dependencies: hosts explicitly load
 selected packages and remain responsible for authorization, budgets, and

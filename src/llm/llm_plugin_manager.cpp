@@ -172,6 +172,14 @@ ILLMPlugin* LLMPluginManager::getDefaultPlugin() const {
     return getDefaultPluginLocked();
 }
 
+std::shared_ptr<ILLMPlugin> LLMPluginManager::acquireDefaultPlugin() const {
+    return getPluginHandleForModel("default");
+}
+
+std::shared_ptr<ILLMPlugin> acquireDefaultLLMPlugin() {
+    return LLMPluginManager::instance().acquireDefaultPlugin();
+}
+
 ILLMPlugin* LLMPluginManager::getDefaultPluginLocked() const {
     if (default_plugin_name_.empty()) {
         return nullptr;

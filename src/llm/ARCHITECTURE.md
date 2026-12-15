@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -295,6 +295,47 @@ read, not an atomic package revision. `registerSkillTools()` optionally
 adds `list_skills`, `load_skill`, and `read_skill_resource` to an existing
 `ToolRegistry`; list entries include the manifest digest, and the active
 `ModeSpec` allow/deny lists remain authoritative.
+
+The opt-in C++ `bootstrapAgentSkillsHost()` helper configures and refreshes a
+catalog and reports required versus optional startup failures. The HTTP server
+process uses it at startup when LLM and HTTP support are built, retaining the
+host until shutdown. Required failures stop startup; optional failures are
+logged and leave the catalog unavailable. No refresh endpoint is wired. The
+helper does not register tools, authenticate requests or start a listener.
+Operators must protect configured roots; refresh is not authorization.
+`SkillSelectionIssuer` additionally binds a trusted caller's selection to the
+discovered package root and manifest digest, optionally including a resource
+digest. It revalidates those bytes and rejects handles from another issuer;
+it does not recheck policy or credential revocation. The host remains
+responsible for authenticating the caller and enforcing current policy.
+Neither component provides a network route or data-tool access.
+`restrictToSkillMode()` builds a separate single-Agentic-mode pack by
+intersecting its existing allow/deny rules with the three skill catalog tools;
+it disables retrieval and never raises the configured token budget. This is
+a C++ building block, not yet a server-wired authorization boundary. Hosts
+must separately bound `OrchestratorContext::max_tokens`, which can override
+the mode budget.
+`registerSelectedSkillTool()` registers a delegated `load_skill` or
+`read_skill_resource` for an exact issuer-validated selection. It accepts no
+model-selected arguments and requires matching principal, tenant and mode,
+exact tool and skill grants, a live host policy callback, and shared budgets.
+The callback rechecks every grant before and after each bounded read; these
+checks are snapshots, not atomic revocation synchronized with the host.
+Resource selections additionally require an exact `skill.resource.read` grant
+for `<name>/<normalized-relative-path>`. The host must bind policy checks to
+the selected root and revisions and provide a request-scoped registry. Byte
+charges occur after bounded registry reads, before returning content; they are
+not physical-I/O admission. This adapter does not provide a server route,
+credential service, or database authorization.
+`SelectedSkillExecution` composes that adapter with the restricted mode and
+an injected inference plugin for one manifest-only request. It fixes the
+tenant, mode, token ceiling and deadline from trusted state, rejects reuse, and
+discards late or policy-denied results. Backend interruption remains
+cooperative. Failed inference is reported as an error without parsing or
+dispatching its returned text. The execution is not yet attached to the server
+or HTTP.
+The shipped default Agentic mode does not allow `load_skill`; an operator must
+explicitly allow it in a validated mode pack before this execution can start.
 
 Skill text and resources are untrusted instructions, never permissions. The
 registry rejects malformed or duplicate package metadata, symlinks, path

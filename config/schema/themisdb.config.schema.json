@@ -151,6 +151,100 @@
         }
       }
     },
+    "llm": {
+      "type": "object",
+      "description": "LLM and Agent Skills orchestration settings",
+      "properties": {
+        "agent_skills": {
+          "type": "object",
+          "description": "Opt-in trusted-host Agent Skills catalog and HTTP execution",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "root": {
+              "type": "string",
+              "minLength": 1
+            },
+            "startup_failure_policy": {
+              "type": "string",
+              "enum": ["required", "optional"]
+            },
+            "use_platform_packaged_root": {
+              "type": "boolean"
+            },
+            "http_execution_enabled": {
+              "type": "boolean"
+            },
+            "http_max_result_bytes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1048576
+            },
+            "http_governance_key_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "max_frontmatter_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_instruction_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_resource_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_discovery_entries": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_aggregate_manifest_bytes": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "http_execution_enabled": {
+                    "const": true
+                  }
+                },
+                "required": ["http_execution_enabled"]
+              },
+              "then": {
+                "required": [
+                  "enabled",
+                  "root",
+                  "http_governance_key_id"
+                ],
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "orchestrator": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "mode_spec_path": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
     "features": {
       "type": "object",
       "description": "Feature flags",

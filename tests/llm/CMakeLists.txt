@@ -13,6 +13,20 @@ if(Python3_Interpreter_FOUND)
     )
 endif()
 
+if(THEMIS_ENABLE_LLM AND THEMIS_ENABLE_HTTP_SERVER AND TARGET themis_server)
+    add_test(
+        NAME test_agent_skills_server_startup_LlmFocusedTests
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSERVER_BINARY=$<TARGET_FILE:themis_server>"
+            "-DSCRATCH_ROOT=${CMAKE_CURRENT_BINARY_DIR}"
+            -P "${CMAKE_CURRENT_LIST_DIR}/test_agent_skills_server_startup.cmake"
+    )
+    set_tests_properties(test_agent_skills_server_startup_LlmFocusedTests PROPERTIES
+        LABELS "llm;agent_skills;integration"
+        TIMEOUT 120
+    )
+endif()
+
 file(GLOB LLM_MODULE_TEST_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
@@ -146,7 +160,8 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
             OR _stem STREQUAL "test_adapter_signed_portable_preparation"
             OR _stem STREQUAL "test_training_portable_binding"
             OR _stem STREQUAL "test_adapter_blob_store"
-            OR _stem STREQUAL "test_llm_inference_admission"))
+            OR _stem STREQUAL "test_llm_inference_admission"
+            OR _stem STREQUAL "test_agent_skills_host_bootstrap"))
         message(STATUS "Not registering ${_stem}: THEMIS_ENABLE_LLM is OFF")
         continue()
     endif()
@@ -241,12 +256,23 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
             ${THEMIS_ROOT_DIR}/src/llm/skill_tool_adapter.cpp
+            ${THEMIS_ROOT_DIR}/src/llm/skill_mode_policy.cpp
+            ${THEMIS_ROOT_DIR}/src/llm/selected_skill_tool_adapter.cpp
+            ${THEMIS_ROOT_DIR}/src/llm/skill_selection_association.cpp
             ${THEMIS_ROOT_DIR}/src/llm/ai_orchestrator.cpp
         )
         target_link_libraries(${_target} PRIVATE themis_agent_skills)
         if(TARGET yaml-cpp::yaml-cpp)
             target_link_libraries(${_target} PRIVATE yaml-cpp::yaml-cpp)
         endif()
+    endif()
+    if(_stem STREQUAL "test_agent_skills_host_bootstrap")
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/src/llm/agent_skills_host_bootstrap.cpp
+            ${THEMIS_ROOT_DIR}/src/llm/skill_selection_association.cpp
+            ${THEMIS_ROOT_DIR}/src/llm/skill_mode_policy.cpp
+        )
+        target_link_libraries(${_target} PRIVATE themis_agent_skills)
     endif()
     if(_stem STREQUAL "test_mode_spec_bootstrap")
         target_sources(${_target} PRIVATE

@@ -87,6 +87,9 @@
 #include "llm/rag_helpers.h"
 #include "rag/rag_provider.h"
 #include "llm/context_window_budget.h"
+#include "llm/agent_skills_host_bootstrap.h"
+#include "llm/skill_mode_policy.h"
+#include "server/tenant_entity_skill_tool_adapter.h"
 #include "prompt_engineering/prompt_manager.h"
 #include "cdc/changefeed.h"
 #include "cdc/consumer_group.h"
@@ -111,6 +114,8 @@
 
 // Now include http_server.h which has forward declarations
 #include "server/http_server.h"
+#include "toolbox/content_fingerprinter.h"
+#include "utils/uuid.h"
 #include "server/http_shutdown_manager.h"
 #include "tensor/tensor_index_manager.h"
 #include "server/model_artifact_api_handler.h"
@@ -267,6 +272,453 @@ namespace themis {
 namespace server {
 
 #if THEMIS_ENABLE_LLM
+struct AgentSkillsHttpRuntime {
+    std::shared_ptr<llm::AgentSkillsHost> catalog;
+    llm::ModePack mode_pack;
+    std::shared_ptr<TenantEntityOperationService> operations;
+    HttpServer::AgentSkillsPluginProvider plugin_provider;
+    std::size_t max_result_bytes = 256 * 1024;
+    std::string governance_key_id;
+};
+
+void HttpServer::setAgentSkillsExecutionHost(
+    std::shared_ptr<llm::AgentSkillsHost> catalog,
+    llm::ModePack mode_pack,
+    AgentSkillsPluginProvider plugin_provider,
+    std::size_t max_result_bytes,
+    std::string governance_key_id) {
+    if (!catalog || !catalog->diagnostics().ready() ||
+        !tx_manager_ || !auth_ || !policy_engine_ || !plugin_provider ||
+        max_result_bytes == 0 || max_result_bytes > 1024 * 1024 ||
+        governance_key_id.empty() || !key_provider_ || !field_encryption_ ||
+        !key_provider_->hasKey(governance_key_id)) {
+        throw std::invalid_argument("invalid Agent Skills HTTP execution host");
+    }
+    const auto restricted =
+        llm::restrictToSkillMode(
+            mode_pack,
+            std::array<std::string_view, 3>{
+                "read_tenant_entity", "describe_tenant_entity",
+                "describe_tenant_collection"});
+    if (!restricted) {
+        throw std::invalid_argument(
+            "Agent Skills HTTP mode does not admit read_tenant_entity");
+    }
+
+    auto operations = std::make_shared<TenantEntityOperationService>(
+        tx_manager_, auth_, policy_engine_.get(), &TenantManager::instance());
+    agent_skills_http_ = std::make_unique<AgentSkillsHttpRuntime>(
+        AgentSkillsHttpRuntime{
+            std::move(catalog), std::move(mode_pack), std::move(operations),
+            std::move(plugin_provider), max_result_bytes,
+            std::move(governance_key_id)});
+}
+
+http::response<http::string_body> HttpServer::handleAgentSkillsExecute(
+    const http::request<http::string_body>& req) {
+    constexpr std::string_view kRoute =
+        "/api/v1/llm/skills/execute";
+    constexpr std::size_t kMaximumRequestBytes = 64 * 1024;
+    if (auto rate_limit =
+            enforceAuditRateLimit(req, "agent_skills.execute")) {
+        return *rate_limit;
+    }
+    if (!agent_skills_http_ || !agent_skills_http_->catalog ||
+        !agent_skills_http_->catalog->diagnostics().ready() ||
+        !agent_skills_http_->plugin_provider || !auth_ || !auth_->isEnabled() ||
+        !policy_engine_) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "Agent Skills execution is unavailable", req);
+    }
+    if (req.body().size() > kMaximumRequestBytes) {
+        return makeErrorResponse(
+            http::status::payload_too_large,
+            "Agent Skills request exceeds the input limit", req);
+    }
+
+    const auto token =
+        AuthMiddleware::extractBearerToken(req[http::field::authorization]);
+    if (!token) {
+        return makeErrorResponse(
+            http::status::unauthorized,
+            "A supported bearer credential is required", req);
+    }
+    const auto llm_auth = auth_->authorize(*token, "llm.skills.execute");
+    const auto data_auth = auth_->authorize(*token, "data:read");
+    const auto governance_auth =
+        auth_->authorize(*token, "llm.skills.audit.write");
+    if (!llm_auth.authorized || !data_auth.authorized ||
+        !governance_auth.authorized ||
+        llm_auth.user_id.empty() || llm_auth.tenant_id.empty() ||
+        llm_auth.credential_revision_handle.empty() ||
+        llm_auth.user_id != data_auth.user_id ||
+        llm_auth.tenant_id != data_auth.tenant_id ||
+        llm_auth.credential_revision_handle !=
+            data_auth.credential_revision_handle ||
+        llm_auth.credential_revision_handle !=
+            governance_auth.credential_revision_handle ||
+        llm_auth.user_id != governance_auth.user_id ||
+        llm_auth.tenant_id != governance_auth.tenant_id) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Credential lacks the required Agent Skills scopes", req);
+    }
+
+    const auto route_decision = policy_engine_->authorizeWithEmptyPolicyDefault(
+        llm_auth.user_id, "skills.execute", std::string(kRoute),
+        std::nullopt, std::nullopt, false, true);
+    if (!route_decision.allowed) {
+        if (audit_logger_) {
+            try {
+                audit_logger_->logEvent({
+                    {"event", "agent_skill_execution_denied"},
+                    {"principal", llm_auth.user_id},
+                    {"tenant_id", llm_auth.tenant_id},
+                    {"reason", "route_policy"}});
+            } catch (...) {
+            }
+        }
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Agent Skills route policy denied", req);
+    }
+
+    nlohmann::json body;
+    try {
+        body = nlohmann::json::parse(req.body());
+    } catch (const nlohmann::json::exception&) {
+        return makeErrorResponse(
+            http::status::bad_request, "Invalid JSON request", req);
+    }
+    if (!body.is_object() || body.size() != 3 ||
+        !body.contains("skill") || !body["skill"].is_string() ||
+        !body.contains("collection") || !body["collection"].is_string() ||
+        !body.contains("prompt") || !body["prompt"].is_string()) {
+        return makeErrorResponse(
+            http::status::bad_request,
+            "Expected skill, collection and prompt strings", req);
+    }
+    const auto skill = body["skill"].get<std::string>();
+    const auto collection = body["collection"].get<std::string>();
+    const auto prompt = body["prompt"].get<std::string>();
+    if (skill.empty() || skill.size() > 128 || collection.empty() ||
+        collection.size() > 1024 || prompt.empty() || prompt.size() > 32 * 1024) {
+        return makeErrorResponse(
+            http::status::bad_request,
+            "Agent Skills request field exceeds its limit", req);
+    }
+    const auto tenant_resource =
+        PolicyEngine::canonicalTenantCollectionResource(
+            llm_auth.tenant_id, collection);
+    if (!tenant_resource) {
+        return makeErrorResponse(
+            http::status::bad_request, "Invalid tenant collection", req);
+    }
+    const auto collection_grant = policy_engine_->authorizeTenantCollection(
+        llm_auth.user_id, llm_auth.tenant_id, collection, "read");
+    if (!collection_grant.allowed || !collection_grant.grant) {
+        if (audit_logger_) {
+            try {
+                audit_logger_->logEvent({
+                    {"event", "agent_skill_execution_denied"},
+                    {"principal", llm_auth.user_id},
+                    {"tenant_id", llm_auth.tenant_id},
+                    {"collection", collection},
+                    {"reason", "collection_policy"}});
+            } catch (...) {
+            }
+        }
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Exact tenant collection grant denied", req);
+    }
+    TenantEntityOperationService::Identity identity{
+        llm_auth.user_id,
+        llm_auth.tenant_id,
+        llm_auth.credential_revision_handle};
+    TenantEntityOperationService::Result publication_authorization_failure;
+    auto publication_authorization =
+        agent_skills_http_->operations->prepareReadAuthorization(
+            identity, collection, publication_authorization_failure);
+    if (!publication_authorization) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Agent Skills read authorization is unavailable", req);
+    }
+    publication_authorization->credentials.push_back({
+        identity.credential_revision_handle,
+        identity.principal,
+        identity.tenant_id,
+        "llm.skills.execute"});
+    publication_authorization->credentials.push_back({
+        identity.credential_revision_handle,
+        identity.principal,
+        identity.tenant_id,
+        "llm.skills.audit.write"});
+
+    const auto descriptors =
+        agent_skills_http_->catalog->registry()->list();
+    if (!descriptors) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "Agent Skills catalog is unavailable", req);
+    }
+    const auto selected = std::find_if(
+        descriptors->begin(), descriptors->end(),
+        [&](const auto& descriptor) { return descriptor.name == skill; });
+    if (selected == descriptors->end()) {
+        return makeErrorResponse(
+            http::status::not_found, "Agent Skill is unavailable", req);
+    }
+
+    const llm::ModeSpec* agentic = nullptr;
+    for (const auto& mode : agent_skills_http_->mode_pack.modes) {
+        if (mode.mode_id != llm::ModeId::Agentic) {
+            continue;
+        }
+        if (agentic) {
+            agentic = nullptr;
+            break;
+        }
+        agentic = &mode;
+    }
+    if (!agentic) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "Agent Skills mode pack is unavailable", req);
+    }
+
+    llm::SkillSelectionIssuer issuer(
+        agent_skills_http_->catalog->registry());
+    llm::SkillSelectionRequest selection_request;
+    selection_request.package_root = selected->package_root;
+    selection_request.name = selected->name;
+    selection_request.manifest_revision_sha256 = selected->revision_sha256;
+    selection_request.authenticated_principal = identity.principal;
+    selection_request.tenant = identity.tenant_id;
+    selection_request.resolved_mode = agentic->id;
+    selection_request.policy_decision =
+        llm::SkillSelectionPolicyDecision::Allow;
+    selection_request.evaluated_at = std::chrono::steady_clock::now();
+    auto selection = issuer.issue(selection_request);
+    if (!selection) {
+        return makeErrorResponse(
+            http::status::conflict,
+            "Agent Skill selection is stale or invalid", req);
+    }
+
+    const llm::SkillDelegationContext::PermissionAuthorizer authorize =
+        [this, identity, selection_name = selected->name,
+         tenant_resource, collection](
+            std::string_view principal, std::string_view tenant,
+            const llm::SkillPermission& permission) {
+            if (principal != identity.principal ||
+                tenant != identity.tenant_id ||
+                !auth_->validateCredentialRevision(
+                    identity.credential_revision_handle,
+                    permission.action == "entity.read"
+                        ? "data:read"
+                        : "llm.skills.execute")) {
+                return false;
+            }
+            if (permission.action == "tool.invoke") {
+                return permission.resource == "load_skill" ||
+                       permission.resource == "read_tenant_entity" ||
+                       permission.resource == "describe_tenant_entity" ||
+                       permission.resource == "describe_tenant_collection";
+            }
+            if (permission.action == "skill.read") {
+                return permission.resource == selection_name;
+            }
+            if (permission.action == "entity.read" &&
+                permission.resource == *tenant_resource) {
+                const auto grant = policy_engine_->authorizeTenantCollection(
+                    identity.principal, identity.tenant_id,
+                    collection, "read");
+                return grant.allowed && grant.grant &&
+                       grant.grant->resource == *tenant_resource;
+            }
+            return false;
+        };
+
+    llm::SkillPermissionSet permissions{
+        {"tool.invoke", "load_skill"},
+        {"skill.read", selected->name},
+        {"tool.invoke", "read_tenant_entity"},
+        {"tool.invoke", "describe_tenant_entity"},
+        {"tool.invoke", "describe_tenant_collection"},
+        {"entity.read", *tenant_resource}};
+    const auto expires = llm::SkillDelegationContext::Clock::now() +
+        std::chrono::milliseconds(agentic->budgets.timeout_ms);
+    auto delegation = llm::SkillDelegationContext::createRoot(
+        identity.principal, identity.tenant_id, permissions, expires,
+        llm::SkillBudgetLimits{
+            2, 2, agent_skills_http_->max_result_bytes + 1024 * 1024},
+        authorize);
+    if (!delegation) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Agent Skills delegation denied", req);
+    }
+
+    std::shared_ptr<llm::ILLMPlugin> plugin;
+    try {
+        plugin = agent_skills_http_->plugin_provider();
+    } catch (const std::exception&) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "Agent Skills inference provider is unavailable", req);
+    }
+    if (!plugin) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "No Agent Skills inference model is loaded", req);
+    }
+    auto execution = createTenantEntitySelectedSkillExecution(
+        agent_skills_http_->mode_pack, issuer, *selection,
+        std::make_shared<llm::SkillDelegationContext>(*delegation),
+        authorize, std::move(plugin), agent_skills_http_->operations,
+        identity, agent_skills_http_->max_result_bytes, collection, storage_);
+    if (!execution) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "Agent Skills execution cannot be admitted", req);
+    }
+    const auto result = (*execution)->run(prompt);
+    if (!result.success) {
+        THEMIS_INFO(
+            "Agent Skills execution failed before response: dispatch={}",
+            result.metadata.extra.value(
+                "agentic_tool_dispatch", std::string{"none"}));
+        return makeErrorResponse(
+            http::status::bad_gateway,
+            "Agent Skills execution failed", req);
+    }
+    const auto final_route_decision =
+        policy_engine_->authorizeWithEmptyPolicyDefault(
+            llm_auth.user_id, "skills.execute", std::string(kRoute),
+            std::nullopt, std::nullopt, false, true);
+    if (!final_route_decision.allowed) {
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Agent Skills route policy changed before publication", req);
+    }
+    const auto selected_content = issuer.revalidate(*selection);
+    if (!selected_content || !selected_content->document) {
+        return makeErrorResponse(
+            http::status::conflict,
+            "Agent Skill content is stale or invalid", req);
+    }
+    nlohmann::json governance;
+    try {
+        const auto prompt_hash =
+            toolbox::fingerprint(prompt).sha256_hex;
+        const auto response_hash =
+            toolbox::fingerprint(result.text).sha256_hex;
+        const auto manifest_hash =
+            toolbox::fingerprint(selected_content->document->manifest_bytes)
+                .sha256_hex;
+        if (manifest_hash != selected->revision_sha256) {
+            return makeErrorResponse(
+                http::status::conflict,
+                "Agent Skill manifest changed before governance commit", req);
+        }
+        const auto encrypted_manifest = field_encryption_->encrypt(
+            selected_content->document->manifest_bytes,
+            agent_skills_http_->governance_key_id);
+        const auto encrypted_response = field_encryption_->encrypt(
+            result.text, agent_skills_http_->governance_key_id);
+        governance = {
+            {"record_version", 1},
+            {"execution_id", ::utils::generate_uuid_v4()},
+            {"created_at_unix_ms",
+             std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::system_clock::now().time_since_epoch()).count()},
+            {"principal", identity.principal},
+            {"tenant_id", identity.tenant_id},
+            {"skill", selected->name},
+            {"manifest_revision_sha256", selected->revision_sha256},
+            {"manifest_content_sha256", manifest_hash},
+            {"skill_manifest_encrypted", encrypted_manifest.toBase64()},
+            {"prompt_sha256", prompt_hash},
+            {"response_sha256", response_hash},
+            {"response_encrypted", encrypted_response.toBase64()},
+            {"mode", agentic->id},
+            {"collection", collection},
+            {"outcome", "committed_pending_publication"},
+            {"governance_key_id",
+             agent_skills_http_->governance_key_id},
+            {"execution_metadata", {
+                {"mode_id", result.metadata.mode_id},
+                {"model_id", result.metadata.model_id},
+                {"tool_calls", result.metadata.tool_calls_made},
+                {"tokens_prompt", result.metadata.tokens_prompt},
+                {"tokens_generated", result.metadata.tokens_generated},
+                {"latency_total_ms",
+                 result.metadata.latency.total_ms}}}};
+        const auto record_key =
+            "skillrun_" + governance["execution_id"].get<std::string>();
+        const auto persisted =
+            agent_skills_http_->operations->persistSkillExecutionRecord(
+                identity, record_key, governance.dump(),
+                agent_skills_http_->governance_key_id);
+        if (!persisted.ok()) {
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Agent Skills governance record could not be committed", req);
+        }
+    } catch (const std::exception& error) {
+        THEMIS_ERROR(
+            "Agent Skills governance persistence failed: {}",
+            error.what());
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "Agent Skills governance encryption failed closed", req);
+    }
+    auto publication_lease =
+        agent_skills_http_->operations->acquireReadPublicationLease(
+            *publication_authorization);
+    if (!publication_lease) {
+        if (audit_logger_) {
+            nlohmann::json audit = {
+                {"event", "agent_skill_publication_denied"},
+                {"principal", identity.principal},
+                {"tenant_id", identity.tenant_id},
+                {"skill", selected->name},
+                {"collection", collection},
+                {"reason", "authorization_changed"}};
+            try {
+                audit_logger_->logEvent(audit);
+            } catch (...) {
+            }
+        }
+        return makeErrorResponse(
+            http::status::forbidden,
+            "Agent Skills authorization changed before response publication",
+            req);
+    }
+    if (audit_logger_) {
+        nlohmann::json audit = {
+            {"event", "agent_skill_execution_published"},
+            {"principal", identity.principal},
+            {"tenant_id", identity.tenant_id},
+            {"skill", selected->name},
+            {"collection", collection},
+            {"entity_result_bytes", result.text.size()}};
+        try {
+            audit_logger_->logEvent(audit);
+        } catch (...) {
+        }
+    }
+    return makeResponse(
+        http::status::ok,
+        nlohmann::json{{"status", "ok"},
+                       {"skill", selected->name},
+                       {"text", result.text}}.dump(),
+        req);
+}
+
 void HttpServer::setLoRAOrchestrator(
     std::shared_ptr<themis::llm::lora::LoRAOrchestrator> orchestrator) {
     if (!orchestrator) {
@@ -3709,6 +4161,7 @@ namespace {
         LlmInteractionGetList,
         LlmInteractionGetById,
         LlmInteractionUpdateMetadataPatch,
+        AgentSkillsExecutePost,
         QueryEnhancedPost, // Enterprise: Query + LLM context
         ChangefeedGet,
         ChangefeedStreamSse,
@@ -4409,6 +4862,10 @@ namespace {
     }
     if (target.rfind("/llm/interaction/", 0) == 0 && method == http::verb::patch) {
       return Route::LlmInteractionUpdateMetadataPatch;
+    }
+    if (target == "/api/v1/llm/skills/execute" &&
+        method == http::verb::post) {
+        return Route::AgentSkillsExecutePost;
     }
     // Enterprise: Enhanced query endpoint
     if (target == "/query/enhanced" && method == http::verb::post) {
@@ -6501,7 +6958,8 @@ http::response<http::string_body> HttpServer::routeRequest(
         }
 
 #if THEMIS_ENABLE_LLM
-        if (llm_path.rfind("/api/v1/llm/", 0) == 0) {
+        if (llm_path.rfind("/api/v1/llm/", 0) == 0 &&
+            llm_path != "/api/v1/llm/skills/execute") {
             // HS-4: LLM routes require auth — check before any payload parsing or dispatch.
             if (auto auth_err = requireAccess(req, "llm", "llm", llm_path)) {
                 return *auth_err;
@@ -8724,6 +9182,17 @@ http::response<http::string_body> HttpServer::routeRequest(
             break;
         case Route::LlmInteractionUpdateMetadataPatch:
             response = handleLlmInteractionUpdateMetadata(req);
+            break;
+        case Route::AgentSkillsExecutePost:
+#if THEMIS_ENABLE_LLM
+            response = handleAgentSkillsExecute(req);
+            response.set(http::field::cache_control, "no-store");
+            response.set(http::field::pragma, "no-cache");
+#else
+            response = makeErrorResponse(
+                http::status::service_unavailable,
+                "Agent Skills execution is not built", req);
+#endif
             break;
         case Route::QueryEnhancedPost:
             response = query_api_->handleQueryEnhanced(req);
@@ -17776,6 +18245,13 @@ std::vector<HttpServer::RegisteredEndpoint> HttpServer::getRegisteredEndpoints()
     endpoints.push_back({"POST", "/query/aql",                "AQL query"});
     endpoints.push_back({"POST", "/api/aql",                  "AQL query (compat)"});
     endpoints.push_back({"POST", "/api/v1/llm/aql/rag",       "Authenticated AQL-backed RAG"});
+#if THEMIS_ENABLE_LLM
+    if (agent_skills_http_) {
+        endpoints.push_back(
+            {"POST", "/api/v1/llm/skills/execute",
+             "Authenticated bounded Agent Skills execution"});
+    }
+#endif
     endpoints.push_back({"GET",  "/v2/query/stream",          "SSE streaming AQL results"});
 
     // Index Management

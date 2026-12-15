@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,10 +29,76 @@ Additional canonical references for SAGA audit batch routes: `include/server/sag
 Related issues: #7093, #7167
 Related milestone: DOC-WEEKLY-2026-W49
 Additional canonical references for transaction rollback outcomes: `include/server/transaction_api_handler.h`, `src/server/transaction_api_handler.cpp`, `include/transaction/transaction_manager.h`, `include/transaction/crash_recovery_manager.h`, `src/transaction/transaction_manager.cpp`, `src/transaction/crash_recovery_manager.cpp`, `tests/transaction/test_transaction_finalization.cpp`, `tests/server/test_api_integration.cpp`
+Additional canonical references for internal tenant entity reads: `include/server/tenant_entity_operation_service.h`, `src/server/tenant_entity_operation_service.cpp`, `include/transaction/transaction_manager.h`, `src/transaction/transaction_manager.cpp`, `tests/server/test_excerpt_entity_repository.cpp`
 
 # Server API contract
 
 ## Public surfaces
+
+### Internal tenant entity read
+
+`TenantEntityOperationService::read` requires a trusted principal, tenant and
+credential revision, an exact local collection read grant and a live
+`data:read` credential. Policy, credential and tenant-directory fences are
+acquired before the tenant transaction and retained through checked reading
+and confirmed rollback. Missing rows are distinct from invalid input,
+authorization, storage, corrupt-data and oversized-result failures. The oversized stored value is rejected before copying it into a returned byte
+allocation, although RocksDB may inspect the backing value to determine its
+size. JSON conversion may allocate up to the admitted limit. There is no
+timeout or cancellation and no fence covering subsequent response publication. This internal method is not an MCP, HTTP or
+skill endpoint.
+
+`registerTenantEntityReadSkillTool` is a separate internal adapter over that
+service. It fixes principal, tenant, credential revision and result limit at
+registration, accepts only collection/key tool arguments, requires delegated
+`tool.invoke` and exact canonical `entity.read` grants, and charges shared
+candidate/content budgets. The current host policy for tool and collection is
+checked before and after the provider read, and it discards results that become
+stale with respect to the delegation expiry. The synchronous storage operation
+itself cannot be interrupted. `createTenantEntitySelectedSkillExecution`
+composes this adapter with the pinned-skill one-shot executor and explicitly
+admitted mode tools.
+`registerTenantEntityDescriptionSkillTool` is a shape-only companion:
+it applies the same exact tenant/collection policy and credential snapshot, but
+returns sorted field names and JSON type names only. It never returns scalar,
+array, object, ciphertext, or metadata values.
+
+When `llm.agent_skills.http_execution_enabled` is true, server startup accepts
+`POST /api/v1/llm/skills/execute` only with a ready catalog and validated mode
+spec. It performs an explicit, no-admin-bypass bearer check for
+`llm.skills.execute`, `data:read`, and `llm.skills.audit.write`, requires an
+exact `skills.execute` route policy, an exact tenant/collection `read` grant,
+and an exact `write` grant for `__agent_skill_runs`. Unsupported
+credential revisions, including providers that cannot be fenced, fail closed.
+The bounded JSON body supplies `skill`, `collection`, and `prompt`; the model
+cannot select another tenant or collection outside the exact grants. The route
+uses a one-shot delegated execution, a lifetime-pinned plugin handle, and a
+configured per-result ceiling. It exposes only entity-read and shape-description
+providers; schema, graph, search, time-series, mutations and administration remain
+unadmitted. The original exact policy, credential and tenant-directory snapshot
+is reacquired as a move-only publication lease before the response is built;
+revocation between provider completion and response construction fails closed.
+Before acquiring that lease, the route encrypts the full pinned `SKILL.md` and
+final response and atomically commits a closed-schema tenant record containing
+revision and content hashes, identity, mode/model, tool, token and latency
+metadata. `http_governance_key_id` must name an available key at startup;
+missing or invalid key material and any failed governance commit return 503
+without publishing an answer. Database commit precedes HTTP publication, while
+network delivery remains outside the transaction and is not exactly-once.
+Governance writes are append-only by execution ID: OCC at version zero rejects
+duplicates rather than overwriting an existing record, and committed records
+remain discoverable after storage restart. Record v1 requires canonical UUIDv4
+identity, bounded printable metadata, non-negative counters, matching
+tenant/key/mode bindings, and AES-GCM-shaped ciphertext, IV and tag fields.
+Responses carry `Cache-Control: no-store` and `Pragma: no-cache`. Audit events
+record only principal, tenant, skill, collection, outcome and byte count, never
+prompt text, credentials, entity keys or content. Synchronous provider work is
+not interruptible, and external policy evaluators are not publication fences.
+Malformed bodies and untrusted extra fields return 400, unauthenticated or
+revoked ingress returns 401, missing scopes or exact policy grants return 403,
+unknown skills return 404, stale revisions return 409, configured rate limits
+return 429, missing execution/model dependencies return 503, and admitted
+inference/tool failures return a content-redacted 502.
 
 ### Built-in gRPC query/search resource authorization
 

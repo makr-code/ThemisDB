@@ -97,9 +97,15 @@ namespace themis { namespace server { class FeedbackAPIHandler; } }
 // Forward declaration for AI Safety Layer HILG approval endpoints (ASL-6).
 // Docs: docs/de/security/ai_safety/AI_SAFETY_OPERATION_GUARD.md
 namespace themis { namespace server { class McpServer; } }
+namespace themis { namespace server { struct AgentSkillsHttpRuntime; } }
 namespace themis { namespace server { class ModelArtifactApiHandler; } }
 namespace themis { namespace server { class LoRAApiHandler; } }
-namespace themis { namespace llm { namespace lora { class LoRAOrchestrator; } } }
+namespace themis { namespace llm {
+class AgentSkillsHost;
+class ILLMPlugin;
+struct ModePack;
+namespace lora { class LoRAOrchestrator; }
+} }
 namespace themis::server::detail { class McpSubscriptionManager; }
 namespace themis::performance::phase3 { class BaoOptimizer; }
 namespace themis::performance { class WorkloadAdaptiveOptimizer; }
@@ -252,6 +258,7 @@ using RequestHandler = std::function<http::response<http::string_body>(
  *          the storage and index services supplied during construction.
  */
 class HttpServer {
+    friend class AgentSkillsHttpTestAccess;
     friend struct McpHttpTestAccess;
     friend struct ServerAuthorizationTestAccess;
 public:
@@ -653,6 +660,33 @@ public:
      */
     void setLoRAOrchestrator(
         std::shared_ptr<themis::llm::lora::LoRAOrchestrator> orchestrator);
+
+#ifdef THEMIS_ENABLE_LLM
+    using AgentSkillsPluginProvider =
+        std::function<std::shared_ptr<themis::llm::ILLMPlugin>()>;
+
+    /**
+     * @brief Attach the opt-in authenticated Agent Skills HTTP execution host.
+     * @param catalog Ready catalog host retained until server shutdown.
+     * @param mode_pack Validated mode pack with an explicit Agentic mode that
+     *        allows `load_skill` and `read_tenant_entity`.
+     * @param plugin_provider Process-owned provider that returns a lifetime-pinned
+     *        plugin; invoked once per admitted request.
+     * @param max_result_bytes Per-entity result ceiling, at most 1 MiB.
+     * @throws std::invalid_argument for an unavailable catalog, invalid limit,
+     *         mode policy, dependency or provider.
+     * @note Attachment alone does not enable a route. It is called only when
+     *       `llm.agent_skills.http_execution_enabled=true`. Every request still
+     *       requires live supported credentials, an explicit route policy, an
+     *       exact tenant collection grant and request-scoped delegation.
+     */
+    void setAgentSkillsExecutionHost(
+        std::shared_ptr<themis::llm::AgentSkillsHost> catalog,
+        themis::llm::ModePack mode_pack,
+        AgentSkillsPluginProvider plugin_provider,
+        std::size_t max_result_bytes,
+        std::string governance_key_id);
+#endif
 
 
     struct RegisteredEndpoint {
@@ -1687,6 +1721,10 @@ private:
                         AuthContext* authenticated_identity = nullptr);
     [[nodiscard]] http::response<http::string_body> handleMcpRequest(
         const http::request<http::string_body>& req, bool verified_peer);
+#ifdef THEMIS_ENABLE_LLM
+    [[nodiscard]] http::response<http::string_body> handleAgentSkillsExecute(
+        const http::request<http::string_body>& req);
+#endif
 
     // Extract user, tenant, and groups from a validated bearer token.
     // Returns an empty context if auth is disabled or token validation fails.
@@ -1755,6 +1793,9 @@ private:
     std::shared_ptr<themis::tensor::TensorIndexManager> tensor_index_manager_;
     std::shared_ptr<ProcessGraphManager> process_graph_;
     std::shared_ptr<TransactionManager> tx_manager_;
+#ifdef THEMIS_ENABLE_LLM
+    std::unique_ptr<AgentSkillsHttpRuntime> agent_skills_http_;
+#endif
     
     // Spatial Index Manager (geo MVP)
     std::shared_ptr<index::SpatialIndexManager> spatial_index_;

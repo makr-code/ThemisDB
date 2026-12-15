@@ -209,6 +209,70 @@ TEST_F(TransactionManagerTest, ReadEntityJsonUsesCanonicalRelationalKey) {
     tx_manager_->rollbackTransaction(txn_id);
 }
 
+TEST_F(TransactionManagerTest, CheckedReadDistinguishesAbsenceAndFailure) {
+    const auto id = tx_manager_->beginTransaction("tenant-a");
+    auto txn = tx_manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    BaseEntity entity("one");
+    entity.setField("name", std::string("Alice"));
+    ASSERT_TRUE(txn->putEntity("users", entity).ok);
+    const auto found = txn->readEntityJsonChecked("users", "one");
+    ASSERT_TRUE(found);
+    ASSERT_TRUE(found->has_value());
+    EXPECT_NE(found->value().find("Alice"), std::string::npos);
+    const auto missing = txn->readEntityJsonChecked("users", "missing");
+    ASSERT_TRUE(missing);
+    EXPECT_FALSE(missing->has_value());
+    const auto serialized = entity.serialize();
+    const auto exact_limit = txn->readEntityJsonChecked(
+        "users", "one", serialized.size());
+    ASSERT_TRUE(exact_limit);
+    EXPECT_TRUE(exact_limit->has_value());
+    const auto below_limit = txn->readEntityJsonChecked(
+        "users", "one", serialized.size() - 1);
+    ASSERT_FALSE(below_limit);
+    EXPECT_EQ(below_limit.error().code(),
+              errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED);
+    const auto invalid_limit = txn->readEntityJsonChecked("users", "one", 0);
+    ASSERT_FALSE(invalid_limit);
+    EXPECT_EQ(invalid_limit.error().code(),
+              errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT);
+    const auto invalid = txn->readEntityJsonChecked("users:bad", "one");
+    ASSERT_FALSE(invalid);
+    EXPECT_EQ(invalid.error().code(), errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT);
+    ASSERT_TRUE(tx_manager_->rollbackTransaction(id));
+    const auto inactive = txn->readEntityJsonChecked("users", "one");
+    ASSERT_FALSE(inactive);
+    EXPECT_EQ(inactive.error().code(), errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED);
+}
+
+TEST_F(TransactionManagerTest, CheckedReadReportsCorruptEntityAndIsolatesTenants) {
+    const auto writer_id = tx_manager_->beginTransaction("tenant-a");
+    auto writer = tx_manager_->getTransaction(writer_id);
+    ASSERT_NE(writer, nullptr);
+    BaseEntity entity("one");
+    entity.setField("name", std::string("private"));
+    ASSERT_TRUE(writer->putEntity("users", entity).ok);
+    ASSERT_TRUE(tx_manager_->commitTransaction(writer_id).ok);
+
+    const auto other_id = tx_manager_->beginTransaction("tenant-b");
+    auto other = tx_manager_->getTransaction(other_id);
+    ASSERT_NE(other, nullptr);
+    const auto other_result = other->readEntityJsonChecked("users", "one");
+    ASSERT_TRUE(other_result);
+    EXPECT_FALSE(other_result->has_value());
+    ASSERT_TRUE(tx_manager_->rollbackTransaction(other_id));
+
+    ASSERT_TRUE(db_->put("rel:tenant:tenant-a:users:corrupt", "not-a-serialized-entity"));
+    const auto reader_id = tx_manager_->beginTransaction("tenant-a");
+    auto reader = tx_manager_->getTransaction(reader_id);
+    ASSERT_NE(reader, nullptr);
+    const auto corrupted = reader->readEntityJsonChecked("users", "corrupt");
+    ASSERT_FALSE(corrupted);
+    EXPECT_EQ(corrupted.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    ASSERT_TRUE(tx_manager_->rollbackTransaction(reader_id));
+}
+
 TEST_F(TransactionManagerTest, PutEntityWritesOnlyCanonicalRelationalKey) {
     const auto txn_id = tx_manager_->beginTransaction();
     auto txn = tx_manager_->getTransaction(txn_id);

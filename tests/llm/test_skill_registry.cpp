@@ -1,5 +1,8 @@
 #include "llm/ai_orchestrator.h"
 #include "llm/skill_delegation_context.h"
+#include "llm/skill_mode_policy.h"
+#include "llm/selected_skill_tool_adapter.h"
+#include "llm/llm_plugin_interface.h"
 #include "llm/skill_tool_adapter.h"
 #ifdef THEMIS_TEST_NATIVE_TIMESERIES_SKILL
 #include "index/graph_index.h"
@@ -10,13 +13,17 @@
 #endif
 
 #include <gtest/gtest.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -97,6 +104,66 @@ SkillDelegationContext::PermissionAuthorizer allowTestPermissions() {
     };
 }
 
+void registerTestEntityTool(ToolRegistry& tools) {
+    themis::llm::ToolSpec tool_spec;
+    tool_spec.name = "read_tenant_entity";
+    tools.registerDelegatedTool(
+        tool_spec,
+        [](const json& args, const ModeSpec&,
+           const SkillDelegationContext&) {
+            return json{{"collection", args["collection"]},
+                        {"primary_key", args["primary_key"]}};
+        });
+}
+
+class RecordingSkillPlugin final : public themis::llm::ILLMPlugin {
+public:
+    bool loadModel(const std::string&, const json&) override { return true; }
+    void unloadModel() override {}
+    std::optional<themis::llm::ModelInfo> getModelInfo() const override {
+        return std::nullopt;
+    }
+    bool isModelLoaded() const override { return true; }
+    themis::llm::InferenceResponse generate(
+        const themis::llm::InferenceRequest& request) override {
+        last_request = request;
+        if (on_generate) {
+            on_generate();
+        }
+        themis::llm::InferenceResponse response;
+        response.success = next_success;
+        response.text = next_text;
+        response.tokens_generated = reported_tokens;
+        if (!next_success) {
+            response.error_message = failure_message;
+        }
+        return response;
+    }
+    themis::llm::InferenceResponse generateRAG(
+        const themis::llm::RAGContext&,
+        const themis::llm::InferenceRequest& request) override {
+        return generate(request);
+    }
+    std::vector<float> embed(const std::string&) override { return {}; }
+    themis::llm::LLMCapabilities getCapabilities() const override { return {}; }
+    json getMemoryStats() const override { return {}; }
+    json getPerformanceStats() const override { return {}; }
+    bool loadLoRA(const std::string&, const std::string&, float) override { return true; }
+    bool unloadLoRA(const std::string&) override { return true; }
+    std::vector<themis::llm::LoRAInfo> listLoRAs() const override { return {}; }
+    std::vector<uint8_t> exportLoRA(const std::string&) override { return {}; }
+    bool importLoRA(const std::string&, const std::vector<uint8_t>&) override {
+        return true;
+    }
+
+    std::optional<themis::llm::InferenceRequest> last_request;
+    std::string next_text = "answer";
+    std::string failure_message = "inference unavailable";
+    bool next_success = true;
+    int reported_tokens = 0;
+    std::function<void()> on_generate;
+};
+
 TEST(SkillDelegationContextTest, ChildCanOnlyRemoveExactPermissions) {
     const auto expiry = SkillDelegationContext::Clock::now() +
                         std::chrono::minutes(5);
@@ -126,6 +193,49 @@ TEST(SkillDelegationContextTest, ChildCanOnlyRemoveExactPermissions) {
     ASSERT_FALSE(escalated_grandchild);
     EXPECT_EQ(escalated_grandchild.error().code(),
               ErrorCode::ERR_QUERY_ACCESS_DENIED);
+}
+
+TEST(SkillDelegationContextTest, DelegatedDispatchDoesNotLogUntrustedContent) {
+    auto context = SkillDelegationContext::createRoot(
+        "principal-1", "tenant-1", SkillPermissionSet{{"tool.invoke", "safe_tool"}},
+        SkillDelegationContext::Clock::now() + std::chrono::minutes(5),
+        SkillBudgetLimits{2, 2, 1024}, allowTestPermissions());
+    ASSERT_TRUE(context);
+    ToolRegistry tools;
+    themis::llm::ToolSpec spec;
+    spec.name = "safe_tool";
+    tools.registerDelegatedTool(
+        spec, [](const json&, const ModeSpec&, const SkillDelegationContext&) -> json {
+            throw std::runtime_error("private_exception_content");
+        });
+
+    std::ostringstream stream;
+    auto sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(stream);
+    auto capture = std::make_shared<spdlog::logger>("skill_capture", sink);
+    capture->set_pattern("%v");
+    capture->flush_on(spdlog::level::warn);
+    struct RestoreLogger {
+        std::shared_ptr<spdlog::logger> previous;
+        ~RestoreLogger() { spdlog::set_default_logger(std::move(previous)); }
+    } restore{spdlog::default_logger()};
+    spdlog::set_default_logger(capture);
+
+    ModeSpec mode;
+    mode.id = "agent";
+    EXPECT_TRUE(tools.invokeTool("private_denied_content", json::object(), mode,
+                                 *context).contains("error"));
+    mode.tools_allowed = {"*"};
+    EXPECT_TRUE(tools.invokeTool("private_missing_content", json::object(), mode,
+                                 *context).contains("error"));
+    EXPECT_TRUE(tools.invokeTool("safe_tool", json::object(), mode,
+                                 *context).contains("error"));
+    const auto output = stream.str();
+    EXPECT_NE(output.find("not permitted"), std::string::npos);
+    EXPECT_NE(output.find("not registered"), std::string::npos);
+    EXPECT_NE(output.find("threw"), std::string::npos);
+    EXPECT_EQ(output.find("private_denied_content"), std::string::npos);
+    EXPECT_EQ(output.find("private_missing_content"), std::string::npos);
+    EXPECT_EQ(output.find("private_exception_content"), std::string::npos);
 }
 
 TEST(SkillDelegationContextTest, RejectsPermissionAndExpiryExpansion) {
@@ -307,10 +417,15 @@ TEST(SkillRegistryTest, DiscoversAndLoadsShippedSkillsAndReference) {
         "aql-mutation-draft", "aql-plan-analysis", "aql-query-review",
         "aql-read-query", "asset-impact-analysis", "automl-artifact-inference",
         "evidence-answer", "excerpt-knowledge-entity", "file-edit",
-        "file-import-planning", "file-inspection", "graph-exploration",
-        "hybrid-search-diagnostics", "log-analysis", "process-bpmn-mining",
-        "rag-evaluation", "rag-retrieval", "similar-case-research", "themisdb-yaml-config",
-        "timeseries-window-analysis", "trace-correlation",
+        "file-import-planning", "file-inspection", "geo-density-clustering",
+        "geo-historical-location", "geo-proximity-join",
+        "graph-exploration", "hybrid-search-diagnostics", "log-analysis",
+        "ml-model-comparison", "process-bpmn-mining",
+        "rag-evaluation", "rag-retrieval", "similar-case-research",
+        "themisdb-data-tool-guidelines", "themisdb-yaml-config",
+        "timeseries-anomaly-analysis", "timeseries-forecast-backtest",
+        "timeseries-rollup-verification", "timeseries-window-analysis",
+        "trace-correlation",
     };
     constexpr auto expected_count = sizeof(expected_names) / sizeof(expected_names[0]);
     const auto repo_root =
@@ -802,6 +917,364 @@ TEST(SkillRegistryTest, OptionalToolsRemainGatedByTheActiveMode) {
         {{"name", "howto"}, {"path", "references/guide.md"}}, mode);
     ASSERT_TRUE(result.contains("content"));
     EXPECT_EQ(result["content"], "Read the guide.\n");
+}
+
+TEST(SkillRegistryTest, RestrictedModeEnforcesOriginalPolicyDuringDispatch) {
+    TemporaryDirectory temporary;
+    writeSkill(temporary.path(), "howto");
+    auto registry = std::make_shared<SkillRegistry>(optionsFor(temporary.path()));
+    ASSERT_TRUE(registry->refresh());
+    ToolRegistry tools;
+    registerSkillTools(tools, registry);
+    bool effect_called = false;
+    tools.registerTool(
+        {"effect_tool", "", {}, 5000},
+        [&effect_called](const json&, const ModeSpec&) {
+            effect_called = true;
+            return json{{"ok", true}};
+        });
+
+    themis::llm::ModePack pack;
+    ModeSpec mode;
+    mode.id = "agent";
+    mode.mode_id = themis::llm::ModeId::Agentic;
+    mode.tools_allowed = {"*"};
+    mode.tools_denied = {"load_skill"};
+    pack.modes = {mode};
+    auto restricted = themis::llm::restrictToSkillMode(pack);
+    ASSERT_TRUE(restricted);
+    const auto& safe_mode = restricted->modes.front();
+
+    EXPECT_TRUE(tools.invokeTool("list_skills", json::object(), safe_mode)
+                    .contains("skills"));
+    EXPECT_TRUE(tools.invokeTool("load_skill", {{"name", "howto"}}, safe_mode)
+                    .contains("error"));
+    EXPECT_TRUE(tools.invokeTool("effect_tool", json::object(), safe_mode)
+                    .contains("error"));
+    EXPECT_FALSE(effect_called);
+
+    pack.modes.front().tools_allowed = {"effect_tool"};
+    pack.modes.front().tools_denied.clear();
+    restricted = themis::llm::restrictToSkillMode(pack);
+    ASSERT_TRUE(restricted);
+    EXPECT_TRUE(tools.invokeTool("list_skills", json::object(),
+                                 restricted->modes.front()).contains("error"));
+    EXPECT_TRUE(tools.invokeTool("effect_tool", json::object(),
+                                 restricted->modes.front()).contains("error"));
+    EXPECT_FALSE(effect_called);
+}
+
+TEST(SkillRegistryTest, SelectedToolsRequireLiveScopedDelegationAndPinnedBytes) {
+    TemporaryDirectory temporary;
+    const auto package = writeSkill(temporary.path(), "howto", "Selected guide.\n");
+    writeFile(package / "references" / "guide.md", "Pinned resource.\n");
+    auto registry = std::make_shared<SkillRegistry>(optionsFor(temporary.path()));
+    ASSERT_TRUE(registry->refresh());
+    const auto descriptors = registry->list();
+    ASSERT_TRUE(descriptors);
+    ASSERT_EQ(descriptors->size(), 1u);
+    const auto resource = registry->readResourceWithRevision("howto", "references/guide.md");
+    ASSERT_TRUE(resource);
+
+    themis::llm::SkillSelectionIssuer issuer(registry);
+    themis::llm::SkillSelectionRequest request;
+    request.package_root = package;
+    request.name = "howto";
+    request.manifest_revision_sha256 = descriptors->front().revision_sha256;
+    request.authenticated_principal = "principal-1";
+    request.tenant = "tenant-1";
+    request.resolved_mode = "agent";
+    request.policy_decision = themis::llm::SkillSelectionPolicyDecision::Allow;
+    request.evaluated_at = std::chrono::steady_clock::now();
+    const auto manifest_selection = issuer.issue(request);
+    ASSERT_TRUE(manifest_selection);
+    request.resource_path = "references/guide.md";
+    request.resource_revision_sha256 = resource->resource_sha256;
+    const auto resource_selection = issuer.issue(request);
+    ASSERT_TRUE(resource_selection);
+
+    bool policy_allows = true;
+    bool tool_allowed = true;
+    const SkillDelegationContext::PermissionAuthorizer current_policy =
+        [&policy_allows, &tool_allowed](std::string_view principal,
+                                        std::string_view tenant,
+                                        const SkillPermission& permission) {
+            return policy_allows && principal == "principal-1" && tenant == "tenant-1" &&
+                   (permission.action != "tool.invoke" || tool_allowed);
+        };
+    ToolRegistry tools;
+    themis::llm::registerSelectedSkillTool(tools, issuer, *manifest_selection, current_policy);
+    themis::llm::registerSelectedSkillTool(tools, issuer, *resource_selection, current_policy);
+    ModeSpec mode;
+    mode.id = "agent";
+    mode.tools_allowed = {"load_skill", "read_skill_resource"};
+    const auto expiry = SkillDelegationContext::Clock::now() + std::chrono::minutes(5);
+    const SkillPermissionSet grants{
+        {"tool.invoke", "load_skill"}, {"tool.invoke", "read_skill_resource"},
+        {"skill.read", "howto"}, {"skill.resource.read", "howto/references/guide.md"}};
+    auto context = SkillDelegationContext::createRoot(
+        "principal-1", "tenant-1", grants, expiry,
+        SkillBudgetLimits{20, 20, 32768}, allowTestPermissions());
+    ASSERT_TRUE(context);
+    EXPECT_TRUE(tools.invokeTool("load_skill", json::object(), mode).contains("error"));
+    EXPECT_TRUE(tools.invokeTool("load_skill", {{"name", "other"}}, mode, *context)
+                    .contains("error"));
+    auto result = tools.invokeTool("load_skill", json::object(), mode, *context);
+    ASSERT_TRUE(result.contains("instructions"));
+    EXPECT_EQ(result["instructions"], "Selected guide.\n");
+    result = tools.invokeTool("read_skill_resource", json::object(), mode, *context);
+    ASSERT_TRUE(result.contains("content"));
+    EXPECT_EQ(result["content"], "Pinned resource.\n");
+    tool_allowed = false;
+    EXPECT_TRUE(tools.invokeTool("load_skill", json::object(), mode, *context)
+                    .contains("error"));
+    tool_allowed = true;
+
+    ToolRegistry revoked_after_read;
+    int resource_checks = 0;
+    themis::llm::registerSelectedSkillTool(
+        revoked_after_read, issuer, *resource_selection,
+        [&resource_checks](std::string_view, std::string_view,
+                           const SkillPermission& permission) {
+            return permission.action != "skill.resource.read" ||
+                   ++resource_checks < 3;
+        });
+    const auto revoked = revoked_after_read.invokeTool(
+        "read_skill_resource", json::object(), mode, *context);
+    EXPECT_TRUE(revoked.contains("error"));
+    EXPECT_FALSE(revoked.contains("content"));
+
+    const auto short_expiry = SkillDelegationContext::Clock::now() +
+                              std::chrono::seconds(2);
+    auto expiring_context = SkillDelegationContext::createRoot(
+        "principal-1", "tenant-1", grants, short_expiry,
+        SkillBudgetLimits{2, 2, 32768}, allowTestPermissions());
+    ASSERT_TRUE(expiring_context);
+    ToolRegistry expiring_tools;
+    int invocation_checks = 0;
+    themis::llm::registerSelectedSkillTool(
+        expiring_tools, issuer, *resource_selection,
+        [&invocation_checks, short_expiry](
+            std::string_view, std::string_view, const SkillPermission& permission) {
+            if (permission.action == "tool.invoke" && ++invocation_checks == 3) {
+                std::this_thread::sleep_until(short_expiry + std::chrono::milliseconds(10));
+            }
+            return true;
+        });
+    const auto expired = expiring_tools.invokeTool(
+        "read_skill_resource", json::object(), mode, *expiring_context);
+    EXPECT_EQ(invocation_checks, 3);
+    EXPECT_TRUE(expired.contains("error"));
+    EXPECT_FALSE(expired.contains("content"));
+
+    auto other_tenant = SkillDelegationContext::createRoot(
+        "principal-1", "tenant-2", grants, expiry, SkillBudgetLimits{2, 2, 32768},
+        [](std::string_view, std::string_view, const SkillPermission&) { return true; });
+    ASSERT_TRUE(other_tenant);
+    EXPECT_TRUE(tools.invokeTool("load_skill", json::object(), mode, *other_tenant)
+                    .contains("error"));
+    auto missing_resource_grant = SkillDelegationContext::createRoot(
+        "principal-1", "tenant-1",
+        SkillPermissionSet{{"tool.invoke", "read_skill_resource"}, {"skill.read", "howto"}},
+        expiry, SkillBudgetLimits{2, 2, 32768}, allowTestPermissions());
+    ASSERT_TRUE(missing_resource_grant);
+    EXPECT_TRUE(tools.invokeTool("read_skill_resource", json::object(), mode,
+                                 *missing_resource_grant).contains("error"));
+    auto no_bytes = SkillDelegationContext::createRoot(
+        "principal-1", "tenant-1", grants, expiry,
+        SkillBudgetLimits{2, 2, 0}, allowTestPermissions());
+    ASSERT_TRUE(no_bytes);
+    EXPECT_TRUE(tools.invokeTool("load_skill", json::object(), mode, *no_bytes)
+                    .contains("error"));
+    policy_allows = false;
+    EXPECT_TRUE(tools.invokeTool("load_skill", json::object(), mode, *context)
+                    .contains("error"));
+    policy_allows = true;
+    writeFile(package / "references" / "guide.md", "Changed resource.\n");
+    EXPECT_TRUE(tools.invokeTool("read_skill_resource", json::object(), mode, *context)
+                    .contains("error"));
+}
+
+TEST(SkillRegistryTest, SelectedExecutionAttenuatesModeAndIsOneShot) {
+    TemporaryDirectory temporary;
+    const auto package = writeSkill(temporary.path(), "howto", "Selected guide.\n");
+    auto registry = std::make_shared<SkillRegistry>(optionsFor(temporary.path()));
+    ASSERT_TRUE(registry->refresh());
+    const auto descriptors = registry->list();
+    ASSERT_TRUE(descriptors);
+    ASSERT_EQ(descriptors->size(), 1u);
+    themis::llm::SkillSelectionIssuer issuer(registry);
+    themis::llm::SkillSelectionRequest request;
+    request.package_root = package;
+    request.name = "howto";
+    request.manifest_revision_sha256 = descriptors->front().revision_sha256;
+    request.authenticated_principal = "principal-1";
+    request.tenant = "tenant-1";
+    request.resolved_mode = "agent";
+    request.policy_decision = themis::llm::SkillSelectionPolicyDecision::Allow;
+    request.evaluated_at = std::chrono::steady_clock::now();
+    const auto selection = issuer.issue(request);
+    ASSERT_TRUE(selection);
+    auto delegation = SkillDelegationContext::createRoot(
+        "principal-1", "tenant-1",
+        SkillPermissionSet{{"tool.invoke", "load_skill"}, {"skill.read", "howto"}},
+        SkillDelegationContext::Clock::now() + std::chrono::minutes(5),
+        SkillBudgetLimits{10, 10, 32768}, allowTestPermissions());
+    ASSERT_TRUE(delegation);
+    auto context = std::make_shared<SkillDelegationContext>(*delegation);
+    themis::llm::ModePack pack;
+    ModeSpec mode;
+    mode.id = "agent";
+    mode.mode_id = themis::llm::ModeId::Agentic;
+    mode.tools_allowed = {"*"};
+    mode.budgets.max_tokens = 2048;
+    pack.modes = {mode};
+    auto plugin = std::make_shared<RecordingSkillPlugin>();
+    auto execution = themis::llm::SelectedSkillExecution::create(
+        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+    ASSERT_TRUE(execution);
+    auto result = (*execution)->run("Do the task", "request-1");
+    ASSERT_TRUE(result.success) << result.error;
+    ASSERT_TRUE(plugin->last_request);
+    EXPECT_EQ(plugin->last_request->tenant_id, "tenant-1");
+    EXPECT_EQ(plugin->last_request->max_tokens, 512);
+    EXPECT_NE(plugin->last_request->prompt.find("Selected guide."), std::string::npos);
+    EXPECT_NE(plugin->last_request->prompt.find("Do the task"), std::string::npos);
+    EXPECT_FALSE((*execution)->run("again").success);
+
+    plugin->next_text = R"({"name":"effect_tool","arguments":{}})";
+    auto untrusted_execution = themis::llm::SelectedSkillExecution::create(
+        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+    ASSERT_TRUE(untrusted_execution);
+    const auto rejected_tool = (*untrusted_execution)->run("Do the task");
+    EXPECT_FALSE(rejected_tool.success);
+    EXPECT_FALSE(rejected_tool.error.empty());
+    EXPECT_EQ(rejected_tool.error.find("effect_tool"), std::string::npos);
+    EXPECT_TRUE(rejected_tool.text.empty());
+    EXPECT_TRUE(rejected_tool.raw_response.is_null());
+    EXPECT_FALSE(rejected_tool.metadata.extra.contains("agentic_tool_name"));
+
+    plugin->next_text = R"({"name":"load_skill","arguments":"invalid"})";
+    auto invalid_execution = themis::llm::SelectedSkillExecution::create(
+        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+    ASSERT_TRUE(invalid_execution);
+    const auto invalid_tool = (*invalid_execution)->run("Do the task");
+    EXPECT_FALSE(invalid_tool.success);
+    EXPECT_FALSE(invalid_tool.error.empty());
+    EXPECT_TRUE(invalid_tool.text.empty());
+    EXPECT_TRUE(invalid_tool.raw_response.is_null());
+
+    plugin->next_success = false;
+    plugin->next_text = R"({"name":"load_skill","arguments":{}})";
+    auto failed_inference = themis::llm::SelectedSkillExecution::create(
+        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+    ASSERT_TRUE(failed_inference);
+    const auto failed_result = (*failed_inference)->run("Do the task");
+    EXPECT_FALSE(failed_result.success);
+    EXPECT_TRUE(failed_result.text.empty());
+    EXPECT_TRUE(failed_result.metadata.tool_calls_made.empty());
+    EXPECT_EQ(failed_result.metadata.extra["agentic_tool_dispatch"],
+              "skipped_upstream_failure");
+
+    auto bounded_delegation = SkillDelegationContext::createRoot(
+        "principal-1", "tenant-1",
+        SkillPermissionSet{{"tool.invoke", "load_skill"}, {"skill.read", "howto"}},
+        SkillDelegationContext::Clock::now() + std::chrono::minutes(5),
+        SkillBudgetLimits{2, 2, 1024}, allowTestPermissions());
+    ASSERT_TRUE(bounded_delegation);
+    plugin->failure_message = std::string(4096, 'x');
+    auto bounded_failure = themis::llm::SelectedSkillExecution::create(
+        pack, issuer, *selection,
+        std::make_shared<SkillDelegationContext>(*bounded_delegation),
+        allowTestPermissions(), plugin);
+    ASSERT_TRUE(bounded_failure);
+    const auto bounded_result = (*bounded_failure)->run("Do the task");
+    EXPECT_FALSE(bounded_result.success);
+    EXPECT_EQ(bounded_result.error, "selected skill response budget exhausted");
+    EXPECT_TRUE(bounded_result.text.empty());
+    plugin->next_success = true;
+
+    bool tool_allowed = true;
+    const SkillDelegationContext::PermissionAuthorizer changing_policy =
+        [&tool_allowed](std::string_view principal, std::string_view tenant,
+                        const SkillPermission& permission) {
+            return principal == "principal-1" && tenant == "tenant-1" &&
+                   (permission.action != "tool.invoke" || tool_allowed);
+        };
+    plugin->next_text = "answer";
+    plugin->on_generate = [&tool_allowed] { tool_allowed = false; };
+    auto revoked_execution = themis::llm::SelectedSkillExecution::create(
+        pack, issuer, *selection, context, changing_policy, plugin);
+    ASSERT_TRUE(revoked_execution);
+    const auto revoked = (*revoked_execution)->run("Do the task");
+    EXPECT_FALSE(revoked.success);
+    EXPECT_TRUE(revoked.text.empty());
+    plugin->on_generate = {};
+    auto short_pack = pack;
+    short_pack.modes.front().budgets.timeout_ms = 500;
+    int invocation_checks = 0;
+    const auto slow_policy = [&invocation_checks](
+        std::string_view, std::string_view, const SkillPermission& permission) {
+        if (permission.action == "tool.invoke" && ++invocation_checks == 4) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        }
+        return true;
+    };
+    plugin->last_request.reset();
+    auto slow_execution = themis::llm::SelectedSkillExecution::create(
+        short_pack, issuer, *selection, context, slow_policy, plugin);
+    ASSERT_TRUE(slow_execution);
+    const auto timed_out = (*slow_execution)->run("Do the task");
+    ASSERT_TRUE(plugin->last_request);
+    EXPECT_EQ(invocation_checks, 4);
+    EXPECT_FALSE(timed_out.success);
+    EXPECT_TRUE(timed_out.text.empty());
+    auto data_pack = pack;
+    data_pack.modes.front().tools_allowed =
+        {"load_skill", "read_tenant_entity"};
+    auto data_delegation = SkillDelegationContext::createRoot(
+        "principal-1", "tenant-1",
+        SkillPermissionSet{
+            {"tool.invoke", "load_skill"},
+            {"skill.read", "howto"},
+            {"tool.invoke", "read_tenant_entity"}},
+        SkillDelegationContext::Clock::now() + std::chrono::minutes(5),
+        SkillBudgetLimits{10, 10, 32768}, allowTestPermissions());
+    ASSERT_TRUE(data_delegation);
+    plugin->reported_tokens = 0;
+    plugin->next_text =
+        R"({"name":"read_tenant_entity","arguments":{"collection":"reports","primary_key":"one"}})";
+    const std::array<std::string_view, 1> data_tools{"read_tenant_entity"};
+    auto data_execution = themis::llm::SelectedSkillExecution::create(
+        data_pack, issuer, *selection,
+        std::make_shared<SkillDelegationContext>(*data_delegation),
+        allowTestPermissions(), plugin,
+        data_tools, registerTestEntityTool);
+    ASSERT_TRUE(data_execution);
+    const auto data_result = (*data_execution)->run("Read one entity");
+    ASSERT_TRUE(data_result.success) << data_result.error;
+    EXPECT_TRUE(data_result.metadata.tool_calls_made == std::vector<std::string>{
+                    "read_tenant_entity"});
+    plugin->reported_tokens = 513;
+    auto excessive_output = themis::llm::SelectedSkillExecution::create(
+        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+    ASSERT_TRUE(excessive_output);
+    const auto excessive = (*excessive_output)->run("Do the task");
+    EXPECT_FALSE(excessive.success);
+    EXPECT_TRUE(excessive.text.empty());
+    plugin->reported_tokens = 0;
+    plugin->last_request.reset();
+    auto stale_execution = themis::llm::SelectedSkillExecution::create(
+        pack, issuer, *selection, context, allowTestPermissions(), plugin);
+    ASSERT_TRUE(stale_execution);
+    writeFile(package / "SKILL.md",
+              "---\nname: howto\ndescription: Guide for howto.\n---\nChanged.\n");
+    EXPECT_FALSE((*stale_execution)->run("Do the task").success);
+    EXPECT_FALSE(plugin->last_request);
+
+    pack.modes.front().tools_denied = {"load_skill"};
+    EXPECT_FALSE(themis::llm::SelectedSkillExecution::create(
+        pack, issuer, *selection, context, allowTestPermissions(), plugin));
 }
 
 TEST(SkillRegistryTest, AdapterPropagatesRegistryErrors) {

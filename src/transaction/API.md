@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -78,9 +78,16 @@ Related issues: #7093, #7167
   write API rather than assuming these operations enlist in the transaction.
 - Entity transaction methods reject empty table or primary-key components and
   any tenant, table or primary-key component containing `:` before accessing
-  storage. Empty batches remain no-ops. Read/version methods return `nullopt`
-  on invalid components. Existing data using such components requires an
-  explicit migration before it can be accessed through these methods.
+  storage. Empty batches remain no-ops. The existing optional-returning
+  read/version methods return `nullopt` on invalid components. Existing data
+  using such components requires an explicit migration before it can be
+  accessed through these methods.
+- `Transaction::readEntityJsonChecked()` returns an empty optional only for an
+  absent entity. Invalid keys, an inactive transaction, storage read failures,
+  and malformed entity content are errors. It uses the transaction's tenant
+  namespace and serializes with finalization, but does not authorize the
+  caller, impose a byte limit, or establish a skill data provider. The existing
+  `readEntityJson()` contract is unchanged.
 - `CrashRecoveryManager::logBegin()` and `logOperation()` return checked bool
   status; `logCommit()` and `logAbort()` retain bool compatibility APIs and
   have result-returning counterparts with retryable-versus-uncertain

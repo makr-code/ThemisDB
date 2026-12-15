@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -220,6 +220,61 @@ the [API contract](../api/ARCHITECTURE.md) for transport and authorization
 limits.
 
 ### Excerpt trusted-server persistence
+
+`TenantEntityOperationService::read` is a separate internal single-entity
+building block. It acquires exact local tenant/collection policy, current
+static-credential and tenant-directory fences before opening a tenant
+transaction and holds them through the checked read and confirmed rollback.
+The result limit is enforced before an oversized storage value is copied into
+the result allocation, while RocksDB may still inspect the backing value to
+determine its size. Locks and synchronous storage calls have no deadline;
+the direct service read's fences do not themselves cover later response
+publication. The Agent Skills route adds a separate publication lease. This
+method is not attached to MCP, HTTP, or ordinary entity routes.
+
+`registerTenantEntityReadSkillTool()` binds an internal `ToolRegistry` to one
+fixed middleware identity and that identity's credential revision. The model
+may provide only collection and primary key. Delegated dispatch additionally
+requires exact `tool.invoke` and canonical `entity.read` grants, charges
+candidate/content budgets, and discards a result if the delegation expires
+during the synchronous read. The exact collection and tool policy callback is
+rechecked before and after the provider read, and admitted tool policy is
+rechecked by the one-shot executor before returning the result. The helper is
+registered by `HttpServer` only for the explicitly enabled Agent Skills HTTP
+route; it remains unavailable to MCP and ordinary route dispatch. The route
+combines exact route policy, credential scope/revision, tenant directory and
+canonical collection grants before one-shot composition. Service-side storage
+calls remain non-cancellable. Before publication, the original policy
+generation, credential revision and tenant generation are reacquired together;
+the returned RAII lease is held through response construction, and any change
+discards the result. External route-policy evaluators remain snapshot-based.
+The companion shape tool reads through the same service and emits only sorted
+field descriptors. The route requires `llm.skills.audit.write`, an exact write
+grant for reserved collection `__agent_skill_runs`, and a configured available
+governance key. Before HTTP 200, the full pinned `SKILL.md` and final response
+are encrypted and committed with hashes, identity, revision, mode, model, tool,
+token, and timing metadata in one tenant transaction. The committed record is
+closed-schema and is rejected when unknown fields, plaintext payload fields,
+key-ID mismatches, hash mismatches or invalid encrypted blobs are present.
+Persistence uses version-zero optimistic create, so duplicate execution IDs
+cannot replace prior audit evidence and committed records survive reopen.
+Database commit is intentionally prior to response construction; network
+delivery is not part of the transaction and is not exactly-once. Field
+values, ciphertext and nested content are discarded from shape results
+before budgeting and return.
+
+Time-series providers remain outside the skill host. `TSStore` keys are global
+`metric/entity` series, while transaction entity keys can be tenant-qualified.
+An exact collection grant therefore does not authorize the corresponding
+series namespace. No delegated time-series adapter is registered until storage
+identity, ingress and migration provide an injective tenant boundary.
+
+Schema providers are also outside the skill host. `SchemaManager` discovers
+table names and properties by scanning database-wide keys and caching the
+result without tenant input. The trusted host therefore cannot turn an exact
+collection grant into a proof that a `getTable()` result is tenant-local.
+Future skill metadata admission requires a separate provider over a physical
+tenant-qualified prefix, not an MCP bridge or global schema cache export.
 
 `TrustedExcerptEntityRepository` is an internal server-side consumer of
 `TenantEntityOperationService` and `TransactionManager`. It stores one

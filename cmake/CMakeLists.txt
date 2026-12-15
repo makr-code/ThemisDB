@@ -2391,6 +2391,7 @@ set(THEMIS_CORE_SOURCES
     ../src/server/timeseries_api_handler.cpp
     ../src/server/entity_api_handler.cpp
     ../src/server/tenant_entity_operation_service.cpp
+    $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/server/tenant_entity_skill_tool_adapter.cpp>
     ../src/server/excerpt_entity_repository.cpp
     $<$<BOOL:${THEMIS_ENABLE_CONTENT}>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp
@@ -5387,6 +5388,10 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/mode_spec_loader.cpp           # ThemisModePack YAML loader + validator
         ../src/llm/ai_orchestrator.cpp            # Orchestrator runtime with ToolRegistry and mode pipelines
         ../src/llm/skill_tool_adapter.cpp         # Optional Agent Skill tools
+        ../src/llm/selected_skill_tool_adapter.cpp # Pinned delegated skill tool
+        ../src/llm/agent_skills_host_bootstrap.cpp # Opt-in Agent Skill catalog lifecycle
+        ../src/llm/skill_selection_association.cpp # Host-owned pinned selection
+        ../src/llm/skill_mode_policy.cpp          # Restrict skill modes without expanding policy
         ../src/llm/mode_spec_bootstrap.cpp        # Server bootstrap: llm.orchestrator.mode_spec_path / --mode-spec resolution
 
         # MCP ↔ Orchestrator bridge (compiled when both THEMIS_ENABLE_LLM and THEMIS_ENABLE_MCP are active)

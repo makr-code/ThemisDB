@@ -66,6 +66,8 @@ struct SkillDescriptor {
 struct SkillDocument {
     SkillDescriptor descriptor;
     std::string instructions;
+    /// Exact bounded SKILL.md bytes that produced `instructions`.
+    std::string manifest_bytes;
 };
 
 /** @brief A resource read with explicit manifest and file identities. */

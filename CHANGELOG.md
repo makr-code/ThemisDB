@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
+### Added - Governed Agent Skills entity-read host
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Added an opt-in Agent Skills HTTP one-shot host for pinned, tenant-bound
+  entity reads and value-free shape descriptions. The route requires exact
+  bearer scopes, route policy, collection grants, bounded budgets, and a
+  publication lease for policy, credential, and tenant revocation.
+- Successful executions now commit a closed-schema, append-only, tenant-scoped
+  RocksDB governance record before HTTP 200. The full selected `SKILL.md` and
+  final response are encrypted; revision, content, prompt/response hashes,
+  identity, mode/model, tool, token, latency, and execution metadata are
+  retained for audit and restart recovery.
+- Added fail-closed startup/configuration checks for the governance key,
+  adversarial schema and encryption validation, duplicate-ID rejection, and
+  shutdown/reopen E2E evidence. Network delivery remains outside the database
+  transaction and is not an exactly-once guarantee. Other data-tool families,
+  forced cancellation, and atomic external-policy revocation remain
+  deliberately unadmitted/open.
+
 ### Documentation - Core-to-client readiness reconciliation
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

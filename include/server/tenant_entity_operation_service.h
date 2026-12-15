@@ -1,6 +1,6 @@
 /**
  * @file tenant_entity_operation_service.h
- * @brief Tenant-scoped transaction operations for MCP entity mutations.
+ * @brief Tenant-scoped transaction operations for server-side entity access.
  */
 #pragma once
 
@@ -8,11 +8,14 @@
 #include "server/policy_engine.h"
 #include "server/tenant_manager.h"
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace themis {
 
@@ -28,8 +31,9 @@ class TrustedExcerptEntityRepository;
  * The service accepts only middleware-issued identity data, a logical
  * collection, and an unqualified primary key. A tenant snapshot, exact policy
  * grant, static-credential lease, and tenant-directory lease are revalidated
- * and held through the transaction's commit. Missing or unsupported providers
- * fail closed; this service never accesses global/raw RocksDB keys.
+ * and held through mutation commit or the checked read and rollback. Missing or
+ * unsupported providers fail closed; this service never accesses global/raw
+ * RocksDB keys.
  * It is not wired into the HTTP entity handler and does not provide parity with
  * that handler's encryption, geo, RAID, replication, or CDC side effects.
  */
@@ -47,7 +51,8 @@ public:
         AuthenticationRequired,
         AuthorizationDenied,
         TenantUnavailable,
-        TransactionFailure
+        TransactionFailure,
+        ResultTooLarge
     };
 
     struct Result {
@@ -58,6 +63,38 @@ public:
         [[nodiscard]] bool ok() const noexcept {
             return failure == Failure::None;
         }
+    };
+
+    struct ReadAuthorizationSnapshot {
+        PolicyEngine::TenantCollectionGrant grant;
+        TenantDirectorySnapshot tenant_snapshot;
+        std::vector<AuthMiddleware::CredentialFenceRequirement> credentials;
+    };
+
+    /**
+     * @brief Holds policy, credential and tenant fences through response preparation.
+     * @note Move-only. The lease must not outlive its service dependencies.
+     */
+    class ReadPublicationLease {
+    public:
+        ReadPublicationLease(ReadPublicationLease&&) noexcept = default;
+        ReadPublicationLease& operator=(ReadPublicationLease&&) noexcept = default;
+        ReadPublicationLease(const ReadPublicationLease&) = delete;
+        ReadPublicationLease& operator=(const ReadPublicationLease&) = delete;
+
+    private:
+        friend class TenantEntityOperationService;
+        ReadPublicationLease(
+            PolicyEngine::AuthorizationCommitFence&& policy,
+            AuthMiddleware::CredentialCommitFence&& credential,
+            TenantDirectoryCommitFence&& tenant)
+            : policy_(std::move(policy)),
+              credential_(std::move(credential)),
+              tenant_(std::move(tenant)) {}
+
+        PolicyEngine::AuthorizationCommitFence policy_;
+        AuthMiddleware::CredentialCommitFence credential_;
+        TenantDirectoryCommitFence tenant_;
     };
 
     /**
@@ -72,6 +109,81 @@ public:
         std::shared_ptr<AuthMiddleware> auth,
         PolicyEngine* policies,
         TenantManager* tenants);
+
+    /**
+     * @brief Snapshot the exact authorization state for one later read.
+     * @param identity Trusted middleware-issued identity.
+     * @param collection Logical tenant collection.
+     * @param failure Receives typed denial or availability failure.
+     * @return Snapshot bound to exact policy generation, credential revision and
+     *         tenant-directory generation, or null on failure.
+     * @note This method does not hold fences and does not authorize provider access.
+     */
+    [[nodiscard]] std::optional<ReadAuthorizationSnapshot>
+    prepareReadAuthorization(
+        const Identity& identity,
+        std::string_view collection,
+        Result& failure) const;
+
+    /**
+     * @brief Acquire the original read authorization through response publication.
+     * @param snapshot Snapshot returned by prepareReadAuthorization().
+     * @return Move-only lease only if all original generations and revisions are
+     *         still current; otherwise null.
+     * @note Hold the returned lease until the response object is fully built and
+     *       no additional revocable data is read or disclosed.
+     */
+    [[nodiscard]] std::optional<ReadPublicationLease>
+    acquireReadPublicationLease(
+        const ReadAuthorizationSnapshot& snapshot) const;
+
+    /**
+     * @brief Reads one tenant entity after acquiring current authorization fences.
+     * @param identity Trusted middleware-issued principal, tenant and credential revision.
+     * @param collection Logical tenant collection, not a physical table.
+     * @param primary_key Unqualified key; colon, controls and empty keys are invalid.
+     * @param max_result_bytes Maximum returned JSON bytes; must be nonzero.
+     * @return Success with JSON or an empty optional if absent. Invalid input,
+     *         denied or stale authorization, unavailable tenant, failed storage
+     *         or rollback, corrupt content and oversized results are errors.
+     * @throws Exceptions from allocation or transaction operations propagate
+     *         after rollback is attempted; a failed rollback is reported.
+     * @note Oversized storage values are rejected before the returned byte
+     *       vector is allocated, but RocksDB may access the backing value to
+     *       determine its size. JSON conversion may allocate up to the admitted
+     *       limit. Policy, credential and tenant leases are held through read
+     *       and confirmed rollback, not subsequent response delivery.
+     *       The operation is synchronous and has no cancellation or lock timeout.
+     */
+    [[nodiscard]] Result read(
+        const Identity& identity,
+        std::string_view collection,
+        std::string_view primary_key,
+        std::size_t max_result_bytes) const;
+
+    /**
+     * @brief Atomically persist one encrypted skill execution governance record.
+     * @param identity Trusted identity with a live `llm.skills.audit.write` scope.
+     * @param primary_key Deterministic record ID without ':'.
+     * @param entity_json Valid, closed-schema JSON object containing only
+     *        encrypted payloads and governed integrity metadata. Identity and
+     *        key binding must match this invocation.
+     * @param governance_key_id Configured encryption-key ID that must own both
+     *        encrypted payloads; empty keys are rejected.
+     * @return Success only after exact policy, credential and tenant fences confirm
+     *         commit. An existing execution ID is rejected through create-only OCC;
+     *         failure explicitly distinguishes denied/invalid/unknown state.
+     * @note Collection is fixed to `__agent_skill_runs`; callers cannot select a
+     *       destination and must supply encrypted payload fields. Record v1
+     *       requires canonical UUIDv4 identity, bounded printable metadata,
+     *       matching mode/key/tenant bindings, AES-GCM-shaped blobs and
+     *       non-negative counters. Duplicate execution IDs are immutable.
+     */
+    [[nodiscard]] Result persistSkillExecutionRecord(
+        const Identity& identity,
+        std::string_view primary_key,
+        std::string_view entity_json,
+        std::string_view governance_key_id) const;
 
     /**
      * @brief Stages and commits one tenant-mapped entity upsert.

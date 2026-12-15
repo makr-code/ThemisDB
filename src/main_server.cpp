@@ -151,7 +151,9 @@
 #include "llm/detail/default_model_path.h"
 #include "llm/model_downloader.h"
 #include "llm/ai_orchestrator.h"
+#include "llm/agent_skills_host_bootstrap.h"
 #include "llm/mode_spec_bootstrap.h"
+#include "llm/llm_plugin_lease.h"
 #include "themis/llm/llm_factory.h"
 #include "llm/lora_framework/lora_orchestrator.h"
 #include "llm/lora_framework/peft_subprocess_backend.h"
@@ -1202,6 +1204,46 @@ int main(int argc, char* argv[]) {
                 if (cfg) { THEMIS_INFO("Loaded config from {}", p); break; }
             }
         }
+
+#if defined(THEMIS_ENABLE_LLM) && defined(THEMIS_ENABLE_HTTP_SERVER)
+        const auto agent_skills = themis::llm::bootstrapAgentSkillsHost(
+            cfg.value_or(json::object()));
+        themis::llm::ModeSpecBootstrapResult agent_skills_mode_spec;
+        if (!agent_skills.startupAllowed()) {
+            THEMIS_CRITICAL("Agent Skills catalog required for startup: {}",
+                            agent_skills.diagnostics.last_error);
+            return 1;
+        }
+        if (agent_skills.diagnostics.enabled) {
+            if (agent_skills.diagnostics.ready()) {
+                THEMIS_INFO(
+                    "Agent Skills catalog ready with {} packages; HTTP execution {}",
+                    agent_skills.diagnostics.discovered_packages,
+                    agent_skills.diagnostics.http_execution_enabled
+                        ? "enabled"
+                        : "disabled");
+            } else {
+                THEMIS_WARN("Optional Agent Skills catalog unavailable: {}",
+                            agent_skills.diagnostics.last_error);
+            }
+        }
+        if (agent_skills.diagnostics.http_execution_enabled) {
+            if (!agent_skills.diagnostics.ready() || !agent_skills.host) {
+                THEMIS_CRITICAL(
+                    "Agent Skills HTTP execution requires a ready catalog: {}",
+                    agent_skills.diagnostics.last_error);
+                return 1;
+            }
+            agent_skills_mode_spec = themis::llm::loadModeSpecForServer(
+                cfg.value_or(json::object()), std::nullopt);
+            if (!agent_skills_mode_spec.loaded()) {
+                THEMIS_CRITICAL(
+                    "Agent Skills HTTP execution requires a validated mode spec: {}",
+                    agent_skills_mode_spec.error);
+                return 1;
+            }
+        }
+#endif
 
         themis::server::ServerListenCliOverrides listen_cli{};
         listen_cli.host = command_line_options.host;
@@ -2891,6 +2933,15 @@ int main(int argc, char* argv[]) {
         );
         g_server->setTensorIndexManager(tensor_index_mgr);
 #ifdef THEMIS_ENABLE_LLM
+        if (agent_skills.diagnostics.http_execution_enabled) {
+            g_server->setAgentSkillsExecutionHost(
+                agent_skills.host, agent_skills_mode_spec.pack,
+                []() -> std::shared_ptr<themis::llm::ILLMPlugin> {
+                    return themis::llm::acquireDefaultLLMPlugin();
+                },
+                agent_skills.diagnostics.http_max_result_bytes,
+                agent_skills.diagnostics.http_governance_key_id);
+        }
         g_server->setLoRAOrchestrator(lora_orchestrator);
         if (const char* tenant_env = std::getenv("THEMIS_LORA_TRAIN_TENANT")) {
             const std::string tenant_id = tenant_env;
@@ -3053,7 +3104,7 @@ int main(int argc, char* argv[]) {
         // internal consumers can reach the logger, tracer, metrics, cache,
         // circuit-breaker, feature-flags, secrets, and audit-log facades.
         {
-            core::concerns::ConcernsContext::Config cc_cfg;
+            themis::core::concerns::ConcernsContext::Config cc_cfg;
 
             if (cfg && cfg->contains("concerns")) {
                 const auto& cc = (*cfg)["concerns"];
@@ -3136,7 +3187,8 @@ int main(int argc, char* argv[]) {
             }
 
             try {
-                auto concerns = core::concerns::ConcernsContext::create(cc_cfg);
+                auto concerns =
+                    themis::core::concerns::ConcernsContext::create(cc_cfg);
                 g_server->setConcerns(std::move(concerns));
                 THEMIS_INFO("ConcernsContext wired into HttpServer (logger={}, metrics={}, tracing={})",
                     cc_cfg.loggerAdapter,
@@ -4142,6 +4194,11 @@ int main(int argc, char* argv[]) {
 #endif
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         g_server->stop(server::HttpServer::StorageShutdownPolicy::DeferToHost);
+#ifdef THEMIS_ENABLE_LLM
+        if (agent_skills.host) {
+            agent_skills.host->shutdown();
+        }
+#endif
 #endif
         
         THEMIS_INFO("=================================================");

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-29"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,6 +29,10 @@ terminal decisions are serialized; the mutable reference returned by
 with transaction operations or finalization. A successful manager rollback
 means RocksDB confirmed `Rollback()` and, when the optional recovery helper is
 enabled, the ABORT record was also confirmed published.
+`Transaction::readEntityJsonChecked()` uses the transaction's tenant namespace
+and distinguishes missing data from invalid input, inactive transactions,
+storage failures and malformed content. It does not enforce caller authorization
+or a result-byte limit; the existing `readEntityJson()` behavior is unchanged.
 `rollbackTransactionOutcome()` distinguishes an unknown ID, already-completed
 session, competing decision, unconfirmed cleanup, unknown commit outcome,
 pending recovery-record publication and ambiguous recovery-record publication,

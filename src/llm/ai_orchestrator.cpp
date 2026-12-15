@@ -515,8 +515,7 @@ json ToolRegistry::invokeTool(
     const ModeSpec& mode,
     const SkillDelegationContext& delegation_context) const {
     if (!isAllowed(tool_name, mode)) {
-        spdlog::warn("[ToolRegistry] Delegated tool '{}' not permitted for mode '{}'",
-                     tool_name, mode.id);
+        spdlog::warn("[ToolRegistry] Delegated tool not permitted for active mode");
         return {{"error", "tool '" + tool_name +
                               "' is not permitted for mode '" + mode.id + "'"}};
     }
@@ -526,7 +525,7 @@ json ToolRegistry::invokeTool(
         std::shared_lock lock(tools_mutex_);
         auto it = tools_.find(tool_name);
         if (it == tools_.end()) {
-            spdlog::warn("[ToolRegistry] Tool '{}' is not registered", tool_name);
+            spdlog::warn("[ToolRegistry] Delegated tool is not registered");
             return {{"error", "tool '" + tool_name + "' is not registered"}};
         }
         handler_copy = it->second.delegated_handler;
@@ -546,8 +545,7 @@ json ToolRegistry::invokeTool(
     try {
         return handler_copy(args, mode, delegation_context);
     } catch (const std::exception& e) {
-        spdlog::error("[ToolRegistry] Delegated tool '{}' threw: {}",
-                      tool_name, e.what());
+        spdlog::error("[ToolRegistry] Delegated tool handler threw an exception");
         return {{"error", std::string("tool execution failed: ") + e.what()}};
     }
 }
@@ -580,6 +578,13 @@ std::optional<ToolSpec> ToolRegistry::getSpec(const std::string& tool_name) cons
       return std::nullopt;
     }
     return it->second.spec;
+}
+
+bool ToolRegistry::isDelegatedTool(const std::string& tool_name) const {
+    std::shared_lock lock(tools_mutex_);
+    const auto it = tools_.find(tool_name);
+    return it != tools_.end() &&
+           static_cast<bool>(it->second.delegated_handler);
 }
 
 // ── Constructor / Destructor ─────────────────────────────────────────────────
@@ -1162,6 +1167,17 @@ OrchestratorResult AIOrchestrator::runAsk(const OrchestratorContext& ctx,
     auto t_llm = std::chrono::steady_clock::now();
     InferenceResponse resp = impl_->plugin->managedGenerate(req);
     auto t_llm_end = std::chrono::steady_clock::now();
+
+    if (!resp.success) {
+        result.error = resp.error_message.empty()
+            ? "LLM generation failed"
+            : "LLM generation failed: " + resp.error_message;
+        result.metadata.extra["generation_status"] = "failed";
+        result.metadata.latency.llm_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(t_llm_end - t_llm).count();
+        result.metadata.latency.total_ms = result.metadata.latency.llm_ms;
+        return result;
+    }
 
     result.success                    = true;
     result.text                       = resp.text;
@@ -1832,6 +1848,12 @@ OrchestratorResult AIOrchestrator::runAgentic(const OrchestratorContext& ctx,
                                     tool_result["error"].is_string() &&
                                     !tool_result["error"].get<std::string>().empty();
             if (tool_error) {
+                THEMIS_WARN(
+                    "[ToolRegistry] Delegated tool execution rejected: code={}",
+                    tool_result.value(
+                        "error_code",
+                        static_cast<int>(
+                            errors::ErrorCode::ERR_API_INTERNAL_ERROR)));
                 result.success = false;
                 result.error = std::string("agentic_tool_execution_failed: ") +
                                tool_result["error"].get<std::string>();

@@ -33,6 +33,7 @@
 #include "transaction/isolation_level.h"
 #include "transaction/crash_recovery_manager.h"
 #include "transaction/deadlock_predictor.h"
+#include "utils/expected.h"
 
 namespace themis {
 
@@ -278,6 +279,39 @@ public:
          */
         std::optional<std::string> readEntityJson(std::string_view table,
                               std::string_view pk);
+
+        /**
+         * @brief Read an entity while distinguishing absence from failure.
+         * @param table Non-empty logical table name without ':'.
+         * @param pk Non-empty primary key without ':'.
+         * @return JSON when found, an empty optional only when absent, or an
+         *         error for invalid components, an inactive transaction,
+         *         storage failure, or malformed entity content.
+         * @throws std::bad_alloc if allocation fails.
+         * @note The transaction's tenant namespace is applied to the table.
+         *       The operation is serialized with transaction finalization.
+         *       This API performs no caller authorization or output size
+         *       admission; callers must enforce those separately.
+         */
+        [[nodiscard]] Result<std::optional<std::string>> readEntityJsonChecked(
+            std::string_view table, std::string_view pk);
+
+        /**
+         * @brief Read an entity with a hard storage-value materialization bound.
+         * @param table Non-empty logical table name without ':'.
+         * @param pk Non-empty primary key without ':'.
+         * @param max_entity_bytes Maximum stored entity bytes and returned JSON
+         *        bytes admitted. Zero is invalid.
+         * @return JSON when found, an empty optional only when absent, or an
+         *         error for invalid components, inactive transaction, storage
+         *         failure, oversized content or malformed entity data.
+         * @throws std::bad_alloc if allocation of an admitted value fails.
+         * @note Oversized storage values are rejected before their bytes are
+         *       copied. The tenant namespace is applied before the lookup.
+         */
+        [[nodiscard]] Result<std::optional<std::string>> readEntityJsonChecked(
+            std::string_view table, std::string_view pk,
+            std::size_t max_entity_bytes);
 
         // Graph
         /**

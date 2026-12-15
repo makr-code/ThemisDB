@@ -1267,6 +1267,12 @@ set(THEMIS_LLM_SOURCES
     ../src/llm/subagent_coordinator_impl.cpp
     ../src/llm/ai_orchestrator.cpp
     ../src/llm/skill_tool_adapter.cpp
+    ../src/llm/selected_skill_tool_adapter.cpp
+    ../src/llm/agent_skills_host_bootstrap.cpp
+    ../src/llm/skill_selection_association.cpp
+    ../src/llm/skill_mode_policy.cpp
+    ../src/llm/mode_spec_bootstrap.cpp
+    ../src/llm/mode_spec_loader.cpp
     # Prompt Engineering Module (all components)
     ../src/prompt_engineering/prompt_manager.cpp
     ../src/prompt_engineering/prompt_engineering_metrics.cpp
@@ -1969,6 +1975,7 @@ set(THEMIS_NETWORK_SOURCES
     ../src/server/timeseries_api_handler.cpp
     ../src/server/entity_api_handler.cpp
     ../src/server/tenant_entity_operation_service.cpp
+    $<$<BOOL:${THEMIS_ENABLE_LLM}>:../src/server/tenant_entity_skill_tool_adapter.cpp>
     ../src/server/excerpt_entity_repository.cpp
     $<$<AND:$<BOOL:${THEMIS_ENABLE_CONTENT}>,$<BOOL:${THEMIS_MODULE_CONTENT}>>:../src/server/content_api_handler.cpp>
     ../src/server/changefeed_api_handler.cpp

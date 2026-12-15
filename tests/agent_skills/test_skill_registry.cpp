@@ -109,6 +109,26 @@ TEST(SkillRegistryTest, DiscoversMetadataAndLoadsInstructionsOnRequest) {
     EXPECT_EQ(*resource, "Use Celsius.\n");
 }
 
+TEST(SkillRegistryTest, ShippedDataToolGuidelinesLoadWithPinnedResource) {
+    const auto repo_root =
+        fs::path(__FILE__).parent_path().parent_path().parent_path();
+    SkillRegistry registry(optionsFor(repo_root / "config" / "agent_skills"));
+    ASSERT_TRUE(registry.refresh());
+
+    const auto document = registry.load("themisdb-data-tool-guidelines");
+    ASSERT_TRUE(document);
+    EXPECT_EQ(document->descriptor.name, "themisdb-data-tool-guidelines");
+    EXPECT_FALSE(document->instructions.empty());
+
+    const auto resource = registry.readResourceWithRevision(
+        document->descriptor.name, "references/tool-families.md",
+        document->descriptor.revision_sha256);
+    ASSERT_TRUE(resource);
+    EXPECT_FALSE(resource->content.empty());
+    EXPECT_EQ(resource->manifest_sha256, document->descriptor.revision_sha256);
+    EXPECT_EQ(resource->resource_sha256.size(), 64u);
+}
+
 TEST(SkillRegistryTest, ManifestChangesRejectStaleSelectedRevision) {
     TemporaryDirectory temporary;
     const auto root = temporary.path() / "skills";
@@ -814,12 +834,14 @@ TEST(SkillRegistryTest, UnicodeResourcePathIsReadable) {
     TemporaryDirectory temporary;
     const auto root = temporary.path() / "skills";
     const auto package = writeSkill(root, "docs");
-    writeFile(package / "references" / "日本語.md", "Unicode resource.\n");
+    writeFile(package / "references" / fs::path(u8"\u65e5\u672c\u8a9e.md"),
+              "Unicode resource.\n");
 
     SkillRegistry registry(optionsFor(root));
     ASSERT_TRUE(registry.refresh());
     const auto resource =
-        registry.readResourceWithRevision("docs", "references/日本語.md");
+        registry.readResourceWithRevision(
+            "docs", "references/\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e.md");
     ASSERT_TRUE(resource);
     EXPECT_EQ(resource->content, "Unicode resource.\n");
 }

@@ -227,4 +227,5 @@ inline void registerTimeseriesAnalysisTool(ToolRegistry& tools,
         return detail::compareSeriesWindows(*sources.db, *sources.store, prefix, metric, args);
     });
 }
+
 } // namespace themis::llm

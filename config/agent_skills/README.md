@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-17"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -31,14 +31,22 @@ separately by the host:
 | `file-edit` | Make minimal, authorized file edits and report validation. |
 | `file-import-planning` | Plan flat-file mappings, dry runs, and reconciliation without importing data. |
 | `file-inspection` | Inspect authorized files without executing their contents. |
+| `geo-density-clustering` | Plan bounded geographic density clustering and explain noise. |
+| `geo-historical-location` | Plan point-in-time geographic analysis of authorized history. |
+| `geo-proximity-join` | Plan bounded geographic proximity and spatial join analysis. |
 | `graph-exploration` | Plan bounded, read-only graph exploration. |
 | `hybrid-search-diagnostics` | Diagnose candidate retrieval, fusion, and reranking failures. |
 | `log-analysis` | Analyze authorized logs while protecting sensitive data. |
+| `ml-model-comparison` | Plan comparable, evidence-based evaluation of model versions. |
 | `process-bpmn-mining` | Relate process-model YAML, BPMN graphs, mining evidence, and optional German Verwaltungsakt review profiles in `references/verwaltungsakt-pruefung.yaml`. |
 | `rag-evaluation` | Assess retrieval and answer quality against labeled evidence. |
 | `rag-retrieval` | Plan evidence-grounded retrieval through authorized RAG tools. |
 | `similar-case-research` | Compare cases using authorized document and vector or hybrid retrieval with evidence and limitations. |
+| `themisdb-data-tool-guidelines` | Apply bounded, authorization-aware guidance to separately exposed data tools; this grants no access. |
 | `themisdb-yaml-config` | Draft and review ThemisDB YAML against verified schemas and samples. |
+| `timeseries-anomaly-analysis` | Plan bounded, evidence-based time series anomaly analysis. |
+| `timeseries-forecast-backtest` | Plan leakage-aware, time-ordered forecast evaluation. |
+| `timeseries-rollup-verification` | Plan read-only reconciliation of rollups and source windows. |
 | `timeseries-window-analysis` | Compare native time series windows with an optional radius filter. |
 | `trace-correlation` | Reconstruct request paths from authorized spans and logs. |
 
@@ -58,7 +66,70 @@ between steps; loading guidance neither runs a step nor grants a tool.
 The existing CMake runtime install and ZIP staging include the `config/`
 directory, so these packages ship with that runtime payload. Their presence
 does not make them discoverable, enabled, routed or
-exposed to MCP automatically. To use them, a host application must:
+exposed to MCP automatically.
+
+The HTTP server process can explicitly bootstrap a catalog when built with
+both LLM and HTTP support:
+
+```yaml
+llm:
+  agent_skills:
+    enabled: true
+    root: "config/agent_skills"
+    startup_failure_policy: required
+    http_execution_enabled: false
+    http_max_result_bytes: 262144
+    http_governance_key_id: "agent-skills-governance"
+  orchestrator:
+    enabled: true
+    mode_spec_path: "config/llm/modes.yaml"
+```
+
+`root` is relative to the process working directory. Protect it from
+untrusted modification. `required` aborts startup on catalog errors;
+`optional` logs the error and starts with an unavailable catalog. Disabled or
+absent configuration is inert unless `http_execution_enabled` explicitly
+requests execution; that request requires `enabled: true`. HTTP execution is
+disabled by default. When enabled, startup requires a ready catalog and a
+validated mode spec. The effective Agentic mode must explicitly allow
+`load_skill`, `read_tenant_entity`, and `describe_tenant_entity`. Existing
+denials and budgets are retained, and the mode is further attenuated for
+one-shot skill use. `describe_tenant_entity` returns field names and JSON
+types only, never scalar or encrypted field values.
+
+The opt-in endpoint is `POST /api/v1/llm/skills/execute`. Each request must
+provide bearer credentials with `llm.skills.execute`, `data:read`, and
+`llm.skills.audit.write`, an explicit exact route policy for action
+`skills.execute`, an exact tenant/collection `read` grant, and an exact
+`write` grant for the reserved `__agent_skill_runs` collection. The JSON body is bounded and contains
+`skill`, `collection`, and `prompt`; model-generated tool arguments cannot
+select another tenant or expand collection grants. Static bearer and supported
+API-key revisions are revalidated; unsupported providers fail closed.
+The endpoint never uses the ordinary admin/maintenance bypass. It currently
+admits only one bounded entity-read family, not schema, graph, search,
+time-series, mutation, or administrative operations.
+
+Security and data-protection boundary: the endpoint does not decrypt or export
+keys. Stored fields are read through the same serialized transaction value
+contract as the service layer; encrypted field material remains encrypted
+unless a separately governed provider is admitted later. Responses are
+non-cacheable, prompts and entity content are not written to audit records, and
+non-loopback authenticated listeners require TLS or an explicitly trusted
+reverse-proxy deployment under the existing server transport policy.
+
+Successful HTTP publication requires a prior RocksDB transaction commit for
+the tenant-scoped `__agent_skill_runs` record. The record contains the exact
+revalidated Skill instruction body and final response as `EncryptedBlob`
+payloads, plus revision, prompt/response hashes, identity, mode, and tool
+metadata and a unique execution ID. Records use create-only optimistic
+concurrency, so an existing execution ID cannot be overwritten. `http_governance_key_id` must name an available encryption key when
+HTTP execution is enabled; absent or invalid keys fail startup closed. A
+crash after the governance commit but before network delivery is intentionally
+recorded as `committed_pending_publication`; database commit is not an
+exactly-once delivery guarantee. File/SIEM audit logging remains secondary
+and must not be treated as the ACID source of truth.
+
+Independent embedding applications must:
 
 1. Point `SkillRegistryOptions::roots` at the deployed `agent_skills`
    directory beneath the runtime `config/` root, or at another trusted root.

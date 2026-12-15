@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-02-21"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -226,6 +226,116 @@ runtime guarantee, approved provider matrix, or release commitment.
 - Separate optional persistent workflow/approval state from transient KV-cache
   state and from committed database effects; no exactly-once external-effect
   guarantee follows from inference or checkpoint persistence.
+
+## Skill-accessible data toolbox
+
+### Scope
+
+Enable separately authorized ThemisDB data operations for skills in stages.
+The inventory and implementation packets are tracked as TOOLBOX-01 through
+TOOLBOX-06 in [ROADMAP.md](ROADMAP.md#skill-accessible-data-toolbox-proposed-owner-llm-and-server).
+This section is a proposed contract, not evidence that a tool is wired,
+authorized or production-ready. The existing skill registry supplies inert
+guidance; loading a package does not register or grant a data operation.
+The opt-in `themisdb-data-tool-guidelines` package supplies reusable guidance,
+but hosts must explicitly load it and it does not enforce these contracts.
+
+### Current source-backed inventory
+
+This is an admission inventory, not a catalog of granted tools. None of the
+operations below is currently wired into `SelectedSkillExecution`.
+
+| Family and implementation | Existing behavior and skill-host status |
+|---|---|
+| MCP `query` in [`mcp_server.cpp`](../server/mcp_server.cpp) | Accepts query text; read-only validation is conditional. Ordinary MCP dispatch is not a tenant-bound delegated provider, so arbitrary query execution is unavailable to skills. |
+| MCP entities and schema in [`mcp_server.cpp`](../server/mcp_server.cpp) | `get_entity` remains fail-closed and is not connected to the internal fenced [`TenantEntityOperationService::read`](../server/tenant_entity_operation_service.cpp). That read rejects oversized values before their result copy but has no deadline and does not fence later response publication. `put_entity` and `delete_entity` are approval-bound mutations. Schema and statistics handlers are not proven tenant-scoped for skills. |
+| Bounded delegated entity reads | [`registerTenantEntityReadSkillTool`](../server/tenant_entity_skill_tool_adapter.cpp) fixes authenticated identity and limits, admits no tenant argument, requires delegated exact resource grants plus budgets, and rechecks host policy before and after the read. Its shape-only companion emits field names and JSON type names without values or ciphertext. `createTenantEntitySelectedSkillExecution` composes both providers with a pinned-skill one-shot executor. The opt-in `POST /api/v1/llm/skills/execute` route registers these entity-scoped providers only. Successful runs commit a closed-schema, encrypted `__agent_skill_runs` governance record before response publication; MCP and other data families remain unavailable, synchronous storage is not cancellable, and client delivery is not exactly-once. |
+| Time-series skill admission | `TSStore` currently addresses series by global `(metric, entity)` keys and the HTTP ingress writes caller-supplied entities without a tenant namespace. A delegated wrapper would therefore cross tenant boundaries even with an authorized entity collection. Time-series tools remain fail-closed until writes and reads carry one injective tenant/metric/entity identity and migration, query, and revocation tests exist. |
+| Schema skill admission | `SchemaManager::discoverTableNames()` scans the whole database and derives table names from the first key delimiter; `getTable()` is a global cache API with no authenticated tenant input. This cannot prove collection isolation for multi-tenant keys. Schema tools remain fail-closed until a tenant-scoped metadata provider reads only an explicitly authorized physical namespace, exposes bounded field/type descriptors, and rejects global cache fallback. |
+| MCP graph, vector and retrieval in [`mcp_server.cpp`](../server/mcp_server.cpp) | Graph and search registrations exist, but registration alone does not establish tenant-scoped candidate generation or delegated grants. The ordinary [`McpToolBridge`](mcp_tool_bridge.cpp) uses `registerTool`, not delegated dispatch. |
+| Window comparison in [`timeseries_analysis_tool.h`](../../include/llm/timeseries_analysis_tool.h) | The ordinary handler binds collection and metric at registration but uses direct storage and ordinary dispatch. It is not a verified tenant-bound skill provider. |
+| Asset impact in [`asset_impact_analysis_tool.h`](../../include/llm/asset_impact_analysis_tool.h) | A delegated variant requires graph and time-series grants and charges shared budgets. Its graph and time-series sources still need a proven tenant/provider boundary before skill-host admission. |
+| Ingestion, index and administration | MCP also registers index changes and other administrative operations. Ingestion and effects are not exposed by the selected-skill adapter and need separate provider, authorization, approval and audit contracts. |
+
+### Design Constraints
+
+- The host, not skill text, model output, tool arguments or retrieved data,
+  authenticates the principal and tenant, admits the selected skill revision,
+  and derives permissions. The model may propose an operation, never approve
+  its own access or change the trusted execution context.
+- Intersect the active mode's allow/deny rules with an exact delegated
+  `tool.invoke` grant and independently checked action/resource grants.
+  Reject absent policy, stale selection, unsupported providers or ambiguous
+  scope before accessing the provider. A caller-supplied filter or a tool
+  labeled read-only is not an authorization boundary.
+- A future HTTP host must not rely on `HttpServer::requireAccess()` alone for
+  this explicit-policy guarantee: its non-maintenance `admin` path bypasses
+  policy evaluation. Enforce an explicit per-resource decision for every
+  principal, including admin, and recheck the authenticated credential state.
+- Keep current ordinary handlers and the MCP bridge on their existing
+  contracts; `McpToolBridge::bridgeTools` uses ordinary `registerTool`, not
+  delegated dispatch. Do not expose it wholesale as a skill toolbox.
+- Preserve the one-shot host and existing APIs by default. Multi-step
+  execution and each tool family are opt-in and independently qualified.
+  Mutation, index/administration and ingestion effects are separate gates,
+  not implied by read access or by the presence of a skill package.
+
+### Required Interfaces
+
+Use the existing `ToolRegistry`, `ModeSpec` and host-issued
+`SkillDelegationContext` where their contracts apply. For each admitted tool,
+document its input schema, exact action and resource scope, provider identity,
+output/provenance, failure and cancellation behavior, and whether it can
+return partial results. The handler must enforce resource-specific grants and
+charge shared call, candidate and content-byte budgets. The selected skill
+name and revision must stay bound to the authenticated host request, not
+be reconstructed from model-supplied JSON.
+
+### Implementation Notes
+
+1. Inventory source-backed MCP registrations, native tools and data providers,
+   including operations absent from the model-facing registry. Record
+   authorization and exposure separately; classify query tools by actual
+   executable semantics, not their names.
+2. Introduce delegated adapters per operation family only when the underlying
+   provider enforces the same tenant/resource scope before reading. Start
+   with one qualified read operation; no global query or vector fallback.
+3. Add a bounded, opt-in orchestration path only after the read path is
+   qualified. Specify configured limits rather than silently treating zero or
+   missing values as unlimited. Tool results and skill instructions are
+   untrusted data and cannot modify policy or subsequent grants.
+4. Define mutation approval, transaction outcome, retry/idempotency and audit
+   semantics per operation before exposing effects. Never hold a database
+   transaction open across inference or human approval.
+5. Operator and skill-author guidelines must identify available capabilities,
+   scope, limits, source attribution and failure handling without promising
+   tools that the running host has not admitted.
+
+### Test Strategy
+
+For each admitted family, test allowed and denied principals, tenants and
+resources, including proof that denial precedes provider access. Cover stale
+skill selection, mode denial, malformed inputs, untrusted prompt/tool output,
+budget exhaustion, deadline/cancellation and concurrent calls. Exercise the
+authenticated host path through the real adapter and provider; assert errors
+and partial outcomes are not rendered as success. Test disabled and legacy
+one-shot behavior unchanged. For effects, additionally test approval denial,
+replay, transaction failure and ambiguous outcomes.
+
+### Performance Targets
+
+Capture a reproducible baseline for each admitted provider and bounded
+multi-step workload, including call count, result bytes, concurrency, p95/p99
+and hardware/storage profile. Establish numerical release thresholds with the
+owners after baseline measurement; no unmeasured latency target is claimed.
+
+### Security / Reliability
+
+Fail closed on authorization, policy and provider failures; never infer rights
+from the skill package or reuse another tenant's context. Apply limits before
+expensive provider work where supported and report non-interruptible backend
+behavior honestly. Audit admitted operations without logging sensitive prompt,
+resource or result content by default.
 
 ## Portable Agent Skill Packages (MVP; Remaining Work Proposed)
 

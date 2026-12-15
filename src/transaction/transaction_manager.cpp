@@ -1812,6 +1812,63 @@ std::optional<std::string> TransactionManager::Transaction::readEntityJson(
     return entity.toJson();
 }
 
+Result<std::optional<std::string>>
+TransactionManager::Transaction::readEntityJsonChecked(
+    std::string_view table, std::string_view pk) {
+    return readEntityJsonChecked(table, pk, std::numeric_limits<std::size_t>::max());
+}
+
+Result<std::optional<std::string>>
+TransactionManager::Transaction::readEntityJsonChecked(
+    std::string_view table, std::string_view pk,
+    std::size_t max_entity_bytes) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
+        return Err<std::optional<std::string>>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "readEntityJsonChecked: transaction is inactive");
+    }
+    if (!validEntityKeyComponents(tenant_id_, table, pk)) {
+        return Err<std::optional<std::string>>(
+            errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "readEntityJsonChecked: invalid tenant, table, or primary key");
+    }
+
+    if (max_entity_bytes == 0) {
+        return Err<std::optional<std::string>>(
+            errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "readEntityJsonChecked: invalid entity byte limit");
+    }
+    const auto key = KeySchema::makeRelationalKey(makeNamespacedTable(table), pk);
+    auto value = max_entity_bytes == std::numeric_limits<std::size_t>::max()
+        ? mvcc_txn_->getChecked(key)
+        : mvcc_txn_->getChecked(key, max_entity_bytes);
+    if (!value) {
+        return ::tl::unexpected(value.error());
+    }
+    if (!*value) {
+        return std::optional<std::string>{};
+    }
+    try {
+        const auto entity = BaseEntity::deserialize(pk, **value);
+        auto json = entity.toJson();
+        if (json.size() > max_entity_bytes) {
+            return Err<std::optional<std::string>>(
+                errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+                "readEntityJsonChecked: entity JSON exceeds byte limit");
+        }
+        return std::optional<std::string>{std::move(json)};
+    } catch (const nlohmann::json::exception&) {
+        return Err<std::optional<std::string>>(
+            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+            "readEntityJsonChecked: malformed entity content");
+    } catch (const std::runtime_error&) {
+        return Err<std::optional<std::string>>(
+            errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+            "readEntityJsonChecked: malformed entity content");
+    }
+}
+
 /**
  * @brief Rejects graph writes without a graph-manager-owned transaction.
  * @param[in] edgeEntity Edge that cannot be staged in this transaction.

@@ -560,6 +560,20 @@ public:
         [[nodiscard]] Result<std::optional<std::vector<uint8_t>>> getChecked(
             std::string_view key);
 
+        /**
+         * @brief Read a transaction value with a hard materialization bound.
+         * @param key Non-empty lookup key.
+         * @param max_value_bytes Maximum bytes copied into the result; zero is invalid.
+         * @return The value, an empty optional if absent, a resource-exhausted
+         *         error if the stored or pending value is larger, or a storage
+         *         error if the transaction is inactive or RocksDB cannot read.
+         * @note RocksDB may access the backing value to determine its size, but
+         *       this method does not copy an oversized value into an allocation
+         *       owned by the result.
+         */
+        [[nodiscard]] Result<std::optional<std::vector<uint8_t>>> getChecked(
+            std::string_view key, std::size_t max_value_bytes);
+
         /// @brief Acquire an exclusive write lock on a key.
         /// @param key Lookup key.
         /// @return true if the lock was acquired.

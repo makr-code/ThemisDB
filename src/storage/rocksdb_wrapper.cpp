@@ -2299,6 +2299,40 @@ RocksDBWrapper::TransactionWrapper::getChecked(std::string_view key) {
     return Value{std::vector<uint8_t>(value.begin(), value.end())};
 }
 
+Result<std::optional<std::vector<uint8_t>>>
+RocksDBWrapper::TransactionWrapper::getChecked(
+    std::string_view key, std::size_t max_value_bytes) {
+    using Value = std::optional<std::vector<uint8_t>>;
+    if (!txn_ || state_ != State::Active) {
+        return Err<Value>(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                          "TransactionWrapper::getChecked: transaction not active");
+    }
+    if (key.empty() || max_value_bytes == 0) {
+        return Err<Value>(errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+                          "TransactionWrapper::getChecked: invalid key or byte limit");
+    }
+
+    rocksdb::ReadOptions read_options;
+    if (isolation_ == TransactionIsolationLevel::Snapshot) {
+        read_options.snapshot = txn_->GetSnapshot();
+    }
+    rocksdb::PinnableSlice value;
+    const auto status =
+        txn_->Get(read_options, rocksdb::Slice(key.data(), key.size()), &value);
+    if (status.IsNotFound()) {
+        return Value{};
+    }
+    if (!status.ok()) {
+        return Err<Value>(errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                          "TransactionWrapper::getChecked: " + status.ToString());
+    }
+    if (value.size() > max_value_bytes) {
+        return Err<Value>(errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+                          "TransactionWrapper::getChecked: value exceeds byte limit");
+    }
+    return Value{std::vector<uint8_t>(value.data(), value.data() + value.size())};
+}
+
 /**
  * @brief Get For Update.
  * @param[in] key Input parameter.

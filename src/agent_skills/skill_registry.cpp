@@ -978,6 +978,7 @@ std::shared_ptr<const SkillRegistry::Snapshot> SkillRegistry::snapshot() const {
     return SkillDocument{
         std::move(*descriptor),
         contents->substr(parsed->body_offset),
+        std::move(*contents),
     };
 }
 

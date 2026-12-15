@@ -1973,17 +1973,23 @@ TEST(AuditRegressionTest, ToolRegistry_ConcurrentRegisterAndRead_NoDataRace) {
 
     // Writer thread registers tools while reader threads query
     std::atomic<bool> stop{false};
+    std::atomic<bool> ready{false};
 
-    std::thread writer([&reg, &stop]() {
+    std::thread writer([&reg, &stop, &ready]() {
         int n = 0;
         while (!stop) {
             ToolSpec s;
             s.name = "tool_" + std::to_string(n++ % 5);
             reg.registerTool(s, [](const json&, const ModeSpec&) { return json{{"ok",1}}; });
+            if (n == 5) {
+                ready.store(true);
+                ready.notify_one();
+            }
         }
     });
 
-    std::thread reader([&reg, &stop]() {
+    std::thread reader([&reg, &stop, &ready]() {
+        ready.wait(false);
         for (int i = 0; i < 100; ++i) {
             (void)reg.listTools();
             (void)reg.getSpec("tool_0");

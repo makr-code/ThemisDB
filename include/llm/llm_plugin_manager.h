@@ -73,6 +73,15 @@ public:
      * @return Pointer to the result.
      */
     ILLMPlugin* getDefaultPlugin() const;
+
+    /**
+     * @brief Acquire a lifetime-pinned handle to the current default plugin.
+     * @return Shared owner or null when no default plugin is registered.
+     * @note This prevents unregister/destruction of the plugin object while the
+     *       handle lives. It does not by itself reserve model weights; inference
+     *       and model unloading remain serialized by the concrete plugin.
+     */
+    [[nodiscard]] std::shared_ptr<ILLMPlugin> acquireDefaultPlugin() const;
     
     /**
      * @brief Set Default Plugin.
