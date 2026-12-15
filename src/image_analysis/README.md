@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-15
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -107,10 +107,14 @@ ctest --preset windows-release -R 'image_analysis' --output-on-failure
 python scripts/check_module_direct_doxygen.py --module image_analysis
 ```
 
-On 2026-12-01, CTest found no registered matching tests in this checkout because
+On 2026-12-15, CTest found no registered matching tests in this checkout because
 the preset has no configured test project. The Doxygen gate could not run
 because `build/module-doxygen` contains no `image_analysis` XML artifact.
 These are environment/evidence limitations, not passing validation results.
+The documentation metadata tests pass. The stale generated
+`DOXYGEN.md` remains archived as
+[`IMAGE_ANALYSIS_DOXYGEN_2026-09-20.md`](../../docs/ARCHIVED/image-analysis/IMAGE_ANALYSIS_DOXYGEN_2026-09-20.md);
+it must not be cited as current symbol or runtime evidence.
 
 ## Sourcecode Verification (Module: image_analysis/readme)
 

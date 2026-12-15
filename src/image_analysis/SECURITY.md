@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-01
+**Last Updated:** 2026-12-15
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
@@ -12,7 +12,7 @@
 
 Exact model backend not verifiable from final document text alone.
 
-<!-- Status: source review: 2026-12-01; security tests not run -->
+<!-- Status: source review: 2026-12-15; security tests not run -->
 <!-- Links: README.md · ARCHITECTURE.md · ROADMAP.md -->
 
 Report vulnerabilities via the project-level `SECURITY.md` in the repository root.
@@ -36,6 +36,9 @@ This module accepts image bytes and configurable model/label paths. The source r
 
 - Tesseract and ONNX Runtime use compile-time feature guards; absent-runtime inference returns an error result.
 - When OpenCV is compiled in, both plugins attempt to decode the provided image bytes and reject decode failures.
+- Required-runtime, decoder, model, label, configuration, encoded-input and
+  tensor-shape failures leave readiness false or return `success=false`;
+  explicit CUDA initialization fails rather than silently claiming CUDA.
 - YOLO catches ONNX Runtime exceptions during model creation/inference and returns an error result for those paths.
 - These controls do not establish that all malformed inputs, exceptions, model files, or resource-exhaustion cases are safely handled.
 
