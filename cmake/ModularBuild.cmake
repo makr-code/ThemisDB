@@ -1627,6 +1627,7 @@ if(NOT THEMIS_ENABLE_LLM)
     list(REMOVE_ITEM THEMIS_LLM_SOURCES
         ../src/llm/model_loader.cpp
         ../src/llm/model_downloader.cpp
+        ../src/llm/embedded_llm.cpp
         ../src/llm/llama_wrapper.cpp
         ../src/llama_cpp/llama_cpp_plugin.cpp
         ../src/llm/llm_plugin_manager.cpp
@@ -1676,12 +1677,10 @@ if(THEMIS_ENABLE_VULKAN)
 endif()
 
 # Optional split for very large LLM builds (notably MSVC toolchains).
-# In modular build, use stub implementation instead of full llama.cpp integration
-# to avoid circular dependencies with sharding module.
-# Remove real implementations BEFORE splitting so they don't end up in core/ext
+# Keep the real EmbeddedLLM implementation in the core module. Circular
+# consumers link against the API registry module, not a duplicate implementation.
 if(THEMIS_BUILD_MODULAR AND THEMIS_MODULE_LLM)
     list(REMOVE_ITEM THEMIS_LLM_SOURCES
-        ../src/llm/embedded_llm.cpp
         ../src/llm/docs_assistant.cpp
         ../src/llm/applications/themis_help_lora.cpp
     )
@@ -1703,13 +1702,11 @@ else()
     set(THEMIS_LLM_EXT_SOURCES)
 endif()
 
-# Create a small LLM API module that contains stub implementations
-# These work without llama.cpp integration and prevent circular module dependencies
-# The stub provides deterministic fallbacks for EmbeddedLLM, EmbeddedLLMManager, etc.
+# The small LLM API module owns registries and lightweight adapters.
+# Concrete EmbeddedLLM behavior remains in the real core implementation.
 set(THEMIS_LLM_API_SOURCES
     ../src/llm/prompt_policy.cpp
     ../src/llm/llm_factory_stub.cpp
-    ../src/llm/embedded_llm_stub.cpp
     ../src/llm/api/docs_assistant_adapter.cpp
     ../src/llm/api/themis_help_lora_adapter.cpp
 )
