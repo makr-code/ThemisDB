@@ -389,6 +389,7 @@ endif()
 list(REMOVE_ITEM ALL_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_rag_prompt_builder.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/test_rag_prompt_injection.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_meta_prompt_llm_provider.cpp"
 )
 
 # Additional GoogleTest sources that intentionally use a non-test_*.cpp naming scheme.
