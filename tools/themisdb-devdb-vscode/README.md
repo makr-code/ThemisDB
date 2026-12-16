@@ -1,4 +1,4 @@
----
+<!--
 Author: "ThemisDB Team"
 Created: "2026-11-27"
 Last Updated: "2026-12-16"
@@ -8,27 +8,33 @@ AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "unknown"
----
 
-> Exact model backend not verifiable from final document text alone.
+Exact model backend not verifiable from final document text alone.
+-->
 
-# ThemisDB DevDB Traceability (Preview)
+# ThemisDB DevDB for Copilot (Preview)
 
-Explore stored issue and pull request relationships from a local ThemisDB
-developer database in VS Code. Use the read-only commands directly, or
-explicitly enable the MCP tools for a compatible Copilot session.
+Turn one GitHub repository's issue and pull-request history into a local,
+queryable ThemisDB developer database and expose bounded, **read-only**
+traceability tools to GitHub Copilot.
 
-**Preview requirements:** VS Code 1.148 or later. Guided setup can install and
-start a separate portable ThemisDB backend, initialize its traceability schema,
-and import the full privacy-minimized issue/PR metadata history for one approved
-GitHub repository. The default
-`127.0.0.1:28091` points to a local pilot, not a server bundled with the extension.
+**Guided setup installs or connects a separate loopback ThemisDB instance,
+initializes indexes, imports a complete privacy-minimized GitHub metadata
+snapshot, and proves readiness before MCP can be enabled.** It requires VS Code
+1.148 or later. The default `127.0.0.1:28091` is an existing local pilot;
+the extension never assumes a server is bundled or already installed.
 
-Trace results cover stored snapshots and explicit parsed references only.
-They are not an exhaustive audit, and their freshness against GitHub is not
-checked. MCP is opt-in and unauthenticated; tool results may be shared with
-the selected Copilot model. Do not query sensitive records without considering
-the model's data handling.
+Stored metadata includes issue/PR numbers, titles, state, labels, links,
+timestamps, base/merge metadata, and explicitly parsed closing references.
+The import does **not** store issue or PR bodies, comments, authors, changed-file
+patches, commit messages, chat transcripts, or embeddings. Optional operator
+tools can add bounded changed-file and commit-SHA snapshots.
+
+Copilot access is a separate, explicit opt-in. Results always describe stored
+snapshots rather than live GitHub state, and are not an exhaustive audit.
+MCP is unauthenticated on the numeric loopback endpoint, so its results may be
+sent to the selected Copilot model; review the privacy and security boundaries
+before enabling it.
 
 The Marketplace icon was generated with AI for this preview; exact model
 backend is not verifiable from final document text alone.
