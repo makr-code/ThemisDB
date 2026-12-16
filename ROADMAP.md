@@ -86,8 +86,8 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   deletion tombstones and resumable batch checkpoints; `repo_files` is not
   exposed by the published read-only MCP.
   The independent DevDB workflow now builds, tests, packages and publishes the
-  exact SHA-256 VSIX as an automatic `develop` Marketplace stable release through
-  OIDC; a build/test/package failure blocks publication without depending on
+  exact SHA-256 VSIX as a nightly 03:00 UTC Marketplace stable release through
+  OIDC; ordinary pushes do not publish, and a build/test/package failure blocks publication without depending on
   ThemisDB CMake, Docker, or edition release lanes.
   Marketplace identity `makr-code.themisdb-devdb-vscode-preview` was verified
   at published version `0.1.0`; only Trusted Publishing/OIDC policy setup and

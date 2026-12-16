@@ -674,7 +674,8 @@ Repository CI uses a separate VSIX-only pipeline,
 `.github/workflows/release-devdb-vscode.yml`. A successful `develop` build
 that touches the extension runs `npm ci`, `npm run build`, all focused tests,
 packages the VSIX, verifies its identity/digest and automatically publishes
-the exact artifact as a stable Marketplace release through OIDC. Each runner
+the exact artifact as a stable Marketplace release through OIDC. Automatic
+publication runs nightly at 03:00 UTC; ordinary pushes do not publish. Each runner
 derives a unique version from the checked-in extension version plus the
 GitHub run number and attempt; that CI-only change is not committed. A build,
 test, artifact or Marketplace authentication failure stops the release. This

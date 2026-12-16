@@ -1,21 +1,15 @@
 name: "Release: DevDB VS Code extension"
 
 on:
-  push:
-    branches:
-      - develop
-    paths:
-      - "tools/themisdb-devdb-vscode/**"
-      - ".github/workflows/release-devdb-vscode.yml"
-      - ".github/scripts/devdb_vscode_release.py"
-      - "tests/test_devdb_vscode_release.py"
+  schedule:
+    - cron: "0 3 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: devdb-vscode-marketplace-${{ github.ref }}
+  group: devdb-vscode-marketplace-nightly
   cancel-in-progress: false
 
 jobs:
@@ -110,7 +104,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/vsce" --ignore-scripts --no-save @vscode/vsce@4.1.1
           printf '%s  %s\n' "$EXPECTED_SHA" "$RUNNER_TEMP/devdb-artifact/devdb.vsix" | sha256sum --check
           "$RUNNER_TEMP/vsce/node_modules/.bin/vsce" publish --oidc --packagePath "$RUNNER_TEMP/devdb-artifact/devdb.vsix"
-          echo "Published DevDB stable release $VERSION"
+          echo "Published DevDB nightly stable release $VERSION"
       - name: Write publication summary
         if: always()
         env:

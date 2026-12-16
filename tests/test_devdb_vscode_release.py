@@ -16,7 +16,7 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
 REQUEST = {
-    "EVENT_NAME": "push",
+    "EVENT_NAME": "schedule",
     "REPOSITORY": "makr-code/ThemisDB",
     "REF": "refs/heads/develop",
     "RUN_NUMBER": "17",
@@ -35,7 +35,7 @@ class DevdbReleaseTests(unittest.TestCase):
         release.validate_request(REQUEST)
         for change in (
             {"EVENT_NAME": "pull_request"},
-            {"EVENT_NAME": "schedule"},
+            {"EVENT_NAME": "push"},
             {"REPOSITORY": "fork/ThemisDB"},
             {"REF": "refs/heads/feature"},
             {"REF": "refs/tags/devdb-v1.2.3"},
@@ -115,9 +115,8 @@ class DevdbReleaseTests(unittest.TestCase):
     def test_workflow_builds_independently_then_publishes_stable_release(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-devdb-vscode.yml").read_text())
         triggers = workflow.get(True, workflow.get("on"))
-        self.assertEqual(set(triggers), {"push", "workflow_dispatch"})
-        self.assertEqual(triggers["push"]["branches"], ["develop"])
-        self.assertIn("tools/themisdb-devdb-vscode/**", triggers["push"]["paths"])
+        self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
+        self.assertEqual(triggers["schedule"], [{"cron": "0 3 * * *"}])
         build, publish = (workflow["jobs"][name] for name in ("build", "publish"))
         self.assertEqual(publish["needs"], ["build"])
         self.assertNotIn("id-token", build["permissions"])
