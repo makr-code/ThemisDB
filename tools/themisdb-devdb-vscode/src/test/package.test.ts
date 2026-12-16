@@ -113,6 +113,7 @@ test("Marketplace icon is a square PNG included in the manifest", () => {
   assert.ok(!manifest.keywords.includes("preview"));
   const icon = readFileSync(resolve(root, manifest.icon));
   assert.deepEqual(icon.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  assert.equal(icon[25], 6, "marketplace icon must use PNG RGBA color type");
   assert.equal(icon.readUInt32BE(16), 256);
   assert.equal(icon.readUInt32BE(20), 256);
 });
