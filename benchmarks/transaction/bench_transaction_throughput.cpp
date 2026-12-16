@@ -1760,7 +1760,7 @@ public:
                 std::make_unique<themis::sharding::TwoPhaseCommitParticipant>(
                     shard_id, participant_cfg,
                     [](const std::string&, const nlohmann::json&) { return true; },
-                    [](const std::string&, const nlohmann::json&, int64_t) { return true; },
+                    [](const std::string&, const std::string&, const nlohmann::json&, int64_t) { return true; },
                     [](const std::string&) {})
             );
         }
