@@ -232,6 +232,22 @@ endforeach()
                     )
 
     def test_retired_adapter_sync_source_is_absent_and_checker_is_registered(self):
+        implementation = "../src/llm/lora_framework/adapter_sync_manager.cpp"
+        modular_lines = {
+            line.strip()
+            for line in (ROOT / "cmake" / "ModularBuild.cmake")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        }
+        monolithic_lines = {
+            line.strip()
+            for line in (ROOT / "cmake" / "CMakeLists.txt")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        }
+        self.assertIn(implementation, modular_lines)
+        self.assertIn(implementation, monolithic_lines)
+
         test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
         selection = test_cmake[
             test_cmake.index("file(GLOB_RECURSE ALL_TEST_SOURCES"):
