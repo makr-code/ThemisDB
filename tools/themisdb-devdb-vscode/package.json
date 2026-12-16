@@ -7,7 +7,7 @@
     "color": "#071C2C",
     "theme": "dark"
   },
-  "version": "0.1.22",
+  "version": "0.1.23",
   "publisher": "makr-code",
   "license": "LicenseRef-ThemisDB-Government-Clause",
   "repository": {
@@ -37,6 +37,7 @@
     "onCommand:themisdbDevdb.setup",
     "onCommand:themisdbDevdb.syncGithub",
     "onCommand:themisdbDevdb.syncRepository",
+    "onCommand:themisdbDevdb.importReviewedChat",
     "onCommand:themisdbDevdb.stopBackend",
     "onCommand:themisdbDevdb.pullOllamaModel",
     "onCommand:themisdbDevdb.downloadModel",
@@ -144,6 +145,11 @@
       {
         "command": "themisdbDevdb.syncRepository",
         "title": "Snapshot Selected Repository Files",
+        "category": "ThemisDB DevDB"
+      },
+      {
+        "command": "themisdbDevdb.importReviewedChat",
+        "title": "Import Reviewed Chat Summary",
         "category": "ThemisDB DevDB"
       },
       {

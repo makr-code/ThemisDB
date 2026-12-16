@@ -122,7 +122,7 @@ their documented scopes.
   This limitation applies to the two standalone model commands above; the
   guided native setup separately configures its pinned optional model.
 
-## Guided local setup (release 0.1.22)
+## Guided local setup (release 0.1.23)
 
 **Known release blocker (verified 2026-11-30):** the published Windows
 `v2.4.0-alpha` package includes Windows OS DLLs. A real network-disabled
@@ -262,6 +262,20 @@ rejected.
 Repository contents stay in the local DevDB and are **not** exposed by the
 published read-only Copilot MCP allowlist. This is a snapshot ingest workflow,
 not live file watching and not proof of Git provenance or GitHub freshness.
+
+## Explicit reviewed chat summary ingest
+
+Run **Import Reviewed Chat Summary** only for one explicitly selected VS Code
+`Chat: Export Chat...` JSON export. The command inspects request/response text
+locally to suggest at most 32 explicit same-repository GitHub issue/PR URLs, but
+does not return or persist the transcript. The operator must enter a stable
+reviewed ID, a redacted summary, timestamp and explicit references.
+
+A separate confirmation attests that no raw transcript, secret or personal data
+is included. ThemisDB receives only the stable `chats:<sha256(id)>` key plus
+`summary`, `created_at` and `refs`; replay is idempotent. The published
+read-only MCP does not expose chats. The extension does not discover VS Code
+sessions, automatically upload conversations or connect to cloud chat history.
 
 See the [operator bootstrap runbook](BOOTSTRAP_RUNBOOK.md) for prerequisites,
 readiness diagnostics, retry, rollback, backup/restore and uninstall.

@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   secret/binary/build exclusions and resumable batch checkpoints. The public
   read-only MCP allowlist remains unchanged.
 
+### Added - Reviewed chat summary ingest
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The VSIX can inspect one explicitly selected VS Code chat export locally,
+  suggest same-repository issue/PR references, and write only a human-reviewed
+  redacted summary after a separate attestation. Raw transcripts and cloud
+  session discovery remain excluded.
+
 ### Documentation - Core-to-client readiness reconciliation
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

@@ -18,6 +18,10 @@ import { registerSetup } from "./setupWizard";
 import { syncDevDb, type SyncTarget } from "./devdbSync";
 import { syncRepositorySnapshot, type RepositorySyncTarget } from "./devdbRepositorySync";
 import {
+  importReviewedChat, inspectChatExport, splitReviewedRefs,
+  validateReviewedChat, type ChatIngestTarget
+} from "./devdbChatIngest";
+import {
   evidenceFromCompatibility, invalidateSetupState, persistSetupState,
   readSetupState, sanitizeSetupState, setupBootstrapEvidenceMatches, setupHealthyEvidenceMatches,
   transitionSetupState, withdrawMcpState
@@ -157,6 +161,121 @@ export function activate(context: vscode.ExtensionContext): void {
         output.show(true);
         void vscode.window.showErrorMessage(
           `ThemisDB repository sync failed: ${errorMessage(error)}`
+        );
+      }
+    }
+  ));
+  context.subscriptions.push(vscode.commands.registerCommand(
+    "themisdbDevdb.importReviewedChat",
+    async () => {
+      try {
+        const origin = mcpOrigin(configuredOrigin());
+        const state = readSetupState(context.globalState);
+        if ((state.phase !== "READY" && state.phase !== "MCP_ENABLED") ||
+            state.evidence.origin !== origin ||
+            state.evidence.bootstrap === null) {
+          throw new DevDbError(
+            "Reviewed chat import requires completed DevDB setup for the configured origin."
+          );
+        }
+        const selected = await vscode.window.showOpenDialog({
+          title: "Select one VS Code chat export to inspect",
+          canSelectFiles: true,
+          canSelectFolders: false,
+          canSelectMany: false,
+          filters: { "VS Code chat export": ["json"] }
+        });
+        if (!selected?.length || selected[0].scheme !== "file") return;
+        const repository = state.evidence.bootstrap.repository;
+        const inspection = await inspectChatExport(localSelectedPath(selected[0]), repository);
+        const reviewedId = await vscode.window.showInputBox({
+          title: "Reviewed chat ID",
+          prompt: "Stable, non-sensitive identifier. Reusing it replaces the prior reviewed summary.",
+          validateInput(value) {
+            try {
+              validateReviewedChat({
+                reviewed_id: value,
+                summary: "validation placeholder",
+                created_at: "2026-01-01T00:00:00Z",
+                refs: []
+              });
+              return undefined;
+            } catch { return "Use 1-128 letters, digits, dot, underscore or hyphen."; }
+          }
+        });
+        if (reviewedId === undefined) return;
+        const summary = await vscode.window.showInputBox({
+          title: "Reviewed and redacted chat summary",
+          prompt: "Maximum 8192 UTF-8 bytes. Do not paste a transcript, secrets, credentials or personal data.",
+          validateInput(value) {
+            try {
+              validateReviewedChat({
+                reviewed_id: reviewedId,
+                summary: value,
+                created_at: "2026-01-01T00:00:00Z",
+                refs: []
+              });
+              return undefined;
+            } catch { return "Enter a non-empty redacted summary within 8192 UTF-8 bytes."; }
+          }
+        });
+        if (summary === undefined) return;
+        const createdAt = await vscode.window.showInputBox({
+          title: "Reviewed chat timestamp",
+          value: new Date().toISOString(),
+          prompt: "ISO-8601 timestamp with timezone for the summarized session.",
+          validateInput(value) {
+            try {
+              validateReviewedChat({
+                reviewed_id: reviewedId, summary, created_at: value, refs: []
+              });
+              return undefined;
+            } catch { return "Enter an ISO-8601 timestamp with timezone."; }
+          }
+        });
+        if (createdAt === undefined) return;
+        const refsText = await vscode.window.showInputBox({
+          title: "Explicit chat references",
+          value: inspection.suggested_refs.join(", "),
+          prompt: `${inspection.request_count} requests inspected; explicit same-repository URL suggestions only. Confirm comma-separated issue:, pr:, commit: or file: refs.${inspection.suggestions_truncated ? " Suggestions truncated at 32." : ""}`,
+          validateInput(value) {
+            try {
+              validateReviewedChat({
+                reviewed_id: reviewedId,
+                summary,
+                created_at: createdAt,
+                refs: splitReviewedRefs(value)
+              });
+              return undefined;
+            } catch { return "Use at most 32 unique valid issue:, pr:, commit: or file: references."; }
+          }
+        });
+        if (refsText === undefined) return;
+        const reviewed = validateReviewedChat({
+          reviewed_id: reviewedId,
+          summary,
+          created_at: createdAt,
+          refs: splitReviewedRefs(refsText)
+        });
+        const confirmation = await vscode.window.showWarningMessage(
+          `Import reviewed chat summary ${reviewed.reviewed_id}?`,
+          {
+            modal: true,
+            detail: "Attest that the summary is redacted, contains no raw transcript, secrets or personal data, and that every supplied reference was reviewed. Only the summary, timestamp and references are sent to the configured loopback DevDB."
+          },
+          "I reviewed and attest"
+        );
+        if (confirmation !== "I reviewed and attest") return;
+        const client = new DevDbClient(origin, undefined, 30_000);
+        const id = await importReviewedChat(client as ChatIngestTarget, reviewed);
+        void vscode.window.showInformationMessage(
+          `Reviewed chat summary imported as ${id}; no transcript was stored.`
+        );
+      } catch (error) {
+        output.appendLine(`Reviewed chat import: ${errorMessage(error)}`);
+        output.show(true);
+        void vscode.window.showErrorMessage(
+          `ThemisDB reviewed chat import failed: ${errorMessage(error)}`
         );
       }
     }
