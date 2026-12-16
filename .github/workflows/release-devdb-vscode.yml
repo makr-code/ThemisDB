@@ -64,7 +64,7 @@ jobs:
         id: package
         working-directory: tools/themisdb-devdb-vscode
         run: |
-          npx --no-install vsce package --no-dependencies --out "$RUNNER_TEMP/devdb.vsix"
+          npx --no-install vsce package --no-dependencies --pre-release --out "$RUNNER_TEMP/devdb.vsix"
           python3 "$GITHUB_WORKSPACE/.github/scripts/devdb_vscode_release.py" artifact "$RUNNER_TEMP/devdb.vsix"
           echo "sha256=$(sha256sum "$RUNNER_TEMP/devdb.vsix" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v5
