@@ -32,4 +32,7 @@ if(WIN32 AND NOT TARGET package-msi)
             VERBATIM
         )
     endif()
+    if(TARGET docs_database)
+        add_dependencies(package-msi docs_database)
+    endif()
 endif()

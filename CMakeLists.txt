@@ -831,7 +831,6 @@ if(_themis_docs_db_mode STREQUAL "BUILD")
                 DIRECTORY ${DOCS_DB_OUTPUT}
                 DESTINATION data
                 COMPONENT documentation
-                OPTIONAL
             )
             
             message(STATUS "Documentation database generation enabled")
