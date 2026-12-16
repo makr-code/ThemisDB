@@ -78,7 +78,7 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   four commit-limit PRs remain incomplete. A live MCP PR trace verified matching
   stored file/commit snapshots.
   The independent DevDB workflow now builds, tests, packages and publishes the
-  exact SHA-256 VSIX as an automatic `develop` Marketplace pre-release through
+  exact SHA-256 VSIX as an automatic `develop` Marketplace stable release through
   OIDC; a build/test/package failure blocks publication without depending on
   ThemisDB CMake, Docker, or edition release lanes.
   Marketplace identity `makr-code.themisdb-devdb-vscode-preview` was verified

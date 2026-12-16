@@ -2,7 +2,7 @@
 Author: "ThemisDB Team"
 Created: "2026-11-27"
 Last Updated: "2026-12-16"
-Status: "preview"
+Status: "stable"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -12,7 +12,7 @@ Human_Author: "unknown"
 Exact model backend not verifiable from final document text alone.
 -->
 
-# ThemisDB DevDB + Copilot MCP for VS Code (Preview)
+# ThemisDB DevDB + Copilot MCP for VS Code
 
 This VS Code extension connects the local development stack end to end:
 **VS Code installs and operates the extension, ThemisDB stores the developer
@@ -64,13 +64,13 @@ MCP is unauthenticated on the numeric loopback endpoint, so its results may be
 sent to the selected Copilot model; review the privacy and security boundaries
 before enabling it.
 
-The Marketplace icon was generated with AI for this preview; exact model
+The Marketplace icon was generated with AI for this release; exact model
 backend is not verifiable from final document text alone.
 
 DevDB health and traceability operations are **read-only**. Separately
 confirmed setup can download/install/start native code and create a database;
 model commands write to a selected directory or the Ollama store.
-This preview is not
+This release is not
 production-ready, a production-readiness assessment, a complete E2E plan, or a
 source of truth. The local DevDB and GitHub remain authoritative only within
 their documented scopes.
@@ -122,7 +122,7 @@ their documented scopes.
   This limitation applies to the two standalone model commands above; the
   guided native setup separately configures its pinned optional model.
 
-## Guided local setup (preview 0.1.20)
+## Guided local setup (release 0.1.20)
 
 **Known release blocker (verified 2026-11-30):** the published Windows
 `v2.4.0-alpha` package includes Windows OS DLLs. A real network-disabled
@@ -134,7 +134,7 @@ or a corrected official package. Do not remove DLLs, disable application
 control, or interpret a matching download checksum as runtime compatibility.
 
 Open the extension's **Get started** walkthrough or run
-**ThemisDB DevDB Preview: Set Up Local Backend and Model** from the Command
+**ThemisDB DevDB: Set Up Local Backend and Model** from the Command
 Palette. It is also available from **Open Security and Capabilities**.
 
 1. Prefer **Connect an existing local backend** if one is already running.
@@ -318,7 +318,7 @@ The packaged-host and live-pilot evidence below predates this setup feature.
 ## Additional traceability and Copilot capabilities
 
 - **Open Security and Capabilities** opens a VS Code webview with the current
-  preview's safety limits and buttons for existing commands. Opening the panel
+  release's safety limits and buttons for existing commands. Opening the panel
   sends no requests; each button invokes the existing command and its approval
   prompts. This webview is not a Copilot SDK canvas or an agent-facing tool.
 - The VSIX contributes the `themisdb-traceability`,
@@ -490,7 +490,7 @@ The packaged-host and live-pilot evidence below predates this setup feature.
   blocks; SDKs may concatenate them, so parse the JSON block rather than the
   entire normalized text as JSON.
 
-This preview does **not** create or traverse graph edges, unlock graph writes,
+This release does **not** create or traverse graph edges, unlock graph writes,
 read or write vectors, run arbitrary AQL, import data, start/stop Docker, or contact
 GitHub. The direct commands issue only documented GET requests; the DevDB MCP uses
 exact-entity GETs, the fixed read-only AQL scan, and the fixed indexed fulltext title search POSTs.
@@ -620,13 +620,13 @@ permission callback. This is not a VS Code Chat UI or consent test.
 An actual Copilot conversation is not yet verified. Isolate
 both the VS Code profile and `COPILOT_HOME` when running host tests: a separate
 VS Code profile alone does not isolate Copilot's own configuration.
-The package is a preview and is not installed or published by this command.
+The package is not installed or published by this command.
 
 Repository CI uses a separate VSIX-only pipeline,
 `.github/workflows/release-devdb-vscode.yml`. A successful `develop` build
 that touches the extension runs `npm ci`, `npm run build`, all focused tests,
 packages the VSIX, verifies its identity/digest and automatically publishes
-the exact artifact as a Marketplace pre-release through OIDC. Each runner
+the exact artifact as a stable Marketplace release through OIDC. Each runner
 derives a unique version from the checked-in extension version plus the
 GitHub run number and attempt; that CI-only change is not committed. A build,
 test, artifact or Marketplace authentication failure stops the release. This
@@ -647,17 +647,17 @@ LicenseRef, not a standardized SPDX-listed license.
 | --- | --- |
 | `themisdbDevdb.baseUrl` | Application/user-level loopback REST URL; workspace and folder overrides are ignored, including in untrusted workspaces. Defaults to `http://127.0.0.1:28091` (the traceability pilot). |
 | `themisdbDevdb.requestTimeoutMs` | Per-request timeout, default 15 seconds, range 1–60 seconds. |
-| `ThemisDB DevDB Preview: Download a Hugging Face GGUF File` | Confirm a public source, local destination, trusted SHA-256 and size limit before downloading; does not load ThemisDB. |
-| `ThemisDB DevDB Preview: Pull a Model into the Local Ollama Store` | Confirm model and loopback endpoint before invoking Ollama; no GGUF export or ThemisDB load. |
-| `ThemisDB DevDB Preview: Enable Unauthenticated Read-Only MCP` | Explicitly approve the current numeric loopback origin and offer the MCP server to compatible connected Copilot sessions. |
-| `ThemisDB DevDB Preview: Disable Read-Only MCP` | Withdraw this window's server definition; check running and forwarded servers in the host's MCP controls. Withdrawal is not termination or revocation. |
-| `ThemisDB DevDB Preview: Enable CodeQL Snapshot Read-Only MCP` | Select one SARIF file and trusted Python executable, then explicitly approve the read-only server. |
-| `ThemisDB DevDB Preview: Disable CodeQL Snapshot Read-Only MCP` | Withdraw this window's CodeQL server definition; check running and forwarded servers in the host's MCP controls. Withdrawal is not termination or revocation. |
-| `ThemisDB DevDB Preview: Check Local DevDB Health` | Explicit GET health and version check. |
-| `ThemisDB DevDB Preview: Trace a PR (Read Only)` | Prompt for PR number, offset, and page size; issue GETs only. |
-| `ThemisDB DevDB Preview: Scan PRs for an Issue (Partial Snapshot)` | Confirm one credential-free page scan, then show its partiality caveat directly in VS Code and the output channel. |
-| `ThemisDB DevDB Preview: Store DevDB Bearer Token` | Store an optional token for the current origin and profile namespace in VS Code SecretStorage. |
-| `ThemisDB DevDB Preview: Clear Stored DevDB Bearer Token` | Remove the token for the current origin and the unused legacy unscoped token. |
+| `ThemisDB DevDB: Download a Hugging Face GGUF File` | Confirm a public source, local destination, trusted SHA-256 and size limit before downloading; does not load ThemisDB. |
+| `ThemisDB DevDB: Pull a Model into the Local Ollama Store` | Confirm model and loopback endpoint before invoking Ollama; no GGUF export or ThemisDB load. |
+| `ThemisDB DevDB: Enable Unauthenticated Read-Only MCP` | Explicitly approve the current numeric loopback origin and offer the MCP server to compatible connected Copilot sessions. |
+| `ThemisDB DevDB: Disable Read-Only MCP` | Withdraw this window's server definition; check running and forwarded servers in the host's MCP controls. Withdrawal is not termination or revocation. |
+| `ThemisDB DevDB: Enable CodeQL Snapshot Read-Only MCP` | Select one SARIF file and trusted Python executable, then explicitly approve the read-only server. |
+| `ThemisDB DevDB: Disable CodeQL Snapshot Read-Only MCP` | Withdraw this window's CodeQL server definition; check running and forwarded servers in the host's MCP controls. Withdrawal is not termination or revocation. |
+| `ThemisDB DevDB: Check Local DevDB Health` | Explicit GET health and version check. |
+| `ThemisDB DevDB: Trace a PR (Read Only)` | Prompt for PR number, offset, and page size; issue GETs only. |
+| `ThemisDB DevDB: Scan PRs for an Issue (Partial Snapshot)` | Confirm one credential-free page scan, then show its partiality caveat directly in VS Code and the output channel. |
+| `ThemisDB DevDB: Store DevDB Bearer Token` | Store an optional token for the current origin and profile namespace in VS Code SecretStorage. |
+| `ThemisDB DevDB: Clear Stored DevDB Bearer Token` | Remove the token for the current origin and the unused legacy unscoped token. |
 
 The previous unscoped token is not automatically used or migrated. Re-enter
 it for each intended origin if needed. Clearing a token removes only the
