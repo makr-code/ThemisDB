@@ -484,6 +484,31 @@ export class DevDbClient {
     }
   }
 
+  async writeReviewedChat(
+    document: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const id = document.id;
+    if (typeof id !== "string" || !/^chat:[0-9a-f]{64}$/.test(id)) {
+      throw new DevDbError("Reviewed chat ID is invalid.", undefined, "invalid");
+    }
+    const result = await this.requestJson("POST", "/entities/batch", {
+      operations: [{
+        op: "put",
+        key: `chats:${id.slice(5)}`,
+        blob: JSON.stringify(document)
+      }]
+    }, signal);
+    if (!isRecord(result) || result.success !== true ||
+        result.total !== 1 || result.succeeded !== 1 || result.failed !== 0) {
+      throw new DevDbError(
+        "DevDB did not atomically confirm the reviewed chat write.",
+        undefined,
+        "invalid"
+      );
+    }
+  }
+
   async countBootstrapEntities(
     table: "issues" | "prs",
     signal?: AbortSignal

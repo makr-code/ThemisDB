@@ -10,6 +10,7 @@ function commandForMessage(message: unknown): string | undefined {
     case "setup": return "themisdbDevdb.setup";
     case "syncGithub": return "themisdbDevdb.syncGithub";
     case "syncRepository": return "themisdbDevdb.syncRepository";
+    case "importReviewedChat": return "themisdbDevdb.importReviewedChat";
     case "enableAgentPlugin": return "themisdbDevdb.enableAgentPlugin";
     case "disableAgentPlugin": return "themisdbDevdb.disableAgentPlugin";
     case "enableDevdbMcp": return "themisdbDevdb.enableMcp";
@@ -78,6 +79,7 @@ function dashboardHtml(nonce: string): string {
   <button type="button" data-action="setup">Set up local backend, GitHub metadata and optional model</button>
   <button type="button" data-action="syncGithub">Sync GitHub issue and PR metadata</button>
   <button type="button" data-action="syncRepository">Snapshot selected repository files</button>
+  <button type="button" data-action="importReviewedChat">Import reviewed chat summary</button>
   <button type="button" data-action="enableAgentPlugin">Make optional Copilot plugin available</button>
   <button type="button" data-action="disableAgentPlugin">Withdraw optional Copilot plugin</button>
   <button type="button" data-action="enableDevdbMcp">Enable DevDB read-only MCP</button>
