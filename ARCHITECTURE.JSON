@@ -211,6 +211,12 @@
       "type": "design"
     },
     {
+      "name": "DEVDB_REPOSITORY_SNAPSHOT_PLAN.md",
+      "sha256_prefix": "55132c2dd61116d6",
+      "size_bytes": "1661",
+      "type": "design"
+    },
+    {
       "name": "DEVELOPER_DOCS_MODULE_TODO_2026-05-31.md",
       "sha256_prefix": "d0bd16c331bae99a",
       "size_bytes": "35011",
@@ -2939,12 +2945,12 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "89c6b73fd81740aa"
+      "sha256_prefix": "a8ccd22f70c09b6e"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "8649c2411fe13ad7"
+      "sha256_prefix": "da5d18a86f971f57"
     },
     {
       "category": "governance",
@@ -2969,7 +2975,7 @@
     {
       "category": "governance",
       "path": "CHANGELOG.md",
-      "sha256_prefix": "6917a9f49964e977"
+      "sha256_prefix": "75c2488a7a405613"
     },
     {
       "category": "governance",
@@ -9427,7 +9433,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-16T12:21:38.148132+00:00",
+  "generated_at": "2026-12-16T13:09:00.214743+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11327,18 +11333,18 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "89c6b73fd81740aa",
+    "ARCHITECTURE.md": "a8ccd22f70c09b6e",
     "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "8649c2411fe13ad7",
+    "ROADMAP.md": "da5d18a86f971f57",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "22da09828b61bc13",
     "ai_context/developer_llm_wiki/": "721a6f24eb302f8c",
-    "ai_working/": "6e2f4a75c717ab93",
+    "ai_working/": "f6d53e49c7dff303",
     "docs/": "071857e23f4ecea3"
   },
   "statistics": {
-    "ai_working_artifact_count": 397,
+    "ai_working_artifact_count": 398,
     "documentation_source_count": 1298,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,
