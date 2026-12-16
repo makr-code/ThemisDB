@@ -228,6 +228,11 @@ incremental refresh without re-importing the full history. It:
 - stops at the previous durable watermark;
 - writes only newer records with stable `issues:<number>` and `prs:<number>`
   keys;
+- refreshes changed PRs' `pr_file_sets` and `pr_commit_sets` from verified
+  before/after GitHub identities, so the snapshot metadata matches the refreshed
+  `head_sha` and `base_sha`;
+- records `files_complete: false` or `commits_complete: false` explicitly for
+  GitHub's 3,000-file and 250-commit limits instead of claiming completeness;
 - persists `devdb_sync:v1` after every successful page, including phase, page,
   counts, watermark and completion timestamp;
 - resumes an interrupted sync from that phase/page instead of restarting;
@@ -236,8 +241,9 @@ incremental refresh without re-importing the full history. It:
 The first sync deliberately uses the bootstrap start timestamp as its
 watermark, so records changed while the full bootstrap was in progress are
 refreshed rather than lost. Later syncs use the prior successful sync start
-time. The flow is metadata-only and does not add repository file contents,
-chat transcripts, authors, bodies, comments, embeddings or graph edges.
+time. The flow updates issue/PR metadata and bounded PR path/SHA snapshots, but
+does not add repository file contents, chat transcripts, authors, bodies,
+comments, embeddings or graph edges.
 It is manually invoked; the extension does not silently contact GitHub in the
 background.
 

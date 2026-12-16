@@ -79,8 +79,9 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   stored file/commit snapshots.
   The VSIX now also exposes an explicitly approved incremental GitHub metadata
   sync with durable updated-at watermark/page checkpoints, idempotent issue/PR
-  upserts and in-memory-only token handling. It is not a background watcher;
-  chats and embeddings remain separate follow-up ingest.
+  upserts, verified PR file/commit snapshot refreshes and in-memory-only token
+  handling. File/commit API limits are represented as explicitly incomplete
+  snapshots. It is not a background watcher; embeddings remain separate.
   An explicit trusted-workspace repository snapshot now writes bounded UTF-8
   source text with stable path/content hashes, secret/binary exclusions,
   deletion tombstones and resumable batch checkpoints; `repo_files` is not
@@ -99,8 +100,8 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   integration into `develop` remain before the first automatic push.
   Successful official-package startup, full GGUF inference, cross-platform runtime and attended Copilot
   Chat E2E evidence remain open. No GA/readiness gate is closed.
-  PR file/commit hydration, chat import and embeddings remain separately
-  bounded or out of scope for this metadata-ready baseline.
+  PR snapshot freshness is bounded by GitHub's file/commit limits and explicit
+  manual sync; embeddings remain out of scope for this metadata-ready baseline.
 
 ## Canonical Status Authority
 

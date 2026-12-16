@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
+### Added - Incremental DevDB PR snapshot freshness
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Incremental GitHub synchronization now refreshes changed PR file and
+  commit-SHA snapshots, verifies stable head/base identities and expected
+  counts before and after the collection reads, and records GitHub's 3,000-file
+  or 250-commit boundaries as explicit incomplete snapshots. The sync remains
+  manually invoked with an in-memory-only optional token.
+
 ### Added - Reviewed cloud-chat summary import
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
