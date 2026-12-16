@@ -24,7 +24,7 @@ Status: Active
   dispatch is also restricted to `develop`.
 - Every successful run executes `npm ci`, `npm run build`, `npm test`, derives a
   runner-local unique Marketplace version, packages and verifies the VSIX, and
-  then starts a downstream OIDC pre-release publication.
+  then starts a downstream OIDC stable publication.
 - The publisher consumes the exact uploaded SHA-256 artifact. OIDC requires the
   external `devdb-marketplace-production` Trusted Publishing policy; no token is
   stored in the repository. External environment review rules must not gate the

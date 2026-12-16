@@ -21,7 +21,7 @@ import {
   transitionSetupState, withdrawMcpState
 } from "./setupState";
 
-const OUTPUT_CHANNEL_NAME = "ThemisDB DevDB Preview";
+const OUTPUT_CHANNEL_NAME = "ThemisDB DevDB";
 const MCP_WITHDRAWAL_NOTICE = "This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.";
 const CODEQL_BOOTSTRAP =
   "import sys; sys.path.insert(0,sys.argv[1]); from codeql_sarif_mcp import main; raise SystemExit(main(sys.argv[2:]))";
@@ -388,7 +388,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("themisdbDevdb.checkHealth", async () => {
       output.show(true);
-      output.appendLine("=== Local DevDB health check (preview) ===");
+      output.appendLine("=== Local DevDB health check ===");
       try {
         const client = await createClient(context);
         if (!client) {
@@ -596,7 +596,7 @@ async function promptInteger(
 function reportError(output: vscode.OutputChannel, error: unknown): void {
   const message = errorMessage(error);
   output.appendLine(`Error: ${message}`);
-  vscode.window.showErrorMessage(`ThemisDB DevDB Preview: ${message}`);
+  vscode.window.showErrorMessage(`ThemisDB DevDB: ${message}`);
 }
 
 function errorMessage(error: unknown): string {

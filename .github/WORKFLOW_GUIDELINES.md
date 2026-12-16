@@ -123,7 +123,7 @@ Every successful build is followed by Marketplace publication. The build job:
 
 The version mutation exists only in the runner workspace; it does not commit
 or tag the repository. Publication uses the exact artifact and SHA-256 from
-the build job and calls `vsce publish --oidc --pre-release`. A failed build or
+the build job and calls `vsce publish --oidc`. A failed build or
 test cannot reach publication. `--skip-duplicate` is forbidden so Marketplace
 failures remain visible rather than being converted to success.
 

@@ -100,7 +100,7 @@ test("contributed chat customizations resolve to packaged files and valid skill 
 test("Marketplace icon is a square PNG included in the manifest", () => {
   const root = resolve(__dirname, "../..");
   const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
-  assert.equal(manifest.preview, true);
+  assert.notEqual(manifest.preview, true);
   assert.equal(manifest.icon, "icon.png");
   assert.ok(manifest.categories.includes("Other"));
   assert.ok(manifest.categories.includes("Data Science"));
@@ -110,6 +110,7 @@ test("Marketplace icon is a square PNG included in the manifest", () => {
   assert.deepEqual(manifest.extensionKind, ["workspace"]);
   assert.equal(manifest.engines.vscode, "^1.148.0");
   assert.equal(manifest.galleryBanner.theme, "dark");
+  assert.ok(!manifest.keywords.includes("preview"));
   const icon = readFileSync(resolve(root, manifest.icon));
   assert.deepEqual(icon.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   assert.equal(icon.readUInt32BE(16), 256);

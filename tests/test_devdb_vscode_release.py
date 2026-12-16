@@ -112,7 +112,7 @@ class DevdbReleaseTests(unittest.TestCase):
             self.assertEqual(lock["version"], version)
             self.assertEqual(lock["packages"][""]["version"], version)
 
-    def test_workflow_builds_independently_then_publishes_pre_release(self):
+    def test_workflow_builds_independently_then_publishes_stable_release(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-devdb-vscode.yml").read_text())
         triggers = workflow.get(True, workflow.get("on"))
         self.assertEqual(set(triggers), {"push", "workflow_dispatch"})
@@ -129,12 +129,13 @@ class DevdbReleaseTests(unittest.TestCase):
         publish_commands = "\n".join(step.get("run", "") for step in publish["steps"])
         for command in (
             "request", "source", "npm run build", "npm test",
-            "prepare-version", "vsce package --no-dependencies --pre-release", "artifact",
+            "prepare-version", "vsce package --no-dependencies", "artifact",
         ):
             self.assertIn(command, build_commands)
         self.assertNotIn("publish --oidc", build_commands)
         self.assertIn("sha256sum --check", publish_commands)
-        self.assertIn("publish --oidc --pre-release --packagePath", publish_commands)
+        self.assertIn("publish --oidc --packagePath", publish_commands)
+        self.assertNotIn("--pre-release", build_commands + publish_commands)
         self.assertNotIn("--skip-duplicate", publish_commands)
 
 

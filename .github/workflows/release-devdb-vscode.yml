@@ -64,7 +64,7 @@ jobs:
         id: package
         working-directory: tools/themisdb-devdb-vscode
         run: |
-          npx --no-install vsce package --no-dependencies --pre-release --out "$RUNNER_TEMP/devdb.vsix"
+          npx --no-install vsce package --no-dependencies --out "$RUNNER_TEMP/devdb.vsix"
           python3 "$GITHUB_WORKSPACE/.github/scripts/devdb_vscode_release.py" artifact "$RUNNER_TEMP/devdb.vsix"
           echo "sha256=$(sha256sum "$RUNNER_TEMP/devdb.vsix" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v5
@@ -109,8 +109,8 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/vsce" --ignore-scripts --no-save @vscode/vsce@4.1.1
           printf '%s  %s\n' "$EXPECTED_SHA" "$RUNNER_TEMP/devdb-artifact/devdb.vsix" | sha256sum --check
-          "$RUNNER_TEMP/vsce/node_modules/.bin/vsce" publish --oidc --pre-release --packagePath "$RUNNER_TEMP/devdb-artifact/devdb.vsix"
-          echo "Published DevDB pre-release $VERSION"
+          "$RUNNER_TEMP/vsce/node_modules/.bin/vsce" publish --oidc --packagePath "$RUNNER_TEMP/devdb-artifact/devdb.vsix"
+          echo "Published DevDB stable release $VERSION"
       - name: Write publication summary
         if: always()
         env:
