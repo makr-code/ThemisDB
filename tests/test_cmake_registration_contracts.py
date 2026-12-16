@@ -231,6 +231,56 @@ endforeach()
                         text=True, capture_output=True, check=True,
                     )
 
+    def test_retired_adapter_sync_is_excluded_but_checker_is_registered(self):
+        test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
+        selection = test_cmake[
+            test_cmake.index("file(GLOB_RECURSE ALL_TEST_SOURCES"):
+            test_cmake.index("# Focused-only tests currently requiring")
+        ].replace("${CMAKE_CURRENT_SOURCE_DIR}", (ROOT / "tests").as_posix())
+        with tempfile.TemporaryDirectory(prefix="themis-adapter-registration-") as directory:
+            source = Path(directory) / "src"
+            source.mkdir()
+            (source / "CMakeLists.txt").write_text(
+                f"""cmake_minimum_required(VERSION 3.20)
+project(AdapterRegistration NONE)
+set(THEMIS_ROOT_DIR [[{ROOT}]])
+{selection}
+if("${{THEMIS_ROOT_DIR}}/tests/test_adapter_sync.cpp" IN_LIST ALL_TEST_SOURCES)
+    message(FATAL_ERROR "Retired adapter sender test is in the unified target")
+endif()
+function(add_executable target)
+    add_library(${{target}} INTERFACE)
+    target_sources(${{target}} INTERFACE ${{ARGN}})
+endfunction()
+function(target_include_directories)
+endfunction()
+function(target_link_libraries)
+endfunction()
+function(target_compile_definitions)
+endfunction()
+function(themis_register_module_focused_test)
+    cmake_parse_arguments(TEST "" "NAME;TARGET" "" ${{ARGN}})
+    set_property(GLOBAL PROPERTY registered_adapter_test "${{TEST_NAME}};${{TEST_TARGET}}")
+endfunction()
+add_subdirectory("${{THEMIS_ROOT_DIR}}/tests/adapter" adapter)
+get_target_property(checker_sources module_adapter_consistency_checker_focused INTERFACE_SOURCES)
+get_property(registered GLOBAL PROPERTY registered_adapter_test)
+if(NOT "${{THEMIS_ROOT_DIR}}/tests/adapter/test_adapter_consistency_checker.cpp" IN_LIST checker_sources
+   OR NOT "${{THEMIS_ROOT_DIR}}/src/llm/lora_framework/adapter_consistency_checker.cpp" IN_LIST checker_sources
+   OR NOT registered STREQUAL "adapter_consistency_checker_FocusedTests;module_adapter_consistency_checker_focused")
+    message(FATAL_ERROR "Adapter consistency checker coverage is missing")
+endif()
+""",
+                encoding="utf-8",
+            )
+            for enabled in (False, True):
+                with self.subTest(llm_enabled=enabled):
+                    subprocess.run(
+                        ["cmake", "-S", str(source), "-B", str(Path(directory) / f"build-{enabled}"),
+                         "-G", "Ninja", f"-DTHEMIS_ENABLE_LLM={'ON' if enabled else 'OFF'}"],
+                        text=True, capture_output=True, check=True,
+                    )
+
     def test_unified_rag_sources_do_not_duplicate_suites(self):
         test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
         selection = test_cmake[
