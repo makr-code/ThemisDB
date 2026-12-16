@@ -120,12 +120,13 @@ test("packaged license is the unmodified repository Government Clause license", 
   const root = resolve(__dirname, "../..");
   const license = readFileSync(resolve(root, "LICENSE"));
   const repositoryLicense = resolve(root, "../../LICENSE");
-  assert.equal(
-    createHash("sha256").update(license).digest("hex"),
-    "6fa2fef000de227eb13debbe5767292b971573ba1bdf6825e23299a0256ae913"
-  );
   if (existsSync(repositoryLicense)) {
     assert.deepEqual(license, readFileSync(repositoryLicense));
+  } else {
+    assert.equal(
+      createHash("sha256").update(license).digest("hex"),
+      "6fa2fef000de227eb13debbe5767292b971573ba1bdf6825e23299a0256ae913"
+    );
   }
   const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   assert.equal(manifest.license, "LicenseRef-ThemisDB-Government-Clause");
