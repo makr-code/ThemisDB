@@ -219,17 +219,13 @@ public:
      * @note Thread-safe (the wrapper and manager are created in the constructor and
      *       never replaced; the manager synchronises internally).
      */
-    [[nodiscard]] MultiLoRAManager* loraManager() noexcept {
-        return wrapper_ ? wrapper_->loraManager() : nullptr;
-    }
+    [[nodiscard]] MultiLoRAManager* loraManager() noexcept;
 
     /**
      * @brief Const overload of loraManager(); same lifetime and thread-safety rules.
      * @return Non-owning const pointer, or nullptr.
      */
-    [[nodiscard]] const MultiLoRAManager* loraManager() const noexcept {
-        return wrapper_ ? static_cast<const LlamaWrapper&>(*wrapper_).loraManager() : nullptr;
-    }
+    [[nodiscard]] const MultiLoRAManager* loraManager() const noexcept;
     
 private:
     std::unique_ptr<LlamaWrapper> wrapper_;
