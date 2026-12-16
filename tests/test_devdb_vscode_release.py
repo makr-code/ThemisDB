@@ -129,7 +129,7 @@ class DevdbReleaseTests(unittest.TestCase):
         publish_commands = "\n".join(step.get("run", "") for step in publish["steps"])
         for command in (
             "request", "source", "npm run build", "npm test",
-            "prepare-version", "vsce", "artifact",
+            "prepare-version", "vsce package --no-dependencies --pre-release", "artifact",
         ):
             self.assertIn(command, build_commands)
         self.assertNotIn("publish --oidc", build_commands)
