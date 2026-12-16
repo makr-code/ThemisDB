@@ -14,8 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
 > Exact model backend not verifiable from final document text alone.
 
-- The extension-only CI pipeline now publishes every successful `develop`
-  build as a unique stable Marketplace release through OIDC. Build, test, package,
+- The extension-only CI pipeline now publishes one nightly successful `develop`
+  build at 03:00 UTC as a unique stable Marketplace release through OIDC. Ordinary
+  pushes do not publish. Build, test, package,
   identity, and SHA-256 checks are upstream blockers; unrelated ThemisDB
   workflows are not dependencies. Duplicate suppression is intentionally
   disabled so publication failures remain visible.

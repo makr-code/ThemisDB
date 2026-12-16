@@ -14,8 +14,8 @@ VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 
 
 def validate_request(env):
-    if env.get("EVENT_NAME") not in ("push", "workflow_dispatch"):
-        raise ValueError("Only develop pushes and manual dispatches are allowed")
+    if env.get("EVENT_NAME") not in ("schedule", "workflow_dispatch"):
+        raise ValueError("Only the nightly schedule and manual dispatches are allowed")
     if env.get("REPOSITORY") != "makr-code/ThemisDB":
         raise ValueError("Publishing is restricted to makr-code/ThemisDB")
     if env.get("REF") != "refs/heads/develop":

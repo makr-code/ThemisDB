@@ -19,9 +19,9 @@ Status: Active
 
 ## Independent DevDB VSIX Marketplace pipeline
 
-- `.github/workflows/release-devdb-vscode.yml` is path-scoped to the DevDB
-  extension, its release contract, and release tests on `develop`. A manual
-  dispatch is also restricted to `develop`.
+- `.github/workflows/release-devdb-vscode.yml` runs at 03:00 UTC nightly for
+  `develop` and supports manual dispatch on `develop`. Ordinary extension
+  pushes no longer publish, avoiding Marketplace version/queue churn.
 - Every successful run executes `npm ci`, `npm run build`, `npm test`, derives a
   runner-local unique Marketplace version, packages and verifies the VSIX, and
   then starts a downstream OIDC stable publication.

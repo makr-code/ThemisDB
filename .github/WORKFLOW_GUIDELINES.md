@@ -108,12 +108,12 @@ flowchart TD
 ### DevDB VS Code Marketplace publishing
 
 `release-devdb-vscode.yml` is an independent, extension-only publication
-pipeline. It triggers only for `develop` pushes that touch the VSIX, its release
-script/tests or the workflow itself, plus explicit manual dispatch on
-`develop`. It does not depend on CMake, Docker, ThemisDB release matrices,
+pipeline. It runs nightly at 03:00 UTC and may be dispatched manually on
+`develop`. It does not publish on ordinary pushes, avoiding Marketplace version
+spam and hosted-runner queue churn. It does not depend on CMake, Docker, ThemisDB release matrices,
 milestone promotion, or any broader repository build.
 
-Every successful build is followed by Marketplace publication. The build job:
+Every successful scheduled/manual build is followed by Marketplace publication. The build job:
 
 1. runs `npm ci`, `npm run build`, and `npm test`;
 2. derives a unique stable-semver Marketplace version from the source manifest,
@@ -132,7 +132,7 @@ publisher owner must:
 
 1. Verify publisher `makr-code` and the extension name.
 2. Configure `devdb-marketplace-production` with deployment branches restricted
-   to `develop`. To satisfy “every successful build publishes”, do not require
+   to `develop`. To let a successful nightly build publish without intervention, do not require
    reviewers on this environment; naming it in YAML alone provides no policy.
 3. Create a Marketplace Trusted Publishing policy for owner `makr-code`,
    repository `ThemisDB`, workflow `release-devdb-vscode.yml`, and environment
@@ -143,11 +143,10 @@ publisher owner must:
 
 Marketplace identity was independently verified on 2026-12-16:
 `makr-code.themisdb-devdb-vscode-preview` exists and its latest published version
-is `0.1.0`; the automatic CI version starts above the current checked-in
-`0.1.20` base and therefore above that Marketplace version. The Trusted
-Publishing/OIDC policy cannot be inferred from the repository and remains the
-only Marketplace-side setup item. The first real automatic run must be
-monitored. Offline safety checks:
+is `0.1.0`; the nightly CI version remains above the checked-in source base and
+is unique per run/attempt. The Trusted
+Publishing/OIDC policy is configured for this publisher, workflow and
+environment. Offline safety checks:
 `python3 -m unittest discover -s tests -p 'test_devdb_vscode_release.py' -v`;
 workflow lint uses `pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode lint`.
 No live Marketplace exchange can be verified locally.

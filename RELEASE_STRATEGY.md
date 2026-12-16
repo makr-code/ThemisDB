@@ -38,8 +38,8 @@ Exact model backend not verifiable from final document text alone.
 - Scheduled nightly builds perform the deeper full validation pass for integration, packaging, and distribution readiness.
 - Regular release publication remains human-gated and is not triggered by every merge or push; nightly GitHub prereleases and validated Docker manifests use the automatic flow in §8.
 - The separately governed DevDB VS Code extension is published by
-  `release-devdb-vscode.yml` from every successful extension-scoped `develop`
-  build as an independently versioned stable release. Build/test/package/digest
+  `release-devdb-vscode.yml` from a nightly 03:00 UTC `develop` build as an
+  independently versioned stable release. Build/test/package/digest
   failures block publication; ThemisDB CMake, Docker, and edition release jobs
   are not dependencies.
 
