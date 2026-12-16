@@ -224,7 +224,7 @@ def t_put_entity(a: dict) -> Any:
         raise ToolError("document must be a JSON object")
     key = _entity_key(a["table"], str(a["pk"]))
     stored_document = _encode_json_fields(a["table"], a["document"])
-    result = _http("PUT", "/entities/", {
+    result = _http("PUT", f"/entities/{urllib.parse.quote(key, safe=':')}", {
         "key": key,
         "blob": json.dumps(stored_document, ensure_ascii=False),
     })

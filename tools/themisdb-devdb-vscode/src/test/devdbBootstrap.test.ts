@@ -181,6 +181,30 @@ test("bootstrap resumes from a durable page checkpoint without recreating indexe
   assert.equal(evidence.pr_count, 0);
 });
 
+test("bootstrap accepts bounded GitHub PR pages above the previous 2 MiB limit", async () => {
+  const target = new FakeTarget();
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    return Response.json(url.pathname.endsWith("/issues") ? [] : [{
+      number: 3,
+      title: "Large transient body",
+      state: "open",
+      merged_at: null,
+      base: { ref: "develop" },
+      html_url: "https://github.com/example/project/pull/3",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-02T00:00:00Z",
+      merge_commit_sha: null,
+      body: "x".repeat(3_000_000)
+    }]);
+  }) as typeof fetch;
+  const evidence = await bootstrapDevDb({
+    target, repository: "example/project", fetchImpl
+  });
+  assert.equal(evidence.pr_count, 1);
+  assert.equal("body" in target.stored.get("prs:3")!, false);
+});
+
 test("bootstrap retries an idempotent partial write and leaves cancellation resumable", async () => {
   const target = new FakeTarget();
   target.failWrites = 1;
