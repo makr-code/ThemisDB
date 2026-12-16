@@ -32,6 +32,9 @@ Status: Active
 - On 2026-12-16 the environment had no required reviewers or wait timer and a
   custom branch policy allowing exactly `develop`; the Marketplace Trusted
   Publishing policy itself remains publisher-owned external configuration.
+- The Marketplace identity is verified: extension
+  `makr-code.themisdb-devdb-vscode-preview` exists at `0.1.0`; the generated
+  CI versions are above the checked-in `0.1.20` base.
 - CMake, CTest, Docker, branch promotion, and edition release workflows are not
   dependencies. Marketplace availability remains external and is not proven by
   source or local workflow lint alone.
