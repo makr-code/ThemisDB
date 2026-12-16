@@ -72,6 +72,11 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   checks the target size instead; isolated Windows Sandbox and Linux fixtures
   passed with symlinks. A new CI package and successful startup remain pending;
   that run's skipped Windows runtime gate is not startup evidence.
+  The 2026-12-16 local out-of-box pilot imported 3,971 issue and 5,173 PR
+  metadata records, plus 5,165 file and 5,169 commit snapshots, into a separate
+  persistent `F:` developer database; only eight documented file-limit and
+  four commit-limit PRs remain incomplete. A live MCP PR trace verified matching
+  stored file/commit snapshots.
   Successful official-package startup, full GGUF inference, cross-platform runtime and attended Copilot
   Chat E2E evidence remain open. No GA/readiness gate is closed.
   PR file/commit hydration, chat import and embeddings remain separately

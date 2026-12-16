@@ -3,7 +3,7 @@ import { DevDbError } from "./devdbClient";
 const GITHUB_API = "https://api.github.com";
 const PAGE_SIZE = 100;
 const MAX_PAGE = 100_000;
-const MAX_RESPONSE_BYTES = 2_000_000;
+const MAX_RESPONSE_BYTES = 10_000_000;
 const MAX_WRITE_ATTEMPTS = 4;
 
 export interface BootstrapEvidence {
@@ -316,7 +316,7 @@ async function readBoundedGitHubBody(response: Response): Promise<string> {
     total += value.byteLength;
     if (total > MAX_RESPONSE_BYTES) {
       await reader.cancel();
-      throw new DevDbError("GitHub metadata page exceeded 2 MiB.", undefined, "invalid");
+      throw new DevDbError("GitHub metadata page exceeded 10 MiB.", undefined, "invalid");
     }
     chunks.push(value);
   }
