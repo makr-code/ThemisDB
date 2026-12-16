@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-04
+Last Updated: 2026-12-16
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -122,10 +122,10 @@ this dispatch path. The optimizer borrows the index.
 
 | Provider and contract | Consumer and actual outcome |
 |---|---|
-| [`GraphIndexManager`](../index/graph_index.cpp) accepts a `BaseEntity` with nonempty `id`, `_from`, `_to`; its manager-owned batch stores `edge:<id>`, `graph:out:<from>:<id> -> <to>`, and `graph:in:<to>:<id> -> <from>`. `_graph` is an optional document/topology attribute, **not** a persisted key scope. Components containing `:` are rejected on this write path. | The HTTP edge handler calls `addEdge`/`deleteEdge`, then separately tries generic storage `put`/`del` of the same edge key. The wrapper rejects generic graph-key mutations. Thus create can commit the manager batch and then return an error; delete logs the rejected second delete and can return success. Incremental optimizer notification occurs only after the second create write. See [`graph_api_handler.cpp`](../server/graph_api_handler.cpp) and [`rocksdb_wrapper.cpp`](../storage/rocksdb_wrapper.cpp). |
+| [`GraphIndexManager`](../index/graph_index.cpp) accepts a `BaseEntity` with nonempty `id`, `_from`, `_to`; its manager-owned batch stores `edge:<id>`, `graph:out:<from>:<id> -> <to>`, and `graph:in:<to>:<id> -> <from>`. `_graph` is an optional document/topology attribute, **not** a persisted key scope. Components containing `:` are rejected on this write path. | HTTP create/delete delegates the complete document and adjacency mutation to this manager; it performs no redundant generic graph-key write. A same-ID create validates any existing identity, deletes its old outgoing/incoming keys, and commits the replacement document and new keys in one batch. The manager returns the exact fenced predecessor with the commit result, and the handler reports success/notifies incremental queries only after that commit. |
 | [`PropertyGraphManager`](../index/property_graph.cpp) instead stores `edge:<graph>:<id>`, `graph:out:<graph>:<from>:<id>`, `graph:in:<graph>:<to>:<id>`, and optionally `type:<graph>:<type>:<id>`. This graph-scoped encoding and the unscoped encoding share prefixes but are not interchangeable; separator guards do not establish ownership of old data. | `GraphIndexManager::boundedBfs` reads the property-graph form. The opt-in asset-impact registration binds a trusted graph/type and holds shared dependencies; no production registration caller was found in the inspected `src` and `include` tree. It is not evidence that HTTP traversal uses this bounded path ([`asset_impact_analysis_tool.h`](../../include/llm/asset_impact_analysis_tool.h)). |
-| Manager-owned direct mutations acquire a wrapper-local graph-writer guard and commit document and adjacency in one RocksDB batch. Generic graph writes and caller-owned graph batch/transaction overloads are rejected; raw DB access and other wrappers/processes are outside that guard. This atomicity does not include topology publication or the handler's later operation. | `ScheduledGraphEdgeRefreshEngine::applyBatch` creates a generic batch and rolls back on the first rejected mutation; it does not reach its post-commit audit/CEP publication for a nonempty change. `Transaction::addEdge`/`deleteEdge` stage a `graph:edge:` operation before calling the rejected index transaction overload. With a tenant prefix that staged key is not recognized as a graph key by the wrapper, so a caller that commits after the error may persist it; without a tenant the initial write itself is rejected. See [`scheduled_edge_refresh.cpp`](scheduled_edge_refresh.cpp), [`transaction_manager.cpp`](../transaction/transaction_manager.cpp), and [`transaction_manager.h`](../../include/transaction/transaction_manager.h). |
-| Same-ID direct add checks that an existing unscoped document is decodable and unambiguous, but does not remove its old adjacency when endpoints change. PropertyGraph direct add similarly writes the new document, adjacency and optional type without removing the previous keys. Loaded GraphIndex topology is changed while staging, before batch commit, and add appends entries. | Endpoint/type replacement can leave stale keys; repeated add can duplicate cached neighbors, and failed commit can leave cached topology ahead of persisted state. Reads taking the topology lock do not wait for the later batch commit. These are source-derived risks, not demonstrated executions. |
+| Manager-owned direct mutations acquire a wrapper-local graph-writer guard and commit document and adjacency in one RocksDB batch. Loaded topology publication is performed after commit while holding the topology publication lock. Generic graph writes and caller-owned graph batch/transaction overloads are rejected; raw DB access and other wrappers/processes are outside that guard. | `ScheduledGraphEdgeRefreshEngine::applyBatch` creates a generic batch and rolls back on the first rejected mutation; it does not reach its post-commit audit/CEP publication for a nonempty change. `Transaction::addEdge`/`deleteEdge` stage a `graph:edge:` operation before calling the rejected index transaction overload. With a tenant prefix that staged key is not recognized as a graph key by the wrapper, so a caller that commits after the error may persist it; without a tenant the initial write itself is rejected. See [`scheduled_edge_refresh.cpp`](scheduled_edge_refresh.cpp), [`transaction_manager.cpp`](../transaction/transaction_manager.cpp), and [`transaction_manager.h`](../../include/transaction/transaction_manager.h). |
+| Same-ID `GraphIndexManager` add validates the existing unscoped identity and stages removal of its old adjacency before writing the new document and adjacency. If loaded, cached topology is replaced under the topology lock only after a successful RocksDB batch commit; failed commit leaves the prior cache unchanged. Repeated same-identity add removes the prior cache entry before insertion, so it is idempotent. | Same-ID endpoint or `_type` replacement is complete for the unscoped `GraphIndexManager` encoding. PropertyGraph remains a separate encoding and is not a compatibility or migration fallback. Wrapper-local serialization does not fence raw handles, another wrapper, or an external process. |
 
 `boundedBfs` uses one snapshot, checks incoming entries graph-wide before
 reachable outgoing entries at nonzero depth, and validates edge document and
@@ -159,12 +159,10 @@ grant tenant authorization.
 1. `main_server.cpp` creates `GraphIndexManager` over the shared
    `RocksDBWrapper`; `HttpServer` injects the storage and manager into
    `GraphApiHandler`. `GraphQueryOptimizer` borrows the same index.
-2. HTTP edge creation/deletion calls the manager-owned graph batch, then the
-   handler attempts a second generic graph-key write/delete. The wrapper
-   rejects that generic operation; create can therefore report failure after
-   the manager batch committed, while delete logs the rejected second delete
-   and returns success. Incremental-query notification follows the second
-   create operation.
+2. HTTP edge creation/deletion calls only the manager-owned graph batch. The
+   handler reports the authoritative commit result and publishes incremental-
+   query notification afterwards. Replacement endpoint/type changes remove old
+   adjacency and update loaded topology in that same manager-owned boundary.
 3. HTTP traversal is centrally gated by `data:read`, then calls the unscoped
    `GraphIndexManager::bfs` with a handler depth cap of 50. It does not call
    `boundedBfs`: when cached topology is unavailable, the fallback scans the

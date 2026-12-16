@@ -245,10 +245,14 @@ endforeach()
             .read_text(encoding="utf-8")
             .splitlines()
         }
-        self.assertIn(implementation, modular_lines)
-        self.assertIn(implementation, monolithic_lines)
+        self.assertNotIn(implementation, modular_lines)
+        self.assertNotIn(implementation, monolithic_lines)
 
         test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn(
+            'if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_adapter_sync.cpp")',
+            test_cmake,
+        )
         selection = test_cmake[
             test_cmake.index("file(GLOB_RECURSE ALL_TEST_SOURCES"):
             test_cmake.index("# Focused-only tests currently requiring")

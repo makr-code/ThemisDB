@@ -11,9 +11,9 @@
 
 #include "server/graph_api_handler.h"
 #include <stdexcept>
+#include <optional>
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
-#include "storage/key_schema.h"
 #include "index/graph_index.h"
 #include "graph/path_constraints.h"
 #include "server/auth_middleware.h"
@@ -123,6 +123,7 @@ http::response<http::string_body> GraphApiHandler::handleEdgeCreate(
     auto span = Tracer::startSpan("handleEdgeCreate");
     span.setAttribute("http.method", "POST");
     span.setAttribute("http.path", "/graph/edge");
+    std::lock_guard<std::mutex> mutation_lock(graph_mutation_mutex_);
     
     try {
         json body_json = json::parse(req.body());
@@ -156,8 +157,10 @@ http::response<http::string_body> GraphApiHandler::handleEdgeCreate(
 
         BaseEntity edge(edge_id, fields);
 
-        // Add edge to graph index
-        auto status = graph_index_->addEdge(edge);
+        // Add edge to graph index. The fenced mutation outcome carries the exact
+        // predecessor used by the atomic replacement.
+        auto outcome = graph_index_->addEdgeWithOutcome(edge);
+        auto status = outcome.status;
         
         if (!status.ok) {
             span.setAttribute("error", "edge_creation_failed");
@@ -166,32 +169,33 @@ http::response<http::string_body> GraphApiHandler::handleEdgeCreate(
                 "Failed to create edge: " + status.message, req);
         }
 
-        // Store edge entity
-        auto edge_key = KeySchema::makeGraphEdgeKey(edge_id);
-        bool stored = storage_->put(edge_key, edge.serialize());
-        
-        if (!stored) {
-            span.setAttribute("error", "edge_storage_failed");
-            span.setStatus(false, "Failed to store edge");
-            return makeErrorResponse(http::status::internal_server_error,
-                "Failed to store edge", req);
-        }
-
-        span.setStatus(true);
-        json response = {
-            {"status", "ok"},
-            {"edge_id", edge_id}
-        };
-
+        bool incrementalQueriesNotified = false;
         // Notify incremental queries about the new edge.
         if (optimizer_) {
             themis::graph::GraphQueryOptimizer::GraphChangeSet cs;
             const std::string from = body_json.value("_from", std::string{});
             const std::string to   = body_json.value("_to",   std::string{});
+            if (outcome.previousFrom && outcome.previousTo &&
+                (*outcome.previousFrom != from || *outcome.previousTo != to)) {
+                cs.addEdgeRemoved(edge_id, *outcome.previousFrom, *outcome.previousTo);
+            }
             cs.addEdgeAdded(edge_id, from, to);
-            optimizer_->onGraphChange(cs);
+            try {
+                optimizer_->onGraphChange(cs);
+                incrementalQueriesNotified = true;
+            } catch (const std::exception& e) {
+                THEMIS_WARN("Committed graph edge {} notification failed: {}",
+                            edge_id, e.what());
+            }
         }
 
+        span.setStatus(true);
+        json response = {
+            {"status", "ok"},
+            {"edge_id", edge_id},
+            {"incremental_queries_notified",
+             !optimizer_ || incrementalQueriesNotified}
+        };
         return makeResponse(http::status::created, response.dump(), req);
 
     } catch (const json::exception& e) {
@@ -219,6 +223,7 @@ http::response<http::string_body> GraphApiHandler::handleEdgeDelete(
     auto span = Tracer::startSpan("handleEdgeDelete");
     span.setAttribute("http.method", "DELETE");
     span.setAttribute("http.path", "/graph/edge/:id");
+    std::lock_guard<std::mutex> mutation_lock(graph_mutation_mutex_);
     
     try {
         // Extract edge ID from path: /graph/edge/{edge_id}
@@ -234,23 +239,9 @@ http::response<http::string_body> GraphApiHandler::handleEdgeDelete(
 
         span.setAttribute("graph.edge_id", edge_id);
 
-        // Look up the edge endpoints before deletion so we can notify
-        // incremental queries with the correct from/to vertices.
-        std::string edge_from = {};
-        std::string edge_to = {};
-        if (optimizer_) {
-            auto from_opt = graph_index_->getEdgeField(edge_id, "_from");
-            auto to_opt   = graph_index_->getEdgeField(edge_id, "_to");
-            if (from_opt) {
-              edge_from = std::move(*from_opt);
-            }
-            if (to_opt) {
-              edge_to   = std::move(*to_opt);
-            }
-        }
-
-        // Delete edge from graph index
-        auto status = graph_index_->deleteEdge(edge_id);
+        // Delete edge from graph index and retain the exact fenced predecessor.
+        auto outcome = graph_index_->deleteEdgeWithOutcome(edge_id);
+        auto status = outcome.status;
         
         if (!status.ok) {
             span.setAttribute("error", "edge_deletion_failed");
@@ -259,28 +250,30 @@ http::response<http::string_body> GraphApiHandler::handleEdgeDelete(
                 "Failed to delete edge: " + status.message, req);
         }
 
-        // Delete edge entity from storage
-        auto edge_key = KeySchema::makeGraphEdgeKey(edge_id);
-        bool deleted = storage_->del(edge_key);
-        
-        if (!deleted) {
-            // Edge was already deleted or didn't exist in storage
-            THEMIS_WARN("Edge key '{}' not found in storage during deletion", edge_key);
+        bool incrementalQueriesNotified = false;
+        // Notify incremental queries about the removed edge.
+        if (optimizer_ && outcome.committedChange &&
+            outcome.previousFrom && outcome.previousTo) {
+            themis::graph::GraphQueryOptimizer::GraphChangeSet cs;
+            cs.addEdgeRemoved(edge_id, *outcome.previousFrom, *outcome.previousTo);
+            try {
+                optimizer_->onGraphChange(cs);
+                incrementalQueriesNotified = true;
+            } catch (const std::exception& e) {
+                THEMIS_WARN("Committed graph edge {} deletion notification failed: {}",
+                            edge_id, e.what());
+            }
+        } else {
+            incrementalQueriesNotified = true;
         }
 
         span.setStatus(true);
         json response = {
             {"status", "ok"},
-            {"edge_id", edge_id}
+            {"edge_id", edge_id},
+            {"incremental_queries_notified",
+             !optimizer_ || incrementalQueriesNotified}
         };
-
-        // Notify incremental queries about the removed edge.
-        if (optimizer_) {
-            themis::graph::GraphQueryOptimizer::GraphChangeSet cs;
-            cs.addEdgeRemoved(edge_id, edge_from, edge_to);
-            optimizer_->onGraphChange(cs);
-        }
-
         return makeResponse(http::status::ok, response.dump(), req);
 
     } catch (const std::exception& e) {
@@ -533,6 +526,7 @@ http::response<http::string_body> GraphApiHandler::handleIncrementalQueryRegiste
     auto span = Tracer::startSpan("handleIncrementalQueryRegister");
     span.setAttribute("http.method", "POST");
     span.setAttribute("http.path", "/graph/query/incremental");
+    std::lock_guard<std::mutex> mutation_lock(graph_mutation_mutex_);
 
     if (!optimizer_) {
         span.setStatus(false, "optimizer not available");
@@ -562,20 +556,29 @@ http::response<http::string_body> GraphApiHandler::handleIncrementalQueryRegiste
 
         // The callback stores the latest IncrementalQueryResult by handle so
         // that clients can observe the updated result after posting /graph/changes.
-        // Use a shared_ptr so the handle value outlives this stack frame.
-        auto handle_ptr =
-            std::make_shared<themis::graph::GraphQueryOptimizer::IncrementalQueryHandle>(0);
+        struct RegistrationState {
+            std::mutex mutex;
+            themis::graph::GraphQueryOptimizer::IncrementalQueryHandle handle = 0;
+            std::optional<themis::graph::GraphQueryOptimizer::IncrementalQueryResult> pending;
+        };
+        auto registration = std::make_shared<RegistrationState>();
 
         auto handle = optimizer_->registerIncrementalBFS(
             start_vertex, max_depth, constraints,
-            [this, handle_ptr](
+            [this, registration](
                 const themis::graph::GraphQueryOptimizer::IncrementalQueryResult& result) {
-                incremental_results_[*handle_ptr] = result;
+                std::lock_guard<std::mutex> stateLock(registration->mutex);
+                if (registration->handle == 0) {
+                    registration->pending = result;
+                    return;
+                }
+                std::lock_guard<std::mutex> resultLock(incremental_results_mutex_);
+                const auto active = incremental_results_.find(registration->handle);
+                if (active != incremental_results_.end()) {
+                    active->second = result;
+                }
             }
         );
-
-        // Back-fill the captured handle so subsequent callbacks can index correctly.
-        *handle_ptr = handle;
 
         // Seed the result cache with the initial result (empty delta, full current).
         themis::graph::GraphQueryOptimizer::ExecutionStats init_stats;
@@ -589,7 +592,14 @@ http::response<http::string_body> GraphApiHandler::handleIncrementalQueryRegiste
         themis::graph::GraphQueryOptimizer::IncrementalQueryResult seed;
         seed.reexecuted = false;
         seed.current    = initial;
-        incremental_results_[handle] = seed;
+        {
+            std::lock_guard<std::mutex> stateLock(registration->mutex);
+            std::lock_guard<std::mutex> lock(incremental_results_mutex_);
+            registration->handle = handle;
+            incremental_results_[handle] =
+                registration->pending ? *registration->pending : seed;
+            registration->pending.reset();
+        }
 
         span.setAttribute("graph.incremental_handle", static_cast<int64_t>(handle));
         span.setStatus(true);
@@ -652,14 +662,20 @@ http::response<http::string_body> GraphApiHandler::handleIncrementalQueryUnregis
             "Invalid handle: not a valid integer", req);
     }
 
-    if (incremental_results_.find(handle) == incremental_results_.end()) {
-        span.setStatus(false, "handle not found");
-        return makeErrorResponse(http::status::not_found,
-            "Incremental query handle not found: " + handle_str, req);
+    {
+        std::lock_guard<std::mutex> lock(incremental_results_mutex_);
+        if (incremental_results_.find(handle) == incremental_results_.end()) {
+            span.setStatus(false, "handle not found");
+            return makeErrorResponse(http::status::not_found,
+                "Incremental query handle not found: " + handle_str, req);
+        }
     }
 
     optimizer_->unregisterIncrementalQuery(handle);
-    incremental_results_.erase(handle);
+    {
+        std::lock_guard<std::mutex> lock(incremental_results_mutex_);
+        incremental_results_.erase(handle);
+    }
 
     span.setAttribute("graph.incremental_handle", static_cast<int64_t>(handle));
     span.setStatus(true);
@@ -680,6 +696,7 @@ http::response<http::string_body> GraphApiHandler::handleGraphChanges(
     auto span = Tracer::startSpan("handleGraphChanges");
     span.setAttribute("http.method", "POST");
     span.setAttribute("http.path", "/graph/changes");
+    std::lock_guard<std::mutex> mutation_lock(graph_mutation_mutex_);
 
     if (!optimizer_) {
         span.setStatus(false, "optimizer not available");

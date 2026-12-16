@@ -370,6 +370,12 @@ file(GLOB_RECURSE ALL_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_adapter_sync.cpp")
+    message(FATAL_ERROR
+        "tests/test_adapter_sync.cpp is retired; keep adapter consistency "
+        "coverage in tests/adapter/test_adapter_consistency_checker.cpp")
+endif()
+
 # simdjson is optional; only build its integration tests when its imported
 # target is available so the test source receives the package include path.
 if(NOT TARGET simdjson::simdjson)
@@ -389,6 +395,7 @@ endif()
 list(REMOVE_ITEM ALL_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_rag_prompt_builder.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/test_rag_prompt_injection.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/test_meta_prompt_generator.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/test_meta_prompt_llm_provider.cpp"
 )
 

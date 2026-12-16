@@ -418,6 +418,24 @@ export class DevDbClient {
     }
   }
 
+  async readSyncManifest(signal?: AbortSignal): Promise<Record<string, unknown> | null> {
+    return this.readNamedManifest("devdb_sync:v1", signal);
+  }
+
+  async writeSyncManifest(
+    manifest: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const key = "devdb_sync:v1";
+    const result = await this.requestJson("PUT", `/entities/${key}`, {
+      key,
+      blob: JSON.stringify(manifest)
+    }, signal);
+    if (!isRecord(result) || result.success !== true || result.key !== key) {
+      throw new DevDbError("DevDB did not confirm the sync manifest write.", undefined, "invalid");
+    }
+  }
+
   async countBootstrapEntities(
     table: "issues" | "prs",
     signal?: AbortSignal
@@ -1044,6 +1062,31 @@ export class DevDbClient {
       return text.length > 0 ? JSON.parse(text) : {};
     } catch {
       throw new DevDbError(`DevDB returned invalid JSON for ${method} ${path}.`, undefined, "invalid");
+    }
+  }
+
+  private async readNamedManifest(
+    key: string,
+    signal?: AbortSignal
+  ): Promise<Record<string, unknown> | null> {
+    let result: unknown;
+    try {
+      result = await this.get(
+        `/entities/${key}`, false, MAX_RESPONSE_BYTES, this.timeoutMs, signal
+      );
+    } catch (error) {
+      if (error instanceof DevDbError && error.statusCode === 404) return null;
+      throw error;
+    }
+    if (!isRecord(result) || typeof result.blob !== "string") {
+      throw new DevDbError(`${key}: invalid manifest response.`, undefined, "invalid");
+    }
+    try {
+      const parsed = JSON.parse(result.blob);
+      if (!isRecord(parsed)) throw new Error("not an object");
+      return parsed;
+    } catch {
+      throw new DevDbError(`${key}: invalid manifest JSON.`, undefined, "invalid");
     }
   }
 }

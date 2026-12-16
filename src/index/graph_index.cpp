@@ -84,14 +84,25 @@ std::optional<int64_t> parseTemporalFieldForEdge(const BaseEntity& edge,
 	return std::nullopt;
 }
 
-std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
-                                                      std::string_view edgeId) {
+struct ExistingGraphEdgeIdentity {
+	std::string from;
+	std::string to;
+	std::string graphId;
+};
+
+bool readExistingGraphEdgeIdentity(
+	RocksDBWrapper& db,
+	std::string_view edgeId,
+	std::optional<ExistingGraphEdgeIdentity>& identity,
+	std::string& error) {
 	const auto stored = db.getWithStatus(KeySchema::makeGraphEdgeKey(edgeId));
 	if (!stored) {
-		return "cannot verify existing edge: " + stored.error().message();
+		error = "cannot verify existing edge: " + stored.error().message();
+		return false;
 	}
 	if (!stored.value()) {
-		return std::nullopt;
+		identity.reset();
+		return true;
 	}
 
 	try {
@@ -101,7 +112,8 @@ std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
 		const auto to = existing.getFieldAsString("_to");
 		if (!storedId || std::string_view(*storedId) != edgeId || !from || !to ||
 			from->empty() || to->empty()) {
-			return "existing edge identity or endpoints cannot be verified";
+			error = "existing edge identity or endpoints cannot be verified";
+			return false;
 		}
 		if (const auto encryptedFields = existing.getFieldAsString("encrypt_fields")) {
 			const auto isEndpoint = [](std::string_view field) {
@@ -112,7 +124,8 @@ std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
 				if (fields.is_array()) {
 					for (const auto& field : fields) {
 						if (field.is_string() && isEndpoint(field.get<std::string>())) {
-							return "existing edge has encrypted endpoints that cannot be verified";
+							error = "existing edge has encrypted endpoints that cannot be verified";
+							return false;
 						}
 					}
 				}
@@ -130,7 +143,8 @@ std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
 						const auto last = field.find_last_not_of(" \t\n\r");
 						field = field.substr(0, last + 1);
 						if (isEndpoint(field)) {
-							return "existing edge has encrypted endpoints that cannot be verified";
+							error = "existing edge has encrypted endpoints that cannot be verified";
+							return false;
 						}
 					}
 					if (comma == std::string::npos) {
@@ -143,12 +157,18 @@ std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
 		if (storedId->find(':') != std::string::npos ||
 			from->find(':') != std::string::npos ||
 			to->find(':') != std::string::npos) {
-			return "existing edge has ambiguous legacy key components";
+			error = "existing edge has ambiguous legacy key components";
+			return false;
 		}
-	} catch (const std::exception& error) {
-		return "existing edge cannot be decoded: " + std::string(error.what());
+		identity = ExistingGraphEdgeIdentity{
+			*from,
+			*to,
+			existing.getFieldAsString("_graph").value_or("")};
+	} catch (const std::exception& exception) {
+		error = "existing edge cannot be decoded: " + std::string(exception.what());
+		return false;
 	}
-	return std::nullopt;
+	return true;
 }
 
 } // namespace
@@ -256,48 +276,86 @@ std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> GraphIndexManager::createWrit
  * @details Calls: isOpen(), Status::Error(), getFieldAsString(), empty(), THEMIS_ERROR(), createWriteBatch(), rollback(), commit().
  */
 GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge) {
+	return addEdgeWithOutcome(edge).status;
+}
+
+GraphIndexManager::EdgeMutationResult
+GraphIndexManager::addEdgeWithOutcome(const BaseEntity& edge) {
 	if (!db_.isOpen()) {
-	  return Status::Error("addEdge: Datenbank ist nicht geöffnet");
+	  return {Status::Error("addEdge: Datenbank ist nicht geöffnet"), {}, {}, {}, {}, false};
 	}
 
 	auto eidOpt = edge.getFieldAsString("id");
 	auto fromOpt = edge.getFieldAsString("_from");
 	auto toOpt = edge.getFieldAsString("_to");
 	if (!eidOpt || !fromOpt || !toOpt) {
-		return Status::Error("addEdge: Felder 'id', '_from' und '_to' sind erforderlich");
+		return {Status::Error("addEdge: Felder 'id', '_from' und '_to' sind erforderlich"),
+		        {}, {}, {}, {}, false};
 	}
 
 	// QW-45 Guard: Fail-closed validation for empty _from/_to fields
 	if (fromOpt->empty()) {
 		THEMIS_ERROR("QW-45 Guard: Edge rejected - _from field is empty (fail-closed)");
-		return Status::Error("addEdge: QW-45 Guard - _from node ID cannot be empty");
+		return {Status::Error("addEdge: QW-45 Guard - _from node ID cannot be empty"),
+		        *eidOpt, {}, {}, {}, false};
 	}
 	if (toOpt->empty()) {
 		THEMIS_ERROR("QW-45 Guard: Edge rejected - _to field is empty (fail-closed)");
-		return Status::Error("addEdge: QW-45 Guard - _to node ID cannot be empty");
+		return {Status::Error("addEdge: QW-45 Guard - _to node ID cannot be empty"),
+		        *eidOpt, {}, {}, {}, false};
 	}
 	if (eidOpt->empty()) {
 		THEMIS_ERROR("QW-45 Guard: Edge rejected - id field is empty (fail-closed)");
-		return Status::Error("addEdge: QW-45 Guard - edge ID cannot be empty");
+		return {Status::Error("addEdge: QW-45 Guard - edge ID cannot be empty"),
+		        {}, {}, {}, {}, false};
 	}
 
 	auto graph_fence = db_.acquireGraphWriteGuard();
 	auto batch = db_.createGraphWriteBatch(graph_fence);
 	if (!batch) {
-	  return Status::Error("addEdge: Konnte WriteBatch nicht erstellen");
+	  return {Status::Error("addEdge: Konnte WriteBatch nicht erstellen"),
+	          *eidOpt, {}, {}, {}, false};
 	}
+
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(db_, *eidOpt, existing, identityError)) {
+		return {Status::Error("addEdge: refusing to overwrite: " + identityError),
+		        *eidOpt, {}, {}, {}, false};
+	}
+
+	std::unique_lock<std::shared_mutex> topologyLock(topology_mutex_);
 	auto st = addEdge(edge, *batch);
-	if (!st.ok) { batch->rollback(); return st; }
+	if (!st.ok) {
+	  batch->rollback();
+	  return {st, *eidOpt, {}, {}, {}, false};
+	}
 	if (!batch->commit()) {
-	  return Status::Error("addEdge: Commit des Batches fehlgeschlagen");
+	  batch->rollback();
+	  return {Status::Error("addEdge: Commit des Batches fehlgeschlagen"),
+	          *eidOpt, {}, {}, {}, false};
 	}
 
 	const std::string& eid = *eidOpt;
 	const std::string& from = *fromOpt;
 	const std::string& to = *toOpt;
+	if (topologyLoaded_.load(std::memory_order_acquire)) {
+		if (existing) {
+			removeEdgeFromTopologyUnlocked_(eid, existing->from, existing->to, existing->graphId);
+		}
+		addEdgeToTopologyUnlocked_(
+			eid, from, to, edge.getFieldAsString("_graph").value_or(""));
+	}
 	auto raw = db_.get(KeySchema::makeGraphOutdexKey(from, eid));
 	THEMIS_INFO("addEdge: from={} to={} edge={} raw_present={} raw_size={}", from, to, eid, raw.has_value(), raw ? raw->size() : 0);
-	return Status::OK();
+	return {
+		Status::OK(),
+		eid,
+		existing ? std::optional<std::string>(existing->from) : std::nullopt,
+		existing ? std::optional<std::string>(existing->to) : std::nullopt,
+		existing ? std::optional<std::string>(existing->graphId) : std::nullopt,
+		true
+	};
 }
 
 /**
@@ -307,45 +365,66 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge) {
  * @details Calls: isOpen(), Status::Error(), empty(), KeySchema::makeGraphEdgeKey(), get(), Status::OK(), BaseEntity::deserialize(), std::string().
  */
 GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId) {
+	return deleteEdgeWithOutcome(edgeId).status;
+}
+
+GraphIndexManager::EdgeMutationResult
+GraphIndexManager::deleteEdgeWithOutcome(std::string_view edgeId) {
 	if (!db_.isOpen()) {
-	  return Status::Error("deleteEdge: Datenbank ist nicht geöffnet");
+	  return {Status::Error("deleteEdge: Datenbank ist nicht geöffnet"),
+	          std::string(edgeId), {}, {}, {}, false};
 	}
 	if (edgeId.empty()) {
-	  return Status::Error("deleteEdge: edgeId darf nicht leer sein");
+	  return {Status::Error("deleteEdge: edgeId darf nicht leer sein"),
+	          {}, {}, {}, {}, false};
 	}
 	if (edgeId.find(':') != std::string_view::npos) {
-		return Status::Error("deleteEdge: ambiguous legacy graph edge ID");
+		return {Status::Error("deleteEdge: ambiguous legacy graph edge ID"),
+		        std::string(edgeId), {}, {}, {}, false};
 	}
 
 	// Edge laden, um _from/_to zu ermitteln
 	auto graph_fence = db_.acquireGraphWriteGuard();
 	auto batch = db_.createGraphWriteBatch(graph_fence);
 	if (!batch) {
-	  return Status::Error("deleteEdge: Konnte WriteBatch nicht erstellen");
+	  return {Status::Error("deleteEdge: Konnte WriteBatch nicht erstellen"),
+	          std::string(edgeId), {}, {}, {}, false};
 	}
 
-	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
-	auto blob = db_.get(edgeKey);
-	if (!blob) {
-		// Idempotent: nichts zu löschen
-		return Status::OK();
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(db_, edgeId, existing, identityError)) {
+		return {Status::Error("deleteEdge: " + identityError),
+		        std::string(edgeId), {}, {}, {}, false};
+	}
+	if (!existing) {
+		// Idempotent: nothing to delete.
+		return {Status::OK(), std::string(edgeId), {}, {}, {}, false};
 	}
 
-	BaseEntity e = BaseEntity::deserialize(std::string(edgeId), *blob);
-	auto fromOpt = e.getFieldAsString("_from");
-	auto toOpt = e.getFieldAsString("_to");
-	if (!fromOpt || !toOpt || fromOpt->empty() || toOpt->empty() ||
-		fromOpt->find(':') != std::string::npos ||
-		toOpt->find(':') != std::string::npos) {
-		return Status::Error("deleteEdge: missing or ambiguous legacy endpoints");
-	}
-
+	std::unique_lock<std::shared_mutex> topologyLock(topology_mutex_);
 	auto st = deleteEdge(edgeId, *batch);
-	if (!st.ok) { batch->rollback(); return st; }
-	if (!batch->commit()) {
-	  return Status::Error("deleteEdge: Commit des Batches fehlgeschlagen");
+	if (!st.ok) {
+	  batch->rollback();
+	  return {st, std::string(edgeId), {}, {}, {}, false};
 	}
-	return Status::OK();
+	if (!batch->commit()) {
+	  batch->rollback();
+	  return {Status::Error("deleteEdge: Commit des Batches fehlgeschlagen"),
+	          std::string(edgeId), {}, {}, {}, false};
+	}
+	if (topologyLoaded_.load(std::memory_order_acquire)) {
+		removeEdgeFromTopologyUnlocked_(
+			std::string(edgeId), existing->from, existing->to, existing->graphId);
+	}
+	return {
+		Status::OK(),
+		std::string(edgeId),
+		existing->from,
+		existing->to,
+		existing->graphId,
+		true
+	};
 }
 
 /**
@@ -388,8 +467,10 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 		toOpt->find(':') != std::string::npos) {
 		return Status::Error("addEdge(batch): ambiguous legacy graph key component");
 	}
-	if (const auto conflict = existingGraphEdgeConflict(db_, *eidOpt)) {
-		return Status::Error("addEdge(batch): refusing to overwrite " + *conflict);
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(db_, *eidOpt, existing, identityError)) {
+		return Status::Error("addEdge(batch): refusing to overwrite " + identityError);
 	}
 	
 	const std::string& eid = *eidOpt; const std::string& from = *fromOpt; const std::string& to = *toOpt;
@@ -510,23 +591,16 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 		return Status::Error(std::string("addEdge: encryption failed: ") + e.what());
 	}
 
-	// Extract graphId from edge (optional field)
-	std::string graphId = edge.getFieldAsString("_graph").value_or("");
-
-	{
-		// LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
-		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
-		// Edge speichern (Primärspeicher)
-		batch.putGraph(KeySchema::makeGraphEdgeKey(eid), stored.serialize());
-		// Adjazenz-Indizes
-		batch.putGraph(KeySchema::makeGraphOutdexKey(from, eid), toBytes(to));
-		batch.putGraph(KeySchema::makeGraphIndexKey(to, eid), toBytes(from));
-
-		// Update in-memory topology if loaded
-		if (topologyLoaded_.load(std::memory_order_acquire)) {
-			addEdgeToTopologyUnlocked_(eid, from, to, graphId);
-		}
+	// A replacement is one batch: remove the old adjacency keys before adding
+	// the new document and adjacency. In-memory topology is published only by
+	// the manager-owned commit path after RocksDB succeeds.
+	if (existing) {
+		batch.delGraph(KeySchema::makeGraphOutdexKey(existing->from, eid));
+		batch.delGraph(KeySchema::makeGraphIndexKey(existing->to, eid));
 	}
+	batch.putGraph(KeySchema::makeGraphEdgeKey(eid), stored.serialize());
+	batch.putGraph(KeySchema::makeGraphOutdexKey(from, eid), toBytes(to));
+	batch.putGraph(KeySchema::makeGraphIndexKey(to, eid), toBytes(from));
 
 	return Status::OK();
 }
@@ -549,31 +623,19 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId,
 		return Status::Error("deleteEdge(tx): ambiguous legacy graph edge ID");
 	}
 	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
-	auto blob = db_.get(edgeKey);
-	if (!blob) {
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(db_, edgeId, existing, identityError)) {
+		return Status::Error("deleteEdge(batch): " + identityError);
+	}
+	if (!existing) {
 	  return Status::OK();
 	}
-	BaseEntity e = BaseEntity::deserialize(std::string(edgeId), *blob);
-	auto fromOpt = e.getFieldAsString("_from");
-	auto toOpt = e.getFieldAsString("_to");
-	if (!fromOpt || !toOpt || fromOpt->empty() || toOpt->empty() ||
-		fromOpt->find(':') != std::string::npos ||
-		toOpt->find(':') != std::string::npos) {
-		return Status::Error("deleteEdge(tx): missing or ambiguous legacy endpoints");
-	}
-	std::string graphId = e.getFieldAsString("_graph").value_or("");
-	{
-		// LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
-		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
-		batch.delGraph(edgeKey);
-		batch.delGraph(KeySchema::makeGraphOutdexKey(*fromOpt, std::string(edgeId)));
-		batch.delGraph(KeySchema::makeGraphIndexKey(*toOpt, std::string(edgeId)));
-
-		// Update in-memory topology if loaded
-		if (topologyLoaded_.load(std::memory_order_acquire)) {
-			removeEdgeFromTopologyUnlocked_(std::string(edgeId), *fromOpt, *toOpt, graphId);
-		}
-	}
+	batch.delGraph(edgeKey);
+	batch.delGraph(KeySchema::makeGraphOutdexKey(
+		existing->from, std::string(edgeId)));
+	batch.delGraph(KeySchema::makeGraphIndexKey(
+		existing->to, std::string(edgeId)));
 	return Status::OK();
 }
 
@@ -2378,8 +2440,10 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 		toOpt->find(':') != std::string::npos) {
 		return Status::Error("addEdge(txn): ambiguous legacy graph key component");
 	}
-	if (const auto conflict = existingGraphEdgeConflict(db_, *eidOpt)) {
-		return Status::Error("addEdge(txn): refusing to overwrite " + *conflict);
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(db_, *eidOpt, existing, identityError)) {
+		return Status::Error("addEdge(txn): refusing to overwrite " + identityError);
 	}
 	
 	const std::string& eid = *eidOpt; 
