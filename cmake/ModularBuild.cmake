@@ -1707,6 +1707,7 @@ endif()
 set(THEMIS_LLM_API_SOURCES
     ../src/llm/prompt_policy.cpp
     ../src/llm/llm_factory_stub.cpp
+    ../src/llm/embedded_llm_stub.cpp
     ../src/llm/api/docs_assistant_adapter.cpp
     ../src/llm/api/themis_help_lora_adapter.cpp
 )

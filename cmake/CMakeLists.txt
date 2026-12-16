@@ -3730,6 +3730,7 @@ if(NOT THEMIS_ENABLE_LLM)
     list(APPEND THEMIS_CORE_SOURCES
     ../src/llm/llm_interaction_store.cpp
     ../src/llm/prompt_manager.cpp
+    ../src/llm/embedded_llm_stub.cpp
     ../src/llm/ethical_guidelines_manager.cpp
     # The sharding manifest state machine also uses this codec when inference is disabled.
     ../src/llm/lora_framework/adapter_manifest_command.cpp
