@@ -81,6 +81,9 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   exact SHA-256 VSIX as an automatic `develop` Marketplace pre-release through
   OIDC; a build/test/package failure blocks publication without depending on
   ThemisDB CMake, Docker, or edition release lanes.
+  Marketplace identity `makr-code.themisdb-devdb-vscode-preview` was verified
+  at published version `0.1.0`; only Trusted Publishing/OIDC policy setup and
+  integration into `develop` remain before the first automatic push.
   Successful official-package startup, full GGUF inference, cross-platform runtime and attended Copilot
   Chat E2E evidence remain open. No GA/readiness gate is closed.
   PR file/commit hydration, chat import and embeddings remain separately

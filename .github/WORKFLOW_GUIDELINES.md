@@ -141,8 +141,13 @@ publisher owner must:
 4. Protect `develop` and the workflow files so unreviewed code cannot reach the
    automatic publisher.
 
-Marketplace identity and OIDC policy cannot be inferred from this repository.
-The first real automatic run must therefore be monitored. Offline safety checks:
+Marketplace identity was independently verified on 2026-12-16:
+`makr-code.themisdb-devdb-vscode-preview` exists and its latest published version
+is `0.1.0`; the automatic CI version starts above the current checked-in
+`0.1.20` base and therefore above that Marketplace version. The Trusted
+Publishing/OIDC policy cannot be inferred from the repository and remains the
+only Marketplace-side setup item. The first real automatic run must be
+monitored. Offline safety checks:
 `python3 -m unittest discover -s tests -p 'test_devdb_vscode_release.py' -v`;
 workflow lint uses `pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode lint`.
 No live Marketplace exchange can be verified locally.
