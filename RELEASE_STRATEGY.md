@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-03-15"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-16"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -37,6 +37,11 @@ Exact model backend not verifiable from final document text alone.
 - Pull requests and routine development use fast, targeted validation to minimize resource usage and keep velocity high.
 - Scheduled nightly builds perform the deeper full validation pass for integration, packaging, and distribution readiness.
 - Regular release publication remains human-gated and is not triggered by every merge or push; nightly GitHub prereleases and validated Docker manifests use the automatic flow in §8.
+- The separately governed DevDB VS Code extension is published by
+  `release-devdb-vscode.yml` from every successful extension-scoped `develop`
+  build as an independently versioned pre-release. Build/test/package/digest
+  failures block publication; ThemisDB CMake, Docker, and edition release jobs
+  are not dependencies.
 
 ## 2. Versioning
 

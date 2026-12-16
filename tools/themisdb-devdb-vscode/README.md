@@ -588,6 +588,17 @@ both the VS Code profile and `COPILOT_HOME` when running host tests: a separate
 VS Code profile alone does not isolate Copilot's own configuration.
 The package is a preview and is not installed or published by this command.
 
+Repository CI uses a separate VSIX-only pipeline,
+`.github/workflows/release-devdb-vscode.yml`. A successful `develop` build
+that touches the extension runs `npm ci`, `npm run build`, all focused tests,
+packages the VSIX, verifies its identity/digest and automatically publishes
+the exact artifact as a Marketplace pre-release through OIDC. Each runner
+derives a unique version from the checked-in extension version plus the
+GitHub run number and attempt; that CI-only change is not committed. A build,
+test, artifact or Marketplace authentication failure stops the release. This
+pipeline does not depend on the ThemisDB CMake/CTest or Docker release
+matrices, and no API token is stored in the repository.
+
 ## License
 
 The extension uses the repository's **MIT License with Government Clause**,

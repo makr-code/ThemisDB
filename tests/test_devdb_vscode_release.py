@@ -16,11 +16,11 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
 REQUEST = {
-    "EVENT_NAME": "workflow_dispatch",
+    "EVENT_NAME": "push",
     "REPOSITORY": "makr-code/ThemisDB",
-    "REQUEST_PUBLISH": "true",
-    "REF_PROTECTED": "true",
-    "REF": "refs/tags/devdb-v1.2.3",
+    "REF": "refs/heads/develop",
+    "RUN_NUMBER": "17",
+    "RUN_ATTEMPT": "2",
 }
 MANIFEST = {
     "publisher": "makr-code",
@@ -35,18 +35,22 @@ class DevdbReleaseTests(unittest.TestCase):
         release.validate_request(REQUEST)
         for change in (
             {"EVENT_NAME": "pull_request"},
-            {"EVENT_NAME": "push"},
+            {"EVENT_NAME": "schedule"},
             {"REPOSITORY": "fork/ThemisDB"},
-            {"REF_PROTECTED": "false"},
-            {"REF": "refs/heads/develop"},
-            {"REF": "refs/tags/devdb-v1.2.3-rc1"},
-            {"REQUEST_PUBLISH": ""},
+            {"REF": "refs/heads/feature"},
+            {"REF": "refs/tags/devdb-v1.2.3"},
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 release.validate_request({**REQUEST, **change})
 
-    def test_preview_does_not_require_a_release_tag(self):
-        release.validate_request({**REQUEST, "REQUEST_PUBLISH": "false", "REF": "refs/heads/develop"})
+    def test_manual_dispatch_is_allowed_only_from_develop(self):
+        release.validate_request({**REQUEST, "EVENT_NAME": "workflow_dispatch"})
+        with self.assertRaises(ValueError):
+            release.validate_request({
+                **REQUEST,
+                "EVENT_NAME": "workflow_dispatch",
+                "REF": "refs/heads/feature",
+            })
 
     def test_missing_extension_and_missing_scripts_fail(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(release, "EXTENSION", Path(tmp)):
@@ -60,7 +64,6 @@ class DevdbReleaseTests(unittest.TestCase):
     def test_identity_and_version_mismatches_fail(self):
         for change in (
             {"publisher": "other"},
-            {"version": "1.2.4"},
             {"version": "1.2.3-rc1"},
             {"name": "../bad"},
         ):
@@ -82,26 +85,56 @@ class DevdbReleaseTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "identity differs"):
                         release.validate_artifact(vsix, REQUEST)
 
-    def test_workflow_publish_is_downstream_and_oidc_is_isolated(self):
+    def test_ci_version_is_unique_per_run_and_attempt(self):
+        self.assertEqual(release.marketplace_version("1.2.3", "17", "2"), "1.2.17003002")
+        self.assertEqual(release.marketplace_version("1.2.3", "18", "1"), "1.2.18003001")
+        for source, run, attempt in (
+            ("1.2.3-rc1", "17", "1"),
+            ("1.2.3", "0", "1"),
+            ("1.2.3", "17", "1000"),
+        ):
+            with self.subTest(source=source, run=run, attempt=attempt), self.assertRaises(ValueError):
+                release.marketplace_version(source, run, attempt)
+
+    def test_prepare_version_updates_manifest_and_lock_only(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, "EXTENSION", Path(tmp)):
+            root = Path(tmp)
+            (root / "package.json").write_text(json.dumps(MANIFEST))
+            (root / "package-lock.json").write_text(json.dumps({
+                "version": "1.2.3",
+                "packages": {"": {"version": "1.2.3", "name": "devdb"}},
+            }))
+            version = release.prepare_version(REQUEST)
+            manifest = json.loads((root / "package.json").read_text())
+            lock = json.loads((root / "package-lock.json").read_text())
+            self.assertEqual(version, "1.2.17003002")
+            self.assertEqual(manifest["version"], version)
+            self.assertEqual(lock["version"], version)
+            self.assertEqual(lock["packages"][""]["version"], version)
+
+    def test_workflow_builds_independently_then_publishes_pre_release(self):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-devdb-vscode.yml").read_text())
         triggers = workflow.get(True, workflow.get("on"))
-        self.assertEqual(set(triggers), {"workflow_dispatch"})
-        self.assertFalse(triggers["workflow_dispatch"]["inputs"]["publish"]["default"])
+        self.assertEqual(set(triggers), {"push", "workflow_dispatch"})
+        self.assertEqual(triggers["push"]["branches"], ["develop"])
+        self.assertIn("tools/themisdb-devdb-vscode/**", triggers["push"]["paths"])
         build, publish = (workflow["jobs"][name] for name in ("build", "publish"))
         self.assertEqual(publish["needs"], ["build"])
         self.assertNotIn("id-token", build["permissions"])
         self.assertEqual(publish["permissions"]["id-token"], "write")
-        for guard in ("workflow_dispatch", "makr-code/ThemisDB", "inputs.publish == true", "github.ref_type == 'tag'", "github.ref_protected == true"):
-            self.assertIn(guard, publish["if"])
+        self.assertIn("needs.build.result == 'success'", publish["if"])
         self.assertEqual(publish["environment"], "devdb-marketplace-production")
         self.assertFalse(any("continue-on-error" in step for step in build["steps"]))
         build_commands = "\n".join(step.get("run", "") for step in build["steps"])
         publish_commands = "\n".join(step.get("run", "") for step in publish["steps"])
-        for command in ("request", "source", "npm run build", "npm test", "vsce", "artifact"):
+        for command in (
+            "request", "source", "npm run build", "npm test",
+            "prepare-version", "vsce", "artifact",
+        ):
             self.assertIn(command, build_commands)
         self.assertNotIn("publish --oidc", build_commands)
         self.assertIn("sha256sum --check", publish_commands)
-        self.assertIn("publish --oidc --packagePath", publish_commands)
+        self.assertIn("publish --oidc --pre-release --packagePath", publish_commands)
         self.assertNotIn("--skip-duplicate", publish_commands)
 
 
