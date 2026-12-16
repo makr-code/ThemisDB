@@ -1,2 +1,2 @@
 export const DEVDB_MCP_CONTRACT_VERSION = 1;
-export const DEVDB_MCP_ADAPTER_VERSION = "0.1.24";
+export const DEVDB_MCP_ADAPTER_VERSION = "0.1.25";

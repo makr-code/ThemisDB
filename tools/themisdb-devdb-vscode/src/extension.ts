@@ -88,7 +88,8 @@ export function activate(context: vscode.ExtensionContext): void {
         });
         void vscode.window.showInformationMessage(
           `GitHub sync complete: ${result.issues_updated} issues and ` +
-          `${result.prs_updated} PRs updated through ${result.synced_through}.`
+          `${result.prs_updated} PRs updated; ${result.pr_snapshots_updated} PR ` +
+          `file/commit snapshot pairs refreshed through ${result.synced_through}.`
         );
       } catch (error) {
         output.appendLine(`GitHub sync: ${errorMessage(error)}`);

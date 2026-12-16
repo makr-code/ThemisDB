@@ -121,8 +121,13 @@ confirmed page checkpoint durable; rerun the same command to resume.
 
 The sync is intentionally not scheduled. It imports only issues/PRs newer than
 the previous durable watermark, so the operator controls GitHub traffic and
-token exposure. It does not infer deletions, source freshness beyond the API
-response, repository file contents, chat data or vectors. If a record was
+token exposure. Updated PRs also refresh bounded file and commit-SHA snapshots.
+The extension verifies the PR number, head/base SHAs and expected counts before
+and after collection reads. It writes explicit incomplete snapshots when the
+GitHub 3,000-file or 250-commit boundary prevents a complete claim.
+
+It does not infer deletions, source freshness beyond the API response,
+repository file contents, chat data or vectors. If a record was
 deleted or moved on GitHub, handle that separately after inspecting the
 source; this sync never guesses a deletion from an absent page.
 

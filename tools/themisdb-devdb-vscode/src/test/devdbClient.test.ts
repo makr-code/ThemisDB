@@ -52,7 +52,8 @@ test("bootstrap client confirms indexes, atomic entity batches, manifest and cou
       ]);
     }
     if (url.pathname === "/entities/batch") {
-      return Response.json({ success: true, total: 1, succeeded: 1, failed: 0 });
+      const count = (body as { operations: unknown[] }).operations.length;
+      return Response.json({ success: true, total: count, succeeded: count, failed: 0 });
     }
     return Response.json({ success: true, key: body?.key });
   }) as typeof fetch;
@@ -68,6 +69,18 @@ test("bootstrap client confirms indexes, atomic entity batches, manifest and cou
   const operation = (batch?.body as { operations: Array<{ key: string; blob: string }> }).operations[0];
   assert.equal(operation.key, "prs:12");
   assert.deepEqual(JSON.parse(operation.blob).fixes, "[\"issue:4\"]");
+  await client.writePrSnapshots([
+    { id: "pr_file_set:12", files_complete: true },
+    { id: "pr_commit_set:12", commits_complete: true }
+  ]);
+  const snapshotBatch = [...requests].reverse().find(request =>
+    request.path === "/entities/batch" &&
+    (request.body as { operations?: unknown[] }).operations?.length === 2
+  );
+  assert.deepEqual(
+    (snapshotBatch?.body as { operations: Array<{ key: string }> }).operations.map(item => item.key),
+    ["pr_file_sets:12", "pr_commit_sets:12"]
+  );
   await client.writeBootstrapManifest({ status: "complete" });
   assert.equal(
   requests.find(request => request.path === "/entities/devdb_bootstrap:v1")?.method,

@@ -509,6 +509,39 @@ export class DevDbClient {
     }
   }
 
+  async writePrSnapshots(
+    records: Array<Record<string, unknown>>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (records.length < 1 || records.length > 100) {
+      throw new DevDbError("PR snapshot batch is invalid.", undefined, "invalid");
+    }
+    const operations = records.map(record => {
+      const id = record.id;
+      if (typeof id !== "string" ||
+          !/^pr_(?:file|commit)_set:[1-9][0-9]{0,18}$/.test(id)) {
+        throw new DevDbError("PR snapshot ID is invalid.", undefined, "invalid");
+      }
+      const number = id.slice(id.indexOf(":") + 1);
+      const collection = id.startsWith("pr_file_set:") ? "pr_file_sets" : "pr_commit_sets";
+      return {
+        op: "put",
+        key: `${collection}:${number}`,
+        blob: JSON.stringify(record)
+      };
+    });
+    const result = await this.requestJson("POST", "/entities/batch", { operations }, signal);
+    if (!isRecord(result) || result.success !== true ||
+        result.total !== records.length || result.succeeded !== records.length ||
+        result.failed !== 0) {
+      throw new DevDbError(
+        "DevDB did not atomically confirm the PR snapshot batch.",
+        undefined,
+        "invalid"
+      );
+    }
+  }
+
   async countBootstrapEntities(
     table: "issues" | "prs",
     signal?: AbortSignal

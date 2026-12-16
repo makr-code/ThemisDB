@@ -13,6 +13,10 @@ const MAX_ATTEMPTS = 4;
 export interface SyncTarget extends BootstrapTarget {
   readSyncManifest(signal?: AbortSignal): Promise<Record<string, unknown> | null>;
   writeSyncManifest(manifest: Record<string, unknown>, signal?: AbortSignal): Promise<void>;
+  writePrSnapshots(
+    records: Array<Record<string, unknown>>,
+    signal?: AbortSignal
+  ): Promise<void>;
 }
 
 export interface SyncOptions {
@@ -29,6 +33,7 @@ export interface SyncResult {
   repository: string;
   issues_updated: number;
   prs_updated: number;
+  pr_snapshots_updated: number;
   synced_through: string;
   completed_at: string;
 }
@@ -73,6 +78,7 @@ export async function syncDevDb(options: SyncOptions): Promise<SyncResult> {
     repository
   );
   let manifest = stored;
+  let prSnapshotsUpdated = 0;
   if (!manifest || manifest.status === "complete") {
     manifest = {
       format: "themisdb-github-sync-v1",
@@ -81,7 +87,7 @@ export async function syncDevDb(options: SyncOptions): Promise<SyncResult> {
       repository,
       phase: "issues",
       page: 1,
-      watermark: manifest?.completed_at ?? latestCompletedWatermark(bootstrap),
+      watermark: manifest?.started_at ?? latestCompletedWatermark(bootstrap),
       started_at: now().toISOString(),
       updated_at: now().toISOString(),
       issues_updated: 0,
@@ -99,6 +105,7 @@ export async function syncDevDb(options: SyncOptions): Promise<SyncResult> {
       fetchImpl, repository, manifest.phase, manifest.page, token, options.signal
     );
     const updated: Array<Record<string, unknown>> = [];
+    const updatedRaw: Array<Record<string, unknown>> = [];
     let reachedWatermark = raw.length === 0;
     for (const value of raw) {
       const record = requireRecord(value);
@@ -113,10 +120,30 @@ export async function syncDevDb(options: SyncOptions): Promise<SyncResult> {
       const document = manifest.phase === "issues"
         ? issueDocument(value)
         : pullRequestDocument(value, repository);
-      if (document) updated.push(document);
+      if (document) {
+        updated.push(document);
+        updatedRaw.push(record);
+      }
     }
 
     if (updated.length > 0) {
+      if (manifest.phase === "prs") {
+        const snapshots = await hydrateUpdatedPullRequestSnapshots(
+          fetchImpl,
+          repository,
+          updatedRaw,
+          token,
+          options.signal,
+          message => options.onProgress?.(message)
+        );
+        for (const batch of chunks(snapshots, 100)) {
+          await retryWrite(
+            () => target.writePrSnapshots(batch, options.signal),
+            options.signal
+          );
+        }
+        prSnapshotsUpdated += snapshots.length / 2;
+      }
       const batches = chunks(updated, PAGE_SIZE);
       for (const batch of batches) {
         await retryWrite(
@@ -149,9 +176,303 @@ export async function syncDevDb(options: SyncOptions): Promise<SyncResult> {
     repository,
     issues_updated: manifest.issues_updated,
     prs_updated: manifest.prs_updated,
+    pr_snapshots_updated: prSnapshotsUpdated,
     synced_through: manifest.started_at,
     completed_at: manifest.completed_at!
   };
+}
+
+async function hydrateUpdatedPullRequestSnapshots(
+  fetchImpl: typeof fetch,
+  repository: string,
+  raw: unknown[],
+  token: string | undefined,
+  signal: AbortSignal | undefined,
+  onProgress: (message: string) => void
+): Promise<Array<Record<string, unknown>>> {
+  const snapshots: Array<Record<string, unknown>> = [];
+  for (const value of raw) {
+    const record = requireRecord(value);
+    if (typeof record.number !== "number") continue;
+    const updatedAt = record.updated_at;
+    if (typeof updatedAt !== "string" || !Number.isFinite(Date.parse(updatedAt))) {
+      throw new DevDbError("GitHub PR snapshot metadata is invalid.", undefined, "invalid");
+    }
+    onProgress(`Refreshing PR #${record.number} file and commit snapshots`);
+    snapshots.push(...await hydratePullRequestSnapshot(
+      fetchImpl, repository, record, token, signal
+    ));
+  }
+  return snapshots;
+}
+
+async function hydratePullRequestSnapshot(
+  fetchImpl: typeof fetch,
+  repository: string,
+  listed: Record<string, unknown>,
+  token: string | undefined,
+  signal: AbortSignal | undefined
+): Promise<[Record<string, unknown>, Record<string, unknown>]> {
+  if (!Number.isSafeInteger(listed.number) || (listed.number as number) < 1) {
+    throw new DevDbError("GitHub PR list number is invalid.", undefined, "invalid");
+  }
+  const number = listed.number as number;
+  const initial = requireRecord(await fetchGitHubJson(
+    fetchImpl,
+    `${repository}/pulls/${number}`,
+    token,
+    signal
+  ));
+  const before = pullRequestSnapshotIdentity(initial);
+  let fileSet: Record<string, unknown>;
+  if (before.changed_files >= 3_000) {
+    fileSet = {
+      id: `pr_file_set:${before.number}`,
+      repository,
+      pr: `pr:${before.number}`,
+      number: before.number,
+      head_sha: before.head_sha,
+      base_sha: before.base_sha,
+      file_count: 0,
+      changed_path_count: 0,
+      files: [],
+      files_complete: false
+    };
+  } else {
+    const rows = await fetchAllGitHubRows(
+      fetchImpl,
+      repository,
+      `pulls/${before.number}/files`,
+      token,
+      signal
+    );
+    const files: Array<Record<string, string>> = [];
+    const paths = new Map<string, Set<string>>();
+    for (const value of rows) {
+      const row = requireRecord(value);
+      if (typeof row.filename !== "string" || row.filename.length === 0 ||
+          typeof row.status !== "string" || row.status.length === 0 ||
+          (row.previous_filename !== undefined &&
+           (typeof row.previous_filename !== "string" || row.previous_filename.length === 0))) {
+        throw new DevDbError(`PR #${before.number} file snapshot is invalid.`, undefined, "invalid");
+      }
+      const item: Record<string, string> = {
+        path: row.filename,
+        status: row.status
+      };
+      if (typeof row.previous_filename === "string") {
+        item.previous_path = row.previous_filename;
+      }
+      const statuses = paths.get(row.filename) ?? new Set<string>();
+      const combined = new Set([...statuses, row.status]);
+      if ((statuses.size > 0 &&
+           (statuses.has(row.status) ||
+            combined.size !== 2 ||
+            !combined.has("added") ||
+            !combined.has("removed"))) ||
+          (row.status === "renamed" && typeof row.previous_filename !== "string")) {
+        throw new DevDbError(
+          `PR #${before.number} file snapshot contains duplicate or invalid paths.`,
+          undefined,
+          "invalid"
+        );
+      }
+      statuses.add(row.status);
+      paths.set(row.filename, statuses);
+      files.push(item);
+    }
+    if (paths.size !== before.changed_files) {
+      throw new DevDbError(
+        `PR #${before.number} file snapshot is incomplete or changing.`,
+        undefined,
+        "invalid"
+      );
+    }
+    fileSet = {
+      id: `pr_file_set:${before.number}`,
+      repository,
+      pr: `pr:${before.number}`,
+      number: before.number,
+      head_sha: before.head_sha,
+      base_sha: before.base_sha,
+      file_count: files.length,
+      changed_path_count: paths.size,
+      files,
+      files_complete: true
+    };
+  }
+
+  let commitSet: Record<string, unknown>;
+  if (before.commit_count > 250) {
+    commitSet = {
+      id: `pr_commit_set:${before.number}`,
+      repository,
+      pr: `pr:${before.number}`,
+      number: before.number,
+      head_sha: before.head_sha,
+      base_sha: before.base_sha,
+      commit_count: 0,
+      commits: [],
+      commits_complete: false
+    };
+  } else {
+    const rows = await fetchAllGitHubRows(
+      fetchImpl,
+      repository,
+      `pulls/${before.number}/commits`,
+      token,
+      signal
+    );
+    const commits = rows.map(value => {
+      const sha = requireRecord(value).sha;
+      if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) {
+        throw new DevDbError(`PR #${before.number} commit snapshot is invalid.`, undefined, "invalid");
+      }
+      return sha;
+    });
+    if (new Set(commits).size !== commits.length || commits.length !== before.commit_count) {
+      throw new DevDbError(
+        `PR #${before.number} commit snapshot is incomplete or changing.`,
+        undefined,
+        "invalid"
+      );
+    }
+    commitSet = {
+      id: `pr_commit_set:${before.number}`,
+      repository,
+      pr: `pr:${before.number}`,
+      number: before.number,
+      head_sha: before.head_sha,
+      base_sha: before.base_sha,
+      commit_count: commits.length,
+      commits,
+      commits_complete: true
+    };
+  }
+
+  const afterRows = requireRecord(await fetchGitHubJson(
+    fetchImpl,
+    `${repository}/pulls/${before.number}`,
+    token,
+    signal
+  ));
+  const after = pullRequestSnapshotIdentity(afterRows);
+  if (JSON.stringify(before) !== JSON.stringify(after)) {
+    throw new DevDbError(
+      `PR #${before.number} changed while snapshots were being read; retry the sync.`,
+      undefined,
+      "invalid"
+    );
+  }
+  return [fileSet, commitSet];
+}
+
+function pullRequestSnapshotIdentity(value: Record<string, unknown>): {
+  number: number;
+  head_sha: string;
+  base_sha: string;
+  changed_files: number;
+  commit_count: number;
+} {
+  const head = requireRecord(value.head);
+  const base = requireRecord(value.base);
+  if (!Number.isSafeInteger(value.number) || (value.number as number) < 1 ||
+      typeof head.sha !== "string" || !/^[0-9a-f]{40}$/.test(head.sha) ||
+      typeof base.sha !== "string" || !/^[0-9a-f]{40}$/.test(base.sha) ||
+      !Number.isSafeInteger(value.changed_files) || (value.changed_files as number) < 0 ||
+      !Number.isSafeInteger(value.commits) || (value.commits as number) < 0) {
+    throw new DevDbError("GitHub PR snapshot identity is invalid.", undefined, "invalid");
+  }
+  return {
+    number: value.number as number,
+    head_sha: head.sha,
+    base_sha: base.sha,
+    changed_files: value.changed_files as number,
+    commit_count: value.commits as number
+  };
+}
+
+async function fetchAllGitHubRows(
+  fetchImpl: typeof fetch,
+  repository: string,
+  resource: string,
+  token: string | undefined,
+  signal: AbortSignal | undefined
+): Promise<unknown[]> {
+  const rows: unknown[] = [];
+  let page = 1;
+  while (page <= 31) {
+    const path = `${repository}/${resource}?per_page=${PAGE_SIZE}&page=${page}`;
+    const parsed = await fetchGitHubJson(fetchImpl, path, token, signal);
+    if (!Array.isArray(parsed) || parsed.length > PAGE_SIZE) {
+      throw new DevDbError("GitHub PR snapshot page is invalid.", undefined, "invalid");
+    }
+    rows.push(...parsed);
+    if (parsed.length < PAGE_SIZE) return rows;
+    page++;
+  }
+  throw new DevDbError("GitHub PR snapshot pagination exceeded the bounded limit.");
+}
+
+async function fetchGitHubJson(
+  fetchImpl: typeof fetch,
+  repositoryAndPath: string,
+  token: string | undefined,
+  signal: AbortSignal | undefined
+): Promise<unknown> {
+  const url = new URL(`${GITHUB_API}/repos/${repositoryAndPath}`);
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "ThemisDB-DevDB-VSCode-Sync",
+    "X-GitHub-Api-Version": "2022-11-28"
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    throwIfAborted(signal);
+    let response: Response;
+    try {
+      response = await fetchImpl(url, {
+        headers,
+        credentials: "omit",
+        redirect: "manual",
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(30_000)])
+          : AbortSignal.timeout(30_000)
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (attempt === MAX_ATTEMPTS - 1) {
+        throw new DevDbError("GitHub PR snapshot request failed or timed out.");
+      }
+      await delay(1_200 * 2 ** attempt, signal);
+      continue;
+    }
+    if (response.status === 429 || response.status >= 500) {
+      void response.body?.cancel().catch(() => undefined);
+      if (attempt === MAX_ATTEMPTS - 1) {
+        throw new DevDbError(
+          `GitHub PR snapshot refresh failed with HTTP ${response.status}.`,
+          response.status
+        );
+      }
+      await delay(1_200 * 2 ** attempt, signal);
+      continue;
+    }
+    if (!response.ok || (response.status >= 300 && response.status < 400)) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new DevDbError(
+        `GitHub PR snapshot refresh failed with HTTP ${response.status}.`,
+        response.status
+      );
+    }
+    try {
+      return JSON.parse(await boundedBody(response)) as unknown;
+    } catch (error) {
+      if (error instanceof DevDbError) throw error;
+      throw new DevDbError("GitHub PR snapshot returned invalid JSON.", undefined, "invalid");
+    }
+  }
+  throw new DevDbError("GitHub PR snapshot retries exhausted.");
 }
 
 function latestCompletedWatermark(
