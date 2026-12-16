@@ -18,7 +18,7 @@ import { registerSetup } from "./setupWizard";
 import { syncDevDb, type SyncTarget } from "./devdbSync";
 import { syncRepositorySnapshot, type RepositorySyncTarget } from "./devdbRepositorySync";
 import {
-  importReviewedChat, inspectChatExport, splitReviewedRefs,
+  importReviewedChat, inspectChatExport, loadReviewedChat, splitReviewedRefs,
   validateReviewedChat, type ChatIngestTarget
 } from "./devdbChatIngest";
 import {
@@ -178,15 +178,52 @@ export function activate(context: vscode.ExtensionContext): void {
             "Reviewed chat import requires completed DevDB setup for the configured origin."
           );
         }
+        const source = await vscode.window.showQuickPick([
+          {
+            label: "Prepare a VS Code chat export",
+            detail: "Inspect metadata locally, then review and enter a redacted summary."
+          },
+          {
+            label: "Import a cloud-chat reviewed summary JSON",
+            detail: "Use a separately prepared, already-redacted file; no cloud service is contacted."
+          }
+        ], {
+          title: "Reviewed chat source",
+          placeHolder: "No automatic local or cloud chat discovery is performed."
+        });
+        if (source === undefined) return;
+        const cloudReviewed = source.label.startsWith("Import a cloud-chat");
         const selected = await vscode.window.showOpenDialog({
-          title: "Select one VS Code chat export to inspect",
+          title: cloudReviewed
+            ? "Select one reviewed cloud-chat summary JSON"
+            : "Select one VS Code chat export to inspect",
           canSelectFiles: true,
           canSelectFolders: false,
           canSelectMany: false,
-          filters: { "VS Code chat export": ["json"] }
+          filters: {
+            [cloudReviewed ? "Reviewed summary JSON" : "VS Code chat export"]: ["json"]
+          }
         });
         if (!selected?.length || selected[0].scheme !== "file") return;
         const repository = state.evidence.bootstrap.repository;
+        if (cloudReviewed) {
+          const reviewed = await loadReviewedChat(localSelectedPath(selected[0]));
+          const confirmation = await vscode.window.showWarningMessage(
+            `Import reviewed cloud-chat summary ${reviewed.reviewed_id}?`,
+            {
+              modal: true,
+              detail: "Attest that this externally prepared file contains only a reviewed, redacted summary, timestamp and explicit references. The extension did not contact a cloud provider and will not store raw transcript content."
+            },
+            "I reviewed and attest"
+          );
+          if (confirmation !== "I reviewed and attest") return;
+          const client = new DevDbClient(origin, undefined, 30_000);
+          const id = await importReviewedChat(client as ChatIngestTarget, reviewed);
+          void vscode.window.showInformationMessage(
+            `Reviewed cloud-chat summary imported as ${id}; no transcript was stored.`
+          );
+          return;
+        }
         const inspection = await inspectChatExport(localSelectedPath(selected[0]), repository);
         const reviewedId = await vscode.window.showInputBox({
           title: "Reviewed chat ID",

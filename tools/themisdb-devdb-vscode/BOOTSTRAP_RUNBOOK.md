@@ -143,16 +143,21 @@ files are skipped and reported only as counts.
 
 ## Reviewed chat summary import
 
-Run **Import Reviewed Chat Summary** and explicitly select one exported VS Code
-chat JSON. Review the suggested same-repository references, enter a stable
-non-sensitive ID, a redacted summary, timestamp and explicit refs, then confirm
-the redaction attestation. Raw transcript data never reaches DevDB or MCP.
+Run **Import Reviewed Chat Summary** and choose either:
+
+- a VS Code export: review suggested same-repository references, enter a stable
+  non-sensitive ID, a redacted summary, timestamp and explicit refs;
+- a prepared cloud-chat reviewed summary JSON: provide exactly `reviewed_id`,
+  `summary`, `created_at`, and `refs`, then attest that the external review is
+  complete.
+
+The cloud path does not connect to a provider, discover sessions or fetch
+history. In both paths, raw transcript data never reaches DevDB or MCP.
 
 The write is idempotent on the reviewed ID and stores only
-`id`, `summary`, `created_at`, and `refs`. No automatic session discovery,
-cloud connector, graph edges or embeddings are created. If the review is not
-adequate, cancel; the operation cannot make the summary safe on the user's
-behalf.
+`id`, `summary`, `created_at`, and `refs`. No automatic session discovery, cloud connector, graph edges or embeddings are
+created. If the review is not adequate, cancel; the operation cannot make the
+summary safe on the user's behalf.
 
 For a locally managed, loopback-only instance, the backend manifest can be
 inspected without mutating it:
