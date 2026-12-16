@@ -245,8 +245,8 @@ endforeach()
             .read_text(encoding="utf-8")
             .splitlines()
         }
-        self.assertIn(implementation, modular_lines)
-        self.assertIn(implementation, monolithic_lines)
+        self.assertNotIn(implementation, modular_lines)
+        self.assertNotIn(implementation, monolithic_lines)
 
         test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
         self.assertIn(
