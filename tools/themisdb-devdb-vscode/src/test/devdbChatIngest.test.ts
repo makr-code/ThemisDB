@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  importReviewedChat, inspectChatExport, splitReviewedRefs,
+  importReviewedChat, inspectChatExport, loadReviewedChat, splitReviewedRefs,
   validateReviewedChat
 } from "../devdbChatIngest";
 
@@ -62,6 +62,25 @@ test("reviewed chat validation bounds fields and accepts explicit evidence refs"
     created_at: "2026-12-16T10:00:00Z",
     refs: []
   }), /summary/);
+});
+
+test("reviewed cloud chat file accepts only the exact redacted contract", async () => {
+  const root = await mkdtemp(join(tmpdir(), "themis-reviewed-chat-"));
+  try {
+    const input = join(root, "reviewed.json");
+    const reviewed = {
+      reviewed_id: "cloud-review-001",
+      summary: "Redacted cloud-chat outcome.",
+      created_at: "2026-12-16T12:00:00Z",
+      refs: ["issue:42"]
+    };
+    await writeFile(input, JSON.stringify(reviewed));
+    assert.deepEqual(await loadReviewedChat(input), reviewed);
+    await writeFile(input, JSON.stringify({ ...reviewed, transcript: "must never be accepted" }));
+    await assert.rejects(loadReviewedChat(input), /exactly reviewed_id/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("reviewed chat import writes exact redacted document under stable ID", async () => {

@@ -265,17 +265,20 @@ not live file watching and not proof of Git provenance or GitHub freshness.
 
 ## Explicit reviewed chat summary ingest
 
-Run **Import Reviewed Chat Summary** only for one explicitly selected VS Code
-`Chat: Export Chat...` JSON export. The command inspects request/response text
-locally to suggest at most 32 explicit same-repository GitHub issue/PR URLs, but
-does not return or persist the transcript. The operator must enter a stable
-reviewed ID, a redacted summary, timestamp and explicit references.
+Run **Import Reviewed Chat Summary** for either one explicitly selected VS Code
+`Chat: Export Chat...` JSON export or a separately prepared cloud-chat reviewed
+summary JSON. The VS Code path inspects request/response text locally to suggest
+at most 32 explicit same-repository GitHub issue/PR URLs, but does not return or
+persist the transcript. The cloud path accepts exactly `reviewed_id`, `summary`,
+`created_at` and `refs`; it never contacts a cloud provider or reads a cloud
+session history. The operator must review and attest both paths before writing.
 
 A separate confirmation attests that no raw transcript, secret or personal data
 is included. ThemisDB receives only the stable `chats:<sha256(id)>` key plus
 `summary`, `created_at` and `refs`; replay is idempotent. The published
-read-only MCP does not expose chats. The extension does not discover VS Code
-sessions, automatically upload conversations or connect to cloud chat history.
+read-only MCP does not expose chats. The extension does not discover VS Code or
+cloud sessions, authenticate to cloud chat providers, or automatically upload
+conversations.
 
 See the [operator bootstrap runbook](BOOTSTRAP_RUNBOOK.md) for prerequisites,
 readiness diagnostics, retry, rollback, backup/restore and uninstall.

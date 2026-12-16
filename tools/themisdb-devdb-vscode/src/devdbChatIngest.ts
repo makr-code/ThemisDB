@@ -7,6 +7,7 @@ const MAX_REQUESTS = 10_000;
 const MAX_SUGGESTIONS = 32;
 const MAX_SUMMARY_BYTES = 8_192;
 const MAX_REFS = 32;
+const MAX_REVIEWED_BYTES = 65_536;
 
 export interface ChatIngestTarget {
   writeReviewedChat(
@@ -37,6 +38,7 @@ export async function inspectChatExport(
   if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_EXPORT_BYTES) {
     throw new DevDbError("Chat export must be a regular file up to 10 MiB.", undefined, "invalid");
   }
+
   const raw = await fs.readFile(path);
   let value: unknown;
   try {
@@ -84,6 +86,29 @@ export async function inspectChatExport(
     suggested_refs: [...refs].sort(),
     suggestions_truncated: truncated
   };
+}
+
+export async function loadReviewedChat(path: string): Promise<ReviewedChat> {
+  const stat = await fs.lstat(path);
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_REVIEWED_BYTES) {
+    throw new DevDbError(
+      "Reviewed cloud chat file must be a regular file up to 64 KiB.",
+      undefined,
+      "invalid"
+    );
+  }
+  const raw = await fs.readFile(path);
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
+  } catch {
+    throw new DevDbError(
+      "Reviewed cloud chat file is not valid UTF-8 JSON.",
+      undefined,
+      "invalid"
+    );
+  }
+  return validateReviewedChat(value);
 }
 
 export function validateReviewedChat(value: unknown): ReviewedChat {

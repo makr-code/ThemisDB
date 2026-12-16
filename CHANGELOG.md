@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
+### Added - Reviewed cloud-chat summary import
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The DevDB VSIX now accepts an explicitly selected, externally redacted
+  cloud-chat summary JSON containing only `reviewed_id`, `summary`, `created_at`
+  and `refs`. It does not connect to cloud providers, discover sessions or
+  accept transcript fields; the reviewed-document path remains attested,
+  idempotent and hidden from the published read-only MCP.
+
 ### Added - Automatic DevDB VSIX Marketplace publication
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

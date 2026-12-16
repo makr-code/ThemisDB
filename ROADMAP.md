@@ -85,10 +85,11 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   source text with stable path/content hashes, secret/binary exclusions,
   deletion tombstones and resumable batch checkpoints; `repo_files` is not
   exposed by the published read-only MCP.
-  Explicitly selected VS Code chat exports can now be converted by a human into
-  redacted summaries and evidence references. The VSIX writes only idempotent
-  `chats:*` summary documents after attestation; raw transcripts, cloud chat
-  discovery and embeddings remain excluded.
+  Explicitly selected VS Code chat exports and separately prepared cloud-chat
+  reviewed-summary JSON files can now be converted by a human into redacted
+  summaries and evidence references. The VSIX writes only idempotent `chats:*`
+  summary documents after attestation; raw transcripts, automatic/cloud session
+  discovery, provider connectors and embeddings remain excluded.
   The independent DevDB workflow now builds, tests, packages and publishes the
   exact SHA-256 VSIX as a nightly 03:00 UTC Marketplace stable release through
   OIDC; ordinary pushes do not publish, and a build/test/package failure blocks publication without depending on
