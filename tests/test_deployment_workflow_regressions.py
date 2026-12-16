@@ -609,6 +609,24 @@ class DeploymentWorkflowTests(unittest.TestCase):
             msi,
             r"set\(_themis_msi_components\s+runtime\s+tools\s+models\s+documentation\s*\)",
         )
+        for packaging_file in (
+            ROOT / "cmake/packaging/PackageZip.cmake",
+            ROOT / "cmake/packaging/PackageMsi.cmake",
+        ):
+            with self.subTest(packaging_file=packaging_file.name):
+                package = packaging_file.read_text(encoding="utf-8")
+                target = "package-zip" if packaging_file.name == "PackageZip.cmake" else "package-msi"
+                self.assertRegex(
+                    package,
+                    rf"if\(TARGET docs_database\)[\s\S]*?add_dependencies\({target}\s+docs_database\)",
+                )
+        docs_install = cmake.split("if(_themis_docs_db_mode STREQUAL \"BUILD\")", 1)[1].split(
+            "elseif(_themis_docs_db_mode STREQUAL \"PREBUILT\")", 1
+        )[0]
+        self.assertNotRegex(
+            docs_install,
+            r"COMPONENT documentation\s+OPTIONAL",
+        )
 
     def test_invalid_release_matrix_selectors_fail_before_lane_planning(self):
         script = step("release-build-matrix.yml", "prepare-release-matrix", "plan")["run"]
