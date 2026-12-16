@@ -77,6 +77,10 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   persistent `F:` developer database; only eight documented file-limit and
   four commit-limit PRs remain incomplete. A live MCP PR trace verified matching
   stored file/commit snapshots.
+  The VSIX now also exposes an explicitly approved incremental GitHub metadata
+  sync with durable updated-at watermark/page checkpoints, idempotent issue/PR
+  upserts and in-memory-only token handling. It is not a background watcher;
+  repository contents, chats and embeddings remain separate follow-up ingest.
   The independent DevDB workflow now builds, tests, packages and publishes the
   exact SHA-256 VSIX as an automatic `develop` Marketplace stable release through
   OIDC; a build/test/package failure blocks publication without depending on

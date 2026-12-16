@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   workflows are not dependencies. Duplicate suppression is intentionally
   disabled so publication failures remain visible.
 
+### Added - Incremental DevDB GitHub synchronization
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The VSIX can now explicitly refresh a bootstrapped repository from a durable
+  `updated_at` watermark. The internal write path checkpoints issue/PR pages
+  and resumes idempotently; Copilot remains exposed through read-only MCP.
+
 ### Documentation - Core-to-client readiness reconciliation
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

@@ -111,6 +111,21 @@ and a bootstrap evidence object with repository, `database_schema_version`,
 counts and completion timestamp. The setup output also records each page and
 the selected installation directory, but never the token.
 
+## Incremental refresh
+
+Run **Sync GitHub Issue and PR Metadata** from the Command Palette or the
+security dashboard after the backend is `READY`. Enter the optional
+metadata-read token and approve the exact repository write. The command stores
+`devdb_sync:v1` in the database. A failed or cancelled run leaves the previous
+confirmed page checkpoint durable; rerun the same command to resume.
+
+The sync is intentionally not scheduled. It imports only issues/PRs newer than
+the previous durable watermark, so the operator controls GitHub traffic and
+token exposure. It does not infer deletions, source freshness beyond the API
+response, repository file contents, chat data or vectors. If a record was
+deleted or moved on GitHub, handle that separately after inspecting the
+source; this sync never guesses a deletion from an absent page.
+
 For a locally managed, loopback-only instance, the backend manifest can be
 inspected without mutating it:
 

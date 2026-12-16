@@ -122,7 +122,7 @@ their documented scopes.
   This limitation applies to the two standalone model commands above; the
   guided native setup separately configures its pinned optional model.
 
-## Guided local setup (release 0.1.20)
+## Guided local setup (release 0.1.21)
 
 **Known release blocker (verified 2026-11-30):** the published Windows
 `v2.4.0-alpha` package includes Windows OS DLLs. A real network-disabled
@@ -167,6 +167,10 @@ Palette. It is also available from **Open Security and Capabilities**.
    after each confirmed batch and verifies final collection counts before the
    state advances to `READY`. The URL is then saved in user settings. MCP still
    requires a separate explicit enablement.
+6. To bring the metadata forward after development activity, run **Sync GitHub
+   Issue and PR Metadata**. This explicit opt-in sync starts from the durable
+   `updated_at` watermark, resumes interrupted pages, updates existing issue/PR
+   upserts and does not run in the background.
 
 The setup state is persisted in explicit, independently recorded phases:
 `NOT_INSTALLED`, `REVIEWED`, `INSTALLED`, `HEALTHY`, `READY`, and `MCP_ENABLED`.
@@ -214,6 +218,28 @@ Backend and Model**, select the same instance and same repository, and provide
 a token again if needed. A completed manifest can be checked and reused without
 re-fetching. A different repository is rejected instead of mixing data; use a
 separate DevDB instance.
+
+## Incremental GitHub synchronization
+
+After bootstrap, **Sync GitHub Issue and PR Metadata** performs a bounded
+incremental refresh without re-importing the full history. It:
+
+- fetches issues and pull requests sorted by `updated_at` descending;
+- stops at the previous durable watermark;
+- writes only newer records with stable `issues:<number>` and `prs:<number>`
+  keys;
+- persists `devdb_sync:v1` after every successful page, including phase, page,
+  counts, watermark and completion timestamp;
+- resumes an interrupted sync from that phase/page instead of restarting;
+- keeps the optional token only in memory for the active command.
+
+The first sync deliberately uses the bootstrap start timestamp as its
+watermark, so records changed while the full bootstrap was in progress are
+refreshed rather than lost. Later syncs use the prior successful sync start
+time. The flow is metadata-only and does not add repository file contents,
+chat transcripts, authors, bodies, comments, embeddings or graph edges.
+It is manually invoked; the extension does not silently contact GitHub in the
+background.
 
 See the [operator bootstrap runbook](BOOTSTRAP_RUNBOOK.md) for prerequisites,
 readiness diagnostics, retry, rollback, backup/restore and uninstall.
