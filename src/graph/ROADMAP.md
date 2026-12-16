@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-12-04
+Last Updated: 2026-12-16
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -130,7 +130,7 @@ claim that the wrapper-local fence covers raw handles, other wrappers or old bin
 Current contracts and source links are in
 [Edge mutation to traversal boundary](ARCHITECTURE.md#edge-mutation-to-traversal-boundary).
 
-- [ ] **GR-EDGE-01 — Make HTTP mutation outcomes match committed state**
+- [x] **GR-EDGE-01 — Make HTTP mutation outcomes match committed state**
   (Target: v2.5.0, proposed). In `graph_api_handler.cpp`, coordinate with the
   index and server owners so the graph manager is the single typed owner of
   edge/document/adjacency mutation; remove redundant generic graph-key writes
@@ -140,6 +140,15 @@ Current contracts and source links are in
   commit failure and retry; an error cannot be reported after a committed create
   merely because a redundant put was rejected, and notifications match the
   committed change. Exercise actual ingress authorization separately.
+  **Implemented 2026-12-16:** HTTP create/delete now calls only the typed
+  `GraphIndexManager` owner, and post-commit notification observes the exact
+  fenced replacement predecessor. Concurrent HTTP mutations are serialized
+  through notification; optimizer registration/re-execution state is
+  synchronized. Notification exceptions are reported as degraded evidence on
+  a successful committed response rather than as a post-commit HTTP failure.
+  Focused real-RocksDB coverage includes direct HTTP-handler create, repeat,
+  replacement and delete, concurrent readers, registration churn, and injected
+  commit failure. Six focused regression cases pass.
 - [ ] **GR-EDGE-02 — Resolve rejected batch/transaction consumers**
   (Target: v2.5.0, proposed). Coordinate `scheduled_edge_refresh.cpp`,
   `transaction_manager.cpp` and the graph-index owner around an explicitly
@@ -160,6 +169,13 @@ Current contracts and source links are in
   and concurrent readers agree with a fresh persisted view; no duplicate or
   phantom cached neighbors and no orphan old keys. Include restart and
   ambiguous pre-existing data; do not assume lost legacy data is recoverable.
+  **HTTP/GraphIndex slice implemented 2026-12-16:** same-ID replacement stages
+  old adjacency removal plus the new document and adjacency in one batch, and
+  publishes loaded topology only after commit. Real-RocksDB tests cover repeat,
+  replacement cleanup, injected WAL failure rollback, deletion and concurrent
+  read publication. PropertyGraph replacement, cross-instance publication and
+  migration/fencing remain open; this is intentionally not a fallback or schema
+  migration.
 - [ ] **GR-EDGE-04 — Bound the actual traversal consumers**
   (Target: v2.5.0, proposed). Refine Wave 2 for HTTP `bfs` and optimizer
   neighbor expansion as well as property-graph `boundedBfs`: define scoped

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-16"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -58,8 +58,18 @@ Useful entry points:
   other writers, old binaries, pre-existing corruption or a graph E2E cutover.
   Adds also reject overwriting a committed same-ID document when its identity
   or endpoints are missing, ambiguous, marked encrypted, or cannot be verified.
-  This sequential preflight does not inspect caller-staged writes or fence
-  concurrent/raw writers.
+  For a verified existing edge, same-ID add atomically removes its old
+  outgoing/incoming keys and replaces the document and adjacency in the
+  manager-owned batch. Loaded topology publication occurs only after commit;
+  an injected commit failure leaves the prior persisted and cached topology
+  unchanged. The HTTP handler uses this typed owner directly and no longer
+  performs a second generic graph-key write.   Direct repeated add/delete are
+  idempotent. Mutation outcomes return the exact fenced predecessor for
+  post-commit incremental-query notification; HTTP mutation plus notification
+  is serialized, optimizer registry/re-execution state is synchronized, and a
+  notification exception does not turn a committed write into an HTTP error.
+  This wrapper-local path does not inspect caller-staged writes or
+  fence concurrent/raw writers, other wrappers, old binaries or processes.
 - PropertyGraph direct and batch edge writes reject empty required IDs/endpoints
   and colon-bearing graph, edge, endpoint, or type components. Edge deletion
   checks stored identity/endpoints; node cascade rejects separator-bearing

@@ -79,6 +79,15 @@ public:
         std::size_t edgesExamined = 0;
     };
 
+    struct EdgeMutationResult {
+        Status status;
+        std::string edgeId;
+        std::optional<std::string> previousFrom;
+        std::optional<std::string> previousTo;
+        std::optional<std::string> previousGraphId;
+        bool committedChange = false;
+    };
+
     /**
      * @brief Meter for graph traversal candidates and serialized content.
      * @param candidates Number of newly examined candidates.
@@ -115,23 +124,66 @@ public:
     ///   - _from: Quell-Knoten-ID (non-empty, fail-closed QW-45 Guard)
     ///   - _to: Ziel-Knoten-ID (non-empty, fail-closed QW-45 Guard)
     /// 
-    /// @return Status::OK() after persistence, or Status::Error() for invalid
-    ///         input, unreadable/malformed existing data, or ambiguous legacy
-    ///         identity/endpoints.
+    /// @return Status::OK() after the edge document and both adjacency keys
+    ///         commit, or Status::Error() for invalid input, unreadable/malformed
+    ///         existing data, ambiguous legacy identity/endpoints, or commit
+    ///         failure.
     /// 
     /// @note **QW-45 Fail-Closed Guard:** Empty or missing _from/_to node IDs are rejected
     ///       before persistence to prevent graph topology corruption. The guards ensure that
     ///       every edge has valid, non-empty source and target node references. Any validation
     ///       failure returns Status::Error() immediately (fail-closed behavior).
+    /// @note Repeating the same ID atomically replaces its document and
+    ///       endpoints. The old outgoing/incoming keys are deleted in the same
+    ///       RocksDB batch. A loaded topology is changed while holding its
+    ///       publication lock, and only after commit; failed commits leave the
+    ///       previously published topology unchanged.
     /// @note The manager-owned path holds the wrapper's graph-writer capability
     ///       from committed-record preflight through batch commit. Caller-owned
     ///       batch and transaction overloads fail closed because their commit
     ///       lifetime cannot be fenced by the manager.
+    /// @thread_safety Concurrent manager-owned mutations are serialized by the
+    ///       wrapper graph writer. Topology readers observe the complete old or
+    ///       committed replacement after an internally synchronized publication.
     /// @warning The legacy writer rejects ':' in id, _from, and _to. Generic
     /// wrapper writes to graph key prefixes are rejected. Mutable raw RocksDB
     /// handles remain outside this capability boundary.
     Status addEdge(const BaseEntity& edge);
+
+    /**
+     * @brief Adds or atomically replaces an edge and reports its fenced prior identity.
+     * @param edge Edge entity with non-empty, separator-free id, _from and _to fields.
+     * @return Commit status plus the prior committed endpoints/graph identity when
+     *         the edge existed. `committedChange` is true only after RocksDB commit.
+     * @note The previous identity is captured under the same graph-writer fence as
+     *       the replacement, so transport-side incremental notifications cannot
+     *       observe a different concurrently committed predecessor.
+     * @thread_safety Concurrent mutations are serialized by the manager-owned
+     *               graph-writer fence; readers observe old or committed topology.
+     */
+    [[nodiscard]] EdgeMutationResult addEdgeWithOutcome(const BaseEntity& edge);
+
+    /**
+     * @brief Atomically deletes one committed edge document and its adjacency.
+     * @param edgeId Non-empty, separator-free edge identifier.
+     * @return Status::OK() if deleted or already absent; Status::Error() when
+     *         existing identity/endpoints are invalid, ambiguous, unreadable,
+     *         or the batch cannot commit.
+     * @note Topology is invalidated/published only after commit. Repeating a
+     *       delete is idempotent.
+     * @thread_safety Uses the same manager-owned graph-write and topology
+     *       publication synchronization as addEdge().
+     */
     Status deleteEdge(std::string_view edgeId);
+
+    /**
+     * @brief Atomically deletes an edge and reports its fenced prior identity.
+     * @param edgeId Non-empty, separator-free edge identifier.
+     * @return Commit status plus prior endpoints/graph identity. A missing edge is
+     *         a successful idempotent outcome with `committedChange == false`.
+     * @thread_safety Uses the same manager-owned graph-writer fence as addEdgeWithOutcome().
+     */
+    [[nodiscard]] EdgeMutationResult deleteEdgeWithOutcome(std::string_view edgeId);
 
     // Varianten für Transaktionen: nutzen bestehende WriteBatch
     /// @brief Caller-owned graph batches fail closed.
