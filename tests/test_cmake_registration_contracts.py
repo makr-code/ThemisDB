@@ -231,7 +231,7 @@ endforeach()
                         text=True, capture_output=True, check=True,
                     )
 
-    def test_retired_adapter_sync_is_excluded_but_checker_is_registered(self):
+    def test_retired_adapter_sync_source_is_absent_and_checker_is_registered(self):
         test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
         selection = test_cmake[
             test_cmake.index("file(GLOB_RECURSE ALL_TEST_SOURCES"):
@@ -245,8 +245,8 @@ endforeach()
 project(AdapterRegistration NONE)
 set(THEMIS_ROOT_DIR [[{ROOT}]])
 {selection}
-if("${{THEMIS_ROOT_DIR}}/tests/test_adapter_sync.cpp" IN_LIST ALL_TEST_SOURCES)
-    message(FATAL_ERROR "Retired adapter sender test is in the unified target")
+if(EXISTS "${{THEMIS_ROOT_DIR}}/tests/test_adapter_sync.cpp")
+    message(FATAL_ERROR "Retired adapter sender test source still exists")
 endif()
 function(add_executable target)
     add_library(${{target}} INTERFACE)
