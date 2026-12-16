@@ -12,17 +12,45 @@ Human_Author: "unknown"
 Exact model backend not verifiable from final document text alone.
 -->
 
-# ThemisDB DevDB for Copilot (Preview)
+# ThemisDB DevDB + Copilot MCP for VS Code (Preview)
 
-Turn one GitHub repository's issue and pull-request history into a local,
-queryable ThemisDB developer database and expose bounded, **read-only**
-traceability tools to GitHub Copilot.
+This VS Code extension connects the local development stack end to end:
+**VS Code installs and operates the extension, ThemisDB stores the developer
+traceability data, an MCP server exposes a bounded read-only bridge, and
+GitHub Copilot consumes those tools from Chat.**
 
 **Guided setup installs or connects a separate loopback ThemisDB instance,
 initializes indexes, imports a complete privacy-minimized GitHub metadata
 snapshot, and proves readiness before MCP can be enabled.** It requires VS Code
 1.148 or later. The default `127.0.0.1:28091` is an existing local pilot;
 the extension never assumes a server is bundled or already installed.
+
+## How VS Code, the extension, ThemisDB, MCP, the plugin and Copilot fit together
+
+1. **VS Code** provides the extension host, command UI, local process/storage
+   boundary, SecretStorage and the MCP client used by compatible Copilot Chat
+   sessions.
+2. **The DevDB VSIX** is the installable control layer. It downloads or resumes
+   the approved native ThemisDB package, initializes one approved repository,
+   persists sanitized setup evidence and decides when the local database is
+   ready.
+3. **ThemisDB** is the data layer. It stores issue/PR metadata, optional
+   changed-file and commit snapshots, indexes and the completed-bootstrap
+   manifest in its own isolated local data directory.
+4. **The MCP subprocess supplied by the VSIX** is the access bridge. It talks
+   only to the configured numeric loopback DevDB origin and exposes eight
+   bounded, read-only traceability tools to the VS Code MCP client.
+5. **GitHub Copilot Chat** is the consumer. It may call those tools during an
+   explicitly enabled Copilot session and uses the returned stored evidence in
+   its response; it does not directly own or initialize the database.
+6. **The optional Copilot plugin bundled in the VSIX** is a policy/usage layer,
+   not the database or transport. Its hook blocks a small explicit set of
+   mutation tool names and its skills/instructions steer evidence handling.
+   Making the plugin available does not enable MCP, start ThemisDB, create
+   credentials or grant database access.
+
+In short: `VS Code -> DevDB VSIX -> local ThemisDB`; then, after separate
+approval, `Copilot Chat -> VS Code MCP client -> read-only MCP bridge -> ThemisDB`.
 
 Stored metadata includes issue/PR numbers, titles, state, labels, links,
 timestamps, base/merge metadata, and explicitly parsed closing references.
