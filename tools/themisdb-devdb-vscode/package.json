@@ -1,7 +1,7 @@
 {
   "name": "themisdb-devdb-vscode-preview",
-  "displayName": "ThemisDB DevDB for Copilot (Preview)",
-  "description": "Set up a local ThemisDB DevDB, import GitHub issue/PR metadata, and expose bounded read-only traceability tools to Copilot.",
+  "displayName": "ThemisDB DevDB + Copilot MCP for VS Code (Preview)",
+  "description": "VS Code extension that provisions local ThemisDB traceability data and connects GitHub Copilot through a bounded read-only MCP provider.",
   "icon": "icon.png",
   "preview": true,
   "galleryBanner": {
