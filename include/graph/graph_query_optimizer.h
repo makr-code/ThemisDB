@@ -353,7 +353,8 @@ public:
      * @param[in] max_depth Input parameter.
      * @param[in] constraints Input parameter.
      * @param[in] callback Input parameter.
-     * @return Return value.
+     * @return Stable query handle for later unregister.
+     * @thread_safety Registration is serialized with incremental re-execution.
      */
     IncrementalQueryHandle registerIncrementalBFS(
         std::string_view start_vertex,
@@ -364,13 +365,18 @@ public:
     /**
      * @brief Unregister Incremental Query.
      * @param[in] handle Input parameter.
+     * @thread_safety May be called from an incremental query callback.
      */
     void unregisterIncrementalQuery(IncrementalQueryHandle handle);
 
     /**
      * @brief On Graph Change.
      * @param[in] changes Input parameter.
-     * @return Return value.
+     * @return Number of affected queries re-executed.
+     * @thread_safety Concurrent notifications are serialized. The callback may
+     *               register, unregister or re-enter this optimizer on the same
+     *               thread, but must not wait for another thread to perform a
+     *               notification or registration.
      */
     size_t onGraphChange(const GraphChangeSet& changes);
     struct SubgraphIsomorphismResult {
@@ -942,10 +948,13 @@ private:
         QueryConstraints constraints;
         IncrementalQueryCallback callback;
         std::unordered_set<std::string> last_result;
+        uint64_t notification_generation = 0;
     };
 
     std::unordered_map<IncrementalQueryHandle, IncrementalQueryEntry> incremental_queries_;
     std::atomic<uint64_t> next_incremental_handle_{1};
+    std::mutex incremental_queries_mutex_;
+    std::recursive_mutex incremental_processing_mutex_;
 
     /**
      * @brief Estimate Cost.

@@ -15,6 +15,7 @@ import { openSecurityDashboard } from "./securityDashboard";
 import { downloadModel, MAX_MODEL_BYTES, resolveDirectory, validateFilename, validateSource } from "./modelDownload";
 import { pullOllamaModel, validateOllamaModel, validateOllamaPort } from "./ollamaPull";
 import { registerSetup } from "./setupWizard";
+import { syncDevDb, type SyncTarget } from "./devdbSync";
 import {
   evidenceFromCompatibility, invalidateSetupState, persistSetupState,
   readSetupState, sanitizeSetupState, setupBootstrapEvidenceMatches, setupHealthyEvidenceMatches,
@@ -30,6 +31,69 @@ export function activate(context: vscode.ExtensionContext): void {
   const output = vscode.window.createOutputChannel(OUTPUT_CHANNEL_NAME);
   context.subscriptions.push(output);
   registerSetup(context, output);
+  context.subscriptions.push(vscode.commands.registerCommand(
+    "themisdbDevdb.syncGithub",
+    async () => {
+      try {
+        const origin = mcpOrigin(configuredOrigin());
+        const state = readSetupState(context.globalState);
+        if ((state.phase !== "READY" && state.phase !== "MCP_ENABLED") ||
+            state.evidence.origin !== origin ||
+            state.evidence.bootstrap === null) {
+          throw new DevDbError(
+            "GitHub sync requires completed DevDB setup and matching READY evidence."
+          );
+        }
+        const githubToken = await vscode.window.showInputBox({
+          title: "GitHub incremental sync token (not stored)",
+          password: true,
+          prompt: "Optional metadata-read token for the current DevDB repository. The token remains in memory only for this sync."
+        });
+        if (githubToken === undefined) return;
+        const repository = state.evidence.bootstrap.repository;
+        const choice = await vscode.window.showWarningMessage(
+          `Sync ${repository} into ${origin}?`,
+          {
+            modal: true,
+            detail: "Fetches GitHub issue and PR metadata sorted by most recently updated, writes only records newer than the durable sync watermark, and advances the checkpoint after every confirmed page. Bodies, comments, authors, files, commits, chats and embeddings are not imported. The token is not persisted or sent to ThemisDB. Existing data is retained."
+          },
+          "Sync GitHub metadata"
+        );
+        if (choice !== "Sync GitHub metadata") return;
+        const client = new DevDbClient(origin, undefined, 30_000);
+        const result = await vscode.window.withProgress({
+          location: vscode.ProgressLocation.Notification,
+          title: `Syncing ${repository}`,
+          cancellable: true
+        }, async (progress, cancellation) => {
+          const controller = new AbortController();
+          const listener = cancellation.onCancellationRequested(() => controller.abort());
+          if (cancellation.isCancellationRequested) controller.abort();
+          try {
+            return await syncDevDb({
+              target: client as SyncTarget,
+              repository,
+              githubToken,
+              signal: controller.signal,
+              onProgress: message => progress.report({ message })
+            });
+          } finally {
+            listener.dispose();
+          }
+        });
+        void vscode.window.showInformationMessage(
+          `GitHub sync complete: ${result.issues_updated} issues and ` +
+          `${result.prs_updated} PRs updated through ${result.synced_through}.`
+        );
+      } catch (error) {
+        output.appendLine(`GitHub sync: ${errorMessage(error)}`);
+        output.show(true);
+        void vscode.window.showErrorMessage(
+          `ThemisDB GitHub sync failed: ${errorMessage(error)}`
+        );
+      }
+    }
+  ));
   context.subscriptions.push(vscode.commands.registerCommand(
     "themisdbDevdb.openSecurityDashboard", () => openSecurityDashboard()
   ));
