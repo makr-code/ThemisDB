@@ -65,6 +65,13 @@ The canonical contract is simple and deliberate:
 
 The build system must consume the root-level version files as the source of truth. `Dockerfile`, GHCR/GHCR tags, and release metadata are derived from that product version, not the other way around.
 
+The independently published VS Code DevDB extension is the one exception:
+its checked-in `tools/themisdb-devdb-vscode/package.json` version remains the
+extension source version, while the dedicated Marketplace workflow derives a
+unique, runner-local `MAJOR.MINOR.PATCH` pre-release version from the GitHub run
+number and attempt. This mutation is not written back to the repository and
+does not change the ThemisDB product version.
+
 ### Version Update Procedures
 
 When creating or promoting a release:

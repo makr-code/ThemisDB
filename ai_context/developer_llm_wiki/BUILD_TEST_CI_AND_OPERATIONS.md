@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-16"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,6 +16,25 @@ Human_Author: "ThemisDB Team"
 
 Datum: 2026-12-15
 Status: Active
+
+## Independent DevDB VSIX Marketplace pipeline
+
+- `.github/workflows/release-devdb-vscode.yml` is path-scoped to the DevDB
+  extension, its release contract, and release tests on `develop`. A manual
+  dispatch is also restricted to `develop`.
+- Every successful run executes `npm ci`, `npm run build`, `npm test`, derives a
+  runner-local unique Marketplace version, packages and verifies the VSIX, and
+  then starts a downstream OIDC pre-release publication.
+- The publisher consumes the exact uploaded SHA-256 artifact. OIDC requires the
+  external `devdb-marketplace-production` Trusted Publishing policy; no token is
+  stored in the repository. External environment review rules must not gate the
+  job if publication after every successful build is required.
+- On 2026-12-16 the environment had no required reviewers or wait timer and a
+  custom branch policy allowing exactly `develop`; the Marketplace Trusted
+  Publishing policy itself remains publisher-owned external configuration.
+- CMake, CTest, Docker, branch promotion, and edition release workflows are not
+  dependencies. Marketplace availability remains external and is not proven by
+  source or local workflow lint alone.
 
 ## Linux CTest compiler-cache health
 

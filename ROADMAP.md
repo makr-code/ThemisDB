@@ -77,6 +77,10 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   persistent `F:` developer database; only eight documented file-limit and
   four commit-limit PRs remain incomplete. A live MCP PR trace verified matching
   stored file/commit snapshots.
+  The independent DevDB workflow now builds, tests, packages and publishes the
+  exact SHA-256 VSIX as an automatic `develop` Marketplace pre-release through
+  OIDC; a build/test/package failure blocks publication without depending on
+  ThemisDB CMake, Docker, or edition release lanes.
   Successful official-package startup, full GGUF inference, cross-platform runtime and attended Copilot
   Chat E2E evidence remain open. No GA/readiness gate is closed.
   PR file/commit hydration, chat import and embeddings remain separately

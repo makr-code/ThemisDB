@@ -232,6 +232,7 @@
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
+    "build": "npm run compile",
     "compile": "tsc -p ./ && node scripts/bundle-backend.cjs && node scripts/bundle-codeql.cjs",
     "test": "npm run compile && node --test dist/test/*.test.js copilot-plugin/extensions/themisdb-evidence/board.test.mjs",
     "package": "vsce package --no-dependencies"

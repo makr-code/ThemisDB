@@ -2,7 +2,7 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-05
+> Last Updated: 2026-12-16
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -107,67 +107,52 @@ flowchart TD
 
 ### DevDB VS Code Marketplace publishing
 
-`release-devdb-vscode.yml` is manual-only and defaults to a build/test/VSIX
-preview, not publication. **Prerequisite:** the separately reviewed extension
-must first be integrated into `develop` at `tools/themisdb-devdb-vscode/`,
-including `package.json`, `package-lock.json`, and real `build` and focused
-`test` npm scripts. There is currently no such tracked extension in this
-checkout; this workflow does not supply or simulate one. An explicitly
-requested preview or release fails clearly while it is absent. Unrelated PRs
-do not trigger it. Integrators must verify that the extension's actual scripts
-and packaging contract are appropriate before use.
+`release-devdb-vscode.yml` is an independent, extension-only publication
+pipeline. It triggers only for `develop` pushes that touch the VSIX, its release
+script/tests or the workflow itself, plus explicit manual dispatch on
+`develop`. It does not depend on CMake, Docker, ThemisDB release matrices,
+milestone promotion, or any broader repository build.
 
-The local preview described in the issue is read-only and defaults to pilot
-port 28091. E2E, graph/vector and runtime gaps remain unresolved; the workflow
-does not validate a pilot DevDB, Docker, or a live extension session. A VSIX
-preview is not authorization to release.
+Every successful build is followed by Marketplace publication. The build job:
 
-Before any real publication, a repository administrator and Marketplace
+1. runs `npm ci`, `npm run build`, and `npm test`;
+2. derives a unique stable-semver Marketplace version from the source manifest,
+   `github.run_number`, and `github.run_attempt`;
+3. packages and validates the VSIX identity/digest; and
+4. uploads the exact artifact for the publication job.
+
+The version mutation exists only in the runner workspace; it does not commit
+or tag the repository. Publication uses the exact artifact and SHA-256 from
+the build job and calls `vsce publish --oidc --pre-release`. A failed build or
+test cannot reach publication. `--skip-duplicate` is forbidden so Marketplace
+failures remain visible rather than being converted to success.
+
+Before enabling the automatic path, a repository administrator and Marketplace
 publisher owner must:
 
-1. Verify ownership of publisher `makr-code` and the extension name, and agree
-   on the release version. If that publisher is not correct, review and change
-   the hard-coded publisher check before enabling publication.
-2. Configure protection/rulesets for `devdb-v*` tags, restricting creation,
-   updates, deletion and bypass to authorized release maintainers. Set up the
-   GitHub environment `devdb-marketplace-production` with required reviewers
-   (prevent self-review where available) and deployment ref restrictions
-   allowing only the protected DevDB release tags. Review plan/repository
-   support for these controls. Merely naming an environment in YAML does **not**
-   configure reviewers or restrictions. Only after verifying these controls,
-   set environment variable `DEVDB_MARKETPLACE_PUBLISHING_ENABLED` to `true`;
-   absence or any other value blocks publication.
-3. In the publisher's Marketplace management page, create a Trusted Publishing
-   policy with repository owner `makr-code`, repository `ThemisDB`, workflow
-   filename `release-devdb-vscode.yml`, and environment
-   `devdb-marketplace-production` (exact spelling). Policy setup and publisher
-   ownership cannot be inferred from this repository. See Microsoft's
-   [secure publishing instructions](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing-to-visual-studio-marketplace).
-   For private repositories the first token exchange must occur within 48 hours
-   after policy creation; follow the current Marketplace instructions.
+1. Verify publisher `makr-code` and the extension name.
+2. Configure `devdb-marketplace-production` with deployment branches restricted
+   to `develop`. To satisfy “every successful build publishes”, do not require
+   reviewers on this environment; naming it in YAML alone provides no policy.
+3. Create a Marketplace Trusted Publishing policy for owner `makr-code`,
+   repository `ThemisDB`, workflow `release-devdb-vscode.yml`, and environment
+   `devdb-marketplace-production` exactly. Only the downstream publication job
+   receives `id-token: write`.
+4. Protect `develop` and the workflow files so unreviewed code cannot reach the
+   automatic publisher.
 
-After integration and separate human release authorization, dispatch the
-workflow on an existing protected tag `devdb-vMAJOR.MINOR.PATCH`, with
-`publish=true`. Its commit must be an ancestor of `develop`, and its manifest
-version must exactly match the tag. The workflow never creates or updates
-versions, commits or tags. It validates publisher, name and version in both
-source and VSIX, runs `npm ci`, `npm run build`, `npm test`, and packages the
-VSIX before requesting environment approval. The production job downloads that
-same artifact and verifies the build job's SHA-256 before `vsce publish --oidc
---packagePath`. `@vscode/vsce` 4.1.1 is pinned; its published source supports
-both flags and rejects an existing Marketplace version without
-`--skip-duplicate`. Marketplace remains the authority for uniqueness, including
-concurrent releases; a rejected or unavailable Marketplace check is a failure.
-Only the production job receives `id-token: write`.
-
-For a non-publishing validation, dispatch with `publish=false` on the intended
-integrated ref and inspect the tests and `devdb-vsix` artifact. Offline safety
-checks can be run with
+Marketplace identity and OIDC policy cannot be inferred from this repository.
+The first real automatic run must therefore be monitored. Offline safety checks:
 `python3 -m unittest discover -s tests -p 'test_devdb_vscode_release.py' -v`;
 workflow lint uses `pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode lint`.
-The preview still requires the actual extension, Node/npm dependencies and
-VSIX tooling. No real Marketplace publication or policy exchange can be
-verified without the external setup and a maintainer's explicit approval.
+No live Marketplace exchange can be verified locally.
+
+Repository environment verification on 2026-12-16 found the
+`devdb-marketplace-production` environment created with no wait timer, no
+required reviewers, custom deployment-branch policy, and exactly `develop`
+as its allowed branch. This covers the GitHub-side automatic execution gate;
+the Marketplace Trusted Publishing policy remains a separate publisher-owned
+setting.
 
 ### WAL-Prozess-Crash-Evidenz (STO-07)
 
