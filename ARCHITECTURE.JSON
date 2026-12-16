@@ -199,6 +199,12 @@
       "type": "design"
     },
     {
+      "name": "DEVDB_OUT_OF_BOX_BOOTSTRAP_PLAN.md",
+      "sha256_prefix": "61f51e1da2f9e2cc",
+      "size_bytes": "2126",
+      "type": "design"
+    },
+    {
       "name": "DEVELOPER_DOCS_MODULE_TODO_2026-05-31.md",
       "sha256_prefix": "d0bd16c331bae99a",
       "size_bytes": "35011",
@@ -362,8 +368,8 @@
     },
     {
       "name": "GRPC_VECTOR_SCOPED_SEARCH_DESIGN.md",
-      "sha256_prefix": "01897f78480a67bc",
-      "size_bytes": "11593",
+      "sha256_prefix": "c6fd30f5adb2794b",
+      "size_bytes": "13026",
       "type": "design"
     },
     {
@@ -917,6 +923,12 @@
       "sha256_prefix": "cdc1bcad6cbd6105",
       "size_bytes": "10422",
       "type": "wave_report"
+    },
+    {
+      "name": "SCOPED_VECTOR_PRODUCTION_READINESS_IMPLEMENTATION_PLAN.md",
+      "sha256_prefix": "891edf5edd284864",
+      "size_bytes": "22434",
+      "type": "design"
     },
     {
       "name": "SECRETS_AUDIT_WEEK1.md",
@@ -2913,20 +2925,20 @@
   "developer_wiki": {
     "governance_summary_preview": "# Developer LLM Wiki — Governance and Roadmap\nDatum: 2026-12-15\nStatus: Active\n## AI_WIKI_INTEGRATION_PLAYBOOK.md\n- Kategorie: governance_and_docs\n- Hash: `e73a3ba4977fe9fc`\n- Titel: AI Wiki Integration Playbook fuer ThemisDB\n- Auszug:",
     "module_api_count": 80,
-    "source_count": 9690,
-    "wiki_generated_at": "2026-12-15T07:44:22+00:00",
-    "wiki_source_hash": "57c6c277657d4777a0c659b3eb4977ba61766b5c53686232c31622f31d951713"
+    "source_count": 9700,
+    "wiki_generated_at": "2026-12-15T13:47:11+00:00",
+    "wiki_source_hash": "67cac08984cf0ec3c92389a50471a12c51b4f7acb631ff921c4e756e7c11e415"
   },
   "documentation_sources": [
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "8c10427583e753fa"
+      "sha256_prefix": "3a7563a8a7b2818d"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "bfe8b508cf2568c7"
+      "sha256_prefix": "47f883282913dc11"
     },
     {
       "category": "governance",
@@ -2941,7 +2953,7 @@
     {
       "category": "governance",
       "path": "RELEASE_STRATEGY.md",
-      "sha256_prefix": "bfe311ba4ccf5f02"
+      "sha256_prefix": "4b31d5121418b9af"
     },
     {
       "category": "governance",
@@ -2951,7 +2963,7 @@
     {
       "category": "governance",
       "path": "CHANGELOG.md",
-      "sha256_prefix": "974bfcb07ac1f950"
+      "sha256_prefix": "41acaa4cb75a3620"
     },
     {
       "category": "governance",
@@ -2961,7 +2973,7 @@
     {
       "category": "governance",
       "path": "VERSIONING.md",
-      "sha256_prefix": "285e16afdaacf741"
+      "sha256_prefix": "e6295bbf1414247a"
     },
     {
       "category": "governance",
@@ -4876,7 +4888,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "1526cd8aa4b5c8fa"
+      "sha256_prefix": "42146283eda0b6cb"
     },
     {
       "category": "docs",
@@ -9409,7 +9421,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-15T15:23:53.197408+00:00",
+  "generated_at": "2026-12-16T09:57:04.086180+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11309,18 +11321,18 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "8c10427583e753fa",
+    "ARCHITECTURE.md": "3a7563a8a7b2818d",
     "FUTURE_ENHANCEMENTS.md": "04604948731bec24",
-    "ROADMAP.md": "bfe8b508cf2568c7",
+    "ROADMAP.md": "47f883282913dc11",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "22da09828b61bc13",
-    "ai_context/developer_llm_wiki/": "ffdb6b5fb2c85854",
-    "ai_working/": "dfa27ef726b48159",
-    "docs/": "441baf991ea2113c"
+    "ai_context/developer_llm_wiki/": "19cd8508487abc77",
+    "ai_working/": "e9d3c7fe5193e955",
+    "docs/": "d28d7ccd2b2cd935"
   },
   "statistics": {
-    "ai_working_artifact_count": 394,
+    "ai_working_artifact_count": 396,
     "documentation_source_count": 1298,
     "isolated_module_count": 31,
     "modules_with_api_contracts": 6,
