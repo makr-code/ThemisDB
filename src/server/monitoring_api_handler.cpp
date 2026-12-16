@@ -627,6 +627,14 @@ http::response<http::string_body> MonitoringApiHandler::handleCapabilities(
         {"gpu_compiled", vector_gpu}
     };
 
+    caps["devdb_mcp"] = {
+        {"contract_version", 1},
+        {"read_tools_version", 1},
+        {"provider_name", "themisdb-devdb-readonly"},
+        {"database_schema_version", 1},
+        {"embedding_generation", "not-used-for-read-only-snapshot-tools"}
+    };
+
     // Server basics
     caps["server"] = {
         {"version", "1.0.0"}

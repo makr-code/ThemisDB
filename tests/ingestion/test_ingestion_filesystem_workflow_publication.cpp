@@ -28,6 +28,26 @@ std::string uniquePath(const std::string& prefix) {
             (prefix + "-" + std::to_string(next_id.fetch_add(1)))).string();
 }
 
+void appendLengthPrefixed(std::string& key, const std::string& component) {
+    const auto length = static_cast<std::uint32_t>(component.size());
+    key.push_back(static_cast<char>((length >> 24) & 0xff));
+    key.push_back(static_cast<char>((length >> 16) & 0xff));
+    key.push_back(static_cast<char>((length >> 8) & 0xff));
+    key.push_back(static_cast<char>(length & 0xff));
+    key.append(component);
+}
+
+std::string scopedVectorKey(const VectorWriteContext& context,
+                            const std::string& object_name,
+                            const std::string& pk) {
+    std::string key("v2:vec:", 7);
+    appendLengthPrefixed(key, context.tenant_id);
+    appendLengthPrefixed(key, context.collection);
+    appendLengthPrefixed(key, object_name);
+    appendLengthPrefixed(key, pk);
+    return key;
+}
+
 class DeterministicEmbeddingBackend final : public IEmbeddingBackend {
 public:
     explicit DeterministicEmbeddingBackend(int dimensions)
@@ -209,6 +229,79 @@ TEST_F(FilesystemWorkflowPublicationTest,
     EXPECT_EQ(decoded.value->tenant_id, owner_context_.tenant_id);
     EXPECT_EQ(decoded.value->collection, owner_context_.collection);
     EXPECT_EQ(decoded.value->logical_pk, chunk_id);
+}
+
+TEST_F(FilesystemWorkflowPublicationTest,
+       ExplicitFilesystemWorkflowSurvivesScopedManagerReopenAndRebuild) {
+    const std::string object_name = "filesystem_vectors";
+    const std::string contents =
+        "one scoped filesystem item for recovery and search";
+    const auto chunk_id = chunkIdFor(contents);
+    const themis::VectorNamespaceIdentity identity{
+        owner_context_.tenant_id, owner_context_.collection};
+    themis::VectorGenerationContract contract;
+    contract.embedding_model_id = "filesystem-deterministic";
+    contract.embedding_model_hash = "sha256:filesystem-deterministic-v1";
+    contract.embedding_dim = 2;
+    contract.chunking_profile_id = "filesystem-single-chunk";
+    contract.chunking_profile_hash =
+        "sha256:filesystem-single-chunk-v1";
+    contract.index_schema_version = "2.0";
+    contract.ann_backend = "brute-force";
+    ASSERT_TRUE(contract.isBound());
+    ASSERT_TRUE(vector_index_->initScoped(
+                    identity, object_name, 2,
+                    themis::VectorIndexManager::Metric::COSINE,
+                    16, 200, 64, "", contract).ok);
+
+    writeSource("document.txt", contents);
+    {
+        auto vector_sink = makeVectorSink(2);
+        IngestionManager manager("unused-by-injected-sinks");
+        manager.setTargetCollection(owner_context_.collection);
+        ASSERT_TRUE(manager.configureFilesystemWorkflowPublication(
+            makeWorkflow(2), bundleWith(vector_sink), owner_context_));
+        ASSERT_TRUE(manager.registerSource(sourceConfig("document.txt")));
+
+        const auto stats = manager.ingestSource("filesystem-source");
+        ASSERT_EQ(stats.documents_processed, 1u) << stats.error_message;
+        EXPECT_EQ(stats.documents_failed, 0u);
+        EXPECT_TRUE(stats.errors.empty());
+        ASSERT_EQ(vector_sink->vectorCount(), 1u);
+    }
+
+    const auto expected_v2_key =
+        scopedVectorKey(owner_context_, object_name, chunk_id);
+    const auto stored = db_->get(expected_v2_key);
+    ASSERT_TRUE(stored);
+    EXPECT_FALSE(db_->get(
+        themis::KeySchema::makeVectorKey(object_name, chunk_id)));
+    const auto entity = themis::BaseEntity::deserialize(chunk_id, *stored);
+    const auto encoded_owner = entity.getFieldAsString("vector_ownership");
+    ASSERT_TRUE(encoded_owner);
+    const auto decoded =
+        themis::index::detail::decodeVectorOwnership(*encoded_owner);
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(decoded.value->tenant_id, owner_context_.tenant_id);
+    EXPECT_EQ(decoded.value->collection, owner_context_.collection);
+    EXPECT_EQ(decoded.value->logical_pk, chunk_id);
+
+    vector_index_.reset();
+    source_index_.reset();
+    db_->close();
+    ASSERT_TRUE(db_->open());
+
+    auto reopened = std::make_shared<themis::VectorIndexManager>(*db_);
+    ASSERT_TRUE(reopened->initScoped(
+                    identity, object_name, 2,
+                    themis::VectorIndexManager::Metric::COSINE,
+                    16, 200, 64, "", contract).ok);
+    ASSERT_TRUE(reopened->rebuildFromStorage().ok);
+    auto [status, results] = reopened->searchKnn(
+        {static_cast<float>(contents.size()), 0.25f}, 1);
+    ASSERT_TRUE(status.ok) << status.message;
+    ASSERT_EQ(results.size(), 1u);
+    EXPECT_EQ(results.front().pk, chunk_id);
 }
 
 TEST_F(FilesystemWorkflowPublicationTest,

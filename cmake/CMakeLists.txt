@@ -2367,6 +2367,7 @@ set(THEMIS_CORE_SOURCES
     ../src/server/cache_admin_api_handler.cpp
     ../src/server/admin_api_handler.cpp
     ../src/server/vector_api_handler.cpp
+    ../src/server/scoped_vector_writer_registry.cpp
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/model_artifact_api_handler.cpp>
     ../src/server/rope_api_handler.cpp
     ../src/server/spatial_api_handler.cpp
@@ -3729,7 +3730,6 @@ if(NOT THEMIS_ENABLE_LLM)
     list(APPEND THEMIS_CORE_SOURCES
     ../src/llm/llm_interaction_store.cpp
     ../src/llm/prompt_manager.cpp
-    ../src/llm/embedded_llm_stub.cpp
     ../src/llm/ethical_guidelines_manager.cpp
     # The sharding manifest state machine also uses this codec when inference is disabled.
     ../src/llm/lora_framework/adapter_manifest_command.cpp

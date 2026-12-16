@@ -11,6 +11,7 @@ function commandForMessage(message: unknown): string | undefined {
     case "enableAgentPlugin": return "themisdbDevdb.enableAgentPlugin";
     case "disableAgentPlugin": return "themisdbDevdb.disableAgentPlugin";
     case "enableDevdbMcp": return "themisdbDevdb.enableMcp";
+    case "showSetupState": return "themisdbDevdb.showSetupState";
     case "enableCodeqlMcp": return "themisdbDevdb.enableCodeqlMcp";
     case "tracePullRequest": return "themisdbDevdb.tracePullRequest";
     case "checkHealth": return "themisdbDevdb.checkHealth";
@@ -71,6 +72,7 @@ function dashboardHtml(nonce: string): string {
   VS Code may enable it in Copilot immediately after confirmation. Withdrawing it requires
   a new Copilot session to stop previously loaded hooks.</p>
   <h2>Actions</h2>
+  <button type="button" data-action="showSetupState">Show sanitized setup state manifest</button>
   <button type="button" data-action="setup">Set up local backend and optional model</button>
   <button type="button" data-action="enableAgentPlugin">Make optional Copilot plugin available</button>
   <button type="button" data-action="disableAgentPlugin">Withdraw optional Copilot plugin</button>

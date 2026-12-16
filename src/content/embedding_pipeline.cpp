@@ -2,7 +2,7 @@
 
 #include "content/embedding_pipeline.h"
 #include "content/content_metrics.h"
-#include "llm/embedded_llm.h"
+#include "themis/llm/llm_factory.h"
 
 #include <future>
 #include <chrono>
@@ -64,7 +64,8 @@ std::vector<float> EmbeddingPipeline::embedWithTimeout(const std::string& text)
 
     // Launch the embed call on a detached future so we can enforce a deadline.
     auto future = std::async(std::launch::async, [text]() -> std::vector<float> {
-        return THEMIS_LLM().embed(text);
+        const auto provider = themis::llm::createEmbeddedLLM();
+        return provider ? provider->embed(text) : std::vector<float>{};
     });
 
     auto status = future.wait_for(std::chrono::milliseconds(config_.timeout_ms));

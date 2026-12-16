@@ -1,8 +1,8 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-10"
-Last Updated: "2026-12-11"
-Status: "current"
+Last Updated: "2026-12-14"
+Status: "active"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
@@ -118,18 +118,46 @@ Exact model backend not verifiable from final document text alone.
   slice now provides tenant/collection-local v2 storage keys, strict TVOWN
   checks, manager-local candidate generation, and fail-closed exact-prefix
   startup/rebuild for the built-in plaintext HNSW/brute-force backends. A
-  versioned static namespace descriptor now binds scope, logical index,
-  dimension and metric, and rejects existing data without descriptor evidence;
-  this does not bind mutable content generations. The scoped slice
+  versioned namespace descriptor now binds scope, logical index, dimension and
+  metric, and is atomically created with a `:generation` commit counter.
+  Its schema-v2 manifest also carries `entry_count`, `content_sha256`, and the
+  model/chunk/index/ANN generation contract. Successful scoped mutations update
+  records, counter and manifest in the same transaction or batch; missing,
+  malformed, orphaned, v1, count-mismatched or digest-mismatched state fails
+  closed. The explicit contract overload requires complete identity; the
+  legacy overload remains coherently unbound/default. This does not establish
+  ANN snapshot identity or backup/restore. The scoped slice
   rejects encrypted persistence and encrypted, SQ8, or lossless-compressed
   entity representations, as well as alternative ANN backends and snapshot
   save/restore; unscoped v1 keys remain invisible, and no global post-filter or
-  dual-read path is used. It does not fence raw writers or other managers,
-  implement a mutable generation manifest, migrate legacy records, or support
-  `incrementalReindex()`. Do not enable collection-scoped gRPC ANN: its
-  authorization, writer coordination, generation, migration, backup/restore,
-  and backend eligibility gates remain open, and vector/dense-hybrid gRPC
-  handlers must remain `UNIMPLEMENTED`.
+  dual-read path is used. A wrapper-local lease fences overlapping generic
+  writes, previously staged mutations and same-namespace managers; close,
+  reopen and checkpoint/backup replacement are refused while it is active.
+  The existing database-directory lock separately fences another cooperating
+  wrapper/process for the same directory. Wrapper bypasses, path aliases,
+  network/cluster filesystems, source-row atomicity and legacy migration remain
+  uncovered, and `incrementalReindex()` is unsupported. gRPC `VectorSearch`
+  is enabled only through the exact configured scoped-manager resolver; ANN
+  snapshot identity, migration, filtered search and dense-hybrid gates remain
+  open. `FilteredVectorSearch` and dense `HybridSearch` must remain
+  `UNIMPLEMENTED`.
+- `themis-vector-legacy-assessment` provides the offline inventory and explicit
+  authority-mapping validation prerequisite. It hashes exact legacy `vec:` keys
+  and values in the default column family and leaves every TVOWN claim
+  unresolved; it never derives ownership from key spelling. Reports protect no
+  secret by themselves and contain sensitive identifiers, but no vector
+  payloads. Native read-only snapshot access does not fence live writers.
+  `validate-mapping` requires complete one-to-one coverage bound to the exact
+  snapshot and hashes. No authoritative ownership is inferred.
+- The tool now has a staging-only `stage` path for a new, non-existing
+  destination. It requires the validated mapping plus an explicit namespace plan
+  and complete schema-v2 generation contract, writes only through scoped manager
+  operations, and proves same-contract close/reopen/rebuild/search before
+  success. It never replaces, adopts or serves source data. Remaining gates are
+  ownership approval and policy integration, live-writer fencing, source
+  replacement, reader/writer conversion, dual-read parity, cutover/rollback,
+  higher-level migration recovery, ANN snapshot identity and gRPC serving
+  authorization. Assessment and staging are not evidence of runtime readiness.
 - Graph key-schema cutover requires namespace ownership and old-binary fencing,
   synchronized mutations across instances, all-reader/writer/delete conversion,
   and deterministic offline assessment and migration. Ambiguous inventories

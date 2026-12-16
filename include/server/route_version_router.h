@@ -162,7 +162,7 @@ inline bool RouteVersionRouter::isExemptFromRedirect(
     if (path == "/reports/compliance") {
       return true;
     }
-    if (path == "/content/config") {
+    if (path == "/content/config" || path == "/query") {
       return true;
     }
     if (path == "/api/updates" || path == "/api/updates/check" ||
@@ -173,6 +173,7 @@ inline bool RouteVersionRouter::isExemptFromRedirect(
     static constexpr std::string_view exempt[] = {
         "/health",
         "/version",
+        "/api/capabilities",
         "/stats",
         "/metrics",
         "/ready",

@@ -28,6 +28,7 @@
     "onCommand:themisdbDevdb.pullOllamaModel",
     "onCommand:themisdbDevdb.downloadModel",
     "onCommand:themisdbDevdb.openSecurityDashboard",
+    "onCommand:themisdbDevdb.showSetupState",
     "onCommand:themisdbDevdb.enableAgentPlugin",
     "onCommand:themisdbDevdb.disableAgentPlugin",
     "onCommand:themisdbDevdb.checkHealth",
@@ -140,6 +141,11 @@
       {
         "command": "themisdbDevdb.openSecurityDashboard",
         "title": "Open Security and Capabilities",
+        "category": "ThemisDB DevDB Preview"
+      },
+      {
+        "command": "themisdbDevdb.showSetupState",
+        "title": "Show Sanitized Setup State",
         "category": "ThemisDB DevDB Preview"
       },
       {

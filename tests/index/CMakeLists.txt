@@ -4,6 +4,10 @@ add_subdirectory(
     "${THEMIS_ROOT_DIR}/tools/graph_legacy_assessment"
     "${CMAKE_CURRENT_BINARY_DIR}/graph_legacy_assessment"
 )
+add_subdirectory(
+    "${THEMIS_ROOT_DIR}/tools/vector_legacy_assessment"
+    "${CMAKE_CURRENT_BINARY_DIR}/vector_legacy_assessment"
+)
 
 file(GLOB INDEX_MODULE_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
@@ -52,6 +56,19 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
             Threads::Threads
             themis_graph_legacy_assessment_lib
         )
+    elseif(_stem STREQUAL "test_vector_legacy_assessment")
+        target_sources(${_target} PRIVATE "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
+        add_dependencies(${_target} themis-vector-legacy-assessment)
+        target_compile_definitions(${_target} PRIVATE
+            THEMIS_VECTOR_LEGACY_CLI="$<TARGET_FILE:themis-vector-legacy-assessment>"
+            THEMIS_VECTOR_TEST_RUNTIME_DIR="${CMAKE_CURRENT_BINARY_DIR}/vector_legacy_assessment-runtime")
+        target_link_libraries(${_target} PRIVATE
+            GTest::gtest
+            themis_vector_legacy_assessment_lib
+            themis_storage
+            spdlog::spdlog
+            Threads::Threads
+        )
     elseif(_stem STREQUAL "test_vector_batch_encryption" AND WIN32 AND
            TARGET themis_security AND TARGET themis_storage)
         # Avoid pulling unrelated training/LLM modules and duplicate GTest registries.
@@ -60,6 +77,17 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
             GTest::gtest
             themis_security
             themis_storage
+            spdlog::spdlog
+            Threads::Threads
+        )
+    elseif(_stem STREQUAL "test_vector_write_validation" AND WIN32)
+        # Keep test registration and RUN_ALL_TESTS in the same GoogleTest DLL.
+        target_sources(${_target} PRIVATE "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
+        set(_vector_validation_test_libs ${TEST_LIBS})
+        list(REMOVE_ITEM _vector_validation_test_libs GTest::gtest_main ${TEST_GMOCK_LIB})
+        target_link_libraries(${_target} PRIVATE
+            ${_vector_validation_test_libs}
+            themis_core
             spdlog::spdlog
             Threads::Threads
         )
@@ -158,12 +186,16 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
 
     set(_test_args)
     if(_stem STREQUAL "test_graph_legacy_assessment" OR
-       _stem STREQUAL "test_vector_batch_encryption")
+       _stem STREQUAL "test_vector_legacy_assessment" OR
+       _stem STREQUAL "test_vector_batch_encryption" OR
+       _stem STREQUAL "test_vector_write_validation")
         list(APPEND _test_args --gtest_fail_if_no_test_linked)
     endif()
     set(_test_timeout 120)
     if(_stem STREQUAL "test_graph_legacy_assessment" OR
-       _stem STREQUAL "test_vector_batch_encryption")
+       _stem STREQUAL "test_vector_legacy_assessment" OR
+       _stem STREQUAL "test_vector_batch_encryption" OR
+       _stem STREQUAL "test_vector_write_validation")
         # This single CTest runs the entire storage/encryption GTest suite.
         set(_test_timeout 600)
     endif()
@@ -177,9 +209,18 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
         ARGS ${_test_args}
     )
     if(_stem STREQUAL "test_graph_legacy_assessment" OR
+       _stem STREQUAL "test_vector_legacy_assessment" OR
        _stem STREQUAL "test_vector_batch_encryption")
         set_tests_properties(${_ctest} PROPERTIES
             FAIL_REGULAR_EXPRESSION "registered no test cases")
+    endif()
+    if(WIN32 AND _stem STREQUAL "test_vector_legacy_assessment")
+        get_filename_component(_vector_test_vcpkg_root
+            "${GTest_DIR}/../.." ABSOLUTE)
+        set(_vector_test_path "${_vector_test_vcpkg_root}/bin;$ENV{PATH}")
+        string(REPLACE ";" "\\;" _vector_test_path "${_vector_test_path}")
+        set_tests_properties(${_ctest} PROPERTIES
+            ENVIRONMENT "PATH=${_vector_test_path}")
     endif()
 endforeach()
 

@@ -4,8 +4,8 @@ Created: "2026-10-19"
 Last Updated: "2026-12-14"
 Status: "review"
 AI_Used: true
-AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot; OpenAI API assistant"
+AI_Models: "MAI Code 2"
+AI_Contributor: "GitHub Copilot powered by MAI Code 2"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 ---
@@ -78,6 +78,20 @@ untrusted; this host exposes no database, retrieval, MCP, or effect operation.
 This is not a multi-step agent loop. Separately authorized delegated actions
 remain open host work, and enabling a package never grants an operation.
 
+### DevDB MCP compatibility discovery
+
+`GET /api/capabilities` remains unversioned and unauthenticated because the
+VS Code read-only adapter must inspect the backend before MCP activation. Its
+`devdb_mcp` object is a versioned compatibility manifest, currently containing
+contract version `1`, read-tool version `1`, provider
+`themisdb-devdb-readonly`, database schema version `1`, and the explicit
+embedding generation marker
+`not-used-for-read-only-snapshot-tools`. The final marker means the current
+read-only snapshot tools do not claim vector recall or an embedding pipeline;
+it is not permission to enable graph, vector, mutation, or semantic-search
+access. Clients must require the complete compatible manifest before
+publishing MCP tools and must repeat the check at adapter initialization.
+
 ### Built-in gRPC query/search resource authorization
 
 The host passes the server-owned `PolicyEngine` and configured
@@ -94,19 +108,34 @@ missing exact grants fail before query or search provider work.
 mutation, dynamic collection, and other forms fail before execution. This is a
 deliberately restricted gRPC surface, not complete QueryEngine authorization.
 `FullTextSearch` and sparse-only `HybridSearch` apply the exact grant to their
-requested collection. `VectorSearch` applies the exact collection
-authorization and checks for a non-empty query vector, then returns
-`UNIMPLEMENTED` before accessing a vector provider because the global provider
-does not provide collection-bounded candidate generation.
-`FilteredVectorSearch` and dense `HybridSearch` also return `UNIMPLEMENTED`
-before vector-provider access. `main_server` does not bootstrap or inject
-providers from `vector_index.scoped_collections`; a non-array value or a
-non-empty array is rejected before RocksDB/server initialization. The separate
-`VectorIndexManager::initScoped()` core remains available, but no production
-gRPC scoped-vector search or writer path is established. Do not infer
-collection-bounded candidates from policy checks, post-filtering, key naming or
-document lookup. TLS/mTLS and certificate-to-principal mapping are separate
-and do not grant application scopes or collection access.
+requested collection. `VectorSearch`, `FilteredVectorSearch`, and dense
+`HybridSearch` fail with `UNIMPLEMENTED` after authorization but before the
+global vector index because the `IVectorIndex` provider injected by
+`main_server` remains unscoped. The separate manager-bound
+`VectorIndexManager::initScoped()` core now supplies namespace-local keys and
+candidate generation, but the host does not resolve or route RPC requests to
+it. When `vector_index.scoped_collections` is non-empty, startup requires every
+entry to carry the complete model/chunk/schema/ANN generation contract and
+initializes it through the contract-bearing overload. Missing fields,
+dimension mismatch, unsupported schema, or an ANN backend that differs from
+the current build fail before RocksDB is opened. The managers remain host-owned
+but are not exposed as gRPC providers; raw-writer, migration, generation and
+backup/restore gates remain open. Unconfigured or explicitly empty scoped
+collections leave the existing global `vector_index` behavior unchanged.
+A policy check or post-filter is not a substitute for collection-bounded
+candidate generation. TLS/mTLS and certificate-to-principal mapping are
+separate and do not grant application scopes or collection access.
+
+Host startup treats the combined gRPC listener as required whenever either the
+WAL or ThemisDB generated service is present. Invalid gRPC listen settings,
+requested TLS/mTLS credential failures, bind failure, and gRPC
+`BuildAndStart()` failure terminate startup before the process-ready marker.
+If neither generated service is present, gRPC startup is an intentional
+successful skip. `--allow-degraded-build` does not bypass listener or
+credential failures. `THEMIS_WAL_GRPC_ALLOW_INSECURE=true` is a development
+plaintext opt-in only when TLS is disabled; it is never a fallback for a
+failed TLS/mTLS request. Malformed gRPC boolean settings fail closed rather
+than defaulting into plaintext or changing client-certificate policy.
 
 ### Standalone `APIGateway` / `DistributedGateway`: removal target
 
@@ -1060,7 +1089,15 @@ acceptance.
   still have **no model-identity protection**; other routes are not covered by
   this guard. Do not mix embedding models. Protected generations require
   authoritative-data reindexing and are not implemented yet.
-- `POST /vector/batch_insert` validates items and uses a manager-owned batch:
+- `POST /vector/batch_insert` and `DELETE /vector/by-filter` require a
+  `collection` and optionally an exact `logical_index_name`. Scope is derived
+  only from the authenticated tenant and an exact tenant/collection policy
+  grant; the host then resolves that scope in the configured scoped-writer
+  registry. Missing, cross-tenant, unknown, duplicate, or index-name-mismatched
+  scopes fail closed. There is no global-index fallback or key-suffix inference.
+  Authentication and policy authorization complete before registry or storage
+  lookup, and revocation fences remain held through the synchronous commit.
+- `POST /vector/batch_insert` validates items and uses a scoped manager-owned batch:
   invalid items are counted, while accepted items commit together. Malformed
   or unreadable metadata-encryption policy, unavailable keys, or encryption
   failures return HTTP 500 before the batch write. A policy cannot specify the
@@ -1068,11 +1105,9 @@ acceptance.
   fails the entire accepted batch before its write. Other batch failures return
   HTTP 500; a post-commit publication failure may leave storage committed and the manager
   invalidated. Pending earlier encrypted writes may already have committed.
-  The handler checks `data:write` and writes through the shared global
-  `VectorIndexManager`; it does not resolve a tenant/collection-scoped manager
-  or establish a collection authorization boundary. A request `collection`
-  field does not provide tenant isolation, and this route must not be treated
-  as a scoped multi-tenant write path.
+  The manager does not fence other managers or raw writers. Every accepted
+  entity receives TVOWN-v1 ownership from the authorized scope and may be
+  written only by the matching scoped manager.
 - `BufferAPIHandler::handleVectorAddBuffered` requires a non-empty `pk` and a
   finite `embedding` array matching the initialized vector-index dimension.
   It rejects explicit `model_id` in the request or metadata. A success means

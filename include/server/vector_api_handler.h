@@ -11,6 +11,7 @@
 
 #pragma once
 #include "server/auth_middleware.h"
+#include "server/scoped_vector_writer_registry.h"
 #include "query/request_context.h"
 
 #include <memory>
@@ -26,6 +27,7 @@ class VectorIndexManager;
 class FieldEncryption;
 class KeyProvider;
 class AuthMiddleware;
+class PolicyEngine;
 
 namespace server {
 
@@ -37,6 +39,7 @@ struct AuthContext {
     std::string tenant_id;
     std::vector<std::string> roles;
     std::map<std::string, std::string> attributes;
+    std::string credential_revision_handle;
 };
 
 class VectorApiHandler {
@@ -48,6 +51,22 @@ public:
         std::shared_ptr<FieldEncryption> field_encryption = nullptr,
         std::shared_ptr<KeyProvider> key_provider = nullptr
     );
+
+    /**
+     * @brief Configure exact scoped-writer and policy authority.
+     * @param registry Process-owned exact writer registry. The host keeps this
+     *        owner alive through all admitted requests.
+     * @param policy_engine Borrowed policy authority that outlives the handler.
+     * @param entity_tenant_id Server-configured tenant; client headers do not
+     *        participate in this identity decision.
+     * @note Missing or invalid context makes every writer route fail closed.
+     *       Concurrent calls are safe while the registry and policy owner remain
+     *       alive; configuration is intended to happen before server start.
+     */
+    void setScopedVectorWriterContext(
+        std::shared_ptr<ScopedVectorWriterRegistry> registry,
+        PolicyEngine* policy_engine,
+        std::string entity_tenant_id);
 
     /**
      * @brief Search nearest neighbors, optionally using cursor pagination.
@@ -86,15 +105,18 @@ public:
         const ::themis::query::RequestContext& request);
 
     /**
-     * @brief Insert vectors with no model-identity guarantee.
-     * @param[in] req Borrowed request; `model_id` is unsupported at request,
-     * item and item `fields` levels.
+     * @brief Insert vectors into an authorized configured scoped manager.
+     * @param[in] req Borrowed request requiring `collection`; optional
+     * `logical_index_name` must exactly match that configured binding.
+     * `model_id` is unsupported at request, item and item `fields` levels.
      * @return HTTP 400 when `model_id` is present; HTTP 500 on metadata
      * encryption or manager batch failure. Individual invalid items are
      * counted as errors; accepted items are committed together.
      * @note Encryption schema/read/key failures occur before the batch write.
      * A post-commit publication failure may still leave the writes durable and
-     * invalidates the manager. Other managers and raw writers are not fenced.
+     * invalidates the manager. Unknown or mismatched scopes fail closed and no
+     * global manager fallback is attempted. Other managers and raw writers are
+     * not fenced.
      */
     http::response<http::string_body> handleBatchInsert(const http::request<http::string_body>& req);
 
@@ -153,6 +175,9 @@ private:
     std::shared_ptr<::themis::AuthMiddleware> auth_;
     std::shared_ptr<FieldEncryption> field_encryption_;
     std::shared_ptr<KeyProvider> key_provider_;
+    std::shared_ptr<ScopedVectorWriterRegistry> scoped_vector_writer_registry_;
+    PolicyEngine* policy_engine_{nullptr};
+    std::string entity_tenant_id_;
 
     // Helper methods
     /**
@@ -195,7 +220,8 @@ private:
         const http::request<http::string_body>& req,
         const std::string& permission,
         const std::string& resource,
-        const std::string& path);
+        const std::string& path,
+        AuthContext* auth_context = nullptr);
     
     /**
      * @brief Extract Auth Context.

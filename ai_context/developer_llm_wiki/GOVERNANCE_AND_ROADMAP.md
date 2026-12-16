@@ -23,7 +23,7 @@ Status: Active
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `974bfcb07ac1f950`
+- Hash: `5d47f70209f8ca15`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `bc08a16c5adfecd6`
+- Hash: `31fff72c184a5a65`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -329,7 +329,7 @@ Status: Active
 
 ## ai_context/api_contracts/excerpt_api_contracts.md
 - Kategorie: governance_and_docs
-- Hash: `d499f78b201b7c2d`
+- Hash: `3da6badd441a66ea`
 - Titel: Excerpt API contracts
 - Auszug:
   - ---
@@ -365,7 +365,7 @@ Status: Active
 
 ## ai_context/api_contracts/transaction.md
 - Kategorie: governance_and_docs
-- Hash: `1edba63052aae26a`
+- Hash: `7f01af4ff1cf9d71`
 - Titel: Transaction Module Contract
 - Auszug:
   - ---
@@ -392,7 +392,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/ANALYTICS.md
 - Kategorie: governance_and_docs
-- Hash: `d044e793648e59e2`
+- Hash: `a91f4f715fa7d540`
 - Titel: Analytics — Developer LLM Wiki
 - Auszug:
   - ---
@@ -491,7 +491,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `40efba56815bb453`
+- Hash: `e5dd7dffe4d782ea`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -644,7 +644,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/SOLL_IST_GAP_SUMMARY.md
 - Kategorie: governance_and_docs
-- Hash: `4fb945a809e5cd38`
+- Hash: `0da8a2a284f11c8a`
 - Titel: Soll-Ist Gap Summary
 - Auszug:
   - - Generated At: 2026-12-15T07:35:35Z

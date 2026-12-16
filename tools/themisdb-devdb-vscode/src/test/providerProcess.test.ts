@@ -7,6 +7,10 @@ import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import {
+  beginSetupReview, evidenceFromCompatibility, notInstalledState,
+  SETUP_STATE_KEY, transitionSetupState
+} from "../setupState";
 
 type Definition = { command: string; args: string[]; env: Record<string, string> };
 type Provider = { provideMcpServerDefinitions(): Definition[] };
@@ -36,6 +40,14 @@ test("provider definition launches read-only MCP process and withdrawal does not
       response.writeHead(404).end("{}");
     } else if (request.method === "GET" && (request.url === "/health" || request.url === "/version")) {
       response.end('{"marker":"synthetic"}');
+    } else if (request.method === "GET" && request.url === "/api/capabilities") {
+      response.end(JSON.stringify({
+        devdb_mcp: {
+          contract_version: 1, read_tools_version: 1,
+          provider_name: "ThemisDB DevDB", database_schema_version: 1,
+          embedding_generation: "not-used-for-read-only-snapshot-tools"
+        }
+      }));
     } else {
       response.writeHead(405).end("{}");
     }
@@ -87,9 +99,36 @@ test("provider definition launches read-only MCP process and withdrawal does not
       return request === "vscode" ? vscode : previous.call(this, request, parent, isMain);
     };
     const extension = require("../extension") as typeof import("../extension");
+    const reviewed = beginSetupReview(
+      notInstalledState(),
+      { origin, installation: null }
+    );
+    const state = transitionSetupState(
+      transitionSetupState(reviewed, "INSTALLED"),
+      "HEALTHY",
+      {
+        ...reviewed.evidence,
+        compatibility: evidenceFromCompatibility({
+          status: "compatible",
+          contract_version: 1,
+          read_tools_version: 1,
+          provider_name: "ThemisDB DevDB",
+          database_schema_version: 1,
+          embedding_generation: "not-used-for-read-only-snapshot-tools",
+          server_version: { marker: "synthetic" },
+          capabilities: {}
+        })
+      }
+    );
     extension.activate({
       subscriptions: [], extensionPath: resolve(__dirname, "../.."),
-      secrets: { async get() { secretReads++; return "synthetic-secret"; } }
+      secrets: { async get() { secretReads++; return "synthetic-secret"; } },
+      globalState: {
+        get<T>(key: string) {
+          return key === SETUP_STATE_KEY ? state as T : undefined;
+        },
+        async update() {}
+      }
     } as unknown as import("vscode").ExtensionContext);
     loader._load = previous;
     assert.ok(provider);
@@ -99,7 +138,7 @@ test("provider definition launches read-only MCP process and withdrawal does not
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     await enable();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
-    assert.deepEqual(requests, []);
+    assert.equal(requests.length, 0);
     approve = true;
     await enable();
     const definitions = provider.provideMcpServerDefinitions();
@@ -139,7 +178,14 @@ test("provider definition launches read-only MCP process and withdrawal does not
       "themis_trace_issue", "themis_scan_issue_prs", "themis_suggest_issue_prs", "themis_get_entities"
     ]);
     assert.equal((await call(3, "themis_put_entity", { table: "prs", number: 42 })).isError, true);
-    assert.deepEqual(requests, []);
+    assert.deepEqual(
+      requests.map((request) => request.url).sort(),
+      [
+        "/api/capabilities", "/api/capabilities",
+        "/health", "/health",
+        "/version", "/version"
+      ]
+    );
     const found = await call(4, "themis_get_entity", { table: "prs", number: 42 });
     assert.equal(found.isError, false);
     assert.equal(JSON.parse(found.content[0].text).id, "pr:42");
@@ -149,13 +195,20 @@ test("provider definition launches read-only MCP process and withdrawal does not
     await disable();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     assert.equal((await call(6, "themis_health", {})).isError, false);
-    assert.deepEqual(requests, [
+    assert.deepEqual(requests.filter((request) =>
+      request.url !== "/api/capabilities" &&
+      request.url !== "/health" &&
+      request.url !== "/version"), [
       { method: "GET", url: "/entities/prs:42", auth: undefined },
       { method: "GET", url: "/entities/prs:42", auth: undefined },
-      { method: "GET", url: "/entities/prs:43", auth: undefined },
-      { method: "GET", url: "/health", auth: undefined },
-      { method: "GET", url: "/version", auth: undefined }
+      { method: "GET", url: "/entities/prs:43", auth: undefined }
     ]);
+    assert.equal(requests.filter((request) => request.url === "/health").length, 3);
+    assert.equal(requests.filter((request) => request.url === "/version").length, 3);
+    assert.equal(
+      requests.filter((request) => request.url === "/api/capabilities").length,
+      2
+    );
     assert.equal(secretReads, 0);
     child.stdin.end();
     assert.equal((await bounded(exit, "MCP process exit"))[0], 0);

@@ -52,6 +52,41 @@ struct VectorNamespaceIdentity final {
     [[nodiscard]] bool operator==(const VectorNamespaceIdentity&) const = default;
 };
 
+/// @brief Immutable generation inputs bound to one scoped vector namespace.
+///
+/// A bound contract is a complete identity: it supplies the embedding model,
+/// chunking profile, index schema and ANN implementation that produced the
+/// records. Partial caller-supplied contracts are rejected.
+struct VectorGenerationContract final {
+    /// @brief Stable identifier of the embedding model.
+    std::string embedding_model_id;
+    /// @brief Content or release hash of the embedding model.
+    std::string embedding_model_hash;
+    /// @brief Embedding dimension; zero means unbound.
+    std::uint32_t embedding_dim = 0;
+    /// @brief Stable identifier of the chunking profile.
+    std::string chunking_profile_id;
+    /// @brief Hash of the chunking profile definition.
+    std::string chunking_profile_hash;
+    /// @brief Version of the persisted scoped index schema.
+    std::string index_schema_version = "2.0";
+    /// @brief Stable identifier of the selected ANN backend.
+    std::string ann_backend;
+
+    /// @brief Returns true only for a complete production generation contract.
+    [[nodiscard]] bool isBound() const noexcept {
+        return !embedding_model_id.empty() &&
+               !embedding_model_hash.empty() &&
+               embedding_dim != 0 &&
+               !chunking_profile_id.empty() &&
+               !chunking_profile_hash.empty() &&
+               !index_schema_version.empty() &&
+               !ann_backend.empty();
+    }
+
+    [[nodiscard]] bool operator==(const VectorGenerationContract&) const = default;
+};
+
 /// @brief Manages a vector index namespace backed by RocksDB with optional HNSW ANN acceleration.
 ///
 /// VectorIndexManager supports:
@@ -205,6 +240,13 @@ public:
     /// The descriptor binds schema version, identity, logical index, dimension,
     /// and metric; existing records without a descriptor are rejected rather
     /// than adopted. Legacy `vec:` records and snapshots are never read as fallback.
+    /// A versioned `:generation` sidecar is initialized atomically with the
+    /// descriptor and advanced once in the same transaction/write batch as each
+    /// successful scoped mutation; empty batches do not advance it. The v2
+    /// manifest also records entry count, a deterministic content digest and the
+    /// generation contract. Startup and rebuild validate all fields with the
+    /// exact vector snapshot. Schema-v1 manifests, including v1 manifests with a
+    /// sidecar, are rejected rather than migrated.
     ///
     /// Scoped storage currently supports plaintext `embedding` vectors and the
     /// built-in per-manager HNSW or brute-force backend. Encrypted/quantized
@@ -218,24 +260,60 @@ public:
     /// @param M HNSW M parameter.
     /// @param efConstruction HNSW construction parameter.
     /// @param efSearch HNSW search parameter.
-    /// @param savePath Optional snapshot directory; scoped snapshot restore is rejected.
+    /// @param savePath Must be empty; configure a scoped snapshot destination
+    ///        explicitly with setAutoSavePath() after initialization or call
+    ///        saveIndex()/loadIndex() directly.
     /// @return Error for invalid identity, unsupported storage/backend configuration,
-    ///         a missing/malformed/mismatched namespace descriptor, or any
-    ///         malformed, unowned, or mismatched persisted namespace record.
-    /// @note The descriptor does not provide a content generation, multi-writer
-    ///       fencing, migration, or a backup/restore contract; scoped gRPC
-    ///       retrieval remains unavailable until those gates are satisfied.
+    ///         a missing/malformed/unsupported/mismatched descriptor or
+    ///         generation, an orphaned generation, or any malformed, unowned,
+    ///         or mismatched persisted namespace record.
+    /// @note A successful manager holds an exclusive in-process RocksDBWrapper
+    ///       lease for this namespace until destruction. Generic overlapping
+    ///       writes and same-namespace managers are rejected. Separately,
+    ///       RocksDBWrapper::open() holds a directory ownership lock that rejects
+    ///       a second wrapper opening the same database directory, including
+    ///       across processes. This does not protect access outside the wrapper
+    ///       contract, path aliases, network/cluster filesystems, or source-row
+    ///       transactions. The generation is a commit counter. Count and digest
+    ///       alone do not provide backup/restore; the separate scoped snapshot
+    ///       format adds that binding for explicit recovery. Migration and
+    ///       standalone ANN binary restoration remain unsupported. Scoped gRPC
+    ///       retrieval remains unavailable.
     Status initScoped(const VectorNamespaceIdentity& identity,
                       std::string_view objectName, int dim,
                       Metric metric = Metric::COSINE, int M = 16,
                       int efConstruction = 200, int efSearch = 64,
                       const std::string& savePath = "");
 
+    /// @brief Initializes a scoped namespace with a complete generation contract.
+    /// @param identity Immutable tenant and collection namespace identity.
+    /// @param objectName Logical vector index name.
+    /// @param dim Configured vector dimension.
+    /// @param metric Distance metric.
+    /// @param M HNSW graph degree.
+    /// @param efConstruction HNSW construction width.
+    /// @param efSearch HNSW query width.
+    /// @param savePath Must be empty for initialization; scoped snapshots are
+    ///        explicit immutable directories rather than startup restore inputs.
+    /// @param contract Complete embedding/chunk/index/ANN generation identity.
+    /// @return Error for an incomplete contract, dimension/backend/schema
+    ///         mismatch, or persisted contract mismatch. No incomplete
+    ///         caller-supplied contract is persisted.
+    Status initScoped(const VectorNamespaceIdentity& identity,
+                      std::string_view objectName, int dim,
+                      Metric metric, int M, int efConstruction, int efSearch,
+                      const std::string& savePath,
+                      const VectorGenerationContract& contract);
+
     /// @brief Sets the auto-save path and enables or disables automatic saving on shutdown.
     /// @param savePath Directory path for index persistence.
     /// @param autoSave When true, the index is saved automatically during shutdown().
-    /// @throws std::runtime_error for an unreadable path or existing HNSW
-    ///         snapshot artifacts when HNSW restore cannot be verified.
+    /// @throws std::runtime_error for an unreadable path, an existing immutable
+    ///         scoped target, an incomplete scoped generation contract, or
+    ///         existing HNSW snapshot artifacts whose restore cannot be verified.
+    /// @note For scoped managers this configures only the new
+    ///       `scoped-ann-snapshot.json` publication format; it never discovers
+    ///       or loads legacy `meta.txt`/`index.bin` files.
         void setAutoSavePath(const std::string& savePath, bool autoSave = true);
     /// @brief Flushes pending writes and shuts down, saving if auto-save is enabled.
     /// @return Error on flush failure or alternative ANN save failure; pending
@@ -284,11 +362,19 @@ public:
     /// @brief Persists the active index and its metadata to a directory.
     /// @param directory Target directory; created if it does not exist.
     /// @return Error if the index or configuration is unsupported, storage and cache
-    ///         disagree, or files cannot be written; otherwise OK.
+    ///         disagree, the immutable target already exists, or files cannot
+    ///         be written; otherwise OK.
     ///         Pending encrypted writes are committed first; on failure they
     ///         remain buffered and the save returns an error.
-    /// @note HNSW save returns an error without writing snapshot files until
-    ///       crash-atomic generation- and contract-bound persistence exists.
+    /// @note Scoped save supports plaintext built-in HNSW or brute-force
+    ///       managers with a complete generation contract. It writes one
+    ///       checksummed `scoped-ann-snapshot.json` into a previously absent
+    ///       directory. The file binds namespace, logical index, parameters,
+    ///       backend, complete contract, generation, manifest count/digest and
+    ///       every PK/storage hash. It persists no ANN binary or authority
+    ///       vectors; authoritative vector storage is still required.
+    ///       Unscoped HNSW save remains unavailable because its persisted
+    ///       generation and model identity are unverified.
     ///       In non-HNSW RocksDB builds, only the plaintext fallback using the
     ///       uncompressed "embedding" field is supported. It saves vectors and
     ///       storage digests in plaintext; it is not an encrypted backup. Exclude
@@ -300,7 +386,14 @@ public:
     /// @brief Restores index state from files written by saveIndex().
     /// @param directory Source directory containing index files written by saveIndex().
     /// @return Error if the format or files cannot be read or checked.
-    /// @note The non-HNSW RocksDB fallback can restore an uninitialized manager,
+    /// @note A scoped manager must already be initialized with initScoped().
+    ///       Load validates the snapshot checksum, scope, parameters, complete
+    ///       contract, generation, current RocksDB manifest and every PK/storage
+    ///       hash before rebuilding manager-local cache/HNSW state exclusively
+    ///       from storage. A failed validation does not mutate the manager.
+    ///       No snapshot vector is used as authority, and legacy snapshots are
+    ///       never read. The non-HNSW unscoped fallback can restore an
+    ///       uninitialized manager,
     ///       validates the complete snapshot before replacing its state, and
     ///       rejects old fallback files that contain no recoverable vectors.
     ///       It cannot establish namespace ownership, model identity, or
@@ -758,6 +851,16 @@ public:
     ///       completeness, transactional consistency, ownership, or a generation.
     ///       Raw storage writes and other managers may make cached values stale.
     std::optional<std::vector<float>> getVectorByPk(std::string_view pk) const;
+
+    /**
+     * @brief List logical primary keys in this manager's exact namespace.
+     * @return Keys from the exact configured legacy or scoped namespace, or an
+     *         empty vector for uninitialized/inconsistent/scan-failed state.
+     * @note Shared state is locked during discovery. Scoped keys are accepted
+     *       only through strict TVOWN-v1 physical-key decoding; no inferred
+     *       tenant/collection fallback is performed.
+     */
+    [[nodiscard]] std::vector<std::string> listPrimaryKeys() const;
     
     /// @brief Returns true when per-vector encryption is enabled.
     /// @throws std::runtime_error if config:vector is unreadable or invalid.
@@ -902,10 +1005,20 @@ public:
     ) const;
 
 private:
+    Status initScopedImpl(const VectorNamespaceIdentity& identity,
+                          std::string_view objectName, int dim,
+                          Metric metric, int M, int efConstruction, int efSearch,
+                          const std::string& savePath,
+                          const VectorGenerationContract& contract);
+
     RocksDBWrapper& db_;
     std::string objectName_;
     std::optional<VectorNamespaceIdentity> scoped_namespace_;
     std::unique_ptr<RocksDBWrapper::ScopedVectorWriteGuard> scoped_write_guard_;
+    uint64_t scoped_generation_ = 0;
+    uint64_t scoped_entry_count_ = 0;
+    std::string scoped_content_sha256_;
+    VectorGenerationContract scoped_generation_contract_;
     int dim_ = 0;
     Metric metric_ = Metric::COSINE;
     int efSearch_ = 64;

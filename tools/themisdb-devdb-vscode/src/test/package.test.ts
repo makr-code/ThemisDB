@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
+import { DEVDB_MCP_ADAPTER_VERSION } from "../mcpCompatibility";
 
 test("VSIX file list contains only the preview runtime and required metadata", () => {
   const root = resolve(__dirname, "../..");
@@ -34,11 +35,13 @@ test("VSIX file list contains only the preview runtime and required metadata", (
     "dist/backendSetup.js",
     "dist/setupWizard.js",
     "dist/mcpSecurity.js",
+    "dist/mcpCompatibility.js",
     "dist/mcpServer.js",
     "dist/modelDownload.js",
     "dist/ollamaPull.js",
     "dist/security.js",
     "dist/securityDashboard.js",
+    "dist/setupState.js",
     "icon.png",
     "instructions/themisdb-evidence.instructions.md",
     "prompts/themisdb-review-pr.prompt.md",
@@ -47,6 +50,11 @@ test("VSIX file list contains only the preview runtime and required metadata", (
     "skills/themisdb-vsix-skill-authoring/SKILL.md",
     "package.json"
   ].sort());
+});
+
+test("MCP adapter version matches the extension package version", () => {
+  const manifest = JSON.parse(readFileSync(resolve(__dirname, "../../package.json"), "utf8"));
+  assert.equal(DEVDB_MCP_ADAPTER_VERSION, manifest.version);
 });
 
 test("contributed chat customizations resolve to packaged files and valid skill names", () => {

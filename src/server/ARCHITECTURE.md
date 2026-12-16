@@ -794,11 +794,14 @@ and [sharding roadmap](../sharding/ROADMAP.md#repair-worker-lifetime-and-invento
 The composition root also owns independent transport readiness domains.
 `HttpServer::start()` logs a ready message after HTTP listener startup even if
 the optional Health/Error service or enabled HTTP/3 handler failed
-non-fatally. `main_server.cpp` starts HTTP and optional gRPC separately, then
-may print a process-wide ready banner even when its initial
-`startGrpcServer()` call returned failure: that call discards the result, and
-`false` also represents intentionally absent service stubs. The SIGHUP TLS
-reload path checks the result and leaves gRPC stopped on failure.
+non-fatally. `main_server.cpp` starts HTTP and optional gRPC separately. Its
+initial gRPC startup is fail-closed when either WAL or ThemisDB service stubs
+are present: listener, credential/TLS/mTLS, selected-bind-port and
+`BuildAndStart()` failures return nonzero before the process-ready banners.
+The intentionally absent-stub case is a successful skip. The SIGHUP TLS reload
+path checks the result and leaves gRPC stopped on failure. Explicit plaintext
+development opt-in and degraded-build profile policy do not bypass requested
+secure credentials.
 Repair-engine and `ConcernsContext` construction failures are warning-only,
 while startup may still expose HTTP as operational. Required HSM/provider
 failures can abort startup, but the host has no common readiness report that

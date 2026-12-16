@@ -27,7 +27,16 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
     add_executable(${_target} "${_src}")
     set(_api_test_libs ${TEST_LIBS})
     if(_stem STREQUAL "test_api_grpc_batch_transaction" OR
-       _stem STREQUAL "test_api_grpc_search_cancellation")
+       _stem STREQUAL "test_api_grpc_search_cancellation" OR
+       _stem STREQUAL "test_api_grpc_server")
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
+        )
+        list(REMOVE_ITEM _api_test_libs GTest::gtest_main)
+        if(TEST_GMOCK_LIB)
+            list(REMOVE_ITEM _api_test_libs ${TEST_GMOCK_LIB})
+        endif()
+    elseif(WIN32 AND _stem STREQUAL "test_api_version")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp
         )
@@ -108,7 +117,7 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
             OpenSSL::Crypto
         )
     endif()
-    if(_stem STREQUAL "test_api_grpc_server" AND THEMIS_ENABLE_GRPC)
+    if(_stem STREQUAL "test_api_grpc_server" AND TARGET gRPC::grpc++)
         target_link_libraries(${_target} PRIVATE gRPC::grpc++)
         if(TARGET gRPC::grpc++_reflection)
             target_link_libraries(${_target} PRIVATE gRPC::grpc++_reflection)
@@ -130,7 +139,9 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
         list(APPEND _test_args --gtest_fail_if_no_test_linked)
     endif()
     if(_stem STREQUAL "test_api_grpc_batch_transaction" OR
-       _stem STREQUAL "test_api_grpc_search_cancellation")
+       _stem STREQUAL "test_api_grpc_search_cancellation" OR
+       _stem STREQUAL "test_api_version" OR
+       _stem STREQUAL "test_api_grpc_server")
         list(APPEND _test_args --gtest_fail_if_no_test_linked)
     endif()
     themis_register_module_focused_test(
@@ -152,6 +163,11 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
     if(_stem STREQUAL "test_api_grpc_search_cancellation" AND
        TARGET themis_server AND Python3_Interpreter_FOUND)
         add_dependencies(${_target} themis_server)
+        if(THEMIS_ENABLE_HNSW AND hnswlib_FOUND AND NOT THEMIS_ENABLE_GPU)
+            set(_themis_process_ann_backend hnsw)
+        else()
+            set(_themis_process_ann_backend brute-force)
+        endif()
         add_test(
             NAME grpc_main_server_query_process_e2e
             COMMAND "${Python3_EXECUTABLE}"
@@ -159,6 +175,7 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
                 --binary "$<TARGET_FILE:themis_server>"
                 --client "$<TARGET_FILE:${_target}>"
                 --scratch-root "${CMAKE_BINARY_DIR}/grpc-query-process-e2e"
+                --ann-backend "${_themis_process_ann_backend}"
         )
         set_tests_properties(grpc_main_server_query_process_e2e PROPERTIES
             LABELS "api;grpc;server;process;e2e"
@@ -171,3 +188,18 @@ foreach(_src IN LISTS API_MODULE_TEST_SOURCES)
             FAIL_REGULAR_EXPRESSION "registered no test cases")
     endif()
 endforeach()
+
+if(THEMIS_ENABLE_GRPC AND TARGET themis_server AND Python3_Interpreter_FOUND)
+    add_test(
+        NAME grpc_main_server_startup_failure_e2e
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_grpc_startup_failure_process_e2e.py"
+            --binary "$<TARGET_FILE:themis_server>"
+            --scratch-root "${CMAKE_BINARY_DIR}/grpc-startup-failure-process-e2e"
+    )
+    set_tests_properties(grpc_main_server_startup_failure_e2e PROPERTIES
+        LABELS "api;grpc;server;process;e2e;startup"
+        RUN_SERIAL TRUE
+        TIMEOUT 240
+    )
+endif()

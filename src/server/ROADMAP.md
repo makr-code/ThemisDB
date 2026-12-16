@@ -442,11 +442,18 @@ and storage closes exactly once.
   HTTP/3 startup failed non-fatally. `main_server.cpp` also starts HTTP and
   optional gRPC separately, constructs retention/repair/module/concerns
   components, and prints a process-wide ready banner regardless of which
-  optional or degraded startup domains returned errors. The initial
-  `startGrpcServer()` result is discarded; `false` covers both absent service
-  stubs and listen, credential/TLS/mTLS or `BuildAndStart()` failures, while
-  the SIGHUP reload path does check the result. Repair and ConcernsContext
-  failures are logged while startup continues.
+  optional or degraded startup domains returned errors. The initial gRPC gate
+  is now fail-closed: when WAL or ThemisDB service stubs are present, listener
+  resolution, secure credential setup, bind selection and `BuildAndStart()`
+  failures return a nonzero process result before the ready banners.
+  Intentionally absent service stubs remain a successful skip. The SIGHUP
+  reload path continues to check the result and leaves gRPC stopped after a
+  failed restart. Repair and ConcernsContext failures are logged while startup
+  continues. `--allow-degraded-build` changes compile-feature/profile policy
+  only. `THEMIS_WAL_GRPC_ALLOW_INSECURE=true` selects development-only plaintext
+  only when gRPC TLS is disabled; it does not provide a fallback when
+  `THEMIS_WAL_GRPC_ENABLE_MTLS=true` but credential configuration fails.
+  Malformed gRPC boolean settings fail before credentials are selected.
   Define a host-owned startup/readiness state with explicit required,
   optional/degraded and unavailable classifications. Required failures must
   block ready state and return a truthful startup failure; explicitly
@@ -1458,10 +1465,11 @@ and storage closes exactly once.
   `StreamAQL`, and `main_server` registers `ThemisDBGrpcService` when gRPC is
   enabled. The host now injects a host-owned `MainServerQueryEngineAdapter`
   and `AuthMiddleware` when HTTP is enabled. After configured vector-index
-  initialization succeeds, it injects an adapter over that same
-  `VectorIndexManager`; vector-only methods remain `UNIMPLEMENTED` when no
-  configured index initializes, while hybrid search can use its sparse AQL
-  path. All six gRPC query/search methods preserve verified bearer `data:read`
+  initialization succeeds, it publishes exact scoped-manager bindings.
+  Vector, filtered-vector and bounded dense-hybrid methods resolve only those
+  explicit bindings; sparse-only hybrid remains available when no scoped
+  binding is selected. Dense `fetch_docs` and multi-collection hybrid remain
+  unavailable. All six gRPC query/search methods preserve verified bearer `data:read`
   checks, then require an exact `PolicyEngine::authorizeTenantCollection`
   grant using the verified principal, server-configured entity tenant and
   exact collection. Missing policy/tenant and token-tenant mismatch fail
@@ -1469,27 +1477,34 @@ and storage closes exactly once.
   single static `FOR var IN collection RETURN var` read and reject nested,
   graph, CTE, mutation, dynamic and otherwise unenumerable forms before engine
   execution. `FullTextSearch` and sparse-only `HybridSearch` enforce the exact
-  collection. Vector and filtered-vector methods return `UNIMPLEMENTED` before
-  provider access because the wired global `IVectorIndex` adapter remains
-  unscoped; dense hybrid fails closed as well. A separate
-  `VectorIndexManager::initScoped()` core now provides namespace-local keys
-  and candidate generation, but the host does not resolve or route requests to
-  it, and writer, migration, generation and backup/restore gates remain open.
+  collection. `VectorIndexManager::initScoped()` provides namespace-local keys
+  and candidate generation. The host validates complete scoped generation
+  contracts before database open and initializes host-owned scoped managers
+  through the contract overload and routes exact configured bindings through
+  the scoped resolver. Broader writer, migration, cluster and durability gates
+  remain open.
   Do not infer scope from key naming, post-filtering or document fetch.
   Focused direct-service tests cover grant/deny, pre-provider denial, AQL
   isolation, tenant mismatch and concurrent independent grants. The process
   CTest exercises anonymous denial for all six methods, exact-grant
   `ExecuteAQL`/`StreamAQL` reads, indexed `FullTextSearch` and sparse-only
   `HybridSearch`, plus denial of ungranted resources. Authorized listener
-  coverage now includes every currently supported query/search path; the
-  vector, filtered-vector and dense-hybrid methods remain unavailable until
-  the scoped core is integrated at the host boundary and its lifecycle gates
-  are proven. TLS/mTLS, certificate-to-principal mapping, tenant-isolated
-  storage, provider-present scoped vector search, and listener
+  coverage now includes every currently supported bounded query/search path.
+  Full-host process evidence on 2026-12-14 uses local OpenSSL
+  credentials to reject a root-only TLS client before service authorization,
+  then requires a client certificate and reruns anonymous, bearer, exact
+  tenant/collection-policy and scoped-query checks. Insecure fallback is
+  explicitly disabled. This proves transport mTLS and application
+  authorization composition only: the peer certificate is not converted into
+  a principal or tenant, and bearer verification plus exact policy remain
+  mandatory and authoritative. Certificate-to-principal/tenant mapping,
+  authoritative migration cutover/rollback, tenant-isolated storage, cluster
+  fencing/network evidence, representative recall/concurrency/SLA, HA/ANN
+  orchestration, fsync directory durability, and listener
   deadline/cancellation remain separate acceptance gates. The
   isolated Windows Debug build of the focused service target plus
   `themis_server` succeeded; the focused direct-service and process CTests
-  passed 2/2.
+  passed for the exercised lane.
   Proto declarations and direct service tests alone do not prove
   production-listener behavior.
 

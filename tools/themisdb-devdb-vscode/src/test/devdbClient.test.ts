@@ -139,6 +139,75 @@ test("health distinguishes full reachability from a partial response", async () 
   assert.deepEqual(requests.map((request) => request.url).sort(), ["/health", "/version"]);
 });
 
+test("MCP compatibility requires exact server capability and healthy endpoints", async () => {
+  const compatible = await startServer((_request, response) => {
+    if (_request.url === "/health") {
+      sendJson(response, 200, { status: "ok" });
+    } else if (_request.url === "/version") {
+      sendJson(response, 200, { version: "2.4.0" });
+    } else {
+      sendJson(response, 200, {
+        devdb_mcp: compatibleCapabilities()
+      });
+    }
+  });
+  const result = await new DevDbClient(
+    compatible.baseUrl, undefined, 2_000
+  ).checkMcpCompatibility(1);
+  assert.equal(result.status, "compatible");
+  assert.equal(result.contract_version, 1);
+  assert.equal(result.database_schema_version, 1);
+  assert.equal(result.embedding_generation, "not-used-for-read-only-snapshot-tools");
+  assert.equal(result.provider_name, "ThemisDB DevDB");
+
+  const incompatible = await startServer((_request, response) => {
+    if (_request.url === "/api/capabilities") {
+      sendJson(response, 200, {
+        devdb_mcp: { ...compatibleCapabilities(), contract_version: 2 }
+      });
+    } else {
+      sendJson(response, 200, { status: "ok" });
+    }
+  });
+  await assert.rejects(
+    new DevDbClient(incompatible.baseUrl, undefined, 2_000)
+      .checkMcpCompatibility(1),
+    /contract mismatch/
+  );
+  for (const [field, value] of [
+    ["provider_name", undefined],
+    ["database_schema_version", undefined],
+    ["embedding_generation", undefined],
+    ["database_schema_version", 2],
+    ["embedding_generation", "used-for-tools"]
+  ] as Array<[string, unknown]>) {
+    const manifest = compatibleCapabilities() as Record<string, unknown>;
+    if (value === undefined) delete manifest[field];
+    else manifest[field] = value;
+    const server = await startServer((request, response) => {
+      if (request.url === "/api/capabilities") {
+        sendJson(response, 200, { devdb_mcp: manifest });
+      } else {
+        sendJson(response, 200, request.url === "/version" ? { version: "2.4.0" } : { status: "ok" });
+      }
+    });
+    await assert.rejects(
+      new DevDbClient(server.baseUrl, undefined, 2_000).checkMcpCompatibility(1),
+      /missing|invalid|incompatible/
+    );
+  }
+});
+
+function compatibleCapabilities() {
+  return {
+    contract_version: 1,
+    read_tools_version: 1,
+    provider_name: "ThemisDB DevDB",
+    database_schema_version: 1,
+    embedding_generation: "not-used-for-read-only-snapshot-tools"
+  };
+}
+
 test("PR trace returns bounded read-only snapshots and preserves caveats", async () => {
   const shaA = "a".repeat(40);
   const shaB = "b".repeat(40);

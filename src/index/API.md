@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -103,6 +103,15 @@ commit-aware cache publication contract; the supplied batch/transaction and
 manager remain unchanged. `write_staged` is false for these rejected calls.
 This fail-closed boundary does not fence raw storage writers or other managers.
 The direct overloads remain supported.
+For `initScoped()` managers, explicit `saveIndex()`/`loadIndex()` support is
+limited to the single-file `scoped-ann-snapshot.json` format and a complete
+generation contract. A scoped save requires a previously absent target
+directory and never overwrites it. Load requires an initialized manager and
+accepts the snapshot only when scope, index parameters, backend, complete
+contract, generation, manifest count/digest and every current PK/storage hash
+match. The snapshot contains no ANN binary or authority vectors; load rebuilds
+the cache and built-in HNSW state from current RocksDB content. Legacy
+`meta.txt`/`index.bin` and unscoped HNSW restore remain rejected.
 Direct, rotated and non-empty owned batch adds/updates require the vector
 field name `embedding`; other names are rejected before mutation, including
 when encryption or quantization is enabled. Empty owned batches remain no-ops.
@@ -128,27 +137,96 @@ versioned `v2:vec:` physical key. This top-level prefix is disjoint from legacy
 aliases, and v1 `vec:<object>:<pk>` records are never read as fallback.
 Scoped direct and manager-owned batch writes require strict TVOWN v1 metadata
 whose tenant, collection and logical PK match the configured identity and
-entity. A separate versioned namespace descriptor binds the tenant, collection,
-logical index, dimension and metric. First initialization creates it only when
-the exact scoped data prefix is empty; existing records without a descriptor
-are rejected. Startup and `rebuildFromStorage()` validate the descriptor and
-scan the exact v2 prefix from one RocksDB snapshot, checking all keys, entities,
-owner tuples, dimensions and finite vector values before publishing cache/HNSW
-state. A failed scan leaves the manager unavailable rather than exposing
-partial candidates.
+entity. A versioned namespace descriptor binds the tenant, collection, logical
+index, dimension and metric. Its `:generation` sidecar is created atomically
+with the descriptor at generation zero; each successful scoped direct or
+manager-owned batch mutation advances it once in the same RocksDB transaction
+or write batch. Empty batches and rejected writes do not advance it. Existing
+scoped data without a v2 manifest, schema-v1 manifests (even with a sidecar),
+or manifests without a valid generation are rejected rather than adopted or
+migrated. Schema v2 atomically stores `entry_count`, `content_sha256`, and a
+`generation_contract`; every successful scoped direct or owned-batch mutation
+updates the records, generation and manifest together. Startup and
+`rebuildFromStorage()` validate manifest, generation and the exact v2 prefix
+from one RocksDB snapshot, including count, deterministic digest, keys,
+entities, owner tuples, dimensions and finite vector values. Rebuild also
+rejects a generation changed since this manager initialized.
 Point reads and deletes use the same physical namespace; deletes also validate
 the stored owner record. The cache and built-in HNSW are manager-local, so
-candidate generation begins within that one namespace. This API rejects
-encrypted storage, alternative ANN backends, and snapshot save/restore because
-the descriptor is not a content-generation or backup/restore contract. Scoped
-`incrementalReindex()` remains unsupported. Scoped rebuild does not coordinate
-concurrent raw writers or other managers; exclude them during recovery and
-mutation. A scoped manager cannot modify global vector/HNSW encryption
-settings. It accepts only plaintext `embedding` records; persisted encrypted,
-SQ8, or lossless-compression representation fields are rejected even if a
-plaintext embedding is also present. This API does not change `IVectorIndex`,
-gRPC vector search, or dense hybrid search; those RPC handlers remain
+candidate generation begins within that one namespace. An active scoped manager
+holds a `RocksDBWrapper`-local lease over the exact vector prefix, descriptor
+and generation key. Generic overlapping writes and a second same-namespace
+manager are rejected at staging or commit, including previously staged
+mutations. Close, reopen and checkpoint/backup restore are refused while that
+lease remains active. The separate RocksDB directory ownership lock prevents a
+second cooperating wrapper/process from opening the same directory, but path
+aliases, network/cluster filesystem semantics and access outside the wrapper
+contract remain unproved. `VectorGenerationContract` binds embedding model
+ID/hash and dimension, chunk profile ID/hash, index schema, and ANN backend.
+The explicit overload requires a complete matching contract; the legacy
+overload creates a coherent unbound/default v2 contract with no model or chunk
+identity. Partial caller-supplied contracts are never persisted. Focused
+RocksDB backup coverage verifies restoration of the scoped record set, schema-v2
+manifest count/digest, generation sidecar, and searchable rebuilt cache after the
+manager releases its lease. Count/digest validation still does not provide an
+ANN snapshot guarantee or higher-level backup orchestration. Scoped
+`incrementalReindex()`, encrypted storage, alternative ANN backends and
+snapshot save/restore remain unsupported. gRPC `VectorSearch` uses only an
+exact host-configured scoped provider; filtered vector and dense hybrid remain
 `UNIMPLEMENTED`.
+
+## Offline legacy vector assessment tool
+
+`tools/vector_legacy_assessment` provides the production-safe assessment
+boundary that precedes any legacy-vector migration. The
+`themis-vector-legacy-assessment assess` command opens a closed or isolated
+RocksDB database read-only, captures one snapshot, and inventories exact
+`vec:` keys from the default column family. The report contains hexadecimal key
+identifiers, key/value SHA-256 hashes, sizes and TVOWN-claim classifications;
+it does not contain vector payloads or decoded ownership. Every candidate stays
+`unresolved`, including structurally valid TVOWN values. Reports are published
+outside the source by hard link from a temporary file and existing files are
+never overwritten.
+
+`validate-mapping` accepts only a mapping explicitly supplied by an operator.
+It binds every inventoried key exactly once to the inventory snapshot and exact
+key/value hashes, and rejects stale, incomplete, duplicate, ambiguous-target or
+malformed authority mappings. It does not parse legacy key spelling or TVOWN
+claims to infer owners, and it emits no migration manifest.
+
+`stage` additionally accepts an explicit
+`themis.vector.legacy-stage-plan.v1`. Each mapped target namespace supplies
+dimension, metric, the `embedding` vector field, and a complete
+`VectorGenerationContract`; the ANN backend must match the build and schema is
+`2.0`. Mapping records must resolve exactly once to a plan namespace, and unused
+or duplicate plan namespaces fail. The destination must not exist and must be
+separate from the source. Staging revalidates the source snapshot, decodes exact
+`BaseEntity` values, rejects missing/nonfinite/wrong-dimension or encoded vector
+representations, preserves ordinary fields, maps the new primary key, and
+overrides ownership with exact mapped TVOWN v1.
+
+Records are written only with contract-bearing `initScoped()` and manager-owned
+adds. Success requires close/reopen, same-contract initialization, rebuild and
+per-record search checks; the resulting managers and DB are closed. Failure
+removes only the destination explicitly created by that invocation. This is a
+staging-only API: it does not source-fence or replace, adopt, dual-read, cut
+over, roll back, publish gRPC readiness, or establish ANN snapshot identity.
+Only the default source column family is inventoried and reports contain
+sensitive identifiers.
+
+The server host treats `vector_index.scoped_collections` as an opt-in
+contract-bearing startup configuration. It validates all collection entries
+before opening RocksDB, requires `embedding_model_id`,
+`embedding_model_hash`, `embedding_dim`, `chunking_profile_id`,
+`chunking_profile_hash`, `index_schema_version=2.0`, and
+`ann_backend`, and initializes only through the explicit contract overload.
+The configured dimension must match the shared `vector_index.dimension`, and
+the backend must be `hnsw` or `brute-force` according to the current build.
+The scoped managers are retained for lifecycle guards and exposed only through
+the exact tenant/collection resolver used by gRPC `VectorSearch`. If no scoped
+collections are configured, legacy unscoped startup remains unchanged and the
+scoped vector resolver remains empty. `FilteredVectorSearch` and dense
+`HybridSearch` remain disabled.
 
 The exact distance/result semantics, preconditions, overloads, and defaults
 are declared in the header. Search filter forms differ: whitelist IDs,

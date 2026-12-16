@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-12-11"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-14"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -16,18 +16,39 @@ Exact model backend not verifiable from final document text alone.
 
 ## Status and scope
 
-This is a source-backed design draft, not an approved storage migration or
-permission to enable vector RPCs. It covers the isolation, persistence,
-migration and recovery gates for built-in gRPC `VectorSearch`,
-`FilteredVectorSearch`, and dense `HybridSearch`. Until the gates below are
-implemented and verified, those operations remain fail-closed.
+This historical design remains the migration and lifecycle checklist, but its
+2026-12-14 bounded status is: **functional single-node scoped Vector,
+FilteredVector and Hybrid paths are E2E-verified; the product/cluster is not
+production-ready**. The delivered lane is limited to explicit, host-configured
+scoped bindings and does not authorize legacy, inferred or unscoped data.
+
+## Bounded session assessment (2026-12-14)
+
+- Delivered: strict v2 generation/manifest identity; HNSW snapshot save,
+  reopen and restore; real RocksDB backup/restore; scoped HTTP and gRPC
+  Vector/Filtered/Hybrid; mTLS process transport; tenant-bound document fetch;
+  legacy read-only assessment and staging; fail-closed startup readiness; and
+  a local production-path HNSW benchmark.
+- F-build evidence: focused HNSW vector, gRPC service, process E2E, TLS config,
+  legacy, ingestion, HTTP and snapshot CTests passed for the exercised lane.
+  No unretained exact log text or duration is claimed here.
+- Benchmark: 5,000 128-dimensional vectors at `k=10`, p50 `119.8 us`, p95
+  `172 us`, p99 `219 us`, three repetitions. This is not recall,
+  concurrency, representative-hardware or SLA evidence.
+- Wiki sync completed with **0 findings** for the source/docs delta.
+- Open release gates: authoritative live cutover/rollback;
+  certificate-to-principal tenant mapping; multi-node/cluster fencing and
+  network production evidence; recall/concurrency/SLA on representative
+  hardware; tenantless document migration; HA/ANN orchestration;
+  power-loss/fsync directory durability; and full multi-domain sign-off.
 
 ## Verified current state
 
 - The gRPC service authorizes the verified principal, configured tenant and
-  requested collection, but vector and dense-hybrid handlers return
-  `UNIMPLEMENTED` before calling the configured provider. `main_server` may
-  inject one `VectorIndexAdapter` over its configured `VectorIndexManager`.
+  requested collection. `main_server` injects a resolver for exact configured
+  scoped managers. Bounded Vector, FilteredVector and dense-Hybrid requests
+  use namespace-local candidate generation; dense hydration, multi-collection
+  hybrid and unsupported filtered forms remain fail-closed.
 - A separate bounded index-core slice is implemented through
   `VectorIndexManager::initScoped()`: it uses length-prefixed `v2:vec:` keys,
   requires matching TVOWN v1, persists a versioned descriptor binding tenant,
@@ -44,7 +65,8 @@ implemented and verified, those operations remain fail-closed.
   build previously compiled the focused target with `THEMIS_HNSW_ENABLED` and
   passed `test_vector_write_validation_IndexFocusedTests` 1/1 before the
   descriptor regressions were added; it included scoped-manager HNSW activation
-  assertions. This core is not wired to the gRPC provider.
+  assertions. The host now wires exact configured instances through the scoped
+  resolver; this does not authorize the legacy unscoped core.
 - `KeySchema::makeVectorKey(object_name, pk)` persists
   `vec:<object_name>:<pk>`. The configured index name is not an authenticated
   tenant or collection, and the primary key is supplied by the writer.
@@ -76,10 +98,10 @@ implemented and verified, those operations remain fail-closed.
   not detect uncoordinated data changes. Unscoped `rebuildFromStorage` and
   `incrementalReindex` reject unverified inputs; scoped `rebuildFromStorage`
   validates only its exact v2 prefix from one snapshot, while scoped
-  `incrementalReindex` remains unsupported. Snapshot save/restore still
-  requires generation evidence. The unscoped empty-cache fallback now uses the
-  canonical `vec:` prefix, but an ad-hoc scan is not a recovery or completeness
-  guarantee.
+  `incrementalReindex` remains unsupported. Scoped JSON snapshot save/restore
+  is generation-, contract- and manifest-bound; focused brute-force and HNSW
+  paths verify it. The unscoped empty-cache fallback still does not establish
+  a recovery or completeness guarantee.
 - Existing records without valid, trusted ownership cannot be assigned to a
   collection by parsing their keys or index names. The observed ingestion
   companion row alone cannot prove ownership; such records need an independent
@@ -95,12 +117,12 @@ implemented and verified, those operations remain fail-closed.
 2. **Make the physical namespace part of identity.** The scoped index core now
    uses a versioned, length-prefixed `v2:vec:` encoding for tenant, collection,
    logical index and primary key; delimiter concatenation and v1 fallback are
-   not used. Complete the host/provider and lifecycle integration without
-   serving unverified v1 records or adding a dual-read/key-parsing fallback.
+   not used. The host/provider route is now implemented for the exact bounded
+   lane; retain no v1, dual-read or key-parsing fallback.
 3. **Generate candidates inside the namespace.** The scoped core now provides
    manager-local candidate generation for its own namespace. The gRPC path
-   still needs a host-owned resolver that selects the verified namespace
-   before candidate generation; do not pass it as an attribute post-filter.
+   uses a host-owned resolver to select the verified namespace before
+   candidate generation; do not pass it as an attribute post-filter.
    Keep attribute filters separate from the mandatory security scope. A
    backend without this property is not eligible for the RPC.
 4. **Route every lifecycle operation through that namespace.** Add, update,
@@ -143,7 +165,7 @@ implemented and verified, those operations remain fail-closed.
   Performance targets must be set from a measured baseline before release;
   no numerical latency or throughput threshold is established by this draft.
 
-## Next bounded implementation slice — scoped writer lease (2026-12-11)
+## Delivered bounded slice — scoped writer lease (2026-12-11)
 
 Reserve the scoped vector data and descriptor keyspaces at the
 `RocksDBWrapper` mutation boundary. A scoped manager acquires one exclusive
@@ -162,10 +184,11 @@ namespace; and a previously staged raw write cannot commit after lease
 acquisition. The existing storage-commit-before-cache/ANN-publication ordering
 is unchanged.
 
-This in-process wrapper lease does not authenticate entity ownership, provide
-a durable content generation, coordinate source-row transactions, or establish
-a backup/restore or migration contract. Those gates remain closed, and gRPC
-vector and dense-hybrid handlers stay `UNIMPLEMENTED`.
+This in-process wrapper lease does not authenticate entity ownership,
+coordinate source-row transactions, or establish cross-process/cluster
+fencing. Strict generations and bounded scoped backup/snapshot recovery are
+now implemented, but authoritative migration cutover/rollback and broader
+production orchestration remain closed.
 
 ## Decisions required before implementation
 

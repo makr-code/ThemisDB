@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -60,19 +60,33 @@ vector writes. It encodes the existing TVOWN v1 tuple with the actual
 `BaseEntity` primary key and stores it in the `vector_ownership` field of the
 same entity blob as the embedding. This guarantees atomic value-level
 persistence for this adapter path, not collection-bounded ANN search.
-The ownership value does not namespace the storage key: the adapter uses its
-configured vector-index object name plus `VectorRecord::chunk_id`. Reusing that
-same object name and chunk ID for another tenant or collection can replace the
-existing vector entity and source row. Do not share one vector namespace across
-owner contexts until scoped keying and restart/recovery behavior are provided.
+For an unscoped manager, the ownership value does not namespace the storage
+key: the adapter uses its configured vector-index object name plus
+`VectorRecord::chunk_id`. Do not share an unscoped vector namespace across
+owner contexts.
 
-Each vector write first upserts its non-empty chunk text and source-file SHA-256
-under the exact `VectorRecord::chunk_id` in `ingestion_sources`, then writes the
-vector entity with a typed reference to that row. A source write failure aborts
-the batch at that record; a later vector write failure may leave an unreferenced
-source row. Retrieval rejects missing or source-identity-mismatched rows. This
-requires the adapter to use the shared secondary index manager and pass the
-operation context on every vector write.
+When the host has already initialized the adapter's `VectorIndexManager` with
+`initScoped()` and a complete generation contract, the adapter uses that
+manager's v2 tenant/collection/index keyspace without changing its own API.
+The explicit filesystem workflow route has focused RocksDB evidence that a
+host-matched `VectorWriteContext` publishes the exact scoped v2 key, stores the
+exact TVOWN identity, creates no legacy `vec:` key, and remains searchable
+after the manager is destroyed, the database reopened, and the scoped manager
+rebuilt. The adapter does not infer the scope from a chunk ID or initialize it:
+the host must configure both the scoped manager and the matching trusted owner
+context. This evidence does not wire `main_server`, other connectors, or
+unconfigured ingestion routes.
+
+Each vector write persists the vector entity first, then upserts its non-empty
+chunk text and source-file SHA-256 under the exact `VectorRecord::chunk_id` in
+`ingestion_sources`. A vector-write failure leaves the source row unchanged. A
+source-write failure returns an error after the vector has committed; the
+operations are not atomic. The adapter's `findByChunkId()` reflects that
+committed vector but does not prove source materialization. RAG materialization
+rejects missing or source-identity-mismatched rows; other consumers do not
+inherit that check. A stale source row with the same source identity may still
+pass the RAG check. This requires the adapter to use the shared secondary
+index manager and pass the operation context on every vector write.
 
 For filesystem sources, the manager can be explicitly configured with
 `configureFilesystemWorkflowPublication(engine, sinks, context)`. It passes

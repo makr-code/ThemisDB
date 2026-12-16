@@ -85,7 +85,10 @@ service ThemisDBService {
 
     // ── Vector search ───────────────────────────────────────────────────────
 
-    // k-nearest-neighbour search (mirrors POST /vector/search).
+    // Exact collection-scoped k-nearest-neighbour search (mirrors
+    // POST /vector/search). Authentication and exact tenant/collection
+    // authorization precede provider resolution; no global-index fallback is
+    // used. Unknown configured scope fails closed.
     // Server cancellation returns CANCELLED; request deadline expiry returns
     // DEADLINE_EXCEEDED. Legacy vector-index implementations are checked before
     // and after their existing search call, so they may overrun a stop condition;
@@ -93,13 +96,18 @@ service ThemisDBService {
     rpc VectorSearch(VectorSearchRequest) returns (VectorSearchResponse);
 
     // Vector search with attribute filter (mirrors POST /vector/by-filter).
-    // Cancellation and deadline status semantics match VectorSearch.
+    // The filter is evaluated by the exact collection-scoped provider while it
+    // generates candidates. Authentication and exact tenant/collection policy
+    // authorization precede provider resolution. Unsupported filters, client
+    // ef_search overrides, fetch_docs=true, and provider resolution errors fail
+    // closed. Cancellation and deadline status semantics match VectorSearch.
     rpc FilteredVectorSearch(FilteredVectorSearchRequest) returns (VectorSearchResponse);
 
-    // Hybrid dense+sparse search (mirrors POST /search/hybrid).
-    // Cancellation and deadline status semantics match VectorSearch; AQL and
-    // legacy vector-index calls remain checkpoint-only unless their backend
-    // cooperatively polls the request context.
+    // Bounded exact-collection dense+sparse search (mirrors POST /search/hybrid).
+    // Dense candidates come only from the exact authorized scoped provider;
+    // sparse candidates come only from exact-collection AQL. Results are fused
+    // deterministically by key/rank. Dense fetch_docs and multi-collection access
+    // are unsupported. Cancellation/deadline semantics match VectorSearch.
     rpc HybridSearch(HybridSearchRequest) returns (HybridSearchResponse);
 
     // Full-text search (mirrors POST /search/fulltext).
@@ -288,11 +296,11 @@ message VectorSearchHit {
 
 // k-NN vector search (mirrors POST /vector/search).
 message VectorSearchRequest {
-    string  collection   = 1;
-    Vector  query_vector = 2;
-    int32   k            = 3;   // Number of nearest neighbours to return
-    bool    fetch_docs   = 4;   // Include document body in results
-    int32   ef_search    = 5;   // HNSW ef parameter (must be integer >= k; 0 = index default)
+    string  collection   = 1;   // Authorized logical collection, not an index name
+    Vector  query_vector = 2;   // Must match the exact scoped provider dimension
+    int32   k            = 3;   // 0 defaults to 10; otherwise 1..1000
+    bool    fetch_docs   = 4;   // Scoped reader currently rejects true
+    int32   ef_search    = 5;   // Must be 0; client overrides are rejected
 }
 
 message VectorSearchResponse {
@@ -303,28 +311,31 @@ message VectorSearchResponse {
 
 // Attribute filter predicate for filtered vector search.
 message AttributeFilter {
-    string field    = 1;
-    string operator = 2;  // "eq", "ne", "gt", "gte", "lt", "lte", "in"
-    string value    = 3;  // JSON-encoded scalar or array for "in"
+    string field    = 1;  // Exact top-level identifier, including "_key"/"_id"
+    string operator = 2;  // One of "eq", "ne", "gt", "gte", "lt", "lte", "in"
+    string value    = 3;  // JSON scalar; or scalar array for "in"
 }
 
-// Vector search with attribute pre-filter (mirrors POST /vector/by-filter).
+// Exact scoped vector search with conjunctive attribute filtering.
+// Filters are evaluated inside the resolved provider; no global post-filtering
+// or fallback is performed.
 message FilteredVectorSearchRequest {
     string                    collection    = 1;
     Vector                    query_vector  = 2;
-    int32                     k             = 3;
+    int32                     k             = 3;  // 0 defaults to 10; otherwise 1..1000
     repeated AttributeFilter  filters       = 4;
-    bool                      fetch_docs    = 5;
+    bool                      fetch_docs    = 5;  // Must be false
+    int32                     ef_search     = 6;  // Must be 0
 }
 
 // Hybrid dense (vector) + sparse (BM25) search (mirrors POST /search/hybrid).
 message HybridSearchRequest {
-    string  collection   = 1;
-    Vector  dense_vector = 2;   // Dense query embedding
-    string  sparse_query = 3;   // Raw text for BM25 component
-    int32   k            = 4;
-    float   alpha        = 5;   // Weight for dense score (0.0–1.0); 1-alpha for sparse
-    bool    fetch_docs   = 6;
+    string  collection   = 1;   // Authorized logical collection, not an index name
+    Vector  dense_vector = 2;   // Optional; must match exact scoped provider dimension
+    string  sparse_query = 3;   // Optional raw text; exact collection AQL only
+    int32   k            = 4;   // 0 defaults to 10; otherwise 1..1000
+    float   alpha        = 5;   // Finite 0..1; proto3 0 keeps compatibility default 0.5
+    bool    fetch_docs   = 6;   // Must be false when dense_vector is supplied
 }
 
 // One result from a hybrid or full-text search.

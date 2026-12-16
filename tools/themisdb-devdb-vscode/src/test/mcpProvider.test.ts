@@ -5,6 +5,10 @@ import Module from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import {
+  beginSetupReview, evidenceFromCompatibility, notInstalledState,
+  SETUP_STATE_KEY, transitionSetupState
+} from "../setupState";
 
 test("MCP is explicitly enabled, scoped to user origin, and invalidated on configuration change", async (t) => {
   const commands = new Map<string, () => Promise<void>>();
@@ -25,6 +29,29 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
   let secretReads = 0;
   let modelInputs: Array<string | undefined> = [];
   let modelProgressCalls = 0;
+  const stateValues = new Map<string, unknown>();
+  const healthyCompatibility = {
+    status: "compatible" as const,
+    contract_version: 1,
+    read_tools_version: 1 as const,
+    provider_name: "ThemisDB DevDB",
+    database_schema_version: 1 as const,
+    embedding_generation: "not-used-for-read-only-snapshot-tools" as const,
+    server_version: { status: "ok", version: "2.4.0" },
+    capabilities: {}
+  };
+  const healthyState = () => {
+    const reviewed = beginSetupReview(
+      notInstalledState(),
+      { origin, installation: null }
+    );
+    return transitionSetupState(
+      transitionSetupState(reviewed, "INSTALLED"),
+      "HEALTHY",
+      { ...reviewed.evidence, compatibility: evidenceFromCompatibility(healthyCompatibility) }
+    );
+  };
+  stateValues.set(SETUP_STATE_KEY, healthyState());
   const vscode = {
     ProgressLocation: { Notification: 1 },
     EventEmitter: class {
@@ -88,6 +115,23 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
   };
   const loader = Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown };
   const previous = loader._load;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.endsWith("/api/capabilities")) {
+      return new Response(JSON.stringify({
+        devdb_mcp: {
+          contract_version: 1, read_tools_version: 1,
+          provider_name: "ThemisDB DevDB", database_schema_version: 1,
+          embedding_generation: "not-used-for-read-only-snapshot-tools"
+        }
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    return new Response(
+      JSON.stringify({ status: "ok", version: "2.4.0" }),
+      { status: 200, headers: { "content-type": "application/json" } }
+    );
+  }) as typeof fetch;
   loader._load = function (request, parent, isMain) {
     return request === "vscode" ? vscode : previous.call(this, request, parent, isMain);
   };
@@ -95,7 +139,11 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     const extension = require("../extension") as typeof import("../extension");
     extension.activate({
       subscriptions: [], extensionPath: resolve(__dirname, "../.."),
-      secrets: { async get() { secretReads++; return "secret"; } }
+      secrets: { async get() { secretReads++; return "secret"; } },
+      globalState: {
+        get<T>(key: string) { return stateValues.get(key) as T | undefined; },
+        async update(key: string, value: unknown) { stateValues.set(key, value); }
+      }
     } as unknown as import("vscode").ExtensionContext);
     const download = commands.get("themisdbDevdb.downloadModel");
     assert.ok(download);
@@ -190,6 +238,13 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), false);
     delayedWarning = undefined;
     choice = undefined;
+    stateValues.set(SETUP_STATE_KEY, notInstalledState());
+    choice = "Enable MCP";
+    await enable();
+    assert.deepEqual(provider.provideMcpServerDefinitions(), []);
+    assert.match(errors.at(-1) ?? "", /healthy setup/);
+    stateValues.set(SETUP_STATE_KEY, healthyState());
+    choice = undefined;
     await enable();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     choice = "Enable MCP";
@@ -201,7 +256,15 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     assert.equal(JSON.stringify(definition).includes("secret"), false);
     assert.equal(secretReads, 0);
     assert.equal(contextValues.get("themisdbDevdb.mcpEnabled"), true);
+    assert.equal(
+      (stateValues.get(SETUP_STATE_KEY) as { phase: string }).phase,
+      "MCP_ENABLED"
+    );
     await disable();
+    assert.equal(
+      (stateValues.get(SETUP_STATE_KEY) as { phase: string }).phase,
+      "HEALTHY"
+    );
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     assert.equal(information.at(-1), "DevDB MCP definition withdrawn. This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.");
     await enable();
@@ -286,6 +349,7 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     delayedSelection = undefined;
     assert.deepEqual(codeqlProvider.provideMcpServerDefinitions(), []);
   } finally {
+    globalThis.fetch = previousFetch;
     loader._load = previous;
   }
 });

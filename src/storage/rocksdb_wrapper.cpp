@@ -824,6 +824,16 @@ bool RocksDBWrapper::open() {
         return false;
     }
 
+    {
+        std::lock_guard<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
+        std::lock_guard<std::mutex> scoped_lock(scoped_vector_write_mutex_);
+        if (!active_scoped_vector_leases_.empty()) {
+            THEMIS_ERROR("RocksDBWrapper::open: scoped vector managers are still active");
+            return false;
+        }
+        closing_.store(true, std::memory_order_release);
+    }
+
     // If already open, close cleanly to avoid stale handles before reopen
     if (db_) {
         close();
@@ -1026,7 +1036,12 @@ void RocksDBWrapper::close() {
         // refuse to start new operations.  This eliminates the TOCTOU window where a
         // new guard could start after the lock was released but before db_.reset().
         {
-            std::lock_guard<std::mutex> lock(db_lifecycle_mutex_);
+            std::lock_guard<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
+            std::lock_guard<std::mutex> scoped_lock(scoped_vector_write_mutex_);
+            if (!active_scoped_vector_leases_.empty()) {
+                THEMIS_ERROR("RocksDBWrapper::close: scoped vector managers are still active");
+                return;
+            }
             closing_.store(true, std::memory_order_release);
         }
         
@@ -1073,6 +1088,9 @@ void RocksDBWrapper::close() {
         }
         cf_handles_.clear();
         db_.reset();
+    }
+    if (secondary_index_metadata_cache_) {
+        secondary_index_metadata_cache_->clear();
     }
     ownership_lock_.reset();
 }
@@ -1788,6 +1806,10 @@ void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vec
         rejected_graph_write_ = true;
         return;
     }
+    if (graph_writer_ && RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        rejected_scoped_vector_write_ = true;
+        return;
+    }
     if (scoped_vector_writer_ && !scoped_vector_writer_->ownsKey(key)) {
         rejected_scoped_vector_write_ = true;
         return;
@@ -1814,6 +1836,10 @@ void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vec
 void RocksDBWrapper::WriteBatchWrapper::del(std::string_view key) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
+        return;
+    }
+    if (graph_writer_ && RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        rejected_scoped_vector_write_ = true;
         return;
     }
     if (scoped_vector_writer_ && !scoped_vector_writer_->ownsKey(key)) {
@@ -1915,10 +1941,12 @@ bool RocksDBWrapper::isScopedVectorStorageKey(std::string_view key) noexcept {
 }
 
 RocksDBWrapper::ScopedVectorWriteGuard::ScopedVectorWriteGuard(
-    RocksDBWrapper& db, std::string vector_prefix, std::string manifest_key)
+    RocksDBWrapper& db, std::string vector_prefix, std::string manifest_key,
+    std::string generation_key)
     : db_(&db),
       vector_prefix_(std::move(vector_prefix)),
-      manifest_key_(std::move(manifest_key)) {}
+      manifest_key_(std::move(manifest_key)),
+      generation_key_(std::move(generation_key)) {}
 
 RocksDBWrapper::ScopedVectorWriteGuard::~ScopedVectorWriteGuard() {
     if (db_) {
@@ -1928,18 +1956,25 @@ RocksDBWrapper::ScopedVectorWriteGuard::~ScopedVectorWriteGuard() {
 
 bool RocksDBWrapper::ScopedVectorWriteGuard::ownsKey(
     std::string_view key) const noexcept {
-    return key.starts_with(vector_prefix_) || key == manifest_key_;
+    return key.starts_with(vector_prefix_) || key == manifest_key_ ||
+           key == generation_key_;
 }
 
 std::unique_ptr<RocksDBWrapper::ScopedVectorWriteGuard>
 RocksDBWrapper::acquireScopedVectorWriteGuard(
-    std::string vector_prefix, std::string manifest_key) {
+    std::string vector_prefix, std::string manifest_key,
+    std::string generation_key) {
     if (!vector_prefix.starts_with("v2:vec:") ||
-        !manifest_key.starts_with("v2:vec-meta:")) {
+        !manifest_key.starts_with("v2:vec-meta:") ||
+        generation_key != manifest_key + ":generation") {
         return nullptr;
     }
 
+    std::lock_guard<std::mutex> lifecycle_lock(db_lifecycle_mutex_);
     std::lock_guard<std::mutex> lock(scoped_vector_write_mutex_);
+    if (!db_ || closing_.load(std::memory_order_acquire)) {
+        return nullptr;
+    }
     if (active_scoped_vector_leases_.contains(manifest_key)) {
         return nullptr;
     }
@@ -1948,7 +1983,8 @@ RocksDBWrapper::acquireScopedVectorWriteGuard(
     try {
         return std::unique_ptr<ScopedVectorWriteGuard>(
             new ScopedVectorWriteGuard(*this, std::move(vector_prefix),
-                                       std::move(manifest_key)));
+                                       std::move(manifest_key),
+                                       std::move(generation_key)));
     } catch (...) {
         active_scoped_vector_leases_.erase(lease_key);
         throw;
@@ -1968,8 +2004,14 @@ RocksDBWrapper::createScopedVectorWriteBatch(
 
 bool RocksDBWrapper::putScopedVector(
     const ScopedVectorWriteGuard& guard, std::string_view key,
-    const std::vector<uint8_t>& value) {
-    if (!guard.ownsKey(key)) {
+    const std::vector<uint8_t>& value, std::string_view generation_key,
+    const std::vector<uint8_t>& generation_value,
+    std::string_view manifest_key,
+    const std::vector<uint8_t>& manifest_value) {
+    if (!guard.ownsKey(key) || generation_key != guard.generation_key_ ||
+        !guard.ownsKey(generation_key) ||
+        manifest_key != guard.manifest_key_ ||
+        !guard.ownsKey(manifest_key)) {
         return false;
     }
     auto txn = beginTransaction();
@@ -1981,12 +2023,27 @@ bool RocksDBWrapper::putScopedVector(
         txn->rollback();
         return false;
     }
+    if (!txn->put(generation_key, generation_value)) {
+        txn->rollback();
+        return false;
+    }
+    if (!txn->put(manifest_key, manifest_value)) {
+        txn->rollback();
+        return false;
+    }
     return txn->commit();
 }
 
 bool RocksDBWrapper::delScopedVector(
-    const ScopedVectorWriteGuard& guard, std::string_view key) {
-    if (!guard.ownsKey(key)) {
+    const ScopedVectorWriteGuard& guard, std::string_view key,
+    std::string_view generation_key,
+    const std::vector<uint8_t>& generation_value,
+    std::string_view manifest_key,
+    const std::vector<uint8_t>& manifest_value) {
+    if (!guard.ownsKey(key) || generation_key != guard.generation_key_ ||
+        !guard.ownsKey(generation_key) ||
+        manifest_key != guard.manifest_key_ ||
+        !guard.ownsKey(manifest_key)) {
         return false;
     }
     auto txn = beginTransaction();
@@ -1995,6 +2052,14 @@ bool RocksDBWrapper::delScopedVector(
     }
     txn->scoped_vector_writer_ = &guard;
     if (!txn->del(key)) {
+        txn->rollback();
+        return false;
+    }
+    if (!txn->put(generation_key, generation_value)) {
+        txn->rollback();
+        return false;
+    }
+    if (!txn->put(manifest_key, manifest_value)) {
         txn->rollback();
         return false;
     }
@@ -3355,46 +3420,228 @@ bool RocksDBWrapper::restoreFromBackup(const std::string& backup_dir) {
     THEMIS_WARN("Backup restore not supported: rocksdb backup_engine.h not available at build time");
     return false;
 #else
+    const std::filesystem::path target(config_.db_path);
+    const std::string suffix =
+        std::to_string(std::chrono::steady_clock::now()
+                           .time_since_epoch()
+                           .count());
+    const std::filesystem::path parent =
+        target.parent_path().empty()
+            ? std::filesystem::path(".")
+            : target.parent_path();
+    const std::string base =
+        target.filename().empty()
+            ? "rocksdb"
+            : target.filename().string();
+    const std::filesystem::path staging =
+        parent / (base + ".backup-restore-staging-" + suffix);
+    const std::filesystem::path original =
+        parent / (base + ".pre-backup-restore-" + suffix);
+    const auto original_wal_dir = options_->wal_dir;
+    const auto original_options_db_paths = options_->db_paths;
+    const auto original_config_wal_dir = config_.wal_dir;
+    const auto original_config_db_paths = config_.db_paths;
+    bool db_closed = false;
+    bool original_moved = false;
+    bool using_local_restore_paths = false;
+    const auto use_local_restore_paths = [&] {
+        config_.wal_dir.clear();
+        config_.db_paths.clear();
+        options_->wal_dir.clear();
+        options_->db_paths.clear();
+        using_local_restore_paths = true;
+    };
+    const auto restore_external_paths = [&] {
+        if (!using_local_restore_paths) {
+            return;
+        }
+        config_.wal_dir = original_config_wal_dir;
+        config_.db_paths = original_config_db_paths;
+        options_->wal_dir = original_wal_dir;
+        options_->db_paths = original_options_db_paths;
+        using_local_restore_paths = false;
+    };
+
+    const auto cleanup_staging = [&]() {
+        std::error_code ignored;
+        std::filesystem::remove_all(staging, ignored);
+    };
+    const auto reopen_original = [&]() -> bool {
+        std::error_code ec;
+        restore_external_paths();
+        if (original_moved && std::filesystem::exists(original, ec)) {
+            if (std::filesystem::exists(target, ec)) {
+                std::filesystem::remove_all(target, ec);
+            }
+            if (!ec) {
+                std::filesystem::rename(original, target, ec);
+                if (!ec) {
+                    original_moved = false;
+                }
+            }
+        }
+        if (ec) {
+            THEMIS_ERROR("Failed to republish original DB '{}': {}",
+                         target.string(), ec.message());
+            return false;
+        }
+        if (db_closed && !open()) {
+            THEMIS_ERROR("Failed to reopen original DB after backup restore failure");
+            return false;
+        }
+        db_closed = false;
+        return true;
+    };
+
+    {
+        std::lock_guard<std::mutex> scoped_lock(scoped_vector_write_mutex_);
+        if (!active_scoped_vector_leases_.empty()) {
+            THEMIS_ERROR(
+                "restoreFromBackup: scoped vector managers are still active");
+            return false;
+        }
+    }
+
     try {
-        rocksdb::BackupEngineOptions backup_opts(backup_dir);
-        rocksdb::BackupEngine* backup_engine_ptr = nullptr;
-        rocksdb::Status s = rocksdb::BackupEngine::Open(
-            rocksdb::Env::Default(),
-            backup_opts,
-            &backup_engine_ptr
-        );
-        
-        if (!s.ok()) {
-            THEMIS_ERROR("Failed to open BackupEngine for restore: {}", s.ToString());
-            return false;
+        const std::filesystem::path backup_path(backup_dir);
+        const bool portable_snapshot =
+            std::filesystem::exists(backup_path / "CURRENT") &&
+            [&]() {
+                for (const auto& entry :
+                     std::filesystem::directory_iterator(backup_path)) {
+                    if (entry.is_regular_file() &&
+                        entry.path().filename().string().rfind("MANIFEST-", 0) == 0) {
+                        return true;
+                    }
+                }
+                return false;
+            }();
+
+        if (portable_snapshot) {
+            std::error_code copy_ec;
+            std::filesystem::create_directories(staging, copy_ec);
+            if (copy_ec) {
+                THEMIS_ERROR("Failed to create portable backup staging '{}': {}",
+                             staging.string(),
+                             copy_ec.message());
+                return false;
+            }
+            std::filesystem::copy(
+                backup_path,
+                staging,
+                std::filesystem::copy_options::recursive |
+                    std::filesystem::copy_options::overwrite_existing,
+                copy_ec);
+            if (copy_ec) {
+                THEMIS_ERROR("Failed to stage portable backup '{}': {}",
+                             backup_dir,
+                             copy_ec.message());
+                cleanup_staging();
+                return false;
+            }
+        } else {
+            rocksdb::BackupEngineOptions backup_opts(backup_dir);
+            rocksdb::BackupEngine* backup_engine_ptr = nullptr;
+            rocksdb::Status s = rocksdb::BackupEngine::Open(
+                rocksdb::Env::Default(),
+                backup_opts,
+                &backup_engine_ptr
+            );
+
+            if (!s.ok()) {
+                THEMIS_ERROR("Failed to open BackupEngine for restore: {}", s.ToString());
+                return false;
+            }
+
+            std::unique_ptr<rocksdb::BackupEngine> backup_engine(backup_engine_ptr);
+            s = backup_engine->RestoreDBFromLatestBackup(
+                staging.string(), staging.string());
+            if (!s.ok()) {
+                THEMIS_ERROR("Failed to stage backup restore: {}", s.ToString());
+                cleanup_staging();
+                return false;
+            }
         }
-        
-        std::unique_ptr<rocksdb::BackupEngine> backup_engine(backup_engine_ptr);
-        
-        // Close current DB before restore
+
+        {
+            auto validation_config = config_;
+            validation_config.db_path = staging.string();
+            validation_config.wal_dir.clear();
+            validation_config.db_paths.clear();
+            RocksDBWrapper validation_db(validation_config);
+            validation_db.options_->create_if_missing = false;
+            if (!validation_db.open()) {
+                THEMIS_ERROR("Staged backup restore '{}' failed validation",
+                             backup_dir);
+                cleanup_staging();
+                return false;
+            }
+            validation_db.close();
+            if (validation_db.isOpen()) {
+                THEMIS_ERROR("Staged backup validation close failed");
+                cleanup_staging();
+                return false;
+            }
+        }
+
+        close();
         if (db_) {
-            close();
-        }
-        
-        // Restore from latest backup
-        s = backup_engine->RestoreDBFromLatestBackup(config_.db_path, config_.db_path);
-        
-        if (!s.ok()) {
-            THEMIS_ERROR("Failed to restore from backup: {}", s.ToString());
+            THEMIS_ERROR("restoreFromBackup: database could not be closed safely");
+            cleanup_staging();
             return false;
         }
-        
-        // Reopen DB
+        db_closed = true;
+
+        std::error_code ec;
+        if (std::filesystem::exists(target, ec)) {
+            std::filesystem::rename(target, original, ec);
+            if (ec) {
+                THEMIS_ERROR("Failed to preserve original DB '{}': {}",
+                             target.string(), ec.message());
+                cleanup_staging();
+                (void)reopen_original();
+                return false;
+            }
+            original_moved = true;
+        }
+        std::filesystem::rename(staging, target, ec);
+        if (ec) {
+            THEMIS_ERROR("Failed to publish staged backup restore '{}': {}",
+                         staging.string(), ec.message());
+            cleanup_staging();
+            (void)reopen_original();
+            return false;
+        }
+
+        use_local_restore_paths();
         if (!open()) {
-            THEMIS_ERROR("Failed to reopen DB after restore from backup '{}'", backup_dir);
+            THEMIS_ERROR(
+                "Restored backup DB failed to open; rolling back to original");
+            std::error_code rollback_ec;
+            if (std::filesystem::exists(target, rollback_ec)) {
+                std::filesystem::remove_all(target, rollback_ec);
+            }
+            cleanup_staging();
+            (void)reopen_original();
             return false;
         }
-        
-        THEMIS_INFO("Restored DB from backup '{}' to '{}'", backup_dir, config_.db_path);
+        db_closed = false;
+
+        std::filesystem::remove_all(original, ec);
+        if (ec) {
+            THEMIS_WARN("Restored backup opened, but original cleanup failed at '{}': {}",
+                        original.string(), ec.message());
+        }
+        THEMIS_INFO("Restored DB from backup '{}' to '{}'",
+                    backup_dir, config_.db_path);
         return true;
         
     } catch (const std::exception& e) {
         THEMIS_ERROR("restoreFromBackup exception: {}", e.what());
+        cleanup_staging();
+        if (db_closed) {
+            (void)reopen_original();
+        }
         return false;
     }
 #endif

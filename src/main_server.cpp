@@ -86,7 +86,6 @@
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
-#include "index/vector_index_adapter.h"
 #include "query/query_engine.h"
 #include "query/aql_runner.h"
 #include "themis/base/interfaces/query_interface.h"
@@ -111,6 +110,7 @@
 #if THEMIS_ENABLE_LLM
 #include "llm/agent_skills_host_runtime.h"
 #endif
+#include "server/scoped_vector_writer_registry.h"
 #include "config/config_path_resolver.h"
 #include "config/config_metrics_exporter.h"
 #include "sharding/wal_applier.h"
@@ -195,6 +195,7 @@
 #include <map>
 #include <stdexcept>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include <yaml-cpp/yaml.h>
@@ -215,6 +216,204 @@
 
 using namespace themis;
 using json = nlohmann::json;
+
+namespace {
+
+constexpr const char* configuredAnnBackend() noexcept {
+#ifdef THEMIS_HNSW_ENABLED
+    return "hnsw";
+#else
+    return "brute-force";
+#endif
+}
+
+struct ScopedVectorStartupEntry final {
+    VectorNamespaceIdentity identity;
+    std::string logical_index_name;
+    int dimension = 0;
+    VectorIndexManager::Metric metric = VectorIndexManager::Metric::COSINE;
+    int hnsw_m = 16;
+    int hnsw_ef_construction = 200;
+    int ef_search = 64;
+    VectorGenerationContract contract;
+};
+
+std::string readRequiredNonemptyString(
+    const json& object, const char* field, std::string_view context) {
+    if (!object.contains(field) || !object[field].is_string()) {
+        throw std::invalid_argument(
+            std::string(context) + " requires string field '" + field + "'");
+    }
+    auto value = object[field].get<std::string>();
+    if (value.empty()) {
+        throw std::invalid_argument(
+            std::string(context) + " requires nonempty field '" + field + "'");
+    }
+    return value;
+}
+
+std::uint64_t readRequiredUnsignedInteger(
+    const json& object, const char* field, std::string_view context) {
+    if (!object.contains(field)) {
+        throw std::invalid_argument(
+            std::string(context) + " requires integer field '" + field + "'");
+    }
+    const auto& value = object[field];
+    if (value.is_number_unsigned()) {
+        return value.get<std::uint64_t>();
+    }
+    if (value.is_number_integer()) {
+        const auto signed_value = value.get<std::int64_t>();
+        if (signed_value >= 0) {
+            return static_cast<std::uint64_t>(signed_value);
+        }
+    }
+    throw std::invalid_argument(
+        std::string(context) + " requires non-negative integer field '" +
+        field + "'");
+}
+
+std::vector<ScopedVectorStartupEntry> parseScopedVectorStartupEntries(
+    const std::optional<json>& config) {
+    std::vector<ScopedVectorStartupEntry> entries;
+    if (!config || !config->contains("vector_index") ||
+        !(*config)["vector_index"].is_object()) {
+        return entries;
+    }
+
+    const auto& vector_config = (*config)["vector_index"];
+    if (!vector_config.contains("scoped_collections")) {
+        return entries;
+    }
+    const auto& scopes = vector_config["scoped_collections"];
+    if (!scopes.is_array()) {
+        throw std::invalid_argument(
+            "vector_index.scoped_collections must be an array");
+    }
+    if (scopes.empty()) {
+        return entries;
+    }
+
+    const auto tenant = themis::server::processEnvLookup(
+        "THEMIS_ENTITY_TENANT_ID");
+    if (!tenant || tenant->empty()) {
+        throw std::invalid_argument(
+            "scoped vector indexes require THEMIS_ENTITY_TENANT_ID");
+    }
+
+    const auto dimension_value =
+        readRequiredUnsignedInteger(vector_config, "dimension", "vector_index");
+    if (dimension_value == 0 ||
+        dimension_value > static_cast<std::uint64_t>(
+            std::numeric_limits<int>::max())) {
+        throw std::invalid_argument(
+            "scoped vector indexes require vector_index.dimension > 0");
+    }
+    const int dimension = static_cast<int>(dimension_value);
+    const auto metric_name = vector_config.contains("metric")
+        ? readRequiredNonemptyString(vector_config, "metric", "vector_index")
+        : std::string("COSINE");
+    if (metric_name != "COSINE" && metric_name != "L2") {
+        throw std::invalid_argument(
+            "scoped vector indexes support only COSINE and L2 metrics");
+    }
+    const auto metric = metric_name == "L2"
+        ? VectorIndexManager::Metric::L2
+        : VectorIndexManager::Metric::COSINE;
+
+    const auto read_positive_config_int = [&](const char* field, int fallback,
+                                              int minimum) {
+        if (!vector_config.contains(field)) {
+            return fallback;
+        }
+        const auto value =
+            readRequiredUnsignedInteger(vector_config, field, "vector_index");
+        if (value < static_cast<std::uint64_t>(minimum) ||
+            value > static_cast<std::uint64_t>(
+                std::numeric_limits<int>::max())) {
+            throw std::invalid_argument(
+                std::string("vector_index.") + field +
+                " is outside the supported range");
+        }
+        return static_cast<int>(value);
+    };
+    const int hnsw_m = read_positive_config_int("hnsw_m", 16, 2);
+    const int hnsw_ef_construction =
+        read_positive_config_int("hnsw_ef_construction", 200, 1);
+    const int ef_search = read_positive_config_int("ef_search", 64, 1);
+
+    std::unordered_set<std::string> collections;
+    entries.reserve(scopes.size());
+    for (const auto& scope : scopes) {
+        constexpr std::string_view context =
+            "vector_index.scoped_collections entry";
+        if (!scope.is_object()) {
+            throw std::invalid_argument(
+                "vector_index.scoped_collections entries must be objects");
+        }
+        const auto collection =
+            readRequiredNonemptyString(scope, "collection", context);
+        const auto logical_index_name =
+            readRequiredNonemptyString(scope, "logical_index_name", context);
+        if (!collections.insert(collection).second) {
+            throw std::invalid_argument(
+                "duplicate collection in vector_index.scoped_collections: " +
+                collection);
+        }
+
+        const auto contract_dimension =
+            readRequiredUnsignedInteger(scope, "embedding_dim", context);
+        if (contract_dimension != static_cast<std::uint64_t>(dimension)) {
+            throw std::invalid_argument(
+                "scoped vector generation contract embedding_dim must match "
+                "vector_index.dimension");
+        }
+
+        VectorGenerationContract contract;
+        contract.embedding_model_id =
+            readRequiredNonemptyString(scope, "embedding_model_id", context);
+        contract.embedding_model_hash =
+            readRequiredNonemptyString(scope, "embedding_model_hash", context);
+        contract.embedding_dim = static_cast<std::uint32_t>(dimension);
+        contract.chunking_profile_id =
+            readRequiredNonemptyString(scope, "chunking_profile_id", context);
+        contract.chunking_profile_hash =
+            readRequiredNonemptyString(scope, "chunking_profile_hash", context);
+        contract.index_schema_version =
+            readRequiredNonemptyString(scope, "index_schema_version", context);
+        contract.ann_backend =
+            readRequiredNonemptyString(scope, "ann_backend", context);
+        if (contract.index_schema_version != "2.0") {
+            throw std::invalid_argument(
+                "scoped vector generation contract index_schema_version "
+                "must be '2.0'");
+        }
+        if (contract.ann_backend != configuredAnnBackend()) {
+            throw std::invalid_argument(
+                std::string(
+                    "scoped vector generation contract ann_backend must be '") +
+                configuredAnnBackend() + "' for this build");
+        }
+        if (!contract.isBound()) {
+            throw std::invalid_argument(
+                "vector_index.scoped_collections entry requires a complete "
+                "generation contract");
+        }
+
+        entries.push_back(ScopedVectorStartupEntry{
+            VectorNamespaceIdentity{*tenant, collection},
+            logical_index_name,
+            dimension,
+            metric,
+            hnsw_m,
+            hnsw_ef_construction,
+            ef_search,
+            std::move(contract)});
+    }
+    return entries;
+}
+
+}  // namespace
 
 class MainServerQueryEngineAdapter final : public themis::IQueryEngine {
 public:
@@ -1307,11 +1506,6 @@ int main(int argc, char* argv[]) {
                 throw std::invalid_argument(
                     "vector_index.scoped_collections must be an array");
             }
-            if (!scoped_collections.empty()) {
-                throw std::runtime_error(
-                    "vector_index.scoped_collections is unsupported because "
-                    "the scoped-vector gRPC host integration is unavailable");
-            }
         }
 
         themis::server::ServerListenCliOverrides listen_cli{};
@@ -1429,6 +1623,12 @@ int main(int argc, char* argv[]) {
             }
             return 1;
         }
+
+        // Validate every scoped vector definition before RocksDB is opened.
+        // This keeps incomplete contracts and build/dimension mismatches from
+        // creating or mutating the database directory.
+        const auto scoped_vector_startup_entries =
+            parseScopedVectorStartupEntries(cfg);
 
         THEMIS_INFO("Database path: {}", db_path);
         THEMIS_INFO("Server: {}:{}", host, port);
@@ -1694,10 +1894,10 @@ int main(int argc, char* argv[]) {
         auto secondary_index = std::make_shared<SecondaryIndexManager>(*db);
         auto graph_index = std::make_shared<GraphIndexManager>(*db);
         auto vector_index = std::make_shared<VectorIndexManager>(*db);
-#ifdef THEMIS_ENABLE_GRPC
-        std::shared_ptr<themis::IVectorIndex> grpc_vector_index;
-#endif
-
+        std::vector<std::shared_ptr<VectorIndexManager>>
+            scoped_vector_indexes;
+        auto scoped_vector_writer_registry =
+            std::make_shared<server::ScopedVectorWriterRegistry>();
         // Parse vector_index config and initialize (optional auto-load)
         std::string vector_save_path = {};
         if (cfg && cfg->contains("vector_index")) {
@@ -1728,17 +1928,42 @@ int main(int argc, char* argv[]) {
                 if (!st.ok) {
                     THEMIS_WARN("Vector index init failed: {}", st.message);
                 }
-#ifdef THEMIS_ENABLE_GRPC
-                else {
-                    grpc_vector_index =
-                        themis::detail::createVectorIndexAdapter(vector_index, object_name);
-                }
-#endif
             } else {
                 THEMIS_INFO("Vector index not initialized (object_name/dimension missing). You can init via API or config.");
             }
         }
-        
+
+        for (const auto& entry : scoped_vector_startup_entries) {
+            auto scoped_index =
+                std::make_shared<VectorIndexManager>(*db);
+            const auto status = scoped_index->initScoped(
+                entry.identity, entry.logical_index_name, entry.dimension,
+                entry.metric, entry.hnsw_m, entry.hnsw_ef_construction,
+                entry.ef_search, "", entry.contract);
+            if (!status.ok) {
+                throw std::runtime_error(
+                    "failed to initialize scoped vector index for collection '" +
+                    entry.identity.collection + "': " + status.message);
+            }
+            if (!scoped_vector_writer_registry->registerWriter(
+                    server::ScopedVectorWriterBinding{
+                        entry.identity.tenant_id,
+                        entry.identity.collection,
+                        entry.logical_index_name,
+                        scoped_index})) {
+                throw std::runtime_error(
+                    "failed to register scoped vector writer for collection '" +
+                    entry.identity.collection + "'");
+            }
+            scoped_vector_indexes.push_back(std::move(scoped_index));
+            THEMIS_INFO(
+                "Initialized scoped vector index: tenant='{}', collection='{}', "
+                "logical_index='{}', dimension={}, backend={}",
+                entry.identity.tenant_id, entry.identity.collection,
+                entry.logical_index_name, entry.dimension,
+                entry.contract.ann_backend);
+        }
+
         // Create transaction manager
         auto tx_manager = std::make_shared<TransactionManager>(
             *db, *secondary_index, *graph_index, *vector_index
@@ -4798,6 +5023,8 @@ int main(int argc, char* argv[]) {
             shard_topology
         );
         g_server->setTensorIndexManager(tensor_index_mgr);
+        g_server->setScopedVectorWriterRegistry(
+            scoped_vector_writer_registry);
 #ifdef THEMIS_ENABLE_LLM
         g_server->setLoRAOrchestrator(lora_orchestrator);
         g_server->setAgentSkillsHostRuntime(agent_skills_host_runtime);
@@ -5153,7 +5380,7 @@ int main(int argc, char* argv[]) {
         g_themisdb_grpc_service =
             std::make_unique<api::ThemisDBGrpcService>(
                 db, tx_manager, aql_engine,
-                grpc_vector_index,
+                scoped_vector_writer_registry,
 #ifdef THEMIS_ENABLE_HTTP_SERVER
                 g_server ? g_server->getAuthMiddleware() : nullptr,
                 g_server ? g_server->getPolicyEngine() : nullptr,
@@ -5169,7 +5396,10 @@ int main(int argc, char* argv[]) {
 
         bool grpc_tls_active = false;
 
-        auto parseBoolEnv = [](const char* value, bool default_value) -> bool {
+        auto parseBoolEnv = [](const char* value,
+                               bool default_value,
+                               bool& ok) -> bool {
+            ok = true;
             if (!value) {
                 return default_value;
             }
@@ -5185,6 +5415,7 @@ int main(int argc, char* argv[]) {
             if (s == "0" || s == "false" || s == "no" || s == "off") {
                 return false;
             }
+            ok = false;
             return default_value;
         };
 
@@ -5195,7 +5426,7 @@ int main(int argc, char* argv[]) {
             if (!wal_service && !api_service) {
                 THEMIS_INFO("No gRPC service stubs found (WAL/ThemisDB API); skipping gRPC startup");
                 grpc_tls_active = false;
-                return false;
+                return true;
             }
 
             const auto grpc_listen = themis::server::resolveGrpcListenSettings(
@@ -5207,8 +5438,21 @@ int main(int argc, char* argv[]) {
             }
             const std::string grpc_addr = grpc_listen.settings.listen_address;
 
-            const bool enable_tls = parseBoolEnv(std::getenv("THEMIS_WAL_GRPC_ENABLE_MTLS"), false);
-            const bool allow_insecure = parseBoolEnv(std::getenv("THEMIS_WAL_GRPC_ALLOW_INSECURE"), false);
+            bool valid_bool = false;
+            const bool enable_tls = parseBoolEnv(
+                std::getenv("THEMIS_WAL_GRPC_ENABLE_MTLS"), false, valid_bool);
+            if (!valid_bool) {
+                THEMIS_ERROR("WAL gRPC: invalid boolean setting THEMIS_WAL_GRPC_ENABLE_MTLS");
+                grpc_tls_active = false;
+                return false;
+            }
+            const bool allow_insecure = parseBoolEnv(
+                std::getenv("THEMIS_WAL_GRPC_ALLOW_INSECURE"), false, valid_bool);
+            if (!valid_bool) {
+                THEMIS_ERROR("WAL gRPC: invalid boolean setting THEMIS_WAL_GRPC_ALLOW_INSECURE");
+                grpc_tls_active = false;
+                return false;
+            }
 
             std::shared_ptr<grpc::ServerCredentials> credentials;
             std::string actual_mode = "failed";
@@ -5229,7 +5473,15 @@ int main(int argc, char* argv[]) {
                     ssl_opts.pem_key_cert_pairs.push_back(key_cert_pair);
 
                     const bool require_client_cert = parseBoolEnv(
-                        std::getenv("THEMIS_WAL_GRPC_REQUIRE_CLIENT_CERT"), true);
+                        std::getenv("THEMIS_WAL_GRPC_REQUIRE_CLIENT_CERT"),
+                        true, valid_bool);
+                    if (!valid_bool) {
+                        THEMIS_ERROR(
+                            "WAL gRPC: invalid boolean setting "
+                            "THEMIS_WAL_GRPC_REQUIRE_CLIENT_CERT");
+                        grpc_tls_active = false;
+                        return false;
+                    }
 
                     if (require_client_cert) {
                         const char* ca_cert_path = std::getenv("THEMIS_WAL_GRPC_CA_CERT_PATH");
@@ -5250,8 +5502,8 @@ int main(int argc, char* argv[]) {
 
                     credentials = grpc::SslServerCredentials(ssl_opts);
                     grpc_tls_active = true;
-                } catch (const std::exception& e) {
-                    THEMIS_ERROR("WAL gRPC: TLS/mTLS configuration failed: {}", e.what());
+                } catch (const std::exception&) {
+                    THEMIS_ERROR("WAL gRPC: TLS/mTLS configuration failed (credential details redacted)");
                     THEMIS_ERROR("WAL gRPC: fail-closed active; gRPC server will not start");
                     credentials = nullptr;
                     grpc_tls_active = false;
@@ -5273,7 +5525,8 @@ int main(int argc, char* argv[]) {
             }
 
             grpc::ServerBuilder builder;
-            builder.AddListeningPort(grpc_addr, credentials);
+            int selected_port = 0;
+            builder.AddListeningPort(grpc_addr, credentials, &selected_port);
             if (wal_service) {
                 builder.RegisterService(static_cast<grpc::Service*>(wal_service));
             }
@@ -5289,6 +5542,13 @@ int main(int argc, char* argv[]) {
                 grpc_tls_active = false;
                 return false;
             }
+            if (selected_port == 0) {
+                THEMIS_ERROR("Failed to bind gRPC server listener (address redacted)");
+                g_wal_grpc_server->Shutdown();
+                g_wal_grpc_server.reset();
+                grpc_tls_active = false;
+                return false;
+            }
 
             THEMIS_INFO("gRPC server listening on {} (mode: {}, wal_service={}, themisdb_api={})",
                         grpc_addr,
@@ -5298,7 +5558,10 @@ int main(int argc, char* argv[]) {
             return true;
         };
 
-        (void)startGrpcServer();
+        if (!startGrpcServer()) {
+            THEMIS_CRITICAL("Server startup aborted: configured gRPC services failed to start");
+            return 1;
+        }
 #endif
         
         // Setup signal handlers
@@ -6117,6 +6380,11 @@ int main(int argc, char* argv[]) {
         g_server.reset();
 #endif
         tx_manager.reset();
+        if (scoped_vector_writer_registry) {
+            scoped_vector_writer_registry->clear();
+            scoped_vector_writer_registry.reset();
+        }
+        scoped_vector_indexes.clear();
 
         // Step 4: Close the database if server shutdown deferred it.
         THEMIS_INFO("[4/5] Database cleanup...");

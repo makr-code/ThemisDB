@@ -762,7 +762,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-doxygen-governance.yml
 - Kategorie: build_test_ci
-- Hash: `3e86708c58c4eccb`
+- Hash: `b364d58bd1e526dd`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-edition-license.yml

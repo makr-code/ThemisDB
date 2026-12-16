@@ -480,6 +480,12 @@ TEST(RouteVersionRouter, Redirect_UnversionedPathWithQuery) {
     EXPECT_FALSE(t.has_value());
 }
 
+TEST(RouteVersionRouter, NoRedirect_QueryEndpoint) {
+    RouteVersionRouter vr;
+    EXPECT_FALSE(vr.getRedirectTarget("/query").has_value());
+    EXPECT_EQ(vr.getRedirectTarget("/query-extra"), "/v1/query-extra");
+}
+
 TEST(RouteVersionRouter, Redirect_UnversionedDocumentPath) {
     RouteVersionRouter vr;
     // /documents is a truly unversioned path that the router SHOULD redirect
@@ -501,6 +507,12 @@ TEST(RouteVersionRouter, NoRedirect_AlreadyVersionedV2) {
 TEST(RouteVersionRouter, NoRedirect_HealthEndpoint) {
     RouteVersionRouter vr;
     EXPECT_FALSE(vr.getRedirectTarget("/health").has_value());
+}
+
+TEST(RouteVersionRouter, NoRedirect_McpCapabilitiesEndpoint) {
+    RouteVersionRouter vr;
+    EXPECT_FALSE(vr.getRedirectTarget("/api/capabilities").has_value());
+    EXPECT_FALSE(vr.getRedirectTarget("/api/capabilities?format=json").has_value());
 }
 
 TEST(RouteVersionRouter, NoRedirect_MetricsEndpoint) {
