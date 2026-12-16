@@ -29,6 +29,7 @@ test("VSIX file list contains only the preview runtime and required metadata", (
     "dist/devdbClient.js",
     "dist/devdbBootstrap.js",
     "dist/devdbSync.js",
+    "dist/devdbRepositorySync.js",
     "dist/codeql/codeql_sarif_mcp.py",
     "dist/codeql/inspect_codeql_sarif.py",
     "dist/codeql/strict_json.py",

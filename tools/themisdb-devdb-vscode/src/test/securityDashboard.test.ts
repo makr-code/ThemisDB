@@ -65,7 +65,7 @@ test("dashboard is inert until a valid action and dispatches only approved comma
     assert.match(webview.html, /may enable it in Copilot immediately after confirmation/);
     assert.match(webview.html, /does not guarantee process termination or revoke access or credentials/);
     assert.match(webview.html, /Check and stop running or forwarded servers in the host's MCP controls/);
-    assert.equal((webview.html.match(/<button type="button"/g) ?? []).length, 9);
+    assert.equal((webview.html.match(/<button type="button"/g) ?? []).length, 10);
     assert.doesNotMatch(webview.html, /<a\b|<form\b|<iframe\b|https?:|command:/i);
     assert.ok(messageHandler);
     for (const bad of [null, [], "checkHealth", {}, { action: "checkHealth", token: "secret" },
@@ -77,6 +77,7 @@ test("dashboard is inert until a valid action and dispatches only approved comma
     const allowed = [
       ["setup", "themisdbDevdb.setup"],
       ["syncGithub", "themisdbDevdb.syncGithub"],
+      ["syncRepository", "themisdbDevdb.syncRepository"],
       ["showSetupState", "themisdbDevdb.showSetupState"],
       ["enableAgentPlugin", "themisdbDevdb.enableAgentPlugin"],
       ["disableAgentPlugin", "themisdbDevdb.disableAgentPlugin"],
@@ -92,7 +93,7 @@ test("dashboard is inert until a valid action and dispatches only approved comma
     block = true;
     const pending = messageHandler({ action: "enableDevdbMcp" });
     await messageHandler({ action: "enableCodeqlMcp" });
-    assert.equal(executed.length, 10);
+    assert.equal(executed.length, 11);
     assert.ok(release);
     release();
     await pending;

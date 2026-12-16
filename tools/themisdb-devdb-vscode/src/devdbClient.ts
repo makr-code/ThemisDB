@@ -436,6 +436,54 @@ export class DevDbClient {
     }
   }
 
+  async readRepositoryManifest(signal?: AbortSignal): Promise<Record<string, unknown> | null> {
+    return this.readNamedManifest("devdb_repo_sync:v1", signal);
+  }
+
+  async writeRepositoryManifest(
+    manifest: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const key = "devdb_repo_sync:v1";
+    const result = await this.requestJson("PUT", `/entities/${key}`, {
+      key,
+      blob: JSON.stringify(manifest)
+    }, signal);
+    if (!isRecord(result) || result.success !== true || result.key !== key) {
+      throw new DevDbError("DevDB did not confirm the repository sync manifest write.", undefined, "invalid");
+    }
+  }
+
+  async writeRepositoryFiles(
+    records: Array<Record<string, unknown>>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (records.length < 1 || records.length > 100) {
+      throw new DevDbError("Repository file batch is invalid.", undefined, "invalid");
+    }
+    const operations = records.map(record => {
+      const pathHash = record.path_hash;
+      if (typeof pathHash !== "string" || !/^[0-9a-f]{64}$/.test(pathHash)) {
+        throw new DevDbError("Repository file path hash is invalid.", undefined, "invalid");
+      }
+      return {
+        op: "put",
+        key: `repo_files:${pathHash}`,
+        blob: JSON.stringify(record)
+      };
+    });
+    const result = await this.requestJson("POST", "/entities/batch", { operations }, signal);
+    if (!isRecord(result) || result.success !== true ||
+        result.total !== records.length || result.succeeded !== records.length ||
+        result.failed !== 0) {
+      throw new DevDbError(
+        "DevDB did not atomically confirm the repository file batch.",
+        undefined,
+        "invalid"
+      );
+    }
+  }
+
   async countBootstrapEntities(
     table: "issues" | "prs",
     signal?: AbortSignal
