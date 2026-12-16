@@ -1442,6 +1442,7 @@ set(THEMIS_LLM_SOURCES
     ../src/llm/lora_framework/lora_checkpoint_manager.cpp
     ../src/llm/lora_framework/lora_training_service.cpp
     ../src/llm/lora_framework/adapter_consistency_checker.cpp
+    ../src/llm/lora_framework/adapter_sync_manager.cpp
     ../src/llm/lora_framework/gradient_utils.cpp
     ../src/llm/lora_framework/mixed_precision.cpp
     ../src/llm/lora_framework/lr_scheduler.cpp
