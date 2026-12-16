@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-22"
-Last Updated: "2026-11-29"
+Last Updated: "2026-12-16"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,6 +17,14 @@ Exact model backend not verifiable from final document text alone.
 Dependency-free stdio [Model Context Protocol](https://modelcontextprotocol.io) server that
 exposes the REST API of the local ThemisDB developer database
 (`docker/docker-compose.devdb.yml`) as tools for GitHub Copilot in VS Code.
+
+For a clean desktop setup, the preview VSIX now provides a self-contained,
+checkpointed GitHub issue/PR metadata bootstrap in TypeScript. It does not
+require this Python adapter or `gh`; see
+[`themisdb-devdb-vscode/README.md`](../themisdb-devdb-vscode/README.md) and
+its [operator runbook](../themisdb-devdb-vscode/BOOTSTRAP_RUNBOOK.md). The
+Python import and hydration tools below remain the explicit operator path for
+advanced pilots and separately selected PR file/commit snapshots.
 
 ## Setup
 

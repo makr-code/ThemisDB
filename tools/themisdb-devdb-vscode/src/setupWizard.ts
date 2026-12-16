@@ -8,6 +8,9 @@ import {
 import { DevDbClient, normalizeBaseUrl } from "./devdbClient";
 import { DEVDB_MCP_CONTRACT_VERSION } from "./mcpCompatibility";
 import {
+  bootstrapDevDb, validateGitHubToken, validateRepository
+} from "./devdbBootstrap";
+import {
   beginSetupReview, evidenceFromCompatibility, persistSetupState, readSetupState,
   setupEvidence, transitionSetupState, type SetupEvidence,
   type SetupInstallationEvidence, type SetupState
@@ -50,7 +53,7 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
         { label: "Install a separate local backend", description: `${process.platform}/${process.arch}; official portable release, no admin rights`, action: "install" }
       ];
       const choice = await vscode.window.showQuickPick(choices, {
-        title: "ThemisDB setup (1/4): choose backend",
+        title: "ThemisDB setup (1/5): choose backend",
         placeHolder: "Nothing is downloaded, started or enabled until you approve it",
         ignoreFocusOut: true
       });
@@ -97,7 +100,7 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
           label: `${release.tag}${release.preview ? " (preview / alpha)" : ""}`,
           description: index === 0 ? "GitHub latest release; not necessarily GA" : "Recent published release",
           release
-        })), { title: "ThemisDB setup (2/4): select release", ignoreFocusOut: true });
+        })), { title: "ThemisDB setup (2/5): select release", ignoreFocusOut: true });
         if (!selected) return;
         const asset = platformAsset(selected.release, process.platform, process.arch);
         const modelChoices = [
@@ -105,7 +108,7 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
           { label: "TinyLlama smoke-test model (CPU)", description: "At most 700 MiB download; needs >=4 GiB RAM and >=2 GiB currently free", enabled: true }
         ];
         const model = await vscode.window.showQuickPick(modelChoices, {
-          title: "ThemisDB setup (3/4): optional model", placeHolder: "TinyLlama is for basic inference checks, not a coding or embedding-quality recommendation", ignoreFocusOut: true
+          title: "ThemisDB setup (3/5): optional model", placeHolder: "TinyLlama is for basic inference checks, not a coding or embedding-quality recommendation", ignoreFocusOut: true
         });
         if (!model) return;
         if (model.enabled && (totalmem() < 4 * 1024 ** 3 || freemem() < 2 * 1024 ** 3)) {
@@ -132,7 +135,7 @@ export function registerSetup(context: vscode.ExtensionContext, output: vscode.O
           "Installation does not start executable code. A separate approval is required to start."
         ].join("\n\n");
         if (await vscode.window.showWarningMessage(
-          "ThemisDB setup (4/4): download and install?", { modal: true, detail }, "Install separate backend"
+          "ThemisDB setup (4/5): download and install?", { modal: true, detail }, "Install separate backend"
         ) !== "Install separate backend") return;
         await reviewState(
           context,
@@ -198,14 +201,87 @@ async function offerConnection(
     setupEvidence(state, evidenceFromCompatibility(compatibility))
   );
   await persistSetupState(context.globalState, healthy);
-  const choice = await vscode.window.showInformationMessage(
-    `${origin}: health/version reachable${inference ? "; basic text inference returned tokens" : ""}.`,
-    { modal: true, detail: "This does not establish traceability API compatibility, imported data, semantic-search quality or Copilot Chat E2E. Apply this URL to user settings? MCP stays disabled unless separately enabled; existing stored credentials retain their normal per-request consent." },
-    "Use this backend"
+  const repositoryInput = await vscode.window.showInputBox({
+    title: "ThemisDB setup (5/5): GitHub repository",
+    value: "makr-code/ThemisDB",
+    prompt: "Full privacy-minimized issue and pull-request metadata history. Existing data is retained and writes are idempotent.",
+    validateInput(value) {
+      try { validateRepository(value); return undefined; }
+      catch { return "Enter a GitHub repository as OWNER/REPO."; }
+    }
+  });
+  if (repositoryInput === undefined) return false;
+  const repository = validateRepository(repositoryInput);
+  const githubToken = await vscode.window.showInputBox({
+    title: "GitHub API token (optional, not stored)",
+    password: true,
+    prompt: "Metadata-only read token. Recommended for full histories; unauthenticated GitHub access is limited. The token stays in extension memory for this import only.",
+    validateInput(value) {
+      try { validateGitHubToken(value); return undefined; }
+      catch { return "Token may contain only letters, numbers, dot, underscore and hyphen."; }
+    }
+  });
+  if (githubToken === undefined) return false;
+  const token = validateGitHubToken(githubToken);
+  const confirmation = await vscode.window.showWarningMessage(
+    `Initialize ${origin} from ${repository}?`,
+    {
+      modal: true,
+      detail: [
+        "The extension contacts api.github.com only.",
+        "Stored: issue/PR number, title, state, labels, URLs, timestamps, PR base/merge metadata and same-repository parsed closing references.",
+        "Not stored: issue/PR bodies, comments, authors, files, commits, patches, chats or embeddings.",
+        "The GitHub token is not persisted, logged, forwarded to ThemisDB or inherited by the backend/MCP process.",
+        "The import is page-checkpointed and idempotent. A different repository requires a separate DevDB instance.",
+        `${token ? "Authenticated" : "Unauthenticated"} full-history import; GitHub rate limits can stop incomplete work, which may be resumed safely.`,
+        "MCP remains disabled until a separate explicit approval."
+      ].join("\n\n")
+    },
+    "Initialize and import full history"
   );
-  if (choice !== "Use this backend") return false;
+  if (confirmation !== "Initialize and import full history") return false;
+
+  const client = new DevDbClient(origin, undefined, 30_000);
+  const bootstrap = await vscode.window.withProgress({
+    location: vscode.ProgressLocation.Notification,
+    title: "Initializing ThemisDB and importing GitHub history",
+    cancellable: true
+  }, async (progress, cancellation) => {
+    const controller = new AbortController();
+    const listener = cancellation.onCancellationRequested(() => controller.abort());
+    if (cancellation.isCancellationRequested) controller.abort();
+    try {
+      try {
+        return await bootstrapDevDb({
+          target: client,
+          repository,
+          githubToken: token,
+          signal: controller.signal,
+          onProgress: message => progress.report({ message })
+        });
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw new SetupCancelled(
+            "ThemisDB bootstrap cancelled. Confirmed pages and the checkpoint were retained; rerun setup to resume."
+          );
+        }
+        throw error;
+      }
+    } finally {
+      listener.dispose();
+    }
+  });
+  const ready = transitionSetupState(
+    healthy,
+    "READY",
+    { ...healthy.evidence, bootstrap }
+  );
+  await persistSetupState(context.globalState, ready);
   await vscode.workspace.getConfiguration("themisdbDevdb").update("baseUrl", origin, vscode.ConfigurationTarget.Global);
-  void vscode.window.showInformationMessage("DevDB URL saved in user settings. No data was imported and MCP was not enabled.");
+  void vscode.window.showInformationMessage(
+    `${repository} initialized: ${bootstrap.issue_count} issues and ${bootstrap.pr_count} pull requests. ` +
+    "DevDB is ready; MCP remains disabled until explicitly enabled."
+  );
   return true;
 }
 

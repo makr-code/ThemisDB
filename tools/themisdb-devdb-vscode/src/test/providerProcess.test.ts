@@ -48,6 +48,46 @@ test("provider definition launches read-only MCP process and withdrawal does not
           embedding_generation: "not-used-for-read-only-snapshot-tools"
         }
       }));
+    } else if (request.method === "GET" && request.url === "/entities/devdb_bootstrap:v1") {
+      response.end(JSON.stringify({
+        blob: JSON.stringify({
+          format: "themisdb-github-bootstrap-v1",
+          schema_version: 1,
+          status: "complete",
+          repository: "makr-code/themisdb",
+          indexes_ready: true,
+          phase: "complete",
+          next_page: 1,
+          started_at: "2026-12-16T06:00:00.000Z",
+          updated_at: "2026-12-16T07:00:00.000Z",
+          completed_at: "2026-12-16T07:00:00.000Z",
+          issue_count: 8000,
+          pr_count: 8200
+        })
+      }));
+    } else if (request.method === "POST" && request.url === "/query/aql") {
+      let body = "";
+      request.on("data", chunk => { body += chunk; });
+      request.on("end", () => {
+        response.end(JSON.stringify({
+          result: Array(JSON.parse(body).query.includes("IN issues") ? 8000 : 8200).fill(1),
+          count: JSON.parse(body).query.includes("IN issues") ? 8000 : 8200
+        }));
+      });
+      return;
+    } else if (request.method === "GET" && request.url?.startsWith("/index/stats?table=")) {
+      const table = new URL(request.url, "http://127.0.0.1").searchParams.get("table");
+      response.end(JSON.stringify(table === "issues" ? [
+        { table, column: "number", type: "regular" },
+        { table, column: "state", type: "regular" },
+        { table, column: "title", type: "fulltext" }
+      ] : [
+        { table, column: "number", type: "regular" },
+        { table, column: "state", type: "regular" },
+        { table, column: "merged", type: "regular" },
+        { table, column: "base", type: "regular" },
+        { table, column: "title", type: "fulltext" }
+      ]));
     } else {
       response.writeHead(405).end("{}");
     }
@@ -103,7 +143,7 @@ test("provider definition launches read-only MCP process and withdrawal does not
       notInstalledState(),
       { origin, installation: null }
     );
-    const state = transitionSetupState(
+    const healthy = transitionSetupState(
       transitionSetupState(reviewed, "INSTALLED"),
       "HEALTHY",
       {
@@ -120,6 +160,16 @@ test("provider definition launches read-only MCP process and withdrawal does not
         })
       }
     );
+    const state = transitionSetupState(healthy, "READY", {
+      ...healthy.evidence,
+      bootstrap: {
+        repository: "makr-code/themisdb",
+        database_schema_version: 1,
+        issue_count: 8000,
+        pr_count: 8200,
+        completed_at: "2026-12-16T07:00:00.000Z"
+      }
+    });
     extension.activate({
       subscriptions: [], extensionPath: resolve(__dirname, "../.."),
       secrets: { async get() { secretReads++; return "synthetic-secret"; } },
@@ -182,7 +232,10 @@ test("provider definition launches read-only MCP process and withdrawal does not
       requests.map((request) => request.url).sort(),
       [
         "/api/capabilities", "/api/capabilities",
+        "/entities/devdb_bootstrap:v1",
         "/health", "/health",
+        "/index/stats?table=issues", "/index/stats?table=prs",
+        "/query/aql", "/query/aql",
         "/version", "/version"
       ]
     );
@@ -197,7 +250,10 @@ test("provider definition launches read-only MCP process and withdrawal does not
     assert.equal((await call(6, "themis_health", {})).isError, false);
     assert.deepEqual(requests.filter((request) =>
       request.url !== "/api/capabilities" &&
+      request.url !== "/entities/devdb_bootstrap:v1" &&
       request.url !== "/health" &&
+      !request.url?.startsWith("/index/stats?table=") &&
+      request.url !== "/query/aql" &&
       request.url !== "/version"), [
       { method: "GET", url: "/entities/prs:42", auth: undefined },
       { method: "GET", url: "/entities/prs:42", auth: undefined },

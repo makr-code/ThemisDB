@@ -16,6 +16,7 @@ test("VSIX file list contains only the preview runtime and required metadata", (
   assert.deepEqual(files, [
     "LICENSE",
     "README.md",
+    "BOOTSTRAP_RUNBOOK.md",
     "copilot-plugin/.plugin/plugin.json",
     "copilot-plugin/hooks/hooks.json",
     "copilot-plugin/scripts/guard-mutations.cjs",
@@ -26,6 +27,7 @@ test("VSIX file list contains only the preview runtime and required metadata", (
     "copilot-plugin/extensions/themisdb-evidence/page.mjs",
     "copilot-plugin/extensions/themisdb-evidence/server.mjs",
     "dist/devdbClient.js",
+    "dist/devdbBootstrap.js",
     "dist/codeql/codeql_sarif_mcp.py",
     "dist/codeql/inspect_codeql_sarif.py",
     "dist/codeql/strict_json.py",

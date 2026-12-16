@@ -20,6 +20,13 @@ const COMPATIBILITY: CompatibilityCheck = {
   server_version: { version: "2.4.0" },
   capabilities: {}
 };
+const BOOTSTRAP = {
+  repository: "makr-code/themisdb",
+  database_schema_version: 1 as const,
+  issue_count: 8000,
+  pr_count: 8200,
+  completed_at: "2026-12-16T07:00:00.000Z"
+};
 
 test("setup phases persist each prior phase and never imply a later phase", () => {
   const initial = notInstalledState(NOW);
@@ -41,9 +48,14 @@ test("setup phases persist each prior phase and never imply a later phase", () =
     compatibility: evidenceFromCompatibility(COMPATIBILITY)
   });
   assert.equal(healthy.previous_phase, "INSTALLED");
-  const enabled = transitionSetupState(healthy, "MCP_ENABLED");
-  assert.equal(enabled.previous_phase, "HEALTHY");
-  assert.equal(withdrawMcpState(enabled).phase, "HEALTHY");
+  const ready = transitionSetupState(healthy, "READY", {
+    ...healthy.evidence,
+    bootstrap: BOOTSTRAP
+  });
+  assert.equal(ready.previous_phase, "HEALTHY");
+  const enabled = transitionSetupState(ready, "MCP_ENABLED");
+  assert.equal(enabled.previous_phase, "READY");
+  assert.equal(withdrawMcpState(enabled).phase, "READY");
   assert.equal(invalidateSetupState(enabled).phase, "NOT_INSTALLED");
   assert.equal(invalidateSetupState(enabled).previous_phase, "MCP_ENABLED");
 });
@@ -58,7 +70,8 @@ test("healthy setup evidence matches only the exact origin and live compatibilit
     {
       origin: ORIGIN,
       installation: null,
-      compatibility: evidenceFromCompatibility(COMPATIBILITY)
+      compatibility: evidenceFromCompatibility(COMPATIBILITY),
+      bootstrap: null
     }
   );
   assert.equal(setupHealthyEvidenceMatches(healthy, ORIGIN, COMPATIBILITY), true);
@@ -88,4 +101,17 @@ test("persisted setup state is sanitized and malformed state fails closed", asyn
   assert.equal(JSON.stringify(values.get(SETUP_STATE_KEY)).includes("never-copy"), false);
   assert.equal(parseSetupState({ ...reviewed, phase: "BROKEN" }).phase, "NOT_INSTALLED");
   assert.equal(sanitizeSetupState(readSetupState(storage)).phase, "REVIEWED");
+});
+
+test("legacy healthy state migrates without implying bootstrap readiness", () => {
+  const reviewed = beginSetupReview(notInstalledState(NOW), { origin: ORIGIN, installation: null }, NOW);
+  const installed = transitionSetupState(reviewed, "INSTALLED", reviewed.evidence, NOW);
+  const healthy = transitionSetupState(installed, "HEALTHY", {
+    ...installed.evidence,
+    compatibility: evidenceFromCompatibility(COMPATIBILITY)
+  }, NOW);
+  const legacy = JSON.parse(JSON.stringify(healthy)) as Record<string, unknown>;
+  delete (legacy.evidence as Record<string, unknown>).bootstrap;
+  assert.equal(parseSetupState(legacy).phase, "HEALTHY");
+  assert.equal(parseSetupState(legacy).evidence.bootstrap, null);
 });

@@ -211,6 +211,7 @@ test("backend config isolates storage, disables implicit downloads and defaults 
   try {
     assert.equal(backendEnvironment().THEMIS_HOST, undefined);
     assert.equal(backendEnvironment().THEMIS_WAL_GRPC_HOST, "127.0.0.1");
+    assert.equal(backendEnvironment().THEMIS_ENTITY_TRUSTED_SINGLE_TENANT, "1");
     assert.equal(backendEnvironment().NODE_OPTIONS, undefined);
     assert.equal(backendEnvironment().GITHUB_TOKEN, undefined);
   } finally {

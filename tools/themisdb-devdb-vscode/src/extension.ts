@@ -17,7 +17,7 @@ import { pullOllamaModel, validateOllamaModel, validateOllamaPort } from "./olla
 import { registerSetup } from "./setupWizard";
 import {
   evidenceFromCompatibility, invalidateSetupState, persistSetupState,
-  readSetupState, sanitizeSetupState, setupHealthyEvidenceMatches,
+  readSetupState, sanitizeSetupState, setupBootstrapEvidenceMatches, setupHealthyEvidenceMatches,
   transitionSetupState, withdrawMcpState
 } from "./setupState";
 
@@ -238,12 +238,15 @@ export function activate(context: vscode.ExtensionContext): void {
       const timeoutSetting = vscode.workspace.getConfiguration("themisdbDevdb").inspect<number>("requestTimeoutMs");
       const timeout = timeoutSetting?.globalValue ?? timeoutSetting?.defaultValue ?? 15_000;
       const setupState = readSetupState(context.globalState);
-      if ((setupState.phase !== "HEALTHY" && setupState.phase !== "MCP_ENABLED") ||
+      if ((setupState.phase !== "READY" && setupState.phase !== "MCP_ENABLED") ||
           setupState.evidence.origin !== origin) {
         if (setupState.evidence.origin !== null && setupState.evidence.origin !== origin) {
           await persistSetupState(context.globalState, invalidateSetupState(setupState));
         }
-        throw new DevDbError("DevDB MCP requires a healthy setup for the exact configured origin.");
+        throw new DevDbError(
+          "DevDB MCP requires a healthy setup with completed bootstrap evidence for the exact configured origin. " +
+          "Run ThemisDB setup and initialize a GitHub repository first."
+        );
       }
       // Validate before publishing a definition; no stored credentials are loaded.
       new DevDbClient(origin, undefined, timeout);
@@ -255,9 +258,12 @@ export function activate(context: vscode.ExtensionContext): void {
       if (choice !== "Enable MCP" || generation !== requestGeneration || configuredOrigin() !== origin) {
         return;
       }
-      const compatibility =
-        await new DevDbClient(origin, undefined, timeout)
-          .checkMcpCompatibility(DEVDB_MCP_CONTRACT_VERSION);
+      const client = new DevDbClient(origin, undefined, timeout);
+      const [compatibility, bootstrapManifest] = await Promise.all([
+        client.checkMcpCompatibility(DEVDB_MCP_CONTRACT_VERSION),
+        client.readBootstrapManifest(),
+        client.verifyDevdbTraceabilityIndexes()
+      ]);
       if (generation !== requestGeneration || configuredOrigin() !== origin) {
         await disableMcp();
         return;
@@ -266,6 +272,16 @@ export function activate(context: vscode.ExtensionContext): void {
       if (!setupHealthyEvidenceMatches(currentState, origin, compatibility)) {
         await persistSetupState(context.globalState, invalidateSetupState(currentState));
         throw new DevDbError("The live DevDB compatibility manifest no longer matches the healthy setup.");
+      }
+      const [issueCount, prCount] = await Promise.all([
+        client.countBootstrapEntities("issues"),
+        client.countBootstrapEntities("prs")
+      ]);
+      if (!setupBootstrapEvidenceMatches(currentState, bootstrapManifest, issueCount, prCount)) {
+        await persistSetupState(context.globalState, invalidateSetupState(currentState));
+        throw new DevDbError(
+          "The live DevDB bootstrap manifest or stored counts no longer match the completed setup."
+        );
       }
       mcpDefinition = new vscode.McpStdioServerDefinition(
         "ThemisDB DevDB Read Only", process.execPath,

@@ -45,11 +45,21 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
       notInstalledState(),
       { origin, installation: null }
     );
-    return transitionSetupState(
+    const healthy = transitionSetupState(
       transitionSetupState(reviewed, "INSTALLED"),
       "HEALTHY",
       { ...reviewed.evidence, compatibility: evidenceFromCompatibility(healthyCompatibility) }
     );
+    return transitionSetupState(healthy, "READY", {
+      ...healthy.evidence,
+      bootstrap: {
+        repository: "makr-code/themisdb",
+        database_schema_version: 1,
+        issue_count: 8000,
+        pr_count: 8200,
+        completed_at: "2026-12-16T07:00:00.000Z"
+      }
+    });
   };
   stateValues.set(SETUP_STATE_KEY, healthyState());
   const vscode = {
@@ -116,8 +126,51 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
   const loader = Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown };
   const previous = loader._load;
   const previousFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request) => {
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
+    if (url.endsWith("/entities/devdb_bootstrap:v1")) {
+      return new Response(JSON.stringify({
+        blob: JSON.stringify({
+          format: "themisdb-github-bootstrap-v1",
+          schema_version: 1,
+          status: "complete",
+          repository: "makr-code/themisdb",
+          indexes_ready: true,
+          phase: "complete",
+          next_page: 1,
+          started_at: "2026-12-16T06:00:00.000Z",
+          updated_at: "2026-12-16T07:00:00.000Z",
+          completed_at: "2026-12-16T07:00:00.000Z",
+          issue_count: 8000,
+          pr_count: 8200
+        })
+      }), { status: 200, headers: { "content-type": "application/json" } });
+    }
+    if (url.endsWith("/query/aql")) {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      return new Response(
+        JSON.stringify({
+          result: Array(body.query?.includes("IN issues") ? 8000 : 8200).fill(1),
+          count: body.query?.includes("IN issues") ? 8000 : 8200
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    }
+    const parsed = new URL(url);
+    if (parsed.pathname === "/index/stats") {
+      const table = parsed.searchParams.get("table");
+      return Response.json(table === "issues" ? [
+        { table, column: "number", type: "regular" },
+        { table, column: "state", type: "regular" },
+        { table, column: "title", type: "fulltext" }
+      ] : [
+        { table, column: "number", type: "regular" },
+        { table, column: "state", type: "regular" },
+        { table, column: "merged", type: "regular" },
+        { table, column: "base", type: "regular" },
+        { table, column: "title", type: "fulltext" }
+      ]);
+    }
     if (url.endsWith("/api/capabilities")) {
       return new Response(JSON.stringify({
         devdb_mcp: {
@@ -263,7 +316,7 @@ test("MCP is explicitly enabled, scoped to user origin, and invalidated on confi
     await disable();
     assert.equal(
       (stateValues.get(SETUP_STATE_KEY) as { phase: string }).phase,
-      "HEALTHY"
+      "READY"
     );
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     assert.equal(information.at(-1), "DevDB MCP definition withdrawn. This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.");

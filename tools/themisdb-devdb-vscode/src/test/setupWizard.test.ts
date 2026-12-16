@@ -48,7 +48,11 @@ async function runScenario(scenario: Scenario = {}) {
         if (scenario.cancelChoice) return undefined;
         return choices.find(value => value.action === "install") ?? choices[0];
       },
-      async showInputBox() { return "28092"; },
+      async showInputBox(options: { title?: string }) {
+        if (options.title?.includes("GitHub repository")) return "makr-code/ThemisDB";
+        if (options.title?.includes("GitHub API token")) return "";
+        return "28092";
+      },
       async showInformationMessage(message: string, options: { detail?: string } = {}, ...choices: string[]) {
         notices.push(`${message}\n${options.detail ?? ""}`);
         if ((message.startsWith("Look up") && scenario.deny === "lookup") ||
@@ -58,7 +62,8 @@ async function runScenario(scenario: Scenario = {}) {
       async showWarningMessage(message: string, options: { detail?: string }, ...choices: string[]) {
         notices.push(`${message}\n${options.detail ?? ""}`);
         if ((message.includes("download and install") && scenario.deny === "install") ||
-            (message.startsWith("Start ") && scenario.deny === "start")) return undefined;
+            (message.startsWith("Start ") && scenario.deny === "start") ||
+            (message.startsWith("Initialize ") && scenario.deny === "use")) return undefined;
         return choices[0];
       },
       async showErrorMessage(message: string) { errors.push(message); },
@@ -121,6 +126,19 @@ async function runScenario(scenario: Scenario = {}) {
     if (request === "vscode") return vscode;
     if (request === "./backendSetup") return core;
     if (request === "./devdbClient") return devdb;
+    if (request === "./devdbBootstrap") return {
+      ...require("../devdbBootstrap") as typeof import("../devdbBootstrap"),
+      async bootstrapDevDb() {
+        events.push("bootstrap");
+        return {
+          repository: "makr-code/themisdb",
+          database_schema_version: 1,
+          issue_count: 100,
+          pr_count: 100,
+          completed_at: "2026-12-16T07:00:00.000Z"
+        };
+      }
+    };
     return original.call(this, request, parent, isMain);
   };
   try {
@@ -154,12 +172,12 @@ test("guided setup has independent lookup, download, process-start and settings 
   assert.deepEqual((await runScenario({ deny: "start" })).events, ["lookup", "install", "receipt-pointer"]);
   assert.deepEqual((await runScenario({ deny: "use" })).events, ["lookup", "install", "receipt-pointer", "verify-files", "start", "compatibility"]);
   const allowed = await runScenario();
-  assert.deepEqual(allowed.events, ["lookup", "install", "receipt-pointer", "verify-files", "start", "compatibility", "settings"]);
-  assert.deepEqual(allowed.phases, ["REVIEWED", "INSTALLED", "HEALTHY"]);
+  assert.deepEqual(allowed.events, ["lookup", "install", "receipt-pointer", "verify-files", "start", "compatibility", "bootstrap", "settings"]);
+  assert.deepEqual(allowed.phases, ["REVIEWED", "INSTALLED", "HEALTHY", "READY"]);
   assert.deepEqual(allowed.errors, []);
   assert.ok(allowed.notices.some(text => text.includes("NOT GA") && text.includes("SHA-256")));
   assert.ok(allowed.notices.some(text => text.includes("NOT sandboxed") && text.includes("No automatic startup")));
-  assert.ok(allowed.notices.some(text => text.includes("does not establish traceability API compatibility")));
+  assert.ok(allowed.notices.some(text => text.includes("Not stored: issue/PR bodies")));
 });
 
 test("untrusted and remote windows cannot provision or start, and verification failures do not save the URL", async () => {

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { CompatibilityCheck } from "./devdbClient";
+import type { BootstrapEvidence } from "./devdbBootstrap";
 
 export const SETUP_STATE_KEY = "themisdbDevdb.setupState";
 export const SETUP_PHASES = [
@@ -7,6 +8,7 @@ export const SETUP_PHASES = [
   "REVIEWED",
   "INSTALLED",
   "HEALTHY",
+  "READY",
   "MCP_ENABLED"
 ] as const;
 
@@ -34,6 +36,7 @@ export interface SetupEvidence {
   origin: string | null;
   installation: SetupInstallationEvidence | null;
   compatibility: SetupCompatibilityEvidence | null;
+  bootstrap: BootstrapEvidence | null;
 }
 
 export interface SetupState {
@@ -55,7 +58,7 @@ export function notInstalledState(now = new Date()): SetupState {
     phase: "NOT_INSTALLED",
     previous_phase: null,
     updated_at: now.toISOString(),
-    evidence: { origin: null, installation: null, compatibility: null }
+    evidence: { origin: null, installation: null, compatibility: null, bootstrap: null }
   };
 }
 
@@ -78,7 +81,7 @@ export function withdrawMcpState(
   }
   return {
     ...state,
-    phase: "HEALTHY",
+    phase: "READY",
     previous_phase: "MCP_ENABLED",
     updated_at: now.toISOString()
   };
@@ -92,7 +95,7 @@ export function beginSetupReview(
   return transitionSetupState(
     state.phase === "NOT_INSTALLED" ? state : invalidateSetupState(state, now),
     "REVIEWED",
-    { origin: evidence.origin, installation: evidence.installation, compatibility: null },
+    { origin: evidence.origin, installation: evidence.installation, compatibility: null, bootstrap: null },
     now
   );
 }
@@ -120,21 +123,24 @@ export function transitionSetupState(
 }
 
 export function parseSetupState(value: unknown): SetupState {
-  if (!isRecord(value) || value.state_version !== 1 ||
-      !isSetupPhase(value.phase) ||
-      (value.previous_phase !== null && !isSetupPhase(value.previous_phase)) ||
-      !isValidPreviousPhase(value.phase, value.previous_phase) ||
-      typeof value.updated_at !== "string" ||
-      !isFiniteDate(value.updated_at) ||
-      !isSetupEvidence(value.evidence, value.phase)) {
+  const normalizedValue = isRecord(value) && isRecord(value.evidence)
+    ? { ...value, evidence: { ...value.evidence, bootstrap: value.evidence.bootstrap ?? null } }
+    : value;
+  if (!isRecord(normalizedValue) || normalizedValue.state_version !== 1 ||
+      !isSetupPhase(normalizedValue.phase) ||
+      (normalizedValue.previous_phase !== null && !isSetupPhase(normalizedValue.previous_phase)) ||
+      !isValidPreviousPhase(normalizedValue.phase, normalizedValue.previous_phase) ||
+      typeof normalizedValue.updated_at !== "string" ||
+      !isFiniteDate(normalizedValue.updated_at) ||
+      !isSetupEvidence(normalizedValue.evidence, normalizedValue.phase)) {
     return notInstalledState();
   }
   return {
     state_version: 1,
-    phase: value.phase,
-    previous_phase: value.previous_phase,
-    updated_at: value.updated_at,
-    evidence: cloneEvidence(value.evidence)
+    phase: normalizedValue.phase,
+    previous_phase: normalizedValue.previous_phase,
+    updated_at: normalizedValue.updated_at,
+    evidence: cloneEvidence(normalizedValue.evidence)
   };
 }
 
@@ -169,7 +175,8 @@ export function setupEvidence(
   return {
     origin: state.evidence.origin,
     installation: state.evidence.installation,
-    compatibility
+    compatibility,
+    bootstrap: null
   };
 }
 
@@ -178,10 +185,30 @@ export function setupHealthyEvidenceMatches(
   origin: string,
   check: CompatibilityCheck
 ): boolean {
-  return (state.phase === "HEALTHY" || state.phase === "MCP_ENABLED") &&
+  return (state.phase === "HEALTHY" || state.phase === "READY" || state.phase === "MCP_ENABLED") &&
     state.evidence.origin === origin &&
     state.evidence.compatibility !== null &&
     isDeepStrictEqual(state.evidence.compatibility, evidenceFromCompatibility(check));
+}
+
+export function setupBootstrapEvidenceMatches(
+  state: SetupState,
+  manifest: Record<string, unknown> | null,
+  issueCount: number,
+  prCount: number
+): boolean {
+  const evidence = state.evidence.bootstrap;
+  return state.phase !== "HEALTHY" && state.phase !== "INSTALLED" &&
+    evidence !== null && manifest !== null &&
+    manifest.format === "themisdb-github-bootstrap-v1" &&
+    manifest.schema_version === 1 &&
+    manifest.status === "complete" &&
+    manifest.repository === evidence.repository &&
+    manifest.completed_at === evidence.completed_at &&
+    manifest.issue_count === issueCount &&
+    manifest.pr_count === prCount &&
+    evidence.issue_count === issueCount &&
+    evidence.pr_count === prCount;
 }
 
 export function sanitizeSetupState(state: SetupState): SetupState {
@@ -203,7 +230,7 @@ function isValidPreviousPhase(
   previous: SetupPhase | null
 ): boolean {
   if (phase === "NOT_INSTALLED") return true;
-  if (phase === "HEALTHY" && previous === "MCP_ENABLED") return true;
+  if (phase === "READY" && previous === "MCP_ENABLED") return true;
   const index = SETUP_PHASES.indexOf(phase);
   return previous === SETUP_PHASES[index - 1];
 }
@@ -213,16 +240,31 @@ function isSetupEvidence(value: unknown, phase: SetupPhase): value is SetupEvide
   if (value.installation !== null && !isInstallationEvidence(value.installation)) return false;
   if (value.compatibility !== null && !isCompatibilityEvidence(value.compatibility)) return false;
   if (phase === "NOT_INSTALLED") {
-    return value.origin === null && value.installation === null && value.compatibility === null;
+    return value.origin === null && value.installation === null &&
+      value.compatibility === null && value.bootstrap === null;
   }
+  if (value.bootstrap !== null && !isBootstrapEvidence(value.bootstrap)) return false;
   if (typeof value.origin !== "string" || value.origin.length === 0) return false;
   if (phase !== "REVIEWED" && value.installation !== null &&
       (value.installation.executable_sha256 === null || value.installation.config_sha256 === null)) {
     return false;
   }
-  if ((phase === "HEALTHY" || phase === "MCP_ENABLED") && value.compatibility === null) return false;
+  if ((phase === "HEALTHY" || phase === "READY" || phase === "MCP_ENABLED") &&
+      value.compatibility === null) return false;
   if ((phase === "REVIEWED" || phase === "INSTALLED") && value.compatibility !== null) return false;
+  if ((phase === "REVIEWED" || phase === "INSTALLED" || phase === "HEALTHY") &&
+      value.bootstrap !== null) return false;
+  if ((phase === "READY" || phase === "MCP_ENABLED") && value.bootstrap === null) return false;
   return true;
+}
+
+function isBootstrapEvidence(value: unknown): value is BootstrapEvidence {
+  return isRecord(value) &&
+    typeof value.repository === "string" && value.repository.length > 0 &&
+    value.database_schema_version === 1 &&
+    Number.isSafeInteger(value.issue_count) && (value.issue_count as number) >= 0 &&
+    Number.isSafeInteger(value.pr_count) && (value.pr_count as number) >= 0 &&
+    typeof value.completed_at === "string" && isFiniteDate(value.completed_at);
 }
 
 function isInstallationEvidence(value: unknown): value is SetupInstallationEvidence {
@@ -263,7 +305,8 @@ function cloneEvidence(evidence: SetupEvidence): SetupEvidence {
       provider_name: evidence.compatibility.provider_name,
       database_schema_version: evidence.compatibility.database_schema_version,
       embedding_generation: evidence.compatibility.embedding_generation
-    }
+    },
+    bootstrap: evidence.bootstrap === null ? null : { ...evidence.bootstrap }
   };
 }
 
