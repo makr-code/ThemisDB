@@ -28,6 +28,55 @@ test("only accepts loopback HTTP(S) base URLs", () => {
   assert.throws(() => normalizeBaseUrl("http://user:pass@127.0.0.1:28091"), /credentials/);
 });
 
+test("bootstrap client confirms indexes, atomic entity batches, manifest and counts", async () => {
+  const requests: Array<{ method?: string; path: string; body: unknown }> = [];
+  const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const body = init?.body === undefined ? undefined : JSON.parse(String(init.body));
+    requests.push({ method: init?.method, path: url.pathname, body });
+    if (url.pathname === "/entities/devdb_bootstrap:v1" && (init?.method ?? "GET") === "GET") {
+      return Response.json({ blob: JSON.stringify({ status: "complete" }) });
+    }
+    if (url.pathname === "/query/aql") return Response.json({ result: [1], count: 1 });
+    if (url.pathname === "/index/stats") {
+      return Response.json(url.searchParams.get("table") === "issues" ? [
+        { table: "issues", column: "number", type: "regular" },
+        { table: "issues", column: "state", type: "regular" },
+        { table: "issues", column: "title", type: "fulltext" }
+      ] : [
+        { table: "prs", column: "number", type: "regular" },
+        { table: "prs", column: "state", type: "regular" },
+        { table: "prs", column: "merged", type: "regular" },
+        { table: "prs", column: "base", type: "regular" },
+        { table: "prs", column: "title", type: "fulltext" }
+      ]);
+    }
+    if (url.pathname === "/entities/batch") {
+      return Response.json({ success: true, total: 1, succeeded: 1, failed: 0 });
+    }
+    return Response.json({ success: true, key: body?.key });
+  }) as typeof fetch;
+  const client = new DevDbClient("http://127.0.0.1:28092", undefined, 2_000, fetchImpl);
+
+  await client.ensureDevdbTraceabilityIndexes();
+  assert.equal(requests.filter(request => request.path === "/index/create").length, 8);
+  await client.verifyDevdbTraceabilityIndexes();
+  await client.writeBootstrapEntities("prs", [{
+    number: 12, fixes: ["issue:4"], files: []
+  }]);
+  const batch = requests.find(request => request.path === "/entities/batch");
+  const operation = (batch?.body as { operations: Array<{ key: string; blob: string }> }).operations[0];
+  assert.equal(operation.key, "prs:12");
+  assert.deepEqual(JSON.parse(operation.blob).fixes, "[\"issue:4\"]");
+  await client.writeBootstrapManifest({ status: "complete" });
+  assert.equal(
+  requests.find(request => request.path === "/entities/devdb_bootstrap:v1")?.method,
+  "PUT"
+  );
+  assert.deepEqual(await client.readBootstrapManifest(), { status: "complete" });
+  assert.equal(await client.countBootstrapEntities("issues"), 1);
+});
+
 test("exact entity reads reject responses above the MCP entity byte limit", async () => {
   const { baseUrl, requests } = await startServer((_request, response) => {
     sendJson(response, 200, {

@@ -3,7 +3,7 @@
   "displayName": "ThemisDB DevDB Traceability (Preview)",
   "description": "Explore local ThemisDB issue and pull request snapshots with read-only Copilot MCP tools.",
   "icon": "icon.png",
-  "version": "0.1.19",
+  "version": "0.1.20",
   "publisher": "makr-code",
   "license": "LicenseRef-ThemisDB-Government-Clause",
   "repository": {
@@ -49,7 +49,7 @@
       {
         "id": "themisdbDevdb.getStarted",
         "title": "Get started with a local ThemisDB DevDB",
-        "description": "Connect an existing backend or explicitly install a separate backend and optional GGUF.",
+        "description": "Connect or install a backend, initialize GitHub metadata and optionally install a GGUF.",
         "steps": [
           {
             "id": "openSetup",
@@ -66,7 +66,7 @@
           {
             "id": "reviewMcp",
             "title": "Review Copilot access separately",
-            "description": "Setup does not enable MCP or import history. Health is not traceability compatibility or Copilot Chat E2E.\n[Review security and capabilities](command:themisdbDevdb.openSecurityDashboard)",
+            "description": "Setup initializes a bounded issue/PR metadata snapshot. Review readiness and security separately; MCP is not enabled automatically.\n[Review security and capabilities](command:themisdbDevdb.openSecurityDashboard)",
             "media": {
               "image": "icon.png",
               "altText": "ThemisDB developer database capabilities"
@@ -120,7 +120,7 @@
     "commands": [
       {
         "command": "themisdbDevdb.setup",
-        "title": "Set Up Local Backend and Model",
+        "title": "Set Up Local Backend, GitHub History and Model",
         "category": "ThemisDB DevDB Preview"
       },
       {

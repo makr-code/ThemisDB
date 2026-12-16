@@ -64,7 +64,7 @@ function dashboardHtml(nonce: string): string {
 <main>
   <h1>DevDB Security and Capabilities</h1>
   <p>This panel is read-only and does not connect automatically. Actions run only when selected and use the extension's existing prompts and consent dialogs.</p>
-  <p>Enabling MCP makes read-only tools available to Copilot. The DevDB MCP is unauthenticated; CodeQL uses a selected local snapshot. Review the existing confirmation before enabling either.</p>
+  <p>Guided setup can initialize one GitHub repository's privacy-minimized issue/PR metadata and must reach READY before DevDB MCP is available. Enabling MCP makes read-only tools available to Copilot. The DevDB MCP is unauthenticated; CodeQL uses a selected local snapshot. Review the existing confirmation before enabling either.</p>
   <p>Disabling MCP withdraws its definition, but does not guarantee process termination or revoke access or credentials. Check and stop running or forwarded servers in the host's MCP controls.</p>
   <p>Health and PR trace may contact the configured DevDB and can prompt before sending a stored token. Results appear in the existing output channel. Health is not a readiness assessment; PR snapshots may be incomplete or stale.</p>
   <p>This panel does not grant write, graph, or vector access.</p>
@@ -73,7 +73,7 @@ function dashboardHtml(nonce: string): string {
   a new Copilot session to stop previously loaded hooks.</p>
   <h2>Actions</h2>
   <button type="button" data-action="showSetupState">Show sanitized setup state manifest</button>
-  <button type="button" data-action="setup">Set up local backend and optional model</button>
+  <button type="button" data-action="setup">Set up local backend, GitHub metadata and optional model</button>
   <button type="button" data-action="enableAgentPlugin">Make optional Copilot plugin available</button>
   <button type="button" data-action="disableAgentPlugin">Withdraw optional Copilot plugin</button>
   <button type="button" data-action="enableDevdbMcp">Enable DevDB read-only MCP</button>

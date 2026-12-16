@@ -240,6 +240,7 @@ export function backendEnvironment(): NodeJS.ProcessEnv {
     if (process.env[key]) env[key] = process.env[key];
   }
   env.THEMIS_DISABLE_AUTO_DOWNLOAD = "1";
+  env.THEMIS_ENTITY_TRUSTED_SINGLE_TENANT = "1";
   env.THEMIS_WAL_GRPC_HOST = "127.0.0.1";
   env.THEMIS_WAL_GRPC_ALLOW_INSECURE = "false";
   return env;

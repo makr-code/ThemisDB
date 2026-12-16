@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-27"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-16"
 Status: "preview"
 AI_Used: true
 AI_Models: "unknown"
@@ -18,10 +18,10 @@ Explore stored issue and pull request relationships from a local ThemisDB
 developer database in VS Code. Use the read-only commands directly, or
 explicitly enable the MCP tools for a compatible Copilot session.
 
-**Preview requirements:** VS Code 1.148 or later and a running, compatible
-ThemisDB instance with imported DevDB snapshots for traceability. Use an existing
-backend or explicitly run **Set Up Local Backend and Model** to install a separate
-portable backend. Setup does not import GitHub history. The default
+**Preview requirements:** VS Code 1.148 or later. Guided setup can install and
+start a separate portable ThemisDB backend, initialize its traceability schema,
+and import the full privacy-minimized issue/PR metadata history for one approved
+GitHub repository. The default
 `127.0.0.1:28091` points to a local pilot, not a server bundled with the extension.
 
 Trace results cover stored snapshots and explicit parsed references only.
@@ -88,7 +88,7 @@ their documented scopes.
   This limitation applies to the two standalone model commands above; the
   guided native setup separately configures its pinned optional model.
 
-## Guided local setup (preview 0.1.18)
+## Guided local setup (preview 0.1.20)
 
 **Known release blocker (verified 2026-11-30):** the published Windows
 `v2.4.0-alpha` package includes Windows OS DLLs. A real network-disabled
@@ -124,23 +124,65 @@ Palette. It is also available from **Open Security and Capabilities**.
    eight-token inference request, with a 120-second request timeout.
    A failed start/check stops that window's process and retains installed
    files/data for diagnosis. MCP compatibility must also succeed before the
-   setup is recorded as healthy or the new URL can be applied. MCP is not
-   enabled and no issue/PR/chat corpus is imported.
+   setup is recorded as healthy.
+5. Enter one `OWNER/REPO`, optionally provide a GitHub metadata-read token for
+   the full import, and approve the exact privacy scope. The token is held only
+   in extension memory for the active import; it is never persisted, logged or
+   forwarded to ThemisDB. Setup creates the issue/PR title and lookup indexes,
+   imports issue and PR metadata page by page, persists a backend checkpoint
+   after each confirmed batch and verifies final collection counts before the
+   state advances to `READY`. The URL is then saved in user settings. MCP still
+   requires a separate explicit enablement.
 
 The setup state is persisted in explicit, independently recorded phases:
-`NOT_INSTALLED`, `REVIEWED`, `INSTALLED`, `HEALTHY`, and `MCP_ENABLED`.
+`NOT_INSTALLED`, `REVIEWED`, `INSTALLED`, `HEALTHY`, `READY`, and `MCP_ENABLED`.
 A setup cannot skip a phase. The manifest records the reviewed origin and
 available package, release, source, package digest, executable/configuration
-digests, plus the exact healthy server and DevDB MCP compatibility evidence.
-MCP enablement is accepted only for the recorded healthy origin while the live
-compatibility manifest still matches. Disabling or changing the origin returns
-the manifest to `HEALTHY` only when the persisted origin still matches;
-otherwise it fails closed to `NOT_INSTALLED`.
+digests, exact healthy server and DevDB MCP compatibility evidence, plus the
+completed repository, schema version and issue/PR counts. MCP enablement is accepted only for the recorded ready origin while the live
+compatibility and bootstrap manifests and their stored counts still match.
+Disabling MCP returns the state to `READY`; changing the origin invalidates
+the state and fails closed to `NOT_INSTALLED`.
 
 Use **Show Sanitized Setup State** or the matching button in **Open Security
 and Capabilities** to write the allowlisted state manifest to the extension
 output channel. The manifest intentionally omits bearer tokens, secret storage,
-and credentials.
+GitHub tokens and credentials.
+
+## Out-of-box GitHub bootstrap
+
+The guided bootstrap is self-contained in the VSIX and does not require Python,
+`gh`, a workspace clone or inherited GitHub credentials. It uses only
+`https://api.github.com/repos/...` and the loopback DevDB origin. A token is
+recommended for large repositories because unauthenticated GitHub access has
+low hourly request limits.
+
+For each approved repository, DevDB stores:
+
+- issues: number, title, state, labels, GitHub URL and creation/update timestamps;
+- pull requests: the same core metadata, base branch, merge status/commit,
+  and same-repository closing references parsed from the in-memory body;
+- a `devdb_bootstrap:v1` manifest with repository, schema/checkpoint state,
+  progress phase, and final issue/PR counts.
+
+The bootstrap does **not** store issue/PR bodies, comments, authors, changed
+file paths, commit messages, chat transcripts, patches or embeddings. Existing
+PR file/commit hydration remains a separately documented pilot capability.
+`READY` means the current bounded metadata tools have a complete persisted
+metadata snapshot for the selected repository; it does not claim GitHub
+freshness, complete code/change history or semantic-search quality.
+
+Writes use atomic entity batches and an idempotent upsert key. After each
+successful page, the backend manifest advances its next-page checkpoint.
+Cancellation, GitHub rate limiting, network failure and DevDB write failure
+leave confirmed pages and the checkpoint in place. Restart **Set Up Local
+Backend and Model**, select the same instance and same repository, and provide
+a token again if needed. A completed manifest can be checked and reused without
+re-fetching. A different repository is rejected instead of mixing data; use a
+separate DevDB instance.
+
+See the [operator bootstrap runbook](BOOTSTRAP_RUNBOOK.md) for prerequisites,
+readiness diagnostics, retry, rollback, backup/restore and uninstall.
 
 ### Installation, model and lifecycle boundaries
 
@@ -190,7 +232,9 @@ and credentials.
   GPU/VRAM auto-selection or useful embedding recommendation.
 - The config binds HTTP to `127.0.0.1`; the child environment excludes
   workspace credentials and `THEMIS_*` overrides, sets the gRPC host to
-  loopback, and does not permit insecure gRPC. No degraded-build or insecure
+  loopback, and does not permit insecure gRPC. The managed process receives
+  exactly the local single-tenant entity-write mode needed by guided bootstrap;
+  no parent `THEMIS_*` value is forwarded. No degraded-build or insecure
   HSM override is added. A release missing required runtime features may
   refuse startup; setup reports this instead of weakening those checks.
   Native code runs as the user, **not in a sandbox**. Loopback HTTP is
@@ -726,7 +770,9 @@ end-to-end behavior.
 On 2026-12-15, the host scenario was updated for the persisted setup-state gate
 and was rerun with isolated user data and an isolated extension/workspace.
 The host recorded real provider registration, setup health, the compatibility
-manifest, `MCP_ENABLED`, and the enable-MCP command. When VS Code entered the
+manifest, `MCP_ENABLED`, and the enable-MCP command. The 2026-12-16 source
+adds a `READY` gate backed by live bootstrap-manifest and count checks; this
+new host path has not been exercised in that 2026-12-15 run. When VS Code entered the
 real MCP discovery/start boundary, the test window terminated its extension
 host before tool discovery; isolated reruns with trust disabled in either the
 launch arguments or user settings did not execute the remaining test body.
