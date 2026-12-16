@@ -80,7 +80,11 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   The VSIX now also exposes an explicitly approved incremental GitHub metadata
   sync with durable updated-at watermark/page checkpoints, idempotent issue/PR
   upserts and in-memory-only token handling. It is not a background watcher;
-  repository contents, chats and embeddings remain separate follow-up ingest.
+  chats and embeddings remain separate follow-up ingest.
+  An explicit trusted-workspace repository snapshot now writes bounded UTF-8
+  source text with stable path/content hashes, secret/binary exclusions,
+  deletion tombstones and resumable batch checkpoints; `repo_files` is not
+  exposed by the published read-only MCP.
   The independent DevDB workflow now builds, tests, packages and publishes the
   exact SHA-256 VSIX as an automatic `develop` Marketplace stable release through
   OIDC; a build/test/package failure blocks publication without depending on

@@ -7,7 +7,7 @@
     "color": "#071C2C",
     "theme": "dark"
   },
-  "version": "0.1.21",
+  "version": "0.1.22",
   "publisher": "makr-code",
   "license": "LicenseRef-ThemisDB-Government-Clause",
   "repository": {
@@ -36,6 +36,7 @@
   "activationEvents": [
     "onCommand:themisdbDevdb.setup",
     "onCommand:themisdbDevdb.syncGithub",
+    "onCommand:themisdbDevdb.syncRepository",
     "onCommand:themisdbDevdb.stopBackend",
     "onCommand:themisdbDevdb.pullOllamaModel",
     "onCommand:themisdbDevdb.downloadModel",
@@ -138,6 +139,11 @@
       {
         "command": "themisdbDevdb.syncGithub",
         "title": "Sync GitHub Issue and PR Metadata",
+        "category": "ThemisDB DevDB"
+      },
+      {
+        "command": "themisdbDevdb.syncRepository",
+        "title": "Snapshot Selected Repository Files",
         "category": "ThemisDB DevDB"
       },
       {

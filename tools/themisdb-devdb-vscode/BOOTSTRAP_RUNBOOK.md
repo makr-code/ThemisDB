@@ -126,6 +126,21 @@ response, repository file contents, chat data or vectors. If a record was
 deleted or moved on GitHub, handle that separately after inspecting the
 source; this sync never guesses a deletion from an absent page.
 
+## Repository snapshot
+
+Run **Snapshot Selected Repository Files** only in a trusted VS Code window.
+Select the repository root explicitly and review the count/limit/secret
+confirmation. The local command writes `repo_files:<path-hash>` documents and a
+`devdb_repo_sync:v1` manifest; interrupted runs resume only when the root and
+complete scan hash still match.
+
+Treat the local DevDB as sensitive after this step because source text is now
+stored. Do not expose or forward the backend. The public VSIX MCP provider does
+not allowlist `repo_files`, and the command does not enable a new MCP tool,
+webhook, watch process or remote upload. If a file may contain a credential,
+remove it before rerun; binary, dependency/build and common secret-bearing
+files are skipped and reported only as counts.
+
 For a locally managed, loopback-only instance, the backend manifest can be
 inspected without mutating it:
 

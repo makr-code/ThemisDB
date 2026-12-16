@@ -29,6 +29,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `updated_at` watermark. The internal write path checkpoints issue/PR pages
   and resumes idempotently; Copilot remains exposed through read-only MCP.
 
+### Added - Bounded repository snapshot ingest
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The VSIX can now snapshot one explicitly selected trusted workspace into
+  local `repo_files` documents with path/content hashes, deletion tombstones,
+  secret/binary/build exclusions and resumable batch checkpoints. The public
+  read-only MCP allowlist remains unchanged.
+
 ### Documentation - Core-to-client readiness reconciliation
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

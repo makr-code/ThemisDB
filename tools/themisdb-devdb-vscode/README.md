@@ -122,7 +122,7 @@ their documented scopes.
   This limitation applies to the two standalone model commands above; the
   guided native setup separately configures its pinned optional model.
 
-## Guided local setup (release 0.1.21)
+## Guided local setup (release 0.1.22)
 
 **Known release blocker (verified 2026-11-30):** the published Windows
 `v2.4.0-alpha` package includes Windows OS DLLs. A real network-disabled
@@ -240,6 +240,28 @@ time. The flow is metadata-only and does not add repository file contents,
 chat transcripts, authors, bodies, comments, embeddings or graph edges.
 It is manually invoked; the extension does not silently contact GitHub in the
 background.
+
+## Explicit repository snapshot ingest
+
+Run **Snapshot Selected Repository Files** after the backend is `READY`.
+Choose one trusted local folder and confirm the exact write. The VSIX scans the
+selected root without following symlinks and writes privacy-bounded
+`repo_files:<path-hash>` snapshots into the local DevDB. It stores relative
+paths, SHA-256 content hashes, UTF-8 text and byte sizes. Stable keys make
+reruns idempotent; changed files are replaced and removed files become
+tombstones without retaining the prior content.
+
+The scanner excludes VCS/dependency/build/cache directories and common
+credential/private-key files, skips binary and known high-confidence secret
+material, and enforces 10,000 files, 256 KiB per file and 50 MiB total.
+`devdb_repo_sync:v1` records the source-root fingerprint, exact scan identity,
+completed batch checkpoint and per-path hashes. A resumed scan is accepted only
+when the same root and scan identity are still present; a different root is
+rejected.
+
+Repository contents stay in the local DevDB and are **not** exposed by the
+published read-only Copilot MCP allowlist. This is a snapshot ingest workflow,
+not live file watching and not proof of Git provenance or GitHub freshness.
 
 See the [operator bootstrap runbook](BOOTSTRAP_RUNBOOK.md) for prerequisites,
 readiness diagnostics, retry, rollback, backup/restore and uninstall.

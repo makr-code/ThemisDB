@@ -16,6 +16,7 @@ import { downloadModel, MAX_MODEL_BYTES, resolveDirectory, validateFilename, val
 import { pullOllamaModel, validateOllamaModel, validateOllamaPort } from "./ollamaPull";
 import { registerSetup } from "./setupWizard";
 import { syncDevDb, type SyncTarget } from "./devdbSync";
+import { syncRepositorySnapshot, type RepositorySyncTarget } from "./devdbRepositorySync";
 import {
   evidenceFromCompatibility, invalidateSetupState, persistSetupState,
   readSetupState, sanitizeSetupState, setupBootstrapEvidenceMatches, setupHealthyEvidenceMatches,
@@ -90,6 +91,72 @@ export function activate(context: vscode.ExtensionContext): void {
         output.show(true);
         void vscode.window.showErrorMessage(
           `ThemisDB GitHub sync failed: ${errorMessage(error)}`
+        );
+      }
+    }
+  ));
+  context.subscriptions.push(vscode.commands.registerCommand(
+    "themisdbDevdb.syncRepository",
+    async () => {
+      try {
+        if (!vscode.workspace.isTrusted) {
+          throw new DevDbError("Repository ingestion requires a trusted VS Code window.");
+        }
+        const origin = mcpOrigin(configuredOrigin());
+        const state = readSetupState(context.globalState);
+        if ((state.phase !== "READY" && state.phase !== "MCP_ENABLED") ||
+            state.evidence.origin !== origin) {
+          throw new DevDbError(
+            "Repository sync requires completed DevDB setup for the configured origin."
+          );
+        }
+        const selected = await vscode.window.showOpenDialog({
+          title: "Select repository root to snapshot into local DevDB",
+          canSelectFiles: false,
+          canSelectFolders: true,
+          canSelectMany: false
+        });
+        if (!selected?.length || selected[0].scheme !== "file") return;
+        const root = await resolveDirectory(localSelectedPath(selected[0]));
+        const confirmation = await vscode.window.showWarningMessage(
+          `Snapshot trusted text files from ${root}?`,
+          {
+            modal: true,
+            detail: "Scans regular UTF-8 text files only; skips symlinks, dependencies/build/cache directories, credential-like filenames and known private-key/token patterns. Per-file, file-count and total-byte limits apply. Content is written to this loopback DevDB as repo_files snapshots but is not exposed by the published read-only MCP. Deleted files become tombstones. No file leaves the host."
+          },
+          "Snapshot repository"
+        );
+        if (confirmation !== "Snapshot repository") return;
+        const client = new DevDbClient(origin, undefined, 30_000);
+        const result = await vscode.window.withProgress({
+          location: vscode.ProgressLocation.Notification,
+          title: "Snapshotting repository into DevDB",
+          cancellable: true
+        }, async (progress, cancellation) => {
+          const controller = new AbortController();
+          const listener = cancellation.onCancellationRequested(() => controller.abort());
+          if (cancellation.isCancellationRequested) controller.abort();
+          try {
+            return await syncRepositorySnapshot({
+              target: client as RepositorySyncTarget,
+              root,
+              signal: controller.signal,
+              onProgress: message => progress.report({ message })
+            });
+          } finally {
+            listener.dispose();
+          }
+        });
+        void vscode.window.showInformationMessage(
+          `Repository snapshot complete: ${result.files_added} added, ` +
+          `${result.files_updated} updated, ${result.files_deleted} deleted, ` +
+          `${result.files_skipped} skipped.`
+        );
+      } catch (error) {
+        output.appendLine(`Repository sync: ${errorMessage(error)}`);
+        output.show(true);
+        void vscode.window.showErrorMessage(
+          `ThemisDB repository sync failed: ${errorMessage(error)}`
         );
       }
     }

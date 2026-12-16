@@ -9,6 +9,7 @@ function commandForMessage(message: unknown): string | undefined {
   switch ((message as { action: unknown }).action) {
     case "setup": return "themisdbDevdb.setup";
     case "syncGithub": return "themisdbDevdb.syncGithub";
+    case "syncRepository": return "themisdbDevdb.syncRepository";
     case "enableAgentPlugin": return "themisdbDevdb.enableAgentPlugin";
     case "disableAgentPlugin": return "themisdbDevdb.disableAgentPlugin";
     case "enableDevdbMcp": return "themisdbDevdb.enableMcp";
@@ -68,7 +69,7 @@ function dashboardHtml(nonce: string): string {
   <p>Guided setup can initialize one GitHub repository's privacy-minimized issue/PR metadata and must reach READY before DevDB MCP is available. Enabling MCP makes read-only tools available to Copilot. The DevDB MCP is unauthenticated; CodeQL uses a selected local snapshot. Review the existing confirmation before enabling either.</p>
   <p>Disabling MCP withdraws its definition, but does not guarantee process termination or revoke access or credentials. Check and stop running or forwarded servers in the host's MCP controls.</p>
   <p>Health and PR trace may contact the configured DevDB and can prompt before sending a stored token. Results appear in the existing output channel. Health is not a readiness assessment; PR snapshots may be incomplete or stale.</p>
-  <p>This panel does not grant write, graph, or vector access.</p>
+  <p>This panel does not grant Copilot write, graph, or vector access. The explicit GitHub and repository snapshot actions are local setup-owned write workflows with their own confirmation.</p>
   <p>The optional agent plugin contains a canvas and a narrowly scoped hook;
   VS Code may enable it in Copilot immediately after confirmation. Withdrawing it requires
   a new Copilot session to stop previously loaded hooks.</p>
@@ -76,6 +77,7 @@ function dashboardHtml(nonce: string): string {
   <button type="button" data-action="showSetupState">Show sanitized setup state manifest</button>
   <button type="button" data-action="setup">Set up local backend, GitHub metadata and optional model</button>
   <button type="button" data-action="syncGithub">Sync GitHub issue and PR metadata</button>
+  <button type="button" data-action="syncRepository">Snapshot selected repository files</button>
   <button type="button" data-action="enableAgentPlugin">Make optional Copilot plugin available</button>
   <button type="button" data-action="disableAgentPlugin">Withdraw optional Copilot plugin</button>
   <button type="button" data-action="enableDevdbMcp">Enable DevDB read-only MCP</button>
