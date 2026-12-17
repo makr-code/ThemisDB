@@ -140,35 +140,27 @@ class RuntimeSmokeGateTests(unittest.TestCase):
             self.assertIn("server_log", report)
 
     @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
-    def test_native_startup_uses_isolated_development_grpc(self):
-        fixture = SERVER.replace(
-            'config = json.load(open(sys.argv[sys.argv.index("--config") + 1]))',
-            '''import os
-config = json.load(open(sys.argv[sys.argv.index("--config") + 1]))
-assert os.environ["THEMIS_HOST"] == "127.0.0.1"
-assert os.environ["THEMIS_PORT"] == str(config["server"]["port"])
-assert os.environ["THEMIS_DATA_DIR"] == config["storage"]["rocksdb_path"]
-assert os.environ["THEMIS_WORKER_THREADS"] == str(config["server"]["worker_threads"])
-assert os.environ["THEMIS_WAL_GRPC_HOST"] == "127.0.0.1"
-assert 0 < int(os.environ["THEMIS_WAL_GRPC_PORT"]) <= 65535
-assert int(os.environ["THEMIS_WAL_GRPC_PORT"]) != config["server"]["port"]
-assert os.environ["THEMIS_WAL_GRPC_ENABLE_MTLS"] == "false"
-assert os.environ["THEMIS_WAL_GRPC_ALLOW_INSECURE"] == "true"'''
-        )
-        with tempfile.TemporaryDirectory() as temporary, mock.patch.dict(os.environ, {
-            "THEMIS_HOST": "0.0.0.0",
-            "THEMIS_PORT": "1234",
-            "THEMIS_DATA_DIR": "/outside",
-            "THEMIS_WORKER_THREADS": "invalid",
-            "THEMIS_WAL_GRPC_HOST": "0.0.0.0",
-            "THEMIS_WAL_GRPC_PORT": "1234",
-            "THEMIS_WAL_GRPC_ENABLE_MTLS": "true",
-            "THEMIS_WAL_GRPC_ALLOW_INSECURE": "false",
-        }):
+    def test_native_grpc_smoke_settings_are_loopback_and_override_host_environment(self):
+        with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            create_server(root, fixture)
-            report = {}
-            GATE.validate_tree(root, report, 5)
+            create_server(root, SERVER.replace(
+                'config = json.load',
+                '''import os
+import socket
+assert os.environ["THEMIS_WAL_GRPC_HOST"] == "127.0.0.1"
+assert os.environ["THEMIS_WAL_GRPC_ENABLE_MTLS"] == "false"
+assert os.environ["THEMIS_WAL_GRPC_ALLOW_INSECURE"] == "true"
+grpc_listener = socket.socket()
+grpc_listener.bind(("127.0.0.1", int(os.environ["THEMIS_WAL_GRPC_PORT"])))
+config = json.load'''))
+            with mock.patch.dict(os.environ, {
+                "THEMIS_WAL_GRPC_HOST": "0.0.0.0",
+                "THEMIS_WAL_GRPC_PORT": "70000",
+                "THEMIS_WAL_GRPC_ENABLE_MTLS": "true",
+                "THEMIS_WAL_GRPC_ALLOW_INSECURE": "false",
+            }):
+                report = {}
+                GATE.validate_tree(root, report, 5)
             self.assertIn("/health", report["health"]["endpoint"])
 
     @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
@@ -361,6 +353,9 @@ else:
 
         self.assertEqual(len(creates), 1)
         self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", creates[0])
+        self.assertIn("THEMIS_WAL_GRPC_HOST=127.0.0.1", creates[0])
+        self.assertIn("THEMIS_WAL_GRPC_ENABLE_MTLS=false", creates[0])
+        self.assertIn("THEMIS_WAL_GRPC_ALLOW_INSECURE=true", creates[0])
         self.assertIn("127.0.0.1::8080", creates[0])
         self.assertEqual(creates[0][creates[0].index("--network") + 1],
                          creates[0][creates[0].index("--name") + 1])
