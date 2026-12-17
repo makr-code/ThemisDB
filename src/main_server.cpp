@@ -1641,6 +1641,7 @@ int main(int argc, char* argv[]) {
         db_config.block_cache_size_mb = 512;
         db_config.enable_wal = true;
         db_config.enable_blobdb = false;
+        auto graph_storage_mode = GraphIndexManager::StorageMode::Legacy;
 
         // Apply JSON config if present (rocksdb_path/host/port/worker_threads are
         // resolved above with CLI > env > config precedence).
@@ -1648,6 +1649,20 @@ int main(int argc, char* argv[]) {
             // storage
             if (cfg->contains("storage")) {
                 const auto& s = (*cfg)["storage"];
+                if (s.contains("graph_storage_mode")) {
+                    const auto mode = s["graph_storage_mode"].get<std::string>();
+                    if (mode == "legacy") {
+                        graph_storage_mode =
+                            GraphIndexManager::StorageMode::Legacy;
+                    } else if (mode == "fresh-v2") {
+                        graph_storage_mode =
+                            GraphIndexManager::StorageMode::FreshV2;
+                    } else {
+                        THEMIS_ERROR(
+                            "storage.graph_storage_mode must be 'legacy' or 'fresh-v2'");
+                        return 1;
+                    }
+                }
                 if (s.contains("memtable_size_mb")) {
                   db_config.memtable_size_mb = s["memtable_size_mb"].get<size_t>();
                 }
@@ -1702,6 +1717,18 @@ int main(int argc, char* argv[]) {
                 db_config.force_sync_on_write = false;
             } else {
                 THEMIS_ERROR("THEMIS_ROCKSDB_SYNC must be 1/0, true/false, yes/no, or on/off");
+                return 1;
+            }
+        }
+        if (const auto graph_mode_env =
+                themis::server::processEnvLookup("THEMIS_GRAPH_STORAGE_MODE")) {
+            if (*graph_mode_env == "legacy") {
+                graph_storage_mode = GraphIndexManager::StorageMode::Legacy;
+            } else if (*graph_mode_env == "fresh-v2") {
+                graph_storage_mode = GraphIndexManager::StorageMode::FreshV2;
+            } else {
+                THEMIS_ERROR(
+                    "THEMIS_GRAPH_STORAGE_MODE must be 'legacy' or 'fresh-v2'");
                 return 1;
             }
         }
@@ -1892,7 +1919,15 @@ int main(int argc, char* argv[]) {
         // Create index managers
         THEMIS_INFO("Initializing index managers...");
         auto secondary_index = std::make_shared<SecondaryIndexManager>(*db);
-        auto graph_index = std::make_shared<GraphIndexManager>(*db);
+        std::shared_ptr<GraphIndexManager> graph_index;
+        try {
+            graph_index = std::make_shared<GraphIndexManager>(
+                *db, graph_storage_mode);
+        } catch (const std::exception& exception) {
+            THEMIS_CRITICAL("GraphIndexManager startup refused: {}",
+                            exception.what());
+            return 1;
+        }
         auto vector_index = std::make_shared<VectorIndexManager>(*db);
         std::vector<std::shared_ptr<VectorIndexManager>>
             scoped_vector_indexes;

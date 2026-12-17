@@ -679,6 +679,14 @@ public:
     [[nodiscard]] std::unique_ptr<TransactionWrapper> beginDurableTransaction(
         TransactionIsolationLevel isolation = TransactionIsolationLevel::ReadCommitted);
 
+    /**
+     * @brief Report whether this open wrapper is exclusively owned by FreshV2 graph storage.
+     * @return True after a successful FreshV2 activation in this process.
+     * @note This process-local fence complements the persisted ownership marker;
+     *       it invalidates graph managers constructed before FreshV2 activation.
+     */
+    [[nodiscard]] bool graphStorageOwnedByFreshV2() const noexcept;
+
     // ===== Iteration / Scanning =====
 
 private:
@@ -1143,6 +1151,15 @@ private:
     // prevents another process from opening the same path; this mutex orders
     // in-process graph preflight through commit.
     mutable std::mutex graph_write_mutex_;
+    enum class GraphStorageOwnership : std::uint8_t {
+        Unclaimed,
+        FreshV2
+    };
+    // Process-local ownership fence complements the persisted marker. It
+    // prevents already-constructed legacy graph managers from continuing after
+    // a fresh-v2 activation even if the marker is later tampered with.
+    std::atomic<GraphStorageOwnership> graph_storage_ownership_{
+        GraphStorageOwnership::Unclaimed};
     mutable std::mutex scoped_vector_write_mutex_;
     std::unordered_map<std::string, std::string> active_scoped_vector_leases_;
     // NVMe optimizations manager (null when enable_nvme_optimizations=false)

@@ -14,6 +14,12 @@
           "description": "Filesystem path for the RocksDB data directory",
           "minLength": 1
         },
+        "graph_storage_mode": {
+          "type": "string",
+          "description": "Graph key storage contract. Fresh-v2 accepts only an empty database or a matching v2-marked database and never migrates legacy graph keys.",
+          "enum": ["legacy", "fresh-v2"],
+          "default": "legacy"
+        },
         "memtable_size_mb": {
           "type": "integer",
           "description": "RocksDB write-buffer / memtable size in megabytes",

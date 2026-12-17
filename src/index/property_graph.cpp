@@ -35,9 +35,29 @@ namespace {
     return component.find(':') != std::string_view::npos;
 }
 
+[[nodiscard]] std::string freshV2OwnershipError(RocksDBWrapper& db) {
+    if (db.graphStorageOwnedByFreshV2()) {
+        return "PropertyGraphManager is disabled for the active fresh-v2 graph owner";
+    }
+    const auto graphMode = db.getWithStatus("themis:graph-storage-mode");
+    if (!graphMode) {
+        return "PropertyGraphManager cannot inspect the graph storage marker: " +
+            graphMode.error().message();
+    }
+    if (graphMode.value()) {
+        return "PropertyGraphManager refuses an explicitly owned graph database";
+    }
+    return {};
+}
+
 } // namespace
 
-PropertyGraphManager::PropertyGraphManager(RocksDBWrapper& db) : db_(db) {}
+PropertyGraphManager::PropertyGraphManager(RocksDBWrapper& db) : db_(db) {
+    const auto ownershipError = freshV2OwnershipError(db_);
+    if (!ownershipError.empty()) {
+        throw std::runtime_error(ownershipError);
+    }
+}
 
 // ===== Helper Methods =====
 
@@ -105,6 +125,10 @@ PropertyGraphManager::Status PropertyGraphManager::addNode(const BaseEntity& nod
         return Status::Error("addNode: Database not open");
     }
     auto graph_fence = db_.acquireGraphWriteGuard();
+    if (const auto ownershipError = freshV2OwnershipError(db_);
+        !ownershipError.empty()) {
+        return Status::Error(ownershipError);
+    }
     auto batch = db_.createGraphWriteBatch(graph_fence);
     if (!batch) return Status::Error("addNode: Could not create fenced write batch");
 
@@ -149,6 +173,10 @@ PropertyGraphManager::Status PropertyGraphManager::deleteNode(std::string_view p
     }
 
     auto graph_fence = db_.acquireGraphWriteGuard();
+    if (const auto ownershipError = freshV2OwnershipError(db_);
+        !ownershipError.empty()) {
+        return Status::Error(ownershipError);
+    }
     auto batch = db_.createGraphWriteBatch(graph_fence);
     if (!batch) return Status::Error("deleteNode: Could not create fenced write batch");
 
@@ -291,6 +319,10 @@ PropertyGraphManager::Status PropertyGraphManager::addNodeLabel(std::string_view
         return Status::Error("addNodeLabel: Database not open");
     }
     auto graph_fence = db_.acquireGraphWriteGuard();
+    if (const auto ownershipError = freshV2OwnershipError(db_);
+        !ownershipError.empty()) {
+        return Status::Error(ownershipError);
+    }
     auto batch = db_.createGraphWriteBatch(graph_fence);
     if (!batch) return Status::Error("addNodeLabel: Could not create fenced write batch");
 
@@ -340,6 +372,10 @@ PropertyGraphManager::Status PropertyGraphManager::removeNodeLabel(std::string_v
         return Status::Error("removeNodeLabel: Database not open");
     }
     auto graph_fence = db_.acquireGraphWriteGuard();
+    if (const auto ownershipError = freshV2OwnershipError(db_);
+        !ownershipError.empty()) {
+        return Status::Error(ownershipError);
+    }
     auto batch = db_.createGraphWriteBatch(graph_fence);
     if (!batch) return Status::Error("removeNodeLabel: Could not create fenced write batch");
 
@@ -452,6 +488,10 @@ PropertyGraphManager::Status PropertyGraphManager::addEdge(const BaseEntity& edg
         return Status::Error("addEdge: Database not open");
     }
     auto graph_fence = db_.acquireGraphWriteGuard();
+    if (const auto ownershipError = freshV2OwnershipError(db_);
+        !ownershipError.empty()) {
+        return Status::Error(ownershipError);
+    }
     auto batch = db_.createGraphWriteBatch(graph_fence);
     if (!batch) return Status::Error("addEdge: Could not create fenced write batch");
 
@@ -515,6 +555,10 @@ PropertyGraphManager::Status PropertyGraphManager::deleteEdge(std::string_view e
     }
 
     auto graph_fence = db_.acquireGraphWriteGuard();
+    if (const auto ownershipError = freshV2OwnershipError(db_);
+        !ownershipError.empty()) {
+        return Status::Error(ownershipError);
+    }
     auto batch = db_.createGraphWriteBatch(graph_fence);
     if (!batch) return Status::Error("deleteEdge: Could not create fenced write batch");
 
@@ -879,6 +923,10 @@ PropertyGraphManager::Status PropertyGraphManager::addNodesBatch(
     }
 
     auto graph_fence = db_.acquireGraphWriteGuard();
+    if (const auto ownershipError = freshV2OwnershipError(db_);
+        !ownershipError.empty()) {
+        return Status::Error(ownershipError);
+    }
     auto batch = db_.createGraphWriteBatch(graph_fence);
     if (!batch) return Status::Error("addNodesBatch: Could not create fenced write batch");
 
@@ -937,6 +985,10 @@ PropertyGraphManager::Status PropertyGraphManager::addEdgesBatch(
     }
 
     auto graph_fence = db_.acquireGraphWriteGuard();
+    if (const auto ownershipError = freshV2OwnershipError(db_);
+        !ownershipError.empty()) {
+        return Status::Error(ownershipError);
+    }
     auto batch = db_.createGraphWriteBatch(graph_fence);
     if (!batch) return Status::Error("addEdgesBatch: Could not create fenced write batch");
 

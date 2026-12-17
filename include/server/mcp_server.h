@@ -201,14 +201,25 @@ public:
      */
     void attachHttpServer(std::shared_ptr<HttpServer> http_server);
     /**
-     * @brief Attach a database and rebuild its dependent managers.
+     * @brief Attach a database using legacy graph storage.
      * @param[in] db Shared database; null or a closed database leaves managers unavailable.
+     */
+    void attachDatabase(std::shared_ptr<RocksDBWrapper> db);
+
+    /**
+     * @brief Attach a database and select graph storage for dependent managers.
+     * @param[in] db Shared database; null or a closed database leaves managers unavailable.
+     * @param[in] fresh_v2_graph_storage Select v2-only graph keys. The database
+     *        must be empty on first activation or already carry its v2 marker.
      * @throws std::logic_error if an approval is already claimed.
+     * @throws std::runtime_error if fresh-v2 selection cannot establish or
+     *         validate exclusive graph-key ownership.
      * @note Every attachment invalidates unclaimed approvals, including when
      *       reattaching the same database. Callers must serialize this operation
      *       with request dispatch, approval execution and lifecycle changes.
      */
-    void attachDatabase(std::shared_ptr<RocksDBWrapper> db);
+    void attachDatabase(std::shared_ptr<RocksDBWrapper> db,
+                        bool fresh_v2_graph_storage);
 
     /**
      * @brief Attaches the shared tenant-aware entity mutation service.

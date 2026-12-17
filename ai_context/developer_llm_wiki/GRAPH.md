@@ -52,8 +52,8 @@ Useful entry points:
   filtered. An edge missing both indices remains undetectable. This does not resolve existing key
   collisions or prove ownership or completeness. Meter denial returns an error without partial traversal;
   it does not enforce caller authorization.
-- GraphIndex's direct, batch and transaction edge writes reject colon-bearing
-  IDs/endpoints, and deletes reject ambiguous or missing endpoints without
+- GraphIndex's default legacy direct, batch and transaction edge writes reject
+  colon-bearing IDs/endpoints, and deletes reject ambiguous or missing endpoints without
   enqueuing their removal. This is a narrow interim guard, not protection from
   other writers, old binaries, pre-existing corruption or a graph E2E cutover.
   Adds also reject overwriting a committed same-ID document when its identity
@@ -70,6 +70,15 @@ Useful entry points:
   notification exception does not turn a committed write into an HTTP error.
   This wrapper-local path does not inspect caller-staged writes or
   fence concurrent/raw writers, other wrappers, old binaries or processes.
+- A separately selected `fresh-v2` GraphIndex mode is limited to an empty
+  Developer DB. First activation writes an ownership marker; marked restarts
+  reject legacy graph keys. Edge documents and outgoing/incoming adjacency use
+  the length-prefixed v2 index-family codec, separator-bearing IDs are safe,
+  and graph reads do not fall back to legacy keys. Query/HTTP/MCP edge-document
+  consumers use the manager-owned mode-aware reader. PropertyGraph is disabled
+  on a marked v2 database, and the wrapper's process-local owner fence
+  invalidates PropertyGraph objects constructed before activation. This is
+  not a migration or the general production cutover.
 - PropertyGraph direct and batch edge writes reject empty required IDs/endpoints
   and colon-bearing graph, edge, endpoint, or type components. Edge deletion
   checks stored identity/endpoints; node cascade rejects separator-bearing

@@ -51,6 +51,27 @@ stored edge identity and key components before enqueuing deletion, while
 fail-closed guards against creating or acting on ambiguous keys; they do not
 repair legacy records or fence concurrent, raw-storage or old-binary writers.
 
+## Explicit fresh Developer DB graph-key mode
+
+`GraphIndexManager` defaults to the existing legacy storage mode. Hosts may
+explicitly select `GraphIndexManager::StorageMode::FreshV2` with
+`storage.graph_storage_mode: "fresh-v2"` or
+`THEMIS_GRAPH_STORAGE_MODE=fresh-v2`. This mode is v2-only for GraphIndex edge
+documents and outgoing/incoming adjacency:
+
+- separator-bearing edge and endpoint identifiers are length-prefixed;
+- no legacy key is interpreted as a v2 key and no legacy fallback is used;
+- first activation accepts only an entirely empty RocksDB database and writes
+  the `themis:graph-storage-mode=fresh-v2` ownership marker;
+- restarts accept the marked database and reject detected legacy graph keys;
+- `PropertyGraphManager` is unavailable on a marked v2 database;
+- FreshV2 stores edge topology only, so legacy graph-node property documents
+  are never read and MCP reports node-property lookup as unsupported.
+
+This is not a migration, dual-read, compatibility or rollback facility. An
+unmarked non-empty database fails constructor/startup clearly and must be
+created as a separate fresh Developer DB.
+
 ## Purpose and reader
 
 This page is for developers calling public interfaces declared under

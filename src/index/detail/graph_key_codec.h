@@ -11,7 +11,9 @@
 
 namespace themis::index::detail {
 
-// Candidate v2 format only. It is not a storage migration or a live cutover.
+// Length-prefixed v2 graph storage codec. Production activation is explicit:
+// GraphIndexManager selects it only for a fresh-v2 database and never falls
+// back to delimiter-based legacy keys.
 enum class GraphKeyFamily : std::uint8_t { index = 1, property = 2 };
 enum class GraphKeyKind : std::uint8_t { node = 1, edge = 2, out = 3, in = 4, label = 5, type = 6 };
 

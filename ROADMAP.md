@@ -91,6 +91,11 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   summaries and evidence references. The VSIX writes only idempotent `chats:*`
   summary documents after attestation; raw transcripts, automatic/cloud session
   discovery, provider connectors and embeddings remain excluded.
+  A host-selected, fresh-Developer-DB-only GraphIndex storage mode now uses
+  length-prefixed `graph:v2:` edge and adjacency keys, persisted ownership
+  fencing, separator-safe IDs and fail-closed legacy rejection. This is not a
+  migration or general graph cutover; focused CMake/CTest evidence is required
+  before enabling it in the managed Developer DB.
   The independent DevDB workflow now builds, tests, packages and publishes the
   exact SHA-256 VSIX as a nightly 03:00 UTC Marketplace stable release through
   OIDC; ordinary pushes do not publish, and a build/test/package failure blocks publication without depending on

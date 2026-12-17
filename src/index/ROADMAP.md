@@ -466,6 +466,14 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
     adds; validate stored identity/endpoints before edge deletion and reject
     ambiguous node-cascade inputs. Existing data and concurrent writers remain
     outside this guard.
+  - [x] Add a narrowly scoped, explicitly selected fresh Developer DB v2 mode.
+    It activates only on an empty store, persists an ownership marker, uses the
+    length-prefixed index-family codec for all GraphIndex edge/out/in paths,
+    accepts separator-bearing identifiers, refuses legacy graph keys and
+    disables PropertyGraph on the marked database. There is no fallback,
+    compatibility read, migration or general production cutover; restart and
+    focused real-RocksDB validation remain the evidence boundary for this
+    mode.
 - [~] hardening backend parity and deterministic fallback across mixed GPU/runtime capabilities (Target: Q3 2026)
 - [~] benchmark stabilization for vector search, rebuild, spatial, and quantization hot paths (Target: Q3 2026)
 - [~] diagnostics consistency for lifecycle, rebuild, and distributed index incidents (Target: Q3 2026)

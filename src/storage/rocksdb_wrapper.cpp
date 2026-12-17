@@ -1922,6 +1922,11 @@ RocksDBWrapper::GraphWriteGuard RocksDBWrapper::acquireGraphWriteGuard() {
     return GraphWriteGuard(*this);
 }
 
+bool RocksDBWrapper::graphStorageOwnedByFreshV2() const noexcept {
+    return graph_storage_ownership_.load(std::memory_order_acquire) ==
+           GraphStorageOwnership::FreshV2;
+}
+
 std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> RocksDBWrapper::createGraphWriteBatch(
     const GraphWriteGuard& guard) {
     if (guard.db_ != this || !guard.lock_.owns_lock()) {
@@ -1931,7 +1936,8 @@ std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> RocksDBWrapper::createGraphWr
 }
 
 bool RocksDBWrapper::isGraphStorageKey(std::string_view key) noexcept {
-    return key.starts_with("node:") || key.starts_with("edge:") ||
+    return key == "themis:graph-storage-mode" ||
+           key.starts_with("node:") || key.starts_with("edge:") ||
            key.starts_with("label:") || key.starts_with("type:") ||
            key.starts_with("graph:");
 }

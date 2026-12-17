@@ -2941,7 +2941,11 @@ void HttpServer::start() {
             mcp_config.enable_sse = false;
             mcp_config.enable_websocket = false;
             mcp_server_ = std::make_shared<McpServer>(ioc_, mcp_config);
-            mcp_server_->attachDatabase(storage_);
+            mcp_server_->attachDatabase(
+                storage_,
+                graph_index_ &&
+                    graph_index_->storageMode() ==
+                        GraphIndexManager::StorageMode::FreshV2);
         }
         THEMIS_WARN("MCP tenant entity mutations remain disabled: entity side-effect and tenant isolation parity is not established");
     }

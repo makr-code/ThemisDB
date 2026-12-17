@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
+### Added - Fresh Developer DB graph-v2 storage mode
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- GraphIndexManager can now be explicitly selected for a fresh, initially empty
+  Developer DB using length-prefixed v2 edge, outgoing and incoming keys. A
+  persistent ownership marker rejects legacy managers and PropertyGraph access;
+  no dual-read, migration or legacy fallback is introduced.
+
 ### Added - Incremental DevDB PR snapshot freshness
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
