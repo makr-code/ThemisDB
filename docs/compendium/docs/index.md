@@ -108,6 +108,7 @@ Dieses Buch ist die narrative Gesamtdokumentation für ThemisDB. Die Struktur un
 | [Anhang G](appendix_g_configuration.md) | Konfigurationsreferenz |
 | [Anhang H](appendix_h_glossary.md) | Glossar |
 | [Anhang I](appendix_i_troubleshooting.md) | Troubleshooting-Index |
+| [Reality Check](REALITY_CHECK.md) | Quellcode-gestützte Prüfung der Compendium-Versprechen |
 
 ---
 
