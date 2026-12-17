@@ -23,7 +23,7 @@ Feature-Matrix in [`appendix_d_feature_status.md`](appendix_d_feature_status.md)
 und alle dort verlinkten Kapitel.
 
 Geprüfte Revision: `de93d0c3` auf Branch
-`copilot/reality-check-source-code`.  
+`copilot/reality-check-source-code`.
 Prüfdatum: 2026-12-17.
 
 ## Kurzfazit
