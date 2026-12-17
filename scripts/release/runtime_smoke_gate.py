@@ -138,6 +138,7 @@ def validate_tree(root, report, timeout, dependencies_only=False):
             "THEMIS_HOST": "127.0.0.1",
             "THEMIS_PORT": str(port),
             "THEMIS_DATA_DIR": str(Path(data) / "db"),
+            "THEMIS_WORKER_THREADS": "2",
             "THEMIS_WAL_GRPC_HOST": "127.0.0.1",
             "THEMIS_WAL_GRPC_PORT": str(grpc_port),
             "THEMIS_WAL_GRPC_ENABLE_MTLS": "false",

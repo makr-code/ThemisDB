@@ -148,6 +148,7 @@ config = json.load(open(sys.argv[sys.argv.index("--config") + 1]))
 assert os.environ["THEMIS_HOST"] == "127.0.0.1"
 assert os.environ["THEMIS_PORT"] == str(config["server"]["port"])
 assert os.environ["THEMIS_DATA_DIR"] == config["storage"]["rocksdb_path"]
+assert os.environ["THEMIS_WORKER_THREADS"] == str(config["server"]["worker_threads"])
 assert os.environ["THEMIS_WAL_GRPC_HOST"] == "127.0.0.1"
 assert 0 < int(os.environ["THEMIS_WAL_GRPC_PORT"]) <= 65535
 assert int(os.environ["THEMIS_WAL_GRPC_PORT"]) != config["server"]["port"]
@@ -158,6 +159,7 @@ assert os.environ["THEMIS_WAL_GRPC_ALLOW_INSECURE"] == "true"'''
             "THEMIS_HOST": "0.0.0.0",
             "THEMIS_PORT": "1234",
             "THEMIS_DATA_DIR": "/outside",
+            "THEMIS_WORKER_THREADS": "invalid",
             "THEMIS_WAL_GRPC_HOST": "0.0.0.0",
             "THEMIS_WAL_GRPC_PORT": "1234",
             "THEMIS_WAL_GRPC_ENABLE_MTLS": "true",
