@@ -23,14 +23,21 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick
 
-ThemisDB bietet eine nahtlose Integration von Large Language Models (LLMs) direkt in die Datenbankebene. Diese Integration ermöglicht es, LLM-Funktionalitäten wie Text-Generierung, Embedding-Erstellung, semantische Suche und RAG (Retrieval Augmented Generation) Patterns direkt in AQL-Queries zu verwenden.
+ThemisDB enthält LLM-, llama.cpp-, Embedding-, RAG- und Prompt-Komponenten, die
+über unterschiedliche C++-APIs und opt-in Hostpfade erreichbar sind. Die
+Quell-/Provider-Präsenz ist nicht automatisch eine freigegebene Datenbanksyntax,
+ein produktiver Modell-Endpoint oder eine durchgängige Releasequalifikation.
 
 **Hauptvorteile:**
-- **Native LLM-Funktionen** - PROMPT(), GENERATE(), EMBED() direkt in AQL
+- **Parser-/Handler-Fläche** - `LLM INFER`, `LLM RAG` und `LLM EMBED`;
+  die häufig dokumentierten Funktionen `PROMPT()`, `GENERATE()` und `EMBED()`
+  sind in dieser Form kein belegter, vollständiger AQL-Vertrag
 - **Text-to-AQL Generierung** - Natürlichsprachliche Query-Erstellung
 - **RAG Patterns** - Semantische Suche mit Kontext-Anreicherung
 - **Vector Search Integration** - Kombiniert mit Chapter 8 für Semantic Search
-- **Multi-Model LLM** - Unterstützung für OpenAI, Anthropic, Ollama, lokale Models
+- **Provider-Integration** - konkrete llama.cpp-/Plugin-/lokale Providerpfade;
+  externe OpenAI-/Anthropic-/Ollama-Anforderungen separat konfigurieren und
+  gegen den aktiven Host nachweisen
 
 ```mermaid
 graph TB
@@ -6729,7 +6736,7 @@ damit die aktive Selbst-Abfrage (FLARE) im RAG-Stack.  Zuvor war
 `performDynamicRetrieval()` immer leer — die FLARE-Schleife lief also ohne
 neues Material.
 
-**Referenz-Dokumentation:** [docs/flare_retrieval_callback_bridge.md](../../docs/flare_retrieval_callback_bridge.md)
+**Referenz-Dokumentation:** [docs/flare_retrieval_callback_bridge.md](../../ARCHIVED/implementation-summaries/flare_retrieval_callback_bridge.md)
 
 ### 17.30.1 RetrievalCallback und `setRetrievalCallback()`
 
@@ -6956,7 +6963,7 @@ ThemisDB unterstützt **ONNX**-Modelle und **CLIP** (Contrastive Language–Imag
 | `applyAdapter()` gibt true zurück, aber Modell zeigt keine Veränderung | `applyAdapter()` fusioniert keine Gewichte im Legacy-Manager | `MultiLoRAManager::loadAndApply()` verwenden |
 | Memory Leak bei VRAMAllocator | `new`/`delete` statt Smart Pointer | `std::unique_ptr<VRAMAllocator>` verwenden |
 | LLM-Modul nicht verfügbar | Build-Flag fehlt | `-DTHEMIS_ENABLE_LLM=ON` beim Build setzen |
-| llama.cpp nicht gefunden | Externes Submodul fehlt | `git submodule update --init external/llama.cpp` |
+| llama.cpp nicht gefunden | Externes Submodul fehlt | `git submodule update --init llama.cpp` |
 | Embedding-Dimensionen stimmen nicht überein | Falsches Embedding-Modell | `embedding_dim` in Config prüfen; Konsistenz zwischen Index-Erstellung und Abfrage |
 | RAG gibt irrelevante Ergebnisse | Zu niedriger `similarity_threshold` | `similarity_threshold` auf ≥0.75 erhöhen; HNSW `ef_search` erhöhen |
 | Vision-Feature instabil | LLaVA experimenteller Status | Feature-Flag deaktivieren für Produktion; Stable-Version abwarten |
@@ -6971,11 +6978,11 @@ ThemisDB unterstützt **ONNX**-Modelle und **CLIP** (Contrastive Language–Imag
 |-------|----------------------|--------------------------|
 | LLM Modul Übersicht | [`src/llm/README.md`](../../../src/llm/README.md) | [`docs/de/llm/README.md`](../../../docs/de/llm/README.md) |
 | LoRA Framework Build | [`src/llm/lora_framework/`](../../../src/llm/lora_framework/) | [`docs/de/lora/LORA_BUILD_GUIDE.md`](../../../docs/de/lora/LORA_BUILD_GUIDE.md) |
-| LoRA Stabilitätsanalyse | [`include/llm/lora_framework/lora_adapter_manager.h`](../../../include/llm/lora_framework/lora_adapter_manager.h) | [`docs/de/lora/SYSTEMATIC_LORA_ANALYSIS.md`](../../../docs/de/lora/SYSTEMATIC_LORA_ANALYSIS.md) |
+| LoRA Stabilitätsanalyse | [`include/llm/lora_framework/lora_adapter_manager.h`](../../../include/llm/llama_lora_adapter.h) | [`docs/de/lora/SYSTEMATIC_LORA_ANALYSIS.md`](../../../docs/de/lora/SYSTEMATIC_LORA_ANALYSIS.md) |
 | RAG Architektur | [`src/rag/ARCHITECTURE.md`](../../../src/rag/ARCHITECTURE.md) | [`docs/de/rag/PRIMARY_SOURCES.md`](../../../docs/de/rag/PRIMARY_SOURCES.md) |
 | Kontinuierliches Lernen | [`src/rag/`](../../../src/rag/) | [`docs/de/rag/KONTINUIERLICHES_LERNEN.md`](../../../docs/de/rag/KONTINUIERLICHES_LERNEN.md) |
 | ONNX/CLIP | [`src/onnx_clip/`](../../../src/onnx_clip/) | [`docs/de/onnx_clip/`](../../../docs/de/onnx_clip/) |
-| llama.cpp Integration | [`external/llama.cpp`](../../../external/llama.cpp) | [`docs/de/llama_cpp/`](../../../docs/de/llama_cpp/) |
+| llama.cpp Integration | [`external/llama.cpp`](../../../.gitmodules) | [`docs/de/llama_cpp/`](../../../docs/de/llama_cpp/) |
 
 **→ Verwandte Kapitel:** [Kapitel 8 (Vector Search)](chapter_08_vector.md) · [Kapitel 16 (ML)](chapter_16_ml.md) · [Kapitel 24 (AI Ethics)](chapter_24_ai_ethics.md)
 

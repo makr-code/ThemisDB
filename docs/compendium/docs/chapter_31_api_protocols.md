@@ -26,11 +26,11 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## 31.1 Überblick {#chapter_31_1_ueberblick}
 
-Wir untersuchen systematisch die API-Protokolle und Kommunikationsmechanismen von [ThemisDB](../appendix_h_glossary.md#themisdb), von klassischen REST-APIs über moderne [gRPC](../appendix_h_glossary.md#grpc)-Services bis hin zu [GraphQL](../appendix_h_glossary.md#graphql)-Interfaces. Dieses Kapitel verbindet theoretische Fundamente verteilter Systeme mit produktionserprobten Implementierungsmustern für HTTP/2, HTTP/3, [WebSocket](../appendix_h_glossary.md#websocket) und Real-Time-Communication. Wir analysieren Protokoll-Charakteristiken mittels empirischer Benchmarks und demonstrieren Best Practices für API-Design, Versioning und Security. Die behandelten Konzepte bilden die Grundlage für skalierbare, wartbare Datenbankschnittstellen in Cloud-Native-Architekturen (siehe auch → Kapitel 2: Architektur, Kapitel 22: Client Libraries, Kapitel 30: Deployment & Operations, Kapitel 32: API Design & REST Principles).
+Wir untersuchen systematisch die API-Protokolle und Kommunikationsmechanismen von [ThemisDB](appendix_h_glossary.md#themisdb), von klassischen REST-APIs über moderne [gRPC](appendix_h_glossary.md#grpc)-Services bis hin zu [GraphQL](appendix_h_glossary.md#graphql)-Interfaces. Dieses Kapitel verbindet theoretische Fundamente verteilter Systeme mit produktionserprobten Implementierungsmustern für HTTP/2, HTTP/3, [WebSocket](appendix_h_glossary.md#websocket) und Real-Time-Communication. Wir analysieren Protokoll-Charakteristiken mittels empirischer Benchmarks und demonstrieren Best Practices für API-Design, Versioning und Security. Die behandelten Konzepte bilden die Grundlage für skalierbare, wartbare Datenbankschnittstellen in Cloud-Native-Architekturen (siehe auch → Kapitel 2: Architektur, Kapitel 22: Client Libraries, Kapitel 30: Deployment & Operations, Kapitel 32: API Design & REST Principles).
 
 **Was wir in diesem Kapitel behandeln:**
 
-- **REST API Fundamentals:** [HTTP](../appendix_h_glossary.md#http)-Methoden-Semantik, Ressourcen-Design, [HATEOAS](../appendix_h_glossary.md#hateoas)-Prinzipien, Richardson Maturity Model
+- **REST API Fundamentals:** [HTTP](appendix_h_glossary.md#http)-Methoden-Semantik, Ressourcen-Design, [HATEOAS](appendix_h_glossary.md#hateoas)-Prinzipien, Richardson Maturity Model
 - **gRPC & Protocol Buffers:** Service-Definitionen, Streaming-Patterns, Performance-Vergleiche, Error-Handling
 - **GraphQL Integration:** Schema Definition Language (SDL), Query/Mutation/Subscription, Resolver-Patterns, N+1-Problem
 - **HTTP/2 & HTTP/3:** Multiplexing, Server Push, Header-Kompression (HPACK/QPACK), QUIC-Transport
@@ -41,11 +41,11 @@ Wir untersuchen systematisch die API-Protokolle und Kommunikationsmechanismen vo
 
 ## 31.2 REST API Fundamentals {#chapter_31_2_rest-api-fundamentals}
 
-Wir etablieren zunächst die theoretischen und praktischen Grundlagen von [REST](../appendix_h_glossary.md#rest)-Architekturen, bevor wir zu modernen Protokollen übergehen. REST (Representational State Transfer) bildet nach wie vor das Fundament der meisten produktiven APIs und definiert Constraints, die messbare Vorteile in Skalierbarkeit, Cacheability und Wartbarkeit bringen. Wir analysieren HTTP-Methoden-Semantik, Ressourcen-Design-Patterns und HATEOAS-Implementierungen systematisch anhand von ThemisDB-Beispielen. Das Richardson Maturity Model dient uns als Bewertungsrahmen für API-Reifegrade, während empirische Benchmarks die Performance-Charakteristiken verschiedener Ansätze quantifizieren.
+Wir etablieren zunächst die theoretischen und praktischen Grundlagen von [REST](appendix_h_glossary.md#rest)-Architekturen, bevor wir zu modernen Protokollen übergehen. REST (Representational State Transfer) bildet nach wie vor das Fundament der meisten produktiven APIs und definiert Constraints, die messbare Vorteile in Skalierbarkeit, Cacheability und Wartbarkeit bringen. Wir analysieren HTTP-Methoden-Semantik, Ressourcen-Design-Patterns und HATEOAS-Implementierungen systematisch anhand von ThemisDB-Beispielen. Das Richardson Maturity Model dient uns als Bewertungsrahmen für API-Reifegrade, während empirische Benchmarks die Performance-Charakteristiken verschiedener Ansätze quantifizieren.
 
 ### 31.2.1 HTTP-Methoden-Semantik {#chapter_31_2_1_http-methoden-semantik}
 
-Die korrekte Verwendung von HTTP-Verben ist fundamental für REST-konforme APIs. Jede Methode besitzt definierte Semantiken bezüglich [Idempotenz](../appendix_h_glossary.md#idempotenz), Safety und Cacheability, die aus RFC 7231 abgeleitet werden. ThemisDB-APIs implementieren diese Semantiken konsequent, um vorhersehbares Client-Verhalten zu garantieren. Die folgende Tabelle quantifiziert die Eigenschaften und dokumentiert typische Anwendungsfälle für Collection-Management in ThemisDB.
+Die korrekte Verwendung von HTTP-Verben ist fundamental für REST-konforme APIs. Jede Methode besitzt definierte Semantiken bezüglich [Idempotenz](appendix_h_glossary.md#idempotenz), Safety und Cacheability, die aus RFC 7231 abgeleitet werden. ThemisDB-APIs implementieren diese Semantiken konsequent, um vorhersehbares Client-Verhalten zu garantieren. Die folgende Tabelle quantifiziert die Eigenschaften und dokumentiert typische Anwendungsfälle für Collection-Management in ThemisDB.
 
 **HTTP-Methoden-Eigenschaften und Anwendungsfälle:**
 
@@ -201,7 +201,7 @@ Safe-Methoden (GET, HEAD, OPTIONS) dürfen **keine Seiteneffekte** haben – les
 
 ### 31.2.2 Ressourcen-Design und URI-Konventionen {#chapter_31_2_2_ressourcen-design-uri-konventionen}
 
-REST-APIs modellieren Systemzustände als Ressourcen, die durch eindeutige [URIs](../appendix_h_glossary.md#uri) identifiziert werden. Wir folgen etablierten Naming-Conventions, die aus RESTful Web Services (Richardson/Ruby, 2007) und Web API Design Best Practices (Apigee/Google Cloud) abgeleitet sind. ThemisDB-URIs verwenden konsequent Plural-Nomen für Collections, Singular für Singletons und verschachtelte Pfade für Sub-Ressourcen. Diese Konventionen minimieren Designentscheidungen und maximieren Vorhersehbarkeit für API-Konsumenten.
+REST-APIs modellieren Systemzustände als Ressourcen, die durch eindeutige [URIs](appendix_h_glossary.md#uri) identifiziert werden. Wir folgen etablierten Naming-Conventions, die aus RESTful Web Services (Richardson/Ruby, 2007) und Web API Design Best Practices (Apigee/Google Cloud) abgeleitet sind. ThemisDB-URIs verwenden konsequent Plural-Nomen für Collections, Singular für Singletons und verschachtelte Pfade für Sub-Ressourcen. Diese Konventionen minimieren Designentscheidungen und maximieren Vorhersehbarkeit für API-Konsumenten.
 
 **URI-Design-Patterns für ThemisDB:**
 
@@ -253,7 +253,7 @@ GET    /api/v1/collections/{id}/documents?status=active&sort=created_at&limit=50
 
 ### 31.2.3 HATEOAS und Hypermedia Controls {#chapter_31_2_3_hateoas-hypermedia-controls}
 
-HATEOAS (Hypermedia as the Engine of Application State) stellt das höchste Reifelevel (Level 3) im Richardson Maturity Model dar. Responses enthalten Links zu möglichen Folgeaktionen, wodurch Clients dynamisch verfügbare Operationen entdecken können, ohne hartcodierte URI-Templates zu benötigen. ThemisDB implementiert HATEOAS mittels [HAL (Hypertext Application Language)](../appendix_h_glossary.md#hal)-Format für kritische Workflows, wobei wir die Trade-Offs zwischen Flexibilität und Payload-Größe pragmatisch bewerten.
+HATEOAS (Hypermedia as the Engine of Application State) stellt das höchste Reifelevel (Level 3) im Richardson Maturity Model dar. Responses enthalten Links zu möglichen Folgeaktionen, wodurch Clients dynamisch verfügbare Operationen entdecken können, ohne hartcodierte URI-Templates zu benötigen. ThemisDB implementiert HATEOAS mittels [HAL (Hypertext Application Language)](appendix_h_glossary.md#hal)-Format für kritische Workflows, wobei wir die Trade-Offs zwischen Flexibilität und Payload-Größe pragmatisch bewerten.
 
 ```python
 # Beispiel 31.3: HATEOAS-Implementation mit HAL-Format
@@ -397,7 +397,7 @@ Responses enthalten Links zu möglichen nächsten Aktionen. Client muss keine UR
 
 ### 31.2.5 Content Negotiation {#chapter_31_2_5_content-negotiation}
 
-[Content Negotiation](../appendix_h_glossary.md#content-negotiation) ermöglicht Clients, gewünschte Repräsentations-Formate via `Accept`-Header zu spezifizieren. Server wählen beste verfügbare Variante und signalisieren dies via `Content-Type`-Response-Header. ThemisDB unterstützt JSON (Standard), MessagePack (binär, kompakt), YAML (human-readable) und CSV (Tabellen-Export). Wir verwenden Proactive Content Negotiation (RFC 7231) mit Quality-Values für Präferenzen.
+[Content Negotiation](appendix_h_glossary.md#content-negotiation) ermöglicht Clients, gewünschte Repräsentations-Formate via `Accept`-Header zu spezifizieren. Server wählen beste verfügbare Variante und signalisieren dies via `Content-Type`-Response-Header. ThemisDB unterstützt JSON (Standard), MessagePack (binär, kompakt), YAML (human-readable) und CSV (Tabellen-Export). Wir verwenden Proactive Content Negotiation (RFC 7231) mit Quality-Values für Präferenzen.
 
 ```python
 # Beispiel 31.4: Content Negotiation Implementation
@@ -487,7 +487,7 @@ Accept: application/json;q=1.0, application/msgpack;q=0.8, */*;q=0.1
 
 ## 31.3 gRPC & Protocol Buffers {#chapter_31_3_grpc-protocol-buffers}
 
-Während REST auf textbasierten HTTP/JSON aufbaut, verwendet [gRPC](../appendix_h_glossary.md#grpc) binäre [Protocol Buffers](../appendix_h_glossary.md#protobuf) und HTTP/2-Streaming für hochperformante Microservice-Kommunikation. Wir analysieren systematisch gRPC-Patterns, vergleichen Performance-Charakteristiken mit REST und demonstrieren ThemisDB-Service-Definitionen. Protocol Buffers bieten starke Typisierung, Schema-Evolution und dramatisch reduzierten Payload-Overhead (typisch 5-10x kleiner als JSON). Die vier Streaming-Patterns (unary, server-stream, client-stream, bidirectional) ermöglichen flexible Kommunikationsmuster für unterschiedliche Latenz-Anforderungen.
+Während REST auf textbasierten HTTP/JSON aufbaut, verwendet [gRPC](appendix_h_glossary.md#grpc) binäre [Protocol Buffers](appendix_h_glossary.md#protobuf) und HTTP/2-Streaming für hochperformante Microservice-Kommunikation. Wir analysieren systematisch gRPC-Patterns, vergleichen Performance-Charakteristiken mit REST und demonstrieren ThemisDB-Service-Definitionen. Protocol Buffers bieten starke Typisierung, Schema-Evolution und dramatisch reduzierten Payload-Overhead (typisch 5-10x kleiner als JSON). Die vier Streaming-Patterns (unary, server-stream, client-stream, bidirectional) ermöglichen flexible Kommunikationsmuster für unterschiedliche Latenz-Anforderungen.
 
 ### 31.3.1 Protocol Buffers Schema Definition {#chapter_31_3_1_protobuf-schema-definition}
 
@@ -882,7 +882,7 @@ message QueryError {
 
 ## 31.4 GraphQL Integration {#chapter_31_4_graphql-integration}
 
-[GraphQL](../appendix_h_glossary.md#graphql) bietet flexible Query-Sprache mit Client-seitiger Field-Selection, wodurch Over-Fetching und Under-Fetching vermieden werden. Wir analysieren GraphQL-Patterns für ThemisDB, demonstrieren Schema-Definitionen und Resolver-Implementierungen. Die Untersuchung des N+1-Query-Problems und DataLoader-Pattern zeigt kritische Performance-Optimierungen. Real-Time-Subscriptions via WebSocket ermöglichen Live-Queries für Dashboard-Anwendungen. GraphQL eignet sich besonders für Frontend-APIs mit variablen Datenanforderungen, während gRPC für Backend-to-Backend-Communication Performance-optimal ist.
+[GraphQL](appendix_h_glossary.md#graphql) bietet flexible Query-Sprache mit Client-seitiger Field-Selection, wodurch Over-Fetching und Under-Fetching vermieden werden. Wir analysieren GraphQL-Patterns für ThemisDB, demonstrieren Schema-Definitionen und Resolver-Implementierungen. Die Untersuchung des N+1-Query-Problems und DataLoader-Pattern zeigt kritische Performance-Optimierungen. Real-Time-Subscriptions via WebSocket ermöglichen Live-Queries für Dashboard-Anwendungen. GraphQL eignet sich besonders für Frontend-APIs mit variablen Datenanforderungen, während gRPC für Backend-to-Backend-Communication Performance-optimal ist.
 
 ### 31.4.1 Schema Definition Language (SDL) {#chapter_31_4_1_schema-definition-language}
 
@@ -1519,7 +1519,7 @@ app = GraphQL(schema, context_getter=get_context)
 
 ### 31.4.4 Real-Time Subscriptions mit WebSocket {#chapter_31_4_4_realtime-subscriptions}
 
-GraphQL-Subscriptions ermöglichen Server-to-Client Push via [WebSocket](../appendix_h_glossary.md#websocket) für Real-Time-Dashboards, Live-Queries und Notifications. ThemisDB implementiert Subscriptions basierend auf Change Data Capture (CDC) Streams aus dem Storage-Layer. Wir verwenden GraphQL-over-WebSocket Protocol (graphql-ws) für standardisierte Client-Server-Communication.
+GraphQL-Subscriptions ermöglichen Server-to-Client Push via [WebSocket](appendix_h_glossary.md#websocket) für Real-Time-Dashboards, Live-Queries und Notifications. ThemisDB implementiert Subscriptions basierend auf Change Data Capture (CDC) Streams aus dem Storage-Layer. Wir verwenden GraphQL-over-WebSocket Protocol (graphql-ws) für standardisierte Client-Server-Communication.
 
 ```typescript
 // Beispiel 31.14: GraphQL Subscription Client (TypeScript/React)
@@ -1667,7 +1667,7 @@ Abb. 31.1: API-Protocol-Stack
 
 ### 31.5.2 Server Push und Stream-Prioritization {#chapter_31_5_2_server-push-stream-prioritization}
 
-[HTTP/2](../appendix_h_glossary.md#http2) führt Server Push ein, wodurch Server proaktiv Ressourcen senden kann, bevor Client diese anfordert. Für API-Anwendungen ist Push selten relevant, aber für Admin-UIs und Dashboards kann es First-Paint-Latenz reduzieren. Stream-Prioritization ermöglicht explizite Wichtung von Requests – kritische Health-Checks erhalten höhere Priorität als Long-Running Analytics-Queries.
+[HTTP/2](appendix_h_glossary.md#http2) führt Server Push ein, wodurch Server proaktiv Ressourcen senden kann, bevor Client diese anfordert. Für API-Anwendungen ist Push selten relevant, aber für Admin-UIs und Dashboards kann es First-Paint-Latenz reduzieren. Stream-Prioritization ermöglicht explizite Wichtung von Requests – kritische Health-Checks erhalten höhere Priorität als Long-Running Analytics-Queries.
 
 ```http
 # HTTP/2 Server Push Example
@@ -1698,7 +1698,7 @@ Server antwortet mit gepushten Ressourcen (nur wenn vom Client via SETTINGS_ENAB
 
 ### 31.5.3 HPACK Header Compression {#chapter_31_5_3_hpack-header-compression}
 
-HTTP/2 verwendet [HPACK](../appendix_h_glossary.md#hpack)-Kompression für Headers, wodurch Redundanz eliminiert und Overhead dramatisch reduziert wird. HPACK kombiniert Static Table (vordefinierte häufige Headers), Dynamic Table (Request-spezifische Werte) und Huffman-Encoding. Bei ThemisDB-APIs mit großen `Authorization`-Headern (JWT-Tokens) reduziert HPACK typische Header-Größe um 70-85%.
+HTTP/2 verwendet [HPACK](appendix_h_glossary.md#hpack)-Kompression für Headers, wodurch Redundanz eliminiert und Overhead dramatisch reduziert wird. HPACK kombiniert Static Table (vordefinierte häufige Headers), Dynamic Table (Request-spezifische Werte) und Huffman-Encoding. Bei ThemisDB-APIs mit großen `Authorization`-Headern (JWT-Tokens) reduziert HPACK typische Header-Größe um 70-85%.
 
 **Header-Overhead-Vergleich:**
 
@@ -1999,7 +1999,7 @@ http2_server_push_streams_active{instance="themisdb-01"} # Aktive Push-Streams
 
 ## 31.6 HTTP/3 und QUIC {#chapter_31_6_http3-quic}
 
-[HTTP/3](../appendix_h_glossary.md#http3) basiert auf [QUIC](../appendix_h_glossary.md#quic) (Quick UDP Internet Connections), einem UDP-basierten Transport-Protokoll mit integriertem TLS 1.3 und Multiplexing. Wir analysieren systematisch die Vorteile gegenüber HTTP/2 über TCP, insbesondere bei Paketverlusten und hohen Latenzen. QUIC eliminiert Head-of-Line-Blocking auf Transport-Layer und ermöglicht 0-RTT Connection Resumption. ThemisDB-Deployments in WAN-Szenarien (Multi-Region, CDN) profitieren messbar von HTTP/3, während LAN-Deployments marginale Unterschiede zeigen.
+[HTTP/3](appendix_h_glossary.md#http3) basiert auf [QUIC](appendix_h_glossary.md#quic) (Quick UDP Internet Connections), einem UDP-basierten Transport-Protokoll mit integriertem TLS 1.3 und Multiplexing. Wir analysieren systematisch die Vorteile gegenüber HTTP/2 über TCP, insbesondere bei Paketverlusten und hohen Latenzen. QUIC eliminiert Head-of-Line-Blocking auf Transport-Layer und ermöglicht 0-RTT Connection Resumption. ThemisDB-Deployments in WAN-Szenarien (Multi-Region, CDN) profitieren messbar von HTTP/3, während LAN-Deployments marginale Unterschiede zeigen.
 
 ### 31.6.1 QUIC vs TCP: Fundamentale Unterschiede {#chapter_31_6_1_quic-vs-tcp}
 
@@ -2131,7 +2131,7 @@ Alt-Svc: h3=":443"; ma=86400
 
 ## 31.7 Echtzeit-Kommunikation: WebSocket vs SSE {#chapter_31_7_echtzeit-websocket-sse}
 
-Für Echtzeit-Anforderungen bietet ThemisDB zwei komplementäre Protokolle: [WebSocket](../appendix_h_glossary.md#websocket) für bidirektionale Full-Duplex-Communication und [Server-Sent Events (SSE)](../appendix_h_glossary.md#sse) für unidirektionale Server-to-Client-Streams. Wir analysieren Trade-Offs systematisch und demonstrieren Implementierungsmuster für Change Data Capture (CDC), Live Queries und Notification-Systeme. WebSocket eignet sich für interaktive Anwendungen (Chat, Collaborative Editing), während SSE für Event-Streams (Monitoring, Logs) simpler und robuster ist.
+Für Echtzeit-Anforderungen bietet ThemisDB zwei komplementäre Protokolle: [WebSocket](appendix_h_glossary.md#websocket) für bidirektionale Full-Duplex-Communication und [Server-Sent Events (SSE)](appendix_h_glossary.md#sse) für unidirektionale Server-to-Client-Streams. Wir analysieren Trade-Offs systematisch und demonstrieren Implementierungsmuster für Change Data Capture (CDC), Live Queries und Notification-Systeme. WebSocket eignet sich für interaktive Anwendungen (Chat, Collaborative Editing), während SSE für Event-Streams (Monitoring, Logs) simpler und robuster ist.
 
 ### 31.7.1 Protokoll-Auswahl: WebSocket vs SSE {#chapter_31_7_1_protokoll-auswahl}
 
@@ -2351,7 +2351,7 @@ def changefeed():
 
 ### 31.7.3 WebSocket für Bidirektionale Communication {#chapter_31_7_3_websocket-bidirektional}
 
-[WebSocket](../appendix_h_glossary.md#websocket) ermöglicht Full-Duplex-Communication über persistente TCP-Connection. ThemisDB verwendet WebSocket für interaktive Use Cases: Live-Queries mit Client-seitigen Filtern, Real-Time Collaboration und bidirektionale Command-Execution. Der Upgrade-Handshake erfolgt via HTTP, danach switcht Connection zu WebSocket-Framing-Protocol.
+[WebSocket](appendix_h_glossary.md#websocket) ermöglicht Full-Duplex-Communication über persistente TCP-Connection. ThemisDB verwendet WebSocket für interaktive Use Cases: Live-Queries mit Client-seitigen Filtern, Real-Time Collaboration und bidirektionale Command-Execution. Der Upgrade-Handshake erfolgt via HTTP, danach switcht Connection zu WebSocket-Framing-Protocol.
 
 **WebSocket Handshake und Upgrade:**
 

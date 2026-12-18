@@ -25,7 +25,12 @@ The chapter aligns to the current implementation status, operational constraints
 
 ### Motivation
 
-Hochverfügbarkeit (*High Availability*, HA) ist für produktive Datenbanksysteme kritisch. Ausfallzeiten führen zu Umsatzverlusten, reputationsschädigenden Incidents und regulatorischen Compliance-Problemen. ThemisDB implementiert mehrschichtige HA-Mechanismen, die von Storage-Level-Redundanz (RAID) bis zu Application-Level-Recovery (PITR) reichen.
+Hochverfügbarkeit (*High Availability*, HA) ist für produktive Datenbanksysteme
+kritisch. ThemisDB enthält Storage-, Replication-, Failover-, Raft-, Chaos- und
+Recovery-Komponenten. Der Quellbestand ist jedoch kein Nachweis einer
+vollständig produktiv verdrahteten HA-Topologie: Peer-Transport, Follower-ACK,
+Cutover, Recovery und realer Mehrprozessbetrieb werden im Modul-Roadmap-Status
+weiter als Evidenzgrenzen geführt.
 
 **Klassische HA-Anforderungen:**
 - **Availability SLA**: 99.9% (8.76h Downtime/Jahr) bis 99.999% (5.26min Downtime/Jahr)
