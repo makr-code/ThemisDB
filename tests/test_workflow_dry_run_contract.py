@@ -1659,9 +1659,11 @@ async function exercise(operation, existing, allowMissing = false) {
     INPUT_LABELS_TO_ADD: 'ci/build-ok',
     INPUT_STATUS_GROUP: operation === 'replace_status_group' ? 'ci/build-ok,ci/build-failed' : '',
     INPUT_ALLOW_MISSING: String(allowMissing),
+    INPUT_ISSUE_STATE: process.env.INPUT_ISSUE_STATE || '',
   });
   const issue = {number: 42, title: 'Build tracker', body: '<!-- tracker -->',
-                 labels: [{name: 'ci/build-failed'}, {name: 'keep'}]};
+                 labels: [{name: 'ci/build-failed'}, {name: 'keep'}],
+                 state: 'open'};
   const github = {
     paginate: async () => existing ? [issue] : [],
     rest: {issues: {
@@ -1692,6 +1694,14 @@ async function exercise(operation, existing, allowMissing = false) {
   const missing = await exercise('upsert_issue', false, true);
   assert.equal(missing.outputs.action_result, 'unchanged');
   assert.deepEqual(missing.writes, []);
+  process.env.INPUT_ISSUE_STATE = 'closed';
+  const closed = await exercise('upsert_issue', true);
+  assert.equal(closed.writes[0].state, 'closed');
+  process.env.INPUT_ISSUE_STATE = 'open';
+  const reopened = await exercise('upsert_issue', true);
+  assert.equal(reopened.writes[0].state, 'open');
+  process.env.INPUT_ISSUE_STATE = 'invalid';
+  await assert.rejects(() => exercise('upsert_issue', true), /invalid issue-state/);
   const replaced = await exercise('replace_status_group', true);
   assert.equal(replaced.outputs.action_result, 'labels-updated');
   assert.deepEqual(replaced.writes[0].labels, ['keep', 'ci/build-ok']);
