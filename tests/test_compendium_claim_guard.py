@@ -74,6 +74,33 @@ class CompendiumClaimGuardTests(unittest.TestCase):
             [],
         )
 
+    def test_other_fence_marker_does_not_close_fence(self) -> None:
+        self.assertEqual(
+            self.scan_text(
+                "# Test\n\n```markdown\n~~~\n"
+                "| Feature | Status |\n| Wire | ✅ GA |\n```\n"
+            ),
+            [],
+        )
+
+    def test_multiline_html_comment_passes(self) -> None:
+        self.assertEqual(
+            self.scan_text(
+                "# Test\n\n<!--\n"
+                "| Feature | Status |\n| Wire | ✅ GA |\n"
+                "-->\n"
+            ),
+            [],
+        )
+
+    def test_nearby_negation_does_not_hide_current_claim(self) -> None:
+        findings = self.scan_text(
+            "# Test\n\n"
+            "The legacy release was not production-ready.\n"
+            "ThemisDB is BSI C5 compliant and certified.\n"
+        )
+        self.assertEqual([finding.rule for finding in findings], ["certification"])
+
     def test_control_mapping_compliance_claim_passes(self) -> None:
         self.assertEqual(
             self.scan_text(

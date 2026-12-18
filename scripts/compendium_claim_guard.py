@@ -84,7 +84,8 @@ def normalize_scope_text(
     lines: list[str], permanent_historical_markers: set[str] | None = None
 ) -> list[tuple[int, str, bool]]:
     result: list[tuple[int, str, bool]] = []
-    in_fence = False
+    fence_marker: str | None = None
+    in_html_comment = False
     in_front_matter = bool(lines and lines[0].strip() == "---")
     historical_level = 0
     permanent_historical = False
@@ -97,10 +98,22 @@ def normalize_scope_text(
             if stripped == "---":
                 in_front_matter = False
             continue
-        if stripped.startswith("```") or stripped.startswith("~~~"):
-            in_fence = not in_fence
+        if in_html_comment:
+            if "-->" in stripped:
+                in_html_comment = False
             continue
-        if in_fence or stripped.startswith("<!--") or stripped.endswith("-->"):
+        if "<!--" in stripped:
+            in_html_comment = "-->" not in stripped
+            continue
+        fence_match = re.match(r"^(`{3,}|~{3,})", stripped)
+        if fence_match:
+            marker = fence_match.group(1)
+            if fence_marker is None:
+                fence_marker = marker
+            elif marker[0] == fence_marker[0] and len(marker) >= len(fence_marker):
+                fence_marker = None
+            continue
+        if fence_marker is not None:
             continue
         heading = re.match(r"^(#{1,6})\s+", stripped)
         if stripped in permanent_historical_markers:
@@ -117,14 +130,6 @@ def normalize_scope_text(
     return result
 
 
-def build_context(
-    lines: list[tuple[int, str, bool]], index: int, radius: int = 2
-) -> str:
-    start = max(0, index - radius)
-    end = min(len(lines), index + radius + 1)
-    return " ".join(line.strip() for _, line, _ in lines[start:end])
-
-
 def scan_file(path: Path, repo_root: Path) -> list[Finding]:
     rel_path = path.relative_to(repo_root).as_posix()
     permanent_markers = (
@@ -136,14 +141,13 @@ def scan_file(path: Path, repo_root: Path) -> list[Finding]:
         path.read_text(encoding="utf-8").splitlines(), permanent_markers
     )
     findings: list[Finding] = []
-    for index, (number, text, historical) in enumerate(lines):
+    for number, text, historical in lines:
         if historical:
             continue
         stripped = text.strip()
-        context = build_context(lines, index)
         if not stripped or stripped.startswith("#") or stripped.startswith("> Exact model"):
             continue
-        if QUALIFIERS.search(context):
+        if QUALIFIERS.search(stripped):
             continue
         if WIRING_COMPONENTS.search(stripped) and WIRING_MATURITY.search(stripped):
             findings.append(Finding(rel_path, number, "known-wiring", stripped))
