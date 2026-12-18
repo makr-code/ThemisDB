@@ -1393,9 +1393,6 @@ if(_shader_integrity_test_src)
         ${_shader_integrity_test_src}
     )
 endif()
-target_sources(themis_tests PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/test_shader_integrity.cpp
-)
 
 # Re-include the GPU memory pool test excluded by the broad ".*test_gpu_.*\\.cpp$"
 # pattern.  This test validates the slab-based pre-allocator and the
