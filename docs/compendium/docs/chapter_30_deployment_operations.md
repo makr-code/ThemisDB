@@ -267,8 +267,8 @@ spec:
   selector:
     app: themisdb
   ports:
-  - port: 8529
-    targetPort: 8529
+  - port: 8080
+    targetPort: 8080
     name: http
     protocol: TCP
   sessionAffinity: ClientIP

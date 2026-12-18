@@ -60,7 +60,7 @@ global:
 scrape_configs:
   - job_name: 'themisdb'
     static_configs:
-      - targets: ['localhost:8529']
+      - targets: ['localhost:8080']  # Container-Vertrag; native Listen-Fallbacks separat konfigurieren
     metrics_path: '/metrics'
 EOF
 
