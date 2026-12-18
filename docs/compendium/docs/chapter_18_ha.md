@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 18: Hochverfügbarkeit (High Availability)
 
 ## v2.4.0-alpha roadmap alignment
@@ -1306,9 +1320,14 @@ dr_datacenter: enabled
 
 ## 18.10 Replikations-Erweiterungen C++ API (v1.6)
 
-### 18.10.1 WALArchivalManager — Cloud-Archivierung mit AES-256-GCM
+### 18.10.1 WALArchivalManager — Archivierungsinterface mit Evidenzgrenzen
 
-`WALArchivalManager` (`include/replication/replication_manager.h`) archiviert abgeschlossene WAL-Segmente mit optionaler Zstd-Kompression und AES-256-GCM-Verschlüsselung in lokale oder Cloud-Backends (S3/GCS/Azure via `IArchivalBackend`). Lifecycle-Management transitiert Segmente automatisch in kältere Storage-Tier.
+`WALArchivalManager` (`include/replication/replication_manager.h`) modelliert
+abgeschlossene WAL-Segmente mit optionaler Zstd-Kompression,
+AES-256-GCM-Verschlüsselung und einem injizierbaren `IArchivalBackend`. Der aktive
+Quellumfang belegt den lokalen Standard-Backend; konkrete S3-, GCS- oder
+Azure-Implementierungen sind hier nicht als produktive Cloud-Backends
+nachgewiesen. Das folgende Beispiel ist daher ein konfigurierbares Zielmuster.
 
 ```cpp
 #include "replication/replication_manager.h"
@@ -1494,9 +1513,14 @@ auto stats = dr_manager.getStatistics();
 ### 18.10.1 WALArchivalManager
 
 **Header:** `include/replication/replication_manager.h`  
-**Status:** ✅ Production-Ready  
+**Status:** 🟡 Source-/Komponenteninventar; Gesamt-Replication/HA-Release-Gates offen
 
-`WALArchivalManager` archiviert WAL-Segmente kontinuierlich mit Zstd-Kompression und AES-256-GCM-Verschlüsselung auf konfigurierbaren Object-Storage-Backends (S3, GCS, Azure Blob). Storage-Tier-Lifecycle steuert den automatischen Übergang von Standard → Cold → Glacier.
+`WALArchivalManager` modelliert WAL-Archivierung mit Zstd-Kompression und
+AES-256-GCM-Verschlüsselung über die Schnittstelle `IArchivalBackend`.
+Der dokumentierte Standardpfad ist der lokale Dateisystem-Backend; konkrete
+S3-, GCS- oder Azure-Blob-Implementierungen sind im aktuellen Quellstand nicht
+als produktive Backends belegt. Storage-Tier-Lifecycle und Ende-zu-Ende-
+Recovery dürfen daher nicht als freigegebene Cloud-Funktion gelesen werden.
 
 ```cpp
 #include "replication/replication_manager.h"

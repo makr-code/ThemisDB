@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 39: Performance Tuning Cookbook {#chapter_39_performance-tuning-cookbook}
 
 ## v2.4.0-alpha roadmap alignment
@@ -475,7 +489,11 @@ L3 Storage (Persistent, ∞):
 | L3 (Disk) | ∞ | 4% | 45ms | 4% Requests |
 | **Weighted Avg** | - | - | **5.2ms** | **100%** |
 
-**Methodologie:** Read-Heavy Workload (95% Reads), 200GB Working Set, Zipf α=1.1, gemessen über 24h Production-Traffic.
+**Illustrative Methodologie:** Das Beispiel verwendet einen Read-Heavy Workload
+(95 % Reads), 200-GB-Working-Set und Zipf `α=1.1`. Die Zahlen sind kein
+aktueller 24-h-Production-Traffic-Nachweis, sondern bis zur Bereitstellung eines
+SHA-, Hardware-, Compiler- und workloadgebundenen Rohartefakts als Beispiel zu
+lesen.
 
 ### 39.5.4 Streaming und Pagination {#chapter_39_5_4_streaming-pagination}
 
@@ -1202,7 +1220,11 @@ def process_bulk_orders(order_ids):
 
 ## 39.12 Configuration Templates {#chapter_39_12_config-templates}
 
-Wir präsentieren produktionserprobte Konfigurations-Templates für unterschiedliche Workload-Profile. Jedes Template wurde in realen Szenarien validiert und erreicht spezifische Performance-Targets. Die Templates dienen als Ausgangspunkt und müssen workload-spezifisch angepasst werden.
+Die folgenden Konfigurations-Templates sind Ausgangspunkte für unterschiedliche
+Workload-Profile. Sie sind nicht ohne den passenden Host-, Hardware-, Storage-
+und Sicherheitskontext validiert und garantieren keine konkreten
+Performance-Ziele. Vor produktiver Nutzung sind Workload, Reproduzierbarkeit und
+Rollback-Effekt zu messen.
 
 ### 39.12.1 High-Throughput OLTP {#chapter_39_12_1_oltp-template}
 

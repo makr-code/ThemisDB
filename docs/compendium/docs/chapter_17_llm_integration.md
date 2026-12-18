@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 17: LLM-Integration und Prompt Engineering
 
 ## v2.4.0-alpha roadmap alignment
@@ -3275,9 +3289,13 @@ FOR v, e, p IN 1..10 OUTBOUND
 
 ### 17.13.6 LoRA Production Workflow & PEFT Framework Integration
 
-**Production-Ready Training Pipeline mit HuggingFace PEFT**
+**PEFT-/Training-Integrationsbeispiel (Produktionsfreigabe offen)**
 
-ThemisDB integriert mit dem HuggingFace PEFT (Parameter-Efficient Fine-Tuning) Framework für professionelle LoRA-Trainings-Workflows:
+Dieses Szenario zeigt einen möglichen HuggingFace-PEFT-Workflow. Der
+Repository-Quellstand belegt Schnittstellen und einzelne CPU-/Testpfade, aber
+noch keine freigegebene End-to-End-Training-, Serving-, Qualitäts- oder
+Durchsatzqualifikation. Beispiel-Clientaufrufe sind gegen den aktuellen SDK-
+Vertrag zu prüfen.
 
 **Schritt 1: Daten Export aus ThemisDB**
 
@@ -5668,16 +5686,17 @@ ThemisDB's umfassende LLM-Integration ermöglicht:
 
 Die Integration von LLMs direkt in die Datenbankebene reduziert Latenz, vereinfacht Architektur und ermöglicht völlig neue Anwendungsfälle von intelligenter Datenanalyse bis zu automatisierter Content-Generierung.
 
-**Leistungs-Highlights:**
+**Historische Performance-Ziele und Beispielmesswerte — keine aktuelle
+Produktions- oder Releasegarantie:**
 
-| Feature | Metrik | Zielwert | Production-Ready |
-|---------|--------|----------|------------------|
-| Embedding Generation | < 50ms/doc | ✅ 30ms | ✅ Yes |
-| RAG Retrieval (50K docs) | P95 < 200ms | ✅ 100ms | ✅ Yes |
-| LoRA Adapter Switch | < 100ms | ✅ 50ms | ✅ Yes |
-| QLoRA Memory | 65% reduction | ✅ 65% | ✅ Yes |
-| Multi-GPU Efficiency | > 85% @ 4 GPUs | ✅ 90% | ✅ Yes |
-| Fused Kernels Speedup | 2-3x | ✅ 2.9x | ✅ Yes |
+| Feature | Historisches Ziel | Historischer Beispielwert | Aktueller Evidenzstatus |
+|---------|-------------------|---------------------------|-------------------------|
+| Embedding Generation | < 50 ms/doc | 30 ms | Representative Modell-/Hardware-Evidenz offen |
+| RAG Retrieval (50K Docs) | P95 < 200 ms | 100 ms | Korpus, Host, Workload und Artefakt offen |
+| LoRA Adapter Switch | < 100 ms | 50 ms | Release-qualifizierter Adapter-/Serving-Pfad offen |
+| QLoRA Memory | 65 % Reduktion | 65 % | Reale Modell-/Hardware- und Build-Profil-Evidenz offen |
+| Multi-GPU Efficiency | > 85 % @ 4 GPUs | 90 % | Reproduzierbarer Multi-GPU-Benchmark offen |
+| Fused Kernels Speedup | 2–3× | 2,9× | Simulierte/komponentenbasierte Messung; nicht als Produkt-SLO freigegeben |
 
 ---
 

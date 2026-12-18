@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-04-19
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-18
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -3518,7 +3518,13 @@ HTTP/3 + 0-RTT:      0x RTT  (~0ms on reconnect!)
 
 ### 31.9A.1 Erweiterte Message-Typen
 
-**Neu in v1.4.0-alpha:** Unterstützung für erweiterte PostgreSQL-Protokoll-Features für verbesserte Kompatibilität und Performance.
+**Source-/Session-Prototyp, nicht als aktiver PostgreSQL-Endpunkt freigegeben:**
+`PostgresSession` und Teile des COPY-/Message-Handlings existieren. Der aktuelle
+Server-Host konstruiert jedoch weder einen PostgreSQL-Acceptor noch eine
+Produktions-Session; reale PostgreSQL-Client-E2E-, Authentifizierungs- und
+Mutationsevidenz bleiben offen. Die folgenden Beispiele beschreiben Zielsyntax
+und Session-Verhalten, nicht die Verfügbarkeit über den normalen
+ThemisDB-Server.
 
 **COPY-Protokoll für Bulk-Operations:**
 

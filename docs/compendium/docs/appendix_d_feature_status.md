@@ -5,7 +5,7 @@
 - **Datum:** 2026-11-07
 - **Author:** ThemisDB Team
 - **Created:** 2026-11-07
-- **Last Updated:** 2026-12-04
+- **Last Updated:** 2026-12-18
 - **Status:** review
 - **Primary (Quelle der Wahrheit):** [ROADMAP.md](../../../ROADMAP.md), [FUTURE_ENHANCEMENTS.md](../../../FUTURE_ENHANCEMENTS.md)
 - **Bezug / Reference:** Issue #7189 — v2.4.0-alpha compendium sync
@@ -16,14 +16,24 @@
 - **Human_Author:** ThemisDB Team
 - **Source level:** level4
 - **SOT domain:** api-contract
-- **Canonical references:** `src/server/API.md`, `src/server/ARCHITECTURE.md`, `src/server/ROADMAP.md`
+- **Canonical references:** `ROADMAP.md`, `src/<module>/ROADMAP.md`, `src/PROVIDER_CONSUMER_WIRING_GAPS.md`
 - **Related milestone:** `DOC-MONTHLY-2026-12`
 
 > Exact model backend not verifiable from final document text alone.
 
+> **Authoritative status rule:** Dieses Dokument ist ein Feature-/Source-Inventar.
+> Kein Symbol, Klassenname, Build-Target, Testname oder Benchmarkwert in diesem
+> Appendix ist für sich allein ein Nachweis für Host-Wiring, aktuelle Ausführung,
+> Coverage, Performance, Security-Freigabe oder Produktionsreife. Bei Konflikten
+> gelten `ROADMAP.md`, `src/<module>/ROADMAP.md` und die Provider-/Consumer-Lücken.
+
 ## Wave status snapshot
 
-The current Wave status in the root roadmap is A ~70% (transaction/GPU blockers), B ~80% (representative-hardware and benchmark revalidation remain), C ~75% (C3 pending; C4 in progress; evidence refresh required), and D ~10–20% (early operability work). These are source-verified program estimates, not a statement that all chapter features are production-ready.
+The current release is `v2.4.0-alpha`; the alpha lane is not GA or
+production-ready. Wave A, AB, C and D remain release gates and no open wave is
+closed by source presence, a test declaration or a documentation update. Use the
+current root roadmap rather than the historical percentages embedded later in
+this appendix.
 
 ## v2.4.0-alpha roadmap alignment
 
@@ -47,37 +57,38 @@ Dieser Appendix bietet eine vollständige, strukturierte Übersicht aller Themis
 
 | Symbol | Status | Bedeutung |
 |--------|--------|-----------|
-| ✅ | **Production-Ready** | Vollständig implementiert, getestet (>85% Coverage), dokumentiert, performance-validated |
-| 🟢 | **MVP Complete** | Kernfunktionalität vorhanden, stabil, aber ggf. noch Optimierungen ausstehend |
-| 🟡 | **In Development** | Aktiv in Entwicklung, teilweise funktional, noch nicht production-grade |
-| 🟠 | **Design Phase** | Spezifikation vorhanden, Implementierung geplant |
-| 🔵 | **Planned** | Auf Roadmap, noch keine Spezifikation |
-| ⚪ | **Backlog** | Idee/Anforderung dokumentiert, keine aktive Planung |
-| 🔴 | **Alpha** | Frühes Stadium, API kann sich ändern |
-| ❌ | **Not Planned** | Bewusst nicht im Scope |
+| ✅ | **Inventoried** | Quellartefakt, API oder dokumentierter Implementierungspfad ist vorhanden; keine Aussage zu GA oder Ausführung |
+| 🟢 | **Component-wired** | Ein fokussierter Aufrufer/Host-Pfad ist quellenbasiert nachweisbar; Release-Evidenz kann offen sein |
+| 🟡 | **Partial / evidence open** | Provider, Consumer, Recovery, Security, Testausführung oder representative Performance ist nicht vollständig |
+| 🟠 | **Design / prototype** | Spezifikation oder Prototyp vorhanden, produktiver Pfad noch offen |
+| 🔵 | **Planned** | Auf der aktiven Roadmap, keine Quelle als produktiver Vertrag vorhanden |
+| 🔴 | **Isolated / broken path** | Komponente ist vorhanden, aber Produktionskonstruktion oder Wiring fehlt bzw. ist defekt |
+| ❌ | **Not planned / removed** | Bewusst außerhalb des Scopes oder mit dokumentiertem Entfernungsziel |
 
 ---
 
-## Zusammenfassung (v1.8.0, April 2026)
+## Aktuelle Zusammenfassung
+
+Die kanonische Release-Klassifikation ist global: `v2.4.0-alpha`, nicht GA und
+nicht production-ready. Das folgende Inventar bezeichnet Themenbereiche, nicht
+freigegebene Release-Claims.
 
 | Bereich | Status |
 |---------|--------|
-| **Core Database Engine** | ✅ Production-Ready |
-| **Multi-Model (Relational/Graph/Vector/Document/TS)** | ✅ Production-Ready |
-| **ACID Transactions / MVCC / SAGA** | ✅ Production-Ready |
-| **Security & Compliance (GDPR/HIPAA/CCPA/PCI/SOC2)** | ✅ Production-Ready |
-| **Horizontal Scaling / Sharding** | ✅ Production-Ready |
-| **High Availability / Replication** | ✅ Production-Ready |
-| **LLM/RAG Integration (llama.cpp)** | ✅ Production-Ready |
-| **Full-Text + Vector Hybrid Search** | ✅ Production-Ready |
-| **Analytics (OLAP/CEP/Process Mining)** | ✅ Production-Ready |
-| **Observability (Prometheus/OTel/Grafana)** | ✅ Production-Ready |
-| **Voice Assistant** | 🟢 MVP Complete |
-| **Chimera Multi-DB Adapter** | 🔴 Alpha |
-| **GPU Compute (CUDA/Vulkan/OpenCL)** | 🟢 MVP Complete |
-| **PostgreSQL Wire Protocol** | 🟢 MVP Complete |
-
-**Overall Production-Ready:** 40/46 modules (87%)
+| **Core Database Engine** | 🟡 Storage/Transaction/Recovery-Evidenz teilweise |
+| **Multi-Model (Relational/Graph/Vector/Document/TS)** | 🟡 Getrennte Komponenten; einheitliche atomare Integration offen |
+| **ACID Transactions / MVCC / SAGA** | 🟡 MVCC-Komponente vorhanden; Recovery- und SAGA-Produktionspfade offen |
+| **Security & Compliance** | 🟡 Kontrollimplementierungen vorhanden; Wave C, Pentest und Sign-off offen |
+| **Horizontal Scaling / Sharding** | 🟡 Komponenten und fokussierte Tests; Multi-Node-Release-Evidenz offen |
+| **High Availability / Replication** | 🟡 Quellen vorhanden; Produktions-Topologie und Transport-Wiring offen |
+| **LLM/RAG Integration** | 🟡 Umfangreiche Komponenten; Provider-/Host-/Performance-Evidenz teilweise |
+| **Full-Text + Vector Search** | 🟡 Kernimplementierung vorhanden; Host-Syntax, Recall und End-to-End offen |
+| **Analytics (OLAP/CEP/Process Mining)** | 🟡 Kernalgorithmen vorhanden; AQL-/Provider-Integration teilweise |
+| **Observability (Prometheus/OTel/Grafana)** | 🟡 Instrumentierung vorhanden; aktive Profiler-/Alerting-/Trace-Wiring offen |
+| **Voice Assistant** | 🟡 Heuristische und teilweise nicht durable Pfade; Produktions-Evidenz offen |
+| **Chimera Multi-DB Adapter** | 🔴 Alpha / Host-Wiring separat prüfen |
+| **GPU Compute (CUDA/Vulkan/OpenCL)** | 🟡 Backend-/Hardware-Matrix und Release-Ergebnisse prüfen |
+| **PostgreSQL Wire Protocol** | 🔴 Session existiert; aktiver Server-Listener/Host-Aufrufer fehlt |
 
 ---
 
@@ -632,66 +643,28 @@ Dieser Appendix bietet eine vollständige, strukturierte Übersicht aller Themis
 
 ---
 
-## Vollständige Modul-Übersicht (v1.8.0)
+## Modulstatus
 
-| Modul | Status | Compendium-Kapitel |
-|-------|--------|--------------------|
-| acceleration | 🟢 MVP Complete | §1.5 |
-| analytics | ✅ Production-Ready | §15, §29 |
-| api | ✅ Production-Ready | §32 |
-| aql | ✅ Production-Ready | §28, §32 |
-| auth | ✅ Production-Ready | §21 |
-| base | ✅ Production-Ready | §2 |
-| cache | ✅ Production-Ready | §8 |
-| cdc | ✅ Production-Ready | §11 |
-| chaos | ✅ Production-Ready | §18 |
-| chimera | 🔴 Alpha | §37 |
-| config | ✅ Production-Ready | §25 |
-| content | ✅ Production-Ready | §7 |
-| core | ✅ Production-Ready | §2 |
-| ethics_ai | ✅ Production-Ready | §24 |
-| exporters | ✅ Production-Ready | §16-ML |
-| failover | ✅ Production-Ready | §18 |
-| geo | ✅ Production-Ready | §14 |
-| governance | ✅ Production-Ready | §40 |
-| gpu | ✅ Production-Ready | §12 |
-| graph | ✅ Production-Ready | §6 |
-| importers | ✅ Production-Ready | §26 |
-| index | ✅ Production-Ready | §34 |
-| ingestion | ✅ Production-Ready | §11 |
-| llm | ✅ Production-Ready | §17 |
-| maintenance | ✅ Production-Ready | §30 |
-| metadata | ✅ Production-Ready | §35 |
-| network | ✅ Production-Ready | §31 |
-| observability | ✅ Production-Ready | §38 |
-| performance | ✅ Production-Ready | §20, §39 |
-| plugins | ✅ Production-Ready | §37 |
-| process | ✅ Production-Ready | §29 |
-| prompt_engineering | ✅ Production-Ready | §17 |
-| query | ✅ Production-Ready | §34 |
-| rag | ✅ Production-Ready | §17 |
-| replication | ✅ Production-Ready | §18 |
-| scheduler | ✅ Production-Ready | §8 |
-| search | ✅ Production-Ready | §13 |
-| security | ✅ Production-Ready | §36 |
-| server | ✅ Production-Ready | §31, §32 |
-| sharding | ✅ Production-Ready | §16 |
-| storage | ✅ Production-Ready | §8, §20 |
-| temporal | ✅ Production-Ready | §9 |
-| themis | ✅ Production-Ready | §2 |
-| timeseries | ✅ Production-Ready | §9 |
-| training | ✅ Production-Ready | §16-ML |
-| transaction | ✅ Production-Ready | mvcc |
-| updates | ✅ Production-Ready | §25 |
-| utils | ✅ Production-Ready | — |
-| voice | 🟢 MVP Complete | §17 |
+Die frühere 46-Modul-Tabelle war kein vollständiger oder aktueller Census. Für
+den aktiven Stand ist die Modulliste in `src/` verbindlich; je Modul gilt:
 
-**Gesamt:** 46 Module  
-**Production-Ready:** 43 (93%)  
-**MVP Complete:** 2 (4%)  
-**Alpha:** 1 (2%)
+1. `src/<module>/ROADMAP.md` für Status, offene Gates und Reife;
+2. `src/<module>/ARCHITECTURE.md` für Provider-/Consumer-Grenzen;
+3. `src/PROVIDER_CONSUMER_WIRING_GAPS.md` für bekannte hostübergreifende Lücken;
+4. `ROADMAP.md` für globale Release-, GA- und Wave-Entscheidungen.
+
+Das Feature-Inventar bis hierhin bleibt nützlich zur Navigation, darf aber nicht
+als Vollständigkeits- oder Production-Ready-Prozentzahl gelesen werden.
 
 ---
+
+## Historischer Inventarstand — nicht autoritativ
+
+Der folgende, ältere Abschnitt enthält frühere Versionen, Statuslabels,
+Leistungswerte und Planungsannahmen. Er bleibt als historische Spur erhalten,
+ist aber weder ein aktueller Release-Status noch eine Ausführungs- oder
+Zertifizierungsaussage. Aktuelle Aussagen sind ausschließlich aus den oben
+genannten kanonischen Quellen abzuleiten.
 
 ## Version History
 
