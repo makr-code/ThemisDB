@@ -485,7 +485,9 @@ Wir beobachten, dass NoSQL-Systeme Denormalisierung als First-Class-Konzept unte
 | **Insert New Order** | 1.2ms (3 inserts) | 0.8ms (1 insert) | **1.5x** | Transactional insert |
 | **Storage Overhead** | 100% (baseline) | 180% (+80%) | - | 1M orders, redundante Customer-Daten |
 
-*Testsystem: ThemisDB 3.11, 8 CPU cores, 32GB RAM, NVMe SSD, Median von 1000 Runs*
+*Historisches/illustratives Rechenbeispiel; kein aktuelles ThemisDB-Release. Die
+kanonische Revision ist `v2.4.0-alpha`. Konkrete Werte benötigen Revision,
+Workload, Rohartefakt und Wiederholungsnachweis.*
 
 **Wissenschaftliche Referenzen:**
 

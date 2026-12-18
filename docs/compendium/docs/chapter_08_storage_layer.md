@@ -1003,7 +1003,11 @@ auto health = orchestrator.getHealthReport();
 
 ## 8.10 TaskScheduler — Generischer Aufgaben-Planer (v1.5)
 
-`TaskScheduler` (`include/scheduler/task_scheduler.h`) ist ein produktionsreifer, allgemeiner Aufgaben-Planer für periodische AQL-Queries, Custom-Functions und CDC-Event-Trigger. Er ergänzt den `DatabaseMaintenanceOrchestrator` (§8.9), ist aber unabhängig nutzbar.
+`TaskScheduler` (`include/scheduler/task_scheduler.h`) ist eine vorhandene
+Scheduler-Komponente für periodische AQL-/Custom-/CDC-Arbeit. Der aktive
+Serverhost konstruiert Lifecycle-Teile, verdrahtet aber noch keinen belegten
+Produktions-Request-Dispatch; deshalb ist der Scheduler als Komponente, nicht
+pauschal als produktionsreif zu lesen.
 
 ### Features (v1.5)
 

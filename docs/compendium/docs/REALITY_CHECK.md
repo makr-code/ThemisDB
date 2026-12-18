@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-12-17"
-Last Updated: "2026-12-17"
+Last Updated: "2026-12-18"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -24,7 +24,7 @@ und alle dort verlinkten Kapitel.
 
 Geprüfte Revision: `de93d0c3` auf Branch
 `copilot/reality-check-source-code`.
-Prüfdatum: 2026-12-17.
+Letzter Konsolidierungsstand: 2026-12-18.
 
 ## Kurzfazit
 
@@ -47,6 +47,10 @@ GA noch production-ready**. Der Root-Status nennt außerdem 2 Critical- und
 22 High-Findings in der Audit-Ableitung
 ([`ROADMAP.md:114`](../../../ROADMAP.md#L114),
 [`ROADMAP.md:118`](../../../ROADMAP.md#L118)).
+
+Seit dem Erstbericht wurden Feature-Matrix und Kernkapitel repositoryweit gegen
+die Root-/Modul-SOTs bereinigt. Verbleibende Zahlen in historischen Tabellen sind
+nur mit Revision, Build, Hardware, Workload und Rohartefakt belastbar.
 
 ## Bewertungsskala
 

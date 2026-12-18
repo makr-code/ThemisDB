@@ -2697,7 +2697,8 @@ std::vector<float> loadSafeTensorsWeights(std::ifstream& file) {
 - ✅ NaN/Inf filtering (verhindert anomaly detection bypass)
 - ✅ Sampling: Bis zu 10.000 Weights für Performance
 
-**Status:** ✅ Fully implemented and secured
+**Status:** 🟡 Der dokumentierte Fix ist als Quelländerung vorhanden;
+Release-/Regression-Evidenz und Gesamt-Sicherheitsbewertung bleiben offen.
 
 ---
 
@@ -4083,8 +4084,9 @@ TEST(PluginSecurityTest, UnsignedGPUPluginRejected) {
 
 **With P0 fixes implemented:**
 - ✅ Overall risk: **LOW**
-- ✅ Production-ready for most use cases
-- ✅ High-security deployments supported
+- 🟡 Production-Eignung erst nach P0-Abschluss und aktualisierter GPU-
+  Tenant-/Recovery-/Hardware-Evidenz
+- 🟡 High-security-Deployments benötigen separates Threat Model und Sign-off
 
 **Next Steps:**
 1. **Immediate (P0):** Implement secure VRAM wipe
@@ -5903,12 +5905,14 @@ TEST(RocksDBSecurityTest, GetBaseDBNullCheck) {
 
 ### 36.14.8 Conclusion
 
-**Status:** ✅ All security issues resolved in v1.4.0
+**Status:** Historische v1.4.0-Aussage; nicht auf den aktuellen
+`v2.4.0-alpha`-Security-Status übertragbar.
 
 **Summary:**
 - **15 vulnerabilities fixed** (7 critical + 8 medium)
 - **0 outstanding issues**
-- **Production ready** storage layer
+- Historischer Storage-Härtungsstand; aktuelle Recovery-/Release-Gates separat
+  prüfen
 - **Comprehensive test coverage**
 
 **Deployment Recommendation:**
@@ -6564,7 +6568,8 @@ void updateLicenseMetrics() {
 
 ### 36.15.11 Conclusion
 
-**Status:** ✅ Production-ready License Management
+**Status:** 🟡 Lizenz-/Health-/CI-Komponenten vorhanden; Edition-, Deploy- und
+Operationssign-off bleiben scopeabhängig.
 
 **Features Implemented:**
 - ✅ Build-time license embedding (CMake integration)

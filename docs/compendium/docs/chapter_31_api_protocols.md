@@ -779,7 +779,9 @@ thread.start()
 
 ### 31.3.3 Performance-Vergleich: gRPC vs REST vs GraphQL {#chapter_31_3_3_performance-vergleich}
 
-Wir quantifizieren Performance-Charakteristiken mittels empirischer Benchmarks auf identischer Hardware (8-Core, 32GB RAM, 10 Gbps Network). Tests verwenden 1000 gleichzeitige Clients, jeweils 100K Requests. Messwerte repräsentieren p95-Latenzen und Throughput bei 80% CPU-Auslastung.
+Die folgende Tabelle ist ein historisches/illustratives Protokollvergleichsmodell.
+Sie ist ohne verlinkten SHA, Buildprofil, Host-/Listener-Wiring, Workload,
+Wiederholungen und Rohartefakt kein aktueller ThemisDB-Performance-Nachweis.
 
 | Protocol | Avg Latency (p95) | Throughput | Payload Size | Binary Format | Streaming | Type Safety |
 |----------|-------------------|------------|--------------|---------------|-----------|-------------|
@@ -789,10 +791,10 @@ Wir quantifizieren Performance-Charakteristiken mittels empirischer Benchmarks a
 
 **Key Findings:**
 
-- **gRPC ist 3.6x schneller** als REST (12ms vs 45ms p95-Latenz)
-- **gRPC erreicht 3.6x höheren Throughput** (18K vs 5K req/s)
-- **Payload-Overhead: gRPC 68% kleiner** (0.8 KB vs 2.5 KB)
-- **GraphQL bietet Flexibilität** auf Kosten von 30% Performance-Penalty vs gRPC
+- Die Verhältniswerte sind historische Beispielergebnisse; aktuell nicht als
+  ThemisDB-`v2.4.0-alpha`-Benchmark freigegeben.
+- Transport-, Serialisierungs-, Authorisierungs- und Listener-Unterschiede müssen
+  im selben reproduzierbaren Messlauf kontrolliert werden.
 
 **Latency Breakdown (p95):**
 

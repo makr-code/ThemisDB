@@ -696,7 +696,7 @@ Dieser Appendix bietet eine vollständige, strukturierte Übersicht aller Themis
 
 | Symbol | Status | Bedeutung |
 |--------|--------|-----------|
-| ✅ | **Production-Ready** | Vollständig implementiert, getestet (>85% Coverage), dokumentiert, performance-validated |
+| ✅ | **Historisches Label** | Frühere Production-Ready-Markierung; ohne aktuelle Revisionsevidenz nicht autoritativ |
 | 🟢 | **MVP Complete** | Kernfunktionalität vorhanden, stabil, aber ggf. noch Optimierungen ausstehend |
 | 🟡 | **In Development** | Aktiv in Entwicklung, teilweise funktional, noch nicht production-grade |
 | 🟠 | **Design Phase** | Spezifikation vorhanden, Implementierung geplant |
@@ -709,17 +709,17 @@ Dieser Appendix bietet eine vollständige, strukturierte Übersicht aller Themis
 
 ## Zusammenfassung
 
-**Aktuelle Reife (Stand Feb 2026):**
-- **Core Database**: ✅ Production-Ready (85%+ Test Coverage)
-- **Multi-Model Support**: ✅ Production-Ready (Relational, Graph, Vector, Document, Time-Series)
-- **Security & Compliance**: ✅ Production-Ready (DSGVO, BSI C5, Audit Logging)
-- **Horizontal Scaling**: ✅ Production-Ready (2/4/8-Node Clusters, 91% Efficiency)
+**Historische Selbsteinschätzung (Stand Feb 2026; nicht autoritativ):**
+- **Core Database**: 🟡 Quellkomponenten vorhanden; Coverage/Release-Evidenz aktuell nicht verfügbar
+- **Multi-Model Support**: 🟡 separate Implementierungen; atomare Cross-Model-Integration offen
+- **Security & Compliance**: 🟡 Kontrollimplementierungen/Mapping; Wave-C-, Pentest- und Zertifizierungs-Sign-off offen
+- **Horizontal Scaling**: 🟡 Komponenten vorhanden; 91-%-Skalierung keine aktuelle Release-Baseline
 - **High Availability**: 🟢 MVP Complete (Hot Spare, WAL Replication, promoted from Alpha)
 - **Voice Assistant**: 🆕 Beta (Whisper STT, Piper TTS, Meeting Protocols, Call Center Automation)
 - **LLM/RAG Integration**: 🟢 MVP Complete (8 Features: Prefix/Response Caching, Multi-GPU, Paged Attention, LoRA, Grammar-Constrained Generation, RoPE Scaling, Vision - promoted from Alpha)
 - **Performance Optimizations**: 🟢 MVP Complete (Flash Attention, Speculative Decoding, Continuous Batching)
 - **PostgreSQL Wire Protocol**: 🟡 In Development (COPY, LISTEN/NOTIFY, Binary Format, Pipeline Mode - see src/server/FUTURE_ENHANCEMENTS.md)
-- **Enhanced Monitoring**: ✅ Production-Ready (30+ Prometheus-Metriken für LLM, HA, Performance)
+- **Enhanced Monitoring**: 🟡 Metrik-/Dashboard-Komponenten vorhanden; aktive Trace-/Profiler-/Alerting-Wiring offen
 
 ---
 
@@ -990,7 +990,7 @@ Die folgenden Komponenten wurden mit dem v1.9.x-Release (Commit 2026-04-12) in d
 
 | Feature | Modul | Status | Tests | Beschreibung |
 |---------|-------|--------|-------|-------------|
-| `TaskScheduler` | `scheduler/` | ✅ GA | — | Cron/Interval/CDC/Manual/Webhook Trigger; 5/6-Feld, Timezone |
+| `TaskScheduler` | `scheduler/` | 🟡 Source-Komponente; Produktions-Request-Dispatch offen | — | Cron/Interval/CDC/Manual/Webhook Trigger; 5/6-Feld, Timezone |
 | DAG-Workflow-Engine | `scheduler/` | ✅ GA | — | Topologische Ausführung, paralleler Fan-Out, `branch_condition` |
 | Retry-Policies | `scheduler/` | ✅ GA | — | FIXED/EXPONENTIAL/LINEAR/JITTER/FIBONACCI |
 | `TaskScheduler` Dynamic Scaling | `scheduler/` | ✅ GA | — | Auto-Concurrency via Queue-Tiefe + `enable_dynamic_scaling` |
@@ -1012,7 +1012,7 @@ Die folgenden Komponenten wurden mit dem v1.9.x-Release (Commit 2026-04-12) in d
 | `CEPEngine` Event Types | `analytics/` | ✅ GA | — | CDC (INSERT/UPDATE/DELETE), Graph, Query, System events; MPMC Ring Buffer |
 | `AnomalyDetector` | `analytics/` | ✅ GA | — | Isolation Forest; konfigurierbare Kontaminationsrate; Rolling Window |
 | `ModelServingEngine` | `analytics/` | ✅ GA | — | Online + Batch ONNX Inference; versioniertes Model Loading |
-| Inkrementelle Materialized Views | `analytics/` | ✅ GA | — | CDC-getrieben; Delta-Update ohne Full-Recompute |
+| Inkrementelle Materialized Views | `analytics/` | 🟡 API vorhanden; Produktions-Subscription/Lifecycle offen | — | Delta-Update-Komponente ohne bestätigten CDC-Host-Lifecycle |
 
 ### Search-Modul (v2.4)
 
@@ -1244,7 +1244,7 @@ Die folgenden Komponenten wurden mit dem v1.9.x-Release (Commit 2026-04-12) in d
 
 | Feature | Modul | Status | Tests | Beschreibung |
 |---------|-------|--------|-------|-------------|
-| `AdaptiveQueryCache` (L1/L2/L3) | `cache/` | ✅ GA | — | BoundedLRU (L1) + zstd/lz4 (L2) + RocksDB (L3); Adaptive TTL |
+| `AdaptiveQueryCache` (L1/L2/L3) | `cache/` | 🟡 Cache-Komponente vorhanden; Query-Owner/Wiring offen | — | BoundedLRU (L1) + zstd/lz4 (L2) + RocksDB (L3); Adaptive TTL |
 | `SemanticCache` | `cache/` | ✅ GA | — | SHA-256 Fingerprint + Cosine Similarity; semantische Äquivalenz |
 | GDPR-aware Invalidation | `cache/` | ✅ GA | — | `invalidatePII()` (Art. 17); UUID-basierte PII-Verknüpfung |
 | Tenant-Isolation + Quotas | `cache/` | ✅ GA | — | `per_tenant_max_bytes`; cross-tenant Zugriff = nullopt |

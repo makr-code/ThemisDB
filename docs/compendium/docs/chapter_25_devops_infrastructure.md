@@ -4832,13 +4832,21 @@ Siehe auch: [Kapitel 30: Monitoring & Observability](#chapter-30) für erweitert
 
 ## 25.7 Multi-Region Failover {#multi-region-failover}
 
-Multi-Region-Deployments sind essentiell für globale Hochverfügbarkeit und reduzieren Latency durch geografische Nähe zu Endnutzern. ThemisDB unterstützt Active-Active- und Active-Passive-Replikation über AWS-Regions, GCP-Zones oder Azure-Regions hinweg mit automatischem Failover bei regionalen Ausfällen. Cross-Region-Replication nutzt asynchrone Replikation mit Conflict-Resolution-Strategien für Eventually-Consistent-Datenmodelle. Wir implementieren DNS-basiertes Failover mit Route53 Health Checks, Application-Level-Failover mit intelligenten Client-Libraries und Database-Level-Replication mit ThemisDB-nativen Clustering-Features.
+Multi-Region-Deployments sind ein Architekturziel für Hochverfügbarkeit. Das
+Repository enthält Replikations-, Conflict- und Failover-Komponenten, aber
+keinen belegten produktiven Active-Active-/Active-Passive-Topologievertrag mit
+DNS-, Transport-, ACK-, Fencing-, Recovery- und Client-Failover-Lifecycle.
+Die folgenden AWS-/CRDT-Beispiele sind Referenzdesigns, keine freigegebene
+ThemisDB-Cloud-Funktion.
 
 Multi-Region-Architekturen müssen Trade-offs zwischen Consistency, Availability und Partition Tolerance (CAP-Theorem) berücksichtigen. Für ThemisDB priorisieren wir Availability und Partition Tolerance mit tunable Consistency-Levels (eventual, strong, bounded-staleness). Cross-Region-Network-Latency beeinflusst Replication-Lag und Query-Performance - typische RTT zwischen EU-Central und US-East beträgt ~80-100ms. Konfliktauflösung erfolgt durch Last-Write-Wins (LWW), Version-Vectors oder Application-Level-Merge-Functions je nach Use-Case-Anforderungen.
 
 ### Active-Active Replikation
 
-Active-Active-Topologien erlauben Writes in allen Regions gleichzeitig mit bidirektionaler Replikation. Dies maximiert Write-Throughput und reduziert Latency für geografisch verteilte Benutzer, erfordert aber sophisticated Conflict-Resolution-Mechanismen bei gleichzeitigen Updates desselben Dokuments in verschiedenen Regions. ThemisDB implementiert CRDTs (Conflict-free Replicated Data Types) für automatische Merge-Operationen ohne manuelle Intervention.
+Active-Active-Topologien erlauben Writes in allen Regionen, erfordern aber
+durablen Mehrschreiber-Transport und validierte Konfliktsemantik. CRDT-Typen
+oder Resolver im Quellbaum sind noch kein Nachweis, dass ein produktiver
+Multi-Region-Host sie automatisch nutzt oder korrekt wiederherstellt.
 
 ```hcl
 # multi-region.tf: Cross-Region Setup
@@ -4913,7 +4921,11 @@ class ResilientThemisClient:
 
 Disaster Recovery (DR) Planning definiert Prozesse und Technologien zur Wiederherstellung kritischer IT-Systeme nach katastrophalen Ausfällen wie Datacenter-Brand, Naturkatastrophen, Ransomware-Attacken oder menschlichem Versagen. Für ThemisDB implementieren wir mehrstufige Backup-Strategien mit automatisierten Restore-Tests, Point-in-Time-Recovery (PITR) für präzise Wiederherstellung und geografisch verteilte Backup-Replikation für zusätzliche Redundanz. Recovery Time Objective (RTO) definiert maximale tolerierbare Downtime, Recovery Point Objective (RPO) definiert maximalen tolerierbaren Datenverlust.
 
-Production-Grade-DR erfordert regelmäßige Disaster-Recovery-Drills zur Validierung von Procedures und Identifikation von Schwachstellen. ThemisDB-Backups werden in Write-Once-Read-Many (WORM) S3 Buckets gespeichert mit Glacier-Integration für kosteneffiziente Langzeitarchivierung. Automatisierte Restore-Tests verifizieren Backup-Integrität und messen tatsächliche Restore-Zeiten unter Production-Load. Compliance-Anforderungen wie DSGVO erfordern 7-Jahres-Retention für bestimmte Datentypen mit verschlüsselter Speicherung und Audit-Logging aller Backup-Access-Events.
+Production-Grade-DR erfordert regelmäßige Disaster-Recovery-Drills. Die
+folgenden S3/WORM/Glacier- und Restore-Testmuster sind Zielkonfigurationen.
+Der aktuelle Restore-Pfad ist nicht als atomar oder produktionsreif belegt:
+Destruktive Restore-Schritte, unvollständige Prüfsummen/PITR-Abdeckung und
+fehlende providergebundene Dauer-Nachweise müssen vor Nutzung geschlossen sein.
 
 ### Backup & Restore Strategie
 

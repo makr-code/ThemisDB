@@ -358,7 +358,10 @@ def detokenize(token):
 
 ## 40.5 Data Lifecycle & Retention Management {#chapter_40_5_data-lifecycle-retention}
 
-Der Data Lifecycle beschreibt alle Phasen vom Ingest bis zur sicheren Löschung: Klassifizierung bei Aufnahme, verschlüsselte Speicherung, kontrollierte Nutzung mit Purpose Limitation, Archivierung in Cold Storage nach Ablauf der Hot-Retention-Period und schließlich Crypto-Erase bei Right-to-be-forgotten-Requests. Wir implementieren automatisierte Retention-Policies durch Stündliche Background-Jobs (LOW Priority), die Ablaufdaten prüfen und Transition-Workflows auslösen. Dies gewährleistet DSGVO-Compliance (Art. 5 Abs. 1e: Speicherbegrenzung) ohne manuelle Intervention.
+Der Data Lifecycle beschreibt alle Phasen vom Ingest bis zur sicheren Löschung: Klassifizierung bei Aufnahme, verschlüsselte Speicherung, kontrollierte Nutzung mit Purpose Limitation, Archivierung in Cold Storage nach Ablauf der Hot-Retention-Period und schließlich Crypto-Erase bei Right-to-be-forgotten-Requests. Geplante oder vorhandene Retention-Komponenten können DSGVO-relevante
+Speicherbegrenzung unterstützen. Das garantiert allein keine Compliance: Scope,
+Downstream-Löschung, durable Policy-Durchsetzung, Nachweise und Rechtsgrundlage
+sind separat zu validieren.
 
 **Lifecycle-Phasen:**
 - **Ingest:** Klassifizierung, Validation, Encryption
@@ -382,7 +385,9 @@ retention:
 
 ## 40.6 Audit Logging & Evidence Management {#chapter_40_6_audit-logging-evidence}
 
-Audit Logs dokumentieren alle sicherheitsrelevanten Operationen (Zugriffe, Änderungen, Löschungen, Policy-Deployments) in einer manipulationssicheren SHA-256-Hash-Chain. Jeder Log-Eintrag enthält Timestamp, Actor (User/Service-Account), Operation, Resource-Identifier und Result (Success/Failure). Der Evidence Store sammelt zusätzlich Artefakte für Compliance-Audits: Ticket-IDs für Change-Approvals, Screenshots von IAM-Konfigurationen, signierte Exports von Access-Grants und Hash-Chain-Verifications. Diese strukturierte Evidenz ermöglicht nachweisbare Compliance gegenüber ISO 27001 (A.12.4.1), SOX (Section 404) und SOC 2 (CC4.1).
+Audit Logs dokumentieren alle sicherheitsrelevanten Operationen (Zugriffe, Änderungen, Löschungen, Policy-Deployments) in einer manipulationssicheren SHA-256-Hash-Chain. Jeder Log-Eintrag enthält Timestamp, Actor (User/Service-Account), Operation, Resource-Identifier und Result (Success/Failure). Der Evidence Store sammelt zusätzlich Artefakte für Compliance-Audits: Ticket-IDs für Change-Approvals, Screenshots von IAM-Konfigurationen, signierte Exports von Access-Grants und Hash-Chain-Verifications. Diese Struktur kann Auditnachweise organisieren. Sie belegt weder automatisch
+ISO-27001-, SOX- noch SOC-2-Konformität; dafür sind kontrollgebundene Ausführung,
+wirksamer Scope, unabhängige Prüfung und Sign-off erforderlich.
 
 **Komponenten:**
 - Immutable Audit Log (Kapitel 36)

@@ -6840,7 +6840,7 @@ cmake -DTHEMIS_ENABLE_LLM=ON -DTHEMIS_ENABLE_LORA=ON ..
 | Komponente | Implementierung | Status | Empfehlung |
 |-----------|----------------|--------|------------|
 | `LoRAAdapterManager` | `include/llm/lora_framework/lora_adapter_manager.h` | Legacy (deprecated) | Nicht für Neuentwicklung |
-| `MultiLoRAManager` | vLLM-Style, Multi-GPU-Unterstützung | Produktionsreif ✅ | Empfohlen |
+| `MultiLoRAManager` | vLLM-inspirierte API und Multi-GPU-/Fallback-Pfade | 🟡 Source-Komponente; Host-/Hardware-Evidenz offen | Empfohlener Entwicklungspfad |
 
 > **Wichtig:** Der legacy `LoRAAdapterManager` lädt Adapter, wendet sie aber nicht auf Modellgewichte an (bekanntes Issue: `applyAdapter()` ohne Gewichtsfusion). Für produktiven Einsatz ausschließlich `MultiLoRAManager` verwenden.
 
@@ -6944,10 +6944,10 @@ ThemisDB unterstützt **ONNX**-Modelle und **CLIP** (Contrastive Language–Imag
 
 | Feature | Status | Build-Flag |
 |---------|--------|-----------|
-| ONNX Runtime Integration | ✅ Produktionsreif | `-DTHEMIS_ENABLE_ONNX=ON` |
-| CLIP-Embeddings (Text+Bild) | ✅ Produktionsreif | `-DTHEMIS_ENABLE_CLIP=ON` |
+| ONNX Runtime Integration | 🟡 Build-/Runtime-Pfad; Modell- und Provider-Evidenz prüfen | `-DTHEMIS_ENABLE_ONNX=ON` |
+| CLIP-Embeddings (Text+Bild) | 🟡 Plugin-/Fallback-Pfad; reale Modellinferenz prüfen | `-DTHEMIS_ENABLE_CLIP=ON` |
 | Vision/LLaVA Multi-Modal | ⚠️ Experimentell | `-DTHEMIS_ENABLE_VISION=ON` |
-| Flash Attention (CUDA) | ✅ Produktionsreif | CUDA erforderlich |
+| Flash Attention (CUDA) | 🟡 Kernel-/Fallback-Pfad; representative GPU-Evidenz offen | CUDA erforderlich |
 
 ---
 

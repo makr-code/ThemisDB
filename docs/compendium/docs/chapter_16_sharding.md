@@ -1416,8 +1416,9 @@ replication:
 ```
 
 **Vorteile:**
-- ✅ Zero Data Loss garantiert
-- ✅ Replica immer auf aktuellem Stand
+- 🟡 Zero-Data-Loss-/Replica-Freshness-Ziel; hängt von durablem Transport,
+  ACK-Semantik, Quorum und Recovery-Evidenz ab
+- 🟡 Replica-Freshness muss über den realen Replikationspfad gemessen werden
 
 **Nachteile:**
 - ⚠️ Höhere Write-Latenz (+50-100ms)

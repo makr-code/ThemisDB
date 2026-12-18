@@ -792,7 +792,8 @@ kubectl set image deployment/themisdb-node1 themisdb=themisdb:1.3.4
 In diesem Kapitel haben Sie gelernt:
 
 ✅ **Systemanforderungen:** CPU, RAM, Storage Best Practices  
-✅ **Docker Installation:** Schnellste Methode, Production-ready  
+🟡 **Docker Installation:** Schnellster Lab-/Pilot-Pfad; Image-, Port-,
+Security-, Persistence- und Release-Evidenz für den Ziel-Build separat prüfen
 ✅ **Binary Installation:** Systemweit oder lokal  
 ✅ **Source Build:** Für Custom Builds und Development  
 ✅ **Konfiguration:** Tuning für Performance und Security  

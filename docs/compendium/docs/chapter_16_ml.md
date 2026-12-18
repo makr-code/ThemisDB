@@ -2584,9 +2584,9 @@ ThemisDB implementiert eine **world-class, unified ML architecture** mit folgend
 
 ### Key Features
 
-1. **Unified Storage**: Models und Adapters als BaseEntity mit Document + Graph + Vector Support
-2. **llama.cpp Integration**: Production-ready LLM Inference mit GPU Acceleration
-3. **LoRA Training**: Efficient Fine-Tuning mit Mixed Precision und Multi-GPU
+1. **Unified Storage**: Modell-/Adapter-Schnittstellen vorhanden; gemeinsame atomare Publikation pro Modellpfad separat prüfen
+2. **llama.cpp Integration**: Modellinferenzquelle und GPU-/CPU-Pfade vorhanden; representative Release-/Hardware-Evidenz offen
+3. **LoRA Training**: CPU-/Testpfade vorhanden; produktives Multi-GPU-Training und Serving-Aktivierung weiterhin offen
 4. **Complete Traceability**: Audit Logging von Model + Adapter → Response
 5. **Security**: Cryptographic Verification, Encryption at Rest, Checksum Validation
 6. **Performance**: GPU Acceleration, KV Cache, Batch Processing, Kernel Fusion
@@ -2766,7 +2766,10 @@ Für Production Deployment siehe:
 
 <!-- Source: include/training/ — training_pipeline.h, incremental_lora_trainer.h, auto_labeler.h, lora_checkpoint_manager.h, provenance_tracker.h -->
 
-> **Neu in v1.8.0** – Das Training-Modul bietet eine vollständige, produktionsreife Pipeline vom Rohdokument bis zum einsetzbaren LoRA-Adapter. Alle Stufen sind einzeln konfigurierbar und über einen einheitlichen `TrainingPipeline`-Orchestrator zusammengefasst.
+> **Quellstatus:** Das Training-Modul enthält Pipeline-, Labeling-, Trainer-,
+> Checkpoint- und Provenienzschnittstellen. Reales Multi-GPU-Training, signierte
+> Admission, Serving-Aktivierung, Autorisierung, Crash-/Concurrency-Evidenz und
+> representative Performance bleiben Release-Gates.
 
 ### 16.11.1 TrainingPipeline — End-to-End-Orchestrator
 
@@ -2993,11 +2996,11 @@ auto affected = tracker.findBySoure("urn:themisdb:legal:BImSchG-2024-01-15");
 
 | Komponente | Status | Training-Durchsatz | Memory |
 |------------|--------|-------------------|--------|
-| `AutoLabeler` | ✅ Production-Ready | 5.000 docs/min (LLM-abhängig) | 500 MB |
-| `IncrementalLoRATrainer` | ✅ Production-Ready | 4.600 samples/min (4×GPU, 4-bit) | 8 GB × GPU |
-| `LoRACheckpointManager` | ✅ Production-Ready | < 2 s / Checkpoint | Adapter-Größe |
-| `ProvenanceTracker` | ✅ Production-Ready | < 1 ms / Record | RocksDB |
-| `TrainingPipeline` (gesamt) | ✅ Production-Ready | 12.000 Docs → Adapter in ~15 min | — |
+| `AutoLabeler` | 🟡 Quellkomponente | historisches Ziel: 5.000 docs/min (LLM-abhängig) | Zielgröße: 500 MB |
+| `IncrementalLoRATrainer` | 🟡 CPU-/Testpfade; GPU-Produktion offen | historisches Ziel: 4.600 samples/min | modell-/hardwareabhängig |
+| `LoRACheckpointManager` | 🟡 Checkpoint-API vorhanden | historisches Ziel: < 2 s/Checkpoint | Adaptergröße |
+| `ProvenanceTracker` | 🟡 Persistenz-API vorhanden | historisches Ziel: < 1 ms/Record | RocksDB |
+| `TrainingPipeline` (gesamt) | 🟡 Integrationspfad vorhanden | historisches Beispiel, nicht releasevalidiert | — |
 
 ---
 
@@ -3011,7 +3014,10 @@ auto affected = tracker.findBySoure("urn:themisdb:legal:BImSchG-2024-01-15");
 
 ## 16.12 Exporters-Modul — C++ Produktions-API (v1.x)
 
-Das Exporters-Modul (`include/exporters/`, `src/exporters/`) stellt eine produktionsreife Export-Pipeline für LLM-Trainingsdaten bereit: JSONL, Parquet, Apache Arrow IPC, HuggingFace Datasets, Streaming, Incremental/Delta und Instruction-Tuning-Format-Templates.
+Das Exporters-Modul (`include/exporters/`, `src/exporters/`) stellt
+Export-Schnittstellen und mehrere Formatanbindungen bereit. Sichtbarer
+Provider-/Hostpfad, Credentials, Wiederaufnahme, atomare Dateipublikation und
+representative Performance sind je Exportformat separat zu validieren.
 
 ### 16.12.1 HuggingFaceExporter — direkt auf HuggingFace Hub
 
