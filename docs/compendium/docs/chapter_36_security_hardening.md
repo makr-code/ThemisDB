@@ -2929,7 +2929,8 @@ for (it->Seek(prefix); it->Valid(); it->Next()) {
 - ✅ Malicious LoRa adapters now rejected
 - ✅ Resource leaks prevented
 - ✅ DoS attacks mitigated
-- ✅ Production ready
+- 🟡 Quellfixes und fokussierte Prüfungen vorhanden; aktuelle Release- und
+  Signaturverifikations-Gates bleiben offen
 
 **Next Steps:**
 1. LoRa: Implement full cryptographic signature verification (Phase 2)
@@ -4842,7 +4843,8 @@ KDC-/Platform-, Security-, Scale- und Release-Evidenz offen
 <!-- Source: docs/SIGNATURE_VERIFICATION_GUIDE.md -->
 
 **Version:** 1.0  
-**Status:** Production Ready  
+**Status:** 🟡 Source-/Testpfad vorhanden; produktive Signier- und
+Release-Freigabe offen
 **Last Updated:** 2026-10-02
 
 Diese Sektion dokumentiert das **RSA-SHA256 Signature Verification System** für LoRA-Adapters und Model-Weights mit OpenSSL-basierter kryptographischer Verifikation.
@@ -5393,7 +5395,8 @@ ctest -R SignatureVerifierTests
 
 ### 36.13.12 Conclusion
 
-**Status:** ✅ Production Ready
+**Status:** 🟡 Implementierung vorhanden; aktuelle Wave-C-/Security-Evidenz und
+Deployment-Sign-off offen
 
 **Implemented Features:**
 - ✅ RSA-SHA256 signature verification
@@ -6747,7 +6750,12 @@ wasm_plugin.shutdown();
 
 **WasmPluginRuntime:** `WASMTIME` / `WASMER` / `WASM3`
 
-### 36.17.3 PluginHealthMonitor — Automatische Recovery
+### 36.17.3 PluginHealthMonitor — vorgesehener Recovery-Pfad
+
+> **API-Warnung:** Das folgende Beispiel ist konzeptionell und muss gegen die
+> kanonische Header-API angepasst werden. Der aktive Header verwendet
+> `PluginHealthMonitor(config)` und `startMonitoring()`; Manager-/Config-
+> Konstruktion und `start()` sind nicht als aktuelle Signatur belegt.
 
 ```cpp
 #include "plugins/plugin_health_monitor.h"
@@ -6758,7 +6766,7 @@ hmcfg.notify_on_critical      = true;
 hmcfg.auto_disable_on_failure = true;
 hmcfg.max_recovery_attempts   = 3;
 
-themis::plugins::PluginHealthMonitor monitor(plugin_manager, hmcfg);
+themis::plugins::PluginHealthMonitor monitor(hmcfg);
 
 // Monitoring-Event-Callback
 monitor.setEventCallback([] (const themis::plugins::MonitoringEventData& e) {
@@ -6767,7 +6775,7 @@ monitor.setEventCallback([] (const themis::plugins::MonitoringEventData& e) {
     }
 });
 
-monitor.start();
+monitor.startMonitoring();
 
 // Plugin-Status abfragen
 auto status = monitor.getPluginStatus("my_plugin");

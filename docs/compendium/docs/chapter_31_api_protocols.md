@@ -3413,9 +3413,9 @@ class ThemisClientPool:
 
 **Benefits:**
 - Connection reuse (HTTP keep-alive)
-- Automatic failover if replica unhealthy
-- Load distribution across replicas
-- Circuit breaker on connection timeouts
+- Round-robin selection across configured replicas
+- Ein Health-Check, Failover-Entscheid oder Circuit Breaker ist in diesem
+  Snippet nicht implementiert und muss separat ergänzt sowie getestet werden
 
 ### 31.8.2 Bidirectional Streaming (gRPC-like)
 
@@ -4223,11 +4223,15 @@ Diese Referenzen kombinieren theoretische Fundierung (Fielding, RFCs), empirisch
 
 ---
 
-## 31.13 Network-Modul — C++ Produktions-API (v1.8)
+## 31.13 Network-Modul — C++ Komponenten-API (Produktionshost-Wiring prüfen)
 
 ### 31.13.1 WireProtocolServer — Binäres TCP-Protokoll
 
-`WireProtocolServer` (`include/network/wire_protocol_server.h`) implementiert das Hochleistungs-Binary-TCP-Protokoll auf Port 8766 mit dediziertem I/O-Thread-Pool, TLS 1.3 / mTLS, Auth und WebSocket-Upgrade.
+`WireProtocolServer` (`include/network/wire_protocol_server.h`) implementiert
+eine Binary-TCP-Komponente. Dass die Klasse im Build enthalten ist, belegt noch
+keine aktive Konstruktion, Listener-Registrierung oder Veröffentlichung durch
+`main_server`; Host-, TLS-, Auth- und WebSocket-Wiring sind vor Nutzung zu
+prüfen.
 
 ```cpp
 #include "network/wire_protocol_server.h"

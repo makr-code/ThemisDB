@@ -4360,7 +4360,8 @@ CommBackend selectBackend() {
 | 4 | 4.0x | 3.6x | 90% | 10% |
 | 8 | 8.0x | 6.8x | 85% | 15% |
 
-**Benchmark-Results (Llama-2-7B, LoRA Rank 16):**
+**Historische/illustrative Skalierungswerte (Llama-2-7B, LoRA Rank 16); kein
+aktueller Resultatartefakt:**
 
 ```aql
 // Multi-GPU Scaling Benchmark

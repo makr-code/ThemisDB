@@ -530,7 +530,10 @@ Low cardinality: Status (10 values)
 
 **Hot Data:** Frequently accessed data
 
-**Hot Spare:** Fully configured standby node in a database cluster that can automatically take over (failover) when an active shard fails, typically within <5 seconds. Provides high availability with zero data loss when combined with WAL replication. See Chapter 16.10.1.
+**Hot Spare:** Standby-Konzept für den Ausfall eines aktiven Shards. Ein
+Takeover unter 5 Sekunden oder mit Zero Data Loss ist ein Ziel, kein im
+aktuellen Alpha-Release freigegebener Cluster-SLO. Erfordert nachgewiesenen
+durablen Transport, Fencing, ACK-Semantik und Recovery.
 
 **Index:** Data structure for fast lookups
 
@@ -684,9 +687,14 @@ Low cardinality: Status (10 values)
 
 **Voice Assistant:** Enterprise feature providing natural language voice interaction using Whisper (STT), Piper (TTS), and llama.cpp (LLM). Enables call center automation, meeting protocol generation, and voice-controlled database queries with DSGVO-compliant storage. See Chapter 10.7.
 
-**WAL (Write-Ahead Log):** Transaction log that records all database changes before they are applied, ensuring durability and enabling replication. In ThemisDB v1.5.0-dev, WAL replication provides zero-data-loss failover with support for synchronous, asynchronous, and hybrid replication modes. See Chapter 16.10.2.
+**WAL (Write-Ahead Log):** Transaction log that records changes before they are
+applied. ThemisDB enthält WAL-/Replication-Komponenten; Zero-Data-Loss-Failover
+ist nur mit validiertem synchronem Transport, ACK-, Fencing- und
+Recovery-Pfad zu behaupten.
 
-**WAL Replication:** Replication mechanism based on Write-Ahead Log streaming that continuously transfers transaction log entries from primary to replica nodes. Supports sync (zero data loss, higher latency), async (minimal latency, potential data loss), and hybrid modes. See Chapter 16.10.2.
+**WAL Replication:** Konzept und Komponenten für das Streamen von WAL-Einträgen.
+Sync/Async/Hybrid beschreiben Zielmodi; produktive Transport-, Follower-ACK-,
+Replica-Recovery- und Datenverlustsemantik bleiben releasebezogen zu belegen.
 
 **Warm Data:** Occasionally accessed data
 

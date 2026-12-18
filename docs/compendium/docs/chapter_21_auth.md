@@ -1641,6 +1641,10 @@ auth:
 
 ### 21.10.11 Performance-Referenz
 
+> **Historische Zielwerte:** Ohne revisions-, hardware-, Workload- und
+> Provider-gebundenes Rohartefakt sind diese Zahlen keine aktuelle Auth- oder
+> Wave-C-Releasebaseline.
+
 | Klasse | Operation | Latenz (P50) | Latenz (P99) | Throughput |
 |--------|-----------|-------------|-------------|-----------|
 | `JWTValidator` | Sync validate (cached JWKS) | 0.3 ms | 1.2 ms | 50K req/s |

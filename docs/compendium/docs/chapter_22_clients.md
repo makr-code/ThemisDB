@@ -271,7 +271,7 @@ pool = ConnectionPool(
 )
 ```
 
-**Connection Pool Performance Benchmarks:**
+**Historisches Connection-Pool-Planungsmodell (keine gemeinsame SDK-Baseline):**
 
 | Metric | Without Pool | With Pool (10 conn) | With Pool (50 conn) | Improvement |
 |--------|-------------|---------------------|---------------------|-------------|
@@ -859,7 +859,8 @@ const users = await new QueryBuilder<User>('users')
 
 ORM-Integration ermöglicht Object-Relational Mapping mit automatischer Serialisierung/Deserialisierung und Relationship-Management. Die Implementation folgt Active Record oder Data Mapper Patterns.
 
-**Query Builder Overhead Benchmarks:**
+**Historisches Query-Builder-/ORM-Modell; SDK, Serverrevision und Workload
+separat messen:**
 
 | Query Type | Raw AQL | Query Builder | ORM | Builder Overhead |
 |-----------|---------|---------------|-----|------------------|
@@ -900,7 +901,8 @@ print(f"Batch insert: {batch_insert_time:.2f}s")     # ~0.5-1 Sekunde
 print(f"Speedup: {single_insert_time / batch_insert_time:.1f}x")  # ~20-30x
 ```
 
-**Batch vs Single Operations Benchmark:**
+**Historisches Batch-vs-Single-Beispiel; aktuelle SDK- und Host-Messung
+ausstehend:**
 
 | Operation | Documents | Single Ops | Batch Ops | Speedup |
 |-----------|-----------|-----------|-----------|---------|

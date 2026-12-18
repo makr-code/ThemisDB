@@ -539,7 +539,9 @@ scrape_configs:
 
 ### 37.1.4 Integration Performance Benchmarks {#chapter_37_1_4_integration-benchmarks}
 
-Wir vergleichen die [Performance-Charakteristiken](../appendix_h_glossary.md#performance-characteristics) der wichtigsten Integrationen anhand von [Latenz](../appendix_h_glossary.md#latency), [Throughput](../appendix_h_glossary.md#throughput) und [Resource Overhead](../appendix_h_glossary.md#resource-overhead). Die Benchmarks wurden auf identischer Hardware unter kontrollierten Bedingungen durchgeführt.
+Die folgende Tabelle ist ein historisches/illustratives Integrationsmodell.
+Ohne verlinkte Revision, Workload, Hardware, Provider-Versionen und Rohartefakte
+ist sie kein aktueller ThemisDB-Integrationsbenchmark.
 
 | Integration | Sync Latency (P50/P99) | Throughput | Resource Overhead | Use Case |
 |-------------|------------------------|------------|-------------------|----------|
@@ -1235,7 +1237,9 @@ plugin:
 
 ### 37.3.5 Plugin Hook Performance {#chapter_37_3_5_plugin-hook-performance}
 
-Wir messen den [Performance Overhead](../appendix_h_glossary.md#performance-overhead) verschiedener [Hook Types](../appendix_h_glossary.md#hook-type). Die Benchmarks zeigen die zusätzliche Latenz und den Impact auf [System Throughput](../appendix_h_glossary.md#system-throughput).
+Die folgenden Hook-Werte sind Ziel- bzw. historische Beispielwerte. Sie
+benötigen eine aktuelle, reproduzierbare Host-/Plugin-Messung, bevor sie als
+ThemisDB-Releasebaseline verwendet werden.
 
 | Hook Type | Overhead per Call | Max Throughput | Impact on P99 Latency | Recommended Use |
 |-----------|-------------------|----------------|----------------------|-----------------|
