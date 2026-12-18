@@ -354,6 +354,59 @@ file(WRITE "${CMAKE_BINARY_DIR}/sources.txt" "${ALL_TEST_SOURCES};${reincluded}"
                         self.assertNotIn(root_copy, sources)
                         self.assertEqual(sources.count(module_copy), expected)
 
+    def test_unified_shader_integrity_source_is_registered_once(self):
+        test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
+        selection = test_cmake[
+            test_cmake.index("file(GLOB_RECURSE ALL_TEST_SOURCES"):
+            test_cmake.index("# These implementation-bridge suites")
+        ]
+        shader = test_cmake[
+            test_cmake.index("# Re-include shader integrity test"):
+            test_cmake.index("# Re-include the GPU memory pool test")
+        ]
+        with tempfile.TemporaryDirectory(prefix="themis-unified-shader-") as directory:
+            source = Path(directory) / "src"
+            source.mkdir()
+            cmake_source = """
+function(add_executable target)
+    add_library(${target} INTERFACE)
+endfunction()
+function(target_link_libraries)
+endfunction()
+function(target_compile_definitions)
+endfunction()
+function(themis_register_module_focused_test)
+endfunction()
+""" + selection + """
+add_library(themis_tests INTERFACE)
+function(target_sources target visibility)
+    _target_sources(${target} INTERFACE ${ARGN})
+endfunction()
+""" + shader + """
+get_target_property(reincluded themis_tests INTERFACE_SOURCES)
+file(WRITE "${CMAKE_BINARY_DIR}/sources.txt" "${ALL_TEST_SOURCES};${reincluded}")
+"""
+            cmake_source = cmake_source.replace(
+                "${CMAKE_CURRENT_SOURCE_DIR}", (ROOT / "tests").as_posix()
+            )
+            (source / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(UnifiedShaderSources NONE)\n" + cmake_source,
+                encoding="utf-8",
+            )
+            build = Path(directory) / "build"
+            subprocess.run(
+                ["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja"],
+                text=True, capture_output=True, check=True,
+            )
+            sources = (build / "sources.txt").read_text(encoding="utf-8").split(";")
+            shader_sources = [
+                path for path in sources if path.endswith("/test_shader_integrity.cpp")
+            ]
+            self.assertEqual(
+                shader_sources, [str(ROOT / "tests" / "shader" / "test_shader_integrity.cpp")]
+            )
+
     def test_module_dependencies_and_scraper_includes(self):
         test_sources = {
             "chaos": ("test_chaos_network.cpp",),
