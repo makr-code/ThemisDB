@@ -2759,7 +2759,7 @@ Für Production Deployment siehe:
 - [Kapitel 8: Vektoren](chapter_08_vector.md) - Vector Search und Similarity
 - [Kapitel 15: Analytics](chapter_15_analytics.md) - Analytics Integration
 - [Kapitel 21: Performance](chapter_21_performance.md) - Performance Optimization
-- [Kapitel 22: Security](chapter_22_security.md) - Security & Encryption
+- [Kapitel 22: Security](chapter_36_security_hardening.md) - Security & Encryption
 - [Kapitel 25: DevOps](chapter_25_devops_infrastructure.md) - Deployment & Monitoring
 
 **Externe Ressourcen:**

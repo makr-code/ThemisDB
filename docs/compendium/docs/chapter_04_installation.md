@@ -833,10 +833,10 @@ ThemisDB ist jetzt installiert und läuft. Im nächsten Teil des Kompendiums (Te
 
 ## Weiterführende Ressourcen
 
-- **Docker Deployment:** [../de/deployment/DOCKER_DEPLOYMENT.md](../de/deployment/DOCKER_DEPLOYMENT.md)
-- **Build Optionen:** [../de/deployment/BUILD_OPTIONEN_REFERENZ.md](../de/deployment/BUILD_OPTIONEN_REFERENZ.md)
-- **Production Strategy:** [../de/deployment/deployment_strategy.md](../de/deployment/deployment_strategy.md)
-- **ARM Deployment:** [../de/deployment/deployment_arm_build.md](../de/deployment/deployment_arm_build.md)
+- **Docker Deployment:** [../../de/deployment/DOCKER_DEPLOYMENT.md](../../de/deployment/DOCKER_DEPLOYMENT.md)
+- **Build Optionen:** [../../de/deployment/BUILD_OPTIONEN_REFERENZ.md](../../de/deployment/BUILD_OPTIONEN_REFERENZ.md)
+- **Production Strategy:** [../../de/deployment/deployment_strategy.md](../../de/deployment/deployment_strategy.md)
+- **ARM Deployment:** [../../de/deployment/deployment_arm_build.md](../../de/deployment/deployment_arm_build.md)
 
 ---
 
