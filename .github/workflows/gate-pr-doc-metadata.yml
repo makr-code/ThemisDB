@@ -40,9 +40,11 @@ on:
       - 'DOCUMENTATION_GOVERNANCE.md'
       - '.github/doc-metadata-gate.json'
       - 'scripts/validate_doc_metadata.py'
+      - 'scripts/compendium_claim_guard.py'
       - 'scripts/validate_module_features.py'
       - 'tests/test_doc_metadata_gate.py'
       - 'tests/test_changelog_order.py'
+      - 'tests/test_compendium_claim_guard.py'
       - 'tests/test_llm_concurrency_claim.py'
       - 'tests/test_release_status_alignment.py'
       - 'src/llm/THREADING.md'
@@ -77,9 +79,11 @@ on:
       - 'DOCUMENTATION_GOVERNANCE.md'
       - '.github/doc-metadata-gate.json'
       - 'scripts/validate_doc_metadata.py'
+      - 'scripts/compendium_claim_guard.py'
       - 'scripts/validate_module_features.py'
       - 'tests/test_doc_metadata_gate.py'
       - 'tests/test_changelog_order.py'
+      - 'tests/test_compendium_claim_guard.py'
       - 'tests/test_llm_concurrency_claim.py'
       - 'tests/test_release_status_alignment.py'
       - 'src/llm/THREADING.md'
@@ -147,6 +151,13 @@ jobs:
 
       - name: Verify LLM concurrency claim
         run: python3 tests/test_llm_concurrency_claim.py -v
+
+      - name: Verify compendium reality claims
+        run: |
+          python3 scripts/compendium_claim_guard.py \
+            --repo-root . \
+            --files-from /tmp/doc-metadata-files.txt
+          python3 tests/test_compendium_claim_guard.py -v
 
       - name: Run module feature gate
         id: module_feature_gate

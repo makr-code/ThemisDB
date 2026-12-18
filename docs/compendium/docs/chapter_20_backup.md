@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 20: Backup & Recovery
 
 ## v2.4.0-alpha roadmap alignment
@@ -746,7 +760,8 @@ def monitored_backup(backup_type):
 
 **Kritische Punkte:**
 - Regelmäßige Backups sind essenziell
-- PITR ermöglicht zeitpunktgenaue Recovery
+- PITR-Komponenten und Changefeed-basierte Ziele sind vorhanden; atomare,
+  vollständige zeitpunktgenaue Recovery ist noch nicht releaseweit bewiesen
 - Automatisierung reduziert Fehler
 - Cloud-Storage bietet Off-site-Schutz
 - Regelmäßige Wiederherstellungs-Tests
@@ -816,7 +831,8 @@ bm.archiveWAL("/wal-archive/2026-04-13", ec);
 ### 20.11.2 BackupManager — Restore & Verifikation
 
 ```cpp
-// Vollständiges Restore (RAID-Shard-Rekonstruktion automatisch)
+// Vollständiger Restore-Aufruf; Fehlerfälle, Datenverzeichnis-Schutz und
+// RAID-/Shard-Rekonstruktion müssen vor Nutzung betrieblich validiert werden
 bm.restoreFromBackup("/backups/full-2026-04-13", ec);
 
 // Einzelne Collections selektiv wiederherstellen

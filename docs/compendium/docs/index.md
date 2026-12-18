@@ -1,6 +1,20 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # ThemisDB: Das vollständige Handbuch
 
-**Version 1.8.0** | **Mai 2026**
+**Current source baseline: v2.4.0-alpha** | **December 2026**
 
 Dieses Buch ist die narrative Gesamtdokumentation für ThemisDB. Die Struktur unten ist die verbindliche Navigationsbasis für `compendium/docs/` und grenzt Kapitel mit ähnlicher Nummerierung explizit ab (z. B. `16a/16b`, `21a/21b`).
 
@@ -108,6 +122,7 @@ Dieses Buch ist die narrative Gesamtdokumentation für ThemisDB. Die Struktur un
 | [Anhang G](appendix_g_configuration.md) | Konfigurationsreferenz |
 | [Anhang H](appendix_h_glossary.md) | Glossar |
 | [Anhang I](appendix_i_troubleshooting.md) | Troubleshooting-Index |
+| [Reality Check](REALITY_CHECK.md) | Quellcode-gestützte Prüfung der Compendium-Versprechen |
 
 ---
 

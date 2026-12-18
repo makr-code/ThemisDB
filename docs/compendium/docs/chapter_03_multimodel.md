@@ -73,7 +73,8 @@ FOREIGN KEY(user_id) REFERENCES users(user_id)
 - ✅ Data Integrity durch Constraints
 - ✅ Optimierte Joins
 - ✅ Perfekt für BI/Reporting
-- ✅ ACID über alle Operationen
+- 🟡 ACID für verdrahtete Transaktionsoperationen; vollständige Cross-Model-
+  Veröffentlichung und Recovery separat validieren
 
 **Nachteile:**
 - ❌ Schema-Änderungen erfordern Migrations
@@ -861,10 +862,10 @@ Im nächsten Kapitel lernen Sie, wie Sie ThemisDB installieren, konfigurieren un
 
 ## Weiterführende Ressourcen
 
-- **Complete Example:** [examples/03_contact_manager](../../examples/03_contact_manager)
-- **Tutorial:** [Contact Manager Tutorial](../../examples/03_contact_manager/TUTORIAL.md)
-- **Document Model Docs:** [../de/architecture/architecture_content.md](../de/architecture/architecture_content.md)
-- **Multi-Model Patterns:** [Kapitel 13 - AQL Mastery](chapter_13_aql.md)
+- **Complete Example:** [examples/03_contact_manager](../../../examples/03_contact_manager)
+- **Tutorial:** [Contact Manager Tutorial](../../../examples/03_contact_manager/TUTORIAL.md)
+- **Document Model Docs:** [../../de/architecture/architecture_content.md](../../de/architecture/architecture_content.md)
+- **Multi-Model Patterns:** [Kapitel 13 - AQL Mastery](chapter_28_aql_reference.md)
 
 ---
 

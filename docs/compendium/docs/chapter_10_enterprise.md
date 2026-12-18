@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 10: Enterprise-Anwendungen
 
 ## v2.4.0-alpha roadmap alignment
@@ -301,25 +315,29 @@ activity = db.execute("""
 
 > Source-aligned status (v2.4.0-alpha): ThemisDB is currently tracked against the source-verified ROADMAP.md and FUTURE_ENHANCEMENTS.md baseline. This chapter reflects the current enterprise features scope for the v2.4.0-alpha release, including the active roadmap topics enterprise, edition, license, RBAC, audit, compliance. Wave A/B/C/D execution gates, release hardening, and representative-hardware evidence remain the key release criteria for GA sign-off.
 
-## 10.2 Native Security-Stack: Production-Ready Sicherheit
+## 10.2 Native Security-Stack: Komponenteninventar und Evidenzgrenzen
 
-ThemisDB v1.5.0-dev bietet einen vollständig nativen, in C++ implementierten Security-Stack, der BSI C5-konform ist und keine externen Abhängigkeiten (wie Apache Ranger) für die Kern-Sicherheitsfunktionen benötigt.
+ThemisDB `v2.4.0-alpha` enthält zahlreiche C++-Security-Komponenten für
+RBAC/ABAC, Audit, Verschlüsselung, PKI und Malware-Prüfung. Ihre Präsenz ist
+jedoch kein Nachweis einer produktiv freigegebenen Gesamtkonfiguration oder einer
+BSI-C5-Zertifizierung. Der aktuelle Release ist nicht GA; Wave C, Pentest- und
+Compliance-Sign-off bleiben offene Gates.
 
 ### 10.2.1 Implementierungsstatus (Februar 2026)
 
-| Komponente | Status | Implementierung | Beschreibung |
+| Komponente | Inventarstatus | Implementierung | Beschreibung |
 |------------|--------|-----------------|--------------|
-| **RBAC/ABAC Policy Engine** | ✅ Produktionsreif | `src/security/rbac.cpp` | Role-Based & Attribute-Based Access Control |
-| **Apache Ranger Integration** | ✅ Produktionsreif | `src/server/ranger_adapter.cpp` | Optional: Enterprise Policy Management |
-| **Field-Level Encryption** | ✅ Produktionsreif | `src/security/encryption.cpp` | AES-256-GCM, transparent |
-| **Column Encryption** | ✅ Produktionsreif | BSI C5 konform | Spalten-basierte Verschlüsselung |
-| **Vector Encryption** | ✅ Produktionsreif | Phase 1+2 komplett | HNSW-Index + RocksDB Vektoren |
-| **PKI Integration** | ✅ Produktionsreif | `src/security/pki_key_provider.cpp` | X.509 Zertifikat-basiert |
-| **HSM Support** | ✅ Produktionsreif | `src/security/hsm_provider_pkcs11.cpp` | PKCS#11 Hardware Security Modules |
-| **Audit Logging** | ✅ Produktionsreif | `src/utils/audit_logger.cpp` | Tamper-Proof mit Hash-Chains |
-| **Malware Scanner** | ✅ Produktionsreif | `src/security/malware_scanner.cpp` | Content Security |
-| **CMS Signing** | ✅ Produktionsreif | `src/security/cms_signing.cpp` | Cryptographic Message Syntax |
-| **RFC 3161 TSA** | ✅ Produktionsreif | `src/security/timestamp_authority.cpp` | Qualified Timestamps |
+| **RBAC/ABAC Policy Engine** | 🟡 Quellkomponente vorhanden | `src/security/rbac.cpp` | Role-/Attribute-basierter Zugriff; Host- und Tenant-Wiring prüfen |
+| **Apache Ranger Integration** | 🟡 Adapter vorhanden | `src/server/ranger_adapter.cpp` | Optionale Enterprise-Policy-Integration; Deployment-Nachweis offen |
+| **Field-Level Encryption** | 🟡 Quellkomponente vorhanden | `src/security/encryption.cpp` | AES-256-GCM; Key-Custody und Deployment-Konfiguration prüfen |
+| **Column Encryption** | 🟠 Integrations-/Nachweisgrenze offen | Security-Modul | Spaltenbasierte Verschlüsselung; keine pauschale Zertifizierung |
+| **Vector Encryption** | 🟡 Teilkomponente vorhanden | Security-/Index-Modul | Vektorverschlüsselung und Index-/RocksDB-Verdrahtung separat prüfen |
+| **PKI Integration** | 🟡 Provider vorhanden | `src/security/pki_key_provider.cpp` | X.509-basiert; Vertrauens- und Lifecycle-Konfiguration offen |
+| **HSM Support** | 🟠 PKCS#11-Integration offen | `src/security/hsm_provider_pkcs11.cpp` | Reales HSM-Signing ist laut Modul-Roadmap weiterhin offen |
+| **Audit Logging** | 🟡 Quellkomponente vorhanden | `src/utils/audit_logger.cpp` | Hash-Ketten vorhanden; produktiver Event-Producer und Persistenzpfad je Use Case prüfen |
+| **Malware Scanner** | 🟡 Quellkomponente vorhanden | `src/security/malware_scanner.cpp` | Content-Prüfung; reale Plugin-/Ingress-Aktivierung prüfen |
+| **CMS Signing** | 🟡 Quellkomponente vorhanden | `src/security/cms_signing.cpp` | Cryptographic Message Syntax; Signer-/Key-Betrieb nicht durch Quellpräsenz freigegeben |
+| **RFC 3161 TSA** | 🟠 Qualifizierte Integration offen | `src/security/timestamp_authority.cpp` | Benötigt gesonderte OpenSSL/libcurl-Konfiguration und externe Provider-Evidenz |
 
 **Gesamt:** 16 Header-Dateien, 16 Source-Dateien, ~8.100 LOC
 
@@ -452,7 +470,10 @@ FieldEncryption encryption(key_provider);
 
 ### 10.2.5 BSI C5 Compliance: Kryptographie
 
-ThemisDB erreicht **100% BSI C5 Compliance** für Kryptographie-Anforderungen (CRY-01 bis CRY-06):
+Die folgenden Kontrollbezüge beschreiben die im Quellcode und in
+Dokumentation vorgesehenen Umsetzungen. Sie sind **kein aktueller Nachweis von
+100 % BSI-C5-Compliance**, keiner Zertifizierung und keiner abschließenden
+Fachprüfung. Die aktive C5-Evidenz und Wave C/C4 bleiben zu signieren.
 
 | Anforderung | Umsetzung | Dokument |
 |-------------|-----------|----------|

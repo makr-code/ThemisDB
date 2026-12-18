@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 13: Volltext-Suche & NLP
 
 ## v2.4.0-alpha roadmap alignment
@@ -50,7 +64,8 @@ FOR article IN articles
 Vorteile:
 - ✅ Automatische Wort-Erkennung und Stammformbildung
 - ✅ Relevanz-Ranking (TF-IDF, BM25)
-- ✅ Sehr performant durch invertierte Indizes
+- 🟡 Invertierter Index vorhanden; aktuelle Latenz-/Throughput-Aussage benötigt
+  representative, aufbewahrte Benchmark-Evidenz
 - ✅ Sprachliche Features (Stop-Words, Synonyme)
 
 ---

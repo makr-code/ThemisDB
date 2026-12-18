@@ -172,7 +172,7 @@ services:
       THEMIS_DATA_TTL: "3600"  # 1 hour session TTL
 ```
 
-**Performance-Charakteristik:**
+**Historisches lineares Skalierungsmodell — keine aktuelle Releasebaseline:**
 ```
 Single-Shard Baseline: 200k ops/sec
 3-Shard RAID0: 600k ops/sec (3× linear scaling)
@@ -215,9 +215,9 @@ std::string readRAID1(const std::string& key) {
 ```
 
 **Eigenschaften:**
-- **Availability**: Sub-Second Failover (<1s Detection + Redirect)
-- **Read Scaling**: 2-3× Throughput (parallele Lesezugriffe)
-- **Write Latency**: +5-10ms (synchrone Replikation)
+- **Availability**: Zielwert; Sub-Second-Failover erfordert realen E2E-Nachweis
+- **Read Scaling**: Skalierungshypothese 2–3×, workload-/hardwareabhängig
+- **Write Latency**: Beispielziel `+5–10 ms`; synchronen ACK-/Recovery-Pfad messen
 - **Storage Cost**: 2-3× Speicherbedarf
 
 **Failover-Mechanismus:**
@@ -639,7 +639,7 @@ config.request_timeout_ms = 30000;
 
 **RAID0 Linear Scaling:**
 ```python
-# Benchmark Results
+# Illustratives capacity model — not a measured result
 shards = [1, 2, 4, 8, 16, 32]
 throughput_opsPerSec = [150000, 295000, 585000, 1150000, 2250000, 4400000]
 
@@ -803,7 +803,10 @@ replica_health{node="raid1-primary"}  # 0 (down) or 1 (up)
 
 ## 17.10 Paxos Consensus — WAL-Durability und Crash-Recovery
 
-Die `PaxosConsensus`-Implementierung von ThemisDB persistiert alle kritischen Konsens-Ereignisse in einem dedizierten Write-Ahead Log (WAL), bevor sie die entsprechende Aktion ausführen.  Damit ist Crash-Safety über den gesamten Paxos-Lebenzyklus gewährleistet.
+Die `PaxosConsensus`-Implementierung enthält WAL-Logpfade für kritische
+Konsensereignisse. Das aktuelle Recovery-/Snapshot-Verhalten ist jedoch für
+einzelne Zustände vereinfacht und begründet keine Crash-Safety-Garantie über den
+vollständigen Paxos-Lebenszyklus.
 
 ### WAL-Log-Eintragstypen
 
@@ -847,9 +850,13 @@ void PaxosConsensus::broadcastCommit(uint64_t slot, const ConsensusLogEntry& val
 
 Beim Start ruft `PaxosConsensus::recoverFromWAL()` automatisch:
 
-1. **Snapshot laden**: `snapshot_manager_->loadLatestSnapshot()` stellt `current_round_`, `next_slot_`, `commit_index_` und `instances_` wieder her.
+1. **Snapshot laden**: Der Codepfad lädt Snapshot-Metadaten; die vollständige
+   Rekonstruktion aller `instances_`/committed maps ist derzeit nicht als
+   produktiver Recovery-Vertrag belegt.
 2. **WAL-Replay**: Alle Einträge seit dem letzten Snapshot werden sequenziell replayed; `commit_index_` wird auf den höchsten COMMIT-Slot gesetzt.
-3. **Konsistenz**: Kein committeter Wert kann verloren gehen, da `logCommit()` vor der Benachrichtigung der Learner aufgerufen wird.
+3. **Konsistenzziel**: `logCommit()` läuft vor Learner-Broadcast. Ob Recovery
+   bei Snapshot- oder WAL-Fehlern keinen Wert verliert, ist durch vollständige
+   Fault-/Restart-Evidenz nachzuweisen.
 
 ```mermaid
 sequenceDiagram
@@ -863,20 +870,29 @@ sequenceDiagram
     N->>W: readEntries(last_lsn)
     W-->>N: [ACCEPT slot=101, COMMIT slot=101, COMMIT slot=102]
     N->>N: Replay: commit_index_ = 102
-    Note over N: Recovery complete — no data loss
+    Note over N: Recovery-Ziel; Fehler-/Snapshot-Pfade separat validieren
 ```
 
 Abb. 17.10: Paxos Crash-Recovery-Sequenz
 
 ### Snapshot-Compaction
 
-Um das WAL vor unbegrenztem Wachstum zu schützen, löst `broadcastCommit()` nach einer konfigurierbaren Anzahl Operationen (`wal_->shouldCreateSnapshot(ops)`) automatisch `createPeriodicSnapshot()` aus.  Die Funktion persistiert den vollständigen Paxos-Zustand in einem Snapshot; ältere WAL-Segmente können danach sicher verworfen werden.
+Die Snapshot-API enthält Paxos-Metadaten und Kompaktierungslogik. Weil die
+aktuelle Wiederherstellung nicht alle gespeicherten Zustände vollständig
+deserialisiert, dürfen ältere WAL-Segmente erst nach einem bewiesenen
+Snapshot-Restore-Gate verworfen werden.
 
 ### Graceful Degradation
 
-WAL-Fehler (z.B. vol full, I/O-Error) brechen den Konsens-Prozess **nicht** ab — stattdessen wird eine `spdlog::warn`-Meldung ausgegeben und der Betrieb fortgesetzt.  Dies ermöglicht temporäre Storage-Ausfälle ohne Cluster-Stillstand, auf Kosten reduzierter Durabilität bis zur Behebung des WAL-Fehlers.
+WAL-Fehler in Accept-/Commit-Pfaden sind gemäß Implementierung harte
+Fehlerausgänge. Log-/Warnmeldungen ersetzen weder sichere Accept-/Commit-
+Semantik noch eine Fortsetzung mit reduzierter Durabilität.
 
-### Performance-Charakteristiken
+### Historische/illustrative Performance-Charakteristiken
+
+Die folgenden Werte sind Kapazitätsannahmen. Sie benötigen einen
+revisiongebundenen, representative-host-basierten Benchmark mit Workload,
+Repetitions, Failures und Rohdaten.
 
 | Metrik | Single Shard | 8-Shard RAID0 | 8-Shard RAID1 | 8-Shard RAID5 |
 |--------|--------------|---------------|---------------|---------------|

@@ -78,6 +78,7 @@ jobs:
       stale_count: ${{ steps.scan.outputs.stale_count }}
       missing_count: ${{ steps.scan.outputs.missing_count }}
       proposals_count: ${{ steps.scan.outputs.proposals_count }}
+      claim_findings_count: ${{ steps.scan.outputs.claim_findings_count }}
       total_issues: ${{ steps.scan.outputs.total_issues }}
       report_md: ${{ steps.scan.outputs.report_md }}
       report_json: ${{ steps.scan.outputs.report_json }}
@@ -178,6 +179,7 @@ jobs:
           PRIORITY: ${{ steps.params.outputs.priority }}
           TARGET_VERSION: ${{ steps.params.outputs.target_version }}
           TOTAL_ISSUES: ${{ steps.scan.outputs.total_issues }}
+          CLAIM_FINDINGS: ${{ steps.scan.outputs.claim_findings_count }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
         run: |
           {
@@ -185,6 +187,7 @@ jobs:
             echo "- Target version: \`${TARGET_VERSION:-unresolved}\`"
             echo "- Priority: \`${PRIORITY:-unresolved}\`"
             echo "- Findings: \`${TOTAL_ISSUES:-unavailable}\`"
+            echo "- Reality-claim findings: \`${CLAIM_FINDINGS:-unavailable}\`"
             if [ "${DRY_RUN}" = "true" ]; then
               echo "- Manual dry-run: tracker issue writes were suppressed; scan and report artifacts still run."
               if [ -n "${TOTAL_ISSUES}" ] && [ "${TOTAL_ISSUES}" != "0" ]; then
@@ -242,11 +245,13 @@ jobs:
           MISSING="${{ needs.drift-scan.outputs.missing_count }}"
           PROPOSALS="${{ needs.drift-scan.outputs.proposals_count }}"
           TOTAL="${{ needs.drift-scan.outputs.total_issues }}"
+          CLAIMS="${{ needs.drift-scan.outputs.claim_findings_count }}"
           {
             echo "stale=${STALE}"
             echo "missing=${MISSING}"
             echo "proposals=${PROPOSALS}"
             echo "total=${TOTAL}"
+            echo "claim_findings=${CLAIMS}"
           } >> "$GITHUB_OUTPUT"
 
           # Embed the Markdown summary as issue body (truncated to 60 KB)
@@ -282,6 +287,7 @@ jobs:
             - **Stale chapters:** ${{ steps.report.outputs.stale }}
             - **Missing chapters:** ${{ steps.report.outputs.missing }}
             - **New chapter proposals:** ${{ steps.report.outputs.proposals }}
+            - **Reality-claim findings:** ${{ steps.report.outputs.claim_findings }}
             - **Total items:** ${{ steps.report.outputs.total }}
 
             Full artifact report: [compendium-drift-report](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
@@ -299,6 +305,7 @@ jobs:
             - [ ] Each chapter update PR references this issue with `Closes #<N>` or `Part of #<N>`.
             - [ ] Each chapter update PR passes `gate-pr-doc-metadata` and `gate-pr-doxygen-governance`.
             - [ ] New chapter proposals (if any) are reviewed and either actioned or deferred with rationale.
+            - [ ] Reality-claim findings (if any) are removed or explicitly qualified with canonical evidence.
             - [ ] `CHAPTER_ROADMAP_MAPPING.yml` is updated to reflect any new chapters added.
             - [ ] No chapter content is overwritten without human review and PR approval.
 
@@ -341,6 +348,7 @@ jobs:
     needs: drift-scan
     if: >
       needs.drift-scan.outputs.total_issues == '0' &&
+      needs.drift-scan.outputs.claim_findings_count == '0' &&
       (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     permissions:
       contents: read
@@ -359,6 +367,8 @@ jobs:
           operation: upsert_issue
           issue-title: 'Update compendium chapters to ${{ needs.drift-scan.outputs.target_version }}'
           issue-marker: '<!-- compendium-drift:${{ needs.drift-scan.outputs.target_version }} -->'
+          issue-state: closed
+          allow-missing: true
           issue-body: |
             <!-- compendium-drift:${{ needs.drift-scan.outputs.target_version }} -->
 

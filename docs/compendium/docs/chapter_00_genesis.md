@@ -294,18 +294,19 @@ except Exception:
 
 **Status:** Wegfall externer Abhängigkeiten wie Apache Ranger [9]
 
-### Phase 4: Production-Ready (Oktober-November 2025)
+### Phase 4: Historischer Production-Ready-Anspruch (Oktober–November 2025)
 
-**Ziel:** Vollständige Produktionsreife für Single-Node-Szenarien
+**Historisches Ziel:** Produktionsreife für Single-Node-Szenarien. Der aktuelle
+Release-Status wird nicht aus dieser Genesis-Erzählung abgeleitet.
 
 **Audit vom 20. November 2025** [9]:
 ```
 ✅ Core Engine:        100% Complete
-✅ ACID Transactions:  Production-Ready
-✅ Security Stack:     BSI-konform
+🟡 ACID Transactions:  damaliger Komponenten-/Auditstand
+🟡 Security Stack:     damaliges Kontroll-Mapping; keine aktuelle Zertifizierung
 ✅ Performance:        Benchmarked & Validated
 ✅ Documentation:      Comprehensive
-✅ Testing:            All Tests Green (28.10.2025)
+🟡 Testing:            historischer Lauf vom 28.10.2025; kein aktueller Vollsuite-Nachweis
 ```
 
 **Gesamtfortschritt:** ~52% (P0-Features: 100%) [9]
@@ -413,8 +414,8 @@ Abb. 0.4: Wissenstransfer-Prozess von implizitem Expertenwissen über wissenscha
 ### Aktuelle Positionierung (Dezember 2025)
 
 **Status:**
-- 🟢 **Production-Ready** für Single-Node (< 10 TB)
-- 🟢 **Production-Ready:** Horizontal Scaling (Sharding, 2-8 Nodes)
+- 🟡 Historischer Single-Node-Anspruch; aktueller `v2.4.0-alpha`-Release nicht GA
+- 🟡 Historischer Horizontal-Scaling-Anspruch; Multi-Node-Evidenz weiterhin offen
 - 🟢 **Open Source:** MIT + Government-Klausel
 - 🟡 **Wissenschaftliche Validierung:** Angestrebt durch akademische Partner
 
@@ -555,11 +556,12 @@ Die Entwicklung von ThemisDB ist eine außergewöhnliche Geschichte:
 
 **Die Antwort:** Eine Bottom-Up-Innovation aus der Verwaltung selbst – Civic Tech in Reinform.
 
-**Das Ergebnis:** Eine Production-Ready Multi-Modell-Datenbank, die:
-- ✅ ACID-Garantien über alle Datenmodelle bietet
-- ✅ 20x schneller bei RAG-Workloads ist als Konkurrenz
+**Historische Selbstbeschreibung:** Eine Multi-Modell-Quellplattform, deren
+aktueller Release-Status weiterhin `v2.4.0-alpha` ist:
+- 🟡 ACID-Komponenten für verdrahtete Operationen; vollständige Cross-Model-Garantie separat zu prüfen
+- 🟡 Frühere RAG-Performancebehauptung; keine aktuelle vergleichbare Release-Baseline
 - ✅ Lizenzkostenfrei und ohne Vendor-Lock-in
-- ✅ Wissenschaftlich validiert und langfristig abgesichert
+- 🟡 Wissenschaftliche Validierung bleibt nach Thema und Artefakt separat nachzuweisen
 
 **Der nächste Schritt:** Jetzt lernen Sie die technischen Details kennen.
 

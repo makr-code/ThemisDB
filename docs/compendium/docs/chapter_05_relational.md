@@ -739,9 +739,11 @@ FOR product IN products
 -- → Nutzt Index (Index Scan): O(log n)
 ```
 
-**Performance-Unterschied:**
-- 1 Million rows: Seq Scan ~100ms, Index Scan ~0.1ms
-- **1000x schneller!**
+**Illustratives Komplexitätsbeispiel (keine ThemisDB-Messung):**
+- Bei geeigneten Daten, Hardware- und Cachebedingungen kann ein Index-Scan
+  einen Vollscan deutlich übertreffen.
+- Konkrete `100 ms`, `0,1 ms` oder `1000×`-Werte benötigen einen
+  SHA-, Workload- und hardwaregebundenen Benchmark.
 
 ### Index-Arten
 
@@ -1385,7 +1387,7 @@ class QueryOptimizer {
         
         // 3. Wähle Plan mit niedrigsten Kosten
         return *min_element(candidates.begin(), candidates.end(),
-            [](auto& a, auto& b) { return a.estimated_cost < b.estimated_cost; }
+            [] (auto& a, auto& b) { return a.estimated_cost < b.estimated_cost; }
         );
     }
 };
@@ -1496,7 +1498,7 @@ FOR order IN orders
 2. Keine Table Lookups nötig → 10x schneller!
 ```
 
-**Performance-Vergleich:**
+**Illustrativer Performance-Vergleich, keine aktuelle ThemisDB-Baseline:**
 
 | Ansatz | Disk I/O | Latenz | Durchsatz |
 |--------|----------|--------|-----------|

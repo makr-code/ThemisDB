@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 4: Installation und Setup
 
 ## v2.4.0-alpha roadmap alignment
@@ -116,6 +130,12 @@ Abb. 04.1: Installations-Ablaufdiagramm
 
 ### Quick Start
 
+> **Vertragswarnung:** Die folgenden Docker-Beispiele sind historische
+> Installationstemplates. Aktuelle Container-Ports, Volumes, Image-Tags,
+> Health-Routen und Konfigurationspfade sind gegen den exakten Release-Build zu
+> prüfen; der aktuelle Root-Containervertrag verwendet Port `8080` und
+> `/var/lib/themis/data`.
+
 ```bash
 # 1. ThemisDB starten (neueste Version)
 docker run -d \
@@ -131,7 +151,9 @@ curl http://localhost:8765/health
 # {"status":"ok","version":"1.3.4","uptime":2.5}
 ```
 
-**Fertig!** ThemisDB läuft jetzt.
+**Erst nach erfolgreicher Health- und CRUD-Prüfung** kann der konkrete Build als
+Labinstanz betrachtet werden. Ein laufender Container ist keine
+Produktionsfreigabe.
 
 ### Mit spezifischer Version
 
@@ -792,7 +814,8 @@ kubectl set image deployment/themisdb-node1 themisdb=themisdb:1.3.4
 In diesem Kapitel haben Sie gelernt:
 
 ✅ **Systemanforderungen:** CPU, RAM, Storage Best Practices  
-✅ **Docker Installation:** Schnellste Methode, Production-ready  
+🟡 **Docker Installation:** Schnellster Lab-/Pilot-Pfad; Image-, Port-,
+Security-, Persistence- und Release-Evidenz für den Ziel-Build separat prüfen
 ✅ **Binary Installation:** Systemweit oder lokal  
 ✅ **Source Build:** Für Custom Builds und Development  
 ✅ **Konfiguration:** Tuning für Performance und Security  
@@ -818,10 +841,10 @@ ThemisDB ist jetzt installiert und läuft. Im nächsten Teil des Kompendiums (Te
 
 ## Weiterführende Ressourcen
 
-- **Docker Deployment:** [../de/deployment/DOCKER_DEPLOYMENT.md](../de/deployment/DOCKER_DEPLOYMENT.md)
-- **Build Optionen:** [../de/deployment/BUILD_OPTIONEN_REFERENZ.md](../de/deployment/BUILD_OPTIONEN_REFERENZ.md)
-- **Production Strategy:** [../de/deployment/deployment_strategy.md](../de/deployment/deployment_strategy.md)
-- **ARM Deployment:** [../de/deployment/deployment_arm_build.md](../de/deployment/deployment_arm_build.md)
+- **Docker Deployment:** [../../de/deployment/DOCKER_DEPLOYMENT.md](../../de/deployment/DOCKER_DEPLOYMENT.md)
+- **Build Optionen:** [../../de/deployment/BUILD_OPTIONEN_REFERENZ.md](../../de/deployment/BUILD_OPTIONEN_REFERENZ.md)
+- **Production Strategy:** [../../de/deployment/deployment_strategy.md](../../de/deployment/deployment_strategy.md)
+- **ARM Deployment:** [../../de/deployment/deployment_arm_build.md](../../de/deployment/deployment_arm_build.md)
 
 ---
 

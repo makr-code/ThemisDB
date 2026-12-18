@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 22b: Verschlüsselung
 
 ## v2.4.0-alpha roadmap alignment
@@ -365,7 +379,10 @@ security:
 | DSGVO Art. 32 | Geeignete technische Maßnahmen | AES-256-GCM + Key Rotation | ✅ |
 | DSGVO Art. 25 | Privacy by Design | EncryptedField\<T\> als Default | ✅ |
 
-**Gesamtbewertung:** ✅ **BSI C5 KONFORM** (Audit: `docs/de/security/BSI_C5_COLUMN_ENCRYPTION_COMPLIANCE.md`)
+**Gesamtbewertung:** 🟡 **Kontrollmapping / Evidenzkandidat, nicht zertifiziert.**
+Die Tabellen zeigen vorgesehene oder vorhandene kryptographische Kontrollen.
+Sie ersetzen weder unabhängige BSI-C5-, ISO-27001- oder DSGVO-Prüfung noch das
+offene Wave-C/C4-Sign-off.
 
 ---
 

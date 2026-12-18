@@ -237,7 +237,9 @@ Abb. 02.2: Query-Engine-Komponenten
 
 ### ACID-Garantien
 
-ThemisDB garantiert volle ACID-Properties:
+ThemisDB implementiert ACID-Komponenten für den transaktionsverdrahteten
+RocksDB-Pfad. Die folgende Beschreibung ist kein pauschaler Nachweis für jede
+API-, Index-, Graph-, Vector-, CDC- oder Cross-Model-Operation:
 
 **A - Atomicity (Atomarität):**  
 Alle Operationen in einer Transaktion passieren komplett oder gar nicht.
@@ -1140,10 +1142,10 @@ Im nächsten Kapitel lernen Sie, wie die verschiedenen Datenmodelle kombiniert w
 
 ## Weiterführende Ressourcen
 
-- **Complete Example:** [examples/02_todo_app](../../examples/02_todo_app)
-- **MVCC Deep-Dive:** [../de/architecture/architecture_mvcc.md](../de/architecture/architecture_mvcc.md)
-- **RocksDB Storage:** [../de/storage/storage_rocksdb.md](../de/storage/storage_rocksdb.md)
-- **Index Design:** [Kapitel 15 - Storage Internals](chapter_15_storage.md)
+- **Complete Example:** [examples/02_todo_app](../../../examples/02_todo_app)
+- **MVCC Deep-Dive:** [../../de/architecture/architecture_mvcc.md](../../de/architecture/architecture_mvcc.md)
+- **RocksDB Storage:** [../../de/storage/storage_rocksdb.md](../../de/storage/storage_rocksdb.md)
+- **Index Design:** [Kapitel 15 - Storage Internals](chapter_08_storage_layer.md)
 
 ---
 
@@ -1550,10 +1552,10 @@ In diesem erweiterten Kapitel haben Sie die Tiefe der ThemisDB-Architektur kenne
 
 ### Weitere Ressourcen
 
-- **Complete Example:** [examples/02_todo_app](../../examples/02_todo_app)
-- **MVCC Deep-Dive:** [../de/architecture/architecture_mvcc.md](../de/architecture/architecture_mvcc.md)
-- **RocksDB Storage:** [../de/storage/storage_rocksdb.md](../de/storage/storage_rocksdb.md)
-- **Index Design:** [Kapitel 15 - Storage Internals](chapter_15_storage.md)
+- **Complete Example:** [examples/02_todo_app](../../../examples/02_todo_app)
+- **MVCC Deep-Dive:** [../../de/architecture/architecture_mvcc.md](../../de/architecture/architecture_mvcc.md)
+- **RocksDB Storage:** [../../de/storage/storage_rocksdb.md](../../de/storage/storage_rocksdb.md)
+- **Index Design:** [Kapitel 15 - Storage Internals](chapter_08_storage_layer.md)
 
 ---
 
@@ -1573,7 +1575,7 @@ In diesem erweiterten Kapitel haben Sie die Tiefe der ThemisDB-Architektur kenne
 | Linux Module Signing | [`docs/de/architecture/LINUX_MODULE_SIGNING.md`](../../de/architecture/LINUX_MODULE_SIGNING.md) |
 
 **→ Zurück:** [Kapitel 1: Einführung](chapter_01_introduction.md)  
-**→ Weiter:** [Kapitel 3: Installation](chapter_03_installation.md)
+**→ Weiter:** [Kapitel 3: Installation](chapter_04_installation.md)
 
 ---
 

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 42: Dokumentations-Assistent – Verwendung für Admin, Superuser und User
 
 [docs](../../README.md) > [compendium](../README.md) > [chapters](./README.md)
@@ -1270,7 +1284,8 @@ Diese FAQ zeigt realistische Beispiele für Fragen, die an den Dokumentations-As
 RETURN DOCS_QUERY('Wie aktiviere ich Sharding in ThemisDB?')
 ```
 
-**Erwartete Antwort:**
+**Illustrative Antwort — nicht als validierter Operator-/Cluster-Vertrag
+lesen:**
 ```
 Um Sharding in ThemisDB zu aktivieren:
 
@@ -1788,7 +1803,7 @@ RETURN DOCS_QUERY('Wie deploye ich ThemisDB in Kubernetes?')
 
 **Erwartete Antwort:**
 ```
-ThemisDB Kubernetes Deployment:
+ThemisDB Kubernetes Deployment (validierungsbedürftiges Referenzmuster):
 
 1. STATEFULSET für ThemisDB (Persistence):
 

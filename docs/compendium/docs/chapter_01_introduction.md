@@ -219,7 +219,11 @@ ThemisDB speichert nicht "alles in einem Topf", sondern verwendet ein kanonische
 
 1. **Einheitliche Speicherschicht:** Alle Datenmodelle (Relational, Graph, Dokument, Vektor) werden als binär-serialisierte "Blobs" in RocksDB gespeichert [11], [13]
 2. **Spezialisierte Projektionen:** Leseoptimierte Index-Projektionen pro Modell (relationaler Index, Graph-Adjazenz, HNSW-Vector-Index) [3], [25]
-3. **Gemeinsame Transaction Layer:** RocksDB TransactionDB garantiert ACID über alle Modelle hinweg [20], [46]
+3. **Transaktionsnahe Speicherschicht:** RocksDB TransactionDB und
+   ThemisDB-Manager stellen lokale ACID-Mechanismen für verdrahtete Operationen
+   bereit. Dass jede Graph-/Vector-/Document-/Index-Projektion vollständig und
+   atomar am selben API-Commit teilnimmt, ist noch über den produktiven
+   Cross-Modul-Pfad nachzuweisen.
 
 **Der entscheidende Unterschied zu Polyglot Persistence:**
 
@@ -732,10 +736,10 @@ Im nächsten Kapitel tauchen wir tiefer in die **Architektur** ein:
 
 ## Weiterführende Ressourcen
 
-- **Complete Example:** [examples/01_hello_world](../../examples/01_hello_world)
+- **Complete Example:** [examples/01_hello_world](../../../examples/01_hello_world)
 - **Installation Guide:** [Kapitel 4 - Setup und Installation](chapter_04_installation.md)
-- **AQL Tutorial:** [Kapitel 13 - AQL Mastery](chapter_13_aql.md)
-- **API Referenz:** [../de/apis/apis_openapi.md](../de/apis/apis_openapi.md)
+- **AQL Tutorial:** [Kapitel 13 - AQL Mastery](chapter_28_aql_reference.md)
+- **API Referenz:** [../../de/apis/apis_openapi.md](../../de/apis/apis_openapi.md)
 
 ---
 

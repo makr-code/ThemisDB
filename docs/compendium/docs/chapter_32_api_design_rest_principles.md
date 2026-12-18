@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 32: API-Design & REST-Prinzipien {#chapter_32_api-design-rest-prinzipien}
 
 ## v2.4.0-alpha roadmap alignment
@@ -9,7 +23,7 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick {#chapter_32_0_ueberblick}
 
-Wir präsentieren wissenschaftlich fundierte Prinzipien für den Entwurf skalierbarer, wartbarer RESTful-APIs in [ThemisDB](../appendix_h_glossary.md#themisdb). REST (Representational State Transfer) bildet das Rückgrat moderner Webarchitekturen und erfordert systematisches Verständnis von HTTP-Semantik, Ressourcen-Modellierung und Hypermedia-Constraints. Wir folgen Fieldings Dissertationswerk[^2] sowie den pragmatischen REST-Patterns von Masse[^3] und integrieren moderne API-Design-Praktiken aus der Cloud-Native-Ära. Dieses Kapitel kombiniert theoretische Fundierung mit produktionserprobten ThemisDB-Implementierungsmustern (siehe auch → Kapitel 31: API-Protokolle).
+Wir präsentieren wissenschaftlich fundierte Prinzipien für den Entwurf skalierbarer, wartbarer RESTful-APIs in [ThemisDB](appendix_h_glossary.md#themisdb). REST (Representational State Transfer) bildet das Rückgrat moderner Webarchitekturen und erfordert systematisches Verständnis von HTTP-Semantik, Ressourcen-Modellierung und Hypermedia-Constraints. Wir folgen Fieldings Dissertationswerk[^2] sowie den pragmatischen REST-Patterns von Masse[^3] und integrieren moderne API-Design-Praktiken aus der Cloud-Native-Ära. Dieses Kapitel kombiniert theoretische Fundierung mit produktionserprobten ThemisDB-Implementierungsmustern (siehe auch → Kapitel 31: API-Protokolle).
 
 **Was wir in diesem Kapitel behandeln:**
 
@@ -24,7 +38,11 @@ Wir präsentieren wissenschaftlich fundierte Prinzipien für den Entwurf skalier
 
 ## 32.1 REST-Grundlagen {#chapter_32_1_rest-grundlagen}
 
-Diese Sektion etabliert die theoretischen Fundamente von REST-Architekturen und untersucht, wie ThemisDB diese Prinzipien in produktionsreife API-Implementierungen übersetzt. Wir analysieren Fieldings sechs Constraints, bewerten Reifegradstufen mittels Richardson Maturity Model und demonstrieren HATEOAS-Implementierungen. Das Verständnis dieser Grundlagen ermöglicht uns, informierte Entscheidungen zwischen REST, GraphQL und gRPC zu treffen, basierend auf messbaren Kriterien wie Latenz, Bandbreiteneffizienz und Entwicklerergonomie.
+Diese Sektion etabliert REST-Grundlagen und zeigt, welche Prinzipien auf die
+unterschiedlich weit verdrahteten ThemisDB-HTTP-, GraphQL- und gRPC-Pfade
+angewandt werden können. Sie stellt kein gemeinsames Produktionsreife- oder
+Performanceattest dar; Transport, Host, Autorisierung und Latenz sind je Pfad
+separat nachzuweisen.
 
 ### 32.1.1 REST Architectural Constraints {#chapter_32_1_1_rest-architectural-constraints}
 
@@ -34,9 +52,9 @@ Fielding definiert REST durch sechs fundamentale Constraints, die in Summe die E
 
 1. **Client-Server-Separation:** Trennung von User Interface (Client) und Datenspeicherung (Server). ThemisDB implementiert strikte Separation – der Cluster kennt keine UI-Logik, Clients keine Storage-Details.
 
-2. **Statelessness:** Jede Request enthält alle nötigen Informationen. ThemisDB speichert keine Session-State zwischen Anfragen – [JWT](../appendix_h_glossary.md#jwt)-Tokens kodieren kompletten Authentifizierungskontext.
+2. **Statelessness:** Jede Request enthält alle nötigen Informationen. ThemisDB speichert keine Session-State zwischen Anfragen – [JWT](appendix_h_glossary.md#jwt)-Tokens kodieren kompletten Authentifizierungskontext.
 
-3. **Cacheability:** Responses müssen sich als cacheable/non-cacheable markieren. ThemisDB setzt `Cache-Control`-Header für GET-Requests auf immutable [Collections](../appendix_h_glossary.md#collection).
+3. **Cacheability:** Responses müssen sich als cacheable/non-cacheable markieren. ThemisDB setzt `Cache-Control`-Header für GET-Requests auf immutable [Collections](appendix_h_glossary.md#collection).
 
 4. **Uniform Interface:** Standardisierte Schnittstellen reduzieren Komplexität. ThemisDB nutzt konsistent HTTP-Verben, URI-Konventionen und JSON-Hypermedia-Formate.
 
@@ -241,7 +259,10 @@ Standardisierte Relation-Types für Hypermedia-Links (RFC 8288).
 
 ### 32.1.4 REST vs Alternatives {#chapter_32_1_4_rest-vs-alternatives}
 
-Wir vergleichen REST mit modernen Alternativen (GraphQL, gRPC, SOAP) anhand quantifizierbarer Metriken wie Request-Overhead, Latenz, Bandbreiteneffizienz und Tooling-Ökosystem. REST bleibt Standard für öffentliche, cacheable, HTTP-basierte APIs. GraphQL eignet sich für flexible Client-Requirements mit Over-/Under-Fetching-Problemen. gRPC dominiert interne Microservice-Kommunikation mit hohem Durchsatz. ThemisDB bietet alle drei Protokolle – die Wahl hängt von Use Case, Performance-Requirements und Client-Technologie ab (siehe auch → Kapitel 38: API Observability).
+Wir vergleichen REST mit GraphQL, gRPC und SOAP anhand allgemeiner Eigenschaften.
+ThemisDB enthält Adapter oder Quellpfade für mehrere Protokolle, aber nicht jeder
+Pfad ist aktiv, vollständig autorisiert oder produktiv listener-verdrahtet. Die
+Auswahl muss deshalb gegen den konkreten Server-Build und Host-Vertrag erfolgen.
 
 **Benchmark-Tabelle 32.2:** API-Style-Vergleich
 
@@ -255,7 +276,9 @@ Wir vergleichen REST mit modernen Alternativen (GraphQL, gRPC, SOAP) anhand quan
 | Tooling | ✅ OpenAPI, Postman | ✅ OpenAPI, HAL-Browser | ✅ GraphiQL, Apollo | ✅ grpcurl, Buf | ⚠️ SoapUI |
 | ThemisDB Use Case | Standard Public API | Admin/Workflow API | Flexible Client-Queries | Cluster-internes RPC | ❌ Legacy-Support only |
 
-*Methodik: Benchmarks auf ThemisDB v1.5.0, 1000 Requests à 10KB Payload, AWS EC2 c5.2xlarge, us-east-1 → us-west-2, gemessen mit Apache Bench und grpcurl.*
+*Status: Historische/illustrative Vergleichswerte. Bis zur Verlinkung eines
+reproduzierbaren, revisions- und transportgebundenen Rohartefakts sind sie weder
+ein aktueller `v2.4.0-alpha`-Benchmark noch ein Release-SLO.*
 
 ---
 
@@ -388,7 +411,7 @@ Content-Type: application/merge-patch+json
 | Method | Safe | Idempotent | Cacheable | Request Body | Response Body | ThemisDB Hauptnutzung |
 |--------|------|------------|-----------|--------------|---------------|----------------------|
 | GET | ✅ | ✅ | ✅ | ❌ | ✅ | Dokumente abfragen, Collections lesen |
-| POST | ❌ | ❌ (mit Key: ✅) | ❌ | ✅ | ✅ | Dokumente erstellen, [AQL](../appendix_h_glossary.md#aql)-Queries |
+| POST | ❌ | ❌ (mit Key: ✅) | ❌ | ✅ | ✅ | Dokumente erstellen, [AQL](appendix_h_glossary.md#aql)-Queries |
 | PUT | ❌ | ✅ | ❌ | ✅ | ✅ | Dokumente vollständig ersetzen |
 | PATCH | ❌ | ⚠️ (meist ✅) | ❌ | ✅ | ✅ | Dokumente partiell updaten |
 | DELETE | ❌ | ✅ | ❌ | ⚠️ (selten) | ⚠️ (optional) | Dokumente löschen |
@@ -520,7 +543,7 @@ Wir implementieren drei Pagination-Strategien (Offset-based, Cursor-based, Keyse
 
 1. **Offset-based:** `?limit=20&offset=40` – Einfach, aber inkonsistent bei Concurrent Writes.
 2. **Cursor-based:** `?limit=20&cursor=eyJpZCI6...}` – Konsistent, aber Cursor-Opaque für Clients.
-3. **Keyset-based:** `?limit=20&after_id=user-123` – Performant ([Index](../appendix_h_glossary.md#index)-Seek), aber nur für sortierte Collections.
+3. **Keyset-based:** `?limit=20&after_id=user-123` – Performant ([Index](appendix_h_glossary.md#index)-Seek), aber nur für sortierte Collections.
 
 ```json
 // Beispiel 32.8: Pagination Response mit Cursors
@@ -624,7 +647,7 @@ GET /v1/collections/users?filter=status=="active"&sort=created_at:desc&limit=50&
 | Cursor-based | 5-10ms (Index-Seek) | 8-15ms (Index-Seek) | ✅ Konsistent (Snapshot) | Mittel | ✅ Große Collections (>10K) |
 | Keyset-based | 3-8ms (Index-Seek) | 5-12ms (Index-Seek) | ✅ Konsistent | Hoch | ✅ Performance-kritisch (APIs) |
 
-*Methodik: Benchmarks auf ThemisDB v1.5.0 mit [RocksDB](../appendix_h_glossary.md#rocksdb)-Backend, persistent B-Tree-Index auf sort-Field, AWS EC2 c5.2xlarge, gemessen mit Apache Bench 1000 Requests.*
+*Methodik: Benchmarks auf ThemisDB v1.5.0 mit [RocksDB](appendix_h_glossary.md#rocksdb)-Backend, persistent B-Tree-Index auf sort-Field, AWS EC2 c5.2xlarge, gemessen mit Apache Bench 1000 Requests.*
 
 ---
 
@@ -679,7 +702,10 @@ sequenceDiagram
 
 ## Zusammenfassung {#chapter_32_7_zusammenfassung}
 
-Wir haben systematisch die Fundamente von REST-API-Design untersucht, von Fieldings theoretischen Constraints über pragmatische Richardson-Levels bis zu produktionsreifen ThemisDB-Implementierungen. Die Kernerkenntnisse:
+Wir haben REST-Designprinzipien und deren mögliche Anwendung auf ThemisDB
+untersucht. Die Kapitelbeispiele sind nicht pauschal als produktionsreife
+Implementierung freigegeben; Listener-, Auth-, Tenant- und Release-Evidenz
+bleibt je Transportpfad zu prüfen. Die Kernerkenntnisse:
 
 1. **REST-Constraints** sind mathematisch begründbar – Verletzungen führen messbar zu schlechterer Skalierbarkeit.
 2. **Richardson Level 2** (HTTP-Verben + Status-Codes) ist Standard für moderne APIs; **Level 3** (HATEOAS) für Workflows mit dynamischer Evolution.
@@ -688,7 +714,7 @@ Wir haben systematisch die Fundamente von REST-API-Design untersucht, von Fieldi
 5. **Pagination-Strategie** hängt von Dataset-Größe ab – Cursor-based für >10K Documents, Offset für kleine, cacheable Collections.
 6. **Status-Codes** ermöglichen automatische Client-Retry-Logik – semantisch korrekte Codes sind fundamentale HTTP-Hygiene.
 7. **Versioning-Balance:** URL-Versioning für Breaking Changes, Header-Versioning für Additive Features.
-8. **Security-in-Depth:** [Authentication](../appendix_h_glossary.md#authentication) + [Authorization](../appendix_h_glossary.md#authorization) + Rate-Limiting + Input-Validation + HTTPS-Enforcement.
+8. **Security-in-Depth:** [Authentication](appendix_h_glossary.md#authentication) + [Authorization](appendix_h_glossary.md#authorization) + Rate-Limiting + Input-Validation + HTTPS-Enforcement.
 
 ThemisDB-APIs implementieren diese Patterns konsistent über alle Endpunkte, dokumentiert via OpenAPI 3.1 Specs, und monitored mit Prometheus-Metriken (siehe auch → Kapitel 38: API Observability). Für AQL-Query-Syntax siehe → Kapitel 3: AQL Query Language.
 

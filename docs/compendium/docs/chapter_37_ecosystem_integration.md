@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 37: Ecosystem Integration & Extensions
 
 ## v2.4.0-alpha roadmap alignment
@@ -82,23 +96,23 @@ Abb. 37.0: Integration mit externen Systemen
 
 ## 37.1 Beliebte Integrationen {#chapter_37_1_beliebte-integrationen}
 
-Die Integration von ThemisDB mit externen Systemen ermöglicht es uns, spezialisierte Werkzeuge für spezifische Aufgaben zu nutzen. Wir untersuchen in diesem Abschnitt die architektonischen Muster und Performance-Charakteristiken der wichtigsten [Integrationen](../appendix_h_glossary.md#integration) mit [Elasticsearch](../appendix_h_glossary.md#elasticsearch), [Kafka](../appendix_h_glossary.md#kafka), [Prometheus](../appendix_h_glossary.md#prometheus) und [Redis](../appendix_h_glossary.md#redis). Diese Integrationen folgen einem gemeinsamen Designprinzip: ThemisDB fungiert als [Single Source of Truth](../appendix_h_glossary.md#single-source-of-truth), während spezialisierte Systeme als Projektionen für spezifische Workloads dienen.
+Die Integration von ThemisDB mit externen Systemen ermöglicht es uns, spezialisierte Werkzeuge für spezifische Aufgaben zu nutzen. Wir untersuchen in diesem Abschnitt die architektonischen Muster und Performance-Charakteristiken der wichtigsten [Integrationen](appendix_h_glossary.md#integration) mit [Elasticsearch](appendix_h_glossary.md#elasticsearch), [Kafka](appendix_h_glossary.md#kafka), [Prometheus](appendix_h_glossary.md#prometheus) und [Redis](appendix_h_glossary.md#redis). Diese Integrationen folgen einem gemeinsamen Designprinzip: ThemisDB fungiert als [Single Source of Truth](appendix_h_glossary.md#single-source-of-truth), während spezialisierte Systeme als Projektionen für spezifische Workloads dienen.
 
 ### 37.1.1 Elasticsearch Integration: Full-Text Search {#chapter_37_1_1_elasticsearch-integration}
 
-Wir betrachten die Integration von ThemisDB mit [Elasticsearch](../appendix_h_glossary.md#elasticsearch) für hochperformante Volltextsuche. Die [Synchronisation](../appendix_h_glossary.md#synchronization) erfolgt über zwei primäre Strategien: Real-Time [Change Data Capture](../appendix_h_glossary.md#cdc) (CDC) für sofortige Konsistenz oder Batch-Synchronisation für optimierten Durchsatz bei relaxed consistency requirements.
+Wir betrachten die Integration von ThemisDB mit [Elasticsearch](appendix_h_glossary.md#elasticsearch) für hochperformante Volltextsuche. Die [Synchronisation](appendix_h_glossary.md#synchronization) erfolgt über zwei primäre Strategien: Real-Time [Change Data Capture](appendix_h_glossary.md#cdc) (CDC) für sofortige Konsistenz oder Batch-Synchronisation für optimierten Durchsatz bei relaxed consistency requirements.
 
 #### Synchronisations-Strategien {#chapter_37_1_1_1_synchronisations-strategien}
 
-Die Real-Time-Synchronisation verwendet das [Observer Pattern](../appendix_h_glossary.md#observer-pattern), bei dem ThemisDB-Mutationen [Event Notifications](../appendix_h_glossary.md#event-notification) auslösen. Wir implementieren dies über [Post-Write Hooks](../appendix_h_glossary.md#post-write-hook) mit [idempotenten](../appendix_h_glossary.md#idempotence) Operationen zur Vermeidung von Duplikaten bei [Retries](../appendix_h_glossary.md#retry-logic). Die Batch-Synchronisation aggregiert Änderungen in konfigurierbaren Zeitfenstern (typisch 5-60 Sekunden) und nutzt Elasticsearch [Bulk API](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-bulk.html) für maximalen Durchsatz.
+Die Real-Time-Synchronisation verwendet das [Observer Pattern](appendix_h_glossary.md#observer-pattern), bei dem ThemisDB-Mutationen [Event Notifications](appendix_h_glossary.md#event-notification) auslösen. Wir implementieren dies über [Post-Write Hooks](appendix_h_glossary.md#post-write-hook) mit [idempotenten](appendix_h_glossary.md#idempotence) Operationen zur Vermeidung von Duplikaten bei [Retries](appendix_h_glossary.md#retry-logic). Die Batch-Synchronisation aggregiert Änderungen in konfigurierbaren Zeitfenstern (typisch 5-60 Sekunden) und nutzt Elasticsearch [Bulk API](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-bulk.html) für maximalen Durchsatz.
 
 #### Konfliktauflösung {#chapter_37_1_1_2_konfliktaufloesung}
 
-Bei [concurrent modifications](../appendix_h_glossary.md#concurrent-modification) implementieren wir folgende Strategien: **Last-Write-Wins** (LWW) nutzt [Timestamps](../appendix_h_glossary.md#timestamp) zur Konfliktauflösung, **[Version Vectors](../appendix_h_glossary.md#version-vector)** ermöglichen kausale Konsistenz, und **Custom Merge Functions** erlauben domänenspezifische Logik (z.B. Set-Union für Tags).
+Bei [concurrent modifications](appendix_h_glossary.md#concurrent-modification) implementieren wir folgende Strategien: **Last-Write-Wins** (LWW) nutzt [Timestamps](appendix_h_glossary.md#timestamp) zur Konfliktauflösung, **[Version Vectors](appendix_h_glossary.md#version-vector)** ermöglichen kausale Konsistenz, und **Custom Merge Functions** erlauben domänenspezifische Logik (z.B. Set-Union für Tags).
 
 #### Index-Mapping und Feldtyp-Konvertierung {#chapter_37_1_1_3_index-mapping}
 
-Die [Feldtyp-Konvertierung](../appendix_h_glossary.md#type-mapping) zwischen ThemisDB und Elasticsearch erfordert sorgfältige [Schema-Planung](../appendix_h_glossary.md#schema-design). ThemisDB [Base Entities](../appendix_h_glossary.md#base-entity) mit nested documents werden auf Elasticsearch [nested types](https://www.elastic.co/guide/en/elasticsearch/reference/current/nested.html) gemappt. Vector-Embeddings nutzen Elasticsearch [dense_vector](https://www.elastic.co/guide/en/elasticsearch/reference/current/dense-vector.html) Felder für [Similarity Search](../appendix_h_glossary.md#similarity-search).
+Die [Feldtyp-Konvertierung](appendix_h_glossary.md#type-mapping) zwischen ThemisDB und Elasticsearch erfordert sorgfältige [Schema-Planung](appendix_h_glossary.md#schema-design). ThemisDB [Base Entities](appendix_h_glossary.md#base-entity) mit nested documents werden auf Elasticsearch [nested types](https://www.elastic.co/guide/en/elasticsearch/reference/current/nested.html) gemappt. Vector-Embeddings nutzen Elasticsearch [dense_vector](https://www.elastic.co/guide/en/elasticsearch/reference/current/dense-vector.html) Felder für [Similarity Search](appendix_h_glossary.md#similarity-search).
 
 ```python
 # elasticsearch_sync.py - Optimierte ThemisDB-Elasticsearch Synchronisation
@@ -227,15 +241,15 @@ class ElasticsearchSync:
 
 #### Performance-Optimierungen {#chapter_37_1_1_4_performance-optimierungen}
 
-Wir optimieren den [Bulk Indexing](https://www.elastic.co/guide/en/elasticsearch/reference/current/tune-for-indexing-speed.html) Durchsatz durch Anpassung des `refresh_interval` (5s für near-real-time, 30s für Batch-Workloads). Die Anzahl der [Shards](../appendix_h_glossary.md#shard) sollte proportional zum Datenvolumen sein (Richtwert: 20-50 GB pro Shard). [Replica](../appendix_h_glossary.md#replica)-Counts erhöhen wir für Read-Heavy Workloads.
+Wir optimieren den [Bulk Indexing](https://www.elastic.co/guide/en/elasticsearch/reference/current/tune-for-indexing-speed.html) Durchsatz durch Anpassung des `refresh_interval` (5s für near-real-time, 30s für Batch-Workloads). Die Anzahl der [Shards](appendix_h_glossary.md#shard) sollte proportional zum Datenvolumen sein (Richtwert: 20-50 GB pro Shard). [Replica](appendix_h_glossary.md#replica)-Counts erhöhen wir für Read-Heavy Workloads.
 
 ### 37.1.2 Kafka Event Streaming: Change Data Capture {#chapter_37_1_2_kafka-integration}
 
-Die Integration von [Apache Kafka](https://kafka.apache.org/documentation/) als [Event Streaming Platform](../appendix_h_glossary.md#event-streaming) ermöglicht uns die Implementierung von [Change Data Capture](../appendix_h_glossary.md#cdc) (CDC) für Echtzeit-Datenpipelines. Wir nutzen Kafka als durables [Event Log](../appendix_h_glossary.md#event-log), das [Exactly-Once Semantics](https://kafka.apache.org/documentation/#semantics) garantiert und horizontale Skalierung über [Partitionierung](../appendix_h_glossary.md#partitioning) ermöglicht.
+Die Integration von [Apache Kafka](https://kafka.apache.org/documentation/) als [Event Streaming Platform](appendix_h_glossary.md#event-streaming) ermöglicht uns die Implementierung von [Change Data Capture](appendix_h_glossary.md#cdc) (CDC) für Echtzeit-Datenpipelines. Wir nutzen Kafka als durables [Event Log](appendix_h_glossary.md#event-log), das [Exactly-Once Semantics](https://kafka.apache.org/documentation/#semantics) garantiert und horizontale Skalierung über [Partitionierung](appendix_h_glossary.md#partitioning) ermöglicht.
 
 #### Exactly-Once Semantics {#chapter_37_1_2_1_exactly-once-semantics}
 
-Für kritische Datenpipelines implementieren wir [Idempotente Producer](https://kafka.apache.org/documentation/#idempotence) in Kombination mit [Transactional Consumers](https://kafka.apache.org/documentation/#transactions). Die idempotente Semantik verhindert Duplikate bei [Network Retries](../appendix_h_glossary.md#network-retry), während transaktionale Semantik atomare Writes über mehrere [Partitionen](../appendix_h_glossary.md#partition) hinweg garantiert.
+Für kritische Datenpipelines implementieren wir [Idempotente Producer](https://kafka.apache.org/documentation/#idempotence) in Kombination mit [Transactional Consumers](https://kafka.apache.org/documentation/#transactions). Die idempotente Semantik verhindert Duplikate bei [Network Retries](appendix_h_glossary.md#network-retry), während transaktionale Semantik atomare Writes über mehrere [Partitionen](appendix_h_glossary.md#partition) hinweg garantiert.
 
 ```yaml
 # Kafka Producer Konfiguration mit Exactly-Once-Semantics
@@ -263,7 +277,7 @@ consumer:
 
 #### Schema Evolution mit Avro {#chapter_37_1_2_2_schema-evolution}
 
-Wir nutzen [Apache Avro](https://avro.apache.org/) für [Schema-basierte Serialisierung](../appendix_h_glossary.md#schema-serialization) mit Unterstützung für [Forward und Backward Compatibility](../appendix_h_glossary.md#schema-compatibility). Das [Confluent Schema Registry](https://docs.confluent.io/platform/current/schema-registry/index.html) verwaltet Schema-Versionen zentral und validiert Kompatibilität automatisch.
+Wir nutzen [Apache Avro](https://avro.apache.org/) für [Schema-basierte Serialisierung](appendix_h_glossary.md#schema-serialization) mit Unterstützung für [Forward und Backward Compatibility](appendix_h_glossary.md#schema-compatibility). Das [Confluent Schema Registry](https://docs.confluent.io/platform/current/schema-registry/index.html) verwaltet Schema-Versionen zentral und validiert Kompatibilität automatisch.
 
 ```json
 {
@@ -320,7 +334,7 @@ Wir nutzen [Apache Avro](https://avro.apache.org/) für [Schema-basierte Seriali
 
 #### Partitionierungs-Strategien {#chapter_37_1_2_3_partitionierung}
 
-Die Wahl der [Partitionierungs-Strategie](../appendix_h_glossary.md#partitioning-strategy) beeinflusst [Parallelität](../appendix_h_glossary.md#parallelism) und [Ordering Guarantees](../appendix_h_glossary.md#message-ordering). **Key-Based Partitioning** garantiert Ordering pro Key (z.B. alle Events eines Users in gleicher Partition), während **Round-Robin** maximale Lastverteilung bietet ohne Ordering-Garantien. Wir empfehlen Key-Based für CDC, da kausale Konsistenz kritisch ist.
+Die Wahl der [Partitionierungs-Strategie](appendix_h_glossary.md#partitioning-strategy) beeinflusst [Parallelität](appendix_h_glossary.md#parallelism) und [Ordering Guarantees](appendix_h_glossary.md#message-ordering). **Key-Based Partitioning** garantiert Ordering pro Key (z.B. alle Events eines Users in gleicher Partition), während **Round-Robin** maximale Lastverteilung bietet ohne Ordering-Garantien. Wir empfehlen Key-Based für CDC, da kausale Konsistenz kritisch ist.
 
 ```yaml
 # kafka-integration.yaml - Topic-Konfiguration
@@ -370,11 +384,11 @@ consumers:
 
 #### Consumer Group Management {#chapter_37_1_2_4_consumer-groups}
 
-[Consumer Groups](https://kafka.apache.org/documentation/#consumerapi) ermöglichen automatische [Lastverteilung](../appendix_h_glossary.md#load-balancing) und [Failover](../appendix_h_glossary.md#failover). Kafka koordiniert [Partition Assignment](../appendix_h_glossary.md#partition-assignment) über den [Group Coordinator](https://kafka.apache.org/documentation/#impl_coordination). Bei Consumer-Ausfällen erfolgt automatisches [Rebalancing](../appendix_h_glossary.md#rebalancing), wobei bestehende Consumer zusätzliche Partitionen übernehmen. Das [Offset Management](../appendix_h_glossary.md#offset-management) persistiert Verarbeitungsstatus in einem internen Kafka-Topic (`__consumer_offsets`) für konsistentes Recovery nach Crashes.
+[Consumer Groups](https://kafka.apache.org/documentation/#consumerapi) ermöglichen automatische [Lastverteilung](appendix_h_glossary.md#load-balancing) und [Failover](appendix_h_glossary.md#failover). Kafka koordiniert [Partition Assignment](appendix_h_glossary.md#partition-assignment) über den [Group Coordinator](https://kafka.apache.org/documentation/#impl_coordination). Bei Consumer-Ausfällen erfolgt automatisches [Rebalancing](appendix_h_glossary.md#rebalancing), wobei bestehende Consumer zusätzliche Partitionen übernehmen. Das [Offset Management](appendix_h_glossary.md#offset-management) persistiert Verarbeitungsstatus in einem internen Kafka-Topic (`__consumer_offsets`) für konsistentes Recovery nach Crashes.
 
 ### 37.1.3 Prometheus Metrics: Observability {#chapter_37_1_3_prometheus-integration}
 
-Die Integration mit [Prometheus](https://prometheus.io/docs/introduction/overview/) ermöglicht uns die Implementierung umfassender [Observability](../appendix_h_glossary.md#observability) für ThemisDB-Deployments. Wir exportieren Metriken über das [Prometheus Exposition Format](https://prometheus.io/docs/instrumenting/exposition_formats/) und nutzen [Labels](../appendix_h_glossary.md#label) für mehrdimensionale Analyse. Die Metriken folgen den [Prometheus Best Practices](https://prometheus.io/docs/practices/naming/) für konsistente Benennung und [Cardinality](../appendix_h_glossary.md#cardinality) Management.
+Die Integration mit [Prometheus](https://prometheus.io/docs/introduction/overview/) ermöglicht uns die Implementierung umfassender [Observability](appendix_h_glossary.md#observability) für ThemisDB-Deployments. Wir exportieren Metriken über das [Prometheus Exposition Format](https://prometheus.io/docs/instrumenting/exposition_formats/) und nutzen [Labels](appendix_h_glossary.md#label) für mehrdimensionale Analyse. Die Metriken folgen den [Prometheus Best Practices](https://prometheus.io/docs/practices/naming/) für konsistente Benennung und [Cardinality](appendix_h_glossary.md#cardinality) Management.
 
 ```python
 # prometheus_integration.py - ThemisDB Metrics Exporter
@@ -472,7 +486,7 @@ if __name__ == '__main__':
 
 #### Cardinality Management {#chapter_37_1_3_1_cardinality-management}
 
-[High Cardinality Labels](https://prometheus.io/docs/practices/naming/#labels) führen zu exponentieller Metrik-Explosion und Performance-Problemen. Wir vermeiden Labels mit unbegrenzten Wertemengen (User IDs, Session IDs) und beschränken uns auf bekannte Dimensionen. Als Faustregel gilt: Cardinality pro Metrik < 10.000 Time Series. Für hochkardiale Dimensionen nutzen wir [Tracing](../appendix_h_glossary.md#distributed-tracing) (siehe [Kapitel 38: Observability](chapter_38_observability.md#chapter_38_distributed-tracing)).
+[High Cardinality Labels](https://prometheus.io/docs/practices/naming/#labels) führen zu exponentieller Metrik-Explosion und Performance-Problemen. Wir vermeiden Labels mit unbegrenzten Wertemengen (User IDs, Session IDs) und beschränken uns auf bekannte Dimensionen. Als Faustregel gilt: Cardinality pro Metrik < 10.000 Time Series. Für hochkardiale Dimensionen nutzen wir [Tracing](appendix_h_glossary.md#distributed-tracing) (siehe [Kapitel 38: Observability](chapter_38_observability_sre.md#chapter_38_distributed-tracing)).
 
 #### Recording Rules und Aggregation {#chapter_37_1_3_2_recording-rules}
 
@@ -513,7 +527,7 @@ Wir wählen [Metric Types](https://prometheus.io/docs/concepts/metric_types/) ba
 - **Histogram:** Latenz-Verteilungen mit server-seitigen Quantilen. Höherer Speicherbedarf, aber flexiblere Aggregation.
 - **Summary:** Client-seitige Quantile. Niedriger Speicherbedarf, aber keine Aggregation über Labels möglich.
 
-Für Latenz-Metriken empfehlen wir **Histograms** aufgrund der Aggregierbarkeit über mehrere Instanzen (siehe [Kapitel 19: Monitoring](chapter_19_monitoring.md#chapter_19_3_metrics-aggregation)).
+Für Latenz-Metriken empfehlen wir **Histograms** aufgrund der Aggregierbarkeit über mehrere Instanzen (siehe [Kapitel 19: Monitoring](chapter_19_monitoring_observability.md#chapter_19_3_metrics-aggregation)).
 
 #### Federation: Multi-Cluster Monitoring {#chapter_37_1_3_4_federation}
 
@@ -539,7 +553,9 @@ scrape_configs:
 
 ### 37.1.4 Integration Performance Benchmarks {#chapter_37_1_4_integration-benchmarks}
 
-Wir vergleichen die [Performance-Charakteristiken](../appendix_h_glossary.md#performance-characteristics) der wichtigsten Integrationen anhand von [Latenz](../appendix_h_glossary.md#latency), [Throughput](../appendix_h_glossary.md#throughput) und [Resource Overhead](../appendix_h_glossary.md#resource-overhead). Die Benchmarks wurden auf identischer Hardware unter kontrollierten Bedingungen durchgeführt.
+Die folgende Tabelle ist ein historisches/illustratives Integrationsmodell.
+Ohne verlinkte Revision, Workload, Hardware, Provider-Versionen und Rohartefakte
+ist sie kein aktueller ThemisDB-Integrationsbenchmark.
 
 | Integration | Sync Latency (P50/P99) | Throughput | Resource Overhead | Use Case |
 |-------------|------------------------|------------|-------------------|----------|
@@ -564,21 +580,21 @@ Wir vergleichen die [Performance-Charakteristiken](../appendix_h_glossary.md#per
 - **Prometheus:** 1s Scrape-Interval limitiert Latenz, aber irrelevant für Monitoring Use Case
 - **Redis:** Minimale Latenz und höchster Throughput durch In-Memory Architecture
 
-Detaillierte Benchmarks finden sich in [Kapitel 39: Performance Benchmarking](chapter_39_benchmarking.md#chapter_39_2_integration-benchmarks).
+Detaillierte Benchmarks finden sich in [Kapitel 39: Performance Benchmarking](chapter_39_performance_tuning_cookbook.md#chapter_39_2_integration-benchmarks).
 
 ---
 
 ## 37.2 Custom Function Development {#chapter_37_2_custom-function-development}
 
-ThemisDB unterstützt [User-Defined Functions](../appendix_h_glossary.md#user-defined-function) (UDFs) zur Erweiterung von [AQL](../appendix_h_glossary.md#aql) mit domänenspezifischer Logik. Wir untersuchen die verschiedenen Implementierungsoptionen - von interpretierten [AQL Functions](../appendix_h_glossary.md#aql-function) über [Python UDFs](../appendix_h_glossary.md#python-udf) bis zu nativen [C++ Extensions](../appendix_h_glossary.md#cpp-extension) - und deren Performance-Trade-offs. Die Wahl der Implementierungsstrategie hängt von [Execution Frequency](../appendix_h_glossary.md#execution-frequency), [Complexity](../appendix_h_glossary.md#algorithmic-complexity) und [Latency Requirements](../appendix_h_glossary.md#latency-requirement) ab.
+ThemisDB unterstützt [User-Defined Functions](appendix_h_glossary.md#user-defined-function) (UDFs) zur Erweiterung von [AQL](appendix_h_glossary.md#aql) mit domänenspezifischer Logik. Wir untersuchen die verschiedenen Implementierungsoptionen - von interpretierten [AQL Functions](appendix_h_glossary.md#aql-function) über [Python UDFs](appendix_h_glossary.md#python-udf) bis zu nativen [C++ Extensions](appendix_h_glossary.md#cpp-extension) - und deren Performance-Trade-offs. Die Wahl der Implementierungsstrategie hängt von [Execution Frequency](appendix_h_glossary.md#execution-frequency), [Complexity](appendix_h_glossary.md#algorithmic-complexity) und [Latency Requirements](appendix_h_glossary.md#latency-requirement) ab.
 
 ### 37.2.1 AQL Function Performance {#chapter_37_2_1_aql-function-performance}
 
-[AQL-basierte Funktionen](../appendix_h_glossary.md#aql-function) werden im [Query Optimizer](../appendix_h_glossary.md#query-optimizer) integriert und profitieren von [Constant Folding](../appendix_h_glossary.md#constant-folding) und [Common Subexpression Elimination](../appendix_h_glossary.md#cse). Das [Execution Model](../appendix_h_glossary.md#execution-model) ist interpretiert, aber mit aggressivem [JIT Compilation](../appendix_h_glossary.md#jit-compilation) für Hot Paths.
+[AQL-basierte Funktionen](appendix_h_glossary.md#aql-function) werden im [Query Optimizer](appendix_h_glossary.md#query-optimizer) integriert und profitieren von [Constant Folding](appendix_h_glossary.md#constant-folding) und [Common Subexpression Elimination](appendix_h_glossary.md#cse). Das [Execution Model](appendix_h_glossary.md#execution-model) ist interpretiert, aber mit aggressivem [JIT Compilation](appendix_h_glossary.md#jit-compilation) für Hot Paths.
 
 #### Execution Model und Caching {#chapter_37_2_1_1_execution-model}
 
-Der AQL Interpreter nutzt ein [Three-Stage Pipeline Model](../appendix_h_glossary.md#pipeline-model): **Parse** (Query → AST), **Optimize** (AST Transformationen), **Execute** (Iterator-basierte Evaluation). Wir cachen [Query Plans](../appendix_h_glossary.md#query-plan) für wiederholte Queries und [Function Results](../appendix_h_glossary.md#result-cache) für [deterministische Funktionen](../appendix_h_glossary.md#deterministic-function).
+Der AQL Interpreter nutzt ein [Three-Stage Pipeline Model](appendix_h_glossary.md#pipeline-model): **Parse** (Query → AST), **Optimize** (AST Transformationen), **Execute** (Iterator-basierte Evaluation). Wir cachen [Query Plans](appendix_h_glossary.md#query-plan) für wiederholte Queries und [Function Results](appendix_h_glossary.md#result-cache) für [deterministische Funktionen](appendix_h_glossary.md#deterministic-function).
 
 ```aql
 -- AQL Custom Function: Haversine Distance
@@ -620,11 +636,11 @@ FOR user IN users
 
 #### Resource Limits und Error Handling {#chapter_37_2_1_2_resource-limits}
 
-Wir konfigurieren [Resource Quotas](../appendix_h_glossary.md#resource-quota) pro Function zur Vermeidung von [Resource Exhaustion](../appendix_h_glossary.md#resource-exhaustion). [Memory Limits](../appendix_h_glossary.md#memory-limit) (default: 256MB) und [Timeout Settings](../appendix_h_glossary.md#timeout) (default: 30s) schützen vor [Runaway Queries](../appendix_h_glossary.md#runaway-query). [Exception Propagation](../appendix_h_glossary.md#exception-propagation) erfolgt über standardisierte [Error Codes](../appendix_h_glossary.md#error-code), [Fallback Values](../appendix_h_glossary.md#fallback-value) ermöglichen Graceful Degradation.
+Wir konfigurieren [Resource Quotas](appendix_h_glossary.md#resource-quota) pro Function zur Vermeidung von [Resource Exhaustion](appendix_h_glossary.md#resource-exhaustion). [Memory Limits](appendix_h_glossary.md#memory-limit) (default: 256MB) und [Timeout Settings](appendix_h_glossary.md#timeout) (default: 30s) schützen vor [Runaway Queries](appendix_h_glossary.md#runaway-query). [Exception Propagation](appendix_h_glossary.md#exception-propagation) erfolgt über standardisierte [Error Codes](appendix_h_glossary.md#error-code), [Fallback Values](appendix_h_glossary.md#fallback-value) ermöglichen Graceful Degradation.
 
 ### 37.2.2 Python UDF: Flexibilität mit Type Safety {#chapter_37_2_2_python-udf}
 
-[Python UDFs](../appendix_h_glossary.md#python-udf) bieten die Balance zwischen Entwicklungsgeschwindigkeit und Performance. Wir nutzen [Type Hints](https://peps.python.org/pep-0484/) für [Static Analysis](../appendix_h_glossary.md#static-analysis) und [Runtime Type Checking](../appendix_h_glossary.md#runtime-type-checking). Das [Execution Model](../appendix_h_glossary.md#execution-model) basiert auf [CPython Embedded Interpreter](../appendix_h_glossary.md#embedded-interpreter) mit [GIL Management](../appendix_h_glossary.md#gil) für Thread-Safety.
+[Python UDFs](appendix_h_glossary.md#python-udf) bieten die Balance zwischen Entwicklungsgeschwindigkeit und Performance. Wir nutzen [Type Hints](https://peps.python.org/pep-0484/) für [Static Analysis](appendix_h_glossary.md#static-analysis) und [Runtime Type Checking](appendix_h_glossary.md#runtime-type-checking). Das [Execution Model](appendix_h_glossary.md#execution-model) basiert auf [CPython Embedded Interpreter](appendix_h_glossary.md#embedded-interpreter) mit [GIL Management](appendix_h_glossary.md#gil) für Thread-Safety.
 
 ```python
 from themisdb import udf, types
@@ -719,11 +735,11 @@ def batch_cosine_similarity(
 
 ### 37.2.3 C++ Binding: Native Performance {#chapter_37_2_3_cpp-binding}
 
-Für [performance-kritische Funktionen](../appendix_h_glossary.md#performance-critical) mit hoher [Execution Frequency](../appendix_h_glossary.md#execution-frequency) implementieren wir native [C++ Extensions](../appendix_h_glossary.md#cpp-extension). Die Integration erfolgt über [ThemisDB C++ API](../appendix_h_glossary.md#cpp-api) mit [Zero-Copy Semantics](../appendix_h_glossary.md#zero-copy) und [SIMD Optimizations](../appendix_h_glossary.md#simd).
+Für [performance-kritische Funktionen](appendix_h_glossary.md#performance-critical) mit hoher [Execution Frequency](appendix_h_glossary.md#execution-frequency) implementieren wir native [C++ Extensions](appendix_h_glossary.md#cpp-extension). Die Integration erfolgt über [ThemisDB C++ API](appendix_h_glossary.md#cpp-api) mit [Zero-Copy Semantics](appendix_h_glossary.md#zero-copy) und [SIMD Optimizations](appendix_h_glossary.md#simd).
 
 #### Memory Management mit RAII {#chapter_37_2_3_1_raii-patterns}
 
-Wir nutzen [RAII](https://en.cppreference.com/w/cpp/language/raii) (Resource Acquisition Is Initialization) für [Deterministic Cleanup](../appendix_h_glossary.md#deterministic-cleanup). [Smart Pointers](../appendix_h_glossary.md#smart-pointer) (`std::unique_ptr`, `std::shared_ptr`) vermeiden [Memory Leaks](../appendix_h_glossary.md#memory-leak), [Custom Deleters](../appendix_h_glossary.md#custom-deleter) integrieren mit ThemisDB [Memory Pools](../appendix_h_glossary.md#memory-pool).
+Wir nutzen [RAII](https://en.cppreference.com/w/cpp/language/raii) (Resource Acquisition Is Initialization) für [Deterministic Cleanup](appendix_h_glossary.md#deterministic-cleanup). [Smart Pointers](appendix_h_glossary.md#smart-pointer) (`std::unique_ptr`, `std::shared_ptr`) vermeiden [Memory Leaks](appendix_h_glossary.md#memory-leak), [Custom Deleters](appendix_h_glossary.md#custom-deleter) integrieren mit ThemisDB [Memory Pools](appendix_h_glossary.md#memory-pool).
 
 ```cpp
 // custom_functions.cpp - Native C++ UDF Implementation
@@ -825,15 +841,15 @@ REGISTER_FUNCTION_THREADSAFE(
 
 #### Thread Safety und Reference Counting {#chapter_37_2_3_2_thread-safety}
 
-Für [Thread-Safe Functions](../appendix_h_glossary.md#thread-safety) verwenden wir [Lock-Free Algorithms](../appendix_h_glossary.md#lock-free-algorithm) wo möglich. [Atomic Operations](../appendix_h_glossary.md#atomic-operation) (`std::atomic<>`) für [Reference Counting](../appendix_h_glossary.md#reference-counting), [Thread-Local Storage](../appendix_h_glossary.md#thread-local-storage) für Per-Thread State. [Mutex](../appendix_h_glossary.md#mutex)-basierte Synchronisation nur als Fallback für komplexe Shared State.
+Für [Thread-Safe Functions](appendix_h_glossary.md#thread-safety) verwenden wir [Lock-Free Algorithms](appendix_h_glossary.md#lock-free-algorithm) wo möglich. [Atomic Operations](appendix_h_glossary.md#atomic-operation) (`std::atomic<>`) für [Reference Counting](appendix_h_glossary.md#reference-counting), [Thread-Local Storage](appendix_h_glossary.md#thread-local-storage) für Per-Thread State. [Mutex](appendix_h_glossary.md#mutex)-basierte Synchronisation nur als Fallback für komplexe Shared State.
 
 ### 37.2.4 Function Versioning und Rollback {#chapter_37_2_4_function-versioning}
 
-Für [Production Deployments](../appendix_h_glossary.md#production-deployment) implementieren wir [Schema Evolution](../appendix_h_glossary.md#schema-evolution) für Functions. [Backwards Compatibility](../appendix_h_glossary.md#backwards-compatibility) via [Function Overloading](../appendix_h_glossary.md#function-overloading), [Deprecation Warnings](../appendix_h_glossary.md#deprecation-warning) für veraltete Signaturen. [Rollback Mechanisms](../appendix_h_glossary.md#rollback-mechanism) nutzen [Version Pinning](../appendix_h_glossary.md#version-pinning) und [Feature Flags](../appendix_h_glossary.md#feature-flag) für graduelle Migration.
+Für [Production Deployments](appendix_h_glossary.md#production-deployment) implementieren wir [Schema Evolution](appendix_h_glossary.md#schema-evolution) für Functions. [Backwards Compatibility](appendix_h_glossary.md#backwards-compatibility) via [Function Overloading](appendix_h_glossary.md#function-overloading), [Deprecation Warnings](appendix_h_glossary.md#deprecation-warning) für veraltete Signaturen. [Rollback Mechanisms](appendix_h_glossary.md#rollback-mechanism) nutzen [Version Pinning](appendix_h_glossary.md#version-pinning) und [Feature Flags](appendix_h_glossary.md#feature-flag) für graduelle Migration.
 
 ### 37.2.5 Function Implementation Benchmarks {#chapter_37_2_5_function-benchmarks}
 
-Wir vergleichen [Execution Performance](../appendix_h_glossary.md#execution-performance) verschiedener Implementierungsstrategien. Die Messungen erfolgen für 10.000 Function Calls unter identischen Bedingungen.
+Wir vergleichen [Execution Performance](appendix_h_glossary.md#execution-performance) verschiedener Implementierungsstrategien. Die Messungen erfolgen für 10.000 Function Calls unter identischen Bedingungen.
 
 | Implementation | Execution Time (avg) | Memory Usage | Compilation Overhead | Best For |
 |----------------|---------------------|--------------|---------------------|----------|
@@ -857,21 +873,21 @@ Wir vergleichen [Execution Performance](../appendix_h_glossary.md#execution-perf
 - **C++ Plugin:** Minimale Latenz, aber höherer Entwicklungsaufwand
 - **JavaScript UDF:** Ideal für JSON-lastige Workloads
 
-Detaillierte Performance-Analysen in [Kapitel 31: API & Protokolle](chapter_31_api_protocols.md#chapter_31_4_udf-performance).
+Detaillierte Performance-Analysen in [Kapitel 31: API & Protokolle](chapter_31_api_protocols.md).
 
 ---
 
 ## 37.3 Plugin Architecture {#chapter_37_3_plugin-architecture}
 
-Die [Plugin-Architektur](../appendix_h_glossary.md#plugin-architecture) von ThemisDB ermöglicht es uns, das System mit [Custom Extensions](../appendix_h_glossary.md#custom-extension) zu erweitern ohne den Core zu modifizieren. Wir untersuchen das [Hook-basierte Event System](../appendix_h_glossary.md#hook-system), [Lifecycle Management](../appendix_h_glossary.md#lifecycle-management), [Thread Safety Patterns](../appendix_h_glossary.md#thread-safety-pattern) und [Error Handling Strategies](../appendix_h_glossary.md#error-handling-strategy). Die Architektur folgt dem [Open-Closed Principle](../appendix_h_glossary.md#open-closed-principle): offen für Erweiterung, geschlossen für Modifikation.
+Die [Plugin-Architektur](appendix_h_glossary.md#plugin-architecture) von ThemisDB ermöglicht es uns, das System mit [Custom Extensions](appendix_h_glossary.md#custom-extension) zu erweitern ohne den Core zu modifizieren. Wir untersuchen das [Hook-basierte Event System](appendix_h_glossary.md#hook-system), [Lifecycle Management](appendix_h_glossary.md#lifecycle-management), [Thread Safety Patterns](appendix_h_glossary.md#thread-safety-pattern) und [Error Handling Strategies](appendix_h_glossary.md#error-handling-strategy). Die Architektur folgt dem [Open-Closed Principle](appendix_h_glossary.md#open-closed-principle): offen für Erweiterung, geschlossen für Modifikation.
 
 ### 37.3.1 Plugin Lifecycle Management {#chapter_37_3_1_plugin-lifecycle}
 
-Der [Plugin Lifecycle](../appendix_h_glossary.md#plugin-lifecycle) durchläuft mehrere Phasen: **Initialize** (Config Parsing, Dependency Resolution), **Start** (Resource Allocation, Connection Setup), **Running** (Event Processing), **Stop** (Graceful Shutdown), **Cleanup** (Resource Deallocation). Wir implementieren [State Machines](../appendix_h_glossary.md#state-machine) für deterministische Zustandsübergänge.
+Der [Plugin Lifecycle](appendix_h_glossary.md#plugin-lifecycle) durchläuft mehrere Phasen: **Initialize** (Config Parsing, Dependency Resolution), **Start** (Resource Allocation, Connection Setup), **Running** (Event Processing), **Stop** (Graceful Shutdown), **Cleanup** (Resource Deallocation). Wir implementieren [State Machines](appendix_h_glossary.md#state-machine) für deterministische Zustandsübergänge.
 
 #### Initialization Phase {#chapter_37_3_1_1_initialization}
 
-Die [Initialization Phase](../appendix_h_glossary.md#initialization-phase) lädt Plugin-[Metadata](../appendix_h_glossary.md#metadata) aus [Manifest Files](../appendix_h_glossary.md#manifest-file), validiert [Dependencies](../appendix_h_glossary.md#dependency) und resolved [Dependency Graphs](../appendix_h_glossary.md#dependency-graph) topologisch. Wir nutzen [Semantic Versioning](https://semver.org/) für [Version Constraints](../appendix_h_glossary.md#version-constraint).
+Die [Initialization Phase](appendix_h_glossary.md#initialization-phase) lädt Plugin-[Metadata](appendix_h_glossary.md#metadata) aus [Manifest Files](appendix_h_glossary.md#manifest-file), validiert [Dependencies](appendix_h_glossary.md#dependency) und resolved [Dependency Graphs](appendix_h_glossary.md#dependency-graph) topologisch. Wir nutzen [Semantic Versioning](https://semver.org/) für [Version Constraints](appendix_h_glossary.md#version-constraint).
 
 ```python
 # custom_plugin.py - Analytics Plugin Implementation
@@ -1090,15 +1106,15 @@ class MyAnalyticsPlugin(Plugin):
 
 #### Hot Reload Support {#chapter_37_3_1_2_hot-reload}
 
-[Hot Reload](../appendix_h_glossary.md#hot-reload) ermöglicht Plugin-Updates ohne Downtime. Wir nutzen [Shadow Loading](../appendix_h_glossary.md#shadow-loading): Neues Plugin parallel laden, Traffic graduell umleiten, altes Plugin nach [Drain Period](../appendix_h_glossary.md#drain-period) entladen.
+[Hot Reload](appendix_h_glossary.md#hot-reload) ermöglicht Plugin-Updates ohne Downtime. Wir nutzen [Shadow Loading](appendix_h_glossary.md#shadow-loading): Neues Plugin parallel laden, Traffic graduell umleiten, altes Plugin nach [Drain Period](appendix_h_glossary.md#drain-period) entladen.
 
 ### 37.3.2 Thread Safety Patterns {#chapter_37_3_2_thread-safety}
 
-Für [Concurrent Plugin Execution](../appendix_h_glossary.md#concurrent-execution) implementieren wir mehrere [Synchronization Patterns](../appendix_h_glossary.md#synchronization-pattern). Die Wahl des Patterns hängt von [Contention Level](../appendix_h_glossary.md#contention-level) und [State Mutability](../appendix_h_glossary.md#state-mutability) ab.
+Für [Concurrent Plugin Execution](appendix_h_glossary.md#concurrent-execution) implementieren wir mehrere [Synchronization Patterns](appendix_h_glossary.md#synchronization-pattern). Die Wahl des Patterns hängt von [Contention Level](appendix_h_glossary.md#contention-level) und [State Mutability](appendix_h_glossary.md#state-mutability) ab.
 
 #### Immutable State Pattern {#chapter_37_3_2_1_immutable-state}
 
-[Immutable Configuration Objects](../appendix_h_glossary.md#immutable-object) eliminieren [Race Conditions](../appendix_h_glossary.md#race-condition) vollständig. Nach Initialization ist Config Read-Only, Updates erfolgen via Copy-On-Write mit [Atomic Pointer Swap](../appendix_h_glossary.md#atomic-pointer-swap).
+[Immutable Configuration Objects](appendix_h_glossary.md#immutable-object) eliminieren [Race Conditions](appendix_h_glossary.md#race-condition) vollständig. Nach Initialization ist Config Read-Only, Updates erfolgen via Copy-On-Write mit [Atomic Pointer Swap](appendix_h_glossary.md#atomic-pointer-swap).
 
 #### Thread-Local Storage {#chapter_37_3_2_2_thread-local}
 
@@ -1106,35 +1122,35 @@ Für [Concurrent Plugin Execution](../appendix_h_glossary.md#concurrent-executio
 
 #### Lock-Free Algorithms {#chapter_37_3_2_3_lock-free}
 
-Für High-Contention Scenarios nutzen wir [Lock-Free Data Structures](../appendix_h_glossary.md#lock-free-data-structure) basierend auf [Compare-And-Swap](../appendix_h_glossary.md#compare-and-swap) (CAS). Beispiele: [Lock-Free Queues](../appendix_h_glossary.md#lock-free-queue), [Atomic Counters](../appendix_h_glossary.md#atomic-counter), [Hazard Pointers](../appendix_h_glossary.md#hazard-pointer) für Safe Memory Reclamation.
+Für High-Contention Scenarios nutzen wir [Lock-Free Data Structures](appendix_h_glossary.md#lock-free-data-structure) basierend auf [Compare-And-Swap](appendix_h_glossary.md#compare-and-swap) (CAS). Beispiele: [Lock-Free Queues](appendix_h_glossary.md#lock-free-queue), [Atomic Counters](appendix_h_glossary.md#atomic-counter), [Hazard Pointers](appendix_h_glossary.md#hazard-pointer) für Safe Memory Reclamation.
 
 #### Message Passing (Actor Model) {#chapter_37_3_2_4_actor-model}
 
-[Actor Model](../appendix_h_glossary.md#actor-model) enkapsuliert State pro Actor, Kommunikation über [Immutable Messages](../appendix_h_glossary.md#immutable-message). [Message Queues](../appendix_h_glossary.md#message-queue) entkoppeln Producer/Consumer. Vorteil: Keine Shared State, keine Locks nötig.
+[Actor Model](appendix_h_glossary.md#actor-model) enkapsuliert State pro Actor, Kommunikation über [Immutable Messages](appendix_h_glossary.md#immutable-message). [Message Queues](appendix_h_glossary.md#message-queue) entkoppeln Producer/Consumer. Vorteil: Keine Shared State, keine Locks nötig.
 
 ### 37.3.3 Error Handling Strategies {#chapter_37_3_3_error-handling}
 
-Robuste [Error Handling](../appendix_h_glossary.md#error-handling) verhindert [Cascade Failures](../appendix_h_glossary.md#cascade-failure) in Plugin-Chains. Wir implementieren mehrere Resilienz-Patterns aus dem [Release It!](https://pragprog.com/titles/mnee2/release-it-second-edition/) Playbook.
+Robuste [Error Handling](appendix_h_glossary.md#error-handling) verhindert [Cascade Failures](appendix_h_glossary.md#cascade-failure) in Plugin-Chains. Wir implementieren mehrere Resilienz-Patterns aus dem [Release It!](https://pragprog.com/titles/mnee2/release-it-second-edition/) Playbook.
 
 #### Circuit Breaker Pattern {#chapter_37_3_3_1_circuit-breaker}
 
-[Circuit Breaker](../appendix_h_glossary.md#circuit-breaker) verhindert wiederholte Aufrufe fehlerhafter Dependencies. States: **Closed** (Normal), **Open** (Fehlerrate > Threshold), **Half-Open** (Recovery Test). Auto-Recovery nach konfiguriertem Timeout.
+[Circuit Breaker](appendix_h_glossary.md#circuit-breaker) verhindert wiederholte Aufrufe fehlerhafter Dependencies. States: **Closed** (Normal), **Open** (Fehlerrate > Threshold), **Half-Open** (Recovery Test). Auto-Recovery nach konfiguriertem Timeout.
 
 #### Retry Logic mit Exponential Backoff {#chapter_37_3_3_2_retry-logic}
 
-[Retry Logic](../appendix_h_glossary.md#retry-logic) mit [Exponential Backoff](../appendix_h_glossary.md#exponential-backoff) und [Jitter](../appendix_h_glossary.md#jitter) vermeidet [Thundering Herd](../appendix_h_glossary.md#thundering-herd). Formula: `delay = base_delay * 2^attempt + random(0, jitter)`. Max Retries konfigurierbar.
+[Retry Logic](appendix_h_glossary.md#retry-logic) mit [Exponential Backoff](appendix_h_glossary.md#exponential-backoff) und [Jitter](appendix_h_glossary.md#jitter) vermeidet [Thundering Herd](appendix_h_glossary.md#thundering-herd). Formula: `delay = base_delay * 2^attempt + random(0, jitter)`. Max Retries konfigurierbar.
 
 #### Fallback Mechanisms {#chapter_37_3_3_3_fallback}
 
-[Fallback Values](../appendix_h_glossary.md#fallback-value) ermöglichen [Graceful Degradation](../appendix_h_glossary.md#graceful-degradation). Bei Plugin-Fehlern: Default Values zurückgeben, Feature deaktivieren, alternativen Code-Path nutzen.
+[Fallback Values](appendix_h_glossary.md#fallback-value) ermöglichen [Graceful Degradation](appendix_h_glossary.md#graceful-degradation). Bei Plugin-Fehlern: Default Values zurückgeben, Feature deaktivieren, alternativen Code-Path nutzen.
 
 #### Error Budgets {#chapter_37_3_3_4_error-budgets}
 
-[Error Budgets](../appendix_h_glossary.md#error-budget) definieren akzeptable Fehlerraten (z.B. 99.9% Availability = 0.1% Error Budget). Überschreitung triggert Alerting und automatisches Rollback.
+[Error Budgets](appendix_h_glossary.md#error-budget) definieren akzeptable Fehlerraten (z.B. 99.9% Availability = 0.1% Error Budget). Überschreitung triggert Alerting und automatisches Rollback.
 
 ### 37.3.4 Plugin Configuration {#chapter_37_3_4_plugin-configuration}
 
-Plugins werden über [YAML Manifest Files](../appendix_h_glossary.md#yaml-manifest) konfiguriert. Das Manifest definiert [Metadata](../appendix_h_glossary.md#metadata), [Dependencies](../appendix_h_glossary.md#dependency), [Hooks](../appendix_h_glossary.md#hook) und [Configuration Schema](../appendix_h_glossary.md#configuration-schema).
+Plugins werden über [YAML Manifest Files](appendix_h_glossary.md#yaml-manifest) konfiguriert. Das Manifest definiert [Metadata](appendix_h_glossary.md#metadata), [Dependencies](appendix_h_glossary.md#dependency), [Hooks](appendix_h_glossary.md#hook) und [Configuration Schema](appendix_h_glossary.md#configuration-schema).
 
 ```yaml
 # ThemisDB Plugin Manifest (plugin.yaml)
@@ -1235,7 +1251,9 @@ plugin:
 
 ### 37.3.5 Plugin Hook Performance {#chapter_37_3_5_plugin-hook-performance}
 
-Wir messen den [Performance Overhead](../appendix_h_glossary.md#performance-overhead) verschiedener [Hook Types](../appendix_h_glossary.md#hook-type). Die Benchmarks zeigen die zusätzliche Latenz und den Impact auf [System Throughput](../appendix_h_glossary.md#system-throughput).
+Die folgenden Hook-Werte sind Ziel- bzw. historische Beispielwerte. Sie
+benötigen eine aktuelle, reproduzierbare Host-/Plugin-Messung, bevor sie als
+ThemisDB-Releasebaseline verwendet werden.
 
 | Hook Type | Overhead per Call | Max Throughput | Impact on P99 Latency | Recommended Use |
 |-----------|-------------------|----------------|----------------------|-----------------|
@@ -1267,7 +1285,7 @@ Wir messen den [Performance Overhead](../appendix_h_glossary.md#performance-over
 3. **Circuit Breakers:** Verhindert Cascade Failures bei Plugin-Errors
 4. **Monitoring:** Track Hook Latency via [Prometheus](chapter_37_ecosystem_integration.md#chapter_37_1_3_prometheus-integration)
 
-Detaillierte Hook-Implementierungs-Guidelines in [Kapitel 38: Observability & Debugging](chapter_38_observability.md#chapter_38_4_plugin-debugging).
+Detaillierte Hook-Implementierungs-Guidelines in [Kapitel 38: Observability & Debugging](chapter_38_observability_sre.md#chapter_38_4_plugin-debugging).
 
 ---
 
@@ -1305,10 +1323,10 @@ Detaillierte Hook-Implementierungs-Guidelines in [Kapitel 38: Observability & De
 
 Für vertiefende Informationen siehe:
 
-- **[Kapitel 19: Monitoring & Alerting](chapter_19_monitoring.md#chapter_19_3_metrics-aggregation)** — Prometheus Metrics Aggregation, SLI/SLO Definition
-- **[Kapitel 31: API & Protokolle](chapter_31_api_protocols.md#chapter_31_4_udf-performance)** — UDF Performance Optimization, API Design Patterns
-- **[Kapitel 38: Observability & Debugging](chapter_38_observability.md#chapter_38_4_plugin-debugging)** — Distributed Tracing, Plugin Debugging Strategies
-- **[Kapitel 39: Performance Benchmarking](chapter_39_benchmarking.md#chapter_39_2_integration-benchmarks)** — Detaillierte Integration Benchmarks, Methodologie
+- **[Kapitel 19: Monitoring & Alerting](chapter_19_monitoring_observability.md#chapter_19_3_metrics-aggregation)** — Prometheus Metrics Aggregation, SLI/SLO Definition
+- **[Kapitel 31: API & Protokolle](chapter_31_api_protocols.md)** — UDF Performance Optimization, API Design Patterns
+- **[Kapitel 38: Observability & Debugging](chapter_38_observability_sre.md#chapter_38_4_plugin-debugging)** — Distributed Tracing, Plugin Debugging Strategies
+- **[Kapitel 39: Performance Benchmarking](chapter_39_performance_tuning_cookbook.md#chapter_39_2_integration-benchmarks)** — Detaillierte Integration Benchmarks, Methodologie
 
 ---
 

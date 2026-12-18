@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 9: Time-Series & IoT-Daten
 
 ## v2.4.0-alpha roadmap alignment
@@ -804,7 +818,11 @@ ThemisDB ist bestens geeignet für Time-Series & IoT-Anwendungen durch:
 
 ## 9.11 Hochleistungs-API (v1.9.x)
 
-Mit Release 1.9.x wurden drei neue native Hochleistungs-APIs für Time-Series-Workloads in ThemisDB eingeführt:  **TSStore::putBatch**, **TsStreamCursor** und **LZ4-Kompression** im TemporalCompressor.  Alle drei Komponenten sind vollständig thread-safe und für Produktions-SLOs ausgelegt.
+Die Quellbasis enthält die Time-Series-APIs **`TSStore::putBatch`**,
+**`TsStreamCursor`** und LZ4-Kompression im `TemporalCompressor`. Ihre
+Thread-Safety, Durable-/Buffered-Ingest-Semantik, Host-Aktivierung und
+repräsentativen SLOs sind vor produktiver Nutzung anhand des aktiven
+Time-Series-/Temporal-Roadmaps zu validieren.
 
 ### 9.11.1 TSStore::putBatch — Zero-Copy Batch Write
 
@@ -936,7 +954,9 @@ timeseries:
 
 ## 9.12 Bi-Temporal-Modul — SQL:2011 C++ API (v1.x) {#bitemporal-module}
 
-Das Temporal-Modul (`include/temporal/`) implementiert vollständiges SQL:2011-Bi-Temporale Datenhaltung mit System-Zeit und Gültigkeits-Zeit.
+Das Temporal-Modul (`include/temporal/`) stellt C++-Bausteine für System- und
+Gültigkeitszeit bereit. Damit ist kein vollständiger SQL:2011-Parser,
+vollständige AQL-Exposition oder produktive End-to-End-Integration belegt.
 
 ### 9.12.1 BiTemporalTable — Zwei-Zeitachsen-Tabelle
 

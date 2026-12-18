@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Appendix H: Glossary & Terminology Reference
 
 ## v2.4.0-alpha roadmap alignment
@@ -530,7 +544,10 @@ Low cardinality: Status (10 values)
 
 **Hot Data:** Frequently accessed data
 
-**Hot Spare:** Fully configured standby node in a database cluster that can automatically take over (failover) when an active shard fails, typically within <5 seconds. Provides high availability with zero data loss when combined with WAL replication. See Chapter 16.10.1.
+**Hot Spare:** Standby-Konzept für den Ausfall eines aktiven Shards. Ein
+Takeover unter 5 Sekunden oder mit Zero Data Loss ist ein Ziel, kein im
+aktuellen Alpha-Release freigegebener Cluster-SLO. Erfordert nachgewiesenen
+durablen Transport, Fencing, ACK-Semantik und Recovery.
 
 **Index:** Data structure for fast lookups
 
@@ -578,7 +595,11 @@ Low cardinality: Status (10 values)
 
 **Piper:** Fast, local neural Text-to-Speech (TTS) engine used in ThemisDB Voice Assistant. Provides natural-sounding voice synthesis in multiple languages with <50ms latency and minimal CPU usage. See Chapter 10.7.
 
-**Prefix Caching:** LLM optimization that caches the attention states of frequently used prompt prefixes (such as system prompts), enabling 75% cost savings and 95% latency reduction for repeated queries with common prompt beginnings. See Chapter 17.12.1.
+**Prefix Caching:** LLM optimization that caches attention states of frequently
+used prompt prefixes. Historical chapter examples cite large cost and latency
+reductions, but no current `v2.4.0-alpha` savings/latency claim is established
+without a model-, hardware-, workload-, and revision-bound benchmark. See
+Chapter 17.12.1.
 
 **Projection:** Selecting subset of columns
 
@@ -684,9 +705,14 @@ Low cardinality: Status (10 values)
 
 **Voice Assistant:** Enterprise feature providing natural language voice interaction using Whisper (STT), Piper (TTS), and llama.cpp (LLM). Enables call center automation, meeting protocol generation, and voice-controlled database queries with DSGVO-compliant storage. See Chapter 10.7.
 
-**WAL (Write-Ahead Log):** Transaction log that records all database changes before they are applied, ensuring durability and enabling replication. In ThemisDB v1.5.0-dev, WAL replication provides zero-data-loss failover with support for synchronous, asynchronous, and hybrid replication modes. See Chapter 16.10.2.
+**WAL (Write-Ahead Log):** Transaction log that records changes before they are
+applied. ThemisDB enthält WAL-/Replication-Komponenten; Zero-Data-Loss-Failover
+ist nur mit validiertem synchronem Transport, ACK-, Fencing- und
+Recovery-Pfad zu behaupten.
 
-**WAL Replication:** Replication mechanism based on Write-Ahead Log streaming that continuously transfers transaction log entries from primary to replica nodes. Supports sync (zero data loss, higher latency), async (minimal latency, potential data loss), and hybrid modes. See Chapter 16.10.2.
+**WAL Replication:** Konzept und Komponenten für das Streamen von WAL-Einträgen.
+Sync/Async/Hybrid beschreiben Zielmodi; produktive Transport-, Follower-ACK-,
+Replica-Recovery- und Datenverlustsemantik bleiben releasebezogen zu belegen.
 
 **Warm Data:** Occasionally accessed data
 
@@ -740,7 +766,10 @@ Low cardinality: Status (10 values)
 
 **Voice Assistant:** Enterprise feature providing natural language voice interaction using Whisper (STT), Piper (TTS), and llama.cpp (LLM). Enables call center automation, meeting protocol generation, and voice-controlled database queries with DSGVO-compliant storage. See Chapter 10.7.
 
-**WAL (Write-Ahead Log):** Transaction log that records all database changes before they are applied, ensuring durability and enabling replication. In ThemisDB v1.5.0-dev, WAL replication provides zero-data-loss failover with support for synchronous, asynchronous, and hybrid replication modes. See Chapter 16.10.2.
+**WAL (Write-Ahead Log):** Transaction log for local durability and potential
+replication. Versioned zero-data-loss failover requires validated synchronous
+transport, ACK, fencing, quorum and recovery; the former `v1.5.0-dev` wording is
+not a current guarantee.
 
 **WAL Replication:** Replication mechanism based on Write-Ahead Log streaming that continuously transfers transaction log entries from primary to replica nodes. Supports sync (zero data loss, higher latency), async (minimal latency, potential data loss), and hybrid modes. See Chapter 16.10.2.
 

@@ -33,19 +33,19 @@ The chapter aligns to the current implementation status, operational constraints
 Wir präsentieren in diesem Kapitel systematische Praktiker-Anleitungen für Production-Grade Security in ThemisDB. Security Hardening beschreibt den Prozess der Systemhärtung durch Minimierung der Angriffsfläche, Implementierung von Defense-in-Depth-Strategien und kontinuierliche Überwachung sicherheitsrelevanter Ereignisse[^1]. Von grundlegenden Authentifizierungspattern über kryptographische Transportverschlüsselung bis zu erweiterten Threat-Mitigation-Strategien entwickeln wir ein mehrschichtiges Sicherheitsmodell, das auf bewährten Standards wie NIST SP 800-53 und CIS Benchmarks basiert[^2].
 
 **Was Sie in diesem Kapitel lernen:**
-- [TLS](../appendix_h_glossary.md#tls-transport-layer-security)-Konfiguration und Perfect Forward Secrecy
-- [Mutual TLS (mTLS)](../appendix_h_glossary.md#mtls-mutual-tls) für Service-to-Service Communication
-- Multi-Faktor-[Authentifizierung](../appendix_h_glossary.md#authentication-authentifizierung) und [JWT](../appendix_h_glossary.md#jwt-json-web-token)-Token-Sicherheit
-- [RBAC](../appendix_h_glossary.md#rbac-role-based-access-control) und [ABAC](../appendix_h_glossary.md#abac-attribute-based-access-control) Authorization-Modelle
-- [Secrets Management](../appendix_h_glossary.md#secrets-management) mit HashiCorp Vault und [HSM](../appendix_h_glossary.md#hsm-hardware-security-module)-Integration
+- [TLS](appendix_h_glossary.md#tls-transport-layer-security)-Konfiguration und Perfect Forward Secrecy
+- [Mutual TLS (mTLS)](appendix_h_glossary.md#mtls-mutual-tls) für Service-to-Service Communication
+- Multi-Faktor-[Authentifizierung](appendix_h_glossary.md#authentication-authentifizierung) und [JWT](appendix_h_glossary.md#jwt-json-web-token)-Token-Sicherheit
+- [RBAC](appendix_h_glossary.md#rbac-role-based-access-control) und [ABAC](appendix_h_glossary.md#abac-attribute-based-access-control) Authorization-Modelle
+- [Secrets Management](appendix_h_glossary.md#secrets-management) mit HashiCorp Vault und [HSM](appendix_h_glossary.md#hsm-hardware-security-module)-Integration
 - Injection-Attack-Prävention und Input-Validierung
 - Audit Logging mit Integritätsgarantien
 - Compliance-Frameworks (GDPR, SOC 2, NIST)
 - Incident Response Playbooks und Forensik
 
 **Verwandte Kapitel:**
-- [Kapitel 19: Security Fundamentals](chapter_19_security_fundamentals.md) - Grundlegende Sicherheitskonzepte
-- [Kapitel 27: Deployment Security](chapter_27_deployment_security.md) - Produktionsumgebungen absichern
+- [Kapitel 19: Security Fundamentals](chapter_36_security_hardening.md) - Grundlegende Sicherheitskonzepte
+- [Kapitel 27: Deployment Security](chapter_30_deployment_operations.md) - Produktionsumgebungen absichern
 - [Kapitel 38: Observability & SRE](chapter_38_observability_sre.md) - Security Monitoring und Alerting
 
 ---
@@ -79,7 +79,11 @@ Abb. 36.0: Security-Layers: Defense in Depth
 
 ## 36.1 TLS-Konfiguration: Sichere Transportverschlüsselung {#chapter_36_1_tls-konfiguration}
 
-Wir implementieren in diesem Abschnitt [Transport Layer Security (TLS)](../appendix_h_glossary.md#tls-transport-layer-security) 1.3 als obligatorischen Standard für alle Netzwerkkommunikation in ThemisDB. TLS 1.3 eliminiert bekannte Schwachstellen früherer Versionen (POODLE, BEAST, CRIME) und reduziert die Handshake-Latenz durch optimierte Kryptographie-Aushandlung[^3]. Wir fokussieren auf ausschließliche Verwendung von Authenticated Encryption with Associated Data (AEAD)-Cipher-Suites, Perfect Forward Secrecy (PFS) und automatisierte Certificate-Lifecycle-Management-Prozesse.
+ThemisDB-Serverpfade können TLS 1.2 oder TLS 1.3 konfigurieren; TLS 1.3 ist
+nicht für jede Netzwerkkommunikation als obligatorisch hart codiert. TLS 1.3
+ist als Zielkonfiguration zu empfehlen, muss aber mit TLS-Minimum, Cipher-
+Suite, Zertifikatlifecycle, mTLS und Client-Kompatibilität im konkreten
+Deployment abgestimmt werden.
 
 ### 36.1.1 TLS 1.3 Rationale und Standards {#chapter_36_1_1_tls13-rationale}
 
@@ -336,7 +340,7 @@ private:
 
 ### 36.1.5 Mutual TLS (mTLS) für Service-to-Service Communication {#chapter_36_1_5_mutual-tls}
 
-[Mutual TLS (mTLS)](../appendix_h_glossary.md#mtls-mutual-tls) erweitert Standard-TLS um Client-Certificate-Authentication, wodurch beide Kommunikationspartner ihre Identität kryptographisch beweisen müssen. Wir nutzen mTLS für ThemisDB-Cluster-Replikation, Shard-to-Shard-Kommunikation und privilegierte Admin-APIs[^7]. Dies verhindert Man-in-the-Middle-Angriffe und unbefugte Server-Connections, selbst bei kompromittierter Netzwerk-Infrastruktur.
+[Mutual TLS (mTLS)](appendix_h_glossary.md#mtls-mutual-tls) erweitert Standard-TLS um Client-Certificate-Authentication, wodurch beide Kommunikationspartner ihre Identität kryptographisch beweisen müssen. Wir nutzen mTLS für ThemisDB-Cluster-Replikation, Shard-to-Shard-Kommunikation und privilegierte Admin-APIs[^7]. Dies verhindert Man-in-the-Middle-Angriffe und unbefugte Server-Connections, selbst bei kompromittierter Netzwerk-Infrastruktur.
 
 **mTLS Client-Implementation für ThemisDB-Sharding:**
 
@@ -455,11 +459,11 @@ TLS fügt kryptographischen Overhead hinzu, der durch gezielte Optimierungen min
 
 ## 36.2 Authentifizierung: Identity Verification und Token Management {#chapter_36_2_authentifizierung}
 
-Wir etablieren in diesem Abschnitt mehrschichtige [Authentifizierungs](../appendix_h_glossary.md#authentication-authentifizierung)-Mechanismen für ThemisDB, die von passwort-basierter Anmeldung über Multi-Faktor-Authentifizierung ([MFA](../appendix_h_glossary.md#mfa-multi-factor-authentication)) bis zu föderierter Identity mit [OAuth 2.0](../appendix_h_glossary.md#oauth2) und [OpenID Connect](../appendix_h_glossary.md#openid-connect-oidc) reichen. Authentifizierung beantwortet die Frage "Wer bist du?" durch Verifikation von Credentials, während Autorisierung (Abschnitt 36.3) "Was darfst du?" beantwortet[^9]. Wir implementieren [JWT](../appendix_h_glossary.md#jwt-json-web-token)-basierte Stateless-Authentication für horizontale Skalierbarkeit und sichere Password-Hashing mit Argon2id für Credential-Storage.
+Wir etablieren in diesem Abschnitt mehrschichtige [Authentifizierungs](appendix_h_glossary.md#authentication-authentifizierung)-Mechanismen für ThemisDB, die von passwort-basierter Anmeldung über Multi-Faktor-Authentifizierung ([MFA](appendix_h_glossary.md#mfa-multi-factor-authentication)) bis zu föderierter Identity mit [OAuth 2.0](appendix_h_glossary.md#oauth2) und [OpenID Connect](appendix_h_glossary.md#openid-connect-oidc) reichen. Authentifizierung beantwortet die Frage "Wer bist du?" durch Verifikation von Credentials, während Autorisierung (Abschnitt 36.3) "Was darfst du?" beantwortet[^9]. Wir implementieren [JWT](appendix_h_glossary.md#jwt-json-web-token)-basierte Stateless-Authentication für horizontale Skalierbarkeit und sichere Password-Hashing mit Argon2id für Credential-Storage.
 
 ### 36.2.1 Multi-Faktor-Authentifizierung (MFA) {#chapter_36_2_1_multi-faktor-authentifizierung}
 
-[Multi-Faktor-Authentifizierung](../appendix_h_glossary.md#mfa-multi-factor-authentication) kombiniert mindestens zwei unabhängige Faktoren: Etwas, das der Benutzer weiß (Passwort), besitzt (TOTP-Token, Hardware-Key) oder ist (Biometrie). Wir implementieren [TOTP (Time-based One-Time Password)](../appendix_h_glossary.md#totp-time-based-one-time-password) nach RFC 6238 als primären zweiten Faktor und [WebAuthn/FIDO2](../appendix_h_glossary.md#webauthn) für hardwaregestützte Authentifizierung. MFA reduziert das Risiko von Credential-Stuffing-Angriffen um 99.9% laut Microsoft Security Intelligence Report 2023[^10].
+[Multi-Faktor-Authentifizierung](appendix_h_glossary.md#mfa-multi-factor-authentication) kombiniert mindestens zwei unabhängige Faktoren: Etwas, das der Benutzer weiß (Passwort), besitzt (TOTP-Token, Hardware-Key) oder ist (Biometrie). Wir implementieren [TOTP (Time-based One-Time Password)](appendix_h_glossary.md#totp-time-based-one-time-password) nach RFC 6238 als primären zweiten Faktor und [WebAuthn/FIDO2](appendix_h_glossary.md#webauthn) für hardwaregestützte Authentifizierung. MFA reduziert das Risiko von Credential-Stuffing-Angriffen um 99.9% laut Microsoft Security Intelligence Report 2023[^10].
 
 **MFA-Architektur:**
 - **TOTP-Generation:** 30-Sekunden-Fenster, SHA-256 HMAC, 6-stellige Codes
@@ -567,7 +571,7 @@ class TOTPAuthenticator:
 
 ### 36.2.2 JWT Token Security und Lifecycle {#chapter_36_2_2_jwt-token-security}
 
-[JSON Web Tokens (JWT)](../appendix_h_glossary.md#jwt-json-web-token) ermöglichen Stateless-Authentication durch kryptographisch signierte Claims, die Benutzer-Identität und Autorisierungs-Scopes enthalten. Wir bevorzugen asymmetrische Signatur-Algorithmen (RS256, ES256) über symmetrische (HS256), da Public-Key-Verteilung sicherer ist als Shared-Secret-Management in verteilten Systemen[^11]. JWT-Expiration wird auf 15 Minuten limitiert mit Refresh-Token-Mechanismus (7-Tage-Validity) für Balance zwischen Security und User-Experience.
+[JSON Web Tokens (JWT)](appendix_h_glossary.md#jwt-json-web-token) ermöglichen Stateless-Authentication durch kryptographisch signierte Claims, die Benutzer-Identität und Autorisierungs-Scopes enthalten. Wir bevorzugen asymmetrische Signatur-Algorithmen (RS256, ES256) über symmetrische (HS256), da Public-Key-Verteilung sicherer ist als Shared-Secret-Management in verteilten Systemen[^11]. JWT-Expiration wird auf 15 Minuten limitiert mit Refresh-Token-Mechanismus (7-Tage-Validity) für Balance zwischen Security und User-Experience.
 
 **JWT-Best-Practices nach RFC 8725[^11]:**
 - **Algorithmus-Whitelist:** Nur RS256/ES256 (verhindert "alg":"none"-Exploits)
@@ -719,7 +723,7 @@ func generateJTI() string {
 
 ### 36.2.3 Password Security: Argon2id Hashing {#chapter_36_2_3_password-security}
 
-Wir nutzen [Argon2id](../appendix_h_glossary.md#argon2) als state-of-the-art Password-Hashing-Algorithmus, da Argon2 im Password Hashing Competition 2015 als Sieger hervorging und Resistenz gegen GPU/ASIC-basierte Brute-Force-Attacken bietet[^12]. Argon2id kombiniert Argon2i (Side-Channel-Resistenz) und Argon2d (GPU-Resistenz) in einem Hybrid-Modus. Wir konfigurieren Parameter für 150ms Hashing-Zeit auf modernen CPUs als Kompromiss zwischen Security und User-Experience.
+Wir nutzen [Argon2id](appendix_h_glossary.md#argon2) als state-of-the-art Password-Hashing-Algorithmus, da Argon2 im Password Hashing Competition 2015 als Sieger hervorging und Resistenz gegen GPU/ASIC-basierte Brute-Force-Attacken bietet[^12]. Argon2id kombiniert Argon2i (Side-Channel-Resistenz) und Argon2d (GPU-Resistenz) in einem Hybrid-Modus. Wir konfigurieren Parameter für 150ms Hashing-Zeit auf modernen CPUs als Kompromiss zwischen Security und User-Experience.
 
 **Argon2id Parameter-Tuning für ThemisDB:**
 - **Memory Cost (m):** 64 MB (verhindert parallele GPU-Attacken)
@@ -884,7 +888,7 @@ func (h *Argon2idHasher) decodeHash(encodedHash string) (salt, hash []byte,
 
 ### 36.2.4 Password Policy und Credential Stuffing Prevention {#chapter_36_2_4_password-policy}
 
-Wir erzwingen robuste Password-Policies und implementieren aktive Schutzmaßnahmen gegen [Credential Stuffing](../appendix_h_glossary.md#credential-stuffing)-Attacken, bei denen Angreifer geleakte Username/Password-Kombinationen aus Datenbank-Breaches testen. Integration mit HaveIBeenPwned API ermöglicht Echtzeit-Abfrage kompromittierter Passwörter ohne Privacy-Leak (k-Anonymity-Modell mit SHA-1-Prefix-Matching)[^13].
+Wir erzwingen robuste Password-Policies und implementieren aktive Schutzmaßnahmen gegen [Credential Stuffing](appendix_h_glossary.md#credential-stuffing)-Attacken, bei denen Angreifer geleakte Username/Password-Kombinationen aus Datenbank-Breaches testen. Integration mit HaveIBeenPwned API ermöglicht Echtzeit-Abfrage kompromittierter Passwörter ohne Privacy-Leak (k-Anonymity-Modell mit SHA-1-Prefix-Matching)[^13].
 
 **ThemisDB Password Policy:**
 - **Länge:** Minimum 12 Zeichen (empfohlen: 16+)
@@ -898,7 +902,7 @@ Wir erzwingen robuste Password-Policies und implementieren aktive Schutzmaßnahm
 
 ## 36.3 Autorisierung: Access Control und Permission Management {#chapter_36_3_autorisierung}
 
-Wir implementieren in diesem Abschnitt granulare [Autorisierungs](../appendix_h_glossary.md#authorization-autorisierung)-Mechanismen, die nach erfolgreicher Authentifizierung (Abschnitt 36.2) bestimmen, welche Ressourcen und Operationen ein Benutzer zugreifen darf. Autorisierung beantwortet "Was darfst du tun?" basierend auf Rollen, Attributen und Kontext[^14]. Wir präsentieren [Role-Based Access Control (RBAC)](../appendix_h_glossary.md#rbac-role-based-access-control) für standardisierte Permission-Sets und [Attribute-Based Access Control (ABAC)](../appendix_h_glossary.md#abac-attribute-based-access-control) für dynamische, kontextsensitive Policies. ThemisDB unterstützt Multi-Level-Granularität von Datenbank-Level bis Row-Level-Security.
+Wir implementieren in diesem Abschnitt granulare [Autorisierungs](appendix_h_glossary.md#authorization-autorisierung)-Mechanismen, die nach erfolgreicher Authentifizierung (Abschnitt 36.2) bestimmen, welche Ressourcen und Operationen ein Benutzer zugreifen darf. Autorisierung beantwortet "Was darfst du tun?" basierend auf Rollen, Attributen und Kontext[^14]. Wir präsentieren [Role-Based Access Control (RBAC)](appendix_h_glossary.md#rbac-role-based-access-control) für standardisierte Permission-Sets und [Attribute-Based Access Control (ABAC)](appendix_h_glossary.md#abac-attribute-based-access-control) für dynamische, kontextsensitive Policies. ThemisDB unterstützt Multi-Level-Granularität von Datenbank-Level bis Row-Level-Security.
 
 ```mermaid
 graph TB
@@ -933,7 +937,7 @@ graph TB
 
 ### 36.3.1 Role-Based Access Control (RBAC): Hierarchische Rollen {#chapter_36_3_1_rbac-hierarchie}
 
-[RBAC](../appendix_h_glossary.md#rbac-role-based-access-control) organisiert Permissions in Rollen, die Benutzern zugewiesen werden. Wir implementieren hierarchisches RBAC mit Role-Inheritance, wodurch höhere Rollen automatisch Permissions niedrigerer Rollen erben (z.B. `admin` erbt alle `operator`-Permissions)[^15]. ThemisDB unterstützt Permission-Granularität auf Collection-Level, Document-Level und Field-Level mit Wildcard-Matching für effiziente Policy-Definition.
+[RBAC](appendix_h_glossary.md#rbac-role-based-access-control) organisiert Permissions in Rollen, die Benutzern zugewiesen werden. Wir implementieren hierarchisches RBAC mit Role-Inheritance, wodurch höhere Rollen automatisch Permissions niedrigerer Rollen erben (z.B. `admin` erbt alle `operator`-Permissions)[^15]. ThemisDB unterstützt Permission-Granularität auf Collection-Level, Document-Level und Field-Level mit Wildcard-Matching für effiziente Policy-Definition.
 
 **RBAC Role-Hierarchie für ThemisDB:**
 
@@ -1252,7 +1256,7 @@ func (c *PermissionCache) Set(key string, granted bool, ttl time.Duration) {
 
 ### 36.3.3 Attribute-Based Access Control (ABAC): Kontextsensitive Policies {#chapter_36_3_3_abac-policies}
 
-[ABAC](../appendix_h_glossary.md#abac-attribute-based-access-control) erweitert RBAC um dynamische Policy-Evaluation basierend auf Benutzer-Attributen (Department, Clearance-Level), Ressourcen-Attributen (Classification, Owner) und Umgebungs-Attributen (Time, Location, IP-Address)[^17]. Wir implementieren XACML-inspirierte Policy-Sprache mit Policy-Kombination (Permit-Overrides, Deny-Overrides) und Rich-Conditions (Boolean-Logik, Vergleichsoperatoren).
+[ABAC](appendix_h_glossary.md#abac-attribute-based-access-control) erweitert RBAC um dynamische Policy-Evaluation basierend auf Benutzer-Attributen (Department, Clearance-Level), Ressourcen-Attributen (Classification, Owner) und Umgebungs-Attributen (Time, Location, IP-Address)[^17]. Wir implementieren XACML-inspirierte Policy-Sprache mit Policy-Kombination (Permit-Overrides, Deny-Overrides) und Rich-Conditions (Boolean-Logik, Vergleichsoperatoren).
 
 **ABAC Policy-Struktur:**
 
@@ -1584,11 +1588,11 @@ class E2EEncryption:
 
 ## 36.4 Secrets Management: Sichere Verwaltung kryptographischer Schlüssel {#chapter_36_4_secrets-management}
 
-Wir etablieren in diesem Abschnitt robuste [Secrets Management](../appendix_h_glossary.md#secrets-management)-Strategien für kryptographische Schlüssel, API-Tokens, Datenbank-Credentials und TLS-Certificates in ThemisDB-Infrastrukturen. Secrets dürfen niemals in Source-Code, Configuration-Files oder Environment-Variables unverschlüsselt gespeichert werden[^19]. Wir implementieren Integration mit dedizierten Secrets-Backends (HashiCorp Vault, AWS Secrets Manager, [Azure Key Vault](../appendix_h_glossary.md#azure-key-vault)), automatisierte Rotation-Workflows und [Hardware Security Module (HSM)](../appendix_h_glossary.md#hsm-hardware-security-module)-basierte Key-Protection für High-Security-Umgebungen.
+Wir etablieren in diesem Abschnitt robuste [Secrets Management](appendix_h_glossary.md#secrets-management)-Strategien für kryptographische Schlüssel, API-Tokens, Datenbank-Credentials und TLS-Certificates in ThemisDB-Infrastrukturen. Secrets dürfen niemals in Source-Code, Configuration-Files oder Environment-Variables unverschlüsselt gespeichert werden[^19]. Wir implementieren Integration mit dedizierten Secrets-Backends (HashiCorp Vault, AWS Secrets Manager, [Azure Key Vault](appendix_h_glossary.md#azure-key-vault)), automatisierte Rotation-Workflows und [Hardware Security Module (HSM)](appendix_h_glossary.md#hsm-hardware-security-module)-basierte Key-Protection für High-Security-Umgebungen.
 
 ### 36.4.1 Secrets Storage: Externe Secrets-Backends {#chapter_36_4_1_secrets-storage}
 
-Wir nutzen externe Secrets-Management-Systeme statt lokaler File-basierter Storage, da zentral verwaltete Secrets Audit-Trails, Access-Control und Rotation-Automation ermöglichen. [HashiCorp Vault](../appendix_h_glossary.md#hashicorp-vault) ist der De-facto-Standard für On-Premise-Deployments, während Cloud-Provider-Lösungen (AWS Secrets Manager, Azure Key Vault) nahtlose Integration mit Cloud-Services bieten[^20]. Für Kubernetes-basierte Deployments nutzen wir Kubernetes Secrets mit Encryption-at-Rest via KMS-Provider-Plugin.
+Wir nutzen externe Secrets-Management-Systeme statt lokaler File-basierter Storage, da zentral verwaltete Secrets Audit-Trails, Access-Control und Rotation-Automation ermöglichen. [HashiCorp Vault](appendix_h_glossary.md#hashicorp-vault) ist der De-facto-Standard für On-Premise-Deployments, während Cloud-Provider-Lösungen (AWS Secrets Manager, Azure Key Vault) nahtlose Integration mit Cloud-Services bieten[^20]. Für Kubernetes-basierte Deployments nutzen wir Kubernetes Secrets mit Encryption-at-Rest via KMS-Provider-Plugin.
 
 **Secrets-Backend-Vergleich:**
 
@@ -1607,7 +1611,7 @@ Wir nutzen externe Secrets-Management-Systeme statt lokaler File-basierter Stora
 
 ### 36.4.2 HashiCorp Vault Integration {#chapter_36_4_2_hashicorp-vault}
 
-[HashiCorp Vault](../appendix_h_glossary.md#hashicorp-vault) bietet zentral verwaltete Secrets mit Audit-Logging, Dynamic-Secrets-Generation (z.B. temporäre DB-Credentials) und Encryption-as-a-Service. Wir nutzen AppRole-Authentication für ThemisDB-Services und implementieren automatische Token-Renewal für Long-Running-Prozesse[^20]. Vault KV v2 speichert versionierte Secrets mit Rollback-Capability.
+[HashiCorp Vault](appendix_h_glossary.md#hashicorp-vault) bietet zentral verwaltete Secrets mit Audit-Logging, Dynamic-Secrets-Generation (z.B. temporäre DB-Credentials) und Encryption-as-a-Service. Wir nutzen AppRole-Authentication für ThemisDB-Services und implementieren automatische Token-Renewal für Long-Running-Prozesse[^20]. Vault KV v2 speichert versionierte Secrets mit Rollback-Capability.
 
 **Vault Secret-Retrieval mit Token-Authentication (Go):**
 
@@ -1942,7 +1946,7 @@ class SecretRotationManager:
 
 ### 36.4.4 Encryption at Rest: Database-Key-Hierarchie {#chapter_36_4_4_encryption-at-rest}
 
-Wir implementieren mehrstufige Key-Hierarchie für [Encryption at Rest](../appendix_h_glossary.md#encryption-at-rest): Data-Encryption-Keys (DEK) verschlüsseln tatsächliche Daten, Key-Encryption-Keys (KEK) verschlüsseln DEKs, und Root-Keys (in HSM/KMS) verschlüsseln KEKs. Diese Envelope-Encryption-Architektur ermöglicht schnelle Key-Rotation (nur KEKs müssen rotiert werden, nicht alle Daten)[^22].
+Wir implementieren mehrstufige Key-Hierarchie für [Encryption at Rest](appendix_h_glossary.md#encryption-at-rest): Data-Encryption-Keys (DEK) verschlüsseln tatsächliche Daten, Key-Encryption-Keys (KEK) verschlüsseln DEKs, und Root-Keys (in HSM/KMS) verschlüsseln KEKs. Diese Envelope-Encryption-Architektur ermöglicht schnelle Key-Rotation (nur KEKs müssen rotiert werden, nicht alle Daten)[^22].
 
 **Key-Hierarchie für ThemisDB:**
 
@@ -2055,7 +2059,7 @@ private:
 
 ### 36.4.5 HSM-Integration für High-Security-Umgebungen {#chapter_36_4_5_hsm-integration}
 
-[Hardware Security Modules (HSM)](../appendix_h_glossary.md#hsm-hardware-security-module) bieten FIPS 140-2 Level 3/4-zertifizierte Hardware-Schutz für kryptographische Keys, die niemals das Gerät in Klartext verlassen. Wir integrieren PKCS#11-kompatible HSMs (SafeNet Luna, AWS CloudHSM, Azure Dedicated HSM) für Root-Key-Protection und Signing-Operationen[^23].
+[Hardware Security Modules (HSM)](appendix_h_glossary.md#hsm-hardware-security-module) bieten FIPS 140-2 Level 3/4-zertifizierte Hardware-Schutz für kryptographische Keys, die niemals das Gerät in Klartext verlassen. Wir integrieren PKCS#11-kompatible HSMs (SafeNet Luna, AWS CloudHSM, Azure Dedicated HSM) für Root-Key-Protection und Signing-Operationen[^23].
 
 **HSM-Performance-Charakteristiken:**
 
@@ -2411,7 +2415,10 @@ Wir haben in diesem Kapitel ein umfassendes Security-Hardening-Framework für Th
 - ✅ **Audit-Everything:** Alle Security-Events geloggt mit Integrity-Garantien
 - ✅ **Assume-Breach-Mentality:** Encryption-at-Rest schützt bei Datenbank-Kompromittierung
 
-Mit diesen Patterns erreichen Sie Production-Grade Security für ThemisDB-Deployments, die Compliance-Anforderungen (GDPR, SOC 2, HIPAA) erfüllen und modernen Threat-Models standhalten.
+Diese Patterns beschreiben Kontrollziele und Härtungsmöglichkeiten. Sie
+erbringen für sich genommen weder Production-Grade-Freigabe noch DSGVO-,
+SOC-2- oder HIPAA-Konformität; dazu sind scopegebundene Tests, Betriebskontrollen,
+Auditierung und menschliche Sign-off-Evidenz erforderlich.
 
 ---
 
@@ -2690,7 +2697,8 @@ std::vector<float> loadSafeTensorsWeights(std::ifstream& file) {
 - ✅ NaN/Inf filtering (verhindert anomaly detection bypass)
 - ✅ Sampling: Bis zu 10.000 Weights für Performance
 
-**Status:** ✅ Fully implemented and secured
+**Status:** 🟡 Der dokumentierte Fix ist als Quelländerung vorhanden;
+Release-/Regression-Evidenz und Gesamt-Sicherheitsbewertung bleiben offen.
 
 ---
 
@@ -2921,7 +2929,8 @@ for (it->Seek(prefix); it->Valid(); it->Next()) {
 - ✅ Malicious LoRa adapters now rejected
 - ✅ Resource leaks prevented
 - ✅ DoS attacks mitigated
-- ✅ Production ready
+- 🟡 Quellfixes und fokussierte Prüfungen vorhanden; aktuelle Release- und
+  Signaturverifikations-Gates bleiben offen
 
 **Next Steps:**
 1. LoRa: Implement full cryptographic signature verification (Phase 2)
@@ -4024,7 +4033,7 @@ TEST(GPUSecurityTest, NoDataLeakageAfterFree) {
     cudaMemcpy(data.data(), ptr2, 1024, cudaMemcpyDeviceToHost);
     
     EXPECT_TRUE(std::all_of(data.begin(), data.end(), 
-                            [](uint8_t b) { return b == 0; }));
+                            [] (uint8_t b) { return b == 0; }));
 }
 
 TEST(GPUSecurityTest, VRAMAllocationLimitsEnforced) {
@@ -4076,8 +4085,9 @@ TEST(PluginSecurityTest, UnsignedGPUPluginRejected) {
 
 **With P0 fixes implemented:**
 - ✅ Overall risk: **LOW**
-- ✅ Production-ready for most use cases
-- ✅ High-security deployments supported
+- 🟡 Production-Eignung erst nach P0-Abschluss und aktualisierter GPU-
+  Tenant-/Recovery-/Hardware-Evidenz
+- 🟡 High-security-Deployments benötigen separates Threat Model und Sign-off
 
 **Next Steps:**
 1. **Immediate (P0):** Implement secure VRAM wipe
@@ -4792,15 +4802,16 @@ host hostname.example.com
 - **Memory Overhead:** ~10KB per authenticated session
 
 **Scalability:**
-- ✅ Tested with 10,000+ concurrent Kerberos sessions
-- ✅ Thread-safe implementation
-- ✅ Minimal KDC load (tickets cached client-side)
+- Historisches Designziel: 10.000+ parallele Kerberos-Sessions
+- Historischer Designhinweis: Thread-sichere Implementierung
+- Historisches Designziel: geringe KDC-Last durch clientseitiges Ticket-Caching
 
 ---
 
 ### 36.12.11 Conclusion
 
-**Status:** ✅ Production-ready Kerberos authentication
+**Status:** 🟡 Kerberos/GSSAPI-Quellpfad vorhanden; reale
+KDC-/Platform-, Security-, Scale- und Release-Evidenz offen
 
 **What Works:**
 - ✅ Full GSSAPI/SSPI implementation
@@ -4832,7 +4843,8 @@ host hostname.example.com
 <!-- Source: docs/SIGNATURE_VERIFICATION_GUIDE.md -->
 
 **Version:** 1.0  
-**Status:** Production Ready  
+**Status:** 🟡 Source-/Testpfad vorhanden; produktive Signier- und
+Release-Freigabe offen
 **Last Updated:** 2026-10-02
 
 Diese Sektion dokumentiert das **RSA-SHA256 Signature Verification System** für LoRA-Adapters und Model-Weights mit OpenSSL-basierter kryptographischer Verifikation.
@@ -5383,7 +5395,8 @@ ctest -R SignatureVerifierTests
 
 ### 36.13.12 Conclusion
 
-**Status:** ✅ Production Ready
+**Status:** 🟡 Implementierung vorhanden; aktuelle Wave-C-/Security-Evidenz und
+Deployment-Sign-off offen
 
 **Implemented Features:**
 - ✅ RSA-SHA256 signature verification
@@ -5895,12 +5908,14 @@ TEST(RocksDBSecurityTest, GetBaseDBNullCheck) {
 
 ### 36.14.8 Conclusion
 
-**Status:** ✅ All security issues resolved in v1.4.0
+**Status:** Historische v1.4.0-Aussage; nicht auf den aktuellen
+`v2.4.0-alpha`-Security-Status übertragbar.
 
 **Summary:**
 - **15 vulnerabilities fixed** (7 critical + 8 medium)
 - **0 outstanding issues**
-- **Production ready** storage layer
+- Historischer Storage-Härtungsstand; aktuelle Recovery-/Release-Gates separat
+  prüfen
 - **Comprehensive test coverage**
 
 **Deployment Recommendation:**
@@ -6556,7 +6571,8 @@ void updateLicenseMetrics() {
 
 ### 36.15.11 Conclusion
 
-**Status:** ✅ Production-ready License Management
+**Status:** 🟡 Lizenz-/Health-/CI-Komponenten vorhanden; Edition-, Deploy- und
+Operationssign-off bleiben scopeabhängig.
 
 **Features Implemented:**
 - ✅ Build-time license embedding (CMake integration)
@@ -6638,7 +6654,7 @@ zt_cfg.min_trust_score   = 0.7;        // Minimaler Composite Trust Score
 themis::security::ZeroTrustPolicyEnforcer enforcer(zt_cfg);
 
 // Token-Verifier setzen
-enforcer.setTokenVerifier([&](const std::string& token, const std::string& user_id) {
+enforcer.setTokenVerifier([&] (const std::string& token, const std::string& user_id) {
     return jwt_validator.validate(token, user_id);
 });
 
@@ -6734,7 +6750,12 @@ wasm_plugin.shutdown();
 
 **WasmPluginRuntime:** `WASMTIME` / `WASMER` / `WASM3`
 
-### 36.17.3 PluginHealthMonitor — Automatische Recovery
+### 36.17.3 PluginHealthMonitor — vorgesehener Recovery-Pfad
+
+> **API-Warnung:** Das folgende Beispiel ist konzeptionell und muss gegen die
+> kanonische Header-API angepasst werden. Der aktive Header verwendet
+> `PluginHealthMonitor(config)` und `startMonitoring()`; Manager-/Config-
+> Konstruktion und `start()` sind nicht als aktuelle Signatur belegt.
 
 ```cpp
 #include "plugins/plugin_health_monitor.h"
@@ -6745,16 +6766,16 @@ hmcfg.notify_on_critical      = true;
 hmcfg.auto_disable_on_failure = true;
 hmcfg.max_recovery_attempts   = 3;
 
-themis::plugins::PluginHealthMonitor monitor(plugin_manager, hmcfg);
+themis::plugins::PluginHealthMonitor monitor(hmcfg);
 
 // Monitoring-Event-Callback
-monitor.setEventCallback([](const themis::plugins::MonitoringEventData& e) {
+monitor.setEventCallback([] (const themis::plugins::MonitoringEventData& e) {
     if (e.event == themis::plugins::MonitoringEvent::PLUGIN_FAILED) {
         alert_ops(e.plugin_name, e.error_message);
     }
 });
 
-monitor.start();
+monitor.startMonitoring();
 
 // Plugin-Status abfragen
 auto status = monitor.getPluginStatus("my_plugin");

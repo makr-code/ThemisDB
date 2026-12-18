@@ -136,6 +136,57 @@ class CompendiumDriftScanTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "stale")
         self.assertEqual(result["active_sot_topics"], ["anti-spoof"])
 
+    def test_markdown_summary_includes_claim_findings(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "summary.md"
+            compendium_drift_scan._write_markdown_summary(
+                [],
+                [],
+                [
+                    {
+                        "file": "docs/compendium/docs/chapter_bad.md",
+                        "line": 7,
+                        "rule": "maturity-table",
+                        "text": "| Wire | ✅ GA |",
+                    }
+                ],
+                output,
+                "2.4.0-alpha",
+                "2026-12-18 00:00 UTC",
+            )
+            summary = output.read_text(encoding="utf-8")
+
+        self.assertIn("Reality-Claim Findings", summary)
+        self.assertIn("maturity-table", summary)
+        self.assertIn("chapter_bad.md", summary)
+
+    def test_proposal_rows_remain_in_proposal_table_without_claim_findings(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "summary.md"
+            compendium_drift_scan._write_markdown_summary(
+                [],
+                [
+                    {
+                        "priority": "medium",
+                        "suggested_file": "chapter_new.md",
+                        "topic": "new-topic",
+                        "active_keywords": ["new"],
+                    }
+                ],
+                [],
+                output,
+                "2.4.0-alpha",
+                "2026-12-18 00:00 UTC",
+            )
+            summary = output.read_text(encoding="utf-8")
+
+        self.assertIn("| medium | `chapter_new.md` | new-topic | new |", summary)
+        proposal_section = summary.split("## 🟢 New Chapter Proposals", 1)[1]
+        self.assertLess(
+            proposal_section.index("chapter_new.md"),
+            proposal_section.index("## Next Steps"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

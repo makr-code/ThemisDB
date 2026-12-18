@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 40: Data Governance & Compliance {#chapter_40_data-governance-compliance}
 
 ## v2.4.0-alpha roadmap alignment
@@ -344,7 +358,10 @@ def detokenize(token):
 
 ## 40.5 Data Lifecycle & Retention Management {#chapter_40_5_data-lifecycle-retention}
 
-Der Data Lifecycle beschreibt alle Phasen vom Ingest bis zur sicheren Löschung: Klassifizierung bei Aufnahme, verschlüsselte Speicherung, kontrollierte Nutzung mit Purpose Limitation, Archivierung in Cold Storage nach Ablauf der Hot-Retention-Period und schließlich Crypto-Erase bei Right-to-be-forgotten-Requests. Wir implementieren automatisierte Retention-Policies durch Stündliche Background-Jobs (LOW Priority), die Ablaufdaten prüfen und Transition-Workflows auslösen. Dies gewährleistet DSGVO-Compliance (Art. 5 Abs. 1e: Speicherbegrenzung) ohne manuelle Intervention.
+Der Data Lifecycle beschreibt alle Phasen vom Ingest bis zur sicheren Löschung: Klassifizierung bei Aufnahme, verschlüsselte Speicherung, kontrollierte Nutzung mit Purpose Limitation, Archivierung in Cold Storage nach Ablauf der Hot-Retention-Period und schließlich Crypto-Erase bei Right-to-be-forgotten-Requests. Geplante oder vorhandene Retention-Komponenten können DSGVO-relevante
+Speicherbegrenzung unterstützen. Das garantiert allein keine Compliance: Scope,
+Downstream-Löschung, durable Policy-Durchsetzung, Nachweise und Rechtsgrundlage
+sind separat zu validieren.
 
 **Lifecycle-Phasen:**
 - **Ingest:** Klassifizierung, Validation, Encryption
@@ -368,7 +385,9 @@ retention:
 
 ## 40.6 Audit Logging & Evidence Management {#chapter_40_6_audit-logging-evidence}
 
-Audit Logs dokumentieren alle sicherheitsrelevanten Operationen (Zugriffe, Änderungen, Löschungen, Policy-Deployments) in einer manipulationssicheren SHA-256-Hash-Chain. Jeder Log-Eintrag enthält Timestamp, Actor (User/Service-Account), Operation, Resource-Identifier und Result (Success/Failure). Der Evidence Store sammelt zusätzlich Artefakte für Compliance-Audits: Ticket-IDs für Change-Approvals, Screenshots von IAM-Konfigurationen, signierte Exports von Access-Grants und Hash-Chain-Verifications. Diese strukturierte Evidenz ermöglicht nachweisbare Compliance gegenüber ISO 27001 (A.12.4.1), SOX (Section 404) und SOC 2 (CC4.1).
+Audit Logs dokumentieren alle sicherheitsrelevanten Operationen (Zugriffe, Änderungen, Löschungen, Policy-Deployments) in einer manipulationssicheren SHA-256-Hash-Chain. Jeder Log-Eintrag enthält Timestamp, Actor (User/Service-Account), Operation, Resource-Identifier und Result (Success/Failure). Der Evidence Store sammelt zusätzlich Artefakte für Compliance-Audits: Ticket-IDs für Change-Approvals, Screenshots von IAM-Konfigurationen, signierte Exports von Access-Grants und Hash-Chain-Verifications. Diese Struktur kann Auditnachweise organisieren. Sie belegt weder automatisch
+ISO-27001-, SOX- noch SOC-2-Konformität; dafür sind kontrollgebundene Ausführung,
+wirksamer Scope, unabhängige Prüfung und Sign-off erforderlich.
 
 **Komponenten:**
 - Immutable Audit Log (Kapitel 36)
@@ -863,11 +882,11 @@ Die folgende Matrix zeigt den aktuellen Compliance-Erfüllungsgrad von ThemisDB 
 | **DSGVO/GDPR** | 2016/679 | 90 % | ✅ | `docs/de/compliance/compliance_dpia.md` |
 | **eIDAS** | 910/2014 | 95 % | ✅ | PKI-Stack implementiert |
 | **NIS2** | 2022/2555 | 70 % | ⚠️ | Teilweise; KRITIS-Erweiterung geplant |
-| **SOC 2 Type II** | — | 85 % | ✅ | Trust Services Criteria erfüllt |
-| **HIPAA** | — | 80 % | ✅ | PHI-Schutz, Zugriffskontrolle, Audit-Trail |
+| **SOC 2 Type II** | — | 85 % historische Selbsteinschätzung | 🟡 | Kontrollmapping; kein unabhängiges Audit/Attest belegt |
+| **HIPAA** | — | 80 % historische Selbsteinschätzung | 🟡 | PHI-Kontrollflächen; Scope-/Auditor-Nachweis offen |
 | **PCI DSS** | v4.0 | 80 % | ✅ | Karteninhaberdaten-Isolation |
 | **NIST CSF** | 2.0 | 75 % | ⚠️ | `docs/de/compliance/compliance_full_checklist.md` |
-| **Common Criteria** | ISO 15408 | EAL2+ | ✅ | Evaluiert |
+| **Common Criteria** | ISO 15408 | EAL2+ als Ziel | 🟡 | Keine unabhängige Evaluierung im aktiven Nachweisbestand |
 | **KRITIS** | BSI-KritisV | 75 % | ⚠️ | Soweit anwendbar |
 | **DIN EN ISO 9001** | 2015 | 80 % | ✅ | Qualitätsmanagementsystem |
 
@@ -965,7 +984,7 @@ Für detaillierte technische Dokumentation zu den in diesem Kapitel behandelten 
 | License Compliance | [`docs/de/compliance/license-compliance.md`](../../de/compliance/license-compliance.md) |
 | Governance Policies | [`docs/de/governance/`](../../de/governance/) |
 | Security Module Dokumentation | [`docs/security/`](../../security/) |
-| HSM Integration | [`docs/security/HSM_INTEGRATION.md`](../../security/HSM_INTEGRATION.md) |
+| HSM Integration | [`docs/security/HSM_INTEGRATION.md`](../../security/HSM_PRODUCTION_SETUP.md) |
 | Encryption Key Management | [`docs/security/ENCRYPTION_KEY_MANAGEMENT_POLICY.md`](../../security/ENCRYPTION_KEY_MANAGEMENT_POLICY.md) |
 
 **→ Zurück:** [Kapitel 39: Performance Tuning](chapter_39_performance_tuning_cookbook.md)  
@@ -981,16 +1000,16 @@ Für detaillierte technische Dokumentation zu den in diesem Kapitel behandelten 
 
 | Framework | Status | Primäre Dokumentation |
 |-----------|--------|----------------------|
-| **BSI C5** (Cloud Computing Compliance Criteria Catalogue 2020) | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **ISO/IEC 27001:2022** | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **ISO/IEC 27017** (Cloud-Sicherheitskontrollen) | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **ISO/IEC 27018** (Personenbezogene Daten in Public Clouds) | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **DSGVO/GDPR** (EU 2016/679) | ✅ Ready | `docs/de/compliance/compliance_dpia.md` |
-| **eIDAS** (EU No 910/2014) | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **SOC 2 Type II** | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **NIS2** (EU 2022/2555) | ✅ Ready | `docs/de/compliance/compliance_bcp_drp.md` |
-| **HIPAA** | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **PCI DSS v4.0** | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
+| **BSI C5** (Cloud Computing Compliance Criteria Catalogue 2020) | 🟡 Kontrollmapping; C4/Sign-off offen | `docs/de/compliance/compliance_full_checklist.md` |
+| **ISO/IEC 27001:2022** | 🟡 Kontrollmapping; kein unabhängiges Zertifikat belegt | `docs/de/compliance/compliance_full_checklist.md` |
+| **ISO/IEC 27017** (Cloud-Sicherheitskontrollen) | 🟡 Teilkontrollen; Scope/Provider offen | `docs/de/compliance/compliance_full_checklist.md` |
+| **ISO/IEC 27018** (Personenbezogene Daten in Public Clouds) | 🟡 Kontrollmapping; kein Zertifikat belegt | `docs/de/compliance/compliance_full_checklist.md` |
+| **DSGVO/GDPR** (EU 2016/679) | 🟡 Technische Kontrollflächen; rechtliche Bewertung offen | `docs/de/compliance/compliance_dpia.md` |
+| **eIDAS** (EU No 910/2014) | 🟡 PKI-/Zeitstempel-Komponenten; qualifizierte Providerintegration offen | `docs/de/compliance/compliance_full_checklist.md` |
+| **SOC 2 Type II** | 🟡 Kontrollmapping; Auditor-/Attest-Nachweis offen | `docs/de/compliance/compliance_full_checklist.md` |
+| **NIS2** (EU 2022/2555) | 🟡 Vorbereitendes Kontrollmapping; Scope/Anwendung offen | `docs/de/compliance/compliance_bcp_drp.md` |
+| **HIPAA** | 🟡 Scope-/Kontrollmapping; keine Zertifizierung | `docs/de/compliance/compliance_full_checklist.md` |
+| **PCI DSS v4.0** | 🟡 Kontrollmapping; QSA-/Scope-Evidenz offen | `docs/de/compliance/compliance_full_checklist.md` |
 | **EU AI Act** | 📋 Geplant | — |
 
 ### 40.12.2 Compliance-Matrix: Anforderung → ThemisDB-Feature
