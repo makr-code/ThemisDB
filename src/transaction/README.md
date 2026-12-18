@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-16"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -88,6 +88,13 @@ Local transaction manager backed by the RocksDB transaction wrapper.
 - **Lock-Free Stats**: Sequence lock pattern for monitoring without contention
 - **Session API**: `beginTransaction()` returns an ID; `getTransaction()` returns a shared transaction handle; `begin()` is also declared
 - **SAGA Integration**: Each transaction has associated SAGA for compensating actions
+registered by callers. It is in-memory and rollback-only: destruction does not
+replay callbacks, failed steps remain retryable, and an indeterminate commit is
+not compensated. RocksDB rollback and external compensation are separate
+outcomes: `RolledBackCompensationPending` means storage rollback is terminal
+while one or more callbacks remain explicitly retryable. Retry calls never
+repeat RocksDB finalization or recovery-record publication, and
+`compensateWithRetry()` is capped at eight additional attempts per step.
 
 **Thread Safety:**
 - Manager shared state uses internal synchronization; do not infer that every operation is safe for concurrent calls
@@ -213,8 +220,8 @@ Status removeVector(std::string_view pk);
 // Commit through the underlying RocksDB transaction
 Status commit();
 
-// Discard all buffered operations and execute compensating actions
-void rollback();
+// Discard buffered operations and explicitly request compensations.
+RollbackOutcome rollbackOutcome();
 ```
 
 **Metadata:**

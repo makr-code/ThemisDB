@@ -148,6 +148,48 @@ using TrainingCallback = std::function<void(size_t epoch,
                                             const std::string& status)>;
 
 /**
+ * @brief Policy required before a DB-backed training collection is read.
+ *
+ * The callback is evaluated once for each collection read path before the
+ * QueryEngine executes AQL.  A non-empty caller identity, callback, and an
+ * explicit `true` decision are all required.
+ *
+ * @note Callback implementations must be thread-safe if one policy instance is
+ *       shared by concurrent trainers. The trainer does not take ownership of
+ *       objects captured by the callback.
+ */
+struct TrainingDataAccessPolicy {
+    std::string caller_id;  ///< Stable caller/job identity forwarded to the policy.
+    std::function<bool(const std::string& collection,
+                       const std::string& caller_id)> can_read_collection;
+
+    /**
+     * @brief Whether this value contains the minimum explicit authorization inputs.
+     * @return `true` when caller_id and can_read_collection are both non-empty.
+     */
+    [[nodiscard]] bool isConfigured() const noexcept {
+        return !caller_id.empty() && static_cast<bool>(can_read_collection);
+    }
+
+    /**
+     * @brief Evaluate collection-read authorization without throwing to the caller.
+     * @param collection Valid collection identifier whose rows would be read.
+     * @return The callback result; false for missing policy or callback exceptions.
+     * @note A false result is fail-closed and must prevent the read.
+     */
+    [[nodiscard]] bool permitsCollectionRead(const std::string& collection) const noexcept {
+        if (!isConfigured()) {
+            return false;
+        }
+        try {
+            return can_read_collection(collection, caller_id);
+        } catch (...) {
+            return false;
+        }
+    }
+};
+
+/**
  * @brief Configuration for incremental LoRA training
  */
 struct IncrementalTrainingConfig {
@@ -234,24 +276,30 @@ struct IncrementalTrainingConfig {
 class IncrementalLoRATrainer {
 public:
     /**
-     * @brief Construct incremental trainer
-     * @param config Training configuration
-     * @param db_connection Database connection string
+     * @brief Construct the explicit offline/test trainer without a DB read path.
+     * @param config Training configuration.
+     * @param db_connection Informational connection label.
+     * @note This constructor deliberately uses the deterministic offline
+     *       training path. It is not a fallback for DB or policy failures.
      */
     explicit IncrementalLoRATrainer(const IncrementalTrainingConfig& config,
                                     const std::string& db_connection);
 
     /**
-     * @brief Construct a trainer with an optional live DB query engine.
+     * @brief Construct an explicitly DB-backed trainer with a live query engine.
      * @param config Training configuration.
      * @param db_connection Connection label retained for checkpoint paths.
-     * @param query_engine Non-owning pointer used to fetch training_data_collection;
-     *                     it must outlive the trainer. With an engine, DB failures
-     *                     and empty datasets fail closed instead of using synthetic input.
+     * @param query_engine Non-owning engine used to fetch training_data_collection;
+     *                     it must be non-null and outlive the trainer.
+     * @param access_policy Explicit caller and collection-read policy. Missing,
+     *                     denied, or throwing decisions fail before AQL execution.
+     * @note The two-argument constructor is the distinct offline/test path. This
+     *       constructor never falls back to synthetic data.
      */
     IncrementalLoRATrainer(const IncrementalTrainingConfig& config,
                            const std::string& db_connection,
-                           query::QueryEngine* query_engine);
+                           query::QueryEngine* query_engine,
+                           const TrainingDataAccessPolicy& access_policy);
     
     ~IncrementalLoRATrainer();
     

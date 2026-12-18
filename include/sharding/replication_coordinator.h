@@ -18,7 +18,9 @@
 #include <condition_variable>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
+#include <string>
 
 namespace themisdb {
 namespace sharding {
@@ -70,11 +72,12 @@ public:
 
     /**
      * Record replica acknowledgment (called by shipper or apply endpoint)
-     * @param replica_id Replica that acknowledged (non-empty required)
-     * @param lsn LSN that was acknowledged
-     * @note Rejects acknowledgments with empty replica_id (fail-closed guard)
+     * @param acknowledgment Verified follower identity/source/outcome evidence.
+     * @note Only a currently configured follower with matching source identity
+     *       and an explicitly applied LSN is counted.
      */
-    void recordAcknowledgment(const std::string& replica_id, const LSN& lsn);
+    void recordAcknowledgment(
+        const ReplicationAcknowledgment& acknowledgment);
 
     /**
      * @brief Return current replica count excluding primary.
@@ -126,19 +129,25 @@ private:
         std::chrono::steady_clock::time_point start_time;
         std::atomic<bool> completed{false};
         std::shared_ptr<void> db_connection;  // RAII: automatic cleanup on destruction
+        std::unordered_set<std::string> expected_replica_ids;
+        std::unordered_set<std::string> acknowledged_replica_ids;
 
         PendingWrite() = default;
         
         // Parametrisierter Konstruktor für direkte Initialisierung
-        PendingWrite(const LSN& l, const WriteConcernConfig& c, size_t ack = 1)
+        PendingWrite(const LSN& l, const WriteConcernConfig& c, size_t ack = 1,
+                     std::unordered_set<std::string> expected_replicas = {})
             : lsn(l), concern(c), ack_count(ack), 
-              start_time(std::chrono::steady_clock::now()), completed(false), db_connection(nullptr) {}
+              start_time(std::chrono::steady_clock::now()), completed(false), db_connection(nullptr),
+              expected_replica_ids(std::move(expected_replicas)) {}
         
         // Custom copy/move to support storage inside associative containers despite atomic member
         PendingWrite(const PendingWrite& other)
             : lsn(other.lsn), concern(other.concern),
               ack_count(other.ack_count.load()),
-              start_time(other.start_time), completed(other.completed.load()) {}
+              start_time(other.start_time), completed(other.completed.load()),
+              expected_replica_ids(other.expected_replica_ids),
+              acknowledged_replica_ids(other.acknowledged_replica_ids) {}
 
         PendingWrite& operator=(const PendingWrite& other) {
             if (this == &other) {
@@ -149,13 +158,17 @@ private:
             ack_count.store(other.ack_count.load());
             start_time = other.start_time;
             completed.store(other.completed.load());
+            expected_replica_ids = other.expected_replica_ids;
+            acknowledged_replica_ids = other.acknowledged_replica_ids;
             return *this;
         }
 
         PendingWrite(PendingWrite&& other) noexcept
             : lsn(std::move(other.lsn)), concern(std::move(other.concern)),
               ack_count(other.ack_count.load()),
-              start_time(other.start_time), completed(other.completed.load()) {}
+              start_time(other.start_time), completed(other.completed.load()),
+              expected_replica_ids(std::move(other.expected_replica_ids)),
+              acknowledged_replica_ids(std::move(other.acknowledged_replica_ids)) {}
 
         PendingWrite& operator=(PendingWrite&& other) noexcept {
             if (this == &other) {
@@ -166,6 +179,8 @@ private:
             ack_count.store(other.ack_count.load());
             start_time = other.start_time;
             completed.store(other.completed.load());
+            expected_replica_ids = std::move(other.expected_replica_ids);
+            acknowledged_replica_ids = std::move(other.acknowledged_replica_ids);
             return *this;
         }
     };
@@ -173,6 +188,13 @@ private:
     mutable std::mutex pending_mutex_;
     std::unordered_map<std::string, PendingWrite> pending_writes_; // LSN string -> PendingWrite
     std::condition_variable pending_cv_;
+
+    struct EarlyAcknowledgements {
+        std::unordered_set<std::string> replica_ids;
+        std::chrono::steady_clock::time_point received_at =
+            std::chrono::steady_clock::now();
+    };
+    std::unordered_map<std::string, EarlyAcknowledgements> early_acknowledgements_;
 
     /**
      * @brief Check whether current acknowledgment count satisfies write concern.

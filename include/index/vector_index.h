@@ -560,6 +560,19 @@ public:
         SecondaryIndexManager* secondaryIdx = nullptr
     ) const;
 
+    /// @brief Request-aware variant of @ref searchKnnPreFiltered.
+    /// @param request Cooperative deadline and cancellation state.
+    /// @param stop_reason Receives the request stop reason; may be null.
+    /// @return No partial candidates or ANN results after a request stop.
+    [[nodiscard]] std::pair<Status, std::vector<Result>> searchKnnPreFiltered(
+        const std::vector<float>& query,
+        size_t k,
+        const std::vector<AttributeFilterV2>& filters,
+        SecondaryIndexManager* secondaryIdx,
+        const ::themis::query::RequestContext& request,
+        ::themis::query::StopReason* stop_reason = nullptr
+    ) const;
+
     // ===== Radius Search (Epsilon Neighbors) =====
     
     /// @brief Finds neighbours within the distance threshold.

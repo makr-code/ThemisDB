@@ -13,6 +13,7 @@
 
 #include <string>
 #include <system_error>
+#include <filesystem>
 #include <memory>
 #include <vector>
 #include <map>
@@ -109,8 +110,8 @@ enum class StorageBackend {
  */
 struct BackupOptions {
     CompressionType compression = CompressionType::NONE;
-    bool encrypt = false;
-    std::string encryption_key;          // AES-256 key (32 bytes hex)
+    bool encrypt = false;                // Fails closed until directory-container support exists
+    std::string encryption_key;          // Reserved for encrypted-container support
     StorageBackend storage = StorageBackend::LOCAL;
     std::string storage_path;            // Local path or cloud URL
     bool verify_after_backup = true;
@@ -177,11 +178,16 @@ struct RecoveryStats {
  *   │   │   ├── shard_0/      (First shard backup)
  *   │   │   ├── shard_1/      (Second shard backup)
  *   │   │   └── shard_parity/ (Parity shard backup)
- *   │   └── MANIFEST.json     (backup metadata with RAID info)
+ *   │   └── MANIFEST.json     (always-readable canonical metadata)
  *   ├── incr_YYYYMMDD_HHMMSS/
  *   │   ├── wal/              (incremental WAL files)
  *   │   └── MANIFEST.json     (incremental metadata)
  *   └── latest -> full_YYYYMMDD_HHMMSS/  (symlink to latest backup)
+ *
+ * With ZSTD or LZ4, payload files retain the same directory tree and receive
+ * `.zst` or `.lz4` suffixes. `MANIFEST.json` remains plain JSON and records the
+ * per-file compression layout used to materialize the payload for verification
+ * and restore.
  */
 class BackupManager {
 public:
@@ -194,6 +200,11 @@ public:
      */
     struct Config {
         std::string backup_base_dir;
+        std::function<std::uintmax_t(const std::filesystem::path&,
+                                      std::error_code&)> remove_all_fn;
+        std::function<void(const std::filesystem::path&,
+                           const std::filesystem::path&,
+                           std::error_code&)> rename_fn;
     };
 
     /**
@@ -230,8 +241,13 @@ public:
      * @param ec Receives the failure reason when the operation returns `false`.
      * @param options Backup options for compression, encryption, verification,
      *        retention, and transport handling.
-     * @return `true` on success, or `false` when checkpoint creation, file copy,
-     *         manifest generation, or verification fails.
+     * @return `true` only after every requested local/remote operation
+     *         succeeds; `false` when checkpoint creation, file copy, manifest
+     *         generation, verification, requested protection, transport, or
+     *         retention fails. Requested directory encryption is rejected
+     *         until a restorable encrypted-container format is available.
+     *         Compressed payloads are finalized only after the canonical
+     *         `MANIFEST.json` and codec metadata are complete.
      */
     bool createFullBackup(const std::string& dest_dir, std::error_code& ec, 
                           const BackupOptions& options = BackupOptions());
@@ -276,8 +292,9 @@ public:
      * @param dest_dir Base backup directory.
      * @param ec Receives the failure reason when the operation returns `false`.
      * @param options Backup options that shape backup generation.
-     * @return `true` on success, or `false` if no valid base full backup exists
-     *         or the differential payload cannot be assembled.
+     * @return `true` only after every requested local/remote operation
+     *         succeeds, or `false` if the payload, requested protection, or
+     *         transport fails.
      */
     bool createDifferentialBackup(const std::string& dest_dir, std::error_code& ec,
                                    const BackupOptions& options = BackupOptions());
@@ -888,6 +905,29 @@ private:
     bool compressPath([[maybe_unused]] const std::string& src_path,
                       [[maybe_unused]] const std::string& dest_path,
                       CompressionType type, std::error_code& ec);
+
+    /**
+     * @brief Replace an existing backup with a per-file compressed layout.
+     *
+     * `MANIFEST.json` remains uncompressed at the backup root and identifies
+     * the codec needed to materialize the payload during verify/restore.
+     */
+    bool finalizeCompressedBackup(const std::string& backup_path,
+                                  CompressionType type,
+                                  std::error_code& ec);
+
+    /// Seal the payload files in a backup with a mandatory SHA-256 inventory.
+    Result<void> sealBackupArtifacts(const std::string& backup_dir);
+
+    /// Verify the materialized (uncompressed) payload directory.
+    Result<void> verifyBackupPayloadDirectory(const std::string& backup_dir,
+                                              const std::string& type);
+
+    std::uintmax_t removeAll(const std::filesystem::path& path,
+                             std::error_code& ec) const;
+    void rename(const std::filesystem::path& source,
+                const std::filesystem::path& destination,
+                std::error_code& ec) const;
     
     /**
      * @brief Decompress or copy a backup payload into a destination path.

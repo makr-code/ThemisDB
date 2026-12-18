@@ -157,17 +157,20 @@ public:
     bool hasNPU() const noexcept;
 
     /**
-     * @brief Run.
-     * @param[in,out] req Input/output parameter.
-     * @return Return value.
+     * @brief Dispatch inference through the available backend chain.
+     * @param[in,out] req Caller-owned request; updated with selected backend
+     *        and execution-provider identity.
+     * @return A successful real-inference result, or a failed result with
+     *         explanatory error. Non-vector requests do not succeed through
+     *         an identity-copy CPU fallback.
      */
     AiInferenceResult run(AiInferenceRequest& req);
 
     /**
-     * @brief Run On.
-     * @param[in] backend Input parameter.
-     * @param[in,out] req Input/output parameter.
-     * @return Return value.
+     * @brief Dispatch inference directly to one backend.
+     * @param[in] backend Backend to attempt without the normal retry chain.
+     * @param[in,out] req Caller-owned inference request.
+     * @return A real result or an explicit failed/unavailable result.
      */
     AiInferenceResult runOn(BackendType backend, AiInferenceRequest& req);
 

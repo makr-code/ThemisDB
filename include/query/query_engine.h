@@ -351,16 +351,19 @@ public:
         IStorageEnginePtr storage,
         IIndexManagerPtr index_manager
     );
-    
-    /**
-     * @brief Create Default.
-     * @return Return value.
-     */
-    static std::shared_ptr<QueryEngine> createDefault();
+
+    /// @brief Creates a default interface-backed engine for compatibility.
+    /// @note The storage provider is initially closed and equality-index support
+    ///       depends on the default index implementation; callers requiring
+    ///       production execution must inject initialized providers.
+    [[nodiscard]] static std::shared_ptr<QueryEngine> createDefault();
     
     /**
      * @brief Set Storage.
-     * @param[in] storage Input parameter.
+     * @param[in] storage Storage provider to use for all subsequent interface-path
+     *        reads; nullptr explicitly makes that path unavailable.
+     * @note No fallback to concrete RocksDB members is performed by an
+     *       interface-constructed engine.
      */
     void setStorage(IStorageEnginePtr storage);
 
@@ -891,6 +894,16 @@ public:
     Result<std::vector<VectorGeoResult>> executeVectorGeoQuery(
         const VectorGeoQuery& q
     ) const;
+
+    /// @brief Executes a vector/hybrid query with cooperative request cancellation.
+    /// @param q Query to execute.
+    /// @param request Absolute deadline and cancellation state; not retained after return.
+    /// @return Results, or a distinct cancellation/deadline error. Index searches
+    ///         and bounded filtered candidate refinement poll the context.
+    Result<std::vector<VectorGeoResult>> executeVectorGeoQuery(
+        const VectorGeoQuery& q,
+        const ::themis::query::RequestContext& request
+    ) const;
     
     // Content + Geo: Fulltext + Spatial hybrid search
     // Returns documents matching fulltext query within spatial constraint
@@ -972,7 +985,18 @@ public:
      * @brief List Collections.
      * @return Return value.
      */
-    std::vector<std::string> listCollections() const;
+    /**
+     * @brief Lists collections through the engine's active storage provider.
+     * @return Sorted collection names or a checked storage error.
+     */
+    [[nodiscard]] Result<std::vector<std::string>> listCollectionsChecked() const;
+
+    /**
+     * @brief Compatibility view of listCollectionsChecked().
+     * @throws std::runtime_error when the storage provider is unavailable or a
+     *         scan fails; it never converts that failure into empty success.
+     */
+    [[nodiscard]] std::vector<std::string> listCollections() const;
 
 private:
     friend class ::themis::rag::RAGProvider;
@@ -1052,6 +1076,14 @@ private:
     // When these are set, they take precedence over legacy pointers
     IStorageEnginePtr storage_;
     IIndexManagerPtr index_manager_;
+    bool interface_mode_{false};
+
+    [[nodiscard]] Result<std::optional<std::vector<std::uint8_t>>>
+    readStorageBlob_(std::string_view key) const;
+    [[nodiscard]] Result<std::vector<std::string>>
+    executeAndKeysInjected_(const ConjunctiveQuery& q) const;
+    [[nodiscard]] Result<std::vector<BaseEntity>>
+    executeAndEntitiesInjected_(const ConjunctiveQuery& q) const;
     
     // Internal expression evaluator that wraps QueryEngine's evaluation logic
     // This is returned by get_expression_evaluator() to break circular dependencies

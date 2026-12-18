@@ -335,8 +335,12 @@ SchemaManager::DatabaseMetadata SchemaManager::getDatabaseMetadata() {
         // write_lock stays held for the cache reads below.
     }
     
+    return makeDatabaseMetadataLocked();
+}
+
+SchemaManager::DatabaseMetadata SchemaManager::makeDatabaseMetadataLocked() const {
     DatabaseMetadata metadata;
-    
+
     // Version from compile-time constant
     #ifdef THEMIS_VERSION_STRING
     metadata.version = THEMIS_VERSION_STRING;
@@ -401,6 +405,7 @@ void SchemaManager::refreshCache() {
  * @details Calls: spdlog::debug(), count().
  */
 void SchemaManager::setCacheTTL(std::chrono::seconds ttl) {
+    std::lock_guard<std::mutex> lock(mutation_mutex_);
     cache_ttl_ = ttl;
     spdlog::debug("SchemaManager: Cache TTL set to {} seconds", ttl.count());
 }
@@ -467,15 +472,10 @@ void SchemaManager::disableAdaptiveTTL() {
 }
 
 std::chrono::seconds SchemaManager::getEffectiveTTL() const {
+    std::lock_guard<std::mutex> lock(mutation_mutex_);
     if (!adaptive_ttl_enabled_) {
         return cache_ttl_;
     }
-    /**
-     * @brief Lock.
-     * @param[in] mutation_mutex_ Input parameter.
-     * @return Return value.
-     */
-    std::lock_guard<std::mutex> lock(mutation_mutex_);
     return computeAdaptiveTTL();
 }
 
@@ -545,28 +545,50 @@ void SchemaManager::notifySchemaChange(std::string_view table_name, std::string_
 /**
  * @brief To JSON.
  * @return Return value.
- * @details Calls: getAllTables(), getAllRelationships(), getDatabaseMetadata(), json::array(), push_back().
+ * @details Copies one locked cache generation into the returned JSON value.
  */
 json SchemaManager::toJSON() {
-    auto tables = getAllTables();
-    auto relationships = getAllRelationships();
-    auto metadata = getDatabaseMetadata();
+    std::shared_lock<std::shared_mutex> lock(cache_mutex_);
+    if (!isCacheValid()) {
+        lock.unlock();
+        std::unique_lock<std::shared_mutex> write_lock(cache_mutex_);
+        if (!isCacheValid()) {
+            buildCache();
+        }
+
+        json result;
+        result["status"] = "success";
+        result["metadata"] = makeDatabaseMetadataLocked().toJSON();
+
+        json tables_json = json::array();
+        for (const auto& [name, table] : table_cache_) {
+            tables_json.push_back(table.toJSON());
+        }
+        result["tables"] = std::move(tables_json);
+
+        json rels_json = json::array();
+        for (const auto& [name, relationship] : rel_cache_) {
+            rels_json.push_back(relationship.toJSON());
+        }
+        result["relationships"] = std::move(rels_json);
+        return result;
+    }
     
     json result;
     result["status"] = "success";
-    result["metadata"] = metadata.toJSON();
+    result["metadata"] = makeDatabaseMetadataLocked().toJSON();
     
     json tables_json = json::array();
-    for (const auto& table : tables) {
+    for (const auto& [name, table] : table_cache_) {
         tables_json.push_back(table.toJSON());
     }
-    result["tables"] = tables_json;
+    result["tables"] = std::move(tables_json);
     
     json rels_json = json::array();
-    for (const auto& rel : relationships) {
-        rels_json.push_back(rel.toJSON());
+    for (const auto& [name, relationship] : rel_cache_) {
+        rels_json.push_back(relationship.toJSON());
     }
-    result["relationships"] = rels_json;
+    result["relationships"] = std::move(rels_json);
     
     return result;
 }
@@ -1000,20 +1022,18 @@ static void publishRelationLocked(
 }
 
 bool SchemaManager::isCacheValid() const {
-    if (table_cache_.empty()) {
+    // A zero last_refresh_ means no successful rebuild has completed. This
+    // distinguishes an uninitialized cache from a successfully cached empty
+    // result without changing SchemaManager's object layout.
+    if (last_refresh_ == std::chrono::system_clock::time_point{}) {
         return false;
     }
-    
+
     auto now = std::chrono::system_clock::now();
     auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - last_refresh_);
-    
+
+    std::lock_guard<std::mutex> lock(mutation_mutex_);
     if (adaptive_ttl_enabled_) {
-        /**
-         * @brief Lock.
-         * @param[in] mutation_mutex_ Input parameter.
-         * @return Return value.
-         */
-        std::lock_guard<std::mutex> lock(mutation_mutex_);
         return elapsed < computeAdaptiveTTL();
     }
 

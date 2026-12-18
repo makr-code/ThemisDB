@@ -52,7 +52,13 @@ WALShipper::~WALShipper() {
  * @details Calls: lock(), LSN().
  */
 void WALShipper::addReplica(const std::string& replica_id, const std::string& endpoint) {
+    if (replica_id.empty() || endpoint.empty()) {
+        throw std::invalid_argument("Replica identity and endpoint are required");
+    }
     std::lock_guard<std::mutex> lock(replicas_mutex_);
+    if (replicas_.contains(replica_id)) {
+        throw std::invalid_argument("Duplicate replica identity: " + replica_id);
+    }
     
     ReplicaInfo info;
     info.replica_id = replica_id;
@@ -105,6 +111,59 @@ void WALShipper::stop() {
 
 bool WALShipper::isRunning() const {
     return running_;
+}
+
+void WALShipper::setAcknowledgmentCallback(AcknowledgmentCallback callback) {
+    std::lock_guard<std::mutex> lock(acknowledgment_callback_mutex_);
+    acknowledgment_callback_ = std::move(callback);
+}
+
+void WALShipper::notifyAcknowledgment(
+    const ReplicationAcknowledgment& acknowledgment) {
+    std::lock_guard<std::mutex> lock(acknowledgment_callback_mutex_);
+    if (acknowledgment_callback_) {
+        acknowledgment_callback_(acknowledgment);
+    }
+}
+
+std::string WALShipper::getPrimaryId() const {
+    return config_.primary_id;
+}
+
+uint64_t WALShipper::getSourceEpoch() const {
+    return config_.source_epoch;
+}
+
+std::optional<ReplicationAcknowledgment> WALShipper::parseAcknowledgment(
+    const nlohmann::json& body,
+    const std::string& expected_replica_id,
+    const std::string& expected_primary_id,
+    uint64_t expected_source_epoch,
+    const LSN& expected_lsn) {
+    try {
+        if (!body.is_object() ||
+            !body.value("success", false) ||
+            body.value("replica_id", std::string()) != expected_replica_id ||
+            body.value("primary_id", std::string()) != expected_primary_id ||
+            body.value("source_epoch", uint64_t{0}) != expected_source_epoch ||
+            expected_source_epoch == 0 ||
+            body.value("outcome", std::string()) != "applied") {
+            return std::nullopt;
+        }
+        const auto applied_lsn =
+            LSN::fromString(body.at("last_applied_lsn").get<std::string>());
+        if (applied_lsn < expected_lsn) {
+            return std::nullopt;
+        }
+        return ReplicationAcknowledgment{
+            expected_replica_id,
+            expected_primary_id,
+            expected_source_epoch,
+            applied_lsn,
+            "applied"};
+    } catch (...) {
+        return std::nullopt;
+    }
 }
 
 std::vector<ReplicaInfo> WALShipper::getReplicaInfo() const {
@@ -173,11 +232,25 @@ void WALShipper::shippingLoop() {
             if (!running_) {
               break;
             }
-            
-            std::lock_guard<std::mutex> lock(replicas_mutex_);
-            auto it = replicas_.find(replica_id);
-            if (it != replicas_.end()) {
-                shipToReplica(replica_id, it->second);
+
+            ReplicaInfo snapshot;
+            {
+                std::lock_guard<std::mutex> lock(replicas_mutex_);
+                auto it = replicas_.find(replica_id);
+                if (it == replicas_.end()) {
+                    continue;
+                }
+                snapshot = it->second;
+            }
+
+            shipToReplica(replica_id, snapshot);
+
+            {
+                std::lock_guard<std::mutex> lock(replicas_mutex_);
+                auto it = replicas_.find(replica_id);
+                if (it != replicas_.end() && it->second.endpoint == snapshot.endpoint) {
+                    it->second = std::move(snapshot);
+                }
             }
         }
         
@@ -213,7 +286,7 @@ void WALShipper::shippingLoop() {
  * @return True when the operation succeeds.
  * @details Calls: getCurrentLSN(), readRange(), empty(), size(), shipBatch(), updateReplicaStatus(), back(), clear().
  */
-bool WALShipper::shipToReplica(const std::string& /*replica_id*/, ReplicaInfo& replica) {
+bool WALShipper::shipToReplica(const std::string& replica_id, ReplicaInfo& replica) {
     // Get current LSN
     LSN current_lsn = wal_manager_->getCurrentLSN();
     
@@ -247,7 +320,9 @@ bool WALShipper::shipToReplica(const std::string& /*replica_id*/, ReplicaInfo& r
             (batch.size() >= config_.batch_size || 
              batch_bytes + entry_size > config_.max_batch_bytes)) {
             // Ship current batch
-            if (!shipBatch(replica.endpoint, batch)) {
+            const auto acknowledgment =
+                shipBatch(replica_id, replica.endpoint, batch);
+            if (!acknowledgment) {
                 updateReplicaStatus(replica, false, 0);
                 return false;
             }
@@ -255,6 +330,12 @@ bool WALShipper::shipToReplica(const std::string& /*replica_id*/, ReplicaInfo& r
             // Update confirmed LSN
             replica.last_confirmed_lsn = batch.back().lsn;
             updateReplicaStatus(replica, true, batch_bytes);
+            for (const auto& acknowledged_entry : batch) {
+                ReplicationAcknowledgment entry_acknowledgment =
+                    *acknowledgment;
+                entry_acknowledgment.applied_lsn = acknowledged_entry.lsn;
+                notifyAcknowledgment(entry_acknowledgment);
+            }
             
             // Start new batch
             batch.clear();
@@ -267,13 +348,20 @@ bool WALShipper::shipToReplica(const std::string& /*replica_id*/, ReplicaInfo& r
     
     // Ship remaining batch
     if (!batch.empty()) {
-        if (!shipBatch(replica.endpoint, batch)) {
+        const auto acknowledgment =
+            shipBatch(replica_id, replica.endpoint, batch);
+        if (!acknowledgment) {
             updateReplicaStatus(replica, false, 0);
             return false;
         }
         
         replica.last_confirmed_lsn = batch.back().lsn;
         updateReplicaStatus(replica, true, batch_bytes);
+        for (const auto& acknowledged_entry : batch) {
+            ReplicationAcknowledgment entry_acknowledgment = *acknowledgment;
+            entry_acknowledgment.applied_lsn = acknowledged_entry.lsn;
+            notifyAcknowledgment(entry_acknowledgment);
+        }
     }
     
     // Calculate lag
@@ -289,11 +377,13 @@ bool WALShipper::shipToReplica(const std::string& /*replica_id*/, ReplicaInfo& r
  * @return True when the operation succeeds.
  * @details Calls: isReady(), nlohmann::json::array(), toString(), push_back(), dump(), size(), utils::zstd_compress(), empty().
  */
-bool WALShipper::shipBatch(const std::string& endpoint,
-                           const std::vector<WALEntry>& entries) {
+std::optional<ReplicationAcknowledgment> WALShipper::shipBatch(
+    const std::string& replica_id,
+    const std::string& endpoint,
+    const std::vector<WALEntry>& entries) {
     if (!mtls_client_ || !mtls_client_->isReady()) {
         std::cerr << "WALShipper: mTLS client not ready" << std::endl;
-        return false;
+        return std::nullopt;
     }
     
     // Serialize entries to JSON for transfer
@@ -312,6 +402,8 @@ bool WALShipper::shipBatch(const std::string& endpoint,
     
     nlohmann::json request;
     request["primary_id"] = config_.primary_id;
+    request["source_epoch"] = config_.source_epoch;
+    request["replica_id"] = replica_id;
     
     // Serialize and potentially compress the batch
     std::string serialized_entries = batch_json.dump();
@@ -380,6 +472,7 @@ bool WALShipper::shipBatch(const std::string& endpoint,
         request["entries_compressed"] = nlohmann::json::binary(
             std::vector<uint8_t>(payload_data.begin(), payload_data.end())
         );
+        request["uncompressed_size"] = uncompressed_size;
     }
     
     // Ship via mTLS POST request.
@@ -390,7 +483,17 @@ bool WALShipper::shipBatch(const std::string& endpoint,
     if (!response.success) {
         std::cerr << "WALShipper: Failed to ship batch to " << endpoint 
                   << " - " << response.error << std::endl;
-        return false;
+        return std::nullopt;
+    }
+
+    const auto expected_last_lsn = entries.back().lsn;
+    const auto acknowledgment = parseAcknowledgment(
+        response.body, replica_id, config_.primary_id,
+        config_.source_epoch, expected_last_lsn);
+    if (!acknowledgment) {
+        std::cerr << "WALShipper: Invalid verified apply acknowledgement from "
+                  << endpoint << std::endl;
+        return std::nullopt;
     }
     
     // Update statistics
@@ -404,7 +507,7 @@ bool WALShipper::shipBatch(const std::string& endpoint,
         }
     }
     
-    return true;
+    return acknowledgment;
 }
 
 /**

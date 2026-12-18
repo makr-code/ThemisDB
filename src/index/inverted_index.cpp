@@ -654,7 +654,7 @@ InvertedIndex::searchPhrase(std::string_view table, std::string_view column,
         try {
             BaseEntity::Blob beBlob(blob->begin(), blob->end());
             auto entity = BaseEntity::deserialize(pk, beBlob);
-            auto maybeVal = entity.extractField(column);
+            auto maybeVal = entity.getFieldAsString(column);
             if (!maybeVal) {
               continue;
             }

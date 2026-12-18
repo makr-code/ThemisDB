@@ -4,7 +4,7 @@
 <!-- Links: README.md · ARCHITECTURE.md · THREADING.md · CONFIGURATION.md -->
 
 Version: 1.0 (Phase 6)
-Last Updated: 2026-12-01
+Last Updated: 2026-12-15
 Module Path: src/llm/
 
 ---
@@ -20,6 +20,28 @@ Module Path: src/llm/
 7. [Monitoring & Observability](#monitoring--observability)
 8. [Emergency Recovery](#emergency-recovery)
 ---
+
+## GPU Dtype Conversion
+
+Mixed-precision GPU conversion is not a host-transfer capability. CUDA
+FP32/FP16/BFLOAT16 conversion runs on the device, and cross-conversion between
+16-bit formats allocates a temporary FP32 tensor in device memory. Conversion
+failures propagate as runtime errors. HIP and other GPU backends currently fail
+closed until their native conversion kernels are implemented; the process must
+not report a successful conversion or rely on a hidden CPU fallback.
+
+Operationally, investigate CUDA runtime errors at the tensor operation boundary
+and unsupported-backend errors at configuration/capability selection. CPU
+conversion remains available for CPU tensors and focused unit tests, but it is
+not an automatic degradation path for a GPU request.
+
+Transfer diagnostics must compare element count with the declared storage
+format: FP32 transfers use four bytes per value and FP16/BFLOAT16 use two.
+`GPUTensor` throws on count mismatch, null non-empty buffers, dtype-mismatched
+binary operations, and unsupported HIP reduced-precision arithmetic. CUDA
+kernel errors propagate instead of being ignored. Vulkan/DirectX arithmetic may
+round-trip through the typed transfer boundary; this is not a signal that a
+FP32 kernel was run against 16-bit memory.
 
 ## Managed Inference Admission
 
@@ -52,6 +74,35 @@ proof that the device has no other VRAM consumers.
 The shared admission behavior has focused regression coverage, but execution,
 real-model, TSan, platform and hardware evidence remain pending. Do not treat
 these source-level limits as a throughput or production-readiness claim.
+
+## Async Response Dedup
+
+Async dedup is disabled by default. If
+`AsyncInferenceEngine::Config::enable_dedup_cache` is enabled, configure the
+cache directory and ensure every supported plugin reports a stable loaded model
+generation. For LLaMA-backed models this comes from the model path plus load
+generation or a model fingerprint. LoRA requests additionally require the
+loaded adapter's stable identity; otherwise the request runs but is not cached.
+
+The engine runs prompt policy before exact cache lookup. Tenant, system prompt,
+sampling and structured-output settings, policy, provider/model and adapter
+identity are isolated by the key. Cache hits are not semantic matches and
+failed responses are never stored. Operators changing policy, model or adapter
+state do not need to clear the cache: the resulting identity misses. Monitor
+the existing dedup hit/miss counters; a sustained miss count after enabling the
+feature indicates that a provider does not expose sufficient execution
+identity or that request identities are changing.
+
+Multimodal requests with caching hash every referenced image file before lookup
+and verify the ordered path, byte length and SHA-256 again after inference
+before storing a response. This adds two sequential full-file reads on a cache
+miss, versus one on a hit, so image size and shared storage latency affect
+submission and completion time. Preserve files until inference completes and
+ensure the service can read them as regular files. Missing, unreadable,
+non-regular or concurrently changed inputs cause an explicit failed response;
+there is no path-only or cache-bypass fallback. Do not report cache misses from
+those requests as healthy plugin misses—inspect the request error and file
+permissions/storage state.
 
 ## Model Loading Runbook
 

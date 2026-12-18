@@ -116,16 +116,19 @@ public:
         explicit Impl(const PipelineConfig& config,
                 const std::string& db_connection,
                 ::themis::query::QueryEngine* query_engine,
-                ::themis::SecondaryIndexManager* sample_storage)
+                ::themis::SecondaryIndexManager* sample_storage,
+                TrainingDataAccessPolicy access_policy,
+                bool database_required)
         : config_(config)
         , db_connection_(db_connection)
           , query_engine_(query_engine)
           , sample_storage_(sample_storage)
+          , access_policy_(std::move(access_policy))
+          , database_required_(database_required)
           , labeler_(std::make_unique<LegalAutoLabeler>(
               config.labeler_config, db_connection, query_engine, sample_storage))
         , enricher_(std::make_unique<KnowledgeGraphEnricher>(config.enricher_config, db_connection))
-          , trainer_(std::make_unique<IncrementalLoRATrainer>(
-              config.trainer_config, db_connection, query_engine))
+          , trainer_(makeTrainer(config.trainer_config))
         , data_selector_(std::make_unique<DataSelectionPipeline>(config.data_selection_config)) {
         // Phase 3: initialise provenance tracker when enabled
         if (config_.enable_provenance) {
@@ -154,6 +157,12 @@ public:
         auto pipeline_start = std::chrono::steady_clock::now();
         std::vector<std::string> selected_sample_ids;
 
+        if (database_required_ && query_engine_ == nullptr) {
+            stats.error_message =
+                "DB-backed training pipeline requires a live QueryEngine";
+            return stats;
+        }
+
         // QW-40: Fail-closed guards against prompt injection
         // Guard 1 (Location 182): labeler_config validation (empty input)
         if (config_.labeler_config.target_collection.empty()) {
@@ -164,6 +173,11 @@ public:
             !isValidCollectionIdentifier(config_.labeler_config.source_collection) ||
             !isValidCollectionIdentifier(config_.labeler_config.target_collection))) {
             stats.error_message = "DB-backed training pipeline requires valid source/target collections and a sample writer";
+            return stats;
+        }
+        if (query_engine_ && config_.enable_labeling &&
+            !authorizeCollectionRead(config_.labeler_config.source_collection,
+                                     stats.error_message)) {
             return stats;
         }
 
@@ -388,6 +402,17 @@ public:
      * @details Calls: labelAll(), callback(), sanitizeTrainingPipelineMessage().
      */
     LabelingStats runLabeling(LabelingCallback callback) {
+        LabelingStats access_failure;
+        if (database_required_ && query_engine_ == nullptr) {
+            access_failure.error_message =
+                "DB-backed training pipeline requires a live QueryEngine";
+            return access_failure;
+        }
+        if (query_engine_ &&
+            !authorizeCollectionRead(config_.labeler_config.source_collection,
+                                     access_failure.error_message)) {
+            return access_failure;
+        }
         if (!callback) {
             return labeler_->labelAll(callback);
         }
@@ -439,6 +464,13 @@ public:
     DataSelectionResult runDataSelection(SelectionProgressCallback callback) {
         std::vector<DataSample> candidates;
 
+        if (database_required_ && query_engine_ == nullptr) {
+            DataSelectionResult failure;
+            failure.error_message =
+                "DB-backed training pipeline requires a live QueryEngine";
+            return failure;
+        }
+
         if (query_engine_) {
             const auto& collection = config_.trainer_config.training_data_collection.empty()
                 ? config_.labeler_config.target_collection
@@ -447,6 +479,10 @@ public:
                 DataSelectionResult failure;
                 failure.error_message = "DB-backed data selection requires a valid collection and positive target_samples";
                 return failure;
+            }
+            DataSelectionResult access_failure;
+            if (!authorizeCollectionRead(collection, access_failure.error_message)) {
+                return access_failure;
             }
             const std::string query = "FOR sample IN " + collection +
                 " LIMIT " + std::to_string(config_.data_selection_config.target_samples) +
@@ -673,8 +709,9 @@ public:
             trial_result.lr   = trial.lr;
 
             try {
-                IncrementalLoRATrainer trial_trainer(trial_cfg, db_connection_);
-                TrainingResult tr = trial_trainer.train(TrainingMode::INITIAL);
+                std::unique_ptr<IncrementalLoRATrainer> trial_trainer =
+                    makeTrainer(trial_cfg);
+                TrainingResult tr = trial_trainer->train(TrainingMode::INITIAL);
                 trial_result.val_loss = tr.validation_loss;
                 trial_result.success  = tr.success;
             } catch (...) {
@@ -720,18 +757,44 @@ public:
             config_.trainer_config.alpha         = static_cast<float>(best_rank) * 2.0f;
             config_.trainer_config.learning_rate = best_lr;
             // Recreate the trainer with the updated config
-            trainer_ = std::make_unique<IncrementalLoRATrainer>(
-                config_.trainer_config, db_connection_, query_engine_);
+            trainer_ = makeTrainer(config_.trainer_config);
         }
 
         return result;
     }
 
 private:
+    std::unique_ptr<IncrementalLoRATrainer> makeTrainer(
+        const IncrementalTrainingConfig& trainer_config) {
+        if (!database_required_) {
+            return std::make_unique<IncrementalLoRATrainer>(
+                trainer_config, db_connection_);
+        }
+        return std::make_unique<IncrementalLoRATrainer>(
+            trainer_config, db_connection_, query_engine_, access_policy_);
+    }
+
+    bool authorizeCollectionRead(const std::string& collection,
+                                 std::string& error_message) const {
+        if (!access_policy_.isConfigured()) {
+            error_message = "DB-backed training requires an explicit collection-read "
+                            "access policy and non-empty caller identity";
+            return false;
+        }
+        if (!access_policy_.permitsCollectionRead(collection)) {
+            error_message = "DB-backed training access denied for collection '" +
+                            collection + "'";
+            return false;
+        }
+        return true;
+    }
+
     PipelineConfig                          config_;
     std::string                             db_connection_;
     ::themis::query::QueryEngine*            query_engine_ = nullptr;  // borrowed
     ::themis::SecondaryIndexManager*         sample_storage_ = nullptr; // borrowed
+    TrainingDataAccessPolicy                access_policy_;
+    bool                                    database_required_ = false;
     std::unique_ptr<LegalAutoLabeler>       labeler_;
     std::unique_ptr<KnowledgeGraphEnricher> enricher_;
     std::unique_ptr<IncrementalLoRATrainer> trainer_;
@@ -770,13 +833,16 @@ private:
 // ============================================================================
 TrainingPipeline::TrainingPipeline(const PipelineConfig& config,
                                     const std::string& db_connection)
-    : TrainingPipeline(config, db_connection, nullptr, nullptr) {}
+    : impl_(std::make_unique<Impl>(
+          config, db_connection, nullptr, nullptr, TrainingDataAccessPolicy{}, false)) {}
 
 TrainingPipeline::TrainingPipeline(const PipelineConfig& config,
                                    const std::string& db_connection,
                                    query::QueryEngine* query_engine,
-                                   SecondaryIndexManager* sample_storage)
-    : impl_(std::make_unique<Impl>(config, db_connection, query_engine, sample_storage)) {}
+                                   SecondaryIndexManager* sample_storage,
+                                   const TrainingDataAccessPolicy& access_policy)
+    : impl_(std::make_unique<Impl>(
+          config, db_connection, query_engine, sample_storage, access_policy, true)) {}
 
 TrainingPipeline::~TrainingPipeline() = default;
 

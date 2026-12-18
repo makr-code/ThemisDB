@@ -289,6 +289,42 @@ class DeveloperDiarySyncTests(unittest.TestCase):
         self.assertIn("Human-maintained note.", content)
         self.assertIs(diary.render_diary(report, target), False)
 
+    def test_source_backlogs_render_all_modules_and_are_idempotent(self):
+        report = sample_tree(self.tmp_path)
+        roadmap = write(
+            self.tmp_path / "src" / "ROADMAP.md",
+            '**Last Updated:** 2026-01-01\n\n# Consolidated Roadmap\n\nHuman note.\n',
+        )
+        future = write(
+            self.tmp_path / "src" / "FUTURE_ENHANCEMENTS.md",
+            '**Last Updated:** 2026-01-01\n\n# Future Enhancements\n',
+        )
+
+        first = diary.render_source_backlogs(report, self.tmp_path)
+
+        self.assertTrue(all(first.values()))
+        roadmap_text = roadmap.read_text(encoding="utf-8")
+        future_text = future.read_text(encoding="utf-8")
+        self.assertIn("| `alpha` |", roadmap_text)
+        self.assertIn("Human note.", roadmap_text)
+        self.assertIn("`src/*/ROADMAP.md`", roadmap_text)
+        self.assertIn(diary.ROADMAP_MANAGED_START, roadmap_text)
+        self.assertIn(diary.FUTURE_MANAGED_START, future_text)
+        self.assertIn("No active module checkbox backlog was found.", future_text)
+        second = diary.render_source_backlogs(report, self.tmp_path)
+        self.assertFalse(any(second.values()))
+
+    def test_source_backlogs_fail_closed_on_unbalanced_markers(self):
+        report = sample_tree(self.tmp_path)
+        write(
+            self.tmp_path / "src" / "ROADMAP.md",
+            "# Roadmap\n" + diary.ROADMAP_MANAGED_START,
+        )
+        write(self.tmp_path / "src" / "FUTURE_ENHANCEMENTS.md", "# Future\n")
+
+        with self.assertRaisesRegex(diary.ScanError, "unbalanced"):
+            diary.render_source_backlogs(report, self.tmp_path)
+
     def test_unbalanced_generated_markers_fail_closed(self):
         report = sample_tree(self.tmp_path)
         target = write(self.tmp_path / "src" / "DEVELOPER_DIARIES.md", "Hand-written\n" + diary.MANAGED_START)

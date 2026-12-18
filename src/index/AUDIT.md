@@ -71,20 +71,23 @@ Exact model backend not verifiable from final document text alone.
 3. [INDEX-AUD-GI-01] _sensitive boolean fallback in addEdge — legacy encryption field selector.
 - Severity: medium
 - Evidence: graph_index.cpp addEdge path retains backwards-compat branch for pre-v2.1 documents using `_sensitive=true` instead of `encrypt_fields`.
-- Action: Remove after data migration confirms no _sensitive=true records remain. Tracked via LEGACY_COMPAT comment in source.
-- Status: annotated; removal pending migration
+- Action: successful rewrites canonicalize to `encrypt_fields`; remove after a storage inventory confirms no `_sensitive=true` records remain.
+- Approval: makr-code (2026-12-15).
+- Status: approved incremental migration implemented; full inventory and v2.6.0 removal pending
 
 4. [INDEX-AUD-GI-02] _sensitive boolean fallback in updateEdge — duplicate of GI-01.
 - Severity: medium
 - Evidence: updateEdge path has same backwards-compat branch as addEdge.
-- Action: Remove together with GI-01 after migration.
-- Status: annotated; removal pending migration
+- Action: retain approved fallback if an internally fenced transaction path is activated; remove together with GI-01 after migration.
+- Approval: makr-code (2026-12-15).
+- Status: approved but no active caller-owned transaction migration path exists; full inventory and v2.6.0 removal pending
 
 5. [INDEX-AUD-GI-03] Legacy key format support (pre-v2.0 graph:out/in without graphId segment).
 - Severity: low
 - Evidence: parseOutKey_, parseInKey_, and scanEdges_ retain branches for the pre-v2.0 key format that omits the graphId segment.
-- Action: Remove after confirming no pre-v2.0 graph keys remain in production storage.
-- Status: annotated; removal pending storage migration confirmation
+- Action: preserve one canonical parser path and remove compatibility after confirming no pre-v2.0 graph keys remain in production storage.
+- Approval: makr-code (2026-12-15).
+- Status: aggregate duplicate fallback removed and legacy parser behavior covered; full storage migration and v2.6.0 removal pending
 
 ### Closed
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -139,6 +139,27 @@ auto new_adapter_id = lora_mgr.switchAdapter(adapter_id, "other-adapter.lora");
 | **`prompt_policy.cpp`** | Prompt safety/policy enforcement helpers | Validation, filtering, guardrails |
 | **`token_quota_manager.cpp`** | Per-model/per-request quota enforcement | Token budgets, rate limiting |
 | **`production_validator.cpp`** | Runtime validation and production-safety checks | Safety gates, pre-flight checks |
+
+When `AsyncInferenceEngine::Config::enable_dedup_cache` is enabled, reuse is
+fail-closed and exact: the current prompt policy runs first, then the engine
+requires a generation identity for the selected plugin/model (and loaded
+adapter, when used). Tenant, system prompt, generation settings and structured
+output inputs participate in the key. If immutable execution identity is not
+available, the request executes normally instead of returning a cached result.
+
+Mixed-precision `GPUTensor` conversion is backend-specific. CUDA tensors use
+the native FP32/FP16/BF16 kernels already linked by the LLM module, including
+on-device staging for FP16/BF16 cross-conversion. Unsupported GPU backends
+throw instead of silently copying through host memory. The CPU tensor path is
+the only non-accelerator conversion implementation.
+
+All tensor transfers encode/decode the declared dtype, so FP16/BF16 GPU
+allocations are never uploaded or downloaded as `count * sizeof(float)`.
+Arithmetic results retain dtype, binary operations require matching dtypes, and
+CUDA uses dtype-specific kernels for FP16/BF16 arithmetic and linear algebra.
+HIP reduced-precision arithmetic fails closed; Vulkan/DirectX can use the
+dtype-aware host-staging path. CPU reduced-precision values are float-backed but
+quantized at transfer and operation boundaries.
 
 ---
 

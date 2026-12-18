@@ -146,6 +146,11 @@ void LLMApiHandler::setPolicyEngine(governance::PolicyEngine* policy_engine) {
     policy_engine_ = policy_engine;
 }
 
+void LLMApiHandler::setRAGCollectionAuthorizer(
+    RAGCollectionAuthorizer authorizer) {
+    rag_collection_authorizer_ = std::move(authorizer);
+}
+
 /**
  * @brief Set Query Engine.
  * @param[in] query_engine Input parameter.
@@ -228,7 +233,8 @@ http::response<http::string_body> LLMApiHandler::handleRequest(
         }
 
         // Validate Bearer Token (JWT) authentication for all other LLM API endpoints
-        if (!validateBearerToken(req)) {
+        const auto verified_claims = validateBearerTokenClaims(req);
+        if (!verified_claims) {
             return createErrorResponse(
                 http::status::unauthorized,
                 "Unauthorized",
@@ -240,7 +246,7 @@ http::response<http::string_body> LLMApiHandler::handleRequest(
         if (target_path == "/api/v1/llm/inference" && method == http::verb::post) {
             return handleInference(req);
         } else if (target_path == "/api/v1/llm/rag" && method == http::verb::post) {
-            return handleRAG(req);
+            return handleRAG(req, *verified_claims);
         } else if (target_path == "/api/v1/llm/embed" && method == http::verb::post) {
             return handleEmbed(req);
         } else if (target_path == "/api/v1/llm/stream" && method == http::verb::get) {
@@ -465,7 +471,8 @@ http::response<http::string_body> LLMApiHandler::handleInference(
  * @details Calls: Tracer::startSpan(), parseRequestBody(), createErrorResponse(), contains(), at(), what(), empty(), std::to_string().
  */
 http::response<http::string_body> LLMApiHandler::handleRAG(
-    const http::request<http::string_body>& req) {
+    const http::request<http::string_body>& req,
+    const auth::JWTClaims& verified_claims) {
     auto span = Tracer::startSpan("handleRAG");
     
     auto body = parseRequestBody(req);
@@ -568,6 +575,30 @@ http::response<http::string_body> LLMApiHandler::handleRAG(
 
     if (max_tokens <= 0) {
         return createErrorResponse(http::status::bad_request, "max_tokens must be greater than 0");
+    }
+
+    if (verified_claims.sub.empty()) {
+        return createErrorResponse(
+            http::status::forbidden,
+            "RAG trusted identity unavailable");
+    }
+    if (!rag_collection_authorizer_) {
+        return createErrorResponse(
+            http::status::forbidden,
+            "RAG collection policy unavailable");
+    }
+
+    bool collection_authorized = false;
+    try {
+        collection_authorized =
+            rag_collection_authorizer_(verified_claims, collection);
+    } catch (...) {
+        collection_authorized = false;
+    }
+    if (!collection_authorized) {
+        return createErrorResponse(
+            http::status::forbidden,
+            "RAG collection access denied");
     }
 
     // ── B2-INPUT-VALIDATION (2026-08-26 Wave-7 Security Hardening) ─────────
@@ -676,7 +707,16 @@ http::response<http::string_body> LLMApiHandler::handleRAG(
                 retrieval_request.query = std::move(vector_query);
                 retrieval_request.max_candidates = static_cast<std::size_t>(top_k);
                 const rag::RAGProvider provider(*query_engine_);
-                auto retrieval_result = provider.retrieve(retrieval_request);
+                rag::RetrievalExecutionContext execution_context;
+                execution_context.principal_id = verified_claims.sub;
+                execution_context.tenant_id = verified_claims.tenant_id;
+                execution_context.authorize_collection =
+                    [authorized_collection = collection](
+                        const std::string& requested_collection) {
+                        return requested_collection == authorized_collection;
+                    };
+                auto retrieval_result =
+                    provider.retrieve(retrieval_request, execution_context);
                 if (!retrieval_result) {
                     return createErrorResponse(
                         retrieval_result.error().code() == errors::ErrorCode::ERR_QUERY_ACCESS_DENIED
@@ -1781,9 +1821,14 @@ http::response<http::string_body> LLMApiHandler::handleHealth(
  * @details Calls: extractBearerToken(), parseAndValidate(), THEMIS_DEBUG(), what().
  */
 bool LLMApiHandler::validateBearerToken(const http::request<http::string_body>& req) {
+    return validateBearerTokenClaims(req).has_value();
+}
+
+std::optional<auth::JWTClaims> LLMApiHandler::validateBearerTokenClaims(
+    const http::request<http::string_body>& req) {
     auto token = extractBearerToken(req);
     if (!token) {
-        return false;
+        return std::nullopt;
     }
     
     if (!jwt_validator_) {
@@ -1792,24 +1837,22 @@ bool LLMApiHandler::validateBearerToken(const http::request<http::string_body>& 
             std::cerr << "WARNING: JWT validator not configured. Denying access." << std::endl;
             warning_logged = true;
         }
-        return false;
+        return std::nullopt;
     }
     auto& jwt_validator = *jwt_validator_;
     
     try {
-        auto claims = jwt_validator.parseAndValidate(*token);
-        // Token is valid
-        return true;
+        return jwt_validator.parseAndValidate(*token);
     } catch (const std::exception& e) {
         // Token validation failed (expired, invalid signature, etc.).
         // Log at DEBUG level to avoid flooding logs with expected auth failures,
         // but provide a hook for diagnosing misconfigured tokens.
         THEMIS_DEBUG("LLMApiHandler: JWT validation exception — treating token as invalid: {}", e.what());
-        return false;
+        return std::nullopt;
     } catch (...) {
         // Preserve fail-closed auth semantics for non-std exceptions too.
         THEMIS_DEBUG("LLMApiHandler: JWT validation non-standard exception — treating token as invalid");
-        return false;
+        return std::nullopt;
     }
 }
 

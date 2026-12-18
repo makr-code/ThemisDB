@@ -22,6 +22,12 @@ surfaces under `include/rag/`. The HTTP request contract is recorded in
 compatibility. The included headers define parameter and result types;
 implementation details and tests define observed edge behavior.
 
+The HTTP candidate endpoint's scalar `filter` values are transport input rather
+than RAG public C++ types. `/vector/search` applies string, integer, finite
+double, and boolean equality values using the same scalar-index encoding as
+stored `BaseEntity` fields; this does not make caller filters an authorization
+mechanism.
+
 ## Retrieval and ranking
 
 ### Typed retrieval source materialization
@@ -42,30 +48,53 @@ collection request and is not caller-selectable.
 
 ### Request execution context
 
-`rag::RetrievalExecutionContext` carries the trusted collection authorizer,
-tenant scope, cooperative deadline, one or more observed cancellation signals,
-and optional validated trace/span identifiers. The provider checks both
-cancellation signals before and between materialization operations; a blocking
-QueryEngine call itself is not interruptible. The HTTP route constructs this
-context from its authenticated request. YAML or tool arguments must not supply
-authorization, tenant identity, or ACLs.
+`rag::RetrievalExecutionContext` carries the verified `principal_id`, trusted
+collection authorizer, tenant scope, cooperative deadline, one or more observed
+cancellation signals, and optional validated trace/span identifiers. Missing
+`principal_id` or `authorize_collection` returns `ERR_QUERY_ACCESS_DENIED`
+before query validation or backend access. The provider checks cancellation
+before and between materialization operations; a blocking QueryEngine call
+itself is not interruptible. Published HttpServer RAG routes derive identity,
+tenant and collection policy from the successful authentication/authorization
+result. YAML or tool arguments must not supply identity, authorization, tenant
+identity, or ACLs.
 
 The AQL RAG consumer accepts this context per call and denies requests that omit
-the authorizer. `POST /api/v1/llm/aql/rag` is now an authenticated HTTP consumer
+the verified principal or authorizer. `POST /api/v1/llm/aql/rag` is now an authenticated HTTP consumer
 that composes a request-local QueryEngine from the server's live storage/index
 managers and supplies tenant/collection authorization only from its successful
 HTTP access checks. Its deadline errors map to HTTP 504. Timeout cleanup can
 outlive the request thread; the AQL worker owns copied inputs and its request
-context keeps the handler alive until cleanup finishes. Focused tenant/policy and
-deadline test sources exist but are not yet build/run evidence. The orchestrator's
+context keeps the handler alive until cleanup finishes. `POST /api/v1/llm/rag` now also propagates the verified
+principal, tenant, deadline, cooperative cancellation token, and valid W3C trace
+identifiers to retrieval and generation. The standalone `LLMApiHandler` route
+cannot synthesize a collection policy from request data and therefore requires
+an explicit host policy callback as described below. Focused tenant/policy,
+trace and deadline test sources exist. The orchestrator's
 internal retrieval path also requires the authorizer and forwards tenant,
 cancellation, and trace identifiers to inference. MCP retrieval remains
 fail-closed because its current request boundary does not provide trusted caller
 context. Cross-consumer evidence parity and generic `/query/aql` integration
 remain open.
 
-The context struct and `InferenceRequest::cancellation_token` public types changed
-in this update; binary consumers should rebuild.
+The standalone `LLMApiHandler` keeps the validated JWT `sub` and configured
+tenant claim for this context. Hosts embedding that handler must call
+`setRAGCollectionAuthorizer()` with a trusted, exact-collection policy callback
+that receives the verified `JWTClaims` and requested collection. The endpoint
+returns 403 without that callback and also treats callback exceptions as denial;
+it does not infer policy from the body, JWT roles, or an arbitrary default.
+A non-empty verified tenant is forwarded to retrieval; a body-supplied tenant is
+ignored. Successful retrieval binds the captured collection decision into the
+provider context, so later collection access in that retrieval is denied unless
+it is the authorized collection. The production `HttpServer` does **not**
+construct or register `LLMApiHandler`; its direct RAG route has separate host
+wiring. Adding this callback therefore supplies no automatic policy or fallback
+for either host. An integrator must wire its own trusted policy source and
+QueryEngine before publishing this handler.
+
+The context struct, `LLMApiHandler::RAGCollectionAuthorizer`, and
+`InferenceRequest::cancellation_token` public types changed in this update;
+binary consumers should rebuild.
 
 ### Tensor RAG context
 

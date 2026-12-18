@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -76,6 +76,10 @@ The diagram shows current component calls, not production-quality indexed retrie
 - `ingest()` validates each matching regular file, reads its contents, creates
   heading-aware chunks, and reports per-file failures. It keeps partial-success
   batches observable through `status`, `degraded`, `errors`, and `failed_files`.
+  Accepted process-local chunk text is bounded by `max_corpus_bytes` (64 MiB
+  default, 256 MiB hard maximum); a file that would exceed the aggregate limit
+  is rejected before per-source workspace or memory publication. This is not a total
+  heap, workspace disk, or restart durability bound.
 - `query()` performs bounded lexical overlap scoring over the current process
   memory, honors `top_k` and `min_score`, and never reports invalid lifecycle,
   policy, or rejected-input states as a successful empty result. With

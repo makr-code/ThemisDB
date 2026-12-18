@@ -46,7 +46,8 @@ public:
         std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator,
         std::shared_ptr<themis::AuthMiddleware> auth,
         const std::string& wal_shared_secret = "",
-        const std::string& wal_hmac_secret = ""
+        const std::string& wal_hmac_secret = "",
+        const std::string& local_shard_id = ""
     );
 
     /**
@@ -84,6 +85,7 @@ private:
     // Authentication secrets
     std::string wal_shared_secret_;
     std::string wal_hmac_secret_;
+    std::string local_shard_id_;
     
     // Metrics
     std::atomic<uint64_t> wal_apply_success_{0};

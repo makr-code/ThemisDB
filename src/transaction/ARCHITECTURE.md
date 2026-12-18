@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -19,7 +19,7 @@ Source level: 1; SOT domain: module-behavior. Canonical references: `include/tra
 # Transaction Module - Architecture Guide
 
 **Version:** 1.2
-**Last Updated:** 2026-12-06
+**Last Updated:** 2026-12-16
 **Module Path:** `src/transaction/`
 
 ## Kontext
@@ -164,18 +164,22 @@ staging does not register compensation steps itself, and the repository has
 no production `getSaga()` call site; the accessor and operation helpers are
 used by tests. This is distinct from durable workflow recovery.
 
-Compensation outcomes are not reliably reflected by this API. `Saga::compensate()`
-sets its global compensated flag after the pass even when callbacks throw
-standard exceptions; `compensateWithRetry()` then returns early, preventing a
-later retry. Several `SagaOperation` callbacks ignore failed storage writes or
-only log failed index/graph/vector status, so they return normally and are
-marked compensated. `Transaction::rollbackOutcome()` reports RocksDB cleanup
-success without incorporating `Saga::isFullyCompensated()`. Additionally,
-the `Saga` destructor calls `compensate()`, which can rethrow a non-standard
-callback exception from an implicitly non-throwing destructor;
-`Transaction::~Transaction()` also invokes the same rethrow-capable method
-during implicit rollback. The compensation and finalization contract remains
-open in the [transaction roadmap](ROADMAP.md).
+The transaction-owned `Saga` is an in-memory, caller-registered rollback
+capability, not a durable workflow journal. `Saga` and `Transaction`
+destruction are side-effect free with respect to compensation callbacks.
+Explicit rollback invokes compensation and returns `RolledBack` only after
+RocksDB cleanup and all callbacks are complete; otherwise the recoverable
+outcome is `RolledBackCompensationPending`. A later explicit rollback retries
+only incomplete callbacks and does not repeat RocksDB finalization or ABORT
+publication. `compensateWithRetry()` has a hard eight-retry cap and bounded
+backoff. Callback exceptions are contained and `RecoverableFailure` remains
+observable through `Saga::CompensationOutcome`. `SagaOperation` callbacks now
+treat failed storage/index/graph/vector effects as compensation failures.
+Manager destruction does not attempt transaction rollback or compensation; it
+marks retained active handles as finished/lost. An indeterminate commit is
+never compensated, including cleanup retries and direct transaction
+move/destruction paths, until a separate reconciliation contract proves the
+commit outcome. Close/reopen replay is not provided by this SAGA implementation.
 
 ### SAGA orchestration boundary
 

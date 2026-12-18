@@ -59,6 +59,10 @@ public:
     Result<IGraphIndex*> getGraphIndex(std::string_view) const override {
         return Err<IGraphIndex*>(ErrorCode::ERR_INDEX_NOT_FOUND);
     }
+    Result<std::vector<std::string>> lookupSecondaryIndex(
+        std::string_view, std::string_view, std::string_view) const override {
+        return Err<std::vector<std::string>>(ErrorCode::ERR_INDEX_NOT_FOUND);
+    }
     Result<void> dropIndex(std::string_view) override { return Ok(); }
     std::vector<std::string> listIndexes() const override { return {}; }
     Result<IndexType> getIndexType(std::string_view) const override {

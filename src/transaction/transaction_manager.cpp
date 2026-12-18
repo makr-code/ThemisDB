@@ -59,12 +59,22 @@ static bool validEntityTenant(std::string_view tenant) {
     return tenant.empty() || KeySchema::isValidNamespaceComponent(tenant);
 }
 
+static bool rollbackStorageConfirmed(TransactionManager::RollbackOutcome outcome) {
+    return outcome == TransactionManager::RollbackOutcome::RolledBack ||
+        outcome ==
+            TransactionManager::RollbackOutcome::RolledBackCompensationPending;
+}
+
 static TransactionManager::Status rollbackOperationError(
     std::string message, TransactionManager::RollbackOutcome cleanup) {
     auto status = TransactionManager::Status::Error(std::move(message));
-    status.finalization_outcome =
-        cleanup == TransactionManager::RollbackOutcome::RolledBack
-            ? TransactionManager::FinalizationOutcome::RolledBack
+    status.finalization_outcome = cleanup ==
+            TransactionManager::RollbackOutcome::RolledBack
+        ? TransactionManager::FinalizationOutcome::RolledBack
+        : cleanup ==
+              TransactionManager::RollbackOutcome::RolledBackCompensationPending
+            ? TransactionManager::FinalizationOutcome::
+                  RolledBackCompensationPending
             : TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown;
     return status;
 }
@@ -155,39 +165,18 @@ TransactionManager::~TransactionManager() {
         }
     }
 
-    for (const auto& [id, txn] : outstanding) {
-        try {
-            (void)rollbackTransactionOutcome(id);
-        } catch (const std::exception& e) {
-            THEMIS_ERROR("Transaction {} shutdown finalization failed: {}", id, e.what());
-        } catch (...) {
-            THEMIS_ERROR("Transaction {} shutdown finalization failed", id);
-        }
-
-        if (txn->isFinished()) {
-            continue;
-        }
-
+    for (const auto& entry : outstanding) {
+        const auto& txn = entry.second;
         std::lock_guard<std::recursive_mutex> operation_lock(txn->operation_mutex_);
         bool expected = false;
         if (!txn->finished_.compare_exchange_strong(
                 expected, true, std::memory_order_acq_rel)) {
             continue;
         }
+        // Retained handles remain callable for terminal-state inspection, but
+        // manager destruction must remove the storage operation authority.
+        txn->mvcc_txn_.reset();
         txn->captureDuration();
-        if (txn->mvcc_txn_ && txn->mvcc_txn_->isActive()) {
-            (void)txn->mvcc_txn_->rollbackWithStatus();
-        }
-        try {
-            if (txn->saga_) {
-                txn->saga_->compensate();
-            }
-        } catch (...) {
-            THEMIS_ERROR("Transaction {} shutdown compensation failed", id);
-        }
-        if (txn->lock_manager_) {
-            txn->lock_manager_->releasePredicateLocks(id);
-        }
     }
 }
 
@@ -813,7 +802,9 @@ TransactionManager::Status TransactionManager::commitTransactionImpl(
             THEMIS_DEBUG("Transaction {} committed (duration: {} ms)", id, txn->getDurationMs());
         } else if (status.finalization_outcome ==
                    FinalizationOutcome::CommitFailedRolledBack ||
-                   status.finalization_outcome == FinalizationOutcome::RolledBack) {
+                   status.finalization_outcome == FinalizationOutcome::RolledBack ||
+                   status.finalization_outcome ==
+                       FinalizationOutcome::RolledBackCompensationPending) {
             THEMIS_WARN("Transaction {} commit failed: {}", id, status.message);
             if (crash_recovery_mgr_) {
                 auto& publication_state = txn->record_publication_state_;
@@ -912,15 +903,31 @@ TransactionManager::Status TransactionManager::commitTransactionImpl(
 TransactionManager::RollbackOutcome
 TransactionManager::rollbackTransactionOutcome(TransactionId id) {
     std::shared_ptr<Transaction> txn;
+    bool completed_session = false;
     {
         std::lock_guard<std::mutex> session_lock(sessions_mutex_);
         auto it = active_transactions_.find(id);
         if (it == active_transactions_.end()) {
-            return completed_transactions_.count(id) != 0
-                ? RollbackOutcome::AlreadyCompleted
-                : RollbackOutcome::NotFound;
+            auto completed = completed_transactions_.find(id);
+            if (completed == completed_transactions_.end()) {
+                return RollbackOutcome::NotFound;
+            }
+            txn = completed->second;
+            completed_session = true;
+        } else {
+            txn = it->second;
         }
-        txn = it->second;
+    }
+    if (completed_session) {
+        std::lock_guard<std::recursive_mutex> operation_lock(
+            txn->operation_mutex_);
+        if (txn->terminal_decision_ !=
+                Transaction::TerminalDecision::Rollback ||
+            txn->confirmed_storage_outcome_ !=
+                FinalizationOutcome::RolledBack ||
+            txn->saga_->isFullyCompensated()) {
+            return RollbackOutcome::AlreadyCompleted;
+        }
     }
     RollbackOutcome outcome = RollbackOutcome::CleanupFailedOrUnknown;
     try {
@@ -952,7 +959,8 @@ TransactionManager::rollbackTransactionOutcome(TransactionId id) {
             return outcome;
         }
 
-        if (outcome == RollbackOutcome::RolledBack) {
+        if (outcome == RollbackOutcome::RolledBack ||
+            outcome == RollbackOutcome::RolledBackCompensationPending) {
             if (crash_recovery_mgr_) {
                 auto& publication_state = txn->record_publication_state_;
                 if (publication_state == Transaction::RecordPublicationState::Ambiguous) {
@@ -1028,7 +1036,7 @@ TransactionManager::rollbackTransactionOutcome(TransactionId id) {
 }
 
 bool TransactionManager::rollbackTransaction(TransactionId id) {
-    return rollbackTransactionOutcome(id) == RollbackOutcome::RolledBack;
+    return rollbackStorageConfirmed(rollbackTransactionOutcome(id));
 }
 
 /**
@@ -1295,7 +1303,7 @@ size_t TransactionManager::abortTenantTransactions(std::string_view tenant_id) {
 
     size_t aborted = 0;
     for (auto txn_id : to_abort) {
-        if (rollbackTransactionOutcome(txn_id) == RollbackOutcome::RolledBack) {
+        if (rollbackStorageConfirmed(rollbackTransactionOutcome(txn_id))) {
             ++aborted;
         }
     }
@@ -1379,7 +1387,7 @@ size_t TransactionManager::abortTimedOutTransactions() {
     for (TransactionId id : expired) {
         THEMIS_WARN("TransactionManager: aborting timed-out transaction {} ({}ms limit)",
                     id, timeout_ms);
-        if (rollbackTransactionOutcome(id) == RollbackOutcome::RolledBack) {
+        if (rollbackStorageConfirmed(rollbackTransactionOutcome(id))) {
             total_timed_out_.fetch_add(1, std::memory_order_relaxed);
             ++rolled_back;
         }
@@ -1477,22 +1485,6 @@ TransactionManager::Transaction::Transaction(
                                                                 "UNKNOWN");
 }
 
-TransactionManager::Transaction::~Transaction() {
-    // Use atomic load to check if finished
-    if (!finished_.load(std::memory_order_acquire) && mvcc_txn_ && mvcc_txn_->isActive()) {
-        THEMIS_WARN("Transaction {} destructed without commit/rollback; rolling back implicitly", id_);
-        // Capture duration before the implicit rollback so that getDurationMs() returns
-        // the actual run time rather than "time since start" after the object is destroyed.
-        captureDuration();
-        mvcc_txn_->rollback();
-        saga_->compensate();
-        // Release any predicate locks held by this transaction
-        if (lock_manager_) {
-          lock_manager_->releasePredicateLocks(id_);
-        }
-    }
-}
-
 void TransactionManager::Transaction::captureDuration() noexcept {
     finished_duration_ms_.store(
         static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1547,7 +1539,6 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
       finished_duration_ms_(other.finished_duration_ms_.load(std::memory_order_acquire)),
       rollback_cleanup_pending_(other.rollback_cleanup_pending_),
       commit_outcome_unknown_(other.commit_outcome_unknown_),
-      rollback_compensation_attempted_(other.rollback_compensation_attempted_),
       terminal_decision_(other.terminal_decision_),
       confirmed_storage_outcome_(other.confirmed_storage_outcome_),
       record_publication_state_(other.record_publication_state_),
@@ -1563,7 +1554,6 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
     other.finished_.store(true, std::memory_order_release);
     other.rollback_cleanup_pending_ = false;
     other.commit_outcome_unknown_ = false;
-    other.rollback_compensation_attempted_ = false;
     other.terminal_decision_ = TerminalDecision::None;
     other.confirmed_storage_outcome_ = FinalizationOutcome::NotAttempted;
     other.record_publication_state_ = RecordPublicationState::NotRequired;
@@ -1594,7 +1584,7 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
 
         if (!finished_.load(std::memory_order_acquire) && mvcc_txn_ && mvcc_txn_->isActive()) {
             mvcc_txn_->rollback();
-            saga_->compensate();
+            (void)saga_->compensate();
             if (lock_manager_) {
               lock_manager_->releasePredicateLocks(id_);
             }
@@ -1622,14 +1612,11 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         finished_duration_ms_.store(other.finished_duration_ms_.load(std::memory_order_acquire), std::memory_order_release);
         rollback_cleanup_pending_ = other.rollback_cleanup_pending_;
         commit_outcome_unknown_ = other.commit_outcome_unknown_;
-        rollback_compensation_attempted_ =
-            other.rollback_compensation_attempted_;
         terminal_decision_ = other.terminal_decision_;
         confirmed_storage_outcome_ = other.confirmed_storage_outcome_;
         record_publication_state_ = other.record_publication_state_;
         other.rollback_cleanup_pending_ = false;
         other.commit_outcome_unknown_ = false;
-        other.rollback_compensation_attempted_ = false;
         other.terminal_decision_ = TerminalDecision::None;
         other.confirmed_storage_outcome_ = FinalizationOutcome::NotAttempted;
         other.record_publication_state_ = RecordPublicationState::NotRequired;
@@ -2106,7 +2093,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
 
     if (!mvcc_txn_->put(ver_key, encodeVersion(new_version))) {
         const auto cleanup = rollbackOutcome();
-        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+        return rollbackOperationError(rollbackStorageConfirmed(cleanup)
             ? "putEntity: MVCC conflict on version marker; rollback confirmed"
             : "putEntity: MVCC conflict on version marker; rollback failed, unknown, or superseded",
             cleanup);
@@ -2114,7 +2101,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
     if (!tenant_id_.empty()) {
         if (!mvcc_txn_->put(key, serialized)) {
             const auto cleanup = rollbackOutcome();
-            return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+            return rollbackOperationError(rollbackStorageConfirmed(cleanup)
                 ? "putEntity: MVCC conflict detected; rollback confirmed"
                 : "putEntity: MVCC conflict detected; rollback failed, unknown, or superseded",
                 cleanup);
@@ -2124,7 +2111,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
         !history_mgr_->recordPut(
             *mvcc_txn_, relational_key, serialized, id_)) {
         const auto cleanup = rollbackOutcome();
-        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+        return rollbackOperationError(rollbackStorageConfirmed(cleanup)
             ? "putEntity: history write failed; rollback confirmed"
             : "putEntity: history write failed; rollback failed, unknown, or superseded",
             cleanup);
@@ -2135,7 +2122,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(
             "putEntity: secondary-index update failed: " + status.message +
-            (cleanup == RollbackOutcome::RolledBack
+            (rollbackStorageConfirmed(cleanup)
                 ? "; rollback confirmed"
                 : "; rollback failed, unknown, or superseded"),
             cleanup);
@@ -2155,7 +2142,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
         return rollbackOperationError(
             "putEntity: transactional CDC outbox write failed: " +
             std::string(e.what()) +
-            (cleanup == RollbackOutcome::RolledBack
+            (rollbackStorageConfirmed(cleanup)
                 ? "; rollback confirmed"
                 : "; rollback failed, unknown, or superseded"),
             cleanup);
@@ -2205,14 +2192,14 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
     if (new_version != 0 &&
         !mvcc_txn_->put(ver_key, encodeVersion(new_version))) {
         const auto cleanup = rollbackOutcome();
-        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+        return rollbackOperationError(rollbackStorageConfirmed(cleanup)
             ? "eraseEntity: MVCC conflict on version marker; rollback confirmed"
             : "eraseEntity: MVCC conflict on version marker; rollback failed, unknown, or superseded",
             cleanup);
     }
     if (!mvcc_txn_->del(legacy_key)) {
         const auto cleanup = rollbackOutcome();
-        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+        return rollbackOperationError(rollbackStorageConfirmed(cleanup)
             ? "eraseEntity: MVCC conflict detected; rollback confirmed"
             : "eraseEntity: MVCC conflict detected; rollback failed, unknown, or superseded",
             cleanup);
@@ -2220,7 +2207,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
     if (history_mgr_ &&
         !history_mgr_->recordDel(*mvcc_txn_, relational_key, id_)) {
         const auto cleanup = rollbackOutcome();
-        return rollbackOperationError(cleanup == RollbackOutcome::RolledBack
+        return rollbackOperationError(rollbackStorageConfirmed(cleanup)
             ? "eraseEntity: history write failed; rollback confirmed"
             : "eraseEntity: history write failed; rollback failed, unknown, or superseded",
             cleanup);
@@ -2231,7 +2218,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(
             "eraseEntity: secondary-index update failed: " + status.message +
-            (cleanup == RollbackOutcome::RolledBack
+            (rollbackStorageConfirmed(cleanup)
                 ? "; rollback confirmed"
                 : "; rollback failed, unknown, or superseded"),
             cleanup);
@@ -2251,7 +2238,7 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
         return rollbackOperationError(
             "eraseEntity: transactional CDC outbox write failed: " +
             std::string(e.what()) +
-            (cleanup == RollbackOutcome::RolledBack
+            (rollbackStorageConfirmed(cleanup)
                 ? "; rollback confirmed"
                 : "; rollback failed, unknown, or superseded"),
             cleanup);
@@ -2740,7 +2727,11 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
                 ? Status::OK()
                 : Status::Error(
                     "commit: rollback confirmed; recovery publication remains pending");
-            status.finalization_outcome = confirmed_storage_outcome_;
+            status.finalization_outcome =
+                confirmed_storage_outcome_ == FinalizationOutcome::RolledBack &&
+                        !saga_->isFullyCompensated()
+                    ? FinalizationOutcome::RolledBackCompensationPending
+                    : confirmed_storage_outcome_;
             return status;
         }
         auto status = Status::Error("commit: transaction already finalized");
@@ -2766,10 +2757,7 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         THEMIS_WARN("Transaction {} timed out ({} ms), aborting commit", id_, getDurationMs());
         rollback_cleanup_pending_ = true;
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
-        if (!rollback_compensation_attempted_) {
-            rollback_compensation_attempted_ = true;
-            saga_->compensate();
-        }
+        const auto compensation = saga_->compensate();
         if (cleanup_ok) {
             rollback_cleanup_pending_ = false;
             mvcc_txn_.reset();
@@ -2781,7 +2769,9 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             ? "commit: transaction timed out; rollback confirmed"
             : "commit: transaction timed out; rollback cleanup failed or is unknown");
         status.finalization_outcome = cleanup_ok
-            ? FinalizationOutcome::RolledBack
+            ? compensation == Saga::CompensationOutcome::Complete
+                ? FinalizationOutcome::RolledBack
+                : FinalizationOutcome::RolledBackCompensationPending
             : FinalizationOutcome::CleanupFailedOrUnknown;
         if (cleanup_ok) {
             confirmed_storage_outcome_ = FinalizationOutcome::RolledBack;
@@ -2900,11 +2890,6 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
               lock_manager_->releasePredicateLocks(id_);
             }
         }
-        if (!rollback_compensation_attempted_) {
-            rollback_compensation_attempted_ = true;
-            saga_->compensate();
-        }
-
         if (!conflict_set_id.empty()) {
             auto status = Status::Conflict(
                 "commit: outcome unresolved; cleanup and conflict diagnostics recorded",
@@ -2975,10 +2960,6 @@ TransactionManager::Transaction::rollbackOwned() {
             }
             const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
             if (!cleanup_ok) {
-                if (!rollback_compensation_attempted_) {
-                    rollback_compensation_attempted_ = true;
-                    saga_->compensate();
-                }
                 return RollbackOutcome::CleanupFailedOrUnknown;
             }
             rollback_cleanup_pending_ = false;
@@ -2986,10 +2967,6 @@ TransactionManager::Transaction::rollbackOwned() {
             if (lock_manager_) {
                 lock_manager_->releasePredicateLocks(id_);
             }
-        }
-        if (!rollback_compensation_attempted_) {
-            rollback_compensation_attempted_ = true;
-            saga_->compensate();
         }
         return RollbackOutcome::CommitOutcomeUnknown;
     }
@@ -3000,7 +2977,11 @@ TransactionManager::Transaction::rollbackOwned() {
     if (!finished_.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
         if (terminal_decision_ == TerminalDecision::Rollback &&
             confirmed_storage_outcome_ == FinalizationOutcome::RolledBack) {
-            return RollbackOutcome::RolledBack;
+            return saga_->isFullyCompensated()
+                ? RollbackOutcome::RolledBack
+                : saga_->compensate() == Saga::CompensationOutcome::Complete
+                    ? RollbackOutcome::RolledBack
+                    : RollbackOutcome::RolledBackCompensationPending;
         }
         if (!rollback_cleanup_pending_) {
             THEMIS_WARN("Transaction {} already finished, rollback skipped", id_);
@@ -3019,10 +3000,7 @@ TransactionManager::Transaction::rollbackOwned() {
         cleanup_ok = mvcc_txn_->rollbackWithStatus();
     }
     
-    if (!rollback_compensation_attempted_) {
-        rollback_compensation_attempted_ = true;
-        saga_->compensate();
-    }
+    const auto compensation = saga_->compensate();
     
     if (cleanup_ok) {
         rollback_cleanup_pending_ = false;
@@ -3034,7 +3012,9 @@ TransactionManager::Transaction::rollbackOwned() {
                     id_, saga_->compensatedCount());
         confirmed_storage_outcome_ = FinalizationOutcome::RolledBack;
         record_publication_state_ = RecordPublicationState::AwaitingAttempt;
-        return RollbackOutcome::RolledBack;
+        return compensation == Saga::CompensationOutcome::Complete
+            ? RollbackOutcome::RolledBack
+            : RollbackOutcome::RolledBackCompensationPending;
     }
     THEMIS_ERROR("Transaction {} rollback cleanup failed or is unknown", id_);
     return RollbackOutcome::CleanupFailedOrUnknown;
@@ -3350,7 +3330,7 @@ void TransactionManager::timeoutExpiredTransactions() {
     }
     for (TransactionId id : expired) {
         THEMIS_WARN("Transaction {} exceeded its timeout — auto-rolling back", id);
-        if (rollbackTransactionOutcome(id) == RollbackOutcome::RolledBack) {
+        if (rollbackStorageConfirmed(rollbackTransactionOutcome(id))) {
             // Only count transactions that were actually rolled back by the monitor.
             // If the transaction was already completed by user code between the scan
             // and this call, rollbackTransaction returns false and we must not inflate

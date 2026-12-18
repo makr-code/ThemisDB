@@ -675,12 +675,19 @@ TEST(RagCollectionPolicyHttpTest,
     const auto denied_body = nlohmann::json::parse(prefix_sibling.body());
     EXPECT_EQ(denied_body.value("message", ""), "no_matching_policy");
 
-    const auto exact_collection = postRagRequest("docs");
+    constexpr const char* trace_id = "4bf92f3577b34da6a3ce929d0e0e4736";
+    constexpr const char* parent_span_id = "00f067aa0ba902b7";
+    const auto exact_collection = postRagRequest(
+        "docs", "/api/v1/llm/rag", "tenant-b",
+        std::string("00-") + trace_id + "-" + parent_span_id + "-01");
     ASSERT_EQ(exact_collection.result(), http::status::ok)
         << exact_collection.body();
     const auto result = nlohmann::json::parse(exact_collection.body());
     EXPECT_EQ(result.value("documents_retrieved", 0), 1);
     const auto generated_text = result.value("text", "");
+    EXPECT_NE(generated_text.find(
+                  std::string(trace_id) + ":" + parent_span_id),
+              std::string::npos);
     EXPECT_NE(generated_text.find("tenant-a evidence"), std::string::npos);
     EXPECT_EQ(generated_text.find("tenant-b secret"), std::string::npos);
 }

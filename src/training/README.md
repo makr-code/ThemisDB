@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -60,8 +60,11 @@ AdaLoRA path are separate integrations; training exports a local artifact only.
 Admission, publication, activation, quality, and serving latency are separate gates.
 
 The trainer supports bounded reads from its configured training collection
-through an injected `QueryEngine`; invalid collections, query failures, and
-empty valid datasets fail closed. With data selection enabled,
+through an injected `QueryEngine` only when a configured
+`TrainingDataAccessPolicy` returns an explicit allow decision. Missing,
+denied, or failing policy evaluation stops the operation before AQL execution;
+invalid collections, query failures, and empty valid datasets also fail
+closed. The no-engine constructor is the explicit offline/test path. With data selection enabled,
 `TrainingPipeline` passes selected IDs to `trainSelected()`. The trainer filters
 by `_key` before applying the bounded result limit and fails the run unless
 every unique, non-empty selected ID has a valid non-empty input/output record.
@@ -90,10 +93,11 @@ standard GGUF artifact. Training does not load or promote that artifact into
 `LlamaWrapper`; signing, artifact admission, Raft publication, reconciliation,
 and serving activation remain separate orchestration gates.
 
-This integration does not itself enforce a caller authorization policy or
-cryptographically sign the exported adapter. Those remain explicit production
-requirements; callers must authorize the source and deployments must gate
-serving on their approved artifact-verification and publication process.
+DB-backed incremental training and `TrainingPipeline` labeling/selection reads
+enforce their supplied `TrainingDataAccessPolicy`. The provider APIs remain
+caller-authorized source boundaries. This integration still does not
+cryptographically sign the exported adapter; serving must remain gated on an
+approved artifact-verification and publication process.
 
 ## Quickstart (Build/Run)
 

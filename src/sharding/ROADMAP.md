@@ -1461,11 +1461,11 @@ open/in-progress work here.
   restart with real storage and configured provider callbacks. Existing
   `tests/test_cloud_backup.cpp` includes callback-based tests and skips its
   fixture on Windows; it is not current recovery evidence.
-- [ ] **P0: Enforce real, distinct replica write-concern ACKs**
-  (Target: v2.5.0). `ReplicationCoordinator::waitForReplication` treats a
+- [~] **P0: Enforce real, distinct replica write-concern ACKs**
+  (Target: v2.5.0). Previously, `ReplicationCoordinator::waitForReplication` treated a
   disabled/missing shipper as successful local-only operation even for stronger
-  concerns; `recordAcknowledgment` counts each nonempty ID without membership
-  verification or deduplication, and the inspected `src/` shipper path does not
+  concerns; `recordAcknowledgment` counted each nonempty ID without membership
+  verification or deduplication, and the inspected `src/` shipper path did not
   call it. Resolve ACK registration versus early delivery races and derive
   acknowledgements from authenticated, configured replicas only after the
   declared persistence point. Preserve monotonic positions, bounded waits and
@@ -1480,9 +1480,25 @@ open/in-progress work here.
     retry/restart and primary-committed-but-unconfirmed outcomes with real
     multi-process transport. `tests/test_wal_replication_integration.cpp`
     currently accepts timeout or success and does not prove quorum.
-  - Define behavior for malformed/unsupported write concerns; the current
-    parser defaults unknown text to ONE. Coordinate HTTP admission and responses
-    with [server ROADMAP](../server/ROADMAP.md).
+  - Define behavior for malformed/unsupported write concerns; the historical
+    parser defaulted unknown text to ONE. The implementation update below
+    replaces that fallback and coordinates HTTP admission with
+    [server ROADMAP](../server/ROADMAP.md).
+  - Implementation update (2026-12-15): malformed concern text now produces
+    `WriteConcern::INVALID`; entity PUT rejects that input and unavailable
+    replication before the primary write. `WALShipper` validates the apply
+    response's successful state and `last_applied_lsn` before publishing a
+    distinct acknowledgement for each applied batch entry.
+    `ReplicationCoordinator` registers that production callback, snapshots
+    configured membership, deduplicates replica IDs, rejects unknown members,
+    retains bounded early acknowledgements across registration races, and
+    fails closed for disabled/missing shipping on MAJORITY/ALL/QUORUM.
+    Focused tests cover unavailable replication, malformed values, duplicate
+    and unknown IDs, distinct quorum, and pre-registration acknowledgement.
+    The remaining acceptance evidence is a real two-follower multi-process
+    transport run, topology/restart behavior, and proof of the replica's
+    configured disk-sync point; the C++ contract does not claim that the local
+    unit suite provides those runtime guarantees.
 - [~] Deliver authenticated Raft peer RPCs for vote requests and AppendEntries over the supported shard transport; bind the verified mTLS peer identity to configured membership, enforce bounded RPC deadlines, and wire requests to the durable `RaftState` handlers. Acceptance: mismatched/non-member identities, stale terms/logs, unavailable journals, partial prefixes, and timeouts cannot count toward quorum; two- and three-process crash/restart tests prove durable ACK and election behavior. No membership change or Parallel Commit optimization is in scope until this gate passes (Target: M2 · 2027-06-30)
   - Implementation update (2026-11-21): protobuf RPCs, SAN-bound mTLS server identity checks, client-side server-SAN verification, bounded five-second deadlines, durable-handler dispatch, and `RaftShardManager` vote/append/heartbeat callback wiring are present. AppendEntries also rejects empty/non-member leaders before changing term. Linux-only test cases now cover volatile-follower vote/append rejection, manager-driven election, durable follower append, follower SIGKILL/restart from the same journal, persisted log-conflict/vote rejection, stale terms, missing log prefixes, RPC timeout, three-node quorum loss, separate leader SIGKILL/restart, and follower re-election after leader loss. These test sources have not been compiled or run in the current Windows benchmark configuration. Linux runtime evidence and the full 2PC state-machine gate remain open.
 - [~] Verify the CrossShard 2PC adapter to canonical `TwoPhaseCommitCoordinator`: payload/fencing parity, durable decision ordering, endpoint restoration, legacy-record fail-closed behavior, and both public-path regression coverage (DIS-05; Target: M2)

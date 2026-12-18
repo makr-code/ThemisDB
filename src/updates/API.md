@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-18"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -28,6 +28,7 @@ entry points and edge cases most relevant to callers.
 | `HotReloadEngine` | Downloads/verifies releases, applies file updates, exposes rollback IDs, and can invoke a post-update health check. Signature verification is mandatory; `verify_signatures=false` causes downloads to fail. Backup, dry-run, and health-check rollback remain explicit configuration choices. See [`hot_reload_engine.h`](../../include/updates/hot_reload_engine.h). |
 | `CanaryRollout` / `BlueGreenDeployment` | Wrap a hot-reload engine for local progressive or slot-based deployments. Canary membership is deterministic per version/node ID; neither controller supplies cross-node coordination. See their respective headers. |
 | `UpdatesConfig` | YAML/JSON conversion for checker, auto-update, hot reload, notifications, canary, and telemetry. A failed YAML load returns defaults after logging; validate configuration at the application boundary. See [`updates_config.h`](../../include/updates/updates_config.h). |
+| `HardwareTelemetryReporter` | Sends run-scoped hardware/build snapshots and a coarse UTC-offset bucket. `IHardwareInfoProvider` supplies hardware and timezone offset values; an implementation must return only the numeric offset, never an IANA timezone or city name. Empty/unknown offsets are omitted. See [`hardware_telemetry.h`](../../include/updates/hardware_telemetry.h). |
 | Diagnostics | `DiagnosticEmitter` distributes structured `ErrorContext`; `OperatorDiagnostics` classifies scenarios and returns alert/recovery descriptions. See [`updates_diagnostic_emitter.h`](../../include/updates/updates_diagnostic_emitter.h) and [`updates_operator_diagnostics.h`](../../include/updates/updates_operator_diagnostics.h). |
 | Build identity | `verifyBuildSignature()` returns a cached result; callers must inspect `verified`. `buildChannel()` is descriptive and is not proof of signature validity. See [`build_verifier.h`](../../include/updates/build_verifier.h). |
 

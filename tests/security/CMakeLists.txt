@@ -31,7 +31,9 @@ foreach(_src IN LISTS SECURITY_MODULE_TEST_SOURCES)
             ${THEMIS_ROOT_DIR}/src/security/policy_enforcer.cpp
         )
         set(_security_test_gtest_libs GTest::gtest GTest::gtest_main)
-    elseif(_stem STREQUAL "test_ai_operation_guard" OR _stem STREQUAL "test_security_evidence_collector")
+    elseif(_stem STREQUAL "test_ai_operation_guard"
+        OR _stem STREQUAL "test_security_evidence_collector"
+        OR _stem STREQUAL "test_pki_key_provider")
         # These tests do not use GMock, which can carry a separate GTest registry on Windows.
         set(_security_test_gtest_libs GTest::gtest GTest::gtest_main)
     else()

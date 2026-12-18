@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-30"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-16"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -69,6 +69,12 @@ composition and identity tasks below own the conditional keep-or-remove path.
   authenticated operations; the bounded lifecycle acceptance below still
   applies. The shared [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md)
   supplies domain-boundary context, not proof of a wire product requirement.
+- [x] **P0: Remove synthetic wire peer-address fallback** (Target: v2.5.0).
+  Accepted legacy TCP/WebSocket sessions now use the address resolved at
+  accept. Unavailable endpoints are rejected and counted instead of entering
+  connection accounting as `client_ip=unknown`; WPD-13 tests the explicit
+  unavailable result. AUTH opcode compatibility (`0x03` plus `0x04`) and
+  platform/kernel zero-copy fallbacks were audited and intentionally retained.
 - [ ] **P0: Bind the selected wire ingress to trusted identity, resources and effective TLS**
   (Target: v2.5.0, contingent on the P1 product decision). The legacy JSON
   implementation's shared-token check and client-supplied username do not
@@ -86,6 +92,24 @@ composition and identity tasks below own the conditional keep-or-remove path.
   denial, reconnect, revocation and backend non-invocation on denial. Include
   text/binary WebSocket handoff only if it remains supported: transfer trusted
   context and test pre-auth/denied operations before backend invocation.
+  - [x] **Bounded Protobuf AQL ingress slice — focused local coverage.**
+    `startSecure()` requires listener-owned TLS, an authentication provider,
+    an authorization provider and the context-aware AQL adapter only. AQL now
+    revalidates effective encrypted transport and the provider-derived
+    principal/tenant binding before policy evaluation, and sends backend
+    context only after an explicit allow for the exact action/resource
+    (`query_aql`/tenant). Authentication and authorization each revalidate a
+    transport generation so a revoke/re-trust transition during a provider call
+    cannot install or dispatch an identity from the old trust interval.
+    Revoking transport trust clears authenticated state and cursors; cursors
+    also carry verified principal ownership and enforce expiry. Focused
+    component tests cover real TLS handoff, verified principal/tenant/resource
+    propagation, policy denial, and backend non-invocation after trust
+    revocation. `startSecure()` admits only AQL and
+    its cursor continuation/close operations; configured non-AQL backends are
+    denied before policy/backend invocation. The P0 remains open: this slice does
+    not bind CRUD, select a production host, prove reconnect/revocation against
+    a live identity provider, or establish deployment readiness.
 - [~] **P0: Preserve RocksDB read failure identity on legacy wire GET/batch paths — source complete; execution pending.**
   GET/BATCH_GET and WebSocket binary/text GET now distinguish confirmed
   absence from outer and per-key storage errors. Batch responses carry
@@ -111,19 +135,28 @@ Commands below are **future acceptance**, not results of this docs-only review.
 (read re-arm, dispatch at L1445, BATCH_GET at L2105),
 [`wire_protocol_server.h`](../../include/network/wire_protocol_server.h#L638);
 extend `tests/network/test_wire_protocol_dataflow.cpp`.
-**Observed → TARGET:** a single `dispatch_payload_` is overwritten before each
-post; lambdas capture Session, not the payload, and the next read starts before
-worker completion. Replace the historical “one in flight” assumption with
-owning immutable job input and explicit ordering of session/auth state.
+**Observed → TARGET:** historically, a single `dispatch_payload_` could be
+overwritten because the next read started before worker completion. The
+single-flight/read-gate slice is now source-complete; listener proof and
+explicit ordering of AUTH/CLOSE/timeout state remain open.
 
-- [ ] Pass distinct admitted payload/context ownership to each job, or enforce one in-flight job per session with an actual read/admission gate; serialize session transitions without blocking all clients (Target: v2.5.0).
+- [x] Enforce one worker-dispatched job per session with an atomic admission
+  gate; defer the next socket read until worker completion and re-arm only on
+  the I/O context (Target: v2.5.0) — source and focused gate tests added;
+  listener execution remains pending with the remaining packet items.
+- [ ] Serialize AUTH/CLOSE/timeout transitions around admitted worker jobs
+  with explicit per-session completion/cancellation ownership; retain the
+  existing per-client parallelism (Target: v2.5.0).
 - [ ] Add actual listener tests that hold worker A, pipeline distinguishable A/B requests plus AUTH/CLOSE, then release/reverse completion; prove exactly the admitted keys/values/context reach the dependency once, with no cross-request overwrite (Target: v2.5.0).
 - [ ] Run those focused cases with multiple I/O/worker threads and a race-enabled supported build; record executed test counts, not compile-only assertions (Target: v2.5.0).
 
 **Validation:** extend registered `WireProtocolDataflowFocusedTests`, then run
 `ctest --test-dir <configured-build> -R '^WireProtocolDataflowFocusedTests$' --output-on-failure`.
-Success: immutable per-job inputs and deterministic documented ordering;
-response correlation is owned by NET-FLOW-02, admission bounds by NET-FLOW-03.
+Current source validates single-flight worker admission without a public
+listener dependency; WPD-11/WPD-12 cover sequential and contended gate
+admission. The actual listener/reversed-completion and race-build items remain
+open. Response correlation is owned by NET-FLOW-02, admission bounds by
+NET-FLOW-03.
 
 #### NET-FLOW-02 — P0: specify and prove actual wire response representation
 

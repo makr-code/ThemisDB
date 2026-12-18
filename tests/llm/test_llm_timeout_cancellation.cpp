@@ -6,6 +6,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <thread>
 #include <spdlog/spdlog.h>
@@ -27,6 +28,8 @@ public:
         ModelInfo info{};
         info.model_id = "fast";
         info.name = "fast";
+        info.path = "fast.gguf";
+        info.loaded_at = "stable-generation";
         info.is_loaded = true;
         return info;
     }
@@ -913,5 +916,246 @@ TEST_F(AsyncEngineDedupCacheTest, SetDedupCacheExternalInjection) {
     auto worker_stats = engine.getWorkerStats();
     EXPECT_EQ(worker_stats["total_dedup_cache_hits"].get<size_t>(), 1u);
 
+    engine.shutdown();
+}
+
+TEST_F(AsyncEngineDedupCacheTest, CacheIdentityIncludesTenantPromptAndGenerationSettings) {
+    std::atomic<int> plugin_calls{0};
+
+    class CountingPlugin : public FastMockPlugin {
+    public:
+        explicit CountingPlugin(std::atomic<int>& counter) : counter_(counter) {}
+        InferenceResponse generate(const InferenceRequest& request) override {
+            ++counter_;
+            return FastMockPlugin::generate(request);
+        }
+    private:
+        std::atomic<int>& counter_;
+    };
+
+    AsyncInferenceEngine::Config cfg;
+    cfg.num_worker_threads = 1;
+    cfg.enable_dedup_cache = true;
+    cfg.dedup_cache_config.cache_dir = cache_dir_;
+    cfg.dedup_cache_config.similarity_threshold = 0.0f;
+    AsyncInferenceEngine engine(std::make_shared<CountingPlugin>(plugin_calls), cfg);
+
+    InferenceRequest base;
+    base.prompt = "same prompt";
+    base.tenant_id = "tenant-a";
+    base.system_prompt = "system-a";
+    base.temperature = 0.2f;
+
+    auto first = engine.submit(base).get();
+    auto same = engine.submit(base).get();
+    EXPECT_TRUE(same.cache_hit);
+    EXPECT_EQ(plugin_calls.load(), 1);
+    EXPECT_NE(first.request_id, same.request_id);
+    EXPECT_FALSE(same.request_id.empty());
+
+    auto other_tenant = base;
+    other_tenant.tenant_id = "tenant-b";
+    EXPECT_FALSE(engine.submit(other_tenant).get().cache_hit);
+
+    auto other_system = base;
+    other_system.system_prompt = "system-b";
+    EXPECT_FALSE(engine.submit(other_system).get().cache_hit);
+
+    auto other_sampling = base;
+    other_sampling.temperature = 0.8f;
+    EXPECT_FALSE(engine.submit(other_sampling).get().cache_hit);
+
+    EXPECT_EQ(plugin_calls.load(), 4);
+    engine.shutdown();
+}
+
+TEST_F(AsyncEngineDedupCacheTest, PolicyIsAppliedBeforeLookup) {
+    std::atomic<int> plugin_calls{0};
+
+    class CountingPlugin : public FastMockPlugin {
+    public:
+        explicit CountingPlugin(std::atomic<int>& counter) : counter_(counter) {}
+        InferenceResponse generate(const InferenceRequest& request) override {
+            ++counter_;
+            return FastMockPlugin::generate(request);
+        }
+    private:
+        std::atomic<int>& counter_;
+    };
+
+    AsyncInferenceEngine::Config cfg;
+    cfg.num_worker_threads = 1;
+    cfg.enable_dedup_cache = true;
+    cfg.dedup_cache_config.cache_dir = cache_dir_;
+    AsyncInferenceEngine engine(std::make_shared<CountingPlugin>(plugin_calls), cfg);
+
+    InferenceRequest req;
+    req.prompt = "secret token";
+    EXPECT_FALSE(engine.submit(req).get().cache_hit);
+
+    auto blocking_policy = std::make_shared<PromptPolicy>();
+    blocking_policy->addBlockRule("block-secret", "secret");
+    engine.setPromptPolicy(blocking_policy);
+
+    auto blocked = engine.submit(req).get();
+    EXPECT_FALSE(blocked.success);
+    EXPECT_TRUE(blocked.metadata.value("blocked", false));
+    EXPECT_EQ(plugin_calls.load(), 1);
+    EXPECT_EQ(engine.getWorkerStats()["total_dedup_cache_hits"].get<size_t>(), 0u);
+    engine.shutdown();
+}
+
+TEST_F(AsyncEngineDedupCacheTest, ProviderAndAdapterGenerationChangesMiss) {
+    class GenerationPlugin : public FastMockPlugin {
+    public:
+        explicit GenerationPlugin(std::string response) : response_(std::move(response)) {}
+        InferenceResponse generate(const InferenceRequest& request) override {
+            auto response = FastMockPlugin::generate(request);
+            response.text = response_;
+            return response;
+        }
+        std::vector<LoRAInfo> listLoRAs() const override {
+            return {adapter_};
+        }
+        LoRAInfo adapter_;
+        std::string response_;
+    };
+
+    AsyncInferenceEngine::Config cfg;
+    cfg.num_worker_threads = 1;
+    cfg.enable_dedup_cache = true;
+    cfg.dedup_cache_config.cache_dir = cache_dir_;
+    auto first_plugin = std::make_shared<GenerationPlugin>("first");
+    first_plugin->adapter_.id = "adapter-a";
+    first_plugin->adapter_.adapter_id = "adapter-a";
+    first_plugin->adapter_.is_loaded = true;
+    first_plugin->adapter_.path = "adapter-v1.gguf";
+    AsyncInferenceEngine engine(first_plugin, cfg);
+
+    InferenceRequest req;
+    req.prompt = "adapter prompt";
+    req.lora_adapter_id = "adapter-a";
+    EXPECT_EQ(engine.submit(req).get().text, "first");
+
+    first_plugin->adapter_.path = "adapter-v2.gguf";
+    auto adapter_replaced = engine.submit(req).get();
+    EXPECT_EQ(adapter_replaced.text, "first");
+    EXPECT_FALSE(adapter_replaced.cache_hit);
+
+    auto second_plugin = std::make_shared<GenerationPlugin>("second");
+    second_plugin->adapter_ = first_plugin->adapter_;
+    engine.swapPlugin(second_plugin);
+    auto provider_replaced = engine.submit(req).get();
+    EXPECT_EQ(provider_replaced.text, "second");
+    EXPECT_FALSE(provider_replaced.cache_hit);
+    engine.shutdown();
+}
+
+TEST_F(AsyncEngineDedupCacheTest, UnverifiableExecutionIdentityDisablesHits) {
+    class UnversionedPlugin : public FastMockPlugin {
+    public:
+        InferenceResponse generate(const InferenceRequest& request) override {
+            ++calls;
+            return FastMockPlugin::generate(request);
+        }
+        std::optional<ModelInfo> getModelInfo() const override {
+            auto info = FastMockPlugin::getModelInfo();
+            info->path.clear();
+            info->loaded_at.clear();
+            return info;
+        }
+        std::atomic<int> calls{0};
+    };
+
+    AsyncInferenceEngine::Config cfg;
+    cfg.num_worker_threads = 1;
+    cfg.enable_dedup_cache = true;
+    cfg.dedup_cache_config.cache_dir = cache_dir_;
+    auto plugin = std::make_shared<UnversionedPlugin>();
+    AsyncInferenceEngine engine(plugin, cfg);
+
+    InferenceRequest req;
+    req.prompt = "identity unavailable";
+    EXPECT_FALSE(engine.submit(req).get().cache_hit);
+    EXPECT_FALSE(engine.submit(req).get().cache_hit);
+    EXPECT_EQ(plugin->calls.load(), 2);
+    engine.shutdown();
+}
+
+TEST_F(AsyncEngineDedupCacheTest, ReplacingImageAtSamePathCausesCacheMiss) {
+    std::filesystem::create_directories(cache_dir_);
+    const auto image_path =
+        (std::filesystem::path(cache_dir_) / "same-path-image.bin");
+    {
+        std::ofstream file(image_path, std::ios::binary | std::ios::trunc);
+        file << "image-content-v1";
+        ASSERT_TRUE(file.good());
+    }
+
+    std::atomic<int> plugin_calls{0};
+    class CountingPlugin : public FastMockPlugin {
+    public:
+        explicit CountingPlugin(std::atomic<int>& counter) : counter_(counter) {}
+        InferenceResponse generate(const InferenceRequest& request) override {
+            ++counter_;
+            return FastMockPlugin::generate(request);
+        }
+    private:
+        std::atomic<int>& counter_;
+    };
+
+    AsyncInferenceEngine::Config cfg;
+    cfg.num_worker_threads = 1;
+    cfg.enable_dedup_cache = true;
+    cfg.dedup_cache_config.cache_dir = cache_dir_;
+    AsyncInferenceEngine engine(std::make_shared<CountingPlugin>(plugin_calls), cfg);
+
+    InferenceRequest req;
+    req.prompt = "describe image";
+    req.image_paths = {image_path.string()};
+
+    EXPECT_FALSE(engine.submit(req).get().cache_hit);
+    EXPECT_TRUE(engine.submit(req).get().cache_hit);
+    EXPECT_EQ(plugin_calls.load(), 1);
+
+    {
+        std::ofstream file(image_path, std::ios::binary | std::ios::trunc);
+        file << "replacement-v2";
+        ASSERT_TRUE(file.good());
+    }
+
+    EXPECT_FALSE(engine.submit(req).get().cache_hit);
+    EXPECT_EQ(plugin_calls.load(), 2);
+    engine.shutdown();
+}
+
+TEST_F(AsyncEngineDedupCacheTest, UnreadableImageFailsWithoutFallback) {
+    class CountingPlugin : public FastMockPlugin {
+    public:
+        InferenceResponse generate(const InferenceRequest& request) override {
+            ++calls;
+            return FastMockPlugin::generate(request);
+        }
+        std::atomic<int> calls{0};
+    };
+
+    AsyncInferenceEngine::Config cfg;
+    cfg.num_worker_threads = 1;
+    cfg.enable_dedup_cache = true;
+    cfg.dedup_cache_config.cache_dir = cache_dir_;
+    auto plugin = std::make_shared<CountingPlugin>();
+    AsyncInferenceEngine engine(plugin, cfg);
+
+    InferenceRequest req;
+    req.prompt = "describe missing image";
+    req.image_paths = {
+        (std::filesystem::path(cache_dir_) / "missing-image.png").string()
+    };
+
+    auto response = engine.submit(req).get();
+    EXPECT_FALSE(response.success);
+    EXPECT_NE(response.error_message.find("multimodal dedup identity"),
+              std::string::npos);
+    EXPECT_EQ(plugin->calls.load(), 0);
     engine.shutdown();
 }

@@ -275,10 +275,14 @@ public:
      */
     explicit Impl(const IncrementalTrainingConfig& config,
                   const std::string& db_connection,
-                  ::themis::query::QueryEngine* query_engine)
+                  ::themis::query::QueryEngine* query_engine,
+                  TrainingDataAccessPolicy access_policy,
+                  bool database_required)
         : config_(config)
         , db_connection_(db_connection)
         , query_engine_(query_engine)
+        , access_policy_(std::move(access_policy))
+        , database_required_(database_required)
         , checkpointing_enabled_(false)
         , checkpoint_steps_(100) {
     }
@@ -317,6 +321,13 @@ public:
 
         TrainingResult result = TrainingResult();
         auto start_time = std::chrono::steady_clock::now();
+
+        if (database_required_ && query_engine_ == nullptr) {
+            result.error_message =
+                "DB-backed LoRA training requires a live QueryEngine";
+            training_active_.store(false);
+            return result;
+        }
 
         if (selected_sample_ids != nullptr &&
             (query_engine_ == nullptr || selected_sample_ids->empty())) {
@@ -1132,6 +1143,8 @@ public:
     IncrementalTrainingConfig config_;
     std::string db_connection_;
     ::themis::query::QueryEngine* query_engine_ = nullptr;  // borrowed; caller owns lifetime
+    TrainingDataAccessPolicy access_policy_;
+    bool database_required_ = false;
     bool checkpointing_enabled_;
     size_t checkpoint_steps_;
     std::map<std::string, VersionRecord> version_registry_;
@@ -1228,6 +1241,16 @@ public:
         if (!isIdentifierStart(static_cast<unsigned char>(collection.front())) ||
             !std::all_of(collection.begin() + 1, collection.end(), isIdentifierChar)) {
             error_message = "DB-backed LoRA training rejected an invalid collection identifier";
+            return false;
+        }
+        if (!access_policy_.isConfigured()) {
+            error_message = "DB-backed LoRA training requires an explicit collection-read "
+                            "access policy and non-empty caller identity";
+            return false;
+        }
+        if (!access_policy_.permitsCollectionRead(collection)) {
+            error_message = "DB-backed LoRA training access denied for collection '" +
+                            collection + "'";
             return false;
         }
 
@@ -2273,13 +2296,16 @@ public:
 // Public API implementation
 IncrementalLoRATrainer::IncrementalLoRATrainer(const IncrementalTrainingConfig& config,
                                                const std::string& db_connection)
-    : IncrementalLoRATrainer(config, db_connection, nullptr) {
+    : impl_(std::make_unique<Impl>(
+          config, db_connection, nullptr, TrainingDataAccessPolicy{}, false)) {
 }
 
 IncrementalLoRATrainer::IncrementalLoRATrainer(const IncrementalTrainingConfig& config,
                                                const std::string& db_connection,
-                                               query::QueryEngine* query_engine)
-    : impl_(std::make_unique<Impl>(config, db_connection, query_engine)) {
+                                               query::QueryEngine* query_engine,
+                                               const TrainingDataAccessPolicy& access_policy)
+    : impl_(std::make_unique<Impl>(
+          config, db_connection, query_engine, access_policy, true)) {
 }
 
 IncrementalLoRATrainer::~IncrementalLoRATrainer() = default;

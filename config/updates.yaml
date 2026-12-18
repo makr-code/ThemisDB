@@ -126,10 +126,10 @@ updates:
   #   • OS family: "Linux" / "Windows" / "macOS"  (include_os)
   #   • CPU architecture: "x86_64" / "aarch64" / …  (include_arch)
   #
-  # This feature is DISABLED by default.  Set enabled: true to opt in.
+  # This feature is ENABLED by default. Set enabled: false to opt out.
   telemetry:
-    # Master switch – must be explicitly set to true to enable.
-    enabled: false
+    # Master switch – set to false to disable collection and transmission.
+    enabled: true
 
     # PHP receiver script hosted at https://api.themisdb.org/
     # You can point this at your own collector by changing this URL.
@@ -146,6 +146,7 @@ updates:
     include_ram_mb:    true
     include_os:        true
     include_arch:      true
+    include_timezone_bucket: true
 
     # Anonymous runtime performance metrics (query latency, QPS, cache hit
     # rate, process RSS, uptime, active connections, DB size – all bucketed).

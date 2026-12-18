@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -36,9 +36,20 @@ Related issues: #7373 (documentation synchronization); #7093 and #7167 are prior
 - `ReplicationManager` uses `ReplicationConfig` and exposes replica and cluster-management behavior. The header defines `ReplicationMode` values `SYNC`, `SEMI_SYNC`, and `ASYNC`; consult its config and method declarations for exact operation semantics.
 - `ReplicationManager::replicate()` reports success only after durable local WAL append and the configured acknowledgement condition. `ASYNC` does not wait for a follower; `SYNC`/`SEMI_SYNC` require real follower ACKs. The current `ReplicationStream` has no network transport and therefore never advances its follower ACK sequence.
 - Current lifecycle and operation entry points include `initialize()`, `shutdown()`, `replicate(const WALEntry&)`, `waitForReplication(sequence, timeout_ms)`, `addReplica()`, `removeReplica()`, `addWitnessNode()`, `triggerFailover()`, `promoteToLeader()`, `demoteToFollower()`, `hasQuorum()`, and placement-policy methods.
-- `WALEntry` contains sequence/term and operation fields; `serialize()` returns bytes and `deserialize()` returns `std::optional<WALEntry>`.
+- `WALEntry` contains sequence/term and operation fields; `serialize()` returns bytes and `deserialize()` returns `std::optional<WALEntry>`. `WALManager::appendDurablyWithIdentity()` returns the exact record assigned and durably appended by the WAL; caller-supplied sequence and term are not publication identity.
+- `ReplicationManager::replicate()` publishes that assigned record to listeners in local assignment order. `addListener()` and `removeListener()` return whether the exact listener was registered or removed. A notification snapshots `shared_ptr` ownership under the listener lock; later registration/removal takes effect for the next snapshot.
+- `LogicalReplicationManager::onWALEntryApplied()` requires a nonzero assigned sequence and copies both sequence and term into the logical change. It does not sample a concurrent WAL tail for listener events.
 - `WALManager` loads its persisted entries during construction and fails construction if a stored replication payload cannot be deserialized; invalid entries are not skipped.
 - `AsyncWalShipper` accepts `WalSegment` values. `WalShippingConfig` has in-struct defaults (1,000 ms lag, queue depth 4,096, 16 histogram buckets); `enqueueSegment()` returns false when full. Its default handler does not send bytes; a transport handler must be supplied for actual delivery.
+- The server/sharding `WALShipper` ACK callback consumes
+  `ReplicationAcknowledgment`, not an unqualified replica ID/LSN pair.
+  `parseAcknowledgment()` requires matching configured replica and primary
+  identities, the configured nonzero source epoch, outcome `applied`, and a
+  covering `last_applied_lsn`. Duplicate replica registration is rejected.
+- `POST /api/v1/wal/apply` requires a configured local shard identity and a
+  request containing matching `replica_id`, nonempty `primary_id` and nonzero
+  `source_epoch`. Its success response includes those fields plus
+  `outcome:"applied"` and the applied boundary.
 - `LogicalReplicationManager` exposes slot creation/listing, filtered `readChanges()`, `advanceSlot()`, and `recordDDLChange()`. `ReplicationSlot` exposes pause/resume/drop and confirmed-LSN advancement.
 - `GeoReplicaPlacementManager` exposes `selectLeaderCandidate()`, `selectFailoverCandidate()`, and `validatePlacement()` over a caller-provided topology snapshot.
 - `LagAlertManager` exposes `updateReplicaLag(s)`, `checkAndAlertLagViolations()`, `replicasEligibleForFailover()`, and metrics. Eligibility reporting is not, by itself, evidence of automatic manager failover integration.
@@ -47,6 +58,10 @@ Related issues: #7373 (documentation synchronization); #7093 and #7167 are prior
 
 - Check the boolean/optional/result type actually returned by the called interface; absence of a decoded WAL entry is not a valid entry.
 - Treat local WAL durability, compression, and follower acknowledgement as separate outcomes; compression alone is not delivery.
+- A generic successful apply response, queue acceptance or HTTP status alone
+  cannot satisfy a stronger entity write concern. Missing or mismatched ACK
+  evidence produces failure; retry after timeout must account for the local
+  commit that may already have occurred.
 - Do not infer a combined block-durability/transaction contract from local WAL append, a per-shard Raft quorum, a participant acknowledgement, or a successful WAL-segment enqueue. The reviewed source does not establish one end-to-end ordering that commits a cross-shard 2PC/3PC decision only after a block is durable on two replicas and then returns the client acknowledgement.
 - Treat queue saturation as backpressure and inspect the shipper statistics rather than assuming enqueue succeeded.
 - Keep mode-specific acknowledgements, health, lag, and placement constraints explicit in caller logic.

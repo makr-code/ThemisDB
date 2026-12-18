@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-18"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -34,6 +34,17 @@ Additional canonical references for internal tenant entity reads: `include/serve
 # Server API contract
 
 ## Public surfaces
+
+### Host readiness
+
+`GET /health/ready` returns HTTP 200 only when the runtime checks and the
+process-host startup aggregate are ready. The response's `checks.host` object
+contains `status`, `ready`, and a `components` inventory. Each component reports
+`enabled` and one of `disabled`, `pending`, `ready`, or `failed`; failed
+outcomes include `detail`. An unavailable aggregate, an enabled pending/failed
+component, or storage/runtime recovery blocker returns HTTP 503. Endpoint
+registration and HTTP listener availability alone do not produce a ready
+response.
 
 ### Internal tenant entity read
 
@@ -737,6 +748,14 @@ acceptance.
   currently hardcodes these settings and does not load `config/audit.yaml`;
   operators must protect the audit-log directory, especially in Community
   deployments.
+  For `GET /entities/...?...decrypt=true` and decrypted `POST /query` results,
+  group-context encryption additionally requires an exact persisted
+  `<field>_group` match in both the verified principal groups and the schema's
+  non-empty `allowed_groups` array. The handlers preflight all protected
+  result fields before any group-DEK read. Missing/wrong membership or a
+  schema-disallowed group returns 403; absent/malformed persisted group
+  context or confirmed absent key state returns 404; group-key backend errors
+  return 503. Authorized reads retain existing decrypted output.
   The network-owned MCP registry removes the built-in `put_entity`,
   `get_entity`, `delete_entity`, `create_index`, and `drop_index` tools at
   startup: those handlers bypass trusted tenant/collection authorization for
@@ -990,6 +1009,14 @@ acceptance.
   declaration or compile availability does not establish effective controls
   or production wiring. See the [standalone-gateway removal target](#standalone-apigateway-distributedgateway-removal-target).
 - `AuthMiddleware` exposes configuration for JWT, Kerberos, mTLS, API-key, and token paths. Authorization returns `AuthResult`, including `authorized`, user/tenant context, and a reason.
+- `GET /entities/{key}` returns HTTP 200 with the existing `{key, blob}` body
+  for a confirmed value and HTTP 404 only for a confirmed missing key.
+  Checked storage failures never become a not-found or success-shaped
+  response: closed, closing, cancelled, I/O, backend and transaction-read
+  failures return HTTP 503; storage timeouts return HTTP 504; other checked
+  read failures return HTTP 500. Client responses use the generic
+  `Entity storage read failed` message while typed backend diagnostics remain
+  server-side.
 - `PUT /entities/{key}` takes its canonical entity key from the URL. An
   optional JSON body `key` must be a string exactly matching that URL key;
   mismatch or a non-string value returns HTTP 400 before mutation. `POST
@@ -1027,6 +1054,14 @@ acceptance.
   the post-encryption entity representation. This does not prove remote replica
   delivery, and existing WAL records or sidecars for untouched entities are
   not retroactively sanitized when an encryption policy changes.
+- **Entity GET storage-result contract:** `GET /entities/{table}:{pk}` returns
+  404 only when the typed storage read confirms that the key is absent. Closed
+  or null storage, I/O failures, and other transient unavailable outcomes
+  return 503; typed storage timeouts return 504; other checked internal storage
+  failures return 500. These error responses contain a stable public message
+  and do not expose RocksDB status text. The same checked treatment applies to
+  the optional decryption-schema read; no read failure is reported with a
+  success-shaped entity response.
 - **Entity CRUD authorization contract:** Authenticated entity GET/POST/PUT/
   DELETE and batch operations require the appropriate `data:read` or
   `data:write` scope, a verified principal tenant matching the database's
@@ -1075,6 +1110,15 @@ acceptance.
   still have **no model-identity protection**; other routes are not covered by
   this guard. Do not mix embedding models. Protected generations require
   authoritative-data reindexing and are not implemented yet.
+- `POST /vector/search` accepts an optional bounded flat `filter` object whose
+  string, integer, finite-double, and boolean values are conjunctive equality
+  predicates. The handler and `BaseEntity` share one scalar-index encoder, so
+  indexed numeric and boolean keys match request JSON spelling. Each field
+  must have an available secondary index; malformed filters, unavailable
+  filter wiring, and missing indexes fail instead of running an unfiltered
+  search. Secondary indexes populated by an older encoder with
+  `std::to_string(double)` spelling must be rebuilt before numeric equality is
+  used after upgrade. Caller filters are not authorization.
 - `POST /vector/batch_insert` validates items and uses a manager-owned batch:
   invalid items are counted, while accepted items commit together. Malformed
   or unreadable metadata-encryption policy, unavailable keys, or encryption

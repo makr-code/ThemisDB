@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-12-03"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -39,7 +39,11 @@ The kernel fallback dispatcher retries only device-loss, timeout, and synchroniz
 - [ ] v2.5.0: verify retry exhaustion, permanent-error fallback, invalid retry settings, and fallback result correctness with production dispatcher tests; include final status and retry counts in evidence (Target: v2.5.0).
 - [ ] v3.0.0: add bounded multi-device queue/backpressure and partial-device failure tests, plus named-topology soak and p95/p99 evidence; document unsupported recovery/health-eviction behavior (Target: v3.0.0).
 - [ ] v3.0.0: define support tiers and release thresholds only from repeatable, versioned artifacts; retain failed/skipped benchmark cases and explicit owner disposition (Target: v3.0.0).
-- [ ] Define whether non-vector AI requests may return an identity copy as success or must report unsupported inference; update [dispatcher](ai_hardware_dispatcher.cpp) and [focused tests](../../tests/acceleration/test_ai_hardware_dispatcher.cpp) to verify missing model/backend behavior and the chosen output contract. Keep vector-similarity fallback tested separately (Target: v2.5.0).
+- [x] Non-vector AI requests no longer report an identity copy as successful
+  CPU inference. CPU fallback performs real vector-similarity computation but
+  returns a structured unsupported error for all other tasks; focused tests
+  cover chained and direct missing-model behavior without synthetic output
+  (Target: v2.5.0).
 - [ ] Define and enforce registry caller quiescence or another safe lifetime contract before `shutdownAll()` destroys borrowed backend pointers; extend [registry concurrency tests](../../tests/acceleration/test_backend_registry_thread_safety.cpp) to cover shutdown coordination and reinitialization without use-after-free (Target: v2.5.0; [source](backend_registry.cpp)).
 - [ ] **ACCEL-PLUGIN-01 — Idempotent acceleration plugin admission.** Deduplicate admitted providers by canonical path/name; repeated directory scans must not reload libraries or register additional backend instances, and conflicting duplicate definitions must be rejected. Serialize scan/load/unload against selection, and test two identical scans plus scanning concurrent with selection while preserving the existing plugin ABI. (Target: v2.5.0).
 

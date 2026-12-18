@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-03-09"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -167,6 +167,26 @@ If the exact model backend cannot be determined with certainty, the document mus
 - "AI-assisted generation; model attribution is approximate and not guaranteed."
 
 This rule standardizes AI provenance for Copilot, Claude, Ollama, and other AI agents in repository documentation and aligns with the documentation governance source-of-truth.
+
+## Human approval stop rule for legacy and non-production paths (MUST)
+
+- Do not introduce, extend, or preserve a production legacy/compatibility,
+  stub, mock, or simulation path without explicit prior human approval.
+- Approval applies only to the exact path and task. Do not infer it from another
+  module, historical issue, maintainer silence, or an approval for a different
+  migration.
+- When approval is missing, stop only the affected decision path, preserve the
+  canonical behavior, and request human input with:
+  - exact scope and affected files;
+  - activation conditions;
+  - behavior delta versus the primary path;
+  - proposed owner and approver reference;
+  - removal target or sunset milestone.
+- Once approved, mark the path in code with those fields and keep the same
+  scope in module documentation. Missing marks are a review blocker.
+- Existing explicit approval for `INDEX-AUD-GI-01/02/03` applies only to the
+  bounded graph migrations documented in `src/index/ROADMAP.md`; it is not a
+  general compatibility approval.
 
 ## Root governance and release/versioning alignment (MUST)
 

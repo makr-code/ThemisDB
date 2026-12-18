@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-18"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -69,6 +69,12 @@ target proves production wiring.
 - **Tier 1 Criticality:** Runtime-critical path; thread-safety and fail-closed guarantees are mandatory
 
 ## In Progress
+- [ ] **SVR-VECTOR-TYPED-FILTER-MIGRATION-01:** Require a completed scalar
+  secondary-index rebuild before enabling vector metadata filtering on an
+  upgraded database. HTTP acceptance coverage must prove JSON string, integer,
+  double, and boolean filters remain type-separated; no old-key fallback is
+  planned. (Target: 2026-Q4)
+
 - [ ] **SVR-SAGA-AUDIT-01: Make SAGA audit batch HTTP outcomes truthful** (Target: v2.5.0). `HttpServer` constructs the `SAGALogger`/`SAGAApiHandler` and exposes batch list/detail/verify plus flush routes. Reads and verification use `requireAccess(..., "audit:read", ...)`; flush uses `requireAccess(..., "admin", ...)`. The handler returns error-shaped JSON for failures, but dispatch wraps every result in HTTP 200, including missing batches and flush errors. `listBatches()` maps an unreadable metadata file to an empty list; `verifyBatch()` maps missing/unavailable data to `false`, which the handler labels possible tampering. No production `SAGALogger::logStep()` producer was found, so this is not an active workflow event feed. Preserve the access gates; define explicit outcomes for unavailable logger/data, empty history, missing batch, actual hash/signature failure, and persistence/flush failure; either wire a supported event producer or clearly represent that no live event source exists. Acceptance: registered live HTTP tests exercise each route's success, empty/unavailable/error status, tampered-vs-missing distinction, and denied/allowed scope behavior; unit logger tests alone do not prove the route contract. Coordinate persisted-format and producer semantics with [UTL-SAGA-LOG-01](../utils/ROADMAP.md#short-term-3-6-months) and document the current contract in [API.md](API.md#saga-audit-batch-api).
 - [ ] **SVR-HTTP-BODY-LIMITS-01: Align HTTP parser and application body limits**
   (Target: DOC-WEEKLY-2026-W49). The HTTP/1 session buffers the complete Beast
@@ -316,20 +322,21 @@ target proves production wiring.
 
 ### RocksDB startup configuration
 
-- [ ] **P0: Wire storage durability settings through server bootstrap (SVR-DB-01)**
-  (Target: v2.5.0). `main_server.cpp` constructs `RocksDBWrapper::Config`
-  directly and currently maps only part of `storage`; it omits
-  `force_sync_on_write` and `wal_bytes_per_sync`. Edition YAML files declare a
-  1 MiB periodic WAL-sync threshold, but the inspected server path leaves the
-  wrapper defaults (`force_sync_on_write=false`, `wal_bytes_per_sync=0`) in
-  effect. Define and validate the supported config keys, units, ranges and
-  precedence, then pass the resolved values to the wrapper before opening the
-  database. Remove or implement the unsupported `THEMIS_ROCKSDB_SYNC=1`
-  suggestion in the wrapper warning; do not silently default malformed
-  durability settings. Add focused startup/configuration tests that cover an
-  explicitly selected config file, effective wrapper options, invalid values
-  and default behavior. Coordinate the write/commit guarantees and recovery
-  evidence with the [storage roadmap](../storage/ROADMAP.md).
+- [x] **P0: Wire storage durability settings through server bootstrap (SVR-DB-01)**
+  (Target: v2.5.0 — completed 2026-12-15). `main_server.cpp` resolves
+  `storage.force_sync_on_write` and `storage.wal_bytes_per_sync` through
+  `resolveRocksDBStartupConfig()` before opening RocksDB. The WAL threshold is
+  bytes and accepts YAML/JSON non-negative signed or unsigned integers;
+  `THEMIS_ROCKSDB_SYNC` overrides `force_sync_on_write` with the supported
+  boolean spellings. Malformed storage sections and durability values fail
+  startup instead of silently retaining defaults, while omitted values preserve
+  `force_sync_on_write=false` and `wal_bytes_per_sync=0`. The resolver logs the
+  source of each effective durability value. Focused tests pass for defaults,
+  positive YAML-style values, environment precedence, invalid types/values and
+  the exact options returned by `RocksDBWrapper::getConfig()`. This closes the
+  bootstrap configuration gap only; storage crash durability, recovery and
+  commit guarantees remain governed by the
+  [storage roadmap](../storage/ROADMAP.md).
 
 ### Process worker and storage shutdown
 
@@ -421,7 +428,7 @@ and storage closes exactly once.
 
 ### Host readiness and transport startup
 
-- [ ] **P0: Make host readiness aggregate transport and startup outcomes (SVR-HOST-READY-01)**
+- [~] **P0: Make host readiness aggregate transport and startup outcomes (SVR-HOST-READY-01)**
   (Target: v2.5.0). `HttpServer::start()` logs a process-ready message after
   listener startup even when its optional Health/Error service or enabled
   HTTP/3 startup failed non-fatally. `main_server.cpp` also starts HTTP and
@@ -449,6 +456,13 @@ and storage closes exactly once.
   transport is unavailable. Coordinate normal and partial teardown with
   `SVR-LIFE-01`, `P1: Unwind server resources on partial startup failure`,
   and the HTTP/gRPC health and transport contracts.
+  The process now owns a `HostReadiness` inventory and blocks final startup on
+  pending or failed enabled HTTP, HTTP/3, Health/Error, gRPC, retention,
+  repair, module and concerns outcomes. Disabled components remain explicit
+  inventory entries. `/health/ready` includes this aggregate and cannot infer
+  readiness from a missing host report. Focused tests cover combined, pending,
+  failed and disabled outcomes; live fault injection and teardown evidence
+  remain required before completion.
 
 - [ ] **P0: Align PITR HTTP preview, selection and restore outcomes**
   (Target: v2.5.0). When CDC dependencies initialize, HTTP dispatches to
@@ -918,22 +932,18 @@ and storage closes exactly once.
   storage, event value and snapshots, WAL payload and response; denied
   protected writes leave no partial mutation. Exercise authorized consumers,
   restart and retention/redaction; preserve explicitly approved contracts.
-- [ ] **P0: Authorize and fail closed for HTTP field decryption** (Target: v2.5.0).
-  `EntityApiHandler::handleGet` and `QueryApiHandler` derive group-key lookup
-  from the stored `<field>_group` marker without comparing it to verified
-  request groups. Their `data:read` route policy does not express field-level
-  group membership, and `PKIKeyProvider::getGroupDEK()` has no caller context
-  and may create a key on a read. Both paths catch per-field decrypt errors and
-  can still return HTTP 200 with `"decrypted": true`; missing injected crypto
-  dependencies also lack a fail-closed preflight. Define the authorization,
-  failure and response contract with [security](../security/ROADMAP.md), using
-  its non-mutating existing-key lookup for reads. Acceptance: real HTTP
-  dispatch tests cover authorized and unauthorized group members, stored-group
-  mismatch, user-context reads, absent/corrupt keys, backend read errors,
-  unavailable dependencies, malformed ciphertext and multi-field partial
-  failure. Unauthorized plaintext is never returned, no read creates key state,
-  and a success/decrypted response is emitted only when every requested field
-  satisfies the contract.
+- [~] **P0: Authorize and fail closed for HTTP field decryption** (Target: v2.5.0).
+  Group-context entity and query result reads now preflight the verified
+  principal groups, persisted `<field>_group`, and schema `allowed_groups`
+  before any `getExistingGroupDEK()` call. Membership/schema denial returns
+  403; absent or malformed persisted context and confirmed absent keys return
+  404; provider failures return 503, with no fallback to the user DEK. The
+  focused entity/query source now covers allowed, missing, wrong, and
+  schema-disallowed groups plus missing persisted context/key. Runtime
+  execution evidence remains required. User-context decryption, corrupt-key,
+  backend-read, malformed-ciphertext, unavailable-dependency, and multi-field
+  partial-failure matrices also remain open; a 200 decrypted response must be
+  claimed only after every requested field satisfies its contract.
 - [ ] **P0: Preserve filters and ordering in optimized collection queries**
   (Target: v2.5.0). `QueryApiHandler::handleQuery` parses `range` and
   `order_by` into `ConjunctiveQuery`, but the default `optimize=true` branches
@@ -1017,13 +1027,16 @@ and storage closes exactly once.
   Verify real HTTP dispatch for ONE/MAJORITY/ALL, invalid values, absent or
   disabled coordinator, timeout, primary commit and actual replica ACKs.
 - [ ] **P0: Correct entity storage-error responses** (Target: v2.5.0).
-  `src/server/entity_api_handler.cpp::handleGet` currently maps an empty
-  wrapper result to 404 even when the underlying read fails. Consume the
-  status-aware storage contract and return 404 only for a confirmed missing
-  key; return an explicit server error for closed DB or read failure without
-  exposing sensitive backend details. Verify direct handler and real HTTP
-  dispatch using present, absent and injected-error cases; preserve access
-  checks and existing successful response shape.
+  `src/server/entity_api_handler.cpp::handleGet` consumes the status-aware
+  storage contract and returns 404 only for a confirmed missing key. Checked
+  I/O or unavailable errors map to 503, typed timeouts to 504, and other
+  internal storage failures to 500; null storage is handled as unavailable.
+  Responses do not expose backend status text or fall back to a success shape.
+  Direct handler coverage now includes present, absent, null/closed storage,
+  injected I/O and timeout outcomes, and the integration suite includes the
+  closed-storage path through real HTTP dispatch. The checkbox remains open
+  until that isolated target and HTTP integration target are executed and
+  validated.
 - [ ] **P0: Preserve MVCC read failures through HTTP** (Target: v2.5.0).
   `MvccApiHandler` maps `nullopt` from `MVCCStore::getLatest()` and
   `getAtTimestamp()` to 404, but those optional results can also represent
@@ -1280,6 +1293,10 @@ and storage closes exactly once.
   reruns the manager search for every page, and has no checked upper bound or
   arithmetic-overflow contract for `k` or the offset. Cursor parse exceptions
   reset to offset zero, and `stoull` is not checked for a fully numeric input.
+  The route's bounded flat scalar filter now performs secondary-index
+  prefiltering before ANN, with shared string/integer/double/boolean index
+  encoding between request JSON and stored `BaseEntity` values; missing filter
+  dependencies fail visibly.
   Define bounded `k`, cursor and result-memory limits, reject
   malformed/overflowing cursors, and document snapshot/stability semantics
   across repeated searches. Acceptance: focused HTTP tests cover maximum and

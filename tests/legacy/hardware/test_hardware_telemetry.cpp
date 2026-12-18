@@ -68,6 +68,7 @@ struct FakeHWProvider final : public IHardwareInfoProvider {
     uint64_t     totalRamMb() const override { return ram_mb_val; }
     std::string  osFamily()  const override { return os_family_val; }
     std::string  cpuArch()   const override { return cpu_arch_val; }
+    std::optional<int> timezoneOffsetMinutes() const override { return 60; }
 };
 
 // ── Fake performance provider ─────────────────────────────────────────────────

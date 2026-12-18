@@ -399,6 +399,20 @@ public:
     ///         Possible errors: ERR_INDEX_NOT_FOUND, ERR_INDEX_INVALID_TYPE
     [[nodiscard]] virtual Result<IGraphIndex*> getGraphIndex(std::string_view name) const = 0;
 
+    /**
+     * @brief Look up primary keys through an existing secondary index.
+     * @param table Logical collection/table name.
+     * @param field Indexed field name.
+     * @param encoded_value Persisted scalar encoding used by the index.
+     * @return Matching primary keys, an empty successful result for no match,
+     *         or the backend/index error. Errors must not be flattened into an
+     *         empty result.
+     */
+    [[nodiscard]] virtual Result<std::vector<std::string>> lookupSecondaryIndex(
+        std::string_view table,
+        std::string_view field,
+        std::string_view encoded_value) const = 0;
+
     /// @brief Drop an index by name
     /// @param name Index name
     /// @return Result<void> indicating success or error

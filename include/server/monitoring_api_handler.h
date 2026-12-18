@@ -48,6 +48,7 @@ namespace http = beast::http;
 using json = nlohmann::json;
 
 class ShardingMetricsHandler;
+class HostReadiness;
 
 } // namespace server
 } // namespace themis
@@ -250,6 +251,10 @@ public:
         schema_manager_ = schema_manager;
     }
 
+    void setHostReadiness(std::shared_ptr<HostReadiness> host_readiness) {
+        host_readiness_ = std::move(host_readiness);
+    }
+
     /**
      * @brief Register the number of transactions that still block service readiness.
      * @param provider Thread-safe snapshot callback; zero means recovery is clear.
@@ -287,6 +292,7 @@ private:
     std::shared_ptr<themis::rag::learning::ContinuousLearningOrchestrator>
         continuous_learning_orchestrator_;
     std::function<std::size_t()> transaction_recovery_blocker_count_provider_;
+    std::shared_ptr<HostReadiness> host_readiness_;
 
     /**
      * @brief Make Error Response.

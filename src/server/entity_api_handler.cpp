@@ -23,6 +23,7 @@
 #include "security/pki_key_provider.h"
 #include "server/auth_middleware.h"
 #include "server/policy_engine.h"
+#include "server/group_decryption_guard.h"
 #include "cdc/changefeed.h"
 #include "sharding/wal_manager.h"
 #include "sharding/replication_coordinator.h"
@@ -36,12 +37,14 @@
 #include "utils/input_validator.h"
 #include "utils/logger.h"
 #include "utils/tracing.h"
+#include "utils/error_registry.h"
 #include "utils/hkdf_helper.h"
 #include "updates/updates_diagnostic_emitter.h"
 #include <chrono>
 #include <sstream>
 #include <algorithm>
 #include <set>
+#include <unordered_map>
 
 namespace themis {
 namespace server {
@@ -74,13 +77,35 @@ bool rollbackEntityMutation(
 {
     switch (status.finalization_outcome) {
         case TransactionManager::FinalizationOutcome::NotAttempted:
-            return transaction_manager.rollbackTransactionOutcome(transaction_id) ==
-                   TransactionManager::RollbackOutcome::RolledBack;
+            {
+                const auto outcome =
+                    transaction_manager.rollbackTransactionOutcome(transaction_id);
+                return outcome == TransactionManager::RollbackOutcome::RolledBack ||
+                       outcome == TransactionManager::RollbackOutcome::
+                                      RolledBackCompensationPending;
+            }
         case TransactionManager::FinalizationOutcome::RolledBack:
+        case TransactionManager::FinalizationOutcome::RolledBackCompensationPending:
         case TransactionManager::FinalizationOutcome::CommitFailedRolledBack:
             return true;
         default:
             return false;
+    }
+}
+
+http::status entityStorageReadStatus(errors::ErrorCode code) noexcept {
+    switch (code) {
+        case errors::ErrorCode::ERR_STORAGE_TIMEOUT:
+            return http::status::gateway_timeout;
+        case errors::ErrorCode::ERR_STORAGE_NOT_OPEN:
+        case errors::ErrorCode::ERR_STORAGE_CLOSING:
+        case errors::ErrorCode::ERR_STORAGE_CANCELLED:
+        case errors::ErrorCode::ERR_STORAGE_IO_ERROR:
+        case errors::ErrorCode::ERR_STORAGE_BACKEND_ERROR:
+        case errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED:
+            return http::status::service_unavailable;
+        default:
+            return http::status::internal_server_error;
     }
 }
 
@@ -487,6 +512,13 @@ http::response<http::string_body> EntityApiHandler::handleGet(
             return *resp;
         }
 
+        if (!storage_) {
+            span.setStatus(false, "Entity storage is unavailable");
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Entity storage is unavailable", req);
+        }
+
         // OP-LATENCY-001: Measure storage read latency
         auto read_start = std::chrono::steady_clock::now();
         auto blob_read = storage_->get(KeySchema::makeRelationalKey(table, pk));
@@ -495,9 +527,12 @@ http::response<http::string_body> EntityApiHandler::handleGet(
         
         if (!blob_read) {
             span.setStatus(false, "Entity read failed");
+            const auto& error = blob_read.error();
+            THEMIS_ERROR("Entity GET storage read failed (code={}, key={}): {}",
+                         static_cast<int>(error.code()), key, error.message());
             return makeErrorResponse(
-                http::status::service_unavailable,
-                blob_read.error().message(), req);
+                entityStorageReadStatus(error.code()),
+                "Entity storage read failed", req);
         }
         if (!blob_read.value().has_value()) {
             span.setStatus(false, "Entity not found");
@@ -554,9 +589,13 @@ http::response<http::string_body> EntityApiHandler::handleGet(
         try {
             auto schema_bytes = storage_->get("config:encryption_schema");
             if (!schema_bytes) {
+                const auto& error = schema_bytes.error();
+                THEMIS_ERROR(
+                    "Entity decryption schema read failed (code={}): {}",
+                    static_cast<int>(error.code()), error.message());
                 return makeErrorResponse(
-                    http::status::service_unavailable,
-                    schema_bytes.error().message(), req);
+                    entityStorageReadStatus(error.code()),
+                    "Entity storage read failed", req);
             }
             if (schema_bytes.value()) {
                 std::string schema_json(
@@ -579,6 +618,66 @@ http::response<http::string_body> EntityApiHandler::handleGet(
                         const auto& auth_ctx = request_auth;
                         std::string user_ctx = auth_ctx.user_id.empty() ? "anonymous" : auth_ctx.user_id;
                         auto pki = std::dynamic_pointer_cast<themis::security::PKIKeyProvider>(key_provider_);
+                        std::unordered_map<std::string, std::string> field_groups;
+                        if (context_type == "group") {
+                            if (!pki) {
+                                return makeErrorResponse(
+                                    http::status::service_unavailable,
+                                    "Group field decryption is unavailable",
+                                    req);
+                            }
+                            for (const auto& f : fields) {
+                                if (!entity_json.contains(f + "_enc") ||
+                                    !entity_json[f + "_enc"].is_boolean() ||
+                                    !entity_json[f + "_enc"].get<bool>()) {
+                                    continue;
+                                }
+                                const auto preflight =
+                                    detail::preflightGroupDecryption(
+                                        coll["encryption"], f, entity_json,
+                                        auth_ctx.groups);
+                                if (preflight.failure ==
+                                    detail::GroupDecryptionPreflightFailure::NotFound) {
+                                    return makeErrorResponse(
+                                        http::status::not_found,
+                                        "Group field context is unavailable",
+                                        req);
+                                }
+                                if (preflight.failure ==
+                                    detail::GroupDecryptionPreflightFailure::Forbidden) {
+                                    return makeErrorResponse(
+                                        http::status::forbidden,
+                                        "Verified group access is required",
+                                        req);
+                                }
+                                field_groups.emplace(f, preflight.group);
+                            }
+                        }
+
+                        std::unordered_map<std::string, std::vector<uint8_t>> group_deks;
+                        for (const auto& [field, group] : field_groups) {
+                            (void)field;
+                            if (group_deks.contains(group)) {
+                                continue;
+                            }
+                            try {
+                                auto existing_gdek = pki->getExistingGroupDEK(group);
+                                if (!existing_gdek) {
+                                    return makeErrorResponse(
+                                        http::status::not_found,
+                                        "Group field-encryption key was not found",
+                                        req);
+                                }
+                                group_deks.emplace(group, std::move(*existing_gdek));
+                            } catch (const std::exception& e) {
+                                THEMIS_WARN("Group DEK lookup failed: {}", e.what());
+                                return makeErrorResponse(
+                                    http::status::service_unavailable,
+                                    "Group field-encryption key is unavailable",
+                                    req);
+                            }
+                        }
+
                         for (const auto& f : fields) {
                             if (!entity_json.contains(f + "_enc") || !entity_json.contains(f + "_encrypted")) {
                               continue;
@@ -597,21 +696,20 @@ http::response<http::string_body> EntityApiHandler::handleGet(
                                 auto blob = themis::EncryptedBlob::fromJson(enc_meta);
                                 std::vector<uint8_t> raw_key = {};
 
-                                if (context_type == "group" && pki && entity_json.contains(f + "_group")) {
-                                    // Group context (MVP: first group / single string)
-                                    std::string group_name = {};
-                                    try { group_name = entity_json[f + "_group"].get<std::string>(); } catch (...) {
-                                        THEMIS_WARN("Group name cast failed for field {}: skipping group context", f);
-                                        group_name.clear();
+                                if (context_type == "group") {
+                                    const auto group_it = field_groups.find(f);
+                                    const auto dek_it = group_it == field_groups.end()
+                                        ? group_deks.end()
+                                        : group_deks.find(group_it->second);
+                                    if (dek_it == group_deks.end()) {
+                                        throw std::runtime_error(
+                                            "Group field context was not preflighted");
                                     }
-                                    if (!group_name.empty()) {
-                                        auto gdek = pki->getGroupDEK(group_name);
-                                        std::vector<uint8_t> salt; // empty
-                                        std::string info = "field:" + f;
-                                        raw_key = themis::utils::HKDFHelper::derive(gdek, salt, info, 32);
-                                    }
-                                }
-                                if (raw_key.empty()) {
+                                    std::vector<uint8_t> salt;
+                                    const std::string info = "field:" + f;
+                                    raw_key = themis::utils::HKDFHelper::derive(
+                                        dek_it->second, salt, info, 32);
+                                } else {
                                     // User/Anonymous context
                                     auto dek = key_provider_->getKey("dek");
                                     std::vector<uint8_t> salt(user_ctx.begin(), user_ctx.end());
@@ -654,8 +752,10 @@ http::response<http::string_body> EntityApiHandler::handleGet(
 
     } catch (const std::exception& e) {
         THEMIS_ERROR("GET entity error: {}", e.what());
-        span.setStatus(false, e.what());
-        return makeErrorResponse(http::status::internal_server_error, e.what(), req);
+        span.setStatus(false, "Entity retrieval failed");
+        return makeErrorResponse(
+            http::status::internal_server_error,
+            "Entity retrieval failed", req);
     }
 }
 
@@ -708,6 +808,41 @@ http::response<http::string_body> EntityApiHandler::handlePut(
     auto span = Tracer::startSpan("PUT /entities/:key");
     
     try {
+        std::string concern_str = "ONE";
+        const auto request_target = std::string(req.target());
+        const auto query_pos = request_target.find('?');
+        if (query_pos != std::string::npos) {
+            const auto query = request_target.substr(query_pos + 1);
+            const auto concern_pos = query.find("write_concern=");
+            if (concern_pos != std::string::npos) {
+                const auto value_start = concern_pos + 14;
+                const auto value_end = query.find('&', value_start);
+                concern_str = query.substr(
+                    value_start,
+                    value_end == std::string::npos
+                        ? std::string::npos
+                        : value_end - value_start);
+            }
+        }
+        const auto concern_level = sharding::parseWriteConcern(concern_str);
+        if (concern_level == sharding::WriteConcern::INVALID) {
+            span.setStatus(false, "Unsupported write concern");
+            return makeErrorResponse(
+                http::status::bad_request,
+                "Unsupported write_concern: " + concern_str,
+                req);
+        }
+        if (concern_level != sharding::WriteConcern::ONE &&
+            (!config_.feature_replication ||
+             !replication_coordinator_ ||
+             !replication_coordinator_->isEnabled())) {
+            span.setStatus(false, "Replication unavailable");
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Requested write concern cannot be met because replication is unavailable",
+                req);
+        }
+
         // Parse request body
         auto body_json = json::parse(req.body());
         
@@ -1022,22 +1157,8 @@ http::response<http::string_body> EntityApiHandler::handlePut(
 
         // Write concern enforcement (RAID replication)
         // Parse write concern from query params (default: ONE)
-        std::string concern_str = "ONE";
-        auto target_str = std::string(req.target());
-        auto qpos = target_str.find('?');
-        if (qpos != std::string::npos) {
-            auto query = target_str.substr(qpos + 1);
-            auto params = query; // simple parse: write_concern=MAJORITY
-            auto wc_pos = params.find("write_concern=");
-            if (wc_pos != std::string::npos) {
-                auto wc_start = wc_pos + 14; // len("write_concern=")
-                auto wc_end = params.find('&', wc_start);
-                concern_str = params.substr(wc_start, wc_end == std::string::npos ? std::string::npos : wc_end - wc_start);
-            }
-        }
-
         sharding::WriteConcernConfig wc_config;
-        wc_config.level = sharding::parseWriteConcern(concern_str);
+        wc_config.level = concern_level;
         wc_config.timeout = std::chrono::milliseconds(5000); // 5s default
 
         // If replication coordinator exists and concern > ONE, wait for quorum

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-18
-Last Updated: 2026-10-31
+Last Updated: 2026-12-15
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -39,7 +39,7 @@ by this module.
 
 | Interface | Current surface |
 |---|---|
-| `ReplicationManager` (`replication_manager.h`) | `initialize()`, `shutdown()`, `replicate()`, `waitForReplication()`, replica/witness management, promotion/failover, health/quorum, read preference, and placement-policy methods. |
+| `ReplicationManager` (`replication_manager.h`) | `initialize()`, `shutdown()`, `replicate()`, `waitForReplication()`, replica/witness management, promotion/failover, health/quorum, read preference, listener registration/removal, and placement-policy methods. |
 | `RaftV2ClusterConfig`, `MembershipChangeManager` (`raft_v2.h`) | Joint-consensus membership transitions and quorum checks. |
 | `LogicalReplicationManager` (`logical_replication.h`) | Slot creation/listing, filtered `readChanges()`, `advanceSlot()`, and DDL recording. |
 | `ReplicationSlotManager`, `ReplicationSlot` (`replication_slot.h`) | Persisted slot lifecycle and confirmed-LSN progress. |
@@ -52,6 +52,14 @@ These are component APIs, not a guarantee that every surface is wired into one
 end-to-end production topology. In particular, `kafka_change_stream.h` and
 `multi_master_replication.h` have no same-named implementation file under
 `src/replication/`; their implementation/integration boundary needs confirmation.
+
+Successful manager replication publishes the exact durable WAL-assigned record
+to listeners. `addListener()`/`removeListener()` use a synchronized shared-pointer
+snapshot boundary: a removed listener remains alive for an already-started
+notification but is absent from later notifications. `LogicalReplicationManager`
+rejects listener events without an assigned sequence rather than sampling the
+current WAL tail. Durable logical-slot acknowledgement and restart replay remain
+open; see RPL-03 in [ROADMAP.md](ROADMAP.md).
 
 ## WAL shipping and lag behavior
 
@@ -68,6 +76,14 @@ threshold, and 300,000 ms failover duration. The caller updates lag and invokes
 The header does not establish that this class automatically invokes
 `ReplicationManager::triggerFailover()`.
 
+The separate server/sharding WAL path has a stricter follower-ACK boundary:
+`WALShipperConfig::source_epoch` must be nonzero, each replica ID must be unique,
+and the follower must return an `applied` response that binds replica ID,
+primary ID, source epoch and `last_applied_lsn` to the request. Entity concerns
+above `ONE` fail closed if that evidence is absent. A local enqueue, HTTP 2xx,
+compression success or an unauthenticated acceptance response is not ACK
+evidence.
+
 ## Configuration boundary
 
 The `WalShippingConfig`, `SLOThresholds`, and `ReplicationConfig` types are C++ APIs.
@@ -77,7 +93,8 @@ YAML snippets in older material as illustrative only until parser wiring is veri
 
 [`../../config/distributed/replication/basic.example.yaml`](../../config/distributed/replication/basic.example.yaml) is a
 separate server-side configuration path:
-`src/main_server.cpp` reads keys such as `shipper_enabled`, `primary_id`, `replicas`,
+`src/main_server.cpp` reads keys such as `shipper_enabled`, `primary_id`,
+`source_epoch`, `replicas`,
 batch/retry values, and compression into `themis::sharding::WALShipperConfig`. It is not
 evidence that the example configures `themisdb::replication::AsyncWalShipper`.
 

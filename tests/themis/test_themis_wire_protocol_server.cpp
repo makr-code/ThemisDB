@@ -885,7 +885,7 @@ TEST(WireProtocolTls, InvalidConfigurationFailsBeforeStart) {
     EXPECT_THROW(server.enableTls(config), std::runtime_error);
 }
 
-TEST(WireProtocolTls, SecureStartRequiresCompleteProductionContract) {
+TEST(WireProtocolTls, SecureStartRequiresBoundedAqlContract) {
     const auto material = make_tls_test_material();
     boost::asio::io_context ioc;
     WireProtocolServer server(ioc, 0);
@@ -918,51 +918,6 @@ TEST(WireProtocolTls, SecureStartRequiresCompleteProductionContract) {
     server.setAqlQueryContextFn(
         [](const std::string&, const WireRequestContext&) {
             return std::vector<std::string>{};
-        });
-    EXPECT_FALSE(server.startSecure(diagnostic));
-    EXPECT_EQ(diagnostic, "context-aware geo backend is not configured");
-
-    server.setGeoQueryContextFn(
-        [](const v1::GeoQueryRequest&, const WireRequestContext&) {
-            return v1::GeoQueryResponse{};
-        });
-    EXPECT_FALSE(server.startSecure(diagnostic));
-    EXPECT_EQ(diagnostic, "context-aware time-series backend is not configured");
-
-    server.setTimeseriesQueryContextFn(
-        [](const v1::TimeSeriesQueryRequest&, const WireRequestContext&) {
-            return v1::TimeSeriesQueryResponse{};
-        });
-    EXPECT_FALSE(server.startSecure(diagnostic));
-    EXPECT_EQ(diagnostic, "context-aware graph backend is not configured");
-    EXPECT_EQ(server.total_connections(), 0u);
-
-    server.setGraphTraverseContextFn(
-        [](std::string_view, const WireRequestContext&) {
-            return std::string{};
-        });
-    EXPECT_FALSE(server.startSecure(diagnostic));
-    EXPECT_EQ(diagnostic, "context-aware BPMN start backend is not configured");
-
-    server.setBpmnStartContextFn(
-        [](const v1::BpmnStartProcessRequest&, const WireRequestContext&) {
-            return std::string{};
-        });
-    EXPECT_FALSE(server.startSecure(diagnostic));
-    EXPECT_EQ(
-        diagnostic,
-        "context-aware BPMN task-complete backend is not configured");
-
-    server.setBpmnTaskCompleteContextFn(
-        [](const v1::BpmnTaskCompleteRequest&, const WireRequestContext&) {
-            return std::string{};
-        });
-    EXPECT_FALSE(server.startSecure(diagnostic));
-    EXPECT_EQ(diagnostic, "context-aware BPMN query backend is not configured");
-
-    server.setBpmnQueryContextFn(
-        [](const v1::BpmnQueryInstanceRequest&, const WireRequestContext&) {
-            return std::string{};
         });
     EXPECT_TRUE(server.startSecure(diagnostic));
     EXPECT_TRUE(diagnostic.empty());
@@ -1444,6 +1399,240 @@ TEST(WireProtocolV1ThemisAuth, ExpiryBetweenAuthenticationAndOperationClearsIden
     session->close();
     client.close();
     ioc.stop();
+    io_thread.join();
+}
+
+TEST(WireProtocolV1ThemisAuth, RevokedTransportTrustBlocksAuthenticatedBackend) {
+    using tcp = boost::asio::ip::tcp;
+    boost::asio::io_context ioc;
+    tcp::acceptor acceptor(ioc, tcp::endpoint(tcp::v4(), 0));
+    const auto port = acceptor.local_endpoint().port();
+
+    tcp::socket client(ioc);
+    client.connect(tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    tcp::socket server_socket(ioc);
+    acceptor.accept(server_socket);
+
+    auto session =
+        std::make_shared<WireProtocolSession>(std::move(server_socket));
+    session->setCredentialTransportTrusted(true);
+    session->setAuthenticationFn(
+        [](std::string_view, std::string_view) {
+            return std::optional<WirePrincipal>{WirePrincipal{
+                "alice", "tenant-a", {}, {}, "credential-transport"}};
+        });
+    std::atomic<int> authorization_calls{0};
+    std::atomic<int> backend_calls{0};
+    session->setAuthorizationFn(
+        [&authorization_calls](
+            const WirePrincipal&, std::string_view, std::string_view) {
+            ++authorization_calls;
+            return true;
+        });
+    session->setAqlQueryContextFn(
+        [&backend_calls](const std::string&, const WireRequestContext&) {
+            ++backend_calls;
+            return std::vector<std::string>{};
+        });
+    session->start();
+    std::thread io_thread([&ioc] { ioc.run(); });
+
+    v1::AuthResponse auth;
+    auth.set_authentication_version(1);
+    auth.set_authentication_scheme("api_key");
+    auth.set_credential("key.secret");
+    std::string auth_payload;
+    ASSERT_TRUE(auth.SerializeToString(&auth_payload));
+    write_wire_frame(client, OpCode::OP_AUTH_RESPONSE, auth_payload);
+
+    const auto auth_response = read_wire_header(client);
+    ASSERT_EQ(auth_response.get_opcode(), OpCode::OP_OK);
+    std::vector<uint8_t> auth_response_payload(auth_response.payload_length);
+    boost::asio::read(client, boost::asio::buffer(auth_response_payload));
+    ASSERT_TRUE(session->is_authenticated());
+
+    session->setCredentialTransportTrusted(false);
+
+    v1::QueryRequest query;
+    query.set_aql("RETURN 1");
+    std::string query_payload;
+    ASSERT_TRUE(query.SerializeToString(&query_payload));
+    write_wire_frame(client, OpCode::OP_QUERY_AQL, query_payload);
+
+    const auto response = read_wire_header(client);
+    EXPECT_EQ(response.get_opcode(), OpCode::OP_ERROR);
+    EXPECT_EQ(read_wire_error_code(client, response), 503u);
+    EXPECT_FALSE(session->is_authenticated());
+    EXPECT_FALSE(session->principal().has_value());
+    EXPECT_EQ(authorization_calls.load(), 0);
+    EXPECT_EQ(backend_calls.load(), 0);
+
+    session->close();
+    client.close();
+    ioc.stop();
+    io_thread.join();
+}
+
+TEST(WireProtocolV1ThemisAuth, TransportChangeDuringVerificationDoesNotAuthenticate) {
+    using tcp = boost::asio::ip::tcp;
+    boost::asio::io_context ioc;
+    tcp::acceptor acceptor(ioc, tcp::endpoint(tcp::v4(), 0));
+    const auto port = acceptor.local_endpoint().port();
+
+    tcp::socket client(ioc);
+    client.connect(tcp::endpoint(boost::asio::ip::address_v4::loopback(), port));
+    tcp::socket server_socket(ioc);
+    acceptor.accept(server_socket);
+
+    auto session =
+        std::make_shared<WireProtocolSession>(std::move(server_socket));
+    session->setCredentialTransportTrusted(true);
+    session->setAuthenticationFn(
+        [session](std::string_view, std::string_view) {
+            session->setCredentialTransportTrusted(false);
+            session->setCredentialTransportTrusted(true);
+            return std::optional<WirePrincipal>{WirePrincipal{
+                "alice", "tenant-a", {}, {}, "credential-a"}};
+        });
+    std::atomic<int> backend_calls{0};
+    session->setAuthorizationFn(
+        [](const WirePrincipal&, std::string_view, std::string_view) {
+            return true;
+        });
+    session->setAqlQueryContextFn(
+        [&backend_calls](const std::string&, const WireRequestContext&) {
+            ++backend_calls;
+            return std::vector<std::string>{};
+        });
+    session->start();
+    std::thread io_thread([&ioc] { ioc.run(); });
+
+    v1::AuthResponse auth;
+    auth.set_authentication_version(1);
+    auth.set_authentication_scheme("api_key");
+    auth.set_credential("key.secret");
+    std::string auth_payload;
+    ASSERT_TRUE(auth.SerializeToString(&auth_payload));
+    write_wire_frame(client, OpCode::OP_AUTH_RESPONSE, auth_payload);
+
+    const auto response = read_wire_header(client);
+    EXPECT_EQ(response.get_opcode(), OpCode::OP_ERROR);
+    EXPECT_EQ(read_wire_error_code(client, response), 503u);
+    EXPECT_FALSE(session->is_authenticated());
+    EXPECT_FALSE(session->principal().has_value());
+    EXPECT_EQ(backend_calls.load(), 0);
+
+    session->close();
+    client.close();
+    ioc.stop();
+    io_thread.join();
+}
+
+TEST(WireProtocolTls, SecureQueryBindsTlsPrincipalTenantAndResource) {
+    using tcp = boost::asio::ip::tcp;
+    const auto material = make_tls_test_material();
+    boost::asio::io_context server_ioc;
+    WireProtocolServer server(server_ioc, 0);
+
+    WireTlsConfig tls;
+    tls.certificate_chain_file = material->certificate.string();
+    tls.private_key_file = material->private_key.string();
+    tls.handshake_timeout = std::chrono::seconds(2);
+    server.enableTls(tls);
+    server.setAuthenticationFn(
+        [](std::string_view scheme, std::string_view credential) {
+            if (scheme != "api_key" || credential != "key.secret") {
+                return std::optional<WirePrincipal>{};
+            }
+            return std::optional<WirePrincipal>{WirePrincipal{
+                "alice", "tenant-a", {"operator"}, {"query:execute"},
+                "credential-secure-query"}};
+        });
+
+    std::atomic<int> authorization_calls{0};
+    std::atomic<int> backend_calls{0};
+    std::atomic<int> out_of_scope_backend_calls{0};
+    server.setAuthorizationFn(
+        [&](const WirePrincipal& principal,
+            std::string_view action,
+            std::string_view resource) {
+            ++authorization_calls;
+            EXPECT_EQ(principal.subject, "alice");
+            EXPECT_EQ(principal.tenant_id, "tenant-a");
+            EXPECT_EQ(action, "query_aql");
+            EXPECT_EQ(resource, "tenant-a");
+            return principal.tenant_id == resource;
+        });
+    server.setAqlQueryContextFn(
+        [&](const std::string&, const WireRequestContext& context) {
+            ++backend_calls;
+            EXPECT_EQ(context.principal.tenant_id, "tenant-a");
+            EXPECT_EQ(context.resource, "tenant-a");
+            return std::vector<std::string>{};
+        });
+    server.setGeoQueryContextFn(
+        [&](const v1::GeoQueryRequest&, const WireRequestContext&) {
+            ++out_of_scope_backend_calls;
+            return v1::GeoQueryResponse{};
+        });
+    std::string diagnostic;
+    ASSERT_TRUE(server.startSecure(diagnostic)) << diagnostic;
+    std::thread io_thread([&server_ioc] { server_ioc.run(); });
+
+    boost::asio::io_context client_ioc;
+    boost::asio::ssl::context client_context(
+        boost::asio::ssl::context::tlsv12_client);
+    client_context.set_verify_mode(boost::asio::ssl::verify_none);
+    boost::asio::ssl::stream<tcp::socket> client(client_ioc, client_context);
+    client.next_layer().connect(
+        tcp::endpoint(
+            boost::asio::ip::address_v4::loopback(), server.bound_port()));
+    ASSERT_NO_THROW(
+        client.handshake(boost::asio::ssl::stream_base::client));
+
+    v1::AuthResponse auth;
+    auth.set_authentication_version(1);
+    auth.set_authentication_scheme("api_key");
+    auth.set_credential("key.secret");
+    auth.set_namespace_("tenant-a");
+    std::string auth_payload;
+    ASSERT_TRUE(auth.SerializeToString(&auth_payload));
+    write_wire_frame(client, OpCode::OP_AUTH_RESPONSE, auth_payload);
+    const auto auth_response = read_wire_header(client);
+    ASSERT_EQ(auth_response.get_opcode(), OpCode::OP_OK);
+    std::vector<uint8_t> auth_response_payload(auth_response.payload_length);
+    boost::asio::read(client, boost::asio::buffer(auth_response_payload));
+
+    v1::QueryRequest query;
+    query.set_aql("RETURN 1");
+    std::string query_payload;
+    ASSERT_TRUE(query.SerializeToString(&query_payload));
+    write_wire_frame(client, OpCode::OP_QUERY_AQL, query_payload);
+    const auto query_response = read_wire_header(client);
+    ASSERT_EQ(query_response.get_opcode(), OpCode::OP_QUERY_RESULT);
+    std::vector<uint8_t> query_response_payload(query_response.payload_length);
+    boost::asio::read(client, boost::asio::buffer(query_response_payload));
+    std::array<uint8_t, CHECKSUM_SIZE> checksum{};
+    boost::asio::read(client, boost::asio::buffer(checksum));
+    EXPECT_EQ(authorization_calls.load(), 1);
+    EXPECT_EQ(backend_calls.load(), 1);
+
+    v1::GeoQueryRequest geo;
+    geo.set_collection("places");
+    std::string geo_payload;
+    ASSERT_TRUE(geo.SerializeToString(&geo_payload));
+    write_wire_frame(client, OpCode::OP_GEO_QUERY, geo_payload);
+    const auto geo_response = read_wire_header(client);
+    EXPECT_EQ(geo_response.get_opcode(), OpCode::OP_ERROR);
+    EXPECT_EQ(read_wire_error_code(client, geo_response), 503u);
+    EXPECT_EQ(authorization_calls.load(), 1);
+    EXPECT_EQ(out_of_scope_backend_calls.load(), 0);
+
+    boost::system::error_code ec;
+    client.shutdown(ec);
+    client.next_layer().close(ec);
+    server.stop();
+    server_ioc.stop();
     io_thread.join();
 }
 

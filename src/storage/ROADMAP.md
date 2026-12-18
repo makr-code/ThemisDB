@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-07-19"
-Last Updated: "2026-12-08"
+Last Updated: "2026-12-18"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -76,6 +76,11 @@ roadmap until executed host evidence exists.
 - **Evidence gates:** The sanitizer workflow is configured for storage-changing PRs and scheduled/manual runs; each requests 1,000 iterations per WAL crash scenario and declares JSON/failure artifacts. Scheduled run `46341243007` failed during configure because `SPIRV-Headers` was unavailable; this change adds that package to both Linux sanitizer setups, but validation and secondary WAL-report upload still require a successful rerun. In-syscall and backup/index coverage, the ≤5% replay benchmark against a recorded baseline, and actual process-crash CTest execution remain open. The RocksDB primary-store test is source coverage only until executed. A local Linux configure attempt on 2026-11-30 also stopped because RocksDB was unavailable; no Linux CTest result is claimed.
 
 ## In Progress
+
+- [ ] **Storage index rebuild gate (Target: 2026-Q4):** Remove the old
+  untagged scalar-index format by rebuilding every regular, composite, sparse,
+  and partial index. Upgrades must fail operational readiness checks until the
+  rebuild completes; no dual-read fallback is planned.
 
 - [ ] Provide the storage primitives required by the
   [unified Themis WAL program](../../ROADMAP.md#unified-themis-wal-program-planned-2026-12-01)
@@ -301,7 +306,7 @@ roadmap until executed host evidence exists.
   concurrent users and process termination at each cutover boundary, asserting
   both old and restored primary/index data after reopen. Do not equate an
   error return with preservation of the old database.
-- [ ] **P0: Establish backup-chain and integrity guarantees**
+- [~] **P0: Establish backup-chain and integrity guarantees**
   (Target: v2.5.0). The manager's manifest sequence is a wall-clock count,
   not the RocksDB sequence; `copyWALFiles` logs but does not apply its minimum
   sequence and copies currently visible `.log`/`.sst` files. Its incremental
@@ -322,7 +327,17 @@ roadmap until executed host evidence exists.
   The registered `tests/integration/storage/backup_recovery_integration_test.cpp`
   can skip on backup/restore errors; its incremental case checks the original
   database rather than restoring the chain. Source registration is not a pass.
-- [ ] **P0: Honor backup protection and remote-delivery options**
+  - **Progress (2026-12-16):** newly created full, incremental, differential,
+    archive-WAL, and per-file compressed artifacts are sealed with a mandatory
+    `INTEGRITY_MANIFEST.json` inventory. Verification now fails closed for a
+    missing/empty/malformed inventory, missing or extra payload files, symlinks,
+    unsafe paths, duplicate entries, size mismatches and SHA-256 mismatches
+    before either restore overload can publish a checkpoint. Focused
+    real-RocksDB coverage adds valid full-backup restore plus corrupted and
+    missing-inventory preservation faults. Sequence boundaries, predecessor
+    identity/coverage, non-full chain restore, and retention of referenced bases
+    remain open; this does not close the P0 item.
+- [~] **P0: Honor backup protection and remote-delivery options**
   (Target: v2.5.0). The full-backup bool overload delegates to the local
   checkpoint path without applying `BackupOptions::encrypt` or `compression`;
   it only logs remote upload failure before returning success. In the
@@ -333,6 +348,19 @@ roadmap until executed host evidence exists.
   Test actual artifact confidentiality and codec round trips, unavailable
   backends, wrong keys and upload failure. Do not treat option presence or a
   successful local checkpoint as proof of encryption or remote durability.
+  - **Progress (2026-12-15):** the bool options-based full/differential
+    paths now validate requested compression before mutation, reject
+    directory encryption until a restorable encrypted-container format
+    exists, apply supported full/differential per-file compression, retain a
+    readable canonical `MANIFEST.json`, materialize compressed payloads for
+    verification and full restore, and return failure for finalization,
+    requested remote-delivery or retention errors. Codec helpers fail closed
+    instead of raw-copying an unsupported selection. Focused real-RocksDB
+    tests cover pre-mutation rejection, transport failure, available ZSTD/LZ4
+    full and differential round trips, and injected differential move/remove
+    finalization failures. Encrypted restore, confidentiality evidence,
+    wrong-key handling, and successful remote durability remain open; this
+    does not close the P0 item.
 - [ ] **P0: Make PITR recovery complete, isolated and reversible**
   (Target: v2.5.0). `PITRManager` consumes changefeed events, not RocksDB's
   WAL. Its auto-backup creates a `SnapshotManager` tag, which records metadata
@@ -524,14 +552,15 @@ roadmap until executed host evidence exists.
   Existing mock-only storage gates are not production-I/O evidence. Follow
   the shared-worktree safety rules in
   [`BENCHMARK_RUNBOOK.md`](../../docs/performance/BENCHMARK_RUNBOOK.md).
-- [ ] **P0: Define transaction lifetime and close ordering** (Target: v2.5.0).
-  `TransactionWrapper` borrows its `RocksDBWrapper`, and its destructor
-  deliberately releases the RocksDB transaction if the DB is already closed.
-  Specify whether close waits, rejects, or cancels active transactions and
-  how the wrapper outlives every handle; enforce the selected contract without
-  leaking or dereferencing a destroyed owner. Test commit/rollback/destruction,
-  concurrent close and attempted new transactions, including failure paths;
-  run sanitizer-enabled coverage on supported platforms.
+- [~] **P0: Define transaction lifetime and close ordering** (Target: v2.5.0).
+  `TransactionWrapper` borrows its `RocksDBWrapper`; an admitted handle keeps
+  a close guard while its native transaction and owner-dependent cleanup are
+  alive. The wrapper must outlive every handle.
+  Selected contract: close rejects new admissions and waits for admitted
+  handles to commit, roll back, or be destroyed; it does not cancel them. The
+  normal commit, rollback, destruction, and concurrent admission cases now
+  have focused source coverage. Failure injection and sanitizer-enabled
+  coverage on supported platforms remain open.
   The local manager now rejects terminal handle delegation after manager
   shutdown, waits for in-flight delegated terminal calls, and attempts to
   finalize remaining registered sessions before its lock manager is destroyed.
@@ -557,6 +586,16 @@ roadmap until executed host evidence exists.
   retry, persisted data, manager state and exactly-once terminal records. It
   does not add prepared-rollback or close/new-transaction fault evidence,
   and the P0 close-order item remains open.
+  Implementation update on 2026-12-16: transaction admission now returns
+  `nullptr` while the wrapper is closed or closing. Admitted transaction
+  handles retain their close guard through commit, rollback, and owner lock
+  cleanup; successful terminal operations release the guard only after all
+  wrapper-owned state has been touched. Destruction attempts rollback while
+  retaining the guard. Deterministic focused coverage was added for a close
+  blocked by an admitted transaction, rejection of a new transaction after
+  close starts, explicit rollback, and destruction-triggered rollback. The
+  existing isolated target and CTest command remain to be run by the parent
+  validation pass, so this item remains open pending that evidence.
   The process host now releases its HTTP server and manager before its explicit
   `db->close()`, retaining the indexes through manager cleanup. An isolated
   live-HTTP test passed for a normal active session, including an ABORT record
@@ -757,11 +796,12 @@ These publications are research/standards guidance only. Local evidence remains 
 - [x] `TieredStorageManager` declares `setPromotionListener()` and migration-cycle APIs; this records source presence, not verified application bootstrap wiring or cache-placement behavior.
 - [x] make `BackupManager::decompressPath()` fail closed or perform real decompression when zstd/lz4 are unavailable; unsupported restore builds now reject the operation instead of copying raw bytes verbatim (Target: Q4 2026)
 - [x] make `BackupManager::decryptFile()` fail closed or perform real decryption when OpenSSL is unavailable; unsupported restore builds now reject the operation instead of copying ciphertext verbatim (Target: Q4 2026)
-- [~] wire the remaining `ggml_tensor_bridge.cpp` production injection seams (`GgmlAllocFn`, `PrefetchFn`, `TypeRegistrationFn`) at server initialization (Target: Q4 2026)
-  - [x] `map(ctx, ...)` now forwards the live `ggml_context*` into `GgmlAllocFn` and still uses that context for real ggml allocation/copy when `THEMIS_HAS_GGML` is enabled, reducing reliance on the allocator stub path
+- [x] close `ggml_tensor_bridge.cpp` production backend selection and startup registration gaps (Target: Q4 2026)
+  - [x] CMake owns the bridge in `themis_storage` only when `THEMIS_HAS_GGML=ON` and links the imported `ggml::ggml` target; a missing package or target is a configuration error, not a no-op fallback
+  - [x] `map(ctx, ...)` forwards the live context plus the decompressed float32 values to injected allocators; the linked `THEMIS_HAS_GGML` path allocates and copies into a real tensor without requiring bootstrap injection
   - [x] EmbeddedLLM startup now calls `registerGgmlTypeTT()` once under `THEMIS_ENABLE_GGML_BRIDGE`, closing the uninitialized TT-type registration path for ggml-backed inference startup
-  - [x] fail-closed production guards added: `map()` invalidates when no allocator path exists, `prefetch()` throws when no prefetch backend is available, and `registerGgmlTypeTT()` throws when no registration backend exists
-  - [ ] startup wiring of concrete allocator/prefetch/type-registration providers in server bootstrap remains open
+  - [x] unconfigured backends fail closed: `map()` returns an invalid handle, and `prefetch()`/`registerGgmlTypeTT()` throw when neither injection nor their compiled backend is available
+  - [x] configure-time requests for unavailable ggml or liburing dependencies fail instead of retaining no-op allocator/prefetch gates; no production startup wiring is required for the linked default backends
 - [x] tighten deterministic behavior under heavy WAL replay and compaction pressure (Target: Q4 2026)
   - Addressed by ST-SOAK-02 (WALReplayStability) and ST-STRESS-02 (ConcurrentCompactionStress)
 - [x] expand stress coverage for blob/tiering and PITR edge scenarios (Target: Q4 2026)

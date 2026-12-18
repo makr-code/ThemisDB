@@ -10,6 +10,7 @@
 
 
 #include "server/monitoring_api_handler.h"
+#include "server/host_readiness.h"
 #include <stdexcept>
 #include "server/openapi_route_registry.h"
 #include "storage/rocksdb_wrapper.h"
@@ -241,6 +242,18 @@ http::response<http::string_body> MonitoringApiHandler::handleReadiness(
         auto readiness = concerns_->readinessCheck();
         checks["concerns"] = buildConcernsJson(readiness, ready);
     }
+
+    json host = {
+        {"ready", false},
+        {"status", "not_ready"},
+        {"components", json::object()},
+        {"detail", "Host readiness aggregate is unavailable"}
+    };
+    if (host_readiness_) {
+        host = host_readiness_->snapshot();
+    }
+    ready = ready && host.value("ready", false);
+    checks["host"] = std::move(host);
 
     json response = {
         {"status", ready ? "ready" : "not_ready"},

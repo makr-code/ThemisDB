@@ -27,9 +27,11 @@
 #include "network/wire_protocol_server.h"
 #include "storage/rocksdb_wrapper.h"
 #include <nlohmann/json.hpp>
-#include <string>
-#include <vector>
+#include <atomic>
 #include <cstdint>
+#include <string>
+#include <thread>
+#include <vector>
 
 using json = nlohmann::json;
 using namespace themis::network;
@@ -261,6 +263,67 @@ TEST(WireProtocolDataflow, WPD10_DispatchedOpcodeConstants) {
     EXPECT_EQ(0x14u, static_cast<uint8_t>(0x14)); // BATCH_PUT
     EXPECT_EQ(0x20u, static_cast<uint8_t>(0x20)); // QUERY_AQL
     EXPECT_EQ(0x41u, static_cast<uint8_t>(0x41)); // GRAPH_TRAVERSE
+}
+
+// WPD-11: each session must admit at most one worker job while a prior job can
+// still read its frame-owned dispatch payload.
+TEST(WireProtocolDataflow, WPD11_WorkerAdmissionIsSingleFlight) {
+    detail::SingleFlightAdmissionGate gate;
+
+    EXPECT_TRUE(gate.tryAcquire());
+    EXPECT_TRUE(gate.isActive());
+    EXPECT_FALSE(gate.tryAcquire());
+    EXPECT_TRUE(gate.isActive());
+
+    gate.release();
+    EXPECT_FALSE(gate.isActive());
+    EXPECT_TRUE(gate.tryAcquire());
+    gate.release();
+}
+
+TEST(WireProtocolDataflow, WPD12_WorkerAdmissionIsAtomicAcrossThreads) {
+    detail::SingleFlightAdmissionGate gate;
+    std::atomic<unsigned int> winners{0};
+    std::atomic<bool> start{false};
+    std::vector<std::thread> contenders;
+    contenders.reserve(16);
+
+    for (unsigned int i = 0; i < 16; ++i) {
+        contenders.emplace_back([&gate, &winners, &start]() {
+            while (!start.load(std::memory_order_acquire)) {
+                std::this_thread::yield();
+            }
+            if (gate.tryAcquire()) {
+                winners.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+
+    start.store(true, std::memory_order_release);
+    for (auto& contender : contenders) {
+        contender.join();
+    }
+
+    EXPECT_EQ(winners.load(std::memory_order_relaxed), 1u);
+    EXPECT_TRUE(gate.isActive());
+    gate.release();
+}
+
+TEST(WireProtocolDataflow, WPD13_UnavailablePeerAddressIsExplicit) {
+    net::io_context io;
+    tcp::socket unconnected(io);
+
+    const auto resolved = detail::tryResolveRemoteClientIp(unconnected);
+
+    EXPECT_FALSE(resolved.has_value());
+}
+
+TEST(WireProtocolDataflow, WPD14_AuthOpcodeCompatibilityIsRetained) {
+    // Native SDKs send credentials as AUTH_REQUEST (0x03); 0x04 is the
+    // documented AUTH_RESPONSE form. Both are intentionally accepted.
+    EXPECT_EQ(0x03u, static_cast<uint8_t>(0x03));
+    EXPECT_EQ(0x04u, static_cast<uint8_t>(0x04));
+    EXPECT_NE(0x03u, 0x04u);
 }
 
 // ============================================================================

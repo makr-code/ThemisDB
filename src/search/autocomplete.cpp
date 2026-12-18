@@ -132,7 +132,10 @@ std::vector<Suggestion> AutocompleteEngine::suggestByPrefix(const std::string& p
 
     for (const auto& pk : pks) {
         // Fetch the entity to get the actual field value
-        auto [es, entities] = index_->scanEntitiesEqual(table, "id", pk);
+        const auto encoded_pk =
+            BaseEntity::encodeScalarIndexValue(Value{pk}).value_or("");
+        auto [es, entities] =
+            index_->scanEntitiesEqual(table, "id", encoded_pk);
         if (!es.ok || entities.empty()) {
             // Fallback: use the pk itself as suggestion text (works for value indexes)
             Suggestion s;

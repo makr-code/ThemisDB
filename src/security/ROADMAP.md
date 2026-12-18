@@ -74,18 +74,26 @@ Security provides transport/auth/access-control, encryption/key-management, audi
       - Policy expiration enforcement validated via time-mocking tests
     - **CI Gate**: `.github/workflows/gate-pr-rag-security.yml` validates security guardrail compliance on security/RAG changes
 
-- [ ] **P0: Provide a read-only group-DEK lookup for decryption** (Target: v2.5.0).
+- [x] **P0: Provide a read-only group-DEK lookup for decryption** (Target: v2.5.0; completed 2026-12-15).
   `PKIKeyProvider::getGroupDEK()` currently loads or creates a group DEK; on a
   missing key, it generates a key and attempts to persist both key material and
-  metadata. Its statusless storage read also maps backend read failures to the
-  same empty result as absence, so a failed read can enter that create path.
-  Add a distinct existing-key lookup for read/decrypt consumers that never
-  creates or writes key state and distinguishes confirmed absence from storage,
-  format and cryptographic failures. Coordinate its contract with the
-  [server read-decryption task](../server/ROADMAP.md). Acceptance: focused
-  tests cover existing, absent, backend-read-error and malformed key records;
-  absent or failed lookups make no key/metadata writes, and valid existing keys
-  remain usable after reopen.
+  metadata. The resolved gap was that read/decrypt consumers used that mutating
+  path, allowing an absent or unreadable key state to reach provisioning logic.
+  `PKIKeyProvider::getExistingGroupDEK()` now provides the distinct read-only
+  contract for the server's read/decrypt consumers: confirmed absence is
+  `std::nullopt`, while storage, metadata/key-format and authenticated-decrypt
+  failures throw. It never creates or writes group key state. Focused tests
+  cover existing keys, confirmed absence, backend read failure, malformed key
+  records, write-free failure paths, and reopen readability.
+
+- [~] **P0: Require authorization before server group-DEK reads** (Target:
+  v2.5.0). Entity and query readers now verify exact principal-group,
+  persisted `<field>_group`, and schema `allowed_groups` agreement before the
+  first existing group-DEK lookup. Missing/wrong/schema-disallowed membership
+  is 403, absent persisted context/key is 404, and provider failure is 503.
+  Focused authorization cases are registered, but runtime test execution and
+  backend/corrupt-record/multi-field failure evidence remain required before
+  release sign-off.
 
 - [ ] **Define version-aware derived-key lifecycle, revocation, direct-helper, and HTTP key-management contracts** (Target: v2.5.0). `PKIKeyProvider` reports non-DEK derived keys as version 1/ACTIVE, ignores requested non-DEK versions, and implements non-DEK deletion as cache removal; the derived key can be recreated. The content caller also uses `FieldEncryption::encryptWithKey()`/`decryptWithKey()`, which bypass the in-class runtime-license gate and operation metrics. Define explicit version retention/readability and revocation semantics for derived keys, durable/process-local cache invalidation expectations, and the intended license/metrics behavior of direct helpers. The HTTP host exposes only `GET /keys` and `POST /keys/rotate`, both under `admin:all`, over a shared provider without tenant ownership/filtering. The version router/classifier have an unresolved source-level path mismatch, and handler status values, lifecycle audit coverage, and handler-level tests need an explicit contract. Define whether tenant/owner scoping is required for multi-tenant deployment and do not infer route availability from source inspection. Acceptance: focused provider tests exercise old/new DEK readability across rotation, revoked/deleted-key behavior (including re-derivation), cache invalidation, and direct-helper license/metrics contracts; handler/API tests cover list, rotate, missing/unavailable/provider errors, HTTP status mapping, versioned/unversioned dispatch, authorization and lifecycle audit behavior. Resolve the route mismatch, document the tenant/owner decision, and record test results from execution, not inferred registration. Coordinate content-specific persisted copies and fail-closed write requirements with the [content roadmap](../content/ROADMAP.md).
 

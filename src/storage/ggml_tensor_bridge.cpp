@@ -12,7 +12,6 @@
 
 #include "storage/ggml_tensor_bridge.h"
 #include "storage/tensor_train_decomposer.h"
-#include "core/production_mode.h"
 #include "utils/logger.h"
 
 #include <atomic>
@@ -40,50 +39,6 @@
 
 namespace themis {
 namespace storage {
-
-namespace {
-/**
- * @brief Checks whether the canonical production safeguards are enabled.
- * @return True when production mode is enabled.
- * @throws std::runtime_error if a configured production-mode value is unknown.
- */
-bool is_production_mode() {
-    return themis::core::ProductionMode::isEnabled();
-}
-
-/**
- * @brief Allow test only fallbacks.
- * @return True when the operation succeeds.
- * @details Calls: defined().
- */
-bool allow_test_only_fallbacks() {
-#if defined(THEMIS_UNIT_TEST)
-    return true;
-#else
-    return false;
-#endif
-}
-} // namespace
-
-// CRITICAL Line-0 uncategorized scanner alerts (×2, confidence band=very_high
-// score=0.85): the scanner emitted two phantom findings anchored to Line 0
-// with no source-code context.  These are scanner-noise artifacts arising from
-// the stub metadata section at the top of the file — false positives.
-
-// ============================================================================
-// STUB/SIMULATION NOTE (BRIDGE_REF #263a — GgmlAllocFn injection bridge):
-// Purpose: Injectable bridge for production ggml memory allocator integration.
-//          Allows a server-side allocator to track tensor allocation for profiling
-//          and OOM control without coupling this file to a specific allocator.
-// Activation: When setGgmlAllocFn() is called at startup with a real allocator fn.
-//             Default (fn == nullptr): falls back to ggml's internal allocator
-//             (ggml_malloc / ggml_new_tensor_1d) inside doMap().
-// Production Delta: Without injection, tensor allocations are untracked by
-//                   ThemisDB's memory accounting layer.
-// Removal Plan: Wire ThemisDB's tracked allocator in ThemisServer::initialize()
-//               once memory accounting for ggml tensors is required — Target Q4 2026.
-// GgmlAllocFn injection bridge (BRIDGE_REF #263a)
-// ============================================================================
 
 /**
  * @brief Ggml Alloc Fn Mutex.
@@ -120,20 +75,6 @@ void GgmlTensorBridge::clearGgmlAllocFn() {
     ggmlAllocFnStorage() = {};
 }
 
-// ============================================================================
-// STUB/SIMULATION NOTE (BRIDGE_REF #263b — PrefetchFn injection bridge):
-// Purpose: Injectable bridge for io_uring-based speculative prefetch of TT-core
-//          tensor data. Enables async readahead without coupling this file to
-//          a specific io_uring implementation.
-// Activation: When setPrefetchFn() is called and THEMIS_HAS_IO_URING is not defined.
-//             Default (fn == nullptr): no-op (OS demand-pager handles page faults).
-// Production Delta: Without injection, TT-core access latency is higher on cold
-//                   cache misses; no data loss or correctness issue.
-// Removal Plan: Enable -DTHEMIS_HAS_IO_URING=ON to activate the built-in io_uring
-//               path. The bridge path becomes unreachable once io_uring is compiled in.
-// PrefetchFn injection bridge (BRIDGE_REF #263b)
-// ============================================================================
-
 /**
  * @brief Prefetch Fn Mutex.
  * @return Return value.
@@ -168,21 +109,6 @@ void GgmlTensorBridge::clearPrefetchFn() {
     std::lock_guard<std::mutex> lk(prefetchFnMutex());
     prefetchFnStorage() = {};
 }
-
-// ============================================================================
-// STUB/SIMULATION NOTE (BRIDGE_REF #263c — TypeRegistrationFn injection bridge):
-// Purpose: Injectable bridge for registering custom ggml tensor types with an
-//          external type registry (e.g., plugin-defined quantization formats).
-// Activation: When setTypeRegistrationFn() is called at startup.
-//             Default (fn == nullptr): uses ggml's built-in type IDs only;
-//             custom types return a stable placeholder ID (see FakeTensor note).
-// Production Delta: Without injection, custom quantization types are unregistered
-//                   and will be treated as unknown by ggml, causing doMap() to
-//                   fall back to float32 decompression.
-// Removal Plan: Wire type registration in ThemisServer::initialize() when plugin
-//               quantization formats are finalized — Target Q4 2026.
-// TypeRegistrationFn injection bridge (BRIDGE_REF #263c)
-// ============================================================================
 
 /**
  * @brief Type Registration Fn Mutex.
@@ -220,23 +146,6 @@ void GgmlTensorBridge::clearTypeRegistrationFn() {
 }
 
 // ============================================================================
-// Internal: FakeTensor — minimal ggml_tensor-compatible proxy
-// ============================================================================
-// PERMANENT FALLBACK NOTE:
-// Purpose: Acts as a stand-in for ggml_tensor when THEMIS_HAS_GGML is not
-//          defined.  Stores decompressed float32 data for test/offline use.
-// Activation: THEMIS_HAS_GGML is NOT defined (default build).
-// Production path: THEMIS_HAS_GGML=ON — ggml_new_tensor_1d() is called
-//                  directly inside doMap() and FakeTensor is bypassed.
-
-struct FakeTensor {
-    std::vector<float> data;
-    std::size_t        n_elements = 0;
-
-    ggml_tensor* asGgmlPtr() noexcept { return nullptr; }
-};
-
-// ============================================================================
 // Internal: real ggml tensor allocation helper
 // ============================================================================
 static ggml_tensor* allocGgmlTensor1d(ggml_context* ctx, std::size_t n_elements) noexcept {
@@ -259,8 +168,7 @@ static ggml_tensor* allocGgmlTensor1d(ggml_context* ctx, std::size_t n_elements)
 struct MappedTTTensor::Impl {
     TTTrain             train;
     TensorFieldKey      key;
-    FakeTensor          fake_tensor;
-    ggml_tensor*        real_ggml_tensor = nullptr;  // non-null when GgmlAllocFn is wired
+    ggml_tensor*        real_ggml_tensor = nullptr;
     bool                valid = false;
 };
 
@@ -286,21 +194,7 @@ ggml_tensor* MappedTTTensor::ggmlTensor() const noexcept {
     if (!impl_ || !impl_->valid) {
       return nullptr;
     }
-    // Return real allocation when GgmlAllocFn was wired (GTB-01 / BRIDGE_REF #263a).
-    if (impl_->real_ggml_tensor) {
-      return impl_->real_ggml_tensor;
-    }
-#ifndef THEMIS_UNIT_TEST
-    // Production guard: inference must not proceed with a fake tensor pointer.
-    // Call GgmlTensorBridge::setGgmlAllocFn() before calling asGgmlTensor().
-    THEMIS_ERROR("GgmlTensorBridge::ggmlTensor: GgmlAllocFn not set — "
-                 "real_ggml_tensor is null. "
-                 "Call setGgmlAllocFn() before inference. Returning nullptr.");
-    return nullptr;
-#else
-    // Unit-test path: return the fake pointer so codec tests can introspect layout.
-    return impl_->fake_tensor.asGgmlPtr();
-#endif
+    return impl_->real_ggml_tensor;
 }
 
 const TTTrain* MappedTTTensor::train() const noexcept {
@@ -373,16 +267,9 @@ struct GgmlTensorBridge::Impl {
             return handle;
         }
 
-        // Store float data in FakeTensor for fallback path.
-        // When THEMIS_HAS_GGML is defined and a ggml_context is available,
-        // real ggml_new_tensor_1d() is called below and the float data is
-        // copied directly into the ggml-managed buffer.
-        handle.impl_->fake_tensor.data = *raw;
-        handle.impl_->fake_tensor.n_elements = raw->size();
-
-        // Try a real ggml allocation first when a live ggml context is available.
-        // If a tracked allocator was injected, prefer it; otherwise allocate
-        // directly inside the supplied ggml context.
+        // Prefer an injected allocator because it can enforce ThemisDB memory
+        // accounting and populate the opaque ggml allocation. Otherwise use
+        // the linked ggml allocator when available.
         GgmlAllocFn alloc_fn_copy;
         {
             std::lock_guard<std::mutex> lk(ggmlAllocFnMutex());
@@ -390,40 +277,35 @@ struct GgmlTensorBridge::Impl {
         }
         if (alloc_fn_copy) {
             handle.impl_->real_ggml_tensor =
-                alloc_fn_copy(ctx, handle.impl_->fake_tensor.n_elements);
+                alloc_fn_copy(ctx, raw->data(), raw->size());
         } else {
             handle.impl_->real_ggml_tensor =
-                allocGgmlTensor1d(ctx, handle.impl_->fake_tensor.n_elements);
+                allocGgmlTensor1d(ctx, raw->size());
         }
 
-        if (!handle.impl_->real_ggml_tensor &&
-            is_production_mode() &&
-            !allow_test_only_fallbacks()) {
+        if (!handle.impl_->real_ggml_tensor) {
             THEMIS_ERROR(
-                "GgmlTensorBridge::map: missing production ggml allocator path "
-                "(no injected GgmlAllocFn and no usable ggml context/allocation). "
+                "GgmlTensorBridge::map: no usable ggml allocator path "
+                "(no injected GgmlAllocFn and no successful built-in allocation). "
                 "Refusing to mark mapping valid.");
             handle.impl_->valid = false;
             return handle;
         }
 
 #ifdef THEMIS_HAS_GGML
-        if (handle.impl_->real_ggml_tensor && handle.impl_->real_ggml_tensor->data &&
-            !handle.impl_->fake_tensor.data.empty()) {
+        if (!alloc_fn_copy) {
             // Guard: ensure tensor type is F32 and has sufficient capacity before copying.
-            const size_t copy_bytes =
-                handle.impl_->fake_tensor.data.size() * sizeof(float);
-            const bool type_ok = handle.impl_->real_ggml_tensor->type == GGML_TYPE_F32;
+            const auto* tensor = handle.impl_->real_ggml_tensor;
+            const size_t copy_bytes = raw->size() * sizeof(float);
+            const bool type_ok = tensor->type == GGML_TYPE_F32;
             const size_t alloc_bytes =
                 static_cast<size_t>(handle.impl_->real_ggml_tensor->ne[0]) * sizeof(float);
-            if (type_ok && alloc_bytes >= copy_bytes) {
-                std::memcpy(handle.impl_->real_ggml_tensor->data,
-                            handle.impl_->fake_tensor.data.data(),
-                            copy_bytes);
+            if (type_ok && tensor->data && alloc_bytes >= copy_bytes) {
+                std::memcpy(tensor->data, raw->data(), copy_bytes);
             } else {
                 THEMIS_ERROR("GgmlTensorBridge: memcpy skipped — tensor type/size mismatch "
                              "(type={}, alloc_bytes={}, copy_bytes={})",
-                             static_cast<int>(handle.impl_->real_ggml_tensor->type),
+                             static_cast<int>(tensor->type),
                              alloc_bytes, copy_bytes);
                 handle.impl_->valid = false;
                 return handle;
@@ -493,9 +375,9 @@ MappedTTTensor GgmlTensorBridge::map(ggml_context* ctx,
                                       const TensorFieldKey&          key,
                                       uint64_t                       version) {
     if (!impl_->storage) {
-        MappedTTTensor empty;
-        empty.impl_ = std::make_unique<MappedTTTensor::Impl>();
-        return empty;
+        MappedTTTensor handle;
+        handle.impl_ = std::make_unique<MappedTTTensor::Impl>();
+        return handle;
     }
     return impl_->doMap(ctx, key, version);
 }
@@ -573,19 +455,11 @@ void GgmlTensorBridge::prefetch(const TensorFieldKey& key,
     ::close(fd);
     // ── End io_uring readahead ────────────────────────────────────────────────
 #else
-    // PERMANENT FALLBACK NOTE:
-    // Purpose: Speculative prefetch of TT-cores into OS page cache.
-    // Activation: THEMIS_HAS_IO_URING is NOT defined (default build) and no
-    //             PrefetchFn has been injected via setPrefetchFn().
-    // Behaviour: No-op — the OS demand-pager handles page faults normally.
-    //            Enable -DTHEMIS_HAS_IO_URING=ON and link liburing to activate
-    //            the async io_uring readahead path above.
-    if (is_production_mode() && !allow_test_only_fallbacks()) {
-        throw std::runtime_error(
-            "GgmlTensorBridge::prefetch: no production prefetch path available. "
-            "Build with THEMIS_HAS_IO_URING=ON or inject PrefetchFn at startup.");
-    }
-    (void)key; (void)version;
+    (void)key;
+    (void)version;
+    throw std::runtime_error(
+        "GgmlTensorBridge::prefetch: no prefetch backend is configured. "
+        "Build with THEMIS_HAS_IO_URING=ON or inject PrefetchFn at startup.");
 #endif
 }
 
@@ -594,8 +468,8 @@ void GgmlTensorBridge::prefetch(const TensorFieldKey& key,
  * @details Calls: lk(), store().
  */
 void GgmlTensorBridge::releaseAll() {
-    // In the stub implementation there is no mmap to unmap.
-    // Production: iterate all active Impl handles and call munmap().
+    // The mapped tensors are owned by the ggml context. Reset only bridge-side
+    // accounting; individual MappedTTTensor handles remain context-owned.
     std::lock_guard<std::mutex> lk(impl_->stats_mutex);
     impl_->stats.active_mappings = 0;
     impl_->active_mappings.store(0);
@@ -614,7 +488,7 @@ GgmlTensorBridge::BridgeStats GgmlTensorBridge::stats() const noexcept {
  * @brief Register Ggml Type TT.
  * @return Return value.
  * @throws std::runtime_error if an error occurs.
- * @details Calls: lk(), typeRegistrationFnMutex(), typeRegistrationFnStorage(), fn_copy(), ggml_type_register(), is_production_mode(), allow_test_only_fallbacks().
+ * @details Calls: lk(), typeRegistrationFnMutex(), typeRegistrationFnStorage(), fn_copy(), ggml_type_register().
  */
 int registerGgmlTypeTT() {
     // Delegate to injected registration backend when available.
@@ -648,18 +522,9 @@ int registerGgmlTypeTT() {
     return registered_id;
     // ── End real type registration ────────────────────────────────────────────
 #else
-    // PERMANENT FALLBACK NOTE:
-    // Purpose: Return a stable placeholder type ID when ggml is not linked.
-    // Activation: THEMIS_HAS_GGML is NOT defined (default build).
-    // Production path: Build with -DTHEMIS_HAS_GGML=ON; the real
-    //                  ggml_type_register() call above replaces this constant.
-    if (is_production_mode() && !allow_test_only_fallbacks()) {
-        throw std::runtime_error(
-            "registerGgmlTypeTT: ggml type registration unavailable in production. "
-            "Build with THEMIS_HAS_GGML=ON or inject TypeRegistrationFn at startup.");
-    }
-    constexpr int kTTTypeIdPlaceholder = 9999;
-    return kTTTypeIdPlaceholder;
+    throw std::runtime_error(
+        "registerGgmlTypeTT: no ggml type-registration backend is configured. "
+        "Build with THEMIS_HAS_GGML=ON or inject TypeRegistrationFn at startup.");
 #endif
 }
 

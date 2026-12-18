@@ -1,0 +1,142 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-12-13"
+Last Updated: "2026-12-13"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
+# ML Artifact E2E Production Readiness Plan
+
+## Scope
+
+This plan covers the production lifecycle from authorized training input through
+immutable model artifact publication, pinned serving, tombstone, purge, restart
+recovery and operator evidence.
+
+MCP integration remains outside the current Analytics lifecycle scope. Skills
+must remain caller-side guidance and must not grant authorization. AQL remains
+bounded and read-only.
+
+## Acceptance Criteria
+
+- A run is created only in an authenticated tenant and remains tenant-scoped.
+- `dataset_revision_verified=true` is emitted only after an authoritative
+  collection snapshot provider verifies the collection, revision and snapshot
+  binding. Until then, `dataset_revision_verified=false` is explicit metadata,
+  not lineage.
+- Training transitions are durable and compare-and-swap guarded:
+  `QUEUED -> RUNNING|CANCELLED`,
+  `RUNNING -> COMPLETED|FAILED|CANCELLED`.
+- Completed runs reference an exact immutable artifact version and verified
+  payload digest.
+- Artifact publish validates serializer/schema compatibility before the
+  artifact is considered ready or activated.
+- Alias promotion is an exact-version CAS and never silently activates stale,
+  corrupt or incompatible bytes.
+- Tombstone blocks new reads, promotions and leases while established in-flight
+  inference drains.
+- Purge requires server-configured retention, a dedicated authorization scope,
+  audit context and a cross-process reference/lease drain guarantee.
+- Repeated requests and crash/restart windows produce no duplicate, partial or
+  phantom-ready lifecycle state.
+- Registered CTest suites pass in an isolated F:-drive build and are not inferred
+  from source registration or direct binary execution alone.
+
+## Implementation Phases
+
+### Phase 0: Reproducible E2E Build
+
+- [ ] Keep all build, dependency and test artifacts under
+  `F:/CopilotSessionBuilds/ThemisDB`.
+- [ ] Use `vscode-windows-debug-e2e` for configure/build/test; do not share the
+  active build tree with another task.
+- [ ] Reconfigure with WebSockets and LLM inference disabled as required by the
+  preset; record the effective cache options.
+- [ ] Build `module_server_test_api_integration_focused`.
+- [ ] Run `test_api_integration_server_FocusedTests` through CMake Tools CTest.
+
+### Phase 1: Lifecycle API Contract and Authorization
+
+- [ ] Add a dedicated retention/purge scope instead of reusing normal artifact
+  mutation authorization.
+- [ ] Remove caller-controlled retention shortening from the HTTP contract or
+  enforce the policy against a server-side maximum/minimum.
+- [ ] Define distinct states and outcomes for stored, schema-verified,
+  ready-to-serve and serving-active artifacts.
+- [ ] Add correlation IDs and lifecycle audit events for create, transition,
+  promote, tombstone and purge.
+- [ ] Bound payload, page size, request duration, tenant cardinality and purge
+  work.
+
+### Phase 2: Authoritative Dataset Snapshot and Training Executor
+
+- [ ] Provide or connect a collection snapshot/revision provider with tenant,
+  collection, revision, authorization and restart durability.
+- [ ] Replace opaque HTTP lineage references only after the provider contract is
+  implemented.
+- [ ] Connect a trusted internal executor to the existing training and run-state
+  APIs.
+- [ ] Persist executor errors, timestamps and exact output artifact identity.
+- [ ] Reconcile `QUEUED`/`RUNNING` run state after process restart.
+
+### Phase 3: Artifact Validation and Serving Activation
+
+- [ ] Validate supported serializer/schema versions before `READY`.
+- [ ] Load and deserialize into `ModelServingEngine` only after digest, feature
+  schema and task compatibility validation.
+- [ ] Promote aliases only to exact verified versions.
+- [ ] Recheck alias and artifact state after restart.
+- [ ] Make in-flight inference and cache retirement part of tombstone/purge
+  coordination.
+
+### Phase 4: Purge and Cross-Process Recovery
+
+- [ ] Define one authoritative lease/reference owner for the deployment topology.
+- [ ] Fence stale/expired leases and reject renewal after tombstone.
+- [ ] Implement crash/recovery tests across payload, metadata, alias, tombstone,
+  lease and purge boundaries.
+- [ ] Either keep the first production implementation on the bounded RocksDB
+  BaseEntity slice or compose it with `BlobStorageManager` plus staged reconciliation.
+- [ ] Reconcile missing payloads, corrupt payloads, orphan blobs and partial
+  purge work without reporting incomplete artifacts as ready.
+
+### Phase 5: Evidence and Documentation
+
+- [ ] Run unit, live HTTP, restart, recovery and failure-injection suites.
+- [ ] Add benchmark evidence for payload/list/load/purge/recovery costs.
+- [ ] Record p95/p99, memory and throughput thresholds before release SLO claims.
+- [ ] Synchronize analytics roadmap, API, architecture and future-enhancement
+  documents with source behavior.
+- [ ] Promote status only after registered CTest and recovery evidence is present.
+
+## Current Blockers
+
+1. No authoritative collection snapshot/revision provider is implemented.
+2. HTTP run creation accepts opaque revisions and must not claim verified lineage.
+3. Local RocksDB serving leases do not prove cross-process or cross-node draining.
+4. Blob and staged recovery are not implemented.
+5. The existing CTest slice is registered but its latest E2E execution result is
+   not confirmed.
+6. The module documentation has stale or contradictory claims about run creation
+   and purge status.
+
+## Test Matrix
+
+- Store: payload identity, corruption, restart, tenant isolation, idempotency,
+  transition CAS, alias CAS, lease and retention.
+- HTTP: authentication, scopes, tenant isolation, invalid input, conflicts,
+  list cursors, aliases, tombstone, purge and post-purge `NotFound`.
+- Training: snapshot binding, run restart reconciliation, transition failures,
+  exact artifact output, cancellation and failed training.
+- Serving: supported schema, digest mismatch, incompatible snapshot, restart
+  load, pinned AQL inference and retired active inference.
+- Recovery: crash at every publish/delete/purge boundary and orphan/missing/
+  corrupt payload handling.
+

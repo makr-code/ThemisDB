@@ -701,7 +701,10 @@ public:
                 }
                 return results;
             }
-            // Fall through to CPU if GPU search fails
+            if (!config.allowCPUFallback) {
+                THEMIS_WARN("GPUVectorIndex: Vulkan search failed and CPU fallback disabled");
+                return {};
+            }
             THEMIS_WARN("GPUVectorIndex: Vulkan search failed, falling back to CPU");
         }
         #endif
@@ -712,6 +715,10 @@ public:
             if (!result.empty()) {
                 return result;
             }
+            if (!config.allowCPUFallback) {
+                THEMIS_WARN("GPUVectorIndex: CUDA search failed and CPU fallback disabled");
+                return {};
+            }
             THEMIS_WARN("GPUVectorIndex: CUDA search failed, falling back to CPU");
         }
         #endif
@@ -721,6 +728,10 @@ public:
             auto result = searchHIP(query, k);
             if (!result.empty()) {
                 return result;
+            }
+            if (!config.allowCPUFallback) {
+                THEMIS_WARN("GPUVectorIndex: HIP search failed and CPU fallback disabled");
+                return {};
             }
             THEMIS_WARN("GPUVectorIndex: HIP search failed, falling back to CPU");
         }
@@ -1432,6 +1443,10 @@ std::vector<std::vector<GPUVectorIndex::SearchResult>> GPUVectorIndex::searchBat
             
             return results;
         }
+        if (!pImpl->config.allowCPUFallback) {
+            THEMIS_WARN("GPUVectorIndex: Vulkan batch search failed and CPU fallback disabled");
+            return {};
+        }
         THEMIS_WARN("GPUVectorIndex: Vulkan batch search failed, falling back to CPU");
     }
     #endif
@@ -1444,6 +1459,10 @@ std::vector<std::vector<GPUVectorIndex::SearchResult>> GPUVectorIndex::searchBat
                 auto results = pImpl->searchBatchHIP(queries, k);
                 if (!results.empty()) {
                     return results;
+                }
+                if (!pImpl->config.allowCPUFallback) {
+                    THEMIS_WARN("GPUVectorIndex: HIP batch search failed and CPU fallback disabled");
+                    return {};
                 }
                 THEMIS_WARN("GPUVectorIndex: HIP batch search failed, falling back to CPU");
             }
@@ -1465,6 +1484,10 @@ std::vector<std::vector<GPUVectorIndex::SearchResult>> GPUVectorIndex::searchBat
                 auto results = pImpl->searchBatchGPU(queries, k);
                 if (!results.empty()) {
                     return results;
+                }
+                if (!pImpl->config.allowCPUFallback) {
+                    THEMIS_WARN("GPUVectorIndex: CUDA batch search failed and CPU fallback disabled");
+                    return {};
                 }
                 THEMIS_WARN("GPUVectorIndex: CUDA batch search failed, falling back to CPU");
             }

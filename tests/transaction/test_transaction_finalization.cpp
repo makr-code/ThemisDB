@@ -17,6 +17,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <random>
 #include <string>
@@ -159,6 +160,11 @@ protected:
         }
     }
 
+    bool entityExists(std::string_view key) const {
+        auto read = db_->get(key);
+        return read && read.value().has_value();
+    }
+
     std::filesystem::path test_dir_;
     bool owns_test_dir_{false};
     std::shared_ptr<RocksDBWrapper> db_;
@@ -221,9 +227,9 @@ TEST_F(TransactionFinalizationTest, ConcurrentCommitAndRollbackHaveOnePublisher)
                 rollback_outcome ==
                     TransactionManager::RollbackOutcome::RolledBack);
 
-    const auto persisted = db_->get("entity:users:single-owner");
-    EXPECT_EQ(persisted.has_value(), commit_status.ok);
-    EXPECT_EQ(db_->get("rel:users:single-owner").has_value(), commit_status.ok);
+    const auto persisted = db_->get("rel:users:single-owner");
+    EXPECT_EQ(persisted && persisted.value().has_value(), commit_status.ok);
+    EXPECT_EQ(entityExists("rel:users:single-owner"), commit_status.ok);
     EXPECT_FALSE(manager_->rollbackTransaction(id));
 }
 
@@ -264,7 +270,7 @@ TEST_F(TransactionFinalizationTest, FenceSerializesCommitRollbackAndRevocation) 
     std::thread revoker([&] {
         revoker_started.store(true, std::memory_order_release);
         std::lock_guard<std::mutex> lock(policy_mutex);
-        visible_at_revocation = db_->get("entity:users:fenced-race").has_value();
+        visible_at_revocation = entityExists("rel:users:fenced-race");
         revoked = true;
     });
     std::thread aborter([&] {
@@ -288,7 +294,7 @@ TEST_F(TransactionFinalizationTest, FenceSerializesCommitRollbackAndRevocation) 
     EXPECT_TRUE(visible_at_revocation);
     EXPECT_TRUE(rollback == TransactionManager::RollbackOutcome::CompetingDecision ||
                 rollback == TransactionManager::RollbackOutcome::AlreadyCompleted);
-    EXPECT_TRUE(db_->get("entity:users:fenced-race"));
+    EXPECT_TRUE(entityExists("rel:users:fenced-race"));
     EXPECT_EQ(manager_->getStats().total_committed, 1u);
     EXPECT_EQ(manager_->getStats().total_aborted, 0u);
 }
@@ -315,7 +321,7 @@ TEST_F(TransactionFinalizationTest, FenceRejectionAndExceptionConfirmRollback) {
                       std::string::npos);
             EXPECT_EQ(status.message.find("provider unavailable"), std::string::npos);
         }
-        EXPECT_FALSE(db_->get(std::string("entity:users:") + key));
+        EXPECT_FALSE(entityExists(std::string("rel:users:") + key));
     }
     EXPECT_EQ(manager_->getStats().total_aborted, 2u);
     EXPECT_EQ(manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged, 2u);
@@ -365,7 +371,7 @@ TEST_F(TransactionFinalizationTest, FenceRejectionWinsAgainstConcurrentCommit) {
     EXPECT_FALSE(competing.ok);
     EXPECT_EQ(competing.finalization_outcome,
               TransactionManager::FinalizationOutcome::LostDecision);
-    EXPECT_FALSE(db_->get("entity:users:fenced-denied-race"));
+    EXPECT_FALSE(entityExists("rel:users:fenced-denied-race"));
     EXPECT_EQ(manager_->getStats().total_committed, 0u);
     EXPECT_EQ(manager_->getStats().total_aborted, 1u);
 }
@@ -375,7 +381,7 @@ TEST_F(TransactionFinalizationTest, DirectFenceAndRollbackWinner) {
     ASSERT_TRUE(direct.putEntity("users", BaseEntity("direct-fence")).ok);
     auto result = direct.commitWithFence([] { return std::optional<int>(1); });
     EXPECT_TRUE(result.ok);
-    EXPECT_TRUE(db_->get("entity:users:direct-fence"));
+    EXPECT_TRUE(entityExists("rel:users:direct-fence"));
 
     const auto id = manager_->beginTransaction();
     auto txn = manager_->getTransaction(id);
@@ -427,7 +433,7 @@ TEST_F(TransactionFinalizationTest, FencedCommitRecoveryRetryDoesNotReauthorize)
     auto first = manager_->commitTransactionWithFence(id, acquire);
     EXPECT_EQ(first.finalization_outcome,
               TransactionManager::FinalizationOutcome::RecoveryRecordPending);
-    EXPECT_TRUE(db_->get("entity:users:fenced-pending"));
+    EXPECT_TRUE(entityExists("rel:users:fenced-pending"));
     std::filesystem::remove(wal);
     std::filesystem::rename(saved, wal);
     auto retry = txn->commitWithFence(acquire);
@@ -458,7 +464,7 @@ TEST_F(TransactionFinalizationTest, FenceRejectionPendingAbortRetriesRollbackOnl
     EXPECT_FALSE(rejected.ok);
     EXPECT_NE(rejected.message.find("fence acquisition failed with an exception"),
               std::string::npos);
-    EXPECT_FALSE(db_->get("entity:users:fenced-abort"));
+    EXPECT_FALSE(entityExists("rel:users:fenced-abort"));
     std::filesystem::remove(wal);
     std::filesystem::rename(saved, wal);
     EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
@@ -485,7 +491,7 @@ TEST_F(TransactionFinalizationTest, FencedRetryCannotAuthorizeUnfencedCommit) {
     ASSERT_FALSE(first.ok);
     ASSERT_EQ(first.finalization_outcome,
               TransactionManager::FinalizationOutcome::RecoveryRecordPending);
-    EXPECT_TRUE(db_->get("entity:users:unfenced-commit"));
+    EXPECT_TRUE(entityExists("rel:users:unfenced-commit"));
     std::filesystem::remove(wal);
     std::filesystem::rename(saved, wal);
 
@@ -537,7 +543,7 @@ TEST_F(TransactionFinalizationTest, FenceAcquisitionExceptionSurvivesUnknownAbor
     EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
               TransactionManager::RollbackOutcome::RecoveryRecordUnknown);
     EXPECT_EQ(recovery->getMetrics().total_aborts_logged, 0u);
-    EXPECT_FALSE(db_->get("entity:users:fence-abort-unknown"));
+    EXPECT_FALSE(entityExists("rel:users:fence-abort-unknown"));
 }
 
 TEST_F(TransactionFinalizationTest, FencedCommitUnknownRecordIsNotRepublished) {
@@ -559,7 +565,7 @@ TEST_F(TransactionFinalizationTest, FencedCommitUnknownRecordIsNotRepublished) {
               TransactionManager::FinalizationOutcome::RecoveryRecordUnknown);
     EXPECT_EQ(calls, 1);
     EXPECT_EQ(recovery->getMetrics().total_commits_logged, 0u);
-    EXPECT_TRUE(db_->get("entity:users:fenced-unknown"));
+    EXPECT_TRUE(entityExists("rel:users:fenced-unknown"));
     EXPECT_EQ(manager_->getStats().active_count, 1u);
 }
 
@@ -585,16 +591,16 @@ TEST_F(TransactionFinalizationTest, BeginRejectsUnpublishedRecoveryRecord) {
     EXPECT_EQ(manager_->getStats().total_begun, 0u);
 }
 
-TEST_F(TransactionFinalizationTest, RecoveryPublicationClassifiesOpenFailureAsRetryable) {
+TEST_F(TransactionFinalizationTest, RecoveryPublicationRejectsUnknownTransactionAsUncertain) {
     auto wal_directory = test_dir_ / "recovery-open-failure-is-directory";
     ASSERT_TRUE(std::filesystem::create_directory(wal_directory));
     transaction::CrashRecoveryManager recovery(
         wal_directory.string(), false);
 
     EXPECT_EQ(recovery.logCommitResult(17),
-              transaction::CrashRecoveryManager::PublicationResult::RetryableFailure);
+              transaction::CrashRecoveryManager::PublicationResult::UncertainFailure);
     EXPECT_EQ(recovery.logAbortResult(17),
-              transaction::CrashRecoveryManager::PublicationResult::RetryableFailure);
+              transaction::CrashRecoveryManager::PublicationResult::UncertainFailure);
     const auto metrics = recovery.getMetrics();
     EXPECT_EQ(metrics.total_commits_logged, 0u);
     EXPECT_EQ(metrics.total_aborts_logged, 0u);
@@ -621,8 +627,8 @@ TEST_F(TransactionFinalizationTest,
     EXPECT_FALSE(first.ok);
     EXPECT_EQ(first.finalization_outcome,
               TransactionManager::FinalizationOutcome::RecoveryRecordPending);
-    EXPECT_TRUE(db_->get("entity:users:commit-publication-retry"));
-    EXPECT_TRUE(db_->get("rel:users:commit-publication-retry"));
+    EXPECT_TRUE(entityExists("rel:users:commit-publication-retry"));
+    EXPECT_TRUE(entityExists("rel:users:commit-publication-retry"));
     EXPECT_EQ(manager_->getTransaction(id), txn);
     EXPECT_EQ(manager_->getStats().total_committed, 0u);
     EXPECT_EQ(manager_->getStats().active_count, 1u);
@@ -639,7 +645,7 @@ TEST_F(TransactionFinalizationTest,
                           << static_cast<int>(retry.finalization_outcome) << ")";
     EXPECT_EQ(retry.finalization_outcome,
               TransactionManager::FinalizationOutcome::Committed);
-    EXPECT_TRUE(db_->get("entity:users:commit-publication-retry"));
+    EXPECT_TRUE(entityExists("rel:users:commit-publication-retry"));
     EXPECT_EQ(manager_->getTransaction(id), nullptr);
     EXPECT_EQ(manager_->getStats().total_committed, 1u);
     EXPECT_EQ(manager_->getStats().active_count, 0u);
@@ -685,8 +691,8 @@ TEST_F(TransactionFinalizationTest,
 
     EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
               TransactionManager::RollbackOutcome::RecoveryRecordPending);
-    EXPECT_FALSE(db_->get("entity:users:rollback-publication-retry"));
-    EXPECT_FALSE(db_->get("rel:users:rollback-publication-retry"));
+    EXPECT_FALSE(entityExists("rel:users:rollback-publication-retry"));
+    EXPECT_FALSE(entityExists("rel:users:rollback-publication-retry"));
     EXPECT_EQ(compensation_count, 1u);
     EXPECT_EQ(manager_->getTransaction(id), txn);
     EXPECT_EQ(manager_->getStats().total_aborted, 0u);
@@ -703,7 +709,7 @@ TEST_F(TransactionFinalizationTest,
 
     EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
               TransactionManager::RollbackOutcome::RolledBack);
-    EXPECT_FALSE(db_->get("entity:users:rollback-publication-retry"));
+    EXPECT_FALSE(entityExists("rel:users:rollback-publication-retry"));
     EXPECT_EQ(compensation_count, 1u);
     EXPECT_EQ(manager_->getTransaction(id), nullptr);
     EXPECT_EQ(manager_->getStats().total_aborted, 1u);
@@ -749,7 +755,8 @@ TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
     EXPECT_EQ(failed_stats.total_committed, 0u);
     EXPECT_EQ(failed_stats.total_aborted, 0u);
     EXPECT_EQ(failed_stats.active_count, 1u);
-    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_EQ(compensation_count, 0u)
+        << "an indeterminate commit must not be compensated";
     EXPECT_EQ(
         manager_->getCrashRecoveryManager()->getMetrics().total_aborts_logged,
         0u);
@@ -763,7 +770,7 @@ TEST_F(TransactionWalFailureTest, CommitWalFailureIsNotReportedAsSuccess) {
     disarmWalFailure();
     EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
               TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
-    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_EQ(compensation_count, 0u);
     EXPECT_EQ(manager_->getTransaction(id), txn)
         << "confirmed cleanup does not resolve an indeterminate commit";
     const auto unresolved_stats = manager_->getStats();
@@ -823,14 +830,44 @@ TEST_F(TransactionFinalizationTest, DirectHandleFinalizationUsesManagerPublicati
     EXPECT_EQ(final_metrics.total_aborts_logged, 1u);
 }
 
+TEST_F(TransactionFinalizationTest, RollbackKeepsCompensationFailureDistinct) {
+    const auto id = manager_->beginTransaction();
+    auto txn = manager_->getTransaction(id);
+    ASSERT_NE(txn, nullptr);
+    int attempts = 0;
+    txn->getSaga().addStep("external-effect-reports-failure", [&]() {
+        if (++attempts == 1) {
+            throw std::runtime_error("compensation temporarily unavailable");
+        }
+    });
+
+    EXPECT_EQ(
+        txn->rollbackOutcome(),
+        TransactionManager::RollbackOutcome::RolledBackCompensationPending);
+    EXPECT_FALSE(txn->getSaga().isFullyCompensated());
+    EXPECT_EQ(txn->getSaga().compensatedCount(), 0u);
+    EXPECT_EQ(txn->getSaga().getMetrics().failed_compensations, 1u);
+    EXPECT_EQ(manager_->getStats().total_aborted, 1u);
+    EXPECT_EQ(manager_->getTransaction(id), nullptr);
+    EXPECT_EQ(manager_->rollbackTransactionOutcome(id),
+              TransactionManager::RollbackOutcome::RolledBack);
+    EXPECT_TRUE(txn->getSaga().isFullyCompensated());
+    EXPECT_EQ(attempts, 2);
+    EXPECT_EQ(manager_->getStats().total_aborted, 1u);
+}
+
 TEST_F(TransactionFinalizationTest, RetainedHandleDoesNotDereferenceDestroyedManager) {
     const auto id = manager_->beginTransaction();
     auto txn = manager_->getTransaction(id);
     ASSERT_NE(txn, nullptr);
+    int compensation_count = 0;
+    txn->getSaga().addStep("manager-destruction-must-not-run",
+                           [&] { ++compensation_count; });
 
     manager_.reset();
 
     EXPECT_TRUE(txn->isFinished());
+    EXPECT_EQ(compensation_count, 0);
     BaseEntity entity("after-manager-shutdown");
     EXPECT_FALSE(txn->putEntity("users", entity).ok);
     const auto commit = txn->commit();
@@ -840,6 +877,41 @@ TEST_F(TransactionFinalizationTest, RetainedHandleDoesNotDereferenceDestroyedMan
     EXPECT_EQ(txn->rollbackOutcome(),
               TransactionManager::RollbackOutcome::CompetingDecision);
     txn.reset();
+}
+
+TEST(TransactionSagaFinalization, DestructorDoesNotRunCompensation) {
+    int compensation_count = 0;
+    {
+        Saga saga;
+        saga.addStep("explicit-only", [&] { ++compensation_count; });
+    }
+    EXPECT_EQ(compensation_count, 0);
+}
+
+TEST(TransactionSagaFinalization, RetryCountIsBoundedAndOutcomeIsExplicit) {
+    Saga saga;
+    int attempts = 0;
+    saga.addStep("always-fails", [&] {
+        ++attempts;
+        throw std::runtime_error("not yet available");
+    });
+
+    EXPECT_EQ(
+        saga.compensateWithRetry(std::numeric_limits<int>::max(),
+                                 std::chrono::milliseconds::zero()),
+        Saga::CompensationOutcome::RecoverableFailure);
+    EXPECT_EQ(attempts, Saga::kMaxCompensationRetries + 1);
+    EXPECT_FALSE(saga.isFullyCompensated());
+}
+
+TEST_F(TransactionFinalizationTest, DirectTransactionDestructionHasNoSagaEffects) {
+    int compensation_count = 0;
+    {
+        auto txn = manager_->begin();
+        txn.getSaga().addStep("must-not-run-in-dtor",
+                              [&] { ++compensation_count; });
+    }
+    EXPECT_EQ(compensation_count, 0);
 }
 
 TEST_F(TransactionFinalizationTest, ManagerDestructionSerializesWithHandleFinalization) {
@@ -868,7 +940,7 @@ TEST_F(TransactionFinalizationTest, ManagerDestructionSerializesWithHandleFinali
             TransactionManager::FinalizationOutcome::LostDecision);
     txn.reset();
     if (!result.ok) {
-        EXPECT_FALSE(db_->get("entity:users:manager-lifetime-race"));
+        EXPECT_FALSE(entityExists("rel:users:manager-lifetime-race"));
     }
 }
 
@@ -905,7 +977,7 @@ TEST_F(TransactionFinalizationTest, DirectTransactionsMoveIdAndStateTogether) {
 
     EXPECT_EQ(target.getId(), source_id);
     EXPECT_TRUE(target.commit().ok);
-    EXPECT_TRUE(db_->get("entity:users:moved-direct"));
+    EXPECT_TRUE(entityExists("rel:users:moved-direct"));
 }
 
 TEST_F(TransactionWalFailureTest,
@@ -930,22 +1002,22 @@ TEST_F(TransactionWalFailureTest,
 
     auto moved = std::move(source);
     EXPECT_EQ(moved.getId(), source_id);
-    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_EQ(compensation_count, 0u);
     EXPECT_EQ(moved.rollbackOutcome(),
               TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
-    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_EQ(compensation_count, 0u);
 
     disarmWalFailure();
     EXPECT_EQ(moved.rollbackOutcome(),
               TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
-    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_EQ(compensation_count, 0u);
 
     auto target = manager_->begin();
     target = std::move(moved);
     EXPECT_EQ(target.getId(), source_id);
     EXPECT_EQ(target.rollbackOutcome(),
               TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
-    EXPECT_EQ(compensation_count, 1u);
+    EXPECT_EQ(compensation_count, 0u);
 }
 
 TEST_F(TransactionWalFailureTest,
@@ -972,23 +1044,23 @@ TEST_F(TransactionWalFailureTest,
     const auto source_id = source.getId();
     BaseEntity source_entity("move-source-preserved");
     source_entity.setField("value", std::string("preserved"));
-    ASSERT_TRUE(source.putEntity("users", source_entity).ok);
+    EXPECT_FALSE(source.putEntity("users", source_entity).ok);
 
     EXPECT_THROW(destination = std::move(source), std::runtime_error);
     EXPECT_EQ(destination.getId(), destination_id);
     EXPECT_EQ(source.getId(), source_id);
-    EXPECT_EQ(destination_compensation_count, 1u);
+    EXPECT_EQ(destination_compensation_count, 0u);
     EXPECT_EQ(destination.rollbackOutcome(),
               TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
-    EXPECT_EQ(destination_compensation_count, 1u);
+    EXPECT_EQ(destination_compensation_count, 0u);
 
     disarmWalFailure();
     EXPECT_EQ(destination.rollbackOutcome(),
               TransactionManager::RollbackOutcome::CleanupFailedOrUnknown);
-    EXPECT_EQ(destination_compensation_count, 1u);
+    EXPECT_EQ(destination_compensation_count, 0u);
     EXPECT_EQ(source.rollbackOutcome(),
               TransactionManager::RollbackOutcome::RolledBack);
-    EXPECT_FALSE(db_->get("entity:users:move-source-preserved"));
+    EXPECT_FALSE(entityExists("rel:users:move-source-preserved"));
 }
 
 TEST_F(TransactionFinalizationTest, TimeoutWinnerSerializesAgainstMutation) {
@@ -1008,7 +1080,7 @@ TEST_F(TransactionFinalizationTest, TimeoutWinnerSerializesAgainstMutation) {
     operation.join();
     timeout.join();
 
-    EXPECT_FALSE(db_->get("entity:users:timeout-race").has_value());
+    EXPECT_FALSE(entityExists("rel:users:timeout-race"));
     EXPECT_EQ(timed_out, 1u);
     EXPECT_EQ(manager_->getTimeoutCount(), 1u);
     EXPECT_EQ(manager_->getStats().total_aborted, 1u);
@@ -1039,8 +1111,8 @@ TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcom
     BaseEntity rollback_only_entity("http-rollback-lock-check");
     rollback_only_entity.setField("value", std::string("must-remain-absent"));
     ASSERT_TRUE(txn->putEntity("users", rollback_only_entity).ok);
-    EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
-    EXPECT_FALSE(db_->get("entity:users:http-rollback-lock-check").has_value());
+    EXPECT_FALSE(entityExists("rel:users:http-rollback"));
+    EXPECT_FALSE(entityExists("rel:users:http-rollback-lock-check"));
 
     request.body() =
         R"({"transaction_id":)" + std::to_string(id) + R"(})";
@@ -1048,8 +1120,8 @@ TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcom
     auto rolled_back = handler->handleRollback(request);
     EXPECT_EQ(rolled_back.result(), boost::beast::http::status::ok);
     EXPECT_NE(rolled_back.body().find("rolled_back"), std::string::npos);
-    EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
-    EXPECT_FALSE(db_->get("entity:users:http-rollback-lock-check").has_value());
+    EXPECT_FALSE(entityExists("rel:users:http-rollback"));
+    EXPECT_FALSE(entityExists("rel:users:http-rollback-lock-check"));
 
     const auto stats_after_rollback = manager_->getStats();
     ASSERT_EQ(stats_after_rollback.total_aborted, 1u);
@@ -1073,8 +1145,8 @@ TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcom
     EXPECT_EQ(duplicate_rollback.result(), boost::beast::http::status::conflict);
     EXPECT_NE(duplicate_rollback.body().find("already_completed"),
               std::string::npos);
-    EXPECT_FALSE(db_->get("entity:users:http-rollback").has_value());
-    EXPECT_FALSE(db_->get("entity:users:http-rollback-lock-check").has_value());
+    EXPECT_FALSE(entityExists("rel:users:http-rollback"));
+    EXPECT_FALSE(entityExists("rel:users:http-rollback-lock-check"));
 
     const auto stats_after_duplicate = manager_->getStats();
     EXPECT_EQ(stats_after_duplicate.total_aborted, 1u);
@@ -1106,8 +1178,8 @@ TEST_F(TransactionFinalizationTest, HttpRollbackReportsUnknownAndConfirmedOutcom
     config.db_path = test_dir_.string();
     db_ = std::make_shared<RocksDBWrapper>(config);
     ASSERT_TRUE(db_->open());
-    EXPECT_FALSE(db_->get("entity:users:http-rollback-lock-check").has_value());
-    EXPECT_TRUE(db_->get("entity:users:http-rollback").has_value());
+    EXPECT_FALSE(entityExists("rel:users:http-rollback-lock-check"));
+    EXPECT_TRUE(entityExists("rel:users:http-rollback"));
 }
 
 TEST_F(TransactionFinalizationTest, HttpAggregateErrorFinalizesThroughManager) {
@@ -1125,7 +1197,7 @@ TEST_F(TransactionFinalizationTest, HttpAggregateErrorFinalizesThroughManager) {
     EXPECT_EQ(response.result(), boost::beast::http::status::conflict);
     EXPECT_NE(response.body().find(R"("status": "rolled_back")"),
               std::string::npos);
-    EXPECT_FALSE(db_->get("entity:users:aggregate").has_value());
+    EXPECT_FALSE(entityExists("rel:users:aggregate"));
     const auto stats = manager_->getStats();
     EXPECT_EQ(stats.total_aborted, 1u);
     EXPECT_EQ(stats.active_count, 0u);

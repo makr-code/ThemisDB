@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-10-31
-Last Updated: 2026-11-19
+Last Updated: 2026-12-15
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -108,6 +108,10 @@ uses shard participants and records transaction state through its WAL path.
 - routing/placement behavior depends on the selected topology and router configuration.
 - transaction, repair, rebalance, and migration classes expose component-specific results and
   states; this summary does not assert one universal commit, rollback, or failover policy.
+- stronger write concerns require an enabled `ReplicationCoordinator` and configured WAL
+  shipping. Unknown write-concern text is rejected; replica acknowledgements are membership-
+  checked and deduplicated. A local coordinator pass does not prove replica disk durability
+  across real multi-process transport and restart.
 - the public contract describes intended outcomes; verify the implementation and relevant test for
   each changed path.
 - Raft can use an optional per-node durable journal configured through

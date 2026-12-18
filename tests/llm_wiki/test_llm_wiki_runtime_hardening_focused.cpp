@@ -88,6 +88,40 @@ TEST_F(LlmWikiRuntimeHardeningTest, IngestUsesRealContentAndHonorsRetrievalOptio
     EXPECT_GE(query.candidates.front().score, options.min_score);
 }
 
+TEST_F(LlmWikiRuntimeHardeningTest, AggregateCorpusTextLimitRejectsOverflowBeforePublication) {
+    const auto accepted_source = write("accepted.md", "accepted");
+    const auto rejected_source = write("rejected.md", "overflow");
+    LLMWikiPluginImpl plugin;
+
+    EXPECT_EQ(plugin.initialize(nlohmann::json{
+        {"max_corpus_bytes", 0},
+    }.dump()).code, Status::Code::InvalidArgument);
+    ASSERT_TRUE(plugin.initialize(nlohmann::json{
+        {"workspace_root", (root_ / "workspace").string()},
+        {"max_corpus_bytes", 8},
+    }.dump()).ok());
+
+    const auto accepted = plugin.ingest(accepted_source.string());
+    ASSERT_TRUE(accepted.status.ok()) << accepted.status.message;
+    EXPECT_EQ(accepted.files_processed, 1);
+    EXPECT_EQ(accepted.chunks_written, 1);
+
+    const auto rejected = plugin.ingest(rejected_source.string());
+    EXPECT_FALSE(rejected.status.ok());
+    EXPECT_EQ(rejected.errors, 1);
+    EXPECT_EQ(rejected.files_processed, 0);
+    EXPECT_EQ(rejected.chunks_written, 0);
+    ASSERT_EQ(rejected.failed_files.size(), 1U);
+    EXPECT_EQ(rejected.failed_files.front(), rejected_source.string());
+
+    const auto stats = plugin.stats((root_ / "workspace").string());
+    EXPECT_EQ(stats.total_chunks, 1);
+    EXPECT_EQ(stats.total_docs, 1);
+    EXPECT_EQ(stats.wiki_pages, 1);
+    EXPECT_FALSE(std::filesystem::exists(
+        root_ / "workspace" / "raw_sources" / "rejected.md"));
+}
+
 TEST_F(LlmWikiRuntimeHardeningTest, GuardrailsFailClosedAndLabelExplicitFallback) {
     const auto source = write("safe.md", "# Safe\n\nOperational evidence.\n");
     auto plugin = makePlugin(root_ / "closed");

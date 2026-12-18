@@ -65,6 +65,18 @@ be verified in the corresponding implementation and tests.
   API credentials/accounts, not encryption keys. See the source-backed
   [HTTP key-management boundary](ARCHITECTURE.md#keys-api-exposure-and-routing)
   for routing and response caveats.
+- `include/security/pki_key_provider.h` declares
+  `PKIKeyProvider::getExistingGroupDEK(const std::string&)`. It returns
+  `std::optional<std::vector<uint8_t>>`: absent metadata produces
+  `std::nullopt`; storage errors produce `StorageReadException`; malformed
+  metadata/key records, missing records referenced by metadata, and AES-GCM
+  authentication failures produce `std::runtime_error`. The method performs no
+  writes and does not authorize the caller. `getGroupDEK()` remains the
+  load-or-create operation for explicit provisioning/write paths. Server
+  entity and query read consumers must first require an exact match among
+  verified principal groups, persisted `<field>_group`, and schema
+  `allowed_groups`; they must complete that preflight before calling this
+  existing-key API.
 
 ## Access and request policy
 

@@ -493,6 +493,7 @@ set(THEMIS_STORAGE_SOURCES
     ../src/storage/blob_backend_gcs.cpp
     ../src/storage/compression_strategy.cpp
     ../src/storage/gpu_compression.cpp
+    $<$<BOOL:${THEMIS_HAS_GGML}>:../src/storage/ggml_tensor_bridge.cpp>
     # Index maintenance moved to THEMIS_SECURITY_SOURCES (depends on vector index internals)
     # Blob storage backends
     ../src/storage/blob_backend_filesystem.cpp
@@ -2358,6 +2359,14 @@ function(themis_build_modular)
     elseif(UNIX AND NOT APPLE)
         list(APPEND _themis_base_deps z)
     endif()
+    if(DEFINED THEMIS_LZ4_TARGET AND NOT "${THEMIS_LZ4_TARGET}" STREQUAL "")
+        list(APPEND _themis_base_deps ${THEMIS_LZ4_TARGET})
+        list(APPEND _themis_base_compile_defs THEMIS_HAS_LZ4)
+    endif()
+    if(TARGET zstd::zstd)
+        list(APPEND _themis_base_deps zstd::zstd)
+        list(APPEND _themis_base_compile_defs THEMIS_HAS_ZSTD)
+    endif()
     if(APPLE)
         list(APPEND _themis_base_deps
             "-framework CoreFoundation"
@@ -2414,6 +2423,13 @@ function(themis_build_modular)
     if(THEMIS_ENABLE_VULKAN AND TARGET Vulkan::Vulkan)
         list(APPEND _themis_storage_deps Vulkan::Vulkan)
     endif()
+    if(THEMIS_HAS_GGML)
+        if(NOT TARGET ggml::ggml)
+            message(FATAL_ERROR
+                "THEMIS_HAS_GGML=ON requested but find_package(ggml) did not define ggml::ggml")
+        endif()
+        list(APPEND _themis_storage_deps ggml::ggml)
+    endif()
     if(DEFINED THEMIS_LZ4_TARGET AND NOT "${THEMIS_LZ4_TARGET}" STREQUAL "")
         list(APPEND _themis_storage_deps ${THEMIS_LZ4_TARGET})
     endif()
@@ -2432,9 +2448,16 @@ function(themis_build_modular)
         SOURCES ${THEMIS_STORAGE_SOURCES}
         DEPENDENCIES ${_themis_storage_deps}
     )
+    if(THEMIS_HAS_GGML)
+        target_compile_definitions(themis_storage PRIVATE THEMIS_ENABLE_GGML_BRIDGE=1)
+    endif()
 
     if(DEFINED THEMIS_LZ4_TARGET AND NOT "${THEMIS_LZ4_TARGET}" STREQUAL "")
         target_compile_definitions(themis_storage PUBLIC THEMIS_HAS_LZ4)
+    endif()
+    if(TARGET zstd::zstd)
+        target_link_libraries(themis_storage PUBLIC zstd::zstd)
+        target_compile_definitions(themis_storage PUBLIC THEMIS_HAS_ZSTD)
     endif()
     if(DEFINED THEMIS_SNAPPY_TARGET AND NOT "${THEMIS_SNAPPY_TARGET}" STREQUAL "")
         target_compile_definitions(themis_storage PUBLIC THEMIS_HAS_SNAPPY)

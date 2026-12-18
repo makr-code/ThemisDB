@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-17"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -10,8 +10,8 @@ Human_Review: false
 Human_Author: "ThemisDB Team"
 Source_Level: "level1"
 SOT_Domain: "module-behavior"
-Canonical_References: "include/updates/update_state_machine.h; include/updates/updates_api_contract.h; include/updates/release_manifest.h; include/updates/delta_update_engine.h; src/updates/README.md; src/updates/ARCHITECTURE.md; src/updates/API.md; src/updates/ROADMAP.md; src/updates/IMPLEMENTATION.md; src/updates/OPERATIONS.md; src/updates/TRUST.md; tests/updates/CMakeLists.txt"
-source: "src/updates/README.md; include/updates/update_state_machine.h; include/updates/delta_update_engine.h; tests/updates/CMakeLists.txt"
+Canonical_References: "include/updates/update_state_machine.h; include/updates/updates_api_contract.h; include/updates/release_manifest.h; include/updates/delta_update_engine.h; include/updates/hardware_telemetry.h; include/updates/updates_config.h; src/updates/hardware_telemetry.cpp; src/updates/updates_config.cpp; src/main_server.cpp; config/core/config.yaml; config/core/updates.yaml; config/schema/themisdb.config.schema.json; src/updates/README.md; src/updates/ARCHITECTURE.md; src/updates/API.md; src/updates/ROADMAP.md; src/updates/IMPLEMENTATION.md; src/updates/OPERATIONS.md; src/updates/TRUST.md; tests/updates/CMakeLists.txt; tests/updates/test_updates_production.cpp"
+source: "src/main_server.cpp; include/updates/hardware_telemetry.h; src/updates/hardware_telemetry.cpp; include/updates/updates_config.h; src/updates/updates_config.cpp; config/core/config.yaml; config/core/updates.yaml; config/schema/themisdb.config.schema.json; src/updates/README.md; tests/updates/CMakeLists.txt; tests/updates/test_updates_production.cpp"
 source_class: "secondary"
 source_weight: 60
 ---
@@ -84,6 +84,17 @@ planes. Detailed engineering references include the
 - The update library does not replace caller-side authentication,
   authorization, or approval policy. Keep credentials out of diagnostics and
   stored runbook evidence.
+- The server composition root starts `HardwareTelemetryReporter` after startup
+  by default. Configuration is read from `updates.telemetry`; setting
+  `enabled: false` is an explicit opt-out. The reporter sends an initial
+  hardware/build snapshot and repeats no sooner than 24 hours within the
+  process lifetime. Its run-scoped ID changes after restart; payload also
+  includes build   channel, build ID, verification state, and a coarse UTC-offset bucket. It
+  does not collect IANA timezone names, city names, query/database contents,
+  and performance data stays off without an explicit provider. The default
+  destination is `api.themisdb.org`. The receiver may locally derive only
+  country, broad region, and network-provider/ASN data from the network source;
+  it does not persist the source IP or address prefix.
 
 See the canonical interfaces:
 [`update_state_machine.h`](../../include/updates/update_state_machine.h),

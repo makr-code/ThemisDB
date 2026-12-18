@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-11-19"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -63,6 +63,11 @@ also fails. `shutdown()` must not race with compute calls.
 ## AI dispatcher API
 
 `AiHardwareDispatcher::run(AiInferenceRequest&)` returns `AiInferenceResult`, including `success`, `error`, `backend_used`, `ep_used`, output tensor/shape, and latency. The request's host FP32 input pointer and `input_elements` must describe valid caller-owned storage for the duration of the call. `runOn()` requests one backend directly; it does not provide the retry chain of `run()`.
+
+`run()` and `runOn()` report non-vector tasks as failures when no real model
+backend executes. The CPU fallback supports vector-similarity kernels, but it
+must not return the input as a synthetic identity "inference" result. Failed
+results have empty output tensors/shapes.
 
 For a vector-similarity request, additionally provide non-null query and corpus pointers, positive query/vector/dimension counts, `input_elements == similarity_num_queries * similarity_dim`, and positive `similarity_top_k`. Counts and products must fit the kernel's signed-`int` element range; overflow, narrowing, and distance-matrix sizes outside that range are rejected before allocation or dispatch. Any failed vector-similarity dispatch returns `success == false` with an explanatory `error` and empty output, shape, index, and distance buffers; backend identity remains available for diagnostics. The dispatcher caps `k` at the corpus count and returns flattened top-K indices and distances.
 

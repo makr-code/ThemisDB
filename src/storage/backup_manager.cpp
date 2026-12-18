@@ -66,6 +66,175 @@ constexpr std::string_view kRemoteBackupManifestBlobId{"__themis_backup_manifest
 constexpr std::string_view kRemoteBackupFormatVersion{"1"};
 constexpr std::uintmax_t kMaxRemoteBackupPayloadBytes{256ull * 1024ull * 1024ull};
 
+bool isCompressionAvailable(CompressionType type) {
+    switch (type) {
+        case CompressionType::NONE:
+            return true;
+        case CompressionType::ZSTD:
+#if defined(THEMIS_HAS_ZSTD)
+            return true;
+#else
+            return false;
+#endif
+        case CompressionType::LZ4:
+#if defined(THEMIS_HAS_LZ4)
+            return true;
+#else
+            return false;
+#endif
+        case CompressionType::GZIP:
+            return false;
+    }
+    return false;
+}
+
+Result<std::string> calculateSha256File(const fs::path& file_path) {
+    std::ifstream file(file_path, std::ios::binary);
+    if (!file) {
+        return Err<std::string>(
+            errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND,
+            "Failed to open file for checksum: " + file_path.string());
+    }
+
+    SHA256_CTX sha256;
+    SHA256_Init(&sha256);
+    constexpr std::size_t buffer_size = 8192;
+    std::vector<char> buffer(buffer_size);
+    while (file.read(buffer.data(), buffer_size) || file.gcount() > 0) {
+        SHA256_Update(&sha256, buffer.data(), file.gcount());
+    }
+    if (file.bad()) {
+        return Err<std::string>(
+            errors::ErrorCode::ERR_STORAGE_IO_ERROR,
+            "Failed while reading file for checksum: " + file_path.string());
+    }
+
+    unsigned char hash[SHA256_DIGEST_LENGTH];
+    SHA256_Final(hash, &sha256);
+    std::ostringstream oss;
+    for (const auto byte : hash) {
+        oss << std::hex << std::setw(2) << std::setfill('0')
+            << static_cast<int>(byte);
+    }
+    return Ok(oss.str());
+}
+
+bool validateBackupOptions(const BackupOptions& options, std::error_code& ec) {
+    if (options.compression != CompressionType::NONE &&
+        !isCompressionAvailable(options.compression)) {
+        ec = std::make_error_code(std::errc::function_not_supported);
+        THEMIS_ERROR("Backup requested unsupported compression codec {}",
+                     static_cast<int>(options.compression));
+        return false;
+    }
+    if (options.encrypt) {
+        ec = std::make_error_code(std::errc::function_not_supported);
+        THEMIS_ERROR("Backup directory encryption is not supported; refusing "
+                     "to report an unencrypted backup as protected");
+        return false;
+    }
+    if (options.storage != StorageBackend::LOCAL &&
+        options.storage_path.empty()) {
+        ec = std::make_error_code(std::errc::invalid_argument);
+        THEMIS_ERROR("Remote backup delivery requested without a destination");
+        return false;
+    }
+    ec.clear();
+    return true;
+}
+
+std::string compressionTypeName(CompressionType type) {
+    switch (type) {
+        case CompressionType::ZSTD: return "zstd";
+        case CompressionType::LZ4: return "lz4";
+        case CompressionType::GZIP: return "gzip";
+        case CompressionType::NONE: return "none";
+    }
+    return "unknown";
+}
+
+std::optional<CompressionType> compressionTypeFromName(std::string value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](unsigned char ch) {
+        return static_cast<char>(std::tolower(ch));
+    });
+    if (value == "none") return CompressionType::NONE;
+    if (value == "zstd") return CompressionType::ZSTD;
+    if (value == "lz4") return CompressionType::LZ4;
+    if (value == "gzip") return CompressionType::GZIP;
+    return std::nullopt;
+}
+
+bool readBackupCompression(const fs::path& backup_dir,
+                           CompressionType& type,
+                           std::error_code& ec) {
+    try {
+        std::ifstream input(backup_dir / "MANIFEST.json");
+        if (!input) {
+            ec = std::make_error_code(std::errc::no_such_file_or_directory);
+            return false;
+        }
+        nlohmann::json manifest;
+        input >> manifest;
+        if (!manifest.contains("compression")) {
+            type = CompressionType::NONE;
+            ec.clear();
+            return true;
+        }
+        const auto parsed = compressionTypeFromName(
+            manifest["compression"].value("type", std::string{}));
+        if (!parsed || manifest["compression"].value("layout", std::string{}) !=
+                          "per-file-v1") {
+            ec = std::make_error_code(std::errc::invalid_argument);
+            return false;
+        }
+        type = *parsed;
+        ec.clear();
+        return true;
+    } catch (const std::exception& e) {
+        ec = std::make_error_code(std::errc::invalid_argument);
+        THEMIS_ERROR("Failed to read backup compression metadata: {}", e.what());
+        return false;
+    }
+}
+
+bool writeBackupCompressionManifest(const fs::path& backup_dir,
+                                    CompressionType type,
+                                    std::error_code& ec) {
+    try {
+        const fs::path manifest_path = backup_dir / "MANIFEST.json";
+        nlohmann::json manifest;
+        {
+            std::ifstream input(manifest_path);
+            if (!input) {
+                ec = std::make_error_code(std::errc::io_error);
+                return false;
+            }
+            input >> manifest;
+        }
+        manifest["compression"] = {
+            {"type", compressionTypeName(type)},
+            {"layout", "per-file-v1"}
+        };
+        std::ofstream output(manifest_path, std::ios::trunc);
+        if (!output) {
+            ec = std::make_error_code(std::errc::io_error);
+            return false;
+        }
+        output << manifest.dump(2);
+        output.close();
+        if (!output) {
+            ec = std::make_error_code(std::errc::io_error);
+            return false;
+        }
+        ec.clear();
+        return true;
+    } catch (const std::exception& e) {
+        ec = std::make_error_code(std::errc::io_error);
+        THEMIS_ERROR("Failed to update backup manifest: {}", e.what());
+        return false;
+    }
+}
+
 struct RemoteBackupLocation {
     std::string authority;
     std::string container;
@@ -1086,6 +1255,11 @@ Result<void> BackupManager::createManifest(const std::string& backup_dir, const 
         }
         out << manifest.dump(2);
         out.close();
+        if (!out) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                           "Failed to flush manifest file: " +
+                               manifest_path.string());
+        }
         
         THEMIS_INFO("Created backup manifest: type={}, seq={}, RAID={}, path={}", 
                     type, sequence_number, raidModeToString(raid_config_.mode), 
@@ -1251,6 +1425,14 @@ Result<std::string> BackupManager::createFullBackup(const std::string& dest_dir)
             return Err<std::string>(errors::ErrorCode::ERR_BACKUP_CREATION_FAILED, 
                                    "Failed to create backup manifest: " + manifest_result.error().message());
         }
+
+        auto integrity_result = sealBackupArtifacts(backup_dir.string());
+        if (!integrity_result) {
+            return Err<std::string>(
+                errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                "Failed to seal full backup artifacts: " +
+                    integrity_result.error().message());
+        }
         
         // Update 'latest' symlink
         auto latest_link = fs::path(dest_dir) / "latest";
@@ -1283,6 +1465,10 @@ Result<std::string> BackupManager::createFullBackup(const std::string& dest_dir)
 bool BackupManager::createFullBackup(const std::string& dest_dir, 
                                      std::error_code& ec,
                                      const BackupOptions& options) {
+    if (!validateBackupOptions(options, ec)) {
+        return false;
+    }
+
     // Call the Result-based version and convert to bool + error_code
     auto result = createFullBackup(dest_dir);
     if (!result) {
@@ -1293,7 +1479,15 @@ bool BackupManager::createFullBackup(const std::string& dest_dir,
 
     const std::string backup_path = result.value();
 
-    // Optional verification is part of the legacy bool+error_code API contract.
+    if (options.compression != CompressionType::NONE) {
+        if (!finalizeCompressedBackup(backup_path, options.compression, ec)) {
+            if (!ec) {
+                ec = std::make_error_code(std::errc::io_error);
+            }
+            return false;
+        }
+    }
+
     if (options.verify_after_backup) {
         auto verify_result = verifyBackup(backup_path);
         if (!verify_result) {
@@ -1308,8 +1502,10 @@ bool BackupManager::createFullBackup(const std::string& dest_dir,
         auto upload_result = uploadToCloud(backup_path, options.storage_path,
                                            options.storage, options.cloud_config);
         if (!upload_result.has_value()) {
-            THEMIS_WARN("createFullBackup(options): cloud upload failed for '{}': {}",
-                        backup_path, upload_result.error().message());
+            THEMIS_ERROR("createFullBackup(options): cloud upload failed for '{}': {}",
+                         backup_path, upload_result.error().message());
+            ec = std::make_error_code(std::errc::io_error);
+            return false;
         }
     }
 
@@ -1317,8 +1513,10 @@ bool BackupManager::createFullBackup(const std::string& dest_dir,
         std::error_code retention_ec = {};
         applyRetentionPolicy(dest_dir, options.retention_days, retention_ec);
         if (retention_ec) {
-            THEMIS_WARN("createFullBackup(options): retention policy warning for '{}': {}",
-                        dest_dir, retention_ec.message());
+            THEMIS_ERROR("createFullBackup(options): retention policy failed for '{}': {}",
+                         dest_dir, retention_ec.message());
+            ec = retention_ec;
+            return false;
         }
     }
 
@@ -1385,6 +1583,14 @@ Result<std::string> BackupManager::createIncrementalBackup(const std::string& de
             return Err<std::string>(errors::ErrorCode::ERR_BACKUP_CREATION_FAILED, 
                                    "Failed to create incremental backup manifest: " + manifest_result.error().message());
         }
+
+        auto integrity_result = sealBackupArtifacts(backup_dir.string());
+        if (!integrity_result) {
+            return Err<std::string>(
+                errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                "Failed to seal incremental backup artifacts: " +
+                    integrity_result.error().message());
+        }
         
         THEMIS_INFO("Incremental backup created successfully: {}", backup_dir.string());
         return Ok(backup_dir.string());
@@ -1407,6 +1613,10 @@ bool BackupManager::createDifferentialBackup(const std::string& dest_dir, std::e
                                              const BackupOptions& options) {
     namespace fs = std::filesystem;
     try {
+        if (!validateBackupOptions(options, ec)) {
+            return false;
+        }
+
         // Find last full backup
         std::string last_full = findLastFullBackup(dest_dir);
         if (last_full.empty()) {
@@ -1447,27 +1657,6 @@ bool BackupManager::createDifferentialBackup(const std::string& dest_dir, std::e
             return false;
         }
         
-        // Apply compression/encryption
-        if (options.compression != CompressionType::NONE) {
-            auto compressed_dir = backup_dir.string() + ".compressed";
-            if (!compressPath(backup_dir.string(), compressed_dir, options.compression, ec)) {
-                THEMIS_ERROR("Failed to compress backup");
-                return false;
-            }
-            fs::remove_all(backup_dir, ec);
-            fs::rename(compressed_dir, backup_dir, ec);
-        }
-        
-        if (options.encrypt && !options.encryption_key.empty()) {
-            auto encrypted_dir = backup_dir.string() + ".encrypted";
-            if (!encryptFile(backup_dir.string(), encrypted_dir, options.encryption_key, ec)) {
-                THEMIS_ERROR("Failed to encrypt backup");
-                return false;
-            }
-            fs::remove_all(backup_dir, ec);
-            fs::rename(encrypted_dir, backup_dir, ec);
-        }
-        
         // Create manifest with base_backup reference
         uint64_t seq = getCurrentSequenceNumber();
         auto manifest_result = createManifest(backup_dir.string(), "differential", seq);
@@ -1475,14 +1664,43 @@ bool BackupManager::createDifferentialBackup(const std::string& dest_dir, std::e
             THEMIS_ERROR("Failed to create differential backup manifest");
             return false;
         }
+        auto integrity_result = sealBackupArtifacts(backup_dir.string());
+        if (!integrity_result) {
+            ec = std::make_error_code(std::errc::io_error);
+            THEMIS_ERROR("Failed to seal differential backup artifacts: {}",
+                         integrity_result.error().message());
+            return false;
+        }
+
+        if (options.compression != CompressionType::NONE &&
+            !finalizeCompressedBackup(backup_dir.string(),
+                                      options.compression, ec)) {
+            THEMIS_ERROR("Failed to finalize compressed differential backup");
+            if (!ec) {
+                ec = std::make_error_code(std::errc::io_error);
+            }
+            return false;
+        }
+
+        if (options.verify_after_backup) {
+            auto verify_result = verifyBackup(backup_dir.string());
+            if (!verify_result) {
+                ec = std::make_error_code(std::errc::io_error);
+                THEMIS_ERROR("Differential backup verification failed: {}",
+                             verify_result.error().message());
+                return false;
+            }
+        }
         
         // Upload to cloud if configured
         if (options.storage != StorageBackend::LOCAL) {
             auto upload_result = uploadToCloud(backup_dir.string(), options.storage_path,
                                                options.storage, options.cloud_config);
             if (!upload_result.has_value()) {
-                THEMIS_WARN("Failed to upload to cloud storage: {}",
-                            upload_result.error().message());
+                THEMIS_ERROR("Failed to upload to cloud storage: {}",
+                             upload_result.error().message());
+                ec = std::make_error_code(std::errc::io_error);
+                return false;
             }
         }
         
@@ -1598,6 +1816,13 @@ bool BackupManager::archiveWAL(const std::string& dest_dir, std::error_code& ec)
             THEMIS_ERROR("Failed to create differential backup manifest");
             return false;
         }
+        auto integrity_result = sealBackupArtifacts(backup_dir.string());
+        if (!integrity_result) {
+            ec = std::make_error_code(std::errc::io_error);
+            THEMIS_ERROR("Failed to seal differential backup artifacts: {}",
+                         integrity_result.error().message());
+            return false;
+        }
         
         THEMIS_INFO("Differential backup created successfully: {}", backup_dir.string());
         return true;
@@ -1681,20 +1906,60 @@ Result<void> BackupManager::restoreFromBackup(const std::string& src_dir) {
                           "Backup integrity verification failed: " + verify_result.error().message());
         }
         
-        // Restore from checkpoint
-        auto checkpoint_dir = fs::path(src_dir) / "checkpoint";
+        CompressionType compression = CompressionType::NONE;
+        std::error_code compression_ec;
+        if (!readBackupCompression(canonical_src, compression, compression_ec)) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                           "Invalid compression metadata: " +
+                               compression_ec.message());
+        }
+        fs::path materialized_dir;
+        if (compression != CompressionType::NONE) {
+            materialized_dir =
+                fs::temp_directory_path() /
+                ("themis-backup-restore-" +
+                 std::to_string(std::chrono::steady_clock::now()
+                                    .time_since_epoch().count()));
+            removeAll(materialized_dir, compression_ec);
+            if (compression_ec ||
+                !decompressPath(src_dir, materialized_dir.string(),
+                                compression, compression_ec)) {
+                return ErrVoid(
+                    errors::ErrorCode::ERR_BACKUP_DECOMPRESSION_FAILED,
+                    "Failed to materialize compressed backup payload");
+            }
+        }
+
+        const fs::path restore_dir =
+            materialized_dir.empty() ? canonical_src : materialized_dir;
+        auto checkpoint_dir = restore_dir / "checkpoint";
         if (!fs::exists(checkpoint_dir)) {
+            if (!materialized_dir.empty()) {
+                (void)removeAll(materialized_dir, compression_ec);
+            }
             THEMIS_ERROR("Checkpoint directory not found: {}", checkpoint_dir.string());
             return ErrVoid(errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND, 
                           "Checkpoint directory not found: " + checkpoint_dir.string());
         }
         
         if (!db_wrapper_->restoreFromCheckpoint(checkpoint_dir.string())) {
+            if (!materialized_dir.empty()) {
+                (void)removeAll(materialized_dir, compression_ec);
+            }
             THEMIS_ERROR("Failed to restore from checkpoint");
             return ErrVoid(errors::ErrorCode::ERR_BACKUP_RESTORATION_FAILED, 
                           "Failed to restore from checkpoint");
         }
-        
+
+        if (!materialized_dir.empty()) {
+            removeAll(materialized_dir, compression_ec);
+            if (compression_ec) {
+                return ErrVoid(
+                    errors::ErrorCode::ERR_UTIL_FILE_OPERATION_FAILED,
+                    "Failed to remove materialized restore payload: " +
+                        compression_ec.message());
+            }
+        }
         THEMIS_INFO("Database restored successfully from {}", src_dir);
         return OkVoid();
     } catch (const std::exception& e) {
@@ -1748,15 +2013,6 @@ std::vector<std::string> BackupManager::listBackups(const std::string& backup_di
 Result<void> BackupManager::verifyBackup(const std::string& backup_dir) {
     namespace fs = std::filesystem;
     try {
-        // Verify manifest exists
-        auto manifest_path = fs::path(backup_dir) / "MANIFEST.json";
-        if (!fs::exists(manifest_path)) {
-            THEMIS_ERROR("Backup manifest missing: {}", manifest_path.string());
-            return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED, 
-                          "Backup manifest missing: " + manifest_path.string());
-        }
-        
-        // Read manifest
         std::string type = {};
         uint64_t seq = {};
         auto result = readManifest(backup_dir, type, seq);
@@ -1764,47 +2020,48 @@ Result<void> BackupManager::verifyBackup(const std::string& backup_dir) {
             return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED, 
                           "Failed to read manifest: " + result.error().message());
         }
-        
-        // Verify checkpoint directory exists for full backups
-        if (type == "full") {
-            auto checkpoint_dir = fs::path(backup_dir) / "checkpoint";
-            if (!fs::exists(checkpoint_dir)) {
-                THEMIS_ERROR("Checkpoint directory missing: {}", checkpoint_dir.string());
-                return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED, 
-                              "Checkpoint directory missing: " + checkpoint_dir.string());
-            }
-            
-            // Verify checkpoint has RocksDB files
-            bool has_files = false;
-            for (const auto& entry : fs::directory_iterator(checkpoint_dir)) {
-                if (entry.is_regular_file()) {
-                    has_files = true;
-                    break;
-                }
-            }
-            if (!has_files) {
-                THEMIS_ERROR("Checkpoint directory is empty: {}", checkpoint_dir.string());
-                return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED, 
-                              "Checkpoint directory is empty: " + checkpoint_dir.string());
-            }
+
+        CompressionType compression = CompressionType::NONE;
+        std::error_code compression_ec;
+        if (!readBackupCompression(fs::path(backup_dir), compression,
+                                   compression_ec)) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                           "Invalid compression metadata: " +
+                               compression_ec.message());
         }
-        
-        // Verify WAL directory exists
-        auto wal_dir = fs::path(backup_dir) / "wal";
-        if (!fs::exists(wal_dir)) {
-            THEMIS_WARN("WAL directory missing (non-critical): {}", wal_dir.string());
+        if (compression == CompressionType::NONE) {
+            return verifyBackupPayloadDirectory(backup_dir, type);
         }
-        
-        // RAID5/6 specific verification: Check that all required shards are backed up
-        if (raid_config_.mode == RAIDMode::RAID5 || raid_config_.mode == RAIDMode::RAID6) {
-            auto raid_result = verifyRAIDShardsInBackup(backup_dir, raid_config_);
-            if (!raid_result) {
-                THEMIS_ERROR("RAID5/6 backup incomplete: not all shards are backed up");
-                return ErrVoid(errors::ErrorCode::ERR_BACKUP_INCOMPLETE, 
-                              "RAID5/6 backup incomplete: " + raid_result.error().message());
-            }
+
+        const fs::path temp_dir =
+            fs::temp_directory_path() /
+            ("themis-backup-verify-" +
+             std::to_string(std::chrono::steady_clock::now()
+                                .time_since_epoch().count()));
+        removeAll(temp_dir, compression_ec);
+        if (compression_ec) {
+            return ErrVoid(errors::ErrorCode::ERR_UTIL_FILE_OPERATION_FAILED,
+                           "Failed to prepare verification directory: " +
+                               compression_ec.message());
         }
-        
+        if (!decompressPath(backup_dir, temp_dir.string(), compression,
+                            compression_ec)) {
+            removeAll(temp_dir, compression_ec);
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                           "Failed to materialize compressed backup payload");
+        }
+        auto verification = verifyBackupPayloadDirectory(temp_dir.string(), type);
+        std::error_code cleanup_ec;
+        removeAll(temp_dir, cleanup_ec);
+        if (cleanup_ec) {
+            return ErrVoid(errors::ErrorCode::ERR_UTIL_FILE_OPERATION_FAILED,
+                           "Failed to remove verification directory: " +
+                               cleanup_ec.message());
+        }
+        if (!verification) {
+            return verification;
+        }
+
         THEMIS_INFO("Backup verification passed: {}", backup_dir);
         return OkVoid();
     } catch (const std::exception& e) {
@@ -1812,6 +2069,165 @@ Result<void> BackupManager::verifyBackup(const std::string& backup_dir) {
         return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED, 
                       "Exception verifying backup: " + std::string(e.what()));
     }
+}
+
+Result<void> BackupManager::verifyBackupPayloadDirectory(
+    const std::string& backup_dir, const std::string& type) {
+    namespace fs = std::filesystem;
+    const fs::path manifest_path = fs::path(backup_dir) / "MANIFEST.json";
+    if (!fs::is_regular_file(manifest_path)) {
+        return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                       "Backup manifest missing: " + manifest_path.string());
+    }
+
+    if (type != "full" && type != "incremental" &&
+        type != "differential") {
+        return ErrVoid(errors::ErrorCode::ERR_BACKUP_INVALID_TYPE,
+                       "Unsupported backup type: " + type);
+    }
+
+    if (type == "full") {
+        const fs::path checkpoint_dir = fs::path(backup_dir) / "checkpoint";
+        if (!fs::is_directory(checkpoint_dir)) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                           "Checkpoint directory missing: " +
+                               checkpoint_dir.string());
+        }
+        std::error_code ec;
+        bool has_files = false;
+        for (const auto& entry : fs::directory_iterator(checkpoint_dir, ec)) {
+            if (entry.is_regular_file()) {
+                has_files = true;
+                break;
+            }
+        }
+        if (ec || !has_files) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                           "Checkpoint directory is empty or unreadable: " +
+                               checkpoint_dir.string());
+        }
+    }
+
+    const fs::path wal_dir = fs::path(backup_dir) / "wal";
+    if (!fs::is_directory(wal_dir)) {
+        return ErrVoid(errors::ErrorCode::ERR_BACKUP_INCOMPLETE,
+                       "Backup WAL directory missing: " + wal_dir.string());
+    }
+
+    auto integrity_result = readIntegrityManifest(backup_dir);
+    if (!integrity_result) {
+        return ErrVoid(
+            integrity_result.error().code(),
+            "Invalid artifact integrity manifest: " +
+                integrity_result.error().message());
+    }
+    const auto& integrity_map = integrity_result.value();
+    if (integrity_map.empty()) {
+        return ErrVoid(errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                       "Artifact integrity manifest is empty");
+    }
+
+    std::unordered_set<std::string> expected_paths;
+    for (const auto& info : integrity_map) {
+        const fs::path relative(info.relative_path);
+        bool unsafe_path = relative.empty() || relative.is_absolute();
+        for (const auto& component : relative) {
+            if (component == ".." || component == ".") {
+                unsafe_path = true;
+                break;
+            }
+        }
+        if (unsafe_path || relative.filename() == "MANIFEST.json" ||
+            relative.filename() == "INTEGRITY_MANIFEST.json") {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                           "Invalid artifact path in integrity manifest: " +
+                               info.relative_path);
+        }
+        if (info.checksum_sha256.size() != 64 ||
+            !std::all_of(info.checksum_sha256.begin(),
+                         info.checksum_sha256.end(),
+                         [](unsigned char ch) {
+                             return std::isdigit(ch) ||
+                                    (ch >= 'a' && ch <= 'f');
+                         }) ||
+            !expected_paths.insert(info.relative_path).second) {
+            return ErrVoid(
+                errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                "Invalid or duplicate artifact entry: " + info.relative_path);
+        }
+
+        const fs::path payload_path = fs::path(backup_dir) / relative;
+        std::error_code payload_ec;
+        const auto status = fs::symlink_status(payload_path, payload_ec);
+        if (payload_ec || !fs::is_regular_file(status)) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_INCOMPLETE,
+                           "Artifact is missing or is not a regular file: " +
+                               info.relative_path);
+        }
+        const auto actual_size = fs::file_size(payload_path, payload_ec);
+        if (payload_ec || actual_size != info.original_size) {
+            return ErrVoid(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                           "Artifact size mismatch: " + info.relative_path);
+        }
+        auto checksum = verifyFileChecksum(payload_path.string(),
+                                           info.checksum_sha256);
+        if (!checksum || !checksum.value()) {
+            return ErrVoid(errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                           "Artifact checksum mismatch: " +
+                               info.relative_path);
+        }
+    }
+
+    std::error_code traversal_ec;
+    for (const auto& entry :
+         fs::recursive_directory_iterator(fs::path(backup_dir), traversal_ec)) {
+        if (traversal_ec) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                           "Artifact traversal failed: " +
+                               traversal_ec.message());
+        }
+        const auto status = entry.symlink_status(traversal_ec);
+        if (traversal_ec) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                           "Artifact status lookup failed: " +
+                               traversal_ec.message());
+        }
+        if (fs::is_symlink(status)) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                           "Backup artifacts must not contain symlinks");
+        }
+        if (!entry.is_regular_file()) {
+            continue;
+        }
+        const auto relative =
+            fs::relative(entry.path(), fs::path(backup_dir),
+                         traversal_ec).generic_string();
+        if (traversal_ec) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
+                           "Artifact path resolution failed: " +
+                               traversal_ec.message());
+        }
+        if (relative == "MANIFEST.json" ||
+            relative == "INTEGRITY_MANIFEST.json") {
+            continue;
+        }
+        if (expected_paths.find(relative) == expected_paths.end()) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_INCOMPLETE,
+                           "Artifact is absent from integrity manifest: " +
+                               relative);
+        }
+    }
+
+    if (raid_config_.mode == RAIDMode::RAID5 ||
+        raid_config_.mode == RAIDMode::RAID6) {
+        auto raid_result = verifyRAIDShardsInBackup(backup_dir, raid_config_);
+        if (!raid_result) {
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_INCOMPLETE,
+                           "RAID5/6 backup incomplete: " +
+                               raid_result.error().message());
+        }
+    }
+    return OkVoid();
 }
 
 /**
@@ -1933,32 +2349,7 @@ Result<std::string> BackupManager::calculateChecksum(const std::string& file_pat
                                     "Path traversal rejected: " + file_path);
         }
 
-        std::ifstream file(canonical, std::ios::binary);
-        if (!file) {
-            return Err<std::string>(errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND, 
-                                   "Failed to open file for checksum: " + file_path);
-        }
-        
-        SHA256_CTX sha256;
-        SHA256_Init(&sha256);
-        
-        constexpr size_t buffer_size = 8192;
-        std::vector<char> buffer(buffer_size);
-        
-        while (file.read(buffer.data(), buffer_size) || file.gcount() > 0) {
-            SHA256_Update(&sha256, buffer.data(), file.gcount());
-        }
-        
-        unsigned char hash[SHA256_DIGEST_LENGTH];
-        SHA256_Final(hash, &sha256);
-        
-        // Convert to hex string
-        std::ostringstream oss = {};
-        for (int i = 0; i < SHA256_DIGEST_LENGTH; ++i) {
-            oss << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(hash[i]);
-        }
-        
-        return Ok(oss.str());
+        return calculateSha256File(canonical);
     } catch (const std::exception& e) {
         return Err<std::string>(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED, 
                                "Exception calculating checksum: " + std::string(e.what()));
@@ -2002,21 +2393,12 @@ Result<std::string> BackupManager::compressBackup(const std::string& backup_dir)
                                    "Backup directory not found: " + backup_dir);
         }
 
-        // Phase 1 Enhancement: Build integrity manifest before compression
-        THEMIS_INFO("Phase 1: Building integrity manifest for compression");
-        std::vector<FileIntegrityInfo> integrity_map;
-        auto build_result = buildIntegrityManifest(backup_dir, integrity_map);
-        if (build_result) {
-            // Write integrity manifest to backup directory
-            auto write_result = writeIntegrityManifest(backup_dir, integrity_map);
-            if (!write_result) {
-                THEMIS_WARN("Phase 1: Failed to write integrity manifest: {}", 
-                           write_result.error().message());
-                // Continue anyway - compression is not blocked by this
-            }
-        } else {
-            THEMIS_WARN("Phase 1: Failed to build integrity manifest: {}", 
-                       build_result.error().message());
+        auto seal_result = sealBackupArtifacts(backup_dir);
+        if (!seal_result) {
+            return Err<std::string>(
+                seal_result.error().code(),
+                "Cannot compress an unsealed backup: " +
+                    seal_result.error().message());
         }
 
         auto compressed_file = backup_dir + ".tar.gz";
@@ -2197,10 +2579,114 @@ Result<std::string> BackupManager::decompressBackup(const std::string& compresse
  * @return True when the operation succeeds.
  * @details Calls: defined(), THEMIS_INFO(), fs::copy(), src_root(), fs::create_directories(), THEMIS_ERROR(), message(), fs::recursive_directory_iterator().
  */
+std::uintmax_t BackupManager::removeAll(const fs::path& path,
+                                        std::error_code& ec) const {
+    if (config_.remove_all_fn) {
+        return config_.remove_all_fn(path, ec);
+    }
+    return fs::remove_all(path, ec);
+}
+
+void BackupManager::rename(const fs::path& source,
+                           const fs::path& destination,
+                           std::error_code& ec) const {
+    if (config_.rename_fn) {
+        config_.rename_fn(source, destination, ec);
+        return;
+    }
+    fs::rename(source, destination, ec);
+}
+
+bool BackupManager::finalizeCompressedBackup(const std::string& backup_path,
+                                              CompressionType type,
+                                              std::error_code& ec) {
+    const fs::path backup_dir(backup_path);
+    const fs::path compressed_dir = fs::path(backup_path + ".compressed");
+    const fs::path original_dir = fs::path(backup_path + ".uncompressed");
+
+    removeAll(compressed_dir, ec);
+    if (ec) {
+        THEMIS_ERROR("Compressed backup finalization: initial cleanup failed: {}", ec.message());
+        return false;
+    }
+    if (!compressPath(backup_path, compressed_dir.string(), type, ec)) {
+        THEMIS_ERROR("Compressed backup finalization: payload compression failed: {}", ec.message());
+        std::error_code cleanup_ec;
+        removeAll(compressed_dir, cleanup_ec);
+        if (cleanup_ec) {
+            ec = cleanup_ec;
+        }
+        return false;
+    }
+
+    const std::string suffix =
+        type == CompressionType::ZSTD ? ".zst" : ".lz4";
+    removeAll(compressed_dir / ("MANIFEST.json" + suffix), ec);
+    if (ec) {
+        THEMIS_ERROR("Compressed backup finalization: manifest payload cleanup failed: {}", ec.message());
+        return false;
+    }
+    fs::copy_file(backup_dir / "MANIFEST.json",
+                  compressed_dir / "MANIFEST.json",
+                  fs::copy_options::overwrite_existing, ec);
+    if (ec || !writeBackupCompressionManifest(compressed_dir, type, ec)) {
+        THEMIS_ERROR("Compressed backup finalization: manifest materialization failed: {}", ec.message());
+        return false;
+    }
+
+    removeAll(original_dir, ec);
+    if (ec) {
+        THEMIS_ERROR("Compressed backup finalization: pre-rename cleanup failed: {}", ec.message());
+        return false;
+    }
+    rename(backup_dir, original_dir, ec);
+    if (ec) {
+        THEMIS_ERROR("Compressed backup finalization: backup-to-original rename failed: {}", ec.message());
+        return false;
+    }
+    rename(compressed_dir, backup_dir, ec);
+    if (ec) {
+        THEMIS_ERROR("Compressed backup finalization: compressed-to-canonical rename failed: {}", ec.message());
+        std::error_code rollback_ec;
+        rename(original_dir, backup_dir, rollback_ec);
+        if (rollback_ec) {
+            THEMIS_ERROR("Compressed backup finalization rollback failed: {}",
+                         rollback_ec.message());
+            ec = rollback_ec;
+        }
+        return false;
+    }
+    removeAll(original_dir, ec);
+    if (ec) {
+        THEMIS_ERROR("Compressed backup finalization: original cleanup failed: {}", ec.message());
+    }
+    return !ec;
+}
+
+Result<void> BackupManager::sealBackupArtifacts(
+    const std::string& backup_dir) {
+    std::vector<FileIntegrityInfo> integrity_map;
+    auto build_result = buildIntegrityManifest(backup_dir, integrity_map);
+    if (!build_result) {
+        return build_result;
+    }
+    if (integrity_map.empty()) {
+        return ErrVoid(errors::ErrorCode::ERR_BACKUP_INCOMPLETE,
+                       "Backup contains no payload files to seal");
+    }
+    return writeIntegrityManifest(backup_dir, integrity_map);
+}
+
 bool BackupManager::compressPath(const std::string& src_path,
                                  const std::string& dest_path,
                                  CompressionType type, std::error_code& ec) {
     namespace fs = std::filesystem;
+    if (!isCompressionAvailable(type)) {
+        ec = std::make_error_code(std::errc::function_not_supported);
+        THEMIS_ERROR("compressPath: compression type {} is not available in this build",
+                     static_cast<int>(type));
+        return false;
+    }
     // ZSTD: compress each file to dest_path/<relpath>.zst (THEMIS_HAS_ZSTD)
     // LZ4:  compress each file to dest_path/<relpath>.lz4 with TLZB header (THEMIS_HAS_LZ4)
     // NONE / GZIP / unsupported: raw copy (no compression library linked).
@@ -2245,6 +2731,11 @@ bool BackupManager::compressPath(const std::string& src_path,
             const std::vector<uint8_t> raw_data(
                 (std::istreambuf_iterator<char>(fin)),
                 std::istreambuf_iterator<char>());
+            if (fin.bad()) {
+                ec = std::make_error_code(std::errc::io_error);
+                all_ok = false;
+                break;
+            }
 
 #if defined(THEMIS_HAS_ZSTD)
             if (type == CompressionType::ZSTD) {
@@ -2255,6 +2746,7 @@ bool BackupManager::compressPath(const std::string& src_path,
                 }
                 const fs::path dest_file = dest_entry.string() + ".zst";
                 fs::create_directories(dest_file.parent_path(), ec);
+                if (ec) { all_ok = false; break; }
                 std::ofstream fout(dest_file, std::ios::binary);
                 if (!fout) {
                     THEMIS_ERROR("compressPath: cannot write {}", dest_file.string());
@@ -2262,6 +2754,12 @@ bool BackupManager::compressPath(const std::string& src_path,
                 }
                 fout.write(reinterpret_cast<const char*>(compressed.data()),
                            static_cast<std::streamsize>(compressed.size()));
+                fout.close();
+                if (!fout) {
+                    ec = std::make_error_code(std::errc::io_error);
+                    all_ok = false;
+                    break;
+                }
                 continue;
             }
 #endif
@@ -2270,11 +2768,13 @@ bool BackupManager::compressPath(const std::string& src_path,
                 const auto res = utils::lz4_compress_safe(raw_data.data(),raw_data.size());
                 if (!res) {
                     THEMIS_ERROR("compressPath: LZ4 compress failed for {}: {}", src_entry.string(), res.error().message());
+                    ec = std::make_error_code(std::errc::io_error);
                     all_ok = false; break;
                 }
                 const auto& compressed = res.value();
                 const fs::path dest_file = dest_entry.string() + ".lz4";
                 fs::create_directories(dest_file.parent_path(), ec);
+                if (ec) { all_ok = false; break; }
                 std::ofstream fout(dest_file, std::ios::binary);
                 if (!fout) {
                     THEMIS_ERROR("compressPath: cannot write {}", dest_file.string());
@@ -2287,13 +2787,20 @@ bool BackupManager::compressPath(const std::string& src_path,
                 fout.write(reinterpret_cast<const char*>(&orig_sz), 8);
                 fout.write(reinterpret_cast<const char*>(compressed.data()),
                            static_cast<std::streamsize>(compressed.size()));
+                fout.close();
+                if (!fout) {
+                    ec = std::make_error_code(std::errc::io_error);
+                    all_ok = false;
+                    break;
+                }
                 continue;
             }
 #endif
-            // Fallback for unsupported type with this build
-            THEMIS_WARN("compressPath: compression type {} unsupported in this build; copying {}", static_cast<int>(type), src_entry.string());
-            fs::copy_file(src_entry, dest_entry, fs::copy_options::overwrite_existing, ec);
-            if (ec) { all_ok = false; break; }
+            THEMIS_ERROR("compressPath: compression type {} is not implemented for {}",
+                         static_cast<int>(type), src_entry.string());
+            ec = std::make_error_code(std::errc::function_not_supported);
+            all_ok = false;
+            break;
         }
         return all_ok;
     } catch (const std::exception& e) {
@@ -2328,6 +2835,10 @@ bool BackupManager::decompressPath(const std::string& src_path,
                                    const std::string& dest_path,
                                    CompressionType type, std::error_code& ec) {
     namespace fs = std::filesystem;
+    if (!isCompressionAvailable(type)) {
+        ec = std::make_error_code(std::errc::function_not_supported);
+        return false;
+    }
     // ZSTD: decompress *.zst files; THEMIS_HAS_ZSTD must be set.
     // LZ4:  decompress *.lz4 files with TLZB header; THEMIS_HAS_LZ4 must be set.
     // NONE / GZIP / no library: raw copy fallback.
@@ -2375,6 +2886,11 @@ bool BackupManager::decompressPath(const std::string& src_path,
                 const std::vector<uint8_t> compressed(
                     (std::istreambuf_iterator<char>(fin)),
                     std::istreambuf_iterator<char>());
+                if (fin.bad()) {
+                    ec = std::make_error_code(std::errc::io_error);
+                    all_ok = false;
+                    break;
+                }
                 const auto decompressed = utils::zstd_decompress(compressed);
                 if (decompressed.empty() && !compressed.empty()) {
                     THEMIS_ERROR("decompressPath: ZSTD decompress failed for {}",
@@ -2392,6 +2908,12 @@ bool BackupManager::decompressPath(const std::string& src_path,
                 }
                 fout.write(reinterpret_cast<const char*>(decompressed.data()),
                            static_cast<std::streamsize>(decompressed.size()));
+                fout.close();
+                if (!fout) {
+                    ec = std::make_error_code(std::errc::io_error);
+                    all_ok = false;
+                    break;
+                }
                 continue;
             }
 #endif
@@ -2415,14 +2937,32 @@ bool BackupManager::decompressPath(const std::string& src_path,
                 const std::vector<uint8_t> compressed(
                     (std::istreambuf_iterator<char>(fin)),
                     std::istreambuf_iterator<char>());
-                const auto res =
-                    utils::lz4_decompress_safe(compressed, static_cast<size_t>(orig_sz));
-                if (!res) {
-                    THEMIS_ERROR("decompressPath: LZ4 decompress failed for {}: {}",
-                                 src_entry.string(), res.error().message());
-                    all_ok = false; break;
+                if (fin.bad()) {
+                    ec = std::make_error_code(std::errc::io_error);
+                    all_ok = false;
+                    break;
                 }
-                const auto& decompressed = res.value();
+                std::vector<uint8_t> decompressed;
+                if (orig_sz == 0) {
+                    if (!compressed.empty()) {
+                        THEMIS_ERROR(
+                            "decompressPath: unexpected LZ4 payload for empty file {}",
+                            src_entry.string());
+                        all_ok = false;
+                        break;
+                    }
+                } else {
+                    const auto res =
+                        utils::lz4_decompress_safe(
+                            compressed, static_cast<size_t>(orig_sz));
+                    if (!res) {
+                        THEMIS_ERROR("decompressPath: LZ4 decompress failed for {}: {}",
+                                     src_entry.string(), res.error().message());
+                        all_ok = false;
+                        break;
+                    }
+                    decompressed = res.value();
+                }
                 // Restore original filename (strip .lz4)
                 const fs::path dest_file =
                     fs::path(dest_path) / rel.parent_path() / src_entry.stem();
@@ -2434,15 +2974,31 @@ bool BackupManager::decompressPath(const std::string& src_path,
                 }
                 fout.write(reinterpret_cast<const char*>(decompressed.data()),
                            static_cast<std::streamsize>(decompressed.size()));
+                fout.close();
+                if (!fout) {
+                    ec = std::make_error_code(std::errc::io_error);
+                    all_ok = false;
+                    break;
+                }
                 continue;
             }
 #endif
-            // File extension doesn't match the compression type, or type unsupported:
-            // copy as-is so that non-compressed auxiliary files survive round-trips.
-            const fs::path dest_file = fs::path(dest_path) / rel;
-            fs::create_directories(dest_file.parent_path(), ec);
-            fs::copy_file(src_entry, dest_file, fs::copy_options::overwrite_existing, ec);
-            if (ec) { all_ok = false; break; }
+            // The only uncompressed artifact in a per-file compressed backup
+            // is the canonical manifest. Any other extension is corruption or
+            // a codec/layout mismatch and must not enter the restore path.
+            if (rel == fs::path("MANIFEST.json")) {
+                const fs::path dest_file = fs::path(dest_path) / rel;
+                fs::create_directories(dest_file.parent_path(), ec);
+                fs::copy_file(src_entry, dest_file,
+                              fs::copy_options::overwrite_existing, ec);
+                if (ec) { all_ok = false; break; }
+                continue;
+            }
+            ec = std::make_error_code(std::errc::invalid_argument);
+            THEMIS_ERROR("decompressPath: unexpected uncompressed artifact: {}",
+                         src_entry.string());
+            all_ok = false;
+            break;
         }
         return all_ok;
     } catch (const std::exception& e) {
@@ -3061,11 +3617,38 @@ bool BackupManager::restoreFromBackup(const std::string& src_dir, std::error_cod
         auto verify_result = verifyBackup(src_dir);
         if (!verify_result) {
             THEMIS_ERROR("Backup integrity verification failed");
+            ec = std::make_error_code(std::errc::io_error);
             return false;
         }
         
-        // Restore from checkpoint
-        auto checkpoint_dir = fs::path(src_dir) / "checkpoint";
+        CompressionType compression = CompressionType::NONE;
+        std::error_code compression_ec;
+        if (!readBackupCompression(fs::path(src_dir), compression,
+                                   compression_ec)) {
+            ec = compression_ec;
+            return false;
+        }
+        fs::path materialized_dir;
+        if (compression != CompressionType::NONE) {
+            materialized_dir =
+                fs::temp_directory_path() /
+                ("themis-backup-restore-" +
+                 std::to_string(std::chrono::steady_clock::now()
+                                    .time_since_epoch().count()));
+            removeAll(materialized_dir, compression_ec);
+            if (compression_ec ||
+                !decompressPath(src_dir, materialized_dir.string(),
+                                compression, compression_ec)) {
+                ec = compression_ec
+                         ? compression_ec
+                         : std::make_error_code(std::errc::io_error);
+                return false;
+            }
+        }
+
+        const fs::path restore_dir =
+            materialized_dir.empty() ? fs::path(src_dir) : materialized_dir;
+        auto checkpoint_dir = restore_dir / "checkpoint";
         if (!fs::exists(checkpoint_dir)) {
             THEMIS_ERROR("Checkpoint directory not found: {}", checkpoint_dir.string());
             ec = std::make_error_code(std::errc::no_such_file_or_directory);
@@ -3077,7 +3660,7 @@ bool BackupManager::restoreFromBackup(const std::string& src_dir, std::error_cod
             ec = std::make_error_code(std::errc::io_error);
             return false;
         }
-        
+
         auto end_time = std::chrono::system_clock::now();
         
         // Populate stats if provided
@@ -3103,7 +3686,15 @@ bool BackupManager::restoreFromBackup(const std::string& src_dir, std::error_cod
             stats->bytes_restored = total_bytes;
             stats->files_restored = total_files;
         }
-        
+
+        if (!materialized_dir.empty()) {
+            removeAll(materialized_dir, compression_ec);
+            if (compression_ec) {
+                ec = compression_ec;
+                return false;
+            }
+        }
+
         THEMIS_INFO("Database restored successfully from {} (RTO: {}s)", 
                    src_dir, stats ? stats->rto_seconds : 0);
         return true;
@@ -4179,18 +4770,8 @@ Result<void> BackupManager::verifyDecompressedBackup(const std::string& backup_d
                            "Backup directory not found: " + backup_dir);
         }
 
-        const fs::path manifest_path = fs::path(backup_dir) / "INTEGRITY_MANIFEST.json";
-        if (!fs::exists(manifest_path)) {
-            // Backward compatibility: backups created before integrity tracking was
-            // introduced are still restorable. Missing manifests are therefore a
-            // documented legacy case, while malformed manifests remain hard errors.
-            THEMIS_WARN("Phase 1: No integrity manifest found in {}; skipping post-decompression verification. "
-                       "Consider creating backups with integrity tracking enabled.",
-                       backup_dir);
-            return OkVoid();
-        }
-
-        // Try to load integrity manifest
+        // Try to load the mandatory integrity manifest. Missing or empty
+        // inventories are corruption, not a permission to trust payload files.
         auto manifest_result = readIntegrityManifest(backup_dir);
         if (!manifest_result) {
             THEMIS_ERROR("Phase 1: Failed to read integrity manifest in {}: {}",
@@ -4202,8 +4783,8 @@ Result<void> BackupManager::verifyDecompressedBackup(const std::string& backup_d
         const auto& integrity_map = manifest_result.value();
         
         if (integrity_map.empty()) {
-            THEMIS_INFO("Phase 1: Integrity map is empty, skipping verification");
-            return OkVoid();
+            return ErrVoid(errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                           "Integrity manifest is empty");
         }
 
         // Verify all files match stored checksums
@@ -4343,15 +4924,17 @@ Result<void> BackupManager::buildIntegrityManifest(const std::string& backup_dir
             if (!entry.is_regular_file()) {
               continue;
             }
-            if (entry.path().filename() == "INTEGRITY_MANIFEST.json") {
+            if (entry.path().filename() == "INTEGRITY_MANIFEST.json" ||
+                entry.path().filename() == "MANIFEST.json") {
               continue;
             }
             
             FileIntegrityInfo info;
-            info.relative_path = fs::relative(entry.path(), backup_dir).string();
+            info.relative_path =
+                fs::relative(entry.path(), backup_dir).generic_string();
             
             // Calculate checksum
-            auto checksum_result = calculateChecksum(entry.path().string());
+            auto checksum_result = calculateSha256File(entry.path());
             if (!checksum_result) {
                 return ErrVoid(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
                                "Failed to calculate checksum for '" + info.relative_path +
@@ -4422,8 +5005,9 @@ Result<std::vector<FileIntegrityInfo>> BackupManager::readIntegrityManifest(cons
         auto manifest_path = fs::path(backup_dir) / "INTEGRITY_MANIFEST.json";
         
         if (!fs::exists(manifest_path)) {
-            // No manifest file found (not an error, just return empty)
-            return Ok(result);
+            return Err<std::vector<FileIntegrityInfo>>(
+                errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                "Integrity manifest not found: " + manifest_path.string());
         }
 
         std::ifstream fin(manifest_path);
@@ -4435,8 +5019,21 @@ Result<std::vector<FileIntegrityInfo>> BackupManager::readIntegrityManifest(cons
 
         nlohmann::json manifest_json;
         fin >> manifest_json;
-        
+
+        if (!manifest_json.is_array()) {
+            return Err<std::vector<FileIntegrityInfo>>(
+                errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                "Integrity manifest must be an array: " +
+                    manifest_path.string());
+        }
         for (const auto& entry : manifest_json) {
+            if (!entry.is_object() || !entry.contains("path") ||
+                !entry.contains("checksum_sha256") ||
+                !entry.contains("original_size")) {
+                return Err<std::vector<FileIntegrityInfo>>(
+                    errors::ErrorCode::ERR_BACKUP_MANIFEST_CORRUPT,
+                    "Integrity manifest contains an incomplete entry");
+            }
             FileIntegrityInfo info;
             info.relative_path = entry["path"].get<std::string>();
             info.checksum_sha256 = entry["checksum_sha256"].get<std::string>();
@@ -4465,7 +5062,7 @@ Result<std::vector<FileIntegrityInfo>> BackupManager::readIntegrityManifest(cons
 Result<bool> BackupManager::verifyFileChecksum(const std::string& file_path,
                                               const std::string& expected_checksum) {
     try {
-        auto actual_checksum_result = calculateChecksum(file_path);
+        auto actual_checksum_result = calculateSha256File(fs::path(file_path));
         if (!actual_checksum_result) {
             return Err<bool>(errors::ErrorCode::ERR_BACKUP_VERIFICATION_FAILED,
                              "Failed to calculate checksum: " + actual_checksum_result.error().message());
@@ -4549,20 +5146,12 @@ bool BackupManager::decompressPathWithIntegrity(const std::string& src_path,
         return false;
     }
 
-    // Build and store integrity manifest
-    std::vector<FileIntegrityInfo> integrity_map;
-    auto build_result = buildIntegrityManifest(dest_path, integrity_map);
-    if (!build_result) {
-        THEMIS_WARN("Phase 1: Failed to build integrity manifest: {}", build_result.error().message());
-        // Don't fail the decompression, just warn
-        return true;
-    }
-
-    // Write integrity manifest
-    auto write_result = writeIntegrityManifest(dest_path, integrity_map);
-    if (!write_result) {
-        THEMIS_WARN("Phase 1: Failed to write integrity manifest: {}", write_result.error().message());
-        // Don't fail the decompression, just warn
+    auto verify_result = verifyDecompressedBackup(dest_path);
+    if (!verify_result) {
+        ec = std::make_error_code(std::errc::io_error);
+        THEMIS_ERROR("Decompressed backup failed integrity verification: {}",
+                     verify_result.error().message());
+        return false;
     }
 
     return true;

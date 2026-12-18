@@ -18,6 +18,35 @@ ROOT = Path(__file__).resolve().parents[1]
     "CMake, CTest and Ninja are required",
 )
 class CMakeRegistrationContracts(unittest.TestCase):
+    def test_optional_ggml_bridge_is_owned_and_linked_by_storage(self):
+        modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(encoding="utf-8")
+        root = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+
+        self.assertIn(
+            "$<$<BOOL:${THEMIS_HAS_GGML}>:../src/storage/ggml_tensor_bridge.cpp>",
+            modular,
+        )
+        self.assertIn("list(APPEND _themis_storage_deps ggml::ggml)", modular)
+        self.assertIn(
+            "target_compile_definitions(themis_storage PRIVATE THEMIS_ENABLE_GGML_BRIDGE=1)",
+            modular,
+        )
+        storage_tests = (ROOT / "tests" / "storage" / "CMakeLists.txt").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn(
+            "target_link_libraries(${_target} PRIVATE ggml::ggml)",
+            storage_tests,
+        )
+        self.assertIn(
+            "if(NOT TARGET ggml::ggml)",
+            modular,
+        )
+        self.assertIn(
+            "THEMIS_HAS_GGML=ON requested but ggml was not found",
+            root,
+        )
+
     def test_query_lora_provider_uses_lightweight_factory_boundary(self):
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(encoding="utf-8")
         query_source = (

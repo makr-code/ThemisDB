@@ -1,26 +1,6 @@
-/*
-╔═════════════════════════════════════════════════════════════════════╗
-║ ThemisDB - Hybrid Database System                                   ║
-╠═════════════════════════════════════════════════════════════════════╣
-  File:            telemetry.php                                      ║
-  Version:         0.0.5                                              ║
-  Last Modified:   2026-04-15 18:43:11                                ║
-  Author:          unknown                                            ║
-╠═════════════════════════════════════════════════════════════════════╣
-  Quality Metrics:                                                    ║
-    • Maturity Level:  🟢 PRODUCTION-READY                             ║
-    • Quality Score:   100.0/100                                      ║
-    • Total Lines:     383                                            ║
-    • Open Issues:     TODOs: 0, Stubs: 0                             ║
-╠═════════════════════════════════════════════════════════════════════╣
-  Revision History:                                                   ║
-    • 0ae938d481  2026-04-15  feat(updates): anonymous hardware telemetry + Ed25519 bui... ║
-╠═════════════════════════════════════════════════════════════════════╣
-  Status: ✅ Production Ready                                          ║
-╚═════════════════════════════════════════════════════════════════════╝
- */
-
 <?php
+declare(strict_types=1);
+
 /**
  * ThemisDB – Anonymous Hardware Telemetry Receiver
  *
@@ -45,31 +25,26 @@
  *   "cpu_cores":      12,                        // optional
  *   "total_ram_mb":   16384,                     // optional, bucketed to 1024 MiB
  *   "os_family":      "Linux",                   // optional
- *   "cpu_arch":       "x86_64"                   // optional
+ *   "cpu_arch":       "x86_64",                  // optional
+ *   "timezone_bucket":"UTC+01"                  // optional, coarse UTC offset
  * }
  *
  * ── Storage ─────────────────────────────────────────────────────────────────
- * Rows are appended to a SQLite database at the path defined by
- * TELEMETRY_DB_PATH below.  A plain-text NDJSON fallback log is written when
- * the SQLite extension is unavailable.
+ * Rows are written to the Plesk-managed MySQL/MariaDB database configured in
+ * ../private/telemetry_config.php, outside the document root. A failed write
+ * is returned as HTTP 503.
  *
  * ── Deployment notes ────────────────────────────────────────────────────────
  * 1. Upload this file to the document root of api.themisdb.org.
- * 2. Ensure the web-server user can write to TELEMETRY_DB_PATH.
- * 3. Optionally restrict write access to the DB directory via .htaccess so
- *    the SQLite file is not web-accessible.
- * 4. PHP ≥ 8.0 required.  ext-pdo_sqlite recommended (falls back to NDJSON).
+ * 2. Create ../private/telemetry_config.php with the database and setup values.
+ * 3. Enable PHP's PDO MySQL extension and run setup.php once.
+ * 4. Set a separate strong setup_token for the setup/admin endpoints.
+ * 5. PHP ≥ 8.0 required.
  */
-
-declare(strict_types=1);
 
 // ── Configuration ────────────────────────────────────────────────────────────
 
-/** Absolute path to the SQLite database file. */
-define('TELEMETRY_DB_PATH', __DIR__ . '/../data/telemetry/telemetry.sqlite3');
-
-/** Fallback NDJSON log file (used when SQLite is unavailable). */
-define('TELEMETRY_LOG_PATH', __DIR__ . '/../data/telemetry/telemetry.ndjson');
+require_once __DIR__ . '/telemetry_database.php';
 
 /** Maximum accepted payload size in bytes (16 KiB is far more than needed). */
 define('MAX_PAYLOAD_BYTES', 16384);
@@ -129,7 +104,11 @@ if (strlen($raw) > MAX_PAYLOAD_BYTES) {
 }
 
 // Decode JSON.
-$data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+try {
+    $data = json_decode($raw, true, 8, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
+} catch (JsonException) {
+    respondError(400, 'Invalid JSON');
+}
 if (!is_array($data)) {
     respondError(400, 'Invalid JSON');
 }
@@ -180,6 +159,11 @@ $cpuCores   = field($data, 'cpu_cores',    'int');
 $totalRamMb = field($data, 'total_ram_mb', 'int');
 $osFamily   = field($data, 'os_family',    'string');
 $cpuArch    = field($data, 'cpu_arch',     'string');
+$timezoneRaw = field($data, 'timezone_bucket', 'string');
+$timezoneBucket = is_string($timezoneRaw)
+    && preg_match('/^UTC(?:[+-](?:0\d|1[0-4])(?::(?:00|15|30|45))?)?$/', $timezoneRaw)
+    ? $timezoneRaw
+    : null;
 
 // Validate optional hardware numeric ranges.
 if ($cpuCores   !== null && ($cpuCores < 0   || $cpuCores   > 65535))   { $cpuCores   = null; }
@@ -234,42 +218,25 @@ $perfDbSizeBucket  = $perfInt($perf, 'db_size_mb_bucket',         67_108_864);
 // ── Storage ───────────────────────────────────────────────────────────────────
 
 /**
- * Ensure the storage directory exists and is writable.
- */
-function ensureDir(string $path): bool
-{
-    $dir = dirname($path);
-    if (!is_dir($dir)) {
-        return mkdir($dir, 0750, true);
-    }
-    return is_writable($dir);
-}
-
-/**
- * Persist the validated record via PDO/SQLite.
+ * Persist the validated record to the configured MySQL/MariaDB database.
  *
  * Assumes setup.php has been run and the hardware_telemetry table exists.
  *
  * @param array<string,mixed> $record
  */
-function storeViaSqlite(array $record): bool
+function storeViaDatabase(array $record): void
 {
-    if (!class_exists('PDO') || !in_array('sqlite', PDO::getAvailableDrivers(), true)) {
-        return false;
+    $pdo = telemetryPdo();
+    $location = telemetryCoarseNetworkLocation();
+    if ($location['source'] === 'unknown' && $record['timezone_bucket'] !== null) {
+        $location['source'] = 'timezone';
     }
-
-    if (!file_exists(TELEMETRY_DB_PATH)) {
-        error_log('[ThemisDB Telemetry] Database not found – run setup.php first');
-        return false;
-    }
-
-    $pdo = new PDO('sqlite:' . TELEMETRY_DB_PATH);
-    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 
     $stmt = $pdo->prepare(
         'INSERT INTO hardware_telemetry
             (received_at, instance_id, themis_version, timestamp_utc,
              cpu_model, cpu_cores, total_ram_mb, os_family, cpu_arch,
+             timezone_bucket, country_code, region_bucket, network_provider, location_source,
              build_channel, build_id, build_verified,
              perf_avg_query_latency_us, perf_p99_query_latency_us,
              perf_queries_per_second_bucket, perf_cache_hit_rate_pct,
@@ -278,6 +245,7 @@ function storeViaSqlite(array $record): bool
          VALUES
             (:received_at, :instance_id, :themis_version, :timestamp_utc,
              :cpu_model, :cpu_cores, :total_ram_mb, :os_family, :cpu_arch,
+             :timezone_bucket, :country_code, :region_bucket, :network_provider, :location_source,
              :build_channel, :build_id, :build_verified,
              :perf_avg_query_latency_us, :perf_p99_query_latency_us,
              :perf_queries_per_second_bucket, :perf_cache_hit_rate_pct,
@@ -295,6 +263,11 @@ function storeViaSqlite(array $record): bool
         ':total_ram_mb'                   => $record['total_ram_mb'],
         ':os_family'                      => $record['os_family'],
         ':cpu_arch'                       => $record['cpu_arch'],
+        ':timezone_bucket'                => $record['timezone_bucket'],
+        ':country_code'                   => $location['country_code'],
+        ':region_bucket'                  => $location['region_bucket'],
+        ':network_provider'               => $location['network_provider'],
+        ':location_source'                => $location['source'],
         ':build_channel'                  => $record['build_channel'],
         ':build_id'                       => $record['build_id'],
         ':build_verified'                 => $record['build_verified'],
@@ -308,30 +281,6 @@ function storeViaSqlite(array $record): bool
         ':perf_db_size_mb_bucket'         => $record['perf_db_size_mb_bucket'],
     ]);
 
-    return true;
-}
-
-/**
- * Fallback: append a single NDJSON line.
- *
- * @param array<string,mixed> $record
- */
-function storeViaNdjson(array $record): bool
-{
-    if (!ensureDir(TELEMETRY_LOG_PATH)) {
-        return false;
-    }
-
-    $line = json_encode(array_merge(['received_at' => time()], $record)) . "\n";
-    $fh = fopen(TELEMETRY_LOG_PATH, 'a');
-    if ($fh === false) { return false; }
-
-    flock($fh, LOCK_EX);
-    fwrite($fh, $line);
-    flock($fh, LOCK_UN);
-    fclose($fh);
-
-    return true;
 }
 
 // Build the validated record (no raw input beyond this point).
@@ -344,6 +293,7 @@ $record = [
     'total_ram_mb'                   => $totalRamMb,
     'os_family'                      => $osFamily,
     'cpu_arch'                       => $cpuArch,
+    'timezone_bucket'                => $timezoneBucket,
     // build provenance
     'build_channel'                  => $buildChannel,
     'build_id'                       => $buildId,
@@ -359,25 +309,11 @@ $record = [
     'perf_db_size_mb_bucket'         => $perfDbSizeBucket,
 ];
 
-$stored = false;
 try {
-    $stored = storeViaSqlite($record);
-} catch (Throwable) {
-    $stored = false;
-}
-
-if (!$stored) {
-    try {
-        $stored = storeViaNdjson($record);
-    } catch (Throwable) {
-        $stored = false;
-    }
-}
-
-if (!$stored) {
-    // Storage failed – still acknowledge to the client so it does not spam
-    // retries, but log a server-side warning.
-    error_log('[ThemisDB Telemetry] Failed to persist record for instance ' . $instanceId);
+    storeViaDatabase($record);
+} catch (PDOException | RuntimeException $e) {
+    error_log('[ThemisDB Telemetry] Database write failed: ' . $e->getMessage());
+    respondError(503, 'Telemetry storage unavailable');
 }
 
 respondOk('accepted');

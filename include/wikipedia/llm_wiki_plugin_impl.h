@@ -48,6 +48,7 @@
 #endif
 
 #include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -149,12 +150,16 @@ public:
      *   "lint_max_staleness_days": 30,
      *   "llm_wiki_wikipedia":      false,
      *   "splitter_max_tokens":     220,
-     *   "splitter_overlap_tokens": 40
+     *   "splitter_overlap_tokens": 40,
+     *   "max_corpus_bytes":        67108864
      * }
      * ```
      *
      * @param config_json  JSON object string.
-     * @return             `Status::Ok()` on success; error status on failure.
+     * @return             `Status::Ok()` on success; invalid bounds or JSON
+     *                     produce an error status and leave the plugin
+     *                     uninitialized. `max_corpus_bytes` bounds accepted
+     *                     process-local chunk text, not total heap or disk use.
      */
     [[nodiscard]] Status initialize(const std::string& config_json) override;
 
@@ -308,6 +313,8 @@ private:
     int         lint_max_staleness_days_{30};
     int         splitter_max_tokens_{220};
     int         splitter_overlap_tokens_{40};
+    std::uintmax_t max_corpus_bytes_{64ULL * 1024ULL * 1024ULL};
+    std::uintmax_t chunk_text_bytes_{0};
     bool        has_wikipedia_license_{false};
     std::string process_policy_path_;
     bool        process_policy_hot_reload_{false};

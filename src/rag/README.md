@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-16"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -42,6 +42,14 @@ Out of scope:
 - core LLM backend lifecycle and model loading (see `src/llm/`)
 - storage engine internals outside RAG ingestion integration
 - non-RAG HTTP transport and server bootstrap details
+
+## Indexed metadata contract
+
+RAG filters and persistent wiki-cache lookups use the storage module's typed
+scalar equality encoding (`s:`, `i:`, `d:`, `b:`). Clients therefore retain the
+JSON literal type through vector pre-filtering and index lookup. Existing
+RAG-facing metadata and cache indexes must be rebuilt after upgrading; they are
+not read through an untagged compatibility path.
 
 ## Quickstart (Build/Run)
 
@@ -131,6 +139,22 @@ sink persistence are caller/integration responsibilities.
 - Runtime behavior varies with the configured retriever, evaluator, and LLM backend combination.
 - The module does not provide a mandatory end-to-end request pipeline or
   automatically enforce authorization, injection scanning, or quality results.
+- Published HttpServer RAG routes fail closed unless retrieval receives a
+  verified principal and trusted collection authorizer. The direct route
+  propagates authenticated tenant, deadline, cooperative cancellation and W3C
+  trace context; untrusted body/header tenant claims are not consumed. The
+  optional standalone `LLMApiHandler` follows the same verified-claims rule but
+  requires an explicitly wired collection-policy callback and QueryEngine. The
+  production HttpServer uses its separate direct route and does not instantiate
+  that handler.
+- `/vector/search` supports bounded flat scalar equality `filter` objects when
+  the server wires its `SecondaryIndexManager`; the filter fields are prefiltered
+  through indexed candidate keys before ANN. Stored entity scalars and request
+  JSON scalars share one index encoding for strings, integers, finite doubles,
+  and booleans. Invalid filters, missing index
+  wiring, unavailable indexes, and stopped requests fail visibly rather than
+  silently degrading to unfiltered search. These request filters are not an
+  authorization substitute.
 - `CrossEncoderReranker` currently scores with its heuristic implementation;
   loading a model file does not run ONNX inference.
 - Monitoring components are not evidence of durable storage, external alerting,

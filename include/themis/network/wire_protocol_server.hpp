@@ -252,6 +252,7 @@ struct WireRequestContext {
     std::string action;
     std::string resource;
     std::string session_id;
+    uint64_t transport_epoch = 0; ///< Internal trust-interval consistency token.
 };
 
 /**
@@ -546,6 +547,9 @@ public:
      * @param trusted Must be true only when TLS/mTLS is established upstream and
      *        the peer cannot bypass that boundary.
      * @note The default false value rejects credential-bearing authentication.
+     *       Changing an authenticated session to false immediately revokes its
+     *       principal and clears cursor state; protected operations must await a
+     *       new authentication attempt over trusted transport.
      */
     void setCredentialTransportTrusted(bool trusted);
 
@@ -677,6 +681,8 @@ private:
     // Utility methods
     std::optional<WireRequestContext> authorizeRequest(
         std::string_view action, std::string_view resource);
+    [[nodiscard]] bool isRequestContextCurrent(
+        const WireRequestContext& context) const;
     void async_write_bytes(std::vector<uint8_t> bytes);
     void async_write_next_locked();
     void send_error(uint32_t error_code, const std::string& message);
@@ -696,6 +702,8 @@ private:
     WireAuthenticationFn authentication_fn_;
     WireAuthorizationFn authorization_fn_;
     bool credential_transport_trusted_ = false;
+    uint64_t credential_transport_epoch_ = 0;
+    bool secure_aql_only_ = false;
     
     std::vector<uint8_t> read_buffer_;
     std::function<void(const std::string&)> disconnect_callback_;
@@ -733,8 +741,12 @@ private:
         std::vector<std::string> results; ///< Serialised entity payloads.
         std::size_t offset = 0;           ///< Next unread result index.
         int64_t     expires_ms = 0;       ///< Expiry (epoch ms).
+        std::string owner_subject;       ///< Provider-verified cursor owner.
+        std::string owner_tenant;        ///< Provider-verified tenant owner.
+        std::string owner_credential_id; ///< Credential binding at creation.
     };
     mutable std::mutex cursors_mutex_;
+    uint64_t cursor_sequence_ = 0;
     std::unordered_map<std::string, CursorEntry> cursors_;
 #endif
 };
@@ -780,15 +792,13 @@ public:
     
     void start();
     /**
-     * @brief Start only when the production-safe security and backend contract is complete.
+     * @brief Start the bounded secure AQL listener contract.
      * @param diagnostic Output describing the first missing prerequisite.
      * @return True after listener acceptance starts; false without mutating
-     *         listener state when TLS, providers, or context adapters are missing.
-     * @note This additive path requires listener-owned TLS, an authentication
-     *       provider, an authorization provider, context-aware AQL, geo,
-     *       time-series, and graph adapters, and all BPMN context adapters.
-     *       Legacy plaintext start() remains available only for explicit
-     *       compatibility callers.
+     *         listener state when listener TLS, providers, or the AQL adapter is missing.
+     * @note The secure AQL backend is invoked only with a provider-derived
+     *       principal after effective TLS and exact action/resource authorization.
+     *       Other domain operations are not admitted by this bounded contract.
      */
     [[nodiscard]] bool startSecure(std::string& diagnostic);
     void stop();
@@ -890,6 +900,7 @@ private:
     WireAuthenticationFn authentication_fn_;
     WireAuthorizationFn authorization_fn_;
     bool credential_transport_trusted_ = false;
+    bool secure_aql_only_ = false;
 };
 
 // =============================================================================

@@ -1,124 +1,150 @@
-> **Roadmap-Hinweis:** Vage Bullets ohne Akzeptanzkriterien in Checkbox-Tasks überführen. Format: `- [ ] <Task> (Target: <Q/Jahr>)`.
+> **Roadmap-Hinweis:** Modul-Roadmaps sind die kanonische Quelle. Dieses Dokument
+> enthält ausschließlich den automatisiert erzeugten, repository-weiten Stand.
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-09-30
-**Last Updated:** 2026-12-05
+**Last Updated:** 2026-12-18
 **Status:** active
 **AI_Used:** true
 **AI_Models:** unknown
-**AI_Contributor:** GitHub Copilot
+**AI_Contributor:** GitHub Actions deterministic Markdown scanner
 **Human_Review:** false
 **Human_Author:** ThemisDB Contributors
 
 > Exact model backend not verifiable from final document text alone.
 
-<!-- Status: current | generated: 2026-09-30 | source: recursive src/*/ROADMAP.md + module deep-dive + sprint backlog -->
-<!-- Use this file as the master backlog for GitHub Issue creation. -->
-<!-- Each item row maps directly to one GitHub Issue. -->
-
 # ThemisDB — Consolidated Source Roadmap
 
-> **Purpose:** This document aggregates the current hardening backlog and planned feature work
-> from module roadmaps in `src/*/ROADMAP.md` and a direct source validation pass.
-> It combines a source-validated posture with the sprint-sized work items that can be handed to
-> a coding agent for implementation.
+## Purpose
 
-## Module Status Snapshot
+This aggregate provides the current source-backed development backlog across
+`src/*/ROADMAP.md`. It is generated from module-owned checkbox state and must not
+be used as evidence that an implementation, test, benchmark, acceptance gate,
+release or security claim has been verified.
 
-| Status | Module groups | Notes |
-|---|---|---|
-| Production-ready / mostly closed | `server`, `storage`, `network`, `auth`, `security`, `cache`, `analytics`, `failover`, `maintenance`, `updates`, `process`, `execution` | These modules already show significant closure evidence and are not the main backlog driver. |
-| Active hardening | `themis`, `transaction`, `query`, `index`, `sharding`, `replication`, `graph`, `cdc`, `llm`, `rag`, `gpu`, `acceleration`, `geo`, `voice`, `access_model`, `ethics_ai`, `search`, `training` | Main source of roadmap execution risk; all still carry open performance/hardening gates. |
-| Docs-only / external runtime | `llm_streaming`, `vector_search` | `llm_streaming` remains planned. `vector_search` is a governed docs-only boundary mapped to the shared `index` runtime; evidence gaps remain open. |
-| Planned / externalization | `chimera`, plugin externalization tracks | Planning exists, but final implementation boundary still needs a real source path and owner. |
+## Authority and refresh
 
----
+- Implementation status and acceptance criteria are owned by
+  `src/<module>/ROADMAP.md`.
+- The managed section below is refreshed by
+  `scripts/developer_diary_sync.py --render-backlogs`.
+- Detailed, deduplicated task context is published in
+  [DEVELOPER_DIARIES.md](DEVELOPER_DIARIES.md).
+- Refresh proposals are review-only and require a human-reviewed Draft PR.
+- Text outside the managed markers is maintained manually.
 
-## Recursive Roadmap Deep-Dive Snapshot (2026-09-30)
+<!-- source-roadmap-managed:start -->
 
-- **Scope checked:** recursive `src/*/ROADMAP.md` review plus source-path validation for the highest-risk modules.
-- **Current operating posture:** core platform modules are substantially implemented, but several frontier modules still carry open performance gates, benchmark evidence gaps, and source-traceability mismatches.
-- **Highest remaining backlog pressure (open checkbox count, from latest source roadmap scan):**
-  - `query` (59), `acceleration` (42), `llm_wiki` (40), `llm` (40), `transaction` (32), `index` (28), `updates` (27), `search` (27), `rag` (24).
-- **Source-code deep-dive findings requiring follow-up:**
-  - `src/llm_streaming/` remains docs-only (`README.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `.gitkeep`), while its roadmap still describes production implementation.
-  - `src/vector_search/` is a docs-only governance boundary with the complete
-    module document set; its runtime is owned by `src/index/` and
-    `include/index/`. Its roadmap now distinguishes source-backed behavior from
-    open runtime test and benchmark evidence.
-  - Continue with the remaining evidence gates; do not interpret the governance
-    directory as a separate implementation.
+## Generated Module Roadmap Status
 
-### Immediate continuation track (next updates)
-- [ ] Close source-backed provider/consumer wiring gaps using the master matrix
-  [PROVIDER_CONSUMER_WIRING_GAPS.md](PROVIDER_CONSUMER_WIRING_GAPS.md). First
-  close the broken host chains `WR-02` gRPC AQL, `WR-04` SAGA production,
-  `WR-16` operator runtime mapping, then isolate durable-data chains
-  `WR-05` history/conflict, `WR-06` CDC and `WR-08` metadata. Each item must
-  record host construction, typed injection, activation/build gate, caller
-  authorization, lifetime/shutdown and executed integration evidence.
-- [ ] Convert the remaining `WR-01`–`WR-16` entries into one issue per gap
-  using the matrix's issue packet fields. Do not merge separate trust,
-  authorization, lifetime and transport decisions into one generic
-  provider/consumer wrapper task.
-- [~] Resolve source traceability: `vector_search` now maps to the shared
-  `index` runtime, tests, and benchmarks; retain missing evidence and maintainer
-  sign-off as open gates. Complete the `llm_streaming` classification separately
-  (Target: Q4 2026).
-- [ ] Execute release-critical backlog closure in `acceleration`, `query`, `transaction`, `index`, `gpu`, and `rag` with representative-hardware evidence refresh (Target: Q4 2026).
-- [ ] Re-run recursive roadmap deep-dive after each Wave A/B closure batch and sync this consolidated source roadmap (Target: ongoing).
+> Generated: 2026-12-18 · Source SHA: `4846aa67c9c4aeb60f83e0c5b3cb7c667e3aec84`
 
-### Wave Closure Implementation Sequence (2026-09-30)
-- [ ] Wave A completion: finalize Transaction + GPU authoritative representative-hardware and chaos/recovery evidence, then close remaining `release_critical` + p95/p99 gates for Wave-A modules (Target: Q4 2026).
-- [ ] Wave B finish: close remaining hardening blocks in `query`, `acceleration`, `llm_wiki`, `llm`, `index`, `rag`, `search`, `updates`, including Query↔Index↔Storage and LLM↔RAG↔LLM_Wiki integration evidence (Target: Q4 2026).
-- [ ] Wave C validation: consolidate sustained-load security/compliance evidence for `auth`/`security`/`governance` and fail-closed boundary behavior into final sign-off package (Target: Q4 2026).
-- [ ] Wave D operability: close runbook/diagnostics/alerts/recovery and operator-readiness gates with refreshed chaos/failover/recovery evidence (Target: Q1 2027).
-- [ ] Enforce final order: Wave-A residual gates → Wave-B hardening → Wave-C security sign-off → Wave-D operability sign-off → final governance sync + human GA sign-off (Target: Q1 2027).
+This managed section consolidates current checkbox posture from `src/*/ROADMAP.md`. Detailed implementation state and acceptance criteria remain in each module roadmap.
 
----
+- Modules scanned: **75**
+- Extracted `ROADMAP.md` entries: **3169**
+- Open: **2361** · in progress: **700** · uncertain/blocked: **102**
 
-## Sprint-Ready Implementation Backlog for Coding Agent
+Counts describe checkbox state in module-owned documents. They do not prove implementation, execution, acceptance, or release readiness.
 
-The following work items are explicit, bounded, and mapped to source-backed roadmap gaps. Each item is intended to become a GitHub issue and be implementable by a coding agent in a single sprint.
+| Module | Open | In progress | Uncertain/blocked | Active total | Source |
+|---|---:|---:|---:|---:|---|
+| `query` | 60 | 47 | 4 | **107** | [ROADMAP.md](query/ROADMAP.md) |
+| `transaction` | 56 | 45 | 7 | **101** | [ROADMAP.md](transaction/ROADMAP.md) |
+| `rag` | 53 | 47 | 0 | **100** | [ROADMAP.md](rag/ROADMAP.md) |
+| `server` | 55 | 31 | 0 | **86** | [ROADMAP.md](server/ROADMAP.md) |
+| `llm_wiki` | 66 | 14 | 1 | **80** | [ROADMAP.md](llm_wiki/ROADMAP.md) |
+| `index` | 45 | 32 | 1 | **77** | [ROADMAP.md](index/ROADMAP.md) |
+| `llm` | 36 | 40 | 1 | **76** | [ROADMAP.md](llm/ROADMAP.md) |
+| `tensor` | 52 | 18 | 0 | **70** | [ROADMAP.md](tensor/ROADMAP.md) |
+| `training` | 66 | 4 | 0 | **70** | [ROADMAP.md](training/ROADMAP.md) |
+| `importers` | 65 | 0 | 0 | **65** | [ROADMAP.md](importers/ROADMAP.md) |
+| `acceleration` | 29 | 32 | 4 | **61** | [ROADMAP.md](acceleration/ROADMAP.md) |
+| `config` | 60 | 0 | 0 | **60** | [ROADMAP.md](config/ROADMAP.md) |
+| `analytics` | 48 | 10 | 0 | **58** | [ROADMAP.md](analytics/ROADMAP.md) |
+| `gpu` | 36 | 22 | 0 | **58** | [ROADMAP.md](gpu/ROADMAP.md) |
+| `llm_streaming` | 55 | 3 | 0 | **58** | [ROADMAP.md](llm_streaming/ROADMAP.md) |
+| `image_analysis` | 55 | 2 | 0 | **57** | [ROADMAP.md](image_analysis/ROADMAP.md) |
+| `storage` | 26 | 28 | 1 | **54** | [ROADMAP.md](storage/ROADMAP.md) |
+| `access_model` | 35 | 16 | 0 | **51** | [ROADMAP.md](access_model/ROADMAP.md) |
+| `distributed_tensor` | 23 | 28 | 3 | **51** | [ROADMAP.md](distributed_tensor/ROADMAP.md) |
+| `projects` | 50 | 1 | 0 | **51** | [ROADMAP.md](projects/ROADMAP.md) |
+| `cdc` | 44 | 6 | 0 | **50** | [ROADMAP.md](cdc/ROADMAP.md) |
+| `content` | 50 | 0 | 0 | **50** | [ROADMAP.md](content/ROADMAP.md) |
+| `stable_diffusion` | 43 | 7 | 4 | **50** | [ROADMAP.md](stable_diffusion/ROADMAP.md) |
+| `ethics_ai` | 37 | 12 | 0 | **49** | [ROADMAP.md](ethics_ai/ROADMAP.md) |
+| `geo` | 42 | 7 | 0 | **49** | [ROADMAP.md](geo/ROADMAP.md) |
+| `sharding` | 25 | 22 | 7 | **47** | [ROADMAP.md](sharding/ROADMAP.md) |
+| `api` | 35 | 10 | 6 | **45** | [ROADMAP.md](api/ROADMAP.md) |
+| `whisper` | 43 | 2 | 4 | **45** | [ROADMAP.md](whisper/ROADMAP.md) |
+| `search` | 26 | 18 | 0 | **44** | [ROADMAP.md](search/ROADMAP.md) |
+| `vector_search` | 36 | 8 | 0 | **44** | [ROADMAP.md](vector_search/ROADMAP.md) |
+| `execution` | 41 | 0 | 0 | **41** | [ROADMAP.md](execution/ROADMAP.md) |
+| `updates` | 39 | 2 | 0 | **41** | [ROADMAP.md](updates/ROADMAP.md) |
+| `llm_l_wiki` | 40 | 0 | 0 | **40** | [ROADMAP.md](llm_l_wiki/ROADMAP.md) |
+| `observability` | 31 | 9 | 0 | **40** | [ROADMAP.md](observability/ROADMAP.md) |
+| `scraper` | 39 | 1 | 0 | **40** | [ROADMAP.md](scraper/ROADMAP.md) |
+| `aql` | 36 | 2 | 0 | **38** | [ROADMAP.md](aql/ROADMAP.md) |
+| `failover` | 37 | 1 | 0 | **38** | [ROADMAP.md](failover/ROADMAP.md) |
+| `graph` | 21 | 17 | 0 | **38** | [ROADMAP.md](graph/ROADMAP.md) |
+| `replication` | 36 | 1 | 0 | **37** | [ROADMAP.md](replication/ROADMAP.md) |
+| `voice` | 36 | 1 | 0 | **37** | [ROADMAP.md](voice/ROADMAP.md) |
+| `ai` | 33 | 3 | 0 | **36** | [ROADMAP.md](ai/ROADMAP.md) |
+| `document` | 26 | 9 | 0 | **35** | [ROADMAP.md](document/ROADMAP.md) |
+| `retrieval` | 29 | 6 | 0 | **35** | [ROADMAP.md](retrieval/ROADMAP.md) |
+| `temporal` | 32 | 3 | 20 | **35** | [ROADMAP.md](temporal/ROADMAP.md) |
+| `utils` | 33 | 2 | 0 | **35** | [ROADMAP.md](utils/ROADMAP.md) |
+| `maintenance` | 22 | 12 | 4 | **34** | [ROADMAP.md](maintenance/ROADMAP.md) |
+| `network` | 24 | 9 | 0 | **33** | [ROADMAP.md](network/ROADMAP.md) |
+| `cache` | 26 | 6 | 0 | **32** | [ROADMAP.md](cache/ROADMAP.md) |
+| `scheduler` | 31 | 1 | 0 | **32** | [ROADMAP.md](scheduler/ROADMAP.md) |
+| `user_storage_encrypted` | 32 | 0 | 0 | **32** | [ROADMAP.md](user_storage_encrypted/ROADMAP.md) |
+| `rpc_grpc` | 28 | 3 | 0 | **31** | [ROADMAP.md](rpc_grpc/ROADMAP.md) |
+| `exporters` | 24 | 6 | 0 | **30** | [ROADMAP.md](exporters/ROADMAP.md) |
+| `ingestion` | 18 | 12 | 0 | **30** | [ROADMAP.md](ingestion/ROADMAP.md) |
+| `metadata` | 21 | 8 | 6 | **29** | [ROADMAP.md](metadata/ROADMAP.md) |
+| `auth` | 25 | 1 | 4 | **26** | [ROADMAP.md](auth/ROADMAP.md) |
+| `security` | 10 | 16 | 0 | **26** | [ROADMAP.md](security/ROADMAP.md) |
+| `core` | 21 | 4 | 3 | **25** | [ROADMAP.md](core/ROADMAP.md) |
+| `llama_cpp` | 24 | 0 | 0 | **24** | [ROADMAP.md](llama_cpp/ROADMAP.md) |
+| `distributed_knowledge` | 16 | 5 | 0 | **21** | [ROADMAP.md](distributed_knowledge/ROADMAP.md) |
+| `excerpt` | 11 | 10 | 0 | **21** | [ROADMAP.md](excerpt/ROADMAP.md) |
+| `prompt_engineering` | 16 | 5 | 0 | **21** | [ROADMAP.md](prompt_engineering/ROADMAP.md) |
+| `chimera` | 20 | 0 | 0 | **20** | [ROADMAP.md](chimera/ROADMAP.md) |
+| `process` | 18 | 2 | 0 | **20** | [ROADMAP.md](process/ROADMAP.md) |
+| `toolbox` | 20 | 0 | 0 | **20** | [ROADMAP.md](toolbox/ROADMAP.md) |
+| `base` | 15 | 2 | 2 | **17** | [ROADMAP.md](base/ROADMAP.md) |
+| `ai_working` | 12 | 2 | 0 | **14** | [ROADMAP.md](ai_working/ROADMAP.md) |
+| `evaluation` | 13 | 0 | 0 | **13** | [ROADMAP.md](evaluation/ROADMAP.md) |
+| `performance` | 13 | 0 | 0 | **13** | [ROADMAP.md](performance/ROADMAP.md) |
+| `governance` | 11 | 1 | 0 | **12** | [ROADMAP.md](governance/ROADMAP.md) |
+| `agent_skills` | 3 | 8 | 1 | **11** | [ROADMAP.md](agent_skills/ROADMAP.md) |
+| `plugins` | 10 | 1 | 2 | **11** | [ROADMAP.md](plugins/ROADMAP.md) |
+| `timeseries` | 4 | 7 | 0 | **11** | [ROADMAP.md](timeseries/ROADMAP.md) |
+| `themis` | 0 | 10 | 17 | **10** | [ROADMAP.md](themis/ROADMAP.md) |
+| `onnx_clip` | 7 | 0 | 0 | **7** | [ROADMAP.md](onnx_clip/ROADMAP.md) |
+| `chaos` | 5 | 0 | 0 | **5** | [ROADMAP.md](chaos/ROADMAP.md) |
 
-### Sprint 1 — Source Traceability Cleanup
-- [~] `llm_streaming` + `vector_search` source-path repair: vector-search
-  traceability is restored; finish the `llm_streaming` ownership decision
-  (Target: Q4 2026).
-- [ ] Implement a roadmap-source validation check in repo automation that fails if a module README/ROADMAP claims production delivery without matching implementation/test paths. (Target: Q4 2026)
+## Highest active backlog
 
-### Sprint 2 — Acceleration hardening closure
-- [ ] Close the outstanding GPU/CPU parity and benchmark evidence gaps for acceleration and GPU paths; ensure `benchmarks/acceleration` and `benchmarks/index` are tied to real execution evidence. (Target: Q4 2026)
-- [ ] Finalize fail-closed validation for the remaining Category B acceleration edges (geo/BFS/Dijkstra parity + bounded fallback paths) and ensure the roadmap reflects the actual execution status. (Target: Q4 2026)
+This ranking is calculated from explicit open plus in-progress checkboxes in `src/*/ROADMAP.md` only.
 
-### Sprint 3 — Query hardening and Phase C closure
-- [ ] Close the remaining query planner/optimizer hardening items: planner reliability, federation timeout/retry determinism, and query resource-limit observability. (Target: Q4 2026)
-- [ ] Enable/validate Phase C parallel optimization gate for the query module and document the exact evidence required for sign-off. (Target: Q4 2026)
+1. `query` — **107 active** (60 open, 47 in progress)
+2. `transaction` — **101 active** (56 open, 45 in progress)
+3. `rag` — **100 active** (53 open, 47 in progress)
+4. `server` — **86 active** (55 open, 31 in progress)
+5. `llm_wiki` — **80 active** (66 open, 14 in progress)
+6. `index` — **77 active** (45 open, 32 in progress)
+7. `llm` — **76 active** (36 open, 40 in progress)
+8. `tensor` — **70 active** (52 open, 18 in progress)
+9. `training` — **70 active** (66 open, 4 in progress)
+10. `importers` — **65 active** (65 open, 0 in progress)
+11. `acceleration` — **61 active** (29 open, 32 in progress)
+12. `config` — **60 active** (60 open, 0 in progress)
+13. `analytics` — **58 active** (48 open, 10 in progress)
+14. `gpu` — **58 active** (36 open, 22 in progress)
+15. `llm_streaming` — **58 active** (55 open, 3 in progress)
 
-### Sprint 4 — Transaction verification closure
-- [ ] Finish build verification and execution evidence for transaction phases 1–4, including benchmark artifact generation and release-critical gating. (Target: Q4 2026)
-- [ ] Close the remaining crash-recovery and Byzantine/cross-shard fault-injection evidence items, with roadmaps updated to actual pass/fail status. (Target: Q4 2026)
+Full task context, supported-module gaps, and deduplicated cross-document tasks are available in [DEVELOPER_DIARIES.md](DEVELOPER_DIARIES.md).
 
-### Sprint 5 — Wave A/B closure sync
-- [ ] Reconcile the root roadmap with the latest module roadmaps after Wave A/B closure batches and remove stale “complete” claims that lack execution evidence. (Target: Q4 2026)
-- [ ] Build the final release gate package: benchmark evidence, CI artifacts, fail-closed validations, and operator runbooks for the remaining active modules. (Target: Q4 2026)
-
----
-
-## Notes
-
-- This document is intentionally source-driven: module roadmap claims are treated as evidence only when they are backed by concrete implementation, tests, or benchmark artifacts.
-- Closure progress is tracked by module and by wave, not by static roadmap age alone.
-- The central objective for the next sprint cycle is to convert the highest-pressure backlog items into issue-scoped, agent-executable tasks.
-
----
-
-## Suggested GitHub Issue Titles
-
-1. `Sprint: source-traceability cleanup for llm_streaming and vector_search`
-2. `Sprint: acceleration GPU/CPU parity and benchmark evidence closure`
-3. `Sprint: query planner and federation hardening closure`
-4. `Sprint: transaction build/test/benchmark verification closure`
-5. `Sprint: Wave A/B roadmap sync and release gate evidence package`
-
-The remainder of the historic issue-priority tables can remain in place for reference, but the sprint-ready backlog above represents the actionable, current backlog that should be converted into GitHub Issues first.
+<!-- source-roadmap-managed:end -->

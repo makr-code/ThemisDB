@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-15
+Datum: 2026-12-18
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -23,7 +23,7 @@ Status: Active
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `974bfcb07ac1f950`
+- Hash: `5d47f70209f8ca15`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `bc08a16c5adfecd6`
+- Hash: `68c001a12aa8c934`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -122,7 +122,7 @@ Status: Active
 
 ## ai_context/COPILOT_INSTRUCTIONS.md
 - Kategorie: governance_and_docs
-- Hash: `7befc25aca90dabc`
+- Hash: `022053e90d7cfce3`
 - Titel: Copilot Instructions (Repository-wide)
 - Auszug:
   - ---
@@ -329,7 +329,7 @@ Status: Active
 
 ## ai_context/api_contracts/excerpt_api_contracts.md
 - Kategorie: governance_and_docs
-- Hash: `d499f78b201b7c2d`
+- Hash: `3da6badd441a66ea`
 - Titel: Excerpt API contracts
 - Auszug:
   - ---
@@ -365,7 +365,7 @@ Status: Active
 
 ## ai_context/api_contracts/transaction.md
 - Kategorie: governance_and_docs
-- Hash: `1edba63052aae26a`
+- Hash: `7f01af4ff1cf9d71`
 - Titel: Transaction Module Contract
 - Auszug:
   - ---
@@ -392,7 +392,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/ANALYTICS.md
 - Kategorie: governance_and_docs
-- Hash: `d044e793648e59e2`
+- Hash: `a91f4f715fa7d540`
 - Titel: Analytics — Developer LLM Wiki
 - Auszug:
   - ---
@@ -491,7 +491,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `40efba56815bb453`
+- Hash: `e5dd7dffe4d782ea`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -527,7 +527,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/METADATA.md
 - Kategorie: governance_and_docs
-- Hash: `61eb12af6d56e653`
+- Hash: `ed5f34a20ba83e4c`
 - Titel: Metadata module context
 - Auszug:
   - ---
@@ -536,7 +536,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/MODULE_DIRECT_DOXYGEN_CHECK.md
 - Kategorie: governance_and_docs
-- Hash: `a4dd54fcc190fb5d`
+- Hash: `fd6fe003b5d6310e`
 - Titel: Direct Doxygen Check: tensor
 - Auszug:
   - - Source mode: direct_doxygen_markers
@@ -563,7 +563,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/MODULE_DOXYGEN_COVERAGE_SUMMARY.md
 - Kategorie: governance_and_docs
-- Hash: `6a2978734889c425`
+- Hash: `20c780ce4b468770`
 - Titel: Module Doxygen Coverage Summary
 - Auszug:
   - - Module: tensor
@@ -642,9 +642,18 @@ Status: Active
   - Author: "ThemisDB Team"
   - Created: "2026-12-01"
 
+## ai_context/developer_llm_wiki/SHARDING.md
+- Kategorie: governance_and_docs
+- Hash: `e25cde50b25e2811`
+- Titel: Sharding — Developer LLM Wiki
+- Auszug:
+  - ---
+  - Author: "ThemisDB Team"
+  - Created: "2026-12-12"
+
 ## ai_context/developer_llm_wiki/SOLL_IST_GAP_SUMMARY.md
 - Kategorie: governance_and_docs
-- Hash: `4fb945a809e5cd38`
+- Hash: `0da8a2a284f11c8a`
 - Titel: Soll-Ist Gap Summary
 - Auszug:
   - - Generated At: 2026-12-15T07:35:35Z
@@ -713,12 +722,3 @@ Status: Active
   - ---
   - Author: "ThemisDB Team"
   - Created: "2026-12-01"
-
-## ai_context/developer_llm_wiki/UPDATES.md
-- Kategorie: governance_and_docs
-- Hash: `0f5b25fe2955303a`
-- Titel: Updates — Developer LLM Wiki
-- Auszug:
-  - ---
-  - Author: "ThemisDB Team"
-  - Created: "2026-10-31"

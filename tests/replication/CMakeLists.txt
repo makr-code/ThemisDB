@@ -135,12 +135,18 @@ foreach(_src IN LISTS REPLICATION_AUTOGEN_PREFIX_TEST_SOURCES)
     endif()
 
     add_executable(${_target} "${_src}" ${_extra_sources})
+    set(_replication_test_libs ${TEST_LIBS})
+    if(_stem STREQUAL "test_replication_coordinator_focused")
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp)
+        list(REMOVE_ITEM _replication_test_libs GTest::gtest_main ${TEST_GMOCK_LIB})
+    endif()
     target_include_directories(${_target} PRIVATE
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
     target_link_libraries(${_target} PRIVATE
-        ${TEST_LIBS}
+        ${_replication_test_libs}
         themis_core
         spdlog::spdlog
         Threads::Threads

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -35,6 +35,17 @@ The normative sharding behavior is specified in `include/sharding/sharding_api_c
 - **WAL:** ordered, durable append/replay contract; checksum corruption halts replay with `WAL_CORRUPTION`.
 - **Migration:** explicit state transitions, conflict rejection, and rollback/fault reporting for incomplete work.
 - **Router calls:** `ShardRouter` accepts resolver/executor dependencies and exposes point operations; `ShardResult.success` must be checked before consuming its data.
+- **Write concern:** `parseWriteConcern` returns `WriteConcern::INVALID` for
+  malformed/unsupported input. `ONE` remains a local-primary concern; stronger
+  levels fail closed when the shipper/coordinator is unavailable. `WALShipper`
+  publishes acknowledgements only after an apply response reports success and
+  a `last_applied_lsn` at least as new as the batch tail. The coordinator counts
+  one acknowledgement per configured replica for an exact pending LSN and
+  preserves early acknowledgements in a bounded 60-second registration window.
+  The callback is registered for the coordinator lifetime and cleared before
+  coordinator destruction. Clients must treat a timeout as an unknown replica
+  outcome; HTTP entity writes report unavailable/malformed admission before the
+  primary mutation.
 
 ### Sharding WAL type domains
 

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -122,6 +122,32 @@ Its current restore replaces the database directory before copy/reopen,
 while manager-level chain verification and configured protection do not yet
 establish all guarantees advertised by the API. See the
 [backup roadmap](ROADMAP.md) for staging, chain, integrity and option gates.
+The options-based creation APIs fail closed for unsupported encryption or
+compression and propagate requested remote-delivery and retention failures;
+directory encryption and protected restore are not yet implemented. Supported
+compression uses a per-file layout under the normal backup directory while
+leaving `MANIFEST.json` readable; verification and full restore materialize that
+payload first. Backup replacement finalization is transactional with respect to
+its checked rename/remove sequence and reports every filesystem failure.
+New artifacts also contain `INTEGRITY_MANIFEST.json`: verification requires an
+exact inventory of regular payload files and checks each recorded length and
+SHA-256 digest before restore. Canonical manifests are parsed separately. The
+integrity inventory detects accidental omission or corruption; it is not an
+authenticity signature and does not establish predecessor-chain identity.
+
+`GgmlTensorBridge` resolves its production backend without a simulated tensor:
+`THEMIS_HAS_GGML` supplies allocation and type registration, while a custom
+allocator path is linked through the explicit `ggml::ggml` CMake target. The
+bridge source belongs to `themis_storage` only in that enabled configuration;
+missing package or target declarations fail configuration rather than yielding
+a silent no-op production path. A custom allocator receives the live context
+and the decompressed float32 values and
+must return a populated tensor. `THEMIS_HAS_IO_URING` or an injected prefetch
+function supplies the readahead backend. Missing map backends produce invalid
+handles, and prefetch/type-registration calls with no available backend throw.
+CMake fails configuration when an explicitly requested ggml or io_uring
+dependency is absent. `EmbeddedLLM` performs the optional type-registration
+startup call.
 
 ## Data flow
 

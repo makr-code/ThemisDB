@@ -22,6 +22,7 @@ namespace themis {
 
 // Forward declarations
 class RocksDBWrapper;
+class SecondaryIndexManager;
 class VectorIndexManager;
 class FieldEncryption;
 class KeyProvider;
@@ -46,23 +47,28 @@ public:
         std::shared_ptr<VectorIndexManager> vector_index,
         std::shared_ptr<::themis::AuthMiddleware> auth,
         std::shared_ptr<FieldEncryption> field_encryption = nullptr,
-        std::shared_ptr<KeyProvider> key_provider = nullptr
+        std::shared_ptr<KeyProvider> key_provider = nullptr,
+        std::shared_ptr<SecondaryIndexManager> secondary_index = nullptr
     );
 
     /**
      * @brief Search nearest neighbors, optionally using cursor pagination.
      * @param[in] req Borrowed HTTP request with a JSON numeric array `vector`
      * matching the index dimension and optional positive `k` (default 10).
-     * Optional `filter` must be an empty object (a no-op); metadata predicates
-     * are not supported. `use_cursor` enables pagination with an offset `cursor`.
+     * Optional `filter` is a flat object of indexed scalar field/equality pairs.
+     * All predicates are combined with AND and evaluated as a secondary-index
+     * prefilter before ANN. `use_cursor` enables pagination with an offset
+     * `cursor`.
      * @return HTTP 200 with `results`, `k`, and `count`, or cursor-mode `items`,
      * `batch_size`, `has_more`, and optional `next_cursor`. HTTP 400 for invalid
      * input, including a supplied `model_id` or null, scalar, array, or
-     * nonempty object `filter` values;
+     * invalid `filter` shapes/values, or unavailable filter indexes;
      * authorization/policy errors and index failures retain their error responses.
      * @note Omitting `filter` or supplying `{}` performs the same unfiltered
-     * search, including on subsequent cursor pages. Without `model_id`, model
-     * identity is not checked either.
+     * search, including on subsequent cursor pages. Nonempty filters require
+     * the configured vector manager to be constructed with a
+     * `SecondaryIndexManager`; caller filters are query restrictions and are not
+     * authorization. Without `model_id`, model identity is not checked either.
      */
     http::response<http::string_body> handleSearch(const http::request<http::string_body>& req);
 
@@ -153,6 +159,7 @@ private:
     std::shared_ptr<::themis::AuthMiddleware> auth_;
     std::shared_ptr<FieldEncryption> field_encryption_;
     std::shared_ptr<KeyProvider> key_provider_;
+    std::shared_ptr<SecondaryIndexManager> secondary_index_;
 
     // Helper methods
     /**

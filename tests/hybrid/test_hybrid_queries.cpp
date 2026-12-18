@@ -17,6 +17,7 @@
 #include "geo/spatial_backend.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include <nlohmann/json.hpp>
 #include <filesystem>
 
@@ -226,11 +227,12 @@ TEST_F(HybridQueriesTest, VectorGeo_SpatialFilteredANN_BerlinRegion)
 
     // DEBUG: Test spatial filter directly on img1
     {
-        auto val = db->get("images:img1");
-        ASSERT_TRUE(val.has_value()) << "img1 not in DB";
+        auto val = db->get(KeySchema::makeRelationalKey("images", "img1"));
+        ASSERT_TRUE(val) << val.error().message();
+        ASSERT_TRUE(val.value()) << "img1 not in DB";
         
         // Deserialize entity from MessagePack blob
-        auto entity = BaseEntity::deserialize("img1", *val);
+        auto entity = BaseEntity::deserialize("img1", *val.value());
         nlohmann::json doc = nlohmann::json::parse(entity.toJson());
         
         // Manually evaluate spatial_filter with img1
@@ -284,6 +286,104 @@ TEST_F(HybridQueriesTest, VectorGeo_NoSpatialMatches_EmptyResult)
     ASSERT_TRUE(result) << result.error().message();
     auto& results = *result;
     EXPECT_EQ(results.size(), 0u);
+}
+
+TEST_F(HybridQueriesTest, VectorGeo_EnforcesExtraFiltersAfterSpatialCandidateSelection)
+{
+    VectorGeoQuery q;
+    q.table = "images";
+    q.vector_field = "embedding";
+    q.geom_field = "location";
+    q.query_vector = {0.1f, 0.2f, 0.3f};
+    q.k = 1;
+
+    auto varDoc = std::make_shared<VariableExpr>("doc");
+    auto fieldLoc = std::make_shared<FieldAccessExpr>(
+        varDoc, std::string("location"));
+    auto callGeomFromJSON = std::make_shared<FunctionCallExpr>(
+        std::string("ST_GeomFromGeoJSON"),
+        std::vector<std::shared_ptr<Expression>>{fieldLoc});
+    auto litWkt = std::make_shared<LiteralExpr>(LiteralValue(
+        std::string("POLYGON((0 40, 20 40, 20 60, 0 60, 0 40))")));
+    auto callBBox = std::make_shared<FunctionCallExpr>(
+        std::string("ST_GeomFromText"),
+        std::vector<std::shared_ptr<Expression>>{litWkt});
+    q.spatial_filter = std::make_shared<FunctionCallExpr>(
+        std::string("ST_Within"),
+        std::vector<std::shared_ptr<Expression>>{
+            callGeomFromJSON, callBBox});
+
+    auto fieldName = std::make_shared<FieldAccessExpr>(
+        varDoc, std::string("name"));
+    auto berlin = std::make_shared<LiteralExpr>(
+        LiteralValue(std::string("Berlin Tower")));
+    q.extra_filters.emplace_back(std::make_shared<BinaryOpExpr>(
+        BinaryOperator::Neq, fieldName, berlin));
+
+    auto result = engine->executeVectorGeoQuery(q);
+    ASSERT_TRUE(result) << result.error().message();
+    ASSERT_EQ(result->size(), 1u);
+    EXPECT_EQ((*result)[0].pk, "img2")
+        << "The nearest vector must not bypass the non-spatial predicate";
+}
+
+TEST_F(HybridQueriesTest, VectorGeo_EnforcesExtraFiltersInVectorFirstPlan)
+{
+    VectorGeoQuery q;
+    q.table = "images";
+    q.vector_field = "embedding";
+    q.query_vector = {0.1f, 0.2f, 0.3f};
+    q.k = 1;
+
+    auto varDoc = std::make_shared<VariableExpr>("doc");
+    auto fieldLoc = std::make_shared<FieldAccessExpr>(
+        varDoc, std::string("location"));
+    auto callGeomFromJSON = std::make_shared<FunctionCallExpr>(
+        std::string("ST_GeomFromGeoJSON"),
+        std::vector<std::shared_ptr<Expression>>{fieldLoc});
+    auto litWkt = std::make_shared<LiteralExpr>(LiteralValue(
+        std::string("POLYGON((0 40, 20 40, 20 60, 0 60, 0 40))")));
+    auto callBBox = std::make_shared<FunctionCallExpr>(
+        std::string("ST_GeomFromText"),
+        std::vector<std::shared_ptr<Expression>>{litWkt});
+    q.spatial_filter = std::make_shared<FunctionCallExpr>(
+        std::string("ST_Within"),
+        std::vector<std::shared_ptr<Expression>>{
+            callGeomFromJSON, callBBox});
+    q.extra_filters.emplace_back(std::make_shared<BinaryOpExpr>(
+        BinaryOperator::Neq,
+        std::make_shared<FieldAccessExpr>(varDoc, std::string("name")),
+        std::make_shared<LiteralExpr>(
+            LiteralValue(std::string("Berlin Tower")))));
+
+    QueryEngine vectorFirstEngine(
+        *db, *secIdx, *graphIdx, vectorIdx.get(), nullptr);
+    auto result = vectorFirstEngine.executeVectorGeoQuery(q);
+    ASSERT_TRUE(result) << result.error().message();
+    ASSERT_EQ(result->size(), 1u);
+    EXPECT_EQ((*result)[0].pk, "img2");
+}
+
+TEST_F(HybridQueriesTest, VectorOnly_ExpandsCandidatesUntilFilteredTopKIsFilled)
+{
+    VectorGeoQuery q;
+    q.table = "images";
+    q.vector_field = "embedding";
+    q.query_vector = {0.1f, 0.2f, 0.3f};
+    q.k = 1;
+
+    auto varDoc = std::make_shared<VariableExpr>("doc");
+    q.extra_filters.emplace_back(std::make_shared<BinaryOpExpr>(
+        BinaryOperator::Neq,
+        std::make_shared<FieldAccessExpr>(varDoc, std::string("name")),
+        std::make_shared<LiteralExpr>(
+            LiteralValue(std::string("Berlin Tower")))));
+
+    auto result = engine->executeVectorGeoQuery(q);
+    ASSERT_TRUE(result) << result.error().message();
+    ASSERT_EQ(result->size(), 1u);
+    EXPECT_EQ((*result)[0].pk, "img2")
+        << "A later ANN candidate must fill top-k after raw candidates are rejected";
 }
 
 // ============================================================================

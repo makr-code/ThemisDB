@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-30"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,7 +20,13 @@ This page distinguishes model inference that produces embeddings from vector sim
 
 `AiInferenceRequest` carries a host-side FP32 tensor (`input_data`, `input_elements`, `input_shape`), a `model_path`, a `task_tag` such as `"embedding"`, and a preferred precision. The caller must supply valid storage for the duration of the synchronous `run()` call. The dispatcher probes available providers and attempts the preferred precision where supported, falling back to FP32 on that candidate when available.
 
-Do not treat the generic CPU fallback as an embedding model. In `dispatchCpuFallback()`, non-similarity work validates that the input pointer is non-null and the element count is non-zero, then returns an identity copy of the input tensor. It does not load `model_path` or generate an embedding. The ONNX Runtime path requires non-empty input and a model path; actual model output and provider availability depend on the linked runtime and model. A successful identity-copy result is therefore not evidence that an embedding model ran.
+Do not treat the generic CPU fallback as an embedding model. For non-similarity
+work, `dispatchCpuFallback()` validates the input and then returns a structured
+unsupported-inference failure; it neither loads `model_path` nor copies the
+input into successful output. The ONNX Runtime path requires a model path and
+actual model output/provider availability depend on the linked runtime and
+model. Successful embedding output therefore proves that a real configured
+inference path ran, rather than a CPU identity-copy shortcut.
 
 ## Vector similarity request
 

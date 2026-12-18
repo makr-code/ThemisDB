@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -93,9 +93,15 @@ routing to consumers such as query federation; shard WAL coordination consumes
 storage WAL facilities. The entity server's write-concern path uses the
 sharding coordinator, not `replication::ReplicationManager`. Coordinator,
 transport and store lifetimes and ACK identity must be established on each
-wired path; the current ACK limitations below preclude inferring replica
-durability. [`tests/sharding`](../../tests/sharding/) provides focused test
-sources, not a current pass.
+wired path. The production `WALShipper` callback now publishes only apply
+responses that report success through the last LSN in the shipped batch.
+`ReplicationCoordinator` snapshots configured membership, counts each replica
+once, retains bounded early acknowledgements and fails closed when stronger
+write concerns lack a usable shipper. This closes the local coordinator and
+callback-integration gap, but does not establish end-to-end disk durability:
+the replica sync point, multi-process restart/topology behavior and two-follower
+runtime path remain acceptance evidence. [`tests/sharding`](../../tests/sharding/)
+provides focused test sources, not a current pass.
 
 **Target:** Domain operations exposed through the
 [server plan](../server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md) must retain

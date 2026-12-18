@@ -98,14 +98,18 @@ Security components are invoked at their owning boundaries rather than forming o
 For example, `AQLInjectionDetector` accepts query text and parameters; `FieldEncryption` uses the security key-provider/encryption APIs; `RBAC` implements permission matching. See [`field_encryption.cpp`](field_encryption.cpp), [`rbac.cpp`](rbac.cpp), and [`aql_injection_detector.cpp`](aql_injection_detector.cpp).
 
 `PKIKeyProvider::getGroupDEK(group_name)` accepts no caller identity and is not
-an authorization check. Its current implementation loads or creates the key;
-on a cache miss for an absent stored key it generates a DEK and attempts to
-persist the key and metadata. The underlying statusless storage read can also
-make a backend failure indistinguishable from absence, so the load-or-create
-branch may generate a replacement key in that case. Consumers must authorize
-group membership before requesting key material. Read/decrypt flows that must
-not mutate key state or mask storage errors need a distinct existing-key lookup;
-see the [security roadmap](ROADMAP.md) and the
+an authorization check. It remains the explicit load-or-create operation for
+write/provisioning callers. `getExistingGroupDEK(group_name)` is the separate
+read-only operation used by the entity and query decryption paths. It returns
+`std::nullopt` only when both group metadata and key state are confirmed absent;
+storage failures, malformed metadata or key records, missing keys referenced by
+metadata, and authenticated-decryption failures throw. It never writes key or
+metadata records. Consumers must still authorize group membership before
+requesting either operation; the provider itself is not an authorization
+boundary. The server entity and query readers now perform that preflight
+against verified principal groups, persisted `<field>_group`, and schema
+`allowed_groups`, and complete all result preflights before the first existing
+group-key lookup. See the [security roadmap](ROADMAP.md) and the
 [server read-decryption task](../server/ROADMAP.md).
 
 ## Sequenz (kritischer Ablauf)

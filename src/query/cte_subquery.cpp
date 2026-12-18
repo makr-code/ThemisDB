@@ -508,9 +508,8 @@ Result<nlohmann::json> SubqueryEvaluator::evaluateScalarSubquery(
             
             if (!result.has_value()) {
                 return Err<nlohmann::json>(
-                    errors::ErrorCode::ERR_QUERY_SUBQUERY_FAILED,
-                    fmt::format("Scalar subquery JOIN execution failed: {}", result.error().message())
-                );
+                    result.error().code(),
+                    fmt::format("Scalar subquery JOIN execution failed: {}", result.error().message()));
             }
             results = std::move(*result);
             
@@ -527,7 +526,9 @@ Result<nlohmann::json> SubqueryEvaluator::evaluateScalarSubquery(
                         *stop_reason = request->stopReason();
                     }
                     return Err<nlohmann::json>(
-                        errors::ErrorCode::ERR_QUERY_SUBQUERY_FAILED,
+                        request->stopReason() == query::StopReason::Cancelled
+                            ? errors::ErrorCode::ERR_QUERY_CANCELLED
+                            : errors::ErrorCode::ERR_QUERY_TIMEOUT,
                         request->stopReason() == query::StopReason::Cancelled
                             ? "Scalar subquery cancelled"
                             : "Scalar subquery deadline exceeded");
@@ -620,9 +621,8 @@ Result<nlohmann::json> SubqueryEvaluator::evaluateArraySubquery(
             );
             if (!result.has_value()) {
                 return Err<nlohmann::json>(
-                    errors::ErrorCode::ERR_QUERY_SUBQUERY_FAILED,
-                    fmt::format("Correlated subquery JOIN execution failed: {}", result.error().message())
-                );
+                    result.error().code(),
+                    fmt::format("Correlated subquery JOIN execution failed: {}", result.error().message()));
             }
             results = std::move(*result);
 
@@ -639,7 +639,9 @@ Result<nlohmann::json> SubqueryEvaluator::evaluateArraySubquery(
                         *stop_reason = request->stopReason();
                     }
                     return Err<nlohmann::json>(
-                        errors::ErrorCode::ERR_QUERY_SUBQUERY_FAILED,
+                        request->stopReason() == query::StopReason::Cancelled
+                            ? errors::ErrorCode::ERR_QUERY_CANCELLED
+                            : errors::ErrorCode::ERR_QUERY_TIMEOUT,
                         request->stopReason() == query::StopReason::Cancelled
                             ? "Correlated subquery cancelled"
                             : "Correlated subquery deadline exceeded");
@@ -727,9 +729,8 @@ Result<bool> SubqueryEvaluator::evaluateInSubquery(
             if (!result) {
                 THEMIS_ERROR("IN subquery JOIN execution failed: {}", result.error().message());
                 return Err<bool>(
-                    ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-                    fmt::format("IN subquery JOIN execution failed: {}", result.error().message())
-                );
+                    result.error().code(),
+                    fmt::format("IN subquery JOIN execution failed: {}", result.error().message()));
             }
             results = std::move(*result);
             
@@ -746,7 +747,9 @@ Result<bool> SubqueryEvaluator::evaluateInSubquery(
                         *stop_reason = request->stopReason();
                     }
                     return Err<bool>(
-                        ErrorCode::ERR_QUERY_SUBQUERY_FAILED,
+                        request->stopReason() == query::StopReason::Cancelled
+                            ? ErrorCode::ERR_QUERY_CANCELLED
+                            : ErrorCode::ERR_QUERY_TIMEOUT,
                         request->stopReason() == query::StopReason::Cancelled
                             ? "IN subquery cancelled"
                             : "IN subquery deadline exceeded");
@@ -851,9 +854,8 @@ Result<bool> SubqueryEvaluator::evaluateExistsSubquery(
             if (!result) {
                 THEMIS_ERROR("EXISTS subquery JOIN execution failed: {}", result.error().message());
                 return Err<bool>(
-                    ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-                    fmt::format("EXISTS subquery JOIN execution failed: {}", result.error().message())
-                );
+                    result.error().code(),
+                    fmt::format("EXISTS subquery JOIN execution failed: {}", result.error().message()));
             }
             
             return Ok(!result.value().empty());
@@ -871,7 +873,9 @@ Result<bool> SubqueryEvaluator::evaluateExistsSubquery(
                         *stop_reason = request->stopReason();
                     }
                     return Err<bool>(
-                        ErrorCode::ERR_QUERY_SUBQUERY_FAILED,
+                        request->stopReason() == query::StopReason::Cancelled
+                            ? ErrorCode::ERR_QUERY_CANCELLED
+                            : ErrorCode::ERR_QUERY_TIMEOUT,
                         request->stopReason() == query::StopReason::Cancelled
                             ? "EXISTS subquery cancelled"
                             : "EXISTS subquery deadline exceeded");

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-09"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-15"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -117,16 +117,36 @@ and failure semantics are defined by each public header and implementation.
 
 ### Secondary-index write boundary
 
-The `WriteBatchWrapper` overloads read old entities and scan unique indexes
-from the database rather than from earlier operations staged in that batch.
-An atomic batch commit therefore does not establish read-your-writes,
-per-operation rollback or uniqueness across concurrent writers. In
-particular, the HTTP multi-operation batch caller can continue after an index
-error even when that operation already staged mutations. The transaction
-overload reads its old entity through the transaction, but checks uniqueness by
-scanning the database; regular/composite sentinel locks do not make that scan
-include staged entries. Sparse and partial unique paths do not acquire those
-sentinels.
+The `WriteBatchWrapper` and `TransactionWrapper` secondary-index paths retain
+the final staged value or deletion for each key. Preimage reads and regular,
+composite, sparse and partial unique scans therefore use the combined
+committed/staged view. A batch or transaction acquires the wrapper's secondary
+write lock on its first index mutation and retains it through commit or
+rollback. This serializes check-and-stage through commit for direct, caller
+batch and MVCC callers sharing the same `RocksDBWrapper`; RocksDB transaction
+sentinels remain in place for regular/composite transactions.
+
+A failed secondary-index operation marks the handle unusable: commit is
+rejected until rollback/destruction, preventing a partial staged primary/index
+update from being committed after an error. That includes batch/transaction
+preimage read failures and undecodable preimages, which are errors rather than
+cleanup fallback inputs. Regular, composite, sparse and partial unique-prefix
+scan failures are also propagated as operation errors and never interpreted as
+proof that no conflict exists. This is an in-process manager protocol, not a
+fence for raw storage writers or a second wrapper/process opening the same
+database.
+Callers must still resolve each batch/transaction terminally rather than
+retaining it across unrelated work.
+
+### Secondary-index read boundary
+
+Exact-key secondary reads for regular/sparse equality, composite equality and
+partial equality translate checked metadata-read failures into a failed
+`Status` and an empty result vector. Checked prefix iteration also discards
+accumulated keys when RocksDB reports an iterator error. A backend failure is
+therefore distinct from a successful scan that has no matches for these exact
+lookup paths. Range, anchored-range, geo and full-text read families still
+have separate metadata/scoring propagation work tracked in the roadmap.
 
 The ordinary `put(table, entity)` and `erase(table, pk)` overloads still create
 a `WriteBatchWrapper` and delegate to these batch overloads. In the current
@@ -150,9 +170,8 @@ handling sparse, geo, TTL or fulltext entries. The fallback uses void
 `scanPrefix()`, which logs and discards checked-scan errors. Thus a failed read
 or cleanup scan can be mistaken for absence or successful cleanup before the
 primary mutation is committed.
-These are source-derived risks, not reproduced violations;
-the [index roadmap](ROADMAP.md) and [server roadmap](../server/ROADMAP.md)
-define the pending real-RocksDB and ingress evidence.
+The [index roadmap](ROADMAP.md) and [server roadmap](../server/ROADMAP.md)
+still define pending fault-injection, cross-process and ingress evidence.
 
 `putBatch` commits chunks independently and checks each primary key during
 that chunk, so later validation errors can follow earlier commits. Index
@@ -296,6 +315,24 @@ operations are checkpoint-only. See
 [`include/server/vector_api_handler.h`](../../include/server/vector_api_handler.h),
 [`src/server/vector_api_handler.cpp`](../server/vector_api_handler.cpp), and
 the [server integration boundary](../server/ARCHITECTURE.md#critical-integration-vector-and-rag-http-apis).
+
+`GPUVectorIndex` retains the CPU-side vector store regardless of the active
+backend, but runtime delegation is fail-closed by configuration. A Vulkan,
+CUDA, or HIP search failure uses that CPU copy only when `allowCPUFallback` is
+enabled; otherwise the single or batch operation returns an empty result
+without changing the active backend.
+
+The human-approved `INDEX-AUD-GI-01` direct-write graph migration is incremental:
+legacy `_sensitive=true` input continues to encrypt `_weight` and `metadata`,
+but a successful rewrite stores the canonical `encrypt_fields` list and omits
+the obsolete selector. This preserves legacy behavior without silently
+rewriting records on read. `INDEX-AUD-GI-02` remains approved, but its
+caller-owned transaction overload is fail-closed and currently has no active
+migration caller. `INDEX-AUD-GI-03` keeps pre-v2.0 `graph:out` and
+`graph:in` parsing active; temporal aggregation now consumes that one parser
+path instead of a second aggregate-only key interpretation. Neither mechanism
+proves complete inventory migration. The compatibility paths retain a v2.6.0
+removal target after makr-code-approved migration evidence is available.
 
 ### Graph storage boundary
 

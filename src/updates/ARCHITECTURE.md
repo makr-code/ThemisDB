@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-17"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -92,6 +92,7 @@ The updates module composes update state management, release manifest and delta-
 | manifest contract | explicit manifest serialization and validation behavior |
 | patch/migration contract | delta and schema operations with API-specific failure handling |
 | rollout contract | local rollout state and caller-supplied coordination and health checks |
+| hardware telemetry | Server startup starts the run-scoped reporter after readiness unless `updates.telemetry.enabled: false`; see [operations](OPERATIONS.md) for payload and cadence. |
 
 ## Source-traced update lifecycle (2026-12-04)
 

@@ -385,6 +385,48 @@ std::optional<InferenceResponse> LLMResponseCache::get(const std::string& prompt
     return std::nullopt;
 }
 
+std::optional<InferenceResponse> LLMResponseCache::getExact(const std::string& key) {
+    const auto start = std::chrono::high_resolution_clock::now();
+    std::lock_guard<std::mutex> lock(cache_mutex_);
+
+    const std::hash<std::string> hasher;
+    const std::string exact_pk = "llm_cache_" + std::to_string(hasher(key));
+    auto exact_it = response_store_.find(exact_pk);
+    if (exact_it == response_store_.end() || exact_it->second.prompt != key) {
+        stats_.misses.fetch_add(1, std::memory_order_relaxed);
+        return std::nullopt;
+    }
+    if (isExpired(exact_it->second)) {
+        if (vector_index_) {
+            vector_index_->removeByPk(exact_it->first);
+        }
+        response_store_.erase(exact_it);
+        stats_.total_entries.store(response_store_.size(), std::memory_order_relaxed);
+        stats_.misses.fetch_add(1, std::memory_order_relaxed);
+        return std::nullopt;
+    }
+
+    stats_.hits.fetch_add(1, std::memory_order_relaxed);
+    const auto duration =
+        std::chrono::duration<double, std::milli>(
+            std::chrono::high_resolution_clock::now() - start)
+            .count();
+    const auto total_ops =
+        stats_.hits.load(std::memory_order_relaxed) +
+        stats_.misses.load(std::memory_order_relaxed);
+    const auto previous_avg = stats_.avg_lookup_time_ms.load(std::memory_order_relaxed);
+    if (total_ops > 0) {
+        stats_.avg_lookup_time_ms.store(
+            (previous_avg * static_cast<double>(total_ops - 1) + duration) /
+                static_cast<double>(total_ops),
+            std::memory_order_relaxed);
+    }
+    if (metrics_collector_) {
+        metrics_collector_->recordCacheHit(cache_name_);
+    }
+    return exact_it->second.response;
+}
+
 /**
  * @brief Invalidate.
  * @param[in] pattern Input parameter.

@@ -21,6 +21,37 @@
 
 using namespace themis;
 
+rag::RetrievalExecutionContext trustedRAGContext() {
+    rag::RetrievalExecutionContext context;
+    context.principal_id = "test-principal";
+    context.authorize_collection = [](const std::string&) { return true; };
+    return context;
+}
+
+class TrustedTestRAGProvider {
+public:
+    explicit TrustedTestRAGProvider(query::QueryEngine& engine) : provider_(engine) {}
+
+    Result<rag::RetrievalResult> retrieve(
+        const rag::RetrievalRequest& request,
+        rag::RetrievalExecutionContext context = {}) const {
+        auto trusted = trustedRAGContext();
+        if (context.principal_id.empty()) context.principal_id = trusted.principal_id;
+        if (!context.authorize_collection)
+            context.authorize_collection = std::move(trusted.authorize_collection);
+        return provider_.retrieve(request, context);
+    }
+
+    Result<rag::RetrievalResult> retrieveRaw(
+        const rag::RetrievalRequest& request,
+        const rag::RetrievalExecutionContext& context = {}) const {
+        return provider_.retrieve(request, context);
+    }
+
+private:
+    rag::RAGProvider provider_;
+};
+
 class RAGProviderTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -38,7 +69,7 @@ protected:
         ASSERT_TRUE(vector_->init("docs", 2, VectorIndexManager::Metric::COSINE).ok);
         engine_ = std::make_unique<query::QueryEngine>(
             *db_, *secondary_, *graph_, vector_.get(), nullptr);
-        provider_ = std::make_unique<rag::RAGProvider>(*engine_);
+        provider_ = std::make_unique<TrustedTestRAGProvider>(*engine_);
     }
 
     void TearDown() override {
@@ -74,14 +105,35 @@ protected:
         ASSERT_TRUE(vector_->addEntity(entity).ok);
     }
 
+    bool storeGraphNode(const BaseEntity& entity) {
+        return graph_->putNode(entity).ok;
+    }
+
     std::filesystem::path path_;
     std::shared_ptr<RocksDBWrapper> db_;
     std::shared_ptr<SecondaryIndexManager> secondary_;
     std::shared_ptr<GraphIndexManager> graph_;
     std::shared_ptr<VectorIndexManager> vector_;
     std::unique_ptr<query::QueryEngine> engine_;
-    std::unique_ptr<rag::RAGProvider> provider_;
+    std::unique_ptr<TrustedTestRAGProvider> provider_;
 };
+
+TEST_F(RAGProviderTest, RejectsMissingTrustedIdentityOrAuthorization) {
+    rag::RetrievalExecutionContext missing_identity;
+    missing_identity.authorize_collection =
+        [](const std::string&) { return true; };
+    auto identity_result = provider_->retrieveRaw({}, missing_identity);
+    ASSERT_FALSE(identity_result);
+    EXPECT_EQ(identity_result.error().code(),
+              errors::ErrorCode::ERR_QUERY_ACCESS_DENIED);
+
+    rag::RetrievalExecutionContext missing_authorizer;
+    missing_authorizer.principal_id = "test-principal";
+    auto authorization_result = provider_->retrieveRaw({}, missing_authorizer);
+    ASSERT_FALSE(authorization_result);
+    EXPECT_EQ(authorization_result.error().code(),
+              errors::ErrorCode::ERR_QUERY_ACCESS_DENIED);
+}
 
 TEST_F(RAGProviderTest, RetrievesBinaryEntitiesThroughTheRelationalContract) {
     storeDocument("d1", "stored evidence");
@@ -163,21 +215,15 @@ TEST_F(RAGProviderTest, VectorIngestionSinkMaterializesPersistedSourceText) {
     ingestion::VectorRecord record;
     record.chunk_id = "source-1:0";
     record.source_file_id = "source-1";
-    record.text_snippet = "authoritative persisted source text";
+    record.text_snippet = "stale copied vector snippet";
     record.embedding = {1.0f, 0.0f};
     ASSERT_TRUE(sink.writeVectors({record}, {"tenant-test", "docs"}));
-
-    const auto stale_vector = BaseEntity::fromFields(record.chunk_id, {
-        {"chunk_id", record.chunk_id},
-        {"source_file_id", record.source_file_id},
-        {"text_snippet", std::string{"stale copied vector snippet"}},
-        {"embedding", record.embedding},
-        {"source_ref_type", std::string{"ingestion_chunk"}},
-        {"source_ref_collection", std::string{"ingestion_sources"}},
-        {"source_ref_key", record.chunk_id},
-        {"source_ref_provenance", record.source_file_id}
-    });
-    ASSERT_TRUE(vector_->addEntity(stale_vector).ok);
+    ASSERT_TRUE(secondary_->put(
+        "ingestion_sources",
+        BaseEntity::fromFields(record.chunk_id, {
+            {"source_file_id", record.source_file_id},
+            {"content", std::string{"authoritative persisted source text"}}
+        })).ok);
 
     query::VectorGeoQuery query;
     query.table = "docs";
@@ -439,9 +485,11 @@ TEST_F(RAGProviderTest, ContentManagerChunkVectorPreservesTextAndSourceIdentity)
 
     const auto source_key = std::string{"chunk:content-1-chunk-0"};
     auto stored_source = db_->get(source_key);
-    ASSERT_TRUE(stored_source.has_value());
+    ASSERT_TRUE(stored_source);
+    ASSERT_TRUE(stored_source.value().has_value());
+    const auto& source_bytes = *stored_source.value();
     auto source_record = nlohmann::json::parse(
-        std::string(stored_source->begin(), stored_source->end()));
+        std::string(source_bytes.begin(), source_bytes.end()));
     source_record["text"] = "authoritative source text";
     const auto serialized_source = source_record.dump();
     ASSERT_TRUE(db_->put(source_key, std::vector<std::uint8_t>(
@@ -454,7 +502,7 @@ TEST_F(RAGProviderTest, ContentManagerChunkVectorPreservesTextAndSourceIdentity)
     query.query_vector = {1.0f, 0.0f};
     rag::RetrievalRequest request;
     request.query = query;
-    const auto result = content_provider.retrieve(request);
+    const auto result = content_provider.retrieve(request, trustedRAGContext());
 
     ASSERT_TRUE(result) << result.error().context();
     ASSERT_EQ(result->candidates.size(), 1);
@@ -507,18 +555,20 @@ TEST_F(RAGProviderTest, ContentManagerVectorRejectsMissingAndCorruptChunkSources
     rag::RetrievalRequest request;
     request.query = query;
 
-    const auto result = content_provider.retrieve(request);
+    const auto result = content_provider.retrieve(request, trustedRAGContext());
     ASSERT_TRUE(result) << result.error().context();
     EXPECT_TRUE(result->candidates.empty());
     EXPECT_EQ(result->rejected_documents, 1);
 
     ASSERT_TRUE(db_->put("chunk:content-2-chunk-0", "{"));
-    const auto corrupt_result = content_provider.retrieve(request);
+    const auto corrupt_result =
+        content_provider.retrieve(request, trustedRAGContext());
     ASSERT_FALSE(corrupt_result);
     EXPECT_EQ(corrupt_result.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
 
     ASSERT_TRUE(db_->put("chunk:content-2-chunk-0", "[]"));
-    const auto invalid_shape_result = content_provider.retrieve(request);
+    const auto invalid_shape_result =
+        content_provider.retrieve(request, trustedRAGContext());
     ASSERT_FALSE(invalid_shape_result);
     EXPECT_EQ(invalid_shape_result.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
 }
@@ -555,7 +605,7 @@ TEST_F(RAGProviderTest, ContentManagerChunkSourceCanMaterializeWithoutVectorText
     rag::RetrievalRequest request;
     request.query = query;
 
-    const auto result = content_provider.retrieve(request);
+    const auto result = content_provider.retrieve(request, trustedRAGContext());
     ASSERT_TRUE(result) << result.error().context();
     ASSERT_EQ(result->candidates.size(), 1);
     EXPECT_EQ(result->candidates.front().content, "canonical source-only evidence");
@@ -592,9 +642,11 @@ TEST_F(RAGProviderTest, ContentManagerVectorRejectsChunkFromDifferentContent) {
 
     const auto source_key = std::string{"chunk:content-3-chunk-0"};
     const auto stored_source = db_->get(source_key);
-    ASSERT_TRUE(stored_source.has_value());
+    ASSERT_TRUE(stored_source);
+    ASSERT_TRUE(stored_source.value().has_value());
+    const auto& source_bytes = *stored_source.value();
     auto source_record = nlohmann::json::parse(
-        std::string(stored_source->begin(), stored_source->end()));
+        std::string(source_bytes.begin(), source_bytes.end()));
     source_record["content_id"] = "other-content";
     const auto serialized_source = source_record.dump();
     ASSERT_TRUE(db_->put(source_key, std::vector<std::uint8_t>(
@@ -608,7 +660,7 @@ TEST_F(RAGProviderTest, ContentManagerVectorRejectsChunkFromDifferentContent) {
     rag::RetrievalRequest request;
     request.query = query;
 
-    const auto result = content_provider.retrieve(request);
+    const auto result = content_provider.retrieve(request, trustedRAGContext());
     ASSERT_TRUE(result) << result.error().context();
     EXPECT_TRUE(result->candidates.empty());
     EXPECT_EQ(result->rejected_documents, 1);
@@ -618,7 +670,8 @@ TEST_F(RAGProviderTest, ContentManagerVectorRejectsChunkFromDifferentContent) {
     const auto stale_source = source_record.dump();
     ASSERT_TRUE(db_->put(source_key, std::vector<std::uint8_t>(
         stale_source.begin(), stale_source.end())));
-    const auto stale_result = content_provider.retrieve(request);
+    const auto stale_result =
+        content_provider.retrieve(request, trustedRAGContext());
     ASSERT_TRUE(stale_result) << stale_result.error().context();
     EXPECT_TRUE(stale_result->candidates.empty());
     EXPECT_EQ(stale_result->rejected_documents, 1);
@@ -646,7 +699,7 @@ TEST_F(RAGProviderTest, VectorOnlyMetadataIsNotMaterializedAsEvidence) {
 TEST_F(RAGProviderTest, GraphMaterializesCanonicalNodeStorage) {
     const auto entity = BaseEntity::fromFields(
         "docs/g1", {{"content", std::string{"graph evidence"}}});
-    ASSERT_TRUE(db_->put(KeySchema::makeGraphNodeKey("docs/g1"), entity.serialize()));
+    ASSERT_TRUE(storeGraphNode(entity));
     rag::GraphRetrievalQuery query;
     query.start_vertex = "docs/g1";
     query.max_depth = 0;
@@ -793,8 +846,9 @@ TEST_F(RAGProviderTest, RequestScopedAuthorizationExceptionsFailClosed) {
 TEST_F(RAGProviderTest, RequestScopedGraphAuthorizationPrecedesCrossCollectionVertexRead) {
     const auto start = BaseEntity::fromFields(
         "docs/start", {{"content", std::string{"authorized start"}}});
-    ASSERT_TRUE(db_->put(KeySchema::makeGraphNodeKey("docs/start"), start.serialize()));
+    ASSERT_TRUE(storeGraphNode(start));
     BaseEntity edge("edge-1");
+    edge.setField("id", std::string{"edge-1"});
     edge.setField("_from", std::string{"docs/start"});
     edge.setField("_to", std::string{"private/secret"});
     ASSERT_TRUE(graph_->addEdge(edge).ok);
@@ -821,9 +875,10 @@ TEST_F(RAGProviderTest, TenantScopedGraphRetrievalAllowsSameTenantVertices) {
     const auto same_tenant = BaseEntity::fromFields(
         "docs/same-tenant", {{"content", std::string{"same tenant evidence"}},
                              {"tenant_id", std::string{"acme"}}});
-    ASSERT_TRUE(db_->put(KeySchema::makeGraphNodeKey("docs/start"), start.serialize()));
-    ASSERT_TRUE(db_->put(KeySchema::makeGraphNodeKey("docs/same-tenant"), same_tenant.serialize()));
+    ASSERT_TRUE(storeGraphNode(start));
+    ASSERT_TRUE(storeGraphNode(same_tenant));
     BaseEntity edge("edge-same-tenant");
+    edge.setField("id", std::string{"edge-same-tenant"});
     edge.setField("_from", std::string{"docs/start"});
     edge.setField("_to", std::string{"docs/same-tenant"});
     ASSERT_TRUE(graph_->addEdge(edge).ok);
@@ -850,9 +905,10 @@ TEST_F(RAGProviderTest, TenantScopedGraphRetrievalDeniesForeignVertexBeforeExpan
     const auto foreign = BaseEntity::fromFields(
         "docs/foreign", {{"content", std::string{"foreign evidence"}},
                          {"tenant_id", std::string{"other"}}});
-    ASSERT_TRUE(db_->put(KeySchema::makeGraphNodeKey("docs/start"), start.serialize()));
-    ASSERT_TRUE(db_->put(KeySchema::makeGraphNodeKey("docs/foreign"), foreign.serialize()));
+    ASSERT_TRUE(storeGraphNode(start));
+    ASSERT_TRUE(storeGraphNode(foreign));
     BaseEntity edge("edge-foreign-tenant");
+    edge.setField("id", std::string{"edge-foreign-tenant"});
     edge.setField("_from", std::string{"docs/start"});
     edge.setField("_to", std::string{"docs/foreign"});
     ASSERT_TRUE(graph_->addEdge(edge).ok);
@@ -876,9 +932,10 @@ TEST_F(RAGProviderTest, TenantScopedGraphRetrievalDeniesVertexWithoutTenant) {
                        {"tenant_id", std::string{"acme"}}});
     const auto tenantless = BaseEntity::fromFields(
         "docs/tenantless", {{"content", std::string{"unscoped evidence"}}});
-    ASSERT_TRUE(db_->put(KeySchema::makeGraphNodeKey("docs/start"), start.serialize()));
-    ASSERT_TRUE(db_->put(KeySchema::makeGraphNodeKey("docs/tenantless"), tenantless.serialize()));
+    ASSERT_TRUE(storeGraphNode(start));
+    ASSERT_TRUE(storeGraphNode(tenantless));
     BaseEntity edge("edge-tenantless");
+    edge.setField("id", std::string{"edge-tenantless"});
     edge.setField("_from", std::string{"docs/start"});
     edge.setField("_to", std::string{"docs/tenantless"});
     ASSERT_TRUE(graph_->addEdge(edge).ok);

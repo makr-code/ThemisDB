@@ -50,6 +50,16 @@ is enabled or that the module is production-ready.
 - Evidence collection: `themis::security::SecurityEvidenceCollector`
   ([`security_evidence_collector.h`](../../include/security/security_evidence_collector.h)).
 
+`PKIKeyProvider` separates group-key provisioning from read/decryption:
+`getGroupDEK()` is load-or-create, while `getExistingGroupDEK()` is a read-only
+lookup that returns `std::nullopt` for confirmed absence and throws on backend,
+record-format, or authenticated-decryption failures. Neither method performs
+group authorization; callers must verify membership before requesting key
+material. Server entity/query read paths use the existing-key lookup so a
+decryption request cannot create group key state. Those readers now preflight
+every protected result field against the verified principal groups, persisted
+`<field>_group`, and schema `allowed_groups` before the first key lookup.
+
 See [`API.md`](API.md) for a concise declaration-level summary and the headers for
 full signatures. The implementation and module status are tracked in
 [`ARCHITECTURE.md`](ARCHITECTURE.md) and [`ROADMAP.md`](ROADMAP.md).

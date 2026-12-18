@@ -24,6 +24,10 @@ replication:
   
   # Primary node ID
   primary_id: "primary-node-01"
+
+  # Nonzero, monotonic epoch for this primary/source identity. A leader/source
+  # restart or replacement must advance it so stale follower ACKs are rejected.
+  source_epoch: 1
   
   # Batching configuration
   batch_size: 100                 # Max entries per batch
@@ -40,22 +44,23 @@ replication:
   compression: "zstd"
   compression_level: 3            # 1-22 for Zstd, 1-12 for LZ4
   
-  # mTLS configuration (optional, required in production)
-  # Leave commented for dev/testing without mTLS
-  # cert_path: "/path/to/client.crt"
-  # key_path: "/path/to/client.key"
-  # ca_cert_path: "/path/to/ca.crt"
+  # mTLS is required for follower ACKs used by stronger write concerns.
+  cert_path: "/path/to/client.crt"
+  key_path: "/path/to/client.key"
+  ca_cert_path: "/path/to/ca.crt"
   
   # Replica endpoints
   replicas:
     - replica_id: "replica-node-01"
-      endpoint: "http://localhost:8766"  # HTTP apply endpoint on replica
+      endpoint: "https://replica-node-01:8766"  # HTTP apply endpoint on replica
       
     - replica_id: "replica-node-02"
-      endpoint: "http://localhost:8767"  # Second replica
+      endpoint: "https://replica-node-02:8767"  # Second replica
 
 # For replica/follower nodes:
 # Set shipper_enabled: false and ensure /api/v1/wal/apply endpoint is accessible
+# Configure sharding.shard_id to the follower's replica_id; the apply endpoint
+# returns no verified ACK when that identity is absent or mismatched.
 # Replica receives batches and applies via WALApplier
 
 # Feature flags

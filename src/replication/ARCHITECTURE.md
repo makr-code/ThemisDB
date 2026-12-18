@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -140,15 +140,17 @@ does not prove an active configuration or runtime connection.
    replication manager's term/sequence. `sync_on_write` controls fsync; the
    entity path does not explicitly call `flushDurable()`. The
    [shipper](../sharding/wal_shipper.cpp#L216) reads the in-memory range,
-   sends JSON fields `lsn`, `type`, `timestamp`, `transaction_id`, `data`
-   and `primary_id` to `/api/v1/wal/apply`; the
+   sends JSON fields `lsn`, `type`, `timestamp`, `transaction_id`, `data`,
+   `primary_id`, `source_epoch` and the configured `replica_id` to
+   `/api/v1/wal/apply`; the
    [route](../server/http_server.cpp#L7410) requires admin access and the
    [receiver](../server/wal_api_handler.cpp#L54) may also require WAL secrets.
-   Wire compatibility/authentication and actual network connectivity are not
-   established merely by these calls. In particular, the sender can select
-   LZ4 or Zstd while the receiver's compressed branch calls Zstd and expects
-   a JSON binary value; validate actual JSON round trips before enabling either
-   compressed option.
+   The sender accepts only mTLS-backed responses that echo the configured
+   follower and source identity, a nonzero source epoch, outcome `applied`, and
+   an applied LSN at or beyond the batch boundary. The coordinator rejects
+   duplicate, unknown, stale-epoch and non-applied evidence. Zstd and LZ4 are
+   decoded according to the request's codec metadata. Multi-process transport
+   identity and restart testing remain required before RPL-01 is closed.
 
    The receiver calls [`WALApplier::applyBatch`](../sharding/wal_applier.cpp#L42):
    its callback appends to the follower's own WAL, then writes the received
@@ -196,12 +198,16 @@ does not prove an active configuration or runtime connection.
    mode condition succeeds.
 
    A caller may register a `LogicalReplicationManager` listener; this is
-   direct composition, not an automatic server subscription. Importantly,
-   notification passes the **original** entry, not the copy assigned the
-   durable sequence/term. The
-   [logical consumer](logical_replication.cpp#L605) trusts a nonzero supplied
-   sequence, or samples the current WAL tail when it is zero; concurrent
-   appends can therefore associate a notification with another sequence.
+   direct composition, not an automatic server subscription. The manager now
+   publishes the exact WAL-assigned record, including durable sequence, term,
+   payload and checksum, instead of the caller's original identity. Local
+   publication is serialized so concurrent appends cannot invert listener
+   notification order. Listener callbacks use an owned `shared_ptr` snapshot:
+   registration/removal is race-safe, additions affect future snapshots, and
+   removal cannot revoke a callback already owned by the current snapshot.
+   The [logical consumer](logical_replication.cpp) rejects a sequence-zero
+   listener record instead of sampling the moving WAL tail and copies the
+   assigned term into `LogicalChange`.
    Slot creation snapshots the current tail;
    [`readChanges`](logical_replication.cpp#L353) destructively drains an
    in-memory buffer, and [`advanceSlot`](logical_replication.cpp#L293)

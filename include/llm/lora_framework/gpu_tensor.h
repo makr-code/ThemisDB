@@ -17,8 +17,6 @@
 #include <vector>
 #include <memory>
 #include <cstddef>
-#include <functional>
-#include <mutex>
 
 namespace themis {
 namespace llm {
@@ -91,9 +89,14 @@ public:
     void* gpu_ptr() const { return gpu_data_; }
     
     /**
-     * @brief Upload.
-     * @param[in] data Input parameter.
-     * @param[in] count Input parameter.
+     * @brief Upload float values encoded in the tensor's declared storage dtype.
+     * @param[in] data Source FP32 values; must be non-null when count is nonzero.
+     * @param[in] count Must equal size().
+     * @throws std::invalid_argument for a size mismatch or null non-empty input.
+     * @throws std::overflow_error if the byte count cannot be represented.
+     * @throws std::runtime_error if the allocator transfer fails.
+     * @note FP16/BFLOAT16 GPU transfers copy exactly count * 2 bytes, never
+     *       count * sizeof(float) bytes.
      */
     void upload(const float* data, size_t count);
     /**
@@ -103,9 +106,11 @@ public:
     void upload(const std::vector<float>& data);
     
     /**
-     * @brief Download.
-     * @param[in,out] data Input/output parameter.
-     * @param[in] count Input parameter.
+     * @brief Download values decoded from the tensor's storage dtype to FP32.
+     * @param[out] data Destination FP32 buffer; must be non-null when count is nonzero.
+     * @param[in] count Must equal size().
+     * @throws std::invalid_argument for a size mismatch or null non-empty output.
+     * @throws std::runtime_error if the allocator transfer fails.
      */
     void download(float* data, size_t count) const;
     /**
@@ -115,17 +120,34 @@ public:
     std::vector<float> download() const;
     
     // ========== Operations ==========
-    
+
+    /**
+     * @brief Add tensors element-wise.
+     * @throws std::invalid_argument for shape, device, or dtype mismatch.
+     * @throws std::runtime_error for an unsupported backend/dtype combination
+     *         or backend kernel failure.
+     * @return Result with the same shape, device, and dtype.
+     */
     GPUTensor operator+(const GPUTensor& other) const;
-    
+
+    /**
+     * @brief Subtract tensors element-wise with the same ABI constraints as addition.
+     */
     GPUTensor operator-(const GPUTensor& other) const;
-    
+
+    /**
+     * @brief Multiply by a scalar and quantize the result to this tensor's dtype.
+     * @throws std::runtime_error for an unsupported backend/dtype combination
+     *         or backend kernel failure.
+     */
     GPUTensor operator*(float scalar) const;
     
     /**
      * @brief Mul.
      * @param[in] other Input parameter.
      * @return Return value.
+     * @throws std::invalid_argument for shape, device, or dtype mismatch.
+     * @throws std::runtime_error for an unsupported backend/dtype combination.
      */
     GPUTensor mul(const GPUTensor& other) const;
     
@@ -133,12 +155,16 @@ public:
      * @brief Matmul.
      * @param[in] other Input parameter.
      * @return Return value.
+     * @throws std::invalid_argument for rank, shape, device, or dtype mismatch.
+     * @throws std::runtime_error for an unsupported backend/dtype combination.
      */
     GPUTensor matmul(const GPUTensor& other) const;
     
     /**
      * @brief Transpose.
      * @return Return value.
+     * @throws std::invalid_argument unless this is a 2D tensor.
+     * @throws std::runtime_error for an unsupported backend/dtype combination.
      */
     GPUTensor transpose() const;
     
@@ -179,9 +205,15 @@ public:
     GPUTensor to_bf16() const;
     
     /**
-     * @brief To dtype.
-     * @param[in] target_dtype Input parameter.
-     * @return Return value.
+     * @brief Convert this tensor to the requested storage dtype.
+     * @param[in] target_dtype FP32, FP16, or BFLOAT16.
+     * @return A new tensor on the same device with quantized values represented
+     *         in the target dtype.
+     * @throws std::runtime_error when a GPU backend has no native dtype
+     *         conversion implementation; no host round-trip fallback is used.
+     * @note CUDA uses the device FP16/BF16 kernels already required by the
+     *       production LLM target. CPU conversions remain available and
+     *       preserve reduced-precision behavior in the tensor's float backing.
      */
     GPUTensor to_dtype(DType target_dtype) const;
     
@@ -212,25 +244,6 @@ public:
      * @return True when the operation succeeds.
      */
     bool has_inf_or_nan() const;
-
-    // ========== dtype-cast callback bridges (STUB #2/#3) ==========
-    //
-    // Allow injection of a real GPU dtype-cast kernel for CUDA (STUB #2) or
-    // HIP/ROCm (STUB #3) builds, replacing the default CPU round-trip fallback.
-    // The function receives the current element data as fp32, the source DType,
-    // and the target DType; it returns the converted element data as fp32.
-    // Passing nullptr reverts to the CPU round-trip fallback path.
-    using DtypeCastFn = std::function<std::vector<float>(const std::vector<float>&, DType, DType)>;
-    /**
-     * @brief Set Cuda Dtype Cast Fn.
-     * @param[in] fn Input parameter.
-     */
-    static void setCudaDtypeCastFn(DtypeCastFn fn);
-    /**
-     * @brief Set Hip Dtype Cast Fn.
-     * @param[in] fn Input parameter.
-     */
-    static void setHipDtypeCastFn(DtypeCastFn fn);
 
 private:
     std::vector<size_t> shape_;

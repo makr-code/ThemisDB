@@ -100,10 +100,19 @@ behavior.
 ## Datenfluss
 
 - Prepared input paths: AQL built-in samples, custom/in-memory samples, JSON import, and `TrainingData` batch composition.
-- DB-backed paths: `LegalAutoLabeler` reads a source collection through an injected `QueryEngine`; generated samples are persisted to the configured target collection; `IncrementalLoRATrainer` reads bounded, validated samples from that collection; `TrainingDataIterator` executes AQL and yields batches.
+- DB-backed training paths: `TrainingPipeline` requires a
+  `TrainingDataAccessPolicy` and evaluates it before labeling source reads and
+  selection reads. `IncrementalLoRATrainer` requires an explicit caller and an
+  allow decision for its configured training collection before AQL executes.
+  Missing, denied, or throwing policy decisions are reported as failures
+  without reading rows or falling back to synthetic data. The no-engine
+  constructors remain the distinct offline/test path.
 - AdaLoRA provider/consumer path: `ITrainingSampleProvider` normalizes source-specific records into bounded `TrainingSampleRecord` batches. `AqlTrainingSampleProvider` adapts `TrainingDataIterator` for authorized collections. `DocsDbTrainingSampleProvider` opens generated RocksDB read-only, prefers full `chunk_` records, and falls back to legacy `doc_` previews. `AdaLoRATrainingPipeline::trainFromProvider()` is the source-neutral consumer and owns tokenization, frozen-model forward passes, AdaLoRA updates, checkpoints, and GGUF export.
 - Selection-to-training path: `TrainingPipeline` passes selected sample IDs to `IncrementalLoRATrainer::trainSelected()`. The DB query filters `_key` against the requested IDs before applying a limit equal to the unique selected-ID count. Empty, duplicate, or missing IDs and records with invalid/empty input or output fail closed; this path does not fall back to collection-wide or synthetic training.
-- End-to-end path: `TrainingPipeline` wires the same `QueryEngine` through labeling, sample persistence, selection, and training; stage timings remain observable independently.
+- End-to-end path: `TrainingPipeline` wires the same `QueryEngine` and
+  `TrainingDataAccessPolicy` through labeling, selection, and training; stage
+  timings remain observable independently. The labeling source and
+  selection/training target are separate policy decisions.
 - Data-source timings are reported separately from LoRA updates; DB failures never count as a successful DB-backed run.
 - The benchmark covers preparation-only and DB-backed CPU paths without a model artifact. Actual model-backed LoRA cases require a real GGUF and remain unmeasured when the preflight cannot find one.
 
@@ -433,8 +442,10 @@ promotion, or that every training input uses this provider interface.
 
 - The current native pipeline does not establish full-transformer or arbitrary
   layer training; it targets block-sharded `output.weight`.
-- This module path does not cryptographically sign trained artifacts or enforce
-  caller authorization for training data.
+- This module enforces its explicit `TrainingDataAccessPolicy` for DB-backed
+  incremental training and pipeline labeling/selection reads. It does not
+  cryptographically sign trained artifacts or establish authorization for other
+  direct provider consumers; those remain caller/integration responsibilities.
 - Successful adapter loading is not a measured quality gate or proof of
   concurrent multi-adapter composition.
 

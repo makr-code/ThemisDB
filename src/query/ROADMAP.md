@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-18"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,7 +44,7 @@ Read-query parser, optimizer, execution, federation, and query plan caching are 
 - Rollout risk detail: `ai_working/HYBRID_RETRIEVAL_ROLLOUT_PLAN.md §7`
 
 ## In Progress
-- [ ] **P0: Make the QueryEngine DI path execute through its injected providers**
+- [~] **P0: Make the QueryEngine DI path execute through its injected providers**
   (Target: v2.5.0). The interface constructor stores `IStorageEnginePtr` and
   `IIndexManagerPtr`, but the inspected query implementation continues to use
   the legacy `db_` and `secIdx_` raw pointers. The DI constructor leaves those
@@ -61,6 +61,19 @@ Read-query parser, optimizer, execution, federation, and query plan caching are 
   constructor/binding path instead of retaining it as a compatibility
   fallback. Account for any public API break; do not add another forwarding
   wrapper or silently claim the DI surface is functional.
+  - Delivered (2026-12-16): interface-constructed engines execute collection
+    scans, primary-key reads, equality index lookups and entity hydration
+    through `IStorageEngine` / `IIndexManager`. `setStorage()` changes the
+    provider used by subsequent reads. Absent keys, provider-unavailable,
+    checked scan/read/index errors, malformed entity data and request
+    cancellation/deadline are distinct failures. `listCollectionsChecked()`
+    exposes checked collection discovery; the vector convenience method throws
+    on failure. The `createDefault()` compatibility factory remains, but starts
+    with an unopened provider and is not accepted as production execution wiring.
+  - Remaining: move all production callers off the concrete constructor and
+    cover query shapes beyond primary-key/equality execution through explicit
+    provider capabilities. The DI path returns `ERR_QUERY_EXECUTION_FAILED`
+    for unsupported shapes and never falls back to concrete members.
   Acceptance: with isolated RocksDB-backed implementations of the declared
   interfaces, exercise list/read/index-backed query paths through the DI
   constructor and `setStorage()`, and verify values, missing keys and backend
@@ -69,7 +82,7 @@ Read-query parser, optimizer, execution, federation, and query plan caching are 
   legacy and DI constructor callers before migration; test that no supported
   path dereferences an absent dependency or returns empty success.
 
-- [ ] **P0: Make query terminal outcomes include storage, truncation and cancellation**
+- [~] **P0: Make query terminal outcomes include storage, truncation and cancellation**
   (Target: v2.5.0). `QueryEngine`, `ParallelExecutor`, `AQLRunner` and
   `QueryApiHandler` currently have different completion/error mappings.
   Key hydration can skip read/deserialize failures and return `OK`;
@@ -111,6 +124,23 @@ Read-query parser, optimizer, execution, federation, and query plan caching are 
   Coordinate checked reads with [storage](../storage/ROADMAP.md), index
   lifecycle/iterator status with [index](../index/ROADMAP.md), and ingress
   resource limits with [server](../server/ROADMAP.md).
+  - Delivered (2026-12-18, bounded direct-engine and HTTP slice): request-aware
+    `executeAndKeysWithFallback` / `executeAndEntitiesWithFallback` full scans
+    now terminate with distinct `ERR_STORAGE_*` backend outcomes,
+    `ERR_QUERY_RESOURCE_EXHAUSTED` when a configured scan-entry or result cap is
+    crossed, `ERR_QUERY_CANCELLED` for cooperative cancellation and
+    `ERR_QUERY_TIMEOUT` for deadline expiry. No accumulated keys/entities are
+    returned with these terminal errors; malformed scan/hydration rows fail
+    instead of producing successful partial output. Request-aware optimized,
+    range, AQL and HTTP branches preserve those codes, while parallel task-group
+    scans reject skipped morsels instead of merging partial buckets. Focused
+    real-RocksDB tests cover storage/corruption, the entry-cap boundary,
+    cancellation and deadline for both key and entity return modes.
+  - Remaining: finish specialized `QueryEngine`/`AQLRunner` branches and add
+    cursor/truncated continuation semantics, post-fetch limits and the fixed
+    working-set budget. Add end-to-end delayed HTTP, concurrent-mutation and
+    inherited task-group cancellation coverage; the item remains incomplete
+    until those production-wide acceptance checks pass.
 
 - [ ] **P0: Unify HTTP AQL and AQLRunner dispatch semantics**
   (Target: v2.5.0). `QueryApiHandler::handleQueryAql` directly parses,
@@ -203,24 +233,28 @@ Read-query parser, optimizer, execution, federation, and query plan caching are 
   candidate set may be returned as success. Verify failure propagation and
   restart on real RocksDB, coordinating checked scan outcomes with the index
   module.
-- [ ] **P0: Preserve hybrid extra-filter semantics and propagate index-scan errors**
+- [~] **P0: Preserve hybrid extra-filter semantics and propagate index-scan errors**
   (Target: v2.5.0). `aql_translator.cpp` places non-spatial predicates in
   `VectorGeoQuery::extra_filters`, whose public contract says they are
   conjunctive. `executeVectorGeoQuery` only indexes recognized field/literal
-  equality and range forms; failed equality, composite and range scans are
-  skipped, while composite exceptions are logged and skipped. More broadly,
-  the spatial-index candidate path does not evaluate `extra_filters`, and the
-  vector-first path applies its optional index whitelist but evaluates only
-  `spatial_filter` afterward. The full-scan and spatial-first brute-force
-  paths do evaluate the extra predicates. Successful results can therefore
-  violate the filter contract depending on plan selection and index
-  availability, not only after an injected scan failure.
+  equality and range forms. Implemented production fixes now (1) return
+  explicit execution errors for failed equality, composite and range prefilter
+  scans instead of skipping them, and (2) re-evaluate the exact spatial and
+  every extra predicate for vector-first and spatial-index candidates. This
+  prevents optional index pruning from becoming the sole enforcement of the
+  query predicate. Vector-only ANN queries now expand the raw candidate prefix
+  with bounded doubling, capped by the vector-index cardinality, until eligible
+  top-k is filled or all indexed candidates have been considered. Results are
+  ordered by distance and primary key after exact predicate evaluation.
+  Focused real-RocksDB tests cover spatial-index and vector-first plan shapes
+  plus a vector-only case where the initial raw `k` is rejected and a later
+  candidate qualifies.
   Treat index prefilters as optional candidate pruning, never as the sole
   enforcement of query predicates. Evaluate every original predicate on
   candidate entities, or use an exact fallback/return a checked error; do not
   report omitted or partial filtering as complete. Align checked scan
   outcomes with [index](../index/ROADMAP.md).
-  Acceptance: with real RocksDB and deterministic vector/geometry fixtures,
+  Remaining acceptance: with real RocksDB and deterministic vector/geometry fixtures,
   exercise vector-first, spatial-index, and full-scan/brute-force plans with
   indexed, non-indexed, equality and range filters. Assert every returned
   entity satisfies every `extra_filter` and compare eligible top-k results

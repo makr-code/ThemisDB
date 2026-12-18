@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
-Created: "unknown"
-Last Updated: "2026-11-26"
+Created: "2026-01-26"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -12,7 +12,7 @@ Human_Author: "ThemisDB Team"
 
 > Exact model backend not verifiable from final document text alone.
 
-<!-- Status: current | validated: 2026-11-26 | Source: src/llm/multi_lora_manager.cpp, src/llm/llama_wrapper.cpp (pinned llama.cpp submodule) -->
+<!-- Status: current | validated: 2026-12-15 | Source: src/llm/multi_lora_manager.cpp, src/llm/llama_wrapper.cpp (pinned llama.cpp submodule), tests/llm/test_lora_adapters.cpp, tests/llm/test_lora_hot_loading.cpp -->
 <!-- Links: README.md · ARCHITECTURE.md · SECURITY.md · AUDIT.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 # LoRA Adapter Implementation for ThemisDB
@@ -101,13 +101,18 @@ RAII-freed) and enforces:
 - The safetensors distribution package (`adapter_model.safetensors` + `__metadata__`) is
   validated and converted to GGUF by the training/orchestration layer before registration.
 
-## Legacy shim `llama_lora_adapter.cpp`
+## Retired compatibility shim
 
-`src/llm/llama_lora_adapter.cpp` still exports legacy symbol names resolved via
-`dlsym`/`GetProcAddress` together with the `themis_lora_inject_api_functions()` test hook.
-Those symbols are not present in the current pinned root submodule, so the shim reports the
-API as unavailable in production. It is no longer used by the serving path; its removal is pending
-(see `ai_working/E2E_LORA_BLOCKED_ITEMS.md`).
+`src/llm/llama_lora_adapter.cpp`, its old C-style symbol surface, and the
+`themis_lora_inject_api_functions()` test hook have been removed. There is no
+production fallback through legacy symbols and no migration injection point.
+Serving calls the pinned llama.cpp adapter functions directly through
+`MultiLoRAManager`.
+
+This is a migration note only. Current behavior and test coverage are defined by
+`multi_lora_manager.cpp`, `llama_wrapper.cpp`, and the retained LoRA manager and
+integration tests; historical references in `ai_working/` are evidence, not the
+active contract.
 
 ## Supported Adapter File Formats
 
@@ -170,9 +175,9 @@ Path validation (trusted-directory enforcement) applies to **all** formats.
 The implementation provides detailed logging at multiple levels:
 
 ```
-INFO:  API detection results and initialization status
+INFO:  Adapter registration, binding and lifecycle status
 DEBUG: Detailed function call traces and parameter values
-WARN:  Non-critical issues and fallback behavior
+WARN:  Non-critical lifecycle and compatibility issues
 ERROR: Critical failures with recovery instructions
 ```
 
@@ -198,13 +203,23 @@ ERROR: Critical failures with recovery instructions
 2. **Hot-Reloading**: ✅ Implemented via `AdapterRegistry::hotLoad()` (`src/llm/adapter_registry.cpp`, `include/llm/adapter_registry.h`)
 3. **Multi-Adapter Composition**: ✅ Implemented in `multi_lora_manager.cpp` (vLLM-style multi-LoRA support)
 4. **Quantized adapter format (GGUF-ST)**: ✅ Partial — quantized base models are fully supported via `model_quantization_pipeline.cpp`; GGUF-ST adapter weights (LoRA deltas) are loaded by `GGUFSTAdapter` (`include/llm/gguf_st_adapter.h`); raw quantized-weight LoRA training is not yet implemented (Target: Q3 2026, see [FUTURE_ENHANCEMENTS.md](FUTURE_ENHANCEMENTS.md))
-5. **Test Injection API**: ✅ `themis_lora_inject_api_functions()` added 2026-05-06; tests LORA-INJ-01..03
+5. **Direct production API coverage**: ✅ Retained manager and integration tests exercise registration, binding, apply/remove behavior, lifecycle and metadata validation without the removed injection shim.
+
+## Retained tests
+
+Current LoRA behavior is covered by:
+
+- [`tests/llm/test_lora_adapters.cpp`](../../tests/llm/test_lora_adapters.cpp)
+- [`tests/llm/test_lora_hot_loading.cpp`](../../tests/llm/test_lora_hot_loading.cpp)
+- [`tests/llm/test_lora_adapter_application.cpp`](../../tests/llm/test_lora_adapter_application.cpp)
+- [`tests/llm/test_lora_auto_binding.cpp`](../../tests/llm/test_lora_auto_binding.cpp)
+- [`tests/llm/test_gpu_lora_integration.cpp`](../../tests/llm/test_gpu_lora_integration.cpp)
 
 ## Related Components
 
 | Component | Role |
 |-----------|------|
-| `multi_lora_manager.cpp` | High-level vLLM-style multi-LoRA manager; primary caller of this shim |
+| `multi_lora_manager.cpp` | Production owner of native `llama_adapter_lora_init` / `llama_set_adapters_lora` binding and lifecycle |
 | `llama_wrapper.cpp` | llama.cpp context/model lifecycle management |
 | `adapter_registry.cpp` | Runtime hot-load registry with trusted-path enforcement |
 | `lora_security_validator.cpp` | SHA-256 integrity verification before adapter registration |
@@ -244,23 +259,13 @@ ERROR: Critical failures with recovery instructions
 - `exportLoRA`/`importLoRA` transfer the standalone adapter GGUF.
 - `LlamaWrapper::loraManager()` / `EmbeddedLLM::loraManager()` accessors.
 
-### v1.3.3 (2026-05-06)
-- `themis_lora_inject_api_functions(init, set, remove, clear, free)` extern "C" API added
-- `g_lora_api_override_active` override path bypasses dlsym for test isolation
-- Null arguments revert to dlsym-detected path
-- Tests LORA-INJ-01..03 added in `tests/llm/test_gpu_lora_integration.cpp`
-
-### v1.3.2 (2026-04-21)
-- Path injection fixes F1-1, F1-2, F2-1: trusted-directory validation enforced at call site
-- Path-only legacy setter of the shim renamed to avoid collision with the integer-handle overload
-- STUB/SIMULATION documentation block added at top of source file
-
-### v1.3.1 (2026-01-26)
-- Initial real implementation replacing stub
-- Dynamic API detection and loading
-- Full LoRA lifecycle support
-- Cross-platform compatibility
-- Backward compatible overloads
+### v1.3.1–v1.3.3 (historical, retired)
+- These releases used a now-deleted compatibility shim, including dynamically
+  detected C symbols and a temporary test-injection hook.
+- The shim and shim-specific tests were retired; their symbols, source file and
+  injection path are not part of the active API or production lifecycle.
+- F1-1 / F1-2 / F2-1 path validation remains enforced by the active manager and
+  registry, not by a legacy shim.
 
 ### v1.3.0
 - Stub implementation returning -1
@@ -271,8 +276,9 @@ ERROR: Critical failures with recovery instructions
 | Date | Reviewer | Scope | Result |
 |------|----------|-------|--------|
 | 2026-04-21 | Copilot | `llama_lora_adapter.cpp` path injection (F1-1, F1-2, F2-1) | Fixed — trusted-directory enforcement at `AdapterRegistry` / call site |
-| 2026-05-06 | Copilot | Test injection API (`themis_lora_inject_api_functions`) | Added — LORA-INJ-01..03 tests pass |
-| 2026-05-13 | Copilot | Documentation sync with `llama_lora_adapter.cpp` v0.0.47 | Updated — scope boundary, formats, failure modes, test injection API, corrected future enhancements, cross-references added |
+| 2026-05-06 | Copilot | Historical shim test-injection API | Retired with the shim; not retained as an active test hook |
+| 2026-05-13 | Copilot | Historical shim documentation sync | Superseded by the direct pinned llama.cpp API documentation |
+| 2026-12-07 | Copilot | Remove legacy LoRA shim and shim-specific tests | Completed; retained tests now exercise `MultiLoRAManager` directly |
 
 ## Issue Scope Traceability
 

@@ -52,8 +52,64 @@ namespace index { class SpatialIndexManager; }
 
 namespace network {
 
+namespace detail {
+
+/**
+ * @brief Atomic admission gate for work that must have one active owner.
+ *
+ * @thread_safety All operations are lock-free and safe for concurrent calls.
+ *
+ * The gate does not own the admitted work. Callers that acquire it must call
+ * release() exactly once after the admitted work has completed. A failed
+ * tryAcquire() leaves the gate unchanged.
+ */
+class SingleFlightAdmissionGate {
+public:
+    /**
+     * @brief Attempt to reserve the single admission slot.
+     * @return true when this call acquired the slot, false when it is occupied.
+     */
+    [[nodiscard]] bool tryAcquire() noexcept {
+        bool expected = false;
+        return active_.compare_exchange_strong(
+            expected, true, std::memory_order_acq_rel, std::memory_order_acquire);
+    }
+
+    /// @brief Release a previously acquired admission slot.
+    void release() noexcept {
+        active_.store(false, std::memory_order_release);
+    }
+
+    /**
+     * @brief Report whether the admission slot is occupied.
+     * @return true while one admitted operation is active.
+     */
+    [[nodiscard]] bool isActive() const noexcept {
+        return active_.load(std::memory_order_acquire);
+    }
+
+private:
+    std::atomic<bool> active_{false};
+};
+
+}  // namespace detail
+
 namespace net = boost::asio;
 using tcp = net::ip::tcp;
+
+namespace detail {
+
+/**
+ * @brief Resolve the connected peer address without fabricating a sentinel.
+ *
+ * @param socket Connected TCP socket.
+ * @return The numeric peer address, or `std::nullopt` when the endpoint is
+ *         unavailable.
+ */
+[[nodiscard]] std::optional<std::string> tryResolveRemoteClientIp(
+    const tcp::socket& socket) noexcept;
+
+}  // namespace detail
 
 #ifdef THEMIS_ENABLE_WEBSOCKET
 namespace beast     = boost::beast;
@@ -607,12 +663,16 @@ public:
     /// @brief Destructor. Closes the session if still open.
     ~Session();
 
-    /// @brief Start reading frames and processing requests for this session.
-    void start();
+    /**
+     * @brief Start reading frames and processing requests for this session.
+     * @param client_ip Numeric peer address resolved by the accept path.
+     * @throws std::invalid_argument if @p client_ip is empty.
+     */
+    void start(std::string client_ip);
     /// @brief Close the session and release all associated resources.
     void close();
     
-    std::string getRemoteIP() const;
+    [[nodiscard]] const std::string& getRemoteIP() const noexcept;
     uint64_t getSessionID() const { return session_id_; }
     bool isAuthenticated() const { return authenticated_.load(); }
 
@@ -636,10 +696,21 @@ private:
     void doWrite();  // Internal write loop
 
     // Dispatch a heavy handler function to the server's worker_pool_.
-    // Copies payload_buffer_ and header_buffer_ for the worker lambda so the
-    // I/O thread can immediately begin reading the next frame.
-    // Falls back to direct invocation when worker_pool_ is not configured.
-    void dispatchToWorkerPool(std::function<void()> handler);
+    /**
+     * @brief Admit one frame for worker-pool processing.
+     *
+     * Worker-backed frames defer the next socket read until the admitted
+     * handler completes, keeping the session payload immutable for the
+     * handler's full lifetime. If no worker pool is configured, the handler
+     * runs inline and no read deferral is required.
+     *
+     * @param handler Operation to execute; exceptions are converted into a
+     *                protocol error when the completion is posted back to I/O.
+     * @return true when the caller must defer the next read because a worker
+     *         owns it, including a rejected duplicate admission that waits for
+     *         the current owner; false for inline completion.
+     */
+    [[nodiscard]] bool dispatchToWorkerPool(std::function<void()> handler);
 
 #ifdef THEMIS_ENABLE_WEBSOCKET
     // Protocol detection: reads first 4 bytes and decides binary vs WebSocket
@@ -651,9 +722,14 @@ private:
 #endif
 
     // Message handlers (OpCode dispatch)
-    void handleMessage();
+    /**
+     * @brief Dispatch the current admitted frame.
+     * @return true when the caller may immediately start the next read, false
+     *         when worker completion owns read re-arming.
+     */
+    [[nodiscard]] bool handleMessage();
     void handleHello();
-    void handleAuthRequest();   // 0x03 (backward-compat alias) and 0x04 AUTH_RESPONSE
+    void handleAuthRequest();   // 0x03 AUTH_REQUEST and 0x04 AUTH_RESPONSE
     void handleGet();
     void handlePut();
     void handleDelete();
@@ -712,6 +788,10 @@ private:
     // payload_buffer_ for the next frame while the worker is still executing.
     // payload_buffer_ is never touched by the worker thread.
     std::vector<uint8_t> dispatch_payload_;
+
+    // Ensures exactly one worker job can consume dispatch_payload_ per session.
+    // The next read is re-armed only after worker completion releases the gate.
+    detail::SingleFlightAdmissionGate worker_admission_gate_;
 
     // Write queue (prevent write-write race)
     std::mutex write_mutex_;

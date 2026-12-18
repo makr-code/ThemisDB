@@ -72,6 +72,26 @@ Exact model backend not verifiable from final document text alone.
   base for unrelated providers; the [roadmap](ROADMAP.md) tracks independent
   compilation, backend contracts, fault tests and representative measurements.
 
+### Tensor dtype conversion boundary
+
+`GPUTensor::to_dtype()` keeps CPU conversion in-process and, for CUDA tensors,
+dispatches directly to the linked FP16/BF16 conversion kernels. Cross-conversion
+uses an on-device FP32 temporary; it does not download data or expose an
+injected host callback. This closes the previous gap between the available
+kernel implementation and the tensor dispatch path. A GPU backend without a
+native conversion implementation fails closed with `std::runtime_error`;
+operators must not interpret such a request as successful CPU fallback.
+Focused tests cover CPU quantization semantics; CUDA execution still requires accelerator-backed validation.
+
+The tensor ABI boundary is dtype-wide rather than float-wide: host-facing
+`float` vectors are quantized for FP16/BFLOAT16, while GPU transfer buffers use
+the 2-byte native representation exactly matching the allocation. Arithmetic,
+`transpose()`, `matmul()`, `clone()` and `fill()` preserve the declared dtype.
+CUDA dispatch selects the matching 16-bit kernel ABI. HIP has FP32 arithmetic
+only and rejects reduced precision; Vulkan/DirectX may stage through the
+dtype-aware transfer boundary. Unsupported combinations throw before a kernel
+can access memory with an incompatible element type.
+
 ### Inference request-to-result chains: observed source
 
 The following are distinct callers, not a single universal pipeline:
@@ -155,19 +175,25 @@ response contract cannot currently distinguish EOS, length and decode error.
 
 Async timeout monitoring can resolve a future while the plugin still runs
 ([monitor](async_inference_engine.cpp#L1350-L1383)); the
-[callback wrapper](async_inference_engine.cpp#L1014-L1047) drops later
+[callback wrapper](async_inference_engine.cpp) drops later
 stream tokens rather than interrupting non-cooperative backend work. The
 engine attaches its cancellation token and earliest deadline to the copied
 request, so plugins that poll the request context can stop; no thread-kill or
-hard synchronous deadline guarantee is provided. With optional dedup enabled, its
-[lookup](async_inference_engine.cpp#L1049-L1071) precedes prompt policy and
-plugin snapshot and keys only prompt, model ID and adapter ID: tenant, system
-text, generation parameters, policy revision and plugin/model generation are
-absent. A cache hit can therefore bypass a newly installed block/redaction
-policy or reuse a result across those changes. These observations are separate
-from the enhanced-engine cache audit. See
+hard synchronous deadline guarantee is provided. Async dedup is exact-only and
+applies the current prompt policy before lookup. Its key includes trusted tenant
+identity, the effective prompt and sampling/structured-output settings, the
+policy snapshot, provider/model generation and requested loaded adapter
+generation. Missing trustworthy model or adapter generation produces a miss,
+and successful cache hits receive the current request's correlation identity.
+Each file-backed image contributes its ordered path, byte length and SHA-256 of
+the complete file contents. The engine hashes in a bounded streaming buffer,
+validates that the file remained stable while hashing and does not use a
+path-only fallback. If an image cannot be read or changes before the response is
+stored, the request fails explicitly and the response is not cached.
+This observation is separate from the enhanced-engine cache audit. See
 [INF-C1–INF-C4](ROADMAP.md#inference-chain-contract-reconciliation) for
-proposed bounded corrections and fault tests; no runtime validation is implied.
+the remaining bounded corrections and fault tests; no real-model runtime
+validation is implied.
 
 ### Wiki index to RAG: source-traced boundary
 

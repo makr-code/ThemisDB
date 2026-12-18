@@ -11,6 +11,7 @@
 
 #include "query/aql_translator.h"
 #include "query/subquery_optimizer.h"
+#include "storage/base_entity.h"
 #include "utils/logger.h"
 #include <sstream>
 #include <variant>
@@ -1417,20 +1418,15 @@ std::string AQLTranslator::extractColumnName(const std::shared_ptr<Expression>& 
 std::string AQLTranslator::literalToString(const LiteralValue& value) {
     return std::visit([](auto&& arg) -> std::string {
         using T = std::decay_t<decltype(arg)>;
-        
+
         if constexpr (std::is_same_v<T, std::nullptr_t>) {
             return "null";
-        } else if constexpr (std::is_same_v<T, bool>) {
-            return arg ? "true" : "false";
-        } else if constexpr (std::is_same_v<T, int64_t>) {
-            return std::to_string(arg);
-        } else if constexpr (std::is_same_v<T, double>) {
-            return std::to_string(arg);
-        } else if constexpr (std::is_same_v<T, std::string>) {
-            return arg;
+        } else if constexpr (std::is_same_v<T, nlohmann::json>) {
+            return "";
+        } else {
+            const auto encoded = BaseEntity::encodeScalarIndexValue(Value{arg});
+            return encoded.value_or("");
         }
-        
-        return "";
     }, value);
 }
 

@@ -27,13 +27,15 @@ namespace updates {
 // ---------------------------------------------------------------------------
 
 /**
- * @brief Configuration for the anonymous hardware + performance telemetry.
+ * @brief Configuration for run-scoped hardware and optional performance telemetry.
  *
- * All fields carry safe defaults.  The feature is **disabled** by default.
+ * The feature is enabled by default and sends to the configured endpoint.
+ * Set `enabled` to false to opt out. Performance fields remain disabled unless
+ * explicitly enabled and a provider is wired.
  */
 struct TelemetryConfig {
-    /// Master on/off switch – must be explicitly set to `true` to enable.
-    bool enabled = false;
+    /// Master on/off switch; set to false to prevent background collection/sending.
+    bool enabled = true;
 
     /// HTTP(S) endpoint receiving the JSON telemetry payload.
     std::string endpoint_url = "https://api.themisdb.org/telemetry.php";
@@ -57,6 +59,10 @@ struct TelemetryConfig {
 
     /// Include CPU architecture string (e.g. "x86_64", "aarch64").
     bool include_arch = true;
+
+    /// Include only the coarse UTC offset of the host timezone.
+    /// IANA zone names and city-specific names are never collected.
+    bool include_timezone_bucket = true;
 
     // ── Performance field switches ────────────────────────────────────────
 
@@ -124,7 +130,7 @@ struct PerformanceSnapshot {
 // ---------------------------------------------------------------------------
 
 /**
- * @brief A single anonymised telemetry snapshot (hardware + optional perf).
+ * @brief A single run-scoped telemetry snapshot (hardware + optional perf).
  *
  * Fields that could not be determined are left as their default empty/zero
  * values; the receiver is expected to treat them as "unknown".
@@ -152,6 +158,10 @@ struct HardwareSnapshot {
 
     /// CPU architecture: "x86_64", "aarch64", "arm", etc.
     std::string cpu_arch;
+
+    /// Coarse host UTC offset, e.g. "UTC", "UTC+01", or "UTC-05:30".
+    /// This omits any IANA zone and city name.
+    std::string timezone_bucket;
 
     /// UTC timestamp (seconds since epoch) when the snapshot was taken.
     int64_t timestamp_utc = 0;
@@ -211,6 +221,11 @@ public:
 
     /// @return CPU architecture string ("x86_64", "aarch64", …).
     [[nodiscard]] virtual std::string cpuArch() const = 0;
+
+    /// @brief Return the current host UTC offset.
+    /// @return Offset east of UTC in minutes, or `std::nullopt` if unavailable.
+    /// @note Implementations must not return an IANA timezone or city name.
+    [[nodiscard]] virtual std::optional<int> timezoneOffsetMinutes() const = 0;
 };
 
 /**
@@ -226,6 +241,7 @@ public:
     [[nodiscard]] uint64_t totalRamMb() const override;
     [[nodiscard]] std::string osFamily() const override;
     [[nodiscard]] std::string cpuArch() const override;
+    [[nodiscard]] std::optional<int> timezoneOffsetMinutes() const override;
 };
 
 // ---------------------------------------------------------------------------

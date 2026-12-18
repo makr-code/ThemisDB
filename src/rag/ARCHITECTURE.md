@@ -19,7 +19,7 @@ Human_Author: "ThemisDB Team"
 <!-- Phase 6: Documentation enhanced with thread-safety, complexity analysis, failure modes -->
 
 Version: 1.1
-Last Updated: 2026-11-30
+Last Updated: 2026-12-16
 Module Path: src/rag/
 
 ## 1. Overview
@@ -43,13 +43,17 @@ separately consumes caller-supplied writers and reports stage outcomes.
 
 **Consumes:** The provider borrows `QueryEngine`; its owner must keep the
 engine and indexes alive and configure their access policy. A retrieval
-context may supply trusted collection authorization, tenant scope, deadline
-and cancellation. Its default context has no collection callback and an
-empty tenant; it is not authorization. The direct HTTP vector route supplies
-the authorized collection and tenant, whereas
-[`LLMApiHandler::handleRAG`](../server/llm_api_handler.cpp) calls with the
-default context; its host exposure and engine checker require separate
-verification. Cancellation is cooperative and sink writes are not atomic.
+context must supply a verified principal and trusted collection authorizer.
+It may additionally carry tenant scope, deadline, cancellation, and trace
+identifiers. The provider denies calls with absent principal or authorization
+before query processing. HttpServer's direct and AQL RAG routes bind these
+fields from the successful access check. The standalone
+[`LLMApiHandler::handleRAG`](../server/llm_api_handler.cpp) consumes verified JWT
+claims only when a host explicitly supplies a collection authorizer; without
+one, the route denies before retrieval. The production `HttpServer` does not
+currently construct this handler, so this callback is integration work for an
+embedding host rather than evidence of server registration.
+Cancellation is cooperative and sink writes are not atomic.
 [RAG tests](../../tests/rag/) are source evidence, not a current pass.
 
 **Target:** Bind trusted request context for every published ingress and
@@ -82,10 +86,11 @@ provider-side code even when their historical filename contains "helpers".
    The direct HTTP `/api/v1/llm/rag` route performs its existing `requireAccess`
    check and binds the request-local QueryEngine access checker to that
    collection and passes that boundary as a per-call collection predicate. It
-   also propagates the live HTTP request timeout as a retrieval deadline and
-   returns 504 when that cooperative retrieval deadline expires. It passes
-   the tenant from the authorization context, but does not propagate caller
-   identity, HTTP cancellation, or general row-level policy. The AQL RAG consumer passes its configured collection checker,
+   also propagates the verified principal, tenant from the authorization
+   context, live HTTP request timeout, a cooperative cancellation token, and
+   validated W3C trace identifiers to retrieval and inference. It returns 504
+   when the cooperative retrieval deadline expires. General row-level policy is
+   still outside this P0. The AQL RAG consumer passes its configured collection checker,
    timeout-manager cancellation token, and matching deadline through
    `RetrievalExecutionContext`. QueryEngine also enforces the request predicate
    before each graph vertex load/expansion. Deadline and cancellation checks
@@ -99,6 +104,28 @@ provider-side code even when their historical filename contains "helpers".
    evaluation, or enrichment. The module does not enforce a fixed order.
 5. Ingestion is a separate path; `RAGIngestionBridge` writes only to configured
    injected sinks and does not guarantee their persistence.
+
+The general `/vector/search` HTTP candidate source accepts a bounded flat
+`filter` object containing scalar string, number, or boolean equality values.
+`HttpServer` supplies the owning `SecondaryIndexManager` to
+`VectorApiHandler`; the index manager intersects indexed key scans and invokes
+ANN with the resulting whitelist before cursor slicing. `BaseEntity` scalar
+index encoding is shared with request parsing, so string, integer, finite
+double, and boolean request values use the same payload spelling as index
+maintenance. Missing filter
+infrastructure or an unavailable filter index is an error, not an unfiltered
+fallback. The request's cooperative cancellation/deadline is observed during
+secondary scans and ANN, and partial results are discarded after a stop.
+Caller-supplied filters restrict candidates but do not replace trusted
+collection and tenant authorization.
+
+Native RAG vector retrieval passes its `RetrievalExecutionContext` deadline and
+cooperative cancellation sources into the QueryEngine request-aware vector path.
+Tenant restrictions are represented as exact conjunctive predicates. For a
+vector-only RAG query, if raw ANN candidates are rejected, QueryEngine expands
+the candidate prefix within the finite vector-index cardinality and preserves
+distance/primary-key ordering of the accepted evidence. A stop condition is
+distinct from an empty retrieval and produces no partial vector result.
 
 ### Functional evidence paths (source inspection, 2026-11-30)
 

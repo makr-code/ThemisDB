@@ -1,5 +1,28 @@
 # Query module test registration (pilot extraction from root tests/CMakeLists.txt)
 
+add_executable(module_query_test_query_engine_di_focused
+    test_query_engine_di.cpp
+    ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp)
+target_include_directories(module_query_test_query_engine_di_focused PRIVATE
+    ${THEMIS_ROOT_DIR}/include
+    ${THEMIS_ROOT_DIR}/src)
+set(_query_di_test_libs ${TEST_LIBS})
+list(REMOVE_ITEM _query_di_test_libs GTest::gtest_main ${TEST_GMOCK_LIB})
+target_link_libraries(module_query_test_query_engine_di_focused PRIVATE
+    ${_query_di_test_libs}
+    themis_core
+    spdlog::spdlog
+    Threads::Threads)
+target_compile_definitions(module_query_test_query_engine_di_focused PRIVATE
+    THEMIS_TEST_BUILD=1)
+themis_register_module_focused_test(
+    MODULE query
+    NAME QueryEngineDependencyInjectionFocusedTests
+    TARGET module_query_test_query_engine_di_focused
+    TIER integration
+    TIMEOUT 120
+    LABELS query di storage index release_critical focus:query-core)
+
 if(TARGET themis_query AND TARGET themis_graph AND TARGET themis_timeseries)
     add_executable(test_full_scan_storage_failure_focused
         test_full_scan_storage_failure.cpp

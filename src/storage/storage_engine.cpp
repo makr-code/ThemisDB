@@ -222,6 +222,16 @@ public:
         return Err<IGraphIndex*>(errors::ErrorCode::ERR_INDEX_NOT_FOUND,
                                    fmt::format("Index '{}' not found (default manager)", name));
     }
+
+    Result<std::vector<std::string>> lookupSecondaryIndex(
+        std::string_view table,
+        std::string_view field,
+        std::string_view) const override {
+        return Err<std::vector<std::string>>(
+            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
+            fmt::format("No secondary index provider is configured for '{}.{}'",
+                        table, field));
+    }
     
     Result<void> dropIndex(std::string_view name) override {
         // Default implementation: always succeeds (no-op)

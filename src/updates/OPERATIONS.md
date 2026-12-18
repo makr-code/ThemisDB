@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-18"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -21,8 +21,9 @@ authorization documentation.
 
 `UpdatesConfig` groups update checking, auto-update and approval behavior,
 hot-reload directories, notifications, canary policy, and hardware telemetry.
-The defaults disable those feature toggles. Review the resolved configuration
-before enabling any update path; in particular:
+Update operations remain disabled unless configured; hardware telemetry is
+enabled by default in the server and can be disabled explicitly. Review the
+resolved configuration before enabling any update path; in particular:
 
 - Set install, download, backup, and history locations to deployment-owned
   directories with appropriate capacity and access controls.
@@ -42,10 +43,25 @@ before enabling any update path; in particular:
   coordination.
 - Keep notifications disabled until the endpoint and secret-handling policy
   are reviewed.
-- Hardware telemetry is opt-in. When enabled, its configuration includes CPU
-  model/count, RAM, OS, and architecture field switches; the configured send
-  interval is clamped to at least one day and HTTP timeout/retry settings
-  apply.
+- Hardware telemetry starts with the server unless
+  `updates.telemetry.enabled: false` is set in the resolved server config. It
+  sends an initial snapshot at startup and then at intervals of at least one
+  day while that process remains running; a restart may send another snapshot.
+  The default destination is `https://api.themisdb.org/telemetry.php`, and
+  operators may set `updates.telemetry.endpoint_url` to their own HTTPS
+  collector. The payload includes ThemisDB version, timestamp, a random
+  run-scoped identifier, selected CPU/RAM/OS/architecture fields, and build
+  channel/build ID/verification status. It does not include hostname, database
+  contents, or query text; the receiving endpoint can observe the network
+  source address. The client also sends a coarse UTC-offset bucket, never an
+  IANA timezone or city name. The default collector may derive country, broad
+  region, and network provider locally from GeoIP/ASN data, but must not store
+  the source IP, address prefix, coordinates, or reverse-DNS hostname. If no
+  local GeoIP source exists, the timezone bucket is marked as the fallback
+  location source and provider attribution remains unknown. Hardware field
+  switches, a 24-hour minimum interval, and HTTP timeout/retry settings are
+  supported. Performance metrics remain off unless separately enabled and
+  provided by a wired metrics provider.
 
 YAML loading logs errors and returns a default `UpdatesConfig` on exceptions.
 Treat this as a startup configuration failure in production rather than

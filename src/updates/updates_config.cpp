@@ -151,7 +151,7 @@ UpdatesConfig UpdatesConfig::loadFromYaml(const std::string& yaml_path) {
         if (config["updates"] && config["updates"]["telemetry"]) {
             auto tel = config["updates"]["telemetry"];
             result.telemetry.enabled =
-                tel["enabled"].as<bool>(false);
+                tel["enabled"].as<bool>(true);
             result.telemetry.endpoint_url =
                 tel["endpoint_url"].as<std::string>(
                     "https://api.themisdb.org/telemetry.php");
@@ -167,6 +167,8 @@ UpdatesConfig UpdatesConfig::loadFromYaml(const std::string& yaml_path) {
                 tel["include_os"].as<bool>(true);
             result.telemetry.include_arch =
                 tel["include_arch"].as<bool>(true);
+            result.telemetry.include_timezone_bucket =
+                tel["include_timezone_bucket"].as<bool>(true);
             result.telemetry.http_timeout_seconds =
                 tel["http_timeout_seconds"].as<int>(10);
             result.telemetry.max_retries =
@@ -272,7 +274,7 @@ UpdatesConfig UpdatesConfig::fromJson(const json& j) {
         if (j.contains("telemetry")) {
             auto tel = j["telemetry"];
             result.telemetry.enabled =
-                tel.value("enabled", false);
+                tel.value("enabled", true);
             result.telemetry.endpoint_url =
                 tel.value("endpoint_url",
                           std::string("https://api.themisdb.org/telemetry.php"));
@@ -288,6 +290,8 @@ UpdatesConfig UpdatesConfig::fromJson(const json& j) {
                 tel.value("include_os", true);
             result.telemetry.include_arch =
                 tel.value("include_arch", true);
+            result.telemetry.include_timezone_bucket =
+                tel.value("include_timezone_bucket", true);
             result.telemetry.http_timeout_seconds =
                 tel.value("http_timeout_seconds", 10);
             result.telemetry.max_retries =
@@ -371,6 +375,7 @@ json UpdatesConfig::toJson() const {
     j["telemetry"]["include_ram_mb"]         = telemetry.include_ram_mb;
     j["telemetry"]["include_os"]             = telemetry.include_os;
     j["telemetry"]["include_arch"]           = telemetry.include_arch;
+    j["telemetry"]["include_timezone_bucket"] = telemetry.include_timezone_bucket;
     j["telemetry"]["http_timeout_seconds"]   = telemetry.http_timeout_seconds;
     j["telemetry"]["max_retries"]            = telemetry.max_retries;
 
@@ -468,6 +473,7 @@ void UpdatesConfig::saveToYaml(const std::string& yaml_path) const {
         out << YAML::Key << "include_ram_mb"        << YAML::Value << telemetry.include_ram_mb;
         out << YAML::Key << "include_os"            << YAML::Value << telemetry.include_os;
         out << YAML::Key << "include_arch"          << YAML::Value << telemetry.include_arch;
+        out << YAML::Key << "include_timezone_bucket" << YAML::Value << telemetry.include_timezone_bucket;
         out << YAML::Key << "http_timeout_seconds"  << YAML::Value << telemetry.http_timeout_seconds;
         out << YAML::Key << "max_retries"           << YAML::Value << telemetry.max_retries;
         out << YAML::EndMap;

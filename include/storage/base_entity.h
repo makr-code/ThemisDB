@@ -252,6 +252,21 @@ public:
         *         absent or not representable as a string.
      */
     std::optional<std::string> extractField(std::string_view field_name) const;
+
+    /**
+     * @brief Encode a scalar value for secondary-index equality and maintenance.
+     * @param value Supported scalar value: string, signed integer, finite
+     *        double, or boolean.
+     * @return Canonically type-tagged index text (`s:`, `i:`, `d:`, `b:`), or
+     *         std::nullopt for null, vector, binary, unsigned/unrepresentable,
+     *         or non-finite values.
+     * @note Numeric doubles use nlohmann JSON number spelling so callers can
+     *       serialize HTTP JSON scalars without a format-dependent mismatch.
+     *       Type tags are part of the persisted equality-index key format;
+     *       existing indexes must be rebuilt before use after upgrading.
+     */
+    [[nodiscard]] static std::optional<std::string>
+    encodeScalarIndexValue(const Value& value);
     
     /// Extract vector embedding field (for ANN index)
     std::optional<std::vector<float>> extractVector(std::string_view field_name = "embedding") const;

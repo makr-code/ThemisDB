@@ -119,9 +119,9 @@ struct UpdatesConfig {
         ::themis::updates::CanaryConfig toCanaryConfig(const std::string& version) const;
     } canary;
 
-    // Anonymous Hardware Telemetry Settings
+    // Hardware telemetry settings
     struct TelemetryConfig {
-        bool enabled = false;                  // Master on/off – opt-in only
+        bool enabled = true;                   // Disable explicitly to opt out
 
         // HTTP(S) endpoint that receives the JSON telemetry payload.
         // Override this in updates.yaml to point at your own collector.
@@ -137,6 +137,7 @@ struct UpdatesConfig {
         bool include_ram_mb    = true;
         bool include_os        = true;
         bool include_arch      = true;
+        bool include_timezone_bucket = true;
 
         // HTTP timeout per send attempt (seconds).
         int http_timeout_seconds = 10;

@@ -1,8 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <cstdlib>
 #include <memory>
-#include <string>
 #include <vector>
 
 #ifdef THEMIS_ENABLE_GGML_BRIDGE
@@ -16,60 +14,13 @@ namespace themis::storage {
 
 namespace {
 
-class ProductionModeGuard : public ::testing::Test {
+class BridgeBackendGuard : public ::testing::Test {
 protected:
-    void SetUp() override {
-        const char* mode_env = std::getenv("THEMIS_PRODUCTION_MODE");
-        const char* env_env = std::getenv("THEMIS_ENVIRONMENT");
-        original_mode_env_ = mode_env ? std::string(mode_env) : "";
-        original_env_env_ = env_env ? std::string(env_env) : "";
-
-#ifdef _WIN32
-        _putenv("THEMIS_PRODUCTION_MODE=");
-        _putenv("THEMIS_ENVIRONMENT=");
-#else
-        unsetenv("THEMIS_PRODUCTION_MODE");
-        unsetenv("THEMIS_ENVIRONMENT");
-#endif
-    }
-
     void TearDown() override {
-#ifdef _WIN32
-        if (!original_mode_env_.empty()) {
-            _putenv_s("THEMIS_PRODUCTION_MODE", original_mode_env_.c_str());
-        } else {
-            _putenv("THEMIS_PRODUCTION_MODE=");
-        }
-        if (!original_env_env_.empty()) {
-            _putenv_s("THEMIS_ENVIRONMENT", original_env_env_.c_str());
-        } else {
-            _putenv("THEMIS_ENVIRONMENT=");
-        }
-#else
-        if (!original_mode_env_.empty()) {
-            setenv("THEMIS_PRODUCTION_MODE", original_mode_env_.c_str(), 1);
-        } else {
-            unsetenv("THEMIS_PRODUCTION_MODE");
-        }
-        if (!original_env_env_.empty()) {
-            setenv("THEMIS_ENVIRONMENT", original_env_env_.c_str(), 1);
-        } else {
-            unsetenv("THEMIS_ENVIRONMENT");
-        }
-#endif
+        GgmlTensorBridge::clearGgmlAllocFn();
+        GgmlTensorBridge::clearPrefetchFn();
+        GgmlTensorBridge::clearTypeRegistrationFn();
     }
-
-    static void enableProductionMode() {
-#ifdef _WIN32
-        _putenv_s("THEMIS_PRODUCTION_MODE", "1");
-#else
-        setenv("THEMIS_PRODUCTION_MODE", "1", 1);
-#endif
-    }
-
-private:
-    std::string original_mode_env_;
-    std::string original_env_env_;
 };
 
 std::shared_ptr<TensorNetworkStorageEngine> makeTensorStorage(const TensorFieldKey& key) {
@@ -79,15 +30,14 @@ std::shared_ptr<TensorNetworkStorageEngine> makeTensorStorage(const TensorFieldK
     cfg.tt_config.eps = 0.01;
     auto engine = std::make_shared<TensorNetworkStorageEngine>(backend, cfg);
     const std::vector<float> values{1.0f, 2.0f, 3.0f, 4.0f};
-    const std::vector<std::size_t> shape{values.size()};
+    const std::vector<std::size_t> shape{2, 2};
     EXPECT_TRUE(engine->put(key, values, shape));
     return engine;
 }
 
 } // namespace
 
-TEST_F(ProductionModeGuard, MapFailsClosedWhenAllocatorPathUnavailable) {
-    enableProductionMode();
+TEST_F(BridgeBackendGuard, MapFailsClosedWhenAllocatorPathUnavailable) {
     GgmlTensorBridge::clearGgmlAllocFn();
 
     TensorFieldKey key{"tenant", "collection", "field"};
@@ -99,9 +49,29 @@ TEST_F(ProductionModeGuard, MapFailsClosedWhenAllocatorPathUnavailable) {
     EXPECT_EQ(handle.ggmlTensor(), nullptr);
 }
 
+TEST_F(BridgeBackendGuard, InjectedAllocatorReceivesPopulatedTensorValues) {
+    TensorFieldKey key{"tenant", "collection", "injected"};
+    auto storage = makeTensorStorage(key);
+    auto* sentinel = reinterpret_cast<ggml_tensor*>(0x1);
+    std::vector<float> copied;
+    GgmlTensorBridge::setGgmlAllocFn(
+        [sentinel, &copied](ggml_context*, const float* values, std::size_t count) {
+            copied.assign(values, values + count);
+            return sentinel;
+        });
+
+    GgmlTensorBridge bridge(storage);
+    auto handle = bridge.map(nullptr, key, 0);
+
+    ASSERT_TRUE(handle.valid());
+    EXPECT_EQ(handle.ggmlTensor(), sentinel);
+    ASSERT_EQ(copied.size(), 4u);
+    EXPECT_FLOAT_EQ(copied.front(), 1.0f);
+    EXPECT_FLOAT_EQ(copied.back(), 4.0f);
+}
+
 #if !defined(THEMIS_HAS_IO_URING)
-TEST_F(ProductionModeGuard, PrefetchFailsClosedWithoutProductionBackend) {
-    enableProductionMode();
+TEST_F(BridgeBackendGuard, PrefetchFailsClosedWithoutConfiguredBackend) {
     GgmlTensorBridge::clearPrefetchFn();
 
     TensorFieldKey key{"tenant", "collection", "field"};
@@ -112,13 +82,34 @@ TEST_F(ProductionModeGuard, PrefetchFailsClosedWithoutProductionBackend) {
 }
 #endif
 
+TEST_F(BridgeBackendGuard, InjectedPrefetchBackendIsUsed) {
+    GgmlTensorBridge::clearPrefetchFn();
+    TensorFieldKey seen;
+    uint64_t seen_version = 0;
+    GgmlTensorBridge::setPrefetchFn(
+        [&seen, &seen_version](const TensorFieldKey& key, uint64_t version) {
+            seen = key;
+            seen_version = version;
+        });
+
+    TensorFieldKey key{"tenant", "collection", "prefetch"};
+    GgmlTensorBridge bridge(makeTensorStorage(key));
+    bridge.prefetch(key, 7);
+    EXPECT_EQ(seen.field, key.field);
+    EXPECT_EQ(seen_version, 7u);
+}
+
 #if !defined(THEMIS_HAS_GGML)
-TEST_F(ProductionModeGuard, TypeRegistrationFailsClosedWithoutProductionBackend) {
-    enableProductionMode();
+TEST_F(BridgeBackendGuard, TypeRegistrationFailsClosedWithoutConfiguredBackend) {
     GgmlTensorBridge::clearTypeRegistrationFn();
     EXPECT_THROW((void)registerGgmlTypeTT(), std::runtime_error);
 }
 #endif
+
+TEST_F(BridgeBackendGuard, InjectedTypeRegistrationBackendIsUsed) {
+    GgmlTensorBridge::setTypeRegistrationFn([] { return 4242; });
+    EXPECT_EQ(registerGgmlTypeTT(), 4242);
+}
 
 #endif // THEMIS_ENABLE_GGML_BRIDGE
 

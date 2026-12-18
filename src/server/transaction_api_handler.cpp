@@ -107,6 +107,8 @@ static const char* rollbackOutcomeToString(
     TransactionManager::RollbackOutcome outcome) noexcept {
     switch (outcome) {
         case TransactionManager::RollbackOutcome::RolledBack: return "rolled_back";
+        case TransactionManager::RollbackOutcome::RolledBackCompensationPending:
+            return "rolled_back_compensation_pending";
         case TransactionManager::RollbackOutcome::NotFound: return "not_found";
         case TransactionManager::RollbackOutcome::AlreadyCompleted: return "already_completed";
         case TransactionManager::RollbackOutcome::CompetingDecision: return "competing_decision";
@@ -131,6 +133,8 @@ static const char* finalizationOutcomeToString(
             return "committed";
         case TransactionManager::FinalizationOutcome::RolledBack:
             return "rolled_back";
+        case TransactionManager::FinalizationOutcome::RolledBackCompensationPending:
+            return "rolled_back_compensation_pending";
         case TransactionManager::FinalizationOutcome::CommitFailedRolledBack:
             return "commit_failed_rolled_back";
         case TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown:
@@ -153,6 +157,7 @@ static const char* finalizationFailureCleanupStatus(
         case TransactionManager::FinalizationOutcome::RecoveryRecordUnknown:
             return "storage_finalization_confirmed";
         case TransactionManager::FinalizationOutcome::RolledBack:
+        case TransactionManager::FinalizationOutcome::RolledBackCompensationPending:
         case TransactionManager::FinalizationOutcome::CommitFailedRolledBack:
             return "rollback_confirmed";
         case TransactionManager::FinalizationOutcome::NotAttempted:
@@ -181,6 +186,8 @@ static const char* stagedBeginFailureStatus(
     TransactionManager::RollbackOutcome outcome) noexcept {
     switch (outcome) {
         case TransactionManager::RollbackOutcome::RolledBack: return "staging_failed";
+        case TransactionManager::RollbackOutcome::RolledBackCompensationPending:
+            return "compensation_pending";
         case TransactionManager::RollbackOutcome::NotFound: return "not_found";
         case TransactionManager::RollbackOutcome::AlreadyCompleted: return "already_completed";
         case TransactionManager::RollbackOutcome::CompetingDecision: return "competing_decision";
@@ -385,6 +392,20 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                 return makeResponse(http::status::conflict, resp.dump(2), req);
             }
             if (operation_finalization ==
+                TransactionManager::FinalizationOutcome::
+                    RolledBackCompensationPending) {
+                active_txn_id.reset();
+                json resp = {
+                    {"transaction_id", txn_id},
+                    {"status", "compensation_pending"},
+                    {"applied", 0},
+                    {"errors", errors_array},
+                    {"rollback_outcome", "rolled_back_compensation_pending"}
+                };
+                return makeResponse(
+                    http::status::internal_server_error, resp.dump(2), req);
+            }
+            if (operation_finalization ==
                 TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown) {
                 active_txn_id.reset();
                 json resp = {
@@ -418,6 +439,10 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                 const bool recovery_record_unknown =
                     rollback_outcome ==
                     TransactionManager::RollbackOutcome::RecoveryRecordUnknown;
+                const bool compensation_pending =
+                    rollback_outcome ==
+                    TransactionManager::RollbackOutcome::
+                        RolledBackCompensationPending;
                 std::string status_text = "competing_decision";
                 std::string outcome_text = "competing_decision";
                 if (cleanup_error) {
@@ -438,6 +463,9 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                 } else if (recovery_record_unknown) {
                     status_text = "recovery_record_unknown";
                     outcome_text = "recovery_record_unknown";
+                } else if (compensation_pending) {
+                    status_text = "compensation_pending";
+                    outcome_text = "rolled_back_compensation_pending";
                 }
                 json resp = {
                     {"transaction_id", txn_id},
@@ -447,7 +475,8 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                     {"rollback_outcome", outcome_text}
                 };
                 return makeResponse(cleanup_error || commit_outcome_unknown || not_found ||
-                                    recovery_record_pending || recovery_record_unknown
+                                    recovery_record_pending || recovery_record_unknown ||
+                                    compensation_pending
                     ? http::status::internal_server_error
                     : http::status::conflict, resp.dump(2), req);
             }
@@ -470,6 +499,8 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
                 outcome == TransactionManager::FinalizationOutcome::RecoveryRecordUnknown;
             const bool rollback_confirmed =
                 outcome == TransactionManager::FinalizationOutcome::RolledBack ||
+                outcome == TransactionManager::FinalizationOutcome::
+                    RolledBackCompensationPending ||
                 outcome == TransactionManager::FinalizationOutcome::CommitFailedRolledBack;
             json resp = {
                 {"transaction_id", txn_id},
@@ -502,6 +533,9 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
             const auto rollback_detail =
                 rollback == TransactionManager::RollbackOutcome::RolledBack
                     ? "; rollback confirmed"
+                    : rollback == TransactionManager::RollbackOutcome::
+                                      RolledBackCompensationPending
+                        ? "; rollback confirmed; compensation remains retryable"
                     : rollback == TransactionManager::RollbackOutcome::CommitOutcomeUnknown
                         ? "; commit outcome remains unknown despite confirmed cleanup"
                         : "; rollback cleanup failed, unknown, or superseded";
@@ -517,6 +551,9 @@ http::response<http::string_body> TransactionApiHandler::handleTransaction(
             const auto rollback_detail =
                 rollback == TransactionManager::RollbackOutcome::RolledBack
                     ? "; rollback confirmed"
+                    : rollback == TransactionManager::RollbackOutcome::
+                                      RolledBackCompensationPending
+                        ? "; rollback confirmed; compensation remains retryable"
                     : rollback == TransactionManager::RollbackOutcome::CommitOutcomeUnknown
                         ? "; commit outcome remains unknown despite confirmed cleanup"
                         : "; rollback cleanup failed, unknown, or superseded";
@@ -645,6 +682,12 @@ http::response<http::string_body> TransactionApiHandler::handleBegin(
                     if (status.finalization_outcome ==
                         TransactionManager::FinalizationOutcome::RolledBack) {
                         rollback = TransactionManager::RollbackOutcome::RolledBack;
+                    } else if (status.finalization_outcome ==
+                               TransactionManager::FinalizationOutcome::
+                                   RolledBackCompensationPending) {
+                        rollback =
+                            TransactionManager::RollbackOutcome::
+                                RolledBackCompensationPending;
                     } else if (status.finalization_outcome ==
                                TransactionManager::FinalizationOutcome::CleanupFailedOrUnknown) {
                         rollback = TransactionManager::RollbackOutcome::CleanupFailedOrUnknown;
@@ -809,6 +852,12 @@ http::response<http::string_body> TransactionApiHandler::handleRollback(
                 status_text = "rolled_back";
                 message = "Transaction rolled back successfully";
                 break;
+            case TransactionManager::RollbackOutcome::RolledBackCompensationPending:
+                http_status = http::status::internal_server_error;
+                status_text = "compensation_pending";
+                message =
+                    "Transaction storage rollback is confirmed; compensation is retryable";
+                break;
             case TransactionManager::RollbackOutcome::NotFound:
                 http_status = http::status::not_found;
                 status_text = "not_found";
@@ -858,6 +907,9 @@ http::response<http::string_body> TransactionApiHandler::handleRollback(
             {"rollback_outcome",
                 outcome == TransactionManager::RollbackOutcome::RolledBack
                     ? "rolled_back"
+                    : outcome == TransactionManager::RollbackOutcome::
+                                      RolledBackCompensationPending
+                        ? "rolled_back_compensation_pending"
                     : outcome == TransactionManager::RollbackOutcome::NotFound
                         ? "not_found"
                         : outcome == TransactionManager::RollbackOutcome::AlreadyCompleted

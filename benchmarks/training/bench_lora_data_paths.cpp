@@ -416,12 +416,17 @@ static void BM_LoRADataPath_IncrementalTrainerCollection(benchmark::State& state
     config.max_seq_length = 32;
     config.device = "cpu";
     config.validation_split = 0.0f;
+    themis::training::TrainingDataAccessPolicy access_policy;
+    access_policy.caller_id = "bench_lora_data_paths";
+    access_policy.can_read_collection =
+        [](const std::string&, const std::string&) { return true; };
 
     double total_read_ms = 0.0;
     double total_train_ms = 0.0;
     size_t total_samples = 0;
     for (auto _ : state) {
-        themis::training::IncrementalLoRATrainer trainer(config, "", &database.queryEngine());
+        themis::training::IncrementalLoRATrainer trainer(
+            config, "", &database.queryEngine(), access_policy);
         const auto start = std::chrono::steady_clock::now();
         const auto result = trainer.train(themis::training::TrainingMode::INITIAL);
         const auto end = std::chrono::steady_clock::now();
@@ -457,6 +462,10 @@ static void BM_LoRADataPath_TrainingPipelineEndToEnd(benchmark::State& state) {
     double total_db_read_ms = 0.0;
     double total_pipeline_ms = 0.0;
     size_t total_samples = 0;
+    themis::training::TrainingDataAccessPolicy access_policy;
+    access_policy.caller_id = "bench_lora_data_paths";
+    access_policy.can_read_collection =
+        [](const std::string&, const std::string&) { return true; };
 
     for (auto _ : state) {
         const auto collection = "pipeline_samples_" + std::to_string(iteration++);
@@ -485,7 +494,7 @@ static void BM_LoRADataPath_TrainingPipelineEndToEnd(benchmark::State& state) {
         config.enable_drift_detection = false;
 
         themis::training::TrainingPipeline pipeline(
-            config, "", &database.queryEngine(), &database.indexes());
+            config, "", &database.queryEngine(), &database.indexes(), access_policy);
         const auto start = std::chrono::steady_clock::now();
         const auto stats = pipeline.run();
         const auto end = std::chrono::steady_clock::now();

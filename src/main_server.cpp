@@ -105,10 +105,13 @@
 #endif
 #include "server/server_activation_profile.h"
 #include "server/server_listen_settings.h"
+#include "server/rocksdb_startup_config.h"
+#include "server/host_readiness.h"
 #include "server/raid_config.h"
 #include "server/process_worker_stop.h"
 #include "config/config_path_resolver.h"
 #include "config/config_metrics_exporter.h"
+#include "updates/hardware_telemetry.h"
 #include "sharding/wal_applier.h"
 #include "sharding/wal_manager.h"
 #include "sharding/wal_shipper.h"
@@ -174,6 +177,7 @@
 #endif
 
 #include <iostream>
+#include <stdexcept>
 #include <condition_variable>
 #include <span>
 #include <fstream>
@@ -526,6 +530,59 @@ bool parse_server_command_line(int argc,
         return std::nullopt;
     }
     return std::string(profile);
+}
+
+[[nodiscard]] themis::updates::TelemetryConfig
+make_server_telemetry_config(const std::optional<json>& server_config) {
+    themis::updates::TelemetryConfig telemetry;
+    if (!server_config) {
+        return telemetry;
+    }
+    if (!server_config->is_object()) {
+        throw std::invalid_argument("server config root must be an object");
+    }
+
+    const auto updates = server_config->find("updates");
+    if (updates == server_config->end()) {
+        return telemetry;
+    }
+    if (!updates->is_object()) {
+        throw std::invalid_argument("updates config must be an object");
+    }
+
+    const auto telemetry_node = updates->find("telemetry");
+    if (telemetry_node == updates->end()) {
+        return telemetry;
+    }
+    if (!telemetry_node->is_object()) {
+        throw std::invalid_argument("updates.telemetry config must be an object");
+    }
+
+    telemetry.enabled = telemetry_node->value("enabled", telemetry.enabled);
+    telemetry.endpoint_url =
+        telemetry_node->value("endpoint_url", telemetry.endpoint_url);
+    telemetry.send_interval_seconds =
+        telemetry_node->value("send_interval_seconds",
+                              telemetry.send_interval_seconds);
+    telemetry.include_cpu_model =
+        telemetry_node->value("include_cpu_model", telemetry.include_cpu_model);
+    telemetry.include_cpu_cores =
+        telemetry_node->value("include_cpu_cores", telemetry.include_cpu_cores);
+    telemetry.include_ram_mb =
+        telemetry_node->value("include_ram_mb", telemetry.include_ram_mb);
+    telemetry.include_os =
+        telemetry_node->value("include_os", telemetry.include_os);
+    telemetry.include_arch =
+        telemetry_node->value("include_arch", telemetry.include_arch);
+    telemetry.include_timezone_bucket =
+        telemetry_node->value("include_timezone_bucket",
+                              telemetry.include_timezone_bucket);
+    telemetry.http_timeout_seconds =
+        telemetry_node->value("http_timeout_seconds",
+                              telemetry.http_timeout_seconds);
+    telemetry.max_retries =
+        telemetry_node->value("max_retries", telemetry.max_retries);
+    return telemetry;
 }
 
 } // namespace
@@ -1117,6 +1174,8 @@ int main(int argc, char* argv[]) {
     }
     
     try {
+        auto host_readiness =
+            std::make_shared<themis::server::HostReadiness>();
         // === MIMALLOC LAZY INITIALIZATION ===
         // Initialize mimalloc after CRT is fully set up (prevents crash during static init)
 #ifdef THEMIS_ENABLE_MIMALLOC
@@ -1215,6 +1274,12 @@ int main(int argc, char* argv[]) {
                 if (cfg) { THEMIS_INFO("Loaded config from {}", p); break; }
             }
         }
+
+        auto hardware_telemetry_config = make_server_telemetry_config(cfg);
+        const bool hardware_telemetry_enabled = hardware_telemetry_config.enabled;
+        auto hardware_telemetry_reporter =
+            std::make_unique<themis::updates::HardwareTelemetryReporter>(
+                std::move(hardware_telemetry_config));
 
 #if defined(THEMIS_ENABLE_LLM) && defined(THEMIS_ENABLE_HTTP_SERVER)
         const auto agent_skills = themis::llm::bootstrapAgentSkillsHost(
@@ -1375,84 +1440,25 @@ int main(int argc, char* argv[]) {
         THEMIS_INFO("Database path: {}", db_path);
         THEMIS_INFO("Server: {}:{}", host, port);
         
-        // Configure RocksDB
-        RocksDBWrapper::Config db_config;
-        db_config.db_path = db_path;
-        // v1.5.0: Increased defaults for write-amplification optimization
-        db_config.memtable_size_mb = 512;       // Increased from 128MB
-        db_config.block_cache_size_mb = 512;
-        db_config.enable_wal = true;
-        db_config.enable_blobdb = false;
-
-        // Apply JSON config if present (rocksdb_path/host/port/worker_threads are
-        // resolved above with CLI > env > config precedence).
-        if (cfg) {
-            // storage
-            if (cfg->contains("storage")) {
-                const auto& s = (*cfg)["storage"];
-                if (s.contains("memtable_size_mb")) {
-                  db_config.memtable_size_mb = s["memtable_size_mb"].get<size_t>();
-                }
-                if (s.contains("block_cache_size_mb")) {
-                  db_config.block_cache_size_mb = s["block_cache_size_mb"].get<size_t>();
-                }
-                if (s.contains("enable_blobdb")) {
-                  db_config.enable_blobdb = s["enable_blobdb"].get<bool>();
-                }
-                if (s.contains("force_sync_on_write")) {
-                  db_config.force_sync_on_write =
-                      s["force_sync_on_write"].get<bool>();
-                }
-                if (s.contains("wal_bytes_per_sync")) {
-                  const auto& value = s["wal_bytes_per_sync"];
-                  if (!value.is_number_unsigned()) {
-                    THEMIS_ERROR("storage.wal_bytes_per_sync must be a non-negative integer");
-                    return 1;
-                  }
-                  db_config.wal_bytes_per_sync = value.get<uint64_t>();
-                }
-                if (s.contains("enable_high_parallel_tuning")) {
-                  db_config.enable_high_parallel_tuning = s["enable_high_parallel_tuning"].get<bool>();
-                }
-                if (s.contains("high_parallel_thread_threshold")) {
-                  db_config.high_parallel_thread_threshold = s["high_parallel_thread_threshold"].get<int>();
-                }
-                if (s.contains("compression")) {
-                    const auto& c = s["compression"];
-                    if (c.contains("default")) {
-                      db_config.compression_default = c["default"].get<std::string>();
-                    }
-                    if (c.contains("bottommost")) {
-                      db_config.compression_bottommost = c["bottommost"].get<std::string>();
-                    }
-                }
-            }
-            // features (beta)
-            if (cfg->contains("features")) {
-                // values read later into server_config
-            }
+        const auto rocksdb_resolution =
+            themis::server::resolveRocksDBStartupConfig(
+                db_path, num_threads, cfg,
+                themis::server::processEnvLookup);
+        if (!rocksdb_resolution.ok) {
+            THEMIS_CRITICAL("Invalid RocksDB startup configuration: {}",
+                            rocksdb_resolution.error);
+            return 1;
         }
-
-        if (const auto sync_env =
-                themis::server::processEnvLookup("THEMIS_ROCKSDB_SYNC")) {
-            const std::string value = *sync_env;
-            if (value == "1" || value == "true" || value == "TRUE" ||
-                value == "yes" || value == "YES" || value == "on" || value == "ON") {
-                db_config.force_sync_on_write = true;
-            } else if (value == "0" || value == "false" || value == "FALSE" ||
-                       value == "no" || value == "NO" || value == "off" || value == "OFF") {
-                db_config.force_sync_on_write = false;
-            } else {
-                THEMIS_ERROR("THEMIS_ROCKSDB_SYNC must be 1/0, true/false, yes/no, or on/off");
-                return 1;
-            }
-        }
-
-        // Enable high-parallel tuning automatically based on worker_threads if not explicitly set
-        if (!db_config.enable_high_parallel_tuning && num_threads >= static_cast<size_t>(db_config.high_parallel_thread_threshold)) {
-            db_config.enable_high_parallel_tuning = true;
+        const auto db_config = rocksdb_resolution.config;
+        if (db_config.enable_high_parallel_tuning) {
             THEMIS_INFO("Enabling high-parallel RocksDB tuning (workers: {}, threshold: {})", num_threads, db_config.high_parallel_thread_threshold);
         }
+        THEMIS_INFO(
+            "RocksDB durability settings: force_sync_on_write={} ({}), wal_bytes_per_sync={} ({})",
+            db_config.force_sync_on_write,
+            rocksdb_resolution.force_sync_source,
+            db_config.wal_bytes_per_sync,
+            rocksdb_resolution.wal_bytes_per_sync_source);
         
         // Create database wrapper
         THEMIS_INFO("Opening RocksDB database...");
@@ -4283,6 +4289,7 @@ int main(int argc, char* argv[]) {
             const auto& repl = (*cfg)["replication"];
             shipper_enabled = repl.value("shipper_enabled", false);
             shipper_cfg.primary_id = repl.value("primary_id", shipper_cfg.primary_id);
+            shipper_cfg.source_epoch = repl.value("source_epoch", uint64_t{0});
             shipper_cfg.batch_size = repl.value("batch_size", size_t(100));
             shipper_cfg.max_batch_bytes = repl.value("max_batch_bytes", size_t(1024 * 1024));
             shipper_cfg.ship_interval_ms = repl.value("ship_interval_ms", uint64_t(100));
@@ -4670,6 +4677,7 @@ int main(int argc, char* argv[]) {
             hash_ring,
             shard_topology
         );
+        g_server->setHostReadiness(host_readiness);
         g_server->setTensorIndexManager(tensor_index_mgr);
 #ifdef THEMIS_ENABLE_LLM
         if (agent_skills.diagnostics.http_execution_enabled) {
@@ -4748,6 +4756,12 @@ int main(int argc, char* argv[]) {
         // Inject live ShardingManager so /v1/admin/shards/* endpoints are functional
         g_server->setShardingManager(&themis::sharding::ShardingManager::GetInstance());
         // Inject ShardRepairEngine (non-null only when RAID is enabled)
+        host_readiness->declare(
+            "provider.shard_repair",
+            g_shard_repair_engine != nullptr,
+            g_shard_repair_engine
+                ? "Shard repair provider enabled"
+                : "Shard repair provider disabled");
         if (g_shard_repair_engine) {
             try {
                 // Wire first — setShardRepairEngine() also builds ShardingMetricsHandler
@@ -4755,9 +4769,14 @@ int main(int argc, char* argv[]) {
                 g_server->setShardRepairEngine(g_shard_repair_engine);
                 // Start background anti-entropy threads (scan + repair workers)
                 g_shard_repair_engine->start();
+                host_readiness->reportReady(
+                    "provider.shard_repair",
+                    "Shard repair provider started");
                 THEMIS_INFO("ShardRepairEngine wired + started → /v1/admin/repair/* active");
             } catch (const std::exception& ex) {
                 THEMIS_WARN("ShardRepairEngine wiring/start failed — running without anti-entropy: {}", ex.what());
+                host_readiness->reportFailed(
+                    "provider.shard_repair", ex.what());
                 g_shard_repair_engine.reset();
                 g_shard_repair_strategy.reset();
             }
@@ -4773,6 +4792,15 @@ int main(int argc, char* argv[]) {
         auto hot_reload_mgr = std::make_shared<themis::modules::HotReloadManager>();
         {
             bool modules_configured = false;
+            bool module_startup_failed = false;
+            const bool module_provider_enabled =
+                cfg && cfg->contains("modules");
+            host_readiness->declare(
+                "provider.modules",
+                module_provider_enabled,
+                module_provider_enabled
+                    ? "Module provider configured"
+                    : "Module provider disabled");
             if (cfg && cfg->contains("modules")) {
                 const auto& mcfg = (*cfg)["modules"];
                 bool require_sig   = mcfg.value("require_signature", true);
@@ -4816,7 +4844,10 @@ int main(int argc, char* argv[]) {
                     try {
                         hot_reload_mgr->registerModule(m.name, *module_loader);
                     } catch (const std::exception& ex) {
-                        THEMIS_WARN("HotReloadManager: failed to register '{}': {}", m.name, ex.what());
+                        THEMIS_ERROR("HotReloadManager: failed to register '{}': {}", m.name, ex.what());
+                        host_readiness->reportFailed(
+                            "provider.modules", ex.what());
+                        module_startup_failed = true;
                     }
                 }
 
@@ -4824,6 +4855,10 @@ int main(int argc, char* argv[]) {
                 if (wd_enabled) {
                     module_loader->startWatchdog();
                     THEMIS_INFO("ModuleLoader: watchdog started");
+                }
+                if (!module_startup_failed) {
+                    host_readiness->reportReady(
+                        "provider.modules", "Module provider initialized");
                 }
             }
 
@@ -4929,12 +4964,17 @@ int main(int argc, char* argv[]) {
                 auto concerns =
                     themis::core::concerns::ConcernsContext::create(cc_cfg);
                 g_server->setConcerns(std::move(concerns));
+                host_readiness->reportReady(
+                    "provider.concerns",
+                    "ConcernsContext constructed and wired");
                 THEMIS_INFO("ConcernsContext wired into HttpServer (logger={}, metrics={}, tracing={})",
                     cc_cfg.loggerAdapter,
                     cc_cfg.metricsEnabled ? "enabled" : "disabled",
                     cc_cfg.tracingEnabled ? "enabled" : "disabled");
             } catch (const std::exception& ex) {
-                THEMIS_WARN("ConcernsContext construction failed — server continues without it: {}", ex.what());
+                THEMIS_ERROR("ConcernsContext construction failed: {}", ex.what());
+                host_readiness->reportFailed(
+                    "provider.concerns", ex.what());
             }
         }
 
@@ -5076,14 +5116,20 @@ int main(int argc, char* argv[]) {
 
             if (!wal_service && !api_service) {
                 THEMIS_INFO("No gRPC service stubs found (WAL/ThemisDB API); skipping gRPC startup");
+                host_readiness->declare(
+                    "transport.grpc", false, "No gRPC service stubs constructed");
                 grpc_tls_active = false;
                 return false;
             }
 
+            host_readiness->declare(
+                "transport.grpc", true, "gRPC services enabled");
             const auto grpc_listen = themis::server::resolveGrpcListenSettings(
                 themis::server::processEnvLookup);
             if (!grpc_listen.ok) {
                 THEMIS_ERROR("gRPC: {}; gRPC server will not start", grpc_listen.error);
+                host_readiness->reportFailed(
+                    "transport.grpc", grpc_listen.error);
                 grpc_tls_active = false;
                 return false;
             }
@@ -5135,6 +5181,8 @@ int main(int argc, char* argv[]) {
                 } catch (const std::exception& e) {
                     THEMIS_ERROR("WAL gRPC: TLS/mTLS configuration failed: {}", e.what());
                     THEMIS_ERROR("WAL gRPC: fail-closed active; gRPC server will not start");
+                    host_readiness->reportFailed(
+                        "transport.grpc", e.what());
                     credentials = nullptr;
                     grpc_tls_active = false;
                 }
@@ -5146,6 +5194,9 @@ int main(int argc, char* argv[]) {
             } else {
                 THEMIS_ERROR("WAL gRPC: TLS disabled and insecure mode not explicitly allowed");
                 THEMIS_ERROR("WAL gRPC: set THEMIS_WAL_GRPC_ENABLE_MTLS=true, or THEMIS_WAL_GRPC_ALLOW_INSECURE=true for development only");
+                host_readiness->reportFailed(
+                    "transport.grpc",
+                    "TLS disabled and insecure mode not explicitly allowed");
                 credentials = nullptr;
                 grpc_tls_active = false;
             }
@@ -5168,6 +5219,9 @@ int main(int argc, char* argv[]) {
             g_wal_grpc_server = builder.BuildAndStart();
             if (!g_wal_grpc_server) {
                 THEMIS_ERROR("Failed to start gRPC server (address: {})", grpc_addr);
+                host_readiness->reportFailed(
+                    "transport.grpc",
+                    "Listener failed to start on " + grpc_addr);
                 grpc_tls_active = false;
                 return false;
             }
@@ -5177,10 +5231,16 @@ int main(int argc, char* argv[]) {
                         actual_mode,
                         wal_service != nullptr,
                         api_service != nullptr);
+            host_readiness->reportReady(
+                "transport.grpc",
+                "gRPC listener started on " + grpc_addr);
             return true;
         };
 
         (void)startGrpcServer();
+#else
+        host_readiness->declare(
+            "transport.grpc", false, "gRPC transport absent from build");
 #endif
         
         // Setup signal handlers
@@ -5217,7 +5277,11 @@ int main(int argc, char* argv[]) {
             throw std::invalid_argument(
                 "features.retention.interval_hours must be positive when retention is enabled");
         }
-        
+        host_readiness->declare(
+            "worker.retention",
+            retention_enabled,
+            retention_enabled ? "Retention worker enabled" : "Retention worker disabled");
+
         if (retention_enabled) {
             try {
                 // Instantiate retention manager with configured YAML path
@@ -5589,11 +5653,16 @@ int main(int argc, char* argv[]) {
                         }
                     }
                 });
+                host_readiness->reportReady(
+                    "worker.retention", "Retention worker started");
                 THEMIS_INFO("Retention worker started (interval: {}h)", retention_interval_hours);
             } catch (const std::exception& e) {
-                THEMIS_WARN("Failed to start retention worker: {}", e.what());
+                THEMIS_ERROR("Failed to start retention worker: {}", e.what());
+                host_readiness->reportFailed("worker.retention", e.what());
             } catch (...) {
-                THEMIS_WARN("Failed to start retention worker: unknown error");
+                THEMIS_ERROR("Failed to start retention worker: unknown error");
+                host_readiness->reportFailed(
+                    "worker.retention", "Unknown retention startup error");
             }
         } else {
             THEMIS_INFO("Retention worker disabled (enable via config.json features.retention.enabled)");
@@ -5601,10 +5670,28 @@ int main(int argc, char* argv[]) {
 
 #ifdef THEMIS_ENABLE_HTTP_SERVER
         THEMIS_INFO("Starting HTTP server...");
-        g_server->start();
+        try {
+            g_server->start();
+        } catch (const std::exception& e) {
+            host_readiness->reportFailed("transport.http", e.what());
+            throw;
+        } catch (...) {
+            host_readiness->reportFailed(
+                "transport.http", "Unknown HTTP startup error");
+            throw;
+        }
 #else
         THEMIS_INFO("HTTP server disabled; skipping start.");
+        host_readiness->declare(
+            "transport.http", false, "HTTP transport absent from build");
 #endif
+
+        const auto startup_readiness = host_readiness->snapshot();
+        THEMIS_INFO("Host startup readiness: {}", startup_readiness.dump());
+        if (!host_readiness->isReady()) {
+            throw std::runtime_error(
+                "Host startup incomplete: " + startup_readiness.dump());
+        }
         
         // Initialize sharding metrics if enabled
         bool sharding_enabled = false;
@@ -5875,6 +5962,12 @@ int main(int argc, char* argv[]) {
 #endif
         THEMIS_INFO("");
         THEMIS_INFO("ready to serve...");
+
+        if (hardware_telemetry_enabled) {
+            hardware_telemetry_reporter->startBackgroundReporting();
+        } else {
+            THEMIS_INFO("Hardware telemetry disabled by configuration");
+        }
         
         // Wait for shutdown signal (check atomic flag periodically)
         THEMIS_INFO("Server running. Waiting for shutdown signal (Ctrl+C)...");
@@ -5911,6 +6004,7 @@ int main(int argc, char* argv[]) {
         }
         
         THEMIS_INFO("Shutdown signal received, initiating graceful shutdown...");
+        hardware_telemetry_reporter->stopBackgroundReporting();
 
 #ifdef THEMIS_ENABLE_GRPC
 #ifdef THEMIS_ENABLE_LLM

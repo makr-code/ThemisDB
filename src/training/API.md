@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-05"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,7 +30,7 @@ and their Doxygen comments are authoritative. Public types use the
 | `modality_parser.h` | `ModalityDetector` | content, document ID, optional MIME hint; returns typed samples and parse statistics |
 | `knowledge_graph_enricher.h` | `KnowledgeGraphEnricher` | sample/document IDs and enrichment settings; returns graph context or similar-document scores |
 | `lora_data_selection.h` | `DataSelectionPipeline` | `DataSample` values and selection configuration; returns selected samples and audit metadata |
-| `incremental_lora_trainer.h` | `IncrementalLoRATrainer` | training configuration and mode; returns metrics, adapter version, and explicit error text |
+| `incremental_lora_trainer.h` | `IncrementalLoRATrainer`, `TrainingDataAccessPolicy` | training configuration, caller identity, and DB collection-read decision; returns metrics, adapter version, and explicit error text |
 | `training_sample_provider.h` | `ITrainingSampleProvider` | bounded normalized `TrainingSampleRecord` batches with stable sample/source identifiers |
 | `docs_db_training_sample_provider.h` | `DocsDbTrainingSampleProvider` | read-only docs.db RocksDB chunks or legacy document previews with record/scan limits |
 | `adalora_training_pipeline.h` | `AdaLoRATrainingPipeline` | `trainFromProvider()` consumes any provider; `trainFromDocsDatabase()` is a convenience source adapter |
@@ -69,6 +69,14 @@ and their Doxygen comments are authoritative. Public types use the
 - A database-backed labeler or provenance tracker needs its query engine wired
   in. A null engine is explicitly documented as offline/test behavior and does
   not fetch documents from the database.
+- The DB-backed `IncrementalLoRATrainer` constructor requires a
+  `TrainingDataAccessPolicy` with non-empty `caller_id` and
+  `can_read_collection`. It evaluates the policy before executing the training
+  AQL and fails closed when policy configuration, evaluation, or the decision
+  is unsuccessful. `TrainingPipeline` uses the same policy before DB labeling
+  and selection reads and propagates it to the trainer. The constructor without
+  a `QueryEngine` is the explicit offline/test path and is not a fallback for
+  denied DB access.
 - Semantic similarity requires an initialized `VectorIndexManager` injected
   into `KnowledgeGraphEnricher`; the caller retains ownership. See
   [`EMBEDDING.md`](./EMBEDDING.md).
@@ -85,6 +93,9 @@ and their Doxygen comments are authoritative. Public types use the
 - `TrainingPipeline::run()` returns `PipelineStats`, including stage counts,
   training outcome, timing, data-quality findings, selection counts, and
   provenance counts.
+- DB authorization failures return `success=false` from trainer operations or
+  populate the pipeline/stage error message. No sample read or synthetic-data
+  fallback occurs after a missing, denied, or throwing policy decision.
 - `LoRACheckpointManager::resume()` may return `std::nullopt`; use
   `resumeWithDiagnostics()` to see recovery attempts.
 - `deployVersionEx()` and `rollbackVersionEx()` return a `DeployResult` with

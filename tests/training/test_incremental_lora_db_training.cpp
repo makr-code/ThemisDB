@@ -12,6 +12,7 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -67,6 +68,15 @@ protected:
         return config;
     }
 
+    static themis::training::TrainingDataAccessPolicy makeAllowPolicy() {
+        themis::training::TrainingDataAccessPolicy policy;
+        policy.caller_id = "incremental-lora-db-test";
+        policy.can_read_collection = [](const std::string&, const std::string&) {
+            return true;
+        };
+        return policy;
+    }
+
     std::string db_path_;
     std::shared_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::SecondaryIndexManager> indexes_;
@@ -76,7 +86,8 @@ protected:
 TEST_F(IncrementalLoRADbTrainingTest, TrainsOnExactlyTheSamplesReadFromCollection) {
     auto config = makeConfig();
     config.validation_split = 0.0f;
-    themis::training::IncrementalLoRATrainer trainer(config, "", query_engine_.get());
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), makeAllowPolicy());
 
     const auto result = trainer.train(themis::training::TrainingMode::INITIAL);
 
@@ -89,7 +100,8 @@ TEST_F(IncrementalLoRADbTrainingTest, TrainsOnExactlyTheSamplesReadFromCollectio
 TEST_F(IncrementalLoRADbTrainingTest, EmptyCollectionFailsWithoutSyntheticFallback) {
     auto config = makeConfig();
     config.training_data_collection = "missing_samples";
-    themis::training::IncrementalLoRATrainer trainer(config, "", query_engine_.get());
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), makeAllowPolicy());
 
     const auto result = trainer.train(themis::training::TrainingMode::INITIAL);
 
@@ -101,7 +113,8 @@ TEST_F(IncrementalLoRADbTrainingTest, EmptyCollectionFailsWithoutSyntheticFallba
 TEST_F(IncrementalLoRADbTrainingTest, InvalidCollectionIdentifierFailsClosed) {
     auto config = makeConfig();
     config.training_data_collection = "training_samples; REMOVE sample IN training_samples";
-    themis::training::IncrementalLoRATrainer trainer(config, "", query_engine_.get());
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), makeAllowPolicy());
 
     const auto result = trainer.train(themis::training::TrainingMode::INITIAL);
 
@@ -113,7 +126,8 @@ TEST_F(IncrementalLoRADbTrainingTest, InvalidCollectionIdentifierFailsClosed) {
 TEST_F(IncrementalLoRADbTrainingTest, SelectedSampleBeyondCollectionLimitIsLoaded) {
     auto config = makeConfig();
     config.max_training_samples = 1;
-    themis::training::IncrementalLoRATrainer trainer(config, "", query_engine_.get());
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), makeAllowPolicy());
 
     const auto result = trainer.trainSelected(
         themis::training::TrainingMode::INITIAL, {"sample_2"});
@@ -124,7 +138,8 @@ TEST_F(IncrementalLoRADbTrainingTest, SelectedSampleBeyondCollectionLimitIsLoade
 
 TEST_F(IncrementalLoRADbTrainingTest, PartialSelectedSampleSetFailsClosed) {
     auto config = makeConfig();
-    themis::training::IncrementalLoRATrainer trainer(config, "", query_engine_.get());
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), makeAllowPolicy());
 
     const auto result = trainer.trainSelected(
         themis::training::TrainingMode::INITIAL, {"sample_0", "missing_sample"});
@@ -136,7 +151,8 @@ TEST_F(IncrementalLoRADbTrainingTest, PartialSelectedSampleSetFailsClosed) {
 
 TEST_F(IncrementalLoRADbTrainingTest, DuplicateSelectedSampleIdsFailClosed) {
     auto config = makeConfig();
-    themis::training::IncrementalLoRATrainer trainer(config, "", query_engine_.get());
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), makeAllowPolicy());
 
     const auto result = trainer.trainSelected(
         themis::training::TrainingMode::INITIAL, {"sample_0", "sample_0"});
@@ -148,7 +164,8 @@ TEST_F(IncrementalLoRADbTrainingTest, DuplicateSelectedSampleIdsFailClosed) {
 
 TEST_F(IncrementalLoRADbTrainingTest, EmptySelectedSampleIdsFailClosed) {
     auto config = makeConfig();
-    themis::training::IncrementalLoRATrainer trainer(config, "", query_engine_.get());
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), makeAllowPolicy());
 
     const auto result = trainer.trainSelected(themis::training::TrainingMode::INITIAL, {});
 
@@ -164,13 +181,82 @@ TEST_F(IncrementalLoRADbTrainingTest, SelectedRecordWithEmptyContentFailsClosed)
     ASSERT_TRUE(indexes_->put("training_samples", sample).ok);
 
     auto config = makeConfig();
-    themis::training::IncrementalLoRATrainer trainer(config, "", query_engine_.get());
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), makeAllowPolicy());
     const auto result = trainer.trainSelected(
         themis::training::TrainingMode::INITIAL, {"empty_content"});
 
     EXPECT_FALSE(result.success);
     EXPECT_EQ(result.samples_trained, 0u);
     EXPECT_NE(result.error_message.find("could not load every selected sample"), std::string::npos);
+}
+
+TEST_F(IncrementalLoRADbTrainingTest, MissingPolicyFailsBeforeCollectionRead) {
+    auto config = makeConfig();
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), {});
+
+    const auto result = trainer.train(themis::training::TrainingMode::INITIAL);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.samples_trained, 0u);
+    EXPECT_NE(result.error_message.find("explicit collection-read access policy"),
+              std::string::npos);
+}
+
+TEST_F(IncrementalLoRADbTrainingTest, MissingDbEngineDoesNotUseOfflineFallback) {
+    auto config = makeConfig();
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", nullptr, makeAllowPolicy());
+
+    const auto result = trainer.train(themis::training::TrainingMode::INITIAL);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.samples_trained, 0u);
+    EXPECT_NE(result.error_message.find("requires a live QueryEngine"),
+              std::string::npos);
+}
+
+TEST_F(IncrementalLoRADbTrainingTest, DeniedCollectionFailsBeforeCollectionRead) {
+    size_t decision_count = 0;
+    themis::training::TrainingDataAccessPolicy policy;
+    policy.caller_id = "denied-training-job";
+    policy.can_read_collection =
+        [&decision_count](const std::string& collection, const std::string& caller_id) {
+            ++decision_count;
+            EXPECT_EQ(collection, "training_samples");
+            EXPECT_EQ(caller_id, "denied-training-job");
+            return false;
+        };
+
+    auto config = makeConfig();
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), policy);
+    const auto result = trainer.train(themis::training::TrainingMode::INITIAL);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.samples_trained, 0u);
+    EXPECT_EQ(decision_count, 1u);
+    EXPECT_NE(result.error_message.find("access denied for collection 'training_samples'"),
+              std::string::npos);
+}
+
+TEST_F(IncrementalLoRADbTrainingTest, ThrowingPolicyFailsClosed) {
+    themis::training::TrainingDataAccessPolicy policy;
+    policy.caller_id = "broken-training-policy";
+    policy.can_read_collection =
+        [](const std::string&, const std::string&) -> bool {
+            throw std::runtime_error("policy service unavailable");
+        };
+
+    auto config = makeConfig();
+    themis::training::IncrementalLoRATrainer trainer(
+        config, "", query_engine_.get(), policy);
+    const auto result = trainer.train(themis::training::TrainingMode::INITIAL);
+
+    EXPECT_FALSE(result.success);
+    EXPECT_EQ(result.samples_trained, 0u);
+    EXPECT_NE(result.error_message.find("access denied"), std::string::npos);
 }
 
 }  // namespace

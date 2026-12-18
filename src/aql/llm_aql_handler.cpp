@@ -1260,7 +1260,8 @@ std::string LLMAQLHandler::executeRAG(
                     ? std::chrono::steady_clock::time_point::max()
                     : retrieval_started_at + retrieval_timeout);
         const auto collection_access_checker = impl_->collection_access_checker_;
-        if (!request_context.authorize_collection) {
+        if (request_context.principal_id.empty() ||
+            !request_context.authorize_collection) {
             throw LLMException(LLMErrorCode::ACCESS_DENIED,
                                "RAG request authorization context is unavailable");
         }

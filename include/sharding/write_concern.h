@@ -25,7 +25,8 @@ enum class WriteConcern {
     ONE,        // Only primary must acknowledge (fastest, lowest durability)
     MAJORITY,   // Majority of replicas must acknowledge (balanced)
     ALL,        // All replicas must acknowledge (slowest, highest durability)
-    QUORUM      // Configurable quorum (use write_quorum)
+    QUORUM,     // Configurable quorum (use write_quorum)
+    INVALID     // Rejected, unsupported or malformed value
 };
 
 /**
@@ -50,7 +51,7 @@ inline WriteConcern parseWriteConcern(const std::string& str) {
     } else if (str == "QUORUM" || str == "quorum" || str == "Q") {
         return WriteConcern::QUORUM;
     }
-    return WriteConcern::ONE; // default
+    return WriteConcern::INVALID;
 }
 
 /**
@@ -62,6 +63,7 @@ inline std::string toString(WriteConcern wc) {
         case WriteConcern::MAJORITY: return "MAJORITY";
         case WriteConcern::ALL: return "ALL";
         case WriteConcern::QUORUM: return "QUORUM";
+        case WriteConcern::INVALID: return "INVALID";
         default: return "ONE";
     }
 }

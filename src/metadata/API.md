@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors
 **Created:** 2026-10-31
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-15
 **Status:** review
 **AI_Used:** true
 **AI_Models:** unknown
@@ -24,7 +24,7 @@ definition of signatures.
 
 | API | Main operations | Contract notes |
 |---|---|---|
-| `SchemaManager` | Discover tables/relationships; read JSON; refresh cache; validate, set, patch, or delete custom schemas. | Unknown `getTable()` returns `std::nullopt`; schema parser can throw on malformed JSON; setters return explicit boolean outcomes. |
+| `SchemaManager` | Discover tables/relationships; read JSON; refresh cache; validate, set, patch, or delete custom schemas. | Unknown `getTable()` returns `std::nullopt`; schema parser can throw on malformed JSON; setters return explicit boolean outcomes. Full JSON export is one cache-generation snapshot, not a RocksDB-wide transaction. |
 | AQL schema adapter | `themis::aql::fromTableSchema()` copies a `SchemaManager::TableSchema` into `CollectionMetadata`. | The adapter accepts an empty property list; the metadata header does not declare an AQL field-resolution API. |
 | `StatisticsCollector` | Collect, read, update, and clear table/index statistics; set refresh interval. | Operations return typed `StatsResult`; reads may load persisted data; refresh thread is stopped by `stopRefresh()` or destruction. |
 | `InformationSchema` | Read TABLES, COLUMNS, STATISTICS, and related rows. | Derived from `SchemaManager`; no independent schema persistence. |
@@ -67,6 +67,13 @@ and [sharding router task](../sharding/ROADMAP.md#metadata-shard-router-registry
   so separate managers merge PATCH data and perform DELETE against current
   storage state. Reads in another manager converge on TTL expiry or explicit
   refresh rather than immediately.
+- `setCacheTTL()`, adaptive-TTL control, mutation recording, and effective-TTL
+  reads are synchronized and may be invoked concurrently. Zero is a supported
+  fixed TTL and causes the next cache read to revalidate. A successful empty
+  discovery is valid until its TTL expires or `refreshCache()` is called.
+- `toJSON()` serializes the table cache, relationship cache and database
+  metadata from one locked cache generation. Concurrent entity changes in
+  RocksDB are not globally snapshotted by this API.
 - `deleteTableSchema()` deletes the persisted override before changing local
   state. A failed storage deletion returns `false` and retains the live schema.
   Successful schema writes and deletes use a synchronous-WAL RocksDB

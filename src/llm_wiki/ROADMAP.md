@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -223,7 +223,7 @@ baseline with nonzero test counts remains necessary.
 
 ### v2.5.0 — Complete and verifiable module behavior
 
-- [~] Implement bounded source ingestion with accurate partial-failure results; implement Wikipedia processing or explicitly disable the unsupported operation. Content parsing, 10,000-file/16-MiB bounds, and explicit Wikipedia failure are implemented; aggregate corpus/resource bounds and durability evidence remain. (Target: v2.5.0)
+- [~] Implement bounded source ingestion with accurate partial-failure results; implement Wikipedia processing or explicitly disable the unsupported operation. Content parsing, 10,000-file/16-MiB bounds, an enforced aggregate process-local chunk-text cap (64 MiB default, 256 MiB hard maximum), and explicit Wikipedia failure are implemented; total heap/disk bounds and durability evidence remain. (Target: v2.5.0)
 - [~] Connect queries to the intended retrieval index and honor top-k, minimum-score, workspace, and save-page options. Option-aware lexical baseline and save-page wiring are implemented; production/durable indexing remains. (Target: v2.5.0)
 - [ ] Add a fixed, versioned evaluation corpus with human relevance labels; report Recall@k/MRR separately from latency and automatic diagnostics. (Target: v2.5.0)
 - [ ] Close critical workspace integrity, policy failure, edition-gate, authorization-boundary, and resource-limit gaps, with explicit integration responsibilities. (Target: v2.5.0)
@@ -249,7 +249,7 @@ mask a failed earlier acceptance criterion.
 
 ### Phase 2 — Core Implementation
 
-- [~] Harden the implemented content ingestion path, define partial-write/idempotency behavior, and integrate or disable Wikipedia ingestion. Content chunking and explicit unsupported Wikipedia failure are implemented; idempotency and transaction recovery remain. (Wave 2). (Target: v2.5.0)
+- [~] Harden the implemented content ingestion path, define partial-write/idempotency behavior, and integrate or disable Wikipedia ingestion. Content chunking, explicit unsupported Wikipedia failure, and the aggregate accepted chunk-text cap are implemented; idempotency and transaction recovery remain. (Wave 2). (Target: v2.5.0)
 - [~] Connect option-aware plugin queries to the supported retrieval index and preserve evidence attribution. The lexical baseline, options, status, and persisted provenance are covered; durable production-index wiring remains. (Wave 3). (Target: v2.5.0)
 
 ### Phase 3 — Error Handling & Edge Cases
@@ -281,8 +281,14 @@ closure claims. The suite below intentionally stops at four open packets.
 
 - [ ] Define source/revision identity separately from basename/title slug.
 - [ ] Add collision detection and a per-artifact/per-source acknowledgement contract.
-- [ ] Define aggregate corpus/memory bounds and restart behavior for the
-  implemented heading-aware chunking path.
+- [x] Define and enforce an aggregate process-local chunk-text bound for the
+  implemented heading-aware chunking path. `max_corpus_bytes` defaults to
+  64 MiB, accepts a positive value up to 256 MiB, and rejects a whole file
+  before per-source workspace or memory publication when capacity would be
+  exceeded. This
+  is not a total-heap, disk, or restart guarantee.
+- [ ] Define total heap/disk bounds and restart behavior for the implemented
+  heading-aware chunking path.
 - [ ] Implement retry idempotency and interrupted-commit/restart outcomes.
 
 **Scope:** `include/llm_wiki/llm_wiki_plugin_interface.h` and
@@ -447,8 +453,9 @@ accepted result.
   deterministic outcomes.
 - **Tasks:**
   - [~] Harden heading-aware parsing/chunking and validation for invalid,
-    missing, unreadable, and oversized inputs. File-count and per-file limits
-    are implemented; aggregate corpus/resource bounds and fixtures remain.
+    missing, unreadable, and oversized inputs. File-count, per-file, and
+    aggregate accepted chunk-text limits are implemented; total heap/disk
+    resource bounds and broader fixtures remain.
     (Target: v2.5.0)
   - [~] Define idempotency and partial-write behavior; Wikipedia is now explicitly unsupported. Restart idempotency and commit acknowledgement remain. (Target: v2.5.0)
     - For core plugin → workspace ingestion, make counts and memory/index

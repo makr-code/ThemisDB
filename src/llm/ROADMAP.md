@@ -111,7 +111,7 @@ envelope or silently emulate unsupported provider capabilities.
   swap/unload, shutdown with shared-pool work and raw-pointer owner lifetime.
   Coordinate model-resource details with the existing llama.cpp lifecycle
   task rather than duplicate its loading work.
-- [ ] **INF-C4 — Bind async dedup to authority, policy and execution identity**
+- [x] **INF-C4 — Bind async dedup to authority, policy and execution identity**
   (Owner: `llm` async engine/cache; Target: v2.5.0).
   Invariant: optional dedup may return a response only after the current policy
   authorizes the effective request and its tenant, rendered prompt, generation
@@ -124,8 +124,18 @@ envelope or silently emulate unsupported provider capabilities.
   blocking or redacting policy, same-name model/adapter replacement,
   plugin swap/unload, concurrent policy changes, cancellation/timeout and
   failed response; a miss or explicit rejection is acceptable when trustworthy
-  identity is unavailable. This is the async dedup cache, distinct from the
-  existing enhanced-inference cache task.
+  identity is unavailable. Completed in v2.5.0 development: async dedup now
+  applies the current policy before exact-only lookup, partitions by trusted
+  tenant, effective input/settings, policy revision, plugin/model generation
+  and loaded adapter identity, reissues the current correlation ID on hits, and
+  deliberately misses when model or adapter generation cannot be established.
+  File-backed multimodal inputs are bound by ordered path, byte length and
+  SHA-256 content identity; unreadable or concurrently changed images fail
+  explicitly instead of falling back to path-only caching. Focused tests cover
+  policy changes, tenant/system/sampling isolation, same-path image replacement,
+  unreadable images, provider swap, adapter replacement and unavailable
+  identity. This is the async dedup cache, distinct from the existing
+  enhanced-inference cache task.
 
 - [ ] **INF-C5 — Establish one owned llama.cpp composition path**
   (Owner: `llm`, `llama_cpp`, `server`; Target: v2.5.0). Establish one
@@ -343,6 +353,24 @@ envelope or silently emulate unsupported provider capabilities.
   - [~] replace simulation-backed validation/telemetry defaults in `gpu_memory_manager.cpp` and `production_validator.cpp` with hardware-backed checks or explicit disabled-state contracts
     - [x] `production_validator.cpp` stress-test execution now fails closed without an attached inference engine instead of synthesizing local responses
     - [x] `gpu_memory_manager.cpp` now keeps CUDA-absent / no-runtime paths in an explicit unavailable state instead of reporting simulated healthy/available GPUs or simulated peer-access success
+  - [x] close `GPUTensor` CUDA dtype-conversion gap (Target: Q4 2026)
+    - [x] FP32/FP16/BFLOAT16 conversions now dispatch the linked native CUDA
+      kernels for CUDA tensors; mixed-precision cross-conversion uses an
+      on-device FP32 staging tensor
+    - [x] removed the callback/injected-host-data bridge and GPU-to-host
+      round-trip fallback; CUDA errors and unsupported enabled GPU backends
+      now fail closed
+    - [x] retained the real CPU conversion path and replaced bridge-only
+      assertions with focused reduced-precision CPU regression tests
+    - [x] made upload/download allocation-ABI correct for FP16/BF16 transfers,
+      preserved result dtype for clone/fill/arithmetic/transpose/matmul, and
+      rejected dtype-mismatched operands
+    - [x] dispatched CUDA reduced-precision arithmetic to the matching native
+      kernels; unsupported HIP reduced-precision operations fail closed, and
+      Vulkan/DirectX use only dtype-aware transfer staging
+    - [~] CUDA runtime/hardware and sanitizer evidence for the dtype-specific
+      kernel paths remains open; focused CPU transfer/arithmetic regressions
+      are the available non-accelerator gate
   - [x] close the remaining simulation-heavy distributed-training paths in `distributed_training_coordinator.cpp`
     - [x] gradient collection/broadcast/health now fail closed or mark shards unavailable when no `ShardRouter` transport is configured
   - [x] source-integrity remediation for orchestration control path completed: compile-breaking token corruption in `ai_orchestrator.cpp` (token estimation, tenant budget override resolution, and cost-model method signature) removed and source-validated (Delivered: 2026-09-07)

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "unknown (pre-existing document; creation date not recorded)"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-16"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -64,6 +64,20 @@ tests when making changes.
 
 - The QoS manager command-injection issue has been fixed in the active code path: `src/network/qos_manager.cpp` now validates interface names before invoking `tc` and uses `posix_spawn()` with an explicit `argv[]` array instead of shell-based `std::system()` execution.
 - The regression coverage is in `tests/network/test_qos_manager_command_injection.cpp` and exercises malicious interface names containing shell metacharacters, whitespace, traversal patterns, length violations, and leading-hyphen cases.
+- The Protobuf `themis::wire` AQL path has a bounded secure-ingress slice:
+  `startSecure()` requires listener-owned TLS plus identity and policy providers,
+  and the selected context-aware AQL adapter only; no legacy AQL callback is
+  used as a fallback for this secure path. Protected requests revalidate
+  effective transport trust and the
+  provider-derived principal/tenant binding, and the AQL backend receives
+  action/resource context only after explicit authorization. Transport-trust
+  revocation clears authenticated and cursor state. Focused TLS tests cover
+  this component slice; the production host decision and storage ingress remain
+  open in the network roadmap.
+- Legacy wire worker-dispatched requests use a per-session single-flight admission gate. The next socket read is re-armed only after the worker completes on the I/O context, so pipelined input cannot overwrite the active job. `WireProtocolDataflowFocusedTests` contains WPD-11/WPD-12 gate coverage; full listener and race-enabled proof remains tracked in the roadmap.
+- Accepted wire sessions retain the peer address resolved once by the accept path. If endpoint resolution is unavailable, the connection is explicitly rejected and counted as rejected; the server no longer records the synthetic address `unknown`. WPD-13 covers the unavailable result.
+- `0x03` `AUTH_REQUEST` remains supported because current native SDKs emit it; `0x04` `AUTH_RESPONSE` remains supported as the documented form. This is intentional protocol compatibility, not an obsolete alias.
+- Zero-copy output retains copy-based fallback when `sendfile` is unavailable, below threshold, or the platform/kernel cannot use the supplied descriptors. Those are real production portability paths; failure to send is otherwise surfaced explicitly.
 - This module should be treated as source-of-truth evidence for the live state; archived gap reports and stale scanner output are not authoritative when they contradict current implementation or tests.
 - Full CMake/CTest validation in this sandbox remains blocked by dependency bootstrap/network resolution issues, so end-to-end CI confirmation still depends on a network-enabled build environment.
 

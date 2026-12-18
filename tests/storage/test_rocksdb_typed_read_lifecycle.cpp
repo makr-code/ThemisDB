@@ -720,6 +720,80 @@ TEST_F(RocksDbTypedReadLifecycleTest,
 }
 
 TEST_F(RocksDbTypedReadLifecycleTest,
+       CloseRejectsNewTransactionsUntilAdmittedRollbackCompletes) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+
+    auto transaction = db.beginTransaction();
+    ASSERT_TRUE(transaction);
+    ASSERT_TRUE(transaction->put(
+        "rollback-key", std::vector<uint8_t>{'r'}));
+
+    std::atomic<bool> close_finished{false};
+    auto close = std::async(std::launch::async, [&] {
+        const auto result = db.close();
+        close_finished.store(true, std::memory_order_release);
+        return result;
+    });
+
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (db.beginTransaction() != nullptr) {
+        ASSERT_LT(std::chrono::steady_clock::now(), deadline)
+            << "close did not reject a new transaction";
+        std::this_thread::yield();
+    }
+    EXPECT_FALSE(close_finished.load(std::memory_order_acquire));
+
+    transaction->rollback();
+    ASSERT_TRUE(close.get());
+    EXPECT_TRUE(close_finished.load(std::memory_order_acquire));
+
+    ASSERT_TRUE(db.open());
+    const auto rolled_back = db.get("rollback-key");
+    ASSERT_TRUE(rolled_back);
+    EXPECT_FALSE(rolled_back.value());
+    ASSERT_TRUE(db.close());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       DestroyingActiveTransactionUnblocksCloseAfterRollback) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+
+    auto transaction = db.beginTransaction();
+    ASSERT_TRUE(transaction);
+    ASSERT_TRUE(transaction->put(
+        "destroyed-key", std::vector<uint8_t>{'d'}));
+
+    std::atomic<bool> close_finished{false};
+    auto close = std::async(std::launch::async, [&] {
+        const auto result = db.close();
+        close_finished.store(true, std::memory_order_release);
+        return result;
+    });
+
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (db.beginTransaction() != nullptr) {
+        ASSERT_LT(std::chrono::steady_clock::now(), deadline)
+            << "close did not reject a new transaction";
+        std::this_thread::yield();
+    }
+    EXPECT_FALSE(close_finished.load(std::memory_order_acquire));
+
+    transaction.reset();
+    ASSERT_TRUE(close.get());
+    EXPECT_TRUE(close_finished.load(std::memory_order_acquire));
+
+    ASSERT_TRUE(db.open());
+    const auto destroyed = db.get("destroyed-key");
+    ASSERT_TRUE(destroyed);
+    EXPECT_FALSE(destroyed.value());
+    ASSERT_TRUE(db.close());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
        RestoreDrainsActiveOperationsAndReopensAtomically) {
     RocksDBWrapper db(config());
     ASSERT_TRUE(db.open());

@@ -80,15 +80,20 @@ public:
     }
 
     std::vector<std::string> lookup(std::string_view value) const override {
+        const auto encoded =
+            themis::BaseEntity::encodeScalarIndexValue(
+                themis::Value{std::string(value)}).value_or("");
         if (is_partial_) {
-            auto [st, keys] = manager_->scanKeysEqualPartial(table_name_, field_name_, value);
+            auto [st, keys] = manager_->scanKeysEqualPartial(
+                table_name_, field_name_, encoded);
             if (!st.ok) {
                 THEMIS_WARN("SecondaryIndexAdapter::lookup: scanKeysEqualPartial failed for {}.{}", table_name_, field_name_);
                 return {};
             }
             return keys;
         }
-        auto [st, keys] = manager_->scanKeysEqual(table_name_, field_name_, value);
+        auto [st, keys] =
+            manager_->scanKeysEqual(table_name_, field_name_, encoded);
         if (!st.ok) {
             THEMIS_WARN("SecondaryIndexAdapter::lookup: scanKeysEqual failed for {}.{}", table_name_, field_name_);
             return {};
@@ -783,11 +788,32 @@ Result<IGraphIndex*> IndexManager::getGraphIndex(std::string_view name) const {
             return Err<IGraphIndex*>(errors::ErrorCode::ERR_INDEX_NOT_FOUND,
                                      fmt::format("Graph index '{}' has null registry entry", name_str));
         }
+
         return themis::Ok(ptr);
     }
     
     return Err<IGraphIndex*>(errors::ErrorCode::ERR_INDEX_NOT_FOUND,
                                fmt::format("Graph index '{}' not found", name_str));
+}
+
+Result<std::vector<std::string>> IndexManager::lookupSecondaryIndex(
+    std::string_view table,
+    std::string_view field,
+    std::string_view encoded_value) const {
+    if (!secondary_manager_) {
+        return Err<std::vector<std::string>>(
+            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
+            "Secondary index manager is not initialized");
+    }
+    auto [status, keys] = secondary_manager_->scanKeysEqual(
+        table, field, encoded_value);
+    if (!status.ok) {
+        return Err<std::vector<std::string>>(
+            errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+            fmt::format("Secondary index scan failed for '{}.{}': {}",
+                        table, field, status.message));
+    }
+    return Ok(std::move(keys));
 }
 
 /**

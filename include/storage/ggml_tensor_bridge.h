@@ -82,8 +82,8 @@ public:
     MappedTTTensor(MappedTTTensor&&)                 noexcept;
     MappedTTTensor& operator=(MappedTTTensor&&)      noexcept;
 
-    /// Access the ggml_tensor* to inject into the inference graph.
-    /// Returns nullptr if mapping failed or bridge is not compiled in.
+    /// Access the populated ggml_tensor* to inject into the inference graph.
+    /// Returns nullptr when mapping or allocation failed.
     ggml_tensor* ggmlTensor() const noexcept;
 
     /// Logical TT-train metadata (available without decompression).
@@ -198,8 +198,8 @@ public:
      * Can be called speculatively while the previous FLARE generation step
      * is still running, to overlap DB I/O with compute.
      *
-     * In production mode this method fail-closes (throws) when neither an
-     * injected `PrefetchFn` nor the built-in io_uring path is available.
+     * Fails closed (throws) when neither an injected `PrefetchFn` nor the
+     * built-in io_uring path is available.
      */
     void prefetch(const TensorFieldKey& key, uint64_t version = 0);
 
@@ -218,7 +218,7 @@ public:
 
     BridgeStats stats() const noexcept;
 
-    // ─── GgmlAllocFn bridge (STUB #263a) ──────────────────────────────────
+    // ─── GgmlAllocFn production backend injection ─────────────────────────
 
     /**
      * @brief Injectable ggml_tensor allocation function.
@@ -226,15 +226,16 @@ public:
      * When set via `setGgmlAllocFn()`, `map()` will call @p fn to obtain a
      * real `ggml_tensor*` for each successfully decompressed TT-train.  The
      * fn receives the live ggml context from `map()` plus the number of
-     * float32 elements and must allocate a `ggml_tensor` owned by that
-     * context.
+     * float32 elements, and must allocate and populate a `ggml_tensor` owned
+     * by that context.
      *
-     * When not set, `ggmlTensor()` on the returned handle returns nullptr
-     * (stub fallback — safe for unit tests, not for llama.cpp inference).
+     * When no injected or built-in allocator is available, `map()` returns an
+     * invalid handle rather than exposing an unpopulated tensor.
      *
-     * Signature: `ggml_tensor* fn(ggml_context* ctx, std::size_t n_elements)`
+     * The @p values pointer is valid only for the callback invocation.
      */
     using GgmlAllocFn = std::function<ggml_tensor*(ggml_context* /*ctx*/,
+                                                   const float*  /*values*/,
                                                    std::size_t   /*n_elements*/)>;
 
     /**
@@ -246,13 +247,13 @@ public:
     /** @brief Remove a previously injected GgmlAllocFn. */
     static void clearGgmlAllocFn();
 
-    // ─── PrefetchFn bridge (STUB #263b) ───────────────────────────────────
+    // ─── PrefetchFn production backend injection ──────────────────────────
 
     /**
      * @brief Injectable prefetch function for TT-core readahead.
      *
      * When set via `setPrefetchFn()`, `prefetch()` delegates to @p fn
-     * instead of the no-op stub.  The fn may use `madvise(MADV_SEQUENTIAL)`,
+     * instead of the built-in io_uring path. The fn may use `madvise`,
      * `io_uring`, or any OS-level mechanism to warm the page cache.
      *
      * Signature: `void fn(const TensorFieldKey&, uint64_t version)`
@@ -261,20 +262,20 @@ public:
 
     /**
      * @brief Inject a prefetch implementation.
-     * @param fn  Prefetch callable; pass empty fn to revert to no-op.
+     * @param fn  Prefetch callable; pass empty fn to use the built-in backend.
      */
     static void setPrefetchFn(PrefetchFn fn);
 
     /** @brief Remove a previously injected PrefetchFn. */
     static void clearPrefetchFn();
 
-    // ─── TypeRegistrationFn bridge (STUB #263c) ────────────────────────────
+    // ─── TypeRegistrationFn production backend injection ──────────────────
 
     /**
      * @brief Injectable GGML TT-type registration function.
      *
      * When set via `setTypeRegistrationFn()`, `registerGgmlTypeTT()` delegates
-     * to the injected function instead of returning the placeholder id.
+     * to the injected function instead of the built-in ggml registration.
      *
      * Signature: `int fn()`
      */
@@ -282,7 +283,7 @@ public:
 
     /**
      * @brief Inject a GGML type-registration implementation.
-     * @param fn  Registration callable; pass empty fn to revert to placeholder.
+     * @param fn Registration callable; pass empty fn to use built-in registration.
      */
     static void setTypeRegistrationFn(TypeRegistrationFn fn);
 
@@ -305,14 +306,8 @@ private:
  * No-op if GGML_TYPE_TT is already registered.
  *
  * @return ggml type ID assigned to TT-type tensors.
- * @throws std::runtime_error in production mode when neither ggml custom type
- *         registration nor an injected `TypeRegistrationFn` is available.
- *
- * STUB/SIMULATION NOTE:
- * Purpose: Placeholder until ggml custom-type API stabilises.
- * Activation: Q1 2027 after ggml upstream PR merge.
- * Production Delta: Actual ggml_type registration uses ggml_type_register().
- * Removal Plan: Replace with direct ggml API call once merged.
+ * @throws std::runtime_error when neither ggml custom type registration nor an
+ *         injected `TypeRegistrationFn` is available.
  */
 int registerGgmlTypeTT();
 

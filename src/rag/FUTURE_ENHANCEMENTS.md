@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-02-10"
-Last Updated: "2026-11-13"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -221,15 +221,17 @@ compatibility. See [the context design](ARCHITECTURE.md).
 
 ### Implementation Notes
 
-- **P0 source observations (2026-11-13; static inspection, not runtime tests):**
+- **P0 source observations (updated 2026-12-15):**
   [`clients/python/themis/__init__.py`](../../clients/python/themis/__init__.py)
-  sends `filter` in `vector_search()`, but the inspected
-  [`VectorApiHandler::handleSearch`](../server/vector_api_handler.cpp) calls
-  unfiltered `searchKnn()` without interpreting it. The Python multi-endpoint
-  merge also sorts distance-only hits descending and skips non-200 responses.
-  Reconcile these paths before claiming filtered, metric-correct or
-  failure-transparent adapter support; do not infer a database-wide absence
-  of filtering from this endpoint.
+  forwards `filter` in `vector_search()`, and
+  [`VectorApiHandler::handleSearch`](../server/vector_api_handler.cpp) now
+  accepts a bounded flat object of scalar equality predicates. When configured
+  with the owning `SecondaryIndexManager`, the handler prefilters ANN candidates
+  before pagination; invalid shapes and missing filter infrastructure fail
+  closed. Filters remain caller restrictions, not authorization. The Python
+  client ranks distance-only results ascending and reports shard failures as
+  structured partial errors. Cross-SDK IDs, globally composed cursors, and
+  framework conformance remain open.
 - Verify synchronous/asynchronous Python and .NET request/response parity,
   namespace/ID mapping and cursor semantics; API exposure is not evidence that
   predicates or distributed pagination work end to end.

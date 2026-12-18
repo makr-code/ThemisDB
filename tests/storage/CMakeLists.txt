@@ -162,7 +162,8 @@ foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
         ${_extra_sources}
     )
     if(_stem STREQUAL "test_rocksdb_read_only_rejection"
-       OR _stem STREQUAL "test_rocksdb_typed_read_lifecycle")
+       OR _stem STREQUAL "test_rocksdb_typed_read_lifecycle"
+       OR _stem STREQUAL "test_backup_option_failure")
         # Use one GTest registry even with Windows packages exporting separate DLLs.
         target_sources(${_target} PRIVATE "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
         set(_read_only_test_libs ${TEST_LIBS})
@@ -206,6 +207,15 @@ foreach(_src IN LISTS STORAGE_MODULE_TEST_SOURCES)
             target_link_libraries(${_target} PRIVATE RocksDB::rocksdb)
         endif()
         target_compile_definitions(${_target} PRIVATE THEMIS_UNIT_TEST=1)
+    endif()
+    if(_stem STREQUAL "test_storage_block3_ggml_wiring_focused")
+        target_sources(${_target} PRIVATE
+            ${THEMIS_ROOT_DIR}/src/storage/ggml_tensor_bridge.cpp
+        )
+        target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_GGML_BRIDGE=1)
+        if(THEMIS_HAS_GGML AND TARGET ggml::ggml)
+            target_link_libraries(${_target} PRIVATE ggml::ggml)
+        endif()
     endif()
     if(_stem STREQUAL "test_storage_parquet_exporter")
         if(DEFINED THEMIS_LZ4_TARGET)

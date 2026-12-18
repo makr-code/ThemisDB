@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-12-04"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-16"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -79,6 +79,20 @@ effective production TLS: there is no production host caller, and its GET path
 does not internally forward storage work. Component tests
 are evidence only for the behavior they exercise, not for startup wiring,
 end-to-end storage policy, or deployment safety.
+
+The bounded `startSecure()` slice is limited to Protobuf `QUERY_AQL`: it
+requires listener-owned TLS, a credential authentication provider, an explicit
+authorization provider, and a context-aware AQL backend. AQL authorization
+uses the provider-derived principal and tenant, the exact
+`query_aql`/tenant resource tuple, and effective post-handshake transport
+trust. Provider revalidation rejects transport revoke/re-trust transitions
+during authentication or authorization. Policy denial or loss of transport
+trust prevents backend invocation, and cursor continuation is bound to the
+verified principal and expiry. No legacy callback is used as a fallback, and
+non-AQL domain operations are
+rejected before policy/backend invocation. This slice does not cover CRUD,
+reconnect, external credential revocation, production host composition, or
+deployment readiness; the parent P0 item therefore remains open.
 
 See the module-local [architecture](../../src/network/ARCHITECTURE.md) for
 source boundaries and the [network roadmap](../../src/network/ROADMAP.md) for

@@ -209,8 +209,16 @@ foreach(_src IN LISTS RAG_MODULE_TEST_SOURCES)
                 Threads::Threads
             )
         else()
+            if("${_stem}" STREQUAL "test_rag_provider")
+                target_sources(${_target} PRIVATE
+                    ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp)
+                set(_rag_test_libs ${TEST_LIBS})
+                list(REMOVE_ITEM _rag_test_libs GTest::gtest_main ${TEST_GMOCK_LIB})
+            else()
+                set(_rag_test_libs ${TEST_LIBS})
+            endif()
             target_link_libraries(${_target} PRIVATE
-                ${TEST_LIBS}
+                ${_rag_test_libs}
                 themis_core
                 spdlog::spdlog
                 Threads::Threads
@@ -218,8 +226,16 @@ foreach(_src IN LISTS RAG_MODULE_TEST_SOURCES)
         endif()
         target_compile_definitions(${_target} PRIVATE THEMIS_LLM_EXPORTS)
     else()
+        if("${_stem}" STREQUAL "test_rag_provider")
+            target_sources(${_target} PRIVATE
+                ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp)
+            set(_rag_test_libs ${TEST_LIBS})
+            list(REMOVE_ITEM _rag_test_libs GTest::gtest_main ${TEST_GMOCK_LIB})
+        else()
+            set(_rag_test_libs ${TEST_LIBS})
+        endif()
         target_link_libraries(${_target} PRIVATE
-            ${TEST_LIBS}
+            ${_rag_test_libs}
             themis_core
             spdlog::spdlog
             Threads::Threads

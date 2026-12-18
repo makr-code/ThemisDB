@@ -130,6 +130,12 @@ public:
     /// @warning The legacy writer rejects ':' in id, _from, and _to. Generic
     /// wrapper writes to graph key prefixes are rejected. Mutable raw RocksDB
     /// handles remain outside this capability boundary.
+    /// @brief Persist a graph node through the manager-owned graph writer fence.
+    /// @param node Entity whose primary key is the canonical vertex ID.
+    /// @return OK after commit; error for invalid IDs, DB failure, or batch failure.
+    /// @throws None. Storage and commit failures are returned as Status errors.
+    Status putNode(const BaseEntity& node);
+
     Status addEdge(const BaseEntity& edge);
     Status deleteEdge(std::string_view edgeId);
 

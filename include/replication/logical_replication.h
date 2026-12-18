@@ -50,6 +50,7 @@ struct LogicalChange {
     nlohmann::json new_data;
     std::string ddl_statement;
     uint64_t lsn = 0;
+    uint64_t term = 0;
     std::chrono::system_clock::time_point timestamp;
 };
 

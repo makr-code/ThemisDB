@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-12-06
+**Last Updated:** 2026-12-15
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -48,7 +48,12 @@ must not be assumed equivalent. See [ROADMAP.md](ROADMAP.md) and the
 ## Komponenten
 
 - `SchemaManager` discovers tables and sampled properties, maintains cached
-  schema views, and exposes explicit refresh and mutation APIs.
+  schema views, and exposes explicit refresh and mutation APIs. Its full JSON
+  export copies tables, relationships and aggregate metadata under one cache
+  lock, providing one manager-cache generation rather than a RocksDB-wide
+  snapshot. Fixed and adaptive TTL reconfiguration is synchronized through the
+  TTL/mutation mutex, and successful empty discoveries are cached until expiry
+  or explicit refresh.
 - `InformationSchema` constructs metadata rows from a `SchemaManager`; it is a
   read view, not an independent schema store.
 - `StatisticsCollector` samples entities, caches results, and persists
@@ -329,11 +334,12 @@ cannot modify the data being read. A focused real SchemaManager/RocksDB test
 exercises concurrent readers with set/patch/refresh (see
 [ROADMAP.md](ROADMAP.md)); it is a regression check, not a representative
 stress or sanitizer result.
-`toJSON()` obtains tables, relationships and metadata in separate calls, so a
-refresh or mutation between them can produce a mixed-generation result; an
-atomic snapshot is not established. Concurrent TTL reconfiguration is also
-not established as safe: the fixed TTL setter and adaptive-enabled reads do
-not consistently hold the mutex used by adaptive-TTL writers.
+`toJSON()` holds the cache lock while copying tables, relationships and
+metadata, establishing one manager-cache generation per returned document.
+Fixed and adaptive TTL reconfiguration shares the mutation/TTL mutex with
+validity calculations and mutation-rate recording. When both locks are needed,
+the cache lock precedes the mutation/TTL lock. A full export remains distinct
+from a RocksDB transaction snapshot.
 `StatisticsCollector` uses a shared mutex for cache reads/writes.
 `SchemaVersionManager` and `SchemaConstraints` require external
 synchronization. `SchemaConsistencyChecker::runCheck()` is thread-safe, but its

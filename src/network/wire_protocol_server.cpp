@@ -82,6 +82,20 @@ using json = nlohmann::json;
 
 namespace themis::network {
 
+namespace detail {
+
+std::optional<std::string> tryResolveRemoteClientIp(
+    const tcp::socket& socket) noexcept {
+    boost::system::error_code error;
+    const auto endpoint = socket.remote_endpoint(error);
+    if (error) {
+        return std::nullopt;
+    }
+    return endpoint.address().to_string();
+}
+
+}  // namespace detail
+
 namespace {
 
 constexpr std::size_t kMaxWireIdentifierLength = 256;
@@ -919,9 +933,8 @@ void WireProtocolServer::unregisterConnection(const std::string& remote_ip) {
         }
     }
     // Only adjust the atomic counter when the connection was actually registered.
-    // Guard against spurious calls for sessions that were rejected before
-    // registerConnection() could be called (client_ip_ == "unknown") and for
-    // WebSocket-upgraded sessions whose client_ip_ was cleared prior to upgrade.
+    // Guard against spurious calls for sessions rejected before registration
+    // and WebSocket-upgraded sessions whose binary address was cleared.
     if (!was_registered) {
       return;
     }
@@ -967,14 +980,21 @@ void WireProtocolServer::doAccept() {
  */
 void WireProtocolServer::handleAccept(std::shared_ptr<Session> session, const boost::system::error_code& error) {
     if (!error) {
-        // Get remote IP from accepted socket
-        std::string remote_ip = "unknown";
-        try {
-            remote_ip = session->socket_.remote_endpoint().address().to_string();
-        } catch (const std::exception& e) {
-            std::cerr << "[WireProtocol] Failed to resolve remote endpoint: "
-                      << e.what() << ". Using fallback client_ip=unknown.\n";
+        const auto resolved_remote_ip =
+            detail::tryResolveRemoteClientIp(session->socket_);
+        if (!resolved_remote_ip) {
+            boost::system::error_code close_ec;
+            session->socket_.close(close_ec);
+            {
+                std::lock_guard<std::mutex> lock(stats_mutex_);
+                stats_.rejected_connections++;
+            }
+            std::cerr << "[WireProtocol] Peer address unavailable after accept; "
+                         "connection rejected.\n";
+            doAccept();
+            return;
         }
+        const std::string& remote_ip = *resolved_remote_ip;
 
         if (!checkConnectionLimit(remote_ip)) {
             // Explicitly close the socket so the kernel-side TCP connection is
@@ -1025,7 +1045,7 @@ void WireProtocolServer::handleAccept(std::shared_ptr<Session> session, const bo
             active_sessions_.try_emplace(remote_ip, session);
         }
 
-        session->start();
+        session->start(remote_ip);
     }
 
     doAccept();
@@ -1039,7 +1059,6 @@ WireProtocolServer::Session::Session(uint64_t session_id, tcp::socket socket, Wi
     : session_id_(session_id)
     , socket_(std::move(socket))
     , server_(server)
-    , client_ip_("unknown")  // Will be set after accept in start()
 {
 }
 
@@ -1051,13 +1070,12 @@ WireProtocolServer::Session::~Session() {
  * @brief Start.
  * @details Calls: remote_endpoint(), address(), to_string(), registerConnection(), startTimeout(), std::chrono::seconds(), asyncDetectProtocol(), asyncReadHeader().
  */
-void WireProtocolServer::Session::start() {
-    try {
-        // Now that socket is accepted, we can get the remote endpoint
-        client_ip_ = socket_.remote_endpoint().address().to_string();
-    } catch (...) {
-        client_ip_ = "unknown";
+void WireProtocolServer::Session::start(std::string client_ip) {
+    if (client_ip.empty()) {
+        throw std::invalid_argument(
+            "Wire protocol session cannot start without a peer address");
     }
+    client_ip_ = std::move(client_ip);
 
     audit_open_recorded_.store(true, std::memory_order_release);
     server_->audit_log_.recordConnectionOpen(client_ip_, session_id_);
@@ -1112,12 +1130,8 @@ void WireProtocolServer::Session::close() {
     }
 }
 
-std::string WireProtocolServer::Session::getRemoteIP() const {
-    try {
-        return socket_.remote_endpoint().address().to_string();
-    } catch (...) {
-        return "unknown";
-    }
+const std::string& WireProtocolServer::Session::getRemoteIP() const noexcept {
+    return client_ip_;
 }
 
 /**
@@ -1370,8 +1384,9 @@ void WireProtocolServer::Session::asyncReadPayload(uint32_t payload_size) {
             asyncReadChecksum();
         } else {
             // No checksum, dispatch immediately
-            handleMessage();
-            asyncReadHeader();
+            if (handleMessage()) {
+                asyncReadHeader();
+            }
         }
         return;
     }
@@ -1391,8 +1406,9 @@ void WireProtocolServer::Session::asyncReadPayload(uint32_t payload_size) {
                     asyncReadChecksum();
                 } else {
                     // No checksum, dispatch immediately
-                    handleMessage();
-                    asyncReadHeader();
+                    if (handleMessage()) {
+                        asyncReadHeader();
+                    }
                 }
             } else {
                 handleError("asyncReadPayload", ec);
@@ -1434,45 +1450,55 @@ void WireProtocolServer::Session::asyncReadChecksum() {
                 }
 
                 // Dispatch message
-                handleMessage();
-                asyncReadHeader();  // Continue reading next message
+                if (handleMessage()) {
+                    asyncReadHeader();  // Continue reading next message
+                }
             } else {
                 handleError("asyncReadChecksum", ec);
             }
         });
 }
 
-void WireProtocolServer::Session::dispatchToWorkerPool(std::function<void()> handler) {
+bool WireProtocolServer::Session::dispatchToWorkerPool(std::function<void()> handler) {
     if (server_->worker_pool_) {
         auto self = shared_from_this();
 
-        // THREAD SAFETY (Wave D strand-safety fix — 2026-09-16, revised):
-        //
-        // Root cause: worker-dispatched handlers (handleBatchGet, handleQuery, …)
-        // read payload_buffer_ via 'this->'.  Under pipelining, asyncReadPayload()
-        // on the I/O thread refills payload_buffer_ for the *next* frame while the
-        // worker is still executing — an unsynchronised read-write race.
-        //
-        // Fix: copy the current frame payload into dispatch_payload_ on the I/O
-        // thread (single-threaded Asio context — safe) before calling net::post().
-        // The happens-before edge of net::post() guarantees the worker thread sees
-        // the write.  Dispatched handlers read dispatch_payload_ instead of
-        // payload_buffer_.  payload_buffer_ is never touched by the worker thread,
-        // so asyncReadPayload() may immediately reuse it for the next frame without
-        // any synchronisation.
-        //
-        // Note: only one dispatch is in flight per session at a time because
-        // asyncReadPayload() is not re-scheduled until handleMessage() returns.
-        // Therefore the single dispatch_payload_ member is sufficient.
-        dispatch_payload_ = payload_buffer_;   // copy on I/O thread — happens-before worker start
+        if (!worker_admission_gate_.tryAcquire()) {
+            sendError(0x000B, "A request is already in progress for this session");
+            return true;
+        }
 
+        dispatch_payload_ = payload_buffer_;
         net::post(*server_->worker_pool_,
             [this, self, fn = std::move(handler)]() mutable {
-                // dispatch_payload_ is visible here per the net::post happens-before edge.
-                // payload_buffer_ and header_buffer_ are exclusively owned by the I/O thread
-                // and are not accessed here.
-                fn();
+                std::exception_ptr failure;
+                try {
+                    fn();
+                } catch (...) {
+                    failure = std::current_exception();
+                }
+
+                net::post(*server_->io_context_, [this, self, failure]() mutable {
+                    worker_admission_gate_.release();
+                    if (failure) {
+                        try {
+                            std::rethrow_exception(failure);
+                        } catch (const std::exception& error) {
+                            if (!closed_.load(std::memory_order_acquire)) {
+                                sendError(0x0007, std::string("Worker request failed: ") + error.what());
+                            }
+                        } catch (...) {
+                            if (!closed_.load(std::memory_order_acquire)) {
+                                sendError(0x0007, "Worker request failed");
+                            }
+                        }
+                    }
+                    if (!closed_.load(std::memory_order_acquire)) {
+                        asyncReadHeader();
+                    }
+                });
             });
+        return true;
     } else {
         // Inline path: still on the I/O thread; asyncReadPayload() will not refill
         // payload_buffer_ until handleMessage() returns, so there is no race.
@@ -1489,6 +1515,7 @@ void WireProtocolServer::Session::dispatchToWorkerPool(std::function<void()> han
             } guard{reverse_swap};
             handler();
         }
+        return false;
     }
 }
 
@@ -1496,14 +1523,14 @@ void WireProtocolServer::Session::dispatchToWorkerPool(std::function<void()> han
  * @brief Handle Message.
  * @details Calls: fetch_add(), size(), sendError(), handleHello(), handleAuthRequest(), handleGet(), handlePut(), handleDelete().
  */
-void WireProtocolServer::Session::handleMessage() {
+bool WireProtocolServer::Session::handleMessage() {
     requests_processed_.fetch_add(1, std::memory_order_relaxed);
     bytes_received_.fetch_add(header_buffer_.size() + payload_buffer_.size() , std::memory_order_relaxed);
     
     // Validate header size (must be at least 12 bytes)
     if (header_buffer_.size() < 12) {
         sendError(0x0008, "Invalid header size");
-        return;
+        return true;
     }
     
     // Parse header: Magic (4) + Version (1) + OpCode (1) + Flags (2) + PayloadSize (4)
@@ -1516,8 +1543,8 @@ void WireProtocolServer::Session::handleMessage() {
         case 0x01: // HELLO
             handleHello();
             break;
-        case 0x03: // AUTH legacy opcode: historically used by clients to send credentials
-            // Fall through: both 0x03 and 0x04 use the same credential-validation logic.
+        case 0x03: // AUTH_REQUEST (still emitted by the native SDKs)
+            // Intentionally accepted alongside the documented AUTH_RESPONSE form.
             [[fallthrough]];
         case 0x04: // AUTH_RESPONSE (Client→Server per wire protocol spec v1.3.0)
             handleAuthRequest();
@@ -1532,14 +1559,11 @@ void WireProtocolServer::Session::handleMessage() {
             handleDelete();
             break;
         case 0x13: // BATCH_GET
-            dispatchToWorkerPool([this]() { handleBatchGet(); });
-            break;
+            return !dispatchToWorkerPool([this]() { handleBatchGet(); });
         case 0x14: // BATCH_PUT
-            dispatchToWorkerPool([this]() { handleBatchPut(); });
-            break;
+            return !dispatchToWorkerPool([this]() { handleBatchPut(); });
         case 0x20: // QUERY_AQL
-            dispatchToWorkerPool([this]() { handleQuery(); });
-            break;
+            return !dispatchToWorkerPool([this]() { handleQuery(); });
         case 0x23: // CURSOR_NEXT
             handleCursorNext();
             break;
@@ -1556,17 +1580,13 @@ void WireProtocolServer::Session::handleMessage() {
             handleTransactionAbort();
             break;
         case 0x40: // VECTOR_SEARCH
-            dispatchToWorkerPool([this]() { handleVectorSearch(); });
-            break;
+            return !dispatchToWorkerPool([this]() { handleVectorSearch(); });
         case 0x41: // GRAPH_TRAVERSE
-            dispatchToWorkerPool([this]() { handleGraphTraverse(); });
-            break;
+            return !dispatchToWorkerPool([this]() { handleGraphTraverse(); });
         case 0x50: // GEO_QUERY
-            dispatchToWorkerPool([this]() { handleGeoQuery(); });
-            break;
+            return !dispatchToWorkerPool([this]() { handleGeoQuery(); });
         case 0x51: // TIMESERIES_QUERY
-            dispatchToWorkerPool([this]() { handleTimeseriesQuery(); });
-            break;
+            return !dispatchToWorkerPool([this]() { handleTimeseriesQuery(); });
         case 0x60: // BPMN_START_PROCESS
             handleBpmnStartProcess();
             break;
@@ -1590,6 +1610,7 @@ void WireProtocolServer::Session::handleMessage() {
             break;
         }
     }
+    return true;
 }
 
 /**

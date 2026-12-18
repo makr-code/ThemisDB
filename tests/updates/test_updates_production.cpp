@@ -32,6 +32,7 @@
 #include "updates/delta_update_engine.h"
 #include "updates/schema_migration_tester.h"
 #include "updates/update_history_logger.h"
+#include "updates/hardware_telemetry.h"
 #include "utils/update_checker.h"
 
 #include <chrono>
@@ -49,11 +50,25 @@
 #include <openssl/rsa.h>
 #include <openssl/sha.h>
 #include <openssl/x509.h>
+#include <regex>
 
 namespace fs = std::filesystem;
 
 using namespace themis::updates;
 using namespace themis::utils;
+
+TEST(HardwareTelemetryPrivacy, CollectsOnlyCoarseUtcOffset) {
+    TelemetryConfig config;
+    HardwareTelemetryReporter reporter(config);
+
+    const auto snapshot = reporter.collect();
+    if (!snapshot.timezone_bucket.empty()) {
+        EXPECT_TRUE(std::regex_match(
+            snapshot.timezone_bucket,
+            std::regex(R"(^UTC([+-](0[0-9]|1[0-4])(:00|:15|:30|:45)?)?$)")));
+        EXPECT_EQ(snapshot.timezone_bucket.find('/'), std::string::npos);
+    }
+}
 
 // ============================================================================
 // Phase 1 & 5: ReleaseFile JSON serialisation
@@ -926,7 +941,7 @@ TEST_F(UpdatesConfigTest, FromJson_RoundTrip) {
 
 TEST_F(UpdatesConfigTest, Defaults_AreConservative) {
     UpdatesConfig def;
-    // By default, everything is OFF / conservative
+    // Update actions remain disabled; hardware telemetry is a separate default-on path.
     EXPECT_FALSE(def.checker.enabled);
     EXPECT_FALSE(def.auto_update.enabled);
     EXPECT_TRUE(def.auto_update.critical_only);
@@ -935,6 +950,14 @@ TEST_F(UpdatesConfigTest, Defaults_AreConservative) {
     EXPECT_TRUE(def.hot_reload.verify_signatures);
     EXPECT_TRUE(def.hot_reload.create_backup);
     EXPECT_GE(def.hot_reload.max_retries, 1);
+    EXPECT_TRUE(def.telemetry.enabled);
+}
+
+TEST_F(UpdatesConfigTest, TelemetryCanBeExplicitlyDisabled) {
+    const auto config = UpdatesConfig::fromJson(
+        nlohmann::json{{"telemetry", {{"enabled", false}}}});
+
+    EXPECT_FALSE(config.telemetry.enabled);
 }
 
 // ============================================================================

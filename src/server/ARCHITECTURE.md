@@ -581,14 +581,18 @@ boundary remains that of the transaction overload documented by the
 The batch's transactional outcome and remaining same-key/index edge cases are
 tracked in the [server roadmap](ROADMAP.md).
 
-The `themis_server` bootstrap constructs `RocksDBWrapper` directly in
-[`main_server.cpp`](../main_server.cpp). Its selected `storage` configuration
-maps memory-table/cache, BlobDB, parallel-tuning and compression fields, but
-not `force_sync_on_write` or `wal_bytes_per_sync`; the wrapper defaults
-therefore leave per-write sync false and periodic WAL syncing disabled. Edition
-YAML values do not become effective merely by being present in a selected file.
-The startup mapping and its validation are tracked in the [server roadmap](ROADMAP.md),
-with durability semantics owned by the [storage roadmap](../storage/ROADMAP.md).
+The `themis_server` bootstrap resolves `RocksDBWrapper::Config` through
+[`rocksdb_startup_config.h`](../../include/server/rocksdb_startup_config.h)
+before opening storage in [`main_server.cpp`](../main_server.cpp). The selected
+`storage` object maps memory/cache, BlobDB, parallel tuning, compression,
+`force_sync_on_write` and `wal_bytes_per_sync`. The WAL threshold is expressed
+in bytes and accepts non-negative integer JSON/YAML values. `THEMIS_ROCKSDB_SYNC`
+overrides the per-write sync config when set; malformed durability values or a
+non-object storage section abort startup. The resolver reports each durability
+setting's effective source, and focused tests assert default, config, environment
+override and invalid-value behavior. This is a configuration-to-wrapper contract,
+not evidence of power-loss durability or recovery; those guarantees remain
+owned by the [storage roadmap](../storage/ROADMAP.md).
 
 Entity PUT/DELETE handlers append a direct CDC feed event after the primary
 change and log recording failures without failing the request. Batch CDC now iterates only executable
@@ -628,16 +632,19 @@ the change. These are configuration-dependent source paths, not evidence about
 any deployment's exposure or storage encryption. Remaining capture and copy
 boundaries are tracked in the [protected-field task](ROADMAP.md).
 
-On reads, both `EntityApiHandler::handleGet` and the query-result path can use a
-stored `<field>_group` value to request a group DEK without checking it against
-the verified request groups. The route-level `data:read` decision is not that
-field-level membership check, and `PKIKeyProvider::getGroupDEK()` both lacks
-caller context and may create a key on absence or a collapsed storage-read
-failure. Per-field decrypt failures are logged and swallowed while the entity
-GET and query response can still report
-`"decrypted": true`; the handlers also need an explicit dependency/error
-contract for decryption. See the [server read-decryption task](ROADMAP.md) and
-the [security key-lookup task](../security/ROADMAP.md).
+For group-context reads, `EntityApiHandler::handleGet` and
+`QueryApiHandler::handleQuery` preflight every encrypted field before reading
+group key material. The verified principal groups must contain the exact
+persisted `<field>_group`; that group must also occur in the collection
+schema's non-empty `allowed_groups` string array. Missing or wrong verified
+membership and schema-disallowed membership return 403, while missing or
+malformed persisted group context and confirmed missing group key state return
+404. Provider/backend failures return 503. The handlers use
+`PKIKeyProvider::getExistingGroupDEK()` and do not fall back to the user DEK.
+This closes the current group authorization gap but does not claim that
+arbitrary ciphertext or provider corruption is a successful decryption. See
+the [server read-decryption task](ROADMAP.md) and the
+[security provider contract](../security/ARCHITECTURE.md).
 
 `HttpServer` passes a request `RequestContext` to `QueryApiHandler::handleQuery`,
 but ordinary optimized and non-optimized execution branches use requestless
@@ -797,22 +804,17 @@ check do not prove process-wide worker quiescence or bounded shutdown;
 see the [server roadmap](ROADMAP.md#process-worker-and-storage-shutdown)
 and [sharding roadmap](../sharding/ROADMAP.md#repair-worker-lifetime-and-inventory).
 
-The composition root also owns independent transport readiness domains.
-`HttpServer::start()` logs a ready message after HTTP listener startup even if
-the optional Health/Error service or enabled HTTP/3 handler failed
-non-fatally. `main_server.cpp` starts HTTP and optional gRPC separately, then
-may print a process-wide ready banner even when its initial
-`startGrpcServer()` call returned failure: that call discards the result, and
-`false` also represents intentionally absent service stubs. The SIGHUP TLS
-reload path checks the result and leaves gRPC stopped on failure.
-Repair-engine and `ConcernsContext` construction failures are warning-only,
-while startup may still expose HTTP as operational. Required HSM/provider
-failures can abort startup, but the host has no common readiness report that
-aggregates actual HTTP listener, gRPC listener/service, process worker and
-provider outcomes. The [server roadmap](ROADMAP.md#host-readiness-and-transport-startup)
-tracks a unified, edition-aware readiness contract. The current banners must
-not be interpreted as proof that every advertised transport or optional
-capability is running.
+The composition root owns a process-level `HostReadiness` inventory. Every
+enabled transport, provider, or worker enters `pending` and must report its
+actual startup outcome. Failed entries retain an explicit error detail; disabled
+capabilities are inventory-only and do not participate in the gate. HTTP,
+enabled Health/Error and HTTP/3, gRPC, retention, shard repair, modules, and
+ConcernsContext feed the same inventory. The host does not print a ready banner
+or enter steady state while an enabled entry is pending or failed.
+`/health/ready` combines this aggregate with storage and runtime recovery
+checks. A missing aggregate or a successful listener alone is not readiness.
+The remaining live fault-injection and partial-teardown matrix is tracked in
+[the server roadmap](ROADMAP.md#host-readiness-and-transport-startup).
 
 ## Komponenten
 
@@ -1212,8 +1214,12 @@ calls `VectorIndexManager::searchKnn(...)`; there is no ANN-frontdoor adapter or
 other query wrapper on this route. It validates body size, authorization,
 classification policy, `model_id`, JSON/vector/dimension and positive `k`.
 Metadata filtering is fail-closed: an absent or empty-object `filter` is the
-same unfiltered query, while every nonempty or non-object value returns HTTP
-400 before search.
+same unfiltered query. A nonempty flat object accepts string, integer, finite
+double, and boolean equality predicates. The handler uses `BaseEntity`'s
+canonical scalar-index encoding, then intersects secondary-index candidate
+keys and invokes ANN with the resulting whitelist. Invalid shapes, missing
+index wiring, and unavailable fields fail visibly rather than degrading to an
+unfiltered search.
 
 The manager selects HNSW, ScaNN/DiskANN, or its cache/storage brute-force path
 according to its initialized state. HNSW, ScaNN and brute-force responses are
@@ -1222,9 +1228,11 @@ its backend. The HTTP route serializes the manager-returned order without
 independent validation, resorting or merging, and labels the value
 `distance` even when the configured/backend metric differs. An observed
 deadline/cancellation discards partial output and returns HTTP 504. Manager
-errors return HTTP 500. Cursor mode is an offset cursor: each page reruns the
-KNN search with `k + offset + 1`, then slices the in-memory result into the
-requested page. This is not a backend cursor or snapshot across pages.
+errors for unfiltered searches return HTTP 500; filter dependency and scan
+errors use the handler's explicit client or service error response. Cursor
+mode is an offset cursor: each page reruns the KNN search with `k + offset +
+1`, then slices the in-memory result into the requested page. This is not a
+backend cursor or snapshot across pages.
 
 The HTTP session's borrowed peer-error probe and configured live timeout feed
 the request context. Cooperative polling covers manager cache/storage scans

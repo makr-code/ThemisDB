@@ -11,10 +11,15 @@
 #include "replication/logical_replication.h"
 
 #include <filesystem>
+#include <atomic>
+#include <condition_variable>
+#include <future>
+#include <mutex>
 #include <random>
 #include <sstream>
 #include <chrono>
 #include <stdexcept>
+#include <thread>
 
 using namespace themisdb::replication;
 
@@ -54,6 +59,82 @@ struct TempDir {
     }
     ~TempDir() { std::filesystem::remove_all(path); }
     std::string path;
+};
+
+bool waitForLeader(ReplicationManager& manager) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (manager.getRole() == ReplicationRole::LEADER) {
+            return true;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return false;
+}
+
+class NullReplicationListener : public IReplicationListener {
+public:
+    void onRoleChange(ReplicationRole, ReplicationRole) override {}
+    void onLeaderElected(const std::string&) override {}
+    void onReplicaAdded(const ReplicaInfo&) override {}
+    void onReplicaRemoved(const std::string&) override {}
+    void onConflictDetected(const std::string&) override {}
+    void onReplicationLagWarning(int64_t) override {}
+    void onReplicaHealthChanged(const std::string&, HealthStatus, HealthStatus) override {}
+    void onFailoverStarted(const std::string&, const std::string&) override {}
+    void onFailoverCompleted(const std::string&, bool) override {}
+    void onNetworkPartitionDetected(const std::vector<std::string>&) override {}
+};
+
+class RecordingListener : public NullReplicationListener {
+public:
+    void onWALEntryApplied(const WALEntry& entry) override {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            entries.push_back(entry);
+        }
+        ++call_count;
+    }
+
+    std::atomic<int> call_count{0};
+    std::mutex mutex;
+    std::vector<WALEntry> entries;
+};
+
+class BlockingListener : public NullReplicationListener {
+public:
+    void onWALEntryApplied(const WALEntry&) override {
+        ++call_count;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            entered = true;
+        }
+        entered_cv.notify_all();
+        std::unique_lock<std::mutex> lock(mutex);
+        release_cv.wait(lock, [this] { return released; });
+    }
+
+    void waitUntilEntered() {
+        std::unique_lock<std::mutex> lock(mutex);
+        ASSERT_TRUE(entered_cv.wait_for(lock, std::chrono::seconds(3), [this] {
+            return entered;
+        }));
+    }
+
+    void release() {
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            released = true;
+        }
+        release_cv.notify_all();
+    }
+
+    std::atomic<int> call_count{0};
+    std::mutex mutex;
+    std::condition_variable entered_cv;
+    std::condition_variable release_cv;
+    bool entered = false;
+    bool released = false;
 };
 }  // namespace
 
@@ -301,4 +382,112 @@ TEST(LogicalReplicationManagerTest, DisabledParallelDecodingUsesSequentialPath) 
     ASSERT_EQ(c2.size(), 1u);
     EXPECT_EQ(c1[0].collection, "logs");
     EXPECT_EQ(c2[0].collection, "logs");
+}
+
+TEST(LogicalReplicationManagerTest, RejectsEntryWithoutDurablyAssignedIdentity) {
+    TempDir td;
+    auto wal = std::make_shared<WALManager>(makeConfig(td.path));
+    LogicalReplicationManager mgr(wal, {});
+    mgr.createSlot("exact_slot", "json");
+
+    WALEntry unassigned;
+    unassigned.operation = "INSERT";
+    unassigned.collection = "orders";
+    unassigned.document_id = "o-unassigned";
+    unassigned.data = R"({"value":1})";
+
+    mgr.onWALEntryApplied(unassigned);
+    EXPECT_TRUE(mgr.readChanges("exact_slot").empty());
+}
+
+TEST(LogicalReplicationManagerTest, PublishesExactDurableSequenceTermAndPayload) {
+    TempDir manager_dir;
+    ReplicationConfig cfg = makeConfig(manager_dir.path);
+    cfg.election_timeout_min_ms = 20;
+    cfg.election_timeout_max_ms = 40;
+    cfg.enable_leader_lease = false;
+
+    ReplicationManager manager(cfg);
+    auto recorder = std::make_shared<RecordingListener>();
+    auto logical = std::make_shared<LogicalReplicationManager>(
+        nullptr, LogicalReplicationManager::Config{});
+    logical->createSlot("durable_slot", "json");
+
+    ASSERT_TRUE(manager.addListener(recorder));
+    ASSERT_TRUE(manager.addListener(logical));
+    ASSERT_TRUE(manager.initialize());
+    ASSERT_TRUE(waitForLeader(manager));
+
+    WALEntry caller_entry;
+    caller_entry.sequence_number = 900;
+    caller_entry.term = 700;
+    caller_entry.operation = "INSERT";
+    caller_entry.collection = "orders";
+    caller_entry.document_id = "o-exact";
+    caller_entry.data = R"({"value":42})";
+
+    ASSERT_TRUE(manager.replicate(caller_entry));
+    ASSERT_EQ(recorder->call_count.load(), 1);
+    manager.shutdown();
+
+    std::vector<WALEntry> entries;
+    {
+        std::lock_guard<std::mutex> lock(recorder->mutex);
+        entries = recorder->entries;
+    }
+    ASSERT_EQ(entries.size(), 1u);
+    EXPECT_NE(entries[0].sequence_number, caller_entry.sequence_number);
+    EXPECT_NE(entries[0].term, caller_entry.term);
+    EXPECT_EQ(entries[0].operation, caller_entry.operation);
+    EXPECT_EQ(entries[0].collection, caller_entry.collection);
+    EXPECT_EQ(entries[0].document_id, caller_entry.document_id);
+    EXPECT_EQ(entries[0].data, caller_entry.data);
+    EXPECT_FALSE(entries[0].checksum.empty());
+
+    const auto changes = logical->readChanges("durable_slot");
+    ASSERT_EQ(changes.size(), 1u);
+    EXPECT_EQ(changes[0].lsn, entries[0].sequence_number);
+    EXPECT_EQ(changes[0].term, entries[0].term);
+    EXPECT_EQ(changes[0].new_data, (nlohmann::json{{"value", 42}}));
+}
+
+TEST(LogicalReplicationManagerTest, ListenerRemovalUsesDefinedSnapshotBoundary) {
+    TempDir manager_dir;
+    ReplicationConfig cfg = makeConfig(manager_dir.path);
+    cfg.election_timeout_min_ms = 20;
+    cfg.election_timeout_max_ms = 40;
+    cfg.enable_leader_lease = false;
+
+    ReplicationManager manager(cfg);
+    auto blocking = std::make_shared<BlockingListener>();
+    auto replacement = std::make_shared<RecordingListener>();
+    ASSERT_TRUE(manager.addListener(blocking));
+    ASSERT_TRUE(manager.initialize());
+    ASSERT_TRUE(waitForLeader(manager));
+
+    WALEntry entry;
+    entry.operation = "UPDATE";
+    entry.collection = "accounts";
+    entry.document_id = "a-1";
+    entry.data = R"({"revision":1})";
+
+    auto first = std::async(std::launch::async, [&] {
+        return manager.replicate(entry);
+    });
+    blocking->waitUntilEntered();
+
+    EXPECT_TRUE(manager.removeListener(blocking));
+    EXPECT_FALSE(manager.removeListener(blocking));
+    EXPECT_TRUE(manager.addListener(replacement));
+    blocking->release();
+    EXPECT_TRUE(first.get());
+
+    EXPECT_EQ(blocking->call_count.load(), 1);
+    EXPECT_EQ(replacement->call_count.load(), 0);
+
+    entry.document_id = "a-2";
+    entry.data = R"({"revision":2})";
+    ASSERT_TRUE(manager.replicate(entry));
+    EXPECT_EQ(blocking->call_count.load(), 1);
+    EXPECT_EQ(replacement->call_count.load(), 1);
 }

@@ -220,6 +220,28 @@ TEST_F(FullScanStorageFailureTest, CallbackStopAndClosedDatabaseAreDistinct) {
     EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_STORAGE_NOT_OPEN);
 }
 
+TEST_F(FullScanStorageFailureTest, CorruptPrimaryKeyHydrationIsTerminal) {
+    ASSERT_TRUE(db->put(
+        KeySchema::makeRelationalKey("items", "corrupt"),
+        std::vector<uint8_t>{0x01, 0x02, 0x03}));
+
+    ConjunctiveQuery query;
+    query.table = "items";
+    query.pk_eq = "corrupt";
+
+    auto entities = engine->executeAndEntities(query);
+    ASSERT_FALSE(entities);
+    EXPECT_EQ(entities.error().code(), errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+
+    StopReason reason = StopReason::None;
+    auto request_entities = engine->executeAndEntities(
+        query, RequestContext{}, &reason);
+    ASSERT_FALSE(request_entities);
+    EXPECT_EQ(request_entities.error().code(),
+              errors::ErrorCode::ERR_STORAGE_CORRUPTION);
+    EXPECT_EQ(reason, StopReason::None);
+}
+
 TEST_F(FullScanStorageFailureTest, MalformedEntityNeverReturnsPartialSuccess) {
     put("valid", {}, "yes");
     ASSERT_TRUE(db->put(
@@ -317,7 +339,7 @@ TEST_F(FullScanStorageFailureTest, SubqueryDeadlineStopsBeforeExecution) {
 
     ASSERT_FALSE(result);
     EXPECT_EQ(reason, query::StopReason::DeadlineExceeded);
-    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_QUERY_SUBQUERY_FAILED);
+    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_QUERY_TIMEOUT);
 }
 
 TEST_F(FullScanStorageFailureTest, NestedJoinScanErrorDiscardsPartialResults) {
@@ -361,7 +383,7 @@ TEST_F(FullScanStorageFailureTest, NestedJoinDeadlineDiscardsPartialResults) {
         RequestContext::withTimeout(std::chrono::milliseconds(0)), &reason);
 
     ASSERT_FALSE(result);
-    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED);
+    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_QUERY_TIMEOUT);
     EXPECT_EQ(reason, StopReason::DeadlineExceeded);
 }
 
@@ -493,8 +515,8 @@ TEST_F(FullScanStorageFailureTest, NonRequestParallelScanRejectsSkippedMorsels) 
             });
             ASSERT_TRUE(ran);
             EXPECT_TRUE(failed) << "filtered=" << filtered << " entities=" << entities;
-            EXPECT_EQ(code, errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED);
-            EXPECT_NE(context.find("Full scan incomplete: parallel task cancelled"),
+            EXPECT_EQ(code, errors::ErrorCode::ERR_QUERY_TIMEOUT);
+            EXPECT_NE(context.find("Full scan parallel task did not complete"),
                       std::string::npos);
         }
     }
@@ -564,7 +586,18 @@ TEST_F(FullScanStorageFailureTest, ObservedCancellationIsNotAStorageFailure) {
         auto keys = engine->executeAndKeysWithFallback(
             query, false, request, output_reason ? &reason : nullptr);
         ASSERT_FALSE(keys);
-        EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED);
+        EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_QUERY_CANCELLED);
+        if (output_reason) EXPECT_EQ(reason, StopReason::Cancelled);
+
+        Probe entity_probe{0, 5};
+        RequestContext entity_request(
+            nullptr, std::nullopt, stopOnce, &entity_probe);
+        reason = StopReason::None;
+        auto entities = engine->executeAndEntitiesWithFallback(
+            query, false, entity_request, output_reason ? &reason : nullptr);
+        ASSERT_FALSE(entities);
+        EXPECT_EQ(entities.error().code(),
+                  errors::ErrorCode::ERR_QUERY_CANCELLED);
         if (output_reason) EXPECT_EQ(reason, StopReason::Cancelled);
     }
 }
@@ -576,7 +609,14 @@ TEST_F(FullScanStorageFailureTest, DeadlineIsNotAStorageFailure) {
     StopReason reason = StopReason::None;
     auto keys = engine->executeAndKeysWithFallback(query, false, request, &reason);
     ASSERT_FALSE(keys);
-    EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED);
+    EXPECT_EQ(keys.error().code(), errors::ErrorCode::ERR_QUERY_TIMEOUT);
+    EXPECT_EQ(reason, StopReason::DeadlineExceeded);
+
+    reason = StopReason::None;
+    auto entities = engine->executeAndEntitiesWithFallback(
+        query, false, request, &reason);
+    ASSERT_FALSE(entities);
+    EXPECT_EQ(entities.error().code(), errors::ErrorCode::ERR_QUERY_TIMEOUT);
     EXPECT_EQ(reason, StopReason::DeadlineExceeded);
 }
 
@@ -643,13 +683,13 @@ TEST_F(FullScanStorageFailureTest, ScanBudgetKeepsStopReasonsAndChildLimit) {
     auto result = engine->executeAndKeysWithFallback(
         query, false, request.withFullScanEntryLimit(1), &reason);
     ASSERT_FALSE(result);
-    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED);
+    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_QUERY_CANCELLED);
     EXPECT_EQ(reason, StopReason::Cancelled);
     auto expired = RequestContext::withTimeout(std::chrono::milliseconds(0))
                        .withFullScanEntryLimit(1);
     result = engine->executeAndKeysWithFallback(query, false, expired, &reason);
     ASSERT_FALSE(result);
-    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED);
+    EXPECT_EQ(result.error().code(), errors::ErrorCode::ERR_QUERY_TIMEOUT);
     EXPECT_EQ(reason, StopReason::DeadlineExceeded);
 }
 

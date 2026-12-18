@@ -390,6 +390,8 @@ Result<ParallelExecutor::Table> ParallelExecutor::parallelScan(
      * @return Return value.
      */
     std::vector<Table> buckets(nmors);
+    std::vector<unsigned char> morsels_complete(nmors, 0);
+    bool timed_out = false;
 
     tbb::task_arena arena(static_cast<int>(threads));
     arena.execute([&]() {
@@ -412,16 +414,17 @@ Result<ParallelExecutor::Table> ParallelExecutor::parallelScan(
                     }
                 }
                 buckets[m] = std::move(local);
+                morsels_complete[m] = 1;
             });
         }
-        // Wait for all morsel scan tasks with timeout (Batch 1D safety gate).
         if (!waitWithTimeout(tg, 5.0)) {
-            THEMIS_WARN("ParallelExecutor::parallelScan: task_group wait timeout after 5s; "
-                        "proceeding with partial results (morsels={}, completed_count={})",
-                        nmors, std::count_if(buckets.begin(), buckets.end(),
-                                             [](const Table& b) { return !b.empty(); }));
+            timed_out = true;
         }
     });
+    if (timed_out || std::find(morsels_complete.begin(), morsels_complete.end(), 0) != morsels_complete.end()) {
+        return Err<Table>(errors::ErrorCode::ERR_QUERY_TIMEOUT,
+                          "parallelScan: parallel task did not complete; partial results discarded");
+    }
 
     // Merge morsel buckets (preserves input order across morsel boundaries).
     Table out;
@@ -462,6 +465,7 @@ Result<std::vector<ParallelExecutor::JoinTuple>> ParallelExecutor::parallelHashJ
     // writes into a per-morsel, per-partition sub-buffer (no locking needed).
     // After all tasks complete, the per-morsel buffers are merged sequentially.
 
+    bool partition_timed_out = false;
     auto partitionRowsByHash = [&](const Table& rows, std::string_view key_field)
         -> std::vector<Table>
     {
@@ -480,6 +484,7 @@ Result<std::vector<ParallelExecutor::JoinTuple>> ParallelExecutor::parallelHashJ
 
         // [morsel_idx][partition_idx]
         std::vector<std::vector<Table>> morsel_partitions(nmors, std::vector<Table>(P));
+        std::vector<unsigned char> morsel_complete(nmors, 0);
 
         tbb::task_group tg;
         for (size_t m = 0; m < nmors; ++m) {
@@ -494,12 +499,13 @@ Result<std::vector<ParallelExecutor::JoinTuple>> ParallelExecutor::parallelHashJ
                     const size_t slot = std::hash<std::string>{}(*k) % P;
                     morsel_partitions[m][slot].push_back(rows[i]);
                 }
+                morsel_complete[m] = 1;
             });
         }
-        // Wait for partition tasks with timeout (Batch 1D safety gate).
-        if (!waitWithTimeout(tg, 5.0)) {
-            THEMIS_WARN("ParallelExecutor::parallelHashJoin: partitioning task_group wait "
-                        "timeout after 5s; proceeding with partial partitions");
+        if (!waitWithTimeout(tg, 5.0) ||
+            std::find(morsel_complete.begin(), morsel_complete.end(), 0) != morsel_complete.end()) {
+            partition_timed_out = true;
+            return std::vector<Table>{};
         }
 
         // Merge per-morsel buffers into global partitions.
@@ -519,10 +525,19 @@ Result<std::vector<ParallelExecutor::JoinTuple>> ParallelExecutor::parallelHashJ
 
     std::vector<Table> left_parts;
     std::vector<Table> right_parts;
+    std::vector<unsigned char> partition_work_complete(2, 0);
     arena.execute([&]() {
         left_parts  = partitionRowsByHash(left,  spec.left_key);
+        partition_work_complete[0] = 1;
         right_parts = partitionRowsByHash(right, spec.right_key);
+        partition_work_complete[1] = 1;
     });
+    if (partition_timed_out ||
+        std::find(partition_work_complete.begin(), partition_work_complete.end(), 0) != partition_work_complete.end()) {
+        return Err<std::vector<JoinTuple>>(
+            errors::ErrorCode::ERR_QUERY_TIMEOUT,
+            "parallelHashJoin: partition task did not complete; partial join discarded");
+    }
 
     /**
      * @brief Part results.
@@ -530,6 +545,8 @@ Result<std::vector<ParallelExecutor::JoinTuple>> ParallelExecutor::parallelHashJ
      * @return Return value.
      */
     std::vector<std::vector<JoinTuple>> part_results(P);
+    std::vector<unsigned char> parts_complete(P, 0);
+    bool join_timed_out = false;
 
     arena.execute([&]() {
         tbb::task_group tg;
@@ -537,17 +554,19 @@ Result<std::vector<ParallelExecutor::JoinTuple>> ParallelExecutor::parallelHashJ
             tg.run([&, p]() {
                 part_results[p] = sequentialHashJoin(
                     left_parts[p], right_parts[p], spec);
+                parts_complete[p] = 1;
             });
         }
-        // Wait for join tasks with timeout (Batch 1D safety gate).
         if (!waitWithTimeout(tg, 5.0)) {
-            THEMIS_WARN("ParallelExecutor::parallelHashJoin: join task_group wait "
-                        "timeout after 5s; proceeding with partial join results (partitions={}, "
-                        "complete_count={})", P, 
-                        std::count_if(part_results.begin(), part_results.end(),
-                                      [](const auto& pr) { return !pr.empty(); }));
+            join_timed_out = true;
         }
     });
+    if (join_timed_out ||
+        std::find(parts_complete.begin(), parts_complete.end(), 0) != parts_complete.end()) {
+        return Err<std::vector<JoinTuple>>(
+            errors::ErrorCode::ERR_QUERY_TIMEOUT,
+            "parallelHashJoin: join task did not complete; partial results discarded");
+    }
 
     // Merge partition results.
     std::vector<JoinTuple> out = {};
@@ -586,6 +605,8 @@ Result<ParallelExecutor::AggregateResult> ParallelExecutor::parallelAggregate(
      * @return Return value.
      */
     std::vector<PartialMap> partials(nmors);
+    std::vector<unsigned char> morsels_complete(nmors, 0);
+    bool timed_out = false;
 
     tbb::task_arena arena(static_cast<int>(threads));
     arena.execute([&]() {
@@ -612,17 +633,19 @@ Result<ParallelExecutor::AggregateResult> ParallelExecutor::parallelAggregate(
                         p.max    = std::max(p.max, *v);
                     }
                 }
+                morsels_complete[m] = 1;
             });
         }
-        // Wait for aggregation tasks with timeout (Batch 1D safety gate).
         if (!waitWithTimeout(tg, 5.0)) {
-            THEMIS_WARN("ParallelExecutor::parallelAggregate: task_group wait "
-                        "timeout after 5s; proceeding with partial aggregates (morsels={}, "
-                        "partial_count={})", nmors, 
-                        std::count_if(partials.begin(), partials.end(),
-                                      [](const auto& pm) { return !pm.empty(); }));
+            timed_out = true;
         }
     });
+    if (timed_out ||
+        std::find(morsels_complete.begin(), morsels_complete.end(), 0) != morsels_complete.end()) {
+        return Err<AggregateResult>(
+            errors::ErrorCode::ERR_QUERY_TIMEOUT,
+            "parallelAggregate: parallel task did not complete; partial aggregates discarded");
+    }
 
     // Phase 2: merge all partial maps into a single map.
     PartialMap merged;

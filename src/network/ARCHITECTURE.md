@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-04"
+Last Updated: "2026-12-16"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,13 +20,15 @@ Human_Author: "ThemisDB Contributors"
 <!-- Links: README.md · ROADMAP.md · FUTURE_ENHANCEMENTS.md -->
 
 **Version:** 1.4
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-15
 **Module Path:** `src/network/`
 
 **Review provenance:** level1; SOT: module-behavior (build-test for registration);
 milestone `DOC-WEEKLY-2026-49`. Source trace updated 2026-12-04; not runtime
 validation. Canonical references are the linked headers, implementations,
-startup composition and test registrations below; no production code was changed.
+startup composition and test registrations below; the 2026-12-15 update
+adds single-flight admission for legacy wire worker dispatch but does not
+establish a production host caller.
 
 ## Kontext
 
@@ -72,6 +74,19 @@ storage reference. Its storage GET path does not internally forward: it returns
 an error directing the caller to the legacy JSON port or HTTP
 ([source](../themis/wire_protocol_server.cpp#L1689)). Those component
 mechanisms therefore do not establish storage authorization or deployed TLS.
+For the bounded AQL slice, `startSecure()` cannot accept a listener until
+listener-owned TLS, authentication, authorization, and the context-aware AQL
+adapter are installed. Other domain adapters are not prerequisites and no
+legacy AQL callback is selected by this secure path. A protected operation
+rechecks effective encrypted transport and the provider-derived
+principal/tenant binding, then passes an immutable request context to the AQL
+backend only after policy explicitly allows the exact action/resource.
+Authentication and authorization reject a transport revoke/re-trust transition
+that occurs during provider execution. Revoking transport trust clears identity
+and cursor state; cursor continuation is owner- and expiry-bound. This is
+component-level proof for AQL, not proof of a production host. The server
+rejects non-AQL operations on this secure path before their authorization or
+backend callbacks, even if a non-AQL adapter was configured.
 See the exact source findings and acceptance tasks in [ROADMAP.md](ROADMAP.md).
 
 **Target:** Establish whether wire protocol is a supported product requirement.
@@ -141,6 +156,9 @@ connection from the host to either wire implementation.
 ### 3. Runtime Control Flow
 
 1. Accept connection and parse frames in wire session context.
+   The accept path resolves and retains one numeric peer address. Endpoint
+   resolution failure closes the accepted socket, increments rejection
+   statistics, and does not invent a `client_ip=unknown` value.
 2. Apply handler-specific session checks; the WS handoff does not establish equivalent authenticated context.
 3. Dispatch supported opcodes inline or to the worker pool; dependency-specific errors vary by handler.
 4. Queue responses; TCP currently writes bare JSON bytes, while WebSocket binary replies build a wire header.
@@ -156,7 +174,15 @@ does not reopen entity keyspace or conditional-write work owned elsewhere.
 
 | Flow | Producer → consumer and representation | Ownership, outcome and gap |
 |---|---|---|
-| TCP GET / worker BATCH_GET | [`handleAccept/start`](wire_protocol_server.cpp#L968) → [`asyncReadHeader`](wire_protocol_server.cpp#L1137) → payload/optional CRC → [`handleMessage`](wire_protocol_server.cpp#L1499). Header is 12 bytes: `TMDB`, version byte, opcode byte, BE flags/u32 payload length; bit `0x0004` skips CRC. [`GET`](wire_protocol_server.cpp#L1886) checks session auth then calls injected storage inline; [`BATCH_GET`](wire_protocol_server.cpp#L2105) uses `multiGet` after worker dispatch. Values become parsed JSON or strings; batch replies carry keys and found/not-found counts. | Receive buffers belong to Session. [`dispatchToWorkerPool`](wire_protocol_server.cpp#L1445) overwrites the single `dispatch_payload_`, posts a lambda capturing Session, then returns; [`read completion`](wire_protocol_server.cpp#L1361) immediately re-arms reads. The next frame can overwrite a pending job's input; concurrent jobs are not serialized. [`asyncWriteResponse/doWrite`](wire_protocol_server.cpp#L1681) copy bytes and retain a shared active buffer through completion, but send only JSON, with no wire length/opcode/request ID. Concurrent responses can complete out of request order. **NET-FLOW-01/02**. |
+| TCP GET / worker BATCH_GET | [`handleAccept/start`](wire_protocol_server.cpp#L968) → [`asyncReadHeader`](wire_protocol_server.cpp#L1137) → payload/optional CRC → [`handleMessage`](wire_protocol_server.cpp#L1510). Header is 12 bytes: `TMDB`, version byte, opcode byte, BE flags/u32 payload length; bit `0x0004` skips CRC. [`GET`](wire_protocol_server.cpp#L1886) checks session auth then calls injected storage inline; [`BATCH_GET`](wire_protocol_server.cpp#L2105) uses `multiGet` after worker dispatch. Values become parsed JSON or strings; batch replies carry keys and found/not-found counts. | Receive buffers belong to Session. [`dispatchToWorkerPool`](wire_protocol_server.cpp#L1448) now copies the admitted payload and uses an atomic single-flight gate; worker-backed opcodes defer the next socket read until completion is posted to the I/O context, so another frame cannot overwrite the active worker input. Worker exceptions become protocol errors before read re-arm. Actual listener barriers, reversed completion and race-build evidence remain open. [`asyncWriteResponse/doWrite`](wire_protocol_server.cpp#L1694) copy bytes and retain a shared active buffer through completion, but send only JSON, with no wire length/opcode/request ID. Concurrent response ordering remains **NET-FLOW-02**. |
+
+The protocol compatibility paths were audited separately from the worker
+admission change. `AUTH_REQUEST` `0x03` is still emitted by the Go, Java, Rust
+and TypeScript SDKs, while Python and protocol documentation also use the
+`0x04` response form; retaining both opcodes is therefore intentional. The
+zero-copy send API retains fallback for Windows, unsupported file/socket
+combinations, sub-threshold payloads and kernels without `sendfile`; these are
+live portability paths rather than obsolete duplicate wiring.
 | TCP → WebSocket GET (text and binary) | With compile/runtime upgrade gates, [`asyncUpgradeToWebSocket`](wire_protocol_server.cpp#L1285) moves the accepted socket into a new WS Session. [`text dispatch`](wire_protocol_server_ws.cpp#L286) consumes JSON `id/type/payload`; GET returns correlated `get_response` with a string value. [`binary dispatch`](wire_protocol_server_ws.cpp#L596) consumes a parsed `TMDB` frame with JSON GET input; [`binary GET`](wire_protocol_server_ws.cpp#L489) returns Protobuf status/bytes in a `0x90` frame. Errors instead contain JSON in a `0x80` frame. | Binary payload pointers borrow the copied input vector only for synchronous dispatch. [`response builder`](wire_protocol_server_ws.cpp#L435) adds a header, unlike TCP; the public header's “same encoding” claim is not demonstrated. Upgrade transfers IP/audit/socket state, not TCP authenticated/tenant state; the inspected WS dispatch has no auth handshake/guard. [`send/onWrite`](wire_protocol_server_ws.cpp#L636) retain queued strings until completion, without a queue cap; write error marks inactive but does not itself close/remove tracking. **NET-FLOW-02/03**, plus the existing identity task. |
 | UDP ingestion → injected callback → ACK | [`doReceive`](udp_server.cpp#L213) copies bytes and sender before re-arming. [`handleDatagram`](udp_server.cpp#L260) consumes `TM`, version/opcode, BE u32 sequence, flags and BE u16 length (11-byte header), builds owning [`UdpPacket`](../../include/network/udp_server.h#L130), then optionally sends an 8-byte `TA/status/sequence` ACK. [`dispatchPacket`](udp_server.cpp#L452) invokes `PacketHandler = function<void(const UdpPacket&)>` directly or copies into the timed batch; no storage consumer is wired here. | `OK` means receipt/acceptance, not durable effect: ACK precedes queue insertion/callback; absent handlers discard and exceptions only log. Counters called `*_ingested` advance before handler success. Callback references are borrowed for the invocation; retaining bytes requires a copy. Dedup keys use IP+sequence, not source port, despite recording the port; unrelated same-IP senders can collide. Batch storage has no count/byte cap. **NET-FLOW-04**. |
 
@@ -223,10 +249,11 @@ The inspected [dataflow](../../tests/network/test_wire_protocol_dataflow.cpp#L1)
 shapes, helper/mirrored logic or construction, not these full listener flows.
 
 **Direct-composition target:** retain typed constructor injection and transport
-ownership of codecs/session/queues. Give each admitted job immutable owning input
-and an explicit session-context snapshot; serialize session transitions and
-socket operations, and make bounded completion/cancellation precede owner
-destruction. Connect only selected domain operations after their existing
+ownership of codecs/session/queues. Session dispatch now enforces one admitted
+worker input by deferring reads; listener proofs, an explicit session-context
+snapshot, and broader session/socket serialization remain required. Make
+bounded completion/cancellation precede owner destruction. Connect only
+selected domain operations after their existing
 contracts are established; do not introduce a universal provider/result/service
 locator or per-operation pass-through wrapper. Acceptance is in
 [NET-FLOW-01–04](ROADMAP.md#bounded-functional-contract-review).
@@ -239,7 +266,8 @@ Existing compiled `.tmp_issue_*network.md` summaries repeat historical QoS
 findings and claim no failing tests without current execution evidence; they
 were not used as current behavior truth. No semantic C++ tool/search interface
 was exposed in this session; symbol relationships above use bounded source,
-header and build searches. No code/build/runtime tests were run.
+header and build searches. Focused WPD-11/WPD-12 tests were added; execution
+was blocked by a concurrent vcpkg lock, so no fresh test result is claimed.
 
 ## Nicht-Ziele
 
@@ -262,7 +290,7 @@ header and build searches. No code/build/runtime tests were run.
 ## 5. Concurrency Model
 
 - Each session uses asynchronous socket operations on the server's shared Asio I/O context; it does not own a dedicated connection thread.
-- Heavy handlers are posted to the server worker pool, but the single shared dispatch payload does not establish per-job isolation under pipelining (NET-FLOW-01).
+- Heavy handlers use a single-flight session gate and worker completion re-arms the next read on the I/O context, preventing a pipelined frame from overwriting active worker input (NET-FLOW-01 source closure; listener/race proof remains open).
 - Shared counters/registries and connection maps use explicit synchronization and atomic state in hot paths.
 - Timeout/breaker helper existence does not establish per-operation wiring; the traced timer, admission and completion limitations are recorded above.
 

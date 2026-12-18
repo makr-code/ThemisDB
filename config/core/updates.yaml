@@ -108,3 +108,18 @@ updates:
     
     # Optional: Email address for notifications
     # email_to: admin@example.com
+
+  # Hardware telemetry is enabled by default when this file is supplied as the
+  # server config. Set enabled: false to prevent collection and transmission.
+  telemetry:
+    enabled: true
+    endpoint_url: https://api.themisdb.org/telemetry.php
+    send_interval_seconds: 86400
+    include_cpu_model: true
+    include_cpu_cores: true
+    include_ram_mb: true
+    include_os: true
+    include_arch: true
+    include_timezone_bucket: true
+    http_timeout_seconds: 10
+    max_retries: 2

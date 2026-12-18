@@ -739,7 +739,10 @@ std::optional<std::vector<float>> WikiIndexStore::fetchPersistedEmbedding(
     if (!config_.enable_persistent_cache || cache_key.empty()) {
         return std::nullopt;
     }
-    auto [status, entities] = sim_.scanEntitiesEqual(emb_cache_table_, "cache_key", cache_key);
+    const auto encoded =
+        BaseEntity::encodeScalarIndexValue(Value{cache_key}).value_or("");
+    auto [status, entities] =
+        sim_.scanEntitiesEqual(emb_cache_table_, "cache_key", encoded);
     if (!status.ok || entities.empty()) {
         return std::nullopt;
     }
@@ -756,7 +759,10 @@ std::optional<std::vector<float>> WikiIndexStore::fetchLegacyPersistedEmbeddingB
     if (!config_.enable_persistent_cache || chunk_id.empty()) {
         return std::nullopt;
     }
-    auto [status, entities] = sim_.scanEntitiesEqual(legacy_emb_cache_table_, "chunk_id", chunk_id);
+    const auto encoded =
+        BaseEntity::encodeScalarIndexValue(Value{chunk_id}).value_or("");
+    auto [status, entities] =
+        sim_.scanEntitiesEqual(legacy_emb_cache_table_, "chunk_id", encoded);
     if (!status.ok || entities.empty()) {
         return std::nullopt;
     }

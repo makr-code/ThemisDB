@@ -47,21 +47,17 @@ explicit validation is not DML enforcement. See
   GCC ThreadSanitizer run without a race report. This closes the per-instance
   cache-lock issue only; TTL reconfiguration, multi-call snapshots and
   simultaneous cross-manager coordination remain separate concerns.
-- [ ] **P1: Define schema snapshot, TTL and empty-cache semantics**
-  (Target: v2.5.0). `toJSON()` reads tables, relationships and metadata
-  separately; concurrent refresh or mutation can change the generation between
-  reads. `setCacheTTL()` writes `cache_ttl_` without synchronization, while
-  `isCacheValid()` and `getEffectiveTTL()` read adaptive-TTL state before taking
-  the mutex used by adaptive-TTL writers. Also, `isCacheValid()` treats an
-  empty `table_cache_` as invalid, so a successful discovery of an empty or
-  user-table-free keyspace is rebuilt on every read instead of being cached
-  until TTL expiry or explicit refresh. Define whether reconfiguration is
-  startup-only or concurrently supported, enforce that contract, and establish
-  a consistent `toJSON()` snapshot or explicitly document weaker semantics.
-  Verify that a cached empty result follows the same TTL/refresh rules as a
-  non-empty result. Test controlled refresh/mutation interleavings and
-  permitted TTL changes with real `SchemaManager` and ThreadSanitizer; cover
-  lock ordering and avoid claiming database-wide transactional snapshots.
+- [x] **P1: Define schema snapshot, TTL and empty-cache semantics**
+  (Closed 2026-12-15; Target: v2.5.0). `toJSON()` now copies tables,
+  relationships and database metadata while holding one `SchemaManager` cache
+  lock, so a returned document is one cache generation. This is deliberately
+  not a database-wide RocksDB snapshot. Fixed/adaptive TTL state, including
+  concurrent reconfiguration, is synchronized by `mutation_mutex_`; the cache
+  mutex is always acquired before that mutex when both are needed. A successful
+  empty discovery sets an explicit initialized state and follows the same TTL
+  and explicit-refresh rules as a non-empty cache. Focused real-RocksDB tests
+  cover empty-cache retention, concurrent TTL/adaptive-mode operations and
+  table/relationship coherence while schema overrides are mutated.
 - [~] re-baseline p95/p99 envelopes for metadata access and cache operations (Target: Q1 2027) — independent-process p50/p95/p99 plus peak-RSS runner delivered; representative hardware and approved thresholds pending
 - [~] broaden benchmark depth beyond cache-centric metadata hot paths (Target: Q1 2027)
 - [~] harden long-running reliability under sustained schema mutation pressure (Target: Q1 2027)

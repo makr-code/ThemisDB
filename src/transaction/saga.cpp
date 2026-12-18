@@ -21,13 +21,6 @@
 
 namespace themis {
 
-Saga::~Saga() {
-    if (!compensated_ && !steps_.empty()) {
-        THEMIS_WARN("Saga destructed without compensation - auto-compensating {} steps",steps_.size());
-        compensate();
-    }
-}
-
 /**
  * @brief Add Step.
  * @param[in] operation_name Name of the operation.
@@ -36,6 +29,7 @@ Saga::~Saga() {
  */
 void Saga::addStep(std::string operation_name, CompensatingAction compensate) {
     steps_.emplace_back(std::move(operation_name), std::move(compensate));
+    compensated_ = false;
     THEMIS_DEBUG("SAGA: Added step '{}' (total steps: {})", steps_.back().operation_name,steps_.size());
 }
 
@@ -43,10 +37,10 @@ void Saga::addStep(std::string operation_name, CompensatingAction compensate) {
  * @brief Compensate.
  * @details Calls: THEMIS_WARN(), THEMIS_INFO(), size(), rbegin(), rend(), THEMIS_DEBUG(), THEMIS_ERROR(), what().
  */
-void Saga::compensate() {
+Saga::CompensationOutcome Saga::compensate() {
     if (compensated_) {
         THEMIS_WARN("SAGA: Already compensated, skipping");
-        return;
+        return CompensationOutcome::Complete;
     }
     
     THEMIS_INFO("SAGA: Compensating {} steps in reverse order",steps_.size());
@@ -76,12 +70,17 @@ void Saga::compensate() {
                          (e ? e : "<null>"));
         } catch (...) {
             ++metrics_failed_;
-            throw;
+            THEMIS_ERROR("SAGA: Compensation failed for '{}' with a non-standard exception",
+                         it->operation_name);
         }
     }
-    
-    compensated_ = true;
-    THEMIS_INFO("SAGA: Compensation complete ({}/{} steps)", compensatedCount(),steps_.size());
+
+    compensated_ = compensatedCount() == steps_.size();
+    THEMIS_INFO("SAGA: Compensation pass complete ({}/{} steps)",
+                compensatedCount(), steps_.size());
+    return compensated_
+        ? CompensationOutcome::Complete
+        : CompensationOutcome::RecoverableFailure;
 }
 
 /**
@@ -109,6 +108,7 @@ void Saga::trimToSize(size_t n) {
     THEMIS_DEBUG("SAGA: Trimming from {} to {} steps (discarding {} steps)",
                  steps_.size(), n, steps_.size() - n);
     steps_.erase(steps_.begin() + static_cast<ptrdiff_t>(n), steps_.end());
+    compensated_ = compensatedCount() == steps_.size();
 }
 
 size_t Saga::compensatedCount() const {
@@ -146,17 +146,21 @@ int64_t Saga::getDurationMs() const {
  * @param[in] backoff_ms Input parameter.
  * @details Calls: THEMIS_WARN(), std::min(), THEMIS_INFO(), size(), count(), rbegin(), rend(), THEMIS_DEBUG().
  */
-void Saga::compensateWithRetry(int max_retries,
-                               std::chrono::milliseconds backoff_ms) {
+Saga::CompensationOutcome Saga::compensateWithRetry(
+    int max_retries,
+    std::chrono::milliseconds backoff_ms) {
     if (compensated_) {
         THEMIS_WARN("SAGA: Already compensated, skipping");
-        return;
+        return CompensationOutcome::Complete;
     }
 
     static constexpr std::chrono::milliseconds MAX_BACKOFF{30000}; // 30 s cap
+    max_retries = std::clamp(max_retries, 0, kMaxCompensationRetries);
 
     // Clamp input backoff to avoid overflow during doubling
-    backoff_ms = std::min(backoff_ms, MAX_BACKOFF);
+    backoff_ms = std::clamp(backoff_ms,
+                            std::chrono::milliseconds::zero(),
+                            MAX_BACKOFF);
 
     THEMIS_INFO("SAGA: Compensating {} steps (max_retries={}, backoff={}ms)",
                 steps_.size(), max_retries, backoff_ms.count());
@@ -196,6 +200,10 @@ void Saga::compensateWithRetry(int max_retries,
                             it->operation_name,
                             attempt + 1,
                             (e ? e : "<null>"));
+            } catch (...) {
+                THEMIS_WARN(
+                    "SAGA: Compensation failed for '{}' (attempt {}) with a non-standard exception",
+                    it->operation_name, attempt + 1);
             }
         }
 
@@ -206,9 +214,12 @@ void Saga::compensateWithRetry(int max_retries,
         }
     }
 
-    compensated_ = true;
+    compensated_ = compensatedCount() == steps_.size();
     THEMIS_INFO("SAGA: Retry-compensation complete – {}/{} steps, {} retried, {} failed",
                 compensatedCount(),steps_.size(), metrics_retried_, metrics_failed_);
+    return compensated_
+        ? CompensationOutcome::Complete
+        : CompensationOutcome::RecoverableFailure;
 }
 
 Saga::Metrics Saga::getMetrics() const {
@@ -250,13 +261,19 @@ void SagaOperation::putEntityWithCompensation(
         std::vector<uint8_t> old_value =
             std::move(existing.value().value());
         saga.addStep("putEntity:" + key, [&db, key, old_value]() {
-            db.put(key, old_value);
+            if (!db.put(key, old_value)) {
+                throw std::runtime_error(
+                    "SAGA compensation failed to restore key '" + key + "'");
+            }
             THEMIS_DEBUG("SAGA: Restored old value for key '{}'", key);
         });
     } else {
         // Insert case: delete on rollback
         saga.addStep("putEntity:" + key, [&db, key]() {
-            db.del(key);
+            if (!db.del(key)) {
+                throw std::runtime_error(
+                    "SAGA compensation failed to delete key '" + key + "'");
+            }
             THEMIS_DEBUG("SAGA: Deleted key '{}' (compensating insert)", key);
         });
     }
@@ -292,7 +309,10 @@ void SagaOperation::deleteEntityWithCompensation(
     
     // Compensating action: restore deleted value
     saga.addStep("deleteEntity:" + key, [&db, key, old_value]() {
-        db.put(key, old_value);
+        if (!db.put(key, old_value)) {
+            throw std::runtime_error(
+                "SAGA compensation failed to restore deleted key '" + key + "'");
+        }
         THEMIS_DEBUG("SAGA: Restored deleted key '{}'", key);
     });
 }
@@ -320,10 +340,11 @@ void SagaOperation::indexPutWithCompensation(
     saga.addStep("indexPut:" + table + ":" + pk, [&idx, table, pk]() {
         auto st = idx.erase(table, pk);
         if (!st.ok) {
-            THEMIS_WARN("SAGA: Index compensation failed for '{}'::'{}': {}", table, pk, st.message);
-        } else {
-            THEMIS_DEBUG("SAGA: Removed secondary index entries for '{}'::'{}' (compensating indexPut)", table, pk);
+            throw std::runtime_error(
+                "SAGA index compensation failed for '" + table + "'::'" + pk +
+                "': " + st.message);
         }
+        THEMIS_DEBUG("SAGA: Removed secondary index entries for '{}'::'{}' (compensating indexPut)", table, pk);
     });
 }
 /**
@@ -346,10 +367,11 @@ void SagaOperation::graphAddWithCompensation(
     saga.addStep("graphAdd:" + edge_id, [&graph, edge_id]() {
         auto st = graph.deleteEdge(edge_id);
         if (!st.ok) {
-            THEMIS_WARN("SAGA: Graph compensation failed for edge '{}': {}", edge_id, st.message);
-        } else {
-            THEMIS_DEBUG("SAGA: Deleted graph edge '{}' (compensating graphAdd)", edge_id);
+            throw std::runtime_error(
+                "SAGA graph compensation failed for edge '" + edge_id +
+                "': " + st.message);
         }
+        THEMIS_DEBUG("SAGA: Deleted graph edge '{}' (compensating graphAdd)", edge_id);
     });
 }
 
@@ -375,10 +397,11 @@ void SagaOperation::vectorAddWithCompensation(
     saga.addStep("vectorAdd:" + pk, [&vec, pk]() {
         auto status = vec.removeByPk(pk);
         if (!status.ok) {
-            THEMIS_WARN("SAGA: Vector compensation failed for '{}': {}", pk, status.message);
-        } else {
-            THEMIS_DEBUG("SAGA: Removed vector '{}' from cache", pk);
+            throw std::runtime_error(
+                "SAGA vector compensation failed for '" + pk + "': " +
+                status.message);
         }
+        THEMIS_DEBUG("SAGA: Removed vector '{}' from cache", pk);
     });
 }
 

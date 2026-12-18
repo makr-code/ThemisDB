@@ -3161,6 +3161,19 @@ VectorIndexManager::searchKnnPreFiltered(
 	const std::vector<AttributeFilterV2>& filters,
 	SecondaryIndexManager* secondaryIdx
 ) const {
+	return searchKnnPreFiltered(
+		query, k, filters, secondaryIdx, ::themis::query::RequestContext{});
+}
+
+std::pair<VectorIndexManager::Status, std::vector<VectorIndexManager::Result>>
+VectorIndexManager::searchKnnPreFiltered(
+	const std::vector<float>& query,
+	size_t k,
+	const std::vector<AttributeFilterV2>& filters,
+	SecondaryIndexManager* secondaryIdx,
+	const ::themis::query::RequestContext& request,
+	::themis::query::StopReason* stop_reason
+) const {
 	/**
 	 * @brief State Lock.
 	 * @param[in] index_state_mutex_ Input parameter.
@@ -3178,7 +3191,7 @@ VectorIndexManager::searchKnnPreFiltered(
 
 	if (filters.empty()) {
 		// No filters: standard KNN
-		return searchKnn(query, k, nullptr);
+		return searchKnn(query, k, nullptr, request, stop_reason);
 	}
 
 	if (!secondaryIdx) {
@@ -3206,11 +3219,15 @@ VectorIndexManager::searchKnnPreFiltered(
 	// Process filters and build whitelist
 	bool isFirstFilter = true;
 	for (const auto& filter : filters) {
+		if (request.shouldStop()) {
+			return {Status::OK(), {}};
+		}
 		std::vector<std::string> filterResults;
 
 		switch (filter.op) {
 			case AttributeFilterV2::Op::EQUALS: {
-				auto [st, pks] = secondaryIdx->scanKeysEqual(objectName_, filter.field, filter.value);
+				auto [st, pks] = secondaryIdx->scanKeysEqual(
+					objectName_, filter.field, filter.value, request, stop_reason);
 				if (st.ok) {
 					filterResults = std::move(pks);
 				} else {
@@ -3228,7 +3245,10 @@ VectorIndexManager::searchKnnPreFiltered(
 					std::optional<std::string>(filter.value_max),
 					true,  // includeLower
 					true,  // includeUpper
-					maxFilterScanSize
+					maxFilterScanSize,
+					false,
+					request,
+					stop_reason
 				);
 				if (st.ok) {
 					filterResults = std::move(pks);
@@ -3243,7 +3263,8 @@ VectorIndexManager::searchKnnPreFiltered(
 				std::unordered_set<std::string> inResults = {};
 
 				for (const auto& val : filter.values) {
-					auto [st, pks] = secondaryIdx->scanKeysEqual(objectName_, filter.field, val);
+					auto [st, pks] = secondaryIdx->scanKeysEqual(
+						objectName_, filter.field, val, request, stop_reason);
 					if (st.ok) {
 						inResults.insert(pks.begin(), pks.end());
 					} else {
@@ -3285,7 +3306,10 @@ VectorIndexManager::searchKnnPreFiltered(
 					upper,
 					includeLower,
 					includeUpper,
-					maxFilterScanSize
+					maxFilterScanSize,
+					false,
+					request,
+					stop_reason
 				);
 				if (st.ok) {
 					filterResults = std::move(pks);
@@ -3337,7 +3361,7 @@ VectorIndexManager::searchKnnPreFiltered(
 	}
 
 	// Execute HNSW with whitelist
-	return searchKnn(query, k, &whitelist);
+	return searchKnn(query, k, &whitelist, request, stop_reason);
 }
 
 // =============================================================================

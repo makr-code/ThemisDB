@@ -471,6 +471,10 @@ public:
         void rollback();
 
     private:
+        bool acquireSecondaryIndexWriteLock();
+        void releaseSecondaryIndexWriteLock() noexcept;
+        void rejectSecondaryIndexWrite() noexcept;
+
         WriteBatchWrapper(RocksDBWrapper* db, bool graph_writer);
         WriteBatchWrapper(RocksDBWrapper* db, const ScopedVectorWriteGuard& vector_writer);
         void putGraph(std::string_view key, const std::vector<uint8_t>& value);
@@ -480,7 +484,12 @@ public:
         std::unique_ptr<rocksdb::WriteBatch> batch_;
         const ScopedVectorWriteGuard* scoped_vector_writer_ = nullptr;
         std::vector<std::string> mutation_keys_;
+        // Last staged state for secondary-index read-your-writes checks.
+        // nullopt means deleted; an engaged vector means the staged value.
+        std::unordered_map<std::string, std::optional<std::vector<uint8_t>>> staged_values_;
+        bool secondary_index_write_locked_ = false;
         bool graph_writer_ = false;
+        bool rejected_secondary_index_write_ = false;
         bool rejected_graph_write_ = false;
         bool rejected_scoped_vector_write_ = false;
         friend class RocksDBWrapper;
@@ -674,6 +683,8 @@ public:
         // ── Accessors ────────────────────────────────────────────────────────
 
         /// @brief Check if the transaction is still active.
+        /// @note A transaction created directly returns inactive when storage
+        ///       is unavailable or closing.
         bool isActive() const { return state_ == State::Active; }
 
         /// @brief Get the snapshot.
@@ -692,6 +703,10 @@ public:
         CommitFailureType getLastCommitFailureType() const { return last_commit_failure_type_; }
 
     private:
+        bool acquireSecondaryIndexWriteLock();
+        void releaseSecondaryIndexWriteLock() noexcept;
+        void rejectSecondaryIndexWrite() noexcept;
+
         RocksDBWrapper* db_;
         std::unique_ptr<OperationGuard> operation_guard_;
         std::unique_ptr<rocksdb::Transaction> txn_;
@@ -699,10 +714,14 @@ public:
         State state_ = State::NotStarted;
         bool prepared_ = false;
         bool rejected_graph_write_ = false;
+        bool rejected_secondary_index_write_ = false;
         bool rejected_scoped_vector_write_ = false;
         bool graph_writer_ = false;
         const ScopedVectorWriteGuard* scoped_vector_writer_ = nullptr;
         std::vector<std::string> mutation_keys_;
+        // Last staged state for secondary-index visibility and conflict checks.
+        std::unordered_map<std::string, std::optional<std::vector<uint8_t>>> staged_values_;
+        bool secondary_index_write_locked_ = false;
         CommitFailureType last_commit_failure_type_ = CommitFailureType::None;
         friend class RocksDBWrapper;
         friend class SecondaryIndexManager;
@@ -710,14 +729,25 @@ public:
         friend class PropertyGraphManager;
     };
 
-    std::unique_ptr<TransactionWrapper> beginTransaction(TransactionIsolationLevel isolation = TransactionIsolationLevel::ReadCommitted);
+    /**
+     * @brief Begin a close-guarded transaction.
+     * @return An active transaction, or nullptr when storage is closed,
+     *         closing, or RocksDB cannot create the transaction.
+     * @note Once admitted, the wrapper's close transition waits until the
+     *       transaction commits, rolls back, or is destroyed. Destruction of
+     *       an active handle attempts rollback before releasing the guard.
+     */
+    std::unique_ptr<TransactionWrapper> beginTransaction(
+        TransactionIsolationLevel isolation =
+            TransactionIsolationLevel::ReadCommitted);
 
     /**
      * @brief Create a transaction whose writes use a synchronous RocksDB WAL.
      * @param isolation Transaction isolation level.
-     * @return Transaction wrapper; check isActive() before use.
-     * @note The database must outlive the wrapper and must not be closed while
-     *       it is active. Only this transaction's write options are changed.
+     * @return An active transaction, or nullptr when storage is unavailable.
+     * @note Only this transaction's write options are changed. The database
+     *       must remain alive as the borrowed owner; close() waits for this
+     *       admitted transaction to reach a terminal state.
      */
     [[nodiscard]] std::unique_ptr<TransactionWrapper> beginDurableTransaction(
         TransactionIsolationLevel isolation = TransactionIsolationLevel::ReadCommitted);
@@ -1226,6 +1256,11 @@ private:
     // in-process graph preflight through commit.
     mutable std::mutex graph_write_mutex_;
     mutable std::mutex scoped_vector_write_mutex_;
+    // Held from the first secondary-index mutation through terminal batch/txn
+    // handling so committed and staged unique checks cannot interleave.
+    mutable std::mutex secondary_index_write_mutex_;
+    mutable std::condition_variable secondary_index_write_cv_;
+    mutable bool secondary_index_write_busy_ = false;
     std::unordered_map<std::string, std::string> active_scoped_vector_leases_;
     // NVMe optimizations manager (null when enable_nvme_optimizations=false)
     std::unique_ptr<storage::NVMeManager> nvme_manager_;

@@ -63,7 +63,10 @@ FacetedSearch::computeFacet(const std::string& table,
     for (const auto& pk : working_pks) {
 
         // Fetch the entity by its primary key to read the column value
-        auto [es, entities] = index_->scanEntitiesEqual(table, "id", pk);
+        const auto encoded_pk =
+            BaseEntity::encodeScalarIndexValue(Value{pk}).value_or("");
+        auto [es, entities] =
+            index_->scanEntitiesEqual(table, "id", encoded_pk);
         if (!es.ok || entities.empty()) {
           continue;
         }
@@ -165,7 +168,11 @@ FacetedSearch::applyFacetFilters(const std::string& table,
     std::unordered_set<std::string> remaining(candidate_pks.begin(), candidate_pks.end());
 
     for (const auto& facet : active_facets) {
-        auto [st, matching_pks] = index_->scanKeysEqual(table, facet.field, facet.value);
+        const auto encoded =
+            BaseEntity::encodeScalarIndexValue(
+                Value{facet.value}).value_or("");
+        auto [st, matching_pks] =
+            index_->scanKeysEqual(table, facet.field, encoded);
         if (!st.ok) {
             THEMIS_WARN("FacetedSearch::applyFacetFilters: scanKeysEqual failed {}.{}={}",
                         table, facet.field, facet.value);

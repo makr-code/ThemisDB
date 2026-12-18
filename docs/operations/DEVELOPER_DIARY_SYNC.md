@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,18 +15,20 @@ Exact model backend not verifiable from final document text alone.
 # Developer Diary and Issue Synchronization
 
 This runbook describes `.github/workflows/maintenance-developer-diaries.yml`,
-`scripts/developer_diary_sync.py`, and the generated
-`src/DEVELOPER_DIARIES.md`. The generated file is a source-backed index, not a
-replacement for module roadmaps or the consolidated `src/ROADMAP.md`.
+`scripts/developer_diary_sync.py`, and the generated backlogs
+`src/ROADMAP.md`, `src/FUTURE_ENHANCEMENTS.md`, and
+`src/DEVELOPER_DIARIES.md`. These source-backed aggregates do not replace
+module-owned documentation.
 
 ## Existing mechanisms and chosen boundary
 
-- `src/ROADMAP.md` consolidates module tasks, while module-local roadmaps remain
-  the more authoritative source for their module. The scanner prefers the
-  module-local copy when an identical checkbox task also appears in the root
-  roadmap; unambiguously attributed root tasks are assigned to that module.
-- `scripts/sync-issues-from-roadmap.py` consumes structured root roadmap tables.
-  `scripts/sync_soll_ist_gaps.py` and
+- `src/ROADMAP.md` consolidates explicit state from `src/*/ROADMAP.md`.
+- `src/FUTURE_ENHANCEMENTS.md` consolidates explicit state from
+  `src/*/FUTURE_ENHANCEMENTS.md`.
+- `src/DEVELOPER_DIARIES.md` is the cross-document, deduplicated task index.
+  The scanner prefers the module-local copy and retains all source locations
+  when an identical task appears more than once.
+- `scripts/sync_soll_ist_gaps.py` and
   `.github/workflows/maintenance-soll-ist-gap-issues.yml` consume documentation
   compliance reports and verified gap-scanner JSON. They are different
   contracts, so this workflow does not duplicate or silently replace them.
@@ -37,10 +39,11 @@ replacement for module roadmaps or the consolidated `src/ROADMAP.md`.
   `DOCUMENTATION_GOVERNANCE.md`, `ai_working/` is historical evidence unless
   promoted; neither it nor the wiki is treated as a module-task source.
 
-The workflow therefore scans module-owned Markdown and creates one derived
-diary index. It does not rewrite module documents, infer implementation
+The workflow therefore scans module-owned Markdown and creates three reviewable
+derived aggregates. It does not rewrite module documents, infer implementation
 completion, or modify the existing documentation-compliance and security
-triage workflows.
+triage workflows. Historical reports and specialized cross-module analyses
+outside these three managed outputs are not overwritten.
 
 ## Inventory and supported source format
 
@@ -157,8 +160,9 @@ variable are explicitly enabled.
 - Manual preview: run the workflow with the default inputs. It produces the
   scan, diary, and issue-preview artifacts without creating an issue or PR.
 - Manual documentation PR: explicitly enable `create_docs_pr`. Scheduled runs
-  also prepare a PR. Only `src/DEVELOPER_DIARIES.md` is included, and the PR
-  is opened/updated on the stable `automation/developer-diaries` branch.
+  also prepare a Draft PR. The three managed source aggregates are included,
+  and the PR is opened/updated on the stable `automation/developer-diaries`
+  branch.
   Concurrency prevents two workflow runs from publishing simultaneously.
 - Review: a maintainer checks the generated region against each linked module
   source, verifies that no current-status claim was inferred, reviews issue
@@ -211,11 +215,15 @@ configured in the workflow.
 Run the read-only preview from the repository root:
 
 ```bash
+mkdir -p /tmp/developer-backlog-preview/src
+cp src/ROADMAP.md src/FUTURE_ENHANCEMENTS.md /tmp/developer-backlog-preview/src/
 python3 scripts/developer_diary_sync.py \
   --repo-root . \
   --report /tmp/developer-diary-report.json \
   --prompt /tmp/developer-diary-copilot-prompt.txt \
-  --output-doc /tmp/developer-diary-preview.md
+  --output-doc /tmp/developer-backlog-preview/src/DEVELOPER_DIARIES.md \
+  --output-root /tmp/developer-backlog-preview \
+  --render-backlogs
 ```
 
 Run focused tests:

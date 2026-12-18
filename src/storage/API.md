@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-10"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -60,6 +60,14 @@ Related milestone: DOC-WEEKLY-2026-W49
   backup creation, checkpoint restore, and backup restore. This preserves the
   lease's namespace ownership and prevents a returned success from referring
   to an invalidated handle.
+- A `RocksDBWrapper` transaction handle borrows its wrapper. `beginTransaction()`
+  and `beginDurableTransaction()` admit an active handle atomically before a
+  close starts, or return `nullptr` once storage is closed/closing or creation
+  fails. Once admitted, close waits without a timeout for commit, confirmed
+  rollback, or handle destruction. Destruction attempts rollback before
+  releasing the close guard. The wrapper must outlive its handles; moving a
+  live wrapper remains unsupported. This defines local close ordering only and
+  does not add process-crash or power-loss durability to ordinary commits.
 - `RocksDBWrapper::open()` acquires a permanent
   `.themis-rocksdb.lock` lease before column-family enumeration or
   `TransactionDB::Open()`. A lease is retained for the wrapper lifetime and
@@ -159,6 +167,31 @@ Related milestone: DOC-WEEKLY-2026-W49
   chunked values removes obsolete manifest/chunk keys in the same transaction.
 - Backup restore stages and validates outside the live path, then publishes the
   replacement while retaining the original for rollback and reopen.
+- `BackupManager` seals newly created backup payloads with
+  `INTEGRITY_MANIFEST.json`. `verifyBackup()` and both
+  `restoreFromBackup()` overloads require this inventory and reject missing or
+  empty inventories, malformed/unsafe entries, duplicates, symlinks, extra
+  files, missing files, size changes, and SHA-256 mismatches before checkpoint
+  mutation. `MANIFEST.json` remains the canonical, separately parsed metadata
+  document. The inventory is not a signature and does not define incremental
+  chain coverage.
+- `GgmlTensorBridge::map()` returns a handle with `valid() == false` and a null
+  tensor when no allocator is available. An injected `GgmlAllocFn` now receives
+  the live `ggml_context*`, a call-scoped float32 value pointer, and element
+  count; it must allocate and populate the returned tensor before returning.
+  `prefetch()` and `registerGgmlTypeTT()` use their linked or injected backend
+  and throw when neither exists. A bridge constructed with null storage
+  returns invalid map handles.
+- The bool/error-code backup creation APIs honor requested operations
+  fail-closed: unsupported compression or directory encryption is rejected
+  before local mutation, compression is applied when available, and remote
+  delivery, retention, or compression-finalization failure changes the return
+  value to false. ZSTD/LZ4 artifacts keep canonical `MANIFEST.json` readable and
+  identify `compression.type` plus `compression.layout=per-file-v1`; payload
+  files use `.zst` or `.lz4` suffixes and are materialized for verification and
+  full restore. A false result can still leave a valid local backup after a
+  post-creation delivery failure; callers must inspect `ec`. Restorable
+  encrypted-container output is not yet available.
 - `newSafeIterator()`, `newIterator()`, `newAsyncIterator()` and callback scans
   create iterators through `TransactionDB` rather than its base DB. Prepared
   writes are not exposed as committed data in the tested prepared and

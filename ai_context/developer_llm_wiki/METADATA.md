@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-01"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -108,13 +108,13 @@ Human_Author: "ThemisDB Team"
   `getDatabaseMetadata` retain a shared lock on warm reads, or hold the unique
   lock through stale-cache revalidation, rebuild and copy. The registered
   same-manager concurrency tests exercise those paths with real RocksDB.
-- Cache behavior still has open races and consistency limits. `setCacheTTL()`
-  writes its duration without synchronization; adaptive-TTL state is read
-  before the mutex used by its writers. `toJSON()` obtains tables,
-  relationships and database metadata through separate locked calls, not one
-  generation snapshot. Also, `isCacheValid()` treats an empty table cache as
-  invalid, forcing repeated discovery for an empty or user-table-free keyspace.
-  These are tracked in the module roadmap's remaining P1 cache task.
+- Fixed/adaptive TTL state is synchronized through the mutation/TTL mutex.
+  `toJSON()` copies tables, relationships and database metadata while holding
+  one cache lock, so its result is consistent with one manager-cache generation;
+  it is not a database-wide RocksDB snapshot. A successful empty discovery is
+  explicitly initialized and remains cached under the same TTL/refresh rules as
+  a non-empty cache. Focused real-RocksDB tests cover empty-cache retention,
+  concurrent TTL operations and snapshot coherence during override mutation.
 
 ## Consistency outcomes
 

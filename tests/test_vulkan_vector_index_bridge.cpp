@@ -186,3 +186,41 @@ TEST_F(VulkanVectorIndexBridgeTest, SearchBatchFnExceptionFailClosesToEmpty) {
     auto res = backend.searchBatch({{1.0f}}, 3);
     EXPECT_TRUE(res.empty()); // fail-closed
 }
+
+#ifdef THEMIS_ENABLE_VULKAN
+TEST_F(VulkanVectorIndexBridgeTest, GpuIndexRuntimeFailureHonorsDisabledCpuFallback) {
+    VulkanVectorIndexBackend::setInitializeFn(
+        [](int) { return true; });
+    VulkanVectorIndexBackend::setUploadFn(
+        [](const std::vector<std::vector<float>>&) { return true; });
+
+    GPUVectorIndex::Config cfg;
+    cfg.backend = GPUVectorIndex::Backend::VULKAN;
+    cfg.allowCPUFallback = false;
+
+    GPUVectorIndex index(cfg);
+    ASSERT_TRUE(index.initialize(2));
+    ASSERT_EQ(index.getActiveBackend(), GPUVectorIndex::Backend::VULKAN);
+    ASSERT_TRUE(index.addVector("cpu-copy", {1.0f, 0.0f}));
+
+    EXPECT_TRUE(index.search({1.0f, 0.0f}, 1).empty());
+}
+
+TEST_F(VulkanVectorIndexBridgeTest, GpuIndexBatchRuntimeFailureHonorsDisabledCpuFallback) {
+    VulkanVectorIndexBackend::setInitializeFn(
+        [](int) { return true; });
+    VulkanVectorIndexBackend::setUploadFn(
+        [](const std::vector<std::vector<float>>&) { return true; });
+
+    GPUVectorIndex::Config cfg;
+    cfg.backend = GPUVectorIndex::Backend::VULKAN;
+    cfg.allowCPUFallback = false;
+
+    GPUVectorIndex index(cfg);
+    ASSERT_TRUE(index.initialize(2));
+    ASSERT_EQ(index.getActiveBackend(), GPUVectorIndex::Backend::VULKAN);
+    ASSERT_TRUE(index.addVector("cpu-copy", {1.0f, 0.0f}));
+
+    EXPECT_TRUE(index.searchBatch({{1.0f, 0.0f}}, 1).empty());
+}
+#endif

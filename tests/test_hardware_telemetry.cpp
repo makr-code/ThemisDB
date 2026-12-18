@@ -6,7 +6,7 @@
  * All tests use injectable fakes – no real /proc, network, or libcurl is
  * required.  The tests cover:
  *
- *   HT-01  Default TelemetryConfig has enabled=false
+ *   HT-01  Default TelemetryConfig has enabled=true
  *   HT-02  Default send_interval_seconds is 86400
  *   HT-03  Interval below 86400 is clamped to 86400 at construction
  *   HT-04  collect() always fills instance_id, themis_version, timestamp_utc
@@ -68,6 +68,7 @@ struct FakeHWProvider final : public IHardwareInfoProvider {
     uint64_t     totalRamMb() const override { return ram_mb_val; }
     std::string  osFamily()  const override { return os_family_val; }
     std::string  cpuArch()   const override { return cpu_arch_val; }
+    std::optional<int> timezoneOffsetMinutes() const override { return 60; }
 };
 
 // ── Fake performance provider ─────────────────────────────────────────────────
@@ -116,9 +117,9 @@ static std::shared_ptr<FakeHWProvider> fakeHW() {
 // ─────────────────────────────────────────────────────────────────────────────
 
 // HT-01
-TEST(HardwareTelemetry, DefaultConfigDisabled) {
+TEST(HardwareTelemetry, DefaultConfigEnabled) {
     TelemetryConfig c;
-    EXPECT_FALSE(c.enabled);
+    EXPECT_TRUE(c.enabled);
 }
 
 // HT-02
@@ -191,6 +192,22 @@ TEST(HardwareTelemetry, CollectRespectsArchFalse) {
     EXPECT_TRUE(r.collect().cpu_arch.empty());
 }
 
+TEST(HardwareTelemetry, CollectRespectsTimezoneBucketFalse) {
+    auto cfg = makeEnabledConfig();
+    cfg.include_timezone_bucket = false;
+    HardwareTelemetryReporter r(cfg, fakeHW(), nullptr);
+    EXPECT_TRUE(r.collect().timezone_bucket.empty());
+}
+
+TEST(HardwareTelemetry, CollectSerializesCoarseTimezoneBucket) {
+    auto cfg = makeEnabledConfig();
+    HardwareTelemetryReporter r(cfg, fakeHW(), nullptr);
+
+    const auto snap = r.collect();
+    EXPECT_EQ(snap.timezone_bucket, "UTC+01");
+    EXPECT_EQ(json::parse(snap.toJson())["timezone_bucket"], "UTC+01");
+}
+
 // HT-10 – toJson with all fields
 TEST(HardwareTelemetry, ToJsonAllFields) {
     HardwareSnapshot snap;
@@ -202,6 +219,7 @@ TEST(HardwareTelemetry, ToJsonAllFields) {
     snap.total_ram_mb   = 16384;
     snap.os_family      = "Linux";
     snap.cpu_arch       = "x86_64";
+    snap.timezone_bucket = "UTC+05:30";
 
     auto j = json::parse(snap.toJson());
     EXPECT_EQ(j["instance_id"].get<std::string>(),    "test-uuid");
@@ -211,6 +229,7 @@ TEST(HardwareTelemetry, ToJsonAllFields) {
     EXPECT_EQ(j["total_ram_mb"].get<uint64_t>(),      16384u);
     EXPECT_EQ(j["os_family"].get<std::string>(),      "Linux");
     EXPECT_EQ(j["cpu_arch"].get<std::string>(),       "x86_64");
+    EXPECT_EQ(j["timezone_bucket"].get<std::string>(), "UTC+05:30");
 }
 
 // HT-11 – toJson omits empty/zero fields
@@ -227,6 +246,7 @@ TEST(HardwareTelemetry, ToJsonOmitsEmptyFields) {
     EXPECT_FALSE(j.contains("total_ram_mb"));
     EXPECT_FALSE(j.contains("os_family"));
     EXPECT_FALSE(j.contains("cpu_arch"));
+    EXPECT_FALSE(j.contains("timezone_bucket"));
 }
 
 // HT-12 – send() returns false on empty endpoint
@@ -281,7 +301,8 @@ TEST(HardwareTelemetry, SendReturnsFalseWhenSenderFails) {
 
 // HT-15 – report() returns false when disabled
 TEST(HardwareTelemetry, ReportReturnsFalseWhenDisabled) {
-    TelemetryConfig cfg;  // enabled=false by default
+    TelemetryConfig cfg;
+    cfg.enabled = false;
     FakeHttpSender sender;
     HardwareTelemetryReporter r(cfg, fakeHW(),
         [&](auto&&... a){ return sender(std::forward<decltype(a)>(a)...); });
@@ -462,7 +483,8 @@ TEST(HardwareTelemetry, ZeroPerfFieldsOmitted) {
 
 // HT-28 – startBackgroundReporting no-ops when disabled
 TEST(HardwareTelemetry, StartNoOpsWhenDisabled) {
-    TelemetryConfig cfg;  // enabled=false
+    TelemetryConfig cfg;
+    cfg.enabled = false;
     FakeHttpSender sender;
     HardwareTelemetryReporter r(cfg, fakeHW(),
         [&](auto&&... a){ return sender(std::forward<decltype(a)>(a)...); });
@@ -485,7 +507,7 @@ TEST(HardwareTelemetry, StopIdempotent) {
 // HT-30 – UpdatesConfig defaults for telemetry
 TEST(HardwareTelemetry, UpdatesConfigDefaultTelemetry) {
     UpdatesConfig cfg;
-    EXPECT_FALSE(cfg.telemetry.enabled);
+    EXPECT_TRUE(cfg.telemetry.enabled);
     EXPECT_EQ(cfg.telemetry.send_interval_seconds, 86400);
     EXPECT_EQ(cfg.telemetry.endpoint_url,
               std::string("https://api.themisdb.org/telemetry.php"));
@@ -503,6 +525,16 @@ TEST(HardwareTelemetry, LoadFromYamlClampsInterval) {
     EXPECT_EQ(cfg.telemetry.send_interval_seconds, 86400);
 }
 
+TEST(HardwareTelemetry, MissingTelemetryEnabledSettingDefaultsOnAndCanBeDisabled) {
+    const auto default_config = UpdatesConfig::fromJson(json::object());
+    EXPECT_TRUE(default_config.telemetry.enabled);
+
+    json disabled;
+    disabled["telemetry"]["enabled"] = false;
+    const auto disabled_config = UpdatesConfig::fromJson(disabled);
+    EXPECT_FALSE(disabled_config.telemetry.enabled);
+}
+
 // HT-32 – toJson round-trips telemetry config
 TEST(HardwareTelemetry, ToJsonRoundTrips) {
     UpdatesConfig cfg;
@@ -510,12 +542,14 @@ TEST(HardwareTelemetry, ToJsonRoundTrips) {
     cfg.telemetry.endpoint_url          = "https://example.com/t.php";
     cfg.telemetry.send_interval_seconds = 86400;
     cfg.telemetry.include_cpu_model     = false;
+    cfg.telemetry.include_timezone_bucket = false;
 
     auto j = cfg.toJson();
     EXPECT_EQ(j["telemetry"]["enabled"].get<bool>(),      true);
     EXPECT_EQ(j["telemetry"]["endpoint_url"].get<std::string>(),
               "https://example.com/t.php");
     EXPECT_EQ(j["telemetry"]["include_cpu_model"].get<bool>(), false);
+    EXPECT_FALSE(j["telemetry"]["include_timezone_bucket"].get<bool>());
 }
 
 // HT-33 – include_arch round-trips through fromJson/toJson
@@ -523,6 +557,7 @@ TEST(HardwareTelemetry, IncludeArchRoundTrip) {
     json j;
     j["telemetry"]["enabled"]             = true;
     j["telemetry"]["include_arch"]        = true;
+    j["telemetry"]["include_timezone_bucket"] = false;
     j["telemetry"]["send_interval_seconds"] = 86400;
 
     auto cfg = UpdatesConfig::fromJson(j);
@@ -530,4 +565,5 @@ TEST(HardwareTelemetry, IncludeArchRoundTrip) {
 
     auto j2 = cfg.toJson();
     EXPECT_TRUE(j2["telemetry"]["include_arch"].get<bool>());
+    EXPECT_FALSE(j2["telemetry"]["include_timezone_bucket"].get<bool>());
 }

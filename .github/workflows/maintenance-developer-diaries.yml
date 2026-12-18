@@ -1,4 +1,4 @@
-name: "Maintenance: Developer Diaries and Issue Preview"
+name: "Maintenance: Source Backlogs, Diaries and Issue Preview"
 
 on:
   schedule:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       create_docs_pr:
-        description: "Open or refresh the review-only developer diary PR"
+        description: "Open or refresh the review-only development backlog Draft PR"
         required: false
         default: false
         type: boolean
@@ -155,10 +155,12 @@ jobs:
       - name: Stage existing diary for human-text preservation
         run: |
           mkdir -p "$RUNNER_TEMP/diary-rendered/src"
-          if [ -f src/DEVELOPER_DIARIES.md ]; then
-            cp src/DEVELOPER_DIARIES.md "$RUNNER_TEMP/diary-rendered/src/DEVELOPER_DIARIES.md"
-          fi
-      - name: Render marked diary and record integration status
+          for file in ROADMAP.md FUTURE_ENHANCEMENTS.md DEVELOPER_DIARIES.md; do
+            if [ -f "src/$file" ]; then
+              cp "src/$file" "$RUNNER_TEMP/diary-rendered/src/$file"
+            fi
+          done
+      - name: Render marked source backlogs and diary
         env:
           COPILOT_RESULT: ${{ needs.copilot-summary.outputs.status || (vars.DEVELOPER_DIARY_COPILOT_ENABLED == 'true' && 'failed' || 'not_configured') }}
         run: |
@@ -174,6 +176,8 @@ jobs:
             --render-report "$RUNNER_TEMP/diary-input/report.json" \
             --report "$RUNNER_TEMP/diary-rendered/report.json" \
             --output-doc "$RUNNER_TEMP/diary-rendered/src/DEVELOPER_DIARIES.md" \
+            --output-root "$RUNNER_TEMP/diary-rendered" \
+            --render-backlogs \
             --copilot-status "$status" \
             "${args[@]}"
           echo "Copilot summary status: **$status**" >> "$GITHUB_STEP_SUMMARY"
@@ -183,6 +187,8 @@ jobs:
         with:
           name: developer-diary-rendered
           path: |
+            ${{ runner.temp }}/diary-rendered/src/ROADMAP.md
+            ${{ runner.temp }}/diary-rendered/src/FUTURE_ENHANCEMENTS.md
             ${{ runner.temp }}/diary-rendered/src/DEVELOPER_DIARIES.md
             ${{ runner.temp }}/diary-rendered/report.json
           if-no-files-found: error
@@ -213,6 +219,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/diary-preview/src"
           cp "$RUNNER_TEMP/diary-rendered/src/DEVELOPER_DIARIES.md" "$RUNNER_TEMP/diary-preview/src/DEVELOPER_DIARIES.md"
+          cp "$RUNNER_TEMP/diary-rendered/src/ROADMAP.md" "$RUNNER_TEMP/diary-preview/src/ROADMAP.md"
+          cp "$RUNNER_TEMP/diary-rendered/src/FUTURE_ENHANCEMENTS.md" "$RUNNER_TEMP/diary-preview/src/FUTURE_ENHANCEMENTS.md"
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
@@ -253,6 +261,8 @@ jobs:
           path: |
             ${{ runner.temp }}/diary-preview/issues.json
             ${{ runner.temp }}/diary-preview/report.json
+            ${{ runner.temp }}/diary-preview/src/ROADMAP.md
+            ${{ runner.temp }}/diary-preview/src/FUTURE_ENHANCEMENTS.md
             ${{ runner.temp }}/diary-preview/src/DEVELOPER_DIARIES.md
           if-no-files-found: error
           retention-days: 14
@@ -318,7 +328,7 @@ jobs:
           retention-days: 14
 
   documentation-pr:
-    name: "Publish: Review-only develop Diary PR"
+    name: "Publish: Review-only Source Backlog Draft PR"
     if: >-
       (github.event_name == 'schedule') ||
       (github.event_name == 'workflow_dispatch' && inputs.create_docs_pr == true)
@@ -334,19 +344,22 @@ jobs:
         with:
           ref: develop
           persist-credentials: false
-      - name: Download rendered diary
+      - name: Download rendered source backlogs
         uses: actions/download-artifact@v5
         with:
           name: developer-diary-issue-preview
           path: ${{ runner.temp }}/diary-rendered
-      - name: Install generated diary
-        run: cp "$RUNNER_TEMP/diary-rendered/src/DEVELOPER_DIARIES.md" src/DEVELOPER_DIARIES.md
-      - name: Detect diary changes
+      - name: Install generated source backlogs
+        run: |
+          cp "$RUNNER_TEMP/diary-rendered/src/ROADMAP.md" src/ROADMAP.md
+          cp "$RUNNER_TEMP/diary-rendered/src/FUTURE_ENHANCEMENTS.md" src/FUTURE_ENHANCEMENTS.md
+          cp "$RUNNER_TEMP/diary-rendered/src/DEVELOPER_DIARIES.md" src/DEVELOPER_DIARIES.md
+      - name: Detect source backlog changes
         id: diff
         run: |
-          if [ -z "$(git status --porcelain -- src/DEVELOPER_DIARIES.md)" ]; then
+          if [ -z "$(git status --porcelain -- src/ROADMAP.md src/FUTURE_ENHANCEMENTS.md src/DEVELOPER_DIARIES.md)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "No diary changes; no PR will be created or updated." >> "$GITHUB_STEP_SUMMARY"
+            echo "No source backlog changes; no PR will be created or updated." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
@@ -381,9 +394,9 @@ jobs:
           import json, os
           report = json.load(open(os.environ["REPORT"], encoding="utf-8"))
           inventory = report["inventory"]
-          print("## Source-backed developer diary refresh")
+          print("## Source-backed development backlog refresh")
           print()
-          print("This PR updates only the generated region of `src/DEVELOPER_DIARIES.md`; module-local roadmaps remain authoritative.")
+          print("This draft PR updates the managed regions of `src/ROADMAP.md`, `src/FUTURE_ENHANCEMENTS.md`, and `src/DEVELOPER_DIARIES.md`; module-local documents remain authoritative.")
           print()
           print(f"- Source checkout and PR base: `develop`")
           print(f"- Modules: {inventory['module_count']}; supported task sources: {len(inventory['supported_sources'])}")
@@ -395,7 +408,7 @@ jobs:
           print()
           print("## Existing automation and selected boundary")
           print()
-          print("- `scripts/sync-issues-from-roadmap.py` consumes structured root roadmap tables.")
+          print("- `src/ROADMAP.md` and `src/FUTURE_ENHANCEMENTS.md` are derived status snapshots; `scripts/developer_diary_sync.py` owns their managed regions.")
           print("- `scripts/sync_soll_ist_gaps.py` and `.github/workflows/maintenance-soll-ist-gap-issues.yml` consume compliance and verified gap reports.")
           print("- `.github/workflows/maintenance-issues.yml` manages GS3/security triage; `.github/workflows/maintenance-ai-working.yml` maintains working artifacts and wiki context.")
           print("- Issue review found the older source/documentation audit (#2623, completed by merged #3451) and roadmap-drift issue (#7793, completed by merged #8024) already closed; this recurring workflow does not recreate those audits.")
@@ -419,13 +432,16 @@ jobs:
           base: develop
           branch: automation/developer-diaries
           delete-branch: true
-          add-paths: src/DEVELOPER_DIARIES.md
-          commit-message: "docs: refresh source-backed developer diaries"
-          title: "docs: refresh source-backed developer diaries"
+          add-paths: |
+            src/ROADMAP.md
+            src/FUTURE_ENHANCEMENTS.md
+            src/DEVELOPER_DIARIES.md
+          commit-message: "docs: refresh source-backed development backlogs"
+          title: "docs: refresh source-backed development backlogs"
           body-path: ${{ runner.temp }}/developer-diary-pr-body.md
           author: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
           committer: "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>"
-          draft: false
+          draft: true
           update-branch: true
 
   run-summary:
@@ -442,5 +458,5 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/write-run-summary
         with:
-          scope: "Source-backed developer diaries, issue preview, and review-only PR"
+          scope: "Source-backed development backlogs, issue preview, and draft review PR"
           job-results: ${{ toJSON(needs) }}

@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-05-31
-Last Updated: 2026-12-03
+Last Updated: 2026-12-15
 Status: review
 AI_Used: true
 AI_Models: unknown
@@ -105,6 +105,15 @@ coordination flow as an architecture target and consult the
     satisfies a durable quorum. Configurable timeout and pending/ACK/timeout
     metrics are observable. Coordinate the
     [sharding write-concern gate](../sharding/ROADMAP.md); no shared WAL is assumed.
+  - **Local implementation progress (2026-12-16):** concern waiting now accepts
+    only structured ACK evidence naming the configured follower, source
+    primary, nonzero source epoch, applied outcome and applied LSN. HTTP apply
+    echoes the configured local shard identity and rejects missing/mismatched
+    identity; stale epochs, generic acceptance and malformed responses do not
+    count. Duplicate identities are rejected and Zstd/LZ4 wire responses are
+    decoded through the selected codec. Focused duplicate/concurrent/stale
+    evidence tests are registered. Multi-process mTLS identity and restart
+    coverage remains open before this item can be closed.
 - [ ] **RPL-02 — Preserve entity representation through follower apply**
   (P0, Target: v2.5.0). Owners: server, index and replication maintainers;
   [`main_server.cpp`](../main_server.cpp),
@@ -121,7 +130,7 @@ coordination flow as an architecture target and consult the
     crashes at every apply/marker boundary; restart yields one correct
     effect and cannot acknowledge an unapplied record. No new compatibility
     path or global wrapper is implied.
-- [ ] **RPL-03 — Make sequence and logical-consumer progress exact** (P1,
+- [~] **RPL-03 — Make sequence and logical-consumer progress exact** (P1,
   Target: v2.5.0). Owners: replication maintainers;
   [`replication_manager.cpp`](replication_manager.cpp) and
   [`logical_replication.cpp`](logical_replication.cpp). Deliver the exact
@@ -130,6 +139,20 @@ coordination flow as an architecture target and consult the
   restart replay without using a sampled concurrent tail. Distinguish a local
   append, notification, consumer ACK and any remote ACK. Establish actual
   production ingress/bootstrap or explicitly keep this surface unsupported.
+  - Completed scope (2026-12-15): `ReplicationManager` publishes the exact
+    durable assigned record (sequence, term, payload and checksum), rather
+    than the caller's pre-assignment entry. Listener registration and removal
+    are synchronized; callbacks run from an owned `shared_ptr` snapshot.
+    Additions after snapshot do not receive the in-flight event, while removals
+    do not cancel a callback already included in that snapshot.
+    `LogicalReplicationManager` rejects unassigned sequence-zero listener
+    records and carries the assigned term into `LogicalChange`.
+    Focused local tests cover caller-supplied identity override and the
+    add/remove notification boundary. Production publication ordering is
+    serialized through the local manager.
+  - Remaining scope: durable/bounded logical-consumer acknowledgement and
+    replay after `readChanges()`, restart handoff, retention progress and
+    supported production ingress.
   - Acceptance also proves concurrent listener registration/removal and
     notification are race-free, callbacks remain alive for their invocation,
     and notifications use a defined listener snapshot boundary. Exercise the

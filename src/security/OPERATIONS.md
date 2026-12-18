@@ -47,6 +47,16 @@ Audit records are emitted for authentication and authorization outcomes when aud
 
 Alert on sustained authentication/identity failures, unusual deny growth, missing or revoked key versions, broken audit-chain integrity, or incomplete evidence export. Compare counter deltas and investigate the corresponding principal/policy/provider event; do not lower deny thresholds or switch to allow-on-error to suppress alerts.
 
+Treat group-field decryption lookup failures distinctly: an absent group key
+does not authorize on-demand provisioning, and a storage, metadata, key-format,
+or authentication failure must not be treated as absence. Server read paths use
+the read-only `PKIKeyProvider::getExistingGroupDEK()` operation only after an
+exact verified-group/persisted-group/schema preflight. Membership or schema
+denial is 403, missing persisted context or confirmed key absence is 404, and
+provider/backend failure is 503. The request does not fall back to a user DEK
+and must not be provisioned as a side effect of a read. Investigate provider or
+backend state before explicit write-side provisioning or key rotation.
+
 ## Normal operating posture
 
 A healthy security runtime should exhibit the following:

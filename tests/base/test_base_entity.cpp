@@ -203,11 +203,11 @@ TEST_F(BaseEntityTest, ExtractField) {
     
     auto name = entity.extractField("name");
     ASSERT_TRUE(name.has_value());
-    EXPECT_EQ(*name, "Dave");
+    EXPECT_EQ(*name, "s:Dave");
     
     auto email = entity.extractField("email");
     ASSERT_TRUE(email.has_value());
-    EXPECT_EQ(*email, "dave@example.com");
+    EXPECT_EQ(*email, "s:dave@example.com");
 }
 
 TEST_F(BaseEntityTest, ExtractAllFields) {
@@ -220,9 +220,9 @@ TEST_F(BaseEntityTest, ExtractAllFields) {
     
     auto attrs = entity.extractAllFields();
     EXPECT_EQ(attrs.size(), 3);
-    EXPECT_EQ(attrs["name"], "Eve");
-    EXPECT_EQ(attrs["age"], "28");
-    EXPECT_EQ(attrs["city"], "Berlin");
+    EXPECT_EQ(attrs["name"], "s:Eve");
+    EXPECT_EQ(attrs["age"], "i:28");
+    EXPECT_EQ(attrs["city"], "s:Berlin");
 }
 
 TEST_F(BaseEntityTest, ExtractFieldsWithPrefix) {
@@ -235,8 +235,8 @@ TEST_F(BaseEntityTest, ExtractFieldsWithPrefix) {
     
     auto meta_fields = entity.extractFieldsWithPrefix("meta_");
     EXPECT_EQ(meta_fields.size(), 2);
-    EXPECT_EQ(meta_fields["meta_author"], "Alice");
-    EXPECT_EQ(meta_fields["meta_date"], "2025-10-26");
+    EXPECT_EQ(meta_fields["meta_author"], "s:Alice");
+    EXPECT_EQ(meta_fields["meta_date"], "s:2025-10-26");
 }
 
 // ===== Clear and Empty Tests =====

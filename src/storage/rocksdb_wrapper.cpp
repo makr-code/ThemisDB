@@ -2193,7 +2193,41 @@ RocksDBWrapper::WriteBatchWrapper::WriteBatchWrapper(
       batch_(std::make_unique<rocksdb::WriteBatch>()),
       scoped_vector_writer_(&vector_writer) {}
 
-RocksDBWrapper::WriteBatchWrapper::~WriteBatchWrapper() = default;
+RocksDBWrapper::WriteBatchWrapper::~WriteBatchWrapper() {
+    releaseSecondaryIndexWriteLock();
+}
+
+bool RocksDBWrapper::WriteBatchWrapper::acquireSecondaryIndexWriteLock() {
+    if (!db_ || secondary_index_write_locked_) {
+        return secondary_index_write_locked_;
+    }
+    std::unique_lock<std::mutex> lock(db_->secondary_index_write_mutex_);
+    if (!db_->secondary_index_write_cv_.wait_for(
+            lock,
+            std::chrono::seconds(1),
+            [this] { return !db_->secondary_index_write_busy_; })) {
+        return false;
+    }
+    db_->secondary_index_write_busy_ = true;
+    secondary_index_write_locked_ = true;
+    return true;
+}
+
+void RocksDBWrapper::WriteBatchWrapper::releaseSecondaryIndexWriteLock() noexcept {
+    if (!db_ || !secondary_index_write_locked_) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(db_->secondary_index_write_mutex_);
+        db_->secondary_index_write_busy_ = false;
+        secondary_index_write_locked_ = false;
+    }
+    db_->secondary_index_write_cv_.notify_one();
+}
+
+void RocksDBWrapper::WriteBatchWrapper::rejectSecondaryIndexWrite() noexcept {
+    rejected_secondary_index_write_ = true;
+}
 
 /**
  * @brief Put.
@@ -2222,6 +2256,7 @@ void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vec
         rocksdb::Slice(key.data(),key.size()),
         rocksdb::Slice(reinterpret_cast<const char*>(value.data()),value.size())
     );
+    staged_values_[std::string(key)] = value;
 }
 
 /**
@@ -2247,6 +2282,7 @@ void RocksDBWrapper::WriteBatchWrapper::del(std::string_view key) {
         mutation_keys_.emplace_back(key);
     }
     batch_->Delete(rocksdb::Slice(key.data(),key.size()));
+    staged_values_[std::string(key)] = std::nullopt;
 }
 
 void RocksDBWrapper::WriteBatchWrapper::putGraph(
@@ -2276,11 +2312,16 @@ void RocksDBWrapper::WriteBatchWrapper::delGraph(std::string_view key) {
 bool RocksDBWrapper::WriteBatchWrapper::commit() {
     // observability scanner alert (line 1299): WriteBatchWrapper::commit() delegates
     // to commitBatch() which contains its own THEMIS_DEBUG trace — false positive.
-    if (!db_ || rejected_graph_write_ || rejected_scoped_vector_write_) {
+    if (!db_ || rejected_graph_write_ || rejected_scoped_vector_write_ ||
+        rejected_secondary_index_write_) {
         return false;
     }
     if (graph_writer_) {
-        return db_->commitBatch(batch_.get());
+        const bool committed = db_->commitBatch(batch_.get());
+        if (committed) {
+            releaseSecondaryIndexWriteLock();
+        }
+        return committed;
     }
     // Admit the operation before taking scoped_vector_write_mutex_. Lifecycle
     // transitions acquire db_lifecycle_mutex_ before the same scoped lock.
@@ -2295,7 +2336,12 @@ bool RocksDBWrapper::WriteBatchWrapper::commit() {
         }
     }
     std::lock_guard<std::mutex> graph_lock(db_->graph_write_mutex_);
-    return db_->commitBatch(batch_.get(), operation_guard.get());
+    const bool committed =
+        db_->commitBatch(batch_.get(), operation_guard.get());
+    if (committed) {
+        releaseSecondaryIndexWriteLock();
+    }
+    return committed;
 }
 
 /**
@@ -2305,6 +2351,9 @@ bool RocksDBWrapper::WriteBatchWrapper::commit() {
 void RocksDBWrapper::WriteBatchWrapper::rollback() {
     batch_->Clear();
     mutation_keys_.clear();
+    staged_values_.clear();
+    rejected_secondary_index_write_ = false;
+    releaseSecondaryIndexWriteLock();
 }
 
 /**
@@ -2667,7 +2716,7 @@ RocksDBWrapper::TransactionWrapper::~TransactionWrapper() {
     if (txn_) {
         try {
             if ((state_ == State::Active || state_ == State::RollbackPending) &&
-                db_ && db_->getRawDB()) {
+                operation_guard_ && *operation_guard_) {
                 THEMIS_WARN("Transaction not committed or rolled back - auto-rolling back");
                 txn_->Rollback();
             }
@@ -2678,9 +2727,43 @@ RocksDBWrapper::TransactionWrapper::~TransactionWrapper() {
         }
         
         // The TransactionWrapper lifetime guard keeps close() from destroying
-        // RocksDB while this native transaction is alive.
+        // RocksDB while this native transaction and its owner-dependent cleanup
+        // are still alive.
         txn_.reset();
     }
+    releaseSecondaryIndexWriteLock();
+}
+
+bool RocksDBWrapper::TransactionWrapper::acquireSecondaryIndexWriteLock() {
+    if (!db_ || secondary_index_write_locked_) {
+        return secondary_index_write_locked_;
+    }
+    std::unique_lock<std::mutex> lock(db_->secondary_index_write_mutex_);
+    if (!db_->secondary_index_write_cv_.wait_for(
+            lock,
+            std::chrono::seconds(1),
+            [this] { return !db_->secondary_index_write_busy_; })) {
+        return false;
+    }
+    db_->secondary_index_write_busy_ = true;
+    secondary_index_write_locked_ = true;
+    return true;
+}
+
+void RocksDBWrapper::TransactionWrapper::releaseSecondaryIndexWriteLock() noexcept {
+    if (!db_ || !secondary_index_write_locked_) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(db_->secondary_index_write_mutex_);
+        db_->secondary_index_write_busy_ = false;
+        secondary_index_write_locked_ = false;
+    }
+    db_->secondary_index_write_cv_.notify_one();
+}
+
+void RocksDBWrapper::TransactionWrapper::rejectSecondaryIndexWrite() noexcept {
+    rejected_secondary_index_write_ = true;
 }
 
 /**
@@ -2691,7 +2774,8 @@ RocksDBWrapper::TransactionWrapper::~TransactionWrapper() {
  */
 RocksDBWrapper::ReadResult
 RocksDBWrapper::TransactionWrapper::get(std::string_view key) {
-    if (!txn_ || state_ != State::Active) {
+    if (!txn_ || state_ != State::Active ||
+        rejected_secondary_index_write_) {
         return Err<ReadValue>(errors::ErrorCode::ERR_STORAGE_INVALID_STATE,
                               "TransactionWrapper::get: transaction not active");
     }
@@ -2825,7 +2909,7 @@ bool RocksDBWrapper::TransactionWrapper::put(std::string_view key, const std::ve
             // Transaction is still active, caller should decide to rollback or retry
             return false;
         }
-        
+        staged_values_[std::string(key)] = value;
         return true;
     } catch (const std::exception& e) {
         THEMIS_ERROR("Exception during transaction put: {}", e.what());
@@ -2872,6 +2956,7 @@ bool RocksDBWrapper::TransactionWrapper::del(std::string_view key) {
             // Transaction is still active, caller should decide to rollback or retry
             return false;
         }
+        staged_values_[std::string(key)] = std::nullopt;
         return true;
     } catch (const std::exception& e) {
         THEMIS_ERROR("Exception during transaction delete: {}", e.what());
@@ -2893,7 +2978,8 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
     // no_retry_logic scanner alert (line 1644/prepare): prepare() is a single-shot
     // operation by RocksDB protocol; retrying a failed prepare would violate 2PC
     // semantics — false positive.
-    if (!txn_ || state_ != State::Active) {
+    if (!txn_ || state_ != State::Active ||
+        rejected_secondary_index_write_) {
         return false;
     }
     std::unique_lock<std::mutex> vector_write_lock;
@@ -2950,6 +3036,13 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
         
         state_ = State::Committed;
         txn_.reset();
+        // close() may destroy RocksDB as soon as the lifetime guard drops.
+        // Release the scoped lock before that point so terminal cleanup cannot
+        // continue against wrapper-owned synchronization state after close.
+        if (vector_write_lock.owns_lock()) {
+            vector_write_lock.unlock();
+        }
+        releaseSecondaryIndexWriteLock();
         operation_guard_.reset();
         
         THEMIS_DEBUG("MVCC Transaction committed successfully");
@@ -2999,6 +3092,11 @@ bool RocksDBWrapper::TransactionWrapper::rollbackWithStatus() {
         }
         state_ = State::Rolledback;
         txn_.reset();
+        staged_values_.clear();
+        rejected_secondary_index_write_ = false;
+        releaseSecondaryIndexWriteLock();
+        // Keep the wrapper alive until rollback cleanup and lock release have
+        // completed, so close() cannot invalidate the owner first.
         operation_guard_.reset();
         THEMIS_DEBUG("MVCC Transaction rolled back");
         return true;
@@ -3110,12 +3208,21 @@ bool RocksDBWrapper::TransactionWrapper::popSavePoint() {
  * @details Implements beginTransaction without additional internal calls.
  */
 std::unique_ptr<RocksDBWrapper::TransactionWrapper> RocksDBWrapper::beginTransaction(TransactionIsolationLevel isolation) {
-    return std::make_unique<TransactionWrapper>(this, isolation);
+    auto transaction = std::make_unique<TransactionWrapper>(this, isolation);
+    if (!transaction->isActive()) {
+        return nullptr;
+    }
+    return transaction;
 }
 
 std::unique_ptr<RocksDBWrapper::TransactionWrapper> RocksDBWrapper::beginDurableTransaction(
     TransactionIsolationLevel isolation) {
-    return std::make_unique<TransactionWrapper>(this, isolation, true);
+    auto transaction = std::make_unique<TransactionWrapper>(
+        this, isolation, true);
+    if (!transaction->isActive()) {
+        return nullptr;
+    }
+    return transaction;
 }
 
 /**

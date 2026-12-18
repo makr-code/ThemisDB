@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-10-19"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "MAI-Code-1.1-Flash"
@@ -42,6 +42,13 @@ Useful signals include:
 - protocol disconnect and session teardown counts,
 - per-endpoint latency and error rate,
 - versioned-route normalization anomalies.
+
+Treat `GET /health/ready` as the startup admission signal. Inspect
+`checks.host.components` for `pending` or `failed` enabled components; the
+component detail is the startup error and must be corrected rather than bypassed
+by routing to the HTTP listener. Disabled entries are capability inventory and
+do not block readiness. A 503 with an unavailable host aggregate is a
+configuration/composition failure, not a successful degraded deployment.
 
 ## Standard response patterns
 
@@ -86,6 +93,12 @@ Response:
 - validate config and token metadata,
 - confirm that endpoint requirements match the caller identity,
 - examine the active auth provider without expanding permissions.
+
+For decrypted entity and query reads, also distinguish group-field outcomes:
+403 means the verified principal does not hold an exact allowed persisted
+group, 404 means the persisted group context or confirmed key state is absent,
+and 503 means the group-key backend could not be read or validated. A group
+failure must not trigger user-DEK fallback or on-demand group-key provisioning.
 
 ## Maintenance guidance
 

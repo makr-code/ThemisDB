@@ -11,6 +11,7 @@
 
 #include "server/vector_api_handler.h"
 #include <algorithm>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -18,6 +19,7 @@
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "index/vector_index.h"
+#include "index/secondary_index.h"
 #include "index/detail/vector_write_validation.h"
 #include "server/auth_middleware.h"
 #include "security/encryption.h"
@@ -39,6 +41,7 @@ constexpr size_t MAX_VECTOR_BATCH_BODY_SIZE = 120'000'000;
 constexpr size_t MAX_VECTOR_FILTER_BODY_SIZE = 4'000'000;
 constexpr size_t MAX_VECTOR_FIELD_NAME_LENGTH = 128;
 constexpr size_t MAX_VECTOR_PK_LENGTH = 1024;
+constexpr size_t MAX_VECTOR_FILTER_FIELDS = 32;
 
 /**
  * @brief Is Body Within Limit.
@@ -76,6 +79,63 @@ bool isValidVectorPk(std::string_view pk) {
            validator.validatePathSegment(std::string(pk));
 }
 
+std::optional<std::vector<VectorIndexManager::AttributeFilterV2>>
+parseVectorFilters(const json& body, std::string& error) {
+    const auto it = body.find("filter");
+    if (it == body.end() || (it->is_object() && it->empty())) {
+        return std::vector<VectorIndexManager::AttributeFilterV2>{};
+    }
+    if (!it->is_object()) {
+        error = "Field 'filter' must be an object";
+        return std::nullopt;
+    }
+    if (it->size() > MAX_VECTOR_FILTER_FIELDS) {
+        error = "Field 'filter' has too many predicates";
+        return std::nullopt;
+    }
+
+    std::vector<VectorIndexManager::AttributeFilterV2> filters;
+    filters.reserve(it->size());
+    for (const auto& [field, value] : it->items()) {
+        if (!isValidVectorFieldName(field)) {
+            error = "Field 'filter' contains an invalid field name";
+            return std::nullopt;
+        }
+        if (!value.is_string() && !value.is_number() && !value.is_boolean()) {
+            error = "Field 'filter' supports only scalar equality values";
+            return std::nullopt;
+        }
+        std::optional<std::string> encoded;
+        if (value.is_string()) {
+            encoded = BaseEntity::encodeScalarIndexValue(
+                Value{value.get<std::string>()});
+        } else if (value.is_boolean()) {
+            encoded = BaseEntity::encodeScalarIndexValue(
+                Value{value.get<bool>()});
+        } else if (value.is_number_unsigned()) {
+            const auto number = value.get<uint64_t>();
+            if (number <= static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
+                encoded = BaseEntity::encodeScalarIndexValue(
+                    Value{static_cast<int64_t>(number)});
+            }
+        } else if (value.is_number_integer()) {
+            encoded = BaseEntity::encodeScalarIndexValue(
+                Value{value.get<int64_t>()});
+        } else if (value.is_number_float()) {
+            encoded = BaseEntity::encodeScalarIndexValue(
+                Value{value.get<double>()});
+        }
+        if (!encoded || encoded->empty() ||
+            encoded->size() > MAX_VECTOR_FIELD_NAME_LENGTH) {
+            error = "Field 'filter' contains an invalid scalar value";
+            return std::nullopt;
+        }
+        filters.push_back(
+            VectorIndexManager::AttributeFilterV2::Equals(field, *encoded));
+    }
+    return filters;
+}
+
 } // namespace
 
 VectorApiHandler::VectorApiHandler(
@@ -83,21 +143,23 @@ VectorApiHandler::VectorApiHandler(
     std::shared_ptr<VectorIndexManager> vector_index,
     std::shared_ptr<::themis::AuthMiddleware> auth,
     std::shared_ptr<FieldEncryption> field_encryption,
-    std::shared_ptr<KeyProvider> key_provider
+    std::shared_ptr<KeyProvider> key_provider,
+    std::shared_ptr<SecondaryIndexManager> secondary_index
 )
     : storage_(std::move(storage))
     , vector_index_(std::move(vector_index))
     , auth_(std::move(auth))
     , field_encryption_(std::move(field_encryption))
     , key_provider_(std::move(key_provider))
+    , secondary_index_(std::move(secondary_index))
 {
 }
 
 /**
  * @brief Search nearest neighbors with optional cursor pagination.
- * @param[in] req Borrowed JSON request; `filter` must be absent or `{}`.
- * @return Search results or an HTTP error. Unsupported `filter` values return
- * HTTP 400 before searching, including on cursor continuation requests.
+ * @param[in] req Borrowed JSON request with optional scalar equality filters.
+ * @return Search results or an HTTP error. Invalid filters return HTTP 400
+ * before searching, including on cursor continuation requests.
  * @details Calls: std::string(), target(), find(), substr(), requireAccess(), Tracer::startSpan(), setAttribute(), isBodyWithinLimit().
  */
 http::response<http::string_body> VectorApiHandler::handleSearch(
@@ -160,14 +222,19 @@ http::response<http::string_body> VectorApiHandler::handleSearch(
                 "Field 'model_id' cannot be verified by the vector index", req);
         }
 
-        // No metadata filter schema is defined for this endpoint. Fail closed
-        // rather than returning unfiltered neighbors for a supplied predicate.
-        const auto filter = body_json.find("filter");
-        if (filter != body_json.end() && (!filter->is_object() || !filter->empty())) {
-            span.setAttribute("error", "unsupported_filter");
-            span.setStatus(false, "Metadata filtering is not supported");
+        std::string filter_error;
+        const auto filters = parseVectorFilters(body_json, filter_error);
+        if (!filters) {
+            span.setAttribute("error", "invalid_filter");
+            span.setStatus(false, filter_error);
             return makeErrorResponse(http::status::bad_request,
-                "Field 'filter' must be an empty object; metadata filtering is not supported", req);
+                filter_error, req);
+        }
+        if (!filters->empty() && !secondary_index_) {
+            span.setAttribute("error", "filter_index_unavailable");
+            span.setStatus(false, "Vector metadata filtering is not configured");
+            return makeErrorResponse(http::status::service_unavailable,
+                "Vector metadata filtering is not configured", req);
         }
         
         // Validate required fields
@@ -248,8 +315,20 @@ http::response<http::string_body> VectorApiHandler::handleSearch(
         };
 
         auto stop_reason = ::themis::query::StopReason::None;
-        auto [status, results] = vector_index_->searchKnn(
-            queryVector, want_k, nullptr, request, &stop_reason);
+        std::pair<VectorIndexManager::Status,
+                  std::vector<VectorIndexManager::Result>> search;
+        if (filters->empty()) {
+            search = vector_index_->searchKnn(
+                queryVector, want_k, nullptr, request, &stop_reason);
+        } else {
+            if (request.shouldStop()) {
+                return stopped_response();
+            }
+            search = vector_index_->searchKnnPreFiltered(
+                queryVector, want_k, *filters, secondary_index_.get(),
+                request, &stop_reason);
+        }
+        auto [status, results] = std::move(search);
 
         if (stop_reason != ::themis::query::StopReason::None || request.shouldStop()) {
             return stopped_response();
@@ -257,7 +336,9 @@ http::response<http::string_body> VectorApiHandler::handleSearch(
 
         if (!status.ok) {
             span.setStatus(false, status.message);
-            return makeErrorResponse(http::status::internal_server_error,
+            return makeErrorResponse(filters->empty()
+                                         ? http::status::internal_server_error
+                                         : http::status::bad_request,
                 "Vector search failed: " + status.message, req);
         }
         

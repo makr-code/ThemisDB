@@ -21,6 +21,7 @@
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
 #include <chrono>
+#include <lz4.h>
 
 namespace themis {
 namespace server {
@@ -34,7 +35,8 @@ WALApiHandler::WALApiHandler(
     std::shared_ptr<sharding::ReplicationCoordinator> replication_coordinator,
     std::shared_ptr<AuthMiddleware> auth,
     const std::string& wal_shared_secret,
-    const std::string& wal_hmac_secret
+    const std::string& wal_hmac_secret,
+    const std::string& local_shard_id
 )
     : storage_(std::move(storage))
     , wal_applier_(std::move(wal_applier))
@@ -43,6 +45,7 @@ WALApiHandler::WALApiHandler(
     , auth_(std::move(auth))
     , wal_shared_secret_(wal_shared_secret)
     , wal_hmac_secret_(wal_hmac_secret)
+    , local_shard_id_(local_shard_id)
 {
 }
 
@@ -89,6 +92,31 @@ http::response<http::string_body> WALApiHandler::handleApply(
         return makeErrorResponse(http::status::bad_request, std::string("Invalid JSON: ") + e.what(), req);
     }
 
+    if (!payload.is_object() ||
+        !payload.contains("primary_id") ||
+        !payload["primary_id"].is_string() ||
+        !payload.contains("replica_id") ||
+        !payload["replica_id"].is_string() ||
+        !payload.contains("source_epoch") ||
+        !payload["source_epoch"].is_number_unsigned()) {
+        return makeErrorResponse(
+            http::status::bad_request,
+            "WAL apply payload is missing valid replication source identity",
+            req);
+    }
+    const auto primary_id = payload["primary_id"].get<std::string>();
+    const auto replica_id = payload["replica_id"].get<std::string>();
+    const auto source_epoch = payload["source_epoch"].get<uint64_t>();
+    if (local_shard_id_.empty() ||
+        primary_id.empty() ||
+        source_epoch == 0 ||
+        replica_id != local_shard_id_) {
+        return makeErrorResponse(
+            http::status::service_unavailable,
+            "WAL apply endpoint is not configured for verified follower acknowledgements",
+            req);
+    }
+
     // Accept either raw entries or compressed payload from shipper
     nlohmann::json entries_json;
     if (payload.contains("entries") && payload["entries"].is_array()) {
@@ -96,9 +124,30 @@ http::response<http::string_body> WALApiHandler::handleApply(
     } else if (payload.contains("entries_compressed")) {
         // entries_compressed is stored as binary in JSON (nlohmann::json::binary)
         try {
+            const auto compression = payload.value("compression", std::string());
             const auto& bin = payload["entries_compressed"].get_binary();
             std::vector<uint8_t> compressed(bin.begin(), bin.end());
-            auto decompressed = utils::zstd_decompress(compressed);
+            std::vector<uint8_t> decompressed;
+            if (compression == "zstd") {
+                decompressed = utils::zstd_decompress(compressed);
+            } else if (compression == "lz4") {
+                const auto uncompressed_size =
+                    payload.value("uncompressed_size", size_t{0});
+                if (uncompressed_size == 0 || uncompressed_size > 64 * 1024 * 1024) {
+                    throw std::runtime_error("invalid LZ4 uncompressed size");
+                }
+                decompressed.resize(uncompressed_size);
+                const auto decoded = LZ4_decompress_safe(
+                    reinterpret_cast<const char*>(compressed.data()),
+                    reinterpret_cast<char*>(decompressed.data()),
+                    static_cast<int>(compressed.size()),
+                    static_cast<int>(decompressed.size()));
+                if (decoded != static_cast<int>(decompressed.size())) {
+                    throw std::runtime_error("LZ4 decode failed");
+                }
+            } else {
+                throw std::runtime_error("unsupported WAL compression");
+            }
             entries_json = nlohmann::json::parse(decompressed.begin(), decompressed.end());
         } catch (const std::exception& e) {
             return makeErrorResponse(http::status::bad_request, 
@@ -156,6 +205,10 @@ http::response<http::string_body> WALApiHandler::handleApply(
 
     nlohmann::json body = {
         {"success", true},
+        {"replica_id", local_shard_id_},
+        {"primary_id", primary_id},
+        {"source_epoch", source_epoch},
+        {"outcome", "applied"},
         {"entries_applied", result.entries_applied},
         {"last_applied_lsn", result.last_applied_lsn.toString()}
     };

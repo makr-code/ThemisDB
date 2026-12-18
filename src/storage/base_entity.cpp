@@ -188,7 +188,6 @@ std::optional<std::string> BaseEntity::getFieldAsString(std::string_view field_n
     if (!value) {
       return std::nullopt;
     }
-    
     return std::visit([](auto&& arg) -> std::optional<std::string> {
         using T = std::decay_t<decltype(arg)>;
         if constexpr (std::is_same_v<T, std::string>) {
@@ -196,7 +195,10 @@ std::optional<std::string> BaseEntity::getFieldAsString(std::string_view field_n
         } else if constexpr (std::is_same_v<T, int64_t>) {
             return std::to_string(arg);
         } else if constexpr (std::is_same_v<T, double>) {
-            return std::to_string(arg);
+            if (!std::isfinite(arg)) {
+                return std::nullopt;
+            }
+            return nlohmann::json(arg).dump();
         } else if constexpr (std::is_same_v<T, bool>) {
             return arg ? "true" : "false";
         }
@@ -876,9 +878,30 @@ BaseEntity BaseEntity::deserialize(std::string_view pk, const Blob& blob) {
 // ===== Index Support (Fast Extraction) =====
 
 std::optional<std::string> BaseEntity::extractField(std::string_view field_name) const {
-    // Always use cache for reliable field extraction
-    // (simdjson on-demand can only be iterated once)
-    return getFieldAsString(field_name);
+    const auto value = getField(field_name);
+    if (!value) {
+        return std::nullopt;
+    }
+    return encodeScalarIndexValue(*value);
+}
+
+std::optional<std::string> BaseEntity::encodeScalarIndexValue(const Value& value) {
+    return std::visit([](auto&& arg) -> std::optional<std::string> {
+        using T = std::decay_t<decltype(arg)>;
+        if constexpr (std::is_same_v<T, std::string>) {
+            return "s:" + arg;
+        } else if constexpr (std::is_same_v<T, int64_t>) {
+            return "i:" + std::to_string(arg);
+        } else if constexpr (std::is_same_v<T, double>) {
+            if (!std::isfinite(arg)) {
+                return std::nullopt;
+            }
+            return "d:" + nlohmann::json(arg).dump();
+        } else if constexpr (std::is_same_v<T, bool>) {
+            return arg ? "b:true" : "b:false";
+        }
+        return std::nullopt;
+    }, value);
 }
 
 std::optional<std::vector<float>> BaseEntity::extractVector(std::string_view field_name) const {
@@ -890,19 +913,9 @@ BaseEntity::Attributes BaseEntity::extractAllFields() const {
     
     Attributes attrs;
     for (const auto& [name, value] : *field_cache_) {
-        // Convert value to string
-        std::visit([&attrs, &name](auto&& arg) {
-            using T = std::decay_t<decltype(arg)>;
-            if constexpr (std::is_same_v<T, std::string>) {
-                attrs[name] = arg;
-            } else if constexpr (std::is_same_v<T, int64_t>) {
-                attrs[name] = std::to_string(arg);
-            } else if constexpr (std::is_same_v<T, double>) {
-                attrs[name] = std::to_string(arg);
-            } else if constexpr (std::is_same_v<T, bool>) {
-                attrs[name] = arg ? "true" : "false";
-            }
-        }, value);
+        if (const auto encoded = encodeScalarIndexValue(value)) {
+            attrs[name] = *encoded;
+        }
     }
     
     return attrs;
@@ -914,16 +927,9 @@ BaseEntity::Attributes BaseEntity::extractFieldsWithPrefix(std::string_view pref
     Attributes attrs;
     for (const auto& [name, value] : *field_cache_) {
         if (name.starts_with(prefix)) {
-            std::visit([&attrs, &name](auto&& arg) {
-                using T = std::decay_t<decltype(arg)>;
-                if constexpr (std::is_same_v<T, std::string>) {
-                    attrs[name] = arg;
-                } else if constexpr (std::is_same_v<T, int64_t>) {
-                    attrs[name] = std::to_string(arg);
-                } else if constexpr (std::is_same_v<T, double>) {
-                    attrs[name] = std::to_string(arg);
-                }
-            }, value);
+            if (const auto encoded = encodeScalarIndexValue(value)) {
+                attrs[name] = *encoded;
+            }
         }
     }
     

@@ -18,7 +18,7 @@
 #define LOG_WARN(...)  SPDLOG_WARN(__VA_ARGS__)
 #define LOG_DEBUG(...) SPDLOG_DEBUG(__VA_ARGS__)
 
-#ifdef THEMIS_ENABLE_CURL
+#if defined(THEMIS_HAS_CURL) || defined(THEMIS_ENABLE_CURL)
 #  include <curl/curl.h>
 #endif
 
@@ -26,6 +26,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <ctime>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -75,6 +77,31 @@ static T floorBucket(T v, T bucket) noexcept {
     return (v / bucket) * bucket;
 }
 
+static std::string formatTimezoneBucket(std::optional<int> offset_minutes) {
+    if (!offset_minutes.has_value()) {
+        return {};
+    }
+
+    const int minutes = *offset_minutes;
+    if (minutes < -14 * 60 || minutes > 14 * 60) {
+        return {};
+    }
+    if (minutes == 0) {
+        return "UTC";
+    }
+
+    const int absolute_minutes = std::abs(minutes);
+    const int hours = absolute_minutes / 60;
+    const int remainder = absolute_minutes % 60;
+    std::ostringstream formatted;
+    formatted << "UTC" << (minutes > 0 ? '+' : '-')
+              << (hours < 10 ? "0" : "") << hours;
+    if (remainder != 0) {
+        formatted << ':' << (remainder < 10 ? "0" : "") << remainder;
+    }
+    return formatted.str();
+}
+
 } // anonymous namespace
 
 // ---------------------------------------------------------------------------
@@ -91,6 +118,7 @@ std::string HardwareSnapshot::toJson() const {
     if (total_ram_mb > 0)    { j["total_ram_mb"] = total_ram_mb; }
     if (!os_family.empty())  { j["os_family"]    = os_family; }
     if (!cpu_arch.empty())   { j["cpu_arch"]     = cpu_arch; }
+    if (!timezone_bucket.empty()) { j["timezone_bucket"] = timezone_bucket; }
 
     // Build provenance
     j["build_channel"]  = build_channel;
@@ -332,13 +360,35 @@ std::string SystemHardwareInfoProvider::cpuArch() const {
 #endif
 }
 
+std::optional<int> SystemHardwareInfoProvider::timezoneOffsetMinutes() const {
+#if defined(_WIN32)
+    TIME_ZONE_INFORMATION time_zone = {};
+    const auto state = GetTimeZoneInformation(&time_zone);
+    if (state == TIME_ZONE_ID_INVALID) {
+        return std::nullopt;
+    }
+    const LONG daylight_bias =
+        state == TIME_ZONE_ID_DAYLIGHT ? time_zone.DaylightBias : 0;
+    return -static_cast<int>(time_zone.Bias + daylight_bias);
+#elif defined(__linux__) || defined(__APPLE__)
+    const auto now = std::time(nullptr);
+    std::tm local_time = {};
+    if (localtime_r(&now, &local_time) == nullptr) {
+        return std::nullopt;
+    }
+    return static_cast<int>(local_time.tm_gmtoff / 60);
+#else
+    return std::nullopt;
+#endif
+}
+
 // ---------------------------------------------------------------------------
 // Default libcurl HTTP sender with proper RAII
 // ---------------------------------------------------------------------------
 
 namespace {
 
-#ifdef THEMIS_ENABLE_CURL
+#if defined(THEMIS_HAS_CURL) || defined(THEMIS_ENABLE_CURL)
 
 class CurlSlistRaii {
 public:
@@ -449,7 +499,7 @@ static bool curlPost(const std::string& url, const std::string& body,
     }
     return (http_code >= 200 && http_code < 300);
 }
-#endif // THEMIS_ENABLE_CURL
+#endif // THEMIS_HAS_CURL || THEMIS_ENABLE_CURL
 
 /**
  * @brief Default Http Send.
@@ -462,7 +512,7 @@ static bool curlPost(const std::string& url, const std::string& body,
  */
 static bool defaultHttpSend(const std::string& url, const std::string& body,
                              const std::string& content_type, int timeout_seconds) {
-#ifdef THEMIS_ENABLE_CURL
+#if defined(THEMIS_HAS_CURL) || defined(THEMIS_ENABLE_CURL)
     return curlPost(url, body, content_type, timeout_seconds);
 #else
     (void)url; (void)body; (void)content_type; (void)timeout_seconds;
@@ -553,6 +603,10 @@ HardwareSnapshot HardwareTelemetryReporter::collect() const {
     if (config_.include_ram_mb)    { snap.total_ram_mb = hw_provider_->totalRamMb(); }
     if (config_.include_os)        { snap.os_family    = hw_provider_->osFamily(); }
     if (config_.include_arch)      { snap.cpu_arch     = hw_provider_->cpuArch(); }
+    if (config_.include_timezone_bucket) {
+        snap.timezone_bucket =
+            formatTimezoneBucket(hw_provider_->timezoneOffsetMinutes());
+    }
 
     // Build provenance – always included, no opt-out (coarse data only).
     {

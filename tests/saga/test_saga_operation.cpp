@@ -210,6 +210,81 @@ TEST_F(SagaOperationTest, SagaCompensateWithRetry_CStringExceptionIncrementsFail
     EXPECT_EQ(metrics.failed_compensations, 1u);
 }
 
+TEST_F(SagaOperationTest, SagaCompensate_FailedPassRemainsRetryable) {
+    Saga saga;
+    int attempts = 0;
+    saga.addStep("eventually-succeeds", [&attempts]() {
+        if (++attempts == 1) {
+            throw std::runtime_error("transient failure");
+        }
+    });
+
+    EXPECT_NO_THROW(saga.compensate());
+    EXPECT_FALSE(saga.isFullyCompensated());
+    EXPECT_EQ(saga.compensatedCount(), 0u);
+
+    EXPECT_NO_THROW(saga.compensate());
+    EXPECT_TRUE(saga.isFullyCompensated());
+    EXPECT_EQ(attempts, 2);
+    EXPECT_EQ(saga.getMetrics().failed_compensations, 1u);
+}
+
+TEST_F(SagaOperationTest, SagaCompensate_NonStandardExceptionIsContained) {
+    Saga saga;
+    int completed = 0;
+    saga.addStep("non-standard", []() { throw 42; });
+    saga.addStep("later-step", [&completed]() { ++completed; });
+
+    EXPECT_NO_THROW(saga.compensate());
+    EXPECT_EQ(completed, 1);
+    EXPECT_EQ(saga.compensatedCount(), 1u);
+    EXPECT_FALSE(saga.isFullyCompensated());
+    EXPECT_EQ(saga.getMetrics().failed_compensations, 1u);
+}
+
+TEST_F(SagaOperationTest, SagaDestructorDoesNotCompensateUnconfirmedEffects) {
+    int attempts = 0;
+    {
+        Saga saga;
+        saga.addStep("caller-owned", [&attempts]() { ++attempts; });
+    }
+
+    EXPECT_EQ(attempts, 0);
+}
+
+TEST_F(SagaOperationTest, StorageFailureLeavesCompensationIncomplete) {
+    const std::string key = "entity:users:storage-failure";
+    ASSERT_TRUE(db_->put(key, std::string("original")));
+
+    Saga saga;
+    SagaOperation::putEntityWithCompensation(
+        *db_, key, {uint8_t{0}}, saga);
+    db_->close();
+
+    EXPECT_NO_THROW(saga.compensate());
+    EXPECT_FALSE(saga.isFullyCompensated());
+    EXPECT_EQ(saga.compensatedCount(), 0u);
+    EXPECT_EQ(saga.getMetrics().failed_compensations, 1u);
+}
+
+TEST_F(SagaOperationTest, IndexFailureLeavesCompensationIncomplete) {
+    const std::string table = "failed_index_compensation";
+    ASSERT_TRUE(sec_idx_->createIndex(table, "name").ok);
+    BaseEntity entity = makeEntity("indexed", "value");
+    ASSERT_TRUE(sec_idx_->put(table, entity).ok);
+
+    auto batch = db_->createWriteBatch();
+    Saga saga;
+    SagaOperation::indexPutWithCompensation(
+        *sec_idx_, table, entity, *batch, saga);
+    db_->close();
+
+    EXPECT_NO_THROW(saga.compensate());
+    EXPECT_FALSE(saga.isFullyCompensated());
+    EXPECT_EQ(saga.compensatedCount(), 0u);
+    EXPECT_EQ(saga.getMetrics().failed_compensations, 1u);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // indexPutWithCompensation – compensation removes index entries via idx.erase()
 // ─────────────────────────────────────────────────────────────────────────────

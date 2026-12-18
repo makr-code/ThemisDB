@@ -2050,14 +2050,14 @@ static std::shared_ptr<TensorNetworkStorageEngine> makeTestStorage(
     return engine;
 }
 
-// GTB-01: without GgmlAllocFn, ggmlTensor() returns nullptr
+// GTB-01: without an allocator backend, the mapping fails closed.
 TEST(GgmlTensorBridge, GTB01_ggml_tensor_null_without_alloc_fn) {
     GgmlTensorBridge::clearGgmlAllocFn();
     TensorFieldKey key{"t", "c", "f"};
     auto storage = makeTestStorage(key, {1.0f, 2.0f, 3.0f});
     GgmlTensorBridge bridge(storage);
     auto handle = bridge.map(nullptr, key);
-    EXPECT_TRUE(handle.valid());
+    EXPECT_FALSE(handle.valid());
     EXPECT_EQ(handle.ggmlTensor(), nullptr);
 }
 
@@ -2065,7 +2065,7 @@ TEST(GgmlTensorBridge, GTB01_ggml_tensor_null_without_alloc_fn) {
 TEST(GgmlTensorBridge, GTB02_ggml_tensor_non_null_with_alloc_fn) {
     // Use a process-local buffer as a stand-in for a real ggml_tensor*.
     ggml_tensor local_sentinel{};
-    GgmlTensorBridge::setGgmlAllocFn([&local_sentinel](ggml_context*, std::size_t) -> ggml_tensor* {
+    GgmlTensorBridge::setGgmlAllocFn([&local_sentinel](ggml_context*, const float*, std::size_t) -> ggml_tensor* {
         return &local_sentinel;
     });
 
@@ -2084,6 +2084,7 @@ TEST(GgmlTensorBridge, GTB03_alloc_fn_receives_correct_n_elements) {
     ggml_context* received_ctx = nullptr;
     std::size_t received_n = 0;
     GgmlTensorBridge::setGgmlAllocFn([&received_ctx, &received_n](ggml_context* ctx,
+                                                                  const float*,
                                                                   std::size_t n) -> ggml_tensor* {
         received_ctx = ctx;
         received_n = n;
@@ -2105,7 +2106,7 @@ TEST(GgmlTensorBridge, GTB03_alloc_fn_receives_correct_n_elements) {
 // GTB-04: GgmlAllocFn cleared → ggmlTensor() reverts to nullptr
 TEST(GgmlTensorBridge, GTB04_alloc_fn_cleared_reverts_to_nullptr) {
     ggml_tensor local_sentinel4{};
-    GgmlTensorBridge::setGgmlAllocFn([&local_sentinel4](ggml_context*, std::size_t) -> ggml_tensor* {
+    GgmlTensorBridge::setGgmlAllocFn([&local_sentinel4](ggml_context*, const float*, std::size_t) -> ggml_tensor* {
         return &local_sentinel4;
     });
     GgmlTensorBridge::clearGgmlAllocFn();
@@ -2114,16 +2115,21 @@ TEST(GgmlTensorBridge, GTB04_alloc_fn_cleared_reverts_to_nullptr) {
     auto storage = makeTestStorage(key, {0.5f});
     GgmlTensorBridge bridge(storage);
     auto handle = bridge.map(nullptr, key);
+    EXPECT_FALSE(handle.valid());
     EXPECT_EQ(handle.ggmlTensor(), nullptr);
 }
 
-// GTB-05: without PrefetchFn, prefetch() is a no-op (no throw, no observable effect)
-TEST(GgmlTensorBridge, GTB05_prefetch_noop_without_fn) {
+// GTB-05: without a prefetch backend, prefetch fails closed.
+TEST(GgmlTensorBridge, GTB05_prefetch_fails_closed_without_fn) {
     GgmlTensorBridge::clearPrefetchFn();
     TensorFieldKey key{"t", "c", "f5"};
     auto storage = makeTestStorage(key, {1.0f});
     GgmlTensorBridge bridge(storage);
+#ifdef THEMIS_HAS_IO_URING
     EXPECT_NO_THROW(bridge.prefetch(key, 0));
+#else
+    EXPECT_THROW(bridge.prefetch(key, 0), std::runtime_error);
+#endif
 }
 
 // GTB-06: PrefetchFn is called with correct key and version
@@ -2510,9 +2516,13 @@ TEST(TensorButterflyOperatorPhase3, TBO12_clear_radon_fn_reverts_throw) {
 
 namespace {
 
-TEST(GgmlTensorBridge, GTB07_register_type_returns_placeholder_without_fn) {
+TEST(GgmlTensorBridge, GTB07_register_type_fails_closed_without_fn) {
     GgmlTensorBridge::clearTypeRegistrationFn();
-    EXPECT_EQ(registerGgmlTypeTT(), 9999);
+#ifdef THEMIS_HAS_GGML
+    EXPECT_GE(registerGgmlTypeTT(), 0);
+#else
+    EXPECT_THROW((void)registerGgmlTypeTT(), std::runtime_error);
+#endif
 }
 
 TEST(GgmlTensorBridge, GTB08_register_type_uses_injected_backend) {
@@ -2521,10 +2531,14 @@ TEST(GgmlTensorBridge, GTB08_register_type_uses_injected_backend) {
     GgmlTensorBridge::clearTypeRegistrationFn();
 }
 
-TEST(GgmlTensorBridge, GTB09_clear_type_registration_fn_reverts_placeholder) {
+TEST(GgmlTensorBridge, GTB09_clear_type_registration_fn_removes_injected_backend) {
     GgmlTensorBridge::setTypeRegistrationFn([] { return 1111; });
     GgmlTensorBridge::clearTypeRegistrationFn();
-    EXPECT_EQ(registerGgmlTypeTT(), 9999);
+#ifdef THEMIS_HAS_GGML
+    EXPECT_GE(registerGgmlTypeTT(), 0);
+#else
+    EXPECT_THROW((void)registerGgmlTypeTT(), std::runtime_error);
+#endif
 }
 
 } // namespace

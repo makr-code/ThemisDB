@@ -161,6 +161,25 @@ std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
 	return std::nullopt;
 }
 
+bool canonicalizeLegacySensitiveSelector(const BaseEntity& source,
+                                         BaseEntity& stored,
+                                         std::vector<std::string>& encryptList) {
+	if (!encryptList.empty() || stored.hasField("encrypt_fields")) {
+		return false;
+	}
+	const auto sensitive = source.getFieldAsBool("_sensitive");
+	if (!sensitive || !*sensitive) {
+		return false;
+	}
+
+	encryptList = {"_weight", "metadata"};
+	auto fields = source.getAllFields();
+	fields["encrypt_fields"] = std::string(R"(["_weight","metadata"])");
+	fields.erase("_sensitive");
+	stored = BaseEntity::fromFields(source.getPrimaryKey(), fields);
+	return true;
+}
+
 } // namespace
 
 /**
@@ -265,6 +284,28 @@ std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> GraphIndexManager::createWrit
  * @return Return value.
  * @details Calls: isOpen(), Status::Error(), getFieldAsString(), empty(), THEMIS_ERROR(), createWriteBatch(), rollback(), commit().
  */
+GraphIndexManager::Status GraphIndexManager::putNode(const BaseEntity& node) {
+	if (!db_.isOpen()) {
+	  return Status::Error("putNode: Datenbank ist nicht geöffnet");
+	}
+	const auto vertex_id = node.getPrimaryKey();
+	if (vertex_id.empty() || vertex_id.size() > 1024 ||
+		vertex_id.find(':') != std::string::npos) {
+	  return Status::Error("putNode: invalid vertex ID");
+	}
+
+	auto graph_fence = db_.acquireGraphWriteGuard();
+	auto batch = db_.createGraphWriteBatch(graph_fence);
+	if (!batch) {
+	  return Status::Error("putNode: Konnte WriteBatch nicht erstellen");
+	}
+	batch->putGraph(KeySchema::makeGraphNodeKey(vertex_id), node.serialize());
+	if (!batch->commit()) {
+	  return Status::Error("putNode: Commit des Batches fehlgeschlagen");
+	}
+	return Status::OK();
+}
+
 GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge) {
 	if (!db_.isOpen()) {
 	  return Status::Error("addEdge: Datenbank ist nicht geöffnet");
@@ -466,17 +507,13 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 			// LEGACY PATH (requires human approval — INDEX-AUD-GI-01)
 			// Reason: _sensitive boolean field predates encrypt_fields list (introduced in v2.1);
 			//   existing edge documents written before v2.1 may only carry _sensitive=true.
-			// Activation: addEdge path when encryptList is empty and _sensitive==true is present.
+			// Activation: addEdge rewrite when encryptList is empty and _sensitive==true is present.
 			// Primary Delta: v2.1+ documents use encrypt_fields list; this fallback is not used for new writes.
-			// Approved By: Index module maintainer — pre-existing legacy compat path (INDEX-AUD-GI-01)
+			// Approved By: makr-code — human approval for bounded legacy migration (INDEX-AUD-GI-01)
 			// Removal Target: v2.6.0 (after data migration confirms no _sensitive=true records remain)
-			// Backwards compat: if no explicit list and _sensitive==true, encrypt weight+metadata
-			if (encryptList.empty()) {
-				auto sensitiveOpt = edge.getFieldAsBool("_sensitive");
-				if (sensitiveOpt && *sensitiveOpt) {
-					encryptList.push_back("_weight");
-					encryptList.push_back("metadata");
-				}
+			// Migration: preserve encryption, but persist the v2.1+ selector and remove _sensitive.
+			if (canonicalizeLegacySensitiveSelector(edge, stored, encryptList)) {
+				THEMIS_INFO("addEdge: migrated legacy _sensitive selector on edge {}", eid);
 			}
 
 			// Perform encryption for listed fields
@@ -1879,7 +1916,7 @@ bool GraphIndexManager::parseOutKey_(std::string_view key, std::string& graphId,
 		// Reason: same as above — old keys lack graphId segment.
 		// Activation: out-key parsing when last==first.
 		// Primary Delta: parses graph:out:<fromPk>:<edgeId> instead of graph:out:<graphId>:<fromPk>:<edgeId>.
-		// Approved By: Index module maintainer — INDEX-AUD-GI-03
+		// Approved By: makr-code — human approval for bounded legacy migration (INDEX-AUD-GI-03)
 		// Removal Target: v2.6.0
 		graphId.clear();
 		fromPk = s.substr(0, first);
@@ -1916,7 +1953,7 @@ bool GraphIndexManager::parseInKey_(std::string_view key, std::string& graphId, 
 	// Reason: RocksDB in-keys written before v2.0 lack graphId segment; must support both.
 	// Activation: in-key parsing when last==first (no graphId separator).
 	// Primary Delta: v2.0+ in-keys include graphId; pre-v2.0 do not.
-	// Approved By: Index module maintainer — INDEX-AUD-GI-03
+	// Approved By: makr-code — human approval for bounded legacy migration (INDEX-AUD-GI-03)
 	// Removal Target: v2.6.0 (after full migration to v2.0+ key schema)
 	if (last == first) {
 		graphId.clear();
@@ -2467,14 +2504,15 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 			// Reason: _sensitive boolean fallback for updateEdge path — duplicate of GI-01 but
 			//   required because updateEdge has a separate encrypt-field resolution loop.
 			//   Same migration dependency applies as GI-01.
-			// Activation: updateEdge path when encryptList is empty and _sensitive==true is present.
+			// Activation: transaction path when encryptList is empty and _sensitive==true is present.
 			// Primary Delta: v2.1+ documents use encrypt_fields list; this fallback is not used for new writes.
-			// Approved By: Index module maintainer — pre-existing legacy compat path (INDEX-AUD-GI-02)
+			// Approved By: makr-code — human approval for bounded legacy migration (INDEX-AUD-GI-02)
 			// Removal Target: v2.6.0 (same data migration gate as GI-01)
-			// Backwards compat: if no explicit list and _sensitive==true, encrypt weight+metadata
+			// Caller-owned transactions currently fail closed; preserve this approved
+			// behavior if an internally fenced transaction path is activated later.
 			if (encryptList.empty()) {
-				auto sensitiveOpt = edge.getFieldAsBool("_sensitive");
-				if (sensitiveOpt && *sensitiveOpt) {
+				const auto sensitive = edge.getFieldAsBool("_sensitive");
+				if (sensitive && *sensitive) {
 					encryptList.push_back("_weight");
 					encryptList.push_back("metadata");
 				}
@@ -3020,29 +3058,8 @@ GraphIndexManager::aggregateEdgePropertyInTimeRange(std::string_view property, A
 		// - legacy: graph:out:<fromPk>:<edgeId>
 		std::string graphId, fromPk, edgeId;
 		if (!parseOutKey_(key, graphId, fromPk, edgeId)) {
-			/**
-			 * @brief LEGACY PATH (requires human approval — INDEX-AUD-GI-03): fallback to pre-v2.
-			 * @param[in] key Input parameter.
-			 * @return Return value.
-			 * @details 0 key format Reason: parseOutKey_ may reject a key that parseInKey_ already fell back to legacy format. Activation: when parseOutKey_ returns false (key has no graphId segment). Primary Delta: v2.0+ code uses parseOutKey_ successfully; old keys fall through here. Approved By: Index module maintainer — INDEX-AUD-GI-03 Removal Target: v2.6.0
-			 */
-			std::string keyStr(key);
-			size_t firstColon = keyStr.find(':');
-			if (firstColon == std::string::npos) {
-			  return true;
-			}
-			size_t secondColon = keyStr.find(':', firstColon + 1);
-			if (secondColon == std::string::npos) {
-			  return true;
-			}
-			size_t thirdColon = keyStr.find(':', secondColon + 1);
-			if (thirdColon == std::string::npos) {
-			  return true;
-			}
-
-			fromPk = keyStr.substr(secondColon + 1, thirdColon - secondColon - 1);
-			edgeId = keyStr.substr(thirdColon + 1);
-			graphId = "default";
+			THEMIS_WARN("aggregateEdgePropertyInTimeRange: ignoring malformed graph out-key");
+			return true;
 		}
 
 		// Load edge entity. Edges are stored as "edge:<edgeId>" (KeySchema::makeGraphEdgeKey).

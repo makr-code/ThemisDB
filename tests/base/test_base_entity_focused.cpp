@@ -159,6 +159,36 @@ TEST(BaseEntityDecodeTest, ParseStatusAcceptsValidJson) {
     EXPECT_EQ(entity.getFieldAsString("name"), "ThemisDB");
 }
 
+TEST(BaseEntityDecodeTest, ScalarIndexEncodingCoversJsonScalarTypes) {
+    const Value string_value{std::string("ThemisDB")};
+    const Value integer_value{int64_t{42}};
+    const Value double_value{1.25};
+    const Value boolean_value{true};
+
+    EXPECT_EQ(BaseEntity::encodeScalarIndexValue(string_value), "s:ThemisDB");
+    EXPECT_EQ(BaseEntity::encodeScalarIndexValue(integer_value), "i:42");
+    EXPECT_EQ(BaseEntity::encodeScalarIndexValue(double_value), "d:1.25");
+    EXPECT_EQ(BaseEntity::encodeScalarIndexValue(boolean_value), "b:true");
+    EXPECT_FALSE(BaseEntity::encodeScalarIndexValue(
+        std::numeric_limits<double>::infinity()));
+    EXPECT_FALSE(BaseEntity::encodeScalarIndexValue(
+        std::vector<float>{1.0f}));
+
+    BaseEntity entity("scalars");
+    entity.setField("string", string_value);
+    entity.setField("integer", integer_value);
+    entity.setField("double", double_value);
+    entity.setField("boolean", boolean_value);
+    EXPECT_EQ(entity.getFieldAsString("string"), "ThemisDB");
+    EXPECT_EQ(entity.getFieldAsString("integer"), "42");
+    EXPECT_EQ(entity.getFieldAsString("double"), "1.25");
+    EXPECT_EQ(entity.getFieldAsString("boolean"), "true");
+    EXPECT_EQ(entity.extractField("string"), "s:ThemisDB");
+    EXPECT_EQ(entity.extractField("integer"), "i:42");
+    EXPECT_EQ(entity.extractField("double"), "d:1.25");
+    EXPECT_EQ(entity.extractField("boolean"), "b:true");
+}
+
 TEST(BaseEntityDecodeTest, ValidEmptyBlobJsonAndBinaryRemainEmpty) {
     BaseEntity empty_blob("empty-blob");
     EXPECT_TRUE(empty_blob.getAllFields().empty());

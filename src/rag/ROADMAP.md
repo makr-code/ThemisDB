@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-06"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-18"
 Status: "active"
 AI_Used: true
 AI_Models: unknown
@@ -43,6 +43,11 @@ registration, persistent storage, external telemetry, or production readiness.
   explicitly through `RebuildModelWithNewData()`.
 
 ## In Progress
+
+- [ ] **RAG typed-filter index rebuild (Target: 2026-Q4):** Rebuild RAG
+  metadata and persistent wiki-cache secondary indexes for tagged scalar keys
+  before enabling vector metadata filters after upgrade. Add deployment
+  evidence covering string/number/boolean separation and no cross-type matches.
 
 ### Functional RAG consumer contracts (source inspection; proposed)
 
@@ -126,13 +131,13 @@ registration, persistent storage, external telemetry, or production readiness.
   configurable/observable. This is a direct helper contract, not a claim that
   a network streaming host is wired.
 
-- [ ] **P0: Prove trusted context on every published RAG consumer** (Target:
-  v2.5.0, proposed). `RAGProvider::retrieve` accepts a default empty
-  `RetrievalExecutionContext`; its collection callback is optional and an
-  empty tenant is unscoped. `LLMApiHandler::handleRAG` calls that default
-  overload, while the direct `HttpServer` vector route supplies an
-  authorization predicate and tenant context. The handler's actual host
-  exposure and any QueryEngine access checker must be traced, not assumed.
+- [~] **P0: Prove trusted context on every published RAG consumer** (Target:
+  v2.5.0, proposed). `RAGProvider::retrieve` now requires an explicit
+  `RetrievalExecutionContext` and an empty context fails closed.
+  The standalone `LLMApiHandler` and direct HttpServer/AQL vector routes now
+  require verified principal, collection authorization, and tenant context
+  from their owning authentication boundary. A handler's QueryEngine checker
+  is not inferred from this argument.
   Inventory all active ingress paths, bind verified identity/tenant, resource
   policy, cancellation and deadline where applicable, and keep an unverified
   path unpublished or restricted. Test real dispatch with absent/invalid
@@ -140,6 +145,22 @@ registration, persistent storage, external telemetry, or production readiness.
   disabled auth, cancellation and timeout; no rejected evidence may reach
   generation. Preserve supported internal unscoped use only where explicitly
   authorized by its owning integration.
+  - **2026-12-16 consumer slice:** The provider denies missing
+    `principal_id` or `authorize_collection` before query work.
+    `/api/v1/llm/rag` and `/api/v1/llm/aql/rag` bind the principal from the
+    successful HttpServer access result; the direct route also forwards
+    authenticated tenant, deadline, cooperative cancellation and validated
+    W3C trace identifiers to retrieval and inference. The standalone published
+    `LLMApiHandler` RAG consumer now retains the subject and tenant from the
+    successfully validated JWT and requires an explicitly configured exact
+    collection authorizer; absent, denied, or throwing policy fails closed
+    before embedding or retrieval. Focused JWT/policy test source replaces the
+    previous skipped placeholder and proves the verified principal, tenant,
+    and requested collection reach that policy boundary. Build/test execution
+    remains pending. Exact residuals: generic `/query/aql` startup wiring,
+    authenticated YAML startup injection for orchestration, MCP per-request
+    trusted context, and full HTTP disconnect cancellation. This item remains
+    partial until every named published consumer has execution evidence.
 - [~] Evidence-first RAG ingestion and release gates for v2.5.0 → v3.0.0 (Target: Q4 2026)
   - Source behavior now assigns `collection/SHA-256(text)` to
     `ExtractionContext::manifest.file_id` before workflow execution. The
@@ -517,9 +538,20 @@ does not read the legacy Wiki JSON workspace or `mvp-1` index artifact.
 
 ### Small-Model Retrieval and Framework Interoperability (Proposal; Target: Q2 2027)
 
-- [ ] Reconcile server/SDK filters, distance/score ordering, IDs, cursors and
+- [~] Reconcile server/SDK filters, distance/score ordering, IDs, cursors and
   partial-failure semantics before adding advertised framework support
-  (Priority: P0; Target: Q2 2027 proposal).
+  (Priority: P0; Target: Q2 2027 proposal). The vector HTTP endpoint now
+  accepts bounded flat scalar equality filters and applies them through
+  secondary-index prefiltering before ANN; filters with invalid shapes,
+  unavailable secondary-index wiring, or unavailable indexed fields fail
+  visibly. Request JSON and stored BaseEntity values use one canonical scalar
+  index encoding for strings, integers, finite doubles, and booleans. Distance
+  ordering and partial-failure handling are covered by the
+  Python client tests. Native RAG vector retrieval now forwards deadline and
+  cancellation into QueryEngine and uses bounded iterative candidate expansion
+  for exact conjunctive tenant/filter admission instead of post-filtering only
+  the first raw `k`. Cross-SDK IDs, cursor composition and framework
+  conformance remain open.
 - [ ] Qualify tenant/row/collection restrictions across retrieval and caches;
   caller metadata filters are not authorization (Priority: P0; Target: Q2 2027 proposal).
 - [ ] Wire tokenizer-exact final prompt budgeting and evaluate diverse,

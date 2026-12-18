@@ -47,10 +47,30 @@ Result<void> checkCollectionAccess(
                    "RAG collection access denied");
 }
 
+bool ragRetrievalCancelled(const void* opaque) noexcept {
+    const auto* context =
+        static_cast<const RetrievalExecutionContext*>(opaque);
+    if (context->cancelled &&
+        context->cancelled->load(std::memory_order_acquire)) {
+        return true;
+    }
+    return std::any_of(
+        context->additional_cancellation_tokens.begin(),
+        context->additional_cancellation_tokens.end(),
+        [](const auto& token) {
+            return token && token->load(std::memory_order_acquire);
+        });
+}
+
 } // namespace
 
 Result<RetrievalResult> RAGProvider::retrieve(
     const RetrievalRequest& request, const RetrievalExecutionContext& context) const {
+    if (context.principal_id.empty() || !context.authorize_collection) {
+        return Err<RetrievalResult>(
+            errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
+            "RAG trusted authorization context is unavailable");
+    }
     if (request.max_candidates == 0 || request.max_candidates > 1000 ||
         request.max_content_bytes == 0 || request.max_content_bytes > 1024 * 1024) {
         return Err<RetrievalResult>(errors::ErrorCode::ERR_QUERY_INVALID_INPUT,
@@ -86,17 +106,20 @@ Result<RetrievalResult> RAGProvider::retrieve(
         nlohmann::json materialized_entity;
         const auto* candidate_entity = &entity;
         const auto source_type = entity.find("source_ref_type");
-        if (source_type != entity.end() && source_type->is_string() &&
-            source_type->get_ref<const std::string&>() == "ingestion_chunk") {
+        const bool explicit_ingestion_source =
+            source_type != entity.end() && source_type->is_string() &&
+            source_type->get_ref<const std::string&>() == "ingestion_chunk";
+        if (explicit_ingestion_source) {
             const auto source_collection = entity.find("source_ref_collection");
             const auto source_key = entity.find("source_ref_key");
             const auto source_provenance = entity.find("source_ref_provenance");
-            if (source_collection == entity.end() || !source_collection->is_string() ||
-                source_collection->get_ref<const std::string&>() != "ingestion_sources" ||
-                source_key == entity.end() || !source_key->is_string() ||
-                source_key->get_ref<const std::string&>().empty() ||
-                source_provenance == entity.end() || !source_provenance->is_string() ||
-                source_provenance->get_ref<const std::string&>().empty()) {
+            if (explicit_ingestion_source &&
+                (source_collection == entity.end() || !source_collection->is_string() ||
+                 source_collection->get_ref<const std::string&>() != "ingestion_sources" ||
+                 source_key == entity.end() || !source_key->is_string() ||
+                 source_key->get_ref<const std::string&>().empty() ||
+                 source_provenance == entity.end() || !source_provenance->is_string() ||
+                 source_provenance->get_ref<const std::string&>().empty())) {
                 ++result.rejected_documents;
                 return OkVoid();
             }
@@ -261,7 +284,9 @@ Result<RetrievalResult> RAGProvider::retrieve(
                         themis::query::BinaryOperator::Eq, std::move(tenant_field),
                         std::move(tenant_value)));
             }
-            auto matches = engine_.executeVectorGeoQuery(query);
+            const query::RequestContext query_request(
+                nullptr, context.deadline, &ragRetrievalCancelled, &context);
+            auto matches = engine_.executeVectorGeoQuery(query, query_request);
             if (!matches) {
                 return tl::unexpected(matches.error());
             }

@@ -13,15 +13,83 @@
 #include "llm/lora_framework/lora_layers.h"
 #include "llm/lora_framework/cuda_kernels.h"
 #include "llm/lora_framework/hip_kernels.h"
+#ifdef THEMIS_ENABLE_CUDA
+#include "llm/lora_framework/cuda_fp16_kernels.h"
+#include "llm/lora_framework/cuda_bf16_kernels.h"
+#endif
 #include <cstring>
 #include <cmath>
+#include <algorithm>
 #include <random>
 #include <stdexcept>
 #include <numeric>
+#include <limits>
 
 namespace themis {
 namespace llm {
 namespace lora {
+
+namespace {
+
+void validate_dtype(DType dtype) {
+    switch (dtype) {
+        case DType::FLOAT32:
+        case DType::FLOAT16:
+        case DType::BFLOAT16:
+            return;
+    }
+    throw std::invalid_argument("Unsupported tensor dtype");
+}
+
+size_t checked_storage_bytes(size_t count, DType dtype) {
+    validate_dtype(dtype);
+    const size_t element_bytes = dtype_size(dtype);
+    if (count > std::numeric_limits<size_t>::max() / element_bytes) {
+        throw std::overflow_error("Tensor storage size overflow");
+    }
+    return count * element_bytes;
+}
+
+float quantize_float(float value, DType dtype) {
+    validate_dtype(dtype);
+    switch (dtype) {
+        case DType::FLOAT32:
+            return value;
+        case DType::FLOAT16:
+            return fp16_bits_to_fp32(fp32_to_fp16_bits(value));
+        case DType::BFLOAT16:
+            return bf16_bits_to_fp32(fp32_to_bf16_bits(value));
+    }
+    throw std::invalid_argument("Unsupported tensor dtype");
+}
+
+void require_matching_dtype(const GPUTensor& lhs, const GPUTensor& rhs,
+                            const char* operation) {
+    if (lhs.dtype() != rhs.dtype()) {
+        throw std::invalid_argument(
+            std::string(operation) + " requires matching tensor dtypes");
+    }
+}
+
+#ifdef THEMIS_ENABLE_CUDA
+void check_cuda(cudaError_t status, const char* operation) {
+    if (status != cudaSuccess) {
+        throw std::runtime_error(
+            std::string(operation) + " failed: " + cudaGetErrorString(status));
+    }
+}
+#endif
+
+#ifdef THEMIS_ENABLE_HIP
+void check_hip(hipError_t status, const char* operation) {
+    if (status != hipSuccess) {
+        throw std::runtime_error(
+            std::string(operation) + " failed: " + hipGetErrorString(status));
+    }
+}
+#endif
+
+} // namespace
 
 /**
  * @brief Static memory manager instance
@@ -33,72 +101,18 @@ GPUMemoryManager& GPUTensor::get_memory_manager() {
     return manager;
 }
 
-// ─── dtype-cast callback bridges (BRIDGE_REF #2 / BRIDGE_REF #3) ─────────────────────────
-// These allow injection of real CUDA/HIP gpu-side dtype-cast kernels, replacing
-// the default CPU round-trip fallback (download → convert → upload).
-
-/**
- * @brief Cuda Dtype Cast Mutex.
- * @return Return value.
- * @details Implements cudaDtypeCastMutex without additional internal calls.
- */
-static std::mutex& cudaDtypeCastMutex() { static std::mutex m; return m; }
-/**
- * @brief Cuda Dtype Cast Fn Storage.
- * @return Return value.
- * @details Implements cudaDtypeCastFnStorage without additional internal calls.
- */
-static GPUTensor::DtypeCastFn& cudaDtypeCastFnStorage() {
-    static GPUTensor::DtypeCastFn fn;
-    return fn;
-}
-/**
- * @brief Set Cuda Dtype Cast Fn.
- * @param[in] fn Input parameter.
- * @details Calls: lk(), cudaDtypeCastMutex(), cudaDtypeCastFnStorage(), std::move().
- */
-void GPUTensor::setCudaDtypeCastFn(DtypeCastFn fn) {
-    std::lock_guard<std::mutex> lk(cudaDtypeCastMutex());
-    cudaDtypeCastFnStorage() = std::move(fn);
-}
-
-/**
- * @brief Hip Dtype Cast Mutex.
- * @return Return value.
- * @details Implements hipDtypeCastMutex without additional internal calls.
- */
-static std::mutex& hipDtypeCastMutex() { static std::mutex m; return m; }
-/**
- * @brief Hip Dtype Cast Fn Storage.
- * @return Return value.
- * @details Implements hipDtypeCastFnStorage without additional internal calls.
- */
-static GPUTensor::DtypeCastFn& hipDtypeCastFnStorage() {
-    static GPUTensor::DtypeCastFn fn;
-    return fn;
-}
-/**
- * @brief Set Hip Dtype Cast Fn.
- * @param[in] fn Input parameter.
- * @details Calls: lk(), hipDtypeCastMutex(), hipDtypeCastFnStorage(), std::move().
- */
-void GPUTensor::setHipDtypeCastFn(DtypeCastFn fn) {
-    std::lock_guard<std::mutex> lk(hipDtypeCastMutex());
-    hipDtypeCastFnStorage() = std::move(fn);
-}
-
 // ============================================================================
 // Constructors and Destructor
 // ============================================================================
 
 GPUTensor::GPUTensor(const std::vector<size_t>& shape, const Device& device, DType dtype)
     : shape_(shape), device_(device), dtype_(dtype) {
-    
+    validate_dtype(dtype_);
+
     if (is_cpu()) {
-        // Allocate CPU memory (always FP32 on CPU for now)
-        size_t total_size = std::accumulate(shape_.begin(), shape_.end(), 
-                                           size_t(1), std::multiplies<size_t>());
-        cpu_data_.resize(total_size, 0.0f);
+        // CPU storage is float-backed, but every value is kept quantized to the
+        // declared dtype at the public transfer and arithmetic boundaries.
+        cpu_data_.resize(size(), 0.0f);
     } else {
         // Allocate GPU memory with appropriate dtype
         allocate_gpu_memory();
@@ -166,7 +180,7 @@ GPUTensor GPUTensor::to(const Device& target_device) const {
      * @param[in] target_device Input parameter.
      * @return Return value.
      */
-    GPUTensor result(shape_, target_device);
+    GPUTensor result(shape_, target_device, dtype_);
     
     // Transfer data
     if (is_cpu() && !result.is_cpu()) {
@@ -204,8 +218,15 @@ void GPUTensor::to_inplace(const Device& target_device) {
 // ============================================================================
 
 size_t GPUTensor::size() const {
-    return std::accumulate(shape_.begin(), shape_.end(), 
-                          size_t(1), std::multiplies<size_t>());
+    size_t result = 1;
+    for (const size_t dimension : shape_) {
+        if (dimension != 0 &&
+            result > std::numeric_limits<size_t>::max() / dimension) {
+            throw std::overflow_error("Tensor element count overflow");
+        }
+        result *= dimension;
+    }
+    return result;
 }
 
 std::vector<float> GPUTensor::cpu_data() const {
@@ -228,11 +249,30 @@ void GPUTensor::upload(const float* data, size_t count) {
     if (count != size()) {
         throw std::invalid_argument("Upload size mismatch");
     }
-    
+    if (count != 0 && data == nullptr) {
+        throw std::invalid_argument("Upload data pointer is null");
+    }
+
+    const size_t storage_bytes = checked_storage_bytes(count, dtype_);
     if (is_cpu()) {
-        std::memcpy(cpu_data_.data(), data, count * sizeof(float));
+        for (size_t i = 0; i < count; ++i) {
+            cpu_data_[i] = quantize_float(data[i], dtype_);
+        }
     } else {
-        if (!allocator_->upload(gpu_data_, data, count * sizeof(float))) {
+        if (dtype_ == DType::FLOAT32) {
+            if (!allocator_->upload(gpu_data_, data, storage_bytes)) {
+                throw std::runtime_error("Failed to upload data to GPU");
+            }
+            return;
+        }
+
+        std::vector<uint16_t> native_data(count);
+        for (size_t i = 0; i < count; ++i) {
+            native_data[i] = dtype_ == DType::FLOAT16
+                ? fp32_to_fp16_bits(data[i])
+                : fp32_to_bf16_bits(data[i]);
+        }
+        if (!allocator_->upload(gpu_data_, native_data.data(), storage_bytes)) {
             throw std::runtime_error("Failed to upload data to GPU");
         }
     }
@@ -251,12 +291,32 @@ void GPUTensor::download(float* data, size_t count) const {
     if (count != size()) {
         throw std::invalid_argument("Download size mismatch");
     }
-    
+    if (count != 0 && data == nullptr) {
+        throw std::invalid_argument("Download data pointer is null");
+    }
+    if (count == 0) {
+        return;
+    }
+
+    const size_t storage_bytes = checked_storage_bytes(count, dtype_);
     if (is_cpu()) {
         std::memcpy(data, cpu_data_.data(), count * sizeof(float));
     } else {
-        if (!allocator_->download(data, gpu_data_, count * sizeof(float))) {
+        if (dtype_ == DType::FLOAT32) {
+            if (!allocator_->download(data, gpu_data_, storage_bytes)) {
+                throw std::runtime_error("Failed to download data from GPU");
+            }
+            return;
+        }
+
+        std::vector<uint16_t> native_data(count);
+        if (!allocator_->download(native_data.data(), gpu_data_, storage_bytes)) {
             throw std::runtime_error("Failed to download data from GPU");
+        }
+        for (size_t i = 0; i < count; ++i) {
+            data[i] = dtype_ == DType::FLOAT16
+                ? fp16_bits_to_fp32(native_data[i])
+                : bf16_bits_to_fp32(native_data[i]);
         }
     }
 }
@@ -279,7 +339,8 @@ GPUTensor GPUTensor::operator+(const GPUTensor& other) const {
     if (device_ != other.device_) {
         throw std::invalid_argument("Device mismatch in addition");
     }
-    
+    require_matching_dtype(*this, other, "addition");
+
     return dispatch_add(other);
 }
 
@@ -291,7 +352,8 @@ GPUTensor GPUTensor::operator-(const GPUTensor& other) const {
     if (device_ != other.device_) {
         throw std::invalid_argument("Device mismatch in subtraction");
     }
-    
+    require_matching_dtype(*this, other, "subtraction");
+
     return dispatch_sub(other);
 }
 
@@ -307,7 +369,8 @@ GPUTensor GPUTensor::mul(const GPUTensor& other) const {
     if (device_ != other.device_) {
         throw std::invalid_argument("Device mismatch in multiplication");
     }
-    
+    require_matching_dtype(*this, other, "element-wise multiplication");
+
     return dispatch_mul_elementwise(other);
 }
 
@@ -323,7 +386,8 @@ GPUTensor GPUTensor::matmul(const GPUTensor& other) const {
     if (device_ != other.device_) {
         throw std::invalid_argument("Device mismatch in matmul");
     }
-    
+    require_matching_dtype(*this, other, "matmul");
+
     return dispatch_matmul(other);
 }
 
@@ -341,6 +405,7 @@ GPUTensor GPUTensor::transpose() const {
  * @details Calls: is_cpu(), begin(), end(), temp(), size(), upload().
  */
 void GPUTensor::fill(float value) {
+    value = quantize_float(value, dtype_);
     if (is_cpu()) {
         std::fill(cpu_data_.begin(), cpu_data_.end(), value);
     } else {
@@ -444,82 +509,61 @@ GPUTensor GPUTensor::to_dtype(DType target_dtype) const {
 
 #ifdef THEMIS_ENABLE_CUDA
     if (device_.type == DeviceType::CUDA) {
-        // STUB/SIMULATION NOTE:
-        // Purpose: CPU round-trip fallback for dtype conversion on CUDA tensors when
-        //          dedicated CUDA dtype-cast kernels are not yet implemented.
-        // Activation: Active when no CudaDtypeCastFn is injected via
-        //             GPUTensor::setCudaDtypeCastFn().  A real CUDA kernel can be
-        //             injected at startup to replace this path.
-        // Production Delta: download() + upload() incur PCIe round-trip overhead;
-        //                   a native CUDA kernel (e.g. thrust::transform) is 10-50×
-        //                   faster and avoids peak-VRAM doubling.
-        // Removal Plan: Implement a CUDA __global__ cast kernel and register it via
-        //               setCudaDtypeCastFn() at startup (Target: v1.7.0,
-        //               FUTURE_ENHANCEMENTS.md §"CUDA dtype kernels").
-        DtypeCastFn fn;
-        {
-            std::lock_guard<std::mutex> lk(cudaDtypeCastMutex());
-            fn = cudaDtypeCastFnStorage();
-        }
-        if (fn) {
-            try {
-                auto converted_data = fn(download(), dtype_, target_dtype);
-                result.upload(converted_data);
-                return result;
-            } catch (...) {
-                // fall through to CPU round-trip
+        const auto check_cuda = [](cudaError_t status) {
+            if (status != cudaSuccess) {
+                throw std::runtime_error(
+                    std::string("CUDA dtype conversion failed: ") +
+                    cudaGetErrorString(status));
             }
+        };
+
+        if (target_dtype == DType::FLOAT32) {
+            if (dtype_ == DType::FLOAT16) {
+                check_cuda(cuda::launch_fp16_to_fp32_kernel(
+                    static_cast<const __half*>(gpu_data_),
+                    static_cast<float*>(result.gpu_data_), size()));
+            } else {
+                check_cuda(cuda::launch_bf16_to_fp32_kernel(
+                    static_cast<const __nv_bfloat16*>(gpu_data_),
+                    static_cast<float*>(result.gpu_data_), size()));
+            }
+            return result;
         }
-        auto cpu_data = download();
-        GPUTensor temp(shape_, Device::cpu(), dtype_);
-        temp.upload(cpu_data);
-        auto converted = temp.to_dtype(target_dtype);
-        result.upload(converted.download());
+
+        const void* source_fp32_or_native = gpu_data_;
+        std::unique_ptr<GPUTensor> fp32_temp;
+        if (dtype_ != DType::FLOAT32) {
+            fp32_temp = std::make_unique<GPUTensor>(shape_, device_, DType::FLOAT32);
+            if (dtype_ == DType::FLOAT16) {
+                check_cuda(cuda::launch_fp16_to_fp32_kernel(
+                    static_cast<const __half*>(gpu_data_),
+                    static_cast<float*>(fp32_temp->gpu_data_), size()));
+            } else {
+                check_cuda(cuda::launch_bf16_to_fp32_kernel(
+                    static_cast<const __nv_bfloat16*>(gpu_data_),
+                    static_cast<float*>(fp32_temp->gpu_data_), size()));
+            }
+            source_fp32_or_native = fp32_temp->gpu_data_;
+        }
+
+        if (target_dtype == DType::FLOAT16) {
+            check_cuda(cuda::launch_fp32_to_fp16_kernel(
+                static_cast<const float*>(source_fp32_or_native),
+                static_cast<__half*>(result.gpu_data_), size()));
+        } else {
+            check_cuda(cuda::launch_fp32_to_bf16_kernel(
+                static_cast<const float*>(source_fp32_or_native),
+                static_cast<__nv_bfloat16*>(result.gpu_data_), size()));
+        }
         return result;
     }
 #endif
 
-#ifdef THEMIS_ENABLE_HIP
-    if (device_.type == DeviceType::HIP) {
-        // STUB/SIMULATION NOTE:
-        // Purpose: CPU round-trip fallback for dtype conversion on HIP/ROCm tensors.
-        // Activation: Active when no HipDtypeCastFn is injected via
-        //             GPUTensor::setHipDtypeCastFn().  A real HIP kernel can be
-        //             injected at startup to replace this path.
-        // Production Delta: Same PCIe round-trip overhead as the CUDA path above.
-        // Removal Plan: Implement a HIP __global__ cast kernel and register it via
-        //               setHipDtypeCastFn() at startup (Target: v1.7.0).
-        DtypeCastFn fn;
-        {
-            std::lock_guard<std::mutex> lk(hipDtypeCastMutex());
-            fn = hipDtypeCastFnStorage();
-        }
-        if (fn) {
-            try {
-                auto converted_data = fn(download(), dtype_, target_dtype);
-                result.upload(converted_data);
-                return result;
-            } catch (...) {
-                // fall through to CPU round-trip
-            }
-        }
-        auto cpu_data = download();
-        GPUTensor temp(shape_, Device::cpu(), dtype_);
-        temp.upload(cpu_data);
-        auto converted = temp.to_dtype(target_dtype);
-        result.upload(converted.download());
-        return result;
-    }
-#endif
-    
-    // Fallback: Download, convert on CPU, upload
-    auto cpu_data = download();
-    GPUTensor temp(shape_, Device::cpu(), dtype_);
-    temp.upload(cpu_data);
-    auto converted = temp.to_dtype(target_dtype);
-    result.upload(converted.download());
-    
-    return result;
+    // Native conversion is required for enabled GPU backends.  Do not silently
+    // copy through host memory: besides the PCIe cost, that path cannot preserve
+    // the dtype of the device allocation.
+    throw std::runtime_error(
+        "Dtype conversion is unsupported for the selected GPU backend");
 }
 
 // ============================================================================
@@ -563,7 +607,7 @@ void GPUTensor::allocate_gpu_memory() {
         throw std::runtime_error("Failed to get allocator for device");
     }
     
-    size_t bytes = size() * dtype_size(dtype_);
+    const size_t bytes = checked_storage_bytes(size(), dtype_);
     gpu_data_ = allocator_->allocate(bytes);
     
     if (!gpu_data_) {
@@ -599,30 +643,46 @@ GPUTensor GPUTensor::dispatch_add(const GPUTensor& other) const {
     if (is_cpu()) {
         // CPU path
         for (size_t i = 0; i < size(); i++) {
-            result.cpu_data_[i] = cpu_data_[i] + other.cpu_data_[i];
+            result.cpu_data_[i] =
+                quantize_float(cpu_data_[i] + other.cpu_data_[i], dtype_);
         }
     } else {
         // GPU path: dispatch to appropriate backend
 #ifdef THEMIS_ENABLE_CUDA
         if (device_.type == DeviceType::CUDA) {
-            cuda::launch_add_kernel(
-                static_cast<const float*>(gpu_data_),
-                static_cast<const float*>(other.gpu_data_),
-                static_cast<float*>(result.gpu_data_),
-                size()
-            );
+            if (dtype_ == DType::FLOAT32) {
+                check_cuda(cuda::launch_add_kernel(
+                    static_cast<const float*>(gpu_data_),
+                    static_cast<const float*>(other.gpu_data_),
+                    static_cast<float*>(result.gpu_data_), size()), "CUDA add");
+            } else if (dtype_ == DType::FLOAT16) {
+                check_cuda(cuda::launch_fp16_add_kernel(
+                    static_cast<const __half*>(gpu_data_),
+                    static_cast<const __half*>(other.gpu_data_),
+                    static_cast<__half*>(result.gpu_data_), size()),
+                    "CUDA FP16 add");
+            } else {
+                check_cuda(cuda::launch_bf16_add_kernel(
+                    static_cast<const __nv_bfloat16*>(gpu_data_),
+                    static_cast<const __nv_bfloat16*>(other.gpu_data_),
+                    static_cast<__nv_bfloat16*>(result.gpu_data_), size()),
+                    "CUDA BF16 add");
+            }
             return result;
         }
 #endif
 
 #ifdef THEMIS_ENABLE_HIP
         if (device_.type == DeviceType::HIP) {
-            hip::launch_add_kernel(
+            if (dtype_ != DType::FLOAT32) {
+                throw std::runtime_error(
+                    "HIP add does not support reduced-precision tensors");
+            }
+            check_hip(hip::launch_add_kernel(
                 static_cast<const float*>(gpu_data_),
                 static_cast<const float*>(other.gpu_data_),
                 static_cast<float*>(result.gpu_data_),
-                size()
-            );
+                size()), "HIP add");
             return result;
         }
 #endif
@@ -655,7 +715,8 @@ GPUTensor GPUTensor::dispatch_sub(const GPUTensor& other) const {
     if (is_cpu()) {
         // CPU path
         for (size_t i = 0; i < size(); i++) {
-            result.cpu_data_[i] = cpu_data_[i] - other.cpu_data_[i];
+            result.cpu_data_[i] =
+                quantize_float(cpu_data_[i] - other.cpu_data_[i], dtype_);
         }
     } else {
         // GPU path: For CUDA/HIP, use element-wise operations
@@ -703,30 +764,44 @@ GPUTensor GPUTensor::dispatch_mul_scalar(float scalar) const {
     if (is_cpu()) {
         // CPU path
         for (size_t i = 0; i < size(); i++) {
-            result.cpu_data_[i] = cpu_data_[i] * scalar;
+            result.cpu_data_[i] =
+                quantize_float(cpu_data_[i] * scalar, dtype_);
         }
     } else {
         // GPU path: dispatch to appropriate backend
 #ifdef THEMIS_ENABLE_CUDA
         if (device_.type == DeviceType::CUDA) {
-            cuda::launch_scalar_multiply_kernel(
-                static_cast<const float*>(gpu_data_),
-                static_cast<float*>(result.gpu_data_),
-                scalar,
-                size()
-            );
+            if (dtype_ == DType::FLOAT32) {
+                check_cuda(cuda::launch_scalar_multiply_kernel(
+                    static_cast<const float*>(gpu_data_),
+                    static_cast<float*>(result.gpu_data_), scalar, size()),
+                    "CUDA scalar multiply");
+            } else if (dtype_ == DType::FLOAT16) {
+                check_cuda(cuda::launch_fp16_scalar_multiply_kernel(
+                    static_cast<const __half*>(gpu_data_),
+                    static_cast<__half*>(result.gpu_data_), scalar, size()),
+                    "CUDA FP16 scalar multiply");
+            } else {
+                check_cuda(cuda::launch_bf16_scalar_multiply_kernel(
+                    static_cast<const __nv_bfloat16*>(gpu_data_),
+                    static_cast<__nv_bfloat16*>(result.gpu_data_),
+                    scalar, size()), "CUDA BF16 scalar multiply");
+            }
             return result;
         }
 #endif
 
 #ifdef THEMIS_ENABLE_HIP
         if (device_.type == DeviceType::HIP) {
-            hip::launch_scalar_multiply_kernel(
+            if (dtype_ != DType::FLOAT32) {
+                throw std::runtime_error(
+                    "HIP scalar multiply does not support reduced-precision tensors");
+            }
+            check_hip(hip::launch_scalar_multiply_kernel(
                 static_cast<const float*>(gpu_data_),
                 static_cast<float*>(result.gpu_data_),
                 scalar,
-                size()
-            );
+                size()), "HIP scalar multiply");
             return result;
         }
 #endif
@@ -758,30 +833,47 @@ GPUTensor GPUTensor::dispatch_mul_elementwise(const GPUTensor& other) const {
     if (is_cpu()) {
         // CPU path
         for (size_t i = 0; i < size(); i++) {
-            result.cpu_data_[i] = cpu_data_[i] * other.cpu_data_[i];
+            result.cpu_data_[i] =
+                quantize_float(cpu_data_[i] * other.cpu_data_[i], dtype_);
         }
     } else {
         // GPU path: dispatch to appropriate backend
 #ifdef THEMIS_ENABLE_CUDA
         if (device_.type == DeviceType::CUDA) {
-            cuda::launch_multiply_kernel(
-                static_cast<const float*>(gpu_data_),
-                static_cast<const float*>(other.gpu_data_),
-                static_cast<float*>(result.gpu_data_),
-                size()
-            );
+            if (dtype_ == DType::FLOAT32) {
+                check_cuda(cuda::launch_multiply_kernel(
+                    static_cast<const float*>(gpu_data_),
+                    static_cast<const float*>(other.gpu_data_),
+                    static_cast<float*>(result.gpu_data_), size()),
+                    "CUDA element-wise multiply");
+            } else if (dtype_ == DType::FLOAT16) {
+                check_cuda(cuda::launch_fp16_multiply_kernel(
+                    static_cast<const __half*>(gpu_data_),
+                    static_cast<const __half*>(other.gpu_data_),
+                    static_cast<__half*>(result.gpu_data_), size()),
+                    "CUDA FP16 element-wise multiply");
+            } else {
+                check_cuda(cuda::launch_bf16_multiply_kernel(
+                    static_cast<const __nv_bfloat16*>(gpu_data_),
+                    static_cast<const __nv_bfloat16*>(other.gpu_data_),
+                    static_cast<__nv_bfloat16*>(result.gpu_data_), size()),
+                    "CUDA BF16 element-wise multiply");
+            }
             return result;
         }
 #endif
 
 #ifdef THEMIS_ENABLE_HIP
         if (device_.type == DeviceType::HIP) {
-            hip::launch_multiply_kernel(
+            if (dtype_ != DType::FLOAT32) {
+                throw std::runtime_error(
+                    "HIP element-wise multiply does not support reduced-precision tensors");
+            }
+            check_hip(hip::launch_multiply_kernel(
                 static_cast<const float*>(gpu_data_),
                 static_cast<const float*>(other.gpu_data_),
                 static_cast<float*>(result.gpu_data_),
-                size()
-            );
+                size()), "HIP element-wise multiply");
             return result;
         }
 #endif
@@ -806,7 +898,7 @@ GPUTensor GPUTensor::dispatch_matmul(const GPUTensor& other) const {
     size_t K = shape_[1];
     size_t N = other.shape_[1];
     
-    GPUTensor result({M, N}, device_);
+    GPUTensor result({M, N}, device_, dtype_);
     
     if (is_cpu()) {
         // CPU matrix multiplication
@@ -820,19 +912,35 @@ GPUTensor GPUTensor::dispatch_matmul(const GPUTensor& other) const {
                 for (size_t k = 0; k < K; k++) {
                     sum += a_data[i * K + k] * b_data[k * N + j];
                 }
-                c_data[i * N + j] = sum;
+                c_data[i * N + j] = quantize_float(sum, dtype_);
             }
         }
     } else {
         // GPU path: dispatch to appropriate backend
 #ifdef THEMIS_ENABLE_CUDA
         if (device_.type == DeviceType::CUDA) {
+            if (dtype_ == DType::FLOAT16) {
+                check_cuda(cuda::launch_fp16_matmul_kernel(
+                    static_cast<const __half*>(gpu_data_),
+                    static_cast<const __half*>(other.gpu_data_),
+                    static_cast<__half*>(result.gpu_data_),
+                    M, K, N, 1.0f), "CUDA FP16 matmul");
+                return result;
+            }
+            if (dtype_ == DType::BFLOAT16) {
+                check_cuda(cuda::launch_bf16_matmul_kernel(
+                    static_cast<const __nv_bfloat16*>(gpu_data_),
+                    static_cast<const __nv_bfloat16*>(other.gpu_data_),
+                    static_cast<__nv_bfloat16*>(result.gpu_data_),
+                    M, K, N, 1.0f), "CUDA BF16 matmul");
+                return result;
+            }
+
             // Use cuBLAS for optimal performance
-            auto& manager = get_memory_manager();
             static cuda::CublasHandle cublas_handle;
             
             if (cublas_handle.is_valid()) {
-                cuda::cublas_matmul(
+                check_cuda(cuda::cublas_matmul(
                     cublas_handle.get(),
                     static_cast<const float*>(gpu_data_),
                     static_cast<const float*>(other.gpu_data_),
@@ -840,16 +948,16 @@ GPUTensor GPUTensor::dispatch_matmul(const GPUTensor& other) const {
                     M, K, N,
                     1.0f,  // alpha
                     0.0f   // beta
-                );
+                ), "CUDA cuBLAS matmul");
             } else {
                 // Fallback to custom kernel if cuBLAS not available
-                cuda::launch_matmul_kernel(
+                check_cuda(cuda::launch_matmul_kernel(
                     static_cast<const float*>(gpu_data_),
                     static_cast<const float*>(other.gpu_data_),
                     static_cast<float*>(result.gpu_data_),
                     M, K, N,
                     1.0f
-                );
+                ), "CUDA matmul");
             }
             return result;
         }
@@ -857,11 +965,15 @@ GPUTensor GPUTensor::dispatch_matmul(const GPUTensor& other) const {
 
 #ifdef THEMIS_ENABLE_HIP
         if (device_.type == DeviceType::HIP) {
+            if (dtype_ != DType::FLOAT32) {
+                throw std::runtime_error(
+                    "HIP matmul does not support reduced-precision tensors");
+            }
             // Use rocBLAS for optimal performance
             static hip::RocblasHandle rocblas_handle;
             
             if (rocblas_handle.is_valid()) {
-                hip::rocblas_matmul(
+                check_hip(hip::rocblas_matmul(
                     rocblas_handle.get(),
                     static_cast<const float*>(gpu_data_),
                     static_cast<const float*>(other.gpu_data_),
@@ -869,16 +981,16 @@ GPUTensor GPUTensor::dispatch_matmul(const GPUTensor& other) const {
                     M, K, N,
                     1.0f,
                     0.0f
-                );
+                ), "HIP rocBLAS matmul");
             } else {
                 // Fallback to custom kernel
-                hip::launch_matmul_kernel(
+                check_hip(hip::launch_matmul_kernel(
                     static_cast<const float*>(gpu_data_),
                     static_cast<const float*>(other.gpu_data_),
                     static_cast<float*>(result.gpu_data_),
                     M, K, N,
                     1.0f
-                );
+                ), "HIP matmul");
             }
             return result;
         }
@@ -909,7 +1021,7 @@ GPUTensor GPUTensor::dispatch_transpose() const {
     size_t rows = shape_[0];
     size_t cols = shape_[1];
     
-    GPUTensor result({cols, rows}, device_);
+    GPUTensor result({cols, rows}, device_, dtype_);
     
     if (is_cpu()) {
         // CPU transpose
@@ -922,24 +1034,38 @@ GPUTensor GPUTensor::dispatch_transpose() const {
         // GPU path: dispatch to appropriate backend
 #ifdef THEMIS_ENABLE_CUDA
         if (device_.type == DeviceType::CUDA) {
-            cuda::launch_transpose_kernel(
-                static_cast<const float*>(gpu_data_),
-                static_cast<float*>(result.gpu_data_),
-                rows,
-                cols
-            );
+            if (dtype_ == DType::FLOAT32) {
+                check_cuda(cuda::launch_transpose_kernel(
+                    static_cast<const float*>(gpu_data_),
+                    static_cast<float*>(result.gpu_data_), rows, cols),
+                    "CUDA transpose");
+            } else if (dtype_ == DType::FLOAT16) {
+                check_cuda(cuda::launch_fp16_transpose_kernel(
+                    static_cast<const __half*>(gpu_data_),
+                    static_cast<__half*>(result.gpu_data_), rows, cols),
+                    "CUDA FP16 transpose");
+            } else {
+                check_cuda(cuda::launch_bf16_transpose_kernel(
+                    static_cast<const __nv_bfloat16*>(gpu_data_),
+                    static_cast<__nv_bfloat16*>(result.gpu_data_), rows, cols),
+                    "CUDA BF16 transpose");
+            }
             return result;
         }
 #endif
 
 #ifdef THEMIS_ENABLE_HIP
         if (device_.type == DeviceType::HIP) {
-            hip::launch_transpose_kernel(
+            if (dtype_ != DType::FLOAT32) {
+                throw std::runtime_error(
+                    "HIP transpose does not support reduced-precision tensors");
+            }
+            check_hip(hip::launch_transpose_kernel(
                 static_cast<const float*>(gpu_data_),
                 static_cast<float*>(result.gpu_data_),
                 rows,
                 cols
-            );
+            ), "HIP transpose");
             return result;
         }
 #endif
@@ -978,28 +1104,33 @@ void GPUTensor::multiply_inplace(float scalar) {
     if (is_cpu()) {
         // CPU implementation
         for (size_t i = 0; i < cpu_data_.size(); ++i) {
-            cpu_data_[i] *= scalar;
+            cpu_data_[i] = quantize_float(cpu_data_[i] * scalar, dtype_);
         }
     } else {
+        if (dtype_ != DType::FLOAT32) {
+            *this = dispatch_mul_scalar(scalar);
+            return;
+        }
+
         // GPU path: dispatch to appropriate backend
 #ifdef THEMIS_ENABLE_CUDA
         if (device_.type == DeviceType::CUDA) {
-            cuda::launch_scalar_multiply_inplace_kernel(
+            check_cuda(cuda::launch_scalar_multiply_inplace_kernel(
                 static_cast<float*>(gpu_data_),
                 scalar,
                 size()
-            );
+            ), "CUDA in-place scalar multiply");
             return;
         }
 #endif
 
 #ifdef THEMIS_ENABLE_HIP
         if (device_.type == DeviceType::HIP) {
-            hip::launch_scalar_multiply_inplace_kernel(
+            check_hip(hip::launch_scalar_multiply_inplace_kernel(
                 static_cast<float*>(gpu_data_),
                 scalar,
                 size()
-            );
+            ), "HIP in-place scalar multiply");
             return;
         }
 #endif
@@ -1026,24 +1157,40 @@ bool GPUTensor::has_inf_or_nan() const {
         // GPU path: dispatch to appropriate backend
 #ifdef THEMIS_ENABLE_CUDA
         if (device_.type == DeviceType::CUDA) {
+            if (dtype_ != DType::FLOAT32) {
+                const auto data = download();
+                return std::any_of(
+                    data.begin(), data.end(),
+                    [](float value) {
+                        return std::isnan(value) || std::isinf(value);
+                    });
+            }
             bool has_overflow = false;
-            cuda::launch_check_inf_nan_kernel(
+            check_cuda(cuda::launch_check_inf_nan_kernel(
                 static_cast<const float*>(gpu_data_),
                 size(),
                 &has_overflow
-            );
+            ), "CUDA inf/NaN check");
             return has_overflow;
         }
 #endif
 
 #ifdef THEMIS_ENABLE_HIP
         if (device_.type == DeviceType::HIP) {
+            if (dtype_ != DType::FLOAT32) {
+                const auto data = download();
+                return std::any_of(
+                    data.begin(), data.end(),
+                    [](float value) {
+                        return std::isnan(value) || std::isinf(value);
+                    });
+            }
             bool has_overflow = false;
-            hip::launch_check_inf_nan_kernel(
+            check_hip(hip::launch_check_inf_nan_kernel(
                 static_cast<const float*>(gpu_data_),
                 size(),
                 &has_overflow
-            );
+            ), "HIP inf/NaN check");
             return has_overflow;
         }
 #endif

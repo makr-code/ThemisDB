@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-18"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,8 +14,23 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-15
+Datum: 2026-12-18
 Status: Active
+
+## Source development backlog refresh
+
+- `.github/workflows/maintenance-developer-diaries.yml` scans module-owned
+  task documents with `scripts/developer_diary_sync.py` and proposes one
+  review-only Draft PR for the managed regions of `src/ROADMAP.md`,
+  `src/FUTURE_ENHANCEMENTS.md`, and `src/DEVELOPER_DIARIES.md`.
+- Module-local documents remain authoritative. The generated files distinguish
+  checkbox posture from implementation, execution, acceptance, release and
+  security evidence.
+- The refresh is deterministic and idempotent; malformed managed markers,
+  incomplete scans and invalid link or metadata states fail visibly.
+- Canonical operating details are in
+  `docs/operations/DEVELOPER_DIARY_SYNC.md` and
+  `ai_context/developer_llm_wiki/DEVELOPER_DOC_REFRESH_CONTRACT.md`.
 
 ## Linux CTest compiler-cache health
 
@@ -762,7 +777,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-doxygen-governance.yml
 - Kategorie: build_test_ci
-- Hash: `3e86708c58c4eccb`
+- Hash: `b364d58bd1e526dd`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-edition-license.yml
@@ -892,7 +907,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/maintenance-developer-diaries.yml
 - Kategorie: build_test_ci
-- Hash: `d2898956cfb47439`
+- Hash: `be2dfaa98df06931`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-docs-db-build.yml

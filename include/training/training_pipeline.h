@@ -352,11 +352,16 @@ public:
      * @param db_connection Informational connection label retained for checkpoint paths.
      * @param query_engine AQL engine used for source/target collection reads; must outlive the pipeline.
      * @param sample_storage Index manager used to persist auto-labeled samples; must outlive the pipeline.
+     * @param access_policy Caller and collection-read policy used by DB-backed
+     *                      preparation, selection, and training.
+     * @return A DB-backed pipeline; missing, denied, or failing policy decisions
+     *         are reported as stage errors before the corresponding read.
      */
     TrainingPipeline(const PipelineConfig& config,
                      const std::string& db_connection,
                      query::QueryEngine* query_engine,
-                     SecondaryIndexManager* sample_storage);
+                     SecondaryIndexManager* sample_storage,
+                     const TrainingDataAccessPolicy& access_policy);
 
     ~TrainingPipeline();
 

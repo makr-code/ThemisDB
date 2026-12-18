@@ -1889,6 +1889,22 @@ TEST_F(ApiIntegrationTest, EntityGet_NonExistentEntity_Returns404) {
     EXPECT_EQ(res.result(), http::status::not_found);
 }
 
+TEST_F(ApiIntegrationTest,
+       EntityGet_ClosedStorageReturns503WithoutBackendDetails) {
+    ASSERT_TRUE(storage_->close());
+
+    const auto response = get("/entities/users:unavailable");
+
+    EXPECT_EQ(response.result(), http::status::service_unavailable);
+    const auto body = json::parse(response.body());
+    EXPECT_TRUE(body.at("error").get<bool>());
+    EXPECT_EQ(body.at("status_code"), 503);
+    EXPECT_EQ(body.at("message"), "Entity storage read failed");
+    EXPECT_FALSE(body.contains("success"));
+    EXPECT_EQ(response.body().find("RocksDB"), std::string::npos);
+    EXPECT_EQ(response.body().find("closed or closing"), std::string::npos);
+}
+
 TEST_F(ApiIntegrationTest, EntityDelete_ExistingEntity_Returns200) {
     // Create entity first
     json blob = {{"name", "DeleteMe"}};

@@ -1,56 +1,21 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-15T07:44:22+00:00",
+  "generated_at": "2026-12-18T05:44:46+00:00",
   "mode": "full_sync",
-  "source_count": 9690,
-  "source_hash": "57c6c277657d4777a0c659b3eb4977ba61766b5c53686232c31622f31d951713",
+  "source_count": 9728,
+  "source_hash": "215c2ba476eb4f363d3d4ca1ae6a3db29d66d6e020f095a2ad8066edb3d48c61",
   "delta": {
-    "added_count": 1,
-    "removed_count": 3,
-    "changed_count": 31,
-    "added_preview": [
-      "include/llm/lora_framework/domain_follower.h"
-    ],
-    "removed_preview": [
-      "docs/de/llm_streaming/PRIMARY_SOURCES.md",
-      "docs/de/llm_streaming/README.md",
-      "docs/en/llm_streaming/PRIMARY_SOURCES.md"
-    ],
+    "added_count": 0,
+    "removed_count": 0,
+    "changed_count": 2,
+    "added_preview": [],
+    "removed_preview": [],
     "changed_preview": [
-      ".github/workflows/reusable-benchmark-runner.yml",
-      ".github/workflows/reusable-mainline-validation-gates.yml",
-      ".github/workflows/security-fortify.yml",
-      "ai_context/developer_llm_wiki/LLM_STREAMING.md",
-      "ai_context/developer_llm_wiki/SOLL_IST_GAP_SUMMARY.md",
-      "docs/code_maturity_report.md",
-      "docs/governance/SRC_MODULE_DOCUMENTATION_COMPLIANCE_2026-09-20.md",
-      "include/governance/audit_batch_writer.h",
-      "include/llm/llama_wrapper.h",
-      "include/llm/lora_framework/adapter_blob_store.h",
-      "include/llm/lora_framework/lora_orchestrator.h",
-      "include/llm/multi_lora_manager.h",
-      "include/sharding/raft_shard_manager.h",
-      "include/sharding/shard_rpc_client.h",
-      "include/sharding/shard_rpc_server.h",
-      "src/llm/API.md",
-      "src/llm/ARCHITECTURE.md",
-      "src/llm/ROADMAP.md",
-      "src/llm_streaming/ARCHITECTURE.md",
-      "src/llm_streaming/AUDIT.md",
-      "src/llm_streaming/CHANGELOG.md",
-      "src/llm_streaming/EMBEDDING.md",
-      "src/llm_streaming/FUTURE_ENHANCEMENTS.md",
-      "src/llm_streaming/IMPLEMENTATION.md",
-      "src/llm_streaming/MODELING.md",
-      "src/llm_streaming/MODULE_GAPS.md",
-      "src/llm_streaming/PERFORMANCE_EXPECTATIONS.md",
-      "src/llm_streaming/PRODUCTION_REQUIREMENTS.md",
-      "src/llm_streaming/README.md",
-      "src/llm_streaming/ROADMAP.md",
-      "src/llm_streaming/SECURITY.md"
+      "src/index/ROADMAP.md",
+      "src/storage/ROADMAP.md"
     ]
   },
   "manifest_path": "ai_context/developer_llm_wiki/SOURCE_MANIFEST.json",
-  "manifest_sha256": "0f0a93e7edf5cd7e0a93b8ec51cd9b602ae8c29f9a477727ec9b3402c0656b9c"
+  "manifest_sha256": "34425f58a4ac8fb7eec9aaa367d8e46b1f4f8240a6013fc61b6e4bcb9eef262b"
 }

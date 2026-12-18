@@ -31,6 +31,8 @@ namespace {
 
 static constexpr std::size_t kMaxIngestFiles = 10'000;
 static constexpr std::uintmax_t kMaxIngestFileBytes = 16ULL * 1024ULL * 1024ULL;
+static constexpr std::uintmax_t kDefaultMaxCorpusBytes = 64ULL * 1024ULL * 1024ULL;
+static constexpr std::uintmax_t kHardMaxCorpusBytes = 256ULL * 1024ULL * 1024ULL;
 static constexpr uint64_t kFnvPrime = 0x00000100000001B3ULL;
 static constexpr uint64_t kFnvOffsetBasis = 0xcbf29ce484222325ULL;
 
@@ -206,6 +208,7 @@ void LLMWikiPluginImpl::shutdown() noexcept {
         json_reader_.reset();
         workspace_.reset();
         chunks_.clear();
+        chunk_text_bytes_ = 0;
         initialized_ = false;
         spdlog::info("[llm_wiki] Plugin shut down");
     } catch (const std::exception& e) {
@@ -228,6 +231,7 @@ Status LLMWikiPluginImpl::initialize(const std::string& config_json) {
     embedding_dim_ = 128;
     splitter_max_tokens_ = 220;
     splitter_overlap_tokens_ = 40;
+    max_corpus_bytes_ = kDefaultMaxCorpusBytes;
     workspace_root_.clear();
     fail_open_ = false;
     has_wikipedia_license_ = false;
@@ -264,6 +268,15 @@ Status LLMWikiPluginImpl::initialize(const std::string& config_json) {
         if (j.contains("splitter_overlap_tokens")) {
           splitter_overlap_tokens_ = j["splitter_overlap_tokens"].get<int>();
         }
+        if (j.contains("max_corpus_bytes")) {
+            const auto configured_limit = j["max_corpus_bytes"].get<std::int64_t>();
+            if (configured_limit <= 0
+                || static_cast<std::uintmax_t>(configured_limit) > kHardMaxCorpusBytes) {
+                return Status::InvalidArgument(
+                    "max_corpus_bytes must be positive and no greater than 268435456");
+            }
+            max_corpus_bytes_ = static_cast<std::uintmax_t>(configured_limit);
+        }
         if (j.contains("workspace_root")) {
           workspace_root_ = j["workspace_root"].get<std::string>();
         }
@@ -293,6 +306,10 @@ Status LLMWikiPluginImpl::initialize(const std::string& config_json) {
             || splitter_overlap_tokens_ >= splitter_max_tokens_) {
             return Status::InvalidArgument(
                 "splitter_overlap_tokens must be non-negative and less than splitter_max_tokens");
+        }
+        if (chunk_text_bytes_ > max_corpus_bytes_) {
+            return Status::InvalidArgument(
+                "max_corpus_bytes cannot be below the accepted in-memory corpus size");
         }
 
         const auto policy_status = loadProcessPolicy_locked("initialize");
@@ -469,6 +486,21 @@ WikiIngestResult LLMWikiPluginImpl::ingest(
             continue;
         }
 
+        std::uintmax_t file_chunk_bytes = 0;
+        for (const auto& chunk : file_chunks) {
+            if (chunk.text.size() > max_corpus_bytes_ - file_chunk_bytes) {
+                file_chunk_bytes = max_corpus_bytes_ + 1;
+                break;
+            }
+            file_chunk_bytes += static_cast<std::uintmax_t>(chunk.text.size());
+        }
+        if (file_chunk_bytes > max_corpus_bytes_
+            || file_chunk_bytes > max_corpus_bytes_ - chunk_text_bytes_) {
+            result.errors += 1;
+            result.failed_files.push_back(path);
+            continue;
+        }
+
         if (workspace_) {
             const auto workspace_result = workspace_->ingest(path, opts, file_chunks);
             if (workspace_result.errors > 0) {
@@ -480,6 +512,7 @@ WikiIngestResult LLMWikiPluginImpl::ingest(
         }
 
         chunks_.insert(chunks_.end(), file_chunks.begin(), file_chunks.end());
+        chunk_text_bytes_ += file_chunk_bytes;
         known_documents.insert(path);
         result.files_processed += 1;
         result.chunks_written += static_cast<int>(file_chunks.size());

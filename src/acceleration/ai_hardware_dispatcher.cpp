@@ -1206,7 +1206,7 @@ AiInferenceResult AiHardwareDispatcher::dispatchGpuFallback(AiInferenceRequest &
  * @brief Dispatch Cpu Fallback.
  * @param[in,out] req Input/output parameter.
  * @return Return value.
- * @details Calls: isVectorSimilarityTask(), runCpuVectorSimilarity(), makeError(), std::chrono::steady_clock::now(), AiInferenceResult(), assign(), count().
+ * @details Calls: isVectorSimilarityTask(), runCpuVectorSimilarity(), makeError().
  */
 AiInferenceResult AiHardwareDispatcher::dispatchCpuFallback(AiInferenceRequest &req) {
     if (isVectorSimilarityTask(req.task_tag)) {
@@ -1216,21 +1216,11 @@ AiInferenceResult AiHardwareDispatcher::dispatchCpuFallback(AiInferenceRequest &
     if (req.input_data == nullptr || req.input_elements == 0) {
         return makeError(BackendType::CPU, "Invalid input: null or empty");
     }
-    auto t0 = std::chrono::steady_clock::now();
 
-    // CPU fallback: identity copy (caller is expected to provide a pre-computed
-    // embedding or run the model via a separate thread-pool).  Real inference
-    // would call an llama.cpp / ggml or OpenBLAS routine here.
-    AiInferenceResult result = AiInferenceResult();
-    result.success      = true;
-    result.backend_used = BackendType::CPU;
-    result.ep_used      = "CPUExecutionProvider";
-    result.output.assign(req.input_data, req.input_data + req.input_elements);
-    result.output_shape = req.input_shape;
-
-    auto t1           = std::chrono::steady_clock::now();
-    result.latency_ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
-    return result;
+    return makeError(
+        BackendType::CPU,
+        "CPU fallback does not provide model inference for task '" + req.task_tag
+            + "'; configure an available model backend (vector similarity is supported)");
 }
 
 } // namespace acceleration

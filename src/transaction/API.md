@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-16"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -50,8 +50,9 @@ Related issues: #7093, #7167
   `rollbackTransaction()` is true only for a confirmed rollback.
   `Transaction::commit()` and `rollbackOutcome()` delegate to the manager while
   it is alive. Manager destruction rejects later handle
-  finalization and attempts to roll back active sessions; cleanup failure is
-  not proof of rollback. If RocksDB cleanup is unconfirmed, the manager retains
+  finalization and marks retained active handles as lost; it does not perform
+  rollback, compensation, or recovery-record publication in the destructor.
+  If RocksDB cleanup is unconfirmed, the manager retains
   the session with its rollback decision fixed; a later rollback request retries
   storage cleanup without repeating SAGA compensation or publishing counters /
   recovery records. An indeterminate RocksDB commit outcome is tracked
@@ -136,10 +137,15 @@ Related issues: #7093, #7167
   committing it after an error. Deterministic injection coverage for an active
   storage-read failure remains open.
 - `Saga` registers compensating callbacks and exposes `compensate()` /
-  `compensateWithRetry()`. `compensate()` runs callbacks once in reverse order,
-  counts failed callbacks, and continues after recognized exception types;
-  non-standard exceptions are counted and rethrown. `compensateWithRetry()`
-  uses a configurable retry count (default: three).
+  `compensateWithRetry()` with `CompensationOutcome::Complete` or
+  `RecoverableFailure`. `compensate()` runs callbacks once in reverse order,
+  counts failures, and continues after every exception type.
+  `compensateWithRetry()` defaults to three retries, clamps the range to zero
+  through eight additional attempts, and caps exponential backoff. Destruction
+  never executes callbacks. A transaction rollback with confirmed RocksDB
+  cleanup but incomplete callbacks returns `RolledBackCompensationPending`;
+  a later explicit rollback retries only the incomplete SAGA work and preserves
+  the single storage decision, counter, and ABORT publication.
 - Named and anonymous `Transaction` savepoints use one ordered LIFO stack.
   `rollbackToSavePoint()` consumes the newest entry; named rollback consumes
   the named entry and every newer entry. Both restore RocksDB state, the

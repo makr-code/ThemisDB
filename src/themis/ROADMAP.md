@@ -46,11 +46,11 @@ readiness and blockers.
   minimum, bounded handshakes, no plaintext downgrade, and atomic fail-safe
   certificate-context reload for new sessions. Remaining work is deployed
   certificate/credential rotation scheduling and operational CRL/credential
-  revocation distribution. An additive `startSecure()` production gate refuses
+  revocation distribution. An additive `startSecure()` bounded AQL gate refuses
   partial listener configuration with an explicit diagnostic before accept.
-  The production admission gate also requires all BPMN start, task-complete,
-  and query context adapters, preventing a secure-labelled listener from
-  exposing known `503` BPMN paths.
+  That gate requires only the AQL context adapter and rejects non-AQL domain
+  operations before policy/backend dispatch; it is not a secure-labelled BPMN,
+  CRUD, or general wire admission surface.
   Explicit endpoint construction now supports configured IPv4/IPv6 listener
   addresses while retaining the port compatibility overload.
   Optional mTLS CRL verification now rejects revoked

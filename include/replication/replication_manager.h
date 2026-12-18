@@ -128,7 +128,7 @@ enum class ReadPreference {
  */
 struct WALEntry {
     uint64_t sequence_number = 0;       // Monotonic sequence
-    uint64_t term;                  // Leader term (Raft-like)
+    uint64_t term = 0;                   // Leader term (Raft-like)
     std::chrono::system_clock::time_point timestamp;
     std::string operation;          // INSERT, UPDATE, DELETE
     std::string collection;
@@ -461,6 +461,17 @@ public:
      *       this WAL manager until it is reopened and recovered.
      */
     [[nodiscard]] uint64_t appendDurably(const WALEntry& entry);
+
+    /**
+     * @brief Append an entry and return the exact durable record assigned by the WAL.
+     * @param entry Caller-owned entry. Its sequence and term are ignored.
+     * @return The stored record, including its assigned sequence, term, timestamp,
+     *         and checksum identity.
+     * @throws std::runtime_error if append or durability confirmation fails.
+     * @thread_safety Multiple callers may append concurrently; one serialized
+     *                durable identity is assigned per successful call.
+     */
+    [[nodiscard]] WALEntry appendDurablyWithIdentity(const WALEntry& entry);
     
     // Read entries starting from sequence number
     std::vector<WALEntry> readFrom(uint64_t start_sequence, uint32_t limit = 1000);
@@ -512,7 +523,9 @@ public:
     std::mutex& getMutex() { return wal_mutex_; }
 
 private:
-    uint64_t appendImpl(const WALEntry& entry, bool require_durability);
+    uint64_t appendImpl(const WALEntry& entry,
+                        bool require_durability,
+                        WALEntry* assigned_entry = nullptr);
 
     ReplicationConfig config_;
     WALRecoveryStatus recovery_status_ = WALRecoveryStatus::NOT_STARTED;
@@ -877,16 +890,25 @@ public:
     void setConflictResolver(std::shared_ptr<IConflictResolver> resolver);
     
     /**
-     * Register a listener for replication lifecycle events.
-     *
-     * The listener will be called on the replication background thread for
-     * each event (apply, failover, conflict, lag, health change, etc.).
-     *
+     * @brief Register a replication listener.
      * @param listener Shared pointer to an IReplicationListener implementation.
-     * @note Listeners must not block for more than 1 ms or spawn I/O.
-     * @note Multiple listeners can be registered; all are called for each event.
+     * @return true if registered; false for null or duplicate listeners.
+     * @note Notification uses a shared-pointer snapshot. A listener added after
+     *       a snapshot is taken does not receive the in-flight event. Listener
+     *       callbacks must be non-blocking and must not re-enter replicate().
+     * @thread_safety Registration is serialized with removal and snapshotting.
      */
-    void addListener(std::shared_ptr<IReplicationListener> listener);
+    bool addListener(std::shared_ptr<IReplicationListener> listener);
+
+    /**
+     * @brief Remove a replication listener.
+     * @param listener Shared pointer to the exact registered listener.
+     * @return true if the exact listener instance was registered and removed.
+     * @note Removal prevents future snapshots from containing the listener, but
+     *       cannot cancel an invocation whose snapshot already owns it.
+     * @thread_safety Removal is serialized with registration and snapshotting.
+     */
+    bool removeListener(const std::shared_ptr<IReplicationListener>& listener);
     
     /**
      * Initiate a manual failover to a specific target replica.
@@ -1168,6 +1190,7 @@ private:
     ReplicationStats stats_;
      
     std::mutex manager_mutex_;
+    std::mutex publish_mutex_;
     std::atomic<bool> initialized_{false};
     std::atomic<bool> running_{false};
     std::atomic<WALRecoveryStatus> wal_recovery_status_{WALRecoveryStatus::NOT_STARTED};

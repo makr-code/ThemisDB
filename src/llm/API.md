@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-21"
-Last Updated: "2026-12-13"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,6 +51,26 @@ it before query execution; a host-specific factory can be registered afterward.
 The lightweight API-only module does not provide the concrete initializer.
 Without a registered provider, `createLoRAOrchestrator()` returns `nullptr` and
 the AQL functions return their explicit unavailable-provider result.
+
+### Tensor dtype conversion
+
+`GPUTensor::to_dtype(DType)` returns a new tensor on the same device.
+CPU tensors use the CPU quantization helpers. CUDA tensors require the native
+FP32/FP16/BFLOAT16 kernels linked into the LLM target; FP16-to-BFLOAT16 and
+the reverse use an on-device FP32 temporary. The method throws
+`std::runtime_error` if the selected GPU backend has no native conversion path.
+It no longer accepts injected conversion callbacks and does not fall back to a
+host download/conversion/upload cycle, so callers must handle unsupported
+backend errors explicitly.
+
+The float-facing `upload(float*, count)`/`download(float*, count)` API converts
+host values to or from the declared storage dtype and transfers exactly
+`count * dtype_size(dtype())` bytes. Binary arithmetic and `matmul()` reject
+different dtype operands with `std::invalid_argument`. Results preserve operand
+dtype. CUDA uses native FP16/BF16 add, multiplication, scalar multiplication,
+transpose and matmul kernels. HIP reduced-precision arithmetic fails closed;
+Vulkan/DirectX retain their supported host-staging arithmetic path with
+dtype-aware transfer, and no FP32 kernel is dispatched to 16-bit device memory.
 
 ### Local adapter artifact preparation
 
@@ -283,6 +303,22 @@ polls them can stop promptly, but a synchronous plugin may continue until its
 current blocking call returns. The engine does not kill worker threads and
 cannot guarantee that backend resources are released at the deadline.
 YAML, tool arguments, and prompt text are not identity sources.
+
+Optional async-response dedup is authorization-sensitive. When enabled, the
+engine applies the current `PromptPolicy` before lookup and uses exact matching
+only. The key binds the trusted tenant, effective prompt/system text, all
+generation and structured-output inputs, policy snapshot, provider/model
+generation and loaded adapter identity. A provider that cannot report a stable
+loaded model generation (or the requested loaded adapter generation) is
+deliberately cache-ineligible and executes normally. Only successful responses
+are stored, and a hit receives the current request and tracing correlation.
+For `image_paths`, each ordered file identity includes the path, byte length and
+SHA-256 of the complete file contents. Replacing bytes at the same path creates
+a cache miss. When dedup is enabled, a missing, unreadable, non-regular or
+concurrently changed image produces a failed response; the engine does not
+silently fall back to path-only identity.
+The standalone semantic `LLMResponseCache::get()` remains semantic and must not
+be used for this authorization boundary; async dedup calls `getExact()`.
 The YAML-capable `AIOrchestrator` maps its trusted retrieval execution context
 to these fields for RAG generation.
 

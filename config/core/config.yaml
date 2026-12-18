@@ -446,6 +446,25 @@ tracing:
   otlp_endpoint: "http://localhost:4318"
 
 # =============================================================================
+# HARDWARE TELEMETRY
+# =============================================================================
+updates:
+  telemetry:
+    # Sends a run-scoped hardware/build snapshot at startup and at least daily.
+    # Set false to opt out. The destination sees the network source address.
+    enabled: true
+    endpoint_url: "https://api.themisdb.org/telemetry.php"
+    send_interval_seconds: 86400
+    include_cpu_model: true
+    include_cpu_cores: true
+    include_ram_mb: true
+    include_os: true
+    include_arch: true
+    include_timezone_bucket: true
+    http_timeout_seconds: 10
+    max_retries: 2
+
+# =============================================================================
 # FEATURE FLAGS
 # =============================================================================
 features:

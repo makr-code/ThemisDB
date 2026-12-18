@@ -89,6 +89,14 @@ protected:
         return config;
     }
 
+    static themis::training::TrainingDataAccessPolicy makeAllowPolicy() {
+        themis::training::TrainingDataAccessPolicy policy;
+        policy.caller_id = "training-pipeline-db-test";
+        policy.can_read_collection =
+            [](const std::string&, const std::string&) { return true; };
+        return policy;
+    }
+
     std::string db_path_;
     std::shared_ptr<themis::RocksDBWrapper> db_;
     std::unique_ptr<themis::SecondaryIndexManager> indexes_;
@@ -98,7 +106,7 @@ protected:
 TEST_F(TrainingPipelineDbTest, LabelsPersistsAndTrainsOnTheSameDatabaseSamples) {
     auto config = makeConfig();
     themis::training::TrainingPipeline pipeline(
-        config, "", query_engine_.get(), indexes_.get());
+        config, "", query_engine_.get(), indexes_.get(), makeAllowPolicy());
 
     const auto stats = pipeline.run();
 
@@ -120,7 +128,7 @@ TEST_F(TrainingPipelineDbTest, DataSelectionRestrictsTrainingToSelectedSampleIds
     config.data_selection_config.target_samples = 2;
     config.data_selection_config.audit = false;
     themis::training::TrainingPipeline pipeline(
-        config, "", query_engine_.get(), indexes_.get());
+        config, "", query_engine_.get(), indexes_.get(), makeAllowPolicy());
 
     const auto stats = pipeline.run();
 
@@ -132,13 +140,42 @@ TEST_F(TrainingPipelineDbTest, DataSelectionRestrictsTrainingToSelectedSampleIds
 
 TEST_F(TrainingPipelineDbTest, MissingSampleWriterFailsBeforeTraining) {
     auto config = makeConfig();
-    themis::training::TrainingPipeline pipeline(config, "", query_engine_.get(), nullptr);
+    themis::training::TrainingPipeline pipeline(
+        config, "", query_engine_.get(), nullptr, makeAllowPolicy());
 
     const auto stats = pipeline.run();
 
     EXPECT_FALSE(stats.error_message.empty());
     EXPECT_FALSE(stats.training_success);
     EXPECT_EQ(stats.samples_persisted, 0u);
+}
+
+TEST_F(TrainingPipelineDbTest, MissingPolicyFailsBeforeSourceCollectionRead) {
+    auto config = makeConfig();
+    themis::training::TrainingPipeline pipeline(
+        config, "", query_engine_.get(), indexes_.get(), {});
+
+    const auto stats = pipeline.run();
+
+    EXPECT_FALSE(stats.error_message.empty());
+    EXPECT_FALSE(stats.training_success);
+    EXPECT_EQ(stats.documents_labeled, 0u);
+    EXPECT_EQ(stats.samples_persisted, 0u);
+    EXPECT_NE(stats.error_message.find("explicit collection-read access policy"),
+              std::string::npos);
+}
+
+TEST_F(TrainingPipelineDbTest, MissingDbEngineDoesNotUseOfflineFallback) {
+    auto config = makeConfig();
+    themis::training::TrainingPipeline pipeline(
+        config, "", nullptr, indexes_.get(), makeAllowPolicy());
+
+    const auto stats = pipeline.run();
+
+    EXPECT_FALSE(stats.training_success);
+    EXPECT_EQ(stats.samples_persisted, 0u);
+    EXPECT_NE(stats.error_message.find("requires a live QueryEngine"),
+              std::string::npos);
 }
 
 }  // namespace

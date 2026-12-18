@@ -70,7 +70,8 @@ struct AdaptiveTTLConfig {
 /// Thread-Safety:
 /// - Uses std::shared_mutex for read-heavy cache access
 /// - Multiple concurrent readers, single writer
-/// - Safe for concurrent getAllTables() calls
+/// - Cache reads, refreshes and schema mutations are synchronized
+/// - TTL reconfiguration and adaptive-TTL operations are thread-safe
 ///
 /// Performance:
 /// - Discovery time: <100ms for typical schemas (tested up to 100 tables)
@@ -254,6 +255,9 @@ public:
     /**
      * @brief Set the fixed schema-cache time-to-live.
      * @param ttl Cache expiration duration.
+     *
+     * This operation is safe while other threads read the cache. A zero TTL
+     * revalidates the cache on every subsequent cache read.
      */
     void setCacheTTL(std::chrono::seconds ttl);
 
@@ -268,7 +272,7 @@ public:
      *
      * When adaptive TTL is enabled, high-frequency mutations cause the cache
      * to expire sooner so that stale statistics are refreshed more quickly.
-     * This method is thread-safe and non-blocking.
+     * This method is thread-safe and serialized with TTL reconfiguration.
      *
      * @param table_name Name of the table that was mutated.
      */
@@ -302,7 +306,11 @@ public:
 
     /**
      * @brief Export the full discovered schema as JSON.
-     * @return JSON representation compatible with REST and MCP consumers.
+     * @return A cache-generation-consistent JSON representation compatible
+     *         with REST and MCP consumers.
+     *
+     * Tables, relationships and database metadata are copied from one locked
+     * cache generation. This is not a database-wide RocksDB snapshot.
      */
     json toJSON();
 
@@ -427,10 +435,16 @@ private:
     std::string determineTableType(std::string_view table_name);
 
     /// Check if cache is valid (not expired)
+    /// Caller must hold cache_mutex_.
     bool isCacheValid() const;
 
     /// Build cache from scratch
+    /// Caller must hold cache_mutex_ for writing.
     void buildCache();
+
+    /// Build database metadata from the currently locked cache.
+    /// Caller must hold cache_mutex_.
+    DatabaseMetadata makeDatabaseMetadataLocked() const;
 
     /// Emit a schema change event to the registered changefeed (if any).
     /// @param table_name Table that changed
@@ -456,7 +470,7 @@ private:
     std::map<std::string, TableSchema> table_cache_;        // Table name -> schema
     std::map<std::string, RelationshipSchema> rel_cache_;   // Edge type -> schema
     std::chrono::system_clock::time_point last_refresh_;    // Last cache refresh time
-    std::chrono::seconds cache_ttl_{60};                    // Cache TTL (default: 60s)
+    std::chrono::seconds cache_ttl_{60};                    // Protected by mutation_mutex_
 
     // Custom schemas (persisted in RocksDB under "config:schema:{table_name}")
     std::map<std::string, TableSchema> custom_schemas_;     // User-defined schemas
@@ -465,8 +479,8 @@ private:
     mutable std::shared_mutex cache_mutex_;                 // Read-write lock for cache
 
     // Adaptive TTL
-    bool adaptive_ttl_enabled_ = false;                     // Whether adaptive TTL is active
-    AdaptiveTTLConfig adaptive_ttl_config_;                 // Adaptive TTL parameters
+    bool adaptive_ttl_enabled_ = false;                     // Protected by mutation_mutex_
+    AdaptiveTTLConfig adaptive_ttl_config_;                 // Protected by mutation_mutex_
     // Per-table mutation timestamps within the sliding window
     mutable std::map<std::string, std::deque<std::chrono::system_clock::time_point>> mutation_log_;
     mutable std::mutex mutation_mutex_;                     // Protects mutation_log_

@@ -667,10 +667,9 @@ TEST_F(HttpVectorApiTest, VectorSearch_RespectsKParameter) {
 
 TEST_F(HttpVectorApiTest, VectorSearch_RejectsUnsupportedFilters) {
     const std::vector<json> filters = {
-        json{{"content", "first document"}},  // Matches existing metadata.
-        json{{"content", "missing document"}}, // Matches no metadata.
         nullptr, true, false, 42, 1.5, "", "content",
-        json::array(), json::array({json{{"content", "first document"}}})
+        json::array(), json::array({json{{"content", "first document"}}}),
+        json{{"content", json{{"nested", true}}}}
     };
     for (const auto& filter : filters) {
         // Cover unpaginated search, the first page, and a continuation page.
@@ -690,12 +689,40 @@ TEST_F(HttpVectorApiTest, VectorSearch_RejectsUnsupportedFilters) {
             const auto body = json::parse(response.body());
             EXPECT_EQ(body.at("error"), true);
             EXPECT_EQ(body.at("status_code"), 400);
-            EXPECT_EQ(body.at("message"),
-                "Field 'filter' must be an empty object; metadata filtering is not supported");
             EXPECT_FALSE(body.contains("results"));
             EXPECT_FALSE(body.contains("items"));
             EXPECT_FALSE(body.contains("next_cursor"));
         }
+    }
+}
+
+TEST_F(HttpVectorApiTest, VectorSearchFiltersPreserveJsonScalarTypes) {
+    ASSERT_TRUE(secondary_index_->createIndex("test_docs", "typed", true).ok);
+
+    const std::vector<std::pair<std::string, themis::Value>> typed_values{
+        {"doc1", themis::Value{std::string("42")}},
+        {"doc2", themis::Value{int64_t{42}}},
+        {"doc3", themis::Value{true}}};
+    for (const auto& [pk, value] : typed_values) {
+        themis::BaseEntity entity(pk);
+        entity.setField("typed", value);
+        ASSERT_TRUE(secondary_index_->put("test_docs", entity).ok);
+    }
+
+    for (const auto& [filter, expected_pk] :
+         std::vector<std::pair<json, std::string>>{
+             {json{{"typed", "42"}}, "doc1"},
+             {json{{"typed", 42}}, "doc2"},
+             {json{{"typed", true}}, "doc3"}}) {
+        const auto response = httpPostResponse(
+            "/vector/search",
+            json{{"vector", {1.0f, 1.0f, 1.0f}},
+                 {"k", 3},
+                 {"filter", filter}});
+        ASSERT_EQ(response.result(), http::status::ok) << response.body();
+        const auto body = json::parse(response.body());
+        ASSERT_EQ(body.at("count"), 1) << response.body();
+        EXPECT_EQ(body.at("results").at(0).at("pk"), expected_pk);
     }
 }
 

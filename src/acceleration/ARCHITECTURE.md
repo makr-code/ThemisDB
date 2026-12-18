@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -90,12 +90,14 @@ paths merge on the host; initialization alone does not prove collective use.
   pointers, and destroys them at `shutdownAll()`; callers must not use them
   after shutdown. Registry locking does not by itself establish pointer
   lifetime across shutdown. In [AI dispatch](ai_hardware_dispatcher.cpp),
-  vector similarity has a CPU computation fallback, whereas other CPU fallback
-  requests return an identity copy marked successful, not model inference.
+  vector similarity has a CPU computation fallback. Other CPU fallback
+  requests return a structured unsupported-inference failure; an unexecuted
+  input is never relabelled as successful model output.
   [Focused tests](../../tests/acceleration/test_ai_hardware_dispatcher.cpp)
-  cover the latter behavior; test source is not execution evidence.
-- **Target:** Clarify shutdown coordination and inference-fallback semantics,
-  with failure and concurrency tests, in the [roadmap](ROADMAP.md). Backend
+  cover direct and chained missing-model behavior; test source is not
+  execution evidence.
+- **Target:** Clarify shutdown coordination, with failure and concurrency
+  tests, in the [roadmap](ROADMAP.md). Backend
   parity and performance remain profile- and evidence-dependent.
 
 ## Source-backed functional dispatch contracts

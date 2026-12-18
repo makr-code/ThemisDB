@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-18"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -23,7 +23,7 @@ Related milestone: `DOC-WEEKLY-2026-44`
 
 **Status:** See the current implementation posture in `../../ROADMAP.md` and the module status in `ROADMAP.md`; this overview contains dated feature and readiness snapshots.
 **Phase:** 6 (Documentation & Acceptance) — ✅ COMPLETE  
-**Last Updated:** 2026-12-02
+**Last Updated:** 2026-12-18
 **Owner:** Query Engine Team
 
 > Current status cross-reference (2026-12-02): read-query behavior and AQL DML readiness are tracked separately in [`ROADMAP.md`](ROADMAP.md). Mutation parsing/executor scaffolding is not production-ready; see [`AQL_MUTATIONS_ROADMAP.md`](AQL_MUTATIONS_ROADMAP.md).
@@ -109,6 +109,26 @@ The Query module provides ThemisDB's AQL (Advanced Query Language) query engine,
 - Index structures and maintenance (handled by index module)
 - Network protocol handling (handled by server module)
 - Authentication decisions are provided by caller context; query execution enforces collection access checks when configured
+
+## QueryEngine provider construction
+
+`QueryEngineBuilder` creates an interface-backed engine with `IStorageEngine`
+and `IIndexManager`. That mode currently executes collection discovery,
+primary-key reads and secondary-index equality queries through the injected
+providers. Late `setStorage()` rebinding affects subsequent reads. Missing data
+is an explicit empty result; unavailable, closed, corrupt or cancellation
+outcomes are errors. Query forms not represented by the provider interface
+fail explicitly and do not fall back to concrete RocksDB members. See
+[`API.md`](API.md) and the migration gate in [`ROADMAP.md`](ROADMAP.md).
+
+For the request-aware `QueryEngine` full-scan fallback, terminal failures are
+not flattened into success: storage errors preserve their checked storage code,
+the scan-entry cap returns `ERR_QUERY_RESOURCE_EXHAUSTED`, cancellation returns
+`ERR_QUERY_CANCELLED`, and an expired deadline returns `ERR_QUERY_TIMEOUT`.
+These errors contain no partial rows. Direct AND/OR, optimized sequential,
+range-aware, AQL runner and HTTP `/query` call paths now preserve these terminal
+codes; the production-wide checkbox remains open for cursor/truncated metadata,
+fixed working-set accounting and the remaining specialized query families.
 
 ## Quickstart (Build/Run)
 

@@ -1354,7 +1354,8 @@ OrchestratorResult AIOrchestrator::runRag(const OrchestratorContext& ctx,
         if (!query_engine) {
             throw std::runtime_error("RAG retrieval engine not configured for typed request");
         }
-        if (!ctx.retrieval_execution.authorize_collection) {
+        if (ctx.retrieval_execution.principal_id.empty() ||
+            !ctx.retrieval_execution.authorize_collection) {
             throw std::runtime_error("RAG retrieval authorization context is unavailable");
         }
         rag::RetrievalRequest retrieval_request;

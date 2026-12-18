@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-18"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -133,7 +133,7 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   registered tests; its existing generic `IIndex` performance gates do not
   define the `ISecondaryIndex` adapter contract or verified acceptance.
 
-- [ ] **P0: Make secondary-index batches observe staged writes and conflicts**
+- [~] **P0: Make secondary-index batches observe staged writes and conflicts**
   (Target: v2.5.0). `SecondaryIndexManager::put/erase` with `WriteBatchWrapper`
   read the previous entity from `db_.get`, not the batch. Their unique-index
   checks scan committed `db_` entries, not staged entries. Two same-key
@@ -202,20 +202,43 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   possible interim contract, not evidence that the current path rejects them.
   Coordinate operation-failure semantics with [server](../server/ROADMAP.md)
   and [transaction](../transaction/ROADMAP.md).
-- [ ] **P0: Fail closed on unique-index scan errors** (Target: v2.5.0).
-  `updateIndexesForPut_` in `src/index/secondary_index.cpp` uses the void
-  `scanPrefix` in both batch and transaction overloads when checking regular,
-  composite, sparse and partial unique values. That wrapper logs scan errors
-  but cannot return them to the uniqueness check, so a failed scan cannot
-  establish absence of a conflicting key. Propagate a checked scan result without treating failure
-  as uniqueness success. Coordinate with the transaction savepoint/failure
-  task in [transaction](../transaction/ROADMAP.md).
+  Progress (2026-12-15): `WriteBatchWrapper` and `TransactionWrapper` retain
+  the last staged value/delete per key, and `SecondaryIndexManager` checks
+  regular, composite, sparse and partial unique prefixes against the combined
+  committed/staged view. The first secondary mutation holds a wrapper-level
+  write lock until commit/rollback, so direct, batch, transaction and mixed
+  manager callers sharing one `RocksDBWrapper` cannot interleave their
+  check-and-stage window. Every failed `put`/`erase` operation poisons that
+  handle, including preimage read errors and undecodable preimages; commit is
+  rejected until rollback/destruction. Focused real-RocksDB tests cover
+  put/put, put/delete, staged deletion value reuse, all four unique families,
+  corrupt-preimage commit poisoning after an earlier staged mutation, and
+  mixed batch/transaction waiting. Raw-storage writers, multiple wrapper
+  instances over the same database and injected iterator/staging/commit fault
+  evidence remain outside this bounded closure.
+- [~] **P0: Fail closed on unique-index scan errors** (Target: v2.5.0).
+  `updateIndexesForPut_` previously used an unchecked prefix-scan outcome in
+  both batch and transaction overloads when checking regular, composite,
+  sparse and partial unique values. An iterator failure could not establish
+  absence of a conflicting key and therefore must not be reported as uniqueness
+  success. The implementation now propagates a checked scan result and
+  coordinates failure poisoning with the transaction savepoint/failure
+  contract in [transaction](../transaction/ROADMAP.md).
   Acceptance: existing conflicting keys reject writes; injected iterator/I/O
   failure returns an error, and subsequent commit cannot expose a partial
   entity/index update. Exercise both overloads, all four index categories,
   real RocksDB, rollback and concurrent uniqueness cases, including fault
   injection.
-- [ ] **P0: Preserve storage failures in index read results** (Target: v2.5.0).
+  Progress (2026-12-17): regular, composite, sparse and partial uniqueness
+  checks now return checked scan errors for caller-owned batches and MVCC
+  transactions. Failed operations poison the handle, so commit cannot publish
+  a previously staged primary/index mutation. The focused real-RocksDB suite
+  verifies injected storage-read failure or a visible unique conflict for all
+  four families, rollback, rejected commit, and preservation of the existing
+  entry. Closing requires deterministic fault injection at the iterator itself
+  for each family, without allowing metadata/preimage reads or a unique
+  conflict to intercept the injected failure first.
+- [~] **P0: Preserve storage failures in index read results** (Target: v2.5.0).
   Public equality, composite, partial, range, anchored-range and geo scans use
   `scanPrefix`/`scanRange`, whose void APIs log iterator failures without
   returning them. The primary `SecondaryIndexManager` BM25, phrase and fuzzy
@@ -234,6 +257,15 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   incomplete keys marked successful or ranking data silently defaulted after a
   backend error. Exercise both full-text implementations and registered
   consumers with real RocksDB.
+  Progress (2026-12-16): regular/sparse equality, composite equality and
+  partial equality lookups now translate checked metadata-read failures into
+  failed `Status` values with empty key results. Their prefix iterators already
+  discard accumulated keys on backend failure. The focused
+  `test_secondary_index_staged_writes_IndexFocusedTests` suite injects a
+  deterministic RocksDB SST read error and asserts that all four exact-key
+  lookup families fail instead of returning absent/no-match results, then
+  recover after the fault is cleared. Range, anchored-range, geo, full-text
+  metadata/scoring reads and the standalone `InvertedIndex` remain open.
 - [ ] **P0: Validate index metadata before mutation** (Target: v2.5.0).
   `secondary_index.cpp` interprets unknown regular/sparse uniqueness markers
   as non-unique, parses TTL with `std::stoll` without checking complete input,
@@ -693,10 +725,27 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full wave model and exit crit
 
 | Task | Description | Status |
 |------|-------------|--------|
-| [x] W9-16 | `GPUVectorIndex` failover contract tightened: CPU fallback now explicit (`allowCPUFallback`) on runtime backend failure paths (Vulkan/CUDA/HIP), fail-closed when disabled | ✅ Done |
+| [x] W9-16 | `GPUVectorIndex` failover contract tightened: CPU fallback now explicit (`allowCPUFallback`) on initialization and single/batch runtime backend failure paths (Vulkan/CUDA/HIP); fail-closed when disabled | ✅ Done |
 | [x] W9-17 | Backend gate diagnostics parity wired: `BACKEND_NOT_ENABLED` / `BACKEND_NO_DEVICE_AVAILABLE` / `FALLBACK_*` emission added for index init and Vulkan module backend dispatch | ✅ Done |
-| [x] W9-18 | Focused tests added for fallback boundary and backend gate semantics (`tests/index/test_gpu_vector_index_llm_paths_focused.cpp`, `tests/gpu/test_gpu_vulkan_backend.cpp`, `tests/gpu/test_gpu_vector_index.cpp`) | ✅ Done |
+| [x] W9-18 | Focused tests added for initialization/runtime fallback boundaries and backend gate semantics (`tests/index/test_gpu_vector_index_llm_paths_focused.cpp`, `tests/test_vulkan_vector_index_bridge.cpp`, `tests/gpu/test_gpu_vulkan_backend.cpp`, `tests/gpu/test_gpu_vector_index.cpp`) | ✅ Done |
 | [~] W9-19 | Hardware-only parity gate remains: CUDA-active no-fallback boundary and representative-device Vulkan/CUDA/HIP parity runs require GPU CI hardware | 🟡 Pending hardware evidence |
+
+### Approved graph legacy migrations (2026-12-15)
+
+- **Approval:** makr-code approved bounded migration work for
+  `INDEX-AUD-GI-01`, `INDEX-AUD-GI-02`, and `INDEX-AUD-GI-03`.
+- [~] Migrate legacy `_sensitive=true` edge inputs on successful direct
+  rewrites to the canonical `encrypt_fields` selector while retaining the
+  approved encryption behavior. The GI-02 caller-owned transaction overload
+  remains fail-closed and has no active migration caller; do not report it as
+  completed. Focused coverage verifies the direct persisted selector and
+  encrypted values.
+- [x] Route temporal aggregation through the canonical pre-v2.0 graph-key
+  parser; remove the duplicate aggregate-only interpretation. Focused coverage
+  verifies a legacy `graph:out:<from>:<edge>` record remains readable.
+- [ ] Inventory existing RocksDB data and prove no unmigrated `_sensitive` or
+  pre-v2.0 adjacency records remain before deleting compatibility at v2.6.0.
+  Approval authorizes the bounded work; it is not completion evidence.
 
 ### Wave D Contribution for `index`
 - [x] Deliver or validate distributed tracing, high-cardinality stress coverage, exporter reliability, and operator remediation hints as applicable to this module (Target: Q1 2027)
@@ -733,6 +782,22 @@ that a named strategy is implemented or validated in this repository.
 | Recent graph-index work identifies deletion/update churn and recall stability as distinct problems from static search. | Measure recall and recovery across sustained insert/update/delete workloads before considering an incremental graph-index design. | The 2025 IP-DiskANN result is a research candidate, not an implementation recommendation or a demonstrated fit for ThemisDB. [Xu et al., IP-DiskANN](https://arxiv.org/abs/2502.13826). |
 
 ### Source-backed current state and gaps
+
+### Human-approved graph migration scope
+
+- **Approval:** `makr-code` explicitly approved the bounded legacy graph
+  migration paths `INDEX-AUD-GI-01`, `INDEX-AUD-GI-02`, and `INDEX-AUD-GI-03`
+  on 2026-12-15.
+- **Allowed scope:** pre-v2.1 `_sensitive` edge migration for add/update and
+  pre-v2.0 graph in/out key parsing and aggregate fallback.
+- **Constraint:** these are migration paths, not canonical write formats.
+  New writes continue to use `encrypt_fields` and v2.0+ graph-key formats.
+- **Removal target:** v2.6.0 after tests and persisted-data inventory confirm
+  no remaining legacy records; no new legacy aliases or unbounded compatibility
+  behavior may be added under this approval.
+- [ ] Complete canonical-path migration tests and a persisted-data inventory for
+  `INDEX-AUD-GI-01`–`INDEX-AUD-GI-03` before removing the approved paths
+  (Target: v2.6.0).
 
 - **Performance and scale:** `include/index/ann_frontdoor.h` declares HNSW,
   ScaNN, DiskANN, distributed, and flat strategies, with dataset-size defaults

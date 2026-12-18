@@ -892,6 +892,7 @@ void WireProtocolSession::start() {
             {
                 std::lock_guard<std::mutex> lock(session_mutex_);
                 credential_transport_trusted_ = true;
+                ++credential_transport_epoch_;
             }
             async_read_header();
         });
@@ -919,8 +920,23 @@ void WireProtocolSession::setAuthorizationFn(WireAuthorizationFn fn) {
 }
 
 void WireProtocolSession::setCredentialTransportTrusted(bool trusted) {
-    std::lock_guard<std::mutex> lock(session_mutex_);
-    credential_transport_trusted_ = trusted;
+    {
+        std::lock_guard<std::mutex> lock(session_mutex_);
+        credential_transport_trusted_ = trusted;
+        ++credential_transport_epoch_;
+        if (!trusted) {
+            authenticated_ = false;
+            username_.clear();
+            namespace_.clear();
+            principal_.reset();
+        }
+    }
+#if THEMIS_WIRE_V1_PB_HEADER_FOUND
+    if (!trusted) {
+        std::lock_guard<std::mutex> lock(cursors_mutex_);
+        cursors_.clear();
+    }
+#endif
 }
 
 void WireProtocolSession::setAqlQueryContextFn(AqlQueryContextFn fn) {
@@ -1387,15 +1403,74 @@ std::optional<WireRequestContext> WireProtocolSession::authorizeRequest(
     std::string_view action, std::string_view resource) {
     std::optional<WirePrincipal> trusted_principal;
     WireAuthorizationFn authorize;
+    bool transport_trusted = false;
+    uint64_t transport_epoch = 0;
+    bool secure_aql_only = false;
+    std::string bound_tenant;
     {
         std::lock_guard<std::mutex> lock(session_mutex_);
+        transport_trusted = credential_transport_trusted_;
+        transport_epoch = credential_transport_epoch_;
+        secure_aql_only = secure_aql_only_;
+        bound_tenant = namespace_;
         if (authenticated_ && principal_) {
             trusted_principal = principal_;
         }
         authorize = authorization_fn_;
     }
+    if (!transport_trusted) {
+        {
+            std::lock_guard<std::mutex> lock(session_mutex_);
+            authenticated_ = false;
+            username_.clear();
+            namespace_.clear();
+            principal_.reset();
+        }
+#if THEMIS_WIRE_V1_PB_HEADER_FOUND
+        {
+            std::lock_guard<std::mutex> lock(cursors_mutex_);
+            cursors_.clear();
+        }
+#endif
+        send_error(503, "Trusted encrypted transport is no longer available");
+        return std::nullopt;
+    }
     if (!trusted_principal) {
         send_error(0x0401, "Authentication required");
+        return std::nullopt;
+    }
+    if (trusted_principal->subject.empty() ||
+        trusted_principal->tenant_id.empty() ||
+        trusted_principal->tenant_id != bound_tenant) {
+        {
+            std::lock_guard<std::mutex> lock(session_mutex_);
+            authenticated_ = false;
+            username_.clear();
+            namespace_.clear();
+            principal_.reset();
+        }
+#if THEMIS_WIRE_V1_PB_HEADER_FOUND
+        {
+            std::lock_guard<std::mutex> lock(cursors_mutex_);
+            cursors_.clear();
+        }
+#endif
+        send_error(0x0403, "Trusted principal and tenant binding is invalid");
+        return std::nullopt;
+    }
+    std::string effective_resource(resource);
+    if (action == "query_aql") {
+        effective_resource = bound_tenant;
+    }
+    if (action.empty() || effective_resource.empty()) {
+        send_error(0x0403, "Authorization action and resource are required");
+        return std::nullopt;
+    }
+    if (secure_aql_only &&
+        action != "query_aql" &&
+        action != "cursor_next" &&
+        action != "cursor_close") {
+        send_error(503, "Operation is outside the secure AQL ingress contract");
         return std::nullopt;
     }
     if (trusted_principal->expires_at != std::chrono::system_clock::time_point{} &&
@@ -1421,12 +1496,32 @@ std::optional<WireRequestContext> WireProtocolSession::authorizeRequest(
         return std::nullopt;
     }
     try {
-        if (authorize(*trusted_principal, action, resource)) {
+        if (authorize(*trusted_principal, action, effective_resource)) {
+            bool request_binding_current = false;
+            {
+                std::lock_guard<std::mutex> lock(session_mutex_);
+                request_binding_current =
+                    credential_transport_trusted_ &&
+                    credential_transport_epoch_ == transport_epoch &&
+                    authenticated_ && principal_ &&
+                    principal_->subject == trusted_principal->subject &&
+                    principal_->tenant_id == trusted_principal->tenant_id &&
+                    principal_->credential_id ==
+                        trusted_principal->credential_id &&
+                    namespace_ == bound_tenant;
+            }
+            if (!request_binding_current) {
+                send_error(
+                    503,
+                    "Trusted principal or transport changed during authorization");
+                return std::nullopt;
+            }
             return WireRequestContext{
                 *trusted_principal,
                 std::string(action),
-                std::string(resource),
-                session_id_};
+                effective_resource,
+                session_id_,
+                transport_epoch};
         }
     } catch (const std::exception&) {
         send_error(503, "Authorization provider is degraded");
@@ -1434,6 +1529,18 @@ std::optional<WireRequestContext> WireProtocolSession::authorizeRequest(
     }
     send_error(0x0403, "Authorization denied");
     return std::nullopt;
+}
+
+bool WireProtocolSession::isRequestContextCurrent(
+    const WireRequestContext& context) const {
+    std::lock_guard<std::mutex> lock(session_mutex_);
+    return credential_transport_trusted_ &&
+        credential_transport_epoch_ == context.transport_epoch &&
+        authenticated_ && principal_ &&
+        principal_->subject == context.principal.subject &&
+        principal_->tenant_id == context.principal.tenant_id &&
+        principal_->credential_id == context.principal.credential_id &&
+        namespace_ == context.principal.tenant_id;
 }
 
 /**
@@ -1617,9 +1724,11 @@ void WireProtocolSession::handle_auth_response(const v1::AuthResponse& req) {
         return;
     }
     bool transport_trusted = false;
+    uint64_t transport_epoch = 0;
     {
         std::lock_guard<std::mutex> lock(session_mutex_);
         transport_trusted = credential_transport_trusted_;
+        transport_epoch = credential_transport_epoch_;
     }
     if (!transport_trusted) {
         send_error(503, "Authentication requires trusted encrypted transport");
@@ -1659,12 +1768,23 @@ void WireProtocolSession::handle_auth_response(const v1::AuthResponse& req) {
         return;
     }
 
+    bool authentication_context_current = false;
     {
         std::lock_guard<std::mutex> lock(session_mutex_);
-        principal_ = std::move(verified);
-        authenticated_ = true;
-        username_ = principal_->subject;
-        namespace_ = principal_->tenant_id;
+        authentication_context_current =
+            credential_transport_trusted_ &&
+            credential_transport_epoch_ == transport_epoch;
+        if (authentication_context_current) {
+            principal_ = std::move(verified);
+            authenticated_ = true;
+            username_ = principal_->subject;
+            namespace_ = principal_->tenant_id;
+        }
+    }
+    if (!authentication_context_current) {
+        send_error(503,
+            "Authentication transport changed during verification");
+        return;
     }
     send_ok("AUTH_OK");
 }
@@ -1758,7 +1878,7 @@ void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
     // QUERY_AQL: execute an AQL query string.
     // MANDATORY: AqlQueryFn must be injected via setQueryAqlFn() before calling.
     // Fail-closed design: throws std::runtime_error if AQL engine is not wired.
-    const auto request_context = authorizeRequest("query_aql", namespace_);
+    const auto request_context = authorizeRequest("query_aql", {});
     if (!request_context) return;
     if (req.aql().empty()) {
         send_error(400, "Missing 'aql' field in QUERY_AQL request");
@@ -1774,6 +1894,11 @@ void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
     }
     try {
         auto results = context_fn(req.aql(), *request_context);
+        if (!isRequestContextCurrent(*request_context)) {
+            send_error(503,
+                "Trusted principal or transport changed during AQL execution");
+            return;
+        }
 
         const auto batch_sz = req.batch_size() > 0 ? req.batch_size() : 100;
         v1::QueryResult qr;
@@ -1786,10 +1911,16 @@ void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
 
             auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::system_clock::now().time_since_epoch()).count();
-            char buf[64];
-            std::snprintf(buf, sizeof(buf), "c-%s-%lld",
+            uint64_t cursor_sequence = 0;
+            {
+                std::lock_guard<std::mutex> lk(cursors_mutex_);
+                cursor_sequence = ++cursor_sequence_;
+            }
+            char buf[128];
+            std::snprintf(buf, sizeof(buf), "c-%s-%lld-%llu",
                 session_id_.c_str(),
-                static_cast<long long>(now_ms));
+                static_cast<long long>(now_ms),
+                static_cast<unsigned long long>(cursor_sequence));
             std::string cid(buf);
             qr.set_cursor_id(cid);
             qr.set_total_count(static_cast<uint64_t>(results.size()));
@@ -1798,9 +1929,32 @@ void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
             entry.results   = std::move(results);
             entry.offset    = batch_sz;
             entry.expires_ms = now_ms + 300'000; // 5 min TTL
+            entry.owner_subject = request_context->principal.subject;
+            entry.owner_tenant = request_context->principal.tenant_id;
+            entry.owner_credential_id = request_context->principal.credential_id;
+            bool cursor_stored = false;
             {
-                std::lock_guard<std::mutex> lk(cursors_mutex_);
-                cursors_[cid] = std::move(entry);
+                std::lock_guard<std::mutex> session_lock(session_mutex_);
+                const bool context_current =
+                    credential_transport_trusted_ &&
+                    credential_transport_epoch_ ==
+                        request_context->transport_epoch &&
+                    authenticated_ && principal_ &&
+                    principal_->subject == request_context->principal.subject &&
+                    principal_->tenant_id == request_context->principal.tenant_id &&
+                    principal_->credential_id ==
+                        request_context->principal.credential_id &&
+                    namespace_ == request_context->principal.tenant_id;
+                if (context_current) {
+                    std::lock_guard<std::mutex> cursor_lock(cursors_mutex_);
+                    cursors_[cid] = std::move(entry);
+                    cursor_stored = true;
+                }
+            }
+            if (!cursor_stored) {
+                send_error(503,
+                    "Trusted principal or transport changed while storing cursor");
+                return;
             }
         } else {
             for (const auto& r : results) {
@@ -1826,7 +1980,8 @@ void WireProtocolSession::handle_query_aql(const v1::QueryRequest& req) {
  */
 void WireProtocolSession::handle_cursor_next(const v1::CursorNextRequest& req) {
     // CURSOR_NEXT: fetch the next batch of results from an open AQL query cursor.
-    if (!authorizeRequest("cursor_next", req.cursor_id())) return;
+    const auto request_context = authorizeRequest("cursor_next", req.cursor_id());
+    if (!request_context) return;
     if (req.cursor_id().empty()) {
         send_error(400, "Missing 'cursor_id' in CURSOR_NEXT request");
         return;
@@ -1835,12 +1990,24 @@ void WireProtocolSession::handle_cursor_next(const v1::CursorNextRequest& req) {
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
     CursorEntry entry;
     bool found = false;
+    const auto now_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
     {
         std::lock_guard<std::mutex> lk(cursors_mutex_);
         auto it = cursors_.find(req.cursor_id());
         if (it != cursors_.end()) {
-            entry = it->second; // copy
-            found = true;
+            const bool principal_matches =
+                it->second.owner_subject == request_context->principal.subject &&
+                it->second.owner_tenant == request_context->principal.tenant_id &&
+                it->second.owner_credential_id ==
+                    request_context->principal.credential_id;
+            if (!principal_matches || it->second.expires_ms <= now_ms) {
+                cursors_.erase(it);
+            } else {
+                entry = it->second; // copy
+                found = true;
+            }
         }
     }
     if (!found) {
@@ -1889,16 +2056,30 @@ void WireProtocolSession::handle_cursor_next(const v1::CursorNextRequest& req) {
  */
 void WireProtocolSession::handle_cursor_close(const v1::CursorCloseRequest& req) {
     // CURSOR_CLOSE: close an open AQL query cursor and release server-side resources.
-    if (!authorizeRequest("cursor_close", req.cursor_id())) return;
+    const auto request_context = authorizeRequest("cursor_close", req.cursor_id());
+    if (!request_context) return;
     if (req.cursor_id().empty()) {
         send_error(400, "Missing 'cursor_id' in CURSOR_CLOSE request");
         return;
     }
 
 #if THEMIS_WIRE_V1_PB_HEADER_FOUND
+    bool removed = false;
     {
         std::lock_guard<std::mutex> lk(cursors_mutex_);
-        cursors_.erase(req.cursor_id());
+        auto it = cursors_.find(req.cursor_id());
+        if (it != cursors_.end() &&
+            it->second.owner_subject == request_context->principal.subject &&
+            it->second.owner_tenant == request_context->principal.tenant_id &&
+            it->second.owner_credential_id ==
+                request_context->principal.credential_id) {
+            cursors_.erase(it);
+            removed = true;
+        }
+    }
+    if (!removed) {
+        send_error(404, "Cursor not found or owned by another principal");
+        return;
     }
     send_ok("Cursor " + sanitizeForMessage(req.cursor_id()) + " closed");
 #else
@@ -2381,34 +2562,15 @@ bool WireProtocolServer::startSecure(std::string& diagnostic) {
             diagnostic = "context-aware AQL backend is not configured";
             return false;
         }
-        if (!geo_query_context_fn_) {
-            diagnostic = "context-aware geo backend is not configured";
-            return false;
-        }
-        if (!timeseries_query_context_fn_) {
-            diagnostic = "context-aware time-series backend is not configured";
-            return false;
-        }
-        if (!graph_traverse_context_fn_) {
-            diagnostic = "context-aware graph backend is not configured";
-            return false;
-        }
-        if (!bpmn_start_context_fn_) {
-            diagnostic = "context-aware BPMN start backend is not configured";
-            return false;
-        }
-        if (!bpmn_task_complete_context_fn_) {
-            diagnostic =
-                "context-aware BPMN task-complete backend is not configured";
-            return false;
-        }
-        if (!bpmn_query_context_fn_) {
-            diagnostic = "context-aware BPMN query backend is not configured";
-            return false;
-        }
         if (running_) {
-            return true;
+            if (secure_aql_only_) {
+                return true;
+            }
+            diagnostic =
+                "listener is already running without the secure AQL contract";
+            return false;
         }
+        secure_aql_only_ = true;
         running_ = true;
     }
     try {
@@ -2417,6 +2579,7 @@ bool WireProtocolServer::startSecure(std::string& diagnostic) {
         {
             std::lock_guard<std::mutex> lock(state_mutex_);
             running_ = false;
+            secure_aql_only_ = false;
         }
         diagnostic = std::string("secure listener bootstrap failed: ") +
             error.what();
@@ -2437,6 +2600,7 @@ void WireProtocolServer::stop() {
           return;
         }
         running_ = false;
+        secure_aql_only_ = false;
         for (const auto& kv : sessions_)
             sessions_to_close.push_back(kv.second);
         sessions_.clear();
@@ -2678,6 +2842,7 @@ void WireProtocolServer::bindSessionCallbacksLocked(WireProtocolSession& session
     session.credential_transport_trusted_ =
         !detail::serverTlsState(this).has_value() &&
         credential_transport_trusted_;
+    session.secure_aql_only_ = secure_aql_only_;
     session.set_engines(&engines_);
 }
 

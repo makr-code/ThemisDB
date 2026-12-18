@@ -25,7 +25,8 @@ TEST_F(ReplicationCoordinatorTest, RecordAcknowledgmentFailsClosedForEmptyReplic
     
     // Should not crash or process empty replica_id (fail-closed guard)
     // This should be handled silently by the guard
-    coordinator_->recordAcknowledgment("", lsn);
+    coordinator_->recordAcknowledgment(
+        ReplicationAcknowledgment{"", "primary", 1, lsn, "applied"});
     
     // Verify no exception was thrown (the guard prevents processing)
     // Test passes if no crash or assertion failure occurs
@@ -36,7 +37,8 @@ TEST_F(ReplicationCoordinatorTest, RecordAcknowledgmentAcceptsValidReplicaId) {
     LSN lsn(1, 100);
     
     // Should accept non-empty replica_id
-    coordinator_->recordAcknowledgment("replica_001", lsn);
+    coordinator_->recordAcknowledgment(
+        ReplicationAcknowledgment{"replica_001", "primary", 1, lsn, "applied"});
     
     // Test passes if no crash occurs (acknowledgment may or may not be recorded
     // depending on shipper state, but guard should not reject it)

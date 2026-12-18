@@ -28,6 +28,9 @@
 #include <string>
 #include <filesystem>
 #include <ctime>
+#include <chrono>
+#include <atomic>
+#include <rocksdb/env.h>
 #include <nlohmann/json.hpp>
 
 #ifdef _WIN32
@@ -318,3 +321,230 @@ TEST_F(EntityApiBatchTest, UnknownOpTypeReportedAsError) {
     EXPECT_EQ(resp_json["failed"].get<int>(), 1);
     EXPECT_TRUE(resp_json.contains("errors"));
 }
+
+enum class EntityReadFailureKind { IoError, Timeout };
+
+class EntityReadFailureFile final : public rocksdb::RandomAccessFile {
+public:
+    EntityReadFailureFile(
+        std::unique_ptr<rocksdb::RandomAccessFile> delegate,
+        EntityReadFailureKind kind,
+        const std::atomic<bool>& fail_reads)
+        : delegate_(std::move(delegate)), kind_(kind),
+          fail_reads_(fail_reads) {}
+
+    rocksdb::Status Read(
+        uint64_t offset, size_t bytes, rocksdb::Slice* result,
+        char* scratch) const override {
+        if (!fail_reads_.load(std::memory_order_acquire)) {
+            return delegate_->Read(offset, bytes, result, scratch);
+        }
+        if (kind_ == EntityReadFailureKind::IoError) {
+            return rocksdb::Status::IOError(
+                "sensitive entity backend read marker");
+        }
+        return rocksdb::Status::TimedOut(
+            "sensitive entity backend timeout marker");
+    }
+
+    rocksdb::Status Prefetch(
+        uint64_t offset, size_t length) override {
+        return delegate_->Prefetch(offset, length);
+    }
+
+private:
+    std::unique_ptr<rocksdb::RandomAccessFile> delegate_;
+    EntityReadFailureKind kind_;
+    const std::atomic<bool>& fail_reads_;
+};
+
+class EntityReadFailureEnv final : public rocksdb::EnvWrapper {
+public:
+    explicit EntityReadFailureEnv(EntityReadFailureKind kind)
+        : rocksdb::EnvWrapper(rocksdb::Env::Default()), kind_(kind) {}
+
+    rocksdb::Status NewRandomAccessFile(
+        const std::string& file_name,
+        std::unique_ptr<rocksdb::RandomAccessFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        auto status = target()->NewRandomAccessFile(file_name, result, options);
+        if (!status.ok() ||
+            std::filesystem::path(file_name).extension() != ".sst") {
+            return status;
+        }
+        *result = std::make_unique<EntityReadFailureFile>(
+            std::move(*result), kind_, fail_reads_);
+        return rocksdb::Status::OK();
+    }
+
+    void failReads() noexcept {
+        fail_reads_.store(true, std::memory_order_release);
+    }
+
+private:
+    EntityReadFailureKind kind_;
+    std::atomic<bool> fail_reads_{false};
+};
+
+class EntityApiStorageReadTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        test_db_path_ = std::filesystem::temp_directory_path() /
+            ("themis_entity_read_" +
+             std::to_string(std::chrono::steady_clock::now()
+                                .time_since_epoch().count()) +
+             "_" + std::to_string(getpid()));
+        std::filesystem::create_directories(test_db_path_);
+
+        RocksDBWrapper::Config config;
+        config.db_path = test_db_path_.string();
+        storage_ = std::make_shared<RocksDBWrapper>(config);
+        ASSERT_TRUE(storage_->open());
+
+        EntityApiConfig entity_config;
+        entity_config.trusted_single_tenant_mode = true;
+        handler_ = std::make_unique<EntityApiHandler>(
+            storage_, nullptr, nullptr, nullptr, nullptr, nullptr,
+            std::make_shared<themis::AuthMiddleware>(), entity_config);
+    }
+
+    void TearDown() override {
+        handler_.reset();
+        storage_.reset();
+        std::filesystem::remove_all(test_db_path_);
+    }
+
+    http::request<http::string_body> makeGetRequest(const std::string& key) {
+        http::request<http::string_body> request;
+        request.method(http::verb::get);
+        request.target("/entities/" + key);
+        request.prepare_payload();
+        return request;
+    }
+
+    std::filesystem::path test_db_path_;
+    std::shared_ptr<RocksDBWrapper> storage_;
+    std::unique_ptr<EntityApiHandler> handler_;
+};
+
+TEST_F(EntityApiStorageReadTest, ReturnsExistingEntityWithSuccessShape) {
+    const std::string key = "users:alice";
+    ASSERT_TRUE(storage_->put(
+        KeySchema::makeRelationalKey("users", "alice"), R"({"name":"Alice"})"));
+
+    const auto response = handler_->handleGet(makeGetRequest(key));
+
+    EXPECT_EQ(response.result(), http::status::ok);
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.at("key"), key);
+    EXPECT_EQ(body.at("blob"), R"({"name":"Alice"})");
+}
+
+TEST_F(EntityApiStorageReadTest, ReturnsNotFoundOnlyForConfirmedMissingEntity) {
+    const auto response = handler_->handleGet(makeGetRequest("users:missing"));
+
+    EXPECT_EQ(response.result(), http::status::not_found);
+    const auto body = json::parse(response.body());
+    EXPECT_TRUE(body.at("error").get<bool>());
+    EXPECT_EQ(body.at("status_code"), 404);
+    EXPECT_FALSE(body.contains("success"));
+}
+
+TEST_F(EntityApiStorageReadTest, ClosedStorageReturnsTypedServiceUnavailableError) {
+    ASSERT_TRUE(storage_->close());
+
+    const auto response = handler_->handleGet(makeGetRequest("users:alice"));
+
+    EXPECT_EQ(response.result(), http::status::service_unavailable);
+    const auto body = json::parse(response.body());
+    EXPECT_TRUE(body.at("error").get<bool>());
+    EXPECT_EQ(body.at("status_code"), 503);
+    EXPECT_EQ(body.at("message"), "Entity storage read failed");
+    EXPECT_FALSE(body.contains("success"));
+    EXPECT_EQ(response.body().find("RocksDB"), std::string::npos);
+}
+
+TEST_F(EntityApiStorageReadTest, NullStorageReturnsUnavailableWithoutBackendLeak) {
+    EntityApiConfig entity_config;
+    entity_config.trusted_single_tenant_mode = true;
+    EntityApiHandler handler(
+        nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+        std::make_shared<themis::AuthMiddleware>(), entity_config);
+
+    const auto response = handler.handleGet(makeGetRequest("users:alice"));
+
+    EXPECT_EQ(response.result(), http::status::service_unavailable);
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.at("status_code"), 503);
+    EXPECT_EQ(body.at("message"), "Entity storage is unavailable");
+    EXPECT_EQ(response.body().find("RocksDB"), std::string::npos);
+}
+
+struct EntityReadFailureCase {
+    EntityReadFailureKind kind;
+    http::status status;
+};
+
+class EntityApiStorageBackendFailureTest
+    : public ::testing::TestWithParam<EntityReadFailureCase> {};
+
+TEST_P(EntityApiStorageBackendFailureTest,
+       TypedBackendFailureDoesNotBecomeNotFoundOrLeakDetails) {
+    EntityReadFailureEnv env(GetParam().kind);
+    const auto path = std::filesystem::temp_directory_path() /
+        ("themis_entity_backend_read_" +
+         std::to_string(std::chrono::steady_clock::now()
+                            .time_since_epoch().count()));
+
+    RocksDBWrapper::Config config;
+    config.db_path = path.string();
+    config.env = &env;
+    config.memtable_size_mb = 8;
+    config.block_cache_size_mb = 1;
+    config.enable_blobdb = false;
+    config.enable_blob_streaming = false;
+    auto storage = std::make_shared<RocksDBWrapper>(config);
+    ASSERT_TRUE(storage->open());
+    ASSERT_TRUE(storage->put(
+        KeySchema::makeRelationalKey("users", "alice"),
+        std::string(2 * 1024 * 1024, 'x')));
+    storage->flush();
+    ASSERT_TRUE(storage->close());
+    ASSERT_TRUE(storage->open());
+    env.failReads();
+
+    EntityApiConfig entity_config;
+    entity_config.trusted_single_tenant_mode = true;
+    EntityApiHandler handler(
+        storage, nullptr, nullptr, nullptr, nullptr, nullptr,
+        std::make_shared<themis::AuthMiddleware>(), entity_config);
+    http::request<http::string_body> request;
+    request.method(http::verb::get);
+    request.target("/entities/users:alice");
+    request.prepare_payload();
+
+    const auto response = handler.handleGet(request);
+
+    EXPECT_EQ(response.result(), GetParam().status);
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.at("status_code"), static_cast<int>(GetParam().status));
+    EXPECT_EQ(body.at("message"), "Entity storage read failed");
+    EXPECT_FALSE(body.contains("success"));
+    EXPECT_EQ(response.body().find("sensitive entity backend"),
+              std::string::npos);
+
+    storage->close();
+    storage.reset();
+    std::filesystem::remove_all(path);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    IoAndTimeout,
+    EntityApiStorageBackendFailureTest,
+    ::testing::Values(
+        EntityReadFailureCase{
+            EntityReadFailureKind::IoError,
+            http::status::service_unavailable},
+        EntityReadFailureCase{
+            EntityReadFailureKind::Timeout,
+            http::status::gateway_timeout}));

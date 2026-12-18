@@ -315,6 +315,65 @@ TEST_F(SchemaManagerTest, CacheTTL) {
     EXPECT_EQ(tables2.size(), 2) << "Cache should auto-refresh after TTL";
 }
 
+TEST_F(SchemaManagerTest, EmptyCacheRemainsValidUntilExplicitRefresh) {
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+    schema_mgr.setCacheTTL(std::chrono::hours(1));
+
+    EXPECT_TRUE(schema_mgr.getAllTables().empty());
+
+    BaseEntity user = BaseEntity::fromFields("u1", {{"name", std::string("Alice")}});
+    ASSERT_TRUE(db_->put("users:u1", user.serialize()));
+
+    EXPECT_TRUE(schema_mgr.getAllTables().empty())
+        << "A successful empty discovery must be cached like a non-empty result";
+
+    schema_mgr.refreshCache();
+    const auto tables = schema_mgr.getAllTables();
+    ASSERT_EQ(tables.size(), 1);
+    EXPECT_EQ(tables.front().name, "users");
+}
+
+TEST_F(SchemaManagerTest, ConcurrentTTLReconfigurationIsSynchronized) {
+    SchemaManager schema_mgr(*db_, index_mgr_.get());
+    std::atomic<bool> start{false};
+    std::atomic<int> invalid_values{0};
+
+    std::thread reconfigurer([&] {
+        while (!start.load()) {
+            std::this_thread::yield();
+        }
+        for (int i = 0; i < 1000; ++i) {
+            schema_mgr.setCacheTTL(std::chrono::seconds(i % 2 == 0 ? 1 : 60));
+            schema_mgr.enableAdaptiveTTL(AdaptiveTTLConfig{
+                std::chrono::seconds(1),
+                std::chrono::seconds(60),
+                std::chrono::seconds(10),
+                2.0});
+            schema_mgr.disableAdaptiveTTL();
+        }
+    });
+
+    std::thread reader([&] {
+        while (!start.load()) {
+            std::this_thread::yield();
+        }
+        for (int i = 0; i < 1000; ++i) {
+            schema_mgr.recordMutation("orders");
+            const auto ttl = schema_mgr.getEffectiveTTL();
+            if (ttl != std::chrono::seconds(1) && ttl != std::chrono::seconds(60)) {
+                invalid_values.fetch_add(1);
+            }
+            schema_mgr.toJSON();
+        }
+    });
+
+    start.store(true);
+    reconfigurer.join();
+    reader.join();
+
+    EXPECT_EQ(invalid_values.load(), 0);
+}
+
 // ============================================================================
 // JSON Export Tests
 // ============================================================================
@@ -1426,6 +1485,63 @@ TEST_F(SchemaManagerTest, ConcurrentMetadataReadsWithSetPatchRefresh) {
     EXPECT_EQ(failures.load(), 0);
     // Last writer in the setter loop was a patch to graph_edge.
     EXPECT_TRUE(hasRelationship(mgr, "edge_a"));
+}
+
+TEST_F(SchemaManagerTest, FullJSONExportUsesOneSchemaGeneration) {
+    SchemaManager mgr(*db_, index_mgr_.get());
+    mgr.setCacheTTL(std::chrono::hours(1));
+    ASSERT_TRUE(mgr.setTableSchema(
+        "atomic_snapshot",
+        makeSchemaOfType("atomic_snapshot", "relational")));
+    mgr.refreshCache();
+
+    std::atomic<bool> start{false};
+    std::atomic<bool> done{false};
+    std::atomic<int> writer_failures{0};
+    std::atomic<int> snapshot_failures{0};
+
+    std::thread writer([&] {
+        while (!start.load()) {
+            std::this_thread::yield();
+        }
+        for (int i = 0; i < 200; ++i) {
+            const auto type = i % 2 == 0 ? "graph_edge" : "relational";
+            if (!mgr.setTableSchema(
+                    "atomic_snapshot",
+                    makeSchemaOfType("atomic_snapshot", type))) {
+                writer_failures.fetch_add(1);
+            }
+        }
+        done.store(true);
+    });
+
+    start.store(true);
+    do {
+        const json snapshot = mgr.toJSON();
+        std::string table_type;
+        for (const auto& table : snapshot.at("tables")) {
+            if (table.at("name") == "atomic_snapshot") {
+                table_type = table.at("type").get<std::string>();
+                break;
+            }
+        }
+        bool has_relationship = false;
+        for (const auto& relationship : snapshot.at("relationships")) {
+            if (relationship.at("name") == "atomic_snapshot") {
+                has_relationship = true;
+                break;
+            }
+        }
+        if (table_type.empty() ||
+            (has_relationship != (table_type == "graph_edge")) ||
+            snapshot.at("metadata").at("table_count") != 1) {
+            snapshot_failures.fetch_add(1);
+        }
+    } while (!done.load());
+
+    writer.join();
+    EXPECT_EQ(writer_failures.load(), 0);
+    EXPECT_EQ(snapshot_failures.load(), 0);
 }
 
 TEST_F(SchemaManagerTest, HighCardinalityOverrideRefreshAndConcurrency) {

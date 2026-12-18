@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -164,6 +164,11 @@ provenance, and rebuilds the Markdown index/log. Copy and page-open failures
 now fail the operation. State/index/log still do not share one durable commit,
 and basename/slug collisions remain. The optional
 [RocksDB wrapper](rocksdb_wiki_store.cpp) is not called on this core path.
+Before any per-source workspace publication, the plugin now sums the split
+file's chunk text and rejects the entire file when the configured aggregate process-local
+`max_corpus_bytes` capacity would be exceeded. The default is 64 MiB and the
+configuration hard maximum is 256 MiB. This bounds accepted chunk text only; it
+is not a bound on total heap, workspace disk use, or restart-durable state.
 
 ### Core plugin query from process memory
 
@@ -310,8 +315,10 @@ files, reads their contents, and uses `WikiChunkSplitter`. A configured
 workspace persists source copies, pages, revisions, and provenance. File errors
 are reported individually; no chunk is added for a file whose required
 workspace write fails. The request is bounded to 10,000 regular files and each
-file to 16 MiB. The accepted chunk index is still process-local and an
-enforceable aggregate corpus/memory limit remains open.
+file to 16 MiB. Accepted chunk text is additionally bounded across the process
+by `max_corpus_bytes` (64 MiB default; 256 MiB hard maximum). The accepted
+chunk index is still process-local, and total heap/disk resource limits remain
+open.
 
 ### Query
 

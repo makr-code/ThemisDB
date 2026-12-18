@@ -531,6 +531,8 @@ TenantEntityOperationService::Result TenantEntityOperationService::complete(
                 *outcome = CommitOutcome::Committed;
                 break;
             case TransactionManager::FinalizationOutcome::RolledBack:
+            case TransactionManager::FinalizationOutcome::
+                RolledBackCompensationPending:
             case TransactionManager::FinalizationOutcome::CommitFailedRolledBack:
                 *outcome = CommitOutcome::DefiniteNoCommit;
                 break;

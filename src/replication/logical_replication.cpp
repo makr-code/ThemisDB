@@ -486,6 +486,13 @@ void LogicalReplicationManager::onNetworkPartitionDetected(const std::vector<std
  * @details Calls: makeLogicalChange(), lock(), push_back(), empty(), documentIdFromChange(), count(), collectionKey(), matchesFilter().
  */
 void LogicalReplicationManager::onWALEntryApplied(const WALEntry& entry) {
+    if (entry.sequence_number == 0) {
+        if (!missing_seq_warned_.exchange(true)) {
+            THEMIS_WARN("Logical replication rejected WAL entry without an assigned sequence number");
+        }
+        return;
+    }
+
     LogicalChange change = makeLogicalChange(entry);
     if (change.type == LogicalChange::Type::UNKNOWN) {
         return;
@@ -616,11 +623,8 @@ LogicalChange LogicalReplicationManager::makeLogicalChange(const WALEntry& entry
     change.schema_version = config_.target_version;
     change.source_version = config_.source_version;
     change.target_version = config_.target_version;
-    if (entry.sequence_number == 0 && wal_ && !missing_seq_warned_.exchange(true)) {
-        THEMIS_WARN("Logical replication entry missing sequence_number; using current WAL sequence");
-    }
-    // Use WAL assigned sequence when available; fall back to current WAL position for notifications
-    change.lsn = entry.sequence_number != 0 ? entry.sequence_number : (wal_ ? wal_->getCurrentSequence() : 0);
+    change.lsn = entry.sequence_number;
+    change.term = entry.term;
     change.timestamp = entry.timestamp.time_since_epoch().count() == 0
                            ? std::chrono::system_clock::now()
                            : entry.timestamp;

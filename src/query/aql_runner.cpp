@@ -254,15 +254,15 @@ static Result<nlohmann::json> executeAqlImpl(
     
     // Vector+Geo hybrid dispatch
     if (tr.vector_geo.has_value()) {
-        auto result = engine.executeVectorGeoQuery(*tr.vector_geo);
+        auto result = request
+            ? engine.executeVectorGeoQuery(*tr.vector_geo, *request)
+            : engine.executeVectorGeoQuery(*tr.vector_geo);
         if (shouldStop()) {
             return stopped();
         }
         if (!result) {
             return Err<nlohmann::json>(
-                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-                result.error().message()
-            );
+                result.error().code(), result.error().message());
         }
         auto res = *result;
         nlohmann::json arr = nlohmann::json::array();
@@ -461,12 +461,16 @@ static Result<nlohmann::json> executeAqlImpl(
                                 j.sort, j.limit, *request, &join_stop)
             : engine.executeJoin(j.for_nodes, j.filters, j.let_nodes, j.return_node,
                                 j.sort, j.limit);
+        if (join_stop != query::StopReason::None) {
+            *effective_stop_reason = join_stop;
+            return stopped();
+        }
         if (shouldStop()) {
             return stopped();
         }
         if (!result) {
             return Err<nlohmann::json>(
-                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                result.error().code(),
                 result.error().message()
             );
         }
@@ -527,9 +531,7 @@ static Result<nlohmann::json> executeAqlImpl(
             auto res = tl_jit_engine->executeAndEntitiesWithFallback(conj_query, true);
             if (!res) {
                 return Err<query::QueryResult>(
-                    errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-                    res.error().message()
-                );
+                    res.error().code(), res.error().message());
             }
             query::QueryResult qr;
             qr.rows.reserve(res.value().size());
@@ -544,9 +546,7 @@ static Result<nlohmann::json> executeAqlImpl(
     auto jit_result = jit.execute(compiled, {});
     if (!jit_result) {
         return Err<nlohmann::json>(
-            errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-            jit_result.error().message()
-        );
+            jit_result.error().code(), jit_result.error().message());
     }
 
     nlohmann::json arr = nlohmann::json::array();

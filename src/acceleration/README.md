@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-29"
-Last Updated: "2026-11-19"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "GitHub Copilot"
@@ -67,6 +67,9 @@ Out of scope:
 
 - Runtime behavior depends on hardware, driver state, and build-feature configuration.
 - If discovery produces no healthy accelerator snapshot, the module emits a synthetic CPU fallback device and keeps backend selection fail-closed.
+- CPU is a real fallback only for supported vector-similarity tasks. Other AI
+  requests fail with an unsupported-inference error when no model backend
+  succeeds; the dispatcher does not return the input as model output.
 - `MultiGPUVectorBackend` selects one backend family per instance (`AUTO`, CUDA, HIP, Vulkan, or CPU); each shard reports the backend actually used and whether it fell back to CPU.
 - Vulkan physical-device enumeration does not guarantee compute execution: missing or invalid SPIR-V causes the shard to use CPU only when CPU fallback is enabled.
 - Some backend combinations remain deployment-specific and require hardware-in-the-loop validation rather than universal local correctness claims.

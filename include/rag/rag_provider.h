@@ -57,6 +57,9 @@ struct RetrievalRequest {
  * when callers share a context.
  */
 struct RetrievalExecutionContext {
+    /// Verified authenticated subject (for example, the JWT `sub` or token role identity).
+    /// Must be populated for published retrieval consumers; query/YAML input is untrusted.
+    std::string principal_id;
     std::shared_ptr<const std::atomic<bool>> cancelled;
     std::vector<std::shared_ptr<const std::atomic<bool>>> additional_cancellation_tokens;
     std::chrono::steady_clock::time_point deadline =
@@ -89,9 +92,10 @@ public:
     /**
      * @brief Execute a typed query and materialize reusable, sourced evidence.
      * @param request Query with 1..1000 candidates and 1..1 MiB content budget.
-     * @param context Optional trusted authorization, cancellation, deadline, and
-     * tenant scope. Never populate authorization or tenant data from query or YAML
-     * input; an empty tenant_id preserves unscoped behavior.
+     * @param context Trusted principal, authorization, cancellation, deadline, and
+     * tenant scope. Never populate identity, authorization or tenant data from query
+     * or YAML input; an empty tenant_id preserves explicitly authorized unscoped
+     * behavior. Missing principal_id or authorize_collection fails closed.
      * @return Evidence (possibly empty for no matches), or the original query error,
      * invalid-input, access-denied, cancellation, timeout, or content-budget error.
      * Missing content is counted as rejected, never replaced with an identifier or
@@ -102,7 +106,7 @@ public:
      */
     [[nodiscard]] Result<RetrievalResult> retrieve(
         const RetrievalRequest& request,
-        const RetrievalExecutionContext& context = {}) const;
+        const RetrievalExecutionContext& context) const;
 
 private:
     query::QueryEngine& engine_;

@@ -87,6 +87,7 @@ public:
         NotAttempted,            ///< No terminal operation has run.
         Committed,                ///< The storage commit was confirmed.
         RolledBack,               ///< The storage rollback was confirmed.
+        RolledBackCompensationPending, ///< Storage rollback is confirmed; SAGA steps remain retryable.
         CommitFailedRolledBack,   ///< Commit failed and rollback was confirmed.
         CleanupFailedOrUnknown,   ///< Commit decision or storage cleanup is unresolved.
         RecoveryRecordPending,    ///< RocksDB finalization succeeded; pre-write record failure is retryable.
@@ -101,6 +102,7 @@ public:
      */
     enum class RollbackOutcome {
         RolledBack,               ///< RocksDB confirmed rollback.
+        RolledBackCompensationPending, ///< RocksDB rollback is confirmed; SAGA steps remain retryable.
         NotFound,                 ///< No active or completed session has this ID.
         AlreadyCompleted,         ///< The session has already been finalized.
         CompetingDecision,        ///< A concurrent terminal decision won.
@@ -192,7 +194,7 @@ public:
                     IsolationLevel isolation,
                     LockManager* lock_manager = nullptr,
                     std::string_view tenant_id = {});
-        ~Transaction();
+        ~Transaction() = default;
 
         // Keine Kopie, aber Move
         Transaction(const Transaction&) = delete;
@@ -692,7 +694,6 @@ public:
         mutable std::recursive_mutex operation_mutex_; ///< serializes operations with terminal finalization
         bool rollback_cleanup_pending_{false}; ///< rollback/cleanup remains retryable after a terminal decision or failed commit
         bool commit_outcome_unknown_{false}; ///< commit result is indeterminate; cleanup cannot decide it
-        bool rollback_compensation_attempted_{false}; ///< SAGA compensation is one-shot across cleanup retries
         TerminalDecision terminal_decision_{TerminalDecision::None}; ///< immutable winner
         FinalizationOutcome confirmed_storage_outcome_{FinalizationOutcome::NotAttempted};
         RecordPublicationState record_publication_state_{RecordPublicationState::NotRequired};

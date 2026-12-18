@@ -120,6 +120,11 @@ public:
     Result<IVectorIndex*> getVectorIndex(std::string_view name) const override;
     
     Result<IGraphIndex*> getGraphIndex(std::string_view name) const override;
+
+    Result<std::vector<std::string>> lookupSecondaryIndex(
+        std::string_view table,
+        std::string_view field,
+        std::string_view encoded_value) const override;
     
     Result<void> dropIndex(std::string_view name) override;
     

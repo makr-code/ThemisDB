@@ -185,6 +185,8 @@
       <div class="kpi"><div class="label">Neuester Empfang (epoch)</div><div class="val mono" id="kpiLatest">-</div></div>
       <div class="kpi"><div class="label">Avg Query Latency (us)</div><div class="val" id="kpiAvgLat">-</div></div>
       <div class="kpi"><div class="label">Avg Cache Hit (%)</div><div class="val" id="kpiCache">-</div></div>
+      <div class="kpi"><div class="label">Laender / Regionen</div><div class="val" id="kpiRegions">-</div></div>
+      <div class="kpi"><div class="label">Provider / ASN</div><div class="val" id="kpiProviders">-</div></div>
     </div>
 
     <div class="panel">
@@ -192,6 +194,8 @@
         <select id="fVersion"><option value="">Version (alle)</option></select>
         <select id="fOs"><option value="">OS (alle)</option></select>
         <select id="fArch"><option value="">Arch (alle)</option></select>
+        <select id="fRegion"><option value="">Region (alle)</option></select>
+        <select id="fProvider"><option value="">Provider (alle)</option></select>
         <select id="fChannel">
           <option value="">Channel (alle)</option>
           <option value="official">official</option>
@@ -215,6 +219,7 @@
             <th>CPU Cores</th>
             <th>RAM MB</th>
             <th>Build</th>
+            <th>Grobe Herkunft</th>
             <th>Aktion</th>
           </tr>
         </thead>
@@ -239,6 +244,11 @@
         <input id="recordId" type="number" min="1" placeholder="ID">
       </div>
     </div>
+
+    <footer class="status">
+      IP-ASN-Daten: <a href="https://db-ip.com" rel="noreferrer">DB-IP.com</a>
+      (CC BY 4.0)
+    </footer>
   </div>
 
   <script>
@@ -258,17 +268,17 @@
     }
 
     function saveToken() {
-      localStorage.setItem('themis_admin_token', token());
-      setStatus('Token gespeichert', 'ok');
+      sessionStorage.setItem('themis_admin_token', token());
+      setStatus('Token fuer diese Browsersitzung gespeichert', 'ok');
     }
 
     function loadToken() {
-      const t = localStorage.getItem('themis_admin_token') || '';
+      const t = sessionStorage.getItem('themis_admin_token') || '';
       el('token').value = t;
     }
 
     function withToken(params = {}) {
-      return new URLSearchParams({ ...params, token: token() });
+      return new URLSearchParams(params);
     }
 
     function filterParams() {
@@ -277,12 +287,14 @@
         os_family: el('fOs').value,
         cpu_arch: el('fArch').value,
         build_channel: el('fChannel').value,
+        region_bucket: el('fRegion').value,
+        network_provider: el('fProvider').value,
       };
     }
 
     async function api(action, method = 'GET', body = null, extra = {}) {
       const qs = withToken({ action, ...extra });
-      const options = { method, headers: {} };
+      const options = { method, headers: { 'X-Admin-Token': token() } };
       if (body !== null) {
         options.headers['Content-Type'] = 'application/json';
         options.body = JSON.stringify(body);
@@ -309,6 +321,12 @@
 
     function rowHtml(item) {
       const buildBadge = `<span class="badge">${item.build_channel || '-'}</span>`;
+      const location = [
+        item.country_code,
+        item.region_bucket,
+        item.network_provider,
+        item.timezone_bucket,
+      ].filter(Boolean).join(' / ') || '-';
       return `<tr>
         <td class="mono">${item.id}</td>
         <td class="mono">${item.instance_id || ''}</td>
@@ -317,6 +335,7 @@
         <td>${item.cpu_cores ?? ''}</td>
         <td>${item.total_ram_mb ?? ''}</td>
         <td>${buildBadge} ${item.build_verified ? 'signed' : 'unsigned'}</td>
+        <td>${location}</td>
         <td>
           <button class="secondary" onclick='loadOne(${item.id})'>Open</button>
         </td>
@@ -340,6 +359,10 @@
         el('kpiTotal').textContent = data.total_records;
         el('kpiAvgLat').textContent = data.performance_overview.avg_query_latency_us ? data.performance_overview.avg_query_latency_us.toFixed(1) : '-';
         el('kpiCache').textContent = data.performance_overview.avg_cache_hit_rate_pct ? data.performance_overview.avg_cache_hit_rate_pct.toFixed(1) : '-';
+        const countryStats = (data.by_country || []).map(x => `${x.country_code} (${x.c})`);
+        const regionStats = (data.by_region || []).map(x => `${x.region_bucket} (${x.c})`);
+        el('kpiRegions').textContent = [...countryStats, ...regionStats].join(', ') || '-';
+        el('kpiProviders').textContent = (data.by_provider || []).map(x => `${x.network_provider} (${x.c})`).join(', ') || '-';
         setStatus('Statistiken geladen', 'ok');
       } catch (e) {
         setStatus(e.message, 'err');
@@ -358,12 +381,14 @@
         const rows = el('rows');
         rows.innerHTML = data.items.map(rowHtml).join('');
         if (!data.items.length) {
-          rows.innerHTML = '<tr><td colspan="8">Keine Daten</td></tr>';
+          rows.innerHTML = '<tr><td colspan="9">Keine Daten</td></tr>';
         }
 
         optionize(el('fVersion'), data.items.map(x => x.themis_version));
         optionize(el('fOs'), data.items.map(x => x.os_family));
         optionize(el('fArch'), data.items.map(x => x.cpu_arch));
+        optionize(el('fRegion'), data.items.map(x => x.region_bucket));
+        optionize(el('fProvider'), data.items.map(x => x.network_provider));
 
         const start = state.offset + 1;
         const end = Math.min(state.offset + state.limit, state.total);

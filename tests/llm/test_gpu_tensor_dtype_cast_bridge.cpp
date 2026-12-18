@@ -1,133 +1,176 @@
 /*
- * Tests for GPUTensor dtype-cast callback bridges (STUB #2 / STUB #3)
+ * Focused tests for GPUTensor dtype conversion.
  *
- * Covers: GT-DC-01..GT-DC-06
- *   GT-DC-01 — setCudaDtypeCastFn: injected fn is called with correct args; result used
- *   GT-DC-02 — setCudaDtypeCastFn: exception in fn falls back to CPU round-trip
- *   GT-DC-03 — setCudaDtypeCastFn not set: CPU round-trip fallback used
- *   GT-DC-04 — setHipDtypeCastFn: injected fn is called with correct args; result used
- *   GT-DC-05 — setHipDtypeCastFn: exception in fn falls back to CPU round-trip
- *   GT-DC-06 — setHipDtypeCastFn not set: CPU round-trip fallback used
- *
- * Because THEMIS_ENABLE_CUDA / THEMIS_ENABLE_HIP are not available in CI,
- * these tests exercise the static bridge API directly (setter/getter round-trip
- * via the storage functions), and verify the fallback behaviour on CPU tensors
- * which follow the same pattern for the guard path.
+ * GPU conversion is dispatched to native backend kernels in gpu_tensor.cpp;
+ * this suite covers the real CPU conversion path available without accelerator
+ * hardware and guards against reintroducing a host-side callback seam.
  */
 
 #include <gtest/gtest.h>
 #include "llm/lora_framework/gpu_tensor.h"
 
+#include <cmath>
+#include <vector>
+
 using namespace themis::llm::lora;
 
-class GPUTensorDtypeCastBridgeTest : public ::testing::Test {
-protected:
-    void SetUp() override {
-        GPUTensor::setCudaDtypeCastFn(nullptr);
-        GPUTensor::setHipDtypeCastFn(nullptr);
+namespace {
+
+float quantize(float value, DType dtype) {
+    if (dtype == DType::FLOAT16) {
+        return fp16_bits_to_fp32(fp32_to_fp16_bits(value));
     }
-    void TearDown() override {
-        GPUTensor::setCudaDtypeCastFn(nullptr);
-        GPUTensor::setHipDtypeCastFn(nullptr);
+    if (dtype == DType::BFLOAT16) {
+        return bf16_bits_to_fp32(fp32_to_bf16_bits(value));
     }
-};
-
-// ─── GT-DC-01: CUDA cast fn — called with correct args ───────────────────────
-
-TEST_F(GPUTensorDtypeCastBridgeTest, CudaCastFnIsRegisteredAndStoredCorrectly) {
-    bool called = false;
-    DType received_src = DType::FLOAT16;  // intentionally wrong to detect non-update
-    DType received_dst = DType::FLOAT16;
-
-    GPUTensor::setCudaDtypeCastFn(
-        [&](const std::vector<float>& data, DType src, DType dst) -> std::vector<float> {
-            called = true;
-            received_src = src;
-            received_dst = dst;
-            // identity conversion for testing
-            return data;
-        });
-
-    // Verify the fn is stored (we can confirm by the fact that clearing it works)
-    GPUTensor::setCudaDtypeCastFn(nullptr);  // should not throw
-    EXPECT_FALSE(called);  // setter itself doesn't call the fn
-    EXPECT_EQ(received_src, DType::FLOAT16);  // unchanged — fn was never invoked
-    EXPECT_EQ(received_dst, DType::FLOAT16);
+    return value;
 }
 
-// ─── GT-DC-02: CUDA cast fn — nullptr clears storage ─────────────────────────
+void expect_reduced_precision_transfer_and_arithmetic(DType dtype) {
+    GPUTensor lhs({2}, Device::cpu(), dtype);
+    GPUTensor rhs({2}, Device::cpu(), dtype);
+    lhs.upload({1.0001f, 3.1415927f});
+    rhs.upload({2.0002f, 0.5001f});
 
-TEST_F(GPUTensorDtypeCastBridgeTest, CudaCastFnClearingWithNullptrDoesNotThrow) {
-    GPUTensor::setCudaDtypeCastFn([](const std::vector<float>& d, DType, DType) { return d; });
-    EXPECT_NO_THROW(GPUTensor::setCudaDtypeCastFn(nullptr));
+    const auto lhs_data = lhs.download();
+    const auto rhs_data = rhs.download();
+    EXPECT_FLOAT_EQ(lhs_data[0], quantize(1.0001f, dtype));
+    EXPECT_FLOAT_EQ(rhs_data[1], quantize(0.5001f, dtype));
+
+    auto sum = lhs + rhs;
+    auto difference = lhs - rhs;
+    auto product = lhs.mul(rhs);
+    auto scaled = lhs * 1.7f;
+    auto cloned = lhs.clone();
+
+    EXPECT_EQ(sum.dtype(), dtype);
+    EXPECT_EQ(difference.dtype(), dtype);
+    EXPECT_EQ(product.dtype(), dtype);
+    EXPECT_EQ(scaled.dtype(), dtype);
+    EXPECT_FLOAT_EQ(
+        sum.download()[0],
+        quantize(quantize(1.0001f, dtype) + quantize(2.0002f, dtype), dtype));
+    EXPECT_FLOAT_EQ(
+        product.download()[1],
+        quantize(quantize(3.1415927f, dtype) * quantize(0.5001f, dtype), dtype));
+    EXPECT_FLOAT_EQ(
+        scaled.download()[0],
+        quantize(quantize(1.0001f, dtype) * 1.7f, dtype));
+    EXPECT_EQ(cloned.dtype(), dtype);
+    EXPECT_EQ(cloned.download(), lhs_data);
+    cloned.fill(9.0f);
+    EXPECT_EQ(lhs.download(), lhs_data);
+
+    lhs.multiply_inplace(2.25f);
+    EXPECT_FLOAT_EQ(
+        lhs.download()[1],
+        quantize(quantize(3.1415927f, dtype) * 2.25f, dtype));
 }
 
-// ─── GT-DC-03: CPU tensor to_dtype — works without bridge fn ─────────────────
+} // namespace
 
-TEST_F(GPUTensorDtypeCastBridgeTest, CpuTensorToDtypeWorksWithoutBridgeFn) {
-    // No bridge fn set — CPU path should work fine (bridge is CUDA/HIP only)
-    std::vector<size_t> shape = {4};
-    GPUTensor t(shape, Device::cpu(), DType::FLOAT32);
-    t.upload({1.0f, 2.0f, 3.0f, 4.0f});
+TEST(GPUTensorDtypeConversionTest, CpuFp16ConversionPreservesQuantizedValue) {
+    GPUTensor tensor({1}, Device::cpu(), DType::FLOAT32);
+    tensor.upload({1.0001f});
 
+    const auto converted = tensor.to_fp16();
+
+    EXPECT_EQ(converted.dtype(), DType::FLOAT16);
+    ASSERT_EQ(converted.download().size(), 1u);
+    EXPECT_FLOAT_EQ(converted.download().front(), 1.0f);
+}
+
+TEST(GPUTensorDtypeConversionTest, CpuBf16ConversionPreservesQuantizedValue) {
+    GPUTensor tensor({1}, Device::cpu(), DType::FLOAT32);
+    tensor.upload({3.1415927f});
+
+    const auto converted = tensor.to_bf16();
+    const auto data = converted.download();
+
+    EXPECT_EQ(converted.dtype(), DType::BFLOAT16);
+    ASSERT_EQ(data.size(), 1u);
+    EXPECT_LT(std::abs(data.front() - 3.140625f), 0.01f);
+}
+
+TEST(GPUTensorDtypeConversionTest, SameDtypeConversionReturnsIndependentTensor) {
+    GPUTensor tensor({2}, Device::cpu(), DType::FLOAT32);
+    tensor.upload({4.0f, 5.0f});
+
+    auto clone = tensor.to_fp32();
+    clone.upload({7.0f, 8.0f});
+
+    EXPECT_EQ(tensor.download(), (std::vector<float>{4.0f, 5.0f}));
+    EXPECT_EQ(clone.download(), (std::vector<float>{7.0f, 8.0f}));
+}
+
+TEST(GPUTensorDtypeSafetyTest, Float16UploadDownloadFillAndArithmeticUseFloat16) {
+    expect_reduced_precision_transfer_and_arithmetic(DType::FLOAT16);
+
+    GPUTensor tensor({2}, Device::cpu(), DType::FLOAT16);
+    tensor.fill(1.0009f);
+    EXPECT_EQ(tensor.download(),
+              (std::vector<float>{quantize(1.0009f, DType::FLOAT16),
+                                  quantize(1.0009f, DType::FLOAT16)}));
+}
+
+TEST(GPUTensorDtypeSafetyTest, Bfloat16UploadDownloadFillAndArithmeticUseBfloat16) {
+    expect_reduced_precision_transfer_and_arithmetic(DType::BFLOAT16);
+
+    GPUTensor tensor({2}, Device::cpu(), DType::BFLOAT16);
+    tensor.fill(1.1f);
+    EXPECT_EQ(tensor.download(),
+              (std::vector<float>{quantize(1.1f, DType::BFLOAT16),
+                                  quantize(1.1f, DType::BFLOAT16)}));
+}
+
+TEST(GPUTensorDtypeSafetyTest, MatmulAndTransposePreserveReducedDtype) {
+    for (const DType dtype : {DType::FLOAT16, DType::BFLOAT16}) {
+        GPUTensor lhs({2, 2}, Device::cpu(), dtype);
+        GPUTensor rhs({2, 2}, Device::cpu(), dtype);
+        lhs.upload({1.0f, 2.0f, 3.0f, 4.0f});
+        rhs.upload({5.0f, 6.0f, 7.0f, 8.0f});
+
+        auto product = lhs.matmul(rhs);
+        auto transposed = lhs.transpose();
+
+        EXPECT_EQ(product.dtype(), dtype);
+        EXPECT_EQ(product.shape(), (std::vector<size_t>{2, 2}));
+        EXPECT_EQ(product.download(),
+                  (std::vector<float>{19.0f, 22.0f, 43.0f, 50.0f}));
+        EXPECT_EQ(transposed.dtype(), dtype);
+        EXPECT_EQ(transposed.download(),
+                  (std::vector<float>{1.0f, 3.0f, 2.0f, 4.0f}));
+    }
+}
+
+TEST(GPUTensorDtypeSafetyTest, BinaryOperationsRejectDtypeMismatch) {
+    GPUTensor fp32({2, 2}, Device::cpu(), DType::FLOAT32);
+    GPUTensor fp16({2, 2}, Device::cpu(), DType::FLOAT16);
+    GPUTensor transpose_operand({2}, Device::cpu(), DType::BFLOAT16);
+
+    EXPECT_THROW(fp32 + fp16, std::invalid_argument);
+    EXPECT_THROW(fp32 - fp16, std::invalid_argument);
+    EXPECT_THROW(fp32.mul(fp16), std::invalid_argument);
+    EXPECT_THROW(fp32.matmul(fp16), std::invalid_argument);
+    EXPECT_NO_THROW(transpose_operand.clone());
+}
+
+TEST(GPUTensorDtypeSafetyTest, TransferRejectsCountMismatchAndNullPointers) {
+    GPUTensor tensor({2}, Device::cpu(), DType::FLOAT16);
+
+    EXPECT_THROW(tensor.upload(std::vector<float>{1.0f}), std::invalid_argument);
+    EXPECT_THROW(tensor.upload(nullptr, 2), std::invalid_argument);
+    EXPECT_THROW(tensor.download(nullptr, 2), std::invalid_argument);
+    EXPECT_THROW(tensor.download(nullptr, 1), std::invalid_argument);
+}
+
+TEST(GPUTensorDtypeSafetyTest, ZeroLengthCpuTransfersAcceptNullPointers) {
+    GPUTensor tensor({0}, Device::cpu(), DType::FLOAT16);
+
+    EXPECT_NO_THROW(tensor.upload(static_cast<const float*>(nullptr), 0));
+    EXPECT_NO_THROW(tensor.download(static_cast<float*>(nullptr), 0));
     EXPECT_NO_THROW({
-        GPUTensor t16 = t.to_dtype(DType::FLOAT16);
-        EXPECT_EQ(t16.shape(), shape);
+        const auto data = tensor.download();
+        EXPECT_TRUE(data.empty());
     });
-}
-
-// ─── GT-DC-04: HIP cast fn — called and stored correctly ─────────────────────
-
-TEST_F(GPUTensorDtypeCastBridgeTest, HipCastFnIsRegisteredAndStoredCorrectly) {
-    int call_count = 0;
-
-    GPUTensor::setHipDtypeCastFn(
-        [&](const std::vector<float>& data, DType, DType) -> std::vector<float> {
-            ++call_count;
-            return data;
-        });
-
-    // Setter itself does not invoke the fn
-    EXPECT_EQ(call_count, 0);
-    GPUTensor::setHipDtypeCastFn(nullptr);
-}
-
-// ─── GT-DC-05: HIP cast fn — nullptr clears storage ──────────────────────────
-
-TEST_F(GPUTensorDtypeCastBridgeTest, HipCastFnClearingWithNullptrDoesNotThrow) {
-    GPUTensor::setHipDtypeCastFn([](const std::vector<float>& d, DType, DType) { return d; });
-    EXPECT_NO_THROW(GPUTensor::setHipDtypeCastFn(nullptr));
-}
-
-// ─── GT-DC-06: CUDA and HIP fns are independent ──────────────────────────────
-
-TEST_F(GPUTensorDtypeCastBridgeTest, CudaAndHipFnsAreIndependent) {
-    bool cuda_called = false;
-    bool hip_called  = false;
-
-    GPUTensor::setCudaDtypeCastFn(
-        [&](const std::vector<float>& d, DType, DType) -> std::vector<float> {
-            cuda_called = true;
-            return d;
-        });
-    GPUTensor::setHipDtypeCastFn(
-        [&](const std::vector<float>& d, DType, DType) -> std::vector<float> {
-            hip_called = true;
-            return d;
-        });
-
-    // Clear only CUDA fn — HIP fn should still be set
-    GPUTensor::setCudaDtypeCastFn(nullptr);
-
-    // CPU to_dtype() does not invoke either GPU fn
-    std::vector<size_t> shape = {2};
-    GPUTensor t(shape, Device::cpu(), DType::FLOAT32);
-    t.upload({1.0f, 2.0f});
-    EXPECT_NO_THROW(t.to_dtype(DType::FLOAT16));
-
-    EXPECT_FALSE(cuda_called);
-    EXPECT_FALSE(hip_called);
-
-    // Clean up
-    GPUTensor::setHipDtypeCastFn(nullptr);
 }

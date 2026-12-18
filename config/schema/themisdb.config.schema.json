@@ -151,6 +151,51 @@
         }
       }
     },
+    "updates": {
+      "type": "object",
+      "description": "Update and hardware telemetry settings",
+      "properties": {
+        "telemetry": {
+          "type": "object",
+          "description": "Run-scoped hardware telemetry; enabled by default",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Set false to opt out of hardware telemetry",
+              "default": true
+            },
+            "endpoint_url": {
+              "type": "string",
+              "description": "HTTPS telemetry receiver URL",
+              "minLength": 1
+            },
+            "send_interval_seconds": {
+              "type": "integer",
+              "description": "Minimum reporting interval; values below one day are clamped",
+              "minimum": 0
+            },
+            "include_cpu_model": { "type": "boolean" },
+            "include_cpu_cores": { "type": "boolean" },
+            "include_ram_mb": { "type": "boolean" },
+            "include_os": { "type": "boolean" },
+            "include_arch": { "type": "boolean" },
+            "include_timezone_bucket": {
+              "type": "boolean",
+              "description": "Include a coarse UTC offset; never includes an IANA timezone or city",
+              "default": true
+            },
+            "http_timeout_seconds": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "max_retries": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
     "llm": {
       "type": "object",
       "description": "LLM and Agent Skills orchestration settings",

@@ -566,7 +566,9 @@ if(THEMIS_HAS_GGML)
         list(APPEND THEMIS_GLOBAL_COMPILE_DEFINITIONS THEMIS_HAS_GGML)
         message(STATUS "THEMIS_HAS_GGML: ON (ggml found via find_package)")
     else()
-        message(WARNING "THEMIS_HAS_GGML requested but ggml not found; falling back to FakeTensor")
+        message(FATAL_ERROR
+            "THEMIS_HAS_GGML=ON requested but ggml was not found; "
+            "the tensor bridge does not provide a simulated allocator fallback")
     endif()
 endif()
 
@@ -583,7 +585,9 @@ if(THEMIS_HAS_IO_URING)
         set(THEMIS_IO_URING_INCLUDE "${LIBURING_INCLUDE}" CACHE INTERNAL "liburing include dir for target-scoped includes")
         message(STATUS "THEMIS_HAS_IO_URING: ON (liburing found at ${LIBURING_LIB})")
     else()
-        message(WARNING "THEMIS_HAS_IO_URING requested but liburing not found; prefetch is a no-op")
+        message(FATAL_ERROR
+            "THEMIS_HAS_IO_URING=ON requested but liburing was not found; "
+            "prefetch cannot be silently disabled")
     endif()
 endif()
 

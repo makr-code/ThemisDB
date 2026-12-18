@@ -157,9 +157,10 @@ TEST_F(GraphEdgeEncryptionTest, AddEdge_WithoutEncryption_StoresPlaintext) {
     // Verify edge is stored in plaintext
     std::string edge_key = "edge:e1";
     auto blob = db_->get(edge_key);
-    ASSERT_TRUE(blob.has_value());
+    ASSERT_TRUE(blob);
+    ASSERT_TRUE(blob.value());
     
-    auto loaded = BaseEntity::deserialize("e1", *blob);
+    auto loaded = BaseEntity::deserialize("e1", *blob.value());
     auto weight = loaded.getFieldAsDouble("weight");
     ASSERT_TRUE(weight.has_value());
     EXPECT_DOUBLE_EQ(0.95, *weight);
@@ -167,6 +168,33 @@ TEST_F(GraphEdgeEncryptionTest, AddEdge_WithoutEncryption_StoresPlaintext) {
     auto metadata = loaded.getFieldAsString("metadata");
     ASSERT_TRUE(metadata.has_value());
     EXPECT_EQ("university context", *metadata);
+}
+
+TEST_F(GraphEdgeEncryptionTest, LegacySensitiveSelectorMigratesOnRewrite) {
+    graph_mgr_->setFieldEncryption(field_encryption_);
+
+    BaseEntity edge("legacy");
+    edge.setField("id", std::string("legacy"));
+    edge.setField("_from", std::string("alice"));
+    edge.setField("_to", std::string("bob"));
+    edge.setField("_weight", 4.5);
+    edge.setField("metadata", std::string("confidential"));
+    edge.setField("_sensitive", true);
+
+    const auto status = graph_mgr_->addEdge(edge);
+    ASSERT_TRUE(status.ok) << status.message;
+
+    const auto blob = db_->get("edge:legacy");
+    ASSERT_TRUE(blob);
+    ASSERT_TRUE(blob.value());
+    const auto stored = BaseEntity::deserialize("legacy", *blob.value());
+    EXPECT_FALSE(stored.hasField("_sensitive"));
+    EXPECT_EQ(stored.getFieldAsString("encrypt_fields"),
+              std::optional<std::string>(R"(["_weight","metadata"])"));
+    ASSERT_TRUE(stored.getFieldAsString("_weight"));
+    ASSERT_TRUE(stored.getFieldAsString("metadata"));
+    EXPECT_NE(*stored.getFieldAsString("_weight"), "4.500000");
+    EXPECT_NE(*stored.getFieldAsString("metadata"), "confidential");
 }
 
 TEST_F(GraphEdgeEncryptionTest, AddEdge_WithEncryption_StoresEncryptedFields) {
@@ -179,9 +207,10 @@ TEST_F(GraphEdgeEncryptionTest, AddEdge_WithEncryption_StoresEncryptedFields) {
     // Verify encrypted fields exist
     std::string edge_key = "edge:e2";
     auto blob = db_->get(edge_key);
-    ASSERT_TRUE(blob.has_value());
+    ASSERT_TRUE(blob);
+    ASSERT_TRUE(blob.value());
     
-    auto loaded = BaseEntity::deserialize("e2", *blob);
+    auto loaded = BaseEntity::deserialize("e2", *blob.value());
     
     // Plaintext fields should be absent
     EXPECT_FALSE(loaded.hasField("weight"));
@@ -201,9 +230,10 @@ TEST_F(GraphEdgeEncryptionTest, EncryptedEdge_Decrypt_RoundTrip) {
     // Load and decrypt
     std::string edge_key = "edge:e3";
     auto blob = db_->get(edge_key);
-    ASSERT_TRUE(blob.has_value());
+    ASSERT_TRUE(blob);
+    ASSERT_TRUE(blob.value());
     
-    auto loaded = BaseEntity::deserialize("e3", *blob);
+    auto loaded = BaseEntity::deserialize("e3", *blob.value());
     
     // Decrypt weight
     auto weight_enc_b64 = loaded.getFieldAsString("weight_encrypted");
@@ -238,7 +268,9 @@ TEST_F(GraphEdgeEncryptionTest, DifferentUser_CannotDecrypt) {
     
     std::string edge_key = "edge:e4";
     auto blob = db_->get(edge_key);
-    auto loaded = BaseEntity::deserialize("e4", *blob);
+    ASSERT_TRUE(blob);
+    ASSERT_TRUE(blob.value());
+    auto loaded = BaseEntity::deserialize("e4", *blob.value());
     
     auto metadata_enc_b64 = loaded.getFieldAsString("metadata_encrypted");
     ASSERT_TRUE(metadata_enc_b64.has_value());
@@ -303,7 +335,9 @@ TEST_F(GraphEdgeEncryptionTest, PartialEncryption_WeightPlain_MetadataEncrypted)
     
     std::string edge_key = "edge:e6";
     auto blob = db_->get(edge_key);
-    auto loaded = BaseEntity::deserialize("e6", *blob);
+    ASSERT_TRUE(blob);
+    ASSERT_TRUE(blob.value());
+    auto loaded = BaseEntity::deserialize("e6", *blob.value());
     
     // Weight should remain in plaintext (for graph algorithms)
     auto weight = loaded.getFieldAsDouble("weight");
@@ -385,7 +419,9 @@ TEST_F(GraphEdgeEncryptionTest, MultipleFieldsEncryption_AllDecryptCorrectly) {
     // Load and verify all encrypted
     std::string edge_key = "edge:e10";
     auto blob = db_->get(edge_key);
-    auto loaded = BaseEntity::deserialize("e10", *blob);
+    ASSERT_TRUE(blob);
+    ASSERT_TRUE(blob.value());
+    auto loaded = BaseEntity::deserialize("e10", *blob.value());
     
     EXPECT_TRUE(loaded.hasField("weight_encrypted"));
     EXPECT_TRUE(loaded.hasField("metadata_encrypted"));

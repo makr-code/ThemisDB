@@ -575,7 +575,15 @@ uint64_t WALManager::appendDurably(const WALEntry& entry) {
     return appendImpl(entry, true);
 }
 
-uint64_t WALManager::appendImpl(const WALEntry& entry, bool require_durability) {
+WALEntry WALManager::appendDurablyWithIdentity(const WALEntry& entry) {
+    WALEntry assigned_entry;
+    (void)appendImpl(entry, true, &assigned_entry);
+    return assigned_entry;
+}
+
+uint64_t WALManager::appendImpl(const WALEntry& entry,
+                                bool require_durability,
+                                WALEntry* assigned_entry) {
     std::lock_guard<std::mutex> lock(wal_mutex_);
     auto& state = walManagerState(this);
 
@@ -627,6 +635,9 @@ uint64_t WALManager::appendImpl(const WALEntry& entry, bool require_durability) 
 
     stored_entry.sequence_number = seq;
     current_sequence_.store(seq);
+    if (assigned_entry) {
+        *assigned_entry = stored_entry;
+    }
     state.wal_entries.push_back(std::move(stored_entry));
     trimInMemoryWalEntries(state.wal_entries);
     return seq;
@@ -1512,10 +1523,14 @@ bool ReplicationManager::replicate(const WALEntry& entry) {
     if (!election_->isLeader()) {
         return false;
     }
-    
+
+    // Keep durable assignment, acknowledgement, and listener publication in
+    // sequence order. Callbacks do not re-enter ReplicationManager::replicate().
+    std::lock_guard<std::mutex> publish_lock(publish_mutex_);
     try {
         // Keep the entry hidden from replication readers until its local WAL is durable.
-        uint64_t seq = wal_->appendDurably(entry);
+        WALEntry assigned_entry = wal_->appendDurablyWithIdentity(entry);
+        const uint64_t seq = assigned_entry.sequence_number;
         if (seq == 0) {
             THEMIS_ERROR("WAL append failed for entry operation={} collection={}",
                          entry.operation, entry.collection);
@@ -1530,10 +1545,10 @@ bool ReplicationManager::replicate(const WALEntry& entry) {
         }
 
         stats_.entries_replicated++;
-        stats_.bytes_replicated += entry.data.size();
+        stats_.bytes_replicated += assigned_entry.data.size();
 
-        notifyListeners([&entry](IReplicationListener& l) {
-            l.onWALEntryApplied(entry);
+        notifyListeners([&assigned_entry](IReplicationListener& l) {
+            l.onWALEntryApplied(assigned_entry);
         });
         
         return true;
@@ -1731,9 +1746,26 @@ void ReplicationManager::addWitnessNode(const std::string& node_id,
  * @param[in] listener Input parameter.
  * @details Calls: lock(), push_back().
  */
-void ReplicationManager::addListener(std::shared_ptr<IReplicationListener> listener) {
+bool ReplicationManager::addListener(std::shared_ptr<IReplicationListener> listener) {
     std::lock_guard<std::mutex> lock(manager_mutex_);
-    listeners_.push_back(listener);
+    if (!listener) {
+        return false;
+    }
+    if (std::find(listeners_.begin(), listeners_.end(), listener) != listeners_.end()) {
+        return false;
+    }
+    listeners_.push_back(std::move(listener));
+    return true;
+}
+
+bool ReplicationManager::removeListener(
+    const std::shared_ptr<IReplicationListener>& listener) {
+    std::lock_guard<std::mutex> lock(manager_mutex_);
+    const auto old_size = listeners_.size();
+    listeners_.erase(
+        std::remove(listeners_.begin(), listeners_.end(), listener),
+        listeners_.end());
+    return listeners_.size() != old_size;
 }
 
 /**
@@ -2098,7 +2130,12 @@ void ReplicationManager::compactionLoop() {
 
 void ReplicationManager::notifyListeners(
     std::function<void(IReplicationListener&)> callback) {
-    for (auto& listener : listeners_) {
+    std::vector<std::shared_ptr<IReplicationListener>> listeners_snapshot;
+    {
+        std::lock_guard<std::mutex> lock(manager_mutex_);
+        listeners_snapshot = listeners_;
+    }
+    for (const auto& listener : listeners_snapshot) {
         if (listener) {
             callback(*listener);
         }

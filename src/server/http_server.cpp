@@ -114,6 +114,7 @@
 
 // Now include http_server.h which has forward declarations
 #include "server/http_server.h"
+#include "server/host_readiness.h"
 #include "toolbox/content_fingerprinter.h"
 #include "utils/uuid.h"
 #include "server/http_shutdown_manager.h"
@@ -1772,7 +1773,8 @@ HttpServer::HttpServer(
     
     // Initialize Vector API Handler
     vector_api_ = std::make_unique<themis::server::VectorApiHandler>(
-        storage_, vector_index_, auth_, field_encryption_, key_provider_
+        storage_, vector_index_, auth_, field_encryption_, key_provider_,
+        secondary_index_
     );
     THEMIS_INFO("Vector API Handler initialized");
     
@@ -2215,7 +2217,7 @@ HttpServer::HttpServer(
     // Initialize WAL API Handler
     wal_api_ = std::make_unique<themis::server::WALApiHandler>(
         storage_, wal_applier_, wal_manager_, replication_coordinator_, auth_,
-        wal_shared_secret_, wal_hmac_secret_
+        wal_shared_secret_, wal_hmac_secret_, config_.raid_local_shard_id
     );
     THEMIS_INFO("WAL API Handler initialized");
 
@@ -3318,7 +3320,7 @@ HttpServer::HttpServer(
             THEMIS_INFO("Health/Error service created on {}:{}", health_bind, health_port);
         } catch (const std::exception& e) {
             THEMIS_ERROR("Failed to initialize Health/Error service: {}", e.what());
-            // Non-fatal: main server can continue without health service
+            health_error_service_startup_error_ = e.what();
         }
     } else {
         THEMIS_INFO("Health/Error service disabled in configuration");
@@ -3335,8 +3337,32 @@ HttpServer::~HttpServer() {
     if (mcp_subscriptions_) {
         mcp_subscriptions_->invalidateAuthorizer();
     }
+
     mcp_subscriptions_.reset();
 #endif
+}
+
+void HttpServer::setHostReadiness(
+    std::shared_ptr<themis::server::HostReadiness> readiness) {
+    host_readiness_ = std::move(readiness);
+    if (!host_readiness_) {
+        return;
+    }
+
+    host_readiness_->declare("transport.http", true, "HTTP listener");
+    host_readiness_->declare(
+        "provider.health_error",
+        config_.health_error_service_enabled,
+        config_.health_error_service_enabled
+            ? "Health/Error provider enabled"
+            : "Health/Error provider disabled");
+    host_readiness_->declare(
+        "transport.http3",
+        config_.enable_http3,
+        config_.enable_http3 ? "HTTP/3 transport enabled" : "HTTP/3 transport disabled");
+    if (monitoring_api_) {
+        monitoring_api_->setHostReadiness(host_readiness_);
+    }
 }
 
 /**
@@ -3347,6 +3373,19 @@ void HttpServer::start() {
     if (running_) {
         THEMIS_WARN("Server already running");
         return;
+    }
+
+    if (config_.health_error_service_enabled &&
+        (!health_error_service_ ||
+         !health_error_service_startup_error_.empty())) {
+        const std::string error = health_error_service_startup_error_.empty()
+            ? "Health/Error service was not initialized"
+            : health_error_service_startup_error_;
+        if (host_readiness_) {
+            host_readiness_->reportFailed("provider.health_error", error);
+        }
+        throw std::runtime_error(
+            "Health/Error service startup failed: " + error);
     }
 
 #ifdef THEMIS_ENABLE_MCP
@@ -3434,9 +3473,17 @@ void HttpServer::start() {
         try {
             health_error_service_->start();
             THEMIS_INFO("Health/Error service started successfully");
+            if (host_readiness_) {
+                host_readiness_->reportReady(
+                    "provider.health_error",
+                    "Health/Error listener started");
+            }
         } catch (const std::exception& e) {
             THEMIS_ERROR("Failed to start Health/Error service: {}", e.what());
-            // Non-fatal: main server continues
+            if (host_readiness_) {
+                host_readiness_->reportFailed("provider.health_error", e.what());
+            }
+            throw;
         }
     }
 
@@ -3445,7 +3492,13 @@ void HttpServer::start() {
     if (config_.enable_http3) {
         try {
             if (!config_.enable_tls) {
-                THEMIS_WARN("HTTP/3 requires TLS; enable_http3 ignored because enable_tls=false");
+                const std::string error =
+                    "HTTP/3 requires TLS; enable_tls is false";
+                THEMIS_ERROR("{}", error);
+                if (host_readiness_) {
+                    host_readiness_->reportFailed("transport.http3", error);
+                }
+                throw std::runtime_error(error);
             } else {
                 uint16_t h3_port = config_.http3_port != 0 ? config_.http3_port : config_.port;
                 auto* ssl_ctx_raw = Http3Handler::createSslContext(
@@ -3457,23 +3510,48 @@ void HttpServer::start() {
                         config_.http3_max_idle_timeout_ms);
                     http3_handler_->start();
                     THEMIS_INFO("HTTP/3 (QUIC) handler started on UDP {}:{}", config_.host, h3_port);
+                    if (host_readiness_) {
+                        host_readiness_->reportReady(
+                            "transport.http3",
+                            "HTTP/3 listener started");
+                    }
                 } else {
                     THEMIS_ERROR("HTTP/3: Failed to create SSL context; HTTP/3 disabled");
+                    if (host_readiness_) {
+                        host_readiness_->reportFailed(
+                            "transport.http3",
+                            "Failed to create HTTP/3 TLS context");
+                    }
+                    throw std::runtime_error(
+                        "Failed to create HTTP/3 TLS context");
                 }
             }
         } catch (const std::exception& e) {
-            THEMIS_ERROR("Failed to start HTTP/3 handler: {}; HTTP/3 disabled", e.what());
-            // Non-fatal: HTTP/1.1 and HTTP/2 continue
+            THEMIS_ERROR("Failed to start HTTP/3 handler: {}", e.what());
+            if (host_readiness_) {
+                host_readiness_->reportFailed("transport.http3", e.what());
+            }
+            throw;
         }
     }
 #endif
 
-#ifdef THEMIS_VERSION_STRING
-    THEMIS_INFO("🎉 ThemisDB {} is now READY for operations", THEMIS_VERSION_STRING);
-#else
-    THEMIS_INFO("🎉 ThemisDB 1.0.1 is now READY for operations");
+#ifndef THEMIS_ENABLE_HTTP3
+    if (config_.enable_http3) {
+        if (host_readiness_) {
+            host_readiness_->reportFailed(
+                "transport.http3",
+                "HTTP/3 is enabled but absent from this build");
+        }
+        throw std::runtime_error(
+            "HTTP/3 is enabled but absent from this build");
+    }
 #endif
 
+    if (host_readiness_) {
+        host_readiness_->reportReady(
+            "transport.http", "HTTP listener and worker pool started");
+    }
     THEMIS_INFO("HTTP Server started successfully");
 }
 
@@ -7556,6 +7634,15 @@ http::response<http::string_body> HttpServer::routeRequest(
                             });
 
                         themis::rag::RetrievalExecutionContext execution_context;
+                        if (retrieval_auth_context.user_id.empty()) {
+                            auto response = makeErrorResponse(
+                                http::status::service_unavailable,
+                                "AQL RAG trusted identity is unavailable", req);
+                            applyGovernanceHeaders(req, response);
+                            return response;
+                        }
+                        execution_context.principal_id =
+                            retrieval_auth_context.user_id;
                         const auto request_timeout_ms =
                             request_timeout_ms_live_.load(std::memory_order_relaxed);
                         if (request_timeout_ms != 0) {
@@ -7757,6 +7844,17 @@ http::response<http::string_body> HttpServer::routeRequest(
                     }
 
                     rag::RetrievalExecutionContext retrieval_execution;
+                    if (retrieval_auth_context.user_id.empty()) {
+                        auto response = makeErrorResponse(
+                            http::status::service_unavailable,
+                            "RAG trusted identity is unavailable", req);
+                        applyGovernanceHeaders(req, response);
+                        return response;
+                    }
+                    retrieval_execution.principal_id =
+                        retrieval_auth_context.user_id;
+                    retrieval_execution.cancelled =
+                        std::make_shared<std::atomic<bool>>(false);
                     const auto request_timeout_ms =
                         request_timeout_ms_live_.load(std::memory_order_relaxed);
                     if (request_timeout_ms != 0) {
@@ -7769,6 +7867,17 @@ http::response<http::string_body> HttpServer::routeRequest(
                             const std::string& requested_collection) {
                             return requested_collection == authorized_collection;
                         };
+                    const auto trace_context =
+                        themis::core::concerns::W3CTraceContextPropagator::extract(
+                            req_headers);
+                    retrieval_execution.trace_id =
+                        trace_context->get(
+                            themis::core::concerns::context_keys::kTraceId)
+                            .value_or("");
+                    retrieval_execution.span_id =
+                        trace_context->get(
+                            themis::core::concerns::context_keys::kSpanId)
+                            .value_or("");
 
                     auto makeRetrievalTimeoutResponse = [&]() {
                         auto response = makeErrorResponse(
@@ -7816,6 +7925,11 @@ http::response<http::string_body> HttpServer::routeRequest(
                         llm_request.model_id = payload.value("model", std::string{"default"});
                         llm_request.max_tokens = max_tokens;
                         llm_request.temperature = static_cast<float>(payload.value("temperature", 0.7));
+                        llm_request.trace_id = retrieval_execution.trace_id;
+                        llm_request.span_id = retrieval_execution.span_id;
+                        llm_request.deadline = retrieval_execution.deadline;
+                        llm_request.cancellation_token =
+                            retrieval_execution.cancelled;
                         if (!lora_id.empty()) {
                             llm_request.lora_adapter_id = lora_id;
                         }

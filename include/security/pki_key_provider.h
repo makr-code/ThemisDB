@@ -16,6 +16,7 @@
 #include "storage/rocksdb_wrapper.h"
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 
 namespace themis {
@@ -82,13 +83,30 @@ public:
      * @note This method does not authorize the caller or verify group membership.
      *       Callers must perform that check separately. This is a load-or-create
      *       operation, not a read-only lookup.
-     * @note The current statusless storage read can make a backend read failure
-     *       indistinguishable from a missing key; this method must not be used
-     *       to distinguish those outcomes.
+     * @note This operation propagates storage read failures and is intended for
+     *       callers that explicitly allow provisioning. Read/decrypt callers
+     *       must use getExistingGroupDEK().
      * @note Concurrent calls through the same provider instance are serialized
      *       while accessing group-key state.
      */
     std::vector<uint8_t> getGroupDEK(const std::string& group_name);
+
+    /**
+     * @brief Retrieve an existing group DEK without creating or writing key state.
+     * @param group_name Group identifier used to select the current persisted key.
+     * @return The existing current group DEK, or `std::nullopt` when metadata
+     *         and key state are confirmed absent.
+     * @throws StorageReadException if either storage read fails.
+     * @throws std::runtime_error if metadata or encrypted key data is malformed,
+     *         or if authenticated decryption fails.
+     * @note The persisted records are checked even when an in-memory cache entry
+     *       exists, so cache state cannot mask backend or deletion failures.
+     * @note This method does not authorize the caller or verify group membership.
+     *       It never writes key or metadata records and must be used by
+     *       read/decrypt consumers that cannot create keys.
+     */
+    [[nodiscard]] std::optional<std::vector<uint8_t>>
+    getExistingGroupDEK(const std::string& group_name);
     
     /**
      * @brief Rotate Group DEK.
@@ -144,6 +162,14 @@ private:
      * @return Return value.
      */
     std::vector<uint8_t> loadOrCreateGroupDEK(const std::string& group_name, uint32_t version);
+    /**
+     * @brief Decrypt and validate a persisted group-DEK record.
+     * @param encrypted Persisted nonce || ciphertext || authentication-tag bytes.
+     * @return The authenticated 32-byte group DEK.
+     * @throws std::runtime_error if the record is malformed or authentication fails.
+     */
+    std::vector<uint8_t> decryptGroupDEKRecord(
+        const std::vector<uint8_t>& encrypted) const;
     /**
      * @brief Group Dek Db Key.
      * @param[in] group_name Name of the group.

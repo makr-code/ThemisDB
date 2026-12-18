@@ -429,8 +429,8 @@ QueryOptimizer::executeOptimizedKeys(QueryEngine& engine, const ConjunctiveQuery
 		}
 		diagMsg += "; estimated_rows: " + std::to_string(estimated_rows);
 		return Err<std::vector<std::string>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-			diagMsg
+			result.error().code(),
+			diagMsg + ": " + result.error().message()
 		);
 	}
 	return Ok(result.value());
@@ -449,8 +449,8 @@ QueryOptimizer::executeOptimizedEntities(QueryEngine& engine, const ConjunctiveQ
 		diagMsg += "; plan_cost: " + std::to_string(plan_cost);
 		diagMsg += "; estimated_rows: " + std::to_string(estimated_rows);
 		return Err<std::vector<BaseEntity>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-			diagMsg
+			result.error().code(),
+			diagMsg + ": " + result.error().message()
 		);
 	}
 	return Ok(result.value());
@@ -479,8 +479,8 @@ QueryOptimizer::executeOptimizedEntities(
 		diag_msg += "; plan_cost: " + std::to_string(plan_cost);
 		diag_msg += "; estimated_rows: " + std::to_string(estimated_rows);
 		return Err<std::vector<BaseEntity>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-			std::move(diag_msg));
+			result.error().code(),
+			diag_msg + ": " + result.error().message());
 	}
 	return Ok(std::move(*result));
 }
@@ -497,8 +497,8 @@ QueryOptimizer::executeOptimizedCount(QueryEngine& engine, const ConjunctiveQuer
 		}
 		diagMsg += "; cost_estimate: " + std::to_string(cost_estimate);
 		return Err<size_t>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-			diagMsg
+			result.error().code(),
+			diagMsg + ": " + result.error().message()
 		);
 	}
 	return Ok(result.value().size());

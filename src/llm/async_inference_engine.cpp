@@ -13,7 +13,13 @@
 #include <spdlog/spdlog.h>
 #include "utils/thread_join_utils.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <cstring>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <openssl/evp.h>
 #include <sstream>
 #include <iomanip>
 #include "utils/logger.h"
@@ -36,6 +42,241 @@ InferenceResponse makeFailedResponse(const AsyncInferenceRequest& request,
     failed.metadata["request_id"] = request.request_id;
     failed.metadata["priority"] = request.priority;
     return failed;
+}
+
+std::uint32_t floatBits(float value) {
+    std::uint32_t bits = 0;
+    static_assert(sizeof(bits) == sizeof(value));
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+json makeImageIdentity(const std::vector<std::string>& image_paths) {
+    json images = json::array();
+    for (const auto& image_path : image_paths) {
+        std::error_code ec;
+        const auto path = std::filesystem::path(image_path);
+        const auto status = std::filesystem::status(path, ec);
+        if (ec || !std::filesystem::is_regular_file(status)) {
+            throw std::runtime_error(
+                "Cannot establish multimodal dedup identity for image '" +
+                image_path + "': not a readable regular file");
+        }
+
+        const auto before_size = std::filesystem::file_size(path, ec);
+        if (ec) {
+            throw std::runtime_error(
+                "Cannot establish multimodal dedup identity for image '" +
+                image_path + "': file size is unreadable");
+        }
+        const auto before_time = std::filesystem::last_write_time(path, ec);
+        if (ec) {
+            throw std::runtime_error(
+                "Cannot establish multimodal dedup identity for image '" +
+                image_path + "': modification metadata is unreadable");
+        }
+
+        std::ifstream file(path, std::ios::binary);
+        if (!file) {
+            throw std::runtime_error(
+                "Cannot establish multimodal dedup identity for image '" +
+                image_path + "': file cannot be opened");
+        }
+
+        using DigestContext =
+            std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>;
+        DigestContext context(EVP_MD_CTX_new(), &EVP_MD_CTX_free);
+        if (!context ||
+            EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr) != 1) {
+            throw std::runtime_error(
+                "Cannot establish multimodal dedup identity for image '" +
+                image_path + "': SHA-256 initialization failed");
+        }
+
+        std::array<char, 32768> buffer{};
+        std::uint64_t bytes_read = 0;
+        while (file.read(buffer.data(), static_cast<std::streamsize>(buffer.size())) ||
+               file.gcount() > 0) {
+            const auto count = static_cast<std::size_t>(file.gcount());
+            if (EVP_DigestUpdate(context.get(), buffer.data(), count) != 1) {
+                throw std::runtime_error(
+                    "Cannot establish multimodal dedup identity for image '" +
+                    image_path + "': SHA-256 update failed");
+            }
+            bytes_read += static_cast<std::uint64_t>(count);
+        }
+        if (file.bad()) {
+            throw std::runtime_error(
+                "Cannot establish multimodal dedup identity for image '" +
+                image_path + "': file read failed");
+        }
+
+        std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
+        unsigned int digest_size = 0;
+        if (EVP_DigestFinal_ex(context.get(), digest.data(), &digest_size) != 1 ||
+            digest_size != 32) {
+            throw std::runtime_error(
+                "Cannot establish multimodal dedup identity for image '" +
+                image_path + "': SHA-256 finalization failed");
+        }
+
+        const auto after_size = std::filesystem::file_size(path, ec);
+        if (ec) {
+            throw std::runtime_error(
+                "Cannot establish multimodal dedup identity for image '" +
+                image_path + "': file became unreadable while hashing");
+        }
+        const auto after_time = std::filesystem::last_write_time(path, ec);
+        if (ec) {
+            throw std::runtime_error(
+                "Cannot establish multimodal dedup identity for image '" +
+                image_path + "': modification metadata became unreadable");
+        }
+        if (bytes_read != before_size || before_size != after_size ||
+            before_time != after_time) {
+            throw std::runtime_error(
+                "Cannot establish multimodal dedup identity for image '" +
+                image_path + "': file changed while hashing");
+        }
+
+        std::ostringstream encoded;
+        encoded << std::hex << std::setfill('0');
+        for (unsigned int index = 0; index < digest_size; ++index) {
+            encoded << std::setw(2) << static_cast<unsigned int>(digest[index]);
+        }
+        images.push_back({
+            {"path", image_path},
+            {"size_bytes", before_size},
+            {"sha256", encoded.str()}
+        });
+    }
+    return images;
+}
+
+std::optional<std::string> makeDedupKey(
+    const InferenceRequest& request,
+    const std::shared_ptr<PromptPolicy>& policy,
+    const std::shared_ptr<ILLMPlugin>& plugin,
+    const json& image_identity) {
+    if (!plugin) {
+        return std::nullopt;
+    }
+
+    const auto model = plugin->getModelInfo();
+    if (!model || !model->is_loaded) {
+        return std::nullopt;
+    }
+
+    const bool has_model_generation =
+        (!model->path.empty() && !model->loaded_at.empty()) ||
+        (model->metadata.is_object() &&
+         (model->metadata.contains("themis.base_model.sha256") ||
+          model->metadata.contains("generation") ||
+          model->metadata.contains("model_generation")));
+    if (!has_model_generation) {
+        // A logical model name is not a generation identity. In this case a
+        // cache miss is safer than reusing a response after reload or replacement.
+        return std::nullopt;
+    }
+
+    json provider = {
+        {"address", reinterpret_cast<std::uintptr_t>(plugin.get())},
+        {"plugin_version", plugin->getCapabilities().plugin_version},
+        {"model", {
+            {"name", model->name},
+            {"path", model->path},
+            {"format", model->format},
+            {"architecture", model->architecture},
+            {"model_id", model->model_id},
+            {"loaded_at", model->loaded_at},
+            {"size_bytes", model->size_bytes},
+            {"quantization", model->quantization},
+            {"metadata", model->metadata}
+        }}
+    };
+
+    json adapter = nullptr;
+    if (request.lora_adapter_id && !request.lora_adapter_id->empty()) {
+        for (const auto& candidate : plugin->listLoRAs()) {
+            const bool id_matches =
+                candidate.id == *request.lora_adapter_id ||
+                candidate.lora_id == *request.lora_adapter_id ||
+                candidate.adapter_id == *request.lora_adapter_id;
+            if (!id_matches) {
+                continue;
+            }
+            if (!candidate.is_loaded ||
+                (candidate.path.empty() &&
+                 (!candidate.metadata.is_object() || candidate.metadata.empty()))) {
+                return std::nullopt;
+            }
+            adapter = {
+                {"id", candidate.id},
+                {"lora_id", candidate.lora_id},
+                {"adapter_id", candidate.adapter_id},
+                {"path", candidate.path},
+                {"base_model", candidate.base_model},
+                {"base_model_id", candidate.base_model_id},
+                {"size_bytes", candidate.size_bytes},
+                {"scale_bits", floatBits(candidate.scale)},
+                {"metadata", candidate.metadata}
+            };
+            break;
+        }
+        if (adapter.is_null()) {
+            return std::nullopt;
+        }
+    }
+
+    json policy_identity = nullptr;
+    if (policy) {
+        json rules = json::array();
+        for (const auto& compiled : policy->rules()) {
+            rules.push_back({
+                {"name", compiled.rule.name},
+                {"pattern", compiled.rule.pattern},
+                {"block", compiled.rule.block},
+                {"redact_with", compiled.rule.redact_with}
+            });
+        }
+        policy_identity = {
+            {"address", reinterpret_cast<std::uintptr_t>(policy.get())},
+            {"rules", std::move(rules)}
+        };
+    }
+
+    json tools = json::array();
+    for (const auto& tool : request.tools) {
+        tools.push_back({
+            {"name", tool.name},
+            {"description", tool.description},
+            {"parameters", tool.parameters}
+        });
+    }
+
+    json identity = {
+        {"version", 2},
+        {"tenant_id", request.tenant_id},
+        {"prompt", request.prompt},
+        {"system_prompt", request.system_prompt.value_or("")},
+        {"model_id", request.model_id},
+        {"max_tokens", request.max_tokens},
+        {"temperature_bits", floatBits(request.temperature)},
+        {"top_p_bits", floatBits(request.top_p)},
+        {"top_k", request.top_k},
+        {"repetition_penalty_bits", floatBits(request.repetition_penalty)},
+        {"grammar_type", request.grammar_type.value_or("")},
+        {"grammar_ebnf", request.grammar_ebnf.value_or("")},
+        {"json_schema", request.json_schema.value_or(json())},
+        {"tools", std::move(tools)},
+        {"stop_sequences", request.stop_sequences},
+        {"images", image_identity},
+        {"metadata", request.metadata},
+        {"policy", std::move(policy_identity)},
+        {"provider", std::move(provider)},
+        {"adapter", std::move(adapter)}
+    };
+    return identity.dump();
 }
 
 }  // namespace
@@ -1014,6 +1255,7 @@ InferenceResponse AsyncInferenceEngine::processRequest(
     // Build an effective InferenceRequest that wraps the stream_callback so
     // cancellation (and deadline expiry) are checked at every token boundary.
     InferenceRequest effective_request = request.request;
+    effective_request.request_id = request.request_id;
     auto deadline = request.deadline;
     effective_request.additional_cancellation_tokens.push_back(request.cancel_token);
     if (deadline != std::chrono::steady_clock::time_point{} &&
@@ -1056,30 +1298,6 @@ InferenceResponse AsyncInferenceEngine::processRequest(
             }
             original_cb(token);
         };
-    }
-
-    // Check deduplication cache (skip for streaming requests as they cannot be cached)
-    // Dedup key covers prompt, model id and requested LoRA adapter ("<none>" when no
-    // adapter) so responses produced with different adapters never collide.
-    const std::string dedup_key = effective_request.prompt + "|" + effective_request.model_id + "|lora=" +
-        ((effective_request.lora_adapter_id && !effective_request.lora_adapter_id->empty())
-             ? *effective_request.lora_adapter_id
-             : std::string("<none>"));
-    if (dedup_cache_ && !effective_request.stream_callback) {
-        auto cached = dedup_cache_->get(dedup_key);
-        if (cached.has_value()) {
-            stats_.total_dedup_cache_hits.fetch_add(1, std::memory_order_relaxed);
-            spdlog::debug("Dedup cache hit for request {}", request.request_id);
-            // Protect concurrent metadata access with a lock
-            std::lock_guard<std::mutex> meta_lock(cache_meta_mutex_);
-            cached->cache_hit = true;
-            cached->metadata["async"] = true;
-            cached->metadata["queue_time_ms"] = queue_time;
-            cached->metadata["request_id"] = request.request_id;
-            cached->metadata["priority"] = request.priority;
-            return *cached;
-        }
-        stats_.total_dedup_cache_misses.fetch_add(1, std::memory_order_relaxed);
     }
 
     // Apply prompt safety policy (prompt injection mitigation).
@@ -1133,6 +1351,41 @@ InferenceResponse AsyncInferenceEngine::processRequest(
         return failed;
     }
 
+    // Dedup lookup is permitted only after policy authorization and only for an
+    // exact, generation-bound identity. Missing model/adapter identity is a
+    // deliberate miss rather than an unsafe fallback.
+    std::optional<json> image_identity;
+    std::optional<std::string> dedup_key;
+    if (dedup_cache_ && !streaming_mode) {
+        try {
+            image_identity = makeImageIdentity(effective_request.image_paths);
+        } catch (const std::exception& e) {
+            spdlog::error(
+                "AsyncInferenceEngine: request {} has invalid multimodal dedup input: {}",
+                request.request_id, e.what());
+            return makeFailedResponse(request, queue_time, e.what());
+        }
+        dedup_key = makeDedupKey(
+            effective_request, policy_snapshot, plugin_snapshot, *image_identity);
+    }
+    if (dedup_cache_ && dedup_key) {
+        auto cached = dedup_cache_->getExact(*dedup_key);
+        if (cached.has_value()) {
+            stats_.total_dedup_cache_hits.fetch_add(1, std::memory_order_relaxed);
+            spdlog::debug("Dedup cache hit for request {}", request.request_id);
+            cached->cache_hit = true;
+            cached->request_id = request.request_id;
+            cached->trace_id = effective_request.trace_id;
+            cached->span_id = effective_request.span_id;
+            cached->metadata["async"] = true;
+            cached->metadata["queue_time_ms"] = queue_time;
+            cached->metadata["request_id"] = request.request_id;
+            cached->metadata["priority"] = request.priority;
+            return *cached;
+        }
+        stats_.total_dedup_cache_misses.fetch_add(1, std::memory_order_relaxed);
+    }
+
     // Call plugin (blocking inference). Plugin failures are translated into a
     // structured failed response rather than throwing across the async boundary.
     InferenceResponse response;
@@ -1163,8 +1416,30 @@ InferenceResponse AsyncInferenceEngine::processRequest(
     // Store in deduplication cache (skip for streaming requests)
     // Never cache error responses (e.g. a rejected LoRA adapter), so a later valid
     // request is not answered with a stale failure.
-    if (dedup_cache_ && !effective_request.stream_callback && response.error_message.empty()) {
-        dedup_cache_->put(dedup_key, response);
+    if (dedup_cache_ && dedup_key && response.success &&
+        response.error_message.empty()) {
+        try {
+            const auto current_image_identity =
+                makeImageIdentity(effective_request.image_paths);
+            if (current_image_identity != *image_identity) {
+                return makeFailedResponse(
+                    request,
+                    queue_time,
+                    "Multimodal input changed during inference; response discarded");
+            }
+        } catch (const std::exception& e) {
+            spdlog::error(
+                "AsyncInferenceEngine: request {} image identity check failed: {}",
+                request.request_id, e.what());
+            return makeFailedResponse(request, queue_time, e.what());
+        }
+        if (makeDedupKey(
+                effective_request,
+                policy_snapshot,
+                plugin_snapshot,
+                *image_identity) == dedup_key) {
+            dedup_cache_->put(*dedup_key, response);
+        }
     }
     
     // Add metadata

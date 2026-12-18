@@ -46,6 +46,7 @@
 #include "cache/semantic_cache.h"
 #include "server/auth_middleware.h"
 #include "server/chunked_response_writer.h"
+#include "server/group_decryption_guard.h"
 #include "security/encryption.h"
 #include "security/pki_key_provider.h"
 #include "metadata/index_recommender.h"
@@ -68,6 +69,7 @@
 #include <limits>
 #include <ostream>
 #include <streambuf>
+#include <unordered_map>
 
 namespace themis {
 namespace server {
@@ -440,11 +442,13 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
         const auto query_context = timeout_ms == 0
             ? request_context
             : request_context.child(std::chrono::milliseconds(timeout_ms));
-        enum class TimeoutSource { None, Server, Body };
+        enum class TimeoutSource { None, Server, Body, Cancelled };
         auto timeout_source = TimeoutSource::None;
         auto isTimedOut = [&]() {
             if (request_context.shouldStop()) {
-                timeout_source = TimeoutSource::Server;
+                timeout_source = request_context.stopReason() == query::StopReason::Cancelled
+                    ? TimeoutSource::Cancelled
+                    : TimeoutSource::Server;
                 return true;
             }
             if (timeout_ms != 0 && query_context.isDeadlineExceeded()) {
@@ -455,14 +459,29 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
             return false;
         };
         auto timeoutResponse = [&]() {
+            if (timeout_source == TimeoutSource::Cancelled) {
+                span.setStatus(false, "query cancelled");
+                return makeErrorResponse(static_cast<http::status>(499),
+                    "query request was cancelled", req);
+            }
             if (timeout_source == TimeoutSource::Server) {
-                span.setStatus(false, "query request deadline or cancellation");
+                span.setStatus(false, "query request deadline");
                 return makeErrorResponse(http::status::gateway_timeout,
-                    "query deadline exceeded or request cancelled", req);
+                    "query request deadline exceeded", req);
             }
             span.setStatus(false, "query timeout");
             return makeErrorResponse(http::status::request_timeout,
                 "query exceeded timeout of " + std::to_string(timeout_ms) + " ms", req);
+        };
+        auto stoppedResponse = [&](query::StopReason reason) {
+            if (reason == query::StopReason::Cancelled) {
+                timeout_source = TimeoutSource::Cancelled;
+            } else if (request_context.stopReason() == query::StopReason::DeadlineExceeded) {
+                timeout_source = TimeoutSource::Server;
+            } else {
+                timeout_source = TimeoutSource::Body;
+            }
+            return timeoutResponse();
         };
         if (isTimedOut()) {
             return timeoutResponse();
@@ -568,15 +587,34 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
     q.fulltextPredicate = {};
     q.spatialPredicate = {};
     struct QueryExecStatus {
-        bool ok = 0;
+        bool ok = false;
         std::string message = {};
+        errors::ErrorCode code = errors::ErrorCode::ERR_UNKNOWN;
     };
 
     auto make_ok_status = []() -> QueryExecStatus {
-        return QueryExecStatus{true, ""};
+        return QueryExecStatus{true, "", errors::ErrorCode::ERR_UNKNOWN};
     };
-    auto make_error_status = [](const std::string& message) -> QueryExecStatus {
-        return QueryExecStatus{false, message};
+    auto make_error_status = [](const Error& error) -> QueryExecStatus {
+        return QueryExecStatus{false, error.message(), error.code()};
+    };
+    auto queryErrorStatus = [](errors::ErrorCode code) {
+        switch (code) {
+            case errors::ErrorCode::ERR_QUERY_CANCELLED:
+                return static_cast<http::status>(499);
+            case errors::ErrorCode::ERR_QUERY_TIMEOUT:
+                return http::status::request_timeout;
+            case errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED:
+                return http::status::payload_too_large;
+            case errors::ErrorCode::ERR_STORAGE_CORRUPTION:
+                return http::status::internal_server_error;
+            case errors::ErrorCode::ERR_STORAGE_NOT_OPEN:
+            case errors::ErrorCode::ERR_STORAGE_IO_ERROR:
+            case errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED:
+                return http::status::service_unavailable;
+            default:
+                return http::status::bad_request;
+        }
     };
 
         themis::query::QueryEngine engine(*storage_, *secondary_index_);
@@ -609,13 +647,13 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                             ? TimeoutSource::Server
                             : TimeoutSource::Body;
                     }
-                    return timeoutResponse();
+                    return stoppedResponse(stop_reason);
                 }
                 if (isTimedOut()) {
                     return timeoutResponse();
                 }
                 if (!result) {
-                    res = {make_error_status(result.error().message()), 0};
+                    res = {make_error_status(result.error()), 0};
                 } else {
                     res = {make_ok_status(), result.value().size()};
                 }
@@ -626,9 +664,17 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     if (isTimedOut()) {
                         return timeoutResponse();
                     }
-                    auto result = opt.executeOptimizedCount(engine, q, plan);
+                    query::StopReason stop_reason = query::StopReason::None;
+                    auto keys_result = engine.executeAndKeysSequential(
+                        q.table, plan.orderedPredicates, query_context, &stop_reason);
+                    if (stop_reason != query::StopReason::None) {
+                        return stoppedResponse(stop_reason);
+                    }
+                    Result<std::size_t> result = keys_result
+                        ? Ok(keys_result->size())
+                        : Err<std::size_t>(keys_result.error().code(), keys_result.error().message());
                     if (!result) {
-                        res = {make_error_status(result.error().message()), 0};
+                        res = {make_error_status(result.error()), 0};
                     } else {
                         res = {make_ok_status(), *result};
                     }
@@ -652,9 +698,16 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     if (isTimedOut()) {
                         return timeoutResponse();
                     }
-                    auto result = engine.executeAndCount(q);
+                    query::StopReason stop_reason = query::StopReason::None;
+                    auto keys_result = engine.executeAndKeys(q, query_context, &stop_reason);
+                    if (stop_reason != query::StopReason::None) {
+                        return stoppedResponse(stop_reason);
+                    }
+                    Result<std::size_t> result = keys_result
+                        ? Ok(keys_result->size())
+                        : Err<std::size_t>(keys_result.error().code(), keys_result.error().message());
                     if (!result) {
-                        res = {make_error_status(result.error().message()), 0};
+                        res = {make_error_status(result.error()), 0};
                     } else {
                         res = {make_ok_status(), *result};
                     }
@@ -674,7 +727,7 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
             }
             if (!res.first.ok) {
                 span.setStatus(false, res.first.message);
-                return makeErrorResponse(http::status::bad_request, res.first.message, req);
+                return makeErrorResponse(queryErrorStatus(res.first.code), res.first.message, req);
             }
 
             span.setAttribute("query.exec_mode", exec_mode);
@@ -704,13 +757,13 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                             ? TimeoutSource::Server
                             : TimeoutSource::Body;
                     }
-                    return timeoutResponse();
+                    return stoppedResponse(stop_reason);
                 }
                 if (isTimedOut()) {
                     return timeoutResponse();
                 }
                 if (!result) {
-                    res = {make_error_status(result.error().message()), std::vector<std::string>{}};
+                    res = {make_error_status(result.error()), std::vector<std::string>{}};
                 } else {
                     res = {make_ok_status(), std::move(*result)};
                 }
@@ -721,9 +774,14 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     if (isTimedOut()) {
                         return timeoutResponse();
                     }
-                    auto result = opt.executeOptimizedKeys(engine, q, plan);
+                    query::StopReason stop_reason = query::StopReason::None;
+                    auto result = engine.executeAndKeysSequential(
+                        q.table, plan.orderedPredicates, query_context, &stop_reason);
+                    if (stop_reason != query::StopReason::None) {
+                        return stoppedResponse(stop_reason);
+                    }
                     if (!result) {
-                        res = {make_error_status(result.error().message()), std::vector<std::string>{}};
+                        res = {make_error_status(result.error()), std::vector<std::string>{}};
                     } else {
                         res = {make_ok_status(), std::move(*result)};
                     }
@@ -747,9 +805,13 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     if (isTimedOut()) {
                         return timeoutResponse();
                     }
-                    auto result = engine.executeAndKeys(q);
+                    query::StopReason stop_reason = query::StopReason::None;
+                    auto result = engine.executeAndKeys(q, query_context, &stop_reason);
+                    if (stop_reason != query::StopReason::None) {
+                        return stoppedResponse(stop_reason);
+                    }
                     if (!result) {
-                        res = {make_error_status(result.error().message()), std::vector<std::string>{}};
+                        res = {make_error_status(result.error()), std::vector<std::string>{}};
                     } else {
                         res = {make_ok_status(), std::move(*result)};
                     }
@@ -769,7 +831,7 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
             }
             if (!res.first.ok) {
                 span.setStatus(false, res.first.message);
-                return makeErrorResponse(http::status::bad_request, res.first.message, req);
+                return makeErrorResponse(queryErrorStatus(res.first.code), res.first.message, req);
             }
             
             span.setAttribute("query.exec_mode", exec_mode);
@@ -812,13 +874,13 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                             ? TimeoutSource::Server
                             : TimeoutSource::Body;
                     }
-                    return timeoutResponse();
+                    return stoppedResponse(stop_reason);
                 }
                 if (isTimedOut()) {
                     return timeoutResponse();
                 }
                 if (!result) {
-                    res = {make_error_status(result.error().message()), std::vector<themis::BaseEntity>{}};
+                    res = {make_error_status(result.error()), std::vector<themis::BaseEntity>{}};
                 } else {
                     res = {make_ok_status(), std::move(*result)};
                 }
@@ -829,9 +891,14 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     if (isTimedOut()) {
                         return timeoutResponse();
                     }
-                    auto result = opt.executeOptimizedEntities(engine, q, plan);
+                    query::StopReason stop_reason = query::StopReason::None;
+                    auto result = opt.executeOptimizedEntities(
+                        engine, q, plan, query_context, &stop_reason);
+                    if (stop_reason != query::StopReason::None) {
+                        return stoppedResponse(stop_reason);
+                    }
                     if (!result) {
-                        res = {make_error_status(result.error().message()), std::vector<themis::BaseEntity>{}};
+                        res = {make_error_status(result.error()), std::vector<themis::BaseEntity>{}};
                     } else {
                         res = {make_ok_status(), std::move(*result)};
                     }
@@ -855,9 +922,13 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                     if (isTimedOut()) {
                         return timeoutResponse();
                     }
-                    auto result = engine.executeAndEntities(q);
+                    query::StopReason stop_reason = query::StopReason::None;
+                    auto result = engine.executeAndEntities(q, query_context, &stop_reason);
+                    if (stop_reason != query::StopReason::None) {
+                        return stoppedResponse(stop_reason);
+                    }
                     if (!result) {
-                        res = {make_error_status(result.error().message()), std::vector<themis::BaseEntity>{}};
+                        res = {make_error_status(result.error()), std::vector<themis::BaseEntity>{}};
                     } else {
                         res = {make_ok_status(), std::move(*result)};
                     }
@@ -877,7 +948,7 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
             }
             if (!res.first.ok) {
                 span.setStatus(false, res.first.message);
-                return makeErrorResponse(http::status::bad_request, res.first.message, req);
+                return makeErrorResponse(queryErrorStatus(res.first.code), res.first.message, req);
             }
             
             span.setAttribute("query.exec_mode", exec_mode);
@@ -907,9 +978,14 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                 bool enabled = false;
                 std::vector<std::string> fields;
                 std::string context_type = "user";
+                nlohmann::json coll_encryption = nlohmann::json::object();
                 if (!schema.is_null() && schema.contains("collections") && schema["collections"].contains(table)) {
                     auto coll = schema["collections"][table];
                     enabled = coll.contains("encryption") && coll["encryption"].value("enabled", false);
+                    if (coll.contains("encryption") &&
+                        coll["encryption"].is_object()) {
+                        coll_encryption = coll["encryption"];
+                    }
                     if (enabled && coll["encryption"].contains("fields")) {
                         const auto& fields_array = coll["encryption"]["fields"];
                         fields.reserve(fields_array.size());
@@ -919,16 +995,119 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                         context_type = coll["encryption"].value("context_type", "user");
                     }
                 }
-                // Extract user_id and groups from JWT for decryption context
-                auto auth_ctx = extractAuthContext(req);
-                std::string user_ctx = auth_ctx.user_id.empty() ? "anonymous" : auth_ctx.user_id;
+                const auto& auth_ctx = query_auth_context;
+                std::string user_ctx =
+                    auth_ctx.user_id.empty() ? "anonymous" : auth_ctx.user_id;
                 auto pki = std::dynamic_pointer_cast<themis::security::PKIKeyProvider>(key_provider_);
-                for (const auto& e : res.second) {
+
+                std::vector<nlohmann::json> decoded_results;
+                std::vector<std::string> unparsed_results;
+                std::vector<bool> parsed_results;
+                decoded_results.reserve(res.second.size());
+                unparsed_results.reserve(res.second.size());
+                parsed_results.reserve(res.second.size());
+                for (const auto& entity : res.second) {
+                    const auto serialized = entity.toJson();
+                    try {
+                        decoded_results.push_back(
+                            nlohmann::json::parse(serialized));
+                        unparsed_results.emplace_back();
+                        parsed_results.push_back(true);
+                    } catch (...) {
+                        decoded_results.emplace_back();
+                        unparsed_results.push_back(serialized);
+                        parsed_results.push_back(false);
+                    }
+                }
+
+                std::vector<std::unordered_map<std::string, std::string>>
+                    result_field_groups(decoded_results.size());
+                if (enabled && context_type == "group") {
+                    if (!pki) {
+                        return makeErrorResponse(
+                            http::status::service_unavailable,
+                            "Group field decryption is unavailable",
+                            req);
+                    }
+                    for (size_t result_index = 0;
+                         result_index < decoded_results.size();
+                         ++result_index) {
+                        if (!parsed_results[result_index]) {
+                            return makeErrorResponse(
+                                http::status::not_found,
+                                "Group-protected query result is unavailable",
+                                req);
+                        }
+                        const auto& obj = decoded_results[result_index];
+                        for (const auto& field : fields) {
+                            if (!obj.contains(field + "_enc") ||
+                                !obj[field + "_enc"].is_boolean() ||
+                                !obj[field + "_enc"].get<bool>()) {
+                                continue;
+                            }
+                            const auto preflight =
+                                detail::preflightGroupDecryption(
+                                    coll_encryption, field, obj,
+                                    auth_ctx.groups);
+                            if (preflight.failure ==
+                                detail::GroupDecryptionPreflightFailure::NotFound) {
+                                return makeErrorResponse(
+                                    http::status::not_found,
+                                    "Group field context is unavailable",
+                                    req);
+                            }
+                            if (preflight.failure ==
+                                detail::GroupDecryptionPreflightFailure::Forbidden) {
+                                return makeErrorResponse(
+                                    http::status::forbidden,
+                                    "Verified group access is required",
+                                    req);
+                            }
+                            result_field_groups[result_index].emplace(
+                                field, preflight.group);
+                        }
+                    }
+                }
+
+                std::unordered_map<std::string, std::vector<uint8_t>> group_deks;
+                for (const auto& field_groups : result_field_groups) {
+                    for (const auto& [field, group] : field_groups) {
+                        (void)field;
+                        if (group_deks.contains(group)) {
+                            continue;
+                        }
+                        try {
+                            auto existing_gdek =
+                                pki->getExistingGroupDEK(group);
+                            if (!existing_gdek) {
+                                return makeErrorResponse(
+                                    http::status::not_found,
+                                    "Group field-encryption key was not found",
+                                    req);
+                            }
+                            group_deks.emplace(
+                                group, std::move(*existing_gdek));
+                        } catch (const std::exception& e) {
+                            THEMIS_WARN("Group DEK lookup failed: {}", e.what());
+                            return makeErrorResponse(
+                                http::status::service_unavailable,
+                                "Group field-encryption key is unavailable",
+                                req);
+                        }
+                    }
+                }
+
+                for (size_t result_index = 0;
+                     result_index < res.second.size();
+                     ++result_index) {
                     if (isTimedOut()) {
                         return timeoutResponse();
                     }
-                    nlohmann::json obj;
-                    try { obj = nlohmann::json::parse(e.toJson()); } catch (...) { entities.push_back(e.toJson()); continue; }
+                    if (!parsed_results[result_index]) {
+                        entities.push_back(unparsed_results[result_index]);
+                        continue;
+                    }
+                    nlohmann::json& obj = decoded_results[result_index];
                     if (enabled) {
                         for (const auto& f : fields) {
                             if (isTimedOut()) {
@@ -947,15 +1126,24 @@ http::response<http::string_body> QueryApiHandler::handleQuery(
                                 auto blob = themis::EncryptedBlob::fromJson(enc_meta);
                                 std::vector<uint8_t> raw_key = {};
 
-                                if (context_type == "group" && pki && obj.contains(f + "_group")) {
-                                    std::string group_name; try { group_name = obj[f + "_group"].get<std::string>(); } catch (...) { group_name.clear(); }
-                                    if (!group_name.empty()) {
-                                        auto gdek = pki->getGroupDEK(group_name);
-                                        std::vector<uint8_t> salt; std::string info = "field:" + f;
-                                        raw_key = themis::utils::HKDFHelper::derive(gdek, salt, info, 32);
+                                if (context_type == "group") {
+                                    const auto group_it =
+                                        result_field_groups[result_index].find(f);
+                                    const auto dek_it =
+                                        group_it ==
+                                                result_field_groups[result_index].end()
+                                            ? group_deks.end()
+                                            : group_deks.find(group_it->second);
+                                    if (dek_it == group_deks.end()) {
+                                        throw std::runtime_error(
+                                            "Group field context was not preflighted");
                                     }
-                                }
-                                if (raw_key.empty()) {
+                                    std::vector<uint8_t> salt;
+                                    const std::string info = "field:" + f;
+                                    raw_key =
+                                        themis::utils::HKDFHelper::derive(
+                                            dek_it->second, salt, info, 32);
+                                } else {
                                     auto dek = key_provider_->getKey("dek");
                                     std::vector<uint8_t> salt(user_ctx.begin(), user_ctx.end());
                                     std::string info = "field:" + f;

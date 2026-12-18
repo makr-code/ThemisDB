@@ -137,3 +137,24 @@ TEST_F(TemporalAggregationPropertyTest, NonexistentProperty) {
     EXPECT_EQ(res.count, 0u);
     EXPECT_DOUBLE_EQ(res.value, 0.0);
 }
+
+TEST_F(TemporalAggregationPropertyTest, AggregatesLegacyGraphOutKeyThroughCanonicalParser) {
+    BaseEntity legacy("legacy");
+    legacy.setField("id", std::string("legacy"));
+    legacy.setField("_from", std::string("n1"));
+    legacy.setField("_to", std::string("n2"));
+    legacy.setField("valid_from", static_cast<int64_t>(1000));
+    legacy.setField("valid_to", static_cast<int64_t>(2000));
+    legacy.setField("cost", 5.0);
+    ASSERT_TRUE(db_->put("edge:legacy", legacy.serialize()));
+    ASSERT_TRUE(db_->put("graph:out:n1:legacy",
+                         std::vector<uint8_t>{'n', '2'}));
+    ASSERT_TRUE(db_->put("graph:in:n2:legacy",
+                         std::vector<uint8_t>{'n', '1'}));
+
+    const auto [status, result] = graphIdx_->aggregateEdgePropertyInTimeRange(
+        "cost", GraphIndexManager::Aggregation::SUM, 1000, 2000);
+    ASSERT_TRUE(status.ok) << status.message;
+    EXPECT_EQ(result.count, 5u);
+    EXPECT_DOUBLE_EQ(result.value, 105.0);
+}

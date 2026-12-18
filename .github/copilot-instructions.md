@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-11-19"
+Last Updated: "2026-12-15"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -421,6 +421,12 @@ Legacy code paths are forbidden by default in AI-generated changes.
 
 - A human maintainer must explicitly approve legacy introduction in the same task/PR context.
 - Approval must include scope and sunset/removal expectation.
+- If required approval is missing, the agent MUST stop the narrow decision path,
+  preserve the existing canonical behavior, and request human approval. The
+  request MUST state scope, activation conditions, behavior delta, proposed
+  owner, and removal target.
+- Approval is task-scoped. It must not be inferred from another path, another
+  module, a historical issue, or maintainer silence.
 
 ### 11.3 Mandatory marking when approved
 
@@ -451,3 +457,6 @@ Recommended marker template:
 - Simulations, stubs, and mockup code paths are forbidden by default in production code changes.
 - Such paths are only allowed after explicit human approval and must be marked by a human with purpose, activation, production delta, approver reference, and removal target.
 - AI-generated unapproved or unmarked Simulation/Stub/Mockup code is a hard blocker and must be removed before merge.
+- Agents MUST request human approval before introducing, extending, or
+  preserving a production stub/mock/simulation exception when the exception is
+  not already explicitly approved and marked for the exact path.

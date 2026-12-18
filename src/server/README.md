@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -59,7 +59,22 @@ Out of scope:
 - storage, query execution, or index internals owned by other modules
 - client SDKs and external consumer libraries outside server runtime boundaries
 
+## Vector metadata filter values
+
+The vector search endpoint preserves JSON scalar types when converting `filter`
+equalities to secondary-index values. `"42"` and `42`, and `"true"` and `true`,
+produce distinct lookups. Invalid/non-scalar predicates return HTTP 400.
+Deployments with existing vector-metadata indexes must rebuild those indexes
+before serving filters; the server does not probe old untagged keys.
+
 ## Installation and usage
+
+## Startup readiness
+
+`themis_server` is ready only after every enabled host component has reported a
+successful startup outcome. `/health/ready` exposes `checks.host.components`
+with `ready`, `pending`, `failed`, or `disabled` states; failed entries include
+their outcome detail. Listener startup alone is not process readiness.
 
 The server is built as part of ThemisDB and is not installed independently.
 Use the repository's root CMake preset for a build; focused test and benchmark
@@ -71,6 +86,14 @@ commands are listed below. For request and gateway contracts, see
 - server behavior depends on routing, middleware, and endpoint-handler composition.
 - hot paths include HTTP request build/parse helpers, selected endpoint paths, and stream protocol helpers.
 - degradation under overload must remain explicit through rate limiting, shedding, and health signaling.
+- `/vector/search` metadata filters are bounded conjunctive scalar equality
+  predicates over configured secondary indexes; request and stored scalar
+  values share one canonical encoding for string, integer, finite double, and
+  boolean keys. Missing filter infrastructure fails visibly.
+- Group-context entity and query decryption now requires exact agreement
+  between verified principal groups, persisted `<field>_group`, and schema
+  `allowed_groups` before a group DEK is read. Unauthorized/malformed/missing
+  group context fails closed rather than falling back to user key material.
 
 ## Concurrency and Failure Behavior
 

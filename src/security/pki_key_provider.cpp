@@ -19,6 +19,7 @@
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 #include <openssl/bio.h>
+#include <charconv>
 #include <stdexcept>
 #include <fstream>
 #include <sstream>
@@ -34,8 +35,7 @@ std::optional<std::vector<uint8_t>> checkedPkiStorageRead(
     RocksDBWrapper& db, std::string_view key) {
     auto read = db.get(key);
     if (!read) {
-        throw std::runtime_error(
-            "PKI storage read failed: " + read.error().message());
+        throw StorageReadException(read.error());
     }
     return std::move(read.value());
 }
@@ -62,6 +62,40 @@ using PKI_X509_ptr = std::unique_ptr<X509, PKI_X509_Deleter>;
 using PKI_EVP_PKEY_ptr = std::unique_ptr<EVP_PKEY, PKI_EVP_PKEY_Deleter>;
 using PKI_EVP_CIPHER_CTX_ptr = std::unique_ptr<EVP_CIPHER_CTX, PKI_EVP_CIPHER_CTX_Deleter>;
 using PKI_OPENSSL_str_ptr = std::unique_ptr<void, PKI_OPENSSL_free_Deleter>;
+
+uint32_t parseGroupDEKVersion(const std::vector<uint8_t>& metadata) {
+    const std::string encoded(metadata.begin(), metadata.end());
+    const auto first_separator = encoded.find('|');
+    if (first_separator == std::string::npos || first_separator == 0) {
+        throw std::runtime_error("Invalid Group DEK metadata format");
+    }
+
+    const auto second_separator = encoded.find('|', first_separator + 1);
+    const auto timestamp_end =
+        second_separator == std::string::npos ? encoded.size() : second_separator;
+    const std::string timestamp_text =
+        encoded.substr(first_separator + 1, timestamp_end - first_separator - 1);
+    uint64_t timestamp = 0;
+    const auto [timestamp_ptr, timestamp_ec] = std::from_chars(
+        timestamp_text.data(), timestamp_text.data() + timestamp_text.size(), timestamp);
+    if (timestamp_text.empty() || timestamp_ec != std::errc{} ||
+        timestamp_ptr != timestamp_text.data() + timestamp_text.size()) {
+        throw std::runtime_error("Invalid Group DEK metadata timestamp");
+    }
+    if (second_separator != std::string::npos &&
+        encoded.substr(second_separator + 1) != "rotated") {
+        throw std::runtime_error("Invalid Group DEK metadata marker");
+    }
+
+    uint32_t version = 0;
+    const auto [version_ptr, version_ec] =
+        std::from_chars(encoded.data(), encoded.data() + first_separator, version);
+    if (version_ec != std::errc{} ||
+        version_ptr != encoded.data() + first_separator || version == 0) {
+        throw std::runtime_error("Invalid Group DEK metadata version");
+    }
+    return version;
+}
 
 } // anonymous namespace
 
@@ -598,45 +632,7 @@ std::vector<uint8_t> PKIKeyProvider::loadOrCreateGroupDEK(const std::string& gro
     std::vector<uint8_t> dek;
     
     if (encrypted_dek_opt.has_value()) {
-        // Decrypt with KEK
-        auto encrypted = *encrypted_dek_opt;
-        
-        // Extract nonce (first 12 bytes)
-        if (encrypted.size() < 12 + 16) {
-            throw std::runtime_error("Invalid encrypted Group DEK format");
-        }
-         
-        std::vector<uint8_t> nonce(encrypted.begin(), encrypted.begin() + 12);
-        std::vector<uint8_t> ciphertext(encrypted.begin() + 12, encrypted.end() - 16);
-        std::vector<uint8_t> tag(encrypted.end() - 16, encrypted.end());
-         
-        // Decrypt
-        PKI_EVP_CIPHER_CTX_ptr ctx(EVP_CIPHER_CTX_new());
-        if (!ctx) {
-          throw std::runtime_error("EVP_CIPHER_CTX_new failed");
-        }
-         
-        if (EVP_DecryptInit_ex(ctx.get(), EVP_aes_256_gcm(), nullptr, kek_.data(), nonce.data()) != 1) {
-            throw std::runtime_error("EVP_DecryptInit_ex failed");
-        }
-         
-        dek.resize(ciphertext.size());
-        int len = 0;
-        if (EVP_DecryptUpdate(ctx.get(), dek.data(), &len, ciphertext.data(), ciphertext.size()) != 1) {
-            throw std::runtime_error("EVP_DecryptUpdate failed");
-        }
-         
-        if (EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_TAG, 16, tag.data()) != 1) {
-            throw std::runtime_error("EVP_CIPHER_CTX_ctrl (set tag) failed");
-        }
-         
-        int final_len = 0;
-        if (EVP_DecryptFinal_ex(ctx.get(), dek.data() + len, &final_len) != 1) {
-            throw std::runtime_error("Group DEK decryption failed (authentication failed)");
-        }
-         
-        dek.resize(len + final_len);
-        
+        dek = decryptGroupDEKRecord(*encrypted_dek_opt);
     } else {
         // Generate new Group DEK
         dek.resize(32); // AES-256
@@ -695,6 +691,54 @@ std::vector<uint8_t> PKIKeyProvider::loadOrCreateGroupDEK(const std::string& gro
     return dek;
 }
 
+std::vector<uint8_t> PKIKeyProvider::decryptGroupDEKRecord(
+    const std::vector<uint8_t>& encrypted) const {
+    constexpr std::size_t nonce_size = 12;
+    constexpr std::size_t tag_size = 16;
+    if (encrypted.size() != nonce_size + 32 + tag_size) {
+        throw std::runtime_error("Invalid encrypted Group DEK format");
+    }
+
+    const std::vector<uint8_t> nonce(
+        encrypted.begin(), encrypted.begin() + nonce_size);
+    const std::vector<uint8_t> ciphertext(
+        encrypted.begin() + nonce_size, encrypted.end() - tag_size);
+    std::vector<uint8_t> tag(encrypted.end() - tag_size, encrypted.end());
+
+    PKI_EVP_CIPHER_CTX_ptr ctx(EVP_CIPHER_CTX_new());
+    if (!ctx) {
+        throw std::runtime_error("EVP_CIPHER_CTX_new failed");
+    }
+    if (EVP_DecryptInit_ex(
+            ctx.get(), EVP_aes_256_gcm(), nullptr, kek_.data(), nonce.data()) != 1) {
+        throw std::runtime_error("EVP_DecryptInit_ex failed");
+    }
+
+    std::vector<uint8_t> dek(ciphertext.size());
+    int len = 0;
+    if (EVP_DecryptUpdate(
+            ctx.get(), dek.data(), &len, ciphertext.data(),
+            static_cast<int>(ciphertext.size())) != 1) {
+        throw std::runtime_error("EVP_DecryptUpdate failed");
+    }
+    if (EVP_CIPHER_CTX_ctrl(
+            ctx.get(), EVP_CTRL_GCM_SET_TAG, static_cast<int>(tag.size()),
+            tag.data()) != 1) {
+        throw std::runtime_error("EVP_CIPHER_CTX_ctrl (set tag) failed");
+    }
+
+    int final_len = 0;
+    if (EVP_DecryptFinal_ex(ctx.get(), dek.data() + len, &final_len) != 1) {
+        throw std::runtime_error(
+            "Group DEK decryption failed (authentication failed)");
+    }
+    dek.resize(len + final_len);
+    if (dek.size() != 32) {
+        throw std::runtime_error("Invalid decrypted Group DEK length");
+    }
+    return dek;
+}
+
 /**
  * @brief Get Group DEK.
  * @param[in] group_name Name of the group.
@@ -734,6 +778,36 @@ std::vector<uint8_t> PKIKeyProvider::getGroupDEK(const std::string& group_name) 
     auto dek = loadOrCreateGroupDEK(group_name, version);
     group_cache[version] = dek;
     
+    return dek;
+}
+
+std::optional<std::vector<uint8_t>>
+PKIKeyProvider::getExistingGroupDEK(const std::string& group_name) {
+    std::scoped_lock lk(mu_);
+
+    auto metadata =
+        checkedPkiStorageRead(*db_, groupMetadataDbKey(group_name));
+    if (!metadata) {
+        auto orphaned_v1 =
+            checkedPkiStorageRead(*db_, groupDekDbKey(group_name, 1));
+        if (orphaned_v1) {
+            throw std::runtime_error(
+                "Group DEK key record exists without metadata");
+        }
+        return std::nullopt;
+    }
+    const auto version = parseGroupDEKVersion(*metadata);
+
+    auto encrypted = checkedPkiStorageRead(
+        *db_, groupDekDbKey(group_name, version));
+    if (!encrypted) {
+        throw std::runtime_error(
+            "Group DEK metadata exists but the encrypted key record is missing");
+    }
+
+    auto dek = decryptGroupDEKRecord(*encrypted);
+    group_versions_[group_name] = version;
+    group_dek_cache_[group_name][version] = dek;
     return dek;
 }
 

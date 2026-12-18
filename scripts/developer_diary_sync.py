@@ -40,6 +40,10 @@ ISSUE_RE = re.compile(r"(?:https?://github\.com/[^/\s]+/[^/\s]+/(?:issues|pull)/
 PRIORITY_RE = re.compile(r"\b(?:priority|severity)\s*:\s*(critical|high|medium|low)\b", re.I)
 MANAGED_START = "<!-- developer-diary-managed:start -->"
 MANAGED_END = "<!-- developer-diary-managed:end -->"
+ROADMAP_MANAGED_START = "<!-- source-roadmap-managed:start -->"
+ROADMAP_MANAGED_END = "<!-- source-roadmap-managed:end -->"
+FUTURE_MANAGED_START = "<!-- source-future-enhancements-managed:start -->"
+FUTURE_MANAGED_END = "<!-- source-future-enhancements-managed:end -->"
 SOURCE_MARKER = "Developer diary source key: {key}"
 PRIORITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "unspecified": 4}
 MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -310,7 +314,22 @@ def scan_sources(repo_root: Path) -> dict[str, Any]:
     inventory["in_progress_count"] = sum(task["status"] == "in_progress" for task in merged)
     inventory["uncertain_count"] = sum(task["status"] in {"uncertain", "blocked"} for task in merged)
     inventory["linked_count"] = sum(bool(task["issue_refs"]) or task["status"] in {"issue", "pull_request"} for task in merged)
-    return {"complete": True, "inventory": inventory, "tasks": merged}
+    try:
+        source_sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        source_sha = "unavailable"
+    return {
+        "complete": True,
+        "source_sha": source_sha,
+        "inventory": inventory,
+        "tasks": merged,
+    }
 
 
 def _copilot_input(report: dict[str, Any]) -> tuple[str, list[str]]:
@@ -588,6 +607,203 @@ def render_diary(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(candidate, encoding="utf-8")
     return True
+
+
+def _read_markers(content: str, start_marker: str, end_marker: str) -> tuple[int, int]:
+    start_count = content.count(start_marker)
+    end_count = content.count(end_marker)
+    if start_count != end_count or start_count > 1:
+        raise ScanError(
+            f"generated markers are missing, duplicated, or unbalanced: "
+            f"{start_marker} / {end_marker}"
+        )
+    if not start_count:
+        return -1, -1
+    start = content.index(start_marker)
+    end = content.index(end_marker, start) + len(end_marker)
+    return start, end
+
+
+def _task_sources(task: dict[str, Any]) -> list[str]:
+    sources = [str(task.get("source", ""))]
+    for duplicate in task.get("duplicate_sources", []):
+        sources.append(str(duplicate).split(":", 1)[0])
+    return sources
+
+
+def _task_belongs_to_document(task: dict[str, Any], filename: str) -> bool:
+    return any(Path(source).name.casefold() == filename.casefold() for source in _task_sources(task))
+
+
+def _module_task_counts(tasks: list[dict[str, Any]]) -> dict[str, Counter[str]]:
+    counts: dict[str, Counter[str]] = defaultdict(Counter)
+    for task in tasks:
+        module = str(task.get("module", "_aggregate"))
+        counts[module][str(task.get("status", "unknown"))] += 1
+    return counts
+
+
+def _active_work_count(counts: Counter[str]) -> int:
+    return counts.get("open", 0) + counts.get("in_progress", 0)
+
+
+def _generated_block(
+    report: dict[str, Any],
+    *,
+    title: str,
+    description: str,
+    filename: str,
+    start_marker: str,
+    end_marker: str,
+) -> str:
+    inventory = report["inventory"]
+    selected = [
+        task
+        for task in report["tasks"]
+        if task["module"] != "_aggregate" and _task_belongs_to_document(task, filename)
+    ]
+    counts = _module_task_counts(selected)
+    available_modules = {
+        module
+        for module in inventory["modules"]
+        if f"src/{module}/{filename}" in inventory["supported_sources"]
+    }
+    modules = sorted(
+        available_modules | set(counts),
+        key=lambda module: (-_active_work_count(counts[module]), module.casefold()),
+    )
+    selected_open = sum(counts[module].get("open", 0) for module in counts)
+    selected_progress = sum(counts[module].get("in_progress", 0) for module in counts)
+    selected_uncertain = sum(
+        counts[module].get("uncertain", 0) + counts[module].get("blocked", 0)
+        for module in counts
+    )
+    generated_at = date.today().isoformat()
+    source_sha = str(report.get("source_sha", "unavailable"))
+    lines = [
+        start_marker,
+        "",
+        f"## {title}",
+        "",
+        f"> Generated: {generated_at} · Source SHA: `{source_sha}`",
+        "",
+        description,
+        "",
+        f"- Modules scanned: **{len(inventory['modules'])}**",
+        f"- Extracted `{filename}` entries: **{len(selected)}**",
+        f"- Open: **{selected_open}** · in progress: **{selected_progress}** · "
+        f"uncertain/blocked: **{selected_uncertain}**",
+        "",
+        "Counts describe checkbox state in module-owned documents. They do not "
+        "prove implementation, execution, acceptance, or release readiness.",
+        "",
+        "| Module | Open | In progress | Uncertain/blocked | Active total | Source |",
+        "|---|---:|---:|---:|---:|---|",
+    ]
+    for module in modules:
+        module_counts = counts[module]
+        source_path = f"{module}/{filename}"
+        active = _active_work_count(module_counts)
+        uncertain = module_counts.get("uncertain", 0) + module_counts.get("blocked", 0)
+        lines.append(
+            f"| `{module}` | {module_counts.get('open', 0)} | "
+            f"{module_counts.get('in_progress', 0)} | {uncertain} | "
+            f"**{active}** | "
+            f"[{filename}]({source_path}) |"
+        )
+    lines.extend(
+        [
+            "",
+            "## Highest active backlog",
+            "",
+            "This ranking is calculated from explicit open plus in-progress "
+            f"checkboxes in `src/*/{filename}` only.",
+            "",
+        ]
+    )
+    ranked = [module for module in modules if _active_work_count(counts[module]) > 0][:15]
+    if ranked:
+        for index, module in enumerate(ranked, start=1):
+            module_counts = counts[module]
+            lines.append(
+                f"{index}. `{module}` — **{_active_work_count(module_counts)} active** "
+                f"({module_counts.get('open', 0)} open, "
+                f"{module_counts.get('in_progress', 0)} in progress)"
+            )
+    else:
+        lines.append("No active module checkbox backlog was found.")
+    lines.extend(
+        [
+            "",
+            f"Full task context, supported-module gaps, and deduplicated cross-document "
+            f"tasks are available in [DEVELOPER_DIARIES.md](DEVELOPER_DIARIES.md).",
+            "",
+            end_marker,
+        ]
+    )
+    return "\n".join(lines)
+
+
+def render_source_backlogs(
+    report: dict[str, Any],
+    output_root: Path,
+) -> dict[str, bool]:
+    output_root = output_root.resolve()
+    definitions = [
+        {
+            "path": output_root / "src" / "ROADMAP.md",
+            "filename": "ROADMAP.md",
+            "title": "Generated Module Roadmap Status",
+            "description": (
+                "This managed section consolidates current checkbox posture from "
+                "`src/*/ROADMAP.md`. Detailed implementation state and acceptance "
+                "criteria remain in each module roadmap."
+            ),
+            "start": ROADMAP_MANAGED_START,
+            "end": ROADMAP_MANAGED_END,
+        },
+        {
+            "path": output_root / "src" / "FUTURE_ENHANCEMENTS.md",
+            "filename": "FUTURE_ENHANCEMENTS.md",
+            "title": "Generated Module Future-Enhancement Backlog",
+            "description": (
+                "This managed section consolidates explicit future-enhancement "
+                "checkboxes from `src/*/FUTURE_ENHANCEMENTS.md`; governance text "
+                "outside this section remains human-maintained."
+            ),
+            "start": FUTURE_MANAGED_START,
+            "end": FUTURE_MANAGED_END,
+        },
+    ]
+    changed: dict[str, bool] = {}
+    for definition in definitions:
+        path = definition["path"]
+        if not path.is_file():
+            raise ScanError(f"aggregate target does not exist: {path}")
+        old_content = path.read_text(encoding="utf-8")
+        start, end = _read_markers(old_content, definition["start"], definition["end"])
+        block = _generated_block(
+            report,
+            title=definition["title"],
+            description=definition["description"],
+            filename=definition["filename"],
+            start_marker=definition["start"],
+            end_marker=definition["end"],
+        )
+        if start < 0:
+            candidate = old_content.rstrip() + "\n\n" + block + "\n"
+        else:
+            candidate = old_content[:start] + block + old_content[end:]
+        candidate = re.sub(
+            r"(?m)^\*\*Last Updated:\*\* \d{4}-\d{2}-\d{2}$",
+            f"**Last Updated:** {date.today().isoformat()}",
+            candidate,
+            count=1,
+        )
+        if candidate != old_content:
+            path.write_text(candidate, encoding="utf-8")
+        changed[path.relative_to(output_root).as_posix()] = candidate != old_content
+    return changed
 
 
 def _gh_api(
@@ -875,6 +1091,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--report", type=Path, default=Path("/tmp/developer-diary-report.json"))
     parser.add_argument("--prompt", type=Path, default=Path("/tmp/developer-diary-copilot-prompt.txt"))
     parser.add_argument("--output-doc", type=Path, default=Path("src/DEVELOPER_DIARIES.md"))
+    parser.add_argument(
+        "--output-root",
+        type=Path,
+        help="Root under which source backlog aggregates are rendered when --render-backlogs is used.",
+    )
+    parser.add_argument(
+        "--render-backlogs",
+        action="store_true",
+        help="Refresh managed regions in src/ROADMAP.md and src/FUTURE_ENHANCEMENTS.md.",
+    )
     parser.add_argument("--copilot-output", type=Path)
     parser.add_argument("--copilot-status", choices=["not_requested", "not_configured", "failed", "available"], default="not_requested")
     parser.add_argument("--render-report", type=Path)
@@ -943,6 +1169,15 @@ def main(argv: list[str] | None = None) -> int:
             if summaries:
                 report["copilot_summaries"] = summaries
             report["copilot_status"] = copilot_status
+            if args.render_backlogs:
+                output_root = args.output_root.resolve() if args.output_root else repo_root
+                backlog_changes = render_source_backlogs(report, output_root)
+                print(
+                    "BACKLOG_CHANGES="
+                    + ",".join(
+                        path for path, changed in backlog_changes.items() if changed
+                    )
+                )
             _write_report(report, report_path)
         elif args.output_doc:
             summaries = report.get("copilot_summaries", {})
@@ -964,6 +1199,15 @@ def main(argv: list[str] | None = None) -> int:
             rendered = render_diary(report, (repo_root / args.output_doc).resolve(), summaries)
             print(f"DIARY_CHANGED={'true' if rendered else 'false'}")
             print(f"COPILOT_STATUS={copilot_status}")
+            if args.render_backlogs:
+                output_root = args.output_root.resolve() if args.output_root else repo_root
+                backlog_changes = render_source_backlogs(report, output_root)
+                print(
+                    "BACKLOG_CHANGES="
+                    + ",".join(
+                        path for path, changed in backlog_changes.items() if changed
+                    )
+                )
             _write_report(report, report_path)
     except (ScanError, OSError, UnicodeError, json.JSONDecodeError, RuntimeError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)

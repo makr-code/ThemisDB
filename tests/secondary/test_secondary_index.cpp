@@ -116,7 +116,7 @@ TEST(SecondaryIndexTest, CreatePutScanDelete) {
     ASSERT_TRUE(st.ok) << st.message;
 
     // Scan equals age=30 -> expect u1
-    auto [status1, keys] = idx.scanKeysEqual("users", "age", "30");
+    auto [status1, keys] = idx.scanKeysEqual("users", "age", "i:30");
     ASSERT_TRUE(status1.ok);
     ASSERT_EQ(keys.size(), 1);
     EXPECT_EQ(keys[0], "u1");
@@ -128,11 +128,11 @@ TEST(SecondaryIndexTest, CreatePutScanDelete) {
     ASSERT_TRUE(st.ok) << st.message;
 
     // Old index should be gone
-    auto [status2a, keys_old] = idx.scanKeysEqual("users", "age", "30");
+    auto [status2a, keys_old] = idx.scanKeysEqual("users", "age", "i:30");
     ASSERT_TRUE(status2a.ok);
     EXPECT_TRUE(keys_old.empty());
     // New index
-    auto [status2b, keys_new] = idx.scanKeysEqual("users", "age", "31");
+    auto [status2b, keys_new] = idx.scanKeysEqual("users", "age", "i:31");
     ASSERT_TRUE(status2b.ok);
     ASSERT_EQ(keys_new.size(), 1);
     EXPECT_EQ(keys_new[0], "u1");
@@ -140,7 +140,7 @@ TEST(SecondaryIndexTest, CreatePutScanDelete) {
     // Delete entity
     st = idx.erase("users", "u1");
     ASSERT_TRUE(st.ok) << st.message;
-    auto [status3, keys_post] = idx.scanKeysEqual("users", "age", "31");
+    auto [status3, keys_post] = idx.scanKeysEqual("users", "age", "i:31");
     ASSERT_TRUE(status3.ok);
     EXPECT_TRUE(keys_post.empty());
 
@@ -155,10 +155,10 @@ TEST(SecondaryIndexTest, EstimateCountAndNoIndex) {
     SecondaryIndexManager idx(db);
 
     // No index yet -> scans should error, estimate = 0
-    auto [status0, keys0] = idx.scanKeysEqual("users", "age", "30");
+    auto [status0, keys0] = idx.scanKeysEqual("users", "age", "i:30");
     EXPECT_FALSE(status0.ok);
     bool capped=false; 
-    EXPECT_EQ(idx.estimateCountEqual("users","age","30", 10, &capped), 0u);
+    EXPECT_EQ(idx.estimateCountEqual("users","age","i:30", 10, &capped), 0u);
     EXPECT_FALSE(capped);
 
     // Create index and insert 3 entries with same age
@@ -170,11 +170,11 @@ TEST(SecondaryIndexTest, EstimateCountAndNoIndex) {
     }
 
     capped = false;
-    auto c = idx.estimateCountEqual("users","age","30", 2, &capped);
+    auto c = idx.estimateCountEqual("users","age","i:30", 2, &capped);
     EXPECT_EQ(c, 2u);
     EXPECT_TRUE(capped);
 
-    auto [status1, keys] = idx.scanKeysEqual("users","age","30");
+    auto [status1, keys] = idx.scanKeysEqual("users","age","i:30");
     ASSERT_TRUE(status1.ok);
     EXPECT_EQ(keys.size(), 3u);
 

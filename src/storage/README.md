@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-18"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -44,6 +44,19 @@ claim; those depend on the component, configuration, backend, and caller.
 The module covers the storage engine and RocksDB wrapper, versioned storage,
 WAL facilities, and separate backup, blob, tiering, and maintenance components.
 See the [component interfaces](ARCHITECTURE.md#components-and-public-interfaces).
+
+## Scalar secondary-index encoding
+
+Equality-index payloads are type-tagged before key escaping: strings use
+`s:`, signed integers `i:`, finite doubles `d:`, and booleans `b:`. This
+prevents JSON values such as string `"42"`, number `42`, string `"true"`, and
+boolean `true` from sharing an index key. `getFieldAsString()` remains an
+ordinary scalar conversion; `extractField()` and
+`extractAllFields()`/`extractFieldsWithPrefix()` return canonical index text.
+
+This is a persisted-key format change with no automatic read fallback. Upgrade
+procedures must rebuild all regular, composite, sparse, and partial scalar
+indexes before queries or index maintenance use the database.
 
 ## Quickstart (Build/Run)
 
@@ -123,6 +136,27 @@ RocksDB wrapper, while replication uses the separate WAL API. See
 - Backup, PITR, blob, tiering, maintenance, integrity, and diagnostics
   components have their own interfaces and configuration. Their presence does
   not establish an end-to-end guarantee for every deployment.
+- RocksDB transaction handles are close-guarded: close rejects new transaction
+  creation, waits for admitted transactions to commit, roll back, or be
+  destroyed, and releases the database only afterward. Destruction of an
+  active transaction attempts rollback. This lifecycle guarantee is separate
+  from durability: ordinary and durable commit profiles must be interpreted
+  using their effective WAL/sync configuration.
+- Options-based backup creation does not report success when a requested
+  supported codec, remote delivery, or retention step fails. Unsupported
+  compression and directory encryption fail closed; encrypted restore and
+  remote durability remain separate roadmap gates. ZSTD/LZ4 backups remain
+  discoverable because `MANIFEST.json` stays uncompressed; compressed payload
+  files are materialized automatically for verification and full restore.
+- New backup artifacts require `INTEGRITY_MANIFEST.json`. Verification and
+  restore reject missing, malformed, incomplete, extra, symlinked, or
+  size/checksum-mismatched payload files. This is corruption detection, not a
+  cryptographic authenticity guarantee or a complete backup-chain contract.
+- The optional GGML tensor bridge never exposes a fake tensor. Linked ggml or
+  an injected allocator must populate mappings; absent allocation returns an
+  invalid handle. Prefetch and TT-type registration require a compiled or
+  injected backend and otherwise fail closed. Enabling ggml/io_uring build
+  options requires the corresponding dependency at configure time.
 
 ## Known Limitations
 

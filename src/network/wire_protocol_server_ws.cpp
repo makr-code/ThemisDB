@@ -123,18 +123,20 @@ WireProtocolWebSocketSession::WireProtocolWebSocketSession(
     , audit_connection_id_(audit_connection_id)
     , audit_open_recorded_(audit_open_recorded)
 {
-    // Use the IP passed from the binary session if available; otherwise extract
-    // from the (moved) socket.  The passed IP is preferred because it ensures the
-    // same string is used for unregisterConnection() as was used for
-    // registerConnection() in handleAccept().
+    // Prefer the address retained by the binary accept path so WebSocket
+    // accounting uses the exact same string. Standalone construction may
+    // resolve it once, but an unavailable endpoint is an error rather than an
+    // invented address.
     if (!client_ip.empty()) {
         client_ip_ = client_ip;
     } else {
-        try {
-            client_ip_ = ws_.next_layer().socket().remote_endpoint().address().to_string();
-        } catch (...) {
-            client_ip_ = "unknown";
+        const auto resolved =
+            detail::tryResolveRemoteClientIp(ws_.next_layer().socket());
+        if (!resolved) {
+            throw std::runtime_error(
+                "WebSocket wire session peer address is unavailable");
         }
+        client_ip_ = *resolved;
     }
 
     // Tune Beast timeouts for a server-side stream

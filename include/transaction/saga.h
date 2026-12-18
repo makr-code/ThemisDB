@@ -32,6 +32,15 @@ class VectorIndexManager;
 class Saga {
 public:
     using CompensatingAction = std::function<void()>;
+    static constexpr int kMaxCompensationRetries = 8;
+
+    /**
+     * @brief Outcome of one bounded compensation pass.
+     */
+    enum class CompensationOutcome {
+        Complete,          ///< Every registered compensation is complete.
+        RecoverableFailure ///< One or more steps remain retryable in memory.
+    };
     
     struct Step {
         std::string operation_name = {};
@@ -46,7 +55,7 @@ public:
     };
     
     Saga() = default;
-    ~Saga();
+    ~Saga() noexcept = default;
     
     // Disable copy, enable move
     Saga(const Saga&) = delete;
@@ -63,16 +72,28 @@ public:
     
     /**
      * @brief Runs registered compensations once in reverse order.
-     * @details A callback that throws std::exception, std::string, or const char*
-     * is logged, counted as failed, and does not prevent later callbacks from
-     * running. A non-standard exception is counted and rethrown, stopping the
-     * compensation pass. Failed callbacks remain uncompensated.
-     * @throws Any non-standard exception thrown by a compensation callback.
+     * @details Callback failures are logged and counted without preventing
+     *          later callbacks from running. Failed callbacks remain
+     *          uncompensated and can be retried by a later call.
+     * @return Complete when all steps are compensated, otherwise
+     *         RecoverableFailure.
+     * @note This in-memory SAGA has no durable journal or restart replay. It
+     *       must only be compensated after a confirmed rollback decision.
      */
-    void compensate();
+    [[nodiscard]] CompensationOutcome compensate();
 
-    void compensateWithRetry(int max_retries = 3,
-                             std::chrono::milliseconds backoff_ms = std::chrono::milliseconds(50));
+    /**
+     * @brief Retries incomplete compensations in reverse registration order.
+     * @param max_retries Additional attempts per step after the first attempt;
+     *        negative values become zero and values above
+     *        `kMaxCompensationRetries` are clamped.
+     * @param backoff_ms Initial capped exponential backoff between retries.
+     * @return Complete when all steps are compensated, otherwise
+     *         RecoverableFailure.
+     */
+    [[nodiscard]] CompensationOutcome compensateWithRetry(
+        int max_retries = 3,
+        std::chrono::milliseconds backoff_ms = std::chrono::milliseconds(50));
 
     /**
      * @brief Clear.

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-18"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -185,24 +185,31 @@ The flow is visible in [`aql_runner.cpp`](aql_runner.cpp), [`query_engine.cpp`](
 
 ### Construction and provider wiring
 
-The concrete constructors initialize non-owning `db_`/`secIdx_` pointers
-(plus optional graph/vector/spatial pointers). The interface constructor
-instead stores `IStorageEnginePtr` and `IIndexManagerPtr`; those interface
-members are not consumed by DB/index-backed execution in `query_engine.cpp`.
-`setStorage()` only replaces `storage_`, while `index_manager_` is only stored
-and checked for non-null. The concrete pointers therefore remain null on the
-interface path. For example, `listCollections()` returns an empty vector when
-`db_` is null, and `createDefault()` constructs this interface-only form.
+An interface-constructed `QueryEngine` records an `interface_mode_` execution
+contract. In that mode collection scans, primary-key reads, equality index
+lookups and entity hydration use only `IStorageEngine` / `IIndexManager`.
+`setStorage()` replaces the provider used by later reads; a null provider,
+checked backend error, unavailable index or malformed entity is returned as an
+error rather than invoking concrete `db_` / `secIdx_` members. Unsupported
+query shapes also return an explicit error and do not fall back.
 
-[`QueryEngineBuilder`](../../include/core/query_engine_builder.h) only
-assembles the two interface dependencies. Its focused
-[`test_query_engine_di.cpp`](../../tests/query/test_query_engine_di.cpp)
-checks construction, missing-manager exceptions, and that late `setStorage()`
-does not throw; it does not execute a query through either provider. The
-current DI surface is therefore not evidence of an executable provider
-boundary. Select one supported construction contract, migrate callers, and
-retire the unused parallel path rather than keeping it as a compatibility
-fallback; the work is tracked in [ROADMAP.md](ROADMAP.md).
+`IIndexManager::lookupSecondaryIndex()` is the status-bearing secondary-index
+boundary. The production `IndexManager` forwards it to
+`SecondaryIndexManager::scanKeysEqual()` and propagates scan failure or index
+unavailability. `listCollectionsChecked()` is the checked discovery API;
+`listCollections()` is a convenience view that throws on provider failure.
+The `createDefault()` factory remains as a source-compatible, initially closed
+interface-backed convenience for non-query construction. It is not a production
+execution provider; production callers must inject initialized storage and index
+implementations. Unsupported provider capabilities still fail explicitly.
+
+The concrete constructors remain a separate migration surface for specialized
+query shapes that currently require RocksDB/index-manager-specific APIs. They
+are not fallback targets for interface-constructed engines. Production call
+site migration and expansion to specialized interface capabilities remain
+tracked in [ROADMAP.md](ROADMAP.md). Focused RocksDB-backed execution is
+registered as `QueryEngineDependencyInjectionFocusedTests` from
+[`tests/query/CMakeLists.txt`](../../tests/query/CMakeLists.txt).
 
 ### Secondary-index availability
 
@@ -276,26 +283,30 @@ registration do not establish that this case has passed.
 
 `VectorGeoQuery::extra_filters` is documented as conjunctive in the public
 query structure, and both AQL translation branches place non-spatial
-predicates into that field. `executeVectorGeoQuery()` builds an optional
-`indexPrefilter` only for recognized field/literal equality and range forms;
-failed equality, composite, and range scans are skipped, and composite
-exceptions are caught and downgraded to a warning. A failed or unsupported
-filter can therefore be absent from the prefilter.
+predicates into that field. `executeVectorGeoQuery()` treats recognized
+equality, composite, and range indexes as optional candidate pruning. A failed
+prefilter scan now returns an explicit query execution error rather than
+silently dropping that source of candidates. Exact evaluation remains the
+authority: vector-first results are checked against the spatial predicate and
+every extra predicate; `searchWithin()` candidates likewise must satisfy the
+exact spatial expression and all extra predicates before entering the HNSW
+whitelist. Full-scan and spatial-first brute-force paths retain the same
+conjunctive checks.
 
-The spatial-index candidate path hydrates `searchWithin()` results without
-evaluating `extra_filters`; the vector-first path narrows KNN with the optional
-prefilter and then checks only `spatial_filter`. In contrast, the full-scan
-spatial path and spatial-first brute-force vector path evaluate the extra
-predicates. Consequently successful results can violate the query's
-conjunctive filter contract depending on plan selection and index availability.
-Treat index prefilters as candidate pruning only: execution must still enforce
-the original predicates or return an explicit error/exact fallback. This is a
-correctness gap, not a measured performance claim; the
-[query roadmap](ROADMAP.md) tracks plan parity and checked scan outcomes.
-The root `VectorGeo` fixture in
-[`test_hybrid_queries.cpp`](../../tests/test_hybrid_queries.cpp) exercises
-spatial filtering but does not set `extra_filters`, so it does not cover this
-contract.
+For a vector-only query, `extra_filters` are no longer applied only to the
+first raw `k` ANN entries. The engine grows the candidate prefix from `4*k`,
+doubling it until the filtered top-k is full or the finite vector-index
+candidate cardinality is reached. Every returned entity is checked against all
+original predicates, and the accepted prefix is ordered by distance then
+primary key. This bounds selective-filter work by the owning vector index
+instead of allowing an unbounded storage scan. The request-aware overload also
+passes the deadline/cancellation context into ANN and discards results after a
+stop.
+
+The hybrid test fixture now has real-RocksDB plan-shaped regressions for
+spatial-index and vector-first extra-filter enforcement. Fault injection for
+equality, composite, range, and iterator failures, plus AQL ingress and exact
+top-k oracle coverage, remains tracked in the [query roadmap](ROADMAP.md).
 
 ## Concurrency and lock ownership
 
@@ -361,6 +372,16 @@ estimates; it does not measure or cap actual peak heap use. Treat this as a
 resource-boundary gap, not a measured latency or RSS result. The
 [query roadmap](ROADMAP.md) requires bounded scan/materialization work and an
 explicit resource-exhausted outcome rather than silent truncation.
+
+For the direct-engine, request-aware full-scan fallback slice, termination is
+status-bearing at the `Result<T>` boundary: checked RocksDB errors retain their
+`ERR_STORAGE_*` code, crossing the `RequestContext` entry cap returns
+`ERR_QUERY_RESOURCE_EXHAUSTED`, cancellation returns `ERR_QUERY_CANCELLED`, and
+deadline expiry returns `ERR_QUERY_TIMEOUT`. The corresponding `StopReason` is
+retained for the latter two outcomes. The engine discards accumulated
+keys/entities before returning any of these errors. This is a cooperative
+engine boundary, not a global query-memory bound or an HTTP-wide terminal
+contract; those acceptance gaps remain in the [roadmap](ROADMAP.md).
 
 - Parse, translation, or scope-validation errors prevent a valid executable request from being produced.
 - A missing/invalid backend, denied access callback, resource limit, timeout, or cancellation can fail execution; these outcomes are not equivalent to an empty successful result.

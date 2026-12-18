@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-08"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -361,7 +361,22 @@ proven host composition and durable audit recovery.
   same intent republishes only the record, without repeating RocksDB
   finalization or SAGA compensation, and the opposite terminal decision cannot
   win. An ambiguous result is `RecoveryRecordUnknown` and is not blindly
-  retried. Helper metrics count confirmed publications. Direct `begin()` no
+  retried. Helper metrics count confirmed publications.
+  The local SAGA finalization slice now has a bounded state transition:
+  `Complete` is terminal and `RecoverableFailure` is retryable in memory.
+  `compensateWithRetry()` clamps both negative and excessive retry counts
+  (maximum eight retries) and clamps negative/oversized backoff values.
+  A confirmed RocksDB rollback reports
+  `RollbackOutcome::RolledBackCompensationPending` (and the corresponding
+  `FinalizationOutcome`) until an explicit retry completes the remaining
+  callbacks. Counters and ABORT
+  publication still occur once for the confirmed storage rollback; later calls
+  retry only incomplete compensation. Neither `Saga` nor `Transaction`
+  destruction executes compensation callbacks, and manager destruction marks
+  retained active handles as lost rather than finalizing them implicitly.
+  Focused tests cover side-effect-free destruction, retry bounds, and recovery
+  from a first-attempt compensation failure.
+  Direct `begin()` no
   longer increments managed-session begun counters. Participant COMMIT-intent replay reconstructs
   a prepared/in-doubt state when the PREPARE record is not present in that
   replay view, and test inspection uses the PARTICIPANT_2PC WAL domain.
@@ -445,24 +460,24 @@ proven host composition and durable audit recovery.
   remains outside the operation mutex; callers must not access it concurrently
   with transaction operations or finalization. No full P0 closure is
   established; do not mark this item complete.
-- [ ] **P0: Make transaction SAGA compensation outcome-aware and exception-safe**
+- [x] **P0: Make transaction SAGA compensation outcome-aware and exception-safe**
   (Target: v2.5.0). The transaction-owned `Saga` stores in-memory callbacks,
-  does not automatically enlist entity mutations, and is separate from the
-  journaled SAGA orchestrators. `Saga::compensate()` marks the pass complete
-  even when standard callbacks fail, after which `compensateWithRetry()` skips
-  the failed work. Some `SagaOperation` callbacks ignore failed storage writes
-  or only log index/graph/vector errors, so they are marked compensated on
-  normal return. Transaction rollback reports RocksDB cleanup success without
-  including compensation completeness; compensation also runs after an
-  indeterminate commit that may have persisted. A non-standard exception can
-  escape `Saga::~Saga()` through its implicitly non-throwing destructor.
-  Acceptance: define whether transaction SAGA is a supported caller-owned
-  capability or an automatically managed workflow; keep DB finalization and
-  external compensation outcomes distinct; do not compensate an unknown commit
-  unless reconciliation proves the decision or the action is explicitly
-  idempotent. Test failed storage/index callbacks, standard and non-standard
-  exceptions, retry after a failed pass, destructor safety, incomplete
-  compensation status, unknown-commit handling, and close/reopen recovery.
+  and remains separate from the journaled SAGA orchestrators. It is now a
+  caller-registered, in-memory rollback capability rather than a durable
+  workflow: destruction never executes callbacks, and close/reopen does not
+  claim replay or compensation recovery. Failed callbacks remain incomplete
+  and retryable; standard, string and non-standard exceptions are contained.
+  `SagaOperation` callbacks now throw when storage/index/graph/vector
+  compensation reports failure, so the step is not marked compensated.
+  Transaction rollback completion continues to describe confirmed RocksDB
+  cleanup, while `Saga::isFullyCompensated()` and its metrics separately expose
+  external-compensation completeness. Compensation is not run after an
+  indeterminate commit, including cleanup retries and move/destruction paths.
+  Acceptance is covered by focused SAGA and finalization tests for partial
+  failure/retry, non-standard exceptions, destructor safety, incomplete
+  status and unknown-commit handling. Durable close/reopen recovery is outside
+  this explicitly in-memory contract and remains owned by the distributed
+  SAGA journal roadmap items.
 - [ ] **P0: Make distributed SAGA recovery and operator resolution truthful**
   (Target: v3.0.0). `DistributedSagaCoordinator::journalWrite()` is best-effort
   and unsynchronized; the log records coarse lifecycle events, not durable

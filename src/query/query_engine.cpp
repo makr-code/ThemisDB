@@ -28,6 +28,7 @@
 #include "query/let_evaluator.h"
 #include "query/cte_cache.h"
 #include "index/secondary_index.h"
+#include "index/index_manager.h"
 #include "index/graph_index.h"
 #include "index/spatial_index.h"
 #include "index/vector_index.h"
@@ -188,6 +189,15 @@ Result<std::optional<std::vector<uint8_t>>> checkedStorageRead(
     RocksDBWrapper& db, std::string_view key) {
     return db.get(key);
 }
+
+std::string canonicalPredicateValue(std::string_view value) {
+    if (value.size() >= 2 && value[1] == ':' &&
+        (value[0] == 's' || value[0] == 'i' ||
+         value[0] == 'd' || value[0] == 'b')) {
+        return std::string(value);
+    }
+    return "s:" + std::string(value);
+}
 } // namespace
 namespace query {
 
@@ -250,6 +260,7 @@ QueryEngine::QueryEngine(
     IStorageEnginePtr storage,
     IIndexManagerPtr index_manager
 ) : storage_(storage), index_manager_(index_manager) {
+    interface_mode_ = true;
     // Note: storage can be nullptr for late binding via setStorage()
     if (!index_manager_) {
         throw std::invalid_argument("QueryEngine: index_manager cannot be null");
@@ -262,7 +273,153 @@ QueryEngine::QueryEngine(
  * @details Implements setStorage without additional internal calls.
  */
 void QueryEngine::setStorage(IStorageEnginePtr storage) {
-    storage_ = storage;
+    storage_ = std::move(storage);
+}
+
+std::shared_ptr<QueryEngine> QueryEngine::createDefault() {
+    auto storage = StorageEngine::createDefault();
+    auto index_manager = IndexManager::createDefault();
+    index_manager->setStorage(storage);
+    return std::make_shared<QueryEngine>(
+        std::static_pointer_cast<IStorageEngine>(storage),
+        index_manager);
+}
+
+Result<std::optional<std::vector<std::uint8_t>>>
+QueryEngine::readStorageBlob_(std::string_view key) const {
+    if (!storage_) {
+        return Err<std::optional<std::vector<std::uint8_t>>>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "QueryEngine storage provider is unavailable");
+    }
+
+    auto read = storage_->get(std::string(key));
+    if (read) {
+        const auto& value = read.value();
+        return Ok(std::make_optional<std::vector<std::uint8_t>>(
+            value.begin(), value.end()));
+    }
+    if (read.error().code() == errors::ErrorCode::ERR_STORAGE_FILE_NOT_FOUND ||
+        read.error().code() == errors::ErrorCode::ERR_DOC_NOT_FOUND) {
+        return Ok(std::optional<std::vector<std::uint8_t>>{});
+    }
+    return Err<std::optional<std::vector<std::uint8_t>>>(
+        read.error().code(), read.error().context());
+}
+
+Result<std::vector<std::string>>
+QueryEngine::executeAndKeysInjected_(const ConjunctiveQuery& q) const {
+    if (!storage_) {
+        return Err<std::vector<std::string>>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "QueryEngine storage provider is unavailable");
+    }
+    if (!index_manager_) {
+        return Err<std::vector<std::string>>(
+            errors::ErrorCode::ERR_INDEX_NOT_INITIALIZED,
+            "QueryEngine index provider is unavailable");
+    }
+    if (q.table.empty()) {
+        return Err<std::vector<std::string>>(
+            errors::ErrorCode::ERR_QUERY_INVALID_INPUT,
+            "Table name cannot be empty");
+    }
+
+    const auto access_config = snapshotCollectionAccessConfig();
+    if (access_config.checker &&
+        !access_config.checker(q.table, access_config.caller_id)) {
+        return Err<std::vector<std::string>>(
+            errors::ErrorCode::ERR_QUERY_ACCESS_DENIED,
+            "Access denied for collection: " + q.table);
+    }
+
+    if (q.pk_eq) {
+        auto read = readStorageBlob_(KeySchema::makeRelationalKey(q.table, *q.pk_eq));
+        if (!read) {
+            return Err<std::vector<std::string>>(
+                read.error().code(), read.error().context());
+        }
+        if (read.value().has_value()) {
+            return Ok(std::vector<std::string>{*q.pk_eq});
+        }
+        return Ok(std::vector<std::string>{});
+    }
+
+    if (!q.rangePredicates.empty() || q.orderBy || q.fulltextPredicate ||
+        q.phrasePredicate || q.fuzzyPredicate || q.spatialPredicate) {
+        return Err<std::vector<std::string>>(
+            errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+            "Injected QueryEngine providers do not support this query shape");
+    }
+    if (q.predicates.empty()) {
+        return Err<std::vector<std::string>>(
+            errors::ErrorCode::ERR_QUERY_INVALID_INPUT,
+            "Injected equality query requires at least one predicate");
+    }
+
+    std::vector<std::vector<std::string>> all_lists;
+    all_lists.reserve(q.predicates.size());
+    for (const auto& predicate : q.predicates) {
+        auto keys = index_manager_->lookupSecondaryIndex(
+            q.table, predicate.column, predicate.value);
+        if (!keys) {
+            return Err<std::vector<std::string>>(
+                keys.error().code(), keys.error().context());
+        }
+        std::sort(keys->begin(), keys->end());
+        all_lists.emplace_back(std::move(*keys));
+        if (all_lists.back().empty()) {
+            return Ok(std::vector<std::string>{});
+        }
+    }
+    return Ok(intersectSortedLists_(std::move(all_lists)));
+}
+
+Result<std::vector<BaseEntity>>
+QueryEngine::executeAndEntitiesInjected_(const ConjunctiveQuery& q) const {
+    auto keys_result = executeAndKeysInjected_(q);
+    if (!keys_result) {
+        return Err<std::vector<BaseEntity>>(
+            keys_result.error().code(), keys_result.error().context());
+    }
+
+    constexpr size_t kMaxResultSetSize = 1'000'000;
+    if (keys_result->size() > kMaxResultSetSize) {
+        return Err<std::vector<BaseEntity>>(
+            errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+            "Query result exceeded the maximum of " +
+                std::to_string(kMaxResultSetSize) + " keys");
+    }
+
+    std::vector<BaseEntity> entities;
+    entities.reserve(keys_result->size());
+    for (const auto& key : *keys_result) {
+        auto read = readStorageBlob_(
+            KeySchema::makeRelationalKey(q.table, key));
+        if (!read) {
+            return Err<std::vector<BaseEntity>>(
+                read.error().code(), read.error().context());
+        }
+        if (!read.value()) {
+            return Err<std::vector<BaseEntity>>(
+                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                "Indexed primary key is absent from storage: " + key);
+        }
+        try {
+            auto entity = BaseEntity::deserialize(key, *read.value());
+            if (!entity.isParseSuccessful()) {
+                return Err<std::vector<BaseEntity>>(
+                    errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                    "Cannot deserialize entity '" + key + "': malformed payload");
+            }
+            entities.emplace_back(std::move(entity));
+        } catch (const std::exception& ex) {
+            return Err<std::vector<BaseEntity>>(
+                errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+                fmt::format("Cannot deserialize entity '{}': {}", key, ex.what()));
+        }
+    }
+    return Ok(std::move(entities));
 }
 
 /**
@@ -274,25 +431,39 @@ IExpressionEvaluatorPtr QueryEngine::get_expression_evaluator() {
     return std::make_shared<QueryExpressionEvaluator>(this);
 }
 
-/**
- * @brief Create Default.
- * @return Return value.
- * @details Calls: StorageEngine::createDefaultIndexManager().
- */
-std::shared_ptr<QueryEngine> QueryEngine::createDefault() {
-    // Create default in-memory storage + no-op index manager using the
-    // StorageEngine factory (same pattern as StorageEngine::createDefault()).
-    auto storage      = StorageEngine::createDefault();
-    auto index_manager = StorageEngine::createDefaultIndexManager();
-    return std::make_shared<QueryEngine>(
-        std::static_pointer_cast<IStorageEngine>(storage),
-        index_manager
-    );
-}
-
-std::vector<std::string> QueryEngine::listCollections() const {
+Result<std::vector<std::string>> QueryEngine::listCollectionsChecked() const {
+    if (interface_mode_) {
+        if (!storage_) {
+            return Err<std::vector<std::string>>(
+                errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+                "QueryEngine storage provider is unavailable");
+        }
+        std::unordered_set<std::string> seen;
+        static constexpr std::array<std::string_view, 2> kCollectionPrefixes{"doc:", "rel:"};
+        for (const auto prefix : kCollectionPrefixes) {
+            const auto scan = storage_->scanPrefix(
+                prefix,
+                [&](std::string_view key, std::string_view) {
+                    const std::string_view remainder = key.substr(prefix.size());
+                    const auto separator = remainder.find(':');
+                    if (separator != std::string_view::npos) {
+                        seen.emplace(remainder.substr(0, separator));
+                    }
+                    return true;
+                });
+            if (!scan) {
+                return Err<std::vector<std::string>>(
+                    scan.error().code(), scan.error().context());
+            }
+        }
+        std::vector<std::string> result(seen.begin(), seen.end());
+        std::sort(result.begin(), result.end());
+        return Ok(std::move(result));
+    }
     if (!db_) {
-        return {};
+        return Err<std::vector<std::string>>(
+            errors::ErrorCode::ERR_STORAGE_NOT_OPEN,
+            "QueryEngine storage provider is unavailable");
     }
     std::unordered_set<std::string> seen;
 	static constexpr std::array<std::string_view, 2> kCollectionPrefixes{"doc:", "rel:"};
@@ -309,13 +480,23 @@ std::vector<std::string> QueryEngine::listCollections() const {
             return true;  // continue iteration
         });
         if (!scan) {
-            THEMIS_ERROR("QueryEngine::listCollections storage scan failed: {}", scan.error().message());
-            return {};
+            return Err<std::vector<std::string>>(
+                scan.error().code(), scan.error().context());
         }
     }
     std::vector<std::string> result(seen.begin(), seen.end());
     std::sort(result.begin(), result.end());
-    return result;
+    return Ok(std::move(result));
+}
+
+std::vector<std::string> QueryEngine::listCollections() const {
+    auto result = listCollectionsChecked();
+    if (!result) {
+        throw std::runtime_error(
+            fmt::format("QueryEngine::listCollections failed: {}",
+                        result.error().message()));
+    }
+    return std::move(*result);
 }
 
 // QueryExpressionEvaluator implementation
@@ -466,6 +647,9 @@ Result<std::vector<std::string>>
 QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 	auto span = Tracer::startSpan("QueryEngine.executeAndKeys");
 	span.setAttribute("query.table", q.table);
+	if (interface_mode_) {
+		return executeAndKeysInjected_(q);
+	}
 	if (!db_) {
 		return Err<std::vector<std::string>>(
 			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
@@ -824,6 +1008,7 @@ QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 
 	// Parallele Scans pro Prädikat
 	std::vector<std::vector<std::string>> all_lists(q.predicates.size());
+	std::vector<unsigned char> scans_completed(all_lists.size(), 0);
 	std::mutex errors_mutex = {};
 	std::vector<std::string> errors = {};
 
@@ -832,7 +1017,7 @@ QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 
 	for (size_t i = 0; i <q.predicates.size(); ++i) {
 		const auto& p = q.predicates[i];
-		tg.run([this, &q, &p, &all_lists, i, &errors, &errors_mutex]() {
+		tg.run([this, &q, &p, &all_lists, &scans_completed, i, &errors, &errors_mutex]() {
 			auto child = Tracer::startSpan("index.scanEqual");
 			child.setAttribute("index.table", q.table);
 			child.setAttribute("index.column", p.column);
@@ -852,6 +1037,7 @@ QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 			// Sortieren zur späteren Schnittmenge
 			tbb::parallel_sort(keys.begin(), keys.end());
 			all_lists[i] = std::move(keys);
+			scans_completed[i] = 1;
 			child.setAttribute("index.result_count", static_cast<int64_t>(all_lists[i].size()));
 			child.setStatus(true);
 		});
@@ -880,6 +1066,11 @@ QueryEngine::executeAndKeys(const ConjunctiveQuery& q) const {
 	if (!errors.empty()) {
 		std::sort(errors.begin(), errors.end());
 		return Err<std::vector<std::string>>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, "executeAndKeys: " + errors.front());
+	}
+	if (std::find(scans_completed.begin(), scans_completed.end(), 0) != scans_completed.end()) {
+		return Err<std::vector<std::string>>(
+			errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			"executeAndKeys: parallel scan did not complete; partial results discarded");
 	}
 
 	// Leere Listen früh abbrechen
@@ -1011,6 +1202,9 @@ Result<std::vector<BaseEntity>>
 QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 	auto span = Tracer::startSpan("QueryEngine.executeAndEntities");
 	span.setAttribute("query.table", q.table);
+	if (interface_mode_) {
+		return executeAndEntitiesInjected_(q);
+	}
 	if (!db_) {
 		return Err<std::vector<BaseEntity>>(
 			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
@@ -1047,11 +1241,22 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 		if (!blob.has_value()) return Ok(std::vector<BaseEntity>{});
 		try {
 			std::vector<BaseEntity> out;
-			out.emplace_back(BaseEntity::deserialize(pk, *blob));
+			auto entity = BaseEntity::deserialize(pk, *blob);
+			if (!entity.isParseSuccessful()) {
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "': malformed payload");
+			}
+			out.emplace_back(std::move(entity));
 			return Ok(std::move(out));
+		} catch (const std::exception& error) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize entity '" + pk + "': " + error.what());
 		} catch (...) {
-			THEMIS_WARN("executeAndEntities pk_fast_path: Deserialisierung fehlgeschlagen für PK={}", pk);
-			return Ok(std::vector<BaseEntity>{});
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize entity '" + pk + "'");
 		}
 	}
 
@@ -1067,8 +1272,10 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 	constexpr size_t kMaxResultSetSize = 1'000'000;
 
 	if (keys.size() > kMaxResultSetSize) {
-		THEMIS_WARN("executeAndEntities: result set truncated from {} to {} entries",keys.size(), kMaxResultSetSize);
-		keys.resize(kMaxResultSetSize);
+		return Err<std::vector<BaseEntity>>(
+			errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+			"Query result exceeded the maximum of " +
+				std::to_string(kMaxResultSetSize) + " keys");
 	}
 
 	std::vector<BaseEntity> out = {};
@@ -1087,14 +1294,26 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 			}
 			const auto& blob = blob_result.value();
 			if (!blob) {
-			  continue;
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					"Indexed primary key is absent from storage: " + pk);
 			}
-			try { out.emplace_back(BaseEntity::deserialize(pk, *blob)); }
-			catch (...) { THEMIS_WARN("executeAndEntities: Deserialisierung fehlgeschlagen für PK={}", pk); }
+			try {
+				out.emplace_back(BaseEntity::deserialize(pk, *blob));
+			} catch (const std::exception& error) {
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "': " + error.what());
+			} catch (...) {
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "'");
+			}
 		}
 	} else {
 		// Parallel für große Mengen: Batch-Processing mit TBB
 		std::vector<std::vector<BaseEntity>> batches((keys.size() + BATCH_SIZE - 1) / BATCH_SIZE);
+		std::vector<unsigned char> batches_completed(batches.size(), 0);
 		std::vector<std::string> failed_deserialize_pks = {};
 
 		failed_deserialize_pks.reserve(keys.size() / 10 + 1);
@@ -1103,7 +1322,7 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 		tbb::task_group tg;
 
 		for (size_t batch_idx = 0; batch_idx < batches.size(); ++batch_idx) {
-			tg.run([this, &q, &keys, &batches, batch_idx, BATCH_SIZE,
+			tg.run([this, &q, &keys, &batches, &batches_completed, batch_idx, BATCH_SIZE,
 				&failed_deserialize_pks, &failed_deserialize_mutex,
 				&storage_error]() {
 				size_t start = batch_idx * BATCH_SIZE;
@@ -1124,7 +1343,9 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 					}
 					const auto& blob = blob_result.value();
 					if (!blob) {
-					  continue;
+						std::lock_guard<std::mutex> lk(failed_deserialize_mutex);
+						failed_deserialize_pks.push_back(pk);
+						continue;
 					}
 					try { local_entities.emplace_back(BaseEntity::deserialize(pk, *blob)); }
 					catch (...) {
@@ -1140,6 +1361,7 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 				}
 
 				batches[batch_idx] = std::move(local_entities);
+				batches_completed[batch_idx] = 1;
 			});
 		}
 	
@@ -1166,6 +1388,18 @@ QueryEngine::executeAndEntities(const ConjunctiveQuery& q) const {
 		if (storage_error) {
 			return Err<std::vector<BaseEntity>>(
 				storage_error->code(), storage_error->context());
+		}
+		if (!failed_deserialize_pks.empty()) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Entity hydration failed for " +
+					std::to_string(failed_deserialize_pks.size()) + " indexed keys");
+		}
+		if (std::find(batches_completed.begin(), batches_completed.end(), 0) !=
+			batches_completed.end()) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				"Entity hydration task group did not complete; partial results discarded");
 		}
 		logSortedDeserializeFailures(failed_deserialize_pks, "executeAndEntities");
 
@@ -1196,10 +1430,13 @@ QueryEngine::executeAndKeys(
 			*stop_reason = reason;
 		}
 		const auto message = reason == StopReason::Cancelled
-			? "Full-text query cancelled"
-			: "Full-text query deadline exceeded";
+			? "Query cancelled"
+			: "Query deadline exceeded";
 		return Err<std::vector<std::string>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, message);
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			message);
 	};
 	if (request.shouldStop()) {
 		return stopped(request.stopReason());
@@ -1322,10 +1559,13 @@ QueryEngine::executeAndEntities(
 			*stop_reason = reason;
 		}
 		const auto message = reason == StopReason::Cancelled
-			? "Full-text query cancelled"
-			: "Full-text query deadline exceeded";
+			? "Query cancelled"
+			: "Query deadline exceeded";
 		return Err<std::vector<BaseEntity>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, message);
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			message);
 	};
 	if (request.shouldStop()) {
 		return stopped(request.stopReason());
@@ -1367,9 +1607,10 @@ QueryEngine::executeAndEntities(
 	auto keys = std::move(*keys_result);
 	constexpr size_t kMaxResultSetSize = 1'000'000;
 	if (keys.size() > kMaxResultSetSize) {
-		THEMIS_WARN("executeAndEntities: result set truncated from {} to {} entries",
-			keys.size(), kMaxResultSetSize);
-		keys.resize(kMaxResultSetSize);
+		return Err<std::vector<BaseEntity>>(
+			errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+			"Query result exceeded the maximum of " +
+				std::to_string(kMaxResultSetSize) + " keys");
 	}
 	std::vector<BaseEntity> entities;
 	entities.reserve(keys.size());
@@ -1389,12 +1630,20 @@ QueryEngine::executeAndEntities(
 			return stopped(request.stopReason());
 		}
 		if (!blob) {
-			continue;
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"Indexed primary key is absent from storage: " + keys[i]);
 		}
 		try {
 			entities.emplace_back(BaseEntity::deserialize(keys[i], *blob));
+		} catch (const std::exception& error) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize entity '" + keys[i] + "': " + error.what());
 		} catch (...) {
-			THEMIS_WARN("executeAndEntities: Deserialisierung fehlgeschlagen für PK={}", keys[i]);
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize entity '" + keys[i] + "'");
 		}
 	}
 	if (request.shouldStop()) {
@@ -1480,15 +1729,14 @@ QueryEngine::executeOrKeys(const DisjunctiveQuery& q) const {
 
 	// Execute each disjunct (AND-block) and collect results
 	std::vector<std::vector<std::string>> all_lists(q.disjuncts.size());
+	std::vector<unsigned char> disjuncts_completed(all_lists.size(), 0);
 	std::mutex errors_mutex = {};
-	std::vector<std::string> errors = {};
-
-	errors.reserve(q.disjuncts.size());
+	std::optional<Error> first_error;
 	tbb::task_group tg;
 
 	for (size_t i = 0; i <q.disjuncts.size(); ++i) {
 		const auto& disjunct = q.disjuncts[i];
-		tg.run([this, &disjunct, &all_lists, i, &errors, &errors_mutex]() {
+		tg.run([this, &disjunct, &all_lists, &disjuncts_completed, i, &first_error, &errors_mutex]() {
 			auto child = Tracer::startSpan("or.disjunct.execute");
 			child.setAttribute("disjunct.eq_count", static_cast<int64_t>(disjunct.predicates.size()));
 			child.setAttribute("disjunct.range_count", static_cast<int64_t>(disjunct.rangePredicates.size()));
@@ -1501,7 +1749,7 @@ QueryEngine::executeOrKeys(const DisjunctiveQuery& q) const {
 				 * @return Return value.
 				 */
 				std::lock_guard<std::mutex> lk(errors_mutex);
-				errors.push_back(result.error().context());
+				if (!first_error) first_error.emplace(result.error());
 				child.setStatus(false, result.error().context());
 				return;
 			}
@@ -1509,6 +1757,7 @@ QueryEngine::executeOrKeys(const DisjunctiveQuery& q) const {
 			auto keys = std::move(*result);
 			tbb::parallel_sort(keys.begin(), keys.end());
 			all_lists[i] = std::move(keys);
+			disjuncts_completed[i] = 1;
 			child.setAttribute("disjunct.result_count", static_cast<int64_t>(all_lists[i].size()));
 			child.setStatus(true);
 		});
@@ -1528,17 +1777,19 @@ QueryEngine::executeOrKeys(const DisjunctiveQuery& q) const {
 				{"phase",          "or_disjuncts"},
 				{"disjunct_count", static_cast<int64_t>(q.disjuncts.size())},
 				{"elapsed_ms",     or_query_elapsed.count()},
-				{"error_count",    static_cast<int64_t>(errors.size())}
+				{"error_count",    static_cast<int64_t>(first_error ? 1 : 0)}
 			});
 		}
 	}
 
-	if (!errors.empty()) {
-		std::sort(errors.begin(), errors.end());
+	if (first_error) {
 		return Err<std::vector<std::string>>(
-			ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-			"executeOrKeys: " + errors.front()
-		);
+			first_error->code(), "executeOrKeys: " + first_error->message());
+	}
+	if (std::find(disjuncts_completed.begin(), disjuncts_completed.end(), 0) != disjuncts_completed.end()) {
+		return Err<std::vector<std::string>>(
+			errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			"executeOrKeys: parallel disjunct did not complete; partial results discarded");
 	}
 
 	// Union all result sets
@@ -1570,14 +1821,13 @@ QueryEngine::executeOrKeysWithFallback(const DisjunctiveQuery& q, bool optimize)
 	}
 
 	std::vector<std::vector<std::string>> all_lists(q.disjuncts.size());
-	std::vector<std::string> errors = {};
-
-	errors.reserve(q.disjuncts.size());
+	std::vector<unsigned char> disjuncts_completed(all_lists.size(), 0);
+	std::optional<Error> first_error;
 	std::mutex error_mutex = {};
 	tbb::task_group tg;
 	for (size_t i = 0; i <q.disjuncts.size(); ++i) {
 		const auto& disjunct = q.disjuncts[i];
-		tg.run([this, &disjunct, &all_lists, i, optimize, &errors, &error_mutex]() {
+		tg.run([this, &disjunct, &all_lists, &disjuncts_completed, i, optimize, &first_error, &error_mutex]() {
 			auto child = Tracer::startSpan("or.disjunct.execute_fallback");
 			child.setAttribute("disjunct.eq_count", static_cast<int64_t>(disjunct.predicates.size()));
 			child.setAttribute("disjunct.range_count", static_cast<int64_t>(disjunct.rangePredicates.size()));
@@ -1589,7 +1839,7 @@ QueryEngine::executeOrKeysWithFallback(const DisjunctiveQuery& q, bool optimize)
 				 * @return Return value.
 				 */
 				std::lock_guard<std::mutex> eg(error_mutex);
-				errors.push_back(result.error().message());
+				if (!first_error) first_error.emplace(result.error());
 				THEMIS_ERROR("Parallel OR (fallback) disjunct error: {}", result.error().message());
 				child.setStatus(false, result.error().message());
 				return;
@@ -1597,6 +1847,7 @@ QueryEngine::executeOrKeysWithFallback(const DisjunctiveQuery& q, bool optimize)
 			auto keys = std::move(*result);
 			tbb::parallel_sort(keys.begin(), keys.end());
 			all_lists[i] = std::move(keys);
+			disjuncts_completed[i] = 1;
 			child.setAttribute("disjunct.result_count", static_cast<int64_t>(all_lists[i].size()));
 			child.setStatus(true);
 		});
@@ -1607,10 +1858,15 @@ QueryEngine::executeOrKeysWithFallback(const DisjunctiveQuery& q, bool optimize)
 		tbbWaitWithTimeout(tg, audit_config.audit_logger, audit_config.query_timeout_ms, "or_fallback_disjuncts");
 	}
 
-	if (!errors.empty()) {
-		std::sort(errors.begin(), errors.end());
-		return Err<std::vector<std::string>>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-			"executeOrKeysWithFallback: one or more disjuncts failed: " + errors.front());
+	if (first_error) {
+		return Err<std::vector<std::string>>(
+			first_error->code(),
+			"executeOrKeysWithFallback: " + first_error->message());
+	}
+	if (std::find(disjuncts_completed.begin(), disjuncts_completed.end(), 0) != disjuncts_completed.end()) {
+		return Err<std::vector<std::string>>(
+			errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			"executeOrKeysWithFallback: parallel disjunct did not complete; partial results discarded");
 	}
 
 	auto keys = unionSortedLists_(std::move(all_lists));
@@ -1635,8 +1891,10 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 	constexpr size_t kMaxResultSetSize = 1'000'000;
 
 	if (keys.size() > kMaxResultSetSize) {
-		THEMIS_WARN("executeOrEntitiesWithFallback: result set truncated from {} to {} entries",keys.size(), kMaxResultSetSize);
-		keys.resize(kMaxResultSetSize);
+		return Err<std::vector<BaseEntity>>(
+			errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+			"Query result exceeded the maximum of " +
+				std::to_string(kMaxResultSetSize) + " keys");
 	}
 
 	std::vector<BaseEntity> out = {};
@@ -1654,13 +1912,25 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 			}
 			const auto& blob = blob_result.value();
 			if (!blob) {
-			  continue;
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					"Indexed primary key is absent from storage: " + pk);
 			}
-			try { out.emplace_back(BaseEntity::deserialize(pk, *blob)); }
-			catch (...) { THEMIS_WARN("executeOrEntitiesWithFallback: Deserialisierung fehlgeschlagen für PK={}", pk); }
+			try {
+				out.emplace_back(BaseEntity::deserialize(pk, *blob));
+			} catch (const std::exception& error) {
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "': " + error.what());
+			} catch (...) {
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "'");
+			}
 		}
 	} else {
 		std::vector<std::vector<BaseEntity>> batches((keys.size() + BATCH_SIZE - 1) / BATCH_SIZE);
+		std::vector<unsigned char> batches_completed(batches.size(), 0);
 		std::vector<std::string> failed_deserialize_pks = {};
 
 		failed_deserialize_pks.reserve(keys.size() / 10 + 1);
@@ -1668,7 +1938,7 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 		std::optional<Error> storage_error;
 		tbb::task_group tg;
 		for (size_t batch_idx = 0; batch_idx < batches.size(); ++batch_idx) {
-			tg.run([this, &q, &keys, &batches, batch_idx, BATCH_SIZE,
+			tg.run([this, &q, &keys, &batches, &batches_completed, batch_idx, BATCH_SIZE,
 				&failed_deserialize_pks, &failed_deserialize_mutex,
 				&storage_error]() {
 				size_t start = batch_idx * BATCH_SIZE;
@@ -1688,7 +1958,9 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 					}
 					const auto& blob = blob_result.value();
 					if (!blob) {
-					  continue;
+						std::lock_guard<std::mutex> lk(failed_deserialize_mutex);
+						failed_deserialize_pks.push_back(pk);
+						continue;
 					}
 					try { local_entities.emplace_back(BaseEntity::deserialize(pk, *blob)); }
 					catch (...) {
@@ -1703,6 +1975,7 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 					}
 				}
 				batches[batch_idx] = std::move(local_entities);
+				batches_completed[batch_idx] = 1;
 			});
 		}
 	
@@ -1728,6 +2001,18 @@ QueryEngine::executeOrEntitiesWithFallback(const DisjunctiveQuery& q, bool optim
 		if (storage_error) {
 			return Err<std::vector<BaseEntity>>(
 				storage_error->code(), storage_error->context());
+		}
+		if (!failed_deserialize_pks.empty()) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Entity hydration failed for " +
+					std::to_string(failed_deserialize_pks.size()) + " indexed keys");
+		}
+		if (std::find(batches_completed.begin(), batches_completed.end(), 0) !=
+			batches_completed.end()) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				"Entity hydration task group did not complete; partial results discarded");
 		}
 		logSortedDeserializeFailures(failed_deserialize_pks, "executeOrEntitiesWithFallback");
 		for (auto& batch : batches) {
@@ -1769,13 +2054,25 @@ QueryEngine::executeOrEntities(const DisjunctiveQuery& q) const {
 			}
 			const auto& blob = blob_result.value();
 			if (!blob) {
-			  continue;
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					"Indexed primary key is absent from storage: " + pk);
 			}
-			try { out.emplace_back(BaseEntity::deserialize(pk, *blob)); }
-			catch (...) { THEMIS_WARN("executeOrEntities: Deserialisierung fehlgeschlagen für PK={}", pk); }
+			try {
+				out.emplace_back(BaseEntity::deserialize(pk, *blob));
+			} catch (const std::exception& error) {
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "': " + error.what());
+			} catch (...) {
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "'");
+			}
 		}
 	} else {
 		std::vector<std::vector<BaseEntity>> batches((keys.size() + BATCH_SIZE - 1) / BATCH_SIZE);
+		std::vector<unsigned char> batches_completed(batches.size(), 0);
 		std::vector<std::string> failed_deserialize_pks = {};
 
 		failed_deserialize_pks.reserve(keys.size() / 10 + 1);
@@ -1784,7 +2081,7 @@ QueryEngine::executeOrEntities(const DisjunctiveQuery& q) const {
 		tbb::task_group tg;
 
 		for (size_t batch_idx = 0; batch_idx < batches.size(); ++batch_idx) {
-			tg.run([this, &q, &keys, &batches, batch_idx, BATCH_SIZE,
+			tg.run([this, &q, &keys, &batches, &batches_completed, batch_idx, BATCH_SIZE,
 				&failed_deserialize_pks, &failed_deserialize_mutex,
 				&storage_error]() {
 				size_t start = batch_idx * BATCH_SIZE;
@@ -1805,7 +2102,9 @@ QueryEngine::executeOrEntities(const DisjunctiveQuery& q) const {
 					}
 					const auto& blob = blob_result.value();
 					if (!blob) {
-					  continue;
+						std::lock_guard<std::mutex> lk(failed_deserialize_mutex);
+						failed_deserialize_pks.push_back(pk);
+						continue;
 					}
 					try { local_entities.emplace_back(BaseEntity::deserialize(pk, *blob)); }
 					catch (...) {
@@ -1821,6 +2120,7 @@ QueryEngine::executeOrEntities(const DisjunctiveQuery& q) const {
 				}
 
 				batches[batch_idx] = std::move(local_entities);
+				batches_completed[batch_idx] = 1;
 			});
 		}
 	
@@ -1847,6 +2147,18 @@ QueryEngine::executeOrEntities(const DisjunctiveQuery& q) const {
 		if (storage_error) {
 			return Err<std::vector<BaseEntity>>(
 				storage_error->code(), storage_error->context());
+		}
+		if (!failed_deserialize_pks.empty()) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Entity hydration failed for " +
+					std::to_string(failed_deserialize_pks.size()) + " indexed keys");
+		}
+		if (std::find(batches_completed.begin(), batches_completed.end(), 0) !=
+			batches_completed.end()) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				"Entity hydration task group did not complete; partial results discarded");
 		}
 		logSortedDeserializeFailures(failed_deserialize_pks, "executeOrEntities");
 
@@ -1973,7 +2285,10 @@ QueryEngine::executeAndKeysSequential(
 			? "Sequential query cancelled"
 			: "Sequential query deadline exceeded";
 		return Err<std::vector<std::string>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, message);
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			message);
 	};
 	if (shouldStop()) {
 		return stopped();
@@ -2109,14 +2424,26 @@ QueryEngine::executeAndEntitiesSequential(const std::string& table,
 			}
 			const auto& blob = blob_result.value();
 			if (!blob) {
-			  continue;
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					"Indexed primary key is absent from storage: " + pk);
 			}
-			try { out.emplace_back(BaseEntity::deserialize(pk, *blob)); }
-			catch (...) { THEMIS_WARN("executeAndEntitiesSequential: Deserialisierung fehlgeschlagen für PK={}", pk); }
+			try {
+				out.emplace_back(BaseEntity::deserialize(pk, *blob));
+			} catch (const std::exception& error) {
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "': " + error.what());
+			} catch (...) {
+				return Err<std::vector<BaseEntity>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "'");
+			}
 		}
 	} else {
 		// Parallel für große Mengen
 		std::vector<std::vector<BaseEntity>> batches((keys.size() + BATCH_SIZE - 1) / BATCH_SIZE);
+		std::vector<unsigned char> batches_completed(batches.size(), 0);
 		std::vector<std::string> failed_deserialize_pks = {};
 
 		failed_deserialize_pks.reserve(keys.size() / 10 + 1);
@@ -2125,7 +2452,7 @@ QueryEngine::executeAndEntitiesSequential(const std::string& table,
 		tbb::task_group tg;
 
 		for (size_t batch_idx = 0; batch_idx < batches.size(); ++batch_idx) {
-			tg.run([this, &table, &keys, &batches, batch_idx, BATCH_SIZE,
+			tg.run([this, &table, &keys, &batches, &batches_completed, batch_idx, BATCH_SIZE,
 				&failed_deserialize_pks, &failed_deserialize_mutex,
 				&storage_error]() {
 				size_t start = batch_idx * BATCH_SIZE;
@@ -2146,7 +2473,9 @@ QueryEngine::executeAndEntitiesSequential(const std::string& table,
 					}
 					const auto& blob = blob_result.value();
 					if (!blob) {
-					  continue;
+						std::lock_guard<std::mutex> lk(failed_deserialize_mutex);
+						failed_deserialize_pks.push_back(pk);
+						continue;
 					}
 					try { local_entities.emplace_back(BaseEntity::deserialize(pk, *blob)); }
 					catch (...) {
@@ -2162,6 +2491,7 @@ QueryEngine::executeAndEntitiesSequential(const std::string& table,
 				}
 
 				batches[batch_idx] = std::move(local_entities);
+				batches_completed[batch_idx] = 1;
 			});
 		}
 			// Timeout enforcement via helper (Q1/REL-50)
@@ -2173,6 +2503,18 @@ QueryEngine::executeAndEntitiesSequential(const std::string& table,
 		if (storage_error) {
 			return Err<std::vector<BaseEntity>>(
 				storage_error->code(), storage_error->context());
+		}
+		if (!failed_deserialize_pks.empty()) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Entity hydration failed for " +
+					std::to_string(failed_deserialize_pks.size()) + " indexed keys");
+		}
+		if (std::find(batches_completed.begin(), batches_completed.end(), 0) !=
+			batches_completed.end()) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				"Entity hydration task group did not complete; partial results discarded");
 		}
 		logSortedDeserializeFailures(failed_deserialize_pks, "executeAndEntitiesSequential");
 
@@ -2208,7 +2550,10 @@ QueryEngine::executeAndEntitiesSequential(
 			? "Sequential query cancelled"
 			: "Sequential query deadline exceeded";
 		return Err<std::vector<BaseEntity>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, message);
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			message);
 	};
 	if (request.shouldStop()) {
 		return stopped(request.stopReason());
@@ -2248,12 +2593,20 @@ QueryEngine::executeAndEntitiesSequential(
 			return stopped(request.stopReason());
 		}
 		if (!blob) {
-			continue;
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"Indexed primary key is absent from storage: " + pk);
 		}
 		try {
 			entities.emplace_back(BaseEntity::deserialize(pk, *blob));
+		} catch (const std::exception& error) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize entity '" + pk + "': " + error.what());
 		} catch (...) {
-			THEMIS_WARN("executeAndEntitiesSequential: deserialization failed for PK={}", pk);
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize entity '" + pk + "'");
 		}
 	}
 	if (request.shouldStop()) {
@@ -3707,7 +4060,12 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 	};
 	if (shouldStop()) {
 		return Err<std::vector<std::string>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, "Full scan stopped");
+			observed_stop_reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			observed_stop_reason == StopReason::Cancelled
+				? "Full scan cancelled"
+				: "Full scan deadline exceeded");
 	}
 	auto span = Tracer::startSpan("QueryEngine.fullScan");
 	span.setAttribute("query.table", q.table);
@@ -3731,7 +4089,7 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 	auto matchesPredicates = [&]([[maybe_unused]] const BaseEntity& e) -> bool {
 		for (const auto& p : q.predicates) {
 			auto v = extractPredicateField(e, p.column);
-			if (!v || *v != p.value) {
+			if (!v || *v != canonicalPredicateValue(p.value)) {
 			  return false;
 			}
 		}
@@ -3792,7 +4150,12 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 		});
 		if (observed_stop_reason != StopReason::None) {
 			return Err<std::vector<std::string>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, "Full scan stopped");
+				observed_stop_reason == StopReason::Cancelled
+					? errors::ErrorCode::ERR_QUERY_CANCELLED
+					: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				observed_stop_reason == StopReason::Cancelled
+					? "Full scan cancelled"
+					: "Full scan deadline exceeded");
 		}
 		if (!scan_result) {
 			return Err<std::vector<std::string>>(
@@ -3810,7 +4173,12 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 		}
 		if (shouldStop()) {
 			return Err<std::vector<std::string>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, "Full scan stopped");
+				observed_stop_reason == StopReason::Cancelled
+					? errors::ErrorCode::ERR_QUERY_CANCELLED
+					: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				observed_stop_reason == StopReason::Cancelled
+					? "Full scan cancelled"
+					: "Full scan deadline exceeded");
 		}
 		span.setAttribute("fullscan.scanned", static_cast<int64_t>(scanned_entries));
 		span.setAttribute("query.result_count", static_cast<int64_t>(results.size()));
@@ -3902,8 +4270,8 @@ Result<std::vector<std::string>> QueryEngine::fullScanAndFilter_(
 
 		if (std::find(morsel_completed.begin(), morsel_completed.end(), 0) != morsel_completed.end()) {
 			return Err<std::vector<std::string>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
-				"Full scan incomplete: parallel task cancelled");
+				errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				"Full scan parallel task did not complete; partial results discarded");
 		}
 		if (deserialization_failed.load(std::memory_order_relaxed)) {
 			return Err<std::vector<std::string>>(
@@ -3975,10 +4343,20 @@ QueryEngine::executeAndKeysWithFallbackImpl_(
 			? "Full scan cancelled"
 			: "Full scan deadline exceeded";
 		return Err<std::vector<std::string>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, message);
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			message);
 	};
 	if (shouldStop()) {
 		return stopped();
+	}
+	if (interface_mode_) {
+		auto result = executeAndKeysInjected_(q);
+		if (shouldStop()) {
+			return stopped();
+		}
+		return result;
 	}
 	auto span = Tracer::startSpan("QueryEngine.executeAndKeysWithFallback");
 	span.setAttribute("query.table", q.table);
@@ -4158,6 +4536,9 @@ QueryEngine::executeAndKeysWithFallbackImpl_(
 
 Result<std::vector<BaseEntity>>
 QueryEngine::executeAndEntitiesWithFallback(const ConjunctiveQuery& q, bool optimize) const {
+	if (interface_mode_) {
+		return executeAndEntities(q);
+	}
 	auto span = Tracer::startSpan("QueryEngine.executeAndEntitiesWithFallback");
 	span.setAttribute("query.table", q.table);
 	auto result = executeAndKeysWithFallback(q, optimize);
@@ -4222,10 +4603,16 @@ QueryEngine::executeAndEntitiesWithFallback(
 			? "Full scan cancelled"
 			: "Full scan deadline exceeded";
 		return Err<std::vector<BaseEntity>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, message);
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			message);
 	};
 	if (shouldStop()) {
 		return stopped(observed_stop_reason);
+	}
+	if (interface_mode_) {
+		return executeAndEntities(q, request, stop_reason);
 	}
 
 	StopReason key_stop_reason = StopReason::None;
@@ -4323,7 +4710,10 @@ QueryEngine::executeAndKeysRangeAware_(
 			? "Structural query cancelled"
 			: "Structural query deadline exceeded";
 		return Err<std::vector<std::string>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, message);
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			message);
 	};
 	if (shouldStop()) {
 		return stopped();
@@ -4406,7 +4796,9 @@ QueryEngine::executeAndKeysRangeAware_(
 			}
 			const auto& blob = blob_result.value();
 			if (!blob) {
-				continue;
+				return Err<std::vector<std::string>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					"Indexed primary key is absent from storage: " + pk);
 			}
 			try {
 				auto entity = BaseEntity::deserialize(pk, *blob);
@@ -4427,7 +4819,13 @@ QueryEngine::executeAndKeysRangeAware_(
 				}
 				ordered_keys.push_back({pk, std::move(*value)});
 			} catch (const std::exception& error) {
-				THEMIS_WARN("ORDER BY: Deserialisierung fehlgeschlagen für PK={}: {}", pk, error.what());
+				return Err<std::vector<std::string>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "': " + error.what());
+			} catch (...) {
+				return Err<std::vector<std::string>>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"Cannot deserialize entity '" + pk + "'");
 			}
 		}
 		if (shouldStop()) {
@@ -4723,10 +5121,21 @@ QueryEngine::executeAndEntitiesRangeAware_(const ConjunctiveQuery& q) const {
 		}
 		const auto& blob = blob_result.value();
 		if (!blob) {
-		  continue;
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"Indexed primary key is absent from storage: " + pk);
 		}
-		try { out.emplace_back(BaseEntity::deserialize(pk, *blob)); }
-		catch (...) { THEMIS_WARN("executeAndEntitiesRangeAware_: Deserialisierung fehlgeschlagen für PK={}", pk); }
+		try {
+			out.emplace_back(BaseEntity::deserialize(pk, *blob));
+		} catch (const std::exception& error) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize entity '" + pk + "': " + error.what());
+		} catch (...) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize entity '" + pk + "'");
+		}
 	}
 	span.setAttribute("query.entities_count", static_cast<int64_t>(out.size()));
 	span.setStatus(true);
@@ -4772,7 +5181,10 @@ QueryEngine::executeAndEntitiesRangeAware_(
 			? "Structural query cancelled"
 			: "Structural query deadline exceeded";
 		return Err<std::vector<BaseEntity>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, message);
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
+			message);
 	};
 	if (shouldStop()) {
 		return stopped();
@@ -4793,9 +5205,10 @@ QueryEngine::executeAndEntitiesRangeAware_(
 	auto keys = std::move(*keys_result);
 	constexpr size_t kMaxResultSetSize = 1'000'000;
 	if (keys.size() > kMaxResultSetSize) {
-		THEMIS_WARN("executeAndEntitiesRangeAware_: result set truncated from {} to {} entries",
-			keys.size(), kMaxResultSetSize);
-		keys.resize(kMaxResultSetSize);
+		return Err<std::vector<BaseEntity>>(
+			errors::ErrorCode::ERR_QUERY_RESOURCE_EXHAUSTED,
+			"Query result exceeded the maximum of " +
+				std::to_string(kMaxResultSetSize) + " keys");
 	}
 
 	std::vector<BaseEntity> entities;
@@ -4816,12 +5229,20 @@ QueryEngine::executeAndEntitiesRangeAware_(
 			return stopped();
 		}
 		if (!blob) {
-			continue;
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+				"Indexed primary key is absent from storage: " + keys[i]);
 		}
 		try {
 			entities.emplace_back(BaseEntity::deserialize(keys[i], *blob));
+		} catch (const std::exception& error) {
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize entity '" + keys[i] + "': " + error.what());
 		} catch (...) {
-			THEMIS_WARN("executeAndEntitiesRangeAware_: deserialization failed for PK={}", keys[i]);
+			return Err<std::vector<BaseEntity>>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"Cannot deserialize entity '" + keys[i] + "'");
 		}
 	}
 	if (shouldStop()) {
@@ -5040,7 +5461,9 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 		}
 		span.setStatus(false, reason == StopReason::Cancelled ? "cancelled" : "deadline");
 		return Err<std::vector<nlohmann::json>>(
-			errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+			reason == StopReason::Cancelled
+				? errors::ErrorCode::ERR_QUERY_CANCELLED
+				: errors::ErrorCode::ERR_QUERY_TIMEOUT,
 			reason == StopReason::Cancelled ? "Join cancelled" : "Join deadline exceeded");
 	};
 	if (shouldStopJoin()) {
@@ -5679,7 +6102,8 @@ Result<std::vector<nlohmann::json>> QueryEngine::executeJoin(
 				return stopped(observed_join_stop);
 			}
 			return Err<std::vector<nlohmann::json>>(
-				errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, "Join cancelled");
+				errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				"Join parallel task did not complete; partial results discarded");
 		}
 	}
 	
@@ -6947,9 +7371,35 @@ Result<void> scanHybridEntities(
 // Vector + Geo: Spatial-filtered ANN search
 Result<std::vector<QueryEngine::VectorGeoResult>>
 QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
+	return executeVectorGeoQuery(q, ::themis::query::RequestContext{});
+}
+
+Result<std::vector<QueryEngine::VectorGeoResult>>
+QueryEngine::executeVectorGeoQuery(
+	const VectorGeoQuery& q,
+	const ::themis::query::RequestContext& request) const {
 	auto span = Tracer::startSpan("QueryEngine.executeVectorGeoQuery");
 	span.setAttribute("query.table", q.table);
 	span.setAttribute("query.k", static_cast<int64_t>(q.k));
+
+	const auto request_error = [&request]()
+		-> std::optional<Result<std::vector<VectorGeoResult>>> {
+		const auto reason = request.stopReason();
+		if (reason == ::themis::query::StopReason::Cancelled) {
+			return Err<std::vector<VectorGeoResult>>(
+				errors::ErrorCode::ERR_QUERY_CANCELLED,
+				"Vector query cancelled");
+		}
+		if (reason == ::themis::query::StopReason::DeadlineExceeded) {
+			return Err<std::vector<VectorGeoResult>>(
+				errors::ErrorCode::ERR_QUERY_TIMEOUT,
+				"Vector query deadline exceeded");
+		}
+		return std::nullopt;
+	};
+	if (auto stopped = request_error()) {
+		return std::move(*stopped);
+	}
 
 	// QE-2: enforce collection-level access control before any I/O
 	const auto access_config = snapshotCollectionAccessConfig();
@@ -6993,17 +7443,31 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 			  continue;
 			}
 			auto *var = dynamic_cast<query::VariableExpr*>(fa->object.get()); if (!var) continue;
-			// Literal -> String
-			std::string value = {};
-			if (std::holds_alternative<std::string>(lit->value)) {
-			  value = std::get<std::string>(lit->value);
+			// Preserve the literal JSON type in the persisted index lookup.
+			const auto encoded_value = std::visit(
+				[](const auto& literal) -> std::optional<std::string> {
+					using T = std::decay_t<decltype(literal)>;
+					if constexpr (std::is_same_v<T, std::nullptr_t> ||
+					              std::is_same_v<T, nlohmann::json>) {
+						return std::nullopt;
+					} else {
+						return BaseEntity::encodeScalarIndexValue(
+							Value{literal});
+					}
+				}, lit->value);
+			if (!encoded_value) {
+				continue;
 			}
-			else if (std::holds_alternative<int64_t>(lit->value)) value = std::to_string(std::get<int64_t>(lit->value));
-			else if (std::holds_alternative<double>(lit->value)) { std::ostringstream oss; oss<<std::get<double>(lit->value); value=oss.str(); }
-			else if (std::holds_alternative<bool>(lit->value)) value = std::get<bool>(lit->value)?"true":"false"; else continue;
+			const std::string& value = *encoded_value;
 			// Equality
 			if (bin->op == query::BinaryOperator::Eq && secIdx_->hasIndex(q.table, fa->field)) {
-				auto [st, keys] = secIdx_->scanKeysEqual(q.table, fa->field, value); if (!st.ok) continue; tbb::parallel_sort(keys.begin(), keys.end());
+				auto [st, keys] = secIdx_->scanKeysEqual(q.table, fa->field, value);
+				if (!st.ok) {
+					return Err<std::vector<VectorGeoResult>>(
+						errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+						"VectorGeo equality prefilter failed: " + st.message);
+				}
+				tbb::parallel_sort(keys.begin(), keys.end());
 				if (first) { current = std::move(keys); first=false; }
 				else {
 					std::vector<std::string> intersected; intersected.reserve(std::min(current.size(), keys.size()));
@@ -7051,7 +7515,9 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 					}
 					auto [cst, keys] = secIdx_->scanKeysEqualComposite(q.table, cols, vals);
 					if (!cst.ok) {
-					  continue;
+						return Err<std::vector<VectorGeoResult>>(
+							errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+							"VectorGeo composite prefilter failed: " + cst.message);
 					}
 					tbb::parallel_sort(keys.begin(), keys.end());
 					if (first) { current = std::move(keys); first=false; }
@@ -7063,9 +7529,14 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 					}
 					span.setAttribute("composite_prefilter_applied", true);
 				}
+			} catch (const std::exception& error) {
+				return Err<std::vector<VectorGeoResult>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					"VectorGeo composite prefilter failed: " + std::string(error.what()));
 			} catch (...) {
-				// defensiv: bei Fehler keine Composite-Nutzung
-				THEMIS_WARN("VectorGeoQuery: composite prefilter failed, skipping");
+				return Err<std::vector<VectorGeoResult>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					"VectorGeo composite prefilter failed with an unknown error");
 			}
 		}
 		// Wende Range-Prädikate an (intersect) in stabiler Reihenfolge an,
@@ -7085,7 +7556,9 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 			const auto& range = itRange->second;
 			auto [st, keys] = secIdx_->scanKeysRange(q.table, column, range.lower, range.upper, range.includeLower, range.includeUpper, 100000, false);
 			if (!st.ok) {
-			  continue;
+				return Err<std::vector<VectorGeoResult>>(
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					"VectorGeo range prefilter failed: " + st.message);
 			}
 			tbb::parallel_sort(keys.begin(), keys.end());
 			if (first) { current = std::move(keys); first=false; }
@@ -7114,53 +7587,130 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 		// Fallback: direkter ANN/Brute-Force Pfad (ohne Hybrid-Plan-Auswahl)
 		size_t k = q.k;
 		if (vectorIdx_) {
-			// Falls Index-Prefilter vorhanden, als Whitelist verwenden
-			auto [st, vr] = vectorIdx_->searchKnn(q.query_vector, k, indexPrefilter ? &*indexPrefilter : nullptr);
-			if (!st.ok) {
-			  return Err<std::vector<VectorGeoResult>>(errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, st.message);
+			if (k == 0) {
+				return Ok(std::move(results));
 			}
-			// Lade Entities
-			std::vector<std::string> keys; keys.reserve(vr.size());
-			for (auto& r : vr) {
-			  keys.emplace_back(r.pk);
-			}
-			auto blobs_result =
-				readHybridEntityBlobs(*db_, q.table, keys, vectorIdx_);
-			if (!blobs_result) {
+			size_t candidate_ceiling = 0;
+			try {
+				candidate_ceiling = indexPrefilter
+					? indexPrefilter->size()
+					: vectorIdx_->getVectorCount();
+			} catch (const std::exception& error) {
 				return Err<std::vector<VectorGeoResult>>(
-					blobs_result.error().code(),
-					blobs_result.error().context());
+					errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+					std::string("Cannot determine vector candidate bound: ") + error.what());
 			}
-			const auto& blobs = blobs_result.value();
-			for (size_t i = 0; i < vr.size();++i) {
-				if (!blobs[i].has_value()) {
-				  continue;
-				}
-				nlohmann::json doc;
-				try {
-					const auto entity = BaseEntity::deserialize(vr[i].pk, *blobs[i]);
-					doc = nlohmann::json::parse(entity.toJson());
-				} catch (const std::exception& error) {
-					THEMIS_WARN("VectorGeo: cannot decode entity '{}': {}", vr[i].pk, error.what());
-					continue;
-				}
-				// Evaluate extra filters conjunctively
-				bool ok = true;
-				if (!q.extra_filters.empty()) {
-					EvaluationContext ctx; ctx.bind("doc", doc);
-					for (auto& ef : q.extra_filters) { if (!evaluateCondition(ef, ctx)) { ok = false; break; } }
-				}
-				if (!ok) {
-				  continue;
-				}
-				VectorGeoResult r; r.pk = vr[i].pk; r.vector_distance = vr[i].distance; r.entity = std::move(doc); results.emplace_back(std::move(r));
+			if (candidate_ceiling == 0) {
+				return Ok(std::move(results));
 			}
-			return Ok(std::move(results));
+			const size_t initial_count = q.extra_filters.empty()
+				? k
+				: (k > std::numeric_limits<size_t>::max() / 4
+					? candidate_ceiling
+					: std::min(candidate_ceiling, k * 4));
+			size_t candidate_count = std::min(
+				candidate_ceiling, std::max(k, initial_count));
+			// Re-query with a geometrically growing prefix. The index cardinality
+			// is the hard ceiling, so even fully selective predicates remain bounded.
+			for (;;) {
+				::themis::query::StopReason stop_reason =
+					::themis::query::StopReason::None;
+				auto [st, vr] = vectorIdx_->searchKnn(
+					q.query_vector, candidate_count,
+					indexPrefilter ? &*indexPrefilter : nullptr,
+					request, &stop_reason);
+				if (stop_reason != ::themis::query::StopReason::None) {
+					if (auto stopped = request_error()) {
+						return std::move(*stopped);
+					}
+				}
+				if (!st.ok) {
+					return Err<std::vector<VectorGeoResult>>(
+						errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED, st.message);
+				}
+				if (q.extra_filters.empty()) {
+					// No entity post-filtering: retain the index's exact prefix.
+					vr.resize(std::min(k, vr.size()));
+				}
+
+				std::vector<std::string> keys;
+				keys.reserve(vr.size());
+				for (const auto& candidate : vr) {
+					keys.emplace_back(candidate.pk);
+				}
+				auto blobs_result =
+					readHybridEntityBlobs(*db_, q.table, keys, vectorIdx_);
+				if (!blobs_result) {
+					return Err<std::vector<VectorGeoResult>>(
+						blobs_result.error().code(),
+						blobs_result.error().context());
+				}
+				const auto& blobs = blobs_result.value();
+				results.clear();
+				results.reserve(std::min(k, vr.size()));
+				for (size_t i = 0; i < vr.size(); ++i) {
+					if (auto stopped = request_error()) {
+						return std::move(*stopped);
+					}
+					if (!blobs[i].has_value()) {
+						continue;
+					}
+					nlohmann::json doc;
+					try {
+						const auto entity =
+							BaseEntity::deserialize(vr[i].pk, *blobs[i]);
+						doc = nlohmann::json::parse(entity.toJson());
+					} catch (const std::exception& error) {
+						THEMIS_WARN("VectorGeo: cannot decode entity '{}': {}",
+							vr[i].pk, error.what());
+						continue;
+					}
+					bool matches = true;
+					EvaluationContext ctx;
+					ctx.bind("doc", doc);
+					for (const auto& extra_filter : q.extra_filters) {
+						if (!evaluateCondition(extra_filter, ctx)) {
+							matches = false;
+							break;
+						}
+					}
+					if (matches) {
+						VectorGeoResult result;
+						result.pk = vr[i].pk;
+						result.vector_distance = vr[i].distance;
+						result.entity = std::move(doc);
+						results.emplace_back(std::move(result));
+						if (results.size() == k) {
+							break;
+						}
+					}
+				}
+				if (results.size() >= k || q.extra_filters.empty() ||
+					candidate_count >= candidate_ceiling) {
+					std::sort(results.begin(), results.end(),
+						[](const VectorGeoResult& left,
+						   const VectorGeoResult& right) {
+							if (left.vector_distance == right.vector_distance) {
+								return left.pk < right.pk;
+							}
+							return left.vector_distance < right.vector_distance;
+						});
+					return Ok(std::move(results));
+				}
+				if (candidate_count > candidate_ceiling / 2) {
+					candidate_count = candidate_ceiling;
+				} else {
+					candidate_count *= 2;
+				}
+			}
 		}
 		// Brute-force Scan
 		std::vector<std::pair<std::string,float>> tmp;
 		const auto scan = scanHybridEntities(
 			*db_, q.table, [&](const std::string& pk, std::string_view value) {
+			if (request.shouldStop()) {
+				return false;
+			}
 			nlohmann::json doc;
 			try {
 				std::vector<uint8_t> blob(value.begin(), value.end());
@@ -7189,6 +7739,9 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 		if (!scan) {
 			return Err<std::vector<VectorGeoResult>>(
 				scan.error().code(), scan.error().context());
+		}
+		if (auto stopped = request_error()) {
+			return std::move(*stopped);
 		}
 		tbb::parallel_sort(tmp.begin(), tmp.end(), [](auto& a, auto& b) {
 			if (a.second == b.second) {
@@ -7263,7 +7816,16 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 		size_t overfetch = std::max<std::size_t>(q.k * cfg.overfetch, q.k);
 		child0.setAttribute("overfetch", static_cast<int64_t>(overfetch));
 		// Wenn Index-Prefilter vorhanden: Suchraum einschränken
-		auto [st, vr] = vectorIdx_->searchKnn(q.query_vector, overfetch, indexPrefilter ? &*indexPrefilter : nullptr);
+		::themis::query::StopReason stop_reason =
+			::themis::query::StopReason::None;
+		auto [st, vr] = vectorIdx_->searchKnn(
+			q.query_vector, overfetch,
+			indexPrefilter ? &*indexPrefilter : nullptr, request, &stop_reason);
+		if (stop_reason != ::themis::query::StopReason::None) {
+			if (auto stopped = request_error()) {
+				return std::move(*stopped);
+			}
+		}
 		if (!st.ok) {
 			child0.setStatus(false, st.message);
 		} else {
@@ -7310,7 +7872,14 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 						}
 						catch (...) { continue; }
 						EvaluationContext ctx; ctx.bind("doc", doc);
-						if (evaluateCondition(q.spatial_filter, ctx)) {
+						bool matches = evaluateCondition(q.spatial_filter, ctx);
+						for (const auto& extra_filter : q.extra_filters) {
+							if (!matches) {
+								break;
+							}
+							matches = evaluateCondition(extra_filter, ctx);
+						}
+						if (matches) {
 							VectorGeoResult r; r.pk = vr[i].pk; r.vector_distance = vr[i].distance; r.entity = std::move(doc);
 							buf.emplace_back(std::move(r));
 						}
@@ -7390,6 +7959,18 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 					// Deserialize MessagePack blob to BaseEntity, then convert to JSON
 					BaseEntity entity = BaseEntity::deserialize(r.primary_key, *blobs[i]);
 					nlohmann::json doc = nlohmann::json::parse(entity.toJson());
+					EvaluationContext ctx;
+					ctx.bind("doc", doc);
+					bool matches = evaluateCondition(q.spatial_filter, ctx);
+					for (const auto& extra_filter : q.extra_filters) {
+						if (!matches) {
+							break;
+						}
+						matches = evaluateCondition(extra_filter, ctx);
+					}
+					if (!matches) {
+						continue;
+					}
 					spatialCandidates.push_back(r.primary_key);
 					entityCache.try_emplace(r.primary_key, std::move(doc));
 				} catch (...) { /* skip */ }
@@ -7484,7 +8065,15 @@ QueryEngine::executeVectorGeoQuery(const VectorGeoQuery& q) const {
 	if (vectorIdx_) {
 		child2.setAttribute("method", "hnsw_with_whitelist");
 		
-		auto [st, indexResults] = vectorIdx_->searchKnn(q.query_vector, q.k, &spatialCandidates);
+		::themis::query::StopReason stop_reason =
+			::themis::query::StopReason::None;
+		auto [st, indexResults] = vectorIdx_->searchKnn(
+			q.query_vector, q.k, &spatialCandidates, request, &stop_reason);
+		if (stop_reason != ::themis::query::StopReason::None) {
+			if (auto stopped = request_error()) {
+				return std::move(*stopped);
+			}
+		}
 		if (st.ok) {
 			// Convert VectorIndexManager::Result to VectorGeoResult
 			for (const auto& r : indexResults) {

@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include "server/rocksdb_startup_config.h"
 #include "server/server_listen_settings.h"
 
 #include <map>
@@ -10,6 +11,7 @@ using themis::server::EnvLookupFn;
 using themis::server::ServerListenCliOverrides;
 using themis::server::resolveServerConfigPath;
 using themis::server::resolveServerListenSettings;
+using themis::server::resolveRocksDBStartupConfig;
 
 namespace {
 
@@ -131,6 +133,87 @@ TEST(GrpcListenSettings, RejectsInvalidPort) {
         EXPECT_FALSE(r.ok) << bad;
         EXPECT_NE(r.error.find("THEMIS_WAL_GRPC_PORT"), std::string::npos);
     }
+}
+
+TEST(RocksDBStartupConfig, DefaultsReachWrapperUnchanged) {
+    const auto resolved =
+        resolveRocksDBStartupConfig("./data", 4, std::nullopt, {});
+    ASSERT_TRUE(resolved.ok) << resolved.error;
+
+    const themis::RocksDBWrapper wrapper(resolved.config);
+    const auto& effective = wrapper.getConfig();
+    EXPECT_EQ(effective.db_path, "./data");
+    EXPECT_FALSE(effective.force_sync_on_write);
+    EXPECT_EQ(effective.wal_bytes_per_sync, 0U);
+    EXPECT_EQ(resolved.force_sync_source, "default");
+    EXPECT_EQ(resolved.wal_bytes_per_sync_source, "default");
+}
+
+TEST(RocksDBStartupConfig, AcceptsYamlStyleSignedDurabilityIntegers) {
+    const json config = {
+        {"storage",
+         {{"force_sync_on_write", true}, {"wal_bytes_per_sync", 1048576}}}};
+
+    const auto resolved =
+        resolveRocksDBStartupConfig("./edition-data", 4, config, {});
+    ASSERT_TRUE(resolved.ok) << resolved.error;
+    const themis::RocksDBWrapper wrapper(resolved.config);
+    EXPECT_TRUE(wrapper.getConfig().force_sync_on_write);
+    EXPECT_EQ(wrapper.getConfig().wal_bytes_per_sync, 1048576U);
+}
+
+TEST(RocksDBStartupConfig, EnvironmentOverridesConfigDurability) {
+    const json config = {
+        {"storage", {{"force_sync_on_write", false}}}};
+    const auto env = envFrom({{"THEMIS_ROCKSDB_SYNC", "yes"}});
+
+    const auto resolved =
+        resolveRocksDBStartupConfig("./data", 4, config, env);
+    ASSERT_TRUE(resolved.ok) << resolved.error;
+    EXPECT_TRUE(resolved.config.force_sync_on_write);
+    EXPECT_EQ(resolved.force_sync_source, "env.THEMIS_ROCKSDB_SYNC");
+}
+
+TEST(RocksDBStartupConfig, RejectsMalformedForceSyncValue) {
+    for (const auto value : {json(1), json("true"), json(nullptr)}) {
+        const json config = {
+            {"storage", {{"force_sync_on_write", value}}}};
+        const auto resolved =
+            resolveRocksDBStartupConfig("./data", 4, config, {});
+        EXPECT_FALSE(resolved.ok);
+        EXPECT_NE(resolved.error.find("force_sync_on_write"),
+                  std::string::npos);
+    }
+}
+
+TEST(RocksDBStartupConfig, RejectsInvalidWalSyncIntegers) {
+    for (const auto value :
+         {json(-1), json(1.5), json("1048576"), json(true)}) {
+        const json config = {
+            {"storage", {{"wal_bytes_per_sync", value}}}};
+        const auto resolved =
+            resolveRocksDBStartupConfig("./data", 4, config, {});
+        EXPECT_FALSE(resolved.ok);
+        EXPECT_NE(resolved.error.find("wal_bytes_per_sync"),
+                  std::string::npos);
+    }
+}
+
+TEST(RocksDBStartupConfig, RejectsMalformedEnvironmentOverride) {
+    const auto env = envFrom({{"THEMIS_ROCKSDB_SYNC", "sometimes"}});
+    const auto resolved =
+        resolveRocksDBStartupConfig("./data", 4, std::nullopt, env);
+    EXPECT_FALSE(resolved.ok);
+    EXPECT_NE(resolved.error.find("THEMIS_ROCKSDB_SYNC"),
+              std::string::npos);
+}
+
+TEST(RocksDBStartupConfig, RejectsMalformedStorageSection) {
+    const json config = {{"storage", json::array()}};
+    const auto resolved =
+        resolveRocksDBStartupConfig("./data", 4, config, {});
+    EXPECT_FALSE(resolved.ok);
+    EXPECT_EQ(resolved.error, "config.storage must be an object");
 }
 
 } // namespace

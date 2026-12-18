@@ -664,6 +664,10 @@ private:
                                    std::string_view pk,
                                    const BaseEntity* oldEntityOpt,
                                    RocksDBWrapper::WriteBatchWrapper& batch);
+    [[nodiscard]] Result<bool> hasVisibleUniqueConflict_(
+        std::string_view prefix,
+        std::string_view pk,
+        RocksDBWrapper::WriteBatchWrapper& batch) const;
     
     // MVCC Transaction Varianten
     Status updateIndexesForPut_(std::string_view table,
@@ -674,6 +678,10 @@ private:
                                    std::string_view pk,
                                    const BaseEntity* oldEntityOpt,
                                    RocksDBWrapper::TransactionWrapper& txn);
+    [[nodiscard]] Result<bool> hasVisibleUniqueConflict_(
+        std::string_view prefix,
+        std::string_view pk,
+        RocksDBWrapper::TransactionWrapper& txn) const;
     
     Result<std::unordered_set<std::string>>
     loadIndexedColumns_(std::string_view table) const;

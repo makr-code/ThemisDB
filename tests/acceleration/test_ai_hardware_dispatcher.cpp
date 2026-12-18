@@ -137,23 +137,24 @@ TEST(AiHardwareDispatcherFocusedTests, AH_15_Run_NullInput_ReturnsError) {
     EXPECT_FALSE(res.success);
 }
 
-TEST(AiHardwareDispatcherFocusedTests, AH_16_Run_ValidInput_CpuFallback) {
+TEST(AiHardwareDispatcherFocusedTests, AH_16_Run_MissingModel_FailsClosed) {
     std::vector<float> data = {1.0f, 2.0f, 3.0f, 4.0f};
     AiInferenceRequest req;
     req.input_data        = data.data();
     req.input_elements    = data.size();
     req.input_shape       = {1, 4};
     req.task_tag          = "embedding";
-    req.model_path        = "";              // no model — forces CPU identity fallback
+    req.model_path        = "";
     req.preferred_precision = PrecisionMode::FP32;
 
     AiInferenceResult res = AiHardwareDispatcher::instance().run(req);
-    EXPECT_TRUE(res.success);
-    EXPECT_EQ(res.backend_used, BackendType::CPU);
-    EXPECT_EQ(res.output.size(), data.size());
+    EXPECT_FALSE(res.success);
+    EXPECT_FALSE(res.error.empty());
+    EXPECT_TRUE(res.output.empty());
+    EXPECT_TRUE(res.output_shape.empty());
 }
 
-TEST(AiHardwareDispatcherFocusedTests, AH_17_Run_OutputMatchesInput_CpuFallback) {
+TEST(AiHardwareDispatcherFocusedTests, AH_17_RunOnCpu_MissingModel_DoesNotCopyInput) {
     std::vector<float> data = {0.1f, 0.2f, 0.3f};
     AiInferenceRequest req;
     req.input_data        = data.data();
@@ -163,15 +164,15 @@ TEST(AiHardwareDispatcherFocusedTests, AH_17_Run_OutputMatchesInput_CpuFallback)
     req.model_path        = "";
     req.preferred_precision = PrecisionMode::FP32;
 
-    AiInferenceResult res = AiHardwareDispatcher::instance().run(req);
-    ASSERT_TRUE(res.success);
-    ASSERT_EQ(res.output.size(), data.size());
-    for (size_t i = 0; i < data.size(); ++i) {
-        EXPECT_FLOAT_EQ(res.output[i], data[i]);
-    }
+    AiInferenceResult res = AiHardwareDispatcher::instance().runOn(BackendType::CPU, req);
+    EXPECT_FALSE(res.success);
+    EXPECT_EQ(res.backend_used, BackendType::CPU);
+    EXPECT_NE(res.error.find("does not provide model inference"), std::string::npos);
+    EXPECT_TRUE(res.output.empty());
+    EXPECT_TRUE(res.output_shape.empty());
 }
 
-TEST(AiHardwareDispatcherFocusedTests, AH_18_Run_LatencyPositive) {
+TEST(AiHardwareDispatcherFocusedTests, AH_18_Run_CpuUnsupported_HasNoSyntheticLatency) {
     std::vector<float> data(16, 1.0f);
     AiInferenceRequest req;
     req.input_data     = data.data();
@@ -182,8 +183,9 @@ TEST(AiHardwareDispatcherFocusedTests, AH_18_Run_LatencyPositive) {
     req.preferred_precision = PrecisionMode::FP32;
 
     AiInferenceResult res = AiHardwareDispatcher::instance().run(req);
-    EXPECT_TRUE(res.success);
-    EXPECT_GE(res.latency_ms, 0.0);
+    EXPECT_FALSE(res.success);
+    EXPECT_TRUE(res.output.empty());
+    EXPECT_EQ(res.latency_ms, 0.0);
 }
 
 TEST(AiHardwareDispatcherFocusedTests, AH_19_Run_ChosenBackendFilledIn) {
@@ -278,7 +280,7 @@ TEST(AiHardwareDispatcherFocusedTests, AH_23_RunOn_OnnxRuntime_NoModel_Error) {
     EXPECT_FALSE(res.error.empty());
 }
 
-TEST(AiHardwareDispatcherFocusedTests, AH_24_RunOn_Cpu_Success) {
+TEST(AiHardwareDispatcherFocusedTests, AH_24_RunOn_Cpu_UnsupportedInferenceFails) {
     std::vector<float> data = {7.0f, 8.0f};
     AiInferenceRequest req;
     req.input_data     = data.data();
@@ -287,8 +289,9 @@ TEST(AiHardwareDispatcherFocusedTests, AH_24_RunOn_Cpu_Success) {
     req.model_path     = "";
     req.preferred_precision = PrecisionMode::FP32;
     auto res = AiHardwareDispatcher::instance().runOn(BackendType::CPU, req);
-    EXPECT_TRUE(res.success);
+    EXPECT_FALSE(res.success);
     EXPECT_EQ(res.backend_used, BackendType::CPU);
+    EXPECT_TRUE(res.output.empty());
 }
 
 TEST(AiHardwareDispatcherFocusedTests, AH_25_RunOn_Nnapi_NonAndroid_Error) {

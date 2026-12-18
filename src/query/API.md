@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-21"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-18"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -29,15 +29,41 @@ This page is for callers and maintainers integrating the AQL parser and query ex
 - `AQLParser::parse()` is query-only; mutation AST parsing and transaction-block parsing are separate paths. Parser acceptance does not imply executable or production-ready DML.
 - `ParserScopeContext` registers collections, tracks scopes, and exposes `validateCollectionAccess()` as `Result<bool>`.
 - `QueryEngine` exposes typed `Result<T>` execution methods for query forms including traversal, conjunction/disjunction, joins, grouping, and vector/geospatial operations. Consult the declaration for the exact method and result type.
-- In the request-aware `executeAndKeysWithFallback` full-scan paths, an observed cancellation remains an error without partial keys even if the cancellation probe subsequently clears, including when `stop_reason` is omitted. Polling is cooperative and does not impose a scan-work bound.
+- An engine constructed through `IStorageEngine` / `IIndexManager` executes
+  collection discovery, primary-key reads and equality-index key/entity queries
+  through those providers. `setStorage(nullptr)` makes the provider explicitly
+  unavailable; no concrete RocksDB/index fallback is attempted. Unsupported
+  query shapes return `ERR_QUERY_EXECUTION_FAILED`.
+- `listCollectionsChecked()` returns sorted collection names or the provider's
+  checked scan error. `listCollections()` throws on that outcome. Missing
+  primary keys are successful empty results, while closed/corrupt backends,
+  unavailable indexes, malformed indexed entities, cancellation and deadline
+  expiry return distinct errors.
+- `IIndexManager::lookupSecondaryIndex()` is required for secondary-index
+  equality execution. Implementations must preserve backend/index failures in
+  `Result`; an empty key vector is reserved for a confirmed no-match result.
+- Request-aware `executeAndKeysWithFallback` / `executeAndEntitiesWithFallback`,
+  optimized sequential, range-aware, join and AQL/HTTP paths preserve
+  `ERR_QUERY_CANCELLED`, `ERR_QUERY_TIMEOUT` and
+  `ERR_QUERY_RESOURCE_EXHAUSTED`. None of these outcomes carries accumulated
+  partial keys or entities. A cancellation remains an error even if a borrowed
+  probe clears later or `stop_reason` is omitted. Polling is cooperative and
+  does not interrupt an in-flight backend call. The one-million entity result
+  cap is terminal (`ERR_QUERY_RESOURCE_EXHAUSTED`), never silent truncation.
+  Parallel scan, join and aggregate tasks are successful only when every
+  morsel completes; skipped tasks return `ERR_QUERY_TIMEOUT` without merging
+  partial buckets. HTTP `/query` maps resource exhaustion to 413, storage
+  unavailability to 503, cancellation to 499, and deadlines to timeout status.
 - Both request-aware and non-request `executeAndKeysWithFallback` and
   `executeAndEntitiesWithFallback` full scans return
-  `ERR_STORAGE_TRANSACTION_FAILED` without partial results on checked
+  the checked `ERR_STORAGE_*` outcome without partial results on a checked
   prefix-iterator failure. For request-aware scans, an observed stop retains its
   cancellation or deadline reason; a scan error alone leaves the reason `None`.
-  Other scan paths and subsequent entity point reads do not gain this guarantee.
+  Checked point reads and entity deserialization in direct AND/OR, optimized,
+  range-aware and fallback materialization paths propagate their terminal error
+  and discard any accumulated entities.
 - Non-request fallback full scans reject incomplete parallel morsel execution
-  with `ERR_QUERY_EXECUTION_FAILED` and no partial results, including when a
+  with `ERR_QUERY_TIMEOUT` and no partial results, including when a
   watchdog or an inherited task-group cancellation skips work. Empty completed
   morsels remain valid no-match results; already-running work is not interrupted.
 - `RequestContext::withFullScanEntryLimit(n)` opts into a per-full-scan limit:
@@ -45,10 +71,12 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   Request-aware `QueryEngine` fallback full scans count every matching-prefix
   entry before deserialization and filtering, including rejected or malformed
   entries. Exactly `n` processed entries are permitted; a further entry produces
-  `ERR_QUERY_RESOURCE_EXHAUSTED` without keys or entities. Observed cancellation
-  keeps its stop reason, and iterator errors remain storage errors. Checking for
-  another entry can perform I/O; index planning, indexed and non-request paths,
-  entity hydration, elapsed time, memory, and other query work are not bounded.
+  `ERR_QUERY_RESOURCE_EXHAUSTED` without keys or entities. Cancellation returns
+  `ERR_QUERY_CANCELLED`, deadline expiry returns `ERR_QUERY_TIMEOUT`, and both
+  retain the matching stop reason. Iterator errors remain storage errors.
+  Checking for another entry can perform I/O; index planning, indexed and
+  non-request paths, entity hydration, elapsed time, memory, and other query
+  work are not bounded.
   `RequestContext` layout changed; rebuild dependent binaries together.
 - `QueryResourceGuard` counts attempted rows and caller-reported row-byte estimates. Its counters saturate on `size_t` overflow; timeout takes precedence over row-count and byte-limit violations. The byte limit is not a measurement of actual or peak heap usage, and the guard only bounds work when callers check it before materializing each row.
 - Process-mining functions are evaluated in AQL `LET` expressions with a query-local `ProcessMining` engine when the `QueryEngine` has a RocksDB backend. Collection-reading functions use the query's collection-access policy; an unavailable engine, denied collection, or mining failure returns an explicit function error rather than a placeholder result.

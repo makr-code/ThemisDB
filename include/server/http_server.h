@@ -242,6 +242,8 @@ class IMetadataSecurityProvider;
 
 namespace server {
 
+class HostReadiness;
+
 // Forward declare SSE manager so member can exist without header
 class SseConnectionManager;
 #ifdef THEMIS_ENABLE_HTTP3
@@ -400,6 +402,12 @@ public:
      * @brief Start.
      */
     void start();
+
+    /**
+     * @brief Attach the process-host startup/readiness aggregator.
+     * @note Must be called before start().
+     */
+    void setHostReadiness(std::shared_ptr<themis::server::HostReadiness> readiness);
 
     /// Controls whether stop() may close the query/storage resources it owns.
     enum class StorageShutdownPolicy {
@@ -1955,6 +1963,7 @@ private:
     
     // Monitoring API Handler
     std::unique_ptr<themis::server::MonitoringApiHandler> monitoring_api_;
+    std::shared_ptr<themis::server::HostReadiness> host_readiness_;
     std::unique_ptr<themis::server::ShardRepairApiHandler> shard_repair_api_;
     std::shared_ptr<themis::server::ShardingMetricsHandler> sharding_metrics_handler_;
     // Shared Alertmanager instance – created during monitoring init, reused for
@@ -2076,6 +2085,7 @@ private:
     
     // Health/Error Service (separate port)
     std::unique_ptr<themis::server::HealthErrorService> health_error_service_;
+    std::string health_error_service_startup_error_;
     
     // Schema API Handler
     std::unique_ptr<themis::server::SchemaApiHandler> schema_api_handler_;

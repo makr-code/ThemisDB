@@ -2,7 +2,7 @@
 
 **Author:** ThemisDB Contributors  
 **Created:** 2026-10-31  
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-15
 **Status:** review  
 **AI_Used:** true  
 **AI_Models:** unknown  
@@ -96,6 +96,9 @@ Index-Manager ergänzt Indexinformationen, er ersetzt nicht die Schemaquelle.
 
 - Schema discovery samples stored entities; inferred properties may omit fields
   not present in the sample. See `SchemaManager::discoverProperties()`.
+- A full `SchemaManager::toJSON()` result is consistent with one manager cache
+  generation. It is not a transactional snapshot of concurrent RocksDB writes.
+  Empty discovery results and non-empty results use the same TTL/refresh rules.
 - `SchemaConsistencyChecker` reports findings; its orphan-key scan is capped at
   5,000 scanned keys and it does not repair the store.
 - `ColumnLineageTracker` is in-memory. JSON export does not imply durable

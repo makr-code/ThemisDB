@@ -21,6 +21,8 @@
 #include <mutex>
 #include <condition_variable>
 #include <chrono>
+#include <functional>
+#include <optional>
 
 namespace themis::sharding {
 
@@ -53,6 +55,7 @@ struct ReplicaInfo {
 /** @brief Runtime configuration for asynchronous WAL shipping. */
 struct WALShipperConfig {
     std::string primary_id;               ///< Kennung des primaries im Replikationsstrom.
+    uint64_t source_epoch = 0;            ///< Monotone source identity epoch for ACK fencing.
     size_t batch_size = 100;              ///< Maximale Anzahl WAL-Eintraege pro Batch.
     size_t max_batch_bytes = 1024 * 1024; ///< Maximale Batch-Groesse in Bytes.
     uint64_t ship_interval_ms = 100;      ///< Zyklusintervall des Shipping-Loops.
@@ -97,6 +100,21 @@ struct WALShipperStats {
 };
 
 /**
+ * @brief Verified follower apply evidence accepted from the apply endpoint.
+ *
+ * Evidence is produced only for an authenticated mTLS response that names the
+ * configured follower, source primary and source epoch and confirms that the
+ * requested LSN was applied.
+ */
+struct ReplicationAcknowledgment {
+    std::string replica_id;
+    std::string primary_id;
+    uint64_t source_epoch = 0;
+    LSN applied_lsn;
+    std::string outcome;                  ///< Currently "applied".
+};
+
+/**
  * A single chunk of a snapshot being transferred to a lagging replica.
  *
  * Snapshot data is compressed on the sender side (e.g. with ZSTD) and split
@@ -129,6 +147,9 @@ struct SnapshotTransferResult {
  */
 class WALShipper {
 public:
+    using AcknowledgmentCallback =
+        std::function<void(const ReplicationAcknowledgment& acknowledgment)>;
+
     /**
      * @brief Construct WAL shipper.
      * @param wal_manager WAL source manager.
@@ -167,6 +188,32 @@ public:
      * @return Kopie der aktuellen ReplicaInfo-Eintraege.
      */
     std::vector<ReplicaInfo> getReplicaInfo() const;
+
+    /**
+     * @brief Register the production acknowledgement sink for applied WAL batches.
+     * @param callback Called after a replica confirms the complete batch through
+     *        its apply endpoint. Passing an empty callback removes the sink.
+     * @thread_safety The callback may run concurrently from the shipping worker.
+     */
+    void setAcknowledgmentCallback(AcknowledgmentCallback callback);
+
+    /**
+     * @brief Return the configured source identity used to fence acknowledgements.
+     */
+    std::string getPrimaryId() const;
+    uint64_t getSourceEpoch() const;
+
+    /**
+     * @brief Validate an apply-endpoint response as follower ACK evidence.
+     * @return Empty optional when any identity, epoch, outcome or LSN field is
+     *         absent, malformed or inconsistent with the expected values.
+     */
+    static std::optional<ReplicationAcknowledgment> parseAcknowledgment(
+        const nlohmann::json& body,
+        const std::string& expected_replica_id,
+        const std::string& expected_primary_id,
+        uint64_t expected_source_epoch,
+        const LSN& expected_lsn);
     
     /** @brief Return shipper statistics snapshot. */
     /**
@@ -255,6 +302,9 @@ private:
     
     // Prometheus metrics (optional)
     std::shared_ptr<class PrometheusMetrics> metrics_; ///< Optionales Prometheus-Metrics-Backend.
+
+    mutable std::mutex acknowledgment_callback_mutex_;
+    AcknowledgmentCallback acknowledgment_callback_;
     
     /**
      * @brief Hintergrund-Loop ueber alle registrierten Repliken.
@@ -263,6 +313,8 @@ private:
      * aus. Der Loop endet, sobald running_ auf false gesetzt wird.
      */
     void shippingLoop();
+
+    void notifyAcknowledgment(const ReplicationAcknowledgment& acknowledgment);
     
     /**
      * @brief Versendet ausstehende WAL-Eintraege an eine Replika.
@@ -278,8 +330,10 @@ private:
      * @param entries WAL-Eintraege des Batches.
      * @return true, wenn der Endpoint den Batch akzeptiert.
      */
-    bool shipBatch(const std::string& endpoint,
-                   const std::vector<WALEntry>& entries);
+    std::optional<ReplicationAcknowledgment> shipBatch(
+        const std::string& replica_id,
+        const std::string& endpoint,
+        const std::vector<WALEntry>& entries);
     
     /**
      * @brief Aktualisiert Health-/Fehlerzaehler nach einem Ship-Versuch.

@@ -47183,20 +47183,6 @@ source_weight: 60
   - std::runtime_error: if an error occurs.
 - Details: token_ids Input parameter. hidden_dim Input parameter. device Input parameter. embedding_layer Input/output parameter. Return value. std::invalid_argument if an error occurs. std::runtime_error if an error occurs. Calls: shape(), size(), spdlog::debug(), forward(), embeddings(), cuda::launch_sequence_mean_kernel(), gpu_ptr(), spdlog::error().
 
-#### `GPUTensor::DtypeCastFn & cudaDtypeCastFnStorage()`
-- Source: `src/llm/lora_framework/gpu_tensor.cpp`:51
-- Brief: Cuda Dtype Cast Fn Storage.
-- Parameters: none
-- Return: Return value.
-- Details: Return value. Implements cudaDtypeCastFnStorage without additional internal calls.
-
-#### `std::mutex & cudaDtypeCastMutex()`
-- Source: `src/llm/lora_framework/gpu_tensor.cpp`:45
-- Brief: Cuda Dtype Cast Mutex.
-- Parameters: none
-- Return: Return value.
-- Details: Return value. Implements cudaDtypeCastMutex without additional internal calls.
-
 #### `std::vector< DistributedBackend > detect_available_backends()`
 - Source: `src/llm/lora_framework/distributed_trainer.cpp`:348
 - Brief: Detect available backends.
@@ -47289,20 +47275,6 @@ source_weight: 60
 - Parameters: none
 - Return: Return value.
 - Details: Return value. Return value. Calls: gen(), rd(), std::setfill(), std::setw(), dis(), str().
-
-#### `GPUTensor::DtypeCastFn & hipDtypeCastFnStorage()`
-- Source: `src/llm/lora_framework/gpu_tensor.cpp`:76
-- Brief: Hip Dtype Cast Fn Storage.
-- Parameters: none
-- Return: Return value.
-- Details: Return value. Implements hipDtypeCastFnStorage without additional internal calls.
-
-#### `std::mutex & hipDtypeCastMutex()`
-- Source: `src/llm/lora_framework/gpu_tensor.cpp`:70
-- Brief: Hip Dtype Cast Mutex.
-- Parameters: none
-- Return: Return value.
-- Details: Return value. Implements hipDtypeCastMutex without additional internal calls.
 
 #### `bool isFiniteValue(float value)`
 - Source: `include/llm/lora_training_error_codes.h`:288
@@ -50876,20 +50848,6 @@ source_weight: 60
 - Brief: n/a
 - Parameters:
   - `<unnamed>` (const GPUTensor &): n/a
-
-#### `void setCudaDtypeCastFn(DtypeCastFn fn)`
-- Source: `include/llm/lora_framework/gpu_tensor.h`:228
-- Brief: Set Cuda Dtype Cast Fn.
-- Parameters:
-  - `fn` (DtypeCastFn): Input parameter.
-- Details: fn Input parameter. fn Input parameter. Calls: lk(), cudaDtypeCastMutex(), cudaDtypeCastFnStorage(), std::move().
-
-#### `void setHipDtypeCastFn(DtypeCastFn fn)`
-- Source: `include/llm/lora_framework/gpu_tensor.h`:233
-- Brief: Set Hip Dtype Cast Fn.
-- Parameters:
-  - `fn` (DtypeCastFn): Input parameter.
-- Details: fn Input parameter. fn Input parameter. Calls: lk(), hipDtypeCastMutex(), hipDtypeCastFnStorage(), std::move().
 
 #### `const std::vector< size_t > & shape() const`
 - Source: `include/llm/lora_framework/gpu_tensor.h`:77

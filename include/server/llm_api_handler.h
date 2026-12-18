@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <optional>
+#include <functional>
 #include <nlohmann/json.hpp>
 #include <auth/jwt_validator.h>
 
@@ -82,6 +83,14 @@ public:
      */
     void setPolicyEngine(governance::PolicyEngine* policy_engine);
 
+    /// Trusted collection policy used by the standalone RAG endpoint.
+    /// The callback receives claims from the successfully validated bearer token.
+    /// It must perform an exact resource authorization decision; there is no
+    /// default/fallback grant when it is absent or throws.
+    using RAGCollectionAuthorizer =
+        std::function<bool(const auth::JWTClaims&, const std::string&)>;
+    void setRAGCollectionAuthorizer(RAGCollectionAuthorizer authorizer);
+
     /**
      * @brief Set Query Engine.
      * @param[in] query_engine Input parameter.
@@ -112,7 +121,8 @@ private:
      * @return Return value.
      */
     http::response<http::string_body> handleRAG(
-        const http::request<http::string_body>& req);
+        const http::request<http::string_body>& req,
+        const auth::JWTClaims& verified_claims);
     
     /**
      * @brief Handle Embed.
@@ -319,6 +329,8 @@ private:
      * @return True when the operation succeeds.
      */
     bool validateBearerToken(const http::request<http::string_body>& req);
+    std::optional<auth::JWTClaims> validateBearerTokenClaims(
+        const http::request<http::string_body>& req);
     
     http::response<http::string_body> createErrorResponse(
         http::status status,
@@ -343,6 +355,7 @@ private:
     std::shared_ptr<llm::FeedbackStore> feedback_store_;
     governance::PolicyEngine* policy_engine_ = nullptr;
     std::shared_ptr<query::QueryEngine> query_engine_;
+    RAGCollectionAuthorizer rag_collection_authorizer_;
 };
 
 } // namespace themis::server

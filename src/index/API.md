@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -27,6 +27,7 @@ Canonical_Sources:
   - "src/index/secondary_index.cpp"
   - "src/index/inverted_index.cpp"
   - "tests/index/test_secondary_index_generation.cpp"
+  - "tests/index/test_secondary_index_staged_writes.cpp"
   - "tests/index/test_ann_frontdoor.cpp"
   - "include/index/property_graph.h"
   - "src/index/property_graph.cpp"
@@ -177,8 +178,22 @@ configuration and statistics include active backend and memory/oversubscription
 observations.
 
 CPU fallback tests do not establish numerical parity on GPU hardware.
+
+After successful GPU initialization, the same flag governs runtime search
+failures: single and batch operations return empty results when fallback is
+disabled, and otherwise search the retained CPU-side vector store.
 Representative-device parity remains pending in the
 [module roadmap](ROADMAP.md).
+
+Direct graph edge rewrites approved under `INDEX-AUD-GI-01` accept the legacy
+`_sensitive=true` selector and preserve its `_weight`/`metadata` encryption
+semantics. The persisted rewritten entity instead uses `encrypt_fields` and no
+longer contains `_sensitive`. Reads do not perform this migration. The
+`INDEX-AUD-GI-02` caller-owned transaction overload remains fail-closed. Under
+`INDEX-AUD-GI-03`, pre-v2.0 adjacency keys remain accepted by the graph parsers;
+aggregate reads use that same path. Full storage migration and removal are
+still pending v2.6.0 inventory evidence; approval by makr-code does not itself
+claim that existing records have been converted.
 
 ## `IndexManager`
 
@@ -235,6 +250,34 @@ mutation. This rejection leaves existing handle contents untouched; it does not
 roll them back. Other failures may occur after staging, so callers must roll back.
 The wrapper must outlive the manager and its handles and must not be moved while
 they are in use. Object identity is not a database-generation or ownership proof.
+
+Secondary-index handles observe read-your-writes: a later operation reads the
+final staged entity and index key state instead of only the committed database.
+Regular, composite, sparse and partial unique checks include both committed and
+staged entries, including staged deletes. The first index mutation acquires a
+`RocksDBWrapper`-level secondary-write lock held until commit/rollback, so direct
+and caller-owned batch/transaction writes through that wrapper serialize their
+unique check-and-stage window. A failed secondary-index operation makes the
+handle non-committable, including validation, index staging, preimage read and
+corrupt-preimage failures; callers must roll it back (or destroy it). A commit
+attempt made after such an error returns `false`. This in-process protocol does
+not authorize the operation and does not fence raw storage writes or a separate
+wrapper/process. Checked regular, composite, sparse and partial unique-prefix
+scan errors reject the write instead of treating an incomplete scan as absence.
+
+### Secondary-index exact-key reads
+
+`scanKeysEqual()`, `scanKeysEqualComposite()` and `scanKeysEqualPartial()` return
+a failed `Status` with an empty key vector when their index metadata cannot be
+read or prefix iteration fails. An empty vector with a successful `Status`
+means that the scan completed and found no matches. The API currently carries
+the storage diagnostic in `Status::message`; it does not expose a structured
+storage error code.
+
+This fail-closed result applies to regular/sparse equality, composite equality
+and partial equality. Range, anchored-range, geo and full-text result
+propagation are not covered by this guarantee and remain tracked in the index
+roadmap.
 
 ### Secondary-index metadata cache
 

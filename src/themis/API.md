@@ -124,10 +124,14 @@ behavior; this summary is not a substitute for their Doxygen comments.
   Plaintext constructors remain available only for explicit compatibility or
   externally terminated deployments.
 - Production wiring should call `startSecure()` rather than compatibility
-  `start()`. `startSecure()` mutates no listener state unless listener-owned
-  TLS, authentication, authorization, all four context-aware AQL/geo/
-  time-series/graph adapters, and all three BPMN context adapters are present.
-  It returns a diagnostic naming the first missing prerequisite.
+  `start()`, but only when its bounded Protobuf AQL contract is sufficient.
+  `startSecure()` mutates no listener state unless listener-owned TLS,
+  authentication, authorization, and the context-aware AQL adapter are
+  present. It admits AQL plus cursor continuation/close and rejects other
+  domain operations before policy or backend invocation. It returns a
+  diagnostic naming the first missing prerequisite. This is not a
+  product-wide wire security gate and does not establish CRUD or a deployed
+  host path.
 - `WireProtocolServer` accepts an explicit `tcp::endpoint` constructor for
   configured IPv4/IPv6 bind addresses and ephemeral loopback ports. The
   existing uint16 constructor remains a compatibility overload binding

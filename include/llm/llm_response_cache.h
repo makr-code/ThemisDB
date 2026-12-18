@@ -122,6 +122,15 @@ public:
     std::optional<InferenceResponse> get(const std::string& prompt);
 
     /**
+     * @brief Return only the response stored for the exact supplied key.
+     * @param[in] key Exact cache identity; semantic similarity is not consulted.
+     * @return Cached response when the key and TTL both match; otherwise nullopt.
+     * @note Use this method when callers have constructed an authorization,
+     *       policy, provider and generation identity boundary.
+     */
+    std::optional<InferenceResponse> getExact(const std::string& key);
+
+    /**
      * @brief Invalidate.
      * @param[in] pattern Input parameter.
      * @return Return value.

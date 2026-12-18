@@ -282,11 +282,15 @@ public:
      *  - `"workspace_root"` (`string`, optional)
      *  - `"json_index_path"` (`string`, optional persisted in-memory index path)
      *  - `"fail_open"` (`bool`, default `false`; permits explicitly flagged queries)
+     *  - `"max_corpus_bytes"` (`integer`, default `67108864`, maximum `268435456`)
      *
      * @param config_json  JSON object with plugin configuration.
      * @return             `Status::Ok()` on success. Empty/non-object JSON and
      *                     out-of-range numeric values return `InvalidArgument`;
      *                     edition and sub-feature denial return `PermissionDenied`.
+     * @note `max_corpus_bytes` bounds the aggregate text of accepted
+     *       process-local chunks. It does not bound total heap, workspace disk
+     *       use, or persisted index size.
      * @note A failed initialization leaves the plugin unavailable for operations.
      */
     [[nodiscard]] virtual Status initialize(const std::string& config_json) = 0;

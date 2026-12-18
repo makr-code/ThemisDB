@@ -387,7 +387,7 @@ int main(int argc, char* argv[]) {
 
             // Abfrage über den Index (age = 30)
             THEMIS_INFO("Querying (Manager): SELECT * FROM users WHERE age = 30");
-            auto [st, entities] = idxm.scanEntitiesEqual("users", "age", "30");
+            auto [st, entities] = idxm.scanEntitiesEqual("users", "age", "i:30");
             if (!st.ok) {
                 THEMIS_ERROR("{}", st.message);
             } else {
