@@ -23,7 +23,11 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick {#chapter_39_0_ueberblick}
 
-Wir präsentieren ein wissenschaftlich fundiertes, praxisorientiertes Tuning-Kochbuch für [ThemisDB](appendix_h_glossary.md#themisdb). Performance-Optimierung in Datenbanksystemen folgt systematischen Prinzipien, die wir in diesem Kapitel anhand konkreter Symptom-Diagnose-Fix-Pattern vermitteln. Jede Sektion kombiniert theoretische Grundlagen mit messbaren [Benchmarks](appendix_h_glossary.md#benchmark) und produktionserprobten [AQL](appendix_h_glossary.md#aql)-Beispielen. Wir orientieren uns an Graefes Optimierungstheorie[^2] und den RocksDB-Performance-Best-Practices[^3], adaptiert für ThemisDBs [MVCC](appendix_h_glossary.md#mvcc)-basierte Architektur (siehe auch → Kapitel 2: Architektur-Grundlagen).
+Wir präsentieren ein praxisorientiertes Tuning-Kochbuch mit
+Symptom-Diagnose-Fix-Mustern. Theoretische Grundlagen, Konfigurationsbeispiele
+und historische Messwerte sind getrennt zu behandeln. Sie sind keine
+produktionserprobte oder aktuelle ThemisDB-Release-Baseline, solange kein
+SHA-, Hardware-, Workload- und Rohartefakt verlinkt ist.
 
 **Was wir in diesem Kapitel behandeln:**
 

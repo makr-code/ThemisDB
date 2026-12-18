@@ -1000,16 +1000,16 @@ Für detaillierte technische Dokumentation zu den in diesem Kapitel behandelten 
 
 | Framework | Status | Primäre Dokumentation |
 |-----------|--------|----------------------|
-| **BSI C5** (Cloud Computing Compliance Criteria Catalogue 2020) | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **ISO/IEC 27001:2022** | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **ISO/IEC 27017** (Cloud-Sicherheitskontrollen) | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **ISO/IEC 27018** (Personenbezogene Daten in Public Clouds) | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **DSGVO/GDPR** (EU 2016/679) | ✅ Ready | `docs/de/compliance/compliance_dpia.md` |
-| **eIDAS** (EU No 910/2014) | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
+| **BSI C5** (Cloud Computing Compliance Criteria Catalogue 2020) | 🟡 Kontrollmapping; C4/Sign-off offen | `docs/de/compliance/compliance_full_checklist.md` |
+| **ISO/IEC 27001:2022** | 🟡 Kontrollmapping; kein unabhängiges Zertifikat belegt | `docs/de/compliance/compliance_full_checklist.md` |
+| **ISO/IEC 27017** (Cloud-Sicherheitskontrollen) | 🟡 Teilkontrollen; Scope/Provider offen | `docs/de/compliance/compliance_full_checklist.md` |
+| **ISO/IEC 27018** (Personenbezogene Daten in Public Clouds) | 🟡 Kontrollmapping; kein Zertifikat belegt | `docs/de/compliance/compliance_full_checklist.md` |
+| **DSGVO/GDPR** (EU 2016/679) | 🟡 Technische Kontrollflächen; rechtliche Bewertung offen | `docs/de/compliance/compliance_dpia.md` |
+| **eIDAS** (EU No 910/2014) | 🟡 PKI-/Zeitstempel-Komponenten; qualifizierte Providerintegration offen | `docs/de/compliance/compliance_full_checklist.md` |
 | **SOC 2 Type II** | 🟡 Kontrollmapping; Auditor-/Attest-Nachweis offen | `docs/de/compliance/compliance_full_checklist.md` |
-| **NIS2** (EU 2022/2555) | ✅ Ready | `docs/de/compliance/compliance_bcp_drp.md` |
+| **NIS2** (EU 2022/2555) | 🟡 Vorbereitendes Kontrollmapping; Scope/Anwendung offen | `docs/de/compliance/compliance_bcp_drp.md` |
 | **HIPAA** | 🟡 Scope-/Kontrollmapping; keine Zertifizierung | `docs/de/compliance/compliance_full_checklist.md` |
-| **PCI DSS v4.0** | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
+| **PCI DSS v4.0** | 🟡 Kontrollmapping; QSA-/Scope-Evidenz offen | `docs/de/compliance/compliance_full_checklist.md` |
 | **EU AI Act** | 📋 Geplant | — |
 
 ### 40.12.2 Compliance-Matrix: Anforderung → ThemisDB-Feature

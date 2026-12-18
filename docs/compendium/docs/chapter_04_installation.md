@@ -130,6 +130,12 @@ Abb. 04.1: Installations-Ablaufdiagramm
 
 ### Quick Start
 
+> **Vertragswarnung:** Die folgenden Docker-Beispiele sind historische
+> Installationstemplates. Aktuelle Container-Ports, Volumes, Image-Tags,
+> Health-Routen und Konfigurationspfade sind gegen den exakten Release-Build zu
+> prüfen; der aktuelle Root-Containervertrag verwendet Port `8080` und
+> `/var/lib/themis/data`.
+
 ```bash
 # 1. ThemisDB starten (neueste Version)
 docker run -d \
@@ -145,7 +151,9 @@ curl http://localhost:8765/health
 # {"status":"ok","version":"1.3.4","uptime":2.5}
 ```
 
-**Fertig!** ThemisDB läuft jetzt.
+**Erst nach erfolgreicher Health- und CRUD-Prüfung** kann der konkrete Build als
+Labinstanz betrachtet werden. Ein laufender Container ist keine
+Produktionsfreigabe.
 
 ### Mit spezifischer Version
 

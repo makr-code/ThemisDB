@@ -1,6 +1,6 @@
 # ThemisDB: Das vollständige Handbuch
 
-**Version 1.8.0** | **Mai 2026**
+**Current source baseline: v2.4.0-alpha** | **December 2026**
 
 Dieses Buch ist die narrative Gesamtdokumentation für ThemisDB. Die Struktur unten ist die verbindliche Navigationsbasis für `compendium/docs/` und grenzt Kapitel mit ähnlicher Nummerierung explizit ab (z. B. `16a/16b`, `21a/21b`).
 

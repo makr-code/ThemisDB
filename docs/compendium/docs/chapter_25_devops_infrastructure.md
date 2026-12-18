@@ -106,7 +106,11 @@ Abb. 25.1: DevOps-Pipeline-Architektur
 
 ## 25.1 CI/CD Pipelines {#cicd-pipelines}
 
-Continuous Integration und Continuous Deployment bilden das Rückgrat moderner DevOps-Praktiken für Datenbanksysteme wie ThemisDB. Wir implementieren automatisierte Pipelines, die bei jedem Commit Code-Qualität prüfen, Tests ausführen, Security-Scans durchführen und bei erfolgreicher Validierung automatisch in Staging- und Production-Umgebungen deployen. Die Pipeline-Architektur umfasst mehrere Stages mit Quality Gates, die sicherstellen, dass nur getesteter und sicherer Code in Production gelangt.
+Continuous Integration und Continuous Deployment sind Betriebsziele. Das
+Repository enthält zahlreiche echte Workflows; das folgende
+`.github/workflows/themisdb-cicd.yml` ist jedoch ein Referenzbeispiel und kein
+vorhandener Produktionsworkflow. Automatisches Deployment muss gegen die
+konkreten Branch-, Approval- und Release-Gates geprüft werden.
 
 ### 25.1.1 GitHub Actions Pipeline für ThemisDB {#github-actions-pipeline}
 
@@ -644,7 +648,10 @@ Siehe auch: [Kapitel 30: Monitoring & Observability](#chapter-30) für erweitert
 
 ## 25.2 Infrastructure as Code {#infrastructure-as-code}
 
-Infrastructure as Code (IaC) transformiert die traditionelle manuelle Infrastruktur-Verwaltung in einen automatisierten, versionierbaren und wiederholbaren Prozess. Für ThemisDB nutzen wir IaC-Tools wie Terraform und Pulumi, um die gesamte Cloud-Infrastruktur deklarativ zu definieren, zu versionieren und über Git-Workflows zu verwalten. Dieser Ansatz ermöglicht Peer Reviews von Infrastruktur-Änderungen, automatisierte Testing-Pipelines für Infrastruktur und konsistente Deployments über verschiedene Umgebungen hinweg.
+Die folgenden Terraform-/Pulumi-Inhalte sind Referenzarchitekturen. Ein
+vollständiger, gepflegter ThemisDB-Provider-/Modulbestand für die dargestellte
+AWS-RDS-/Cloud-Umgebung ist im aktuellen Repository nicht als ausgelieferte
+Produktoberfläche nachgewiesen.
 
 ### 25.2.1 Terraform für ThemisDB {#terraform-themisdb}
 

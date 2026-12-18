@@ -22,8 +22,9 @@ Navigationsseite [`index.md`](index.md), die verbindliche
 Feature-Matrix in [`appendix_d_feature_status.md`](appendix_d_feature_status.md)
 und alle dort verlinkten Kapitel.
 
-Geprüfte Revision: `de93d0c3` auf Branch
-`copilot/reality-check-source-code`.
+Ausgangsrevision der Erstprüfung: `de93d0c3` auf Branch
+`copilot/reality-check-source-code`. Die nachfolgenden Konsolidierungen wurden
+gegen den jeweils aktuellen Arbeitsstand dieses Branches durchgeführt.
 Letzter Konsolidierungsstand: 2026-12-18.
 
 ## Kurzfazit
@@ -64,8 +65,8 @@ nur mit Revision, Build, Hardware, Workload und Rohartefakt belastbar.
 
 ## Statische Bestandsaufnahme
 
-Die folgenden Zahlen sind bewusst als **Source-Inventar**, nicht als
-Release-Metriken zu lesen:
+Die folgenden Zahlen sind als **Source-Inventar bzw. historische Prüfbasis**,
+nicht als aktuelle Release-Metriken zu lesen:
 
 - Der Provider-/Consumer-Audit inventarisiert 72 Top-Level-Pfade; davon sind
   69 codeführend.
@@ -73,12 +74,12 @@ Release-Metriken zu lesen:
   und 2 defekte Pfade
   ([`PROVIDER_CONSUMER_WIRING_GAPS.md:65`](../../../src/PROVIDER_CONSUMER_WIRING_GAPS.md#L65),
   [`PROVIDER_CONSUMER_WIRING_GAPS.md:120`](../../../src/PROVIDER_CONSUMER_WIRING_GAPS.md#L120)).
-- Die Feature-Matrix enthält 209 Zeilen, die mit `Production-Ready` und einem
-  konkreten Symbolnamen versehen sind. Bei einem exakten String-Abgleich gegen
-  `src/` und `include/` wurden 156 dieser 209 Symbole gefunden; 53 waren unter
-  dem im Compendium genannten Namen nicht auffindbar. Ein fehlender exakter
-  Treffer kann eine Umbenennung oder falsche Dokumentation bedeuten, beweist
-  allein aber noch kein fehlendes Feature.
+- Ein historischer Erstscan fand 209 rows mit `Production-Ready` und Symbolnamen;
+  156 trafen exakt auf `src/`/`include/`, 53 nicht. Diese Zahlen werden nicht
+  länger als aktuelles Inventar verwendet, weil die Matrix inzwischen auf
+  historische/nicht autoritative Tabellen zurückgestuft und teilweise
+  umformuliert wurde. Ein fehlender exakter Treffer kann weiterhin Umbenennung
+  oder falsche Dokumentation bedeuten, beweist aber allein kein fehlendes Feature.
 - Aktuelle Coverage ist laut Root-Roadmap nicht verfügbar. Die Benchmark-Matrix
   ist ein Inventar und kein ausgeführter Performance-Nachweis
   ([`ROADMAP.md:126`](../../../ROADMAP.md#L126)).
@@ -246,8 +247,9 @@ Die folgende Formulierung ist mit dem Repository belegt:
    Kontrollmapping oder Nachweiskandidat formuliert.
 4. Nicht verlinkte Performancewerte wurden als historisch, illustrativ oder
    Zielwert gekennzeichnet.
-5. Verbleibend: 53 nicht exakt aufgelöste historische Symbolnamen gegen den
-   aktuellen Quellbestand normalisieren oder entfernen.
+5. Verbleibend: Die historischen Symboltabellen bei Bedarf aus einem
+   reproduzierbaren, revisiongebundenen Scan neu inventarisieren; die frühere
+   Zahl von 53 nicht exakt aufgelösten Namen ist keine aktuelle Metrik mehr.
 6. Verbleibend: SQL-/AQL-/DDL-/DML-Beispiele gegen parser- und
    storagebasierte Tests synchronisieren.
 7. Verbleibend: Recovery-/PITR-, Transaction-, Multi-Node- und Security-

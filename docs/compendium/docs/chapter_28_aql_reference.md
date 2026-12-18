@@ -9,7 +9,10 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick
 
-Dieses Kapitel ist die komplette Referenz für AQL (Adaptive Query Language), die einheitliche Abfragesprache von ThemisDB. Sie deckt alle 479 Sprachelemente ab: 119 Keywords und 360 eingebaute Funktionen.
+Dieses Kapitel ist eine AQL-Nutzungs- und Referenzsammlung. Der historische
+Anspruch „479 Sprachelemente (119 Keywords / 360 Funktionen)“ ist nicht durch
+einen aktuellen, reproduzierbaren Parser-/Registry-Zähltest belegt und wird
+nicht als Vollständigkeitsgarantie verwendet.
 
 **Was Sie in diesem Kapitel finden:**
 - Vollständiger Sprachumfang (v1.3.1)
