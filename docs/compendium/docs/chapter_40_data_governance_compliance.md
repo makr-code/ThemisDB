@@ -1001,9 +1001,9 @@ Für detaillierte technische Dokumentation zu den in diesem Kapitel behandelten 
 | **ISO/IEC 27018** (Personenbezogene Daten in Public Clouds) | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
 | **DSGVO/GDPR** (EU 2016/679) | ✅ Ready | `docs/de/compliance/compliance_dpia.md` |
 | **eIDAS** (EU No 910/2014) | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
-| **SOC 2 Type II** | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
+| **SOC 2 Type II** | 🟡 Kontrollmapping; Auditor-/Attest-Nachweis offen | `docs/de/compliance/compliance_full_checklist.md` |
 | **NIS2** (EU 2022/2555) | ✅ Ready | `docs/de/compliance/compliance_bcp_drp.md` |
-| **HIPAA** | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
+| **HIPAA** | 🟡 Scope-/Kontrollmapping; keine Zertifizierung | `docs/de/compliance/compliance_full_checklist.md` |
 | **PCI DSS v4.0** | ✅ Ready | `docs/de/compliance/compliance_full_checklist.md` |
 | **EU AI Act** | 📋 Geplant | — |
 

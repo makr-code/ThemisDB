@@ -23,7 +23,7 @@ Wave D remains early-stage (roughly 10–20% in the root roadmap) and is mostly 
 
 ## v2.4.0-alpha roadmap alignment
 
-The current release baseline is v2.4.0-alpha. This chapter reflects the source-verified ROADMAP.md and FUTURE_ENHANCEMENTS.md posture and covers the active roadmap topics: deployment, operations, runbook, operator, Wave D. 
+The current release baseline is v2.4.0-alpha. This chapter reflects the source-verified ROADMAP.md and FUTURE_ENHANCEMENTS.md posture and covers the active roadmap topics: deployment, operations, runbook, operator, Wave D.
 
 The chapter aligns to the current implementation status, operational constraints, and validation expectations for the v2.4.0-alpha release line.
 
@@ -298,32 +298,32 @@ data:
     path = /var/lib/themisdb/data
     wal_sync_mode = fsync
     wal_archive_timeout = 60
-    
+
     # Server Settings
     [server]
     endpoint = http://0.0.0.0:8529
     threads = 16
     max_connections = 1000
     request_timeout = 300
-    
+
     # Cluster Settings
     [cluster]
     enabled = true
     my_address = $HOSTNAME.themisdb-headless:8529
     agency_endpoints = themisdb-0:8529,themisdb-1:8529,themisdb-2:8529
-    
+
     # Logging Settings
     [logging]
     level = info
     file = /var/log/themisdb/themisdb.log
     max_file_size = 100M
     max_files = 10
-    
+
     # Cache Settings
     [cache]
     size_mb = 8192
     max_spare_memory_mb = 2048
-  
+
   # Log4j-Style Logging Configuration
   log4j.properties: |
     log4j.rootLogger=INFO, file
@@ -552,7 +552,7 @@ resource "aws_vpc" "themisdb" {
   cidr_block           = var.vpc_cidr
   enable_dns_hostnames = true
   enable_dns_support   = true
-  
+
   tags = {
     Name = "themisdb-${var.environment}-vpc"
   }
@@ -564,7 +564,7 @@ resource "aws_subnet" "private" {
   vpc_id            = aws_vpc.themisdb.id
   cidr_block        = cidrsubnet(var.vpc_cidr, 4, count.index)
   availability_zone = var.availability_zones[count.index]
-  
+
   tags = {
     Name = "themisdb-${var.environment}-private-${count.index + 1}"
     Tier = "Database"
@@ -576,7 +576,7 @@ resource "aws_security_group" "themisdb" {
   name_prefix = "themisdb-${var.environment}-"
   description = "Security group for ThemisDB cluster nodes"
   vpc_id      = aws_vpc.themisdb.id
-  
+
   # Eingehend: HTTP API (nur von Application Tier)
   ingress {
     description     = "HTTP API from application tier"
@@ -585,7 +585,7 @@ resource "aws_security_group" "themisdb" {
     protocol        = "tcp"
     security_groups = [aws_security_group.application.id]
   }
-  
+
   # Eingehend: Cluster-Kommunikation (nur innerhalb Security Group)
   ingress {
     description = "Cluster communication"
@@ -594,7 +594,7 @@ resource "aws_security_group" "themisdb" {
     protocol    = "tcp"
     self        = true
   }
-  
+
   # Ausgehend: Alle Verbindungen erlaubt (für Updates, Backups)
   egress {
     description = "Allow all outbound traffic"
@@ -603,7 +603,7 @@ resource "aws_security_group" "themisdb" {
     protocol    = "-1"
     cidr_blocks = ["0.0.0.0/0"]
   }
-  
+
   tags = {
     Name = "themisdb-${var.environment}-sg"
   }
@@ -614,19 +614,19 @@ resource "aws_launch_template" "themisdb" {
   name_prefix   = "themisdb-${var.environment}-"
   image_id      = data.aws_ami.themisdb.id
   instance_type = var.instance_type
-  
+
   # IAM Instance Profile für AWS Service Access
   iam_instance_profile {
     name = aws_iam_instance_profile.themisdb.name
   }
-  
+
   # Netzwerk-Konfiguration
   network_interfaces {
     associate_public_ip_address = false
     security_groups             = [aws_security_group.themisdb.id]
     delete_on_termination       = true
   }
-  
+
   # Block Device Mapping mit verschlüsselten EBS Volumes
   block_device_mappings {
     device_name = "/dev/sda1"
@@ -640,7 +640,7 @@ resource "aws_launch_template" "themisdb" {
       delete_on_termination = true
     }
   }
-  
+
   # Data Volume für Datenbankdaten
   block_device_mappings {
     device_name = "/dev/sdb"
@@ -654,7 +654,7 @@ resource "aws_launch_template" "themisdb" {
       delete_on_termination = false  # Behalte Daten bei Instanz-Terminierung
     }
   }
-  
+
   # UserData Script für Bootstrap
   user_data = base64encode(templatefile("${path.module}/templates/userdata.sh", {
     cluster_name     = "themisdb-${var.environment}"
@@ -662,7 +662,7 @@ resource "aws_launch_template" "themisdb" {
     backup_bucket    = aws_s3_bucket.backups.id
     cloudwatch_group = aws_cloudwatch_log_group.themisdb.name
   }))
-  
+
   # Tag Specifications
   tag_specifications {
     resource_type = "instance"
@@ -670,19 +670,19 @@ resource "aws_launch_template" "themisdb" {
       Name = "themisdb-${var.environment}-node"
     }
   }
-  
+
   tag_specifications {
     resource_type = "volume"
     tags = {
       Name = "themisdb-${var.environment}-volume"
     }
   }
-  
+
   # Monitoring aktivieren
   monitoring {
     enabled = true
   }
-  
+
   metadata_options {
     http_endpoint               = "enabled"
     http_tokens                 = "required"  # IMDSv2 erzwingen
@@ -697,17 +697,17 @@ resource "aws_autoscaling_group" "themisdb_cluster" {
   min_size            = var.cluster_size
   max_size            = var.cluster_size * 3
   desired_capacity    = var.cluster_size
-  
+
   # Health Check Konfiguration mit Custom Endpoint
   health_check_type         = "ELB"
   health_check_grace_period = 300
-  
+
   # Launch Template Reference
   launch_template {
     id      = aws_launch_template.themisdb.id
     version = "$Latest"
   }
-  
+
   # Instance Refresh für Rolling Updates
   instance_refresh {
     strategy = "Rolling"
@@ -716,7 +716,7 @@ resource "aws_autoscaling_group" "themisdb_cluster" {
       instance_warmup        = 300
     }
   }
-  
+
   # Dynamische Tags die an Instanzen propagiert werden
   dynamic "tag" {
     for_each = merge(
@@ -732,7 +732,7 @@ resource "aws_autoscaling_group" "themisdb_cluster" {
       propagate_at_launch = true
     }
   }
-  
+
   # Lifecycle Hooks für graceful shutdown
   initial_lifecycle_hook {
     name                 = "themisdb-shutdown-hook"
@@ -756,12 +756,12 @@ Terraform speichert den aktuellen Zustand der verwalteten Infrastruktur in einer
 # S3 Bucket für State Storage
 resource "aws_s3_bucket" "terraform_state" {
   bucket = "themisdb-terraform-state-${data.aws_caller_identity.current.account_id}"
-  
+
   # Verhindere versehentliches Löschen
   lifecycle {
     prevent_destroy = true
   }
-  
+
   tags = {
     Name        = "Terraform State Storage"
     Description = "Stores Terraform state files for ThemisDB infrastructure"
@@ -779,7 +779,7 @@ resource "aws_s3_bucket_versioning" "terraform_state" {
 # Verschlüsselung mit AWS KMS
 resource "aws_s3_bucket_server_side_encryption_configuration" "terraform_state" {
   bucket = aws_s3_bucket.terraform_state.id
-  
+
   rule {
     apply_server_side_encryption_by_default {
       sse_algorithm     = "aws:kms"
@@ -793,17 +793,17 @@ resource "aws_dynamodb_table" "terraform_lock" {
   name           = "terraform-state-lock"
   billing_mode   = "PAY_PER_REQUEST"
   hash_key       = "LockID"
-  
+
   attribute {
     name = "LockID"
     type = "S"
   }
-  
+
   # Point-in-Time Recovery für Disaster Recovery
   point_in_time_recovery {
     enabled = true
   }
-  
+
   tags = {
     Name        = "Terraform State Lock"
     Description = "DynamoDB table for Terraform state locking"
@@ -836,7 +836,7 @@ if [ $? -eq 2 ]; then
   echo "⚠️  Drift erkannt! Manuelle Änderungen vorhanden."
   echo "Überprüfe tfplan für Details:"
   terraform show tfplan
-  
+
   # Optional: Automatisches Reconcile (nicht für Produktion empfohlen)
   # terraform apply -auto-approve tfplan
 else
@@ -854,7 +854,7 @@ Moderne Deployment-Strategien ermöglichen uns, neue Software-Versionen mit mini
 
 Blue-Green Deployments basieren auf der Idee, zwei identische Produktionsumgebungen parallel zu betreiben. Während die "Blue" Umgebung den aktuellen Produktionsverkehr bedient, wird die neue Version in der "Green" Umgebung deployed und getestet. Nach erfolgreicher Validierung wird der Traffic instantan umgeleitet. Dies ermöglicht Zero-Downtime-Deployments und sofortige Rollbacks bei Problemen.
 
-**Vorteile:** Kein Downtime, schnelles Rollback, vollständige Testmöglichkeit vor Traffic-Switch  
+**Vorteile:** Kein Downtime, schnelles Rollback, vollständige Testmöglichkeit vor Traffic-Switch
 **Nachteile:** Doppelte Infrastruktur-Kosten, Datenbank-Migrationen müssen abwärtskompatibel sein
 
 **Kubernetes Blue-Green Implementation:**
@@ -1049,7 +1049,7 @@ spec:
       steps:
       - setWeight: 10      # 10% Traffic auf neue Version (Canary)
       - pause: {duration: 5m}  # Warte 5 Minuten und beobachte Metriken
-      
+
       # Automatische Analyse nach erstem Step
       - analysis:
           templates:
@@ -1057,13 +1057,13 @@ spec:
           args:
           - name: service-name
             value: themisdb-api
-      
+
       - setWeight: 25      # 25% Traffic auf Canary
       - pause: {duration: 5m}
-      
+
       - setWeight: 50      # 50% Traffic auf Canary
       - pause: {duration: 10m}  # Längere Pause bei 50% für Stabilitätsprüfung
-      
+
       # Finale Analyse vor 75%
       - analysis:
           templates:
@@ -1072,12 +1072,12 @@ spec:
           args:
           - name: service-name
             value: themisdb-api
-      
+
       - setWeight: 75      # 75% Traffic auf Canary
       - pause: {duration: 5m}
-      
+
       # Kein weiterer Step nötig - 100% wird automatisch erreicht
-      
+
       # Automatisches Rollback bei Fehler-Rate >5%
       analysis:
         templates:
@@ -1087,7 +1087,7 @@ spec:
           value: "5"  # 5% Fehlerrate = Rollback
         - name: service-name
           value: themisdb-api
-      
+
       # Anti-Affinity für Canary Pods
       antiAffinity:
         requiredDuringSchedulingIgnoredDuringExecution: {}
@@ -1120,7 +1120,7 @@ spec:
               service="{{args.service-name}}",
               status=~"5.."
             }[5m]
-          )) / 
+          )) /
           sum(rate(
             http_requests_total{
               service="{{args.service-name}}"
@@ -1263,12 +1263,12 @@ data:
         user_whitelist:
           - beta-tester-1
           - beta-tester-2
-      
+
       # Vector Search v2
       - name: vector-search-v2
         enabled: false  # Deaktiviert für alle
         rollout_percentage: 0
-      
+
       # Caching Layer v3
       - name: caching-layer-v3
         enabled: true
@@ -1414,18 +1414,18 @@ data:
       external_labels:
         cluster: 'themisdb-prod'
         region: 'eu-central-1'
-    
+
     # Alertmanager Konfiguration
     alerting:
       alertmanagers:
       - static_configs:
         - targets:
           - alertmanager:9093
-    
+
     # Regel-Dateien für Alerts und Recording Rules
     rule_files:
       - '/etc/prometheus/rules/*.yml'
-    
+
     # Scrape Konfigurationen
     scrape_configs:
       # ThemisDB Pods via Kubernetes Service Discovery
@@ -1454,7 +1454,7 @@ data:
         - source_labels: [__meta_kubernetes_namespace]
           action: replace
           target_label: namespace
-      
+
       # Node Exporter für System-Metriken
       - job_name: 'node-exporter'
         kubernetes_sd_configs:
@@ -1464,7 +1464,7 @@ data:
           regex: '(.*):10250'
           replacement: '${1}:9100'
           target_label: __address__
-      
+
       # Kubernetes API Server Metrics
       - job_name: 'kubernetes-apiservers'
         kubernetes_sd_configs:
@@ -1477,7 +1477,7 @@ data:
         - source_labels: [__meta_kubernetes_namespace, __meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
           action: keep
           regex: default;kubernetes;https
-    
+
     # Remote Write für langfristige Speicherung (optional)
     remote_write:
     - url: http://thanos-receive:19291/api/v1/receive
@@ -1513,7 +1513,7 @@ spec:
     # Alert bei hoher Query-Latenz (P95 >500ms für 5min)
     - alert: HighQueryLatency
       expr: |
-        histogram_quantile(0.95, 
+        histogram_quantile(0.95,
           rate(themisdb_query_duration_seconds_bucket[5m])
         ) > 0.5
       for: 5m
@@ -1524,7 +1524,7 @@ spec:
         summary: "ThemisDB Query Latency erhöht"
         description: "P95 Query Latency beträgt {{ $value | humanizeDuration }} auf {{ $labels.instance }} (Threshold: 500ms)"
         runbook_url: "https://docs.themisdb.io/runbooks/high-query-latency"
-    
+
     # Critical Alert bei Cluster-Quorum-Verlust
     - alert: ClusterQuorumLost
       expr: |
@@ -1538,12 +1538,12 @@ spec:
         summary: "ThemisDB Cluster Quorum verloren"
         description: "Nur {{ $value }} von 3 Nodes erreichbar. Cluster kann keine Schreiboperationen durchführen."
         runbook_url: "https://docs.themisdb.io/runbooks/quorum-lost"
-    
+
     # Alert bei hoher Fehlerrate (>5% 5xx Errors)
     - alert: HighErrorRate
       expr: |
-        sum(rate(themisdb_http_requests_total{status=~"5.."}[5m])) 
-        / 
+        sum(rate(themisdb_http_requests_total{status=~"5.."}[5m]))
+        /
         sum(rate(themisdb_http_requests_total[5m])) > 0.05
       for: 5m
       labels:
@@ -1553,11 +1553,11 @@ spec:
         summary: "ThemisDB hohe Fehlerrate"
         description: "{{ $value | humanizePercentage }} der Requests schlagen fehl (Threshold: 5%)"
         dashboard: "https://grafana/d/themisdb/overview"
-    
+
     # Alert bei niedriger Cache Hit Rate (<80%)
     - alert: LowCacheHitRate
       expr: |
-        themisdb_cache_hits_total / 
+        themisdb_cache_hits_total /
         (themisdb_cache_hits_total + themisdb_cache_misses_total) < 0.80
       for: 15m
       labels:
@@ -1567,7 +1567,7 @@ spec:
         summary: "ThemisDB niedrige Cache Hit Rate"
         description: "Cache Hit Rate: {{ $value | humanizePercentage }} auf {{ $labels.instance }} (Threshold: 80%)"
         recommendation: "Erhöhe cache.size_mb in Konfiguration"
-  
+
   # Gruppe 2: Resource Alerts
   - name: themisdb.resources
     interval: 30s
@@ -1575,7 +1575,7 @@ spec:
     # Alert bei hoher Memory-Auslastung (>90%)
     - alert: HighMemoryUsage
       expr: |
-        (container_memory_usage_bytes{pod=~"themisdb-.*"} / 
+        (container_memory_usage_bytes{pod=~"themisdb-.*"} /
          container_spec_memory_limit_bytes{pod=~"themisdb-.*"}) > 0.90
       for: 5m
       labels:
@@ -1584,11 +1584,11 @@ spec:
       annotations:
         summary: "ThemisDB hohe Memory-Auslastung"
         description: "Memory-Auslastung: {{ $value | humanizePercentage }} auf {{ $labels.pod }}"
-    
+
     # Alert bei niedrigem Disk Space (<10%)
     - alert: LowDiskSpace
       expr: |
-        (node_filesystem_avail_bytes{mountpoint="/var/lib/themisdb/data"} / 
+        (node_filesystem_avail_bytes{mountpoint="/var/lib/themisdb/data"} /
          node_filesystem_size_bytes{mountpoint="/var/lib/themisdb/data"}) < 0.10
       for: 5m
       labels:
@@ -1599,7 +1599,7 @@ spec:
         summary: "ThemisDB kritisch niedriger Disk Space"
         description: "Nur {{ $value | humanizePercentage }} Disk Space verfügbar auf {{ $labels.instance }}"
         action: "Erweitere Volume oder lösche alte Backups"
-    
+
     # Alert bei hoher CPU-Auslastung (>80% sustained)
     - alert: HighCPUUsage
       expr: |
@@ -1611,7 +1611,7 @@ spec:
       annotations:
         summary: "ThemisDB hohe CPU-Auslastung"
         description: "CPU-Auslastung: {{ $value | humanizePercentage }} auf {{ $labels.pod }}"
-  
+
   # Gruppe 3: Replication Alerts
   - name: themisdb.replication
     interval: 30s
@@ -1627,7 +1627,7 @@ spec:
       annotations:
         summary: "ThemisDB hohe Replication Lag"
         description: "Replication Lag: {{ $value | humanizeDuration }} auf Replica {{ $labels.replica_id }}"
-    
+
     # Alert bei Replication Failure
     - alert: ReplicationFailure
       expr: |
@@ -1639,7 +1639,7 @@ spec:
       annotations:
         summary: "ThemisDB Replication Fehler"
         description: "Replication zu {{ $labels.replica_id }} fehlgeschlagen: {{ $labels.status }}"
-  
+
   # Gruppe 4: Backup Alerts
   - name: themisdb.backup
     interval: 5m
@@ -1655,7 +1655,7 @@ spec:
       annotations:
         summary: "ThemisDB Backup überfällig"
         description: "Letztes erfolgreiches Backup vor {{ $value | humanizeDuration }}"
-    
+
     # Alert bei Backup-Fehler
     - alert: BackupFailed
       expr: |
@@ -1880,7 +1880,7 @@ spec:
         ticketAlert:
           labels:
             severity: warning
-    
+
     # SLO 2: Latency (95% der Requests <500ms)
     - name: "requests-latency"
       objective: 95
@@ -1940,8 +1940,8 @@ Wir betrachten in diesem Abschnitt umfassende Backup- und Disaster-Recovery-Stra
 
 Verschiedene Backup-Typen bieten unterschiedliche Trade-offs zwischen Backup-Dauer, Storage-Bedarf und Recovery-Komplexität. Full Backups sichern alle Daten, Incremental Backups nur Änderungen seit dem letzten Backup, und Continuous Backups (CDC) streamen Änderungen in Echtzeit. Die Wahl hängt von RTO/RPO-Anforderungen und verfügbaren Ressourcen ab.
 
-**Full Backup:** Komplettes Datenbank-Snapshot  
-**Incremental Backup:** Nur Änderungen seit letztem Backup  
+**Full Backup:** Komplettes Datenbank-Snapshot
+**Incremental Backup:** Nur Änderungen seit letztem Backup
 **Continuous Backup (CDC):** Echtzeit-Replikation von Änderungen
 
 ### 30.6.2 Point-in-Time Recovery (PITR) Verfahren {#chapter_30_6_2_pitr_procedures}
@@ -2155,7 +2155,7 @@ Für höchste Verfügbarkeit und Disaster-Recovery-Fähigkeiten implementieren w
 replication:
   enabled: true
   mode: async  # Asynchrone Replikation für niedrige Latenz
-  
+
   # Primary Region: EU-Central-1
   primary:
     region: eu-central-1
@@ -2163,7 +2163,7 @@ replication:
       - themisdb-0.eu-central-1:8529
       - themisdb-1.eu-central-1:8529
       - themisdb-2.eu-central-1:8529
-  
+
   # Secondary Region: EU-West-1 (Disaster Recovery)
   secondary:
     region: eu-west-1
@@ -2172,7 +2172,7 @@ replication:
       - themisdb-1.eu-west-1:8529
       - themisdb-2.eu-west-1:8529
     lag_max: 5s  # Maximal tolerierte Replikations-Verzögerung
-    
+
   # Failover-Konfiguration
   failover:
     enabled: true
@@ -2180,7 +2180,7 @@ replication:
     health_check_interval: 10s
     health_check_timeout: 5s
     failover_delay: 30s  # Warte 30s vor Failover zur Secondary
-    
+
   # Konfliktauflösung bei Split-Brain
   conflict_resolution:
     strategy: last_write_wins
@@ -2360,11 +2360,11 @@ flowchart TB
     A[Load Balancer] --> B[Shard 1<br/>ID Range: 0-333]
     A --> C[Shard 2<br/>ID Range: 334-666]
     A --> D[Shard 3<br/>ID Range: 667-999]
-    
+
     B --> B1[(RocksDB 1)]
     C --> C1[(RocksDB 2)]
     D --> D1[(RocksDB 3)]
-    
+
     style A fill:#e1f5ff
     style B fill:#fff4e1
     style C fill:#e1ffe1
@@ -2684,7 +2684,7 @@ spec:
     primary_daily: /backups/daily/themis-*.tar.gz
     archive_weekly: s3://backups/weekly/
     retention_years: 3
-    
+
   failover_sequence:
     - detect_failure: "Primary health check fails 3x"
     - promote_secondary: "Promote Secondary to Primary"
@@ -2693,7 +2693,7 @@ spec:
     - notify_team: "PagerDuty alert + Slack message"
     - client_failover: "Update DNS CNAME"
     - monitor_2h: "Watch metrics for 2 hours"
-    
+
   recovery_from_backup:
     - stop_database: "systemctl stop themis"
     - restore_volume: "Restore from snapshot"
@@ -2713,22 +2713,22 @@ VERIFY_TIMEOUT=3600
 
 for backup in $BACKUP_DIR/themis-*.tar.gz; do
   echo "Verifying $backup..."
-  
+
   # Extract to temp, verify database
   TEMP_DIR=$(mktemp -d)
   tar -xzf "$backup" -C "$TEMP_DIR"
-  
+
   # Run recovery to check integrity
   timeout $VERIFY_TIMEOUT themisdb recover --verify "$TEMP_DIR" && \
     echo "✓ $backup: OK" || \
     echo "✗ $backup: CORRUPT - Investigate!"
-  
+
   # Try restoring to test instance
   docker run --rm -v "$TEMP_DIR:/data" themis:test \
     themisdb check-data /data && \
     echo "✓ Data schema valid" || \
     echo "✗ Schema check failed"
-  
+
   rm -rf "$TEMP_DIR"
 done
 
@@ -2826,14 +2826,14 @@ spec:
       - admin_action
       - privilege_grant
       - backup_restore
-    
+
   compliance:
     frameworks:
       - SOC2
       - ISO27001
       - GDPR
       - HIPAA (if healthcare)
-    
+
   data_retention:
     audit_logs: "7 years"
     application_logs: "90 days"
@@ -2914,11 +2914,11 @@ Fix (5 min)
   Option A: Restart (emergency)
     systemctl restart themis
     → Memory drops to baseline
-    
+
   Option B: Increase memory (planned)
     Edit themis.conf: cache.size_mb = 16384
     systemctl reload themis
-    
+
   Option C: Identify leak (analysis)
     themisdb profile --duration 60s | grep alloc
     → Find problematic query/operation
@@ -2994,38 +2994,38 @@ Die folgenden wissenschaftlichen Quellen und technischen Dokumentationen bilden 
 
 ### Bücher und Monografien
 
-**[1] Beyer, B., Jones, C., Petoff, J., & Murphy, N. R. (2016).** *Site Reliability Engineering: How Google Runs Production Systems*. O'Reilly Media. ISBN: 978-1491929124.  
+**[1] Beyer, B., Jones, C., Petoff, J., & Murphy, N. R. (2016).** *Site Reliability Engineering: How Google Runs Production Systems*. O'Reilly Media. ISBN: 978-1491929124.
 → Grundlegendes Werk zu SRE-Prinzipien, SLO/SLI-Definitionen und Error Budget Management.
 
-**[2] Morris, K. (2020).** *Infrastructure as Code: Managing Servers in the Cloud* (2nd ed.). O'Reilly Media. ISBN: 978-1098114671.  
+**[2] Morris, K. (2020).** *Infrastructure as Code: Managing Servers in the Cloud* (2nd ed.). O'Reilly Media. ISBN: 978-1098114671.
 → Umfassende Behandlung von IaC-Konzepten, Terraform Best Practices und State Management.
 
-**[3] Humble, J., & Farley, D. (2010).** *Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation*. Addison-Wesley. ISBN: 978-0321601919.  
+**[3] Humble, J., & Farley, D. (2010).** *Continuous Delivery: Reliable Software Releases through Build, Test, and Deployment Automation*. Addison-Wesley. ISBN: 978-0321601919.
 → Deployment-Pipelines, Blue-Green und Canary Release Strategien.
 
-**[4] Campbell, L., & Majors, C. (2017).** *Database Reliability Engineering: Designing and Operating Resilient Database Systems*. O'Reilly Media. ISBN: 978-1491925942.  
+**[4] Campbell, L., & Majors, C. (2017).** *Database Reliability Engineering: Designing and Operating Resilient Database Systems*. O'Reilly Media. ISBN: 978-1491925942.
 → Spezifische DRE-Praktiken für Datenbank-Operationen, Backup-Strategien und Disaster Recovery.
 
 ### Technische Dokumentation und Standards
 
-**[5] Kubernetes Documentation.** *Kubernetes Official Documentation*. The Kubernetes Authors. https://kubernetes.io/docs/  
+**[5] Kubernetes Documentation.** *Kubernetes Official Documentation*. The Kubernetes Authors. https://kubernetes.io/docs/
 → Offizielle Kubernetes-Dokumentation zu StatefulSets, Services, Storage Classes und Operators.
 
-**[6] HashiCorp Terraform Documentation.** *Terraform Documentation*. HashiCorp. https://www.terraform.io/docs/  
+**[6] HashiCorp Terraform Documentation.** *Terraform Documentation*. HashiCorp. https://www.terraform.io/docs/
 → Terraform Provider, Module, State Management und Best Practices.
 
-**[7] NIST. (2010).** *NIST Special Publication 800-34 Rev. 1: Contingency Planning Guide for Federal Information Systems*. National Institute of Standards and Technology.  
+**[7] NIST. (2010).** *NIST Special Publication 800-34 Rev. 1: Contingency Planning Guide for Federal Information Systems*. National Institute of Standards and Technology.
 → Disaster Recovery Planning Standards, RTO/RPO-Definitionen und Business Continuity.
 
-**[8] Weaveworks. (2021).** *GitOps Principles*. GitOps Working Group. https://opengitops.dev/  
+**[8] Weaveworks. (2021).** *GitOps Principles*. GitOps Working Group. https://opengitops.dev/
 → GitOps-Workflow-Definitionen, Continuous Deployment und Declarative Configuration Management.
 
 ### Konferenz-Beiträge und Whitepapers
 
-**[9] Burns, B., Grant, B., Oppenheimer, D., Brewer, E., & Wilkes, J. (2016).** *Borg, Omega, and Kubernetes*. ACM Queue, 14(1), 70-93.  
+**[9] Burns, B., Grant, B., Oppenheimer, D., Brewer, E., & Wilkes, J. (2016).** *Borg, Omega, and Kubernetes*. ACM Queue, 14(1), 70-93.
 → Akademische Perspektive auf Container-Orchestrierung und Cluster-Management.
 
-**[10] Prometheus Authors. (2023).** *Prometheus Documentation: Best Practices*. https://prometheus.io/docs/practices/  
+**[10] Prometheus Authors. (2023).** *Prometheus Documentation: Best Practices*. https://prometheus.io/docs/practices/
 → Monitoring Best Practices, Metric Naming, Alerting Guidelines.
 
 ---
@@ -3044,7 +3044,7 @@ Die folgenden wissenschaftlichen Quellen und technischen Dokumentationen bilden 
 | Editions-Control-Mechanismen | [`docs/de/deployment/EDITION_CONTROL_MECHANISMS.md`](../../de/deployment/EDITION_CONTROL_MECHANISMS.md) |
 | Executive Summary Deployment | [`docs/de/deployment/EXECUTIVE_SUMMARY.md`](../../de/deployment/EXECUTIVE_SUMMARY.md) |
 
-**→ Zurück:** [Kapitel 29: Analytics](chapter_29_analytics_process_mining.md)  
+**→ Zurück:** [Kapitel 29: Analytics](chapter_29_analytics_process_mining.md)
 **→ Weiter:** [Kapitel 31: API Protokolle](chapter_31_api_protocols.md)
 
 ---
@@ -3053,5 +3053,5 @@ Die folgenden wissenschaftlichen Quellen und technischen Dokumentationen bilden 
 
 ---
 
-**Navigation:**  
+**Navigation:**
 ← [Kapitel 29: Analytics & Process Mining](chapter_29_analytics_process_mining.md) | [Inhaltsverzeichnis](index.md) | [Kapitel 31: API & Protocols](chapter_31_api_protocols.md) →
