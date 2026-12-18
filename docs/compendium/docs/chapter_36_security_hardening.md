@@ -4024,7 +4024,7 @@ TEST(GPUSecurityTest, NoDataLeakageAfterFree) {
     cudaMemcpy(data.data(), ptr2, 1024, cudaMemcpyDeviceToHost);
     
     EXPECT_TRUE(std::all_of(data.begin(), data.end(), 
-                            [](uint8_t b) { return b == 0; }));
+                            [] (uint8_t b) { return b == 0; }));
 }
 
 TEST(GPUSecurityTest, VRAMAllocationLimitsEnforced) {
@@ -6639,7 +6639,7 @@ zt_cfg.min_trust_score   = 0.7;        // Minimaler Composite Trust Score
 themis::security::ZeroTrustPolicyEnforcer enforcer(zt_cfg);
 
 // Token-Verifier setzen
-enforcer.setTokenVerifier([&](const std::string& token, const std::string& user_id) {
+enforcer.setTokenVerifier([&] (const std::string& token, const std::string& user_id) {
     return jwt_validator.validate(token, user_id);
 });
 
@@ -6749,7 +6749,7 @@ hmcfg.max_recovery_attempts   = 3;
 themis::plugins::PluginHealthMonitor monitor(plugin_manager, hmcfg);
 
 // Monitoring-Event-Callback
-monitor.setEventCallback([](const themis::plugins::MonitoringEventData& e) {
+monitor.setEventCallback([] (const themis::plugins::MonitoringEventData& e) {
     if (e.event == themis::plugins::MonitoringEvent::PLUGIN_FAILED) {
         alert_ops(e.plugin_name, e.error_message);
     }

@@ -1387,7 +1387,7 @@ class QueryOptimizer {
         
         // 3. Wähle Plan mit niedrigsten Kosten
         return *min_element(candidates.begin(), candidates.end(),
-            [](auto& a, auto& b) { return a.estimated_cost < b.estimated_cost; }
+            [] (auto& a, auto& b) { return a.estimated_cost < b.estimated_cost; }
         );
     }
 };

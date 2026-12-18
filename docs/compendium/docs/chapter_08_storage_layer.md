@@ -873,7 +873,7 @@ Overall Grade:  nicht freigegeben; fehlende aktuelle Release-Baseline
 - [RocksDB Tuning Guide](https://github.com/facebook/rocksdb/wiki/RocksDB-Tuning-Guide)
 - [mimalloc Documentation](https://microsoft.github.io/mimalloc/)
 - [Linux Huge Pages](https://www.kernel.org/doc/html/latest/admin-guide/mm/hugetlbpage.html)
-- [ThemisDB Performance Index](../../performance/PERFORMANCE_INDEX.md)
+- [ThemisDB Performance Index](../../de/performance/PERFORMANCE_INDEX.md)
 
 ---
 
