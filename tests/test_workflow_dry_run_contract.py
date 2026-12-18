@@ -1702,6 +1702,7 @@ async function exercise(operation, existing, allowMissing = false, existingState
   assert.equal(reopened.writes[0].state, 'open');
   process.env.INPUT_ISSUE_STATE = 'invalid';
   await assert.rejects(() => exercise('upsert_issue', true), /invalid issue-state/);
+  process.env.INPUT_ISSUE_STATE = '';
   const replaced = await exercise('replace_status_group', true);
   assert.equal(replaced.outputs.action_result, 'labels-updated');
   assert.deepEqual(replaced.writes[0].labels, ['keep', 'ci/build-ok']);
