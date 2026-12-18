@@ -3044,7 +3044,7 @@ Die folgenden wissenschaftlichen Quellen und technischen Dokumentationen bilden 
 | Editions-Control-Mechanismen | [`docs/de/deployment/EDITION_CONTROL_MECHANISMS.md`](../../de/deployment/EDITION_CONTROL_MECHANISMS.md) |
 | Executive Summary Deployment | [`docs/de/deployment/EXECUTIVE_SUMMARY.md`](../../de/deployment/EXECUTIVE_SUMMARY.md) |
 
-**→ Zurück:** [Kapitel 29: Analytics](chapter_29_analytics.md)  
+**→ Zurück:** [Kapitel 29: Analytics](chapter_29_analytics_process_mining.md)  
 **→ Weiter:** [Kapitel 31: API Protokolle](chapter_31_api_protocols.md)
 
 ---

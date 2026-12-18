@@ -1142,10 +1142,10 @@ Im nächsten Kapitel lernen Sie, wie die verschiedenen Datenmodelle kombiniert w
 
 ## Weiterführende Ressourcen
 
-- **Complete Example:** [examples/02_todo_app](../../examples/02_todo_app)
-- **MVCC Deep-Dive:** [../de/architecture/architecture_mvcc.md](../de/architecture/architecture_mvcc.md)
-- **RocksDB Storage:** [../de/storage/storage_rocksdb.md](../de/storage/storage_rocksdb.md)
-- **Index Design:** [Kapitel 15 - Storage Internals](chapter_15_storage.md)
+- **Complete Example:** [examples/02_todo_app](../../../examples/02_todo_app)
+- **MVCC Deep-Dive:** [../../de/architecture/architecture_mvcc.md](../../de/architecture/architecture_mvcc.md)
+- **RocksDB Storage:** [../../de/storage/storage_rocksdb.md](../../de/storage/storage_rocksdb.md)
+- **Index Design:** [Kapitel 15 - Storage Internals](chapter_08_storage_layer.md)
 
 ---
 
@@ -1552,10 +1552,10 @@ In diesem erweiterten Kapitel haben Sie die Tiefe der ThemisDB-Architektur kenne
 
 ### Weitere Ressourcen
 
-- **Complete Example:** [examples/02_todo_app](../../examples/02_todo_app)
-- **MVCC Deep-Dive:** [../de/architecture/architecture_mvcc.md](../de/architecture/architecture_mvcc.md)
-- **RocksDB Storage:** [../de/storage/storage_rocksdb.md](../de/storage/storage_rocksdb.md)
-- **Index Design:** [Kapitel 15 - Storage Internals](chapter_15_storage.md)
+- **Complete Example:** [examples/02_todo_app](../../../examples/02_todo_app)
+- **MVCC Deep-Dive:** [../../de/architecture/architecture_mvcc.md](../../de/architecture/architecture_mvcc.md)
+- **RocksDB Storage:** [../../de/storage/storage_rocksdb.md](../../de/storage/storage_rocksdb.md)
+- **Index Design:** [Kapitel 15 - Storage Internals](chapter_08_storage_layer.md)
 
 ---
 
@@ -1565,17 +1565,17 @@ In diesem erweiterten Kapitel haben Sie die Tiefe der ThemisDB-Architektur kenne
 
 | Thema | Referenz (docs/de/) |
 |---|---|
-| Architektur-Überblick | [`docs/de/architecture/ARCHITECTURE_OVERVIEW.md`](../../de/architecture/ARCHITECTURE_OVERVIEW.md) |
-| DIP-Architektur (Vollständig) | [`docs/de/architecture/COMPLETE_DIP_ARCHITECTURE.md`](../../de/architecture/COMPLETE_DIP_ARCHITECTURE.md) |
-| DMS Moderne Architektur | [`docs/de/architecture/DMS_MODERN_ARCHITECTURE.md`](../../de/architecture/DMS_MODERN_ARCHITECTURE.md) |
-| Modularisierungs-Entscheidung | [`docs/de/architecture/MODULARIZATION_DECISION.de.md`](../../de/architecture/MODULARIZATION_DECISION.de.md) |
-| Modularisierungsplan | [`docs/de/architecture/MODULARIZATION_PLAN.md`](../../de/architecture/MODULARIZATION_PLAN.md) |
-| Binary Protocol Buffers | [`docs/de/architecture/BINARY_PROTOCOL_BUFFERS.md`](../../de/architecture/BINARY_PROTOCOL_BUFFERS.md) |
-| DLL Signaturverifizierung | [`docs/de/architecture/DLL_SIGNATURE_VERIFICATION.md`](../../de/architecture/DLL_SIGNATURE_VERIFICATION.md) |
-| Linux Module Signing | [`docs/de/architecture/LINUX_MODULE_SIGNING.md`](../../de/architecture/LINUX_MODULE_SIGNING.md) |
+| Architektur-Überblick | [`docs/de/architecture/ARCHITECTURE_OVERVIEW.md`](../../../de/architecture/ARCHITECTURE_OVERVIEW.md) |
+| DIP-Architektur (Vollständig) | [`docs/de/architecture/COMPLETE_DIP_ARCHITECTURE.md`](../../../de/architecture/COMPLETE_DIP_ARCHITECTURE.md) |
+| DMS Moderne Architektur | [`docs/de/architecture/DMS_MODERN_ARCHITECTURE.md`](../../../de/architecture/DMS_MODERN_ARCHITECTURE.md) |
+| Modularisierungs-Entscheidung | [`docs/de/architecture/MODULARIZATION_DECISION.de.md`](../../../de/architecture/MODULARIZATION_DECISION.de.md) |
+| Modularisierungsplan | [`docs/de/architecture/MODULARIZATION_PLAN.md`](../../../de/architecture/MODULARIZATION_PLAN.md) |
+| Binary Protocol Buffers | [`docs/de/architecture/BINARY_PROTOCOL_BUFFERS.md`](../../../de/architecture/BINARY_PROTOCOL_BUFFERS.md) |
+| DLL Signaturverifizierung | [`docs/de/architecture/DLL_SIGNATURE_VERIFICATION.md`](../../../de/architecture/DLL_SIGNATURE_VERIFICATION.md) |
+| Linux Module Signing | [`docs/de/architecture/LINUX_MODULE_SIGNING.md`](../../../de/architecture/LINUX_MODULE_SIGNING.md) |
 
 **→ Zurück:** [Kapitel 1: Einführung](chapter_01_introduction.md)  
-**→ Weiter:** [Kapitel 3: Installation](chapter_03_installation.md)
+**→ Weiter:** [Kapitel 3: Installation](chapter_04_installation.md)
 
 ---
 

@@ -979,7 +979,7 @@ Für detaillierte technische Dokumentation zu den in diesem Kapitel behandelten 
 | License Compliance | [`docs/de/compliance/license-compliance.md`](../../de/compliance/license-compliance.md) |
 | Governance Policies | [`docs/de/governance/`](../../de/governance/) |
 | Security Module Dokumentation | [`docs/security/`](../../security/) |
-| HSM Integration | [`docs/security/HSM_INTEGRATION.md`](../../security/HSM_INTEGRATION.md) |
+| HSM Integration | [`docs/security/HSM_INTEGRATION.md`](../../security/HSM_PRODUCTION_SETUP.md) |
 | Encryption Key Management | [`docs/security/ENCRYPTION_KEY_MANAGEMENT_POLICY.md`](../../security/ENCRYPTION_KEY_MANAGEMENT_POLICY.md) |
 
 **→ Zurück:** [Kapitel 39: Performance Tuning](chapter_39_performance_tuning_cookbook.md)  

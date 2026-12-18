@@ -736,10 +736,10 @@ Im nächsten Kapitel tauchen wir tiefer in die **Architektur** ein:
 
 ## Weiterführende Ressourcen
 
-- **Complete Example:** [examples/01_hello_world](../../examples/01_hello_world)
+- **Complete Example:** [examples/01_hello_world](../../../examples/01_hello_world)
 - **Installation Guide:** [Kapitel 4 - Setup und Installation](chapter_04_installation.md)
-- **AQL Tutorial:** [Kapitel 13 - AQL Mastery](chapter_13_aql.md)
-- **API Referenz:** [../de/apis/apis_openapi.md](../de/apis/apis_openapi.md)
+- **AQL Tutorial:** [Kapitel 13 - AQL Mastery](chapter_28_aql_reference.md)
+- **API Referenz:** [../../de/apis/apis_openapi.md](../../de/apis/apis_openapi.md)
 
 ---
 
