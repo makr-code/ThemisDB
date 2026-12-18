@@ -161,7 +161,7 @@ spec:
         livenessProbe:
           httpGet:
             path: /_api/version
-            port: 8529
+            port: 8080
           initialDelaySeconds: 60
           periodSeconds: 30
           timeoutSeconds: 10
@@ -170,7 +170,7 @@ spec:
         readinessProbe:
           httpGet:
             path: /_admin/server/availability
-            port: 8529
+            port: 8080
           initialDelaySeconds: 30
           periodSeconds: 10
           timeoutSeconds: 5
@@ -180,7 +180,7 @@ spec:
         startupProbe:
           httpGet:
             path: /_api/version
-            port: 8529
+            port: 8080
           initialDelaySeconds: 0
           periodSeconds: 10
           timeoutSeconds: 5
@@ -241,7 +241,7 @@ spec:
   selector:
     app: themisdb
   ports:
-  - port: 8529
+  - port: 8080
     name: http
     protocol: TCP
   - port: 8530
@@ -448,7 +448,7 @@ persistence:
 
 service:
   type: LoadBalancer
-  port: 8529
+  port: 8080
 
 ingress:
   enabled: true
@@ -874,8 +874,8 @@ spec:
     app: themisdb
     version: blue  # Ändere zu "green" für Umschaltung
   ports:
-  - port: 8529
-    targetPort: 8529
+  - port: 8080
+    targetPort: 8080
     name: http
   type: LoadBalancer
   sessionAffinity: ClientIP
@@ -1026,13 +1026,13 @@ spec:
         livenessProbe:
           httpGet:
             path: /_api/version
-            port: 8529
+            port: 8080
           initialDelaySeconds: 30
           periodSeconds: 10
         readinessProbe:
           httpGet:
             path: /_admin/server/availability
-            port: 8529
+            port: 8080
           initialDelaySeconds: 10
           periodSeconds: 5
   # Canary-Strategie: Schrittweise Traffic-Erhöhung mit Validierung
@@ -1194,7 +1194,7 @@ spec:
         readinessProbe:
           httpGet:
             path: /_admin/server/availability
-            port: 8529
+            port: 8080
           initialDelaySeconds: 10
           periodSeconds: 5
           failureThreshold: 3
@@ -1202,7 +1202,7 @@ spec:
         livenessProbe:
           httpGet:
             path: /_api/version
-            port: 8529
+            port: 8080
           initialDelaySeconds: 60
           periodSeconds: 30
       # Termination Grace Period für sauberes Shutdown
@@ -2456,7 +2456,7 @@ spec:
           app: frontend
     ports:
     - protocol: TCP
-      port: 8529
+      port: 8080
   egress:
   - to:
     - podSelector:
@@ -2518,8 +2518,8 @@ spec:
     app: themis
     version: blue  # Initially point to blue
   ports:
-    - port: 8529
-      targetPort: 8529
+    - port: 8080
+      targetPort: 8080
   type: LoadBalancer
 ---
 # Blue: Current production
