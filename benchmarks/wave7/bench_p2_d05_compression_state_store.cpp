@@ -40,6 +40,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -91,7 +92,9 @@ public:
         float semantic_similarity = 0.92f;
     };
 
-    explicit CompressionSimulator(const Config& cfg = Config())
+    CompressionSimulator() : CompressionSimulator(Config{}) {}
+
+    explicit CompressionSimulator(const Config& cfg)
         : config_(cfg), compression_count_(0) {}
 
     struct Result {
@@ -149,7 +152,9 @@ public:
         int32_t recovery_latency_ms = 75;
     };
 
-    explicit StateStoreSimulator(const Config& cfg = Config())
+    StateStoreSimulator() : StateStoreSimulator(Config{}) {}
+
+    explicit StateStoreSimulator(const Config& cfg)
         : config_(cfg), checkpoint_count_(0), recovery_count_(0) {}
 
     std::chrono::milliseconds checkpoint(
