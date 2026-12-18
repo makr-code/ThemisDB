@@ -468,9 +468,9 @@ Shard A                              Shard B
 
 | Dokument | Inhalt |
 |----------|--------|
-| [MVCC Architektur-Übersicht (DE)](../../docs/de/architecture/architecture_mvcc.md) | Architektonische Einordnung beider MVCC-Schichten (MVCCStore/HLC + TransactionManager/RocksDB) |
-| [MVCC Tuning Guide (EN)](../../docs/en/features/MVCC_TUNING_GUIDE.md) | Konfiguration, Tuning und Benchmarks der TransactionManager-Schicht |
-| [Transaction Best Practices (EN)](../../docs/en/features/TRANSACTION_BEST_PRACTICES.md) | Anwendungsempfehlungen für Transaktionen |
+| [MVCC Architektur-Übersicht (DE)](../../de/architecture/architecture_mvcc.md) | Architektonische Einordnung beider MVCC-Schichten (MVCCStore/HLC + TransactionManager/RocksDB) |
+| [MVCC Tuning Guide (EN)](../../en/features/MVCC_TUNING_GUIDE.md) | Konfiguration, Tuning und Benchmarks der TransactionManager-Schicht |
+| [Transaction Best Practices (EN)](../../en/features/TRANSACTION_BEST_PRACTICES.md) | Anwendungsempfehlungen für Transaktionen |
 
 ---
 
