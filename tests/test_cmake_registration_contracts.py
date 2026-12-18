@@ -355,13 +355,17 @@ file(WRITE "${CMAKE_BINARY_DIR}/sources.txt" "${ALL_TEST_SOURCES};${reincluded}"
                         self.assertEqual(sources.count(module_copy), expected)
 
     def test_unified_shader_integrity_source_is_registered_once(self):
+        self.assertFalse(
+            (ROOT / "tests" / "test_shader_integrity.cpp").exists(),
+            "shader integrity tests must have one active source",
+        )
         test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
         selection = test_cmake[
             test_cmake.index("file(GLOB_RECURSE ALL_TEST_SOURCES"):
             test_cmake.index("# These implementation-bridge suites")
         ]
         shader = test_cmake[
-            test_cmake.index("# Re-include shader integrity test"):
+            test_cmake.index("# Re-include the canonical shader integrity test"):
             test_cmake.index("# Re-include the GPU memory pool test")
         ]
         with tempfile.TemporaryDirectory(prefix="themis-unified-shader-") as directory:
