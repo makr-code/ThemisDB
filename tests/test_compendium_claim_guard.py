@@ -56,6 +56,16 @@ class CompendiumClaimGuardTests(unittest.TestCase):
             [],
         )
 
+    def test_historical_section_does_not_suppress_later_current_heading(self) -> None:
+        findings = self.scan_text(
+            "# Test\n\n"
+            "## Historischer Inventarstand\n\n"
+            "| Wire | ✅ GA |\n\n"
+            "## Current Status\n\n"
+            "| PostgreSQL Wire | ✅ GA |\n"
+        )
+        self.assertEqual([finding.rule for finding in findings], ["maturity-table"])
+
     def test_fenced_example_passes(self) -> None:
         self.assertEqual(
             self.scan_text(

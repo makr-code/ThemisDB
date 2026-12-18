@@ -255,6 +255,14 @@ Die folgende Formulierung ist mit dem Repository belegt:
 7. Verbleibend: Recovery-/PITR-, Transaction-, Multi-Node- und Security-
    Evidenz vor Performance- oder GA-Aussagen nachliefern.
 
+Die Regression gegen bekannte Übertreibungen wird zusätzlich durch
+[`scripts/compendium_claim_guard.py`](../../../scripts/compendium_claim_guard.py)
+und `tests/test_compendium_claim_guard.py` geprüft. Der Guard ignoriert
+Codeblöcke, Front Matter, explizit historische/illustrative Abschnitte und
+negative/caveat-behaftete Aussagen; er blockiert insbesondere aktuelle
+Production-Ready-/GA-Tabellen, unqualifizierte Zertifizierungsclaims und
+bekannte Reifeclaims für produktiv noch nicht verdrahtete Pfade.
+
 ## Grenzen dieses Reports
 
 - Die Prüfung ist eine statische Quell- und Dokumentationsprüfung.

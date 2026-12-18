@@ -11,8 +11,8 @@ from pathlib import Path
 
 COMPENDIUM_PREFIX = "docs/compendium/docs/"
 HISTORICAL_HEADING = re.compile(
-    r"(?i)^#{2,6}\s+.*(?:histor|version history|beispiel|illustrativ|reference|"
-    r"target|planned|nicht autoritativ)"
+    r"(?i)^#{2,6}\s+.*(?:histor|version history|beispiel|illustrativ|"
+    r"planned|nicht autoritativ)"
 )
 APPENDIX_HISTORICAL_MARKERS = {
     "## Historischer Inventarstand — nicht autoritativ",
@@ -75,18 +75,20 @@ def is_in_scope(path: str) -> bool:
         return False
     name = Path(normalized).name
     return (
-        name.startswith("chapter_")
-        and name.endswith(".md")
-        or name.startswith("appendix_")
-        and name.endswith(".md")
+        (name.startswith("chapter_") and name.endswith(".md"))
+        or (name.startswith("appendix_") and name.endswith(".md"))
     )
 
 
-def normalize_scope_text(lines: list[str]) -> list[tuple[int, str, bool]]:
+def normalize_scope_text(
+    lines: list[str], permanent_historical_markers: set[str] | None = None
+) -> list[tuple[int, str, bool]]:
     result: list[tuple[int, str, bool]] = []
     in_fence = False
     in_front_matter = bool(lines and lines[0].strip() == "---")
-    historical = False
+    historical_level = 0
+    permanent_historical = False
+    permanent_historical_markers = permanent_historical_markers or set()
     for number, raw in enumerate(lines, start=1):
         stripped = raw.strip()
         if number == 1 and in_front_matter:
@@ -100,9 +102,18 @@ def normalize_scope_text(lines: list[str]) -> list[tuple[int, str, bool]]:
             continue
         if in_fence or stripped.startswith("<!--") or stripped.endswith("-->"):
             continue
-        if HISTORICAL_HEADING.match(stripped):
-            historical = True
-        result.append((number, raw, historical))
+        heading = re.match(r"^(#{1,6})\s+", stripped)
+        if stripped in permanent_historical_markers:
+            permanent_historical = True
+        if heading:
+            level = len(heading.group(1))
+            if historical_level and level <= historical_level:
+                historical_level = 0
+            if HISTORICAL_HEADING.match(stripped):
+                historical_level = level
+        result.append(
+            (number, raw, permanent_historical or bool(historical_level))
+        )
     return result
 
 
@@ -116,7 +127,14 @@ def build_context(
 
 def scan_file(path: Path, repo_root: Path) -> list[Finding]:
     rel_path = path.relative_to(repo_root).as_posix()
-    lines = normalize_scope_text(path.read_text(encoding="utf-8").splitlines())
+    permanent_markers = (
+        APPENDIX_HISTORICAL_MARKERS
+        if path.name == "appendix_d_feature_status.md"
+        else None
+    )
+    lines = normalize_scope_text(
+        path.read_text(encoding="utf-8").splitlines(), permanent_markers
+    )
     findings: list[Finding] = []
     for index, (number, text, historical) in enumerate(lines):
         if historical:
