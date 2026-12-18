@@ -79,7 +79,11 @@ Abb. 36.0: Security-Layers: Defense in Depth
 
 ## 36.1 TLS-Konfiguration: Sichere Transportverschlüsselung {#chapter_36_1_tls-konfiguration}
 
-Wir implementieren in diesem Abschnitt [Transport Layer Security (TLS)](appendix_h_glossary.md#tls-transport-layer-security) 1.3 als obligatorischen Standard für alle Netzwerkkommunikation in ThemisDB. TLS 1.3 eliminiert bekannte Schwachstellen früherer Versionen (POODLE, BEAST, CRIME) und reduziert die Handshake-Latenz durch optimierte Kryptographie-Aushandlung[^3]. Wir fokussieren auf ausschließliche Verwendung von Authenticated Encryption with Associated Data (AEAD)-Cipher-Suites, Perfect Forward Secrecy (PFS) und automatisierte Certificate-Lifecycle-Management-Prozesse.
+ThemisDB-Serverpfade können TLS 1.2 oder TLS 1.3 konfigurieren; TLS 1.3 ist
+nicht für jede Netzwerkkommunikation als obligatorisch hart codiert. TLS 1.3
+ist als Zielkonfiguration zu empfehlen, muss aber mit TLS-Minimum, Cipher-
+Suite, Zertifikatlifecycle, mTLS und Client-Kompatibilität im konkreten
+Deployment abgestimmt werden.
 
 ### 36.1.1 TLS 1.3 Rationale und Standards {#chapter_36_1_1_tls13-rationale}
 
@@ -2411,7 +2415,10 @@ Wir haben in diesem Kapitel ein umfassendes Security-Hardening-Framework für Th
 - ✅ **Audit-Everything:** Alle Security-Events geloggt mit Integrity-Garantien
 - ✅ **Assume-Breach-Mentality:** Encryption-at-Rest schützt bei Datenbank-Kompromittierung
 
-Mit diesen Patterns erreichen Sie Production-Grade Security für ThemisDB-Deployments, die Compliance-Anforderungen (GDPR, SOC 2, HIPAA) erfüllen und modernen Threat-Models standhalten.
+Diese Patterns beschreiben Kontrollziele und Härtungsmöglichkeiten. Sie
+erbringen für sich genommen weder Production-Grade-Freigabe noch DSGVO-,
+SOC-2- oder HIPAA-Konformität; dazu sind scopegebundene Tests, Betriebskontrollen,
+Auditierung und menschliche Sign-off-Evidenz erforderlich.
 
 ---
 

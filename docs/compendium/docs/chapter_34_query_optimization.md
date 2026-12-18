@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 34: Query Optimierung & Performance Tuning
 
 [docs](../../README.md) > [compendium](../README.md) > [chapters](./README.md)
@@ -249,7 +263,7 @@ def optimize_join_order(tables: List[Table], predicates: List[Predicate]) -> Pla
     return dp[final_subset][0]
 ```
 
-**Performance-Charakteristik:**
+**Illustrative Planungscharakteristik — kein aktueller TPC-H/ThemisDB-Nachweis:**
 
 | Planning Strategy | Plan Time | Execution Time | Plan Quality |
 |-------------------|-----------|----------------|--------------|
@@ -258,7 +272,10 @@ def optimize_join_order(tables: List[Table], predicates: List[Predicate]) -> Pla
 | Full DP (n≤12) | 100ms | 150ms | 95% optimal |
 | Exhaustive (n>12) | >1s | 145ms | 99% optimal |
 
-*Benchmark-Methodologie: TPC-H Query 5 (5-8 Tabellen), PostgreSQL 15 vs. ThemisDB, Intel Xeon 8-Core, 32GB RAM, NVMe SSD. Optimality gemessen relativ zu Exhaustive Search[^5].*
+*Historisches Gedankenmodell:* Ein solcher Vergleich müsste TPC-H-Artefakte,
+Query-SQL/AQL, Schema, Datenmenge, Optimizer-Version, Hardware, Wiederholungen
+und Rohresultate dokumentieren. Im aktiven Bestand ist kein entsprechender
+representativer TPC-H-ThemisDB-Lauf als Releaseevidenz bestätigt.
 
 ### 34.1.2 Query Rewriting {#chapter_34_1_2_query-rewriting}
 

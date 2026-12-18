@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 24: KI-Ethik und Governance
 
 ## v2.4.0-alpha roadmap alignment
@@ -102,7 +116,11 @@ Die Entscheidung für einen On-Premise-Betrieb (wie bei ThemisDB) sichert zwar d
 
 ### 24.1.3 GDPR und CCPA Compliance in ThemisDB {#gdpr-ccpa-compliance}
 
-Die Datenschutz-Grundverordnung (GDPR) [16] und der California Consumer Privacy Act (CCPA) [17] definieren strenge Anforderungen an die Verarbeitung personenbezogener Daten in KI-Systemen. ThemisDB implementiert mehrere Mechanismen zur Sicherstellung der Compliance:
+Die Datenschutz-Grundverordnung (GDPR) [16] und der California Consumer
+Privacy Act (CCPA) [17] definieren Anforderungen an die Verarbeitung
+personenbezogener Daten in KI-Systemen. Die folgenden ThemisDB-Komponenten und
+Beispiel-Checker können bei der Umsetzung bestimmter Kontrollen unterstützen,
+stellen aber keine rechtliche Compliance-Feststellung oder Zertifizierung dar.
 
 **Kernprinzipien:**
 - **Right to Explanation:** Bürger haben das Recht, automatisierte Entscheidungen zu verstehen (GDPR Art. 22) [16]
@@ -2426,7 +2444,12 @@ Abb. 24.8: Transparency-Reporting-Flow
 
 ## 24.9 Ethics AI Plugin — Technische Implementierung
 
-Das Ethics AI Plugin (`src/ethics_ai/`) ist das zentrale C++-Modul, das die in diesem Kapitel beschriebenen ethischen Prüfmechanismen implementiert.  Es besteht aus fünf produktionsreifen Komponenten und ist über die `IThemisPlugin`-Schnittstelle in den Server-Lifecycle integriert.
+`src/ethics_ai/` enthält in-tree Referenz-, Helper- und Evaluationskomponenten
+für Ethikdiskurse. Die kanonische Modul-Roadmap stellt ausdrücklich fest, dass
+der maßgebliche private Plugin-Quellstand nicht Teil dieses Repositorys ist und
+dass reale LLM-/Retrieval-Injektion, Produktions-Hostintegration und
+Rechtssicherheit nicht pauschal als freigegeben gelten. Die folgenden
+Komponenten sind daher als implementierte Quellfläche zu lesen.
 
 ### Komponentenarchitektur
 

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 26: Migration & Legacy System Integration
 
 [docs](../../README.md) > [compendium](../README.md) > [chapters](./README.md)
@@ -2525,7 +2539,11 @@ FOR slow IN slow_queries
 
 ## 26.8 Importers-Modul — C++ Produktions-API (v2.1)
 
-Das Importers-Modul (`include/importers/`, `src/importers/`) implementiert eine produktionsreife Multi-Source-Import-Pipeline mit Foreign-Key-Preservation, Schema-Inference, Audit-Trail und Plugin-API.
+Das Importers-Modul (`include/importers/`, `src/importers/`) enthält
+Multi-Source-Importer-Quellen, Schema-Inferenz-, Audit- und Plugin-Schnittstellen.
+Quelladapter, Host-/Connector-Aktivierung, Exit-Codes, partielle Fehler,
+Wiederaufnahme und reale End-to-End-Datenintegrität müssen je Quelle separat
+validiert werden; eine pauschale Produktionsfreigabe ist damit nicht belegt.
 
 ### 26.8.1 IImporter Interface und unterstützte Quellen
 

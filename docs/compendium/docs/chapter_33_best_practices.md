@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 33: Best Practices & Design Patterns
 
 [docs](../../README.md) > [compendium](../README.md) > [chapters](./README.md)
@@ -30,7 +44,11 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick
 
-Production-ready ThemisDB-Anwendungen folgen bewährten Patterns für Performance, Sicherheit, und Wartbarkeit. Dieses Kapitel sammelt Battle-tested Best Practices aus realen Deployments.
+Dieses Kapitel sammelt Design- und Betriebs-Patterns für ThemisDB-Anwendungen.
+Sie unterstützen produktionsorientierte Entscheidungen, ersetzen aber weder
+Release-Gates, aktuelle Benchmarks noch Deployment-spezifische Tests. Tabellen
+mit Latenz- und Durchsatzwerten sind mangels angehängter Run-Manifeste als
+illustrative Vergleiche zu lesen.
 
 **Was Sie in diesem Kapitel lernen:**
 - Normalisierung und Normalformen

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 29: Analytics & Process Mining
 
 ## v2.4.0-alpha roadmap alignment
@@ -1698,9 +1712,12 @@ flowchart TB
 
 Abb. 29.4: Conformance-Checking-Flow
 
-### 29.5.4 Production-Ready Process Mining AQL Examples {#chapter_29_5_4_production_aql_examples}
+### 29.5.4 Process-Mining-AQL-Beispiele — Integrationsstatus prüfen {#chapter_29_5_4_production_aql_examples}
 
-**Praktische AQL-Queries für Enterprise Process Mining** basierend auf realen Anwendungsfällen.
+Die folgenden Queries illustrieren Prozess-Mining-Anwendungsfälle. Kernalgorithmen
+und Funktionsregistrierungen existieren, aber produktive AQL-/Provider-Integration,
+reale LLM-Antworten, Autorisierung und representative Benchmarks bleiben je
+Szenario zu verifizieren.
 
 **Use Case 1: Hybrid Similarity Search für Verwaltungsprozesse**
 
@@ -3287,7 +3304,11 @@ Wir empfehlen die Kombination mehrerer Quellen für ein tiefes Verständnis:
 
 ## 29.14 Process Module — C++ API (v1.0)
 
-Das **Process Module** (`include/process/`, `src/process/`) ist das native C++-Backend für Prozessmodellierung, Prozessausführung und KI-gestützte Prozessanalyse in ThemisDB. Es stellt produktionsreife Implementierungen für BPMN 2.0, EPK, VCC-VPB und einen Graph-RAG-Layer für Verwaltungsvorgänge bereit.
+Das **Process Module** (`include/process/`, `src/process/`) enthält C++-Bausteine
+für Prozessmodelle, Ausführung und KI-gestützte Analyse. BPMN-/EPK-/VCC-VPB-,
+Persistenz-, Autorisierungs-, Graph-RAG- und Prozess-LLM-Pfade besitzen
+unterschiedliche Host- und Evidenzgrenzen; die Bezeichnung als vollständig
+produktionsreif ist nicht belegt.
 
 ### Architektur
 

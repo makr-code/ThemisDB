@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 32: API-Design & REST-Prinzipien {#chapter_32_api-design-rest-prinzipien}
 
 ## v2.4.0-alpha roadmap alignment
@@ -24,7 +38,11 @@ Wir präsentieren wissenschaftlich fundierte Prinzipien für den Entwurf skalier
 
 ## 32.1 REST-Grundlagen {#chapter_32_1_rest-grundlagen}
 
-Diese Sektion etabliert die theoretischen Fundamente von REST-Architekturen und untersucht, wie ThemisDB diese Prinzipien in produktionsreife API-Implementierungen übersetzt. Wir analysieren Fieldings sechs Constraints, bewerten Reifegradstufen mittels Richardson Maturity Model und demonstrieren HATEOAS-Implementierungen. Das Verständnis dieser Grundlagen ermöglicht uns, informierte Entscheidungen zwischen REST, GraphQL und gRPC zu treffen, basierend auf messbaren Kriterien wie Latenz, Bandbreiteneffizienz und Entwicklerergonomie.
+Diese Sektion etabliert REST-Grundlagen und zeigt, welche Prinzipien auf die
+unterschiedlich weit verdrahteten ThemisDB-HTTP-, GraphQL- und gRPC-Pfade
+angewandt werden können. Sie stellt kein gemeinsames Produktionsreife- oder
+Performanceattest dar; Transport, Host, Autorisierung und Latenz sind je Pfad
+separat nachzuweisen.
 
 ### 32.1.1 REST Architectural Constraints {#chapter_32_1_1_rest-architectural-constraints}
 
@@ -241,7 +259,10 @@ Standardisierte Relation-Types für Hypermedia-Links (RFC 8288).
 
 ### 32.1.4 REST vs Alternatives {#chapter_32_1_4_rest-vs-alternatives}
 
-Wir vergleichen REST mit modernen Alternativen (GraphQL, gRPC, SOAP) anhand quantifizierbarer Metriken wie Request-Overhead, Latenz, Bandbreiteneffizienz und Tooling-Ökosystem. REST bleibt Standard für öffentliche, cacheable, HTTP-basierte APIs. GraphQL eignet sich für flexible Client-Requirements mit Over-/Under-Fetching-Problemen. gRPC dominiert interne Microservice-Kommunikation mit hohem Durchsatz. ThemisDB bietet alle drei Protokolle – die Wahl hängt von Use Case, Performance-Requirements und Client-Technologie ab (siehe auch → Kapitel 38: API Observability).
+Wir vergleichen REST mit GraphQL, gRPC und SOAP anhand allgemeiner Eigenschaften.
+ThemisDB enthält Adapter oder Quellpfade für mehrere Protokolle, aber nicht jeder
+Pfad ist aktiv, vollständig autorisiert oder produktiv listener-verdrahtet. Die
+Auswahl muss deshalb gegen den konkreten Server-Build und Host-Vertrag erfolgen.
 
 **Benchmark-Tabelle 32.2:** API-Style-Vergleich
 
@@ -255,7 +276,9 @@ Wir vergleichen REST mit modernen Alternativen (GraphQL, gRPC, SOAP) anhand quan
 | Tooling | ✅ OpenAPI, Postman | ✅ OpenAPI, HAL-Browser | ✅ GraphiQL, Apollo | ✅ grpcurl, Buf | ⚠️ SoapUI |
 | ThemisDB Use Case | Standard Public API | Admin/Workflow API | Flexible Client-Queries | Cluster-internes RPC | ❌ Legacy-Support only |
 
-*Methodik: Benchmarks auf ThemisDB v1.5.0, 1000 Requests à 10KB Payload, AWS EC2 c5.2xlarge, us-east-1 → us-west-2, gemessen mit Apache Bench und grpcurl.*
+*Status: Historische/illustrative Vergleichswerte. Bis zur Verlinkung eines
+reproduzierbaren, revisions- und transportgebundenen Rohartefakts sind sie weder
+ein aktueller `v2.4.0-alpha`-Benchmark noch ein Release-SLO.*
 
 ---
 
