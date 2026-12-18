@@ -2578,7 +2578,7 @@ auto schema = pg_importer.getSourceSchema("/path/to/pg_dump.sql");
 
 // ── Streaming-Import (low memory) ────────────────────────────────────
 pg_importer.importDataStreaming("/path/to/pg_dump.sql", opts,
-    [&](const std::string& table, const nlohmann::json& entity) -> bool {
+    [&] (const std::string& table, const nlohmann::json& entity) -> bool {
         db.put(entity);  // direkt schreiben — kein vollständiges Einlesen
         return true;     // false = vorzeitiger Abbruch
     });
