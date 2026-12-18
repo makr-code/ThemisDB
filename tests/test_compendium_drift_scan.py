@@ -136,6 +136,30 @@ class CompendiumDriftScanTests(unittest.TestCase):
         self.assertEqual(result["verdict"], "stale")
         self.assertEqual(result["active_sot_topics"], ["anti-spoof"])
 
+    def test_markdown_summary_includes_claim_findings(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "summary.md"
+            compendium_drift_scan._write_markdown_summary(
+                [],
+                [],
+                [
+                    {
+                        "file": "docs/compendium/docs/chapter_bad.md",
+                        "line": 7,
+                        "rule": "maturity-table",
+                        "text": "| Wire | ✅ GA |",
+                    }
+                ],
+                output,
+                "2.4.0-alpha",
+                "2026-12-18 00:00 UTC",
+            )
+            summary = output.read_text(encoding="utf-8")
+
+        self.assertIn("Reality-Claim Findings", summary)
+        self.assertIn("maturity-table", summary)
+        self.assertIn("chapter_bad.md", summary)
+
 
 if __name__ == "__main__":
     unittest.main()

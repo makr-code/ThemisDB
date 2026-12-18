@@ -53,6 +53,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from compendium_claim_guard import scan as scan_compendium_claims
+
 try:
     import yaml
 except ImportError:
@@ -368,6 +374,7 @@ def evaluate_gap_topic(
 def _write_markdown_summary(
     results: list[dict],
     proposals: list[dict],
+    claim_findings: list[dict],
     out_path: Path,
     target_version: str,
     run_ts: str,
@@ -383,13 +390,14 @@ def _write_markdown_summary(
         f"**Target version:** `{target_version}`  ",
         f"**Total chapters scanned:** {len(results)}  ",
         f"**Stale:** {len(stale)}  **Missing:** {len(missing)}  **OK:** {len(ok)}  "
-        f"**New chapter proposals:** {len(proposals)}",
+        f"**New chapter proposals:** {len(proposals)}  "
+        f"**Reality-claim findings:** {len(claim_findings)}",
         "",
         "---",
         "",
     ]
 
-    if not stale and not missing and not proposals:
+    if not stale and not missing and not proposals and not claim_findings:
         lines += [
             "✅ **No drift detected and no new chapters needed.** "
             "All scanned chapters appear current.",
@@ -430,6 +438,24 @@ def _write_markdown_summary(
                 "| Priority | Suggested File | Topic | Active Keywords |",
                 "|----------|----------------|-------|-----------------|",
             ]
+
+        if claim_findings:
+            lines += [
+                "## 🔴 Reality-Claim Findings",
+                "",
+                "These are unsupported current production, compliance, wiring, "
+                "or benchmark claims detected by the compendium claim guard.",
+                "",
+                "| File | Line | Rule | Claim |",
+                "|------|------|------|-------|",
+            ]
+            for finding in claim_findings:
+                claim = finding["text"].replace("|", "\\|")[:180]
+                lines.append(
+                    f"| `{finding['file']}` | {finding['line']} "
+                    f"| {finding['rule']} | {claim} |"
+                )
+            lines.append("")
             for p in sorted(proposals, key=lambda x: PRIORITY_ORDER.get(x["priority"], 9)):
                 kw_short = ", ".join(p["active_keywords"][:4])
                 lines.append(
@@ -566,6 +592,15 @@ def main() -> int:
     run_ts = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     results: list[dict] = []
     proposals: list[dict] = []
+    claim_findings: list[dict] = [
+        {
+            "file": finding.file,
+            "line": finding.line,
+            "rule": finding.rule,
+            "text": finding.text,
+        }
+        for finding in scan_compendium_claims(repo_root)
+    ]
 
     if args.verbose:
         print(
@@ -604,7 +639,8 @@ def main() -> int:
     stale_count = sum(1 for r in results if r["verdict"] == "stale")
     missing_count = sum(1 for r in results if r["verdict"] == "missing")
     proposals_count = len(proposals)
-    total_issues = stale_count + missing_count + proposals_count
+    claim_count = len(claim_findings)
+    total_issues = stale_count + missing_count + proposals_count + claim_count
 
     # Write JSON report
     report = {
@@ -615,6 +651,8 @@ def main() -> int:
         "missing_count": missing_count,
         "ok_count": len(results) - stale_count - missing_count,
         "proposals_count": proposals_count,
+        "claim_findings_count": claim_count,
+        "claim_findings": claim_findings,
         "results": results,
         "proposals": proposals,
     }
@@ -625,7 +663,9 @@ def main() -> int:
 
     # Write Markdown summary
     out_md = Path(args.out_md)
-    _write_markdown_summary(results, proposals, out_md, target_version, run_ts)
+    _write_markdown_summary(
+        results, proposals, claim_findings, out_md, target_version, run_ts
+    )
     print(f"Markdown summary written to: {out_md}", file=sys.stderr)
 
     # GitHub Actions outputs
@@ -635,6 +675,7 @@ def main() -> int:
             f"stale_count={stale_count}",
             f"missing_count={missing_count}",
             f"proposals_count={proposals_count}",
+            f"claim_findings_count={claim_count}",
             f"total_issues={total_issues}",
             f"target_version={target_version}",
             f"report_json={out_json}",
@@ -653,6 +694,7 @@ def main() -> int:
         f"\nDrift scan complete: {stale_count} stale, "
         f"{missing_count} missing, "
         f"{proposals_count} new-chapter proposals, "
+        f"{claim_count} reality-claim findings, "
         f"{len(results) - stale_count - missing_count} ok "
         f"(out of {len(results)} chapters scanned, "
         f"priority >= {args.priority})",
