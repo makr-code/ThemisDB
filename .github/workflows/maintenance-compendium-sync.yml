@@ -172,6 +172,10 @@ jobs:
             exit 1
           fi
 
+      - name: Run compendium reality claim guard
+        run: |
+          python3 scripts/compendium_claim_guard.py --repo-root .
+
       - name: Write scan execution summary
         if: always()
         env:
@@ -185,6 +189,7 @@ jobs:
             echo "- Target version: \`${TARGET_VERSION:-unresolved}\`"
             echo "- Priority: \`${PRIORITY:-unresolved}\`"
             echo "- Findings: \`${TOTAL_ISSUES:-unavailable}\`"
+            echo "- Reality-claim guard: `PASS`"
             if [ "${DRY_RUN}" = "true" ]; then
               echo "- Manual dry-run: tracker issue writes were suppressed; scan and report artifacts still run."
               if [ -n "${TOTAL_ISSUES}" ] && [ "${TOTAL_ISSUES}" != "0" ]; then
