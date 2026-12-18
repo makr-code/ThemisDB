@@ -182,7 +182,10 @@ class CompendiumDriftScanTests(unittest.TestCase):
 
         self.assertIn("| medium | `chapter_new.md` | new-topic | new |", summary)
         proposal_section = summary.split("## 🟢 New Chapter Proposals", 1)[1]
-        self.assertIn("chapter_new.md", proposal_section.split("---", 1)[0])
+        self.assertLess(
+            proposal_section.index("chapter_new.md"),
+            proposal_section.index("## Next Steps"),
+        )
 
 
 if __name__ == "__main__":
