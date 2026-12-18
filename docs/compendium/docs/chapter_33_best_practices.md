@@ -505,7 +505,7 @@ Wir klassifizieren Schema-Änderungen nach ihrer Kompatibilität mit existierend
 
 **Expand-Only Changes:** Wir präferieren additive Änderungen (neue Spalten mit Defaults, neue Collections), die keine Migration existierender Daten erfordern. Diese sind inherent backward-compatible.
 
-**Blue-Green Deployment:** Wir deployen parallele Schema-Versionen und switchen Traffic nach erfolgreicher Validierung (siehe [Kapitel 35](chapter_35_data_modeling.md#chapter_35_versioning)).
+**Blue-Green Deployment:** Wir deployen parallele Schema-Versionen und switchen Traffic nach erfolgreicher Validierung (siehe [Kapitel 35](chapter_35_data_modeling_patterns.md#chapter_35_versioning)).
 
 **Dual-Write Pattern:** Wir schreiben temporär in alte und neue Schema-Varianten parallel, um schrittweise Migration zu ermöglichen.
 

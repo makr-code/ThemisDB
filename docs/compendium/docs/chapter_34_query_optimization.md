@@ -44,18 +44,18 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick {#chapter_34_0_ueberblick}
 
-Wir untersuchen wissenschaftlich fundierte [Query-Optimierungstechniken](../appendix_h_glossary.md#query-optimization) für ThemisDB, von der [Abfrageplanung](../appendix_h_glossary.md#query-planning) über physische [Ausführungsstrategien](../appendix_h_glossary.md#execution-strategy) bis zur adaptiven [Index-Auswahl](../appendix_h_glossary.md#index-selection). Query-Performance ist der kritischste Faktor für Datenbankenerfolg[^1]. Ein optimaler [Execution Plan](../appendix_h_glossary.md#execution-plan) kann die Ausführungszeit um 10-1000× reduzieren. Wir kombinieren klassische Optimierungstheorie[^2][^3] mit modernen Techniken wie [Vectorized Execution](../appendix_h_glossary.md#vectorized-execution)[^9] und [Morsel-Driven Parallelism](../appendix_h_glossary.md#morsel-driven-parallelism)[^7], adaptiert für ThemisDBs [RocksDB](../appendix_h_glossary.md#rocksdb)-basierte [LSM-Tree](../appendix_h_glossary.md#lsm-tree)-Architektur (siehe auch → Kapitel 3: AQL Query Language, → Kapitel 11: Indexing Strategies).
+Wir untersuchen wissenschaftlich fundierte [Query-Optimierungstechniken](appendix_h_glossary.md#query-optimization) für ThemisDB, von der [Abfrageplanung](appendix_h_glossary.md#query-planning) über physische [Ausführungsstrategien](appendix_h_glossary.md#execution-strategy) bis zur adaptiven [Index-Auswahl](appendix_h_glossary.md#index-selection). Query-Performance ist der kritischste Faktor für Datenbankenerfolg[^1]. Ein optimaler [Execution Plan](appendix_h_glossary.md#execution-plan) kann die Ausführungszeit um 10-1000× reduzieren. Wir kombinieren klassische Optimierungstheorie[^2][^3] mit modernen Techniken wie [Vectorized Execution](appendix_h_glossary.md#vectorized-execution)[^9] und [Morsel-Driven Parallelism](appendix_h_glossary.md#morsel-driven-parallelism)[^7], adaptiert für ThemisDBs [RocksDB](appendix_h_glossary.md#rocksdb)-basierte [LSM-Tree](appendix_h_glossary.md#lsm-tree)-Architektur (siehe auch → Kapitel 3: AQL Query Language, → Kapitel 11: Indexing Strategies).
 
 **Was wir in diesem Kapitel behandeln:**
-- **Abfrageplanung:** [Cost-Based Optimization](../appendix_h_glossary.md#cost-based-optimization), [Kardinalitätsschätzung](../appendix_h_glossary.md#cardinality-estimation), [Join-Order](../appendix_h_glossary.md#join-order)-Optimierung
-- **Ausführungsstrategien:** [Join-Algorithmen](../appendix_h_glossary.md#join-algorithm), [Hash Aggregation](../appendix_h_glossary.md#hash-aggregation), [Parallel Execution](../appendix_h_glossary.md#parallel-execution)
-- **Index-Auswahl:** [Selektivitäts](../appendix_h_glossary.md#selectivity)-Analyse, [Covering Indexes](../appendix_h_glossary.md#covering-index), [Adaptive Indexing](../appendix_h_glossary.md#adaptive-indexing)
-- **Early Filtering:** [Predicate Pushdown](../appendix_h_glossary.md#predicate-pushdown), [Projection Pushdown](../appendix_h_glossary.md#projection-pushdown)
-- **Query-Refactoring:** [Subquery Flattening](../appendix_h_glossary.md#subquery-flattening), [Common Subexpression Elimination](../appendix_h_glossary.md#cse)
-- **Aggregation Optimization:** [Sort-Based Aggregation](../appendix_h_glossary.md#sort-based-aggregation), [Streaming Aggregation](../appendix_h_glossary.md#streaming-aggregation)
+- **Abfrageplanung:** [Cost-Based Optimization](appendix_h_glossary.md#cost-based-optimization), [Kardinalitätsschätzung](appendix_h_glossary.md#cardinality-estimation), [Join-Order](appendix_h_glossary.md#join-order)-Optimierung
+- **Ausführungsstrategien:** [Join-Algorithmen](appendix_h_glossary.md#join-algorithm), [Hash Aggregation](appendix_h_glossary.md#hash-aggregation), [Parallel Execution](appendix_h_glossary.md#parallel-execution)
+- **Index-Auswahl:** [Selektivitäts](appendix_h_glossary.md#selectivity)-Analyse, [Covering Indexes](appendix_h_glossary.md#covering-index), [Adaptive Indexing](appendix_h_glossary.md#adaptive-indexing)
+- **Early Filtering:** [Predicate Pushdown](appendix_h_glossary.md#predicate-pushdown), [Projection Pushdown](appendix_h_glossary.md#projection-pushdown)
+- **Query-Refactoring:** [Subquery Flattening](appendix_h_glossary.md#subquery-flattening), [Common Subexpression Elimination](appendix_h_glossary.md#cse)
+- **Aggregation Optimization:** [Sort-Based Aggregation](appendix_h_glossary.md#sort-based-aggregation), [Streaming Aggregation](appendix_h_glossary.md#streaming-aggregation)
 - **Window Function Performance:** Partition-Strategien, Frame-Optimierung
 - **Batch-Operation Tuning:** Bulk-Inserts, Batched Updates
-- **Query Caching:** Result-Caching, [Memoization](../appendix_h_glossary.md#memoization)
+- **Query Caching:** Result-Caching, [Memoization](appendix_h_glossary.md#memoization)
 
 ---
 
@@ -87,11 +87,11 @@ Abb. 34.0: Query-Plan-Optimierung
 
 ## 34.1 Abfrageplanung (Query Planning) {#chapter_34_1_abfrageplanung}
 
-Wir untersuchen die Optimierungsphase zwischen Query-Parsing und Ausführung, in der ThemisDB einen kostenoptimierten [Ausführungsplan](../appendix_h_glossary.md#query-plan) generiert. Die [Abfrageplanung](../appendix_h_glossary.md#query-planning) entscheidet über Indexnutzung, [Join-Reihenfolge](../appendix_h_glossary.md#join-order), Aggregationsstrategien und Parallelisierungsgrad. Ein optimaler Plan kann die Ausführungszeit um 10-1000× reduzieren[^1]. Wir orientieren uns an Selingers klassischer Arbeit zur kostenbasierten Optimierung[^2] sowie modernen Ansätzen wie dem Cascades Framework[^3] und analysieren deren Adaption für ThemisDBs [RocksDB](../appendix_h_glossary.md#rocksdb)-basierte Architektur (siehe auch → Kapitel 3: AQL Query Language).
+Wir untersuchen die Optimierungsphase zwischen Query-Parsing und Ausführung, in der ThemisDB einen kostenoptimierten [Ausführungsplan](appendix_h_glossary.md#query-plan) generiert. Die [Abfrageplanung](appendix_h_glossary.md#query-planning) entscheidet über Indexnutzung, [Join-Reihenfolge](appendix_h_glossary.md#join-order), Aggregationsstrategien und Parallelisierungsgrad. Ein optimaler Plan kann die Ausführungszeit um 10-1000× reduzieren[^1]. Wir orientieren uns an Selingers klassischer Arbeit zur kostenbasierten Optimierung[^2] sowie modernen Ansätzen wie dem Cascades Framework[^3] und analysieren deren Adaption für ThemisDBs [RocksDB](appendix_h_glossary.md#rocksdb)-basierte Architektur (siehe auch → Kapitel 3: AQL Query Language).
 
 ### 34.1.1 Cost-Based Optimization {#chapter_34_1_1_cost-based-optimization}
 
-Wir nutzen ein [Kostenmodell](../appendix_h_glossary.md#cost-model), das CPU-, I/O- und Netzwerkkosten quantifiziert, um konkurrierende Pläne zu bewerten. Das Modell berechnet für jeden Operator (Scan, Join, Sort) Kosten basierend auf [Kardinalitätsschätzungen](../appendix_h_glossary.md#cardinality-estimation) und [Selektivität](../appendix_h_glossary.md#selectivity)[^2]. ThemisDB kalibriert diese Kostenfunktionen anhand von RocksDB-Charakteristiken: [LSM-Tree](../appendix_h_glossary.md#lsm-tree)-Reads sind teurer als Writes, [Bloom Filter](../appendix_h_glossary.md#bloom-filter) reduzieren Point-Lookup-Kosten auf O(1), Range-Scans profitieren von sequentieller I/O[^4].
+Wir nutzen ein [Kostenmodell](appendix_h_glossary.md#cost-model), das CPU-, I/O- und Netzwerkkosten quantifiziert, um konkurrierende Pläne zu bewerten. Das Modell berechnet für jeden Operator (Scan, Join, Sort) Kosten basierend auf [Kardinalitätsschätzungen](appendix_h_glossary.md#cardinality-estimation) und [Selektivität](appendix_h_glossary.md#selectivity)[^2]. ThemisDB kalibriert diese Kostenfunktionen anhand von RocksDB-Charakteristiken: [LSM-Tree](appendix_h_glossary.md#lsm-tree)-Reads sind teurer als Writes, [Bloom Filter](appendix_h_glossary.md#bloom-filter) reduzieren Point-Lookup-Kosten auf O(1), Range-Scans profitieren von sequentieller I/O[^4].
 
 **Kostenfunktionen:**
 
@@ -160,7 +160,7 @@ def cost_hash_join(left_card: int, right_card: int) -> float:
 
 **Kardinalitätsschätzung:**
 
-Wir sammeln Statistiken über [Histogramme](../appendix_h_glossary.md#histogram), [Distinct Counts](../appendix_h_glossary.md#distinct-count) und Werteverteilungen:
+Wir sammeln Statistiken über [Histogramme](appendix_h_glossary.md#histogram), [Distinct Counts](appendix_h_glossary.md#distinct-count) und Werteverteilungen:
 
 ```python
 # Kardinalitätsschätzung mit Histogrammen
@@ -191,7 +191,7 @@ def estimate_selectivity(predicate: FilterPredicate) -> float:
 
 **Join-Order-Optimierung:**
 
-Für Queries mit n Joins gibt es n! mögliche Join-Reihenfolgen. Wir nutzen [Dynamic Programming](../appendix_h_glossary.md#dynamic-programming) (System R Approach) für n ≤ 12, darüber hinaus [Greedy Heuristics](../appendix_h_glossary.md#greedy-heuristic)[^2]:
+Für Queries mit n Joins gibt es n! mögliche Join-Reihenfolgen. Wir nutzen [Dynamic Programming](appendix_h_glossary.md#dynamic-programming) (System R Approach) für n ≤ 12, darüber hinaus [Greedy Heuristics](appendix_h_glossary.md#greedy-heuristic)[^2]:
 
 ```python
 # Join-Order-Optimierung mit Dynamic Programming
@@ -279,7 +279,7 @@ representativer TPC-H-ThemisDB-Lauf als Releaseevidenz bestätigt.
 
 ### 34.1.2 Query Rewriting {#chapter_34_1_2_query-rewriting}
 
-Wir transformieren Queries algebraisch in äquivalente, aber effizientere Formen. Diese Optimierungen sind unabhängig vom Kostenmodell und werden stets angewendet[^3]. [Predicate Pushdown](../appendix_h_glossary.md#predicate-pushdown), [Constant Folding](../appendix_h_glossary.md#constant-folding) und [Subquery Flattening](../appendix_h_glossary.md#subquery-flattening) reduzieren die Datenmenge frühzeitig und eliminieren redundante Operationen.
+Wir transformieren Queries algebraisch in äquivalente, aber effizientere Formen. Diese Optimierungen sind unabhängig vom Kostenmodell und werden stets angewendet[^3]. [Predicate Pushdown](appendix_h_glossary.md#predicate-pushdown), [Constant Folding](appendix_h_glossary.md#constant-folding) und [Subquery Flattening](appendix_h_glossary.md#subquery-flattening) reduzieren die Datenmenge frühzeitig und eliminieren redundante Operationen.
 
 **Predicate Pushdown:**
 
@@ -351,7 +351,7 @@ FOR doc IN documents
 
 ### 34.1.3 Plan Enumeration und Pruning {#chapter_34_1_3_plan-enumeration}
 
-Wir generieren alternative Pläne durch Regelanwendung und prunen unwahrscheinliche Kandidaten frühzeitig. Das [Cascades Framework](../appendix_h_glossary.md#cascades-framework) nutzt [Memorization](../appendix_h_glossary.md#memoization) und [Top-Down Enumeration](../appendix_h_glossary.md#top-down-enumeration)[^3], um Suchraum-Explosion bei komplexen Queries zu vermeiden (siehe auch → Kapitel 11: Indexing Strategies).
+Wir generieren alternative Pläne durch Regelanwendung und prunen unwahrscheinliche Kandidaten frühzeitig. Das [Cascades Framework](appendix_h_glossary.md#cascades-framework) nutzt [Memorization](appendix_h_glossary.md#memoization) und [Top-Down Enumeration](appendix_h_glossary.md#top-down-enumeration)[^3], um Suchraum-Explosion bei komplexen Queries zu vermeiden (siehe auch → Kapitel 11: Indexing Strategies).
 
 **Plan-Repräsentation:**
 
@@ -449,7 +449,7 @@ FOR user IN users
 
 ### 34.1.4 AQL-Specific Optimizations {#chapter_34_1_4_aql-optimizations}
 
-ThemisDB nutzt RocksDB-spezifische Optimierungen für [Key-Value Access Paths](../appendix_h_glossary.md#access-path), [Range Queries](../appendix_h_glossary.md#range-query) und [Prefix Matching](../appendix_h_glossary.md#prefix-matching). [Bloom Filters](../appendix_h_glossary.md#bloom-filter) reduzieren Disk-Reads, [Block Cache](../appendix_h_glossary.md#block-cache) verbessert Lokalität, [Vectorization](../appendix_h_glossary.md#vectorization) nutzt SIMD für Bulk-Operationen[^4].
+ThemisDB nutzt RocksDB-spezifische Optimierungen für [Key-Value Access Paths](appendix_h_glossary.md#access-path), [Range Queries](appendix_h_glossary.md#range-query) und [Prefix Matching](appendix_h_glossary.md#prefix-matching). [Bloom Filters](appendix_h_glossary.md#bloom-filter) reduzieren Disk-Reads, [Block Cache](appendix_h_glossary.md#block-cache) verbessert Lokalität, [Vectorization](appendix_h_glossary.md#vectorization) nutzt SIMD für Bulk-Operationen[^4].
 
 **Range Query Optimization:**
 
@@ -509,11 +509,11 @@ flowchart LR
 
 ## 34.2 Ausführungsstrategien (Execution Strategies) {#chapter_34_2_ausfuehrungsstrategien}
 
-Wir untersuchen die physischen Operatoren, die den logischen Query-Plan in ausführbare Algorithmen übersetzen. Die Wahl der [Ausführungsstrategie](../appendix_h_glossary.md#execution-strategy) bestimmt Memory-Verbrauch, CPU-Effizienz und I/O-Charakteristik[^6]. ThemisDB implementiert moderne Techniken wie [Hash Joins](../appendix_h_glossary.md#hash-join), [Vectorized Execution](../appendix_h_glossary.md#vectorized-execution) und [Morsel-Driven Parallelism](../appendix_h_glossary.md#morsel-driven-parallelism)[^7] für Multi-Core-Systeme (siehe auch → Kapitel 35: Data Modeling Patterns für modell-spezifische Optimierungen).
+Wir untersuchen die physischen Operatoren, die den logischen Query-Plan in ausführbare Algorithmen übersetzen. Die Wahl der [Ausführungsstrategie](appendix_h_glossary.md#execution-strategy) bestimmt Memory-Verbrauch, CPU-Effizienz und I/O-Charakteristik[^6]. ThemisDB implementiert moderne Techniken wie [Hash Joins](appendix_h_glossary.md#hash-join), [Vectorized Execution](appendix_h_glossary.md#vectorized-execution) und [Morsel-Driven Parallelism](appendix_h_glossary.md#morsel-driven-parallelism)[^7] für Multi-Core-Systeme (siehe auch → Kapitel 35: Data Modeling Patterns für modell-spezifische Optimierungen).
 
 ### 34.2.1 Join-Algorithmen {#chapter_34_2_1_join-algorithmen}
 
-Wir vergleichen [Nested Loop Join](../appendix_h_glossary.md#nested-loop-join), [Hash Join](../appendix_h_glossary.md#hash-join) und [Merge Join](../appendix_h_glossary.md#merge-join) hinsichtlich ihrer Anwendbarkeit auf verschiedene Join-Typen und Kardinalitäten. Die Auswahl basiert auf Join-Selektivität, verfügbarem Memory und Sort-Order der Inputs[^6].
+Wir vergleichen [Nested Loop Join](appendix_h_glossary.md#nested-loop-join), [Hash Join](appendix_h_glossary.md#hash-join) und [Merge Join](appendix_h_glossary.md#merge-join) hinsichtlich ihrer Anwendbarkeit auf verschiedene Join-Typen und Kardinalitäten. Die Auswahl basiert auf Join-Selektivität, verfügbarem Memory und Sort-Order der Inputs[^6].
 
 **Hash Join Implementation:**
 
@@ -625,7 +625,7 @@ std::vector<JoinResult> grace_hash_join_with_spilling(
 
 ### 34.2.2 Aggregation-Strategien {#chapter_34_2_2_aggregation-strategien}
 
-Wir implementieren [Hash Aggregation](../appendix_h_glossary.md#hash-aggregation) für unsortierte Inputs und [Sort-Based Aggregation](../appendix_h_glossary.md#sort-based-aggregation) für vorsortierten Daten. [Streaming Aggregation](../appendix_h_glossary.md#streaming-aggregation) reduziert Memory-Footprint bei GROUP BY mit hoher Kardinalität[^6].
+Wir implementieren [Hash Aggregation](appendix_h_glossary.md#hash-aggregation) für unsortierte Inputs und [Sort-Based Aggregation](appendix_h_glossary.md#sort-based-aggregation) für vorsortierten Daten. [Streaming Aggregation](appendix_h_glossary.md#streaming-aggregation) reduziert Memory-Footprint bei GROUP BY mit hoher Kardinalität[^6].
 
 **Hash Aggregation:**
 
@@ -675,7 +675,7 @@ FOR doc IN large_collection
 
 ### 34.2.3 Parallel Execution {#chapter_34_2_3_parallel-execution}
 
-Wir nutzen [Intra-Operator Parallelism](../appendix_h_glossary.md#intra-operator-parallelism) für Scans und Aggregationen sowie [Inter-Operator Parallelism](../appendix_h_glossary.md#inter-operator-parallelism) für Pipeline-Breaker[^7]. [Exchange Operators](../appendix_h_glossary.md#exchange-operator) verteilen Daten zwischen Threads basierend auf Hash-Partitionierung oder Round-Robin.
+Wir nutzen [Intra-Operator Parallelism](appendix_h_glossary.md#intra-operator-parallelism) für Scans und Aggregationen sowie [Inter-Operator Parallelism](appendix_h_glossary.md#inter-operator-parallelism) für Pipeline-Breaker[^7]. [Exchange Operators](appendix_h_glossary.md#exchange-operator) verteilen Daten zwischen Threads basierend auf Hash-Partitionierung oder Round-Robin.
 
 **Parallel Execution Plan mit Exchange:**
 
@@ -810,7 +810,7 @@ graph TB
 
 ### 34.2.4 Vectorized Execution {#chapter_34_2_4_vectorized-execution}
 
-Wir nutzen [SIMD Instructions](../appendix_h_glossary.md#simd) (AVX2, AVX-512) für Bulk-Processing von numerischen Operationen. [Column-Oriented Processing](../appendix_h_glossary.md#columnar-processing) und [Late Materialization](../appendix_h_glossary.md#late-materialization) minimieren Cache-Misses[^9].
+Wir nutzen [SIMD Instructions](appendix_h_glossary.md#simd) (AVX2, AVX-512) für Bulk-Processing von numerischen Operationen. [Column-Oriented Processing](appendix_h_glossary.md#columnar-processing) und [Late Materialization](appendix_h_glossary.md#late-materialization) minimieren Cache-Misses[^9].
 
 **Vectorized Aggregation (C++ SIMD):**
 
@@ -879,11 +879,11 @@ FOR sale IN sales
 
 ## 34.3 Index-Auswahl (Index Selection) {#chapter_34_3_index-auswahl}
 
-Wir analysieren Kriterien für optimale Index-Auswahl im Kontext von ThemisDBs [RocksDB](../appendix_h_glossary.md#rocksdb)-Architektur. Die [Index-Selektionsentscheidung](../appendix_h_glossary.md#index-selection) balanciert Query-Performance gegen Write-Overhead und Storage-Kosten. Moderne [Adaptive Indexing](../appendix_h_glossary.md#adaptive-indexing)-Ansätze[^10] analysieren Workload-Patterns und empfehlen Indexes automatisch. Wir untersuchen [Secondary Indexes](../appendix_h_glossary.md#secondary-index) auf Key-Value Stores, [Covering Indexes](../appendix_h_glossary.md#covering-index) für Index-Only Scans und [Bloom Filter](../appendix_h_glossary.md#bloom-filter)-Integration (siehe auch → Kapitel 11: Indexing Strategies für detaillierte Index-Datenstrukturen).
+Wir analysieren Kriterien für optimale Index-Auswahl im Kontext von ThemisDBs [RocksDB](appendix_h_glossary.md#rocksdb)-Architektur. Die [Index-Selektionsentscheidung](appendix_h_glossary.md#index-selection) balanciert Query-Performance gegen Write-Overhead und Storage-Kosten. Moderne [Adaptive Indexing](appendix_h_glossary.md#adaptive-indexing)-Ansätze[^10] analysieren Workload-Patterns und empfehlen Indexes automatisch. Wir untersuchen [Secondary Indexes](appendix_h_glossary.md#secondary-index) auf Key-Value Stores, [Covering Indexes](appendix_h_glossary.md#covering-index) für Index-Only Scans und [Bloom Filter](appendix_h_glossary.md#bloom-filter)-Integration (siehe auch → Kapitel 11: Indexing Strategies für detaillierte Index-Datenstrukturen).
 
 ### 34.3.1 Index-Auswahlkriterien {#chapter_34_3_1_index-auswahlkriterien}
 
-Wir bewerten Index-Kandidaten anhand von [Selektivität](../appendix_h_glossary.md#selectivity), [Abdeckung](../appendix_h_glossary.md#index-coverage), Query-Frequenz und Maintenance-Overhead. Ein Index ist vorteilhaft, wenn die Query-Kosten-Reduktion den Write-Amplification-Overhead übersteigt[^4].
+Wir bewerten Index-Kandidaten anhand von [Selektivität](appendix_h_glossary.md#selectivity), [Abdeckung](appendix_h_glossary.md#index-coverage), Query-Frequenz und Maintenance-Overhead. Ein Index ist vorteilhaft, wenn die Query-Kosten-Reduktion den Write-Amplification-Overhead übersteigt[^4].
 
 **Index-Selection Decision Tree:**
 
@@ -986,7 +986,7 @@ def optimize_index_column_order(
 
 ### 34.3.2 Index-Typen für Key-Value Stores {#chapter_34_3_2_index-typen}
 
-Wir nutzen RocksDB-native Features wie [Prefix Bloom Filters](../appendix_h_glossary.md#prefix-bloom-filter), [Two-Level Indexes](../appendix_h_glossary.md#two-level-index) und [Partitioned Filters](../appendix_h_glossary.md#partitioned-filter) für effiziente Secondary Indexes. [LSM-Tree](../appendix_h_glossary.md#lsm-tree)-basierte Indexes profitieren von Write-Optimierung, erfordern aber spezielle Read-Amplification-Mitigation[^4].
+Wir nutzen RocksDB-native Features wie [Prefix Bloom Filters](appendix_h_glossary.md#prefix-bloom-filter), [Two-Level Indexes](appendix_h_glossary.md#two-level-index) und [Partitioned Filters](appendix_h_glossary.md#partitioned-filter) für effiziente Secondary Indexes. [LSM-Tree](appendix_h_glossary.md#lsm-tree)-basierte Indexes profitieren von Write-Optimierung, erfordern aber spezielle Read-Amplification-Mitigation[^4].
 
 **RocksDB Secondary Index Implementation:**
 
@@ -1110,7 +1110,7 @@ FOR user IN users USE INDEX idx_email_name_age
 
 ### 34.3.3 Adaptive Indexing und Auto-Tuning {#chapter_34_3_3_adaptive-indexing}
 
-Wir monitoren Query-Workload und empfehlen Indexes basierend auf [Cost-Benefit-Analyse](../appendix_h_glossary.md#cost-benefit-analysis). [Online Index Building](../appendix_h_glossary.md#online-index-building) ermöglicht Index-Erstellung ohne Downtime[^10]. Ungenutzte Indexes werden automatisch identifiziert und zur Löschung vorgeschlagen.
+Wir monitoren Query-Workload und empfehlen Indexes basierend auf [Cost-Benefit-Analyse](appendix_h_glossary.md#cost-benefit-analysis). [Online Index Building](appendix_h_glossary.md#online-index-building) ermöglicht Index-Erstellung ohne Downtime[^10]. Ungenutzte Indexes werden automatisch identifiziert und zur Löschung vorgeschlagen.
 
 **Index Usage Monitoring:**
 
@@ -1183,7 +1183,7 @@ class IndexRecommender:
 
 ### 34.3.4 Index Intersection und Union {#chapter_34_3_4_index-intersection-union}
 
-Wir kombinieren mehrere Single-Column Indexes mittels [Bitmap Operations](../appendix_h_glossary.md#bitmap-index) für AND/OR-Predicates. [Skip Scan Optimization](../appendix_h_glossary.md#skip-scan) nutzt Index-Prefix effizient auch bei nicht-leading-column Predicates[^11].
+Wir kombinieren mehrere Single-Column Indexes mittels [Bitmap Operations](appendix_h_glossary.md#bitmap-index) für AND/OR-Predicates. [Skip Scan Optimization](appendix_h_glossary.md#skip-scan) nutzt Index-Prefix effizient auch bei nicht-leading-column Predicates[^11].
 
 **Index Merge Strategies:**
 
@@ -1220,7 +1220,7 @@ FOR user IN users
 
 ### 34.3.5 RocksDB Index-Optimierungen {#chapter_34_3_5_rocksdb-optimizations}
 
-Wir konfigurieren [Block-Based Table Index](../appendix_h_glossary.md#block-based-table), [Partition Filters](../appendix_h_glossary.md#partitioned-filter) und [Pin/Prefetch Strategies](../appendix_h_glossary.md#prefetch) für große Indexes. [Index Compression](../appendix_h_glossary.md#index-compression) mit Snappy/Zstd reduziert Storage-Overhead um 40-60%[^4].
+Wir konfigurieren [Block-Based Table Index](appendix_h_glossary.md#block-based-table), [Partition Filters](appendix_h_glossary.md#partitioned-filter) und [Pin/Prefetch Strategies](appendix_h_glossary.md#prefetch) für große Indexes. [Index Compression](appendix_h_glossary.md#index-compression) mit Snappy/Zstd reduziert Storage-Overhead um 40-60%[^4].
 
 **RocksDB Index Configuration:**
 
@@ -1360,7 +1360,7 @@ FOR doc IN users
 
 ## 34.4 Early Filtering Patterns {#chapter_34_4_early-filtering-patterns}
 
-Wir wenden [Predicate Pushdown](../appendix_h_glossary.md#predicate-pushdown) an, um Datenvolumen frühzeitig zu reduzieren und unnötige [N+1-Query-Probleme](../appendix_h_glossary.md#n-plus-1-query) zu vermeiden. [Early Filtering](../appendix_h_glossary.md#early-filtering) minimiert Intermediate-Result-Größen und reduziert Memory-Verbrauch sowie CPU-Kosten. Die Strategie kombiniert [Filter-Pushdown](../appendix_h_glossary.md#filter-pushdown) mit [Collection-Constraints](../appendix_h_glossary.md#collection-constraint) für maximale [Selektivität](../appendix_h_glossary.md#selectivity).
+Wir wenden [Predicate Pushdown](appendix_h_glossary.md#predicate-pushdown) an, um Datenvolumen frühzeitig zu reduzieren und unnötige [N+1-Query-Probleme](appendix_h_glossary.md#n-plus-1-query) zu vermeiden. [Early Filtering](appendix_h_glossary.md#early-filtering) minimiert Intermediate-Result-Größen und reduziert Memory-Verbrauch sowie CPU-Kosten. Die Strategie kombiniert [Filter-Pushdown](appendix_h_glossary.md#filter-pushdown) mit [Collection-Constraints](appendix_h_glossary.md#collection-constraint) für maximale [Selektivität](appendix_h_glossary.md#selectivity).
 
 ### Filter-Pushdown Strategy {#chapter_34_4_1_filter-pushdown-strategy}
 
@@ -1407,7 +1407,7 @@ FOR user IN users  -- Explizite Collection wählen
 
 ## 34.5 Aggregation Optimization {#chapter_34_5_aggregation-optimization}
 
-Wir optimieren [GROUP BY](../appendix_h_glossary.md#group-by)-Operationen durch Wahl zwischen [Hash-Aggregation](../appendix_h_glossary.md#hash-aggregation) und [Sort-Based Aggregation](../appendix_h_glossary.md#sort-based-aggregation). [Approximate Aggregations](../appendix_h_glossary.md#approximate-aggregation) mit [HyperLogLog](../appendix_h_glossary.md#hyperloglog) ermöglichen schnelle COUNT DISTINCT auf großen Datasets. [Streaming Aggregation](../appendix_h_glossary.md#streaming-aggregation) reduziert Memory-Footprint bei hoher [Kardinalität](../appendix_h_glossary.md#cardinality).
+Wir optimieren [GROUP BY](appendix_h_glossary.md#group-by)-Operationen durch Wahl zwischen [Hash-Aggregation](appendix_h_glossary.md#hash-aggregation) und [Sort-Based Aggregation](appendix_h_glossary.md#sort-based-aggregation). [Approximate Aggregations](appendix_h_glossary.md#approximate-aggregation) mit [HyperLogLog](appendix_h_glossary.md#hyperloglog) ermöglichen schnelle COUNT DISTINCT auf großen Datasets. [Streaming Aggregation](appendix_h_glossary.md#streaming-aggregation) reduziert Memory-Footprint bei hoher [Kardinalität](appendix_h_glossary.md#cardinality).
 
 ### GROUP BY Optimization {#chapter_34_5_1_group-by-optimization}
 
@@ -1664,15 +1664,15 @@ class QueryPerformanceMonitor:
 
 ## Zusammenfassung {#chapter_34_zusammenfassung}
 
-Wir haben wissenschaftlich fundierte [Query-Optimierungstechniken](../appendix_h_glossary.md#query-optimization) für ThemisDB untersucht, von der [kostenbasierten Abfrageplanung](../appendix_h_glossary.md#cost-based-optimization)[^2] über moderne [Ausführungsstrategien](../appendix_h_glossary.md#execution-strategy)[^7] bis zur adaptiven [Index-Auswahl](../appendix_h_glossary.md#index-selection)[^10]. Die präsentierten Techniken ermöglichen Performance-Verbesserungen um 10-1000× bei gleichbleibender Ergebnisqualität. Zentrale Optimierungsprinzipien sind:
+Wir haben wissenschaftlich fundierte [Query-Optimierungstechniken](appendix_h_glossary.md#query-optimization) für ThemisDB untersucht, von der [kostenbasierten Abfrageplanung](appendix_h_glossary.md#cost-based-optimization)[^2] über moderne [Ausführungsstrategien](appendix_h_glossary.md#execution-strategy)[^7] bis zur adaptiven [Index-Auswahl](appendix_h_glossary.md#index-selection)[^10]. Die präsentierten Techniken ermöglichen Performance-Verbesserungen um 10-1000× bei gleichbleibender Ergebnisqualität. Zentrale Optimierungsprinzipien sind:
 
-- ✅ **Cost-Based Planning:** [Kardinalitätsschätzung](../appendix_h_glossary.md#cardinality-estimation), [Selektivitätsanalyse](../appendix_h_glossary.md#selectivity) und [Join-Order-Optimierung](../appendix_h_glossary.md#join-order) mit [Dynamic Programming](../appendix_h_glossary.md#dynamic-programming)[^2]
-- ✅ **Query Rewriting:** [Predicate Pushdown](../appendix_h_glossary.md#predicate-pushdown), [Subquery Flattening](../appendix_h_glossary.md#subquery-flattening) und [Common Subexpression Elimination](../appendix_h_glossary.md#cse)[^3]
-- ✅ **Execution Strategies:** [Hash Joins](../appendix_h_glossary.md#hash-join) mit Grace-Spilling, [Vectorized Execution](../appendix_h_glossary.md#vectorized-execution)[^9] und [Morsel-Driven Parallelism](../appendix_h_glossary.md#morsel-driven-parallelism)[^7]
-- ✅ **Index Selection:** [Covering Indexes](../appendix_h_glossary.md#covering-index) für Index-Only Scans, [Adaptive Indexing](../appendix_h_glossary.md#adaptive-indexing)[^10] mit Workload-Monitoring
-- ✅ **RocksDB Integration:** [Bloom Filter](../appendix_h_glossary.md#bloom-filter), [Two-Level Indexes](../appendix_h_glossary.md#two-level-index) und [Partitioned Filters](../appendix_h_glossary.md#partitioned-filter)[^4]
+- ✅ **Cost-Based Planning:** [Kardinalitätsschätzung](appendix_h_glossary.md#cardinality-estimation), [Selektivitätsanalyse](appendix_h_glossary.md#selectivity) und [Join-Order-Optimierung](appendix_h_glossary.md#join-order) mit [Dynamic Programming](appendix_h_glossary.md#dynamic-programming)[^2]
+- ✅ **Query Rewriting:** [Predicate Pushdown](appendix_h_glossary.md#predicate-pushdown), [Subquery Flattening](appendix_h_glossary.md#subquery-flattening) und [Common Subexpression Elimination](appendix_h_glossary.md#cse)[^3]
+- ✅ **Execution Strategies:** [Hash Joins](appendix_h_glossary.md#hash-join) mit Grace-Spilling, [Vectorized Execution](appendix_h_glossary.md#vectorized-execution)[^9] und [Morsel-Driven Parallelism](appendix_h_glossary.md#morsel-driven-parallelism)[^7]
+- ✅ **Index Selection:** [Covering Indexes](appendix_h_glossary.md#covering-index) für Index-Only Scans, [Adaptive Indexing](appendix_h_glossary.md#adaptive-indexing)[^10] mit Workload-Monitoring
+- ✅ **RocksDB Integration:** [Bloom Filter](appendix_h_glossary.md#bloom-filter), [Two-Level Indexes](appendix_h_glossary.md#two-level-index) und [Partitioned Filters](appendix_h_glossary.md#partitioned-filter)[^4]
 
-Die Kombination dieser Techniken mit kontinuierlichem [Query Profiling](../appendix_h_glossary.md#query-profiling) (EXPLAIN/PROFILE) ermöglicht Production-Grade Performance in ThemisDB-Anwendungen. Für vertiefende Informationen siehe → Kapitel 3 (AQL), → Kapitel 11 (Indexing), → Kapitel 35 (Data Modeling).
+Die Kombination dieser Techniken mit kontinuierlichem [Query Profiling](appendix_h_glossary.md#query-profiling) (EXPLAIN/PROFILE) ermöglicht Production-Grade Performance in ThemisDB-Anwendungen. Für vertiefende Informationen siehe → Kapitel 3 (AQL), → Kapitel 11 (Indexing), → Kapitel 35 (Data Modeling).
 
 ---
 
@@ -1963,5 +1963,5 @@ if (!suggestions.indexExists("orders", "customer_id")) {
 | Gefilterte Vektorsuche | [`docs/de/query/query_filtered_vector.md`](../../de/query/query_filtered_vector.md) |
 | Query Primärquellen | [`docs/de/query/PRIMARY_SOURCES.md`](../../de/query/PRIMARY_SOURCES.md) |
 
-**→ Zurück:** [Kapitel 33: Graph Analytics](chapter_33_graph_analytics.md)
-**→ Weiter:** [Kapitel 35: Partitioning](chapter_35_partitioning.md)
+**→ Zurück:** [Kapitel 33: Graph Analytics](chapter_06_graph.md)
+**→ Weiter:** [Kapitel 35: Partitioning](chapter_16_sharding.md)

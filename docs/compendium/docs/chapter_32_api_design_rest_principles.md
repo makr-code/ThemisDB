@@ -23,7 +23,7 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick {#chapter_32_0_ueberblick}
 
-Wir präsentieren wissenschaftlich fundierte Prinzipien für den Entwurf skalierbarer, wartbarer RESTful-APIs in [ThemisDB](../appendix_h_glossary.md#themisdb). REST (Representational State Transfer) bildet das Rückgrat moderner Webarchitekturen und erfordert systematisches Verständnis von HTTP-Semantik, Ressourcen-Modellierung und Hypermedia-Constraints. Wir folgen Fieldings Dissertationswerk[^2] sowie den pragmatischen REST-Patterns von Masse[^3] und integrieren moderne API-Design-Praktiken aus der Cloud-Native-Ära. Dieses Kapitel kombiniert theoretische Fundierung mit produktionserprobten ThemisDB-Implementierungsmustern (siehe auch → Kapitel 31: API-Protokolle).
+Wir präsentieren wissenschaftlich fundierte Prinzipien für den Entwurf skalierbarer, wartbarer RESTful-APIs in [ThemisDB](appendix_h_glossary.md#themisdb). REST (Representational State Transfer) bildet das Rückgrat moderner Webarchitekturen und erfordert systematisches Verständnis von HTTP-Semantik, Ressourcen-Modellierung und Hypermedia-Constraints. Wir folgen Fieldings Dissertationswerk[^2] sowie den pragmatischen REST-Patterns von Masse[^3] und integrieren moderne API-Design-Praktiken aus der Cloud-Native-Ära. Dieses Kapitel kombiniert theoretische Fundierung mit produktionserprobten ThemisDB-Implementierungsmustern (siehe auch → Kapitel 31: API-Protokolle).
 
 **Was wir in diesem Kapitel behandeln:**
 
@@ -52,9 +52,9 @@ Fielding definiert REST durch sechs fundamentale Constraints, die in Summe die E
 
 1. **Client-Server-Separation:** Trennung von User Interface (Client) und Datenspeicherung (Server). ThemisDB implementiert strikte Separation – der Cluster kennt keine UI-Logik, Clients keine Storage-Details.
 
-2. **Statelessness:** Jede Request enthält alle nötigen Informationen. ThemisDB speichert keine Session-State zwischen Anfragen – [JWT](../appendix_h_glossary.md#jwt)-Tokens kodieren kompletten Authentifizierungskontext.
+2. **Statelessness:** Jede Request enthält alle nötigen Informationen. ThemisDB speichert keine Session-State zwischen Anfragen – [JWT](appendix_h_glossary.md#jwt)-Tokens kodieren kompletten Authentifizierungskontext.
 
-3. **Cacheability:** Responses müssen sich als cacheable/non-cacheable markieren. ThemisDB setzt `Cache-Control`-Header für GET-Requests auf immutable [Collections](../appendix_h_glossary.md#collection).
+3. **Cacheability:** Responses müssen sich als cacheable/non-cacheable markieren. ThemisDB setzt `Cache-Control`-Header für GET-Requests auf immutable [Collections](appendix_h_glossary.md#collection).
 
 4. **Uniform Interface:** Standardisierte Schnittstellen reduzieren Komplexität. ThemisDB nutzt konsistent HTTP-Verben, URI-Konventionen und JSON-Hypermedia-Formate.
 
@@ -411,7 +411,7 @@ Content-Type: application/merge-patch+json
 | Method | Safe | Idempotent | Cacheable | Request Body | Response Body | ThemisDB Hauptnutzung |
 |--------|------|------------|-----------|--------------|---------------|----------------------|
 | GET | ✅ | ✅ | ✅ | ❌ | ✅ | Dokumente abfragen, Collections lesen |
-| POST | ❌ | ❌ (mit Key: ✅) | ❌ | ✅ | ✅ | Dokumente erstellen, [AQL](../appendix_h_glossary.md#aql)-Queries |
+| POST | ❌ | ❌ (mit Key: ✅) | ❌ | ✅ | ✅ | Dokumente erstellen, [AQL](appendix_h_glossary.md#aql)-Queries |
 | PUT | ❌ | ✅ | ❌ | ✅ | ✅ | Dokumente vollständig ersetzen |
 | PATCH | ❌ | ⚠️ (meist ✅) | ❌ | ✅ | ✅ | Dokumente partiell updaten |
 | DELETE | ❌ | ✅ | ❌ | ⚠️ (selten) | ⚠️ (optional) | Dokumente löschen |
@@ -543,7 +543,7 @@ Wir implementieren drei Pagination-Strategien (Offset-based, Cursor-based, Keyse
 
 1. **Offset-based:** `?limit=20&offset=40` – Einfach, aber inkonsistent bei Concurrent Writes.
 2. **Cursor-based:** `?limit=20&cursor=eyJpZCI6...}` – Konsistent, aber Cursor-Opaque für Clients.
-3. **Keyset-based:** `?limit=20&after_id=user-123` – Performant ([Index](../appendix_h_glossary.md#index)-Seek), aber nur für sortierte Collections.
+3. **Keyset-based:** `?limit=20&after_id=user-123` – Performant ([Index](appendix_h_glossary.md#index)-Seek), aber nur für sortierte Collections.
 
 ```json
 // Beispiel 32.8: Pagination Response mit Cursors
@@ -647,7 +647,7 @@ GET /v1/collections/users?filter=status=="active"&sort=created_at:desc&limit=50&
 | Cursor-based | 5-10ms (Index-Seek) | 8-15ms (Index-Seek) | ✅ Konsistent (Snapshot) | Mittel | ✅ Große Collections (>10K) |
 | Keyset-based | 3-8ms (Index-Seek) | 5-12ms (Index-Seek) | ✅ Konsistent | Hoch | ✅ Performance-kritisch (APIs) |
 
-*Methodik: Benchmarks auf ThemisDB v1.5.0 mit [RocksDB](../appendix_h_glossary.md#rocksdb)-Backend, persistent B-Tree-Index auf sort-Field, AWS EC2 c5.2xlarge, gemessen mit Apache Bench 1000 Requests.*
+*Methodik: Benchmarks auf ThemisDB v1.5.0 mit [RocksDB](appendix_h_glossary.md#rocksdb)-Backend, persistent B-Tree-Index auf sort-Field, AWS EC2 c5.2xlarge, gemessen mit Apache Bench 1000 Requests.*
 
 ---
 
@@ -711,7 +711,7 @@ Wir haben systematisch die Fundamente von REST-API-Design untersucht, von Fieldi
 5. **Pagination-Strategie** hängt von Dataset-Größe ab – Cursor-based für >10K Documents, Offset für kleine, cacheable Collections.
 6. **Status-Codes** ermöglichen automatische Client-Retry-Logik – semantisch korrekte Codes sind fundamentale HTTP-Hygiene.
 7. **Versioning-Balance:** URL-Versioning für Breaking Changes, Header-Versioning für Additive Features.
-8. **Security-in-Depth:** [Authentication](../appendix_h_glossary.md#authentication) + [Authorization](../appendix_h_glossary.md#authorization) + Rate-Limiting + Input-Validation + HTTPS-Enforcement.
+8. **Security-in-Depth:** [Authentication](appendix_h_glossary.md#authentication) + [Authorization](appendix_h_glossary.md#authorization) + Rate-Limiting + Input-Validation + HTTPS-Enforcement.
 
 ThemisDB-APIs implementieren diese Patterns konsistent über alle Endpunkte, dokumentiert via OpenAPI 3.1 Specs, und monitored mit Prometheus-Metriken (siehe auch → Kapitel 38: API Observability). Für AQL-Query-Syntax siehe → Kapitel 3: AQL Query Language.
 

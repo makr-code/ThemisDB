@@ -2565,7 +2565,7 @@ opts.dry_run         = false;
 opts.preserve_fks    = true;   // ForeignKeyConstraint in Entity-JSON
 
 auto stats = pg_importer.importData("/path/to/pg_dump.sql", opts,
-    [](size_t processed, size_t total, const std::string& current_table) {
+    [] (size_t processed, size_t total, const std::string& current_table) {
         // progress callback
     });
 // stats.rows_imported, stats.tables_imported, stats.fk_constraints_found
