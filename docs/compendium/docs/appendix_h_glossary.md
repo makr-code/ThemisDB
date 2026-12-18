@@ -595,7 +595,11 @@ durablen Transport, Fencing, ACK-Semantik und Recovery.
 
 **Piper:** Fast, local neural Text-to-Speech (TTS) engine used in ThemisDB Voice Assistant. Provides natural-sounding voice synthesis in multiple languages with <50ms latency and minimal CPU usage. See Chapter 10.7.
 
-**Prefix Caching:** LLM optimization that caches the attention states of frequently used prompt prefixes (such as system prompts), enabling 75% cost savings and 95% latency reduction for repeated queries with common prompt beginnings. See Chapter 17.12.1.
+**Prefix Caching:** LLM optimization that caches attention states of frequently
+used prompt prefixes. Historical chapter examples cite large cost and latency
+reductions, but no current `v2.4.0-alpha` savings/latency claim is established
+without a model-, hardware-, workload-, and revision-bound benchmark. See
+Chapter 17.12.1.
 
 **Projection:** Selecting subset of columns
 
