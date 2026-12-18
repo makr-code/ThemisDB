@@ -17044,12 +17044,17 @@ void HttpServer::Session::doRead() {
         return;
     }
     request_ = {};
+    request_parser_ = std::make_unique<http::request_parser<http::string_body>>();
+    {
+        std::lock_guard<std::mutex> lock(server_->max_body_bytes_mutex_);
+        request_parser_->body_limit(server_->max_body_bytes_);
+    }
     armReadTimer();
 
     http::async_read(
         socket_,
         buffer_,
-        request_,
+        *request_parser_,
         beast::bind_front_handler(&Session::onRead, shared_from_this())
     );
 }
@@ -17078,6 +17083,8 @@ void HttpServer::Session::onRead(
         return;
     }
 
+    request_ = request_parser_->release();
+    request_parser_.reset();
     // Process the request
     processRequest();
 }
@@ -17521,12 +17528,17 @@ void HttpServer::SslSession::onHandshake(beast::error_code ec) {
  */
 void HttpServer::SslSession::doRead() {
     request_ = {};
+    request_parser_ = std::make_unique<http::request_parser<http::string_body>>();
+    {
+        std::lock_guard<std::mutex> lock(server_->max_body_bytes_mutex_);
+        request_parser_->body_limit(server_->max_body_bytes_);
+    }
     armReadTimer();
 
     http::async_read(
         stream_,
         buffer_,
-        request_,
+        *request_parser_,
         beast::bind_front_handler(&SslSession::onRead, shared_from_this())
     );
 }
@@ -17554,6 +17566,8 @@ void HttpServer::SslSession::onRead(
         return;
     }
 
+    request_ = request_parser_->release();
+    request_parser_.reset();
     processRequest();
 }
 

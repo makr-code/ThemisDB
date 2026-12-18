@@ -750,6 +750,7 @@ private:
         HttpServer* server_;
         beast::flat_buffer buffer_;
         http::request<http::string_body> request_;
+        std::unique_ptr<http::request_parser<http::string_body>> request_parser_;
         http::response<http::string_body> response_;
         net::steady_timer read_timer_; ///< I/O timeout timer: armed before async_read and async_write
     };
@@ -816,6 +817,7 @@ private:
         HttpServer* server_;
         beast::flat_buffer buffer_;
         http::request<http::string_body> request_;
+        std::unique_ptr<http::request_parser<http::string_body>> request_parser_;
         http::response<http::string_body> response_;
         net::steady_timer read_timer_; ///< I/O timeout timer: armed before async_read and async_write
     };
