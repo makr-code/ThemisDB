@@ -367,6 +367,8 @@ jobs:
           operation: upsert_issue
           issue-title: 'Update compendium chapters to ${{ needs.drift-scan.outputs.target_version }}'
           issue-marker: '<!-- compendium-drift:${{ needs.drift-scan.outputs.target_version }} -->'
+          issue-state: closed
+          allow-missing: true
           issue-body: |
             <!-- compendium-drift:${{ needs.drift-scan.outputs.target_version }} -->
 

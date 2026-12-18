@@ -160,6 +160,30 @@ class CompendiumDriftScanTests(unittest.TestCase):
         self.assertIn("maturity-table", summary)
         self.assertIn("chapter_bad.md", summary)
 
+    def test_proposal_rows_remain_in_proposal_table_without_claim_findings(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "summary.md"
+            compendium_drift_scan._write_markdown_summary(
+                [],
+                [
+                    {
+                        "priority": "medium",
+                        "suggested_file": "chapter_new.md",
+                        "topic": "new-topic",
+                        "active_keywords": ["new"],
+                    }
+                ],
+                [],
+                output,
+                "2.4.0-alpha",
+                "2026-12-18 00:00 UTC",
+            )
+            summary = output.read_text(encoding="utf-8")
+
+        self.assertIn("| medium | `chapter_new.md` | new-topic | new |", summary)
+        proposal_section = summary.split("## 🟢 New Chapter Proposals", 1)[1]
+        self.assertIn("chapter_new.md", proposal_section.split("---", 1)[0])
+
 
 if __name__ == "__main__":
     unittest.main()

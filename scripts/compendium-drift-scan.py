@@ -438,6 +438,23 @@ def _write_markdown_summary(
                 "| Priority | Suggested File | Topic | Active Keywords |",
                 "|----------|----------------|-------|-----------------|",
             ]
+            for p in sorted(proposals, key=lambda x: PRIORITY_ORDER.get(x["priority"], 9)):
+                kw_short = ", ".join(p["active_keywords"][:4])
+                lines.append(
+                    f"| {p['priority']} | `{p['suggested_file']}` "
+                    f"| {p['topic']} | {kw_short} |"
+                )
+            lines.append("")
+            lines += [
+                "### How to action a proposal",
+                "",
+                "1. Confirm the topic warrants a standalone chapter (vs. extending an existing one).",
+                "2. Agree on the filename with the team and update `CHAPTER_ROADMAP_MAPPING.yml`:",
+                "   - Move the entry from `gap_topics` into `chapters` with the confirmed `file` name.",
+                "3. Create the new chapter file under `docs/compendium/docs/`.",
+                "4. Follow the update procedure in `docs/compendium/COMPENDIUM_SYNC_PROCESS.md`.",
+                "",
+            ]
 
         if claim_findings:
             lines += [
@@ -456,23 +473,6 @@ def _write_markdown_summary(
                     f"| {finding['rule']} | {claim} |"
                 )
             lines.append("")
-            for p in sorted(proposals, key=lambda x: PRIORITY_ORDER.get(x["priority"], 9)):
-                kw_short = ", ".join(p["active_keywords"][:4])
-                lines.append(
-                    f"| {p['priority']} | `{p['suggested_file']}` "
-                    f"| {p['topic']} | {kw_short} |"
-                )
-            lines.append("")
-            lines += [
-                "### How to action a proposal",
-                "",
-                "1. Confirm the topic warrants a standalone chapter (vs. extending an existing one).",
-                "2. Agree on the filename with the team and update `CHAPTER_ROADMAP_MAPPING.yml`:",
-                "   - Move the entry from `gap_topics` into `chapters` with the confirmed `file` name.",
-                "3. Create the new chapter file under `docs/compendium/docs/`.",
-                "4. Follow the update procedure in `docs/compendium/COMPENDIUM_SYNC_PROCESS.md`.",
-                "",
-            ]
 
     lines += [
         "---",
