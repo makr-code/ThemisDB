@@ -118,6 +118,22 @@ class CompendiumClaimGuardTests(unittest.TestCase):
         report.write_text("43/46 Production-Ready was a rejected historical claim.\n")
         self.assertEqual(guard.scan(self.root), [])
 
+    def test_changed_file_list_preserves_scope_filter(self) -> None:
+        chapter = self.docs / "chapter_bad.md"
+        chapter.write_text("| Feature | Status |\n|---|---|\n| Wire | ✅ GA |\n")
+        report = self.docs / "README.md"
+        report.write_text("43/46 Production-Ready historical text.\n")
+        findings = guard.scan(
+            self.root,
+            [
+                "docs/compendium/docs/README.md",
+                "docs/compendium/docs/chapter_bad.md",
+            ],
+        )
+        self.assertEqual([finding.file for finding in findings], [
+            "docs/compendium/docs/chapter_bad.md"
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
