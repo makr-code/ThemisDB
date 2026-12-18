@@ -1648,7 +1648,7 @@ const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 const run = new AsyncFunction('github', 'context', 'core', 'require', process.env.SCRIPT);
 const context = {repo: {owner: 'owner', repo: 'repo'}, workflow: 'Build', runId: 123, sha: 'abcdef0123'};
 
-async function exercise(operation, existing, allowMissing = false) {
+async function exercise(operation, existing, allowMissing = false, existingState = 'open') {
   const writes = [];
   const outputs = {};
   Object.assign(process.env, {
@@ -1663,7 +1663,7 @@ async function exercise(operation, existing, allowMissing = false) {
   });
   const issue = {number: 42, title: 'Build tracker', body: '<!-- tracker -->',
                  labels: [{name: 'ci/build-failed'}, {name: 'keep'}],
-                 state: 'open'};
+                 state: existingState};
   const github = {
     paginate: async () => existing ? [issue] : [],
     rest: {issues: {
@@ -1698,7 +1698,7 @@ async function exercise(operation, existing, allowMissing = false) {
   const closed = await exercise('upsert_issue', true);
   assert.equal(closed.writes[0].state, 'closed');
   process.env.INPUT_ISSUE_STATE = 'open';
-  const reopened = await exercise('upsert_issue', true);
+  const reopened = await exercise('upsert_issue', true, false, 'closed');
   assert.equal(reopened.writes[0].state, 'open');
   process.env.INPUT_ISSUE_STATE = 'invalid';
   await assert.rejects(() => exercise('upsert_issue', true), /invalid issue-state/);
