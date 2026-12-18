@@ -702,7 +702,10 @@ sequenceDiagram
 
 ## Zusammenfassung {#chapter_32_7_zusammenfassung}
 
-Wir haben systematisch die Fundamente von REST-API-Design untersucht, von Fieldings theoretischen Constraints über pragmatische Richardson-Levels bis zu produktionsreifen ThemisDB-Implementierungen. Die Kernerkenntnisse:
+Wir haben REST-Designprinzipien und deren mögliche Anwendung auf ThemisDB
+untersucht. Die Kapitelbeispiele sind nicht pauschal als produktionsreife
+Implementierung freigegeben; Listener-, Auth-, Tenant- und Release-Evidenz
+bleibt je Transportpfad zu prüfen. Die Kernerkenntnisse:
 
 1. **REST-Constraints** sind mathematisch begründbar – Verletzungen führen messbar zu schlechterer Skalierbarkeit.
 2. **Richardson Level 2** (HTTP-Verben + Status-Codes) ist Standard für moderne APIs; **Level 3** (HATEOAS) für Workflows mit dynamischer Evolution.

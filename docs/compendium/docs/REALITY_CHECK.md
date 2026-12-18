@@ -148,10 +148,11 @@ Release-Metriken zu lesen:
 
 ### 1. „Production-Ready“ und Prozentwerte
 
-Die Feature-Matrix definiert `Production-Ready` als vollständig implementiert,
-mit über 85 % Coverage, dokumentiert und performance-validiert
-([`appendix_d_feature_status.md:50`](appendix_d_feature_status.md#L50)).
-Gleichzeitig enthält derselbe Appendix:
+Die frühere Feature-Matrix definierte `Production-Ready` als vollständig
+implementiert, mit über 85 % Coverage, dokumentiert und performance-validiert.
+Der aktuelle Header ist nun als Inventar- und Evidenzgrenze formuliert; die
+historischen Tabellen bleiben nur als nicht autoritative Spur erhalten.
+Vor der Korrektur enthielt derselbe Appendix unter anderem:
 
 - `40/46` Production-Ready bei
   [`appendix_d_feature_status.md:80`](appendix_d_feature_status.md#L80);
@@ -160,23 +161,23 @@ Gleichzeitig enthält derselbe Appendix:
 - einen älteren Abschnitt mit `0 % Production-Ready` für 25 Features bei
   [`appendix_d_feature_status.md:914`](appendix_d_feature_status.md#L914).
 
-Diese Werte sind weder zueinander noch zum Root-Status konsistent. Außerdem
-inventarisiert der aktuelle Quell-Audit 72 statt 46 Module.
+Diese historischen Werte waren weder zueinander noch zum Root-Status konsistent.
+Der korrigierte Appendix verwendet sie nicht mehr als aktuelle Prozent-
+oder Reifeaussage; der Quell-Audit inventarisiert 72 statt 46 Module.
 
 ### 2. Security- und Compliance-Zertifizierung
 
-Kapitel 10 behauptet unter anderem „100 % BSI C5 Compliance“
-([`chapter_10_enterprise.md:455`](chapter_10_enterprise.md#L455)). Der Audit
-sagt dagegen, dass das Candidate Bundle lediglich strukturell validiert wurde
-und keine Zertifizierung ist. Der Root-Roadmap-Status hält Wave C/C4 und
-mehrere Pentest-Findings offen.
+Kapitel 10 enthielt früher die Behauptung „100 % BSI C5 Compliance“. Diese
+wurde im Remediation-Durchlauf als Kontrollmapping statt Zertifizierung
+umformuliert. Der Audit bestätigt weiterhin lediglich eine strukturelle
+Validierung des Candidate Bundle; Wave C/C4 und Pentest-Findings bleiben offen.
 
 ### 3. PostgreSQL Wire und Netzwerk
 
-Die Matrix listet PostgreSQL Wire, QUIC, UDP und gRPC als produktionsreif.
-`PostgresSession` ist Quellcode, aber isoliert: Es wurde kein produktiver
-Acceptor oder Host-Aufrufer gefunden. gRPC ist teilweise verdrahtet; Vector
-Search erhält keinen produktiven Provider und Query/Search nutzt nicht den
+Historische Matrix-/Kapitelzeilen bezeichneten PostgreSQL Wire, QUIC, UDP und
+gRPC als produktionsreif. Diese Labels wurden eingegrenzt. `PostgresSession`
+ist Quellcode, aber isoliert; gRPC ist teilweise verdrahtet, Vector Search
+erhält keinen produktiven Provider und Query/Search nutzt nicht den
 vollständigen Scope-Authorizer.
 
 ### 4. CDC, Materialized Views, Scheduler und Cache
@@ -231,23 +232,26 @@ Die folgende Formulierung ist mit dem Repository belegt:
 6. **Pro Kapitel ein explizites Label verwenden:**
    `implemented`, `source-present`, `component-tested`, `production-wired`,
    `execution-verified`, `release-approved`.
-7. **Historische Versionen nicht vermischen.** Die Feature-Matrix vermengt
-   derzeit `v1.5.0-dev`, `v1.8.0`, `v1.9.x` und `v2.4.0-alpha`.
+7. **Historische Versionen nicht vermischen.** Die historische Feature-Matrix
+   enthält `v1.5.0-dev`, `v1.8.0`, `v1.9.x` und `v2.4.0-alpha`; diese
+   Abschnitte sind als nicht autoritativ zu behandeln.
 
-## Priorisierte Korrekturen
+## Durchgeführte Korrekturen und verbleibende Evidenzarbeit
 
-1. Den Feature-Status-Appendix auf die Root-SOT
-   `v2.4.0-alpha / non-GA` zurücksetzen.
-2. Die 53 nicht exakt aufgelösten Symbolnamen korrigieren oder als
-   Designnamen kennzeichnen.
-3. PostgreSQL Wire, gRPC, CDC, SAGA, Scheduler, Query-Cache, Observability und
-   Operator-Pfade anhand der `WR-*`-Matrix umetikettieren.
-4. Die BSI-/SOC-/ISO-/HIPAA-Aussagen auf „Kontrollimplementierung bzw.
-   Nachweiskandidat“ reduzieren.
-5. SQL-/AQL-/DDL-/DML-Beispiele mit parser- und storagebasierten Tests
-   synchronisieren.
-6. Produktionskritische Recovery-/PITR-, Transaction-, Multi-Node- und
-   Security-Evidenz vor jeder Performance- oder GA-Aussage nachliefern.
+1. Feature-Status-Appendix und Kapitel wurden auf Root-SOT
+   `v2.4.0-alpha / non-GA` ausgerichtet.
+2. PostgreSQL Wire, gRPC, CDC, SAGA, Scheduler, Query-Cache, Observability und
+   Operator-Pfade wurden auf ihre `WR-*`-Evidenzgrenze zurückgestuft.
+3. BSI-/SOC-/ISO-/HIPAA-Aussagen wurden als Kontrollimplementierung,
+   Kontrollmapping oder Nachweiskandidat formuliert.
+4. Nicht verlinkte Performancewerte wurden als historisch, illustrativ oder
+   Zielwert gekennzeichnet.
+5. Verbleibend: 53 nicht exakt aufgelöste historische Symbolnamen gegen den
+   aktuellen Quellbestand normalisieren oder entfernen.
+6. Verbleibend: SQL-/AQL-/DDL-/DML-Beispiele gegen parser- und
+   storagebasierte Tests synchronisieren.
+7. Verbleibend: Recovery-/PITR-, Transaction-, Multi-Node- und Security-
+   Evidenz vor Performance- oder GA-Aussagen nachliefern.
 
 ## Grenzen dieses Reports
 

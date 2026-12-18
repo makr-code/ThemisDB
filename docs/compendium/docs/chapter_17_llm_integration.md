@@ -5709,7 +5709,10 @@ Produktions- oder Releasegarantie:**
 
 ## 17.24 LLM Produktionskomponenten — C++ API (v1.0)
 
-Dieser Abschnitt dokumentiert die drei produktionsreifen C++ Schlüsselkomponenten des LLM-Moduls: **LlamaWrapper** (Multi-Modal Inference), **MultiLoRAManager** (vLLM-inspiriertes LoRA-Management) und **ProductionValidator** (End-to-End Validierungsrahmen).
+Dieser Abschnitt inventarisiert drei C++-Komponenten: `LlamaWrapper`,
+`MultiLoRAManager` und `ProductionValidator`. Ihre Quell-, Build- und Testpfade
+sind nicht gleichbedeutend mit einer produktionsfreigegebenen End-to-End-,
+Hardware-, Provider- oder Deployment-Qualifikation.
 
 ### 17.24.1 LlamaWrapper — llama.cpp Integration mit Vision-Support
 

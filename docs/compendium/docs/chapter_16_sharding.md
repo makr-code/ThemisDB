@@ -1748,7 +1748,8 @@ Evidenzartefakt verlinkt ist.
 - `tools/fault_injector.py` - Chaos-Engineering-Tool
 
 **Konfiguration:**
-- `config/sharding/shard-router-example.yaml` - Production-Ready Config
+- `config/sharding/shard-router-example.yaml` - historisches Konfigurationsbeispiel;
+  vor Nutzung gegen aktuellen Router-, Security- und Multi-Node-Vertrag prüfen
 - `.github/workflows/sharding-benchmark.yml` - CI/CD Benchmarks
 
 ## 16.14 Sharding C++ Produktions-API (v1.x) {#sharding-cpp-api}
