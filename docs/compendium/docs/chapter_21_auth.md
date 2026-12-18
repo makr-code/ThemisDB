@@ -16,7 +16,7 @@ Exact model backend not verifiable from final document text alone.
 
 ## v2.4.0-alpha roadmap alignment
 
-The current release baseline is v2.4.0-alpha. This chapter reflects the source-verified ROADMAP.md and FUTURE_ENHANCEMENTS.md posture and covers the active roadmap topics: auth, RBAC, JWT, authentication, authorization. 
+The current release baseline is v2.4.0-alpha. This chapter reflects the source-verified ROADMAP.md and FUTURE_ENHANCEMENTS.md posture and covers the active roadmap topics: auth, RBAC, JWT, authentication, authorization.
 
 The chapter aligns to the current implementation status, operational constraints, and validation expectations for the v2.4.0-alpha release line.
 
@@ -47,19 +47,19 @@ flowchart TB
         Kerberos[Kerberos/GSSAPI<br/>Enterprise SSO]
         MFA[Multi-Factor Auth<br/>TOTP RFC 6238]
     end
-    
+
     subgraph "Authorization Layer"
         RBAC[RBAC Scope Check<br/>In-Memory]
         ABAC[ABAC Policy Engine<br/>Ranger-Compatible]
         ACL[Resource ACLs<br/>Fine-Grained]
     end
-    
+
     subgraph "Audit & Compliance"
         AuditLog[Structured Audit Log<br/>Hash Chain]
         SIEM[SIEM Integration<br/>Syslog/Splunk]
         Metrics[Prometheus Metrics<br/>Security Events]
     end
-    
+
     Client --> Token
     Token -->|Success| RBAC
     Token -->|Fail| JWT
@@ -67,7 +67,7 @@ flowchart TB
     JWT -->|Fail| Kerberos
     Kerberos -->|Success| RBAC
     Kerberos -->|Fail| Deny[Access Denied]
-    
+
     MFA -->|Success| RBAC
     RBAC -->|Authorized| ABAC
     RBAC -->|Denied| Deny
@@ -75,12 +75,12 @@ flowchart TB
     ABAC -->|Denied| Deny
     ACL -->|Granted| Resource[Protected Resource]
     ACL -->|Denied| Deny
-    
+
     RBAC --> AuditLog
     ABAC --> AuditLog
     AuditLog --> SIEM
     AuditLog --> Metrics
-    
+
     style MFA fill:#ffd43b
     style RBAC fill:#66ccff
     style AuditLog fill:#51cf66
@@ -130,51 +130,51 @@ private:
     std::chrono::seconds clock_skew{60};  // Time sync tolerance
     std::chrono::seconds jwks_cache_ttl{300};
     std::map<std::string, RSAPublicKey> key_cache;
-    
+
 public:
     ValidationResult validate(const std::string& token) {
         // Step 1: Parse JWT (header, payload, signature)
         auto [header, payload, signature] = parseJWT(token);
-        
+
         // Step 2: Verify algorithm (prevent "none" attack)
         if (header.alg != "RS256") {
             return ValidationResult::error("Unsupported algorithm");
         }
-        
+
         // Step 3: Fetch public key from JWKS
         auto public_key = getPublicKey(header.kid);
         if (!public_key) {
             return ValidationResult::error("Unknown key ID");
         }
-        
+
         // Step 4: Verify signature
         if (!verifyRS256Signature(token, *public_key)) {
             return ValidationResult::error("Invalid signature");
         }
-        
+
         // Step 5: Validate claims
         auto now = std::time(nullptr);
-        
+
         if (payload.exp < now - clock_skew.count()) {
             return ValidationResult::error("Token expired");
         }
-        
+
         if (payload.nbf > now + clock_skew.count()) {
             return ValidationResult::error("Token not yet valid");
         }
-        
+
         if (payload.iss != expected_issuer) {
             return ValidationResult::error("Invalid issuer");
         }
-        
+
         if (payload.aud != expected_audience) {
             return ValidationResult::error("Invalid audience");
         }
-        
+
         // Success
         return ValidationResult::success(payload);
     }
-    
+
 private:
     std::optional<RSAPublicKey> getPublicKey(const std::string& kid) {
         // Check cache
@@ -182,7 +182,7 @@ private:
         if (it != key_cache.end()) {
             return it->second;
         }
-        
+
         // Fetch from JWKS endpoint
         auto jwks = fetchJWKS(jwks_url);
         for (const auto& key : jwks.keys) {
@@ -192,7 +192,7 @@ private:
                 return public_key;
             }
         }
-        
+
         return std::nullopt;
     }
 };
@@ -261,17 +261,17 @@ sequenceDiagram
     participant Client
     participant ThemisDB
     participant KDC as Key Distribution Center
-    
+
     Client->>KDC: Request TGT (kinit)
     KDC->>Client: Ticket-Granting Ticket (TGT)
-    
+
     Client->>KDC: Request Service Ticket<br/>(themisdb/hostname@REALM)
     KDC->>Client: Service Ticket
-    
+
     Client->>ThemisDB: HTTP + Negotiate Header<br/>(SPNEGO Token)
     ThemisDB->>ThemisDB: Validate with Keytab
     ThemisDB->>Client: Authentication Success<br/>+ Principal Identity
-    
+
     Note over ThemisDB: Map Principal → Role<br/>e.g., admin@REALM → admin
 ```
 
@@ -285,83 +285,83 @@ private:
     std::string keytab_file;
     std::map<std::string, std::string> principal_mappings;
     gss_cred_id_t server_creds = GSS_C_NO_CREDENTIAL;
-    
+
 public:
-    KerberosAuthenticator(const Config& cfg) 
+    KerberosAuthenticator(const Config& cfg)
         : service_principal(cfg.service_principal),
           keytab_file(cfg.keytab_file),
           principal_mappings(cfg.principal_mappings) {
-        
+
         // Set keytab environment variable
         setenv("KRB5_KTNAME", keytab_file.c_str(), 1);
-        
+
         // Import service credentials
         gss_name_t server_name;
         gss_buffer_desc name_buf;
         name_buf.value = const_cast<char*>(service_principal.c_str());
         name_buf.length = service_principal.length();
-        
+
         OM_uint32 major_status, minor_status;
-        major_status = gss_import_name(&minor_status, &name_buf, 
-                                        GSS_C_NT_HOSTBASED_SERVICE, 
+        major_status = gss_import_name(&minor_status, &name_buf,
+                                        GSS_C_NT_HOSTBASED_SERVICE,
                                         &server_name);
-        
+
         if (major_status != GSS_S_COMPLETE) {
             throw KerberosException("Failed to import service principal");
         }
-        
+
         // Acquire credentials from keytab
-        major_status = gss_acquire_cred(&minor_status, server_name, 
-                                         GSS_C_INDEFINITE, GSS_C_NO_OID_SET, 
-                                         GSS_C_ACCEPT, &server_creds, 
+        major_status = gss_acquire_cred(&minor_status, server_name,
+                                         GSS_C_INDEFINITE, GSS_C_NO_OID_SET,
+                                         GSS_C_ACCEPT, &server_creds,
                                          nullptr, nullptr);
-        
+
         gss_release_name(&minor_status, &server_name);
-        
+
         if (major_status != GSS_S_COMPLETE) {
             throw KerberosException("Failed to acquire credentials");
         }
     }
-    
+
     AuthResult authenticate(const std::string& spnego_token) {
         gss_buffer_desc input_token;
         input_token.value = const_cast<char*>(spnego_token.c_str());
         input_token.length = spnego_token.length();
-        
+
         gss_ctx_id_t context = GSS_C_NO_CONTEXT;
         gss_buffer_desc output_token = GSS_C_EMPTY_BUFFER;
         gss_name_t client_name;
-        
+
         OM_uint32 major_status, minor_status;
-        major_status = gss_accept_sec_context(&minor_status, &context, 
-                                               server_creds, &input_token, 
-                                               GSS_C_NO_CHANNEL_BINDINGS, 
-                                               &client_name, nullptr, 
-                                               &output_token, nullptr, 
+        major_status = gss_accept_sec_context(&minor_status, &context,
+                                               server_creds, &input_token,
+                                               GSS_C_NO_CHANNEL_BINDINGS,
+                                               &client_name, nullptr,
+                                               &output_token, nullptr,
                                                nullptr, nullptr);
-        
-        if (major_status != GSS_S_COMPLETE && 
+
+        if (major_status != GSS_S_COMPLETE &&
             major_status != GSS_S_CONTINUE_NEEDED) {
             return AuthResult::error("Kerberos authentication failed");
         }
-        
+
         // Extract principal name
         gss_buffer_desc name_buf;
         gss_display_name(&minor_status, client_name, &name_buf, nullptr);
-        std::string principal(static_cast<char*>(name_buf.value), 
+        std::string principal(static_cast<char*>(name_buf.value),
                                name_buf.length);
-        
+
         // Map principal to role
         std::string role = mapPrincipalToRole(principal);
-        
+
         // Cleanup
         gss_release_name(&minor_status, &client_name);
         gss_release_buffer(&minor_status, &name_buf);
         gss_delete_sec_context(&minor_status, &context, GSS_C_NO_BUFFER);
-        
+
         return AuthResult::success(principal, role);
     }
-    
+
 private:
     std::string mapPrincipalToRole(const std::string& principal) {
         // Exact match
@@ -369,14 +369,14 @@ private:
         if (it != principal_mappings.end()) {
             return it->second;
         }
-        
+
         // Wildcard match (e.g., "*@REALM.COM" → "readonly")
         for (const auto& [pattern, role] : principal_mappings) {
             if (matchWildcard(principal, pattern)) {
                 return role;
             }
         }
-        
+
         return "guest";  // Default role
     }
 };
@@ -477,14 +477,14 @@ policies:
     actions: ["metrics.read"]
     resources: ["/metrics", "/health"]
     effect: allow
-    
+
   - id: deny-hr-data-external
     subjects: ["*"]
     actions: ["read", "write"]
     resources: ["/entities/hr:*"]
     effect: deny
     allowed_ip_prefixes: ["10.0.", "192.168.1."]
-    
+
   - id: allow-pii-compliance-team
     subjects: ["compliance-team"]
     actions: ["pii.reveal", "pii.erase"]
@@ -503,7 +503,7 @@ public:
             audit_log.log("AUTHZ_DENIED_SCOPE", req);
             return AuthorizationResult::denied("Insufficient scopes");
         }
-        
+
         // Step 2: ABAC policy evaluation (if configured)
         if (abac_enabled) {
             for (const auto& policy : policies) {
@@ -516,42 +516,42 @@ public:
                 }
             }
         }
-        
+
         audit_log.log("AUTHZ_GRANTED", req);
         return AuthorizationResult::allowed();
     }
-    
+
 private:
     bool policyMatches(const Policy& policy, const AuthRequest& req) {
         // Subject match (user/role)
         if (!matchWildcard(req.user_id, policy.subjects)) {
             return false;
         }
-        
+
         // Action match
         if (!matchWildcard(req.action, policy.actions)) {
             return false;
         }
-        
+
         // Resource match (URL pattern)
         if (!matchWildcard(req.resource, policy.resources)) {
             return false;
         }
-        
+
         // IP address filter
         if (!policy.allowed_ip_prefixes.empty()) {
             if (!ipMatchesPrefix(req.client_ip, policy.allowed_ip_prefixes)) {
                 return false;
             }
         }
-        
+
         // Time window filter
         if (!policy.time_window.empty()) {
             if (!timeInWindow(std::time(nullptr), policy.time_window)) {
                 return false;
             }
         }
-        
+
         return true;
     }
 };
@@ -569,59 +569,59 @@ class TOTPManager {
 private:
     std::map<std::string, TOTPSecret> user_secrets;
     std::map<std::string, std::vector<std::string>> recovery_codes;
-    
+
 public:
     EnrollmentResult enrollUser(const std::string& user_id) {
         // Generate random secret (160 bits)
         std::string secret = generateRandomBase32(20);
-        
+
         user_secrets[user_id] = {secret, std::time(nullptr)};
-        
+
         // Generate 8 recovery codes
         std::vector<std::string> codes;
         for (int i = 0; i < 8; ++i) {
             codes.push_back(generateRecoveryCode());
         }
         recovery_codes[user_id] = codes;
-        
+
         // Generate QR code URL
         std::string qr_url = generateQRCodeURL(user_id, secret);
-        
+
         audit_log.log("MFA_ENROLLED", user_id);
-        
+
         return {secret, codes, qr_url};
     }
-    
+
     bool verifyTOTP(const std::string& user_id, const std::string& code) {
         auto it = user_secrets.find(user_id);
         if (it == user_secrets.end()) {
             return false;
         }
-        
+
         auto& secret = it->second.secret;
         uint64_t current_time = std::time(nullptr);
-        
+
         // Check current time window ± 1 (30s tolerance)
         for (int offset = -1; offset <= 1; ++offset) {
             uint64_t time_step = (current_time / 30) + offset;
             std::string expected = generateTOTP(secret, time_step);
-            
+
             if (code == expected) {
                 audit_log.log("MFA_TOTP_SUCCESS", user_id);
                 return true;
             }
         }
-        
+
         audit_log.log("MFA_TOTP_FAILED", user_id);
         return false;
     }
-    
+
 private:
     std::string generateTOTP(const std::string& secret, uint64_t time_step) {
         // HMAC-SHA1(secret, time_step)
-        auto hmac = hmac_sha1(base32Decode(secret), 
+        auto hmac = hmac_sha1(base32Decode(secret),
                                toBigEndian(time_step));
-        
+
         // Dynamic truncation (RFC 6238)
         int offset = hmac[19] & 0x0F;
         uint32_t code = (
@@ -630,17 +630,17 @@ private:
             ((hmac[offset+2] & 0xFF) << 8) |
             (hmac[offset+3] & 0xFF)
         );
-        
+
         // 6-digit code
         return std::to_string(code % 1000000);
     }
-    
-    std::string generateQRCodeURL(const std::string& user, 
+
+    std::string generateQRCodeURL(const std::string& user,
                                     const std::string& secret) {
         std::string label = "ThemisDB:" + user;
         std::string issuer = "ThemisDB";
-        return "otpauth://totp/" + urlEncode(label) + 
-               "?secret=" + secret + 
+        return "otpauth://totp/" + urlEncode(label) +
+               "?secret=" + secret +
                "&issuer=" + urlEncode(issuer) +
                "&digits=6&period=30";
     }
@@ -669,28 +669,28 @@ authentication:
 class RateLimiter {
 private:
     std::map<std::string, TokenBucket> buckets;
-    
+
 public:
     bool allowRequest(const std::string& client_id) {
         auto& bucket = buckets[client_id];
-        
+
         auto now = std::chrono::steady_clock::now();
         auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
             now - bucket.last_refill).count();
-        
+
         // Refill tokens
         bucket.tokens = std::min(
             bucket.capacity,
             bucket.tokens + elapsed * bucket.refill_rate
         );
         bucket.last_refill = now;
-        
+
         // Check availability
         if (bucket.tokens >= 1) {
             bucket.tokens--;
             return true;
         }
-        
+
         audit_log.log("RATE_LIMIT_EXCEEDED", client_id);
         return false;
     }
@@ -730,24 +730,24 @@ bool validateAQL(const std::string& query) {
     static const std::regex safe_pattern(
         R"(^(FOR|RETURN|FILTER|SORT|LIMIT|LET)\s+[a-zA-Z0-9_\s]+$)"
     );
-    
+
     if (!std::regex_match(query, safe_pattern)) {
         audit_log.log("SUSPICIOUS_QUERY", query);
         return false;
     }
-    
+
     // Blacklist dangerous keywords
     static const std::vector<std::string> dangerous = {
         "REMOVE", "UPDATE", "REPLACE", "INSERT", "UPSERT"
     };
-    
+
     for (const auto& keyword : dangerous) {
         if (query.find(keyword) != std::string::npos) {
             audit_log.log("DANGEROUS_QUERY", query);
             return false;
         }
     }
-    
+
     return true;
 }
 ```
@@ -764,19 +764,19 @@ enum class AuditEventType {
     // Authentication
     AUTH_SUCCESS, AUTH_FAILED, AUTH_LOCKED_OUT,
     MFA_ENROLLED, MFA_TOTP_SUCCESS, MFA_TOTP_FAILED,
-    
+
     // Authorization
     AUTHZ_GRANTED, AUTHZ_DENIED_SCOPE, AUTHZ_DENIED_POLICY,
-    
+
     // Data Access
     DATA_READ, DATA_WRITE, DATA_DELETE,
     PII_REVEALED, PII_ERASED,
-    
+
     // Security Events
     BRUTE_FORCE_DETECTED, SUSPICIOUS_ACTIVITY,
     BINARY_SIGNATURE_VERIFIED, BINARY_SIGNATURE_FAILED,
     VRAM_ALLOCATED, VRAM_SECURE_CLEAR,
-    
+
     // Administrative
     CONFIG_CHANGED, USER_CREATED, USER_DELETED,
     ROLE_ASSIGNED, POLICY_UPDATED
@@ -810,17 +810,17 @@ enum class AuditEventType {
 ```cpp
 void sendToSIEM(const AuditEvent& event) {
     std::ostringstream syslog_msg;
-    
+
     // Priority: Facility 16 (local use 0), Severity based on event
     int priority = (16 << 3) | getSeverityLevel(event.type);
-    
+
     syslog_msg << "<" << priority << ">1 "
                << formatTimestamp(event.timestamp) << " "
                << hostname << " "
                << "themisdb " << getpid() << " "
                << event.event_type << " - "
                << toJSON(event);
-    
+
     udp_socket.sendTo(siem_endpoint, syslog_msg.str());
 }
 ```
@@ -1291,7 +1291,7 @@ auto exchanged = fed_mgr.exchangeToken(
 
 ---
 
-**Nächstes Kapitel:** [Kapitel 22: Encryption](chapter_22_encryption.md)  
+**Nächstes Kapitel:** [Kapitel 22: Encryption](chapter_22_encryption.md)
 **Vorheriges Kapitel:** [Kapitel 20: Performance Tuning](chapter_20_performance.md)
 
 ---
@@ -1304,7 +1304,7 @@ Produktions-, Konformitäts- oder Deployment-Freigabe.
 
 ### 21.10.1 JWTValidator
 
-**Header:** `include/auth/jwt_validator.h`  
+**Header:** `include/auth/jwt_validator.h`
 **Status:** 🟡 Quellkomponente/Testfläche vorhanden; Release-Evidenz offen
 
 `JWTValidator` validiert JWTs gegen einen JWKS-Endpoint (z. B. Keycloak). Signature-Verification erfolgt per RSA-256 oder ES256; Key-Rotation wird automatisch über Cache-TTL abgehandelt. Ab v1.8.0 werden OAuth2 `scope`/`scp`-Claims in `JWTClaims.scopes` übernommen und per `role_scope_map_` geprüft.
@@ -1351,8 +1351,8 @@ JWTClaims claims = fut.get();
 
 ### 21.10.2 OAuth2PKCEHandler
 
-**Header:** `include/auth/oauth_pkce_flow.h`  
-**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
+**Header:** `include/auth/oauth_pkce_flow.h`
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen
 
 Implementiert den OAuth 2.0 Authorization Code Flow mit PKCE (Proof Key for Code Exchange, RFC 7636). Geeignet für SPAs und native Apps ohne Client-Secret.
 
@@ -1381,8 +1381,8 @@ TokenResponse tokens = handler.exchangeCode(auth_code, code_verifier);
 
 ### 21.10.3 SAMLAuthenticator
 
-**Header:** `include/auth/saml_authenticator.h`  
-**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
+**Header:** `include/auth/saml_authenticator.h`
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen
 
 SAML 2.0 Service Provider (SP) für Enterprise SSO. Unterstützt POST- und Redirect-Bindings sowie signierte Assertions mit XMLSec.
 
@@ -1412,8 +1412,8 @@ SAMLUser user = saml.processResponse(saml_response_base64);
 
 ### 21.10.4 WebAuthnAuthenticator
 
-**Header:** `include/auth/webauthn_authenticator.h`  
-**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
+**Header:** `include/auth/webauthn_authenticator.h`
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen
 
 Implementiert WebAuthn / FIDO2 (W3C Recommendation). Unterstützt hardware security keys (YubiKey), platform authenticators (TouchID/Windows Hello) und passkeys.
 
@@ -1446,8 +1446,8 @@ webauthn.finishAuthentication(auth_opts, assertion_response_json, cred);
 
 ### 21.10.5 LDAPAuthenticator
 
-**Header:** `include/auth/ldap_authenticator.h`  
-**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
+**Header:** `include/auth/ldap_authenticator.h`
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen
 
 Bind-Authentication gegen Active Directory oder OpenLDAP. Unterstützt LDAPS (TLS), StartTLS, Connection-Pooling und Group-Mapping zu ThemisDB-Rollen.
 
@@ -1477,8 +1477,8 @@ LDAPUser user = ldap.authenticate("alice", "password123");
 
 ### 21.10.6 MFAManager
 
-**Header:** `include/auth/mfa_authenticator.h`  
-**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
+**Header:** `include/auth/mfa_authenticator.h`
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen
 
 Unterstützt TOTP (RFC 6238 / Google Authenticator), SMS-OTP, Email-OTP, Hardware-TOTP (YubiKey OTP) und WebAuthn als zweiten Faktor.
 
@@ -1510,8 +1510,8 @@ MFAStatus status = mfa.getUserStatus("alice");
 
 ### 21.10.7 SessionManager
 
-**Header:** `include/auth/session_manager.h`  
-**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
+**Header:** `include/auth/session_manager.h`
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen
 
 Verwaltet Server-seitige Sessions mit RocksDB-Persistenz, konfigurierbarem Idle-Timeout und Sliding-Window-Renewal. Unterstützt Multi-Device-Sessions und Forced-Logout.
 
@@ -1541,8 +1541,8 @@ sessions.revokeAll(user_id);
 
 ### 21.10.8 FederatedOIDCProvider
 
-**Header:** `include/auth/oidc_provider.h`  
-**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
+**Header:** `include/auth/oidc_provider.h`
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen
 
 OpenID Connect Provider Federation: mehrere IdPs (Google, Azure AD, Okta, Keycloak) parallel konfigurierbar. Auto-Discovery via `/.well-known/openid-configuration`. Claim-Normalisierung auf interne `JWTClaims`-Struktur.
 
@@ -1578,8 +1578,8 @@ JWTClaims claims = federated.validateToken(id_token);
 
 ### 21.10.9 GSSAPIAuthenticator (Kerberos)
 
-**Header:** `include/auth/gssapi_authenticator.h`  
-**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
+**Header:** `include/auth/gssapi_authenticator.h`
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen
 
 Kerberos v5 über GSSAPI für Enterprise-Single-Sign-On mit Active Directory / MIT Kerberos. Unterstützt Service-Principal-Name (SPN) Negotiation, Token-Delegation und Principal-to-Role-Mapping.
 
@@ -1653,7 +1653,7 @@ auth:
 
 ---
 
-**Nächstes Kapitel:** [Kapitel 22: Encryption](chapter_22_encryption.md)  
+**Nächstes Kapitel:** [Kapitel 22: Encryption](chapter_22_encryption.md)
 **Vorheriges Kapitel:** [Kapitel 20: Performance Tuning](chapter_20_performance.md)
 
 ## 21.10 Auth-Modul — C++ Produktions-API (v1.x) {#auth-module-cpp}
@@ -1879,5 +1879,5 @@ auto tx = fed.exchangeToken(external_token, "target-audience");
 | Auth Primärquellen | [`docs/de/auth/PRIMARY_SOURCES.md`](../../de/auth/PRIMARY_SOURCES.md) |
 | Auth README | [`docs/de/auth/README.md`](../../de/auth/README.md) |
 
-**→ Zurück:** [Kapitel 21b: Security Performance](chapter_21_performance.md)  
+**→ Zurück:** [Kapitel 21b: Security Performance](chapter_21_performance.md)
 **→ Weiter:** [Kapitel 22a: Clients](chapter_22_clients.md)
