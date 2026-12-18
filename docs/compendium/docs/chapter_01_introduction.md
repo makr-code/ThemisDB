@@ -219,7 +219,11 @@ ThemisDB speichert nicht "alles in einem Topf", sondern verwendet ein kanonische
 
 1. **Einheitliche Speicherschicht:** Alle Datenmodelle (Relational, Graph, Dokument, Vektor) werden als binär-serialisierte "Blobs" in RocksDB gespeichert [11], [13]
 2. **Spezialisierte Projektionen:** Leseoptimierte Index-Projektionen pro Modell (relationaler Index, Graph-Adjazenz, HNSW-Vector-Index) [3], [25]
-3. **Gemeinsame Transaction Layer:** RocksDB TransactionDB garantiert ACID über alle Modelle hinweg [20], [46]
+3. **Transaktionsnahe Speicherschicht:** RocksDB TransactionDB und
+   ThemisDB-Manager stellen lokale ACID-Mechanismen für verdrahtete Operationen
+   bereit. Dass jede Graph-/Vector-/Document-/Index-Projektion vollständig und
+   atomar am selben API-Commit teilnimmt, ist noch über den produktiven
+   Cross-Modul-Pfad nachzuweisen.
 
 **Der entscheidende Unterschied zu Polyglot Persistence:**
 

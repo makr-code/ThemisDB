@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 21: Authentifizierung und Autorisierung
 
 ## v2.4.0-alpha roadmap alignment
@@ -14,7 +28,8 @@ The chapter aligns to the current implementation status, operational constraints
 Moderne Datenbanksysteme benötigen robuste Authentifizierungs- und Autorisierungsmechanismen für:
 - **Enterprise Integration**: Single Sign-On (SSO) mit Active Directory/LDAP
 - **API Security**: Token-based authentication für REST/gRPC-APIs
-- **Compliance**: GDPR, SOC 2, HIPAA-konforme Zugriffskontrollen
+- **Compliance-Mapping**: DSGVO-, SOC-2- und HIPAA-relevante Kontrollflächen;
+  keine pauschale Zertifizierung oder rechtliche Konformitätsfreigabe
 - **Audit**: Nachvollziehbarkeit aller sicherheitsrelevanten Operationen
 
 ThemisDB bietet ein mehrschichtiges Authentifizierungssystem mit Fallback-Chain:
@@ -1254,25 +1269,25 @@ auto exchanged = fed_mgr.exchangeToken(
 
 | Komponente | Standard | Status | Primärer Use-Case |
 |------------|----------|--------|-------------------|
-| `JWTValidator` | RFC 7519 / RS256 / ES256 | ✅ Production-Ready | API-Authentifizierung |
-| `OAuth2PkceFlow` | RFC 7636 | ✅ Production-Ready | SPA / Mobile Apps |
-| `SAMLAuthenticator` | SAML 2.0 | ✅ Production-Ready | Enterprise SSO |
-| `WebAuthnAuthenticator` | W3C WebAuthn Level 2 | ✅ Production-Ready | Phishing-resistente MFA |
-| `LDAPAuthenticator` | RFC 4511 + AD | ✅ Production-Ready | Active Directory |
-| `MFAAuthenticator` | RFC 6238 (TOTP) | ✅ Production-Ready | 2FA / MFA |
-| `SessionManager` | Intern | ✅ Production-Ready | Session-Lifecycle |
-| `PasswordPolicy` | NIST SP 800-63B | ✅ Production-Ready | Passwort-Validierung |
-| `FederatedIdentityManager` | OIDC + RFC 8693 | ✅ Production-Ready | Multi-IdP-Orchestrierung |
+| `JWTValidator` | RFC 7519 / RS256 / ES256 | 🟡 Source-/Komponententest vorhanden; Host- und Konformitäts-Evidenz offen | API-Authentifizierung |
+| `OAuth2PkceFlow` | RFC 7636 | 🟡 Implementierung vorhanden; Integrations-/Provider-Evidenz offen | SPA / Mobile Apps |
+| `SAMLAuthenticator` | SAML 2.0 | 🟡 Implementierung vorhanden; Deployment-Evidenz offen | Enterprise SSO |
+| `WebAuthnAuthenticator` | W3C WebAuthn Level 2 | 🟡 Implementierung vorhanden; Browser-/Origin-/Recovery-Evidenz offen | Phishing-resistente MFA |
+| `LDAPAuthenticator` | RFC 4511 + AD | 🟡 Implementierung vorhanden; reale Directory-Evidenz offen | Active Directory |
+| `MFAAuthenticator` | RFC 6238 (TOTP) | 🟡 Implementierung vorhanden; Host-/Policy-Evidenz offen | 2FA / MFA |
+| `SessionManager` | Intern | 🟡 Source-Komponente; Security-/Durability-Grenzen prüfen | Session-Lifecycle |
+| `PasswordPolicy` | NIST SP 800-63B | 🟡 Policy-Implementierung; vollständige Konformität nicht zertifiziert | Passwort-Validierung |
+| `FederatedIdentityManager` | OIDC + RFC 8693 | 🟡 Implementierung vorhanden; Multi-IdP-E2E offen | Multi-IdP-Orchestrierung |
 
 **Performance-Ziele (v1.8.0):**
 
 | Metrik | Ziel | Erreichter Wert |
 |--------|------|-----------------|
-| JWT-Validierung (Cache) | < 1 ms | ✅ 0,4 ms |
-| LDAP-Auth (Pool) | < 20 ms | ✅ 12 ms |
-| WebAuthn-Verify | < 5 ms | ✅ 3 ms |
-| TOTP-Validierung | < 1 ms | ✅ 0,2 ms |
-| Session-Create | < 1 ms | ✅ 0,3 ms |
+| JWT-Validierung (Cache) | < 1 ms | historischer Ziel-/Beispielwert; Rohartefakt offen |
+| LDAP-Auth (Pool) | < 20 ms | historischer Ziel-/Beispielwert; reale Directory-Evidenz offen |
+| WebAuthn-Verify | < 5 ms | historischer Ziel-/Beispielwert; E2E-Evidenz offen |
+| TOTP-Validierung | < 1 ms | historischer Ziel-/Beispielwert; aktueller Run offen |
+| Session-Create | < 1 ms | historischer Ziel-/Beispielwert; aktueller Run offen |
 
 ---
 
@@ -1283,12 +1298,14 @@ auto exchanged = fed_mgr.exchangeToken(
 
 ## 21.10 Production API Reference — Authentication Classes {#chapter_21_10_api_reference}
 
-Dieser Abschnitt dokumentiert die produktionsreifen C++-Klassen des `auth`-Moduls (v1.8.0). Alle Klassen sind im Namespace `themis::auth` implementiert und thread-safe, sofern nicht anders vermerkt.
+Dieser Abschnitt inventarisiert C++-Klassen des `auth`-Moduls. Quellpräsenz,
+registrierte Tests oder einzelne fokussierte Runs begründen keine pauschale
+Produktions-, Konformitäts- oder Deployment-Freigabe.
 
 ### 21.10.1 JWTValidator
 
 **Header:** `include/auth/jwt_validator.h`  
-**Status:** ✅ Production-Ready  
+**Status:** 🟡 Quellkomponente/Testfläche vorhanden; Release-Evidenz offen
 
 `JWTValidator` validiert JWTs gegen einen JWKS-Endpoint (z. B. Keycloak). Signature-Verification erfolgt per RSA-256 oder ES256; Key-Rotation wird automatisch über Cache-TTL abgehandelt. Ab v1.8.0 werden OAuth2 `scope`/`scp`-Claims in `JWTClaims.scopes` übernommen und per `role_scope_map_` geprüft.
 
@@ -1335,7 +1352,7 @@ JWTClaims claims = fut.get();
 ### 21.10.2 OAuth2PKCEHandler
 
 **Header:** `include/auth/oauth_pkce_flow.h`  
-**Status:** ✅ Production-Ready  
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
 
 Implementiert den OAuth 2.0 Authorization Code Flow mit PKCE (Proof Key for Code Exchange, RFC 7636). Geeignet für SPAs und native Apps ohne Client-Secret.
 
@@ -1365,7 +1382,7 @@ TokenResponse tokens = handler.exchangeCode(auth_code, code_verifier);
 ### 21.10.3 SAMLAuthenticator
 
 **Header:** `include/auth/saml_authenticator.h`  
-**Status:** ✅ Production-Ready  
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
 
 SAML 2.0 Service Provider (SP) für Enterprise SSO. Unterstützt POST- und Redirect-Bindings sowie signierte Assertions mit XMLSec.
 
@@ -1396,7 +1413,7 @@ SAMLUser user = saml.processResponse(saml_response_base64);
 ### 21.10.4 WebAuthnAuthenticator
 
 **Header:** `include/auth/webauthn_authenticator.h`  
-**Status:** ✅ Production-Ready  
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
 
 Implementiert WebAuthn / FIDO2 (W3C Recommendation). Unterstützt hardware security keys (YubiKey), platform authenticators (TouchID/Windows Hello) und passkeys.
 
@@ -1430,7 +1447,7 @@ webauthn.finishAuthentication(auth_opts, assertion_response_json, cred);
 ### 21.10.5 LDAPAuthenticator
 
 **Header:** `include/auth/ldap_authenticator.h`  
-**Status:** ✅ Production-Ready  
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
 
 Bind-Authentication gegen Active Directory oder OpenLDAP. Unterstützt LDAPS (TLS), StartTLS, Connection-Pooling und Group-Mapping zu ThemisDB-Rollen.
 
@@ -1461,7 +1478,7 @@ LDAPUser user = ldap.authenticate("alice", "password123");
 ### 21.10.6 MFAManager
 
 **Header:** `include/auth/mfa_authenticator.h`  
-**Status:** ✅ Production-Ready  
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
 
 Unterstützt TOTP (RFC 6238 / Google Authenticator), SMS-OTP, Email-OTP, Hardware-TOTP (YubiKey OTP) und WebAuthn als zweiten Faktor.
 
@@ -1494,7 +1511,7 @@ MFAStatus status = mfa.getUserStatus("alice");
 ### 21.10.7 SessionManager
 
 **Header:** `include/auth/session_manager.h`  
-**Status:** ✅ Production-Ready  
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
 
 Verwaltet Server-seitige Sessions mit RocksDB-Persistenz, konfigurierbarem Idle-Timeout und Sliding-Window-Renewal. Unterstützt Multi-Device-Sessions und Forced-Logout.
 
@@ -1525,7 +1542,7 @@ sessions.revokeAll(user_id);
 ### 21.10.8 FederatedOIDCProvider
 
 **Header:** `include/auth/oidc_provider.h`  
-**Status:** ✅ Production-Ready  
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
 
 OpenID Connect Provider Federation: mehrere IdPs (Google, Azure AD, Okta, Keycloak) parallel konfigurierbar. Auto-Discovery via `/.well-known/openid-configuration`. Claim-Normalisierung auf interne `JWTClaims`-Struktur.
 
@@ -1562,7 +1579,7 @@ JWTClaims claims = federated.validateToken(id_token);
 ### 21.10.9 GSSAPIAuthenticator (Kerberos)
 
 **Header:** `include/auth/gssapi_authenticator.h`  
-**Status:** ✅ Production-Ready  
+**Status:** 🟡 Quellkomponente vorhanden; Host-/Release-Evidenz offen  
 
 Kerberos v5 über GSSAPI für Enterprise-Single-Sign-On mit Active Directory / MIT Kerberos. Unterstützt Service-Principal-Name (SPN) Negotiation, Token-Delegation und Principal-to-Role-Mapping.
 

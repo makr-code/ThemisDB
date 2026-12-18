@@ -73,7 +73,8 @@ FOREIGN KEY(user_id) REFERENCES users(user_id)
 - ✅ Data Integrity durch Constraints
 - ✅ Optimierte Joins
 - ✅ Perfekt für BI/Reporting
-- ✅ ACID über alle Operationen
+- 🟡 ACID für verdrahtete Transaktionsoperationen; vollständige Cross-Model-
+  Veröffentlichung und Recovery separat validieren
 
 **Nachteile:**
 - ❌ Schema-Änderungen erfordern Migrations

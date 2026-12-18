@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 40: Data Governance & Compliance {#chapter_40_data-governance-compliance}
 
 ## v2.4.0-alpha roadmap alignment
@@ -863,11 +877,11 @@ Die folgende Matrix zeigt den aktuellen Compliance-Erfüllungsgrad von ThemisDB 
 | **DSGVO/GDPR** | 2016/679 | 90 % | ✅ | `docs/de/compliance/compliance_dpia.md` |
 | **eIDAS** | 910/2014 | 95 % | ✅ | PKI-Stack implementiert |
 | **NIS2** | 2022/2555 | 70 % | ⚠️ | Teilweise; KRITIS-Erweiterung geplant |
-| **SOC 2 Type II** | — | 85 % | ✅ | Trust Services Criteria erfüllt |
-| **HIPAA** | — | 80 % | ✅ | PHI-Schutz, Zugriffskontrolle, Audit-Trail |
+| **SOC 2 Type II** | — | 85 % historische Selbsteinschätzung | 🟡 | Kontrollmapping; kein unabhängiges Audit/Attest belegt |
+| **HIPAA** | — | 80 % historische Selbsteinschätzung | 🟡 | PHI-Kontrollflächen; Scope-/Auditor-Nachweis offen |
 | **PCI DSS** | v4.0 | 80 % | ✅ | Karteninhaberdaten-Isolation |
 | **NIST CSF** | 2.0 | 75 % | ⚠️ | `docs/de/compliance/compliance_full_checklist.md` |
-| **Common Criteria** | ISO 15408 | EAL2+ | ✅ | Evaluiert |
+| **Common Criteria** | ISO 15408 | EAL2+ als Ziel | 🟡 | Keine unabhängige Evaluierung im aktiven Nachweisbestand |
 | **KRITIS** | BSI-KritisV | 75 % | ⚠️ | Soweit anwendbar |
 | **DIN EN ISO 9001** | 2015 | 80 % | ✅ | Qualitätsmanagementsystem |
 

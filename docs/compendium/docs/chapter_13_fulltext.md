@@ -50,7 +50,8 @@ FOR article IN articles
 Vorteile:
 - ✅ Automatische Wort-Erkennung und Stammformbildung
 - ✅ Relevanz-Ranking (TF-IDF, BM25)
-- ✅ Sehr performant durch invertierte Indizes
+- 🟡 Invertierter Index vorhanden; aktuelle Latenz-/Throughput-Aussage benötigt
+  representative, aufbewahrte Benchmark-Evidenz
 - ✅ Sprachliche Features (Stop-Words, Synonyme)
 
 ---

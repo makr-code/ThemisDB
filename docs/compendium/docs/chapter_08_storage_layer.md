@@ -774,7 +774,10 @@ public:
 
 ### 8.7.1 Baseline vs Optimized Configuration
 
-**Setup:** 1M Entity Inserts + 10M Random Reads
+**Historisches/illustratives Setup:** 1M Entity Inserts + 10M Random Reads.
+Die folgenden Zahlen sind keine aktuelle Release-Baseline. Für eine belastbare
+Aussage fehlen hier mindestens Source-SHA, Hardware, RocksDB-/Durability-Optionen,
+Compiler, Wiederholungen und aufbewahrte Rohdaten.
 
 **Baseline (Default RocksDB Config):**
 
@@ -819,7 +822,9 @@ Threads     Baseline        Optimized       Scaling Efficiency
 16          580K ops/s      840K ops/s      47%
 ```
 
-**Interpretation:** Optimized Config scales besser bis 8 Threads (75% vs 67% Baseline).
+**Historische Interpretation:** Nur mit den ursprünglichen Run-Artefakten als
+Messung bewerten; im aktuellen Repository sind diese Werte nicht als
+repräsentative Releaseergebnisse freigegeben.
 
 ---
 
@@ -851,15 +856,16 @@ Threads     Baseline        Optimized       Scaling Efficiency
 - [ ] Filesystem: XFS mit noatime, discard
 - [ ] RocksDB: Prefix-Extractor, Partitioned Filters
 
-### 📊 Expected Performance
+### 📊 Historische Performance-Zielwerte
 
-Mit vollständiger Implementierung aller Optimierungen:
+Bei vollständiger, erneut messbarer Implementierung könnten folgende frühere
+Zielwerte als Hypothese dienen; sie sind keine Production-Grade-Garantie:
 
 ```
 Random Writes:  672.000 ops/sec (103% von RocksDB Baseline)
 Random Reads:   1.680.000 ops/sec (94% von RocksDB Baseline)
-p99 Latency:    5.2ms (Production-Grade)
-Overall Grade:  A- (85-90% Compliance)
+p99 Latency:    5.2ms (historischer Beispielwert)
+Overall Grade:  nicht freigegeben; fehlende aktuelle Release-Baseline
 ```
 
 ### 🔗 Weiterführende Dokumentation

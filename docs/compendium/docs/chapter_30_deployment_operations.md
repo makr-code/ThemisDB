@@ -498,11 +498,18 @@ helm uninstall themis-prod -n themis-prod
 
 ## 30.2 Infrastructure as Code mit Terraform {#chapter_30_2_infrastructure_as_code}
 
-Infrastructure as Code (IaC) ermöglicht die deklarative Definition und Versionierung der gesamten Infrastruktur. Wir verwenden Terraform als führendes IaC-Tool, um Cloud-Ressourcen reproduzierbar bereitzustellen, State-Management zu zentralisieren und Drift-Detection durchzuführen. Dies gewährleistet Konsistenz zwischen Entwicklungs-, Staging- und Produktionsumgebungen und ermöglicht vollständige Disaster-Recovery-Szenarien durch Code.
+Infrastructure as Code (IaC) ermöglicht deklarative Infrastrukturdefinition.
+Die folgenden Terraform-Beispiele sind Referenzmuster. Ein gepflegter
+ThemisDB-Terraform-Provider und vollständige Cloud-Module sind im aktuellen
+Repositorybestand nicht als veröffentlichte, validierte Produktoberfläche
+nachgewiesen.
 
 ### 30.2.1 Terraform Provider und Module {#chapter_30_2_1_terraform_provider}
 
-Terraform organisiert Infrastruktur in wiederverwendbare Module, die Cloud-Provider-spezifische Ressourcen kapseln. Wir definieren ein ThemisDB-Modul, das VPC, Subnets, Security Groups, Auto-Scaling-Gruppen und Load Balancer orchestriert. Die Verwendung von Modulen fördert DRY-Prinzipien (Don't Repeat Yourself) und vereinfacht die Wartung über mehrere Umgebungen hinweg.
+Terraform organisiert Infrastruktur in wiederverwendbare Module. Das folgende
+ThemisDB-Beispiel zeigt, welche VPC-, Netzwerk-, Security-Group-,
+Auto-Scaling- und Load-Balancer-Ressourcen ein Betreiber selbst zusammenstellen
+kann; es ist kein Nachweis eines ausgelieferten ThemisDB-Providers.
 
 **Terraform Module für ThemisDB Cluster mit deutschen Kommentaren:**
 
@@ -2337,7 +2344,10 @@ Die Wahl der richtigen Backup-Strategie hängt von RTO/RPO-Anforderungen, verfü
 | Incremental | 8 min | 15% | 2h | 1h | Changes since last backup, chain restore |
 | Continuous (CDC) | N/A | 120% | 5 min | <1 min | Event streaming, WAL replay |
 
-**Methodik:** Backup Time gemessen für 500GB-Datenbank mit Standard-Hardware (NVMe SSD, 10GbE). Storage Size relativ zu Datenbankgröße (Continuous benötigt Base + WAL-Archive). RTO ist typische Recovery-Zeit inklusive Download und Restore. RPO ist maximal möglicher Datenverlust. Full Backups sind standalone, Incremental benötigt vollständige Kette, Continuous benötigt Base + WAL-Replay.
+**Illustrative Methodik:** Die Werte beschreiben ein 500-GB-Beispielszenario.
+Bis ein SHA-gebundener Restore-Drill inklusive Integritätsprüfung,
+Incremental-Kette, Download, Open/Rebuild und RPO/RTO-Ergebnis aufbewahrt wird,
+sind sie Planungshypothesen und keine aktuelle ThemisDB-Backup-Garantie.
 
 ---
 

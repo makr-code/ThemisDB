@@ -237,7 +237,9 @@ Abb. 02.2: Query-Engine-Komponenten
 
 ### ACID-Garantien
 
-ThemisDB garantiert volle ACID-Properties:
+ThemisDB implementiert ACID-Komponenten für den transaktionsverdrahteten
+RocksDB-Pfad. Die folgende Beschreibung ist kein pauschaler Nachweis für jede
+API-, Index-, Graph-, Vector-, CDC- oder Cross-Model-Operation:
 
 **A - Atomicity (Atomarität):**  
 Alle Operationen in einer Transaktion passieren komplett oder gar nicht.

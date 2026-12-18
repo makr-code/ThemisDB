@@ -4792,15 +4792,16 @@ host hostname.example.com
 - **Memory Overhead:** ~10KB per authenticated session
 
 **Scalability:**
-- ✅ Tested with 10,000+ concurrent Kerberos sessions
-- ✅ Thread-safe implementation
-- ✅ Minimal KDC load (tickets cached client-side)
+- Historisches Designziel: 10.000+ parallele Kerberos-Sessions
+- Historischer Designhinweis: Thread-sichere Implementierung
+- Historisches Designziel: geringe KDC-Last durch clientseitiges Ticket-Caching
 
 ---
 
 ### 36.12.11 Conclusion
 
-**Status:** ✅ Production-ready Kerberos authentication
+**Status:** 🟡 Kerberos/GSSAPI-Quellpfad vorhanden; reale
+KDC-/Platform-, Security-, Scale- und Release-Evidenz offen
 
 **What Works:**
 - ✅ Full GSSAPI/SSPI implementation

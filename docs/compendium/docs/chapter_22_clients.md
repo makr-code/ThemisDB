@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 22: Client Libraries & Drivers {#client-libraries-drivers}
 
 ## v2.4.0-alpha roadmap alignment
@@ -310,7 +324,10 @@ db = ThemisDB.from_uri("themis://admin:password@localhost:7687/mydb")
 
 ### 22.3.2 Java JDBC Integration {#java-jdbc-driver}
 
-Der Java JDBC Driver bietet vollständige Integration mit dem Java Database Connectivity Standard, wodurch ThemisDB mit allen JDBC-kompatiblen Tools wie Spring Data, Hibernate und Connection Pool Frameworks verwendet werden kann.
+Der aktuelle Java-SDK-Bestand ist eine Beta-Quellfläche. Eine vollständige,
+veröffentlichte JDBC-Treiberimplementierung mit Spring-Data-, Hibernate- und
+Pool-Kompatibilität ist im Repository nicht als release-qualifiziert belegt;
+das folgende Java-Beispiel ist deshalb als Zielintegration zu verstehen.
 
 **Java JDBC Connection mit HikariCP:**
 
@@ -929,13 +946,16 @@ Prepared Statements cachen Query Plans und Parameter Bindings für wiederholte Q
 
 **Zusammenfassung**
 
-ThemisDB Client Libraries bieten Production-Ready-Features mit:
+ThemisDB enthält Client-SDK-Quellen für mehrere Sprachen. Reife, CI-Ausführung,
+Paketveröffentlichung und E2E-Konformität unterscheiden sich pro SDK; die
+aktuellen Workflows sind dokumentierte Dry-Runs und keine einheitliche
+Produktionsfreigabe:
 
-- **HikariCP-Style Connection Pooling:** 73% niedrigere Latency, 4x höherer Throughput
+- **Connection Pooling:** sprachspezifische Implementierung; veröffentlichte 73-%-/4×-Werte sind nicht als gemeinsame SDK-Baseline belegt
 - **Multi-Language Support:** Python, Java, Node.js, Go, Rust mit idiomatischen APIs
 - **Robuste Error Handling:** Retry Logic mit Exponential Backoff, Circuit Breaker Pattern
 - **Type-Safe Query Builders:** Fluent APIs mit IDE-Autovervollständigung
-- **Performance Optimizations:** Batch Operations (20-30x Speedup), Cursor Streaming, Zero-Copy
+- **Performance-Flächen:** Batch- und Streaming-APIs; konkrete 20–30×-Werte bleiben workload- und sprachabhängige Ziele
 
 **Best Practices:**
 1. Verwenden Sie Connection Pooling mit 10-50 Connections pro Application Server

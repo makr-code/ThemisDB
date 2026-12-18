@@ -311,7 +311,7 @@ rate(rocksdb_compaction_duration_micros[1m])
 | Write Performance | 90% | 🟡 B+ | Good |
 | Scan Performance | 90% | 🟡 B+ | Good |
 | Scaling Efficiency | 85.7% | 🟡 B | Excellent |
-| **Overall** | **75%** | **🟡 B** | **Production Ready** |
+| **Overall** | Historisches Inventar/Score | **🟡** | **v2.4.0-alpha; Release-Gates offen** |
 
 ### Optimization Roadmap
 
