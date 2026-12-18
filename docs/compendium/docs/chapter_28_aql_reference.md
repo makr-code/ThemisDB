@@ -67,7 +67,7 @@ Abb. 28.0: AQL-Query-Execution-Pipeline
 
 ## 28.1 AQL Syntax Fundamentals {#chapter_28_1_syntax_fundamentals}
 
-Wir beginnen mit den syntaktischen Grundlagen von [AQL](../appendix_h_glossary.md#aql), der einheitlichen Abfragesprache von ThemisDB. Die Sprache kombiniert deklarative [SQL](../appendix_h_glossary.md#sql)-Elemente mit funktionalen Programmierparadigmen und Graph-Traversal-Konstrukten zu einer kohärenten Syntax. AQL-Queries folgen einer logischen Ausführungsreihenfolge, die vom [Query Optimizer](../appendix_h_glossary.md#query-optimizer) analysiert und optimiert wird. Das Verständnis dieser Fundamentals ist essentiell für effiziente Datenbankoperationen und Performance-Optimierung.
+Wir beginnen mit den syntaktischen Grundlagen von [AQL](appendix_h_glossary.md#aql), der einheitlichen Abfragesprache von ThemisDB. Die Sprache kombiniert deklarative [SQL](appendix_h_glossary.md#sql)-Elemente mit funktionalen Programmierparadigmen und Graph-Traversal-Konstrukten zu einer kohärenten Syntax. AQL-Queries folgen einer logischen Ausführungsreihenfolge, die vom [Query Optimizer](appendix_h_glossary.md#query-optimizer) analysiert und optimiert wird. Das Verständnis dieser Fundamentals ist essentiell für effiziente Datenbankoperationen und Performance-Optimierung.
 
 ### 28.1.1 Query Structure & Execution Order {#chapter_28_1_1_query_structure}
 
@@ -75,11 +75,11 @@ AQL-Queries folgen einer definierten Ausführungsreihenfolge, die unabhängig vo
 
 **Logische Ausführungsreihenfolge:**
 
-1. **FOR** - [Collection](../appendix_h_glossary.md#collection)-Iteration und [Join](../appendix_h_glossary.md#join)-Operationen
+1. **FOR** - [Collection](appendix_h_glossary.md#collection)-Iteration und [Join](appendix_h_glossary.md#join)-Operationen
 2. **FILTER** - Prädikat-Evaluation und Index-Nutzung
-3. **COLLECT** - Gruppierung mit [Aggregation](../appendix_h_glossary.md#aggregation)
+3. **COLLECT** - Gruppierung mit [Aggregation](appendix_h_glossary.md#aggregation)
 4. **SORT** - Sortierung der Ergebnisse
-5. **LIMIT** - [Pagination](../appendix_h_glossary.md#pagination) und Result-Limiting
+5. **LIMIT** - [Pagination](appendix_h_glossary.md#pagination) und Result-Limiting
 6. **RETURN** - Projektion und Output-Formatting
 
 ```aql
@@ -124,14 +124,14 @@ FOR doc IN collection              // 1. Iteration über Collection
 
 ### 28.1.2 Variable Binding & Scoping Rules {#chapter_28_1_2_variable_binding}
 
-AQL implementiert lexikalisches [Scoping](../appendix_h_glossary.md#scoping) für Variablen. Jede `FOR`- und `LET`-Anweisung führt eine neue Variable im aktuellen Scope ein, die in nachfolgenden Operationen verfügbar ist. Variablen sind immutable (unveränderlich) und folgen dem funktionalen Programmierparadigma. Nested Scopes haben Zugriff auf äußere Scopes, aber nicht umgekehrt.
+AQL implementiert lexikalisches [Scoping](appendix_h_glossary.md#scoping) für Variablen. Jede `FOR`- und `LET`-Anweisung führt eine neue Variable im aktuellen Scope ein, die in nachfolgenden Operationen verfügbar ist. Variablen sind immutable (unveränderlich) und folgen dem funktionalen Programmierparadigma. Nested Scopes haben Zugriff auf äußere Scopes, aber nicht umgekehrt.
 
 **Scoping-Regeln:**
 
 - `FOR`-Variablen: Pro Iteration neu gebunden
 - `LET`-Variablen: Einmalige Bindung, lazy evaluation
 - Subquery-Variablen: Lokaler Scope, nicht außerhalb sichtbar
-- [Bind Variables](../appendix_h_glossary.md#bind-variables) (`@param`): Global für gesamten Query
+- [Bind Variables](appendix_h_glossary.md#bind-variables) (`@param`): Global für gesamten Query
 
 ```aql
 // Variable Scoping Beispiel
@@ -153,7 +153,7 @@ FOR order IN orders
 
 ### 28.1.3 Expression Evaluation & Type Coercion {#chapter_28_1_3_expression_evaluation}
 
-AQL unterstützt [Type Coercion](../appendix_h_glossary.md#type-coercion) nach definierten Regeln, die SQL-Standards folgen. Die Sprache ist stark typisiert, führt aber implizite Konvertierungen durch, wenn diese semantisch sinnvoll sind. Explizite Typ-Konvertierungen mittels `TO_STRING()`, `TO_NUMBER()`, `TO_BOOL()` sind zu bevorzugen für klaren, wartbaren Code.
+AQL unterstützt [Type Coercion](appendix_h_glossary.md#type-coercion) nach definierten Regeln, die SQL-Standards folgen. Die Sprache ist stark typisiert, führt aber implizite Konvertierungen durch, wenn diese semantisch sinnvoll sind. Explizite Typ-Konvertierungen mittels `TO_STRING()`, `TO_NUMBER()`, `TO_BOOL()` sind zu bevorzugen für klaren, wartbaren Code.
 
 **Coercion-Regeln:**
 
@@ -436,11 +436,11 @@ CREATE INDEX embeddings_vector ON embeddings(vector)
 
 ## 28.2.9 Operators & Expressions {#chapter_28_2_9_operators}
 
-Wir analysieren nun die Operator-Hierarchie und Expression-Semantik von [AQL](../appendix_h_glossary.md#aql). Operatoren bilden die Grundbausteine für Prädikat-Evaluation, arithmetische Berechnungen und logische Verknüpfungen. Das Verständnis der Operator-Precedence (Vorrangregeln) ist essentiell für korrektes Query-Writing und vermeidet subtile Bugs durch unerwartete Auswertungsreihenfolgen.
+Wir analysieren nun die Operator-Hierarchie und Expression-Semantik von [AQL](appendix_h_glossary.md#aql). Operatoren bilden die Grundbausteine für Prädikat-Evaluation, arithmetische Berechnungen und logische Verknüpfungen. Das Verständnis der Operator-Precedence (Vorrangregeln) ist essentiell für korrektes Query-Writing und vermeidet subtile Bugs durch unerwartete Auswertungsreihenfolgen.
 
 ### Comparison Operators {#chapter_28_2_9_1_comparison}
 
-AQL implementiert die Standard-Vergleichsoperatoren mit SQL-kompatibler Semantik. Der `IN`-Operator prüft Mengen-Zugehörigkeit und kann [Index](../appendix_h_glossary.md#index)-optimiert werden, wenn die rechte Seite eine [Subquery](../appendix_h_glossary.md#subquery) auf indiziertem Feld ist.
+AQL implementiert die Standard-Vergleichsoperatoren mit SQL-kompatibler Semantik. Der `IN`-Operator prüft Mengen-Zugehörigkeit und kann [Index](appendix_h_glossary.md#index)-optimiert werden, wenn die rechte Seite eine [Subquery](appendix_h_glossary.md#subquery) auf indiziertem Feld ist.
 
 | Operator | Semantik | Index-Nutzung | NULL-Verhalten |
 |----------|----------|---------------|----------------|
@@ -452,7 +452,7 @@ AQL implementiert die Standard-Vergleichsoperatoren mit SQL-kompatibler Semantik
 
 ### Logical Operators & Precedence {#chapter_28_2_9_2_logical}
 
-Logische Operatoren folgen [Short-Circuit-Evaluation](../appendix_h_glossary.md#short-circuit): `AND` evaluiert rechte Seite nicht bei `false` links, `OR` nicht bei `true` links. Dies ermöglicht Performance-Optimierungen und sichere Null-Checks.
+Logische Operatoren folgen [Short-Circuit-Evaluation](appendix_h_glossary.md#short-circuit): `AND` evaluiert rechte Seite nicht bei `false` links, `OR` nicht bei `true` links. Dies ermöglicht Performance-Optimierungen und sichere Null-Checks.
 
 **Precedence (höchste zuerst):**
 
@@ -523,7 +523,7 @@ Arithmetische Operationen folgen IEEE 754 Standard für Fließkomma-Arithmetik. 
 
 ## 28.2.10 Subqueries & Nested Loops {#chapter_28_2_10_subqueries}
 
-[Subqueries](../appendix_h_glossary.md#subquery) in AQL ermöglichen verschachtelte Datenverarbeitung und komplexe Aggregationen. Wir unterscheiden zwischen correlated (abhängigen) und non-correlated (unabhängigen) Subqueries, die drastisch unterschiedliche Performance-Charakteristiken aufweisen. Das Verständnis dieser Unterschiede ist kritisch für Query-Optimierung in produktiven Systemen (siehe auch → Kapitel 21: Performance Tuning).
+[Subqueries](appendix_h_glossary.md#subquery) in AQL ermöglichen verschachtelte Datenverarbeitung und komplexe Aggregationen. Wir unterscheiden zwischen correlated (abhängigen) und non-correlated (unabhängigen) Subqueries, die drastisch unterschiedliche Performance-Charakteristiken aufweisen. Das Verständnis dieser Unterschiede ist kritisch für Query-Optimierung in produktiven Systemen (siehe auch → Kapitel 21: Performance Tuning).
 
 ### Correlated vs Non-Correlated Subqueries {#chapter_28_2_10_1_types}
 
@@ -620,7 +620,7 @@ FOR customer IN customers
 
 ## 28.2.11 JOIN Operations {#chapter_28_2_11_joins}
 
-[JOIN](../appendix_h_glossary.md#join)-Operationen verknüpfen Daten aus mehreren [Collections](../appendix_h_glossary.md#collection). AQL implementiert JOINs deklarativ durch verschachtelte `FOR`-Schleifen mit `FILTER`-Bedingungen. Der Query Optimizer erkennt JOIN-Patterns und wählt optimale [Execution Strategies](../appendix_h_glossary.md#execution-strategy) (Nested Loop, Hash Join, Merge Join) basierend auf Kardinalitäten und verfügbaren Indizes.
+[JOIN](appendix_h_glossary.md#join)-Operationen verknüpfen Daten aus mehreren [Collections](appendix_h_glossary.md#collection). AQL implementiert JOINs deklarativ durch verschachtelte `FOR`-Schleifen mit `FILTER`-Bedingungen. Der Query Optimizer erkennt JOIN-Patterns und wählt optimale [Execution Strategies](appendix_h_glossary.md#execution-strategy) (Nested Loop, Hash Join, Merge Join) basierend auf Kardinalitäten und verfügbaren Indizes.
 
 ### INNER vs LEFT JOIN Semantics {#chapter_28_2_11_1_join_types}
 
@@ -663,7 +663,7 @@ FOR order IN orders
 
 ### JOIN Optimization Strategies {#chapter_28_2_11_2_optimization}
 
-Die Wahl der JOIN-Strategie hängt von Collection-Größen, [Cardinalities](../appendix_h_glossary.md#cardinality) und Indizes ab:
+Die Wahl der JOIN-Strategie hängt von Collection-Größen, [Cardinalities](appendix_h_glossary.md#cardinality) und Indizes ab:
 
 1. **Nested Loop Join:** Optimal bei kleinen inneren Collections oder guten Indizes
 2. **Hash Join:** Optimal bei großen Collections ohne Index
@@ -680,11 +680,11 @@ Die Wahl der JOIN-Strategie hängt von Collection-Größen, [Cardinalities](../a
 
 ## 28.2.12 Transactions in AQL {#chapter_28_2_12_transactions}
 
-[Transaktionen](../appendix_h_glossary.md#transaction) garantieren [ACID](../appendix_h_glossary.md#acid)-Eigenschaften für Multi-Document-Operationen. ThemisDB unterstützt Stream Transactions für AQL-Queries und JavaScript Transactions für prozedurale Logik. Wir fokussieren hier auf AQL Stream Transactions, die deklarative Syntax mit transaktionalen Garantien kombinieren (siehe auch → Kapitel 2: ACID & MVCC, Kapitel 34: Transaction Processing).
+[Transaktionen](appendix_h_glossary.md#transaction) garantieren [ACID](appendix_h_glossary.md#acid)-Eigenschaften für Multi-Document-Operationen. ThemisDB unterstützt Stream Transactions für AQL-Queries und JavaScript Transactions für prozedurale Logik. Wir fokussieren hier auf AQL Stream Transactions, die deklarative Syntax mit transaktionalen Garantien kombinieren (siehe auch → Kapitel 2: ACID & MVCC, Kapitel 34: Transaction Processing).
 
 ### Stream Transactions & Isolation Levels {#chapter_28_2_12_1_stream_tx}
 
-Stream Transactions in AQL nutzen [MVCC](../appendix_h_glossary.md#mvcc) (Multi-Version Concurrency Control) für non-blocking Reads. Das Isolation Level ist standardmäßig `READ COMMITTED`, was bedeutet, dass nur committete Änderungen sichtbar sind. Für höhere Isolation kann `SERIALIZABLE` gewählt werden, was jedoch zu erhöhtem [Lock-Contention](../appendix_h_glossary.md#lock-contention) führt.
+Stream Transactions in AQL nutzen [MVCC](appendix_h_glossary.md#mvcc) (Multi-Version Concurrency Control) für non-blocking Reads. Das Isolation Level ist standardmäßig `READ COMMITTED`, was bedeutet, dass nur committete Änderungen sichtbar sind. Für höhere Isolation kann `SERIALIZABLE` gewählt werden, was jedoch zu erhöhtem [Lock-Contention](appendix_h_glossary.md#lock-contention) führt.
 
 ```javascript
 // AQL Stream Transaction mit deutschen Kommentaren
@@ -755,7 +755,7 @@ Transaktionen werden automatisch bei uncaught Exceptions abgebrochen (rollback).
 
 ## 28.2.13 Graph Traversal Queries {#chapter_28_2_13_graph_traversal}
 
-[Graph-Traversal](../appendix_h_glossary.md#graph-traversal) in AQL ermöglicht Pfad-Analysen und Netzwerk-Queries auf Graph-Strukturen. Die Syntax unterstützt variable Traversal-Tiefe, Richtungs-Spezifikation (OUTBOUND, INBOUND, ANY) und Pruning für Performance-Optimierung. ThemisDB implementiert effiziente Graph-Algorithmen wie Breadth-First Search (BFS) und Depth-First Search (DFS) (siehe auch → Kapitel 10: Graph Model, Kapitel 21: Graph Query Optimization).
+[Graph-Traversal](appendix_h_glossary.md#graph-traversal) in AQL ermöglicht Pfad-Analysen und Netzwerk-Queries auf Graph-Strukturen. Die Syntax unterstützt variable Traversal-Tiefe, Richtungs-Spezifikation (OUTBOUND, INBOUND, ANY) und Pruning für Performance-Optimierung. ThemisDB implementiert effiziente Graph-Algorithmen wie Breadth-First Search (BFS) und Depth-First Search (DFS) (siehe auch → Kapitel 10: Graph Model, Kapitel 21: Graph Query Optimization).
 
 ### Depth-First vs Breadth-First Traversal {#chapter_28_2_13_1_bfs_dfs}
 
@@ -851,7 +851,7 @@ FOR path IN all_paths
 
 ## 28.2.14 Query Optimization Techniques {#chapter_28_2_14_optimization}
 
-[Query-Optimierung](../appendix_h_glossary.md#query-optimization) ist essentiell für Performance in produktiven Systemen. AQL bietet das `EXPLAIN`-Statement zur Analyse von [Query Plans](../appendix_h_glossary.md#query-plan) und zur Identifikation von Performance-Bottlenecks. Wir analysieren systematisch Optimierungs-Strategien wie Index-Nutzung, Early Filtering, Projection Pushdown und Covering Indexes (siehe auch → Kapitel 21: Query Performance, Kapitel 34: Execution Plans).
+[Query-Optimierung](appendix_h_glossary.md#query-optimization) ist essentiell für Performance in produktiven Systemen. AQL bietet das `EXPLAIN`-Statement zur Analyse von [Query Plans](appendix_h_glossary.md#query-plan) und zur Identifikation von Performance-Bottlenecks. Wir analysieren systematisch Optimierungs-Strategien wie Index-Nutzung, Early Filtering, Projection Pushdown und Covering Indexes (siehe auch → Kapitel 21: Query Performance, Kapitel 34: Execution Plans).
 
 ### EXPLAIN Output & Interpretation {#chapter_28_2_14_1_explain}
 
@@ -949,7 +949,7 @@ Der Optimizer schiebt Filter-Bedingungen möglichst früh in die Execution Pipel
 
 ## 28.3 Built-in Functions Reference {#chapter_28_3_functions_ref}
 
-Wir präsentieren nun eine systematische Kategorisierung aller 360+ eingebauten [Funktionen](../appendix_h_glossary.md#function) von AQL. Diese Funktionen decken String-Manipulation, numerische Berechnungen, Datum/Zeit-Operationen, [Array](../appendix_h_glossary.md#array)-Verarbeitung, Objekt-Manipulation, [Geospatial](../appendix_h_glossary.md#geospatial)-Queries und [Vector](../appendix_h_glossary.md#vector)-Operationen ab. Das Verständnis der Funktions-Kategorien und ihrer Performance-Charakteristiken ist fundamental für effektives Query-Writing.
+Wir präsentieren nun eine systematische Kategorisierung aller 360+ eingebauten [Funktionen](appendix_h_glossary.md#function) von AQL. Diese Funktionen decken String-Manipulation, numerische Berechnungen, Datum/Zeit-Operationen, [Array](appendix_h_glossary.md#array)-Verarbeitung, Objekt-Manipulation, [Geospatial](appendix_h_glossary.md#geospatial)-Queries und [Vector](appendix_h_glossary.md#vector)-Operationen ab. Das Verständnis der Funktions-Kategorien und ihrer Performance-Charakteristiken ist fundamental für effektives Query-Writing.
 
 ### 28.3.1 Function Categories Overview {#chapter_28_3_1_overview}
 
@@ -968,7 +968,7 @@ Die folgende Tabelle quantifiziert den Funktionsumfang und dokumentiert typische
 
 ### 28.3.2 String Functions Deep Dive {#chapter_28_3_2_strings}
 
-String-Funktionen ermöglichen Text-Manipulation, Pattern-Matching und Validierung. [Regular Expressions](../appendix_h_glossary.md#regex) werden mittels PCRE2-Library implementiert und unterstützen moderne Regex-Features. Performance ist exzellent für einfache Operationen, komplexe Regex können jedoch Millisekunden benötigen.
+String-Funktionen ermöglichen Text-Manipulation, Pattern-Matching und Validierung. [Regular Expressions](appendix_h_glossary.md#regex) werden mittels PCRE2-Library implementiert und unterstützen moderne Regex-Features. Performance ist exzellent für einfache Operationen, komplexe Regex können jedoch Millisekunden benötigen.
 
 **Key Functions:**
 
@@ -1022,7 +1022,7 @@ FOR user IN users
 
 ### 28.3.3 Numeric Functions Deep Dive {#chapter_28_3_3_numeric}
 
-Numerische Funktionen decken Basis-Arithmetik, trigonometrische Operationen und statistische Berechnungen ab. Alle Funktionen folgen IEEE 754 Standard für [Floating-Point](../appendix_h_glossary.md#floating-point)-Arithmetik.
+Numerische Funktionen decken Basis-Arithmetik, trigonometrische Operationen und statistische Berechnungen ab. Alle Funktionen folgen IEEE 754 Standard für [Floating-Point](appendix_h_glossary.md#floating-point)-Arithmetik.
 
 **Key Functions:**
 
@@ -1064,7 +1064,7 @@ FOR product IN products
 
 ### 28.3.4 Array Functions Deep Dive {#chapter_28_3_4_arrays}
 
-Array-Funktionen ermöglichen [funktionale Programmierung](../appendix_h_glossary.md#functional-programming) mit Collections. Operationen wie `MAP`, `FILTER`, `REDUCE` folgen JavaScript-Semantik und ermöglichen deklarative Datenverarbeitung.
+Array-Funktionen ermöglichen [funktionale Programmierung](appendix_h_glossary.md#functional-programming) mit Collections. Operationen wie `MAP`, `FILTER`, `REDUCE` folgen JavaScript-Semantik und ermöglichen deklarative Datenverarbeitung.
 
 **Key Functions:**
 
@@ -1647,7 +1647,7 @@ AQL bietet **479 Sprachelemente**:
 
 - **Kapitel 5-9:** Praktische Beispiele für jedes Datenmodell
 - **Kapitel 21:** Query Optimization
-- **AQL Grammar:** [aql/AQL_GRAMMAR_EXTENDED_v1.3.1.ebnf](../../aql/AQL_GRAMMAR_EXTENDED_v1.3.1.ebnf)
+- **AQL Grammar:** [aql/AQL_GRAMMAR_EXTENDED_v1.3.1.ebnf](../../../aql/AQL_GRAMMAR_EXTENDED_v1.3.1.ebnf)
 
 ---
 
@@ -2145,7 +2145,7 @@ RETURN { deleted: LENGTH(to_delete) }
 - **Kapitel 10:** Graph Database Model (Traversal Algorithms)
 - **Kapitel 21:** Performance Tuning & Benchmarking
 - **Kapitel 34:** Query Optimizer Internals (Execution Plans, Statistics)
-- **AQL Grammar:** [aql/AQL_GRAMMAR_EXTENDED_v1.3.1.ebnf](../../aql/AQL_GRAMMAR_EXTENDED_v1.3.1.ebnf)
+- **AQL Grammar:** [aql/AQL_GRAMMAR_EXTENDED_v1.3.1.ebnf](../../../aql/AQL_GRAMMAR_EXTENDED_v1.3.1.ebnf)
 
 ## 28.19 AQL Advanced C++ API (v1.x) {#aql-advanced-cpp}
 
