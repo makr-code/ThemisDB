@@ -143,6 +143,12 @@ new cache entries. Push/manual producers remain the trusted cache writers.
 Final release packages receive GitHub build-provenance attestations and are
 verified with `gh attestation verify` before publication.
 
+Current live cache measurement (2026-12-19): 38 entries, 7.265 GiB total,
+72.6% of the default 10 GiB repository cache budget. The two largest entries
+are CMake snapshots of 3.69 GiB (Linux ARM64) and 2.38 GiB (Linux AMD64); no
+tracked entry has reached the seven-day unused-cache eviction risk window.
+Use `tools/ci/report_ci_cache_metrics.py` to refresh this measurement.
+
 Windows CTest is scoped by event: push/manual Mainline builds
 `themis_release_critical_tests` and runs the `release_critical` label; the
 scheduled Mainline retains the full Windows inventory. Both scopes disable

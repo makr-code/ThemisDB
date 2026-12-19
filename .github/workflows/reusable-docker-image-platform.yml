@@ -91,10 +91,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
-  attestations: write
-  security-events: write
 
 concurrency:
   group: docker-platform-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}
@@ -140,6 +136,12 @@ jobs:
     name: "Build: Docker ${{ inputs.platform }}"
     runs-on: ${{ inputs.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+      security-events: write
     outputs:
       digest: ${{ steps.build-candidate.outputs.digest }}
       platform_tag: ${{ steps.platform-tag.outputs.value }}

@@ -195,6 +195,14 @@ Each optimization change must prove:
   `gh attestation verify` succeeds before publication.
 - All 49 scheduled entries now use non-zero start minutes in addition to
   unique cron expressions, avoiding GitHub's documented top-of-hour load.
+- Workflow-level permissions are read-only repository-wide; publish, scan,
+  attestation and tracker writes are scoped to the mutating job. A security
+  policy checker enforces this plus privileged-cache and release-attestation
+  rules.
+- Live cache metrics on 2026-12-19 report 38 caches totaling 7.265 GiB
+  (72.6% of the 10 GiB default budget), with no entry at the seven-day
+  eviction-risk threshold. The two largest CMake snapshots consume 3.69 GiB
+  and 2.38 GiB, making key consolidation/retention the next cost focus.
 - Security scanner and governance multi-schedule workflows are now routed by
   `github.event.schedule`: weekly scanners and daily/weekly/quarterly
   governance jobs no longer execute on every cron of the same workflow.

@@ -18,7 +18,6 @@ name: "Security: Fortify AST Scan [Scheduled]"
 permissions:
   actions: read
   contents: read
-  security-events: write
 
 # Rechenaufwand-Score: R=5 (K=4, L=4, N=4) | last-calibrated: 2026-08-25
 # Trigger policy: scheduled vendor SAST with manual dispatch only; no PR triggering.

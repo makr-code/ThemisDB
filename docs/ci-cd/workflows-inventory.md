@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # GitHub Actions Workflows Inventory
 
-**Generated:** 2026-12-19 13:04:42
+**Generated:** 2026-12-19 13:21:53
 
 **Total Workflows:** 104
 
@@ -1645,10 +1645,7 @@ Exact model backend not verifiable from final document text alone.
 **Technologies:** CMake, Go, Python, Rust
 
 **Permissions:**
-- pull-requests: write
 - contents: read
-- issues: write
-- checks: write
 
 **Concurrency:**
 - group: rag-eval-${{ github.event.pull_request.number || github.ref }}
@@ -2001,7 +1998,6 @@ Exact model backend not verifiable from final document text alone.
 
 **Permissions:**
 - contents: read
-- pull-requests: write
 
 **Concurrency:**
 - group: gate-workflow-guidelines-${{ github.ref }}
@@ -2805,10 +2801,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Permissions:**
 - contents: read
-- packages: write
-- id-token: write
-- attestations: write
-- security-events: write
+- actions: read
 
 **Concurrency:**
 - group: docker-image-${{ github.workflow }}-${{ github.ref_type || 'ref' }}-${{ github.ref_name || github.sha }}-${{ inputs.registry || github.event.inputs.registry || 'ghcr.io' }}-${{ inputs.push_to_registry || github.event.inputs.push_to_registry || 'false' }}-${{ inputs.dry_run || github.event.inputs.dry_run || 'false' }}
@@ -3429,10 +3422,6 @@ Exact model backend not verifiable from final document text alone.
 
 **Permissions:**
 - contents: read
-- packages: write
-- id-token: write
-- attestations: write
-- security-events: write
 
 **Concurrency:**
 - group: docker-platform-${{ github.workflow }}-${{ github.ref }}-${{ inputs.platform }}
@@ -3699,7 +3688,6 @@ Exact model backend not verifiable from final document text alone.
 
 **Permissions:**
 - contents: read
-- issues: write
 
 **Concurrency:**
 - group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.operation }}-${{ inputs.issue-number || inputs.issue-marker || inputs.issue-title || 'unscoped' }}
@@ -3741,7 +3729,6 @@ Exact model backend not verifiable from final document text alone.
 
 **Permissions:**
 - contents: read
-- security-events: write
 - actions: read
 
 **Concurrency:**
@@ -3859,7 +3846,6 @@ Exact model backend not verifiable from final document text alone.
 **Permissions:**
 - actions: read
 - contents: read
-- security-events: write
 
 **Concurrency:**
 - group: ${{ github.workflow }}-${{ github.ref }}

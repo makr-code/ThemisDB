@@ -93,7 +93,6 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.operation }}-${{ inputs.issue-number || inputs.issue-marker || inputs.issue-title || 'unscoped' }}
@@ -120,6 +119,9 @@ jobs:
   status:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
     outputs:
       issue-number: ${{ steps.status.outputs.issue-number }}
       action-result: ${{ steps.status.outputs.action-result }}
