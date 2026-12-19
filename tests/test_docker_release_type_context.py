@@ -311,24 +311,19 @@ class DockerReleaseTypeContextTests(unittest.TestCase):
             self.assertIn("rebuilding", result.stdout)
 
     def test_missing_tags_are_created_after_platform_builds_and_before_publication(self):
+        create_job = self.release["jobs"]["create-release-tag"]
         manifest = self.release["jobs"]["merge-image-manifest"]
-        self.assertEqual(manifest["permissions"]["contents"], "write")
+        self.assertEqual(create_job["permissions"], {"contents": "write"})
+        self.assertEqual(manifest["permissions"]["contents"], "read")
         creation = next(
-            step for step in manifest["steps"]
+            step for step in create_job["steps"]
             if step.get("name") == "Create missing release tag"
         )
-        publication = next(
-            step for step in manifest["steps"]
-            if step.get("name") == "Sign staged image and publish verified release tags"
-        )
         self.assertEqual(
-            creation["if"],
-            "needs.prepare-release-context.outputs.tag_exists == 'false'",
+            create_job["needs"],
+            ["prepare-release-context", "build-platforms"],
         )
-        self.assertLess(
-            manifest["steps"].index(creation),
-            manifest["steps"].index(publication),
-        )
+        self.assertIn("create-release-tag", manifest["needs"])
         self.assertIn("createRef", creation["with"]["script"])
         self.assertIn("getRef", creation["with"]["script"])
         self.assertNotIn("updateRef", creation["with"]["script"])
