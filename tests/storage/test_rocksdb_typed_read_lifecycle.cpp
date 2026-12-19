@@ -1025,6 +1025,32 @@ TEST_F(RocksDbTypedReadLifecycleTest,
     std::filesystem::remove_all(sst_dir, ignored);
 }
 
+TEST_F(RocksDbTypedReadLifecycleTest,
+       PortableCheckpointIncludesUnflushedWalDisabledWrites) {
+    auto cfg = config();
+    const auto wal_dir = path_.string() + "-external-wal";
+    ASSERT_TRUE(std::filesystem::create_directories(wal_dir));
+    cfg.wal_dir = wal_dir;
+    cfg.enable_wal = false;
+    RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+    ASSERT_TRUE(db.put("before-checkpoint", std::string("snapshot")));
+    const auto checkpoint = path_.string() + "-external-checkpoint";
+    ASSERT_TRUE(db.createCheckpoint(checkpoint));
+    ASSERT_TRUE(db.put("after-checkpoint", std::string("must-not-replay")));
+    ASSERT_TRUE(db.restoreFromCheckpoint(checkpoint));
+    const auto before = db.getString("before-checkpoint");
+    const auto after = db.getString("after-checkpoint");
+    ASSERT_TRUE(before);
+    ASSERT_TRUE(after);
+    EXPECT_EQ(before.value(), std::optional<std::string>{"snapshot"});
+    EXPECT_FALSE(after.value());
+    ASSERT_TRUE(db.close());
+    std::error_code ignored;
+    std::filesystem::remove_all(checkpoint, ignored);
+    std::filesystem::remove_all(wal_dir, ignored);
+}
+
 #if THEMIS_TEST_HAS_ROCKSDB_BACKUP
 TEST_F(RocksDbTypedReadLifecycleTest,
        CorruptBackupRestoreFailurePreservesAndReopensOriginalDatabase) {
