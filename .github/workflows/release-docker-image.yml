@@ -223,6 +223,8 @@ jobs:
       source_sha: ${{ steps.version.outputs.source_sha }}
       edition: ${{ steps.version.outputs.edition }}
       release_type: ${{ steps.version.outputs.release_type }}
+      tag_exists: ${{ steps.version.outputs.tag_exists }}
+      requires_source_preflight: ${{ steps.version.outputs.requires_source_preflight }}
       dry_run: ${{ steps.push-policy.outputs.dry_run }}
       tag_list: ${{ steps.tags.outputs.value }}
       push_requested: ${{ steps.push-policy.outputs.push_requested }}
@@ -380,22 +382,43 @@ jobs:
             *) echo "::error::Private-edition images require a provisioned private delivery pipeline."; exit 1 ;;
           esac
           SOURCE_IS_TAG=false
+          TAG_EXISTS=true
+          TAG_CREATION_NEEDED=false
+          REQUIRES_SOURCE_PREFLIGHT=false
           if [[ "${USE_WORKFLOW_SOURCE}" == "true" ]]; then
             SOURCE_SHA="$(git rev-parse --verify HEAD)"
+            REQUIRES_SOURCE_PREFLIGHT=true
             if [[ ( "${OVERWRITE_DOCKERHUB_IMAGE}" == "true" || "${OVERWRITE_DOCKERHUB_IMAGE}" == "True" ) && "${DRY_RUN}" != "true" && "${DRY_RUN}" != "True" ]]; then
               echo "::notice::Docker Hub overwrite enabled for ${VERSION}: building workflow source ${SOURCE_SHA}; Git tags and GitHub Releases will not be changed."
             else
               echo "::notice::Building workflow source ${SOURCE_SHA} for dry-run only; no release tag will be changed or published."
             fi
-          elif [[ -n "${TAG_INPUT}" || "${GIT_REF}" == refs/tags/* || "${EVENT_NAME}" == "release" || "${PUSH_INPUT}" == "true" ]]; then
+          elif [[ -n "${TAG_INPUT}" || "${GIT_REF}" == refs/tags/* || "${EVENT_NAME}" == "release" ]]; then
             TAG_REF="refs/tags/${VERSION}"
-            if ! git show-ref --verify --quiet "${TAG_REF}"; then
-              echo "::error::Requested release tag '${VERSION}' does not exist in the checked-out repository; push the tag before starting Docker publication." >&2
+            if git show-ref --verify --quiet "${TAG_REF}"; then
+              SOURCE_SHA="$(git rev-parse --verify "${TAG_REF}^{commit}")"
+              SOURCE_IS_TAG=true
+              git checkout --detach "${SOURCE_SHA}"
+            elif [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+              SOURCE_SHA="$(git rev-parse --verify HEAD)"
+              TAG_EXISTS=false
+              TAG_CREATION_NEEDED=true
+              REQUIRES_SOURCE_PREFLIGHT=true
+              echo "::notice::Release tag '${VERSION}' does not exist; it will be created at ${SOURCE_SHA} after the platform builds succeed."
+            else
+              echo "::error::Requested release tag '${VERSION}' does not exist in the checked-out repository." >&2
               exit 1
             fi
-            SOURCE_SHA="$(git rev-parse --verify "${TAG_REF}^{commit}")"
-            SOURCE_IS_TAG=true
-            git checkout --detach "${SOURCE_SHA}"
+          elif [[ "${EVENT_NAME}" == "workflow_dispatch" && ( "${PUSH_INPUT}" == "true" || "${PUSH_INPUT}" == "True" ) ]]; then
+            SOURCE_SHA="$(git rev-parse --verify HEAD)"
+            REQUIRES_SOURCE_PREFLIGHT=true
+            if git show-ref --verify --quiet "refs/tags/${VERSION}"; then
+              echo "::notice::Release tag '${VERSION}' already exists; rebuilding that published Docker version from selected workflow source ${SOURCE_SHA}."
+            else
+              TAG_EXISTS=false
+              TAG_CREATION_NEEDED=true
+              echo "::notice::Release tag '${VERSION}' does not exist; it will be created at ${SOURCE_SHA} after the platform builds succeed."
+            fi
           else
             SOURCE_SHA="$(git rev-parse HEAD)"
           fi
@@ -411,14 +434,15 @@ jobs:
               *-*) echo "::error::Unsupported prerelease channel: ${VERSION}"; exit 1 ;;
             esac
           fi
-          printf 'version=%s\nsource_sha=%s\nedition=%s\nrelease_type=%s\nsource_is_tag=%s\nregistry=%s\n' \
-            "${VERSION}" "${SOURCE_SHA}" "${EDITION}" "${RELEASE_TYPE}" "${SOURCE_IS_TAG}" "${REGISTRY}" >> "${GITHUB_OUTPUT}"
+          printf 'version=%s\nsource_sha=%s\nedition=%s\nrelease_type=%s\nsource_is_tag=%s\ntag_exists=%s\ntag_creation_needed=%s\nrequires_source_preflight=%s\nregistry=%s\n' \
+            "${VERSION}" "${SOURCE_SHA}" "${EDITION}" "${RELEASE_TYPE}" "${SOURCE_IS_TAG}" \
+            "${TAG_EXISTS}" "${TAG_CREATION_NEEDED}" "${REQUIRES_SOURCE_PREFLIGHT}" "${REGISTRY}" >> "${GITHUB_OUTPUT}"
           echo "  Version  : ${VERSION}"
           echo "──────────────────────────────────────────────"
 
       - name: Validate selected Docker release source
         id: docker-source-preflight
-        if: ${{ steps.version.outputs.source_is_tag == 'true' || github.ref_type == 'tag' || inputs.tag_name != '' || github.event_name == 'release' || inputs.overwrite_dockerhub_image }}
+        if: ${{ steps.version.outputs.requires_source_preflight == 'true' || steps.version.outputs.source_is_tag == 'true' || github.ref_type == 'tag' || inputs.tag_name != '' || github.event_name == 'release' || inputs.overwrite_dockerhub_image }}
         shell: bash
         env:
           WORKFLOW_SHA: ${{ github.sha }}
@@ -439,7 +463,7 @@ jobs:
             )
           fi
           if ! python3 "$VALIDATOR" "${TESTS[@]}" -v; then
-            echo "::error::Docker release source ${RELEASE_VERSION} (${SOURCE_SHA}) does not satisfy the mandatory ARM64 bootstrap, Python autoreconf prerequisites, or enabled dependency-provider and runtime-package requirements. Publish a new release tag containing the Docker fixes, then select that tag with tag_name. To validate current workflow source without publishing, set build_from_workflow_source=true. Do not move an existing release tag or replace tagged source with workflow HEAD."
+            echo "::error::Docker release source ${RELEASE_VERSION} (${SOURCE_SHA}) does not satisfy the mandatory ARM64 bootstrap, Python autoreconf prerequisites, or enabled dependency-provider and runtime-package requirements. Fix the selected source before rebuilding the Docker image."
             exit 1
           fi
 
@@ -631,7 +655,7 @@ jobs:
           } >> "${GITHUB_OUTPUT}"
 
       - name: Require a published GitHub release before registry publication
-        if: steps.push-policy.outputs.push_requested == 'true'
+        if: steps.push-policy.outputs.push_requested == 'true' && steps.version.outputs.tag_exists == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.version.outputs.version }}
@@ -688,7 +712,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: read
+      contents: write
       packages: write
       id-token: write
       attestations: write
@@ -719,6 +743,30 @@ jobs:
 
       - name: Install cosign
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac  # v3
+
+      - name: Create missing release tag
+        if: needs.prepare-release-context.outputs.tag_exists == 'false'
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea  # v9.0.0
+        env:
+          RELEASE_TAG: ${{ needs.prepare-release-context.outputs.version }}
+          SOURCE_SHA: ${{ needs.prepare-release-context.outputs.source_sha }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const tag = process.env.RELEASE_TAG;
+            const sha = process.env.SOURCE_SHA;
+            const ref = `tags/${tag}`;
+            try {
+              const existing = await github.rest.git.getRef({ owner, repo, ref });
+              if (existing.data.object.sha !== sha) {
+                throw new Error(`Release tag ${tag} appeared during the build at a different commit: ${existing.data.object.sha}`);
+              }
+              core.notice(`Release tag ${tag} already exists at the selected source commit.`);
+            } catch (error) {
+              if (error.status !== 404) throw error;
+              await github.rest.git.createRef({ owner, repo, ref: `refs/${ref}`, sha });
+              core.notice(`Created release tag ${tag} at ${sha}.`);
+            }
 
       - name: Sign staged image and publish verified release tags
         id: manifest
