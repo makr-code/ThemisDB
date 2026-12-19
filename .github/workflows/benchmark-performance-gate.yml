@@ -18,7 +18,7 @@ name: "Benchmark: Expectations Diagnostic (not a performance gate)"
 
 on:
   schedule:
-    - cron: '0 2 * * 1'    # Mondays 02:00 UTC — weekly performance signal
+    - cron: '5 2 * * 1'    # Mondays 02:05 UTC — weekly performance signal
   workflow_dispatch:
     inputs:
       benchmark_filter:

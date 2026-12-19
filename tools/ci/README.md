@@ -73,6 +73,26 @@ The command is read-only. It reports active `.github/workflows/*` records whose
 files are absent locally; administrators can then disable exactly those paths
 after reviewing the merge. Dynamic Copilot/Dependabot workflows are excluded.
 
+### Actions cache metrics
+
+Inspect cache size, per-ref consumption, largest entries, and entries older
+than GitHub's seven-day unused-cache eviction window:
+
+```bash
+python tools/ci/report_ci_cache_metrics.py --output cache-metrics.json
+```
+
+Use `--fail-on-budget` for an explicit 10 GiB default repository budget gate.
+
+### Workflow security policy
+
+Enforce read-only workflow-level permissions, read-only cache behavior for
+privileged release consumers, and release-package attestation:
+
+```bash
+python tools/ci/check_workflow_security_policy.py
+```
+
 ### parse_build_errors.py
 
 Parses compiler output from build logs and generates structured error reports.

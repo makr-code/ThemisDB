@@ -626,10 +626,12 @@ jobs:
             tools.tests.test_ctest_evidence \
             tools.tests.test_workflow_fail_open \
             tools.tests.test_check_workflow_timeouts \
+            tools.tests.test_check_workflow_security_policy \
             tests.test_workflow_schedule_contract \
             -v
           python3 tools/ci/check_workflow_fail_open.py
           python3 tools/ci/check_workflow_timeouts.py
+          python3 tools/ci/check_workflow_security_policy.py
 
       - name: Enforce workflow boundaries on changed files
         run: |

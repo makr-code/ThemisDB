@@ -2,7 +2,7 @@ name: "Build: Wave A GPU"
 
 on:
   schedule:
-    - cron: '0 8 * * *'
+    - cron: '5 8 * * *'
   workflow_dispatch:
     inputs:
       phase:

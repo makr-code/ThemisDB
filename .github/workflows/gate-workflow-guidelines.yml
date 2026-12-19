@@ -37,7 +37,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: gate-workflow-guidelines-${{ github.ref }}

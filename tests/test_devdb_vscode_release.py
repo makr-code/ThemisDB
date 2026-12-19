@@ -116,7 +116,7 @@ class DevdbReleaseTests(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / ".github/workflows/release-devdb-vscode.yml").read_text())
         triggers = workflow.get(True, workflow.get("on"))
         self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
-        self.assertEqual(triggers["schedule"], [{"cron": "0 6 * * *"}])
+        self.assertEqual(triggers["schedule"], [{"cron": "5 6 * * *"}])
         build, publish = (workflow["jobs"][name] for name in ("build", "publish"))
         self.assertEqual(publish["needs"], ["build"])
         self.assertNotIn("id-token", build["permissions"])

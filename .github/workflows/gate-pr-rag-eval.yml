@@ -28,16 +28,18 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  pull-requests: write
   contents: read
-  issues: write
-  checks: write
 
 jobs:
   eval_contract_validation:
     name: "Validate: RAG Eval Contract v1"
     runs-on: ubuntu-22.04
     timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      checks: write
     
     steps:
       - name: Checkout

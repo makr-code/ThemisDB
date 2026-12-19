@@ -346,6 +346,7 @@ jobs:
       build_type: ${{ inputs.build_type || 'Release' }}
       packaging: ${{ inputs.packaging || 'auto' }}
       distribution: ${{ inputs.distribution || 'all' }}
+      cache_write_enabled: ${{ github.event_name != 'workflow_run' }}
     secrets: inherit
 
   # ─────────────────────────────────────────────────────────────────────────────
@@ -357,6 +358,11 @@ jobs:
     timeout-minutes: 180
     needs: build-matrix
     if: ${{ always() && !cancelled() && (needs.build-matrix.result == 'success' || (needs.build-matrix.result == 'failure' && needs.build-matrix.outputs.runtime_gate_result == 'success')) }}
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
 
     steps:
       - uses: actions/checkout@v5
@@ -400,6 +406,17 @@ jobs:
           echo "--- Release manifest ---"
           cat RELEASE_MANIFEST.txt
 
+      - name: Attest final release packages
+        uses: actions/attest-build-provenance@ef244123eb79f2f7a7e75d99086184180e6d0018  # v1
+        with:
+          subject-path: |
+            release/*.tgz
+            release/*.tar.gz
+            release/*.zip
+            release/*.deb
+            release/*.rpm
+            release/*.msi
+
       - uses: actions/upload-artifact@v5
         with:
           name: release-packages-${{ github.run_number }}
@@ -411,6 +428,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     needs: package
+    permissions:
+      contents: read
+      attestations: read
     steps:
       - name: Download release packages
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85  # v4.1.3
@@ -420,6 +440,8 @@ jobs:
           path: release/
 
       - name: Validate artifacts, checksums, and metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ ! -f release/SHA256SUMS.txt ] || [ ! -f release/RELEASE_MANIFEST.txt ]; then
@@ -437,6 +459,10 @@ jobs:
           echo "Archive count: ${ARCHIVE_COUNT}"
           ls -lh release/
           (cd release && sha256sum --check SHA256SUMS.txt)
+          for artifact in release/*.tgz release/*.tar.gz release/*.zip release/*.deb release/*.rpm release/*.msi; do
+            [ -f "${artifact}" ] || continue
+            gh attestation verify "${artifact}" --repo "${GITHUB_REPOSITORY}"
+          done
 
       - name: Enforce LLM model distribution policy
         shell: bash

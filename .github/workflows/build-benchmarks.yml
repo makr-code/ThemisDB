@@ -18,7 +18,7 @@ on:
   # push and pull_request triggers removed to avoid blocking PRs with slow, resource-
   # intensive jobs on self-hosted runners. Nightly schedule provides sufficient signal.
   schedule:
-    - cron: '0 3 * * 0'     # Weekly Sunday 03:00 UTC — full benchmark sweep (GPU + nightly + soak)
+    - cron: '5 3 * * 0'     # Weekly Sunday 03:05 UTC — full benchmark sweep (GPU + nightly + soak)
   workflow_dispatch:
     inputs:
       backend_filter:

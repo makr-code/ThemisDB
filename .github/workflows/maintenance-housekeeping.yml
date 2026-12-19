@@ -18,7 +18,7 @@ name: "Maintenance: Housekeeping"
 
 on:
   schedule:
-    - cron: '0 5 * * 1'   # Monday 05:00 UTC — labels, milestones, recommendations
+    - cron: '5 5 * * 1'   # Monday 05:05 UTC — labels, milestones, recommendations
   push:
     branches: [develop]
     paths:
@@ -79,6 +79,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
+
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Job 1: Label sync

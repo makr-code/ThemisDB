@@ -49,7 +49,8 @@ on:
       - '.github/ISSUE_TEMPLATE/docs_audit.md'
       - '.github/workflows/maintenance-docs.yml'
   schedule:
-    - cron: '0 7 * * *'   # Daily 07:00 UTC — all daily doc checks (maturity, orphan, hygiene)
+    - cron: '5 7 * * *'   # Daily 07:05 UTC — all daily doc checks (maturity, orphan, hygiene)
+    - cron: '10 5 * * 1'  # Monday 05:10 UTC — src/include alignment and reconciliation
   workflow_dispatch:
     inputs:
       dry_run:
@@ -961,7 +962,7 @@ jobs:
     name: "Validate: ROADMAP [~] status drift"
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 5 * * 1'
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 5 * * 1'
     permissions:
       contents: read
       issues: write
@@ -1084,7 +1085,7 @@ jobs:
     name: "Validate: Docs issue/PR reconciliation"
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 5 * * 1'
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 5 * * 1'
     permissions:
       contents: read
       issues: write
