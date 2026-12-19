@@ -83,6 +83,10 @@ namespace gates {
 
 // Component measurements isolate initialization from allocation and layer setup.
 static void BM_LoRA_KaimingInitialization(benchmark::State& state) {
+    for (int warmup = 0; warmup < 8; ++warmup) {
+        Tensor weights = tensor_utils::kaiming_uniform({768, 8});
+        benchmark::DoNotOptimize(weights);
+    }
     for (auto _ : state) {
         Tensor weights = tensor_utils::kaiming_uniform({768, 8});
         benchmark::DoNotOptimize(weights);
@@ -92,6 +96,10 @@ BENCHMARK(BM_LoRA_KaimingInitialization)
     ->Unit(benchmark::kMicrosecond)->Iterations(gates::ITERATIONS);
 
 static void BM_LoRA_ZeroInitialization(benchmark::State& state) {
+    for (int warmup = 0; warmup < 8; ++warmup) {
+        Tensor weights = tensor_utils::zeros({8, 768});
+        benchmark::DoNotOptimize(weights);
+    }
     for (auto _ : state) {
         Tensor weights = tensor_utils::zeros({8, 768});
         benchmark::DoNotOptimize(weights);
