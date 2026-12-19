@@ -2,7 +2,7 @@ name: "Governance: Nightly Audit Scope"
 
 on:
   schedule:
-    - cron: '0 3 * * *'
+    - cron: '30 7 * * *'
   workflow_dispatch:
     inputs:
       include_pr_validation:

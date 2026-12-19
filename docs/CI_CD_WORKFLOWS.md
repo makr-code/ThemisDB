@@ -1,431 +1,241 @@
-# Git Flow CI/CD Pipeline Documentation
-
-## Overview
-
-ThemisDB uses a comprehensive Git Flow CI/CD pipeline that enforces branch protection rules and ensures code quality at every stage of development. This document describes the automated workflows and how they integrate with the branching strategy.
-
-## Workflow Structure
-
-### 1. Feature/Bugfix CI (`feature-ci.yml`)
-
-**Triggers:**
-- Pull requests to `develop` from any branch
-- Primarily designed for `feature/*` and `bugfix/*` branches
-
-**Purpose:**
-- Validates branch naming and target
-- Runs full build and test suite
-- Performs code quality checks
-- Runs security scans
-
-**Jobs:**
-1. **validate-branch**: Ensures feature/bugfix branches target `develop`
-2. **build-and-test**: Full compilation and unit tests
-3. **code-quality**: cppcheck and static analysis
-4. **security-check**: Gitleaks secret scanning
-5. **status-check**: Final validation of all checks
-
-**Required Checks:**
-- ✅ Branch validation must pass
-- ✅ Build and tests must pass
-- ⚠️  Code quality (warnings allowed)
-- ⚠️  Security check (warnings allowed)
-
+---
+Author: "ThemisDB Contributors"
+Created: "2026-04-06"
+Last Updated: "2026-12-19"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
 ---
 
-### 2. Develop Branch CI (`develop-ci.yml`)
+Exact model backend not verifiable from final document text alone.
 
-**Triggers:**
-- Push to `develop` branch
-- Pull requests targeting `develop`
+# GitHub CI/CD Architecture
 
-**Purpose:**
-- Full CI suite for integration branch
-- Validates merged code quality
-- Creates artifacts for integration testing
-- Ensures develop remains stable
+## Purpose
 
-**Jobs:**
-1. **validate**: Quick validation of VERSION file and branch strategy
-2. **build-linux**: Full build and test on Linux
-3. **code-quality**: Comprehensive code quality checks
-4. **security-scan**: Security vulnerability scanning
-5. **integration-tests**: Integration test suite (on push only)
-6. **summary**: Combined status report
+This document is the operator-facing overview of the current ThemisDB CI/CD
+system. The complete inventory is canonical in
+[`.github/WORKFLOW_REGISTRY.md`](../.github/WORKFLOW_REGISTRY.md); authoring,
+security, trigger, and permission rules are canonical in
+[`.github/WORKFLOW_GUIDELINES.md`](../.github/WORKFLOW_GUIDELINES.md).
 
-**Artifacts:**
-- Build artifacts for integration testing (7-day retention)
-- Code quality reports
-- Test results
+The repository does not use the historical `feature-ci.yml`,
+`develop-ci.yml`, `release-ci.yml`, `hotfix-ci.yml`, or `main-ci.yml`
+layout. Current branch and release work targets `develop` and the canonical
+edition branches defined in
+[`BRANCHING_STRATEGY.md`](../BRANCHING_STRATEGY.md).
 
----
+## Audit Snapshot
 
-### 3. Release CI (`release-ci.yml`)
+Repository inventory measured on 2026-12-19:
 
-**Triggers:**
-- Push to `release/*` branches
-- Pull requests to `main` from any branch
-- Manual workflow dispatch
+| Metric | Current state |
+|---|---:|
+| YAML workflow files in `.github/workflows/` | 104 |
+| Workflow-call entry points | 26 |
+| Top-level job declarations | 411 |
+| Lines across workflow YAML | 42,909 |
+| `pull_request` workflows | 31 |
+| `push` workflows | 16 |
+| Scheduled workflows | 41 |
+| Manual workflows | 77 |
+| `workflow_run` consumers | 7 |
+| Files containing direct CMake/CTest text | 38 |
+| Local reusable-workflow call sites | 49 |
 
-**Purpose:**
-- Validate release preparation
-- Ensure version number is updated
-- Run full test suite
-- Package release artifacts
+The most recent 100 GitHub runs queried on 2026-12-19 contained 43 successes,
+27 failures, 10 cancellations, 4 skips, and 16 runs without a final
+conclusion. This is a bounded operational sample, not a release-readiness
+decision: it includes PR branches, releases, maintenance runs, and expected
+event chains.
 
-**Jobs:**
-1. **validate-release**: 
-   - Check `release/*` branch naming
-   - Validate VERSION file format (semantic versioning)
-   - Verify CHANGELOG.md exists and mentions version
-   - Check for release notes file
-2. **build-and-test**: Full release build with benchmarks enabled
-3. **security-and-quality**: Comprehensive security and quality checks
-4. **release-summary**: Status report with next steps
+The initial GitHub workflow API inventory returned 124 active entries. Ten
+confirmed stale paths were disabled after branch-content, Ruleset, and run
+history checks. The current state is 113 active entries: 104 local workflow
+paths, five superseded paths awaiting post-merge cutover, and four
+platform/dynamic entries. This document does not claim that every active API
+entry executes.
 
-**Validation Rules:**
-- ✅ VERSION file must exist and follow semver (X.Y.Z)
-- ✅ Release branches must target `main`
-- ⚠️  CHANGELOG.md should mention the version
-- ⚠️  Release notes (RELEASE_NOTES_vX.Y.Z.md) recommended
+The publication Environments are now configured with at least one required
+reviewer, custom deployment branch policy, and `develop` as the only allowed
+branch. The reusable approval policy still queries the selected Environment
+before dispatch and fails closed on missing or weakened protection, so
+configuration drift cannot silently restore an unreviewed publication path.
 
-**Artifacts:**
-- Release packages (30-day retention)
-- Security scan reports
-- Build artifacts
+## Target Operating Model
 
----
+The CI/CD goal is maximum useful automation with minimum redundant compute:
 
-### 4. Hotfix CI (`hotfix-ci.yml`)
+1. Start only work affected by the exact change.
+2. Prefer one producer and multiple consumers over parallel full builds.
+3. Reuse a prior build artifact only when its identity is compatible.
+4. Use compiler and dependency caches to accelerate real rebuilds, not to
+   replace artifact-level reuse.
+5. Rebuild only the smallest incompatible or missing lane.
+6. Preserve release, security, and human-approval boundaries.
+7. Expose cache misses, skipped reuse, cancellations, and fallback rebuilds in
+   the run summary instead of silently hiding them.
 
-**Triggers:**
-- Pull requests to `main` from `hotfix/*` branches
-- Push to `hotfix/*` branches
+### Artifact Identity Contract
 
-**Purpose:**
-- Fast-track critical production fixes
-- Run accelerated test suite
-- Automatically create PR to sync back to `develop`
+An artifact is reusable only when the producer and consumer record compatible:
 
-**Jobs:**
-1. **validate-hotfix**:
-   - Verify `hotfix/*` branch naming
-   - Ensure targets `main` branch
-   - Validate VERSION file update
-2. **build-and-critical-tests**: Build with critical tests only (180s timeout)
-3. **security-check**: Quick security scan
-4. **sync-to-develop**: Auto-create PR to merge hotfix back to `develop` (on push)
-5. **hotfix-summary**: Status report
+- source commit SHA;
+- target branch and edition;
+- operating system, architecture, and runner/toolchain;
+- CMake preset and effective configuration digest;
+- dependency lock or vcpkg revision/triplet;
+- build type and package/distribution scope;
+- package manifest and SHA-256 digest.
 
-**Automatic Sync:**
-When a hotfix is pushed (after merge to main), the workflow automatically:
-1. Creates a PR from `hotfix/*` to `develop`
-2. Labels it as "hotfix" and "automated"
-3. Includes version information in the PR description
+Compiler-cache and dependency-cache keys use the same relevant identity, with
+source-content fingerprints where needed. A cache hit is not evidence that a
+package artifact is reusable; a validated artifact is not evidence that a
+consumer's independent runtime or policy gate passed.
 
-**Artifacts:**
-- Hotfix packages (30-day retention)
+## Current Layered Flow
 
----
-
-### 5. Main Branch CI (`main-ci.yml`)
-
-**Triggers:**
-- Push to `main` branch (from release or hotfix merges)
-- Git tags matching `v*` pattern
-- Manual workflow dispatch
-
-**Purpose:**
-- Verify production deployment
-- Create GitHub releases
-- Publish Docker images
-- Deploy documentation
-
-**Jobs:**
-1. **verify-merge**: Validate merge source and version
-2. **verification-build**: Full build and test for production
-3. **create-release**: Create GitHub release with artifacts (for tags only)
-4. **publish-docker**: Build and push Docker image to GHCR
-5. **deploy-docs**: Build and deploy documentation to GitHub Pages
-6. **production-summary**: Deployment status report
-
-**Production Artifacts:**
-- Production binaries (90-day retention)
-- GitHub release with tarball
-- Docker image (Community): `themisdb/themisdb:latest`, `themisdb/themisdb:<version>`
-- Documentation site (GitHub Pages)
-
----
-
-## Branch Protection Rules
-
-### Required Status Checks
-
-#### For `main` branch:
-- Main Branch CI / verify-merge
-- Main Branch CI / verification-build
-- (Or) Release CI / validate-release
-- (Or) Hotfix CI / validate-hotfix
-
-#### For `develop` branch:
-- Develop CI / validate
-- Develop CI / build-linux
-- Feature/Bugfix CI / validate-branch (for PRs)
-- Feature/Bugfix CI / build-and-test (for PRs)
-
-### Manual Configuration
-
-These workflows support branch protection, but GitHub branch protection rules must be configured manually:
-
-1. **Navigate to**: Repository Settings → Branches → Add rule
-2. **For `main` branch**:
-   - Branch name pattern: `main`
-   - ✅ Require pull request reviews (1 approval)
-   - ✅ Require status checks: Select Main/Release/Hotfix CI checks
-   - ✅ Require branches up to date
-   - ✅ Include administrators
-   - ❌ Allow force pushes: Disabled
-   - ❌ Allow deletions: Disabled
-
-3. **For `develop` branch**:
-   - Branch name pattern: `develop`
-   - ✅ Require pull request reviews (1 approval)
-   - ✅ Require status checks: Select Develop/Feature CI checks
-   - ✅ Require branches up to date
-   - ❌ Allow force pushes: Disabled
-
-See [BRANCH_PROTECTION_SETUP.md](ci-cd/branching-release-history/BRANCH_PROTECTION_SETUP.md) for detailed instructions.
-
----
-
-## Workflow Triggers Summary
-
-| Branch Pattern | PR Target | Workflow | Purpose |
-|---------------|-----------|----------|---------|
-| `feature/*` | `develop` | Feature/Bugfix CI, Develop CI | Validate feature |
-| `bugfix/*` | `develop` | Feature/Bugfix CI, Develop CI | Validate bugfix |
-| `release/*` | `main` | Release CI | Validate release |
-| `hotfix/*` | `main` | Hotfix CI | Fast-track fix |
-| Push to `develop` | N/A | Develop CI | Integration validation |
-| Push to `main` | N/A | Main CI | Production deployment |
-| Tag `v*` | N/A | Main CI | Create release |
-
----
-
-## Version Management
-
-### VERSION File
-
-All workflows validate the `VERSION` file in the repository root:
-- Must exist
-- Must follow semantic versioning: `X.Y.Z` or `X.Y.Z-prerelease`
-- Must be updated for releases and hotfixes
-
-### Release Numbering
-
-Follow semantic versioning:
-- **Major (X)**: Breaking changes
-- **Minor (Y)**: New features, backward compatible
-- **Patch (Z)**: Bug fixes, backward compatible
-- **Prerelease**: `-alpha`, `-beta`, `-rc.1`, etc.
-
-Examples:
-```
-1.4.0        # Major release
-1.4.1        # Patch release
-2.0.0        # Major version with breaking changes
-2.0.0-beta.1 # Pre-release
+```mermaid
+flowchart TD
+    PR["Pull request / affected paths"] --> G["Policy and PR gates"]
+    DEV["develop push or schedule"] --> M["Build: Mainline"]
+    M --> BM["Release build matrix"]
+    M --> VG["Reusable validation gates"]
+    M --> N["Release: Nightly"]
+    M --> P["Release: Packaging"]
+    P --> A["Approval and downstream consumers"]
+    A --> D["Docker / WinGet / Linux / Windows"]
+    S["Schedule or targeted security trigger"] --> SEC["Security and compliance"]
+    O["Schedule / workflow_run"] --> MAINT["Maintenance and governance"]
 ```
 
----
+### Pull-request gates
 
-## Using the Workflows
+PR workflows provide path-scoped policy, metadata, registration, security,
+size, edition, runtime, benchmark, module, and documentation checks. A shared
+`gate-pr-core.yml` entry point owns the release-critical test lane and delegates
+selected work to reusable workflows.
 
-### Feature Development
+Required checks must be configured separately in GitHub branch protection.
+Repository YAML proves available and intended checks, not that a specific check
+is currently required.
 
-```bash
-# Create feature branch
-git checkout develop
-git pull origin develop
-git checkout -b feature/123-awesome-feature
+### Mainline producer
 
-# Make changes and commit
-git add .
-git commit -m "feat: Add awesome feature"
+`build-mainline.yml` is the scheduled and `develop`-push producer. It calls:
 
-# Push and create PR
-git push origin feature/123-awesome-feature
-# Create PR to develop on GitHub
+- `release-build-matrix.yml` for package-producing platform lanes;
+- `reusable-mainline-validation-gates.yml` for CTest, benchmark, and macOS
+  kqueue validation.
+
+The release matrix is the sole runtime/package build producer. Mainline no
+longer starts a fast-compile job and a second Linux runtime build after the
+matrix completes. CTest and benchmark lanes remain separate because they use
+different build profiles and produce independent validation evidence. The
+producer retains manifests and commit-linked package/test evidence for
+downstream consumers.
+
+Windows CTest is scoped by event: push/manual Mainline builds
+`themis_release_critical_tests` and runs the `release_critical` label; the
+scheduled Mainline retains the full Windows inventory. Both scopes disable
+on-demand CTest builds and publish commit-linked artifacts.
+
+Windows compiler caching now persists across the split dependency-preparation
+and compile lanes. The prepare job restores the newest lane-compatible cache;
+the consume/build job saves the post-compile cache under a new
+`-compile-<run>-<attempt>` key. Run summaries report cache backend, compiler
+requests/hits/misses/rate, dependency-cache state, and restored vcpkg archive
+count.
+
+### Packaging and nightly consumers
+
+`release-mainline.yml` and `release-nightly.yml` react to successful Mainline
+completion. Their first choice is validated Mainline output. When output is
+absent or incompatible, they perform the explicitly documented fallback build;
+that fallback must remain visible and auditable.
+
+`release-mainline.yml` is the canonical packaging orchestrator. Docker, WinGet,
+Linux, and Windows workflows are downstream consumers and must not create a
+competing artifact identity. Their maintainer commands are routed by one
+`release-publication-approval.yml` event workflow and the shared
+`reusable-release-approval-comment-gate.yml`.
+
+### Security, maintenance, and governance
+
+Security and governance jobs use scheduled, manual, or narrow PR triggers.
+Heavy scans, fuzzing, penetration-test cadence, coverage, documentation
+generation, issue synchronization, and CI-health reporting should not run on
+every PR synchronization unless changed paths make that check necessary.
+
+## Resource-Use Rules
+
+| Resource decision | Current rule |
+|---|---|
+| PR build scope | Select affected targets and modules; do not build every target by default. |
+| Mainline build | Produce canonical platform/package evidence once per compatible source/configuration. |
+| Release/nightly | Reuse exact Mainline artifacts first; rebuild only missing or incompatible lanes. |
+| Specialized benchmark/GPU/LLM | Separate scheduled/manual lane unless a narrow PR contract requires a smoke check. |
+| Compiler cache | Use lane-keyed `sccache` for C/C++ rebuild acceleration. |
+| Dependency cache | Key on OS/architecture/toolchain/triplet/dependency revision/configuration. |
+| Workflow concurrency | Cancel superseded PR runs; do not cancel active release, security, or dispatch jobs. |
+| Approval | Artifact admission, operation authorization, and publication remain separate. |
+
+## Known Complexity Risks
+
+1. **Scale:** 104 YAML files, 42,909 lines, and 411 jobs exceed the size at
+   which manual inspection alone is reliable.
+2. **Remote cutover drift:** ten confirmed stale paths are now disabled;
+   removed local approval/file-size workflows remain active remotely until the
+   corresponding code reaches `develop` and the final inventory is rechecked.
+3. **Remaining event boundaries:** `push`, `pull_request`, and
+   `pull_request_target` still serve distinct purposes and require contract
+   tests so validation, post-merge mutation, and safe PR reads do not merge.
+4. **Repeated orchestration:** Mainline, release, nightly, benchmark, and
+   specialized build workflows still contain independent build decisions.
+5. **Large workflows:** several workflows exceed 1,000 lines and concentrate
+   build, policy, reporting, and publication concerns.
+6. **Schedule concentration:** exact cron collisions were removed; the next
+   optimization step is measuring overlapping runtime windows and queue time.
+   Twenty-eight workflows still contain no `timeout-minutes`.
+7. **Registry ambiguity:** the inventory contains historical redesign prose
+   and duplicate explanatory rows; workflow counts must be generated, not
+   maintained by hand.
+8. **Dynamic transitivity:** seven `workflow_run` consumers make outcome
+    changes in one producer affect packaging, diagnosis, release evidence,
+    and wiki publication.
+
+## Controlled Simplification Sequence
+
+No workflow retirement or trigger change is implied by this documentation.
+The next optimization phase should proceed in this order:
+
+1. Establish a generated inventory of local files, GitHub workflow entries,
+   required checks, event graph, job durations, and artifact producers.
+2. After merge, disable the five superseded remote workflow paths removed by
+   this change and rerun the live/local inventory diff.
+3. Route remaining direct CMake/CTest setup through the reusable build engine
+   unless a documented hardware or tooling exception applies.
+4. Normalize artifact manifests and make consumer fallback decisions machine
+   readable and visible in summaries.
+5. Stagger or consolidate schedules after measuring runner contention and
+   duration.
+6. Delete only after two or more compatible green runs and owner sign-off.
+
+## Local Validation
+
+Run the smallest applicable checks before workflow changes:
+
+```powershell
+pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode lint -Workflow .github/workflows/<workflow>.yml
+pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode dryrun
+python tools/ci/check_workflow_boundaries.py --all
+python tools/ci/check_workflow_fail_open.py
 ```
 
-**What happens:**
-1. Feature/Bugfix CI runs automatically
-2. Validates branch targets `develop`
-3. Runs build, tests, and checks
-4. PR can be merged after approval and passing checks
-
----
-
-### Release Process
-
-```bash
-# Create release branch from develop
-git checkout develop
-git pull origin develop
-git checkout -b release/1.4.0
-
-# Update version
-echo "1.4.0" > VERSION
-
-# Update changelog
-# Edit CHANGELOG.md
-
-# Create release notes
-# Create RELEASE_NOTES_v1.4.0.md
-
-# Commit changes
-git add VERSION CHANGELOG.md RELEASE_NOTES_v1.4.0.md
-git commit -m "chore: Prepare release v1.4.0"
-
-# Push release branch
-git push origin release/1.4.0
-
-# Create PR to main
-# Create PR on GitHub: release/1.4.0 → main
-```
-
-**What happens:**
-1. Release CI runs automatically
-2. Validates version format and release preparation
-3. Runs full test suite and creates artifacts
-4. After approval, merge to `main`
-5. Main CI deploys to production
-6. Tag the release: `git tag -a v1.4.0 -m "Release v1.4.0"`
-7. Create PR to merge `release/1.4.0` back to `develop`
-
----
-
-### Hotfix Process
-
-```bash
-# Create hotfix branch from main
-git checkout main
-git pull origin main
-git checkout -b hotfix/1.3.5-security-fix
-
-# Make fix
-git add .
-git commit -m "fix: Patch security vulnerability"
-
-# Update version
-echo "1.3.5" > VERSION
-git add VERSION
-git commit -m "chore: Bump version to 1.3.5"
-
-# Push hotfix
-git push origin hotfix/1.3.5-security-fix
-
-# Create PR to main
-# Create PR on GitHub: hotfix/1.3.5-security-fix → main
-```
-
-**What happens:**
-1. Hotfix CI runs with accelerated tests
-2. Validates hotfix targets `main`
-3. After merge to `main`, Main CI deploys
-4. Hotfix CI automatically creates PR to sync to `develop`
-5. Review and merge the sync PR
-
----
-
-## Troubleshooting
-
-### Workflow Failed: Branch Validation Error
-
-**Problem**: `Feature/bugfix branches must target 'develop', not 'main'`
-
-**Solution**: 
-```bash
-# Change PR target on GitHub from 'main' to 'develop'
-# Or close PR and create new one with correct target
-```
-
-### Workflow Failed: VERSION File Validation
-
-**Problem**: `Invalid version format: X.Y (expected: X.Y.Z)`
-
-**Solution**:
-```bash
-# Update VERSION file with proper format
-echo "1.4.0" > VERSION
-git add VERSION
-git commit -m "fix: Update version format"
-git push
-```
-
-### Hotfix Sync PR Not Created
-
-**Problem**: PR to develop not automatically created after hotfix merge
-
-**Solution**:
-```bash
-# Manually create PR or trigger workflow
-git checkout hotfix/1.3.5-security-fix
-git push origin hotfix/1.3.5-security-fix  # Re-push to trigger
-```
-
----
-
-## Artifacts and Retention
-
-| Artifact Type | Workflow | Retention | Purpose |
-|--------------|----------|-----------|---------|
-| Build artifacts | Develop CI | 7 days | Integration testing |
-| Release packages | Release CI | 30 days | Release candidates |
-| Hotfix packages | Hotfix CI | 30 days | Emergency fixes |
-| Production artifacts | Main CI | 90 days | Production binaries |
-| Test results | All CI workflows | 30-90 days | Test analysis and debugging |
-| Coverage reports | Main/Develop CI | 30 days | Code coverage tracking |
-| Code quality reports | All CI workflows | 7-30 days | Static analysis results |
-
-**Note:** Test result artifacts include JUnit XML reports for all test suites. See [CI_TEST_REPORTING.md](ci-cd/CI_TEST_REPORTING.md) for details on test reporting infrastructure.
-
----
-
-## Environment Variables
-
-Common environment variables used across workflows:
-
-```yaml
-BUILD_TYPE: Release          # CMake build type
-USE_SYSTEM_LIBS: ON         # Use system libraries where available
-VCPKG_ROOT: vcpkg           # vcpkg installation directory
-BUILD_DIR: build            # CMake build directory
-```
-
----
-
-## Security Considerations
-
-All workflows include security checks:
-1. **Gitleaks**: Scans for secrets in code
-2. **cppcheck**: Static analysis for C++ vulnerabilities
-3. **Trivy**: Dependency vulnerability scanning (in security-scan.yml)
-4. **CodeQL**: Advanced security analysis (in security-scan.yml)
-
-Security issues are reported but don't block merges (continue-on-error: true) to allow human review.
-
----
-
-## Further Reading
-
-- [BRANCHING_STRATEGY.md](ci-cd/branching-release-history/BRANCHING_STRATEGY.md) - Full Git Flow strategy (German)
-- [BRANCHING_STRATEGY_EN.md](ci-cd/branching-release-history/BRANCHING_STRATEGY_EN.md) - Git Flow strategy (English)
-- [BRANCH_PROTECTION_SETUP.md](ci-cd/branching-release-history/BRANCH_PROTECTION_SETUP.md) - Branch protection configuration
-- [GitHub Actions Documentation](https://docs.github.com/en/actions)
-- [Git Flow Original Article](https://nvie.com/posts/a-successful-git-branching-model/)
-
----
-
-**Last Updated**: 2026-04-06  
-**Maintained by**: ThemisDB Core Team
+Remote event behavior, branch protection, OIDC, environments, secrets,
+runner capacity, and registry publication cannot be proven by local lint
+alone. Remote GitHub settings and retained run/artifact evidence remain
+separate validation surfaces.

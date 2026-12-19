@@ -3,9 +3,8 @@ name: "Maintenance: Nightly Coverage Collection & Baseline Update"
 
 on:
   schedule:
-    # Collect coverage data nightly at 02:00 UTC
-    # (runs after build-benchmarks.yml completes at 01:30 UTC)
-    - cron: '0 2 * * *'
+    # Collect after the Mainline/sanitizer peak to avoid a shared 02:00 runner burst.
+    - cron: '0 10 * * *'
   workflow_dispatch:
     inputs:
       generate_baseline:

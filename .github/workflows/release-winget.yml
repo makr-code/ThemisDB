@@ -101,6 +101,7 @@ jobs:
     if: always()
     needs: [mark-release-pending, detect-release, download-artifacts, generate-checksums, generate-manifests, validate-manifests, create-fork-pr, finalize-release-status, notify]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -151,6 +152,7 @@ jobs:
     needs: mark-release-pending
     if: always() && (needs.mark-release-pending.result != 'failure' || needs.mark-release-pending.result == 'skipped')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       version: ${{ steps.detect.outputs.version }}
       release-type: ${{ steps.detect.outputs.release-type }}
@@ -247,6 +249,7 @@ jobs:
     name: "Release: Download Artifacts"
     needs: detect-release
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     if: needs.detect-release.outputs.should-submit == 'true'
     steps:
       - name: Download release assets
@@ -280,6 +283,7 @@ jobs:
     name: "Validate: Checksums for Windows Binaries"
     needs: [detect-release, download-artifacts]
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     if: needs.detect-release.outputs.should-submit == 'true'
     outputs:
       checksums-json: ${{ steps.checksums.outputs.checksums-json }}
@@ -314,6 +318,7 @@ jobs:
     name: "Build: Generate WinGet Manifests"
     needs: [detect-release, generate-checksums]
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     if: needs.detect-release.outputs.should-submit == 'true'
     outputs:
       manifest-dir: ${{ steps.generate.outputs.manifest-dir }}
@@ -405,6 +410,7 @@ jobs:
     name: "Validate: WinGet Manifests"
     needs: [detect-release, generate-manifests]
     runs-on: windows-latest
+    timeout-minutes: 180
     if: needs.generate-manifests.outputs.manifest-dir != ''
     steps:
       - name: Checkout
@@ -437,6 +443,7 @@ jobs:
     name: "Publish: Create PR to WinGet Community Repository"
     needs: [detect-release, validate-manifests, generate-manifests]
     runs-on: windows-latest
+    timeout-minutes: 180
     environment: winget-production
     if: needs.generate-manifests.outputs.manifest-dir != '' && needs.detect-release.outputs.should-submit == 'true' && inputs.dry_run != true
     permissions:
@@ -497,6 +504,7 @@ jobs:
     needs: [mark-release-pending, detect-release, generate-manifests, validate-manifests, create-fork-pr, notify]
     if: always() && (github.event_name == 'release' || inputs.dry_run != true)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
@@ -590,6 +598,7 @@ jobs:
     name: "Automation: Notify WinGet Submission"
     needs: [detect-release, generate-manifests, validate-manifests, create-fork-pr]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always()
     steps:
       - name: Report WinGet submission status

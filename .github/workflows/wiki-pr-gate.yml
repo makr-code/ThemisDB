@@ -38,9 +38,6 @@ on:
         type: choice
         options: ['false', 'true']
 
-  schedule:
-    - cron: '0 3 * * *'
-
 permissions:
   contents: read
 

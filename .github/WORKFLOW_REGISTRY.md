@@ -2,13 +2,13 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-12
+> Last Updated: 2026-12-19
 > Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
 > Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
 > Update Note: The patched llama.cpp submodule build is registered with its native training verification.
 > Update Note: Weekly source, test, benchmark, and coverage evidence audit creates one delta-gated tracker with authoritative Copilot assignment.
 > Status: active
-> Total Workflows: 106 (verified 2026-11-30)
+> Total Workflows: 104 YAML files (verified 2026-12-19)
 > AI_Used: true
 > AI_Models: "GitHub Copilot agent; exact model backend not verifiable from final document text alone"
 > AI_Contributor: "GitHub Copilot"
@@ -22,6 +22,63 @@
 
 Dieses Repository nutzt ein bewusst strukturiertes, release-orientiertes CI/CD-System.
 Alle Workflows sind dokumentiert und validiert gegen WORKFLOW_GUIDELINES.md.
+
+### CI/CD-Bestandsaufnahme (2026-12-19)
+
+Die aktuelle Dateiinventur erfasst **104 Workflow-Dateien** unter
+`.github/workflows/`. Davon deklarieren 26 `workflow_call`, 31
+`pull_request`, 16 `push`, 40 `schedule`, 77 `workflow_dispatch`, 7
+`workflow_run` und 1 `pull_request_target`. Diese Zahlen sind additive
+Triggerzählungen; ein Workflow kann mehrere Ereignisse unterstützen.
+
+Der Zielzustand ist nicht "noch mehr Automation", sondern eine möglichst
+vollautomatische, task-spezifische Pipeline mit kleinstem notwendigen
+Build-Scope:
+
+1. PR- und Moduländerungen starten nur fachlich betroffene, enge Lanes.
+2. Identische und kompatible Ergebnisse werden anhand von Source-SHA,
+   Toolchain, Preset, Plattform, Architektur, Edition und Paketmanifest
+   wiederverwendet.
+3. Build-Artefakte sind die primäre Wiederverwendung zwischen Producer- und
+   Consumer-Läufen; `sccache` und Dependency-Caches beschleunigen echte
+   Neu-Builds.
+4. Cache- oder Artefakt-Miss ist sichtbar, validiert den angeforderten
+   Identitätsvertrag und löst nur den erforderlichen Teil-Build aus.
+5. Security-, Release-, Benchmark- und Wartungsläufe bleiben von schnellen
+   PR-Signalen getrennt und teilen nur explizit definierte wiederverwendbare
+   Bausteine.
+
+Die Bestandsaufnahme ist kein Nachweis, dass alle Workflows erfolgreich,
+erforderlich, branch-protection-relevant oder frei von Doppelarbeit sind.
+Aktuelle Risikopunkte sind 38 Dateien mit direkter
+CMake/CTest-Erwähnung, die parallelen Build-/Release-Orchestratoren, sieben
+`workflow_run`-Ketten und die historische Anzahl von Spezial- und
+Freigabe-Workflows. Diese Punkte werden in der nächsten Phase gezielt gemessen
+und anschließend einzeln konsolidiert.
+
+Verifizierte Blocker für diese Optimierungsphase:
+
+P0-Korrekturen wurden auf den kanonischen Verträgen umgesetzt:
+
+- `compliance-governance-gates.yml` verwendet den vorhandenen
+  `tier0_gate_validator.py` für Modulphasen und Merge-Gates;
+- unerreichbare tagbasierte `push`-Bedingungen wurden aus
+  `release-mainline.yml` entfernt; Staging erfolgt kontrolliert über
+  Dispatch, Veröffentlichung separat über den Approval-Workflow;
+- die Mainline-Validierung verwendet statt `|| true` eine explizite
+  Cleanup-Ausnahme, sodass der Fail-Open-Check wieder grün ist;
+- die Dateigrößenprüfung besitzt einen PR-Wrapper und genau einen
+  wiederverwendbaren Policy-Workflow mit dem kanonischen
+  `repo_artifact_policy.py`-Validator und einer Allowlist.
+- sieben Validierungsworkflows mit identischer Push-/PR-Arbeit verwenden nur
+  noch den PR-Pfad; Housekeeping trennt sicheren PR-Target-Lesezugriff von
+  post-merge Schreibvorgängen.
+- zehn bestätigte Remote-Schattenworkflows wurden deaktiviert; fünf durch
+  lokale Konsolidierungen ersetzte Pfade bleiben bis zum Merge des Code-Standes
+  bewusst aktiv;
+- vier issue-basierte Downstream-Freigaben wurden zu einem
+  `release-publication-approval.yml`-Router über dem kanonischen Reusable
+  zusammengeführt.
 
 ### CI remediation (2026-10-31)
 
@@ -182,15 +239,16 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 
 ## Leitprinzipien
 
-- **Keine Schatten-CI:** Alle 100 aktiven Workflow-Dateien sind in diesem Registry dokumentiert.
+- **Keine Schatten-CI:** Alle 104 YAML-Workflow-Dateien sind in diesem Registry dokumentiert.
 - **Klare Verantwortlichkeit:** Jeder Workflow hat definierte Trigger und Zweck.
 - **Konsistente Governance:** Alle Workflows folgen Naming-, Concurrency- und Trigger-Policies.
 - **Drift Prevention:** Registry-Update ist erforderlich bei neuen Workflows (Pre-Commit-Hook in Phase 3).
 
-## CMake-Reuse Audit (2026-10-28)
+## Generated CMake-Reuse Audit (2026-12-19)
 
-- Vollständige Datei-basierte Klassifizierung aller 99 Workflow-Dateien:
-  `.github/workflows/cmake-reuse-audit.csv`
+- `.github/workflows/cmake-reuse-audit.csv` wird reproduzierbar mit
+  `python tools/ci/generate_cmake_reuse_audit.py` aus allen 104 lokalen
+  Workflow-Dateien erzeugt.
 - Klassifizierungslogik:
   - `uses reusable-cmake-build.yml`
   - `direct/inline CMake-or-CTest`
@@ -200,9 +258,9 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 
 | Klasse | Anzahl |
 |---|---:|
-| uses reusable-cmake-build.yml | 11 |
-| direct/inline CMake-or-CTest | 18 |
-| exception-or-not-relevant | 70 |
+| uses reusable-cmake-build.yml | 13 |
+| direct/inline CMake-or-CTest | 19 |
+| exception-or-not-relevant | 72 |
 
 ### Workflows mit direkter CMake/CTest-Logik (ohne `reusable-cmake-build.yml`) und begründete Ausnahmen
 
@@ -216,8 +274,6 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `build-wave-b-transaction.yml` | Transaktionsspezifische Build-/Testlane; PR-Kommentar-Schreibzugriff bleibt auf den Testjob begrenzt. |
 | `coverage-report-nightly.yml` | Coverage-Instrumentierung und Report-Erzeugung (nightly) als spezialisierter Ablauf. |
 | `gate-pr-final-runtime-api.yml` | Wiederverwendbarer Final-Runtime-Gate-Workflow mit TinyLlama/docs.db + Runtime-API/Docker-Prüfungen. |
-| `gate-pr-rag-security.yml` | Sicherheitsgate mit isolierten Security-Target-Builds und Security-spezifischer Auswertung. |
-| `gate-pr-rag-version.yml` | Versions-/Reindex-Governance-Gate mit gezielten Canary-Tests. |
 | `release-mainline.yml` | Kanonischer Release-Orchestrator (CPack/Release-Publish/Distribution) mit mehrstufigem Release-Vertrag. |
 | `reusable-benchmark-build-run-report.yml` | Reusable Benchmark-Pipeline (Build/Run/Report) mit eigenem benchmark-zentriertem Vertrag. |
 | `reusable-benchmark-runner.yml` | Reusable Benchmark-Runner mit eigener benchmark-zentrierter Build/Run-Semantik. |
@@ -226,6 +282,11 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `security-codeql.yml` | Security-Scan-Lane mit analyzer-spezifischen Build-Anforderungen. |
 | `msvc.yml` | Windows/MSVC-analyzebezogene Build-Lane, separat vom Linux-zentrierten CMake-Reuse-Vertrag. |
 | `reusable-cmake-build.yml` | Das CMake-Reuse-Template selbst (intentional inline CMake, kein Consumer). |
+
+Die RAG-Security- und RAG-Version-Testjobs wurden auf
+`reusable-cmake-build.yml` migriert; ihre fail-closed Target- und
+CTest-Registrierungsprüfungen bleiben in den aufruferspezifischen
+Build-/Validation-Kommandos.
 
 ### Konsolidierung in diesem Change
 
@@ -243,13 +304,13 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `compliance-governance-gates.yml` | `exception-or-not-relevant` (Governance-/Policy-Lane ohne CMake/CTest-Build) |
 | `nightly-governance-audit.yml` | `exception-or-not-relevant` (Nightly-Governance-Audit ohne CMake/CTest-Build) |
 
-## Aktiver Workflow-Kern: Alle 91 Workflow-Dateien
+## Aktiver Workflow-Kern: Alle 104 Workflow-Dateien
 
-### 1. BUILD & MAINLINE (14 Workflows)
+### 1. BUILD & MAINLINE (16 Workflows)
 
 | Workflow | Purpose | Status |
 |----------|---------|--------|
-| `build-mainline.yml` | Build: Mainline on `develop` pushes and schedule/manual dispatch (shared release-matrix provider plus reusable Linux/Windows CTest, benchmark, and macOS kqueue gates) | active |
+| `build-mainline.yml` | Build: Mainline on `develop` pushes and schedule/manual dispatch (release matrix as sole runtime/package producer plus reusable Linux/Windows CTest, benchmark, and macOS kqueue gates) | active |
 | `maintenance-ctest-evidence-monitor.yml` | Maintenance: inspect missing or expired Linux and Windows CTest evidence for the current `develop` commit | active |
 | `build-llama-submodule.yml` | Build: Patched llama.cpp submodule (pinned source and native LoRA training validation) | active |
 | `build-clang-fast.yml` | Build: Clang Fast (Quick clang-only validation) | active |
@@ -271,7 +332,6 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | Workflow | Purpose | Gate Type |
 |----------|---------|-----------|
 | `gate-pr-core.yml` | Gate: PR Core (policy checks plus the single required release-critical suite) | core |
-| `gate-pr-artifact-size.yml` | Gate: PR Artifact Size (rejects added files over 5 MiB unless exact-path allowlisted) | repository-hygiene |
 | `gate-pr-file-size.yml` | Gate: PR File Size (Rejects newly introduced or enlarged files above 5 MiB) | repository-hygiene |
 | `gate-pr-community-failclosed.yml` | Gate: PR Core [Community Fail-Closed] (Community-specific gate) | fail-closed |
 | `gate-pr-edition-license.yml` | Gate: PR Core [Edition & License] (Edition compliance) | compliance |
@@ -298,7 +358,7 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `gate-distributed-knowledge.yml` | Gate: Module Validation [distributed_knowledge] (Module-specific gate) | module-specific |
 | `gate-workflow-guidelines.yml` | Gate: Workflow Guidelines Compliance (Automated workflow policy validation) | governance |
 
-### 3. RELEASE & PUBLICATION (22 Workflows)
+### 3. RELEASE & PUBLICATION (19 Workflows)
 
 | Workflow | Purpose | Stage |
 |----------|---------|-------|
@@ -306,14 +366,11 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `release-build-matrix.yml` | Release: Build Matrix (Multi-platform builds + isolated packaged runtime gate) | build |
 | `release-changelog.yml` | Release: Changelog (Release notes generation) | docs |
 | `release-docker-image.yml` | Release: Docker Image Consumer (Docker Hub publish) | distribution |
-| `release-docker-approval.yml` | Release: Docker Approval Gate (Docker release approval) | approval |
+| `release-publication-approval.yml` | Release: Publication Approval Router (Docker, WinGet, Linux and Windows target authorization) | approval |
 | `release-winget.yml` | Release: WinGet Consumer (WinGet publish) | distribution |
 | `release-devdb-vscode.yml` | Independent nightly DevDB VSIX build/test and stable Marketplace publishing from `develop` | distribution |
-| `release-winget-approval.yml` | Release: WinGet Approval Gate (WinGet approval) | approval |
 | `release-windows-distribution.yml` | Release: Windows Distribution Consumer (Windows MSI/ZIP) | distribution |
-| `release-windows-distro-approval.yml` | Release: Windows Distro Approval Gate (Windows approval) | approval |
 | `release-linux-distribution.yml` | Release: Linux Distribution Consumer (Linux packages) | distribution |
-| `release-linux-distro-approval.yml` | Release: Linux Distro Approval Gate (Linux approval) | approval |
 | `release-mainline-approval.yml` | Release: GitHub Release Approval Gate (GitHub release approval) | approval |
 | `release-nightly.yml` | Release: Nightly (consumes validated Mainline packages; native Docker runtime validation before tag promotion) | automation |
 | `release-promote.yml` | Release: Promote (Semi-Automatic edition promotion) | automation |
@@ -325,7 +382,7 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `benchmark-performance-gate.yml` | Benchmark: Performance Gate (Manual dry-run by default; scheduled tracker updates remain live) | quality |
 | `gate-release-benchmark-validation.yml` | Gate: Release Benchmark Coverage Validation (Release benchmark coverage decision gate) | quality-gate |
 
-### 4. MAINTENANCE & GOVERNANCE (22 Workflows)
+### 4. MAINTENANCE & GOVERNANCE (23 Workflows)
 
 | Workflow | Purpose | Category |
 |----------|---------|----------|
@@ -367,15 +424,14 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `security-fuzzing.yml` | Security: Fuzzing (affected-parser deterministic corpus smoke on PR; scheduled/manual parser suite) | PR + scheduled/manual |
 | `security-pentest-quarterly.yml` | Security: Quarterly Pentest Cadence (Quarterly penetration testing) | quarterly |
 
-### 5b. SECURITY (ADDITIONAL SCANNERS, DOCUMENTED)
+### 5b. SECURITY (ADDITIONAL SCANNERS, 3 Workflows)
 
 | Workflow | Purpose | Frequency |
 |----------|---------|-----------|
-| `codeql.yml` | Security: CodeQL Advanced (multi-language CodeQL matrix scan) | scheduled |
 | `crda.yml` | Security: Trivy Dependency Scan (dependency vulnerability scanning + SARIF upload) | pull_request / manual |
 | `msvc.yml` | Security: Microsoft C++ Code Analysis (Windows static analysis + SARIF upload) | scheduled |
 
-### 6. REUSABLE WORKFLOWS (11 Workflows)
+### 6. REUSABLE WORKFLOWS (12 Workflows)
 
 | Workflow | Purpose | Consumers |
 |----------|---------|-----------|
@@ -389,19 +445,20 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `reusable-pr-build-components-gate.yml` | Reusable: PR Build Components Gate (single required release-critical suite for PRs) | gate-pr-core |
 | `reusable-mainline-validation-gates.yml` | Reusable: Mainline Validation Gates (Linux CTest, benchmark execution, macOS kqueue tests) | build-mainline |
 | `reusable-rag-phase-gate.yml` | Reusable: RAG Phase Gate (Shared PR gate for RAG phase file/semantic/compile checks) | gate-pr-rag-phase7/8/9/10 |
-| `reusable-release-approval-comment-gate.yml` | Reusable: Release Approval Comment Gate (Maintainer-command issue_comment release dispatch gate) | release-*-approval workflows |
+| `reusable-release-approval-comment-gate.yml` | Reusable: Release Approval Comment Gate (Maintainer-command issue_comment release dispatch gate) | release-publication-approval |
+| `reusable-pr-file-size.yml` | Reusable: PR File Size Policy (canonical 5 MiB added/enlarged-file enforcement) | gate-pr-file-size |
 
 ## Compliance Scorecard
 
 | Category | Total | Status |
 |----------|-------|--------|
-| **BUILD & MAINLINE** | 13 | ✅ All documented |
-| **GATES: PR VALIDATION** | 23 | ✅ All documented |
-| **RELEASE & PUBLICATION** | 21 | ✅ All documented |
-| **MAINTENANCE & GOVERNANCE** | 22 | ✅ All documented |
-| **SECURITY** | 9 | ✅ All documented |
-| **REUSABLE WORKFLOWS** | 4 | ✅ All documented |
-| **TOTAL** | **91** | ✅ **100% Registry Sync** |
+| **BUILD & MAINLINE** | 16 | ✅ All documented |
+| **GATES: PR VALIDATION** | 26 | ✅ All documented |
+| **RELEASE & PUBLICATION** | 19 | ✅ All documented |
+| **MAINTENANCE & GOVERNANCE** | 23 | ✅ All documented |
+| **SECURITY** | 8 | ✅ All documented |
+| **REUSABLE WORKFLOWS** | 12 | ✅ All documented |
+| **TOTAL** | **104** | ✅ **Inventory covered once per workflow category** |
 
 ## Complete Workflow Redesign and Consolidation Plan
 
@@ -410,8 +467,8 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 
 ### 1. Design principles
 
-- Keep one canonical reusable engine for CMake builds: [reusable-cmake-build.yml](.github/workflows/reusable-cmake-build.yml)
-- Keep one canonical release orchestrator: [release-mainline.yml](.github/workflows/release-mainline.yml)
+- Keep one canonical reusable engine for CMake builds: [reusable-cmake-build.yml](workflows/reusable-cmake-build.yml)
+- Keep one canonical release orchestrator: [release-mainline.yml](workflows/release-mainline.yml)
 - Keep downstream distribution workflows as consumers only, not as independent artifact producers
 - Remove duplicate setup/configure/build logic from the top-level matrix files and standardize on a single parameterized contract
 - Split quality validation into named build lines that reuse the same engine with different parameters: PR release-critical tests and benchmark execution/reporting
@@ -422,11 +479,11 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 
 #### Layer 0 — policy and gate
 
-- [gate-pr-core.yml](.github/workflows/gate-pr-core.yml)
-- [gate-pr-final-runtime-api.yml](.github/workflows/gate-pr-final-runtime-api.yml)
-- [gate-pr-merge-readiness.yml](.github/workflows/gate-pr-merge-readiness.yml)
-- [gate-workflow-guidelines.yml](.github/workflows/gate-workflow-guidelines.yml)
-- [compliance-governance-gates.yml](.github/workflows/compliance-governance-gates.yml)
+- [gate-pr-core.yml](workflows/gate-pr-core.yml)
+- [gate-pr-final-runtime-api.yml](workflows/gate-pr-final-runtime-api.yml)
+- [gate-pr-merge-readiness.yml](workflows/gate-pr-merge-readiness.yml)
+- [gate-workflow-guidelines.yml](workflows/gate-workflow-guidelines.yml)
+- [compliance-governance-gates.yml](workflows/compliance-governance-gates.yml)
 
 Purpose:
 - enforce repo policy
@@ -435,10 +492,10 @@ Purpose:
 
 #### Layer 1 — build orchestration
 
-- [build-mainline.yml](.github/workflows/build-mainline.yml)
-- [reusable-cmake-build.yml](.github/workflows/reusable-cmake-build.yml)
-- [build-clang-fast.yml](.github/workflows/build-clang-fast.yml)
-- [build-content-regression.yml](.github/workflows/build-content-regression.yml)
+- [build-mainline.yml](workflows/build-mainline.yml)
+- [reusable-cmake-build.yml](workflows/reusable-cmake-build.yml)
+- [build-clang-fast.yml](workflows/build-clang-fast.yml)
+- [build-content-regression.yml](workflows/build-content-regression.yml)
 - specialized build lanes such as GPU/LLM/benchmarks remain in dedicated build workflows but must call the same reusable engine
 
 Purpose:
@@ -448,11 +505,11 @@ Purpose:
 
 #### Layer 2 — release orchestration
 
-- [release-mainline.yml](.github/workflows/release-mainline.yml)
-- [release-build-matrix.yml](.github/workflows/release-build-matrix.yml)
-- [release-changelog.yml](.github/workflows/release-changelog.yml)
-- [release-promote.yml](.github/workflows/release-promote.yml)
-- [release-rollback.yml](.github/workflows/release-rollback.yml)
+- [release-mainline.yml](workflows/release-mainline.yml)
+- [release-build-matrix.yml](workflows/release-build-matrix.yml)
+- [release-changelog.yml](workflows/release-changelog.yml)
+- [release-promote.yml](workflows/release-promote.yml)
+- [release-rollback.yml](workflows/release-rollback.yml)
 
 Purpose:
 - define one official release pipeline
@@ -461,10 +518,10 @@ Purpose:
 
 #### Layer 3 — downstream delivery consumers
 
-- [release-docker-image.yml](.github/workflows/release-docker-image.yml)
-- [release-winget.yml](.github/workflows/release-winget.yml)
-- [release-linux-distribution.yml](.github/workflows/release-linux-distribution.yml)
-- [release-windows-distribution.yml](.github/workflows/release-windows-distribution.yml)
+- [release-docker-image.yml](workflows/release-docker-image.yml)
+- [release-winget.yml](workflows/release-winget.yml)
+- [release-linux-distribution.yml](workflows/release-linux-distribution.yml)
+- [release-windows-distribution.yml](workflows/release-windows-distribution.yml)
 
 Purpose:
 - consume final package outputs from the release orchestrator
@@ -473,13 +530,13 @@ Purpose:
 
 #### Layer 4 — security and compliance
 
-- [security-codeql.yml](.github/workflows/security-codeql.yml)
-- [security-consolidated.yml](.github/workflows/security-consolidated.yml)
-- [security-dast-zap.yml](.github/workflows/security-dast-zap.yml)
-- [security-fortify.yml](.github/workflows/security-fortify.yml)
-- [security-fuzzing.yml](.github/workflows/security-fuzzing.yml)
-- [security-pentest-quarterly.yml](.github/workflows/security-pentest-quarterly.yml)
-- [compliance-supply-chain.yml](.github/workflows/compliance-supply-chain.yml)
+- [security-codeql.yml](workflows/security-codeql.yml)
+- [security-consolidated.yml](workflows/security-consolidated.yml)
+- [security-dast-zap.yml](workflows/security-dast-zap.yml)
+- [security-fortify.yml](workflows/security-fortify.yml)
+- [security-fuzzing.yml](workflows/security-fuzzing.yml)
+- [security-pentest-quarterly.yml](workflows/security-pentest-quarterly.yml)
+- [compliance-supply-chain.yml](workflows/compliance-supply-chain.yml)
 
 Purpose:
 - keep security scanning isolated from product build speed
@@ -487,12 +544,12 @@ Purpose:
 
 #### Layer 5 — maintenance and governance
 
-- [maintenance-ci-health.yml](.github/workflows/maintenance-ci-health.yml)
-- [maintenance-build-issues.yml](.github/workflows/maintenance-build-issues.yml)
-- [maintenance-housekeeping.yml](.github/workflows/maintenance-housekeeping.yml)
-- [maintenance-ai-working.yml](.github/workflows/maintenance-ai-working.yml)
-- [maintenance-developer-diaries.yml](.github/workflows/maintenance-developer-diaries.yml)
-- [maintenance-docs.yml](.github/workflows/maintenance-docs.yml)
+- [maintenance-ci-health.yml](workflows/maintenance-ci-health.yml)
+- [maintenance-build-issues.yml](workflows/maintenance-build-issues.yml)
+- [maintenance-housekeeping.yml](workflows/maintenance-housekeeping.yml)
+- [maintenance-ai-working.yml](workflows/maintenance-ai-working.yml)
+- [maintenance-developer-diaries.yml](workflows/maintenance-developer-diaries.yml)
+- [maintenance-docs.yml](workflows/maintenance-docs.yml)
 
 Purpose:
 - operational housekeeping
@@ -506,27 +563,24 @@ The following patterns are explicitly identified as duplicate or drift-prone and
 #### 3.1 Build lane consolidation
 
 Current duplication:
-- [build-mainline.yml](.github/workflows/build-mainline.yml) defines repeated platform setup blocks in `step2-*` jobs
-- [release-build-matrix.yml](.github/workflows/release-build-matrix.yml) repeats a second matrix definition with largely parallel setup/configure/build commands
+- [build-mainline.yml](workflows/build-mainline.yml) defines repeated platform setup blocks in `step2-*` jobs
+- [release-build-matrix.yml](workflows/release-build-matrix.yml) repeats a second matrix definition with largely parallel setup/configure/build commands
 
 Target:
 - one build matrix contract with `platform`, `preset`, `runner`, `setup_script`, `configure_command`, `build_command`, `artifact_name`
-- all platform jobs route through [reusable-cmake-build.yml](.github/workflows/reusable-cmake-build.yml)
+- all platform jobs route through [reusable-cmake-build.yml](workflows/reusable-cmake-build.yml)
 - no second shell-native configure logic outside the reusable engine
 
 #### 3.2 Release approval consolidation
 
-Current duplication:
-- [release-mainline-approval.yml](.github/workflows/release-mainline-approval.yml)
-- [release-docker-approval.yml](.github/workflows/release-docker-approval.yml)
-- [release-winget-approval.yml](.github/workflows/release-winget-approval.yml)
-- [release-linux-distro-approval.yml](.github/workflows/release-linux-distro-approval.yml)
-- [release-windows-distro-approval.yml](.github/workflows/release-windows-distro-approval.yml)
-
-Target:
-- canonical approval gateway with a single `approval_policy` and a shared artifact gate
-- downstream distribution jobs remain consumers only
-- downstream release consumers should not carry independent release-signoff logic
+Implemented state:
+- [release-mainline-approval.yml](workflows/release-mainline-approval.yml)
+  owns the direct GitHub Release operation.
+- [release-publication-approval.yml](workflows/release-publication-approval.yml)
+  routes Docker, WinGet, Linux, and Windows commands through the canonical
+  reusable approval policy.
+- downstream distribution jobs remain consumers only.
+- downstream release consumers do not carry independent release-signoff logic.
 
 #### 3.3 Artifact contract normalization
 
@@ -553,26 +607,26 @@ The repo must enforce the following standard:
 
 #### Canonical build and release chain
 
-- [reusable-cmake-build.yml](.github/workflows/reusable-cmake-build.yml) — universal build primitive
-- [gate-pr-core.yml](.github/workflows/gate-pr-core.yml) — parameterized PR release-critical test quality line consumer
-- [benchmark-performance-gate.yml](.github/workflows/benchmark-performance-gate.yml) — parameterized benchmark quality line consumer
-- [build-mainline.yml](.github/workflows/build-mainline.yml) — mainline build lane on develop
-- [release-mainline.yml](.github/workflows/release-mainline.yml) — release orchestrator
-- [release-build-matrix.yml](.github/workflows/release-build-matrix.yml) — matrix implementation of the release build contract
-- [release-docker-image.yml](.github/workflows/release-docker-image.yml) — downstream packaging consumer
-- [release-winget.yml](.github/workflows/release-winget.yml) — downstream delivery consumer
-- [release-linux-distribution.yml](.github/workflows/release-linux-distribution.yml) — downstream Linux package consumer
-- [release-windows-distribution.yml](.github/workflows/release-windows-distribution.yml) — downstream Windows package consumer
+- [reusable-cmake-build.yml](workflows/reusable-cmake-build.yml) — universal build primitive
+- [gate-pr-core.yml](workflows/gate-pr-core.yml) — parameterized PR release-critical test quality line consumer
+- [benchmark-performance-gate.yml](workflows/benchmark-performance-gate.yml) — parameterized benchmark quality line consumer
+- [build-mainline.yml](workflows/build-mainline.yml) — mainline build lane on develop
+- [release-mainline.yml](workflows/release-mainline.yml) — release orchestrator
+- [release-build-matrix.yml](workflows/release-build-matrix.yml) — matrix implementation of the release build contract
+- [release-docker-image.yml](workflows/release-docker-image.yml) — downstream packaging consumer
+- [release-winget.yml](workflows/release-winget.yml) — downstream delivery consumer
+- [release-linux-distribution.yml](workflows/release-linux-distribution.yml) — downstream Linux package consumer
+- [release-windows-distribution.yml](workflows/release-windows-distribution.yml) — downstream Windows package consumer
 
 #### Canonical governance and support chain
 
-- [gate-pr-core.yml](.github/workflows/gate-pr-core.yml)
-- [gate-pr-final-runtime-api.yml](.github/workflows/gate-pr-final-runtime-api.yml)
-- [gate-pr-merge-readiness.yml](.github/workflows/gate-pr-merge-readiness.yml)
-- [gate-workflow-guidelines.yml](.github/workflows/gate-workflow-guidelines.yml)
-- [maintenance-ci-health.yml](.github/workflows/maintenance-ci-health.yml)
-- [maintenance-build-issues.yml](.github/workflows/maintenance-build-issues.yml)
-- [compliance-governance-gates.yml](.github/workflows/compliance-governance-gates.yml)
+- [gate-pr-core.yml](workflows/gate-pr-core.yml)
+- [gate-pr-final-runtime-api.yml](workflows/gate-pr-final-runtime-api.yml)
+- [gate-pr-merge-readiness.yml](workflows/gate-pr-merge-readiness.yml)
+- [gate-workflow-guidelines.yml](workflows/gate-workflow-guidelines.yml)
+- [maintenance-ci-health.yml](workflows/maintenance-ci-health.yml)
+- [maintenance-build-issues.yml](workflows/maintenance-build-issues.yml)
+- [compliance-governance-gates.yml](workflows/compliance-governance-gates.yml)
 
 ### 5. Deprecation and retirement policy
 
@@ -588,7 +642,7 @@ The following patterns are considered non-canonical and should be reduced or mer
 
 1. No new top-level workflow may be introduced unless it fills a missing responsibility not already covered by the canonical layers.
 2. If a workflow duplicates another workflow's build or packaging logic, it must be merged or retired before release gating is considered complete.
-3. Any consolidation change must keep [WORKFLOW_GUIDELINES.md](.github/WORKFLOW_GUIDELINES.md) and [WORKFLOW_REGISTRY.md](.github/WORKFLOW_REGISTRY.md) in sync.
+3. Any consolidation change must keep [WORKFLOW_GUIDELINES.md](WORKFLOW_GUIDELINES.md) and [WORKFLOW_REGISTRY.md](WORKFLOW_REGISTRY.md) in sync.
 4. Reusable workflows must remain the default choice for build and packaging logic; direct copy-paste implementation is a review blocker.
 5. Downstream delivery jobs must consume from the canonical release artifact set, not generate a distinct, competing release identity.
 
@@ -615,6 +669,7 @@ This is the reference design for future workflow changes and should remain the d
 ## Recent Updates
 
 - **2026-10-29**: Reconciled the registry against the 99 active workflows; removed the stale community automation reference
+- **2026-12-19**: Reconciled the registry inventory against 104 YAML files, disabled ten confirmed stale remote workflows, and consolidated downstream approval wrappers plus PR/file-size gates.
 - **2026-11-09**: Added a PR-wide artifact-size gate; CI Doxygen, scan, benchmark, and issue-report outputs use workflow artifacts with explicit retention.
 - **2026-09-26**: Comprehensive inventory of all 83 workflows; added categorization and governance scorecard
 - **2026-09-09**: Initial lean registry (76 workflows documented)

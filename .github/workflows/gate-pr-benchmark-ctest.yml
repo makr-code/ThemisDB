@@ -220,6 +220,7 @@ jobs:
     needs: [benchmark-ctest-coverage]
     if: always() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       issues: write
       pull-requests: write
@@ -334,6 +335,7 @@ jobs:
   run-summary:
     name: Workflow run summary
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [benchmark-ctest-coverage, gate-feedback]
     if: always()
     permissions:

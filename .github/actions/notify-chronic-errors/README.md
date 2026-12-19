@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-10-29"
+Last Updated: "2026-12-19"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Notify Chronic Build Errors
 
 A GitHub Actions composite action that sends rich alerts to Slack or Discord when build failures become chronic (appearing in N consecutive CI runs).
@@ -196,10 +210,13 @@ You can override this with the `platform` input parameter.
 
 - name: Create issue for chronic errors
   if: steps.aggregate.outputs.chronic_errors > 0
-  uses: ./.github/actions/manage-governance-issue
+  uses: ./.github/actions/status-flags-and-issues
   with:
-    title: '🔴 Chronic Build Failures'
-    body: ${{ steps.aggregate.outputs.report_markdown }}
+    repo-token: ${{ secrets.GITHUB_TOKEN }}
+    operation: upsert_issue
+    issue-title: '🔴 Chronic Build Failures'
+    issue-marker: '<!-- ci-chronic-errors -->'
+    issue-body: ${{ steps.aggregate.outputs.report_markdown }}
 
 - name: Notify team via Slack
   if: steps.aggregate.outputs.chronic_errors > 0

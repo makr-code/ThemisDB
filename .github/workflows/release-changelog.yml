@@ -189,6 +189,7 @@ jobs:
   update:
     name: "Release: Update CHANGELOG.md"
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     if: inputs.mode == 'update' || inputs.mode == ''
     permissions:
       contents: read
@@ -276,6 +277,7 @@ jobs:
   backfill:
     name: "Release: Changelog Backfill"
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     if: inputs.mode == 'backfill'
     permissions:
       contents: read

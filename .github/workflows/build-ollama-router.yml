@@ -3,16 +3,6 @@ name: "Build: Copilot Ollama Router"
 # Rechenaufwand-Score: R=3 (K=3, L=3, N=3) | last-calibrated: 2026-08-25
 # Trigger policy: repo framework score calibration for workflow cost controls.
 on:
-  push:
-    paths:
-      - 'tools/copilot-ollama-router/src/**/*.ts'
-      - 'tools/copilot-ollama-router/src/**/*.js'
-      - 'tools/copilot-ollama-router/package.json'
-      - 'tools/copilot-ollama-router/package-lock.json'
-      - 'tools/copilot-ollama-router/tsconfig.json'
-      - 'tools/copilot-ollama-router/.mocharc.json'
-      - 'tools/copilot-ollama-router/eslint.config.js'
-      - '.github/workflows/build-ollama-router.yml'
   pull_request:
     branches:
       - develop
@@ -49,6 +39,7 @@ jobs:
     if: always()
     needs: [ci]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -63,6 +54,7 @@ jobs:
   ci:
     name: "Build: Compile · Lint · Test"
     runs-on: ubuntu-latest
+    timeout-minutes: 360
 
     steps:
       - name: Checkout

@@ -246,6 +246,7 @@ jobs:
   run-summary:
     name: Workflow run summary
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [content-regression, wave-d-soak]
     if: always()
     permissions:

@@ -234,30 +234,30 @@ jobs:
   
   isolation_tests:
     name: "Gate: Tenant Isolation & Policy Enforcement"
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-      
-      - name: Install Build Dependencies
-        run: |
-          sudo apt-get update && sudo apt-get install -y \
-            cmake ninja-build g++-13 libgtest-dev libfmt-dev libspdlog-dev nlohmann-json3-dev libboost-filesystem-dev libboost-system-dev libcpp-httplib-dev libyaml-cpp-dev
-          cargo install sccache || (curl -L https://github.com/mozilla/sccache/releases/download/v0.7.7/sccache-v0.7.7-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /tmp && sudo mv /tmp/sccache-v0.7.7-x86_64-unknown-linux-musl/sccache /usr/local/bin/)
-      
-      - name: Configure
-        run: |
-          git submodule update --init --depth 1 -- llama.cpp || exit 1
-          cmake -B /tmp/security-build \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DTHEMIS_ALLOW_MISSING_ROCKSDB=ON \
-            -DTHEMIS_DIAGNOSTIC_MODE=ON \
-            -DTHEMIS_BUILD_TESTS=ON
-      
-      - name: Build Tenant Policy Tests
-        run: |
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/reusable-cmake-build.yml
+    with:
+      runs_on: ubuntu-22.04
+      shell: bash
+      build_directory: /tmp/security-build
+      setup_command: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y \
+          cmake ninja-build g++-13 libgtest-dev libfmt-dev libspdlog-dev \
+          nlohmann-json3-dev libboost-filesystem-dev libboost-system-dev \
+          libcpp-httplib-dev libyaml-cpp-dev
+        git submodule update --init --depth 1 -- llama.cpp
+      configure_command: |
+        cmake -B /tmp/security-build \
+          -DCMAKE_BUILD_TYPE=Debug \
+          -DTHEMIS_ALLOW_MISSING_ROCKSDB=ON \
+          -DTHEMIS_DIAGNOSTIC_MODE=ON \
+          -DTHEMIS_BUILD_TESTS=ON
+      build_command: |
+        set -euo pipefail
           target="module_security_test_retrieval_policy_focused"
           if ! target_list="$(cmake --build /tmp/security-build --target help 2>&1)"; then
             echo "::error title=UNIMPLEMENTED/BLOCKED::Unable to inspect configured CMake targets; retrieval-policy test lane cannot be verified."
@@ -269,9 +269,8 @@ jobs:
             exit 1
           fi
           cmake --build /tmp/security-build --target module_security_test_retrieval_policy_focused --parallel 4
-
-      - name: Verify Multi-Tenant Isolation Test Registration
-        run: |
+      validation_command: |
+        set -euo pipefail
           test_filter="tenant_isolation|policy_enforcement"
           registered_tests="$(ctest --test-dir /tmp/security-build -N -L "$test_filter" 2>&1)" || {
             echo "::error title=UNIMPLEMENTED/BLOCKED::Unable to inspect registered tenant-isolation/policy-enforcement CTest cases."
@@ -283,15 +282,15 @@ jobs:
             printf '%s\n' "$registered_tests"
             exit 1
           fi
-
-      - name: Run Multi-Tenant Isolation Tests
-        run: |
           cd /tmp/security-build
           ctest -L "tenant_isolation|policy_enforcement" -V --output-on-failure --no-tests=error
+      summary_title: "Gate: Tenant Isolation & Policy Enforcement"
+      timeout_minutes: "30"
 
   gate_status:
     name: "Validate: Gate Status Summary"
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     permissions:
       contents: read
     needs: [security_guardrails_validation, isolation_tests]
@@ -317,6 +316,7 @@ jobs:
     needs: [security_guardrails_validation, isolation_tests, gate_status]
     if: needs.security_guardrails_validation.result == 'success' && needs.isolation_tests.result == 'success' && needs.gate_status.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       issues: write
       pull-requests: write
@@ -341,6 +341,7 @@ jobs:
       - gate_status
       - apply-release-critical-label
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

@@ -76,7 +76,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
     def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
         workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
         triggers = workflow.get(True, workflow.get("on", {}))
-        self.assertEqual(triggers["schedule"], [{"cron": "30 4 * * *"}])
+        self.assertEqual(triggers["schedule"], [{"cron": "0 12 * * *"}])
         self.assertEqual(workflow["permissions"], {"actions": "read", "contents": "read"})
         job = workflow["jobs"]["inspect-latest-develop-evidence"]
         script = job["steps"][0]["run"]
@@ -86,7 +86,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("expired or has no expiry metadata", script)
         self.assertIn("for platform in linux windows", script)
 
-    def test_mainline_windows_ctest_produces_strict_full_suite_evidence(self) -> None:
+    def test_mainline_windows_ctest_scopes_pushes_and_preserves_scheduled_full_suite(self) -> None:
         workflow = load_workflow("reusable-mainline-validation-gates.yml")
         lane = workflow["jobs"]["windows-ctest"]["with"]
         self.assertEqual(lane["runs_on"], "windows-latest")
@@ -97,7 +97,15 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "ctest-evidence-windows-${{ github.sha }}-${{ github.run_id }}",
         )
         self.assertIn("cmake --build --preset windows-debug", lane["build_command"])
+        self.assertIn("themis_release_critical_tests", lane["build_command"])
+        self.assertIn("inputs.windows_full_suite", lane["build_command"])
         self.assertIn("THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1", lane["validation_command"])
+        self.assertIn("--label-regex release_critical", lane["validation_command"])
+        self.assertIn("inputs.windows_full_suite", lane["validation_command"])
+        self.assertEqual(
+            lane["ctest_label_filter"],
+            "${{ inputs.windows_full_suite && '' || 'release_critical' }}",
+        )
         self.assertIn("--no-tests=error", lane["validation_command"])
         self.assertIn("--output-junit", lane["validation_command"])
 
@@ -120,6 +128,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "${{ runner.os == 'Windows' && 'python' || 'python3' }}",
         )
         self.assertIn('"$PYTHON" tools/ci/summarize_ctest_evidence.py', summary_step["run"])
+        self.assertIn("windows_ctest_result", workflow["jobs"]["gate-summary"]["outputs"])
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("timeout"), "requires POSIX timeout")
     def test_linux_ctest_build_falls_back_when_github_sccache_is_unavailable(self) -> None:
@@ -424,7 +433,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         preview = next(step for step in update_steps if step.get("name") == "Preview build tracker status")
         self.assertIn("inputs.dry_run", preview["if"])
         self.assertIn("$GITHUB_STEP_SUMMARY", preview["run"])
-        self.assertEqual(mainline_jobs["build"]["uses"], "./.github/workflows/reusable-cmake-build.yml")
+        self.assertNotIn("build", mainline_jobs)
+        self.assertEqual(
+            mainline_jobs["step2-platform-matrix"]["uses"],
+            "./.github/workflows/release-build-matrix.yml",
+        )
         self.assertTrue(
             load_workflow("reusable-mainline-validation-gates.yml")["jobs"]["macos-kqueue"]["steps"]
         )
@@ -593,6 +606,8 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         expected = {"contents": "read", "actions": "read"}
         cases = {
             "gate-pr-rag-eval.yml": ("release_critical_rag_tests",),
+            "gate-pr-rag-security.yml": ("isolation_tests",),
+            "gate-pr-rag-version.yml": ("reindex_decision_tests",),
             "benchmark-gate.yml": ("build-wave4-release-gates",),
             "security-fuzzing.yml": ("parser-smoke", "afl-fuzz"),
         }
@@ -757,9 +772,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "gate-pr-rag-security.yml": {
                 "test_job": "isolation_tests",
                 "validation_job": "security_guardrails_validation",
-                "build_step": "Build Tenant Policy Tests",
                 "targets": ("module_security_test_retrieval_policy_focused",),
-                "registration_step": "Verify Multi-Tenant Isolation Test Registration",
                 "filter": "tenant_isolation|policy_enforcement",
                 "noncritical_labels": ("rag-security-required", "quality/security"),
                 "withheld_reason": "tenant-isolation test lane",
@@ -767,14 +780,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "gate-pr-rag-version.yml": {
                 "test_job": "reindex_decision_tests",
                 "validation_job": "version_governance_validation",
-                "build_step": "Build Reindex and Canary Tests",
                 "targets": (
                     "module_ingestion_test_reindex_decision_engine_focused",
                     "module_rag_test_model_promoter_focused",
                 ),
-                "reindex_registration_step": "Verify Reindex Decision Test Registration",
                 "reindex_test": "test_reindex_decision_engine_ingestion_FocusedTests",
-                "registration_step": "Verify Embedding Canary Test Registration",
                 "filter": "embedding_canary",
                 "noncritical_labels": ("rag-version-required", "quality/versioning"),
                 "withheld_reason": "reindex/canary test lane",
@@ -785,11 +795,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             with self.subTest(workflow=workflow_name):
                 workflow = load_workflow(workflow_name)
                 test_job = workflow["jobs"][contract["test_job"]]
-                build_step = next(
-                    step for step in test_job["steps"]
-                    if step.get("name") == contract["build_step"]
+                self.assertEqual(
+                    test_job["uses"],
+                    "./.github/workflows/reusable-cmake-build.yml",
                 )
-                build_script = build_step["run"]
+                build_script = test_job["with"]["build_command"]
                 self.assertIn("--target help", build_script)
                 for target in contract["targets"]:
                     self.assertIn(target, build_script)
@@ -797,35 +807,16 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 self.assertIn("exit 1", build_script)
                 self.assertNotRegex(build_script, r"\|\|\s*\{")
 
-                registration_step = next(
-                    step for step in test_job["steps"]
-                    if step.get("name") == contract["registration_step"]
-                )
-                registration_script = registration_step["run"]
+                registration_script = test_job["with"]["validation_command"]
                 self.assertIn("ctest", registration_script)
                 self.assertIn("-N -L", registration_script)
                 self.assertIn(contract["filter"], registration_script)
                 self.assertIn("UNIMPLEMENTED/BLOCKED", registration_script)
                 self.assertIn("exit 1", registration_script)
 
-                test_run = next(
-                    step for step in test_job["steps"]
-                    if "--no-tests=error" in step.get("run", "")
-                )
-                self.assertIn("ctest", test_run["run"])
-                self.assertIn(f'-L "{contract["filter"]}"', test_run["run"])
-                if "reindex_registration_step" in contract:
-                    reindex_registration = next(
-                        step for step in test_job["steps"]
-                        if step.get("name") == contract["reindex_registration_step"]
-                    )
-                    self.assertIn(contract["reindex_test"], reindex_registration["run"])
-                    reindex_run = next(
-                        step for step in test_job["steps"]
-                        if contract["reindex_test"] in step.get("run", "")
-                        and "--no-tests=error" in step.get("run", "")
-                    )
-                    self.assertIn(contract["reindex_test"], reindex_run["run"])
+                self.assertIn(f'-L "{contract["filter"]}"', registration_script)
+                if "reindex_test" in contract:
+                    self.assertIn(contract["reindex_test"], registration_script)
                 gate_status = workflow["jobs"]["gate_status"]
                 self.assertIn(contract["test_job"], gate_status["needs"])
                 self.assertNotIn("if", test_job)
@@ -1152,8 +1143,8 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("${VALIDATE_RESULT}", notify["run"])
         self.assertIn("dry-run; submission and issue updates suppressed", jobs["run-summary"]["steps"][1]["with"]["scope"])
 
-        approval = load_workflow("release-winget-approval.yml")
-        approval_step = approval["jobs"]["winget_publish_from_issue"]
+        approval = load_workflow("release-publication-approval.yml")
+        approval_step = approval["jobs"]["winget-publish"]
         self.assertIn('"dry_run":false', approval_step["with"]["dispatch_inputs_json"])
 
     def test_linux_distro_dry_run_prepares_bundle_without_publish_or_issue_writes(self) -> None:
@@ -1191,8 +1182,8 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("dry-run; external writes suppressed", summary)
         self.assertIn("needs.detect-release.outputs.publish_requested", summary)
 
-        approval = load_workflow("release-linux-distro-approval.yml")
-        approval_step = approval["jobs"]["linux_distro_publish_from_issue"]
+        approval = load_workflow("release-publication-approval.yml")
+        approval_step = approval["jobs"]["linux-distro-publish"]
         self.assertIn('"dry_run":false', approval_step["with"]["dispatch_inputs_json"])
 
     def test_windows_distro_dry_run_prepares_bundle_without_publish_or_issue_writes(self) -> None:
@@ -1228,15 +1219,15 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("dry-run; external writes suppressed", summary)
         self.assertIn("needs.detect-release.outputs.publish_requested", summary)
 
-        approval = load_workflow("release-windows-distro-approval.yml")
-        approval_step = approval["jobs"]["windows_distro_publish_from_issue"]
+        approval = load_workflow("release-publication-approval.yml")
+        approval_step = approval["jobs"]["windows-distro-publish"]
         self.assertIn('"dry_run":false', approval_step["with"]["dispatch_inputs_json"])
 
     def test_release_approval_permissions_are_scoped_to_mutating_jobs(self) -> None:
         wrapper_jobs = {
-            "release-linux-distro-approval.yml": "linux_distro_publish_from_issue",
-            "release-windows-distro-approval.yml": "windows_distro_publish_from_issue",
-            "release-winget-approval.yml": "winget_publish_from_issue",
+            "linux-distro-publish": "linux-distro-publish",
+            "windows-distro-publish": "windows-distro-publish",
+            "winget-publish": "winget-publish",
         }
         reusable_permissions = {
             "contents": "read",
@@ -1244,14 +1235,14 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "actions": "write",
         }
 
-        for workflow_name, approval_job_name in wrapper_jobs.items():
-            with self.subTest(workflow=workflow_name):
-                workflow = load_workflow(workflow_name)
-                self.assertEqual(workflow["permissions"], {"contents": "read"})
+        workflow = load_workflow("release-publication-approval.yml")
+        self.assertEqual(workflow["permissions"], {"contents": "read"})
+        for approval_job_name in wrapper_jobs.values():
+            with self.subTest(approval_job=approval_job_name):
                 approval_job = workflow["jobs"][approval_job_name]
                 self.assertEqual(approval_job["permissions"], reusable_permissions)
-                self.assertEqual(workflow["jobs"]["summary"]["permissions"], {"contents": "read"})
                 self.assertIn('"dry_run":false', approval_job["with"]["dispatch_inputs_json"])
+        self.assertEqual(workflow["jobs"]["summary"]["permissions"], {"contents": "read"})
 
         reusable = load_workflow("reusable-release-approval-comment-gate.yml")
         self.assertEqual(reusable["permissions"], {"contents": "read"})
@@ -1270,21 +1261,21 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertEqual(mainline["jobs"]["run-summary"]["permissions"], {"contents": "read"})
 
-        docker = load_workflow("release-docker-approval.yml")
+        docker = load_workflow("release-publication-approval.yml")
         self.assertEqual(docker["permissions"], {"contents": "read"})
         self.assertEqual(
-            docker["jobs"]["docker_publish_from_issue"]["permissions"],
+            docker["jobs"]["docker-publish"]["permissions"],
             {"contents": "read", "issues": "write", "actions": "write"},
         )
         self.assertEqual(docker["jobs"]["summary"]["permissions"], {"contents": "read"})
-        dispatch_inputs = docker["jobs"]["docker_publish_from_issue"]["with"]["dispatch_inputs_json"]
+        dispatch_inputs = docker["jobs"]["docker-publish"]["with"]["dispatch_inputs_json"]
         self.assertIn('"push_to_registry":"true"', dispatch_inputs)
         self.assertIn('"dry_run":false', dispatch_inputs)
 
     def test_release_approval_callers_inherit_target_workflow_configuration(self) -> None:
-        docker = load_workflow("release-docker-approval.yml")
+        approval_router = load_workflow("release-publication-approval.yml")
         docker_inputs = json.loads(
-            docker["jobs"]["docker_publish_from_issue"]["with"]["dispatch_inputs_json"]
+            approval_router["jobs"]["docker-publish"]["with"]["dispatch_inputs_json"]
         )
         self.assertEqual(docker_inputs, {"push_to_registry": "true", "dry_run": False})
 
@@ -1295,9 +1286,9 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIs(docker_defaults["include_tinyllama"]["default"], True)
         self.assertEqual(docker_defaults["llm_model"]["default"], "tinyllama")
 
-        linux = load_workflow("release-linux-distro-approval.yml")
+        linux = approval_router
         linux_inputs = json.loads(
-            linux["jobs"]["linux_distro_publish_from_issue"]["with"]["dispatch_inputs_json"]
+            linux["jobs"]["linux-distro-publish"]["with"]["dispatch_inputs_json"]
         )
         self.assertEqual(linux_inputs, {"publish_bundle": "true", "dry_run": False})
 
@@ -1443,12 +1434,12 @@ class WorkflowDryRunContractTests(unittest.TestCase):
     def test_housekeeping_pull_request_target_uses_trusted_base_context(self) -> None:
         workflow = load_workflow("maintenance-housekeeping.yml")
         triggers = workflow.get(True, workflow.get("on"))
-        pull_request = triggers["pull_request"]
         pull_request_target = triggers["pull_request_target"]
 
-        for key in ("branches", "paths", "types"):
-            with self.subTest(trigger_setting=key):
-                self.assertEqual(pull_request_target[key], pull_request[key])
+        self.assertNotIn("pull_request", triggers)
+        self.assertEqual(pull_request_target["branches"], ["develop", "community"])
+        self.assertIn(".github/labels.yml", pull_request_target["paths"])
+        self.assertIn(".github/milestones.yml", pull_request_target["paths"])
 
         base_ref = "${{ github.event.pull_request.base.sha || github.sha }}"
         for job_name in ("run-summary", "assign-milestone"):

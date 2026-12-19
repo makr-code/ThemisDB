@@ -137,6 +137,7 @@ jobs:
     if: always()
     needs: [mark-release-pending, detect-release, download-assets, prepare-linux-distro-bundle, publish-linux-distro-bundle, finalize-release-status]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -185,6 +186,7 @@ jobs:
   detect-release:
     name: "Release: Detect Context"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       tag: ${{ steps.detect.outputs.tag }}
       version: ${{ steps.detect.outputs.version }}
@@ -313,6 +315,7 @@ jobs:
     needs: detect-release
     if: needs.detect-release.outputs.should_prepare == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     outputs:
       assets_dir: ${{ steps.fetch.outputs.assets_dir }}
     steps:
@@ -372,6 +375,7 @@ jobs:
     needs: [detect-release, download-assets]
     if: needs.detect-release.outputs.should_prepare == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     outputs:
       bundle_name: ${{ steps.bundle.outputs.bundle_name }}
     steps:
@@ -635,6 +639,7 @@ jobs:
     needs: [detect-release, prepare-linux-distro-bundle]
     if: needs.detect-release.outputs.publish_requested == 'true' && needs.detect-release.outputs.dry_run_enabled != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - name: Download distro bundle artifact
         uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85
@@ -673,6 +678,7 @@ jobs:
     needs: [mark-release-pending, detect-release, prepare-linux-distro-bundle, publish-linux-distro-bundle]
     if: always() && (github.event_name == 'release' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.dry_run != true))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write

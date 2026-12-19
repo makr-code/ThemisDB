@@ -209,6 +209,55 @@ class RepoArtifactPolicyTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_rejects_file_enlarged_across_limit(self) -> None:
+        path = "artifacts/growing-output.bin"
+        self._commit_file(path, 128)
+        enlarged_path = self.repo / path
+        enlarged_path.write_bytes(b"\0" * (MAX_FILE_BYTES + 1))
+        self._git("add", path)
+        self._git("commit", "-qm", f"enlarge {path}")
+
+        result = self._run_gate()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(path, result.stderr)
+
+    def test_rejects_type_change_to_oversized_regular_blob(self) -> None:
+        path = "artifacts/link-becomes-large.bin"
+        blob = subprocess.run(
+            ["git", "-C", str(self.repo), "hash-object", "-w", "--stdin"],
+            input="target",
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        self._git("update-index", "--add", "--cacheinfo", f"120000,{blob},{path}")
+        self._git("commit", "-qm", "add symlink entry")
+        file_path = self.repo / path
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        file_path.write_bytes(b"\0" * (MAX_FILE_BYTES + 1))
+        self._git("add", path)
+        self._git("commit", "-qm", "replace symlink with large blob")
+
+        result = self._run_gate()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(path, result.stderr)
+
+    def test_allows_preexisting_oversized_file_to_remain_unchanged_or_grow(self) -> None:
+        path = "artifacts/legacy-large-output.bin"
+        self._commit_file(path, MAX_FILE_BYTES + 1)
+        self.base_ref = self._git("rev-parse", "HEAD").stdout.strip()
+        with (self.repo / path).open("ab") as stream:
+            stream.write(b"\0")
+        self._git("add", path)
+        self._git("commit", "-qm", f"modify {path}")
+
+        result = self._run_gate()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pre-existing blob remains above the limit", result.stdout)
+
     def test_allowlist_rejects_globs(self) -> None:
         self._write_allowlist({"tests/fixtures/*.bin": "Too broad."})
 

@@ -155,6 +155,7 @@ jobs:
   preflight-release-policy:
     name: "Validate: Preflight Release Policy"
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     if: github.event_name != 'release' && (github.event_name != 'workflow_run' || ((github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure') && github.event.workflow_run.event == 'schedule'))
     permissions:
       contents: read
@@ -353,6 +354,7 @@ jobs:
   package:
     name: "Build: Package Release Artifacts"
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     needs: build-matrix
     if: ${{ always() && !cancelled() && (needs.build-matrix.result == 'success' || (needs.build-matrix.result == 'failure' && needs.build-matrix.outputs.runtime_gate_result == 'success')) }}
 
@@ -407,6 +409,7 @@ jobs:
   validate-release-manifest:
     name: "Validate: Release Manifest"
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     needs: package
     steps:
       - name: Download release packages
@@ -487,6 +490,7 @@ jobs:
   ci-widget:
     name: "Automation: Trigger CI Widget Workflow (dry-run, non-blocking)"
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     needs: validate-release-manifest
     if: >
       !cancelled() &&
@@ -494,11 +498,9 @@ jobs:
         (github.event_name != 'workflow_dispatch' && github.event_name != 'workflow_call') ||
         inputs.dry_run != true
       ) &&
-      needs.validate-release-manifest.result == 'success' && (
-        github.event_name == 'push' ||
-        (github.event_name == 'workflow_dispatch' &&
-         contains(fromJSON('["all","winget"]'), inputs.distribution))
-      )
+      needs.validate-release-manifest.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["all","winget"]'), inputs.distribution)
     permissions:
       contents: read
       actions: write
@@ -533,8 +535,10 @@ jobs:
   publish-community:
     name: "Publish: Community Release"
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     needs: [validate-release-manifest, preflight-release-policy]
-    # Only publish community on vX.Y.Z tags or explicit community dispatch.
+    # Stage community only after an explicit non-dry-run dispatch. Publication
+    # remains a separate maintainer-approved release-mainline-approval path.
     # Fail fast if the release did not produce a valid artifact set.
     if: >
       !cancelled() &&
@@ -542,14 +546,9 @@ jobs:
         (github.event_name != 'workflow_dispatch' && github.event_name != 'workflow_call') ||
         inputs.dry_run != true
       ) &&
-      needs.validate-release-manifest.result == 'success' && (
-        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') &&
-         !startsWith(github.ref_name, 'enterprise-') &&
-         !startsWith(github.ref_name, 'hyperscaler-') &&
-         !startsWith(github.ref_name, 'military-') &&
-         !startsWith(github.ref_name, 'minimal-')) ||
-        (github.event_name == 'workflow_dispatch' && inputs.edition == 'community')
-      )
+      needs.validate-release-manifest.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.edition == 'community'
     permissions:
       contents: write   # required: create/update GitHub Releases and upload assets
       packages: write
@@ -584,6 +583,7 @@ jobs:
   publish-private:
     name: "Publish: ${{ github.event_name == 'workflow_dispatch' && inputs.edition || 'private' }} Release"
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     needs: validate-release-manifest
     if: >
       !cancelled() &&
@@ -591,16 +591,9 @@ jobs:
         (github.event_name != 'workflow_dispatch' && github.event_name != 'workflow_call') ||
         inputs.dry_run != true
       ) &&
-      needs.validate-release-manifest.result == 'success' && (
-        (github.event_name == 'push' && (
-          startsWith(github.ref_name, 'enterprise-v') ||
-          startsWith(github.ref_name, 'hyperscaler-v') ||
-          startsWith(github.ref_name, 'military-v') ||
-          startsWith(github.ref_name, 'minimal-v')
-        )) ||
-        (github.event_name == 'workflow_dispatch' &&
-         contains(fromJSON('["enterprise","hyperscaler","military","minimal"]'), inputs.edition))
-      )
+      needs.validate-release-manifest.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      contains(fromJSON('["enterprise","hyperscaler","military","minimal"]'), inputs.edition)
     environment:
       name: ${{ startsWith(github.ref_name, 'enterprise-v') && 'enterprise-release' || startsWith(github.ref_name, 'hyperscaler-v') && 'hyperscaler-release' || startsWith(github.ref_name, 'military-v') && 'military-release' || startsWith(github.ref_name, 'minimal-v') && 'minimal-release' || inputs.edition == 'enterprise' && 'enterprise-release' || inputs.edition == 'hyperscaler' && 'hyperscaler-release' || inputs.edition == 'military' && 'military-release' || inputs.edition == 'minimal' && 'minimal-release' || 'private-release' }}
 
@@ -671,6 +664,7 @@ jobs:
     needs: [build-matrix, package, validate-release-manifest, ci-widget, publish-community, publish-private, changelog, llm-inference-gate]
     if: ${{ always() && github.event_name != 'release' && !((github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.dry_run == true) }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
@@ -781,6 +775,7 @@ jobs:
     if: always() && github.event_name != 'release'
     needs: [preflight-release-policy, build-matrix, package, validate-release-manifest, ci-widget, publish-community, publish-private, changelog, llm-inference-gate, finalize-release-status]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -801,10 +796,8 @@ jobs:
         needs.publish-community.result == 'success' ||
         needs.publish-private.result == 'success'
       ) &&
-      (
-        (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')) ||
-        (github.event_name == 'workflow_dispatch' && inputs.tag_name != '')
-      )
+      github.event_name == 'workflow_dispatch' &&
+      inputs.tag_name != ''
     uses: ./.github/workflows/release-changelog.yml
     permissions:
       contents: read

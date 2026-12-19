@@ -2,7 +2,7 @@ name: "Build: Wave A GPU"
 
 on:
   schedule:
-    - cron: '0 4 * * *'
+    - cron: '0 8 * * *'
   workflow_dispatch:
     inputs:
       phase:
@@ -57,6 +57,7 @@ jobs:
     if: always()
     needs: [configure, compile-tests, full-gpu-test-suite, cuda-audit, representative-hardware-baselines, collect-artifacts, publish-results, verify-results]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -528,6 +529,7 @@ jobs:
     name: "Automation: Collect GPU Build Artifacts"
     needs: [configure, compile-tests, cuda-audit, representative-hardware-baselines]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always()
     steps:
       - uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85
@@ -556,6 +558,7 @@ jobs:
     name: "Build: GPU CI Results"
     needs: [configure, compile-tests, full-gpu-test-suite, cuda-audit, representative-hardware-baselines, collect-artifacts]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always()
     steps:
       - name: "Checkout repository"
@@ -663,6 +666,7 @@ jobs:
     name: "Validate: GPU Test Results"
     needs: [full-gpu-test-suite, cuda-audit]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always()
     steps:
       - name: "Verify GPU test success"

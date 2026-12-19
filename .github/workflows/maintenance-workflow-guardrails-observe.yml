@@ -221,6 +221,7 @@ jobs:
   run-summary:
     name: Workflow run summary
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [workflow-guardrails]
     if: always()
     permissions:

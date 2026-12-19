@@ -11,17 +11,20 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 REUSABLE = yaml.safe_load(
-    (WORKFLOWS / "reusable-release-approval-comment-gate.yml").read_text()
+    (WORKFLOWS / "reusable-release-approval-comment-gate.yml").read_text(encoding="utf-8")
 )
 STEPS = [
     step for job in REUSABLE["jobs"].values()
     for step in job.get("steps", [])
 ]
+APPROVAL_WORKFLOW = yaml.safe_load(
+    (WORKFLOWS / "release-publication-approval.yml").read_text(encoding="utf-8")
+)
 WRAPPERS = {
-    "linux": ("release-linux-distro-approval.yml", "linux_distro_publish_from_issue"),
-    "windows": ("release-windows-distro-approval.yml", "windows_distro_publish_from_issue"),
-    "winget": ("release-winget-approval.yml", "winget_publish_from_issue"),
-    "docker": ("release-docker-approval.yml", "docker_publish_from_issue"),
+    "linux": "linux-distro-publish",
+    "windows": "windows-distro-publish",
+    "winget": "winget-publish",
+    "docker": "docker-publish",
 }
 
 
@@ -31,7 +34,7 @@ def step(name):
 
 def execute(script, *, env=None, body="", issue_body="", permission="maintain",
             prerelease=False, draft=False, labels=None, issue_state="open", live_state="open",
-            action="created", live_body=None):
+            action="created", live_body=None, environment_rules=None, environment_error=False):
     script = script.replace("${{ steps.extract_version.outputs.version }}", "2.4.0-rc.1")
     harness = """
       const input = JSON.parse(process.argv[1]);
@@ -39,7 +42,7 @@ def execute(script, *, env=None, body="", issue_body="", permission="maintain",
       const outputs = {}, failures = [], calls = [];
       const core = {
         setOutput: (key, value) => { outputs[key] = value; },
-        setFailed: (value) => failures.push(value), notice: () => {}
+        setFailed: (value) => failures.push(value), notice: () => {}, info: () => {}
       };
       const context = {
         repo: {owner: 'owner', repo: 'repo'},
@@ -50,6 +53,10 @@ def execute(script, *, env=None, body="", issue_body="", permission="maintain",
       const github = {rest: {
         repos: {
           getCollaboratorPermissionLevel: async () => ({data: {permission: input.permission}}),
+          getEnvironment: async () => {
+            if (input.environment_error) throw new Error('environment unavailable');
+            return {data: {protection_rules: input.environment_rules}};
+          },
           getReleaseByTag: async (args) => { calls.push(args); return {data: {
             prerelease: input.prerelease, draft: input.draft}}; }
         },
@@ -69,6 +76,8 @@ def execute(script, *, env=None, body="", issue_body="", permission="maintain",
             "permission": permission, "prerelease": prerelease, "draft": draft,
             "labels": labels or [], "issue_state": issue_state, "live_state": live_state,
             "live_body": live_body, "action": action,
+            "environment_rules": environment_rules or [],
+            "environment_error": environment_error,
         })],
         capture_output=True, text=True, check=True,
     )
@@ -78,10 +87,9 @@ def execute(script, *, env=None, body="", issue_body="", permission="maintain",
 class RegistryApprovalGateTests(unittest.TestCase):
     def test_exact_commands_and_permissions(self):
         script = step("Validate maintainer and command")["with"]["script"]
-        for suffix, (filename, job_name) in WRAPPERS.items():
-            workflow = yaml.safe_load((WORKFLOWS / filename).read_text())
-            self.assertEqual(workflow[True]["issue_comment"]["types"], ["created"])
-            job = workflow["jobs"][job_name]
+        self.assertEqual(APPROVAL_WORKFLOW[True]["issue_comment"]["types"], ["created"])
+        for suffix, job_name in WRAPPERS.items():
+            job = APPROVAL_WORKFLOW["jobs"][job_name]
             config = job["with"]
             self.assertIn("github.event.issue.state == 'open'", job["if"])
             env = {
@@ -206,6 +214,29 @@ class RegistryApprovalGateTests(unittest.TestCase):
         self.assertIn("needs.pre-validation.result == 'failure'", escalation["if"])
         self.assertIn("needs.approval-gate.result == 'failure'", escalation["if"])
 
+    def test_environment_requires_configured_reviewers_before_dispatch(self):
+        guard = step("Validate required-reviewer environment policy")["with"]["script"]
+        env = {"ENVIRONMENT_NAME": "docker-production"}
+        protected = execute(
+            guard,
+            env=env,
+            environment_rules=[{
+                "type": "required_reviewers",
+                "reviewers": [{"type": "User", "id": 1}],
+            }],
+        )
+        self.assertFalse(protected["failures"])
+        unprotected = execute(
+            guard,
+            env=env,
+            environment_rules=[{"type": "branch_policy"}],
+        )
+        self.assertTrue(unprotected["failures"])
+        missing = execute(guard, env=env, environment_error=True)
+        self.assertTrue(missing["failures"])
+        empty_name = execute(guard, env={"ENVIRONMENT_NAME": ""})
+        self.assertTrue(empty_name["failures"])
+
     def test_dispatch_inputs_version_and_authorization(self):
         script = step("Dispatch target workflow")["with"]["script"]
         base = {"WORKFLOW_ID": "release-winget.yml", "TARGET_REF": "develop",
@@ -242,16 +273,14 @@ class RegistryApprovalGateTests(unittest.TestCase):
         self.assertFalse(revoked["calls"])
 
     def test_wrapper_summaries_and_dispatch_language(self):
-        for filename, job_name in WRAPPERS.values():
-            workflow = yaml.safe_load((WORKFLOWS / filename).read_text())
-            summary = workflow["jobs"]["summary"]
-            self.assertEqual(summary["needs"], [job_name])
-            self.assertEqual(summary["steps"][0]["uses"], "actions/checkout@v5")
-            self.assertFalse(summary["steps"][0]["with"]["persist-credentials"])
-            shared = summary["steps"][1]
-            self.assertEqual(shared["uses"], "./.github/actions/write-run-summary")
-            self.assertIn("not confirmed", shared["with"]["scope"])
-            self.assertEqual(shared["with"]["job-results"], "${{ toJSON(needs) }}")
+        summary = APPROVAL_WORKFLOW["jobs"]["summary"]
+        self.assertEqual(set(summary["needs"]), set(WRAPPERS.values()))
+        self.assertEqual(summary["steps"][0]["uses"], "actions/checkout@v5")
+        self.assertFalse(summary["steps"][0]["with"]["persist-credentials"])
+        shared = summary["steps"][1]
+        self.assertEqual(shared["uses"], "./.github/actions/write-run-summary")
+        self.assertIn("not confirmed", shared["with"]["scope"])
+        self.assertEqual(shared["with"]["job-results"], "${{ toJSON(needs) }}")
         text = step("Comment approval status")["with"]["script"]
         self.assertIn("/actions/workflows/", text)
         self.assertIn("publication has not been confirmed", text)

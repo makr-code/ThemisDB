@@ -169,6 +169,7 @@ jobs:
     if: always()
     needs: [mark-release-pending, prepare-release-context, build-platforms, merge-image-manifest, finalize-release-status]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -868,6 +869,7 @@ jobs:
     needs: [mark-release-pending, prepare-release-context, build-platforms, merge-image-manifest]
     if: always() && inputs.dry_run != true && inputs.dry_run != 'true' && inputs.build_from_workflow_source != true && inputs.build_from_workflow_source != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write

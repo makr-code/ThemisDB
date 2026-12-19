@@ -46,6 +46,7 @@ jobs:
     if: always()
     needs: [release_publish_from_issue]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -258,7 +259,7 @@ jobs:
                 label: 'winget-release',
                 distro_label: 'winget',
                 environment: 'winget-production',
-                workflow: 'release-winget-approval.yml',
+                workflow: 'release-publication-approval.yml',
                 downstreamWorkflow: 'release-winget.yml',
                 approvers: 'repo admins and maintainers',
                 preconditions: (releaseVersion) => `The GitHub Release for v${releaseVersion} is published, the WinGet manifest and checksums match the signed release artifacts, and no critical packaging issues remain.`,
@@ -273,7 +274,7 @@ jobs:
                 label: 'docker-release',
                 distro_label: 'docker',
                 environment: 'docker-production',
-                workflow: 'release-docker-approval.yml',
+                workflow: 'release-publication-approval.yml',
                 downstreamWorkflow: 'release-docker-image.yml',
                 approvers: 'repo admins and maintainers',
                 preconditions: (releaseVersion) => `The GitHub Release for v${releaseVersion} is published, the Docker build artifacts and checksums are verified, and there are no blocking security or regression findings.`,
@@ -288,7 +289,7 @@ jobs:
                 label: 'linux-distro-review',
                 distro_label: 'linux-distro',
                 environment: 'linux-distro-production',
-                workflow: 'release-linux-distro-approval.yml',
+                workflow: 'release-publication-approval.yml',
                 downstreamWorkflow: 'release-linux-distribution.yml',
                 approvers: 'repo admins and maintainers',
                 preconditions: (releaseVersion) => `The GitHub Release for v${releaseVersion} is public, the DEB/RPM payload and package metadata are validated, and distro repository package signing is ready.`,
@@ -303,7 +304,7 @@ jobs:
                 label: 'windows-distro-review',
                 distro_label: 'windows-distro',
                 environment: 'windows-distro-production',
-                workflow: 'release-windows-distro-approval.yml',
+                workflow: 'release-publication-approval.yml',
                 downstreamWorkflow: 'release-windows-distribution.yml',
                 approvers: 'repo admins and maintainers',
                 preconditions: (releaseVersion) => `The GitHub Release for v${releaseVersion} is published, the Windows package manifests and checksums are validated, and no packaging blockers remain for Scoop/Chocolatey distribution.`,

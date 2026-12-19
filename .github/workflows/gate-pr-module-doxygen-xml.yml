@@ -6,7 +6,7 @@ name: "Maintenance: Module Doxygen XML"
 
 on:
   schedule:
-    - cron: '0 3 * * 1'
+    - cron: '0 9 * * 1'
   workflow_dispatch:
     inputs:
       modules:
@@ -410,6 +410,7 @@ jobs:
     needs: module-doxygen-xml
     if: failure() && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       pull-requests: read
       issues: write

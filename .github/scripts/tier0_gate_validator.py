@@ -18,6 +18,7 @@ Usage:
 """
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 from datetime import datetime, timedelta
@@ -464,6 +465,194 @@ class Tier0Validator:
             "gates": [asdict(r) for r in self.results]
         }
 
+    def _compile_phase_results(self, roadmap: Path, transitions: list[GateResult]) -> Dict:
+        """Compile focused module-phase results using the merge-gate output shape."""
+        status = "PASS" if all(result.status == "PASS" for result in transitions) else "FAIL"
+        return {
+            "validation_time": datetime.now().isoformat(),
+            "status": status,
+            "message": (
+                f"Module phase validation passed for {roadmap.as_posix()}."
+                if status == "PASS"
+                else f"Module phase validation failed for {roadmap.as_posix()}."
+            ),
+            "module": roadmap.parent.name,
+            "roadmap": roadmap.as_posix(),
+            "total_gates": len(transitions),
+            "passed_gates": sum(result.status == "PASS" for result in transitions),
+            "failed_gates": sum(result.status == "FAIL" for result in transitions),
+            "gates": [asdict(result) for result in transitions],
+        }
+
+
+_PHASE_HEADING = re.compile(r"^#{2,6}\s+Phase\s+(\d+)\b", re.IGNORECASE)
+_CHECKBOX_ITEM = re.compile(r"^\s*[-*]\s+\[([ xX~I])\]\s+(.+?)\s*$")
+_EVIDENCE = re.compile(
+    r"(?:\bevidence\s*:|\b(?:tests?|benchmarks?)\/|\bcommit\b|"
+    r"#[0-9]+|\.md\b|\.h\b|\.cpp\b|https?://)",
+    re.IGNORECASE,
+)
+
+
+def _phase_items(content: str) -> dict[tuple[int, str], str]:
+    phase: Optional[int] = None
+    items: dict[tuple[int, str], str] = {}
+    lines = content.splitlines()
+    for index, line in enumerate(lines):
+        heading = _PHASE_HEADING.match(line)
+        if heading:
+            phase = int(heading.group(1))
+            continue
+        if phase is None or line.startswith("## ") or line.startswith("# "):
+            continue
+        item = _CHECKBOX_ITEM.match(line)
+        if not item:
+            continue
+        item_indent = len(line) - len(line.lstrip())
+        evidence_lines = [item.group(2)]
+        for continuation in lines[index + 1:]:
+            continuation_indent = len(continuation) - len(continuation.lstrip())
+            if _CHECKBOX_ITEM.match(continuation) or _PHASE_HEADING.match(continuation):
+                break
+            if continuation.startswith("## ") or continuation.startswith("# "):
+                break
+            if (
+                continuation.lstrip().startswith(("- ", "* "))
+                and continuation_indent <= item_indent
+            ):
+                break
+            evidence_lines.append(continuation.strip())
+        items[(phase, " ".join(item.group(2).split()).casefold())] = (
+            item.group(1).strip().lower() + "\n" + "\n".join(evidence_lines)
+        )
+    return items
+
+
+def _signoff_phases(content: str, module: str) -> set[int]:
+    phases: set[int] = set()
+    pattern = re.compile(
+        r"<!--\s*PHASE_CLOSURE_SIGN_OFF:\s*(.*?)-->",
+        re.IGNORECASE | re.DOTALL,
+    )
+    for match in pattern.finditer(content):
+        body = match.group(1)
+        fields = {
+            key.strip().lower(): value.strip()
+            for key, value in re.findall(r"([A-Za-z ]+):\s*([^\n\r]+)", body)
+        }
+        required = {
+            "module",
+            "phase",
+            "approved by",
+            "approval date",
+            "acceptance criteria",
+            "merge commit",
+        }
+        if required.issubset(fields) and fields["module"].casefold() == module.casefold():
+            try:
+                phases.add(int(fields["phase"]))
+            except ValueError:
+                continue
+    return phases
+
+
+def validate_module_phase_changes(
+    repo_root: Path,
+    roadmap: Path,
+    base_ref: str,
+    head_ref: str,
+) -> Dict:
+    """Validate phase checkbox transitions for one module roadmap."""
+    relative = roadmap.as_posix()
+    if not relative.startswith("src/") or roadmap.name != "ROADMAP.md":
+        raise ValueError(f"roadmap must use src/<module>/ROADMAP.md: {relative}")
+
+    base = subprocess.run(
+        ["git", "-C", str(repo_root), "show", f"{base_ref}:{relative}"],
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    head = subprocess.run(
+        ["git", "-C", str(repo_root), "show", f"{head_ref}:{relative}"],
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    if base.returncode:
+        raise ValueError(base.stderr.strip() or f"cannot read {relative} at {base_ref}")
+    if head.returncode:
+        raise ValueError(head.stderr.strip() or f"cannot read {relative} at {head_ref}")
+
+    before = _phase_items(base.stdout)
+    after = _phase_items(head.stdout)
+    signoffs = _signoff_phases(head.stdout, roadmap.parent.name)
+    results: list[GateResult] = []
+
+    for key, current in after.items():
+        phase, description = key
+        current_state, evidence = current.split("\n", 1)
+        previous = before.get(key)
+        if previous is None:
+            previous_state = ""
+        else:
+            previous_state = previous.split("\n", 1)[0]
+        gate_id = f"T0-MODULE-PHASE-{phase}"
+        if previous_state == "x" and current_state != "x":
+            results.append(GateResult(
+                gate_id=gate_id,
+                status="FAIL",
+                severity="critical",
+                details=f"Completed phase task was reopened: {description}",
+                remediation="Restore the completed state or obtain explicit release-governance approval.",
+                artifact_path=relative,
+            ))
+        elif previous_state != "x" and current_state == "x":
+            if phase not in signoffs:
+                results.append(GateResult(
+                    gate_id=gate_id,
+                    status="FAIL",
+                    severity="critical",
+                    details=f"Phase {phase} completion lacks complete closure sign-off metadata.",
+                    remediation="Add a PHASE_CLOSURE_SIGN_OFF block with owner approval and merge evidence.",
+                    artifact_path=relative,
+                ))
+            elif not _EVIDENCE.search(evidence):
+                results.append(GateResult(
+                    gate_id=gate_id,
+                    status="FAIL",
+                    severity="high",
+                    details=f"Completed task lacks phase-closure evidence: {description}",
+                    remediation="Add a test, benchmark, commit/PR, or documentation reference.",
+                    artifact_path=relative,
+                ))
+
+    for (phase, description), previous in before.items():
+        if previous.split("\n", 1)[0] != "x" or (phase, description) in after:
+            continue
+        results.append(GateResult(
+            gate_id=f"T0-MODULE-PHASE-{phase}",
+            status="FAIL",
+            severity="critical",
+            details=f"Completed phase task was removed or renamed: {description}",
+            remediation="Preserve completed task identity; route any replacement through explicit closure approval.",
+            artifact_path=relative,
+        ))
+
+    if not results:
+        results.append(GateResult(
+            gate_id="T0-MODULE-PHASE-TRANSITIONS",
+            status="PASS",
+            severity="low",
+            details="No invalid or newly completed phase transitions detected.",
+            remediation="",
+            artifact_path=relative,
+        ))
+
+    validator = Tier0Validator()
+    return validator._compile_phase_results(roadmap, results)
 
 def main():
     """Main entry point."""
@@ -471,12 +660,36 @@ def main():
     
     parser = argparse.ArgumentParser(description="Tier 0 Gate Validator")
     parser.add_argument("--all-gates", action="store_true", help="Validate all gates")
+    parser.add_argument("--tier", type=int, choices=(0,), help="Compatibility selector for Tier 0 callers")
+    parser.add_argument("--module-phase-only", action="store_true", help="Validate focused roadmap transitions")
+    parser.add_argument("--roadmap", type=Path, help="Module roadmap for focused phase validation")
+    parser.add_argument("--base-ref", help="Base Git ref for focused phase validation")
+    parser.add_argument("--head-ref", help="Head Git ref for focused phase validation")
     parser.add_argument("--output", type=str, default="", help="Output file (JSON)")
     
     args = parser.parse_args()
     
-    validator = Tier0Validator()
-    results = validator.validate_all()
+    if args.module_phase_only:
+        if not args.roadmap or not args.base_ref or not args.head_ref:
+            parser.error("--module-phase-only requires --roadmap, --base-ref and --head-ref")
+        try:
+            results = validate_module_phase_changes(
+                REPO_ROOT,
+                args.roadmap,
+                args.base_ref,
+                args.head_ref,
+            )
+        except ValueError as exc:
+            parser.error(str(exc))
+    else:
+        validator = Tier0Validator()
+        results = validator.validate_all()
+        results["status"] = results["tier0_status"]
+        results["message"] = (
+            "All Tier 0 governance gates passed."
+            if results["tier0_status"] == "PASS"
+            else "One or more Tier 0 governance gates failed."
+        )
     
     # Output JSON
     output_json = json.dumps(results, indent=2)
@@ -488,7 +701,8 @@ def main():
             f.write(output_json)
     
     # Exit with status based on results
-    sys.exit(0 if results["tier0_status"] == "PASS" else 1)
+    status = str(results.get("status", results.get("tier0_status", "FAIL")))
+    sys.exit(0 if status == "PASS" else 1)
 
 
 if __name__ == "__main__":

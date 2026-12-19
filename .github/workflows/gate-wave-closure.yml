@@ -2,15 +2,6 @@ name: "Gate: Wave Closure Governance"
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - develop
-    paths:
-      - "audit/evidence/waves/**"
-      - "audit/evidence/waves/closure_manifest_policy.json"
-      - "tools/ci/validate_wave_closure_packages.py"
-      - "tests/test_wave_closure_packages.py"
-      - ".github/workflows/gate-wave-closure.yml"
   pull_request:
     branches:
       - develop
@@ -34,6 +25,7 @@ jobs:
     if: always()
     needs: [validate-wave-closure-packages, gate-feedback]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -78,6 +70,7 @@ jobs:
       - validate-wave-closure-packages
     if: failure() && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       pull-requests: write
       issues: write

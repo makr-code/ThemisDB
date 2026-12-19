@@ -51,6 +51,7 @@ jobs:
     if: always()
     needs: [benchmark-quality-build, build-and-run, report]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

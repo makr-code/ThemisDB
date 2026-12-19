@@ -47,6 +47,7 @@ jobs:
     if: always()
     needs: [configure, compile-tests, smoke-tests, full-transaction-test-suite, chaos-recovery-evidence, phase4-benchmark-baseline, collect-artifacts, publish-results, check-results]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -590,6 +591,7 @@ jobs:
     name: "Automation: Collect Build Artifacts"
     needs: [configure, compile-tests, smoke-tests, full-transaction-test-suite, chaos-recovery-evidence, phase4-benchmark-baseline]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always()
     steps:
       - uses: actions/download-artifact@87c55149d96e628cc2ef7e6fc2aab372015aec85
@@ -672,6 +674,7 @@ jobs:
     name: "Build: CI Results"
     needs: [configure, compile-tests, smoke-tests, full-transaction-test-suite, chaos-recovery-evidence, phase4-benchmark-baseline, collect-artifacts]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always()
     steps:
       - uses: actions/checkout@v5
@@ -816,6 +819,7 @@ jobs:
     name: "Gate: Verify Test Results"
     needs: [configure, compile-tests, smoke-tests, full-transaction-test-suite, chaos-recovery-evidence, phase4-benchmark-baseline, collect-artifacts, publish-results]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always()
     steps:
       - name: "Verify all required transaction jobs"

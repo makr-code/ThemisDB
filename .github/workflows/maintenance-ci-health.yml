@@ -249,6 +249,7 @@ jobs:
   update-chronic-issue:
     name: "Maintenance: Update CI health issue"
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     needs: [ci-health-dashboard]
     if: >-
       needs.ci-health-dashboard.result == 'success' &&
@@ -368,6 +369,7 @@ jobs:
   run-summary:
     name: Workflow run summary
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [ci-health-dashboard, update-chronic-issue]
     if: always()
     permissions:

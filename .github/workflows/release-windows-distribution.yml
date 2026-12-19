@@ -124,6 +124,7 @@ jobs:
     if: always()
     needs: [mark-release-pending, detect-release, download-assets, prepare-windows-distro-bundle, publish-windows-distro-bundle, finalize-release-status]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -172,6 +173,7 @@ jobs:
   detect-release:
     name: "Release: Detect Context"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       tag: ${{ steps.detect.outputs.tag }}
       version: ${{ steps.detect.outputs.version }}
@@ -319,6 +321,7 @@ jobs:
     name: "Release: Download Windows Assets"
     needs: detect-release
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -373,6 +376,7 @@ jobs:
     needs: [detect-release, download-assets]
     if: always() && needs.detect-release.result != 'failure'
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     outputs:
       bundle_name: ${{ steps.bundle.outputs.bundle_name }}
     steps:
@@ -547,6 +551,7 @@ jobs:
     needs: [detect-release, prepare-windows-distro-bundle]
     if: always() && needs.detect-release.result == 'success' && needs.prepare-windows-distro-bundle.result == 'success' && needs.detect-release.outputs.publish_requested == 'true' && needs.detect-release.outputs.dry_run_enabled != 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     environment: ${{ needs.detect-release.outputs.publish_environment }}
     steps:
       - name: Download windows distro bundle artifact
@@ -611,6 +616,7 @@ jobs:
     needs: [mark-release-pending, detect-release, prepare-windows-distro-bundle, publish-windows-distro-bundle]
     if: always() && (github.event_name == 'release' || ((github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call') && inputs.dry_run != true))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write

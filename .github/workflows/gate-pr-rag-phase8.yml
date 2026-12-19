@@ -50,6 +50,7 @@ jobs:
   wrapper_summary:
     name: "Validate: Wrapper Summary"
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     needs: [phase8_validation]
     if: always()
     steps:

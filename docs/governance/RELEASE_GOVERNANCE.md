@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-23
-Last Updated: 2026-11-12
+Last Updated: 2026-12-19
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -31,16 +31,18 @@ This document is the single source of truth for:
 
 ### Shared Approval Gate Behavior
 
-The Linux distro, Windows distro, and WinGet issue-comment approval wrappers use
+Docker, Linux distro, Windows distro, and WinGet issue comments enter one
+`release-publication-approval.yml` router. Its target jobs use the same
 `.github/workflows/reusable-release-approval-comment-gate.yml`. The reusable
 approval job validates the issue label and command, requires an `admin` or
-`maintain` commenter, and waits for the configured GitHub Environment
-protection before dispatching the target workflow. These three wrappers
-intentionally pass `dry_run=false`: this is the live publication path, and it
-must remain behind both the maintainer command and the Environment approval.
+`maintain` commenter, and passes through the target-specific GitHub Environment
+before dispatch. The approval job also queries the Environment through GitHub
+and fails closed unless the `required_reviewers` protection contains at least
+one reviewer. Required reviewers and optional wait timers remain GitHub-side
+configuration, but missing protection can no longer be bypassed by the workflow.
 
 Workflow-level permissions are read-only. Issue and workflow-dispatch writes
-are granted only to the reusable approval job and its calling job; the summary
+are granted only to the reusable approval job and its router job; the summary
 and human-escalation jobs receive only the permissions they need.
 
 ### 1. GitHub Release Publication
@@ -81,7 +83,7 @@ and human-escalation jobs receive only the permissions they need.
 ```
 
 ### 2. WinGet Community Package Submission
-**Workflow:** `.github/workflows/release-winget-approval.yml`
+**Workflow:** `.github/workflows/release-publication-approval.yml`
 
 | Property | Value |
 |----------|-------|
@@ -99,13 +101,13 @@ and human-escalation jobs receive only the permissions they need.
 2. Extract version from issue
 3. Verify corresponding GitHub Release exists
 4. Dispatch `release-winget.yml` with version and fork owner
-5. Maintainers approve WinGet publication via release-winget-approval.yml gate
+5. Maintainers approve WinGet publication via release-publication-approval.yml gate
 6. Gate dispatches release-winget.yml to generate and submit WinGet manifest
 6. PR created in fork (author: github-actions[bot])
 7. Comment approval status
 8. Close tracking issue
 
-**Workflow Dispatch Only:** `release-winget.yml` is triggered exclusively by the `release-winget-approval.yml` gate (via `workflow_call`). It does not auto-trigger on release events.
+**Workflow Dispatch Only:** `release-winget.yml` is triggered exclusively by the `release-publication-approval.yml` gate (via `workflow_call`). It does not auto-trigger on release events.
 - Downloads release assets (ZIP/MSI)
 - Generates checksums
 - Creates WinGet manifest files (3-part YAML)
@@ -132,7 +134,7 @@ After approval, community reviewers will validate and merge the PR to microsoft/
 ```
 
 ### 3. Docker Registry Publication
-**Workflow:** `.github/workflows/release-docker-approval.yml`
+**Workflow:** `.github/workflows/release-publication-approval.yml`
 
 | Property | Value |
 |----------|-------|
@@ -154,13 +156,13 @@ After approval, community reviewers will validate and merge the PR to microsoft/
    - `push_to_registry=true`
    - `registry=ghcr.io`
    - `include_tinyllama=true`
-5. Maintainers approve Docker publication via release-docker-approval.yml gate
+5. Maintainers approve Docker publication via release-publication-approval.yml gate
 6. Gate dispatches release-docker-image.yml to build and push multi-arch images
 6. Push to GHCR
 7. Comment approval status with pull commands
 8. Close tracking issue
 
-**Workflow Dispatch Only:** `release-docker-image.yml` is triggered exclusively by the `release-docker-approval.yml` gate (via `workflow_call`). It does not auto-trigger on release events.
+**Workflow Dispatch Only:** `release-docker-image.yml` is triggered exclusively by the `release-publication-approval.yml` gate (via `workflow_call`). It does not auto-trigger on release events.
 - Builds Dockerfile for each architecture (amd64, arm64)
 - Attaches build provenance attestation (SLSA Level 2)
 - Pushes images tagged as:
@@ -193,7 +195,7 @@ docker pull ghcr.io/makr-code/themisdb:latest
 ```
 
 ### 4. Linux Distro Publication Approval
-**Workflow:** `.github/workflows/release-linux-distro-approval.yml`
+**Workflow:** `.github/workflows/release-publication-approval.yml`
 
 | Property | Value |
 |----------|-------|
@@ -213,7 +215,7 @@ docker pull ghcr.io/makr-code/themisdb:latest
 5. Comment approval status
 6. Close tracking issue
 
-**Workflow Dispatch Only:** `release-linux-distribution.yml` is triggered exclusively by the `release-linux-distro-approval.yml` gate (via `workflow_call`). It does not auto-trigger on release events.
+**Workflow Dispatch Only:** `release-linux-distribution.yml` is triggered exclusively by the `release-publication-approval.yml` gate (via `workflow_call`). It does not auto-trigger on release events.
 - Detects release type (stable/testing/nightly)
 - Downloads GitHub Release assets
 - Generates DEB packages (Debian/Ubuntu)
@@ -264,7 +266,7 @@ sudo yum install themisdb
 ```
 
 ### 5. Windows Distro Publication Approval
-**Workflow:** `.github/workflows/release-windows-distro-approval.yml`
+**Workflow:** `.github/workflows/release-publication-approval.yml`
 
 | Property | Value |
 |----------|-------|
@@ -284,7 +286,7 @@ sudo yum install themisdb
 5. Comment approval status
 6. Close tracking issue
 
-**Workflow Dispatch Only:** `release-windows-distribution.yml` is triggered exclusively by the `release-windows-distro-approval.yml` gate (via `workflow_call`). It does not auto-trigger on release events.
+**Workflow Dispatch Only:** `release-windows-distribution.yml` is triggered exclusively by the `release-publication-approval.yml` gate (via `workflow_call`). It does not auto-trigger on release events.
 - Detects release channel (stable/testing/nightly)
 - Downloads GitHub Release assets
 - Generates Scoop manifest candidates
@@ -340,10 +342,8 @@ Every release publication lane should open a tracking issue using a standardized
 
 - `.github/ISSUE_TEMPLATE/release_review.md`
 - `release-mainline-approval.yml` for GitHub Releases
-- `release-docker-approval.yml` for Docker publication
-- `release-winget-approval.yml` for WinGet publication
-- `release-linux-distro-approval.yml` for Linux package publication
-- `release-windows-distro-approval.yml` for Windows package publication
+- `release-publication-approval.yml` routes Docker, WinGet, Linux, and Windows
+  publication commands through separate target jobs and one reusable policy.
 
 These issues must capture:
 
@@ -382,38 +382,38 @@ These keywords work in any tracking issue with the appropriate label:
 | `/reject-release` | `release-review` | `release-mainline-approval.yml` | Explicitly reject/stop release publication |
 | `/cancel-release` | `release-review` | `release-mainline-approval.yml` | Alias for `/reject-release` |
 | `/rollback-release` | `release-review` | `release-mainline-approval.yml` | Request rollback or immediate hold before release goes live |
-| `/publish-docker` | `docker-release` | `release-docker-approval.yml` | Publish Docker images |
-| `/approve-docker` | `docker-release` | `release-docker-approval.yml` | Alias for `/publish-docker` |
-| `@publish-docker` | `docker-release` | `release-docker-approval.yml` | Mention-based trigger |
-| `/hold-docker` | `docker-release` | `release-docker-approval.yml` | Pause Docker publication |
-| `/pause-docker` | `docker-release` | `release-docker-approval.yml` | Alias for `/hold-docker` |
-| `/reject-docker` | `docker-release` | `release-docker-approval.yml` | Reject Docker publication |
-| `/cancel-docker` | `docker-release` | `release-docker-approval.yml` | Alias for `/reject-docker` |
-| `/rollback-docker` | `docker-release` | `release-docker-approval.yml` | Request Docker rollback or hold |
-| `/publish-winget` | `winget-release` | `release-winget-approval.yml` | Submit to WinGet |
-| `/approve-winget` | `winget-release` | `release-winget-approval.yml` | Alias for `/publish-winget` |
-| `@publish-winget` | `winget-release` | `release-winget-approval.yml` | Mention-based trigger |
-| `/hold-winget` | `winget-release` | `release-winget-approval.yml` | Pause WinGet submission |
-| `/pause-winget` | `winget-release` | `release-winget-approval.yml` | Alias for `/hold-winget` |
-| `/reject-winget` | `winget-release` | `release-winget-approval.yml` | Reject WinGet submission |
-| `/cancel-winget` | `winget-release` | `release-winget-approval.yml` | Alias for `/reject-winget` |
-| `/rollback-winget` | `winget-release` | `release-winget-approval.yml` | Request rollback before WinGet publication |
-| `/publish-linux` | `linux-distro-review` | `release-linux-distro-approval.yml` | Publish Linux distro bundle |
-| `/approve-linux` | `linux-distro-review` | `release-linux-distro-approval.yml` | Alias for `/publish-linux` |
-| `@publish-linux` | `linux-distro-review` | `release-linux-distro-approval.yml` | Mention-based trigger |
-| `/hold-linux` | `linux-distro-review` | `release-linux-distro-approval.yml` | Pause Linux distro publication |
-| `/pause-linux` | `linux-distro-review` | `release-linux-distro-approval.yml` | Alias for `/hold-linux` |
-| `/reject-linux` | `linux-distro-review` | `release-linux-distro-approval.yml` | Reject Linux distro publication |
-| `/cancel-linux` | `linux-distro-review` | `release-linux-distro-approval.yml` | Alias for `/reject-linux` |
-| `/rollback-linux` | `linux-distro-review` | `release-linux-distro-approval.yml` | Request Linux rollback or hold |
-| `/publish-windows` | `windows-distro-review` | `release-windows-distro-approval.yml` | Publish Windows distro bundle |
-| `/approve-windows` | `windows-distro-review` | `release-windows-distro-approval.yml` | Alias for `/publish-windows` |
-| `@publish-windows` | `windows-distro-review` | `release-windows-distro-approval.yml` | Mention-based trigger |
-| `/hold-windows` | `windows-distro-review` | `release-windows-distro-approval.yml` | Pause Windows distro publication |
-| `/pause-windows` | `windows-distro-review` | `release-windows-distro-approval.yml` | Alias for `/hold-windows` |
-| `/reject-windows` | `windows-distro-review` | `release-windows-distro-approval.yml` | Reject Windows distro publication |
-| `/cancel-windows` | `windows-distro-review` | `release-windows-distro-approval.yml` | Alias for `/reject-windows` |
-| `/rollback-windows` | `windows-distro-review` | `release-windows-distro-approval.yml` | Request Windows rollback or hold |
+| `/publish-docker` | `docker-release` | `release-publication-approval.yml` | Publish Docker images |
+| `/approve-docker` | `docker-release` | `release-publication-approval.yml` | Alias for `/publish-docker` |
+| `@publish-docker` | `docker-release` | `release-publication-approval.yml` | Mention-based trigger |
+| `/hold-docker` | `docker-release` | `release-publication-approval.yml` | Pause Docker publication |
+| `/pause-docker` | `docker-release` | `release-publication-approval.yml` | Alias for `/hold-docker` |
+| `/reject-docker` | `docker-release` | `release-publication-approval.yml` | Reject Docker publication |
+| `/cancel-docker` | `docker-release` | `release-publication-approval.yml` | Alias for `/reject-docker` |
+| `/rollback-docker` | `docker-release` | `release-publication-approval.yml` | Request Docker rollback or hold |
+| `/publish-winget` | `winget-release` | `release-publication-approval.yml` | Submit to WinGet |
+| `/approve-winget` | `winget-release` | `release-publication-approval.yml` | Alias for `/publish-winget` |
+| `@publish-winget` | `winget-release` | `release-publication-approval.yml` | Mention-based trigger |
+| `/hold-winget` | `winget-release` | `release-publication-approval.yml` | Pause WinGet submission |
+| `/pause-winget` | `winget-release` | `release-publication-approval.yml` | Alias for `/hold-winget` |
+| `/reject-winget` | `winget-release` | `release-publication-approval.yml` | Reject WinGet submission |
+| `/cancel-winget` | `winget-release` | `release-publication-approval.yml` | Alias for `/reject-winget` |
+| `/rollback-winget` | `winget-release` | `release-publication-approval.yml` | Request rollback before WinGet publication |
+| `/publish-linux` | `linux-distro-review` | `release-publication-approval.yml` | Publish Linux distro bundle |
+| `/approve-linux` | `linux-distro-review` | `release-publication-approval.yml` | Alias for `/publish-linux` |
+| `@publish-linux` | `linux-distro-review` | `release-publication-approval.yml` | Mention-based trigger |
+| `/hold-linux` | `linux-distro-review` | `release-publication-approval.yml` | Pause Linux distro publication |
+| `/pause-linux` | `linux-distro-review` | `release-publication-approval.yml` | Alias for `/hold-linux` |
+| `/reject-linux` | `linux-distro-review` | `release-publication-approval.yml` | Reject Linux distro publication |
+| `/cancel-linux` | `linux-distro-review` | `release-publication-approval.yml` | Alias for `/reject-linux` |
+| `/rollback-linux` | `linux-distro-review` | `release-publication-approval.yml` | Request Linux rollback or hold |
+| `/publish-windows` | `windows-distro-review` | `release-publication-approval.yml` | Publish Windows distro bundle |
+| `/approve-windows` | `windows-distro-review` | `release-publication-approval.yml` | Alias for `/publish-windows` |
+| `@publish-windows` | `windows-distro-review` | `release-publication-approval.yml` | Mention-based trigger |
+| `/hold-windows` | `windows-distro-review` | `release-publication-approval.yml` | Pause Windows distro publication |
+| `/pause-windows` | `windows-distro-review` | `release-publication-approval.yml` | Alias for `/hold-windows` |
+| `/reject-windows` | `windows-distro-review` | `release-publication-approval.yml` | Reject Windows distro publication |
+| `/cancel-windows` | `windows-distro-review` | `release-publication-approval.yml` | Alias for `/reject-windows` |
+| `/rollback-windows` | `windows-distro-review` | `release-publication-approval.yml` | Request Windows rollback or hold |
 | `/publish` | `wiki-review` | `wiki-publish-from-issue.yml` | Publish wiki (different system) |
 
 ### Multi-Word Approval Context
@@ -574,7 +574,7 @@ A: GitHub Release publication triggers creation of separate tracking issues for 
 A: Yes. Each approval gate is independent. Post `/publish-docker` alone without `/publish-winget`.
 
 **Q: What's the difference between `/publish-release` and `/publish-docker`?**
-A: `/publish-release` ensures the GitHub Release is public and opens the downstream tracking issues. Each downstream registry (Docker, WinGet, Linux/Windows distro) has its own independent approval gate; maintainers must explicitly approve each registry via its own gate.
+A: `/publish-release` ensures the GitHub Release is public and opens the downstream tracking issues. Each downstream registry uses a separate route in the shared publication router; maintainers must explicitly approve each registry.
 
 **Q: Who should approve releases?**
 A: Typically the release manager or project lead. Must have `maintain` or `admin` permission.
@@ -583,6 +583,11 @@ A: Typically the release manager or project lead. Must have `maintain` or `admin
 A: Change password, revoke session tokens, and review recent approval comments. No published artifacts can be retracted; follow incident response procedures and document in release notes.
 
 ## Changelog
+
+### 2026-12-19 (Approval Router Consolidation)
+- Replaced four issue-comment wrapper workflows with `release-publication-approval.yml`
+- Preserved target-specific commands, labels, Environments, and dispatch inputs
+- Retained `release-mainline-approval.yml` for the distinct GitHub Release operation
 
 ### 2026-09-23 (Initial Release)
 - Added 5 approval gate workflows: release-mainline, release-winget, release-docker, release-linux-distro, release-windows-distro

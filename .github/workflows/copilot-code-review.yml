@@ -2,10 +2,6 @@ name: "Automation: Copilot Code Review Setup"
 
 on:
   workflow_dispatch:
-  push:
-    branches: [develop, community]
-    paths:
-      - '.github/workflows/copilot-code-review.yml'
   pull_request:
     branches: [develop, community]
     paths:
@@ -25,6 +21,7 @@ jobs:
     if: always()
     needs: [copilot-setup-steps]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -38,6 +35,7 @@ jobs:
 
   copilot-setup-steps:
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5

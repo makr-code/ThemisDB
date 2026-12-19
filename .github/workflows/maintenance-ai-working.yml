@@ -17,13 +17,13 @@ name: "Maintenance: AI Working Cleanup - LLM Wiki"
 # not raw execution logs).
 #
 # Triggers:
-#   schedule    — Weekly, Monday 03:00 UTC
+#   schedule    — Weekly, Monday 09:30 UTC
 #   push        — On changes to ai_working/** merged to develop/community
 #   workflow_dispatch — Manual with configurable options
 
 on:
   schedule:
-    - cron: '0 3 * * 1'  # Monday 03:00 UTC
+    - cron: '30 9 * * 1'  # Monday 09:30 UTC
   push:
     branches: [develop, community]
     paths:

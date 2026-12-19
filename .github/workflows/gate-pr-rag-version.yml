@@ -224,30 +224,30 @@ jobs:
   
   reindex_decision_tests:
     name: "Gate: Reindex Decision Logic"
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-      
-      - name: Install Build Dependencies
-        run: |
-          sudo apt-get update && sudo apt-get install -y \
-            cmake ninja-build g++-13 libfmt-dev libspdlog-dev nlohmann-json3-dev libboost-filesystem-dev libboost-system-dev libcpp-httplib-dev libyaml-cpp-dev libgtest-dev libgmock-dev
-          cargo install sccache || (curl -L https://github.com/mozilla/sccache/releases/download/v0.7.7/sccache-v0.7.7-x86_64-unknown-linux-musl.tar.gz | tar -xz -C /tmp && sudo mv /tmp/sccache-v0.7.7-x86_64-unknown-linux-musl/sccache /usr/local/bin/)
-      
-      - name: Configure
-        run: |
-          git submodule update --init --depth 1 -- llama.cpp || exit 1
-          cmake -B /tmp/version-build \
-            -DCMAKE_BUILD_TYPE=Debug \
-            -DTHEMIS_ALLOW_MISSING_ROCKSDB=ON \
-            -DTHEMIS_DIAGNOSTIC_MODE=ON \
-            -DTHEMIS_BUILD_TESTS=ON
-      
-      - name: Build Reindex and Canary Tests
-        run: |
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/reusable-cmake-build.yml
+    with:
+      runs_on: ubuntu-22.04
+      shell: bash
+      build_directory: /tmp/version-build
+      setup_command: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y \
+          cmake ninja-build g++-13 libfmt-dev libspdlog-dev nlohmann-json3-dev \
+          libboost-filesystem-dev libboost-system-dev libcpp-httplib-dev \
+          libyaml-cpp-dev libgtest-dev libgmock-dev
+        git submodule update --init --depth 1 -- llama.cpp
+      configure_command: |
+        cmake -B /tmp/version-build \
+          -DCMAKE_BUILD_TYPE=Debug \
+          -DTHEMIS_ALLOW_MISSING_ROCKSDB=ON \
+          -DTHEMIS_DIAGNOSTIC_MODE=ON \
+          -DTHEMIS_BUILD_TESTS=ON
+      build_command: |
+        set -euo pipefail
           if ! target_list="$(cmake --build /tmp/version-build --target help 2>&1)"; then
             echo "::error title=UNIMPLEMENTED/BLOCKED::Unable to inspect configured CMake targets; embedding-version test lane cannot be verified."
             printf '%s\n' "$target_list"
@@ -262,9 +262,8 @@ jobs:
           cmake --build /tmp/version-build --target \
             module_ingestion_test_reindex_decision_engine_focused \
             module_rag_test_model_promoter_focused --parallel 4
-
-      - name: Verify Reindex Decision Test Registration
-        run: |
+      validation_command: |
+        set -euo pipefail
           reindex_test="test_reindex_decision_engine_ingestion_FocusedTests"
           registered_tests="$(ctest --test-dir /tmp/version-build -N -R "^${reindex_test}$" 2>&1)" || {
             echo "::error title=UNIMPLEMENTED/BLOCKED::Unable to inspect registered ReindexDecisionEngine CTest cases."
@@ -276,9 +275,6 @@ jobs:
             printf '%s\n' "$registered_tests"
             exit 1
           fi
-
-      - name: Verify Embedding Canary Test Registration
-        run: |
           test_filter="embedding_canary"
           registered_tests="$(ctest --test-dir /tmp/version-build -N -L "$test_filter" 2>&1)" || {
             echo "::error title=UNIMPLEMENTED/BLOCKED::Unable to inspect registered embedding-canary CTest cases."
@@ -290,21 +286,17 @@ jobs:
             printf '%s\n' "$registered_tests"
             exit 1
           fi
-
-      - name: Run Canary Deployment Tests
-        run: |
           cd /tmp/version-build
           ctest -L "embedding_canary" -V --output-on-failure --no-tests=error
-
-      - name: Run Reindex Decision Tests
-        run: |
-          cd /tmp/version-build
           ctest -R '^test_reindex_decision_engine_ingestion_FocusedTests$' \
             -V --output-on-failure --no-tests=error
+      summary_title: "Gate: Reindex Decision Logic"
+      timeout_minutes: "30"
 
   gate_status:
     name: "Validate: Gate Status Summary"
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     permissions:
       contents: read
     needs: [version_governance_validation, reindex_decision_tests]
@@ -330,6 +322,7 @@ jobs:
     needs: [version_governance_validation, reindex_decision_tests, gate_status]
     if: needs.version_governance_validation.result == 'success' && needs.reindex_decision_tests.result == 'success' && needs.gate_status.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       issues: write
       pull-requests: write
@@ -354,6 +347,7 @@ jobs:
       - gate_status
       - apply-release-critical-label
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

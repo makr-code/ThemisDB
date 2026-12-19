@@ -49,6 +49,7 @@ jobs:
   detect-changes:
     name: "Detect Config and Helm Changes"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     outputs:
       integrity: ${{ steps.paths.outputs.integrity }}
       helm: ${{ steps.paths.outputs.helm }}
@@ -237,6 +238,7 @@ jobs:
       - helm-chart
     if: failure() && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       issues: write
     steps:

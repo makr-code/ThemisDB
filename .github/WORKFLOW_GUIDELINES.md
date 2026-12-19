@@ -2,7 +2,7 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-16
+> Last Updated: 2026-12-19
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -108,7 +108,7 @@ flowchart TD
 ### DevDB VS Code Marketplace publishing
 
 `release-devdb-vscode.yml` is an independent, extension-only publication
-pipeline. It runs nightly at 03:00 UTC and may be dispatched manually on
+pipeline. It runs nightly at 06:00 UTC and may be dispatched manually on
 `develop`. It does not publish on ordinary pushes, avoiding Marketplace version
 spam and hosted-runner queue churn. It does not depend on CMake, Docker, ThemisDB release matrices,
 milestone promotion, or any broader repository build.
@@ -404,11 +404,15 @@ Diese Dateien sollen die menschlich lesbaren Governance-Regeln und CI-Policies e
 - Schwere Jobs muessen `workflow_dispatch` oder `schedule` bevorzugen. Sie duerfen nicht bei jedem PR-Sync anlaufen.
 - Jeder PR-Workflow braucht `concurrency` mit workflow/ref-Gruppierung und `cancel-in-progress: true`.
 - Jeder Workflow muss minimale `permissions` setzen und darf keine impliziten Default-Rechte nutzen.
+- Jeder direkt ausfuehrende Job (`runs-on`) braucht `timeout-minutes`.
+  Reusable Job-Aufrufe werden durch das aufgerufene Workflow oder dessen
+  Timeout-Input begrenzt. `python tools/ci/check_workflow_timeouts.py` prueft
+  die Regel und kann fehlende, klassifizierte Budgets reproduzierbar ergaenzen.
 - Reaktivierungen oder neue Workflow-Dateien muessen den `Workflow Boundary Guard` passieren, bevor sie aktiv bleiben duerfen.
 
 ## Repository artifact-size policy
-- `gate-pr-artifact-size.yml` runs on every pull request because any path may introduce an oversized tracked file; a path filter would create a bypass.
-- Added Git blobs strictly larger than 5 MiB (5,242,880 bytes) fail. Existing files are not retroactively rejected, and Git history is not rewritten.
+- `gate-pr-file-size.yml` runs on every pull request because any path may introduce an oversized tracked file; a path filter would create a bypass. The validation job is delegated to `reusable-pr-file-size.yml`.
+- Added Git blobs and files newly enlarged beyond 5 MiB (5,242,880 bytes) fail. Existing oversized files are not retroactively rejected, and Git history is not rewritten.
 - Exceptions require a reviewed exact repository-relative path and a non-empty rationale in `tools/ci/large_file_allowlist.json`; globs and directory-wide entries are rejected. Keep the allowlist empty unless an intentional fixture is approved.
 - Generate Doxygen XML, scan reports, and benchmark run outputs in temporary/build locations and publish them as workflow artifacts. Current retention is workflow-specific: Doxygen XML 21 days, GS3 scan output 30 days, benchmark results 30 days, and Soll-Ist issue reports 14 days. The producing workflow and artifact name are recorded in `audit/evidence/repo-hygiene/HYG-01-inventory-2026-11-09.md`.
 - The reproducible inventory command is `python3 tools/ci/repo_artifact_policy.py inventory`; it records Git blob sizes and the measured Git-directory footprint. Current tree deletion does not prune historical Git blobs.
@@ -453,7 +457,11 @@ Kurzbeispiele:
   Maintenance-Workflows (Labels, Milestones, Housekeeping) laufen maximal wöchentlich.
   Mehrere täglich laufende Crons in einem Workflow sind nicht zulässig; Konsolidierung auf wöchentliche Granularität erzwingen.
 - **Schedule-Staffelung**: Schedules müssen über das 24h-Fenster gestaffelt sein, um Runner-Contention zu vermeiden.
-  Referenz-Staffelung: Nightly 01:00 (wiki), 02:00 (Mainline-Build-Provider), 02:20 (sanitizer), 05:30 (maintenance).
+  Referenz-Staffelung: 01:00 Wiki, 02:00 Mainline, 02:20 Sanitizer,
+  06:00 DevDB, 07:00 Documentation, 08:00 GPU, danach getrennte
+  Compliance-/Security-Windows. Identische Cron-Ausdrücke für mehrere
+  Workflows sind verboten; `tests/test_workflow_schedule_contract.py` prüft
+  diese Invariante.
   Nightly und Packaging starten nach erfolgreichem Mainline-Abschluss per `workflow_run`, statt denselben Release-Matrix-Build erneut zu planen.
 
 ### Fail-Closed Gates und CTest-Evidenz
@@ -465,7 +473,14 @@ Kurzbeispiele:
   führt diesen Scan nach dem geänderten-Dateien-Grenzcheck aus; positive und negative
   Regressionen liegen in `tools/tests/test_check_workflow_boundaries.py`.
 - `Build: Mainline` baut Runtime und Plattformpakete auf jedem `develop`-Push sowie nach Zeitplan/manuell; es übergibt `run_ctest: false` an `release-build-matrix.yml`, damit die Plattform-Builds keine Tests ausführen. Linux CTest, Benchmark-Ausführung und macOS-kqueue-Tests laufen über `reusable-mainline-validation-gates.yml`. Der CTest-Gate baut registrierte Testziele vor dem Lauf. `THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1` macht fehlende Executables zu einem eindeutigen Fehler statt zu einem parallelen Build. Andere Aufrufer behalten den Standard `run_ctest: true`.
-- Linux- und Windows-Mainline-CTest bauen alle Testziele vor CTest, deaktivieren On-Demand-Builds, schliessen keine Test-Labels aus und validieren JUnit gegen das jeweilige aktivierte Inventar. Fehlende, fehlgeschlagene oder uebersprungene Tests sind kein Pass; beide commit-keyed Artefakte haben 90 Tage Retention.
+- Linux-Mainline-CTest baut und prueft weiterhin das vollstaendige Label-Inventar.
+  Windows baut bei Push-/Manual-Mainline-Laeufen nur
+  `themis_release_critical_tests` und filtert CTest auf `release_critical`;
+  der geplante Mainline-Lauf setzt `windows_full_suite=true`, baut alle Windows-
+  Testziele und bewahrt die vollstaendige Plattform-Evidenz. Beide Plattformen
+  deaktivieren On-Demand-Builds und validieren JUnit gegen das aktivierte
+  Inventar; fehlende, fehlgeschlagene oder uebersprungene Tests sind kein Pass.
+  Commit-keyed Windows- und Linux-Artefakte haben 90 Tage Retention.
 - `maintenance-ctest-evidence-monitor.yml` prueft taeglich beide Plattformartefakte des aktuellen `develop`-Commits und schlaegt fehl, wenn dafuer kein erfolgreicher Mainline-Lauf oder ein fehlendes/abgelaufenes Artefakt vorliegt. Er setzt keine neue Frischefrist. Kryptografische Signierung bleibt bis zur Freigabe eines Trust-/Key-Management-Modells offen (EVD-01).
 - **Push-vs-PR-Doppelfeuer vermeiden**: Wenn ein Workflow sowohl `push:` (auf Branches) als auch `pull_request:` hat,
   feuert er doppelt für denselben Commit. Entweder `push:` oder `pull_request:` verwenden, nicht beide für Branch-Events.
@@ -531,9 +546,10 @@ Siehe `.github/ACTION_PIN_POLICY.md` fuer vollstaendige Dokumentation und Allowl
 
 ## Composite Actions
 - `.github/actions/setup-cpp-build/`  — C++ Build-Setup (sccache, toolchain, deps)
-- `.github/actions/setup-python-script/`  — Reusable checkout→python→script→upload pattern (ersetzt 21× Duplizierung)
 - `.github/actions/status-flags-and-issues/`  — Kanonische Schnittstelle für Issue-/PR-Kommentare, Labels und Status-Tracker; ersetzt direkte `github.rest.issues.*`/`createComment`-Blöcke in Workflows.
-- `.github/actions/manage-governance-issue/`  — Kanonische create/update Issue-Action (close-if-empty ist policy-bedingt no-op; aktuell noch nicht von Workflows verwendet)
+- Ungenutzte lokale Actions werden entfernt, statt als parallele API- oder
+  Setup-Vertraege fortzupflegen. Die verbindlichen Tracker-Operationen liegen
+  ausschliesslich in `status-flags-and-issues`.
 - `build-mainline.yml` nutzt `mozilla-actions/sccache-action` mit `SCCACHE_GHA_ENABLED=true`.
 - `reusable-cmake-build.yml` priorisiert das von sccache-action bereitgestellte Binary in `PATH`; Compiler-Launcher und Statistik müssen denselben Client/Server verwenden.
 - CMake muss mit `-DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache` konfiguriert werden.
@@ -574,11 +590,14 @@ eigentliche Build-Source bleibt unverändert auf den angeforderten Commit gepinn
 dateibasierten vcpkg-Cache explizit, ohne NuGet-Feed. vcpkg entscheidet anhand
 der Paket-ABI, welche Archive zur aktuellen Toolchain passen. Ein vorhandenes
 Archiv ist deshalb noch kein Beleg, dass das benötigte Paket wiederverwendet wird.
-Die Linux-AMD64-, Linux-ARM64- und Windows-Release-Lanes verwenden das GHA-sccache-Backend
-(`enable_sccache_gha=true`); macOS behält seine lokale Backend-Konfiguration. Der
-Reusable meldet den tatsächlich von sccache ausgegebenen Backend-Stand statt nur
-den gewünschten Schalter. Windows behält die bestehenden Parallelitätslimits
-von zwei Jobs bei; eine Erhöhung ist nicht Bestandteil der Cache-Reparatur.
+Die Linux-AMD64- und Linux-ARM64-Release-Lanes verwenden den GHA-sccache-
+Backend. Windows-Dependency-Prepare/Consume verwenden bewusst den lokalen
+sccache-Stand: Der Prepare-Lauf restauriert den neuesten
+Windows-Compiler-Cache, und der Consume-Lauf speichert seinen aktualisierten
+Stand unter einem neuen `-compile-`-Schlüssel für den nächsten Prepare-Lauf.
+Der Reusable meldet Backend, Requests/Hits/Misses/Hit-Rate und vcpkg-Archive
+statt nur den gewünschten Schalter. Windows bleibt innerhalb der
+Prepare-/Build-Lanes seriell.
 
 ### Mainline als geteilter Release-Build
 

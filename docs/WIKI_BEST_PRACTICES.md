@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-09-02"
+Last Updated: "2026-12-19"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # GitHub Wiki Best Practices Guide
 
 This guide provides recommendations and best practices for generating and designing a high-quality GitHub Wiki using the ThemisDB wiki generation pipeline.
@@ -340,7 +354,7 @@ Refer to [examples/basic_usage.cpp](https://github.com/makr-code/ThemisDB/blob/d
 ```
 
 **Automatic Publish (nightly):**
-- Runs automatically at 03:00 UTC every day
+- Runs automatically at 01:00 UTC every day
 - Publishes all changes to the GitHub Wiki
 - Creates a commit with page count and trigger info
 

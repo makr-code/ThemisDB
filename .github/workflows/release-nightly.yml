@@ -57,6 +57,7 @@ jobs:
     if: always()
     needs: [mark-release-pending, check-changes, set-release-type, build-matrix, generate-metadata, publish-release, track-downstream, publish-docker, publish-docker-manifest, finalize-release-status, notify]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -111,6 +112,7 @@ jobs:
   check-changes:
     name: "Validate: Changes Since Last Nightly"
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     outputs:
       has-changes: ${{ steps.check.outputs.has-changes }}
       last-nightly-tag: ${{ steps.check.outputs.last-nightly-tag }}
@@ -175,6 +177,7 @@ jobs:
   set-release-type:
     name: "Release: Set Type to Nightly"
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     needs: check-changes
     if: |
       needs.check-changes.outputs.has-changes == 'true' ||
@@ -217,6 +220,7 @@ jobs:
     needs: build-matrix
     if: ${{ always() && !cancelled() && (needs.build-matrix.result == 'success' || (needs.build-matrix.result == 'failure' && needs.build-matrix.outputs.runtime_gate_result == 'success')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     outputs:
       version: ${{ steps.metadata.outputs.build-version }}
       release-type: ${{ steps.metadata.outputs.release-type }}
@@ -264,6 +268,7 @@ jobs:
     needs: [check-changes, generate-metadata, build-matrix]
     if: ${{ always() && !cancelled() && needs.check-changes.result == 'success' && needs.generate-metadata.result == 'success' && (needs.build-matrix.result == 'success' || (needs.build-matrix.result == 'failure' && needs.build-matrix.outputs.runtime_gate_result == 'success')) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     permissions:
       actions: read
       contents: write
@@ -509,6 +514,7 @@ jobs:
       needs.generate-metadata.result == 'success' &&
       (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     permissions:
       contents: read
       issues: write
@@ -715,6 +721,7 @@ jobs:
       (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
     needs: [generate-metadata, publish-docker, publish-release]
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     permissions:
       contents: read
       packages: write
@@ -772,6 +779,7 @@ jobs:
         (needs.check-changes.outputs.has-changes == 'true' ||
          (github.event_name == 'workflow_dispatch' && github.event.inputs.force == 'true'))))
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
@@ -882,6 +890,7 @@ jobs:
     name: "Automation: Notify Build Completion"
     needs: [generate-metadata, publish-release, track-downstream, publish-docker-manifest]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always()
     steps:
       - name: Report nightly build status

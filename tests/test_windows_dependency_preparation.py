@@ -813,6 +813,14 @@ endif()
         checkout = self.named("Checkout cache tooling for pinned release sources")
         self.assertIn("scripts/prepare-windows-dependencies.py", checkout["with"]["sparse-checkout"])
 
+    def test_windows_consume_job_persists_updated_compiler_cache(self):
+        inventory = self.named("Record updated cache inventory")
+        self.assertIn("windows_dependency_mode == 'consume'", inventory["if"])
+        save = self.named("Save updated compiler and dependency cache")
+        self.assertIn("windows_dependency_mode == 'consume'", save["with"]["key"])
+        self.assertIn("compile-", save["with"]["key"])
+        self.assertIn("dependency_cache_key", save["with"]["key"])
+
     def test_metrics_count_only_zips_and_report_actual_install_reuse(self):
         with tempfile.TemporaryDirectory() as temp:
             cache = Path(temp)

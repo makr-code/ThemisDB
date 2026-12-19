@@ -2,7 +2,7 @@
 
 Author: ThemisDB Contributors
 Created: 2026-09-23
-Last Updated: 2026-10-29
+Last Updated: 2026-12-19
 Status: active
 Scope: All ThemisDB CI/CD workflows
 Objective: Balance security, reliability, and cross-platform compatibility
@@ -30,7 +30,7 @@ Version pinning for third-party GitHub Actions is governed by a **4-tier classif
 - `aquasecurity/fortify-action` — SAST compliance gate
 - `github/security-consolidation` — Security correlation and reporting
 - `softprops/action-gh-release` — Release signing and credential handling
-- Repository-local actions such as `./.github/actions/status-flags-and-issues` and `./.github/actions/manage-governance-issue` — security-critical code reviewed and versioned with the workflow repository commit
+- Repository-local actions such as `./.github/actions/status-flags-and-issues` — security-critical code reviewed and versioned with the workflow repository commit
 
 **Rationale:**
 - Prevents security bypass via silent action upgrades
@@ -160,7 +160,6 @@ These actions MUST always use full SHA pins:
 | `aquasecurity/fortify-action` | SAST/DAST compliance gate | 2026-09-01 |
 | `softprops/action-gh-release` | Release signing & credential handling | 2026-09-01 |
 | `./.github/actions/status-flags-and-issues` | Local source is bound to the workflow repository commit; review changes together | 2026-10-29 |
-| `./.github/actions/manage-governance-issue` | Local source is bound to the workflow repository commit; review changes together | 2026-10-29 |
 | `actions/create-release` (if used) | Release artifact signing | 2026-09-01 |
 
 ---
@@ -246,8 +245,7 @@ A: Keep the relative path reference. The action source is checked out at the wor
 
 ### Approval Gate Workflows
 - `release-mainline-approval.yml`
-- `release-winget-approval.yml`
-- `release-docker-approval.yml`
+- `release-publication-approval.yml`
 - `wiki-publish-from-issue.yml`
 
 **Common Pin Requirements:**

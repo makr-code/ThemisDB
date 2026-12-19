@@ -85,6 +85,7 @@ jobs:
     if: always()
     needs: [extract-release-context, bump-version, update-changelog, create-release-pr, notify]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -99,6 +100,7 @@ jobs:
   extract-release-context:
     name: "Release: Extract Context"
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     outputs:
       release-type: ${{ steps.extract.outputs.release-type }}
       version-bump: ${{ steps.extract.outputs.version-bump }}
@@ -175,6 +177,7 @@ jobs:
     name: "Release: Bump Version and RELEASE_TYPE"
     needs: extract-release-context
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     if: needs.extract-release-context.outputs.should-run == 'true'
     outputs:
       new-version: ${{ steps.bump.outputs.new-version }}
@@ -235,6 +238,7 @@ jobs:
     name: "Release: Update CHANGELOG"
     needs: [extract-release-context, bump-version]
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     if: needs.extract-release-context.outputs.should-run == 'true'
     steps:
       - name: Checkout
@@ -291,6 +295,7 @@ jobs:
     name: "Release: Create PR"
     needs: [extract-release-context, bump-version]
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     if: |
       needs.extract-release-context.outputs.should-run == 'true' &&
       (github.event_name != 'workflow_dispatch' || inputs.dry_run != true)
@@ -399,6 +404,7 @@ jobs:
     name: "Automation: Notify Release Promotion"
     needs: [extract-release-context, bump-version, create-release-pr]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always() && needs.extract-release-context.outputs.should-run == 'true'
     permissions:
       contents: read

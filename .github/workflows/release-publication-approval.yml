@@ -1,0 +1,143 @@
+name: "Release: Publication Approval Router"
+
+# One event router authorizes downstream publication through the canonical
+# reusable approval policy. Each target keeps its own label, command family,
+# environment, and dispatch input contract.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-publication-approval-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  docker-publish:
+    name: "Authorize: Docker Publication"
+    if: |
+      github.event.issue.state == 'open' &&
+      contains(github.event.issue.labels.*.name, 'docker-release') &&
+      contains(fromJSON('["/publish-docker","/approve-docker","@publish-docker","/hold-docker","/pause-docker","/reject-docker","/cancel-docker","/rollback-docker"]'), github.event.comment.body)
+    uses: ./.github/workflows/reusable-release-approval-comment-gate.yml
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    with:
+      issue_label: docker-release
+      match_regex: "/publish-docker\\b|/approve-docker\\b|@publish-docker\\b|/hold-docker\\b|/pause-docker\\b|/reject-docker\\b|/cancel-docker\\b|/rollback-docker\\b"
+      hold_regex: "/hold-docker\\b|/pause-docker\\b"
+      reject_regex: "/reject-docker\\b|/cancel-docker\\b"
+      rollback_regex: "/rollback-docker\\b"
+      subject: "Docker Publication"
+      environment_name: docker-production
+      environment_url: https://github.com/${{ github.repository }}/actions/workflows/release-publication-approval.yml
+      target_workflow_id: release-docker-image.yml
+      target_ref: develop
+      dispatch_inputs_json: '{"push_to_registry":"true","dry_run":false}'
+      version_input_name: tag_name
+      approved_label: docker-approved
+      approval_note: |
+        Monitor `release-docker-image.yml` for registry publication.
+
+  winget-publish:
+    name: "Authorize: WinGet Submission"
+    if: |
+      github.event.issue.state == 'open' &&
+      contains(github.event.issue.labels.*.name, 'winget-release') &&
+      contains(fromJSON('["/publish-winget","/approve-winget","@publish-winget","/hold-winget","/pause-winget","/reject-winget","/cancel-winget","/rollback-winget"]'), github.event.comment.body)
+    uses: ./.github/workflows/reusable-release-approval-comment-gate.yml
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    with:
+      issue_label: winget-release
+      match_regex: "/publish-winget\\b|/approve-winget\\b|@publish-winget\\b|/hold-winget\\b|/pause-winget\\b|/reject-winget\\b|/cancel-winget\\b|/rollback-winget\\b"
+      hold_regex: "/hold-winget\\b|/pause-winget\\b"
+      reject_regex: "/reject-winget\\b|/cancel-winget\\b"
+      rollback_regex: "/rollback-winget\\b"
+      subject: "WinGet Submission"
+      environment_name: winget-production
+      environment_url: https://github.com/${{ github.repository }}/actions/workflows/release-publication-approval.yml
+      target_workflow_id: release-winget.yml
+      target_ref: develop
+      dispatch_inputs_json: '{"fork_owner":"${{ vars.WINGET_FORK_OWNER }}","dry_run":false}'
+      require_prerelease_opt_in: true
+      approved_label: winget-approved
+      approval_note: |
+        Monitor `release-winget.yml` for submission status and winget-pkgs PR creation.
+
+  linux-distro-publish:
+    name: "Authorize: Linux Distribution"
+    if: |
+      github.event.issue.state == 'open' &&
+      contains(github.event.issue.labels.*.name, 'linux-distro-review') &&
+      contains(fromJSON('["/publish-linux","/approve-linux","@publish-linux","/hold-linux","/pause-linux","/reject-linux","/cancel-linux","/rollback-linux"]'), github.event.comment.body)
+    uses: ./.github/workflows/reusable-release-approval-comment-gate.yml
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    with:
+      issue_label: linux-distro-review
+      match_regex: "/publish-linux\\b|/approve-linux\\b|@publish-linux\\b|/hold-linux\\b|/pause-linux\\b|/reject-linux\\b|/cancel-linux\\b|/rollback-linux\\b"
+      hold_regex: "/hold-linux\\b|/pause-linux\\b"
+      reject_regex: "/reject-linux\\b|/cancel-linux\\b"
+      rollback_regex: "/rollback-linux\\b"
+      subject: "Linux Distro Publication"
+      environment_name: linux-distro-production
+      environment_url: https://github.com/${{ github.repository }}/actions/workflows/release-publication-approval.yml
+      target_workflow_id: release-linux-distribution.yml
+      target_ref: develop
+      dispatch_inputs_json: '{"publish_bundle":"true","dry_run":false}'
+      approved_label: distro-approved
+      approval_note: |
+        Monitor `release-linux-distribution.yml` for package publication to distro endpoints.
+
+  windows-distro-publish:
+    name: "Authorize: Windows Distribution"
+    if: |
+      github.event.issue.state == 'open' &&
+      contains(github.event.issue.labels.*.name, 'windows-distro-review') &&
+      contains(fromJSON('["/publish-windows","/approve-windows","@publish-windows","/hold-windows","/pause-windows","/reject-windows","/cancel-windows","/rollback-windows"]'), github.event.comment.body)
+    uses: ./.github/workflows/reusable-release-approval-comment-gate.yml
+    permissions:
+      contents: read
+      issues: write
+      actions: write
+    with:
+      issue_label: windows-distro-review
+      match_regex: "/publish-windows\\b|/approve-windows\\b|@publish-windows\\b|/hold-windows\\b|/pause-windows\\b|/reject-windows\\b|/cancel-windows\\b|/rollback-windows\\b"
+      hold_regex: "/hold-windows\\b|/pause-windows\\b"
+      reject_regex: "/reject-windows\\b|/cancel-windows\\b"
+      rollback_regex: "/rollback-windows\\b"
+      subject: "Windows Distro Publication"
+      environment_name: windows-distro-production
+      environment_url: https://github.com/${{ github.repository }}/actions/workflows/release-publication-approval.yml
+      target_workflow_id: release-windows-distribution.yml
+      target_ref: develop
+      dispatch_inputs_json: '{"publish_bundle":"true","channel":"stable","dry_run":false}'
+      approved_label: distro-approved
+      approval_note: |
+        Monitor `release-windows-distribution.yml` for manifest and endpoint publication.
+
+  summary:
+    name: "Validate: Publication Approval Summary"
+    needs: [docker-publish, winget-publish, linux-distro-publish, windows-distro-publish]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/write-run-summary
+        with:
+          scope: "Release publication authorization only; downstream publication is not confirmed"
+          job-results: ${{ toJSON(needs) }}

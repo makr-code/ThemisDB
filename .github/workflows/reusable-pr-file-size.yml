@@ -1,0 +1,56 @@
+name: "Reusable: PR File Size Policy"
+
+on:
+  workflow_call:
+    inputs:
+      base_ref:
+        description: "Base commit SHA used for the policy diff"
+        required: true
+        type: string
+      head_ref:
+        description: "Head commit SHA used for the policy diff"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reusable-pr-file-size-${{ inputs.base_ref }}-${{ inputs.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-file-size:
+    name: "Validate: Added or Enlarged File Size"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pull request history
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Test canonical artifact policy
+        run: python3 -m unittest tools.tests.test_repo_artifact_policy -v
+
+      - name: Enforce changed file-size policy
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+          HEAD_REF: ${{ inputs.head_ref }}
+        run: |
+          python3 tools/ci/repo_artifact_policy.py check \
+            --base-ref "${BASE_REF}" \
+            --head-ref "${HEAD_REF}"
+
+      - name: Write run summary
+        if: always()
+        run: |
+          {
+            echo "## PR File Size"
+            echo ""
+            echo "- Result: ${{ job.status }}"
+            echo "- Policy: newly added or newly enlarged Git blobs must not exceed 5 MiB."
+            echo "- Allowlist: tools/ci/large_file_allowlist.json, exact paths with rationale only."
+          } >> "$GITHUB_STEP_SUMMARY"

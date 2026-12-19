@@ -524,6 +524,7 @@ jobs:
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Print initial cache hit state
+        id: dependency_cache_state
         if: inputs.windows_dependency_mode != 'consume' && steps.reuse_validate.outcome != 'success'
         shell: bash
         env:
@@ -532,15 +533,19 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$CACHE_HIT" = true ]; then
-            echo "dependency cache state: exact-match"
+            cache_state=exact-match
           elif [ -n "$CACHE_MATCHED_KEY" ]; then
-            echo "dependency cache state: prefix-restored"
+            cache_state=prefix-restored
           else
-            echo "dependency cache state: no-cache"
+            cache_state=no-cache
           fi
+          echo "dependency cache state: ${cache_state}"
           echo "dependency cache matched key: $CACHE_MATCHED_KEY"
+          echo "state=${cache_state}" >> "$GITHUB_OUTPUT"
+          echo "matched_key=${CACHE_MATCHED_KEY}" >> "$GITHUB_OUTPUT"
 
       - name: Print vcpkg cache resolution
+        id: vcpkg_cache_state
         if: steps.reuse_validate.outcome != 'success'
         shell: bash
         run: |
@@ -550,6 +555,7 @@ jobs:
           echo "vcpkg downloads: ${VCPKG_DOWNLOADS:-<unset>}"
           archive_count="$(find "${VCPKG_DEFAULT_BINARY_CACHE}" -type f -iname '*.zip' 2>/dev/null | wc -l)"
           echo "vcpkg binary archives restored: ${archive_count}"
+          echo "archives=${archive_count}" >> "$GITHUB_OUTPUT"
           du -sh "${VCPKG_DEFAULT_BINARY_CACHE}" "${VCPKG_DOWNLOADS}" 2>/dev/null || true
 
       - name: Configure sccache environment
@@ -1094,10 +1100,25 @@ jobs:
           fi
           echo "backend=$backend" >> "$GITHUB_OUTPUT"
           echo "Active compiler cache backend: $backend"
+          if [ "${backend}" != "unavailable" ] && [ "${backend}" != "unknown" ]; then
+            requests="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Compile requests[[:space:]]+([0-9]+)$/\1/p' | tail -n 1)"
+            hits="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache hits[[:space:]]+([0-9]+)$/\1/p' | tail -n 1)"
+            misses="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache misses[[:space:]]+([0-9]+)$/\1/p' | tail -n 1)"
+            rate="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache hits rate[[:space:]]+([0-9.]+) %$/\1/p' | tail -n 1)"
+            echo "requests=${requests:-0}" >> "$GITHUB_OUTPUT"
+            echo "hits=${hits:-0}" >> "$GITHUB_OUTPUT"
+            echo "misses=${misses:-0}" >> "$GITHUB_OUTPUT"
+            echo "hit_rate=${rate:-0}" >> "$GITHUB_OUTPUT"
+          else
+            echo "requests=0" >> "$GITHUB_OUTPUT"
+            echo "hits=0" >> "$GITHUB_OUTPUT"
+            echo "misses=0" >> "$GITHUB_OUTPUT"
+            echo "hit_rate=0" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Record updated cache inventory
         id: cache_after
-        if: ${{ !cancelled() && steps.reuse_validate.outcome != 'success' && inputs.windows_dependency_mode == 'off' && steps.cache_before.outcome == 'success' && (steps.configure.outcome == 'success' || steps.configure.outcome == 'failure') }}
+        if: ${{ !cancelled() && steps.reuse_validate.outcome != 'success' && (inputs.windows_dependency_mode == 'off' || inputs.windows_dependency_mode == 'consume') && steps.cache_before.outcome == 'success' && (steps.configure.outcome == 'success' || steps.configure.outcome == 'failure') }}
         shell: bash
         run: |
           fingerprint="$(bash "${THEMIS_CACHE_TOOLS_PREFIX}.github/scripts/cache-directory-fingerprint.sh" "$THEMIS_SCCACHE_DIR" "$THEMIS_VCPKG_DOWNLOADS_DIR" "$THEMIS_VCPKG_CACHE_DIR")"
@@ -1111,7 +1132,7 @@ jobs:
             ${{ env.THEMIS_SCCACHE_DIR }}
             ${{ env.THEMIS_VCPKG_DOWNLOADS_DIR }}
             ${{ env.THEMIS_VCPKG_CACHE_DIR }}
-          key: ${{ steps.restore_cmake_cache.outputs.cache-primary-key }}
+          key: ${{ inputs.windows_dependency_mode == 'consume' && format('{0}-compile-{1}-{2}', inputs.dependency_cache_key, github.run_id, github.run_attempt) || steps.restore_cmake_cache.outputs.cache-primary-key }}
           enableCrossOsArchive: false
 
       - name: Validation
@@ -1222,6 +1243,7 @@ jobs:
           CTEST_COMMIT_SHA: ${{ github.sha }}
           CTEST_WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CTEST_PRESET: ${{ inputs.ctest_preset }}
+          CTEST_LABEL_FILTER: ${{ inputs.ctest_label_filter }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: |
           set -euo pipefail
@@ -1233,7 +1255,8 @@ jobs:
             --commit-sha "${CTEST_COMMIT_SHA}" \
             --workflow-run-url "${CTEST_WORKFLOW_RUN_URL}" \
             --run-attempt "${{ github.run_attempt }}" \
-            --ctest-preset "${CTEST_PRESET}"
+            --ctest-preset "${CTEST_PRESET}" \
+            --label-filter "${CTEST_LABEL_FILTER}"
           cat "${CTEST_SUMMARY_PATH}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload artifacts
@@ -1281,7 +1304,11 @@ jobs:
             else
               printf '%s\n' "- Build: ${{ steps.build.outcome }}"
               printf '%s\n' "- Compiler cache backend: ${{ steps.cache_backend.outputs.backend || 'unavailable' }}"
+              printf '%s\n' "- Compiler cache requests/hits/misses: ${{ steps.cache_backend.outputs.requests || '0' }}/${{ steps.cache_backend.outputs.hits || '0' }}/${{ steps.cache_backend.outputs.misses || '0' }}"
+              printf '%s\n' "- Compiler cache hit rate: ${{ steps.cache_backend.outputs.hit_rate || '0' }}%"
             fi
+            printf '%s\n' "- Dependency cache state: ${{ steps.dependency_cache_state.outputs.state || 'artifact-restored-or-unavailable' }}"
+            printf '%s\n' "- vcpkg binary archives restored: ${{ steps.vcpkg_cache_state.outputs.archives || 'not reported' }}"
             printf '%s\n' "- Configure duration (seconds): ${{ steps.configure.outputs.duration_seconds || 'unavailable' }}"
             printf '%s\n' "- Compile duration (seconds): ${{ steps.build.outputs.duration_seconds || 'unavailable' }}"
             if [ -n "$VALIDATION_COMMAND" ]; then

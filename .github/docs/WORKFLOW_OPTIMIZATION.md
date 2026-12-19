@@ -1,137 +1,258 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-10-09"
+Last Updated: "2026-12-19"
 Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
 ---
 
-# Workflow Optimization Best Practices
+Exact model backend not verifiable from final document text alone.
 
-Dieses Dokument beschreibt das Optimierungsmodell fuer den aktuellen,
-release-zentrierten Workflow-Kern von ThemisDB.
+# Workflow Optimization Contract
 
-Der Repository-Stand ist nicht mehr auf einen 8-Workflow-Kern reduziert; der
-aktive Kern umfasst derzeit 42 Workflow-Dateien im Verzeichnis
-`.github/workflows/`, mit enger Trigger-Disziplin ohne Legacy-Quarantaene.
+## Scope
 
-Die Governance fuer Labels und Milestones ist dabei getrennt, aber parallel
-automatisiert:
+This document converts the 2026-12-19 CI/CD audit into a staged optimization
+contract. It describes the target state for later workflow edits; it does not
+disable, delete, or simplify a production workflow by itself.
 
-- Label-Sync: `.github/workflows/maintenance-labels.yml` aus `.github/labels.yml`
-- Milestone-Sync + Assignment: `.github/workflows/maintenance-housekeeping.yml` aus `.github/milestones.yml`
+Canonical references:
 
-## 1. Trigger minimieren
+- [`.github/WORKFLOW_REGISTRY.md`](../WORKFLOW_REGISTRY.md) — complete inventory;
+- [`.github/WORKFLOW_GUIDELINES.md`](../WORKFLOW_GUIDELINES.md) — normative
+  trigger, concurrency, permissions, and validation policy;
+- [`docs/CI_CD_WORKFLOWS.md`](../../docs/CI_CD_WORKFLOWS.md) — operator
+  overview and current topology;
+- [`RELEASE_STRATEGY.md`](../../RELEASE_STRATEGY.md) and
+  [`BRANCHING_STRATEGY.md`](../../BRANCHING_STRATEGY.md) — release and branch
+  authority.
 
-- `pull_request` immer mit `types: [opened, synchronize, reopened]`.
-- `push` nur auf produktive Lanes (`develop`, `community`, `enterprise`, `hyperscaler`, `military`, `minimal`).
-- `paths` einsetzen, wenn ein Workflow nicht global relevant ist.
+## Measured Baseline
 
-Beispiel:
+The local source tree contains 104 workflow YAML files with 411 jobs and
+42,909 lines. The trigger graph includes 31 PR workflows, 16 push workflows,
+40 scheduled workflows, 77 dispatch workflows, 26 reusable entry points, and
+7 `workflow_run` consumers. No workflow accepts both `push` and
+`pull_request`; validation and post-merge paths are now separated.
 
-```yaml
-on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - 'src/**'
-      - 'include/**'
-      - 'CMakeLists.txt'
+The initial GitHub API inventory returned 124 active entries on 2026-12-19.
+Ten confirmed stale paths were then disabled. The current live inventory is
+113 active entries: 104 local workflows, five superseded paths awaiting cutover
+after merge, and four platform/dynamic entries. This discrepancy is a
+cutover checklist, not evidence that all active entries execute.
+
+## Optimization Objective
+
+Automate as much release, validation, and operational work as possible while
+minimizing runner time and duplicate builds.
+
+Required ordering:
+
+1. affected task and path selection;
+2. exact compatible artifact reuse;
+3. dependency/compiler cache reuse;
+4. partial rebuild of missing or incompatible work;
+5. full rebuild only when identity, trust, or correctness requires it.
+
+Artifact reuse is preferred over build-cache reuse because it avoids the
+configure/compile step entirely. Cache reuse remains essential for legitimate
+rebuilds.
+
+## Compatibility Fingerprint
+
+Every reusable build artifact must be linked to:
+
+```text
+source_sha
++ branch_or_ref
++ edition
++ platform
++ architecture
++ compiler/toolchain
++ triplet
++ preset/configuration_digest
++ build_type
++ dependency_lock
++ package/distribution_scope
 ```
 
-## 2. Matrix statt Workflow-Sprawl
+The producer must provide a manifest and SHA-256 digest. Consumers must fail
+closed when the requested identity is ambiguous. A documented fallback build
+must be scoped to the missing platform, architecture, target, or test set.
 
-Edition-spezifische Builds werden ueber die kanonische Lane
-`.github/workflows/edition-hyperscaler-ci.yml` umgesetzt, nicht ueber
-Legacy-Dateien pro Edition.
+## Target Topology
 
-## 3. Lane-basierte Release-Gates
+### Layer 0: fast policy and routing
 
-- Community-Publish getrennt von Private-Publish.
-- Private Publish nur ueber Tag-Praefixe und Environments freigeben.
-- Branch-Bootstrap als expliziter manueller Schritt.
+- Detect changed files and affected modules.
+- Run deterministic metadata, file-boundary, license, and workflow-policy
+  checks.
+- Emit one explicit lane plan: required jobs, reusable artifact candidates,
+  cache identities, and intentionally skipped work.
 
-## 4. Concurrency und Ressourcen
+### Layer 1: canonical build producer
 
-Fuer Push/PR-Workflows gilt:
+- `build-mainline.yml` remains the default `develop` producer.
+- `release-build-matrix.yml` and `reusable-cmake-build.yml` remain the
+  parameterized build mechanisms unless a reviewed hardware exception applies.
+- Identical platform/edition/build-profile work is built once.
 
-```yaml
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-```
+### Layer 2: task-specific validation
 
-Damit werden veraltete Laeufe auf derselben Ref sauber abgebrochen.
+- PR validation builds only affected CMake targets and runs registered,
+  label-scoped CTest selections.
+- Specialized GPU, LLM, sanitizer, and benchmark lanes remain isolated and
+  scheduled/manual unless their narrow PR smoke contract is justified.
+- A workflow cannot independently reconstruct a task-specific lane if a
+  canonical reusable input or artifact contract can express it.
 
-## 5. Lokale Validierung (Pflicht vor Merge)
+### Layer 3: packaging and publication
 
-Das Repository verwendet ein zweistufiges lokales Testsystem fuer GitHub Actions:
+- Nightly and packaging consumers first use compatible producer artifacts.
+- Releases have one canonical manifest and package identity.
+- Docker, WinGet, Linux, and Windows delivery consume rather than rebuild the
+  canonical package set.
+- Approval gates authorize publication; they do not duplicate build logic.
 
-### 5.1 `actionlint` (YAML-/Workflow-Syntax-Lint)
+### Layer 4: security, maintenance, and observability
+
+- Security and maintenance remain separate from release runtime performance.
+- Schedules are staggered and consolidated after duration analysis.
+- Health reporting is read-only by default and issue/label mutation remains
+  job-scoped and idempotent.
+
+## Acceptance Criteria for Later Changes
+
+Each optimization change must prove:
+
+1. **Scope:** only the affected lane or consumer behavior changed.
+2. **Identity:** artifact/cache compatibility is explicit and fails closed.
+3. **No duplicate work:** retained metrics show lower or equal job count,
+   compile count, or runtime for the same source/configuration.
+4. **Fallback:** a miss or incompatibility rebuilds only required work and is
+   visible in `$GITHUB_STEP_SUMMARY`.
+5. **Evidence:** manifest, checksum, CTest, or package evidence remains linked
+   to the exact source SHA.
+6. **Security:** permissions and approval boundaries are unchanged or reduced.
+7. **Rollback:** a changed consumer can be returned to the prior producer
+   without changing artifact identity or publication semantics.
+
+## Prioritized Backlog
+
+| Priority | Candidate | Gate before change |
+|---|---|---|
+| P0 | Generate registry and workflow-call graph from source | Compare generated output with 104-file inventory |
+| P1 | Normalize Mainline, Nightly, and Packaging artifact reuse and fallback reporting | Producer/consumer contract tests |
+| P1 | Route remaining eligible direct CMake/CTest jobs through the reusable build engine | Hardware/tooling exception review |
+| P2 | Split oversized mixed-responsibility workflows into reusable policy/build/report stages | No increase in top-level entry points without owner approval |
+| P3 | Retire deprecated or unused lanes | At least two reviewed comparable green runs plus branch-protection audit |
+
+## Completed P0/P1 Remediation (2026-12-19)
+
+- Governance phase and merge checks now call the canonical
+  `tier0_gate_validator.py`.
+- Release packaging has one explicit dispatch staging contract; publication
+  remains behind `release-mainline-approval.yml`.
+- Mainline cache cleanup no longer uses an unclassified `|| true`.
+- The two incompatible file-size gates and allowlists were replaced by
+  `gate-pr-file-size.yml` plus `reusable-pr-file-size.yml` and the canonical
+  `repo_artifact_policy.py`.
+- Seven validation workflows no longer execute the same lane on both push and
+  pull request. Housekeeping no longer has an inert regular `pull_request`
+  trigger; its safe PR reads remain on `pull_request_target`, while post-merge
+  label and milestone writes retain the `push` path.
+- Ten confirmed stale remote workflows were disabled on 2026-12-19 after
+  verifying they are absent from `develop`, have no Ruleset required-check
+  dependency, and last ran as failures.
+- Four downstream approval wrappers were replaced by one event router,
+  `release-publication-approval.yml`, while target-specific labels, commands,
+  environment selectors, dispatch inputs, and the shared reusable policy remain intact.
+- Every directly executing workflow job now has a `timeout-minutes` budget.
+  `tools/ci/check_workflow_timeouts.py` classifies light status/summary jobs,
+  normal gates/maintenance, release operations, and heavy build/security
+  lanes, while preserving existing budgets.
+- The deprecated `codeql.yml` no-op stub was removed; `security-codeql.yml`
+  remains the sole local CodeQL workflow.
+- `tools/ci/analyze_workflows.py` now generates the complete 104-workflow
+  inventory, including timeout budgets, and three unreferenced composite
+  actions (`setup-python-script`, `capture-build-errors`,
+  `manage-governance-issue`) were retired in favor of canonical tools/actions.
+- All 104 workflows now have an explicit concurrency contract. The Mainline
+  validation reusable uses ref-stable grouping with cancellation disabled to
+  preserve running evidence.
+- Housekeeping's three Monday schedules were collapsed into one run; one
+  schedule now executes labels, milestones, and closure recommendations once
+  instead of repeating all three jobs three times.
+- Security scanner and governance multi-schedule workflows are now routed by
+  `github.event.schedule`: weekly scanners and daily/weekly/quarterly
+  governance jobs no longer execute on every cron of the same workflow.
+- Mainline's post-matrix fast-compile and duplicate Linux runtime jobs were
+  removed. The release matrix is the sole package/runtime producer; test and
+  benchmark jobs remain because their build configurations and evidence are
+  distinct.
+- `gate-pr-rag-security.yml` and `gate-pr-rag-version.yml` now call
+  `reusable-cmake-build.yml`; their target-help and CTest-registration checks
+  remain fail-closed. The CMake-reuse CSV is generated for all 104 workflows
+  by `tools/ci/generate_cmake_reuse_audit.py`.
+- Mainline Windows CTest is event-scoped: `release_critical` for push/manual
+  runs and the full inventory for scheduled evidence. The Windows consume job
+  persists its post-compile local sccache state so the next dependency-prepare
+  job can restore it. Reusable build summaries expose dependency state and
+  compiler/vcpkg cache metrics.
+- Exact cron collisions were removed across the 40 scheduled workflows.
+  Coverage, GPU, DevDB, Security, Docs, and Governance jobs now use distinct
+  windows; the redundant Wiki-PR-Gate schedule was removed because it already
+  follows upstream `workflow_run` events. A contract test prevents exact cron
+  reuse.
+- Docker, WinGet, Linux, and Windows publication Environments now require
+  reviewer approval and permit deployment only from `develop`. The reusable
+  approval policy independently verifies that required-reviewer protection
+  remains present and fails closed on drift.
+
+## Anti-Patterns
+
+- A cache hit reported as a successful release-artifact validation.
+- Rebuilding the complete release matrix for one missing platform.
+- Running heavy benchmark, GPU, or sanitizer work on every PR event.
+- Two workflows producing package sets with the same logical identity.
+- Manual dispatch defaults that can publish without an explicit dry-run exit.
+- Disabling a gate before proving that an equivalent required check exists.
+- Workflow consolidation that reduces file count but increases jobs, runtime,
+  or authorization scope.
+
+## Measurement
+
+For each candidate change, compare the same revision and compatible runner
+class:
+
+- workflow count and trigger executions;
+- queue time, compile time, test time, packaging time, and total duration;
+- configured versus built CMake target count;
+- cache restore/save size and hit rate;
+- artifact-download bytes and reuse rate;
+- fallback rebuild count and affected scope;
+- cancellation count for superseded PRs;
+- failure rate and time-to-signal;
+- permission scopes and publication decisions.
+
+Do not report speedup from different toolchains, dependency revisions, or
+partial workloads. Missing retained evidence is `execution-unavailable` or
+`execution-stale`, not `pass`.
+
+## Local and Remote Verification
 
 ```powershell
 pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode lint
-```
-
-Dies startet `actionlint` als Docker-Container (`rhysd/actionlint:latest`). Der
-Lint dient der statischen Validierung der Workflow-Dateien und erkennt im
-Regelfall Probleme wie:
-
-- invalides YAML
-- falsche `on:`-Trigger-Definitionen
-- invalides `uses:`-Pattern
-- fehlerhafte `if:`/`${{ }}`-Ausdruecke
-- ungeeignete Job-/Step-Struktur
-
-### 5.2 `act` Dry-Run (Jobs/Run-Graph plausibilisieren)
-
-```powershell
 pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode dryrun
+python tools/ci/check_workflow_boundaries.py --all
+python tools/ci/check_workflow_fail_open.py
 ```
 
-Das Skript ruft `act` fuer Standard-Events wie `push`, `pull_request`,
-`workflow_dispatch` und `schedule` auf, ohne echten GitHub-Runner auszufuehren.
-Es prueft damit, ob die Workflows lokal als Runner-Graph und Job-Sequenz
-interpretierbar sind.
-
-Beispiel:
-
-```powershell
-act -n push
-act -n pull_request
-act -n workflow_dispatch
-```
-
-Hinweis: Event `schedule` kann lokal ohne passende Stages als Skip enden; das ist
-kein Codefehler, sondern ein lokales Dry-Run-Limit.
-
-### 5.3 Voller lokale Check
-
-```powershell
-pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode all
-```
-
-Der komplette Lauf erzeugt Logs im Ordner `tmp/` und beendet mit Exit-Code 0,
-wenn alle ausgefuehrten Pruefschritte erfolgreich waren.
-
-### 5.4 Was lokal nicht beweisen kann
-
-- echte GitHub-Runner-Umgebung
-- Hosted-Runtime-Umgebung mit echten Secrets, Environments und Registry-Rechten
-- Events, die nur im remote GitHub-Kontext relevant sind (`release`, `workflow_run`, `issue_comment`, `pull_request_target`)
-
-Local validation is therefore a gate, not a substitute for remote runner integration testing.
-
-## 6. Haeufige Anti-Patterns
-
-| Anti-pattern | Zielmuster |
-|---|---|
-| Neue Mini-Workflows pro Modul | Bestehende Kern-Workflows erweitern |
-| Ungefilterte `pull_request` Trigger | `types` + gezielte `paths` |
-| Fehlende `permissions` | Least-Privilege pro Job |
-| Release-Logik in CI-Workflows mischen | Trennung: Core/Edition/Release/PR-Gates |
-
-## 7. Siehe auch
-
-- `.github/WORKFLOW_REGISTRY.md`
-- `RELEASE_STRATEGY.md`
-- `scripts/test-github-actions-local.ps1`
+After local validation, use a manual dispatch or a controlled PR to verify
+event routing and artifact reuse. Branch protection, required checks,
+environments, OIDC, hosted runner behavior, external registry publication, and
+GitHub-managed dynamic workflows require remote evidence.

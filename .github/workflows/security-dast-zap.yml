@@ -38,7 +38,7 @@ name: "Security: OWASP ZAP DAST"
 
 on:
   schedule:
-    - cron: '0 2 * * 0'    # Weekly Sunday 02:00 UTC — baseline scan
+    - cron: '0 14 * * 0'   # Weekly Sunday 14:00 UTC — baseline scan
   workflow_dispatch:
     inputs:
       scan_mode:
@@ -95,6 +95,7 @@ jobs:
   validate-inputs:
     name: "Validate: ZAP Scan Inputs"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     outputs:
@@ -302,6 +303,7 @@ jobs:
   run-summary:
     name: Workflow run summary
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [validate-inputs, zap-baseline, zap-api-scan, zap-full-scan]
     if: always()
     permissions:

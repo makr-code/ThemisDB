@@ -216,6 +216,7 @@ jobs:
   gate_status:
     name: "Validate: Gate Status Summary"
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     permissions:
       contents: read
     needs: [phase_validation]

@@ -61,6 +61,29 @@ class CTestEvidenceSummaryTests(unittest.TestCase):
         self.assertIn('"THEMIS_BUILD_TESTS": "ON"', summary)
         self.assertIn("- **Status:** PASS", summary)
 
+    def test_scoped_summary_reports_label_filter(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            junit = Path(temp_dir) / "ctest-results.xml"
+            junit.write_text(
+                '<testsuites><testsuite><testcase name="test_release_case"/>'
+                "</testsuite></testsuites>",
+                encoding="utf-8",
+            )
+            summary, valid = _summarize(
+                [{"name": "test_release_case", "properties": [{"name": "LABELS", "value": "release_critical"}]}],
+                junit,
+                {"release"},
+                platform="Gate: Mainline Windows CTest",
+                commit_sha="b" * 40,
+                workflow_run_url="https://example.invalid/actions/runs/456",
+                run_attempt=1,
+                build_profile={"CMAKE_GENERATOR": "Visual Studio 17 2022"},
+                target_scope="CTest label filter `release_critical`",
+            )
+
+        self.assertTrue(valid)
+        self.assertIn("- **Target scope:** CTest label filter `release_critical`", summary)
+
 
 if __name__ == "__main__":
     unittest.main()
