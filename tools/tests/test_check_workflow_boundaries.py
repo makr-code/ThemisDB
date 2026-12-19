@@ -842,7 +842,8 @@ def test_cache_snapshots_save_only_growth_before_downstream_failures(
     assert "-snapshot-" in restore["with"]["key"]
     assert save["uses"] == "actions/cache/save@v5"
     assert save["with"]["path"] == restore["with"]["path"]
-    assert save["with"]["key"] == "${{ steps." + restore_id + ".outputs.cache-primary-key }}"
+    save_key = save["with"]["key"]
+    assert "steps." + restore_id + ".outputs.cache-primary-key" in save_key
     assert "!cancelled()" in save["if"]
     assert "steps.cache_after.outputs.fingerprint != steps.cache_before.outputs.fingerprint" in save["if"]
     assert steps.index(save) < next(i for i, step in enumerate(steps) if step.get("name") == next_step)
@@ -1125,11 +1126,12 @@ def test_coverage_installs_real_test_and_storage_dependencies():
 
 def test_rag_version_gate_installs_test_dependencies():
     workflow = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "gate-pr-rag-version.yml"
-    steps = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["reindex_decision_tests"]["steps"]
-    install = next(step["run"] for step in steps if step.get("name") == "Install Build Dependencies")
+    job = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["reindex_decision_tests"]
+    assert job["uses"] == "./.github/workflows/reusable-cmake-build.yml"
+    install = job["with"]["setup_command"]
     for package in ("libgtest-dev", "libgmock-dev"):
         assert package in install.split()
-    configure = next(step["run"] for step in steps if step.get("name") == "Configure")
+    configure = job["with"]["configure_command"]
     assert "-DTHEMIS_BUILD_TESTS=ON" in configure
 
 

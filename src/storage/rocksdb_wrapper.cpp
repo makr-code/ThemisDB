@@ -165,6 +165,19 @@ bool hasAmbiguousRestorePaths(const RocksDBWrapper::Config& config) {
         });
 }
 
+template <typename Database>
+rocksdb::Status enableFileDeletions(Database& database) {
+    // RocksDB dependency variants differ on whether the non-forced flag is an
+    // explicit argument or an API default. Preserve non-forced semantics.
+    if constexpr (requires(Database& candidate) {
+        candidate.EnableFileDeletions(false);
+    }) {
+        return database.EnableFileDeletions(false);
+    } else {
+        return database.EnableFileDeletions();
+    }
+}
+
 bool copyPortableLiveSnapshot(
     rocksdb::DB* base_db,
     const std::filesystem::path& snapshot_dir
@@ -192,7 +205,7 @@ bool copyPortableLiveSnapshot(
     rocksdb::Status live_status =
         base_db->GetLiveFilesStorageInfo(live_options, &files);
     if (!live_status.ok()) {
-        (void)base_db->EnableFileDeletions();
+        (void)enableFileDeletions(*base_db);
         std::filesystem::remove_all(snapshot_dir, ec);
         return false;
     }
@@ -258,7 +271,7 @@ bool copyPortableLiveSnapshot(
         }
     }
 
-    (void)base_db->EnableFileDeletions();
+    (void)enableFileDeletions(*base_db);
     if (!copied) {
         std::filesystem::remove_all(snapshot_dir, ec);
         return false;
