@@ -1002,6 +1002,18 @@ Exact model backend not verifiable from final document text alone.
 
 ---
 
+## [2.4.5-alpha] - 2026-12-19 - Alpha Release: GA promotion not reached
+
+### Summary
+
+The current 2.4.5 alpha channel is not GA and is not production-ready. Release
+status remains governed by `ROADMAP.md`; stable is the only canonical GA lane.
+
+### Changed
+
+- Synchronized release-status documentation with the canonical root
+  `VERSION=2.4.5` and `RELEASE_TYPE=alpha`.
+
 ## [2.4.0-alpha] - 2026-08-13 - Alpha Release: GA promotion not reached
 
 ### Summary

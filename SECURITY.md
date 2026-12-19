@@ -1,3 +1,15 @@
+---
+Author: "ThemisDB Team"
+Created: "2026-12-19"
+Last Updated: "2026-12-19"
+Status: "active"
+AI_Used: true
+AI_Models: "MAI Code 2"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
 <div align="center">
 
 # 🔐 Security Policy
@@ -23,7 +35,7 @@
 
 | Version / Line | Status | Security Module | Notes |
 |---------|:------:|:---------------:|-------|
-| **2.4.0-alpha (`VERSION=2.4.0`, `RELEASE_TYPE=alpha`)** | 🟡 Alpha — not GA | 🟠 Hardening | Current release channel is taken from the root `RELEASE_TYPE`; not cleared for production use. Current full-suite evidence is unavailable (EVD-01); status follows `ROADMAP.md`. |
+| **2.4.5-alpha (`VERSION=2.4.5`, `RELEASE_TYPE=alpha`)** | 🟡 Alpha — not GA | 🟠 Hardening | Current release channel is taken from the root `VERSION` and `RELEASE_TYPE`; not cleared for production use. Current full-suite evidence is unavailable (EVD-01); status follows `ROADMAP.md`. |
 | **2.4.0-rc1 (historical evidence record)** | Archived reference only | Not current status | Historical artifacts do not establish current release-gate status; see [EVD-01](audit/FULL_DEEP_DIVE_AUDIT_2026-10-31.md#evd-01). |
 | **1.x and older** | ❌ Unsupported for current security posture claims | ❌ Historical only | Keep only as archival implementation history |
 

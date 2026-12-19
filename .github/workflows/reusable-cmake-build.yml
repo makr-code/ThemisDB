@@ -1110,15 +1110,19 @@ jobs:
             hits="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache hits[[:space:]]+([0-9]+)$/\1/p' | tail -n 1)"
             misses="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache misses[[:space:]]+([0-9]+)$/\1/p' | tail -n 1)"
             rate="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache hits rate[[:space:]]+([0-9.]+) %$/\1/p' | tail -n 1)"
-            echo "requests=${requests:-0}" >> "$GITHUB_OUTPUT"
-            echo "hits=${hits:-0}" >> "$GITHUB_OUTPUT"
-            echo "misses=${misses:-0}" >> "$GITHUB_OUTPUT"
-            echo "hit_rate=${rate:-0}" >> "$GITHUB_OUTPUT"
+            {
+              echo "requests=${requests:-0}"
+              echo "hits=${hits:-0}"
+              echo "misses=${misses:-0}"
+              echo "hit_rate=${rate:-0}"
+            } >> "$GITHUB_OUTPUT"
           else
-            echo "requests=0" >> "$GITHUB_OUTPUT"
-            echo "hits=0" >> "$GITHUB_OUTPUT"
-            echo "misses=0" >> "$GITHUB_OUTPUT"
-            echo "hit_rate=0" >> "$GITHUB_OUTPUT"
+            {
+              echo "requests=0"
+              echo "hits=0"
+              echo "misses=0"
+              echo "hit_rate=0"
+            } >> "$GITHUB_OUTPUT"
           fi
 
       - name: Record updated cache inventory

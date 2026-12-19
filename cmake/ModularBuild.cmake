@@ -793,6 +793,7 @@ set(THEMIS_QUERY_SOURCES
     ../src/query/functions/tensor_functions.cpp
     ../src/query/tensor_aware_query_optimizer.cpp
     ../src/query/tensor_contraction_engine.cpp
+    ../src/rag/kg/knowledge_graph_adapter.cpp
     ../src/rag/ontology_aware_retriever.cpp
     ../src/rag/graph_truth_validator.cpp
     ../src/rag/explainability_reason_builder.cpp
@@ -1553,7 +1554,6 @@ set(THEMIS_LLM_SOURCES
     ../src/rag/judge_config.cpp
     ../src/rag/judge_ensemble.cpp
     ../src/rag/knowledge_graph_retriever.cpp
-    ../src/rag/kg/knowledge_graph_adapter.cpp
     ../src/rag/learning_metrics.cpp
     ../src/rag/llm_judge_integration.cpp
     ../src/rag/llm_meta_analyzer.cpp

@@ -54,7 +54,7 @@ permissions:
 
 concurrency:
   group: ci-sanitizer-nightly-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   run-summary:
@@ -156,7 +156,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      issues: write
     uses: ./.github/workflows/reusable-cmake-build.yml
     with:
       runs_on: ubuntu-24.04
@@ -275,7 +274,6 @@ jobs:
     permissions:
       contents: read
       actions: read
-      issues: write
     uses: ./.github/workflows/reusable-cmake-build.yml
     with:
       runs_on: ubuntu-24.04

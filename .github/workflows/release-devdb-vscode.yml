@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: "5 6 * * *"
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build, test, package, and validate the VSIX without Marketplace publication'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: read
@@ -81,7 +87,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
-    if: needs.build.result == 'success'
+    if: needs.build.result == 'success' && (github.event_name == 'schedule' || inputs.dry_run != true)
     needs:
       - build
     runs-on: ubuntu-latest

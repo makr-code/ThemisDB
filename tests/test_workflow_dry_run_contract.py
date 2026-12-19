@@ -346,7 +346,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
             "maintenance-docs.yml",
             "maintenance-pr-failure-diagnosis.yml",
             "maintenance-soll-ist-gap-issues.yml",
+            "maintenance-developer-diaries.yml",
             "publish-wiki.yml",
+            "compliance-governance-gates.yml",
+            "compliance-supply-chain.yml",
+            "release-devdb-vscode.yml",
             "build-widget.yml",
             "build-mainline.yml",
             "build-llm-inference.yml",
@@ -386,6 +390,35 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 self.assertEqual(dry_run["type"], "boolean")
                 self.assertIs(dry_run["default"], True)
 
+    def test_new_manual_mutation_guards_suppress_dispatch_writes(self) -> None:
+        governance = load_workflow("compliance-governance-gates.yml")
+        for job_name in ("waiver-expiration-check", "branch-protection-drift"):
+            write_steps = [
+                step for step in governance["jobs"][job_name]["steps"]
+                if "status-flags-and-issues" in str(step.get("uses", ""))
+            ]
+            self.assertTrue(write_steps)
+            for step in write_steps:
+                self.assertIn("inputs.dry_run != true", step.get("if", ""))
+
+        supply = load_workflow("compliance-supply-chain.yml")
+        freshness = supply["jobs"]["dependency-freshness"]
+        mutating_steps = [
+            step for step in freshness["steps"]
+            if "status-flags-and-issues" in str(step.get("uses", ""))
+            or "upload-sarif" in str(step.get("uses", ""))
+        ]
+        self.assertTrue(mutating_steps)
+        for step in mutating_steps:
+            self.assertIn("inputs.dry_run != true", step.get("if", ""))
+
+        diaries = load_workflow("maintenance-developer-diaries.yml")
+        self.assertIn("inputs.dry_run != true", diaries["jobs"]["issue-sync"]["if"])
+        self.assertIn("inputs.dry_run != true", diaries["jobs"]["documentation-pr"]["if"])
+
+        devdb = load_workflow("release-devdb-vscode.yml")
+        self.assertIn("inputs.dry_run != true", devdb["jobs"]["publish"]["if"])
+
     def test_ai_working_maintenance_write_permissions_are_job_scoped(self) -> None:
         workflow = load_workflow("maintenance-ai-working.yml")
 
@@ -403,6 +436,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         workflow = load_workflow("maintenance-developer-diaries.yml")
         triggers = workflow.get(True, workflow.get("on", {}))
         manual = triggers["workflow_dispatch"]["inputs"]
+        self.assertIs(manual["dry_run"]["default"], True)
         self.assertIs(manual["create_docs_pr"]["default"], False)
         self.assertIs(manual["sync_issues"]["default"], False)
         self.assertEqual(manual["max_new_issues"]["default"], "3")
@@ -1872,9 +1906,9 @@ async function exercise(operation, existing, allowMissing = false, existingState
             ["5 4 * * 2", "5 4 * * 4"],
         )
         jobs = workflow["jobs"]
-        self.assertIn("github.event.schedule == '0 4 * * 2'", jobs["gs3-gap-triage"]["if"])
-        self.assertIn("github.event.schedule == '0 4 * * 2'", jobs["doxygen-header-update"]["if"])
-        self.assertIn("github.event.schedule == '0 4 * * 4'", jobs["security-alert-triage"]["if"])
+        self.assertIn("github.event.schedule == '5 4 * * 2'", jobs["gs3-gap-triage"]["if"])
+        self.assertIn("github.event.schedule == '5 4 * * 2'", jobs["doxygen-header-update"]["if"])
+        self.assertIn("github.event.schedule == '5 4 * * 4'", jobs["security-alert-triage"]["if"])
         dry_run = triggers["workflow_dispatch"]["inputs"]["dry_run"]
         self.assertEqual(dry_run["type"], "boolean")
         self.assertIs(dry_run["default"], True)
@@ -2233,7 +2267,7 @@ async function exercise(operation, existing, allowMissing = false, existingState
 
         codeql = load_workflow("security-codeql.yml")
         self.assertIn("schedule", codeql.get(True, codeql.get("on")))
-        self.assertEqual(codeql["permissions"]["security-events"], "write")
+        self.assertEqual(codeql["permissions"], {"contents": "read", "actions": "read"})
         expected_upload = (
             "${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true "
             "&& 'never' || 'always' }}"
@@ -2246,6 +2280,10 @@ async function exercise(operation, existing, allowMissing = false, existingState
         )
         for job_name in ("analyze", "analyze-csharp", "analyze-rust"):
             with self.subTest(codeql_job=job_name):
+                self.assertEqual(
+                    codeql["jobs"][job_name]["permissions"]["security-events"],
+                    "write",
+                )
                 steps = codeql["jobs"][job_name]["steps"]
                 analyze = next(step for step in steps if "codeql-action/analyze@" in step.get("uses", ""))
                 self.assertEqual(analyze["with"]["upload"], expected_upload)
