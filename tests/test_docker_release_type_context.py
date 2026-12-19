@@ -218,6 +218,116 @@ class DockerReleaseTypeContextTests(unittest.TestCase):
                 self.assertEqual(context.returncode, 0, context.stderr)
                 self.assertEqual((root / "RELEASE_TYPE").read_text(), "nightly\n")
 
+    def run_version_step(self, root, *, tag_input="", push="true", event="workflow_dispatch"):
+        version_step = next(
+            step for step in self.release["jobs"]["prepare-release-context"]["steps"]
+            if step.get("id") == "version"
+        )
+        output = root / "output"
+        result = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", version_step["run"]],
+            cwd=root,
+            env={
+                **os.environ,
+                "BASH_ENV": str(root / "shell-functions"),
+                "GITHUB_OUTPUT": str(output),
+                "GITHUB_EVENT_PATH": "/dev/null",
+                "EVENT_NAME": event,
+                "GIT_REF": "refs/heads/develop",
+                "TAG_INPUT": tag_input,
+                "PUSH_INPUT": push,
+                "DRY_RUN": "false" if push == "true" else "true",
+                "BUILD_FROM_WORKFLOW_SOURCE": "false",
+                "OVERWRITE_DOCKERHUB_IMAGE": "false",
+                "REGISTRY": "both",
+                "OVERRIDE_SOURCE_PREFLIGHT": "false",
+            },
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        values = (
+            dict(line.split("=", 1) for line in output.read_text().splitlines())
+            if output.exists()
+            else {}
+        )
+        return result, values
+
+    def test_missing_dispatch_tag_uses_workflow_source_and_is_created_later(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            root = Path(temp)
+            (root / "shell-functions").write_text(
+                "git() {\n"
+                '  case "$1" in\n'
+                "    show-ref) return 1 ;;\n"
+                '    rev-parse) [[ "$3" == "HEAD" ]] && echo 0123456789abcdef0123456789abcdef01234567 ;;\n'
+                "    *) return 1 ;;\n"
+                "  esac\n"
+                "}\n"
+            )
+            result, values = self.run_version_step(
+                root, tag_input="v2.5.0-alpha.7"
+            )
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertEqual(
+                values["source_sha"], "0123456789abcdef0123456789abcdef01234567"
+            )
+            self.assertEqual(values["source_is_tag"], "false")
+            self.assertEqual(values["tag_exists"], "false")
+            self.assertEqual(values["tag_creation_needed"], "true")
+            self.assertEqual(values["requires_source_preflight"], "true")
+
+    def test_branch_dispatch_rebuilds_existing_version_from_selected_source(self):
+        with tempfile.TemporaryDirectory(dir=ROOT) as temp:
+            root = Path(temp)
+            (root / "VERSION").write_text("2.4.5\n")
+            (root / "RELEASE_TYPE").write_text("alpha\n")
+            manager_dir = root / ".github" / "scripts"
+            manager_dir.mkdir(parents=True)
+            shutil.copyfile(
+                ROOT / ".github/scripts/version-release-type-manager.sh",
+                manager_dir / "version-release-type-manager.sh",
+            )
+            (root / "shell-functions").write_text(
+                "git() {\n"
+                '  case "$1" in\n'
+                "    show-ref) return 0 ;;\n"
+                '    rev-parse) [[ "$3" == "HEAD" ]] && echo abcdef0123456789abcdef0123456789abcdef01 ;;\n'
+                "    checkout) return 2 ;;\n"
+                "    *) return 1 ;;\n"
+                "  esac\n"
+                "}\n"
+            )
+            result, values = self.run_version_step(root)
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            self.assertEqual(values["version"], "v2.4.5-alpha")
+            self.assertEqual(
+                values["source_sha"], "abcdef0123456789abcdef0123456789abcdef01"
+            )
+            self.assertEqual(values["source_is_tag"], "false")
+            self.assertEqual(values["tag_exists"], "true")
+            self.assertEqual(values["tag_creation_needed"], "false")
+            self.assertEqual(values["requires_source_preflight"], "true")
+            self.assertIn("rebuilding", result.stdout)
+
+    def test_missing_tags_are_created_after_platform_builds_and_before_publication(self):
+        create_job = self.release["jobs"]["create-release-tag"]
+        manifest = self.release["jobs"]["merge-image-manifest"]
+        self.assertEqual(create_job["permissions"], {"contents": "write"})
+        self.assertEqual(manifest["permissions"]["contents"], "read")
+        creation = next(
+            step for step in create_job["steps"]
+            if step.get("name") == "Create missing release tag"
+        )
+        self.assertEqual(
+            create_job["needs"],
+            ["prepare-release-context", "build-platforms"],
+        )
+        self.assertIn("create-release-tag", manifest["needs"])
+        self.assertIn("createRef", creation["with"]["script"])
+        self.assertIn("getRef", creation["with"]["script"])
+        self.assertNotIn("updateRef", creation["with"]["script"])
+
     def test_omitted_override_preserves_source_and_invalid_values_fail_closed(self):
         for channel, succeeds in (("", True), ("NIGHTLY", False), ("alpha\nnightly", False),
                                   ("nightly; echo unsafe", False), ("unknown", False)):
