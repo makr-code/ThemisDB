@@ -184,6 +184,11 @@ Each optimization change must prove:
 - All 104 workflows now have an explicit concurrency contract. The Mainline
   validation reusable uses ref-stable grouping with cancellation disabled to
   preserve running evidence.
+- All manually dispatchable workflows with repository/external side effects
+  now default to `dry_run: true`: governance, supply-chain, developer diary
+  publication, and DevDB Marketplace joins the existing side-effect entry
+  points. Manual validation-only workflows remain read-only and do not need a
+  redundant dry-run switch.
 - Housekeeping's three Monday schedules were collapsed into one run; one
   schedule now executes labels, milestones, and closure recommendations once
   instead of repeating all three jobs three times.
