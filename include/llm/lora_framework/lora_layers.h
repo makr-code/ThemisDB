@@ -55,7 +55,8 @@ public:
      * @param out_dim Output feature dimension; must be greater than zero.
      * @param rank Low-rank dimension; must be greater than zero.
      * @param scaling Multiplier applied to the low-rank projection.
-     * @note Gradient buffers are allocated on the first successful backward pass.
+     * @note Parameter storage is allocated on first use; gradient buffers are
+     *       allocated on the first successful backward pass.
      * @throws std::invalid_argument if any dimension is zero.
      */
     LoRALayer(size_t in_dim, size_t out_dim, size_t rank, float scaling = 1.0f);
@@ -100,6 +101,7 @@ private:
 
     Tensor forwardOwned(Tensor&& input);
     Tensor forwardImpl(const Tensor& input, Tensor* owned_input);
+    void ensureInitialized() const;
 
     std::string name_;
     size_t in_dim_ = 0;
@@ -108,13 +110,14 @@ private:
     float scaling_ = 1.0f;
     
     // Trainable parameters (B and A matrices)
-    std::unique_ptr<Tensor> B_;  // (in_dim, rank)
-    std::unique_ptr<Tensor> A_;  // (rank, out_dim)
+    mutable std::unique_ptr<Tensor> B_;  // (in_dim, rank)
+    mutable std::unique_ptr<Tensor> A_;  // (rank, out_dim)
     
     // Cached input for the backward pass
     std::unique_ptr<Tensor> cached_input_;
     // Stores input @ B; the field name is retained for binary layout compatibility.
     std::unique_ptr<Tensor> cached_BA_;
+    bool a_may_be_nonzero_ = false;
 };
 
 class AttentionLoRA : public ITrainableLayer {

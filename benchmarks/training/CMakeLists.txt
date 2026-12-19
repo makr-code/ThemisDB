@@ -7,10 +7,12 @@ endif()
 message(STATUS "Configuring benchmark module: training")
 
 # Keep the production-path LoRA data benchmark visible to the source audit.
-themis_add_standard_benchmark(
-    bench_lora_data_paths
-    bench_lora_data_paths.cpp
-)
+if(THEMIS_ENABLE_LLM)
+    themis_add_standard_benchmark(
+        bench_lora_data_paths
+        bench_lora_data_paths.cpp
+    )
+endif()
 
 file(GLOB TRAINING_BENCH_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/bench_*.cpp"
@@ -19,6 +21,9 @@ file(GLOB TRAINING_BENCH_SOURCES
 foreach(_src IN LISTS TRAINING_BENCH_SOURCES)
     get_filename_component(_stem "${_src}" NAME_WE)
 
+    if(_stem STREQUAL "bench_lora_data_paths" AND NOT THEMIS_ENABLE_LLM)
+        continue()
+    endif()
     if(TARGET ${_stem})
         continue()
     endif()

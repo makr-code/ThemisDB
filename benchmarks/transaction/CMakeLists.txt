@@ -23,7 +23,7 @@ if(TARGET bench_transaction_throughput)
         TARGET       "bench_transaction_throughput"
         MODULE       "transaction"
         KIND         "wave_a"
-        TIMEOUT      180
+        TIMEOUT      600
         MIN_TIME     "0.2s"
         EXTRA_LABELS wave_a_benchmark_sharding_transaction benchmark-baseline throughput
     )

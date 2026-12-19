@@ -67,7 +67,8 @@ static void BM_CachePut(benchmark::State& state) {
         cache.put(prompt, response);
     }
     
-    state.SetItemsProcessed(state.iterations());
+    state.counters["operations"] =
+        static_cast<double>(state.iterations());
 }
 BENCHMARK(BM_CachePut);
 

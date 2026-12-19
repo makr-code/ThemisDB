@@ -41,7 +41,6 @@ public:
             directory = std::make_unique<themis::bench::ScopedBenchmarkDirectory>(
                 fs::temp_directory_path(), "themis_module_bench");
             loader = std::make_unique<ModuleLoader>();
-            loader->setAllowUnsigned(true);
         } catch (const std::exception& e) {
             loader.reset();
             directory.reset();
@@ -141,7 +140,6 @@ static void BM_GetAllLoadedModules_Growth(benchmark::State& state) {
         return;
     }
     ModuleLoader loader;
-    loader.setAllowUnsigned(true);
     const auto prefix = (directory->path() / "bench_growth_").string();
 
     // Trigger load attempts (all fail fast — no real .so)
@@ -172,7 +170,6 @@ public:
             cfg.enableRollback  = false;
             mgr    = std::make_unique<HotReloadManager>(cfg);
             loader = std::make_unique<ModuleLoader>();
-            loader->setAllowUnsigned(true);
         } catch (const std::exception& e) {
             mgr.reset();
             loader.reset();

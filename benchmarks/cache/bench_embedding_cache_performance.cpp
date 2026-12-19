@@ -243,6 +243,7 @@ static void BM_EmbeddingCache_Query_WithIndex(benchmark::State& state) {
     state.SetLabel("query_with_index");
 }
 BENCHMARK(BM_EmbeddingCache_Query_WithIndex)
+    ->UseRealTime()
     ->Arg(1000)
     ->Arg(10000)
     ->Arg(50000)

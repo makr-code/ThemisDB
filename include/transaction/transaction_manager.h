@@ -29,6 +29,7 @@
 #include <utility>
 #include "storage/rocksdb_wrapper.h"
 #include "storage/history_manager.h"
+#include "cdc/outbox.h"
 #include "transaction/lock_manager.h"
 #include "transaction/isolation_level.h"
 #include "transaction/crash_recovery_manager.h"
@@ -77,7 +78,10 @@ private:
         void shutdown();
     };
 
+    struct OutboxSequenceAllocator;
+
     std::shared_ptr<OwnerLifetime> owner_lifetime_;
+    std::shared_ptr<OutboxSequenceAllocator> outbox_sequence_allocator_;
 
 public:
     using TransactionId = uint64_t;
@@ -194,7 +198,7 @@ public:
                     IsolationLevel isolation,
                     LockManager* lock_manager = nullptr,
                     std::string_view tenant_id = {});
-        ~Transaction() = default;
+        ~Transaction();
 
         // Keine Kopie, aber Move
         Transaction(const Transaction&) = delete;
@@ -372,7 +376,11 @@ public:
         // Abschluss
         /**
          * @brief Commit.
-         * @return Return value.
+         * @return The terminal result after validating staged writes. A
+         *         transaction with no staged writes commits logically and
+         *         releases its RocksDB snapshot without a WAL commit. A stale
+         *         or malformed DDL fence rolls back write transactions and is
+         *         reported as an error.
          */
         Status commit();
         /**
@@ -635,6 +643,7 @@ public:
         struct SavepointEntry {
             std::string name = {}; ///< Empty for an anonymous savepoint.
             size_t write_set_size{0};
+            size_t pending_outbox_size{0};
             std::unordered_map<std::string, SavepointEntityState> entity_values;
         };
 
@@ -646,7 +655,9 @@ public:
                     IsolationLevel isolation,
                     LockManager* lock_manager,
                     std::string_view tenant_id,
-                    std::shared_ptr<OwnerLifetime> owner_lifetime);
+                    std::shared_ptr<OwnerLifetime> owner_lifetime,
+                    std::shared_ptr<OutboxSequenceAllocator>
+                        outbox_sequence_allocator);
         /**
          * @brief Track Write.
          * @param[in] key Input parameter.
@@ -666,7 +677,9 @@ public:
          *         history, index, or CDC write failures.
          */
         Status stageEntityPut(std::string_view table, const BaseEntity& entity,
-                              uint64_t new_version);
+                              uint64_t new_version,
+                              const std::optional<std::vector<uint8_t>>*
+                                  preimage = nullptr);
         /**
          * @brief Stages an entity delete and preserves its version tombstone.
          * @param table Entity table/collection; must satisfy the entity key
@@ -767,12 +780,14 @@ public:
         std::vector<SavepointEntry> savepoints_; ///< named and anonymous savepoints in stack order
 
         std::vector<ExplainWriteEntry> write_set_; ///< write-set accumulated for explain()
+        std::vector<cdc::OutboxRecord> pending_outbox_records_;
+        std::shared_ptr<OutboxSequenceAllocator> outbox_sequence_allocator_;
 
         bool read_only_{false};
 
         std::string tenant_id_;
         uint64_t ddl_generation_snapshot_{0};
-
+        bool ddl_fence_checked_{false};
         std::string makeNamespacedTable(std::string_view table) const {
             if (tenant_id_.empty()) {
               return std::string(table);
@@ -813,9 +828,10 @@ public:
      */
     std::shared_ptr<Transaction> getTransaction(TransactionId id);
     /**
-     * @brief Commit Transaction.
-     * @param[in] id Input parameter.
-     * @return Return value.
+     * @brief Finalize a managed transaction.
+     * @param id Active transaction identifier.
+     * @return Terminal commit/rollback outcome. Empty-write transactions use
+     *         snapshot cleanup without writing to the WAL.
      */
     Status commitTransaction(TransactionId id);
     /**

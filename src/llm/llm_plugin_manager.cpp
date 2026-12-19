@@ -992,9 +992,41 @@ bool createLlamaWrapper(
         if (config.contains("enable_embeddings")) {
             plugin_config.enable_embeddings = config["enable_embeddings"].get<bool>();
         }
+        if (config.contains("use_flash_attn")) {
+            plugin_config.use_flash_attn = config["use_flash_attn"].get<bool>();
+        }
         if (config.contains("max_vram_mb")) {
             plugin_config.max_vram_mb = config["max_vram_mb"].get<size_t>();
         }
+        plugin_config.inference_vram_device_id =
+            config.value("inference_vram_device_id", std::string{});
+        const auto readVramMegabytes = [&config](const char* key) -> size_t {
+            if (!config.contains(key)) {
+                return 0;
+            }
+            const auto& value = config[key];
+            if (value.is_number_unsigned()) {
+                const auto amount = value.get<uint64_t>();
+                if (amount > std::numeric_limits<size_t>::max()) {
+                    throw std::invalid_argument(std::string(key) + " is too large");
+                }
+                return static_cast<size_t>(amount);
+            }
+            if (value.is_number_integer()) {
+                const auto amount = value.get<int64_t>();
+                if (amount < 0) {
+                    throw std::invalid_argument(
+                        std::string(key) + " cannot be negative");
+                }
+                return static_cast<size_t>(amount);
+            }
+            throw std::invalid_argument(
+                std::string(key) + " must be an integer");
+        };
+        plugin_config.inference_vram_budget_mb =
+            readVramMegabytes("inference_vram_budget_mb");
+        plugin_config.inference_vram_reservation_mb =
+            readVramMegabytes("inference_vram_reservation_mb");
         
         // Configure lazy model loader (Ollama-style)
         if (config.contains("lazy_loader")) {

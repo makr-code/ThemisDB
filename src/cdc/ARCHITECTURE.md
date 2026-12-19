@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-06"
+Last Updated: "2026-12-19"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -168,18 +168,23 @@ ownership, durable retry/checkpoint semantics, and duplicate handling before
 claiming end-to-end CDC delivery. The related transaction staging contract is
 tracked in the [transaction roadmap](../transaction/ROADMAP.md).
 
-The `TransactionWrapper` overload also locks the shared
-`cdc_outbox_sequence` key for each entity mutation. This is a source-derived
-write-contention and per-write overhead risk, not a measured performance
-regression; establish concurrency and latency evidence before treating the
-unconditional capture cost as release-ready. Both writer overloads reject
+`TransactionManager` now owns a per-manager sequence block and lazily reserves
+the next 1024-number range in a short, separate RocksDB transaction only when
+the current block is exhausted. Concurrent application transactions no longer
+retain the shared counter lock while staging different entity mutations, and
+normal commits consume the in-memory block without another RocksDB counter
+transaction. Each selected outbox record is still written in the application
+transaction and therefore remains atomic with its entity/index mutation. An
+application abort after selection can leave gaps; relay ordering and consumer
+logic must not assume contiguity.
+The direct `TransactionWrapper` overload retains its original in-transaction
+counter semantics for callers that explicitly require it. Both writer paths reject
 malformed or exhausted counters instead of resetting or wrapping them. The
 raw-transaction overload reserves with a separate RocksDB transaction and
 counter lock shared by raw writers using the same database and column family.
-The wrapper overload rejects a configured non-default column family.
-Its reservation can leave gaps, and its application transactions can commit
-out of reservation order. Column families have separate counters; mixing
-families, non-cooperating writers and relay identity remains unresolved.
+The wrapper overload rejects a configured non-default column family. Column
+families have separate counters; mixing families, non-cooperating writers and
+relay identity remains unresolved.
 The `OutboxWriter` object layout changed; dependent C++ binaries must rebuild.
 
 `recordEvent` assigns/persists a counter separately from the event write.

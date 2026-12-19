@@ -178,6 +178,8 @@ private:
 
     // Reused by computeConflictScore while mutex_ is held; oversized keys use a local buffer.
     mutable std::string conflict_key_scratch_;
+    mutable std::string prediction_key_scratch_;
+    mutable std::unordered_map<std::string, double> prediction_score_cache_;
 
     std::unordered_map<std::string, std::vector<std::chrono::microseconds>> hold_times_;
 

@@ -169,8 +169,11 @@ def normalize_job_config(raw: Dict[str, Any]) -> Dict[str, Any]:
     job.setdefault("max_grad_norm", 1.0)
     job.setdefault("gguf_outtype", "f16")
     job.setdefault("require_improvement", True)
+    job.setdefault("min_eval_loss_improvement", 0.0)
+    job.setdefault("max_slice_regression", 0.0)
     for key in ("adapter_id", "adapter_version", "dataset_id", "base_model_gguf",
-                "base_model_gguf_sha256", "convert_script"):
+                "base_model_gguf_sha256", "convert_script",
+                "evaluation_dataset_id", "evaluation_dataset_version"):
         job.setdefault(key, "")
     tm = job.get("target_modules") or list(DEFAULT_TARGET_MODULES)
     _require(isinstance(tm, list) and all(isinstance(t, str) and t for t in tm),
@@ -894,6 +897,25 @@ def _evaluate(model, examples, batch_size, pad_id, device) -> float:
         raise ConfigError("evaluation set has no answer tokens")
     return total / count
 
+def _evaluate_slices(model, samples, examples, pad_id, device) -> Dict[str, float]:
+    """Measure token-weighted CE for each domain slice without changing the model."""
+    import torch
+    totals: Dict[str, float] = {}
+    counts: Dict[str, int] = {}
+    with torch.no_grad():
+        for sample, example in zip(samples, examples):
+            metadata = sample.get("metadata") or {}
+            slice_name = str(metadata.get("slice") or
+                             metadata.get("domain") or "global")
+            batch = _to_device_batch(pad_batch([example], pad_id), device)
+            out = model(input_ids=batch["input_ids"],
+                        attention_mask=batch["attention_mask"])
+            loss, count = _token_ce_sum(out.logits, batch["labels"])
+            if count:
+                totals[slice_name] = totals.get(slice_name, 0.0) + float(loss.item())
+                counts[slice_name] = counts.get(slice_name, 0) + count
+    return {name: totals[name] / counts[name] for name in totals}
+
 
 def collect_lora_tensors(peft_model, method: str, target_alpha: float, adapter_name: str = "default"):
     """Materialise plain-LoRA tensors from the live PEFT model (see folding math above).
@@ -1072,22 +1094,62 @@ def run_training(job: Dict[str, Any]) -> Dict[str, Any]:
 
     emit_progress(0.9, step, total_steps, "evaluate", last_train_loss)
     eval_loss = _evaluate(model, eval_ex, bs, pad_id, device)
+    slice_eval = _evaluate_slices(model, eval_samples, eval_ex, pad_id, device)
     with model.disable_adapter():
         baseline = _evaluate(model, eval_ex, bs, pad_id, device)
+        slice_baseline = _evaluate_slices(
+            model, eval_samples, eval_ex, pad_id, device)
+    max_slice_regression = 0.0
+    slice_metrics = {}
+    for name, adapted in slice_eval.items():
+        original = slice_baseline.get(name)
+        if original is None:
+            continue
+        regression = max(0.0, adapted - original)
+        max_slice_regression = max(max_slice_regression, regression)
+        slice_metrics[name] = {
+            "eval_loss": adapted,
+            "baseline_eval_loss": original,
+            "regression": regression,
+        }
     emit_progress(0.93, step, total_steps, "evaluate", last_train_loss, eval_loss)
     metrics = {
         "train_loss": last_train_loss, "eval_loss": eval_loss,
         "eval_perplexity": math.exp(eval_loss) if eval_loss < 700 else float("inf"),
         "baseline_eval_loss": baseline,
+        "slice_metrics": slice_metrics,
+        "max_slice_regression": max_slice_regression,
         "train_samples": len(train_samples), "eval_samples": len(eval_samples),
     }
     result: Dict[str, Any] = dict(metrics)
     result.update({"total_steps": total_steps, "device": device.type,
+                   "evaluation_dataset_id": job["evaluation_dataset_id"],
+                   "evaluation_dataset_version": job["evaluation_dataset_version"],
                    "adalora_schedule": schedule, "adalora_schedule_adjusted": schedule_adjusted})
-    if job["require_improvement"] and not eval_loss < baseline:
+    required_improvement = float(job["min_eval_loss_improvement"])
+    if (not math.isfinite(required_improvement) or required_improvement < 0.0):
+        result["exit_code"] = EXIT_CONFIG
+        result["error"] = "min_eval_loss_improvement must be finite and non-negative"
+        return result
+    if job["require_improvement"] and not (
+            eval_loss < baseline - required_improvement):
         result["exit_code"] = EXIT_NO_IMPROVEMENT
         result["error"] = (f"adapter did not improve holdout loss: eval_loss={eval_loss:.6f} "
-                           f">= baseline_eval_loss={baseline:.6f}")
+                           f">= baseline_eval_loss={baseline:.6f} - "
+                           f"required_improvement={required_improvement:.6f}")
+        return result
+    allowed_slice_regression = float(job["max_slice_regression"])
+    if (not math.isfinite(allowed_slice_regression) or
+            allowed_slice_regression < 0.0):
+        result["exit_code"] = EXIT_CONFIG
+        result["error"] = "max_slice_regression must be finite and non-negative"
+        return result
+    if max_slice_regression > allowed_slice_regression:
+        result["exit_code"] = EXIT_NO_IMPROVEMENT
+        result["error"] = (
+            f"adapter regressed a golden slice: "
+            f"max_slice_regression={max_slice_regression:.6f} > "
+            f"max_allowed={allowed_slice_regression:.6f}")
         return result
 
     emit_progress(0.95, step, total_steps, "export", last_train_loss, eval_loss)

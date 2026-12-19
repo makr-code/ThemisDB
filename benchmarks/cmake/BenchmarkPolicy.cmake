@@ -164,6 +164,11 @@ function(themis_register_benchmark_ctest)
         TIMEOUT           "${_ctest_timeout}"
         FIXTURES_REQUIRED "themis_google_benchmark_run"
     )
+    if(WIN32)
+        set_tests_properties("${TRB_NAME}" PROPERTIES
+            ENVIRONMENT "TEMP=${CMAKE_BINARY_DIR}/themis_tmp;TMP=${CMAKE_BINARY_DIR}/themis_tmp"
+        )
+    endif()
 endfunction()
 
 # Add one benchmark-suite setup and one post-processing cleanup test. CTest

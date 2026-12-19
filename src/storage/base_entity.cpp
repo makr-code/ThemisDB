@@ -46,6 +46,116 @@ bool fitsFloat(double number) {
     constexpr double limit = std::numeric_limits<float>::max();
     return std::isfinite(number) && number >= -limit && number <= limit;
 }
+
+template <typename Consumer>
+void visitBinaryFields(
+    const BaseEntity::Blob& blob,
+    Consumer&& consume) {
+    try {
+        utils::Serialization::Decoder decoder(blob);
+        const size_t num_fields = decoder.beginObject();
+        if (num_fields > blob.size() / 2) {
+            throw std::runtime_error(
+                "Binary parse failed: invalid field count in serialized entity");
+        }
+
+        for (size_t i = 0; i < num_fields; ++i) {
+            if (!decoder.hasMore()) {
+                throw std::runtime_error(
+                    "Binary parse failed: truncated serialized entity");
+            }
+
+            std::string field_name = decoder.decodeString();
+            const auto type = decoder.peekType();
+            switch (type) {
+                case utils::Serialization::TypeTag::NULL_VALUE:
+                    decoder.readTag();
+                    consume(std::move(field_name), Value{std::monostate{}});
+                    break;
+                case utils::Serialization::TypeTag::BOOL_FALSE:
+                    [[fallthrough]];
+                case utils::Serialization::TypeTag::BOOL_TRUE:
+                    consume(std::move(field_name),
+                            Value{decoder.decodeBool()});
+                    break;
+                case utils::Serialization::TypeTag::INT32:
+                    [[fallthrough]];
+                case utils::Serialization::TypeTag::INT64:
+                    consume(std::move(field_name),
+                            Value{decoder.decodeInt64()});
+                    break;
+                case utils::Serialization::TypeTag::UINT32:
+                    consume(std::move(field_name),
+                            Value{static_cast<int64_t>(
+                                decoder.decodeUInt32())});
+                    break;
+                case utils::Serialization::TypeTag::UINT64: {
+                    const auto decoded = decoder.decodeUInt64();
+                    if (decoded > static_cast<uint64_t>(
+                            std::numeric_limits<int64_t>::max())) {
+                        THEMIS_ERROR(
+                            "UINT64 value {} exceeds INT64_MAX for field '{}'. "
+                            "Value will be clamped. Consider using binary blob "
+                            "for full uint64 range.",
+                            decoded, field_name);
+                        consume(std::move(field_name),
+                                Value{std::numeric_limits<int64_t>::max()});
+                    } else {
+                        consume(std::move(field_name),
+                                Value{static_cast<int64_t>(decoded)});
+                    }
+                    break;
+                }
+                case utils::Serialization::TypeTag::FLOAT:
+                    consume(std::move(field_name),
+                            Value{static_cast<double>(
+                                decoder.decodeFloat())});
+                    break;
+                case utils::Serialization::TypeTag::DOUBLE:
+                    consume(std::move(field_name),
+                            Value{decoder.decodeDouble()});
+                    break;
+                case utils::Serialization::TypeTag::STRING:
+                    consume(std::move(field_name),
+                            Value{decoder.decodeString()});
+                    break;
+                case utils::Serialization::TypeTag::VECTOR_FLOAT:
+                    consume(std::move(field_name),
+                            Value{decoder.decodeFloatVector()});
+                    break;
+                case utils::Serialization::TypeTag::BINARY:
+                    consume(std::move(field_name),
+                            Value{decoder.decodeBinary()});
+                    break;
+                default:
+                    THEMIS_ERROR(
+                        "Unknown or unsupported type tag {} for field '{}'. "
+                        "Cannot safely continue parsing.",
+                        static_cast<int>(type), field_name);
+                    throw std::runtime_error(
+                        "Unknown type tag encountered while parsing "
+                        "BaseEntity binary blob");
+            }
+        }
+
+        decoder.endObject();
+        if (decoder.hasError()) {
+            throw std::runtime_error(
+                "Binary parse failed: truncated or malformed serialized entity");
+        }
+        if (decoder.hasMore()) {
+            throw std::runtime_error(
+                "Binary parse failed: trailing bytes after serialized entity");
+        }
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (const std::invalid_argument&) {
+        throw;
+    } catch (const std::exception& e) {
+        THEMIS_ERROR("Binary parse error: {}", e.what());
+        throw std::runtime_error("Binary parse failed");
+    }
+}
 } // namespace
 
 // Global simdjson parser (thread-local for thread safety)
@@ -616,122 +726,9 @@ BaseEntity::FieldMap BaseEntity::parseJson() const {
 
 BaseEntity::FieldMap BaseEntity::parseBinary() const {
     FieldMap fields;
-    
-    try {
-        /**
-         * @brief Decoder.
-         * @param[in] blob_ Input parameter.
-         * @return Return value.
-         */
-        utils::Serialization::Decoder decoder(blob_);
-        
-        // Binary format: <num_fields> <field1> <field2> ...
-        // Each field: <name_len> <name> <type_tag> <value>
-        
-        size_t num_fields = decoder.beginObject();
-
-        // Corrupt/truncated blobs can decode to an impossible field count.
-        // Each field needs at least one name tag byte and one value tag byte,
-        // so counts larger than half the blob size are never valid.
-        if (num_fields > blob_.size() / 2) {
-            throw std::runtime_error("Binary parse failed: invalid field count in serialized entity");
-        }
-        
-        for (size_t i = 0; i < num_fields; ++i) {
-            if (!decoder.hasMore()) {
-                throw std::runtime_error("Binary parse failed: truncated serialized entity");
-            }
-
-            std::string field_name = decoder.decodeString();
-            auto type = decoder.peekType();
-            
-            switch (type) {
-                case utils::Serialization::TypeTag::NULL_VALUE:
-                    decoder.readTag();
-                    fields[field_name] = std::monostate{};
-                    break;
-                    
-                case utils::Serialization::TypeTag::BOOL_FALSE:
-                    [[fallthrough]];
-                    case utils::Serialization::TypeTag::BOOL_TRUE:
-                    fields[field_name] = decoder.decodeBool();
-                    break;
-                    
-                case utils::Serialization::TypeTag::INT32:
-                    [[fallthrough]];
-                    case utils::Serialization::TypeTag::INT64:
-                    fields[field_name] = decoder.decodeInt64();
-                    break;
-                    
-                case utils::Serialization::TypeTag::UINT32: {
-                    // UINT32 uses 4 bytes - must use decodeUInt32() not decodeUInt64()
-                    uint32_t uint_val = decoder.decodeUInt32();
-                    // Safe to convert UINT32 to INT64 - UINT32_MAX < INT64_MAX
-                    fields[field_name] = static_cast<int64_t>(uint_val);
-                    break;
-                }
-                    
-                case utils::Serialization::TypeTag::UINT64: {
-                    uint64_t uint_val = decoder.decodeUInt64();
-                    // DESIGN LIMITATION: BaseEntity::Value only supports int64_t, not uint64_t
-                    // This is a schema design constraint - if you need full uint64 range,
-                    // consider using binary blob or string representation
-                    if (uint_val > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
-                        THEMIS_ERROR("UINT64 value {} exceeds INT64_MAX for field '{}'. "
-                                    "Value will be clamped. Consider using binary blob for full uint64 range.",
-                                    uint_val, field_name);
-                        fields[field_name] = std::numeric_limits<int64_t>::max();
-                    } else {
-                        fields[field_name] = static_cast<int64_t>(uint_val);
-                    }
-                    break;
-                }
-                    
-                case utils::Serialization::TypeTag::FLOAT:
-                    // Note: Float to double conversion is safe (widening)
-                    fields[field_name] = static_cast<double>(decoder.decodeFloat());
-                    break;
-                    
-                case utils::Serialization::TypeTag::DOUBLE:
-                    fields[field_name] = decoder.decodeDouble();
-                    break;
-                    
-                case utils::Serialization::TypeTag::STRING:
-                    fields[field_name] = decoder.decodeString();
-                    break;
-                    
-                case utils::Serialization::TypeTag::VECTOR_FLOAT:
-                    fields[field_name] = decoder.decodeFloatVector();
-                    break;
-
-                case utils::Serialization::TypeTag::BINARY:
-                    fields[field_name] = decoder.decodeBinary();
-                    break;
-                    
-                default:
-                    // Fail fast on unknown or unsupported type tags to avoid decoder desynchronization
-                    // Continuing after unknown tag can cause subsequent reads to go out of bounds
-                    THEMIS_ERROR("Unknown or unsupported type tag {} for field '{}'. Cannot safely continue parsing.",
-                                static_cast<int>(type), field_name);
-                    throw std::runtime_error("Unknown type tag encountered while parsing BaseEntity binary blob");
-            }
-        }
-        
-        decoder.endObject();
-        if (decoder.hasError()) {
-            throw std::runtime_error("Binary parse failed: truncated or malformed serialized entity");
-        }
-        if (decoder.hasMore()) {
-            throw std::runtime_error("Binary parse failed: trailing bytes after serialized entity");
-        }
-        
-    } catch (const std::bad_alloc&) {
-        throw;
-    } catch (const std::exception& e) {
-        THEMIS_ERROR("Binary parse error: {}", e.what());
-        throw std::runtime_error("Binary parse failed");
-    }
-    
+    visitBinaryFields(blob_, [&fields](std::string name, Value value) {
+        fields.insert_or_assign(std::move(name), std::move(value));
+    });
     return fields;
 }
 
@@ -784,14 +781,19 @@ BaseEntity::Blob BaseEntity::serialize() const {
 }
 
 std::string BaseEntity::toJson() const {
-    ensureCache();
     if (format_ == Format::JSON) {
         return parseFullJsonObject(blob_).dump();
     }
 
+    if (blob_.empty()) {
+        return "{}";
+    }
+
     nlohmann::json document = nlohmann::json::object();
-    for (const auto& [name, value] : *field_cache_) {
-        auto& field = document[name];
+    visitBinaryFields(
+        blob_,
+        [&document](std::string name, Value value) {
+        auto& field = document[std::move(name)];
         std::visit([&field](auto&& arg) {
             using T = std::decay_t<decltype(arg)>;
             if constexpr (std::is_same_v<T, std::monostate>) {
@@ -822,7 +824,7 @@ std::string BaseEntity::toJson() const {
                 }
             }
         }, value);
-    }
+    });
 
     return document.dump();
 }
@@ -873,6 +875,17 @@ BaseEntity BaseEntity::deserialize(std::string_view pk, const Blob& blob) {
         fmt = Format::JSON;
     }
     return BaseEntity(pk, blob, fmt);
+}
+
+BaseEntity BaseEntity::deserialize(std::string_view pk, Blob&& blob) {
+    Format fmt = Format::BINARY;
+    const auto first = std::find_if_not(blob.begin(), blob.end(), [](uint8_t c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+    });
+    if (first != blob.end() && (*first == '{' || *first == '[')) {
+        fmt = Format::JSON;
+    }
+    return BaseEntity(pk, std::move(blob), fmt);
 }
 
 // ===== Index Support (Fast Extraction) =====

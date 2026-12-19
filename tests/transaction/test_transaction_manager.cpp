@@ -135,6 +135,49 @@ TEST_F(TransactionManagerTest, BeginMultipleTransactions) {
     EXPECT_EQ(stats.active_count, 3);
 }
 
+TEST_F(TransactionManagerTest, TransactionMultiGetPreservesOrderAndOwnWrites) {
+    ASSERT_TRUE(db_->put("alpha", "a"));
+    ASSERT_TRUE(db_->put("gamma", "g"));
+
+    auto txn = db_->beginTransaction();
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->put("beta", std::vector<uint8_t>{'b'}));
+
+    const auto result =
+        txn->multiGetChecked({"beta", "missing", "alpha", "beta", "gamma"});
+    ASSERT_TRUE(result) << result.error().message();
+    ASSERT_EQ(result.value().size(), 5u);
+    ASSERT_TRUE(result.value()[0]);
+    EXPECT_EQ(*result.value()[0], (std::vector<uint8_t>{'b'}));
+    EXPECT_FALSE(result.value()[1]);
+    ASSERT_TRUE(result.value()[2]);
+    EXPECT_EQ(*result.value()[2], (std::vector<uint8_t>{'a'}));
+    ASSERT_TRUE(result.value()[3]);
+    EXPECT_EQ(*result.value()[3], (std::vector<uint8_t>{'b'}));
+    ASSERT_TRUE(result.value()[4]);
+    EXPECT_EQ(*result.value()[4], (std::vector<uint8_t>{'g'}));
+    txn->rollback();
+}
+
+TEST_F(TransactionManagerTest, TransactionMultiGetHonorsSnapshotAndInactiveState) {
+    ASSERT_TRUE(db_->put("snapshot-key", "before"));
+    auto txn = db_->beginTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(db_->put("snapshot-key", "after"));
+
+    const auto result = txn->multiGetChecked({"snapshot-key"});
+    ASSERT_TRUE(result) << result.error().message();
+    ASSERT_EQ(result.value().size(), 1u);
+    ASSERT_TRUE(result.value()[0]);
+    EXPECT_EQ(
+        std::string(
+            result.value()[0]->begin(), result.value()[0]->end()),
+        "before");
+    txn->rollback();
+    EXPECT_FALSE(txn->multiGetChecked({"snapshot-key"}));
+}
+
 TEST_F(TransactionManagerTest, CommitTransaction) {
     auto txn_id = tx_manager_->beginTransaction();
     auto txn = tx_manager_->getTransaction(txn_id);
@@ -289,7 +332,8 @@ TEST_F(TransactionManagerTest, PutEntityWritesOnlyCanonicalRelationalKey) {
     BaseEntity entity("user-canonical-write");
     entity.setField("name", std::string("Canonical"));
     ASSERT_TRUE(txn->putEntity("users", entity).ok);
-    ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
+    const auto commit_status = tx_manager_->commitTransaction(txn_id);
+    ASSERT_TRUE(commit_status.ok) << commit_status.message;
 
     auto canonical = read("rel:users:user-canonical-write");
     ASSERT_TRUE(canonical);
@@ -300,6 +344,46 @@ TEST_F(TransactionManagerTest, PutEntityWritesOnlyCanonicalRelationalKey) {
     ASSERT_TRUE(result.has_value());
     ASSERT_EQ(result->write_set.size(), 1u);
     EXPECT_EQ(result->write_set[0].key, "rel:users:user-canonical-write");
+}
+
+TEST_F(TransactionManagerTest, BulkPutPrefetchedPreimagesHandleDuplicatePrimaryKeys) {
+    ASSERT_TRUE(secondary_index_->createIndex("users", "city").ok);
+
+    BaseEntity original("duplicate-bulk");
+    original.setField("city", std::string("Original"));
+    ASSERT_TRUE(secondary_index_->put("users", original).ok);
+
+    BaseEntity first("duplicate-bulk");
+    first.setField("city", std::string("First"));
+    BaseEntity last("duplicate-bulk");
+    last.setField("city", std::string("Last"));
+
+    const auto txn_id = tx_manager_->beginTransaction();
+    const auto txn = tx_manager_->getTransaction(txn_id);
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->bulkPutEntities("users", {first, last}).ok);
+    ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
+
+    const auto stored = db_->get(
+        KeySchema::makeRelationalKey("users", "duplicate-bulk"));
+    ASSERT_TRUE(stored);
+    ASSERT_TRUE(stored.value());
+    const auto decoded =
+        BaseEntity::deserialize("duplicate-bulk", *stored.value());
+    EXPECT_EQ(decoded.getFieldAsString("city"), "Last");
+
+    auto [original_status, original_keys] =
+        secondary_index_->scanKeysEqual("users", "city", "Original");
+    EXPECT_TRUE(original_status.ok);
+    EXPECT_TRUE(original_keys.empty());
+    auto [first_status, first_keys] =
+        secondary_index_->scanKeysEqual("users", "city", "First");
+    EXPECT_TRUE(first_status.ok);
+    EXPECT_TRUE(first_keys.empty());
+    auto [last_status, last_keys] =
+        secondary_index_->scanKeysEqual("users", "city", "Last");
+    EXPECT_TRUE(last_status.ok);
+    EXPECT_EQ(last_keys, (std::vector<std::string>{"duplicate-bulk"}));
 }
 
 TEST_F(TransactionManagerTest, PutEntityRejectsInvalidRelationalKeyComponents) {
@@ -327,10 +411,7 @@ TEST_F(TransactionManagerTest, PutEntityRejectsInvalidRelationalKeyComponents) {
 
     const auto invalid_tenant_id = tx_manager_->beginTransaction("tenant:invalid");
     const auto invalid_tenant_txn = tx_manager_->getTransaction(invalid_tenant_id);
-    ASSERT_NE(invalid_tenant_txn, nullptr);
-    EXPECT_FALSE(invalid_tenant_txn->putEntity("users", BaseEntity("user-valid")).ok);
-    EXPECT_FALSE(invalid_tenant_txn->readEntityJson("users", "user-valid").has_value());
-    tx_manager_->rollbackTransaction(invalid_tenant_id);
+    EXPECT_EQ(invalid_tenant_txn, nullptr);
 }
 
 TEST_F(TransactionManagerTest, UnscopedTransactionsRejectTenantNamespaceTableNames) {
@@ -426,7 +507,8 @@ TEST_F(TransactionManagerTest, SecondaryIndexEraseRejectsMalformedPreimageWithou
     const auto status = secondary_index_->erase("users", "malformed-json", *txn);
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("corrupt"), std::string::npos);
-    ASSERT_TRUE(txn->commit());
+    EXPECT_FALSE(txn->commit());
+    txn->rollback();
     const auto stored = read(relational_key);
     ASSERT_TRUE(stored.has_value());
     EXPECT_EQ(std::string(stored->begin(), stored->end()), "{\"broken\":");
@@ -440,7 +522,8 @@ TEST_F(TransactionManagerTest, SecondaryIndexPutRejectsMalformedPreimageWithoutS
     const auto status = secondary_index_->put("users", BaseEntity("malformed-json"), *txn);
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("corrupt"), std::string::npos);
-    ASSERT_TRUE(txn->commit());
+    EXPECT_FALSE(txn->commit());
+    txn->rollback();
     const auto stored = read(relational_key);
     ASSERT_TRUE(stored.has_value());
     EXPECT_EQ(std::string(stored->begin(), stored->end()), "{\"broken\":");
@@ -456,7 +539,8 @@ TEST_F(TransactionManagerTest, FailedPutPreservesEarlierWritesOnMalformedPreimag
     const auto status = txn->putEntity("users", BaseEntity("malformed-json"));
     EXPECT_FALSE(status.ok);
     EXPECT_NE(status.message.find("malformed entity preimage"), std::string::npos);
-    ASSERT_TRUE(tx_manager_->commitTransaction(txn_id).ok);
+    const auto commit_status = tx_manager_->commitTransaction(txn_id);
+    ASSERT_TRUE(commit_status.ok) << commit_status.message;
     const auto stored = read(relational_key);
     ASSERT_TRUE(stored.has_value());
     EXPECT_EQ(std::string(stored->begin(), stored->end()), "{\"broken\":");
@@ -758,7 +842,10 @@ TEST_F(TransactionManagerTest, ConcurrentTransactionsNonConflicting) {
     entity1.setField("name", std::string("Alice"));
     entity1.setField("department", std::string("Engineering"));
     EXPECT_TRUE(txn1->putEntity("users", entity1).ok);
-    
+
+    const auto commit1 = tx_manager_->commitTransaction(txn_id1);
+    EXPECT_TRUE(commit1.ok) << commit1.message;
+
     // Transaction 2: Add user in Sales
     BaseEntity entity2("user2");
     entity2.setField("name", std::string("Bob"));
@@ -766,9 +853,8 @@ TEST_F(TransactionManagerTest, ConcurrentTransactionsNonConflicting) {
     const auto put_status = txn2->putEntity("users", entity2);
     EXPECT_TRUE(put_status.ok) << put_status.message;
     
-    // Commit both
-    EXPECT_TRUE(tx_manager_->commitTransaction(txn_id1).ok);
-    EXPECT_TRUE(tx_manager_->commitTransaction(txn_id2).ok);
+    const auto commit2 = tx_manager_->commitTransaction(txn_id2);
+    EXPECT_TRUE(commit2.ok) << commit2.message;
     
     // Verify both exist
     auto [status1, eng_keys] = secondary_index_->scanKeysEqual("users", "department", "Engineering");

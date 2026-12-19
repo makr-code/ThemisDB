@@ -13,11 +13,27 @@ endif()
 message(STATUS "[benchmarks/security] Configuring security benchmark targets")
 
 file(GLOB SEC_BENCH_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/bench_*.cpp")
+set(_canonically_registered_security_benchmarks
+    bench_audit_export_gates
+    bench_encryption
+    bench_hsm_provider
+    bench_sbom_verification_gates
+    bench_security_phase2_crypto_gates
+    bench_security_phase3_policy_gates
+    bench_security_release_gates
+)
 
 foreach(_src IN LISTS SEC_BENCH_SOURCES)
     get_filename_component(_stem "${_src}" NAME_WE)
 
     if(_stem STREQUAL "bench_security" OR _stem STREQUAL "bench_compliance_security_governance")
+        continue()
+    endif()
+
+    # Canonical security benchmarks are already registered centrally in
+    # benchmarks/CMakeLists.txt. Do not execute the same source twice under a
+    # different target name; the duplicates add contention without coverage.
+    if(TARGET ${_stem} OR _stem IN_LIST _canonically_registered_security_benchmarks)
         continue()
     endif()
 

@@ -1375,7 +1375,7 @@ bool RocksDBWrapper::put(std::string_view key, const std::vector<uint8_t>& value
         themis::utils::Logger::error("RocksDBWrapper::put (transaction): commit failed");
         return false;
     }
-    
+
     return true;
 }
 
@@ -1416,7 +1416,7 @@ bool RocksDBWrapper::put(std::string_view key, std::string_view value) {
         themis::utils::Logger::error("RocksDBWrapper::put (string_view, transaction): commit failed");
         return false;
     }
-    
+
     return true;
 }
 
@@ -2903,6 +2903,57 @@ RocksDBWrapper::TransactionWrapper::getChecked(
     return Value{std::vector<uint8_t>(value.data(), value.data() + value.size())};
 }
 
+Result<std::vector<std::optional<std::vector<uint8_t>>>>
+RocksDBWrapper::TransactionWrapper::multiGetChecked(
+    const std::vector<std::string>& keys) {
+    using Values =
+        std::vector<std::optional<std::vector<uint8_t>>>;
+    if (!txn_ || state_ != State::Active) {
+        return Err<Values>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "TransactionWrapper::multiGetChecked: transaction not active");
+    }
+    if (keys.empty()) {
+        return Values{};
+    }
+
+    std::vector<rocksdb::Slice> slices;
+    slices.reserve(keys.size());
+    for (const auto& key : keys) {
+        slices.emplace_back(key);
+    }
+
+    rocksdb::ReadOptions read_options;
+    if (isolation_ == TransactionIsolationLevel::Snapshot) {
+        read_options.snapshot = txn_->GetSnapshot();
+    }
+    std::vector<std::string> raw_values;
+    const auto statuses = txn_->MultiGet(read_options, slices, &raw_values);
+    if (statuses.size() != keys.size() ||
+        raw_values.size() != keys.size()) {
+        return Err<Values>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "TransactionWrapper::multiGetChecked: RocksDB returned an incomplete result");
+    }
+
+    Values values;
+    values.reserve(keys.size());
+    for (size_t i = 0; i < keys.size(); ++i) {
+        if (statuses[i].IsNotFound()) {
+            values.emplace_back(std::nullopt);
+        } else if (!statuses[i].ok()) {
+            return Err<Values>(
+                errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                "TransactionWrapper::multiGetChecked failed for key '" +
+                    keys[i] + "': " + statuses[i].ToString());
+        } else {
+            values.emplace_back(std::vector<uint8_t>(
+                raw_values[i].begin(), raw_values[i].end()));
+        }
+    }
+    return values;
+}
+
 /**
  * @brief Get For Update.
  * @param[in] key Input parameter.
@@ -2938,6 +2989,34 @@ bool RocksDBWrapper::TransactionWrapper::getForUpdate(std::string_view key) {
     THEMIS_WARN("TransactionWrapper::getForUpdate: lock acquisition failed for key '{}': {}",
                 key, status.ToString());
     return false;
+}
+
+Result<std::optional<std::vector<uint8_t>>>
+RocksDBWrapper::TransactionWrapper::getForUpdateChecked(std::string_view key) {
+    using Value = std::optional<std::vector<uint8_t>>;
+    if (!txn_ || state_ != State::Active) {
+        return Err<Value>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "TransactionWrapper::getForUpdateChecked: transaction not active");
+    }
+
+    rocksdb::ReadOptions read_options;
+    if (isolation_ == TransactionIsolationLevel::Snapshot) {
+        read_options.snapshot = txn_->GetSnapshot();
+    }
+    std::string value;
+    const auto status = txn_->GetForUpdate(
+        read_options, rocksdb::Slice(key.data(), key.size()), &value,
+        /*exclusive=*/true);
+    if (status.IsNotFound()) {
+        return Value{};
+    }
+    if (!status.ok()) {
+        return Err<Value>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "TransactionWrapper::getForUpdateChecked: " + status.ToString());
+    }
+    return Value{std::vector<uint8_t>(value.begin(), value.end())};
 }
 
 /**

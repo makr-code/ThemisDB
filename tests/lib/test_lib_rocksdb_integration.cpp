@@ -34,6 +34,8 @@ protected:
     void SetUp() override {
         test_db_path_ = "./data/test_lib_rocksdb_" + 
                        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        std::error_code cleanup_error;
+        fs::remove_all(test_db_path_, cleanup_error);
         fs::create_directories(test_db_path_);
     }
 
@@ -131,6 +133,70 @@ TEST_F(RocksDBLibIntegrationTest, TransactionRollback) {
     std::string value = {};
     EXPECT_TRUE(checkedGet(wrapper, "rollback_key", value));
     EXPECT_EQ(value, "initial_value");
+}
+
+TEST_F(RocksDBLibIntegrationTest, TransactionMultiGetPreservesOrderAndOwnWrites) {
+    RocksDBWrapper::Config cfg;
+    cfg.db_path = test_db_path_;
+
+    RocksDBWrapper wrapper(cfg);
+    ASSERT_TRUE(wrapper.open());
+    ASSERT_TRUE(wrapper.put("alpha", "a"));
+    ASSERT_TRUE(wrapper.put("gamma", "g"));
+
+    auto txn = wrapper.beginTransaction();
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->put(
+        "beta", std::vector<uint8_t>{'b'}));
+
+    const auto result = txn->multiGetChecked(
+        {"beta", "missing", "alpha", "beta", "gamma"});
+    ASSERT_TRUE(result) << result.error().message();
+    ASSERT_EQ(result.value().size(), 5u);
+    ASSERT_TRUE(result.value()[0]);
+    EXPECT_EQ(*result.value()[0],
+              (std::vector<uint8_t>{'b'}));
+    EXPECT_FALSE(result.value()[1]);
+    ASSERT_TRUE(result.value()[2]);
+    EXPECT_EQ(*result.value()[2],
+              (std::vector<uint8_t>{'a'}));
+    ASSERT_TRUE(result.value()[3]);
+    EXPECT_EQ(*result.value()[3],
+              (std::vector<uint8_t>{'b'}));
+    ASSERT_TRUE(result.value()[4]);
+    EXPECT_EQ(*result.value()[4],
+              (std::vector<uint8_t>{'g'}));
+
+    txn->rollback();
+}
+
+TEST_F(RocksDBLibIntegrationTest, TransactionMultiGetHonorsSnapshotAndInactiveState) {
+    RocksDBWrapper::Config cfg;
+    cfg.db_path = test_db_path_;
+
+    RocksDBWrapper wrapper(cfg);
+    ASSERT_TRUE(wrapper.open());
+    ASSERT_TRUE(wrapper.put("snapshot-key", "before"));
+
+    auto snapshot_txn = wrapper.beginTransaction(
+        RocksDBWrapper::TransactionIsolationLevel::Snapshot);
+    ASSERT_NE(snapshot_txn, nullptr);
+    ASSERT_TRUE(wrapper.put("snapshot-key", "after"));
+
+    const auto snapshot_result =
+        snapshot_txn->multiGetChecked({"snapshot-key"});
+    ASSERT_TRUE(snapshot_result) << snapshot_result.error().message();
+    ASSERT_EQ(snapshot_result.value().size(), 1u);
+    ASSERT_TRUE(snapshot_result.value()[0]);
+    EXPECT_EQ(std::string(
+                  snapshot_result.value()[0]->begin(),
+                  snapshot_result.value()[0]->end()),
+              "before");
+    snapshot_txn->rollback();
+
+    const auto inactive_result =
+        snapshot_txn->multiGetChecked({"snapshot-key"});
+    EXPECT_FALSE(inactive_result);
 }
 
 // Test 5: Write batch operations
@@ -348,6 +414,9 @@ TEST_F(RocksDBLibIntegrationTest, TransactionCreationFailureCleanup) {
     auto txn = wrapper.beginTransaction();
     ASSERT_NE(txn, nullptr);
     EXPECT_TRUE(txn->isActive());
+
+    txn->rollback();
+    txn.reset();
     
     // Close the DB to simulate a scenario where subsequent transactions might fail
     EXPECT_TRUE(wrapper.close());
@@ -355,8 +424,7 @@ TEST_F(RocksDBLibIntegrationTest, TransactionCreationFailureCleanup) {
     // Try to create a new transaction on a closed DB
     // This should not crash or leak resources
     auto failed_txn = wrapper.beginTransaction();
-    ASSERT_NE(failed_txn, nullptr);  // Object is created
-    EXPECT_FALSE(failed_txn->isActive());  // But not active
+    EXPECT_EQ(failed_txn, nullptr);
     
     // Destructor should handle cleanup properly without crashing
 }

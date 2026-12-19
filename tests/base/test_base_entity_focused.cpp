@@ -206,6 +206,19 @@ TEST(BaseEntityDecodeTest, ValidEmptyBlobJsonAndBinaryRemainEmpty) {
     EXPECT_FALSE(empty_binary.hasField("missing"));
 }
 
+TEST(BaseEntityDecodeTest, DeserializeMovedBlobRetainsJsonAndBinaryFormats) {
+    BaseEntity::Blob json_blob = {'{', '"', 'n', '"', ':', '1', '}'};
+    auto json_entity = BaseEntity::deserialize("moved-json", std::move(json_blob));
+    EXPECT_EQ(nlohmann::json::parse(json_entity.toJson())["n"], 1);
+
+    BaseEntity binary_source("moved-binary");
+    binary_source.setField("name", std::string("ThemisDB"));
+    auto binary_blob = binary_source.serialize();
+    auto binary_entity =
+        BaseEntity::deserialize("moved-binary", std::move(binary_blob));
+    EXPECT_EQ(binary_entity.getFieldAsString("name"), "ThemisDB");
+}
+
 TEST(BaseEntityDecodeTest, JsonReadAndMutationPreserveStructuredFields) {
     const std::string input =
         " \n" R"({"id":"pump","location":{"type":"Point","coordinates":[10.001,50]},"_labels":["Pump","Critical"],"details":{"limits":[1,2]}})";

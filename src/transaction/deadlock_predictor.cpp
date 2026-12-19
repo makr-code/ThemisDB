@@ -30,6 +30,7 @@ DeadlockPredictor::DeadlockPredictor(Config config)
 void DeadlockPredictor::setConfig(Config config) {
     std::lock_guard<std::mutex> lk(mutex_);
     config_ = std::move(config);
+    prediction_score_cache_.clear();
 }
 
 DeadlockPredictor::Config DeadlockPredictor::getConfig() const {
@@ -65,6 +66,7 @@ void DeadlockPredictor::recordTransaction(
      */
     std::lock_guard<std::mutex> lk(mutex_);
 
+    prediction_score_cache_.clear();
     ++transaction_count_;
 
     // Record per-key hold times (evenly split across all locked keys).
@@ -143,6 +145,7 @@ void DeadlockPredictor::recordDeadlock(const std::vector<std::string>& keys) {
 
     std::lock_guard<std::mutex> lk(mutex_);
 
+    prediction_score_cache_.clear();
     ++deadlock_count_;
 
     // Apply a higher weight to pairs that participated in a real deadlock.
@@ -214,7 +217,25 @@ double DeadlockPredictor::predictDeadlockProbability(
         return 0.0;
     }
 
-    double score = computeConflictScore(proposed_locks);
+    prediction_key_scratch_.clear();
+    for (const auto& key : proposed_locks) {
+        const auto length = static_cast<uint32_t>(key.size());
+        prediction_key_scratch_.append(
+            reinterpret_cast<const char*>(&length), sizeof(length));
+        prediction_key_scratch_.append(key);
+    }
+
+    double score = 0.0;
+    const auto cached = prediction_score_cache_.find(prediction_key_scratch_);
+    if (cached != prediction_score_cache_.end()) {
+        score = cached->second;
+    } else {
+        score = computeConflictScore(proposed_locks);
+        constexpr size_t kMaxCachedPredictions = 4096;
+        if (prediction_score_cache_.size() < kMaxCachedPredictions) {
+            prediction_score_cache_.emplace(prediction_key_scratch_, score);
+        }
+    }
 
     if (max_conflict_score_ <= 0.0) {
         return 0.0;
@@ -373,6 +394,7 @@ void DeadlockPredictor::reset() {
     std::lock_guard<std::mutex> lk(mutex_);
     patterns_.clear();
     pair_conflicts_.clear();
+    prediction_score_cache_.clear();
     hold_times_.clear();
     deadlock_count_   = 0;
     transaction_count_ = 0;

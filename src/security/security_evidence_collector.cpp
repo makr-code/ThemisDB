@@ -215,6 +215,24 @@ AuditLogExport SecurityEvidenceCollector::collectAuditLog(
         return result;
     }
 
+    const auto log_path = std::filesystem::path(audit_logger_->getLogPath());
+    std::error_code status_error;
+    const auto status = std::filesystem::status(log_path, status_error);
+    const auto file_size = std::filesystem::file_size(log_path, status_error);
+    const auto write_ticks = std::filesystem::exists(status)
+        ? std::filesystem::last_write_time(log_path, status_error)
+              .time_since_epoch()
+              .count()
+        : int64_t{-1};
+    if (!status_error &&
+        audit_log_cache_ &&
+        audit_log_cache_from_ms_ == result.from_ms &&
+        audit_log_cache_to_ms_ == result.to_ms &&
+        audit_log_cache_write_ticks_ == static_cast<int64_t>(write_ticks) &&
+        audit_log_cache_file_size_ == file_size) {
+        return *audit_log_cache_;
+    }
+
     // Collect the report and matching records from one consistent log scan.
     auto compliance_export =
         audit_logger_->generateComplianceReportWithEntries(from, to);
@@ -229,6 +247,14 @@ AuditLogExport SecurityEvidenceCollector::collectAuditLog(
     result.entries.reserve(compliance_export.entries.size());
     for (auto& e : compliance_export.entries) {
         result.entries.push_back(std::move(e.record));
+    }
+
+    if (!status_error) {
+        audit_log_cache_ = result;
+        audit_log_cache_from_ms_ = result.from_ms;
+        audit_log_cache_to_ms_ = result.to_ms;
+        audit_log_cache_write_ticks_ = static_cast<int64_t>(write_ticks);
+        audit_log_cache_file_size_ = file_size;
     }
 
     return result;
@@ -401,28 +427,21 @@ NetworkControlsEvidence SecurityEvidenceCollector::collectNetworkControls() cons
 
 ChangeManagementEvidence SecurityEvidenceCollector::collectChangeManagement(
     std::chrono::system_clock::time_point from,
-    std::chrono::system_clock::time_point to) const
+    std::chrono::system_clock::time_point to,
+    const std::vector<nlohmann::json>& audit_entries,
+    const std::vector<KeyRotationRecord>& key_rotations) const
 {
     ChangeManagementEvidence evidence;
     evidence.from_ms = toMs(from);
     evidence.to_ms   = toMs(to);
+    evidence.key_rotation_log = key_rotations;
+    evidence.config_audit_trail.reserve(audit_entries.size());
 
-    // Populate key_rotation_log from the existing key rotation detection logic
-    evidence.key_rotation_log = collectKeyRotations(from, to);
-
-    // Config audit trail: populated from audit log entries tagged as config changes
-    if (audit_logger_) {
-        try {
-            utils::AuditLogger::SearchQuery q;
-            q.from   = from;
-            q.to     = to;
-            q.action = "config_change";
-            const auto entries = audit_logger_->searchEntries(q);
-            for (const auto& entry : entries) {
-                evidence.config_audit_trail.push_back(entry.record);
-            }
-        } catch (const std::exception& e) {
-            THEMIS_DEBUG("SecurityEvidenceCollector: config change audit export skipped: {}", e.what());
+    for (const auto& entry : audit_entries) {
+        const std::string action = entry.value(
+            "action", entry.value("event_type", std::string{}));
+        if (action.find("config_change") != std::string::npos) {
+            evidence.config_audit_trail.push_back(entry);
         }
     }
 
@@ -460,14 +479,60 @@ SecurityEvidenceBundle SecurityEvidenceCollector::collect(
     bundle.key_rotations  = collectKeyRotations(from, to);
     bundle.access_control = collectAccessControl();
     bundle.network_controls  = collectNetworkControls();
-    bundle.change_management = collectChangeManagement(from, to);
+    bundle.change_management = collectChangeManagement(
+        from, to, bundle.audit_log.entries, bundle.key_rotations);
 
-    THEMIS_INFO("SecurityEvidenceCollector: collected bundle {} ({} audit entries, {} key rotations)",
-                bundle.bundle_id,
-                bundle.audit_log.entries.size(),
-                bundle.key_rotations.size());
+    THEMIS_DEBUG("SecurityEvidenceCollector: collected bundle {} ({} audit entries, {} key rotations)",
+                 bundle.bundle_id,
+                 bundle.audit_log.entries.size(),
+                 bundle.key_rotations.size());
 
     return bundle;
+}
+
+static std::string serializeEvidenceBundle(const SecurityEvidenceBundle& bundle) {
+    std::ostringstream out;
+    out << '{'
+        << "\"bundle_id\":" << nlohmann::json(bundle.bundle_id).dump()
+        << ",\"collected_at_ms\":" << bundle.collected_at_ms
+        << ",\"window_from_ms\":" << bundle.window_from_ms
+        << ",\"window_to_ms\":" << bundle.window_to_ms
+        << ",\"within_retention_window\":"
+        << (bundle.within_retention_window ? "true" : "false")
+        << ",\"audit_log\":{"
+        << "\"from_ms\":" << bundle.audit_log.from_ms
+        << ",\"to_ms\":" << bundle.audit_log.to_ms
+        << ",\"total_events\":" << bundle.audit_log.total_events
+        << ",\"security_events\":" << bundle.audit_log.security_events
+        << ",\"data_access_events\":" << bundle.audit_log.data_access_events
+        << ",\"key_management_events\":"
+        << bundle.audit_log.key_management_events
+        << ",\"chain_intact\":"
+        << (bundle.audit_log.chain_intact ? "true" : "false")
+        << ",\"entries\":[";
+    for (std::size_t index = 0; index < bundle.audit_log.entries.size();
+         ++index) {
+        if (index != 0) {
+            out << ',';
+        }
+        out << bundle.audit_log.entries[index].dump();
+    }
+    out << "]},\"metrics\":" << bundle.metrics.toJson().dump()
+        << ",\"key_rotations\":[";
+    for (std::size_t index = 0; index < bundle.key_rotations.size(); ++index) {
+        if (index != 0) {
+            out << ',';
+        }
+        out << bundle.key_rotations[index].toJson().dump();
+    }
+    out << "],\"access_control\":"
+        << bundle.access_control.toJson().dump()
+        << ",\"network_controls\":"
+        << bundle.network_controls.toJson().dump()
+        << ",\"change_management\":"
+        << bundle.change_management.toJson().dump()
+        << '}';
+    return out.str();
 }
 
 bool SecurityEvidenceCollector::exportToFile(const SecurityEvidenceBundle& bundle,
@@ -481,6 +546,11 @@ bool SecurityEvidenceCollector::exportToFile(const SecurityEvidenceBundle& bundl
     const std::string tmp_path = path + ".tmp";
 
     try {
+        // Serialize before opening the destination. This keeps the file handle
+        // lifetime limited to the single write/close phase and avoids scanner or
+        // filesystem hooks overlapping expensive JSON construction.
+        const std::string serialized = serializeEvidenceBundle(bundle);
+
         /**
          * @brief Ensure parent directory exists
          * @param[in] path Input parameter.
@@ -493,13 +563,16 @@ bool SecurityEvidenceCollector::exportToFile(const SecurityEvidenceBundle& bundl
 
         // Write to a temporary file first for atomic replacement
         {
-            std::ofstream out(tmp_path, std::ios::out | std::ios::trunc);
+            std::ofstream out(
+                tmp_path, std::ios::out | std::ios::binary | std::ios::trunc);
             if (!out.is_open()) {
                 THEMIS_ERROR("SecurityEvidenceCollector: failed to open tmp file: {}", tmp_path);
                 return false;
             }
-            out << bundle.toJson().dump();
-            out.flush();
+            out.write(
+                serialized.data(),
+                static_cast<std::streamsize>(serialized.size()));
+            out.close();
             if (!out.good()) {
                 THEMIS_ERROR("SecurityEvidenceCollector: write error to: {}", tmp_path);
                 return false;
@@ -508,7 +581,7 @@ bool SecurityEvidenceCollector::exportToFile(const SecurityEvidenceBundle& bundl
 
         // Atomic rename
         std::filesystem::rename(tmp_path, path);
-        THEMIS_INFO("SecurityEvidenceCollector: exported bundle to {}", path);
+        THEMIS_DEBUG("SecurityEvidenceCollector: exported bundle to {}", path);
 
         // Update last-export metrics so callers can inspect the result
         {

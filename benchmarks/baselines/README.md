@@ -1,52 +1,122 @@
-> **Build:** `cmake --preset linux-ninja-release && cmake --build --preset linux-ninja-release`
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-19"
+Last Updated: "2026-12-19"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+Source level: "level1"
+SOT domain: "benchmark-baselines"
+---
 
-# Benchmark Baselines
+# Release Benchmark Baselines
 
-This directory stores baseline benchmark results for performance regression detection.
+Release baselines are generated from repeated Google Benchmark JSON. A baseline
+without a comparison manifest is diagnostic only and cannot be labeled `Ready`.
 
-## Structure
+## Comparison Contract
 
-```
-baselines/
-├── main/              # Baselines from main branch
-│   └── latest.json    # Latest baseline from main
-├── releases/          # Baselines from tagged releases
-│   ├── v1.4.0.json
-│   └── v1.4.1.json
-└── develop/           # Baselines from develop branch
-    └── latest.json
-```
+A production manifest must use `contract_version: 1` and provide four objects:
 
-## Baseline Format
+- `workload`: dataset identity/hash, operation mix, data scale and cache policy.
+- `hardware`: CPU/GPU/storage/RAM identities and driver/firmware versions.
+- `runtime`: database or model runtime, build flags, quantization and model
+  checksum where applicable.
+- `execution`: minimum repetitions, warmup, threads, batch and timeout policy.
 
-Baselines are stored as JSON files with the following structure:
+Example:
 
 ```json
 {
-  "version": "1.4.1",
-  "branch": "main",
-  "commit": "abc123def456",
-  "timestamp": "2024-12-30T10:00:00Z",
-  "benchmarks": {
-    "BenchmarkName": {
-      "real_time": 1000.0,
-      "cpu_time": 950.0,
-      "iterations": 10000,
-      "items_per_second": 50000.0,
-      "bytes_per_second": 100000.0
-    }
-  }
+  "contract_version": 1,
+  "profile": "windows-release-read-fastpath",
+  "workload": {
+    "name": "transaction-read-only",
+    "reads_per_transaction": 10,
+    "population": 1000,
+    "cache_policy": "warm"
+  },
+  "hardware": {
+    "cpu": "Intel Core i7-10700F",
+    "gpu": "NVIDIA RTX 3060",
+    "ram": "64 GiB",
+    "storage": "F: RAID"
+  },
+  "runtime": {
+    "build": "Release",
+    "database": "ThemisDB 2.4.0",
+    "model": null
+  },
+  "execution": {
+    "min_repetitions": 15,
+    "min_time_seconds": 1,
+    "threads": 4,
+    "warmup": "Google Benchmark default"
+  },
+  "included_benchmarks": [
+    "TransactionBenchmarkFixture/ReadOnlyTransaction/real_time/threads:1"
+  ],
+  "comparison_metrics": [
+    "real_time"
+  ]
 }
 ```
 
-## Usage
+## Generate a Baseline
 
-Baselines are automatically created and updated by the CI pipeline:
-- On main branch: Updates `main/latest.json`
-- On release tags: Creates `releases/vX.Y.Z.json`
-- On develop branch: Updates `develop/latest.json`
-
-For manual baseline management, use:
-```bash
-python benchmarks/baseline_manager.py --help
+```powershell
+python benchmarks/release_baseline_builder.py raw/*.json `
+  --manifest benchmarks/comparison_contract.json `
+  --output release_baselines/baseline.json `
+  --version 2.4.0 `
+  --profile windows-release-read-fastpath
 ```
+
+The generator records source SHA-256 hashes, verifies that all raw-result
+Google Benchmark contexts agree, and derives the timestamp from the newest
+input context unless `--generated-at` or `SOURCE_DATE_EPOCH` is supplied.
+
+`Ready` requires:
+
+1. A comparison manifest.
+2. At least `execution.min_repetitions` samples per metric.
+3. No `watch`, `unstable`, `insufficient_samples`, or `not_measurable` case.
+4. Matching raw-result hardware/build contexts.
+5. Every metric named in `comparison_metrics` is stable.
+
+## Compare Systems
+
+Only baselines with the same `comparison_contract_sha256` are comparable:
+
+```powershell
+python benchmarks/release_baseline_compare.py reference.json candidate.json `
+  --output comparison.json
+```
+
+The comparator exits with code 2 unless at least one stable common benchmark
+exists and no common benchmark is skipped. Workload, hardware, runtime and model
+settings are never inferred from benchmark names; they must be expressed in the
+manifest.
+
+## Interpretation
+
+- `stable`: eligible for same-contract comparison.
+- `watch`: diagnostic only; not comparison-eligible.
+- `unstable`: blocker for release and comparison.
+- `not_measurable`: explicit blocker when included in the production profile.
+- `insufficient_samples`: rerun with the manifest's minimum repetitions.
+
+## WordPress Publication
+
+The machine-readable upload contract and implementation assignment for a
+WordPress consumer plugin are documented in
+[`WORDPRESS_BENCHMARK_PLUGIN_BRIEF.md`](WORDPRESS_BENCHMARK_PLUGIN_BRIEF.md).
+The package schema is
+[`wordpress-package.schema.json`](wordpress-package.schema.json); an illustrative
+manifest is provided as
+[`wordpress-package.example.json`](wordpress-package.example.json).
+
+Exact model backend not verifiable from final document text alone.

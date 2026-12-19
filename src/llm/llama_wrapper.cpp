@@ -1661,6 +1661,20 @@ std::vector<std::vector<float>> LlamaWrapper::computeTargetLogitsForTokens(
     auto prompt_tokens = tokenizeInternal(model_handle, request.prompt, true);
     validatePromptTokenCount(prompt_tokens, context_handle);
 
+    ScopedRequestLoRA request_lora;
+    if (request.lora_adapter_id && !request.lora_adapter_id->empty()) {
+        std::string lora_error;
+        if (!request_lora.bind(
+                lora_manager_.get(), *request.lora_adapter_id,
+                model_handle, context_handle,
+                makeBaseModelIdentity(current_model_path_,
+                                      config_.expected_model_sha256,
+                                      cached->loaded_at),
+                lora_error)) {
+            throw std::runtime_error(lora_error);
+        }
+    }
+
     auto mem = llama_get_memory(context_handle);
     if (mem) {
         llama_memory_seq_rm(mem, 0, -1, -1);
@@ -1938,7 +1952,6 @@ IdentifiedEmbedding LlamaWrapper::embedIdentified(const std::string& text) {
 }
 
 std::vector<float> LlamaWrapper::embedLocked(const std::string& text, std::string* model_id) {
-    
     if (current_model_id_.empty()) {
         throw std::runtime_error("No model loaded");
     }
@@ -1999,8 +2012,11 @@ std::vector<float> LlamaWrapper::embedLocked(const std::string& text, std::strin
         if (!memory) {
             throw std::runtime_error("llama.cpp context has no memory for embeddings");
         }
-        llama_memory_clear(memory, true);
-        llama_set_embeddings(lctx, true);
+        // The context is created in embedding mode when requested.
+        if (!config_.enable_embeddings) {
+            llama_memory_clear(memory, true);
+            llama_set_embeddings(lctx, true);
+        }
 
         // 1. Tokenize input text
         std::vector<llama_token> tokens = tokenizeInternal(lmodel, text, true);
@@ -2564,6 +2580,23 @@ llama_token LlamaWrapper::sampleTokenInternal(
     if (n_vocab <= 0) {
         throw std::runtime_error("Invalid n_vocab for sampling");
     }
+
+    // The grammar-free production path currently performs greedy sampling: all
+    // tokens are scored, optionally sorted for top-p accounting, then the first
+    // token is selected. Temperature and top-p truncation preserve ordering and
+    // therefore do not change that greedy result. Scan directly to avoid
+    // allocating and sorting the full vocabulary for every generated token.
+    if (grammar == nullptr) {
+        llama_token best_token = 0;
+        float best_logit = logits[0];
+        for (llama_token token_id = 1; token_id < n_vocab; ++token_id) {
+            if (logits[token_id] > best_logit) {
+                best_logit = logits[token_id];
+                best_token = token_id;
+            }
+        }
+        return best_token;
+    }
     
     // Build candidates array from logits
     std::vector<llama_token_data> candidates;
@@ -2946,6 +2979,22 @@ float LlamaWrapper::getProbability(float* logits, llama_token token, int32_t n_v
     // Calculate probability for target token
     float token_prob = std::exp(logits[token] - max_logit) / sum_exp;
     return token_prob;
+}
+
+float LlamaWrapper::getGreedyProbability(
+    float* logits, llama_token token, int32_t n_vocab) {
+    if (!logits || n_vocab <= 0 || token < 0 || token >= n_vocab) {
+        return 0.0f;
+    }
+    const float max_logit = logits[token];
+    float sum_exp = 0.0f;
+    for (int32_t i = 0; i < n_vocab; ++i) {
+        sum_exp += std::exp(logits[i] - max_logit);
+    }
+    if (!std::isfinite(sum_exp) || sum_exp <= 0.0f) {
+        return 0.0f;
+    }
+    return 1.0f / sum_exp;
 }
 
 /**
@@ -3373,10 +3422,14 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
         }
 
         llama_batch batch = llama_batch_get_one(prompt_tokens.data(), static_cast<int32_t>(prompt_tokens.size()));
+        const auto prefill_started = std::chrono::steady_clock::now();
         
         if (llama_decode(lctx, batch) != 0) {
             throw std::runtime_error("Failed to evaluate prompt");
         }
+        response.metadata["prefill_ms"] =
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - prefill_started).count();
         if (const auto interrupted = interrupted_response(); interrupted) {
             return *interrupted;
         }
@@ -3405,6 +3458,7 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
         std::vector<float> token_probabilities;
         token_probabilities.reserve(static_cast<size_t>(std::max(0, max_tokens)));
         
+        const auto decode_started = std::chrono::steady_clock::now();
         for (int i = 0; i < max_tokens; ++i) {
             if (const auto interrupted = interrupted_response(); interrupted) {
                 return *interrupted;
@@ -3423,7 +3477,8 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
             }
             
             // Phase 2: Calculate and store token probability for knowledge gap detection
-            float token_prob = getProbability(logits, next_token, n_vocab);
+            float token_prob =
+                getGreedyProbability(logits, next_token, n_vocab);
             token_probabilities.push_back(token_prob);
             
             generated_tokens.push_back(next_token);
@@ -3446,6 +3501,9 @@ InferenceResponse LlamaWrapper::generateRegular(const InferenceRequest& request)
         
         response.text = detokenizeInternal(lctx, generated_tokens);
         response.tokens_generated = generated_tokens.size();
+        response.metadata["decode_ms"] =
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - decode_started).count();
         
         // Phase 2: Store token probabilities in response for knowledge gap detection
         response.logprobs = token_probabilities;

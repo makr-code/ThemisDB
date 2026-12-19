@@ -49,6 +49,7 @@ struct VulkanState {
 static VulkanState g_vulkan_state;
 constexpr auto kVulkanStateLockTimeout = std::chrono::seconds(30);
 constexpr uint64_t kVulkanKernelWaitTimeoutNs = 30000000000;
+static void clear_fused_buffer_caches();
 
 /**
  * @brief Lock vulkan state or throw.
@@ -316,6 +317,14 @@ struct FusedBackwardBufferCache {
     }
 };
 
+static std::unique_ptr<FusedForwardBufferCache> g_fused_forward_buffer_cache;
+static std::unique_ptr<FusedBackwardBufferCache> g_fused_backward_buffer_cache;
+
+static void clear_fused_buffer_caches() {
+    g_fused_backward_buffer_cache.reset();
+    g_fused_forward_buffer_cache.reset();
+}
+
 struct MatmulPushConstants {
     uint32_t M = 0;
     uint32_t N;
@@ -474,6 +483,8 @@ void cleanup_vulkan_lora() {
         return;
     }
     
+    clear_fused_buffer_caches();
+
     // Clear pipelines
     g_vulkan_state.pipelines.clear();
     
@@ -1232,7 +1243,11 @@ void launch_fused_lora_forward(
 
     VulkanComputePipeline* pipeline = get_pipeline("matmul", sizeof(MatmulPushConstants));
 
-    FusedForwardBufferCache cache;
+    if (!g_fused_forward_buffer_cache) {
+        g_fused_forward_buffer_cache =
+            std::make_unique<FusedForwardBufferCache>();
+    }
+    auto& cache = *g_fused_forward_buffer_cache;
     cache.ensure(
         &context,
         size_input,
@@ -1324,7 +1339,11 @@ void launch_fused_lora_backward(
     VulkanComputePipeline* matmul_pipeline = get_pipeline("matmul", sizeof(MatmulPushConstants));
     VulkanComputePipeline* elementwise_pipeline = get_pipeline("elementwise", sizeof(ElementwisePushConstants));
 
-    FusedBackwardBufferCache cache;
+    if (!g_fused_backward_buffer_cache) {
+        g_fused_backward_buffer_cache =
+            std::make_unique<FusedBackwardBufferCache>();
+    }
+    auto& cache = *g_fused_backward_buffer_cache;
     cache.ensure(
         &context,
         size_input,

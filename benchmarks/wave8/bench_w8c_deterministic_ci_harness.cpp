@@ -174,7 +174,7 @@ protected:
  * and emits a `seed_match` counter (1.0 = identical sequences).
  * A value < 1.0 indicates a non-determinism bug in the PRNG layer.
  */
-BENCHMARK_F(CIHarnessFixture, DCH01_SeedReproducibility)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(CIHarnessFixture, DCH01_SeedReproducibility)(benchmark::State& state) {
     constexpr int kSeqLen = 1'000;
 
     for (auto _ : state) {
@@ -225,7 +225,7 @@ BENCHMARK_REGISTER_F(CIHarnessFixture, DCH01_SeedReproducibility)
  * reservation are included in the measurement.
  * Emits `path_collision_count`; must be 0 for the gate to pass.
  */
-BENCHMARK_F(CIHarnessFixture, DCH02_TempDirIsolation)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(CIHarnessFixture, DCH02_TempDirIsolation)(benchmark::State& state) {
     constexpr int kIsolationRuns = 10;
 
     for (auto _ : state) {
@@ -309,7 +309,7 @@ BENCHMARK_REGISTER_F(CIHarnessFixture, DCH02_TempDirIsolation)
  * that the benchmark has significant setup overhead not accounted for by
  * the iteration scaling.
  */
-BENCHMARK_F(CIHarnessFixture, DCH03_IterationCountStability)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(CIHarnessFixture, DCH03_IterationCountStability)(benchmark::State& state) {
     constexpr int kShortRun  = 100;
     constexpr int kLongRun   = 500;
     constexpr double kIterStabilityTolerancePct = 25.0;
@@ -402,7 +402,7 @@ protected:
     std::unique_ptr<RocksDBWrapper> db_;
 };
 
-BENCHMARK_F(WarmupEffectFixture, DCH04_WarmupEfficacy)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(WarmupEffectFixture, DCH04_WarmupEfficacy)(benchmark::State& state) {
     constexpr int kSampleOps = 200;
 
     KeyGenerator cold_kg(kW8CanonicalSeed + 44);
@@ -566,7 +566,7 @@ protected:
  * key space.  The benchmark verifies that its own keys are readable without
  * collisions from other (hypothetical) parallel instances.
  */
-BENCHMARK_F(ParallelIsolationFixture, DCH06_ParallelIsolation)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(ParallelIsolationFixture, DCH06_ParallelIsolation)(benchmark::State& state) {
     KeyGenerator kg(kW8CanonicalSeed + static_cast<uint64_t>(instance_id_) * 1000);
     int reads = 0, misses = 0;
     for (auto _ : state) {
@@ -637,7 +637,7 @@ protected:
  * A failure here means benchmark runs are accumulating disk artefacts
  * that can cause later runs to start in unexpected state.
  */
-BENCHMARK_F(TeardownVerifyFixture, DCH07_TeardownCompleteness)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(TeardownVerifyFixture, DCH07_TeardownCompleteness)(benchmark::State& state) {
     KeyGenerator kg(kW8CanonicalSeed + 77);
     for (auto _ : state) {
         const std::string key = kg.NextKey(500);
@@ -670,7 +670,7 @@ BENCHMARK_REGISTER_F(TeardownVerifyFixture, DCH07_TeardownCompleteness)
  * iteration-level real_time values, excluding aggregate rows, and applies the
  * 3% soft gate across repetitions.
  */
-BENCHMARK_F(CIHarnessFixture, DCH08_FlakeDetection)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(CIHarnessFixture, DCH08_FlakeDetection)(benchmark::State& state) {
     constexpr int kTotalReads = 50'000;
     std::vector<std::string> keys;
     std::string value;

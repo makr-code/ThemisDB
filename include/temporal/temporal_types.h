@@ -40,8 +40,9 @@ static constexpr Timestamp kMaxTimestamp = std::numeric_limits<int64_t>::max();
 /// Defined as -max() to avoid sign-overflow in arithmetic operations.
 static constexpr Timestamp kMinTimestamp = -std::numeric_limits<int64_t>::max();
 
-/// Maximum wall-clock skew tolerated between revisions. Same-millisecond
-/// transitions wait for the next tick; larger regressions fail closed.
+/// Legacy skew reference used by migration validation and tests. Runtime
+/// versioned tables use a monotonically advancing logical timestamp when the
+/// millisecond wall clock cannot advance quickly enough.
 static constexpr Timestamp kMaxLogicalClockSkewMs = 1;
 
 /// Return the current wall-clock time in milliseconds since epoch

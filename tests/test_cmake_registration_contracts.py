@@ -12,6 +12,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+def temporary_directory(prefix: str):
+    root = os.environ.get("THEMIS_TEST_TMP")
+    if root:
+        temporary_root = Path(root)
+    elif os.name == "nt" and Path("F:/").exists():
+        temporary_root = Path(
+            "F:/CopilotSessionBuilds/benchmark-ctest-registration-tests"
+        )
+    else:
+        return tempfile.TemporaryDirectory(prefix=prefix)
+    temporary_root.mkdir(parents=True, exist_ok=True)
+    return tempfile.TemporaryDirectory(prefix=prefix, dir=temporary_root)
+
 
 @unittest.skipUnless(
     all(shutil.which(tool) for tool in ("cmake", "ctest", "ninja")),
@@ -77,6 +90,33 @@ class CMakeRegistrationContracts(unittest.TestCase):
         )
         self.assertIn("../src/llm/embedded_llm_stub.cpp", modular)
 
+    def test_windows_autofocused_tests_keep_gtest_main_in_executable(self):
+        module_files = (
+            ROOT / "tests" / "lib" / "CMakeLists.txt",
+            ROOT / "tests" / "transaction" / "CMakeLists.txt",
+        )
+
+        for cmake_file in module_files:
+            with self.subTest(module=cmake_file.parent.name):
+                contents = cmake_file.read_text(encoding="utf-8")
+                self.assertIn("if(WIN32)", contents)
+                self.assertIn(
+                    'target_sources(${_target} PRIVATE',
+                    contents,
+                )
+                self.assertIn(
+                    '"${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp"',
+                    contents,
+                )
+                self.assertIn(
+                    "list(REMOVE_ITEM",
+                    contents,
+                )
+                self.assertIn(
+                    "GTest::gtest_main",
+                    contents,
+                )
+
     def test_query_lora_provider_uses_lightweight_factory_boundary(self):
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(encoding="utf-8")
         query_source = (
@@ -102,7 +142,7 @@ class CMakeRegistrationContracts(unittest.TestCase):
         )
         self.assertIn("return themis::llm::createLoRAOrchestrator();", query_source)
         self.assertNotIn("std::make_shared<themis::llm::lora::LoRAOrchestrator", query_source)
-        with tempfile.TemporaryDirectory(prefix="themis-lora-link-") as directory:
+        with temporary_directory("themis-lora-link-") as directory:
             source = Path(directory)
             (source / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.20)\n"
@@ -177,6 +217,119 @@ class CMakeRegistrationContracts(unittest.TestCase):
         self.assertIn("find_package(hnswlib QUIET CONFIG)", dependencies)
         self.assertNotIn("find_package(hnswlib CONFIG)", cmake_lists)
 
+    def test_llm_raid_ctest_requires_llm_and_explicit_model_configuration(self):
+        benchmark_cmake = (ROOT / "benchmarks" / "CMakeLists.txt").read_text(
+            encoding="utf-8"
+        )
+        raid_source = (
+            ROOT / "benchmarks" / "llm" / "bench_llm_raid_pipeline.cpp"
+        ).read_text(encoding="utf-8")
+        raid_start = benchmark_cmake.index("# LLM+RAID Pipeline Benchmarks")
+        target_block = benchmark_cmake[
+            raid_start:benchmark_cmake.index("if(TARGET bench_llm_raid_pipeline)")
+        ]
+        ctest_start = benchmark_cmake.index(
+            "if(TARGET bench_llm_raid_pipeline)", raid_start
+        )
+        ctest_block = benchmark_cmake[
+            ctest_start:benchmark_cmake.index(
+                "if(TARGET bench_llm_response_cache)", ctest_start
+            )
+        ]
+
+        self.assertIn("if(THEMIS_ENABLE_LLM AND", target_block)
+        self.assertNotIn(
+            "EXTRA_ARGS",
+            ctest_block,
+        )
+        self.assertIn("EXTRA_LABELS release_critical", ctest_block)
+        self.assertIn("std::getenv(\"THEMIS_LLM_MODEL_PATH\")", raid_source)
+        self.assertIn("std::getenv(\"THEMIS_MODEL_DIR\")", raid_source)
+        self.assertIn("if (model_configured_)", raid_source)
+
+    def test_benchmark_targets_respect_modular_http_feature_boundaries(self):
+        benchmark_cmake = (ROOT / "benchmarks" / "CMakeLists.txt").read_text(
+            encoding="utf-8"
+        )
+        server_cmake = (ROOT / "benchmarks" / "server" / "CMakeLists.txt").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn(
+            "if(THEMIS_ENABLE_HTTP_SERVER AND\n"
+            '   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_api_endpoints.cpp")',
+            server_cmake,
+        )
+        self.assertIn(
+            "target_link_libraries(bench_task_scheduler PRIVATE themis_network)",
+            benchmark_cmake,
+        )
+        self.assertIn(
+            "${CMAKE_SOURCE_DIR}/src/scheduler/task_scheduler.cpp",
+            benchmark_cmake,
+        )
+        self.assertIn(
+            "${CMAKE_SOURCE_DIR}/src/ai/ai_plugin_generator.cpp",
+            benchmark_cmake,
+        )
+        self.assertIn(
+            "if(_candidate MATCHES \"(^|/)llm/\")",
+            benchmark_cmake,
+        )
+        self.assertIn(
+            "if(THEMIS_ENABLE_LLM AND\n"
+            '   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llm/bench_lora_framework.cpp")',
+            benchmark_cmake,
+        )
+        self.assertIn(
+            "if(THEMIS_ENABLE_VOICE_ASSISTANT AND\n"
+            '   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_session_lifecycle.cpp")',
+            benchmark_cmake,
+        )
+        self.assertIn(
+            "if(THEMIS_ENABLE_LLM AND\n"
+            '   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rag/bench_rag_evaluation.cpp")',
+            benchmark_cmake,
+        )
+        training_cmake = (
+            ROOT / "benchmarks" / "training" / "CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            'if(_stem STREQUAL "bench_lora_data_paths" AND NOT THEMIS_ENABLE_LLM)',
+            training_cmake,
+        )
+
+    def test_benchmark_registration_avoids_duplicate_security_targets_and_uses_build_temp(self):
+        security_cmake = (
+            ROOT / "benchmarks" / "security" / "CMakeLists.txt"
+        ).read_text(encoding="utf-8")
+        policy = (
+            ROOT / "benchmarks" / "cmake" / "BenchmarkPolicy.cmake"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("if(TARGET ${_stem} OR _stem IN_LIST", security_cmake)
+        self.assertIn("bench_audit_export_gates", security_cmake)
+        self.assertIn("ENVIRONMENT", policy)
+        self.assertIn("TEMP=${CMAKE_BINARY_DIR}/themis_tmp", policy)
+        self.assertIn("TMP=${CMAKE_BINARY_DIR}/themis_tmp", policy)
+
+    def test_hardware_baseline_is_independent_and_vulkan_optional(self):
+        benchmark_cmake = (ROOT / "benchmarks" / "CMakeLists.txt").read_text(
+            encoding="utf-8"
+        )
+        hardware_source = (
+            ROOT / "benchmarks" / "hardware" / "bench_hardware_baseline.cpp"
+        ).read_text(encoding="utf-8")
+
+        self.assertIn("bench_hardware_baseline", benchmark_cmake)
+        self.assertIn("if(TARGET Vulkan::Vulkan)", benchmark_cmake)
+        self.assertIn("vulkan_context.cpp", benchmark_cmake)
+        self.assertIn("vulkan_buffer.cpp", benchmark_cmake)
+        self.assertIn("THEMIS_HW_NVME_PATH", hardware_source)
+        self.assertIn("THEMIS_HW_SATA_PATH", hardware_source)
+        self.assertIn("BM_VulkanDeviceMemoryBandwidth", hardware_source)
+        self.assertIn("BM_VulkanHostDeviceTransfer", hardware_source)
+
     def test_mainline_system_workflows_install_simdjson(self):
         workflows = [
             ROOT / ".github" / "workflows" / "reusable-mainline-validation-gates.yml",
@@ -207,7 +360,7 @@ class CMakeRegistrationContracts(unittest.TestCase):
             self.assertNotIn("find_package(CURL CONFIG)", source)
 
     def test_analytics_gap_closure_registers_expert_system_sources(self):
-        with tempfile.TemporaryDirectory(prefix="themis-analytics-registration-") as directory:
+        with temporary_directory("themis-analytics-registration-") as directory:
             source = Path(directory) / "src"
             analytics = source / "analytics"
             analytics.mkdir(parents=True)
@@ -347,7 +500,7 @@ endif()
         self.assertNotRegex(phase11, r"\bint\s+main\s*\(")
         self.assertIn("TEST(RAGPhase11LifecycleTest, CompleteLifecycle)", phase11)
 
-        with tempfile.TemporaryDirectory(prefix="themis-unified-rag-") as directory:
+        with temporary_directory("themis-unified-rag-") as directory:
             source = Path(directory) / "src"
             source.mkdir()
             cmake_source = selection + """
@@ -377,8 +530,10 @@ file(WRITE "${CMAKE_BINARY_DIR}/sources.txt" "${ALL_TEST_SOURCES};${reincluded}"
                     )
                     sources = (build / "sources.txt").read_text(encoding="utf-8").split(";")
                     for stem, expected in (("builder", 1), ("injection", int(enabled))):
-                        root_copy = str(ROOT / "tests" / f"test_rag_prompt_{stem}.cpp")
-                        module_copy = str(ROOT / "tests" / "rag" / f"test_rag_prompt_{stem}.cpp")
+                        root_copy = (ROOT / "tests" / f"test_rag_prompt_{stem}.cpp").as_posix()
+                        module_copy = (
+                            ROOT / "tests" / "rag" / f"test_rag_prompt_{stem}.cpp"
+                        ).as_posix()
                         self.assertNotIn(root_copy, sources)
                         self.assertEqual(sources.count(module_copy), expected)
 
@@ -473,7 +628,7 @@ endfunction()
             "ethics": ("test_ethics_ai_pipeline.cpp",),
             "scraper": ("test_scraper_plugin.cpp", "test_scraper_v12_features_focused.cpp"),
         }
-        with tempfile.TemporaryDirectory(prefix="themis-module-registration-") as directory:
+        with temporary_directory("themis-module-registration-") as directory:
             source = Path(directory) / "src"
             source.mkdir()
             for module, names in test_sources.items():
@@ -573,7 +728,7 @@ endif()
             for name in ("fk", "security_audit", "streaming")
         )
 
-        with tempfile.TemporaryDirectory(prefix="themis-registration-") as directory:
+        with temporary_directory("themis-registration-") as directory:
             source = Path(directory) / "src"
             (source / "auth").mkdir(parents=True)
             (source / "auth" / "test_auth_rate_limiter_distributed.cpp").touch()
@@ -645,7 +800,7 @@ endif()
             "test_llm_adalora_doku_training_LlmInferenceCITests",
         )
 
-        with tempfile.TemporaryDirectory(prefix="themis-model-path-") as directory:
+        with temporary_directory("themis-model-path-") as directory:
             root = Path(directory)
             source = root / "source"
             source.mkdir()

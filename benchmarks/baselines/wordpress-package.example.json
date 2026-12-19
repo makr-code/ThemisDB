@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "package_id": "themis-read-fastpath-2026-12-19",
+  "created_at": "2026-12-19T15:00:00+01:00",
+  "producer": {
+    "system": "ThemisDB",
+    "version": "2.4.0",
+    "branch": "benchmark-ctest",
+    "commit": "9dd6447270b24cfe7b60b90cf3779c158291a7cd"
+  },
+  "comparison_contract_sha256": "688849690ffc193abe17ab4b61eecfd5b76f9ab1dd8112d5cc9615a960f08c8c",
+  "human_reviewed": false,
+  "files": [
+    {
+      "path": "contracts/read-fastpath-v1.json",
+      "kind": "contract",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "size_bytes": 2048
+    },
+    {
+      "path": "baselines/themis-read-v1.json",
+      "kind": "baseline",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "size_bytes": 4096
+    },
+    {
+      "path": "baselines/candidate-read-v1.json",
+      "kind": "baseline",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "size_bytes": 4096
+    },
+    {
+      "path": "comparisons/read-v1-comparison.json",
+      "kind": "comparison",
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "size_bytes": 2048
+    },
+    {
+      "path": "reports/read-v1-comparison.md",
+      "kind": "report",
+      "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "size_bytes": 1024
+    }
+  ]
+}

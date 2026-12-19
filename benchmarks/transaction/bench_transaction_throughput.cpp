@@ -26,6 +26,7 @@
 #include <benchmark/benchmark.h>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <barrier>
 #include <cmath>
 #include <condition_variable>
@@ -89,7 +90,8 @@ public:
         suffix << "bench_transaction_tmp_t"
                << state.thread_index()
              << "_" << unique_id;
-        const auto db_dir = std::filesystem::absolute(std::filesystem::path("data") / suffix.str());
+        const auto db_dir =
+            std::filesystem::temp_directory_path() / suffix.str();
         test_db_path_ = db_dir.string();
         std::error_code cleanup_error;
         if (!themis::bench::removeBenchmarkDirectory(db_dir, cleanup_error)) {
@@ -118,7 +120,6 @@ public:
         tx_manager_ = std::make_unique<TransactionManager>(
             *db_, *secondary_index_, *graph_index_, *vector_index_);
         
-        // Pre-populate with some data for read tests
         populateTestData(1000);
     }
     
@@ -141,32 +142,20 @@ public:
         std::mt19937 rng(42);
         std::uniform_int_distribution<int> age_dist(18, 80);
         std::uniform_real_distribution<double> balance_dist(0.0, 100000.0);
-        
-        for (size_t i = 0; i < count; i++) {
-            auto txn_id = tx_manager_->beginTransaction();
-            auto txn = tx_manager_->getTransaction(txn_id);
-            if (!txn) {
-                throw std::runtime_error("Failed to start transaction while populating benchmark data");
-            }
-            
+        std::vector<BaseEntity> entities;
+        entities.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
             BaseEntity entity("user_" + std::to_string(i));
             entity.setField("name", std::string("User_") + std::to_string(i));
             entity.setField("age", static_cast<int64_t>(age_dist(rng)));
             entity.setField("balance", balance_dist(rng));
             entity.setField("active", true);
-            
-            const auto put_status = txn->putEntity("users", entity);
-            if (!put_status.ok) {
-                tx_manager_->rollbackTransaction(txn_id);
-                throw std::runtime_error("Failed to populate transaction benchmark data: " +
-                                         put_status.message);
-            }
-
-            const auto commit_status = tx_manager_->commitTransaction(txn_id);
-            if (!commit_status.ok) {
-                throw std::runtime_error("Failed to commit transaction benchmark setup data: " +
-                                         commit_status.message);
-            }
+            entities.push_back(std::move(entity));
+        }
+        const auto status = secondary_index_->putBatch("users", entities);
+        if (!status.ok) {
+            throw std::runtime_error(
+                "Failed to populate transaction benchmark data: " + status.message);
         }
     }
     
@@ -353,7 +342,7 @@ void runConcurrentCommitProfile(benchmark::State& state,
             : std::optional<uint64_t>{};
         const auto entity_json = txn->readEntityJson("txn_concurrency", key);
         if (!version_result || !version.has_value() || *version == 0 ||
-            !entity_json.has_value()) {
+            !entity_json || !entity_json.value()) {
             if (!tx_manager.rollbackTransaction(txn_id)) {
                 state.SkipWithError(
                     "Concurrent commit benchmark failed to roll back missing-entity transaction");
@@ -363,7 +352,7 @@ void runConcurrentCommitProfile(benchmark::State& state,
             return;
         }
 
-        auto entity = BaseEntity::fromJson(key, *entity_json);
+        auto entity = BaseEntity::fromJson(key, **entity_json);
         const auto current_counter = entity.getFieldAsInt("counter");
         if (!current_counter.has_value() ||
             *current_counter == std::numeric_limits<int64_t>::max()) {
@@ -382,9 +371,15 @@ void runConcurrentCommitProfile(benchmark::State& state,
         if (!put_status.ok) {
             const bool is_conflict =
                 put_status.message.find("OCC version conflict") != std::string::npos ||
-                put_status.message.find("MVCC conflict") != std::string::npos;
+                put_status.message.find("MVCC conflict") != std::string::npos ||
+                put_status.message.find("failed to reserve sequence") !=
+                    std::string::npos ||
+                put_status.message.find("failed to lock version marker") !=
+                    std::string::npos;
             if (!is_conflict) {
-                if (!tx_manager.rollbackTransaction(txn_id)) {
+                if (put_status.finalization_outcome !=
+                        TransactionManager::FinalizationOutcome::RolledBack &&
+                    !tx_manager.rollbackTransaction(txn_id)) {
                     state.SkipWithError(
                         "Concurrent commit benchmark failed to roll back failed write");
                     return;
@@ -395,7 +390,9 @@ void runConcurrentCommitProfile(benchmark::State& state,
                 state.SkipWithError(message.c_str());
                 return;
             }
-            if (!tx_manager.rollbackTransaction(txn_id)) {
+            if (put_status.finalization_outcome !=
+                    TransactionManager::FinalizationOutcome::RolledBack &&
+                !tx_manager.rollbackTransaction(txn_id)) {
                 state.SkipWithError(
                     "Concurrent commit benchmark conflict rollback failed");
                 return;
@@ -462,7 +459,7 @@ void runConcurrentAbortProfile(benchmark::State& state) {
             : std::optional<uint64_t>{};
         const auto entity_json = txn->readEntityJson("txn_concurrency", key);
         if (!version_result || !version.has_value() || *version == 0 ||
-            !entity_json.has_value()) {
+            !entity_json || !entity_json.value()) {
             if (!tx_manager.rollbackTransaction(txn_id)) {
                 state.SkipWithError(
                     "Concurrent abort benchmark failed to roll back missing-entity transaction");
@@ -472,7 +469,7 @@ void runConcurrentAbortProfile(benchmark::State& state) {
             return;
         }
 
-        auto entity = BaseEntity::fromJson(key, *entity_json);
+        auto entity = BaseEntity::fromJson(key, **entity_json);
         const auto current_counter = entity.getFieldAsInt("counter");
         if (!current_counter.has_value() ||
             *current_counter == std::numeric_limits<int64_t>::max()) {
@@ -765,12 +762,12 @@ BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, ReadOnlyTransaction)(benchmark::
         for (int i = 0; i < 10; i++) {
             const auto entity_json = txn->readEntityJson(
                 "users", "user_" + std::to_string(dist(rng)));
-            if (!entity_json.has_value()) {
+            if (!entity_json || !entity_json.value()) {
                 tx_manager_->rollbackTransaction(txn_id);
                 state.SkipWithError("Read transaction could not find a pre-populated user");
                 return;
             }
-            benchmark::DoNotOptimize(*entity_json);
+            benchmark::DoNotOptimize(*entity_json.value());
         }
         
         auto commit_status = tx_manager_->commitTransaction(txn_id);
@@ -834,13 +831,12 @@ BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, WriteOnlyTransaction)(benchmark:
         }
         const auto begin_end = std::chrono::steady_clock::now();
 
-        for (const auto& entity : entities) {
-            auto put_status = txn->putEntity("users", entity);
-            if (!put_status.ok) {
-                tx_manager_->rollbackTransaction(txn_id);
-                state.SkipWithError("Put entity failed");
-                return;
-            }
+        auto put_status = txn->bulkPutEntities("users", entities);
+        if (!put_status.ok) {
+            tx_manager_->rollbackTransaction(txn_id);
+            state.SkipWithError(
+                ("Bulk put entity failed: " + put_status.message).c_str());
+            return;
         }
         const auto puts_end = std::chrono::steady_clock::now();
         
@@ -988,13 +984,13 @@ BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, MixedTransaction)(benchmark::Sta
         for (int i = 0; i < 5; i++) {
             std::string key = "user_" + std::to_string(user_dist(rng));
             const auto entity_json = txn->readEntityJson("users", key);
-            if (!entity_json.has_value()) {
+            if (!entity_json || !entity_json.value()) {
                 tx_manager_->rollbackTransaction(txn_id);
                 state.SkipWithError("Mixed transaction could not find a pre-populated user");
                 return;
             }
 
-            auto entity = BaseEntity::fromJson(key, *entity_json);
+            auto entity = BaseEntity::fromJson(key, **entity_json);
             const auto balance = entity.getFieldAsDouble("balance");
             if (!balance.has_value()) {
                 tx_manager_->rollbackTransaction(txn_id);
@@ -1494,13 +1490,13 @@ BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, OccReadVersionAndUpdate)(benchma
             : std::optional<uint64_t>{};
         const auto entity_json = txn->readEntityJson("occ_rmw", pk);
         if (!version_result || !ver.has_value() || *ver == 0 ||
-            !entity_json.has_value()) {
+            !entity_json || !entity_json.value()) {
             tx_manager_->rollbackTransaction(txn_id);
             state.SkipWithError("OccReadVersionAndUpdate: seeded entity or version is missing");
             return;
         }
 
-        auto entity = BaseEntity::fromJson(pk, *entity_json);
+        auto entity = BaseEntity::fromJson(pk, **entity_json);
         const auto current_counter = entity.getFieldAsInt("counter");
         if (!current_counter.has_value() ||
             *current_counter == std::numeric_limits<int64_t>::max()) {
@@ -1590,7 +1586,9 @@ BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, OccOptimisticErase)(benchmark::S
             const auto insert_commit_status = tx_manager_->commitTransaction(ins_id);
             if (!insert_commit_status.ok) {
                 state.ResumeTiming();
-                state.SkipWithError("Optimistic-erase setup commit failed");
+                state.SkipWithError(
+                    ("Optimistic-erase setup commit failed: " +
+                     insert_commit_status.message).c_str());
                 return;
             }
         }
@@ -1607,7 +1605,8 @@ BENCHMARK_DEFINE_F(TransactionBenchmarkFixture, OccOptimisticErase)(benchmark::S
         auto st = txn->optimisticErase("occ_erase", pk, 1);
         if (!st.ok) {
             tx_manager_->rollbackTransaction(txn_id);
-            state.SkipWithError("optimisticErase failed");
+            state.SkipWithError(
+                ("optimisticErase failed: " + st.message).c_str());
             return;
         }
 
@@ -1774,7 +1773,8 @@ public:
                 std::make_unique<themis::sharding::TwoPhaseCommitParticipant>(
                     shard_id, participant_cfg,
                     [](const std::string&, const nlohmann::json&) { return true; },
-                    [](const std::string&, const std::string&, const nlohmann::json&, int64_t) { return true; },
+                    [](const std::string&, const std::string&,
+                       const nlohmann::json&, int64_t) { return true; },
                     [](const std::string&) {})
             );
         }
@@ -1784,6 +1784,11 @@ public:
         themis::sharding::TwoPhaseCommitCoordinator::Config cfg;
         cfg.wal_directory   = (wal_dir_ / "coordinator").string();
         cfg.sync_wal_writes = false;
+        cfg.commit_timestamp_provider =
+            [this](const std::string&) -> std::optional<int64_t> {
+                return next_commit_timestamp_ns_.fetch_add(
+                    1, std::memory_order_relaxed);
+            };
         cfg.fencing_token_provider = [coordinator_id](
             const std::string& shard_id)
             -> std::optional<themis::sharding::EpochToken> {
@@ -1800,6 +1805,19 @@ public:
         for (auto& [id, p] : participants_) {
             coordinator_->registerParticipant(id, p.get());
         }
+
+        nlohmann::json shard_ops = nlohmann::json::array();
+        shard_ops.push_back("SET bench_key bench_value");
+        std::map<std::string, nlohmann::json> warmup_ops;
+        for (int i = 0; i < num_shards; ++i) {
+            warmup_ops["bench_shard_" + std::to_string(i)] = shard_ops;
+        }
+        const auto warmup =
+            coordinator_->commit("bench_2pc_warmup", warmup_ops);
+        if (warmup.result != themis::sharding::CoordinatorTxnResult::COMMITTED) {
+            throw std::runtime_error(
+                "2PC benchmark warmup did not commit: " + warmup.reason);
+        }
     }
 
     void TearDown(const ::benchmark::State& /*state*/) override {
@@ -1814,6 +1832,7 @@ public:
 
 private:
     std::filesystem::path wal_dir_;
+    std::atomic<int64_t> next_commit_timestamp_ns_{1};
     std::map<std::string,
              std::unique_ptr<themis::sharding::TwoPhaseCommitParticipant>> participants_;
     std::unique_ptr<themis::sharding::TwoPhaseCommitCoordinator>            coordinator_;
@@ -1846,16 +1865,18 @@ BENCHMARK_DEFINE_F(TwoPhaseCommitFixture, TwoPhaseCommitLatency)(benchmark::Stat
     nlohmann::json shard_ops = nlohmann::json::array();
     shard_ops.push_back("SET bench_key bench_value");
 
-    for (auto _ : state) {
-        ++attempted;
-        std::map<std::string, nlohmann::json> ops_per_shard = {};
-
+    const auto makeOperations = [num_shards, &shard_ops] {
+        std::map<std::string, nlohmann::json> ops_per_shard;
         for (int i = 0; i < num_shards; ++i) {
             ops_per_shard["bench_shard_" + std::to_string(i)] = shard_ops;
         }
+        return ops_per_shard;
+    };
 
+    for (auto _ : state) {
+        ++attempted;
         const auto outcome = coordinator().commit(
-            "bench_2pc_" + std::to_string(txn_seq++), ops_per_shard
+            "bench_2pc_" + std::to_string(txn_seq++), makeOperations()
         );
         if (outcome.result != themis::sharding::CoordinatorTxnResult::COMMITTED) {
             const auto message = "2PC transaction did not commit: " + outcome.reason;

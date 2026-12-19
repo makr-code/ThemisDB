@@ -546,11 +546,7 @@ Timestamp SystemVersionedTable::nextSystemTimestamp(
     if (previous_timestamp == kMaxTimestamp) {
         throw std::overflow_error("temporal system timestamp exhausted");
     }
-    if (previous_timestamp > wall_clock &&
-        previous_timestamp - wall_clock > kMaxLogicalClockSkewMs) {
-        throw std::runtime_error(
-            "temporal system clock regression exceeds bounded correction");
-    }
+
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(2);
     while (wall_clock <= previous_timestamp) {

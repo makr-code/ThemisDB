@@ -1911,10 +1911,6 @@ nlohmann::json TwoPhaseCommitCoordinator::getStatistics() const {
 
 bool TwoPhaseCommitCoordinator::runPhase1(CoordinatorTxnRecord& rec,
                                           std::unique_lock<std::timed_mutex>& lock) {
-    // 2PC-1: mutex_ must be held by the caller on entry (asserted by contract);
-    // we release it around each blocking RPC call and re-acquire before
-    // touching shared state, so that concurrent coordinator operations are
-    // not serialised behind network I/O.
     bool all_committed = true;
 
     for (const auto& [shard_id, payload] : rec.shard_payloads) {
@@ -1932,23 +1928,16 @@ bool TwoPhaseCommitCoordinator::runPhase1(CoordinatorTxnRecord& rec,
         auto* participant = pit->second;
 
         bool vote = false;
-        lock.unlock();  // release mutex_ before blocking RPC
+        lock.unlock();
         try {
             vote = participant->onPrepare(
-                rec.transaction_id,
-                coordinator_id_,
-                payload
-            );
+                rec.transaction_id, coordinator_id_, payload);
         } catch (const std::exception& e) {
-            THEMIS_ERROR("2PC coordinator [{}] Phase 1 – shard {} threw on PREPARE for txn {}: {}",
+            THEMIS_ERROR("2PC coordinator [{}] Phase 1 - shard {} threw on PREPARE for txn {}: {}",
                          coordinator_id_, shard_id, rec.transaction_id, e.what());
-            vote = false;
         } catch (...) {
-            vote = false;
         }
         if (!lock.try_lock_for(config_.prepare_timeout)) {
-            THEMIS_ERROR("2PC coordinator [{}] Phase 1 – timed out re-acquiring mutex for txn {}; aborting",
-                         coordinator_id_, rec.transaction_id);
             lock.lock();
             return false;
         }
@@ -1972,7 +1961,6 @@ bool TwoPhaseCommitCoordinator::runPhase1(CoordinatorTxnRecord& rec,
  */
 bool TwoPhaseCommitCoordinator::runPhase2(CoordinatorTxnRecord& rec, bool do_commit,
                                           std::unique_lock<std::timed_mutex>& lock) {
-    // 2PC-1: same pattern as runPhase1 — release lock around each blocking RPC.
     const auto shard_ids =
         rec.participant_shards.empty()
             ? [&rec]() {
@@ -2017,28 +2005,19 @@ bool TwoPhaseCommitCoordinator::runPhase2(CoordinatorTxnRecord& rec, bool do_com
             continue;
         }
 
-        auto* participant = pit->second;  // capture while lock is held
-
-            lock.unlock();  // release mutex_ before blocking RPC
+        auto* participant = pit->second;
+        lock.unlock();
         try {
-            bool acknowledged = false;
-            if (do_commit) {
-                if (rec.commit_timestamp_ns) {
-                    acknowledged = participant->onCommitFromCoordinator(
-                        rec.transaction_id, coordinator_id_,
-                        *rec.commit_timestamp_ns);
-                } else {
-                    acknowledged = participant->onCommitFromCoordinator(
-                        rec.transaction_id, coordinator_id_);
-                }
-            } else {
-                acknowledged = participant->onAbortFromCoordinator(
-                    rec.transaction_id, coordinator_id_);
-            }
+            bool acknowledged = do_commit
+                ? (rec.commit_timestamp_ns
+                    ? participant->onCommitFromCoordinator(
+                          rec.transaction_id, coordinator_id_,
+                          *rec.commit_timestamp_ns)
+                    : participant->onCommitFromCoordinator(
+                          rec.transaction_id, coordinator_id_))
+                : participant->onAbortFromCoordinator(
+                      rec.transaction_id, coordinator_id_);
             if (!lock.try_lock_for(config_.prepare_timeout)) {
-                THEMIS_ERROR("2PC coordinator [{}] Phase 2 – timed out re-acquiring mutex for txn {} after {}; returning without phase-two completion",
-                             coordinator_id_, rec.transaction_id,
-                             do_commit ? "COMMIT" : "ABORT");
                 lock.lock();
                 return false;
             }
@@ -2046,19 +2025,14 @@ bool TwoPhaseCommitCoordinator::runPhase2(CoordinatorTxnRecord& rec, bool do_com
                 rec.phase2_acked.push_back(shard_id);
             } else {
                 all_acknowledged = false;
-                THEMIS_ERROR("2PC coordinator [{}] Phase 2 – shard {} rejected {} for txn {}",
-                             coordinator_id_, shard_id,
-                             do_commit ? "COMMIT" : "ABORT", rec.transaction_id);
             }
         } catch (const std::exception& e) {
-            if (!lock.owns_lock() && !lock.try_lock_for(config_.prepare_timeout)) {
-                THEMIS_ERROR("2PC coordinator [{}] Phase 2 – timed out re-acquiring mutex for txn {} on error path",
-                             coordinator_id_, rec.transaction_id);
+            if (!lock.owns_lock() &&
+                !lock.try_lock_for(config_.prepare_timeout)) {
                 lock.lock();
                 return false;
             }
-            // Log and continue – idempotency allows retrying later
-            THEMIS_ERROR("2PC coordinator [{}] Phase 2 – shard {} threw on {} for txn {}: {}",
+            THEMIS_ERROR("2PC coordinator [{}] Phase 2 - shard {} threw on {} for txn {}: {}",
                          coordinator_id_, shard_id,
                          do_commit ? "COMMIT" : "ABORT",
                          rec.transaction_id, e.what());

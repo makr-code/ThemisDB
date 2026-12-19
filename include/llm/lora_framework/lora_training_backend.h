@@ -63,6 +63,9 @@ struct TrainingJobRequest {
     std::string job_id;                       ///< Orchestrator job identifier.
     std::string adapter_id;                   ///< Target adapter id ([A-Za-z0-9_.-]+).
     TrainingData data;                        ///< DB-derived samples (input/output, optional metadata.context).
+    TrainingData evaluation_data;             ///< Immutable domain golden set; never used for optimization.
+    std::string evaluation_dataset_id;        ///< Stable identity of the golden set.
+    std::string evaluation_dataset_version;   ///< Immutable domain golden-set version.
     LoRAHyperparameters hyperparameters;      ///< rank/alpha/dropout/lr/epochs/seq-len/batch.
     AdapterTrainingMethod method = AdapterTrainingMethod::AdaLoRA;
     AdaLoRAScheduleParams adalora;            ///< Used only when method == AdaLoRA.
@@ -72,6 +75,10 @@ struct TrainingJobRequest {
     double holdout_fraction = 0.1;            ///< Fraction of samples reserved for evaluation (0,0.5].
     std::uint64_t seed = 42;                  ///< Deterministic split/initialisation seed.
     bool require_improvement = true;          ///< Fail job if adapter eval loss >= base-model eval loss.
+    double min_eval_loss_improvement = 0.0;   ///< Minimum absolute holdout CE improvement for release.
+    double max_slice_regression = 0.0;         ///< Maximum allowed NLL regression for any golden slice.
+    bool require_incumbent_improvement = true; ///< Fail rolling release that does not beat the current adapter.
+    bool require_golden_evaluation = false;   ///< Require a separate versioned domain golden set.
 };
 
 /// @brief Progress event emitted by a backend during train().
@@ -96,7 +103,10 @@ struct TrainingJobResult {
     double baseline_eval_loss = 0.0;    ///< Holdout cross-entropy of the base model (adapter disabled).
     std::size_t train_samples = 0;
     std::size_t eval_samples = 0;
+    std::string evaluation_dataset_id;        ///< Golden set used for release metrics.
+    std::string evaluation_dataset_version;   ///< Golden set version used for release metrics.
     nlohmann::json rank_pattern;        ///< AdaLoRA final per-module ranks (empty for LoRA).
+    nlohmann::json slice_metrics;       ///< Per-slice candidate/baseline/ incumbent CE metrics.
     nlohmann::json raw_report;          ///< Backend-specific full report.
 };
 

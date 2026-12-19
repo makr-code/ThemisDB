@@ -34,7 +34,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_auth_token_validation.cpp")
     message(STATUS "  Auth benchmarks: JWT RS256 (cached JWKS), JTI blacklist, TOTP, API token lookup")
 endif()
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_api_endpoints.cpp")
+if(THEMIS_ENABLE_HTTP_SERVER AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_api_endpoints.cpp")
     message(STATUS "Adding API endpoint performance benchmarks")
 
     add_executable(bench_api_endpoints

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-11-06"
-Last Updated: "2026-12-07"
+Last Updated: "2026-12-19"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -212,6 +212,12 @@ The maturity gap is primarily consistency across process failure, source integra
   RocksDB write status and `relayOnce()` no longer increments published/total
   relayed after a failed PUBLISHED-state write. Reopen/dedup remains source-
   implemented but not separately rebuilt or CTest-verified after this correction.
+  On 2026-12-19, `TransactionManager` switched to lazily reserved 1024-number
+  sequence blocks followed by in-transaction staging. This removes the shared
+  sequence lock from the open-transaction interval and passes the
+  disjoint-concurrent-writer regression test. An aborted application commit
+  after reservation can leave sequence gaps; consumers and relay validation
+  must explicitly tolerate non-contiguous numbers.
 - [ ] **P0: Preserve buffered events and their ordering on failure**
   (Target: v2.5.0). `ChangefeedBuffer` groups entries by event type and flushes
   the ordered type map, rather than input order: a DELETE followed by a PUT

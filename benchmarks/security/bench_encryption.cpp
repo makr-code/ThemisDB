@@ -61,7 +61,8 @@ bool requireFieldEncryption(benchmark::State& state) {
             "field_encryption", error)) {
         return true;
     }
-    state.SkipWithError(error.c_str());
+    state.SkipWithMessage(
+        ("Optional field-encryption benchmark skipped: " + error).c_str());
     return false;
 }
 

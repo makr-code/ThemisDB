@@ -207,6 +207,7 @@ BENCHMARK_DEFINE_F(RandomAccessFixture, BatchRead_NoPrefetch)(benchmark::State& 
 }
 BENCHMARK_REGISTER_F(RandomAccessFixture, BatchRead_NoPrefetch)
     ->Arg(0)  // Prefetch disabled
+    ->UseRealTime()
     ->Unit(benchmark::kMicrosecond);
 
 /**

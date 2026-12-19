@@ -392,6 +392,38 @@ public:
      * @note Other errors may follow earlier staged writes; roll back rather than commit.
      */
     Status put(std::string_view table, const BaseEntity& entity, RocksDBWrapper::TransactionWrapper& txn);
+    /**
+     * @brief Stage an entity with a pre-serialized value in an MVCC transaction.
+     * @param table Table name.
+     * @param entity Entity used for index extraction.
+     * @param serialized Pre-serialized entity bytes matching @p entity.
+     * @param txn Active transaction owned by the caller's database.
+     * @return Success or a storage/index failure without committing @p txn.
+     */
+    Status put(
+        std::string_view table,
+        const BaseEntity& entity,
+        const std::vector<uint8_t>& serialized,
+        RocksDBWrapper::TransactionWrapper& txn);
+
+    /**
+     * @brief Stage an entity using a pre-read preimage from the same transaction.
+     * @param table Table name.
+     * @param entity Entity used for index extraction.
+     * @param serialized Pre-serialized entity bytes matching @p entity.
+     * @param preimage Current relational value read through @p txn, or nullopt
+     *        when absent.
+     * @param txn Active caller-owned MVCC transaction.
+     * @return Success or a storage/index failure without committing @p txn.
+     * @note The preimage must come from the same transaction and isolation
+     *       snapshot. It is validated before staging the new entity.
+     */
+    Status put(
+        std::string_view table,
+        const BaseEntity& entity,
+        const std::vector<uint8_t>& serialized,
+        const std::optional<std::vector<uint8_t>>& preimage,
+        RocksDBWrapper::TransactionWrapper& txn);
 
     /**
      * @brief Removes an entity within a caller-owned MVCC transaction.

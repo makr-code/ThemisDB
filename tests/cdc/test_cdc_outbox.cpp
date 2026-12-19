@@ -348,6 +348,39 @@ TEST_F(OutboxTest, FinalSequenceCanBeReservedWithoutWrapping) {
     }
 }
 
+TEST_F(OutboxTest, SequenceRangeReservationIsContiguousAndRejectsZero) {
+    EXPECT_THROW(writer_->reserveSequenceRange(0), CDCException);
+
+    ASSERT_EQ(writer_->reserveSequenceRange(4), uint64_t{1});
+    auto txn = db_->beginTransaction();
+    ASSERT_NE(txn, nullptr);
+    for (uint64_t offset = 0; offset < 4; ++offset) {
+        auto record = makeRecord("range:" + std::to_string(offset));
+        writer_->writeReservedToOutbox(*txn, record, 1 + offset);
+        EXPECT_EQ(record.outbox_sequence, 1 + offset);
+    }
+    ASSERT_TRUE(txn->commit());
+
+    const auto records = relay_->listAllRecords();
+    ASSERT_EQ(records.size(), 4u);
+    for (size_t i = 0; i < records.size(); ++i) {
+        EXPECT_EQ(records[i].outbox_sequence, i + 1);
+    }
+}
+
+TEST_F(OutboxTest, SequenceRangeReservationRejectsOverflowWithoutAdvancing) {
+    constexpr auto previous = "18446744073709551614";
+    ASSERT_TRUE(raw_db_->Put(
+        rocksdb::WriteOptions{}, "cdc_outbox_sequence", previous).ok());
+
+    EXPECT_THROW(writer_->reserveSequenceRange(2), CDCException);
+
+    std::string value;
+    ASSERT_TRUE(raw_db_->Get(
+        rocksdb::ReadOptions{}, "cdc_outbox_sequence", &value).ok());
+    EXPECT_EQ(value, previous);
+}
+
 TEST_F(OutboxTest, WriteToOutboxRollbackLeavesNoRecord) {
     rocksdb::WriteOptions wo;
     auto* txn = raw_db_->BeginTransaction(wo);

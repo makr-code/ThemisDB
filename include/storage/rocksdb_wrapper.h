@@ -647,10 +647,32 @@ public:
         [[nodiscard]] Result<std::optional<std::vector<uint8_t>>> getChecked(
             std::string_view key, std::size_t max_value_bytes);
 
+        /**
+         * @brief Read multiple transaction values in one RocksDB MultiGet.
+         * @param keys Keys in caller order.
+         * @return One optional value per key. Any storage/read failure returns
+         *         an error instead of a partial result.
+         * @note Snapshot-isolated transactions use their established snapshot;
+         *       read-committed transactions observe the latest committed values
+         *       plus writes staged by this transaction.
+         */
+        [[nodiscard]] Result<
+            std::vector<std::optional<std::vector<uint8_t>>>>
+        multiGetChecked(const std::vector<std::string>& keys);
+
         /// @brief Acquire an exclusive write lock on a key.
         /// @param key Lookup key.
         /// @return true if the lock was acquired.
         bool getForUpdate(std::string_view key);
+
+        /**
+         * @brief Acquire an exclusive lock and return the current value atomically.
+         * @param key Lookup key.
+         * @return The locked value, an empty optional when absent, or an error
+         *         when the transaction is inactive or lock acquisition fails.
+         */
+        [[nodiscard]] Result<std::optional<std::vector<uint8_t>>>
+        getForUpdateChecked(std::string_view key);
 
         /// @brief Put a key-value pair.
         /// @param key Lookup key.

@@ -556,20 +556,11 @@ Timestamp BiTemporalTable::nextSystemTimestamp(Timestamp previous_timestamp) {
     if (previous_timestamp == kMaxTimestamp) {
         throw std::overflow_error("temporal system timestamp exhausted");
     }
-    if (previous_timestamp > wall_clock &&
-        previous_timestamp - wall_clock > kMaxLogicalClockSkewMs) {
-        throw std::runtime_error(
-            "temporal system clock regression exceeds bounded correction");
-    }
-    const auto deadline = std::chrono::steady_clock::now() +
-                          std::chrono::milliseconds(2);
-    while (wall_clock <= previous_timestamp) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            throw std::runtime_error(
-                "temporal system clock did not advance within bound");
-        }
-        std::this_thread::yield();
-        wall_clock = now();
+    if (wall_clock <= previous_timestamp) {
+        // Logical system time is the authoritative ordering domain. Advancing
+        // one tick directly avoids coupling temporal writes to the coarse and
+        // scheduler-sensitive Windows wall clock while preserving strict order.
+        wall_clock = previous_timestamp + 1;
     }
     return wall_clock;
 }

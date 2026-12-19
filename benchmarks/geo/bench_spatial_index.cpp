@@ -153,8 +153,12 @@ static void BM_RTree_Contains(benchmark::State& state) {
     for (int i = 0; i < n; ++i) {
         double x = lon_dis(gen);
         double y = lat_dis(gen);
-        entries.emplace_back("b" + std::to_string(i),
-                             makeBox(x - 1.0, y - 1.0, x + 1.0, y + 1.0));
+        entries.emplace_back(
+            "b" + std::to_string(i),
+            makeBox(std::max(-180.0, x - 1.0),
+                    std::max(-90.0, y - 1.0),
+                    std::min(180.0, x + 1.0),
+                    std::min(90.0, y + 1.0)));
     }
 
     GeoRTree tree;

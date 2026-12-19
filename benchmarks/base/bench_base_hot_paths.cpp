@@ -47,7 +47,6 @@ class BaseHotPathsLoaderFixture : public benchmark::Fixture {
 public:
     void SetUp(const benchmark::State& /*s*/) override {
         loader = std::make_unique<ModuleLoader>();
-        loader->setAllowUnsigned(true);
     }
 
     void TearDown(const benchmark::State& /*s*/) override {
@@ -124,7 +123,6 @@ public:
     void SetUp(const benchmark::State& /*s*/) override {
         mgr    = std::make_unique<HotReloadManager>(permissiveHotReloadConfig());
         loader = std::make_unique<ModuleLoader>();
-        loader->setAllowUnsigned(true);
     }
 
     void TearDown(const benchmark::State& /*s*/) override {

@@ -23,6 +23,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <ctime>
 #include <deque>
@@ -49,6 +50,100 @@ using Clock = std::chrono::system_clock;
 
 namespace {
 std::atomic<uint64_t> g_job_counter{0};
+
+DatasetLoadResult snapshotRowsToData(const TrainingSnapshotRead& snap);
+
+std::string validateTrainingReleaseMetrics(
+    const TrainingJobRequest& request,
+    const TrainingJobResult& result,
+    std::optional<double> incumbent_eval_loss) {
+    if (!std::isfinite(request.min_eval_loss_improvement) ||
+        request.min_eval_loss_improvement < 0.0 ||
+        !std::isfinite(request.max_slice_regression) ||
+        request.max_slice_regression < 0.0) {
+        return "invalid minimum eval-loss improvement policy";
+    }
+    if (!std::isfinite(result.train_loss) ||
+        !std::isfinite(result.eval_loss) ||
+        !std::isfinite(result.eval_perplexity) ||
+        !std::isfinite(result.baseline_eval_loss) ||
+        result.eval_perplexity <= 0.0) {
+        return "training reported non-finite or invalid release metrics";
+    }
+    if (result.train_samples == 0 || result.eval_samples == 0) {
+        return "training reported an empty train or holdout evaluation set";
+    }
+    const double expected_perplexity = std::exp(result.eval_loss);
+    const double tolerance = std::max(
+        1.0e-6, expected_perplexity * 1.0e-5);
+    if (!std::isfinite(expected_perplexity) ||
+        std::abs(expected_perplexity - result.eval_perplexity) > tolerance) {
+        return "training perplexity is inconsistent with eval_loss";
+    }
+    if (request.require_golden_evaluation) {
+        if (request.evaluation_data.samples.empty() ||
+            request.evaluation_dataset_id.empty() ||
+            request.evaluation_dataset_version.empty()) {
+            return "release requires a versioned domain golden evaluation dataset";
+        }
+        if (result.evaluation_dataset_id != request.evaluation_dataset_id ||
+            result.evaluation_dataset_version !=
+                request.evaluation_dataset_version ||
+            result.eval_samples != request.evaluation_data.samples.size()) {
+            return "training result does not identify the configured golden "
+                   "evaluation dataset";
+        }
+    }
+    const double improvement =
+        result.baseline_eval_loss - result.eval_loss;
+    if (request.require_improvement &&
+        (improvement <= request.min_eval_loss_improvement)) {
+        return "adapter release gate rejected holdout quality: eval_loss=" +
+            std::to_string(result.eval_loss) +
+            " baseline_eval_loss=" +
+            std::to_string(result.baseline_eval_loss) +
+            " required_improvement=" +
+            std::to_string(request.min_eval_loss_improvement);
+    }
+    if (request.require_incumbent_improvement &&
+        incumbent_eval_loss.has_value()) {
+        if (!std::isfinite(*incumbent_eval_loss)) {
+            return "incumbent adapter has invalid eval_loss metric";
+        }
+        if (result.eval_loss >=
+            *incumbent_eval_loss - request.min_eval_loss_improvement) {
+            return "adapter release gate rejected incumbent regression: "
+                   "eval_loss=" + std::to_string(result.eval_loss) +
+                   " incumbent_eval_loss=" +
+                   std::to_string(*incumbent_eval_loss) +
+                   " required_improvement=" +
+                   std::to_string(request.min_eval_loss_improvement);
+        }
+    }
+    if (!result.slice_metrics.is_object()) {
+        return "training reported invalid golden slice metrics";
+    }
+    if (request.require_golden_evaluation && result.slice_metrics.empty()) {
+        return "training reported no golden slice metrics";
+    }
+    for (const auto& [name, metrics] : result.slice_metrics.items()) {
+        if (!metrics.is_object() ||
+            !metrics.contains("eval_loss") ||
+            !metrics.contains("baseline_eval_loss") ||
+            !metrics["eval_loss"].is_number() ||
+            !metrics["baseline_eval_loss"].is_number()) {
+            return "golden slice '" + name + "' has invalid loss metrics";
+        }
+        const double adapted = metrics["eval_loss"].get<double>();
+        const double baseline = metrics["baseline_eval_loss"].get<double>();
+        if (!std::isfinite(adapted) || !std::isfinite(baseline) ||
+            adapted - baseline > request.max_slice_regression) {
+            return "adapter release gate rejected golden slice regression: " +
+                name;
+        }
+    }
+    return {};
+}
 
 /**
  * @brief Make Job Id.
@@ -389,6 +484,66 @@ bool finalizeArtifact(StoredArtifact& art, const VerifiedPackage& pkg, const jso
 
 } // namespace
 
+std::string LoRAOrchestrator::trainingReleaseMetricError(
+    const TrainingJobRequest& request,
+    const TrainingJobResult& result,
+    std::optional<double> incumbent_eval_loss) {
+    return validateTrainingReleaseMetrics(
+        request, result, incumbent_eval_loss);
+}
+
+LoRAOrchestrator::LoRACanaryDecision
+LoRAOrchestrator::evaluateLoRACanary(
+    const LoRACanaryObservation& candidate,
+    const LoRACanaryObservation& incumbent,
+    const LoRACanaryPolicy& policy) {
+    LoRACanaryDecision decision;
+    const auto valid = [](const LoRACanaryObservation& value) {
+        return value.p99_latency_ms > 0.0 &&
+            std::isfinite(value.p99_latency_ms) &&
+            value.golden_eval_nll > 0.0 &&
+            std::isfinite(value.golden_eval_nll);
+    };
+    if (!valid(candidate) || !valid(incumbent)) {
+        decision.reason = "canary observations are missing or non-finite";
+        return decision;
+    }
+    if (candidate.request_count < policy.min_requests ||
+        incumbent.request_count < policy.min_requests) {
+        decision.reason = "canary did not collect the required request volume";
+        return decision;
+    }
+    if (candidate.error_count > candidate.request_count ||
+        incumbent.error_count > incumbent.request_count) {
+        decision.reason = "canary error count exceeds request count";
+        return decision;
+    }
+    decision.observed_error_rate =
+        static_cast<double>(candidate.error_count) /
+        static_cast<double>(candidate.request_count);
+    decision.latency_regression =
+        (candidate.p99_latency_ms - incumbent.p99_latency_ms) /
+        incumbent.p99_latency_ms;
+    decision.nll_regression =
+        candidate.golden_eval_nll - incumbent.golden_eval_nll;
+    if (decision.observed_error_rate > policy.max_error_rate) {
+        decision.reason = "candidate canary error rate exceeded policy";
+        return decision;
+    }
+    if (decision.latency_regression >
+        policy.max_relative_p99_regression) {
+        decision.reason = "candidate canary p99 latency regressed";
+        return decision;
+    }
+    if (decision.nll_regression > policy.max_nll_regression) {
+        decision.reason = "candidate canary golden NLL regressed";
+        return decision;
+    }
+    decision.promote = true;
+    decision.reason = "candidate passed bounded canary quality and runtime gates";
+    return decision;
+}
+
 class LoRAOrchestrator::Impl {
 public:
     /// Queued training work.
@@ -401,6 +556,8 @@ public:
         std::optional<TrainingSnapshotFingerprint> snapshot;  ///< Training-data snapshot (WP H).
         std::optional<std::string> snapshot_lease;            ///< Pin lease held for this job.
         std::shared_ptr<TrainingSnapshotReader> snapshot_reader;
+        std::optional<TrainingSnapshotFingerprint> evaluation_snapshot;
+        std::shared_ptr<TrainingSnapshotReader> evaluation_snapshot_reader;
     };
 
     explicit Impl(Config cfg) : config(std::move(cfg)) {}
@@ -882,6 +1039,53 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
         fail_job(result.error.empty() ? "training failed (no error reported)" : result.error);
         return;
     }
+    if (item.evaluation_snapshot) {
+        if (!item.evaluation_snapshot_reader) {
+            fail_job("golden evaluation snapshot reader is no longer available");
+            return;
+        }
+        const auto verification =
+            item.evaluation_snapshot_reader->verify(
+                *item.evaluation_snapshot, true,
+                "lora-golden-release:" + adapter_id);
+        const auto release_metadata = releaseLease(
+            verification.lease_id, item.evaluation_snapshot_reader);
+        if (!verification.ok || !verification.lease_durable ||
+            !release_metadata.empty()) {
+            fail_job("ThemisDB golden evaluation snapshot changed or could "
+                     "not be verified at release: " + verification.error);
+            return;
+        }
+    }
+    std::optional<double> incumbent_eval_loss;
+    bool incumbent_missing_metrics = false;
+    {
+        std::shared_lock<std::shared_mutex> lock(state_mutex);
+        const auto incumbent = adapters.find(adapter_id);
+        if (incumbent != adapters.end()) {
+            const auto metrics = incumbent->second.metadata.custom_metadata.find("metrics");
+            if (metrics == incumbent->second.metadata.custom_metadata.end() ||
+                !metrics->is_object() || !metrics->contains("eval_loss") ||
+                !(*metrics)["eval_loss"].is_number()) {
+                incumbent_missing_metrics =
+                    item.request.require_incumbent_improvement;
+            } else {
+                incumbent_eval_loss =
+                    (*metrics)["eval_loss"].get<double>();
+            }
+        }
+    }
+    if (incumbent_missing_metrics) {
+        fail_job("incumbent adapter has no finite eval_loss release metric");
+        return;
+    }
+    if (const auto metric_error =
+            LoRAOrchestrator::trainingReleaseMetricError(
+                item.request, result, incumbent_eval_loss);
+        !metric_error.empty()) {
+        fail_job(metric_error);
+        return;
+    }
 
     // ── Publish: a job is Completed only with a validated, stored artifact ──
     if (result.gguf_adapter_path.empty()) {
@@ -917,13 +1121,39 @@ void LoRAOrchestrator::Impl::runJob(WorkItem& item) {
             return;
         }
     }
-    const json metrics = {{"train_loss", result.train_loss},
+    json metrics = {{"train_loss", result.train_loss},
                           {"eval_loss", result.eval_loss},
                           {"eval_perplexity", result.eval_perplexity},
                           {"baseline_eval_loss", result.baseline_eval_loss},
                           {"train_samples", result.train_samples},
                           {"eval_samples", result.eval_samples},
+                          {"evaluation_dataset_id", result.evaluation_dataset_id},
+                          {"evaluation_dataset_version",
+                           result.evaluation_dataset_version},
                           {"rank_pattern", result.rank_pattern}};
+    metrics["slice_metrics"] = result.slice_metrics;
+    metrics["baseline_eval_loss_delta"] =
+        result.baseline_eval_loss - result.eval_loss;
+    metrics["baseline_eval_loss_relative_drift"] =
+        (result.eval_loss - result.baseline_eval_loss) /
+        std::max(std::abs(result.baseline_eval_loss), 1.0e-12);
+    if (incumbent_eval_loss) {
+        metrics["incumbent_eval_loss"] = *incumbent_eval_loss;
+        metrics["incumbent_eval_loss_delta"] =
+            *incumbent_eval_loss - result.eval_loss;
+        metrics["incumbent_relative_drift"] =
+            (result.eval_loss - *incumbent_eval_loss) /
+            std::max(std::abs(*incumbent_eval_loss), 1.0e-12);
+    }
+    if (item.evaluation_snapshot) {
+        metrics["evaluation_snapshot_verified"] = true;
+        metrics["evaluation_snapshot_hlc_ts"] =
+            item.evaluation_snapshot->hlc_ts;
+        metrics["evaluation_snapshot_merkle_root"] =
+            item.evaluation_snapshot->merkle_root;
+    } else {
+        metrics["evaluation_snapshot_verified"] = false;
+    }
     json artifact_extra = {{"metrics", metrics}, {"backend", be->name()}};
     if (item.snapshot_lease) {
         artifact_extra["snapshot_lease_id"] = *item.snapshot_lease;
@@ -1311,6 +1541,64 @@ std::string LoRAOrchestrator::Impl::submitTraining(const std::string& adapter_id
     item.snapshot_reader = std::move(reader);
     job_cv.notify_all();
     const auto& d = item.defaults;
+    std::string impl_error;
+    const bool require_golden_evaluation =
+        d.require_golden_evaluation || d.golden_evaluation_snapshot.has_value();
+    if (require_golden_evaluation) {
+        if (!d.golden_evaluation_snapshot) {
+            impl_error = "release policy requires a ThemisDB golden evaluation snapshot";
+        } else {
+            std::shared_ptr<TrainingSnapshotReader> evaluation_reader;
+            {
+                std::shared_lock<std::shared_mutex> lock(state_mutex);
+                evaluation_reader = item.snapshot_reader
+                    ? item.snapshot_reader
+                    : this->snapshot_reader;
+            }
+            if (!evaluation_reader) {
+                impl_error = "no ThemisDB snapshot reader for golden evaluation";
+            } else {
+                const auto evaluation =
+                    evaluation_reader->verify(
+                        *d.golden_evaluation_snapshot, true,
+                        "lora-golden:" + adapter_id);
+                auto evaluation_data = snapshotRowsToData(evaluation);
+                const bool preserved =
+                    evaluation_data.success &&
+                    evaluation.ok &&
+                    evaluation_data.skipped_rows == 0 &&
+                    static_cast<uint64_t>(evaluation_data.data.samples.size()) ==
+                        evaluation.fingerprint.record_count;
+                const auto release_metadata =
+                    releaseLease(evaluation.lease_id, evaluation_reader);
+                if (!evaluation.ok || !preserved) {
+                    impl_error = "ThemisDB golden evaluation snapshot unusable: " +
+                        (evaluation.ok ? evaluation_data.error : evaluation.error);
+                } else if (!evaluation.lease_durable) {
+                    impl_error = "ThemisDB golden evaluation snapshot requires a durable pin";
+                } else if (!release_metadata.empty()) {
+                    impl_error = "could not release ThemisDB golden evaluation pin";
+                } else {
+                    item.evaluation_snapshot =
+                        d.golden_evaluation_snapshot;
+                    item.evaluation_snapshot_reader = evaluation_reader;
+                    item.request.evaluation_data =
+                        std::move(evaluation_data.data);
+                    item.request.evaluation_dataset_id =
+                        evaluation.fingerprint.collection;
+                    item.request.evaluation_dataset_version =
+                        std::to_string(evaluation.fingerprint.hlc_ts) +
+                        ":" + evaluation.fingerprint.merkle_root;
+                }
+            }
+        }
+        if (!impl_error.empty()) {
+            const auto release_metadata =
+                releaseLease(item.snapshot_lease, item.snapshot_reader);
+            failTraining(job.job_id, adapter_id, impl_error, release_metadata);
+            return job.job_id;
+        }
+    }
     item.job_id = job.job_id;
     TrainingJobRequest& req = item.request;
     req.job_id = job.job_id;
@@ -1332,6 +1620,10 @@ std::string LoRAOrchestrator::Impl::submitTraining(const std::string& adapter_id
     req.holdout_fraction = d.holdout_fraction;
     req.seed = d.seed;
     req.require_improvement = d.require_improvement;
+    req.min_eval_loss_improvement = d.min_eval_loss_improvement;
+    req.require_incumbent_improvement = d.require_incumbent_improvement;
+    req.max_slice_regression = d.max_slice_regression;
+    req.require_golden_evaluation = require_golden_evaluation;
 
     fire(EventType::JobQueued, adapter_id, json{{"job_id", job.job_id}, {"version", item.version}});
     if (async) {
@@ -2097,22 +2389,108 @@ std::string LoRAOrchestrator::createVersion(const std::string& adapter_id, const
  * @details Calls: lock(), find(), end(), std::find(), begin(), Clock::now().
  */
 bool LoRAOrchestrator::switchVersion(const std::string& adapter_id, const std::string& version) {
-    std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
-    auto it = impl_->adapters.find(adapter_id);
-    auto ver_it = impl_->versions.find(adapter_id);
-    if (it == impl_->adapters.end() || ver_it == impl_->versions.end()) {
+    json metadata;
+    AdapterRegistrar registrar;
+    fs::path gguf;
+    std::string previous_version;
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
+        const auto it = impl_->adapters.find(adapter_id);
+        const auto ver_it = impl_->versions.find(adapter_id);
+        if (it == impl_->adapters.end() || ver_it == impl_->versions.end()) {
+            return false;
+        }
+
+        const auto& versions = ver_it->second;
+        if (std::find(versions.begin(), versions.end(), version) == versions.end()) {
+            return false;
+        }
+        const auto version_dir =
+            fs::path(impl_->config.training.artifact_root) /
+            adapter_id / version;
+        gguf = version_dir / "adapter.gguf";
+        std::ifstream manifest(version_dir / "adapter.manifest.json");
+        if (manifest) {
+            try {
+                manifest >> metadata;
+            } catch (const std::exception&) {
+                return false;
+            }
+        } else {
+            metadata = it->second.metadata.custom_metadata;
+        }
+        metadata["version"] = version;
+        registrar = impl_->registrar;
+        previous_version = it->second.version;
+    }
+    if (!registrar || !fs::is_regular_file(gguf)) {
         return false;
     }
-
-    const auto& versions = ver_it->second;
-    if (std::find(versions.begin(), versions.end(), version) == versions.end()) {
+    std::string error;
+    if (!registrar(adapter_id, gguf.string(), metadata, error)) {
+        spdlog::warn("LoRAOrchestrator: cannot switch {} to {}: {}",
+                     adapter_id, version, error);
         return false;
     }
-
-    it->second.version = version;
-    it->second.metadata.version = version;
-    it->second.metadata.updated_at = Clock::now();
+    {
+        std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+        auto& info = impl_->adapters.at(adapter_id);
+        info.version = version;
+        info.metadata.version = version;
+        info.metadata.updated_at = Clock::now();
+        info.metadata.custom_metadata = std::move(metadata);
+        if (previous_version != version) {
+            info.metadata.custom_metadata["previous_runtime_version"] =
+                previous_version;
+        }
+    }
     return true;
+}
+
+LoRAOrchestrator::LoRACanaryDecision LoRAOrchestrator::promoteCanary(
+    const std::string& adapter_id,
+    const std::string& candidate_version,
+    const LoRACanaryObservation& candidate,
+    const LoRACanaryObservation& incumbent,
+    const LoRACanaryPolicy& policy) {
+    auto decision = evaluateLoRACanary(candidate, incumbent, policy);
+    json audit = {
+        {"candidate_version", candidate_version},
+        {"candidate_requests", candidate.request_count},
+        {"candidate_errors", candidate.error_count},
+        {"candidate_p99_latency_ms", candidate.p99_latency_ms},
+        {"candidate_golden_eval_nll", candidate.golden_eval_nll},
+        {"incumbent_requests", incumbent.request_count},
+        {"incumbent_errors", incumbent.error_count},
+        {"incumbent_p99_latency_ms", incumbent.p99_latency_ms},
+        {"incumbent_golden_eval_nll", incumbent.golden_eval_nll},
+        {"error_rate", decision.observed_error_rate},
+        {"latency_regression", decision.latency_regression},
+        {"nll_regression", decision.nll_regression},
+        {"decision_reason", decision.reason}};
+    if (decision.promote) {
+        if (!switchVersion(adapter_id, candidate_version)) {
+            decision.promote = false;
+            decision.reason =
+                "canary passed but candidate version could not be activated";
+            audit["decision_reason"] = decision.reason;
+            audit["rollback_required"] = true;
+            impl_->fire(EventType::CanaryRolledBack, adapter_id, audit);
+            return decision;
+        }
+        audit["promoted"] = true;
+        impl_->fire(EventType::CanaryPromoted, adapter_id, audit);
+        return decision;
+    }
+    if (!rollback(adapter_id)) {
+        decision.reason += "; rollback to incumbent also failed";
+        audit["rollback_succeeded"] = false;
+    } else {
+        audit["rollback_succeeded"] = true;
+    }
+    audit["decision_reason"] = decision.reason;
+    impl_->fire(EventType::CanaryRolledBack, adapter_id, audit);
+    return decision;
 }
 
 /**
@@ -2122,17 +2500,23 @@ bool LoRAOrchestrator::switchVersion(const std::string& adapter_id, const std::s
  * @details Calls: lock(), find(), end(), size(), pop_back(), back(), Clock::now().
  */
 bool LoRAOrchestrator::rollback(const std::string& adapter_id) {
-    std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
-    auto it = impl_->versions.find(adapter_id);
-    if (it == impl_->versions.end() || it->second.size() < 2) {
+    std::string target_version;
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->state_mutex);
+        const auto it = impl_->versions.find(adapter_id);
+        if (it == impl_->versions.end() || it->second.size() < 2) {
+            return false;
+        }
+        target_version = it->second[it->second.size() - 2];
+    }
+    if (!switchVersion(adapter_id, target_version)) {
         return false;
     }
-
-    it->second.pop_back();
-    const std::string& previous = it->second.back();
-    impl_->adapters[adapter_id].version = previous;
-    impl_->adapters[adapter_id].metadata.version = previous;
-    impl_->adapters[adapter_id].metadata.updated_at = Clock::now();
+    std::unique_lock<std::shared_mutex> lock(impl_->state_mutex);
+    auto& versions = impl_->versions.at(adapter_id);
+    if (versions.size() >= 2) {
+        versions.pop_back();
+    }
     return true;
 }
 

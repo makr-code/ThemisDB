@@ -1,7 +1,6 @@
 #include "llm/inference_admission.h"
 
 #include "llm/llm_api_contract.h"
-
 #include <algorithm>
 #include <cstdint>
 #include <mutex>

@@ -241,6 +241,19 @@ public:
      *       other non-empty blobs use the binary object format.
      */
     static BaseEntity deserialize(std::string_view pk, const Blob& blob);
+
+    /**
+     * @brief Create an entity by taking ownership of serialized bytes.
+     * @param pk Primary key used to identify the entity in storage.
+     * @param blob Serialized entity bytes transferred to the returned entity;
+     *        an empty blob is a valid empty entity.
+     * @return Entity retaining the moved bytes for lazy field access.
+     * @throws std::runtime_error on a cache-backed read if non-empty bytes are
+     *         malformed.
+     * @note Format detection is identical to the copy-taking overload. The
+     *       caller must not observe @p blob after this call.
+     */
+    static BaseEntity deserialize(std::string_view pk, Blob&& blob);
     
     // ===== Index Support (fast field extraction) =====
     

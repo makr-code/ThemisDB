@@ -266,7 +266,7 @@ static void BM_Memory_RegularPages_Sequential(benchmark::State& state) {
     state.SetLabel("regular_pages");
     deallocate(mem);
 }
-BENCHMARK(BM_Memory_RegularPages_Sequential);
+BENCHMARK(BM_Memory_RegularPages_Sequential)->UseRealTime();
 
 /**
  * Optimized: Huge pages memory access (if available)
@@ -305,7 +305,7 @@ static void BM_Memory_HugePages_Sequential(benchmark::State& state) {
     state.SetLabel("huge_pages");
     deallocate_huge_pages(mem, size);
 }
-BENCHMARK(BM_Memory_HugePages_Sequential);
+BENCHMARK(BM_Memory_HugePages_Sequential)->UseRealTime();
 
 /**
  * Random access pattern - shows TLB benefits more clearly
@@ -344,7 +344,7 @@ static void BM_Memory_RegularPages_Random(benchmark::State& state) {
     state.SetLabel("regular_pages_random");
     deallocate(mem);
 }
-BENCHMARK(BM_Memory_RegularPages_Random);
+BENCHMARK(BM_Memory_RegularPages_Random)->UseRealTime();
 
 /**
  * Random access with huge pages
@@ -389,7 +389,7 @@ static void BM_Memory_HugePages_Random(benchmark::State& state) {
     state.SetLabel("huge_pages_random");
     deallocate_huge_pages(mem, size);
 }
-BENCHMARK(BM_Memory_HugePages_Random);
+BENCHMARK(BM_Memory_HugePages_Random)->UseRealTime();
 
 // ═══════════════════════════════════════════════════════════
 // RCU Index Benchmarks
@@ -767,6 +767,7 @@ BENCHMARK(BM_WAL_GroupCommit_Batch)
     ->Arg(16)
     ->Arg(64)
     ->Arg(256)
+    ->UseRealTime()
     ->Unit(benchmark::kMicrosecond);
 
 } // namespace (sustained write benchmarks)

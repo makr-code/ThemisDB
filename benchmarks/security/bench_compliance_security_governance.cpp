@@ -87,7 +87,7 @@ static void BM_FieldEncryption_SmallData(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.SetBytesProcessed(state.iterations() * data.size());
 }
-BENCHMARK(BM_FieldEncryption_SmallData);
+BENCHMARK(BM_FieldEncryption_SmallData)->UseRealTime();
 
 static void BM_FieldEncryption_MediumData(benchmark::State& state) {
     auto data = generateTestData(4096); // 4 KB
@@ -811,7 +811,7 @@ static void BM_CcpaRuleSet_EvaluateRule(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations());
 }
-BENCHMARK(BM_CcpaRuleSet_EvaluateRule);
+BENCHMARK(BM_CcpaRuleSet_EvaluateRule)->UseRealTime();
 
 /// CcpaRuleSet opt-out registry lookup scaling: measures CcpaRuleSet::isOptedOut()
 /// latency for different registry sizes (10, 1K, 100K subjects).

@@ -30,7 +30,6 @@ public:
         cfg.enableRollback  = true;
         mgr    = std::make_unique<HotReloadManager>(cfg);
         loader = std::make_unique<ModuleLoader>();
-        loader->setAllowUnsigned(true);
     }
 
     void TearDown(const benchmark::State&) override {
@@ -148,7 +147,6 @@ BENCHMARK_F(HotReloadBenchFixture, ReloadWithStateSaveCallback)(benchmark::State
     cfg.enableRollback  = false;
     auto mgr2 = HotReloadManager(cfg);
     ModuleLoader loader2;
-    loader2.setAllowUnsigned(true);
 
     mgr2.registerModule("bench_state", loader2);
     mgr2.setStateSaveCallback([](const std::string&) -> std::string {

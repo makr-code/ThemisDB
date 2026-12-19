@@ -6791,6 +6791,14 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 	std::string_view table, 
 	const BaseEntity& entity, 
 	RocksDBWrapper::TransactionWrapper& txn) {
+	return put(table, entity, entity.serialize(), txn);
+}
+
+SecondaryIndexManager::Status SecondaryIndexManager::put(
+	std::string_view table,
+	const BaseEntity& entity,
+	const std::vector<uint8_t>& serialized,
+	RocksDBWrapper::TransactionWrapper& txn) {
 	if (txn.db_ != &db_) {
 	  txn.rejectSecondaryIndexWrite();
 	  return Status::Error("put(mvcc): transaction belongs to a different database");
@@ -6833,12 +6841,39 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 		return Status::Error("put(mvcc): failed to read existing entity: " +
 		                     old_blob_result.error().message());
 	}
-	const auto& oldBlob = old_blob_result.value();
+	return put(table, entity, serialized, old_blob_result.value(), txn);
+}
+
+SecondaryIndexManager::Status SecondaryIndexManager::put(
+	std::string_view table,
+	const BaseEntity& entity,
+	const std::vector<uint8_t>& serialized,
+	const std::optional<std::vector<uint8_t>>& preimage,
+	RocksDBWrapper::TransactionWrapper& txn) {
+	if (txn.db_ != &db_) {
+	  return Status::Error("put(mvcc): transaction belongs to a different database");
+	}
+	if (table.empty()) {
+	  return Status::Error("put(mvcc): table darf nicht leer sein");
+	}
+	const std::string& pk = entity.getPrimaryKey();
+	if (pk.empty()) {
+	  return Status::Error("put(mvcc): pk darf nicht leer sein");
+	}
+	if (!db_.isOpen()) {
+	  return Status::Error("put(mvcc): Datenbank ist nicht geöffnet");
+	}
+	if (!txn.isActive()) {
+	  return Status::Error("put(mvcc): Transaction ist nicht aktiv");
+	}
+
+	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
 	std::unique_ptr<BaseEntity> oldEntity = {};
 
-	if (oldBlob) {
+	if (preimage) {
 		try { 
-			oldEntity = std::make_unique<BaseEntity>(BaseEntity::deserialize(pk, *oldBlob)); 
+			oldEntity = std::make_unique<BaseEntity>(
+				BaseEntity::deserialize(pk, *preimage));
 		}
 		catch (const std::exception& error) {
 			txn.rejectSecondaryIndexWrite();
@@ -6851,8 +6886,20 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 		}
 	}
 
+	if (!txn.acquireSecondaryIndexWriteLock()) {
+		txn.rejectSecondaryIndexWrite();
+		return Status::Error(
+		    "put(mvcc): secondary-index writer gate is unavailable");
+	}
+	const auto metadata = validatedMetadata_(table);
+	if (!metadata) {
+		txn.rejectSecondaryIndexWrite();
+		return Status::Error("put(mvcc): invalid index metadata: " +
+			metadata.error().message());
+	}
+
 	// Neue Entity schreiben
-	if (!txn.put(relKey, entity.serialize())) {
+	if (!txn.put(relKey, serialized)) {
 		txn.rejectSecondaryIndexWrite();
 		return Status::Error("put(mvcc): failed to stage entity write");
 	}

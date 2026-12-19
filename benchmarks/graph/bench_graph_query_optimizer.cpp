@@ -269,7 +269,8 @@ BENCHMARK_REGISTER_F(GraphQueryOptimizerBenchmarkFixture, DFS_Execution)
 // Dijkstra benchmarks
 BENCHMARK_REGISTER_F(GraphQueryOptimizerBenchmarkFixture, Dijkstra_Execution)
     ->Arg(100)
-    ->Arg(500);
+    ->Arg(500)
+    ->UseRealTime();
 
 // Bidirectional benchmarks
 BENCHMARK_REGISTER_F(GraphQueryOptimizerBenchmarkFixture, Bidirectional_Execution)

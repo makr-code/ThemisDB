@@ -14,6 +14,9 @@
 #include "llm/multi_lora_manager.h"
 #include "llm/llm_plugin_interface.h"
 #include "benchmark_artifact_preflight.h"
+#include <array>
+#include <fstream>
+#include <string_view>
 #include <vector>
 #include <random>
 
@@ -39,10 +42,18 @@ public:
         lora_path_ = themis::bench::resolveLoraPath();
         if (lora_path_.empty()) {
             preflight_error_ =
-                "Optional LoRA adapter not found. "
-                "Run 'scripts/download_models.sh --stub-only' or set "
-                "THEMIS_MODEL_DIR. "
+                "Optional real LoRA adapter not found. Set THEMIS_LLM_LORA_PATH "
+                "to a GGUF LoRA adapter or put one under THEMIS_MODEL_DIR. "
                 "See docs/BENCHMARK_RUNBOOK.md §\"LLM/LoRA Model Setup\".";
+            return;
+        }
+        std::array<char, 4> magic{};
+        std::ifstream lora_file(lora_path_, std::ios::binary);
+        if (!lora_file.read(magic.data(), magic.size()) ||
+            std::string_view(magic.data(), magic.size()) != "GGUF") {
+            preflight_error_ =
+                "Optional LoRA benchmark skipped: configured adapter is not "
+                "a real GGUF LoRA artifact.";
             return;
         }
 

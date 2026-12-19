@@ -16,6 +16,7 @@
 #include <functional>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <random>
 #include <sstream>
 #include <system_error>
@@ -853,6 +854,8 @@ TrainingJobResult PeftSubprocessTrainingBackend::resultFromJson(const json& p) {
     r.baseline_eval_loss = metricOrNaN(p, "baseline_eval_loss");
     r.train_samples = countOrZero(p, "train_samples");
     r.eval_samples = countOrZero(p, "eval_samples");
+    r.slice_metrics =
+        p.value("slice_metrics", json::object());
     auto rp = p.find("rank_pattern");
     r.rank_pattern = (rp != p.end() && rp->is_object()) ? *rp : json::object();
     r.raw_report = p;
@@ -899,7 +902,7 @@ std::string PeftSubprocessTrainingBackend::validateRequest(const TrainingJobRequ
         return "invalid adapter_id '" + req.adapter_id + "' (expected [A-Za-z0-9_.-]{1,128})";
     }
     const auto& samples = req.data.samples;
-    if (samples.size() < 2) {
+    if (samples.size() < (req.require_golden_evaluation ? 1 : 2)) {
         return "at least 2 training samples are required (got " + std::to_string(samples.size()) + ")";
     }
     for (std::size_t i = 0; i < samples.size(); ++i) {
@@ -909,6 +912,22 @@ std::string PeftSubprocessTrainingBackend::validateRequest(const TrainingJobRequ
     }
     if (!std::isfinite(req.holdout_fraction) || req.holdout_fraction <= 0.0 || req.holdout_fraction > 0.5) {
         return "holdout_fraction must be in (0, 0.5]";
+    }
+    if (req.require_golden_evaluation) {
+        if (req.evaluation_data.samples.empty()) {
+            return "a separate domain golden evaluation dataset is required";
+        }
+        if (req.evaluation_dataset_id.empty() ||
+            req.evaluation_dataset_version.empty()) {
+            return "the golden evaluation dataset must have an id and version";
+        }
+        for (std::size_t i = 0; i < req.evaluation_data.samples.size(); ++i) {
+            if (isBlank(req.evaluation_data.samples[i].input) ||
+                isBlank(req.evaluation_data.samples[i].output)) {
+                return "golden evaluation sample " + std::to_string(i) +
+                    " has an empty input or output";
+            }
+        }
     }
     const auto& hp = req.hyperparameters;
     if (hp.rank <= 0) return "rank must be > 0";
@@ -1075,6 +1094,8 @@ json PeftSubprocessTrainingBackend::buildJobJson(const TrainingJobRequest& req,
         {"dataset_id", dataset_id},
         {"train_file", train_file.string()},
         {"eval_file", eval_file.string()},
+        {"evaluation_dataset_id", req.evaluation_dataset_id},
+        {"evaluation_dataset_version", req.evaluation_dataset_version},
         {"base_model", req.base_model.empty() ? cfg.base_model : req.base_model},
         {"base_model_gguf", req.base_model_gguf.empty() ? cfg.base_model_gguf : req.base_model_gguf},
         {"base_model_gguf_sha256", mdString("themis.base_model.sha256")},
@@ -1092,6 +1113,8 @@ json PeftSubprocessTrainingBackend::buildJobJson(const TrainingJobRequest& req,
         {"convert_script", cfg.convert_script_path},
         {"gguf_outtype", cfg.gguf_outtype},
         {"require_improvement", req.require_improvement},
+        {"min_eval_loss_improvement", req.min_eval_loss_improvement},
+        {"max_slice_regression", req.max_slice_regression},
         {"adalora",
          {{"init_r", req.adalora.init_rank},
           {"target_r", req.adalora.target_rank},
@@ -1169,13 +1192,28 @@ TrainingJobResult PeftSubprocessTrainingBackend::trainImpl(const TrainingJobRequ
         return failure("cannot restrict permissions of " + input_dir.string() + ": " + input_ec.message());
     }
 
-    const TrainEvalSplit split =
-        splitTrainEval(request.data.samples.size(), request.holdout_fraction, request.seed);
+    TrainEvalSplit split;
+    std::vector<std::size_t> all_training(request.data.samples.size());
+    std::iota(all_training.begin(), all_training.end(), 0);
+    const bool uses_golden =
+        request.require_golden_evaluation;
+    if (uses_golden) {
+        split.train = std::move(all_training);
+        split.eval.resize(request.evaluation_data.samples.size());
+        std::iota(split.eval.begin(), split.eval.end(), 0);
+    } else {
+        split = splitTrainEval(
+            request.data.samples.size(), request.holdout_fraction,
+            request.seed);
+    }
     const fs::path train_file = input_dir / "train.jsonl";
     const fs::path eval_file = input_dir / "eval.jsonl";
     const fs::path job_file = input_dir / "job.json";
+    const auto& eval_samples = uses_golden
+        ? request.evaluation_data.samples
+        : request.data.samples;
     if (!writeJsonl(train_file, request.data.samples, split.train, &err) ||
-        !writeJsonl(eval_file, request.data.samples, split.eval, &err)) {
+        !writeJsonl(eval_file, eval_samples, split.eval, &err)) {
         return failure("cannot write training data: " + err);
     }
     const json job = buildJobJson(request, config_, train_file, eval_file, output_dir);
@@ -1217,6 +1255,8 @@ TrainingJobResult PeftSubprocessTrainingBackend::trainImpl(const TrainingJobRequ
     }
 
     TrainingJobResult res = resultFromJson(*out.result);
+    res.evaluation_dataset_id = request.evaluation_dataset_id;
+    res.evaluation_dataset_version = request.evaluation_dataset_version;
     res.raw_report["backend"] = name();
     res.raw_report["exit_code"] = out.exit_code;
     res.raw_report["train_split_size"] = split.train.size();

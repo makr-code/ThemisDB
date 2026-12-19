@@ -9,7 +9,9 @@
  */
 
 #include <benchmark/benchmark.h>
+#include "benchmark_artifact_preflight.h"
 #include "llm/embedded_llm.h"
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -19,16 +21,52 @@ using namespace themis::llm;
 // Setup & Helpers
 // ═══════════════════════════════════════════════════════════
 
-static void InitLLM(const benchmark::State& state) {
+static bool InitLLM(benchmark::State& state) {
     static bool initialized = false;
+    static std::string initialization_error;
     if (!initialized) {
-        EmbeddedLLM::Config config;
-        config.model_path = "models/tinyllama.gguf";
-        config.n_gpu_layers = 0;
-        config.n_ctx = 2048;
-        EmbeddedLLMManager::instance().initialize(config);
+        const char* configured_model = std::getenv("THEMIS_LLM_MODEL_PATH");
+        const char* configured_dir = std::getenv("THEMIS_MODEL_DIR");
+        if ((!configured_model || !*configured_model) &&
+            (!configured_dir || !*configured_dir)) {
+            initialization_error =
+                "Optional embedded-LLM benchmark skipped: set "
+                "THEMIS_LLM_MODEL_PATH or THEMIS_MODEL_DIR to opt in.";
+        } else {
+            const auto model_path = themis::bench::resolveModelPath();
+            if (model_path.empty()) {
+                initialization_error =
+                    "Configured embedded-LLM model did not resolve to a GGUF artifact.";
+            } else {
+                EmbeddedLLM::Config config;
+                config.model_path = model_path;
+                config.n_gpu_layers = 0;
+                config.n_ctx = 2048;
+                try {
+                    EmbeddedLLMManager::instance().initialize(config);
+                } catch (const std::exception& error) {
+                    initialization_error =
+                        "Embedded-LLM initialization failed: " +
+                        std::string(error.what());
+                }
+                if (initialization_error.empty() &&
+                    !EmbeddedLLMManager::instance().get().isReady()) {
+                    initialization_error =
+                        "Configured embedded-LLM model failed to initialize.";
+                }
+            }
+        }
         initialized = true;
     }
+    if (!initialization_error.empty()) {
+        if (initialization_error.find("opt in") != std::string::npos) {
+            state.SkipWithMessage(initialization_error.c_str());
+        } else {
+            state.SkipWithError(initialization_error.c_str());
+        }
+        return false;
+    }
+    return true;
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -36,11 +74,15 @@ static void InitLLM(const benchmark::State& state) {
 // ═══════════════════════════════════════════════════════════
 
 static void BM_LLM_Generation_Latency(benchmark::State& state) {
-    InitLLM(state);
+    if (!InitLLM(state)) return;
     int max_tokens = state.range(0);
     
     for (auto _ : state) {
         auto result = THEMIS_LLM().generate("Count slowly", max_tokens);
+        if (result.empty()) {
+            state.SkipWithError("EmbeddedLLM generation returned no output");
+            return;
+        }
         benchmark::DoNotOptimize(result);
     }
     
@@ -52,13 +94,17 @@ BENCHMARK(BM_LLM_Generation_Latency)
     ->Unit(benchmark::kMillisecond);
 
 static void BM_LLM_Generation_Throughput(benchmark::State& state) {
-    InitLLM(state);
+    if (!InitLLM(state)) return;
     int num_requests = state.range(0);
     int tokens_per = state.range(1);
     
     for (auto _ : state) {
         for (int i = 0; i < num_requests; ++i) {
             auto result = THEMIS_LLM().generate("test prompt", tokens_per);
+            if (result.empty()) {
+                state.SkipWithError("EmbeddedLLM throughput generation returned no output");
+                return;
+            }
             benchmark::DoNotOptimize(result);
         }
     }
@@ -75,7 +121,7 @@ BENCHMARK(BM_LLM_Generation_Throughput)
 // ═══════════════════════════════════════════════════════════
 
 static void BM_LLM_Embeddings(benchmark::State& state) {
-    InitLLM(state);
+    if (!InitLLM(state)) return;
     int num_words = state.range(0);
     
     std::string text = {};
@@ -84,8 +130,18 @@ static void BM_LLM_Embeddings(benchmark::State& state) {
     }
     
     for (auto _ : state) {
-        auto embedding = THEMIS_LLM_EMBED(text);
-        benchmark::DoNotOptimize(embedding);
+        try {
+            auto embedding = THEMIS_LLM_EMBED(text);
+            benchmark::DoNotOptimize(embedding);
+        } catch (const std::exception& error) {
+            const std::string message(error.what());
+            if (message.find("exceeds loaded context") != std::string::npos) {
+                state.SkipWithMessage(error.what());
+            } else {
+                state.SkipWithError(error.what());
+            }
+            break;
+        }
     }
     
     state.SetItemsProcessed(state.iterations());
@@ -96,7 +152,7 @@ BENCHMARK(BM_LLM_Embeddings)
     ->Unit(benchmark::kMicrosecond);
 
 static void BM_LLM_Embeddings_Batch(benchmark::State& state) {
-    InitLLM(state);
+    if (!InitLLM(state)) return;
     int batch_size = state.range(0);
     
     std::vector<std::string> texts = {};
@@ -107,8 +163,13 @@ static void BM_LLM_Embeddings_Batch(benchmark::State& state) {
     
     for (auto _ : state) {
         for (const auto& text : texts) {
-            auto embedding = THEMIS_LLM_EMBED(text);
-            benchmark::DoNotOptimize(embedding);
+            try {
+                auto embedding = THEMIS_LLM_EMBED(text);
+                benchmark::DoNotOptimize(embedding);
+            } catch (const std::exception& error) {
+                state.SkipWithError(error.what());
+                return;
+            }
         }
     }
     
@@ -124,7 +185,7 @@ BENCHMARK(BM_LLM_Embeddings_Batch)
 // ═══════════════════════════════════════════════════════════
 
 static void BM_LLM_Chat_MultiTurn(benchmark::State& state) {
-    InitLLM(state);
+    if (!InitLLM(state)) return;
     int num_turns = state.range(0);
     
     std::vector<ChatMessage> messages;
@@ -137,12 +198,24 @@ static void BM_LLM_Chat_MultiTurn(benchmark::State& state) {
         for (int i = 0; i < num_turns; ++i) {
             messages.push_back({ChatRole::User, "Question " + std::to_string(i)});
             auto response = THEMIS_LLM_CHAT(messages);
-            messages.push_back({ChatRole::Assistant, response});
+            if (response.empty()) {
+                state.SkipWithError(
+                    "EmbeddedLLM chat exceeded the model context or returned no output");
+                return;
+            }
+            // Keep multi-turn history inside the configured 2048-token model
+            // window; generation itself remains real, but past assistant turns
+            // are representative concise chat summaries rather than unbounded
+            // repetitions of the same long completion.
+            constexpr size_t kMaxRetainedAssistantChars = 128;
+            messages.push_back({ChatRole::Assistant,
+                                response.substr(0, kMaxRetainedAssistantChars)});
             benchmark::DoNotOptimize(response);
         }
     }
     
     state.SetItemsProcessed(state.iterations() * num_turns);
+    state.SetLabel("bounded_history_128_chars");
 }
 
 BENCHMARK(BM_LLM_Chat_MultiTurn)
@@ -154,7 +227,7 @@ BENCHMARK(BM_LLM_Chat_MultiTurn)
 // ═══════════════════════════════════════════════════════════
 
 static void BM_LLM_Streaming(benchmark::State& state) {
-    InitLLM(state);
+    if (!InitLLM(state)) return;
     int max_tokens = state.range(0);
     
     for (auto _ : state) {
@@ -179,7 +252,7 @@ BENCHMARK(BM_LLM_Streaming)
 // ═══════════════════════════════════════════════════════════
 
 static void BM_LLM_Concurrent_Requests(benchmark::State& state) {
-    InitLLM(state);
+    if (!InitLLM(state)) return;
     
     for (auto _ : state) {
         auto result = THEMIS_LLM_GENERATE("concurrent test");
@@ -198,7 +271,7 @@ BENCHMARK(BM_LLM_Concurrent_Requests)
 // ═══════════════════════════════════════════════════════════
 
 static void BM_LLM_Memory_Usage(benchmark::State& state) {
-    InitLLM(state);
+    if (!InitLLM(state)) return;
     
     for (auto _ : state) {
         state.PauseTiming();

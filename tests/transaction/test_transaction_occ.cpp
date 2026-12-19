@@ -4,6 +4,7 @@
 #include "storage/rocksdb_wrapper.h"
 #include "storage/key_schema.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include "index/secondary_index.h"
 #include "index/graph_index.h"
 #include "index/vector_index.h"
@@ -183,7 +184,8 @@ TEST_F(OccTest, NormalAndBulkWritersAdvanceTheSharedOccVersion) {
 
 TEST_F(OccTest, LegacyEntityWithoutMarkerFailsClosedUntilNormalRewrite) {
     ASSERT_TRUE(db_->put(
-        "entity:users:legacy", makeEntity("legacy", "before-migration").serialize()));
+        KeySchema::makeRelationalKey("users", "legacy"),
+        makeEntity("legacy", "before-migration").serialize()));
 
     {
         const auto id = mgr_->beginTransaction();

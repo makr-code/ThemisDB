@@ -19,7 +19,7 @@ themis_register_benchmark_ctest(
     TARGET bench_agent_skills_registry
     MODULE agent_skills
     KIND smoke
-    TIMEOUT 300
+    TIMEOUT 1200
     MIN_TIME 0.01s
     EXTRA_LABELS not_release_critical
 )

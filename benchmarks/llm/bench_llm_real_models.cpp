@@ -1,4 +1,5 @@
 #include <benchmark/benchmark.h>
+#include <algorithm>
 #include <vector>
 #include <string>
 #include <cstdlib>
@@ -54,8 +55,45 @@ public:
             return true;
         }
 
+        llm::json config = {
+            {"enable_embeddings", true},
+            {"n_threads", 4},
+            {"n_batch", 64},
+            {"inference_vram_device_id", "vulkan0"},
+            {"inference_vram_budget_mb", 14336},
+            {"inference_vram_reservation_mb", 512}};
+        if (const char* gpu_layers =
+                std::getenv("THEMIS_BENCH_LLM_GPU_LAYERS")) {
+            try {
+                config["n_gpu_layers"] = std::stoi(gpu_layers);
+            } catch (...) {
+                error_message =
+                    "THEMIS_BENCH_LLM_GPU_LAYERS must be an integer";
+                return false;
+            }
+        }
+        if (const char* threads =
+                std::getenv("THEMIS_BENCH_LLM_THREADS")) {
+            try {
+                config["n_threads"] = std::stoi(threads);
+            } catch (...) {
+                error_message =
+                    "THEMIS_BENCH_LLM_THREADS must be an integer";
+                return false;
+            }
+        }
+        if (const char* batch =
+                std::getenv("THEMIS_BENCH_LLM_BATCH")) {
+            try {
+                config["n_batch"] = std::stoi(batch);
+            } catch (...) {
+                error_message =
+                    "THEMIS_BENCH_LLM_BATCH must be an integer";
+                return false;
+            }
+        }
         registered_here_ = llm::createLlamaWrapper(
-            "llamacpp", model_path, llm::json{{"enable_embeddings", true}});
+            "llamacpp", model_path, config);
         if (!registered_here_ || manager.getDefaultPlugin() == nullptr) {
             error_message = "Failed to register llama.cpp benchmark backend";
             return false;
@@ -190,20 +228,10 @@ BENCHMARK_F(RealLLMBench, RealModel_TextGeneration_50Tokens)(benchmark::State& s
     }
 
     auto& manager = llm::LLMPluginManager::instance();
-    std::vector<std::string> prompts = {
-        "Explain database indexing in one sentence:",
-        "What is a vector database?",
-        "Describe semantic search:",
-        "How does RAG work?"
-    };
-    
-    size_t prompt_idx = 0;
-    
+    size_t generated_tokens = 0;
     for (auto _ : state) {
-        const auto& prompt = prompts[prompt_idx % prompts.size()];
-
         llm::InferenceRequest request;
-        request.prompt = prompt;
+        request.prompt = "Explain database indexing in one sentence:";
         request.max_tokens = 50;
         request.temperature = 0.7f;
         request.top_p = 0.9f;
@@ -216,10 +244,29 @@ BENCHMARK_F(RealLLMBench, RealModel_TextGeneration_50Tokens)(benchmark::State& s
             break;
         }
         benchmark::DoNotOptimize(response);
-        prompt_idx++;
+        state.counters["prefill_ms"] +=
+            response.metadata.value("prefill_ms", 0.0);
+        state.counters["decode_ms"] +=
+            response.metadata.value("decode_ms", 0.0);
+        generated_tokens += response.tokens_generated;
     }
 
     state.SetItemsProcessed(state.iterations());
+    state.counters["generated_tokens"] =
+        static_cast<double>(generated_tokens);
+    const double measured_generation_ms =
+        state.counters["prefill_ms"] + state.counters["decode_ms"];
+    state.counters["generated_tokens_per_second"] =
+        measured_generation_ms > 0.0
+            ? benchmark::Counter(
+                static_cast<double>(generated_tokens) * 1000.0 /
+                    measured_generation_ms)
+            : benchmark::Counter(0.0);
+    state.counters["prefill_ms"] /=
+        static_cast<double>(std::max<size_t>(1, state.iterations()));
+    state.counters["decode_ms"] /=
+        static_cast<double>(std::max<size_t>(1, state.iterations()));
+    state.SetLabel("fixed_prompt_end_to_end");
 }
 
 BENCHMARK_F(RealLLMBench, RealModel_BatchEmbedding_100Docs)(benchmark::State& state) {

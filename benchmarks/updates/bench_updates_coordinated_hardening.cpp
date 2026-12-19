@@ -67,6 +67,7 @@ static void CoordinatedUpdate_AllNodesSuccessPath(::benchmark::State& state) {
 }
 
 BENCHMARK(CoordinatedUpdate_AllNodesSuccessPath)
+    ->UseRealTime()
     ->Iterations(50)
     ->Unit(::benchmark::kMillisecond)
     ->Name("Updates/CoordinatedUpdate/AllNodesSuccessPath");

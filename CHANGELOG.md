@@ -98,6 +98,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   redacted summary after a separate attestation. Raw transcripts and cloud
   session discovery remain excluded.
 
+### Fixed - Benchmark execution and comparison contracts
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Repaired benchmark/CTest registration and canonical JSON result handling,
+  including strict finite-number output, stale-result lease recovery, bounded
+  embedded-LLM coverage and buildable aggregate targets.
+- Added real Q4_0 LLM, Vulkan, LoRA, transaction and hardware production-path
+  evidence plus canonical repeated-run baselines with median, MAD, CV, P95 and
+  P99 statistics.
+- Added manifest-bound comparison baselines for read and real-LLM workloads,
+  including model/prompt hashes, source hashes, identical-context checks,
+  scoped benchmark allowlists and a mismatch-rejecting comparator.
+- Stabilized transaction/CDC behavior, removed avoidable read serialization
+  overhead, added transaction MultiGet, and fixed Windows focused-test
+  registration that previously produced zero-test-success executables.
+
 ### Documentation - Core-to-client readiness reconciliation
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->

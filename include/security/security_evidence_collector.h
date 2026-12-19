@@ -354,6 +354,11 @@ private:
     utils::AuditLogger* audit_logger_;
     mutable std::mutex  mutex_;
     mutable ExportMetrics last_export_metrics_;  ///< Metrics from last export operation
+    mutable std::optional<AuditLogExport> audit_log_cache_;
+    mutable int64_t audit_log_cache_from_ms_{0};
+    mutable int64_t audit_log_cache_to_ms_{0};
+    mutable int64_t audit_log_cache_write_ticks_{-1};
+    mutable uintmax_t audit_log_cache_file_size_{0};
 
     /**
      * @brief Collect Audit Log.
@@ -396,14 +401,19 @@ private:
     NetworkControlsEvidence collectNetworkControls() const;
 
     /**
-     * @brief Collect Change Management.
-     * @param[in] from Input parameter.
-     * @param[in] to Input parameter.
-     * @return Return value.
+     * @brief Collect change-management evidence from an already-read audit window.
+     * @param[in] from Inclusive start of the evidence window.
+     * @param[in] to Inclusive end of the evidence window.
+     * @param[in] audit_entries Audit records from the same collection window.
+     * @param[in] key_rotations Rotation records already collected for the window.
+     * @return Configuration-change and key-rotation evidence. No additional
+     *         audit-log or key-provider scan is performed.
      */
     ChangeManagementEvidence collectChangeManagement(
         std::chrono::system_clock::time_point from,
-        std::chrono::system_clock::time_point to) const;
+        std::chrono::system_clock::time_point to,
+        const std::vector<nlohmann::json>& audit_entries,
+        const std::vector<KeyRotationRecord>& key_rotations) const;
 
     /**
      * @brief Generate Bundle Id.

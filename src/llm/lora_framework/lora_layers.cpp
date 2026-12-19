@@ -38,6 +38,7 @@ namespace spdlog {
 
 #include <random>
 #include <cmath>
+#include <algorithm>
 #include <stdexcept>
 #ifdef __AVX2__
 #include <immintrin.h>
@@ -329,16 +330,20 @@ LoRALayer::LoRALayer(size_t in_dim, size_t out_dim, size_t rank, float scaling)
     spdlog::debug("Created {}: in={}, out={}, rank={}, scaling={}",
                 name_, in_dim_, out_dim_, rank_, scaling_);
     
-    // Initialize B and A matrices with proper initialization
-    // B: (in_dim, rank) - Kaiming initialization
-    B_ = std::make_unique<Tensor>(tensor_utils::kaiming_uniform({in_dim, rank}));
+    spdlog::debug("{}: Parameter initialization deferred ({} parameters)",
+                  name_, parameter_count());
+}
+
+void LoRALayer::ensureInitialized() const {
+    if (B_ && A_) {
+        return;
+    }
+    B_ = std::make_unique<Tensor>(
+        tensor_utils::kaiming_uniform({in_dim_, rank_}));
     B_->requires_grad = true;
-    
-    // A: (rank, out_dim) - Zero initialization (as per LoRA paper)
-    A_ = std::make_unique<Tensor>(tensor_utils::zeros({rank, out_dim}));
+    A_ = std::make_unique<Tensor>(
+        tensor_utils::zeros({rank_, out_dim_}));
     A_->requires_grad = true;
-    
-    spdlog::debug("{}: Initialized with {} parameters", name_, parameter_count());
 }
 
 /**
@@ -356,14 +361,20 @@ Tensor LoRALayer::forwardOwned(Tensor&& input) {
 }
 
 Tensor LoRALayer::forwardImpl(const Tensor& input, Tensor* owned_input) {
+    ensureInitialized();
     spdlog::debug("{}: forward with input shape ({}, {})", 
                   name_, input.shape()[0], input.shape().size() > 1 ? input.shape()[1] : 0);
     
     // Apply the low-rank factors in sequence to avoid materializing B @ A.
     Tensor low_rank = input.matmul(*B_);
-    Tensor output = low_rank.matmul(*A_);
-    for (auto& value : output.data()) {
-        value *= scaling_;
+    const bool factor_a_is_zero = !a_may_be_nonzero_;
+    Tensor output = factor_a_is_zero
+        ? Tensor({low_rank.shape()[0], out_dim_}, 0.0f)
+        : low_rank.matmul(*A_);
+    if (!factor_a_is_zero) {
+        for (auto& value : output.data()) {
+            value *= scaling_;
+        }
     }
 
     // Cache both inputs required by the backward pass only after the forward
@@ -408,6 +419,7 @@ Tensor LoRALayer::backward(const Tensor& grad_output) {
     Tensor& grad_B = *B_->grad;
     Tensor grad_input({batch, in_dim_});
     Tensor projected_grad({batch, rank_});
+    const bool factor_a_is_zero = !a_may_be_nonzero_;
 
     if (batch == 1) {
         const float* input_data = cached_input_->data().data();
@@ -419,6 +431,18 @@ Tensor LoRALayer::backward(const Tensor& grad_output) {
         float* grad_b_data = grad_B.data().data();
         float* grad_input_data = grad_input.data().data();
         float* projected_grad_data = projected_grad.data().data();
+
+        if (factor_a_is_zero) {
+            for (size_t r = 0; r < rank_; ++r) {
+                const float projected_input = projection_data[r] * scaling_;
+                float* grad_a_row = grad_a_data + r * out_dim_;
+                for (size_t o = 0; o < out_dim_; ++o) {
+                    grad_a_row[o] = projected_input * grad_output_data[o];
+                }
+            }
+            std::fill(grad_b_data, grad_b_data + grad_B.size(), 0.0f);
+            return grad_input;
+        }
 
         // Interleave independent dot products, not terms within a dot product.
         // This hides accumulator latency without reassociation or fused math.
@@ -468,6 +492,21 @@ Tensor LoRALayer::backward(const Tensor& grad_output) {
             for (; o < out_dim_; ++o) {
                 grad_a_row[o] = projected_input * grad_output_data[o];
             }
+        }
+
+        if (factor_a_is_zero) {
+            for (size_t r = 0; r < rank_; ++r) {
+                for (size_t o = 0; o < out_dim_; ++o) {
+                    float sum = 0.0f;
+                    for (size_t b = 0; b < batch; ++b) {
+                        sum += (*cached_BA_)[b * rank_ + r] *
+                               grad_output[b * out_dim_ + o];
+                    }
+                    grad_A[r * out_dim_ + o] = sum * scaling_;
+                }
+            }
+            grad_B.data().assign(grad_B.size(), 0.0f);
+            return grad_input;
         }
 
         // Keep the outer product separate so contiguous stores can vectorize
@@ -571,6 +610,10 @@ Tensor LoRALayer::backward(const Tensor& grad_output) {
  * @details Calls: get().
  */
 std::vector<Tensor*> LoRALayer::parameters() {
+    ensureInitialized();
+    // The optimizer receives mutable parameter pointers. Conservatively retire
+    // the initialization fast path until weights are replaced explicitly.
+    a_may_be_nonzero_ = true;
     return {B_.get(), A_.get()};
 }
 
@@ -583,6 +626,7 @@ size_t LoRALayer::memory_bytes() const {
 }
 
 std::pair<Tensor, Tensor> LoRALayer::get_weights() const {
+    ensureInitialized();
     return {B_->clone(), A_->clone()};
 }
 
@@ -594,12 +638,16 @@ std::pair<Tensor, Tensor> LoRALayer::get_weights() const {
  * @details Calls: shape(), clone(), spdlog::debug().
  */
 void LoRALayer::set_weights(const Tensor& B, const Tensor& A) {
-    if (B.shape() != B_->shape() || A.shape() != A_->shape()) {
+    if (B.shape() != std::vector<size_t>{in_dim_, rank_} ||
+        A.shape() != std::vector<size_t>{rank_, out_dim_}) {
         throw std::invalid_argument("Weight shapes do not match");
     }
     // Replace underlying tensors using make_unique for proper RAII
     B_ = std::make_unique<Tensor>(B.clone());
     A_ = std::make_unique<Tensor>(A.clone());
+    a_may_be_nonzero_ =
+        std::any_of(A_->data().begin(), A_->data().end(),
+                    [](float value) { return value != 0.0f; });
     spdlog::debug("{}: Weights updated", name_);
 }
 

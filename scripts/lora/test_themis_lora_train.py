@@ -63,6 +63,10 @@ class NormalizeJobConfigTest(unittest.TestCase):
         self.assertEqual(job["adalora"]["target_r"], job["rank"])
         self.assertGreaterEqual(job["adalora"]["init_r"], job["adalora"]["target_r"])
         self.assertTrue(job["require_improvement"])
+        self.assertEqual(job["min_eval_loss_improvement"], 0.0)
+        self.assertEqual(job["max_slice_regression"], 0.0)
+        self.assertEqual(job["evaluation_dataset_id"], "")
+        self.assertEqual(job["evaluation_dataset_version"], "")
         self.assertEqual(job["themis_metadata"], {})
 
     def test_missing_required(self):

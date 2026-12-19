@@ -18,12 +18,16 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <random>
 #include <cmath>
+#include <exception>
 #include <limits>
+#include <mutex>
 #include <numeric>
 #include <stdexcept>
 #include <cstring>
+#include <thread>
 
 #ifdef THEMIS_HAS_FAISS
 #include <faiss/Clustering.h>
@@ -68,6 +72,22 @@ bool checkedMultiply(size_t lhs, size_t rhs, size_t& out) {
 bool isValidSlice(const std::vector<float>& values, size_t offset, size_t length) {
     return offset <= values.size() && length <= (values.size() - offset);
 }
+
+#ifndef THEMIS_HAS_FAISS
+float squaredL2Distance(const std::vector<float>& lhs,
+                        const std::vector<float>& rhs) {
+    if (lhs.size() != rhs.size()) {
+        return std::numeric_limits<float>::max();
+    }
+
+    float sum = 0.0f;
+    for (size_t i = 0; i < lhs.size(); ++i) {
+        const float diff = lhs[i] - rhs[i];
+        sum += diff * diff;
+    }
+    return sum;
+}
+#endif
 
 } // namespace
 
@@ -196,37 +216,64 @@ ProductQuantizer::Status ProductQuantizer::train(
         return Status::Error(std::string("FAISS training failed: ") + e.what());
     }
 #else
-    // Fallback: Custom K-means training
-    // Train each subquantizer independently
-    for (size_t sq_index = 0; sq_index < num_subquantizers; ++sq_index) {
-        if (sq_index >= codebooks_.size()) {
-            return Status::Error("Subquantizer index out of range");
-        }
+    // The PQ codebooks are independent. Train them concurrently so the
+    // fallback backend scales with the number of available CPU cores.
+    const unsigned int hardware_threads =
+        std::max(1u, std::thread::hardware_concurrency());
+    const size_t worker_count =
+        std::min(num_subquantizers, static_cast<size_t>(hardware_threads));
+    std::atomic<size_t> next_subquantizer{0};
+    std::exception_ptr worker_error;
+    std::mutex worker_error_mutex;
+    std::vector<std::thread> workers;
+    workers.reserve(worker_count);
 
-        const size_t start_dim = sq_index * static_cast<size_t>(subvector_dim_);
-        
-        // Extract subvectors for this subquantizer
-        std::vector<std::vector<float>> subvector_data;
-        subvector_data.reserve(training_vectors.size());
-        
-        for (const auto& vec : training_vectors) {
-            if (!isValidSlice(vec, start_dim, static_cast<size_t>(subvector_dim_))) {
-                return Status::Error("Training subvector slice out of range");
+    for (size_t worker = 0; worker < worker_count; ++worker) {
+        workers.emplace_back([&]() {
+            try {
+                for (;;) {
+                    const size_t sq_index =
+                        next_subquantizer.fetch_add(1, std::memory_order_relaxed);
+                    if (sq_index >= num_subquantizers) {
+                        break;
+                    }
+
+                    const size_t start_dim =
+                        sq_index * static_cast<size_t>(subvector_dim_);
+                    std::vector<std::vector<float>> subvector_data;
+                    subvector_data.reserve(training_vectors.size());
+
+                    for (const auto& vec : training_vectors) {
+                        subvector_data.emplace_back(
+                            vec.begin() + static_cast<std::ptrdiff_t>(start_dim),
+                            vec.begin() + static_cast<std::ptrdiff_t>(
+                                              start_dim + static_cast<size_t>(subvector_dim_)));
+                    }
+
+                    codebooks_[sq_index] = runKMeans(subvector_data);
+                }
+            } catch (...) {
+                std::lock_guard<std::mutex> lock(worker_error_mutex);
+                if (!worker_error) {
+                    worker_error = std::current_exception();
+                }
             }
-            std::vector<float> subvec(
-                vec.begin() + static_cast<std::ptrdiff_t>(start_dim),
-                vec.begin() + static_cast<std::ptrdiff_t>(start_dim + static_cast<size_t>(subvector_dim_))
-            );
-            subvector_data.push_back(std::move(subvec));
-        }
-        
-        // Run K-means to find centroids
-        codebooks_[sq_index] = runKMeans(subvector_data);
-        
-        THEMIS_DEBUG("ProductQuantizer::train - Subquantizer {}/{} trained",
-                     sq_index + 1, num_subquantizers);
+        });
     }
-    
+
+    for (auto& worker : workers) {
+        worker.join();
+    }
+    if (worker_error) {
+        try {
+            std::rethrow_exception(worker_error);
+        } catch (const std::exception& ex) {
+            return Status::Error(std::string("Training failed: ") + ex.what());
+        } catch (...) {
+            return Status::Error("Training failed with an unknown exception");
+        }
+    }
+
     trained_ = true;
     THEMIS_INFO("ProductQuantizer::train - Training complete (backend: {}). Compression ratio: {:.1f}x",
                 getBackend(), getCompressionRatio());
@@ -591,27 +638,22 @@ std::vector<std::vector<float>> ProductQuantizer::runKMeans(
     // Pick first centroid randomly
     centroids.push_back(subvector_data[dis(gen)]);
     
-    // Pick remaining centroids using k-means++ initialization
+    std::vector<float> closest_distances(
+        num_samples, std::numeric_limits<float>::max());
+
+    // Pick remaining centroids using k-means++ initialization. Maintain the
+    // nearest squared distance so each new centroid only requires one pass.
     for (int i = 1; i < k; ++i) {
-        /**
-         * @brief Distances.
-         * @param[in] num_samples Input parameter.
-         * @return Return value.
-         */
-        std::vector<float> distances(num_samples);
-        
-        // Compute distance to nearest centroid for each sample
+        const auto& new_centroid = centroids.back();
         for (size_t j = 0; j < num_samples; ++j) {
-            float min_dist = std::numeric_limits<float>::max();
-            for (const auto& centroid : centroids) {
-                float dist = l2Distance(subvector_data[j], centroid);
-                min_dist = std::min(min_dist, dist);
-            }
-            distances[j] = min_dist * min_dist;  // D^2 weighting
+            closest_distances[j] = std::min(
+                closest_distances[j],
+                squaredL2Distance(subvector_data[j], new_centroid));
         }
-        
+
         // Sample next centroid with probability proportional to D^2
-        std::discrete_distribution<uint64_t> weighted_dis(distances.begin(), distances.end());
+        std::discrete_distribution<uint64_t> weighted_dis(
+            closest_distances.begin(), closest_distances.end());
         const size_t selected_index = static_cast<size_t>(weighted_dis(gen));
         if (selected_index >= subvector_data.size()) {
             THEMIS_WARN("ProductQuantizer::runKMeans - Weighted centroid index out of range");
@@ -634,7 +676,8 @@ std::vector<std::vector<float>> ProductQuantizer::runKMeans(
             int best_cluster = 0;
             
             for (int j = 0; j < k; ++j) {
-                float dist = l2Distance(subvector_data[i], centroids[static_cast<size_t>(j)]);
+                const float dist = squaredL2Distance(
+                    subvector_data[i], centroids[static_cast<size_t>(j)]);
                 if (dist < min_dist) {
                     min_dist = dist;
                     best_cluster = j;
@@ -670,7 +713,8 @@ std::vector<std::vector<float>> ProductQuantizer::runKMeans(
                 }
                 
                 // Check convergence
-                float change = l2Distance(centroids[j], new_centroids[j]);
+                const float change =
+                    squaredL2Distance(centroids[j], new_centroids[j]);
                 max_change = std::max(max_change, change);
             } else {
                 // Handle empty cluster: reinitialize
@@ -686,7 +730,8 @@ std::vector<std::vector<float>> ProductQuantizer::runKMeans(
         centroids = std::move(new_centroids);
         
         // Check convergence
-        if (max_change < config_.convergence_threshold) {
+        const float threshold = config_.convergence_threshold;
+        if (max_change < threshold * threshold) {
             THEMIS_DEBUG("ProductQuantizer::runKMeans - Converged after {} iterations", iter + 1);
             break;
         }
@@ -703,7 +748,7 @@ uint8_t ProductQuantizer::findNearestCentroid(
     uint8_t best_idx = 0;
     
     for (size_t i = 0; i < centroids.size(); ++i) {
-        float dist = l2Distance(subvector, centroids[i]);
+        const float dist = squaredL2Distance(subvector, centroids[i]);
         if (dist < min_dist) {
             min_dist = dist;
             best_idx = static_cast<uint8_t>(i);

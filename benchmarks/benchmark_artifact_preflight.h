@@ -69,6 +69,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
@@ -295,27 +296,30 @@ inline std::string resolveModelPath() {
  * Returns the path if the file exists, otherwise returns an empty string.
  */
 inline std::string resolveLoraPath() {
+    const auto resolveIfGguf = [](const std::filesystem::path& artifact) {
+        std::error_code error;
+        auto path = artifact;
+        if (!std::filesystem::is_regular_file(path, error) || error) {
+            return std::string{};
+        }
+        std::array<char, 4> magic{};
+        std::ifstream stream(path, std::ios::binary);
+        if (!stream.read(magic.data(), static_cast<std::streamsize>(magic.size())) ||
+            std::string(magic.data(), magic.size()) != "GGUF") {
+            return std::string{};
+        }
+        path.make_preferred();
+        return path.string();
+    };
+
     const char* explicit_path = std::getenv(kEnvLoraPath);
     if (explicit_path && *explicit_path != '\0') {
-        auto p = std::filesystem::path(explicit_path);
-        std::error_code error;
-        const bool exists = std::filesystem::exists(p, error);
-        if (!exists && !error) {
-            return "";
-        }
-        p.make_preferred();
-        return p.string();
+        return resolveIfGguf(std::filesystem::path(explicit_path));
     }
 
     const auto base = std::filesystem::path(modelBaseDir());
     const auto path = base / kDefaultStubLoraRelPath;
-    auto normalized_path = path;
-    normalized_path.make_preferred();
-    if (std::filesystem::exists(normalized_path)) {
-        return normalized_path.string();
-    }
-
-    return "";
+    return resolveIfGguf(path);
 }
 
 // ---------------------------------------------------------------------------

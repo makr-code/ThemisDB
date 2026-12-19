@@ -327,7 +327,8 @@ BENCHMARK_F(TensorPipelineFixture, MidLayerSummarization_SingleScope)(benchmark:
 BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilar_Top10)(benchmark::State& state) {
     std::string query_key = "adapter:model:v1:query";
     const TensorTrainCore query_core = makeSyntheticTrain(424242);
-    if (!fingerprint_graph_->addAdapter(query_key, query_core, "tenant1", "domain1")) {
+    if (!fingerprint_graph_->addAdapter(
+            query_key, query_core, "domain1", "model", "tenant1")) {
         state.SkipWithError("TensorFingerprintGraph rejected top-10 benchmark fixture");
         return;
     }
@@ -352,7 +353,8 @@ BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilar_Top10)(benchmark:
 BENCHMARK_F(TensorPipelineFixture, FingerprintGraphFindSimilar_Top100)(benchmark::State& state) {
     std::string query_key = "adapter:model:v1:query";
     const TensorTrainCore query_core = makeSyntheticTrain(424243);
-    if (!fingerprint_graph_->addAdapter(query_key, query_core, "tenant1", "domain1")) {
+    if (!fingerprint_graph_->addAdapter(
+            query_key, query_core, "domain1", "model", "tenant1")) {
         state.SkipWithError("TensorFingerprintGraph rejected top-100 benchmark fixture");
         return;
     }

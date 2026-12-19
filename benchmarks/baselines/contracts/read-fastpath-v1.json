@@ -1,0 +1,42 @@
+{
+  "contract_version": 1,
+  "profile": "windows-release-read-fastpath-contract-v1",
+  "workload": {
+    "name": "themis-transaction-read-only-v1",
+    "dataset": "deterministic-users",
+    "population": 1000,
+    "reads_per_transaction": 10,
+    "cache_policy": "warm",
+    "durability": "read-only snapshot cleanup without WAL commit"
+  },
+  "hardware": {
+    "cpu": "Intel Core i7-10700F class, 20 logical CPUs",
+    "gpu": "NVIDIA RTX 3060 (not used by this workload)",
+    "ram": "64 GiB class",
+    "storage": "F: RAID-backed build and benchmark path",
+    "platform": "Windows 11 AMD64"
+  },
+  "runtime": {
+    "product": "candidate database runtime",
+    "build_type": "Release",
+    "database_settings": {
+      "wal": "default",
+      "isolation": "ReadCommitted",
+      "transaction": "managed"
+    },
+    "models": []
+  },
+  "execution": {
+    "min_repetitions": 15,
+    "min_time_seconds": 1,
+    "threads": 1,
+    "warmup": "Google Benchmark fixture setup",
+    "source_hash_policy": "all input SHA-256 values required"
+  },
+  "included_benchmarks": [
+    "TransactionBenchmarkFixture/ReadOnlyTransaction/real_time/threads:1"
+  ],
+  "comparison_metrics": [
+    "real_time"
+  ]
+}

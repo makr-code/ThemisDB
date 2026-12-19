@@ -113,7 +113,10 @@ void BM_ProjectVersioning_CreateSnapshot(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.counters["documents"] = static_cast<double>(document_count);
 }
-BENCHMARK(BM_ProjectVersioning_CreateSnapshot)->Arg(100)->Arg(1000);
+BENCHMARK(BM_ProjectVersioning_CreateSnapshot)
+    ->Arg(100)
+    ->Arg(1000)
+    ->UseRealTime();
 
 void BM_ProjectVersioning_GetSnapshot(benchmark::State& state) {
     ProjectBenchmarkDb db;
@@ -142,7 +145,7 @@ void BM_ProjectVersioning_GetSnapshot(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.counters["documents"] = static_cast<double>(kDocumentCount);
 }
-BENCHMARK(BM_ProjectVersioning_GetSnapshot);
+BENCHMARK(BM_ProjectVersioning_GetSnapshot)->UseRealTime();
 
 void BM_ProjectVersioning_RestoreSnapshot(benchmark::State& state) {
     ProjectBenchmarkDb db;
@@ -171,7 +174,7 @@ void BM_ProjectVersioning_RestoreSnapshot(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.counters["documents"] = static_cast<double>(kDocumentCount);
 }
-BENCHMARK(BM_ProjectVersioning_RestoreSnapshot);
+BENCHMARK(BM_ProjectVersioning_RestoreSnapshot)->UseRealTime();
 
 bool prepareDiffSnapshots(
     ProjectBenchmarkDb& db,
@@ -218,7 +221,7 @@ void BM_ProjectDiff_Snapshots(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.counters["documents"] = static_cast<double>(document_count);
 }
-BENCHMARK(BM_ProjectDiff_Snapshots)->Arg(100)->Arg(1000);
+BENCHMARK(BM_ProjectDiff_Snapshots)->Arg(100)->Arg(1000)->UseRealTime();
 
 void BM_ProjectMerge_ThreeWay(benchmark::State& state) {
     ProjectBenchmarkDb db;
@@ -250,7 +253,7 @@ void BM_ProjectMerge_ThreeWay(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.counters["documents"] = static_cast<double>(kDocumentCount);
 }
-BENCHMARK(BM_ProjectMerge_ThreeWay);
+BENCHMARK(BM_ProjectMerge_ThreeWay)->UseRealTime();
 
 void BM_ProjectTemplate_Instantiate(benchmark::State& state) {
     ProjectBenchmarkDb db;
@@ -273,7 +276,7 @@ void BM_ProjectTemplate_Instantiate(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations());
 }
-BENCHMARK(BM_ProjectTemplate_Instantiate);
+BENCHMARK(BM_ProjectTemplate_Instantiate)->UseRealTime();
 
 void BM_CollaborationManager_LockCycle(benchmark::State& state) {
     ProjectBenchmarkDb db;
@@ -299,7 +302,7 @@ void BM_CollaborationManager_LockCycle(benchmark::State& state) {
     }
     state.SetItemsProcessed(state.iterations());
 }
-BENCHMARK(BM_CollaborationManager_LockCycle);
+BENCHMARK(BM_CollaborationManager_LockCycle)->UseRealTime();
 
 void BM_CollaborationManager_ChangeNotification(benchmark::State& state) {
     ProjectBenchmarkDb db;

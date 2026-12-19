@@ -769,6 +769,21 @@ function(themis_register_transaction_autofocused_tests)
         endif()
 
         add_executable(${_target} "${_src}" ${_extra_sources})
+        if(WIN32)
+            target_sources(${_target} PRIVATE
+                "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp"
+            )
+            set(_transaction_autofocused_gtest GTest::gtest)
+            set(_transaction_autofocused_libs ${TEST_LIBS})
+            list(REMOVE_ITEM
+                _transaction_autofocused_libs
+                GTest::gtest_main
+                GTest::gmock)
+        else()
+            set(_transaction_autofocused_gtest
+                GTest::gtest GTest::gtest_main)
+            set(_transaction_autofocused_libs ${TEST_LIBS})
+        endif()
         target_include_directories(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/include
             ${THEMIS_ROOT_DIR}/src
@@ -776,8 +791,7 @@ function(themis_register_transaction_autofocused_tests)
         if(_stem STREQUAL "test_transaction_occ" AND
            TARGET themis_transaction AND TARGET themis_storage)
             target_link_libraries(${_target} PRIVATE
-                GTest::gtest
-                GTest::gtest_main
+                ${_transaction_autofocused_gtest}
                 themis_transaction
                 themis_storage
                 themis_base
@@ -787,7 +801,7 @@ function(themis_register_transaction_autofocused_tests)
             )
         else()
             target_link_libraries(${_target} PRIVATE
-                ${TEST_LIBS}
+                ${_transaction_autofocused_libs}
                 themis_core
                 spdlog::spdlog
                 Threads::Threads

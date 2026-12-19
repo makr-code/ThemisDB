@@ -32,6 +32,34 @@ using themis::llm::LLMPluginManager;
 
 namespace {
 
+static themis::llm::json benchmarkRuntimeConfig() {
+    int gpu_layers = 0;
+    if (const char* configured =
+            std::getenv("THEMIS_BENCH_LLM_GPU_LAYERS")) {
+        try {
+            gpu_layers = std::stoi(configured);
+        } catch (...) {
+            gpu_layers = 0;
+        }
+    }
+    if (gpu_layers == 0) {
+#ifdef _WIN32
+        _putenv_s("GGML_DISABLE_VULKAN", "1");
+#else
+        setenv("GGML_DISABLE_VULKAN", "1", 1);
+#endif
+    }
+    return {
+        {"n_gpu_layers", gpu_layers},
+        {"n_threads", 1},
+        {"n_ctx", 2048},
+        {"enable_embeddings", false},
+        {"use_flash_attn", false},
+        {"inference_vram_device_id", "vulkan0"},
+        {"inference_vram_budget_mb", 14336},
+        {"inference_vram_reservation_mb", 512}};
+}
+
 class RAIDLoRAPipelineFixture : public benchmark::Fixture {
 public:
     void SetUp(const ::benchmark::State& state) override {
@@ -111,7 +139,9 @@ public:
         if (!ensureBackend(state, manager)) {
             return false;
         }
-        if (!manager.loadModel(model_id, model_path_)) {
+        auto* plugin = manager.getDefaultPlugin();
+        if (!plugin || !plugin->loadModel(
+                model_path_, benchmarkRuntimeConfig())) {
             state.SkipWithError(
                 "Configured GGUF model failed to load through the llama.cpp runtime");
             return false;
@@ -169,7 +199,9 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_ModelLoadSingleShard)
     }
 
     for (auto _ : state) {
-        if (!manager.loadModel("benchmark_model", model_path_)) {
+        auto* plugin = manager.getDefaultPlugin();
+        if (!plugin || !plugin->loadModel(
+                model_path_, benchmarkRuntimeConfig())) {
             state.SkipWithError(
                 "Configured GGUF model failed to load through the llama.cpp runtime");
             return;
@@ -187,17 +219,16 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_ModelLoadSingleShard)
 // Benchmark: LoRA Loading (Single vs Multiple)
 // ═══════════════════════════════════════════════════════════
 
-BENCHMARK_F(RAIDLoRAPipelineFixture, BM_LoRA_LoadSingleAdapter)
+BENCHMARK_DEFINE_F(RAIDLoRAPipelineFixture, BM_LoRA_LoadSingleAdapter)
 (benchmark::State& state) {
     LLMPluginManager manager;
-    state.PauseTiming();
     const bool model_ready = loadModel(state, manager, "benchmark_model");
-    state.ResumeTiming();
     if (!model_ready) {
         return;
     }
     
     for (auto _ : state) {
+        const auto started = std::chrono::steady_clock::now();
         if (!loadLoRA(state, manager, "configured_adapter", "benchmark_model")) {
             return;
         }
@@ -206,17 +237,19 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_LoRA_LoadSingleAdapter)
             state.SkipWithError("Failed to unload the configured LoRA adapter");
             return;
         }
+        state.SetIterationTime(std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - started).count());
     }
     
     state.counters["operations"] = 2;  // load + unload
 }
+BENCHMARK_REGISTER_F(RAIDLoRAPipelineFixture, BM_LoRA_LoadSingleAdapter)
+    ->UseManualTime();
 
-BENCHMARK_F(RAIDLoRAPipelineFixture, BM_LoRA_LoadMultipleAdapters)
+BENCHMARK_DEFINE_F(RAIDLoRAPipelineFixture, BM_LoRA_LoadMultipleAdapters)
 (benchmark::State& state) {
     LLMPluginManager manager;
-    state.PauseTiming();
     const bool model_ready = loadModel(state, manager, "benchmark_model");
-    state.ResumeTiming();
     if (!model_ready) {
         return;
     }
@@ -225,6 +258,7 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_LoRA_LoadMultipleAdapters)
         "configured_adapter_1", "configured_adapter_2", "configured_adapter_3"};
     
     for (auto _ : state) {
+        const auto started = std::chrono::steady_clock::now();
         for (const auto& adapter_id : adapter_ids) {
             if (!loadLoRA(state, manager, adapter_id, "benchmark_model")) {
                 return;
@@ -239,11 +273,15 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_LoRA_LoadMultipleAdapters)
                 return;
             }
         }
+        state.SetIterationTime(std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - started).count());
     }
     
     state.counters["num_adapter_slots"] = static_cast<double>(adapter_count);
     state.SetLabel("same configured adapter loaded into distinct runtime slots");
 }
+BENCHMARK_REGISTER_F(RAIDLoRAPipelineFixture, BM_LoRA_LoadMultipleAdapters)
+    ->UseManualTime();
 
 // ═══════════════════════════════════════════════════════════
 // Benchmark: LoRA Switching Latency
@@ -272,7 +310,9 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_LoRA_SwitchingLatency)
     if (plugin != nullptr && plugin->isModelLoaded()) {
         plugin->unloadModel();
     }
-    if (!runtime.loadModel("benchmark_base", model_path_)) {
+    auto* runtime_plugin = runtime.getDefaultPlugin();
+    if (!runtime_plugin || !runtime_plugin->loadModel(
+            model_path_, benchmarkRuntimeConfig())) {
         state.ResumeTiming();
         state.SkipWithError("Failed to load the configured GGUF model for LoRA benchmark");
         return;
@@ -316,7 +356,7 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_LoRA_SwitchingLatency)
 // Benchmark: Inference Without LoRA (Baseline)
 // ═══════════════════════════════════════════════════════════
 
-BENCHMARK_F(RAIDLoRAPipelineFixture, BM_Inference_WithoutLoRA)
+BENCHMARK_DEFINE_F(RAIDLoRAPipelineFixture, BM_Inference_WithoutLoRA)
 (benchmark::State& state) {
     LLMPluginManager manager;
     state.PauseTiming();
@@ -331,23 +371,28 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_Inference_WithoutLoRA)
         InferenceRequest req;
         req.prompt = "Test query " + std::to_string(counter++);
         req.max_tokens = 64;
-        
+
+        const auto started = std::chrono::steady_clock::now();
         auto resp = manager.generate(req);
+        const auto elapsed = std::chrono::steady_clock::now() - started;
         if (!requireInference(state, resp)) {
             return;
         }
+        state.SetIterationTime(std::chrono::duration<double>(elapsed).count());
         benchmark::DoNotOptimize(resp);
     }
     
     state.counters["baseline"] = 1;
     state.counters["max_tokens"] = 64;
 }
+BENCHMARK_REGISTER_F(RAIDLoRAPipelineFixture, BM_Inference_WithoutLoRA)
+    ->UseManualTime();
 
 // ═══════════════════════════════════════════════════════════
 // Benchmark: Inference With Single LoRA
 // ═══════════════════════════════════════════════════════════
 
-BENCHMARK_F(RAIDLoRAPipelineFixture, BM_Inference_WithSingleLoRA)
+BENCHMARK_DEFINE_F(RAIDLoRAPipelineFixture, BM_Inference_WithSingleLoRA)
 (benchmark::State& state) {
     LLMPluginManager manager;
     state.PauseTiming();
@@ -365,8 +410,10 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_Inference_WithSingleLoRA)
         req.prompt = "Legal query " + std::to_string(counter++);
         req.max_tokens = 64;
         req.lora_adapter_id = "configured_adapter";
-        
+        const auto started = std::chrono::steady_clock::now();
         auto resp = manager.generate(req);
+        state.SetIterationTime(std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - started).count());
         if (!requireInference(state, resp)) {
             return;
         }
@@ -376,12 +423,14 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_Inference_WithSingleLoRA)
     state.counters["lora_loaded"] = 1;
     state.counters["max_tokens"] = 64;
 }
+BENCHMARK_REGISTER_F(RAIDLoRAPipelineFixture, BM_Inference_WithSingleLoRA)
+    ->UseManualTime();
 
 // ═══════════════════════════════════════════════════════════
 // Benchmark: Inference With LoRA Switching
 // ═══════════════════════════════════════════════════════════
 
-BENCHMARK_F(RAIDLoRAPipelineFixture, BM_Inference_WithLoRASwitching)
+BENCHMARK_DEFINE_F(RAIDLoRAPipelineFixture, BM_Inference_WithLoRASwitching)
 (benchmark::State& state) {
     LLMPluginManager manager;
     state.PauseTiming();
@@ -403,7 +452,10 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_Inference_WithLoRASwitching)
         req.lora_adapter_id = use_adapter ? "configured_adapter" : "";
         use_adapter = !use_adapter;
         
+        const auto started = std::chrono::steady_clock::now();
         auto resp = manager.generate(req);
+        state.SetIterationTime(std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - started).count());
         if (!requireInference(state, resp)) {
             return;
         }
@@ -414,6 +466,8 @@ BENCHMARK_F(RAIDLoRAPipelineFixture, BM_Inference_WithLoRASwitching)
     state.counters["max_tokens"] = 64;
     state.SetLabel("configured adapter on/off");
 }
+BENCHMARK_REGISTER_F(RAIDLoRAPipelineFixture, BM_Inference_WithLoRASwitching)
+    ->UseManualTime();
 
 // ═══════════════════════════════════════════════════════════
 // Benchmark: Multi-Shard Concurrent Inference
@@ -442,33 +496,60 @@ BENCHMARK_DEFINE_F(RAIDLoRAPipelineFixture, BM_MultiShard_ConcurrentInference)
     
     size_t counter = 0;
     for (auto _ : state) {
-        std::vector<std::future<themis::llm::InferenceResponse>> responses;
-        responses.reserve(shard_mgrs.size());
-        for (int i = 0; i < num_shards; i++) {
-            InferenceRequest req;
-            req.prompt = "Shard " + std::to_string(i) + " query " + std::to_string(counter);
-            req.max_tokens = 32;
-            req.lora_adapter_id = "configured_adapter";
-            responses.push_back(std::async(
-                std::launch::async,
-                [&manager = shard_mgrs[i], request = std::move(req)]() {
-                    return manager.generate(request);
-                }));
-        }
-        for (auto& pending : responses) {
-            const auto resp = pending.get();
-            if (!requireInference(state, resp)) {
-                return;
+        const auto started = std::chrono::steady_clock::now();
+        for (size_t wave_start = 0;
+             wave_start < shard_mgrs.size();
+             wave_start += themis::llm::kMaxConcurrentInferenceRequestsPerModel) {
+            const size_t wave_end = std::min(
+                shard_mgrs.size(),
+                wave_start + themis::llm::kMaxConcurrentInferenceRequestsPerModel);
+            std::vector<std::future<themis::llm::InferenceResponse>> responses;
+            responses.reserve(wave_end - wave_start);
+            for (size_t i = wave_start; i < wave_end; ++i) {
+                InferenceRequest req;
+                req.prompt = "Shard " + std::to_string(i) +
+                    " query " + std::to_string(counter);
+                req.max_tokens = 32;
+                req.lora_adapter_id = "configured_adapter";
+                responses.push_back(std::async(
+                    std::launch::async,
+                    [&manager = shard_mgrs[i], request = std::move(req)]() {
+                        return manager.generate(request);
+                    }));
             }
-            benchmark::DoNotOptimize(resp);
+            for (auto& pending : responses) {
+                const auto resp = pending.get();
+                if (!requireInference(state, resp)) {
+                    return;
+                }
+                benchmark::DoNotOptimize(resp);
+            }
         }
+        state.SetIterationTime(std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - started).count());
         counter++;
     }
+
+    state.PauseTiming();
+    for (int i = num_shards - 1; i >= 0; --i) {
+        if (!shard_mgrs[static_cast<size_t>(i)].unloadLoRA(
+                "configured_adapter")) {
+            state.SkipWithError(
+                "Failed to unload LoRA during multi-shard teardown");
+            return;
+        }
+        shard_mgrs[static_cast<size_t>(i)].unloadModel(
+            "shard_model_" + std::to_string(i));
+    }
+    state.ResumeTiming();
     
     state.counters["num_shards"] = num_shards;
     state.SetItemsProcessed(state.iterations() * num_shards);
+    state.counters["max_parallel_requests"] =
+        static_cast<double>(themis::llm::kMaxConcurrentInferenceRequestsPerModel);
 }
 BENCHMARK_REGISTER_F(RAIDLoRAPipelineFixture, BM_MultiShard_ConcurrentInference)
+    ->UseManualTime()
     ->Arg(1)
     ->Arg(3)
     ->Arg(5)

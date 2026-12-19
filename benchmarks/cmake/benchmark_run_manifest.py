@@ -2,8 +2,8 @@
 """CTest fixture and benchmark runner; all manifest files are extensionless JSON.
 
 The fixture serializes overlapping CTest invocations sharing a results directory.
-An interrupted CTest can leave the lease behind; remove it only after confirming
-that its owning CTest is no longer running.
+An interrupted CTest can leave the lease behind. A later run atomically recovers
+the lease only after proving that the recorded owner PID is no longer running.
 """
 
 import argparse
@@ -103,6 +103,39 @@ def owner_is_current(lease):
         return False
 
 
+def process_is_running(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return True
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+
+
+def recover_stale_lease(lease):
+    try:
+        owner = load_json(lease / "owner")
+        pid = owner["ctest_pid"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if process_is_running(pid):
+        return False
+    stale = lease.with_name(
+        lease.name + ".stale-" + uuid.uuid4().hex)
+    try:
+        lease.rename(stale)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
 def prepare(args):
     results = Path(args.results_dir)
     lease = lease_path(results)
@@ -115,8 +148,14 @@ def prepare(args):
             current = load_json(results / "manifest")
             if owner["run_id"] == current["run_id"] and current["status"] == "in_progress":
                 return
-        raise RuntimeError(f"Benchmark results are leased: {lease}; "
-                           "if CTest was interrupted, verify its owner is gone before removing it")
+        if not recover_stale_lease(lease):
+            raise RuntimeError(f"Benchmark results are leased by an active or "
+                               f"unverifiable owner: {lease}")
+        try:
+            lease.mkdir()
+        except FileExistsError:
+            raise RuntimeError(
+                f"Benchmark results lease was concurrently reacquired: {lease}")
     try:
         run_id = uuid.uuid4().hex
         write_json(lease / "owner", {"ctest_pid": os.getppid(), "run_id": run_id})

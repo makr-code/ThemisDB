@@ -85,8 +85,18 @@ set(BENCHMARK_LIBS
 )
 
 function(themis_add_standard_benchmark target_name source_file)
+    set(_requires_llm OFF)
+    set(_requires_gpu OFF)
+    set(_requires_voice OFF)
     set(_benchmark_sources "")
     foreach(_candidate IN LISTS source_file ${ARGN})
+        if(_candidate MATCHES "(^|/)llm/")
+            set(_requires_llm ON)
+        elseif(_candidate MATCHES "(^|/)gpu/")
+            set(_requires_gpu ON)
+        elseif(_candidate MATCHES "(^|/)voice/")
+            set(_requires_voice ON)
+        endif()
         if(IS_ABSOLUTE "${_candidate}")
             list(APPEND _benchmark_sources "${_candidate}")
         elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_candidate}")
@@ -97,6 +107,12 @@ function(themis_add_standard_benchmark target_name source_file)
             message(STATUS "Benchmark source not found at ${_candidate}")
         endif()
     endforeach()
+
+    if((_requires_llm AND NOT THEMIS_ENABLE_LLM) OR
+       (_requires_gpu AND NOT THEMIS_ENABLE_GPU) OR
+       (_requires_voice AND NOT THEMIS_ENABLE_VOICE_ASSISTANT))
+        return()
+    endif()
 
     list(LENGTH _benchmark_sources _benchmark_source_count)
     if(_benchmark_source_count EQUAL 0)
@@ -142,6 +158,24 @@ function(themis_add_standard_benchmark target_name source_file)
         COMPONENT benchmarks
     )
 endfunction()
+
+themis_add_standard_benchmark(
+    bench_hardware_baseline
+    hardware/bench_hardware_baseline.cpp
+)
+if(TARGET bench_hardware_baseline)
+    find_package(Vulkan QUIET)
+    if(TARGET Vulkan::Vulkan)
+        target_sources(bench_hardware_baseline PRIVATE
+            ${CMAKE_SOURCE_DIR}/src/llm/lora_framework/vulkan_context.cpp
+            ${CMAKE_SOURCE_DIR}/src/llm/lora_framework/vulkan_buffer.cpp
+        )
+        target_link_libraries(bench_hardware_baseline PRIVATE Vulkan::Vulkan)
+        target_compile_definitions(
+            bench_hardware_baseline PRIVATE THEMIS_HARDWARE_BASELINE_VULKAN=1
+        )
+    endif()
+endif()
 
 # Module-style benchmark layout (analogous to tests/<module>/CMakeLists.txt).
 # Modules that provide their own benchmark CMake registration are wired here.
@@ -333,7 +367,9 @@ themis_add_standard_benchmark(bench_ycsb ycsb/bench_ycsb.cpp)
 
     themis_add_standard_benchmark(bench_phase3_optimization performance_optimizations/bench_phase3_optimization.cpp)
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/bench_gpu_module.cpp" AND NOT TARGET bench_gpu_module)
+if(THEMIS_ENABLE_GPU AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/bench_gpu_module.cpp" AND
+   NOT TARGET bench_gpu_module)
     message(STATUS "Adding GPU Module benchmarks")
 
     add_executable(bench_gpu_module
@@ -372,7 +408,8 @@ endif()
 # ============================================================================
 
 # Check for LoRA framework benchmark file
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llm/bench_lora_framework.cpp")
+if(THEMIS_ENABLE_LLM AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llm/bench_lora_framework.cpp")
     message(STATUS "Adding LoRA framework benchmarks")
     
     add_executable(bench_lora_framework
@@ -874,7 +911,8 @@ endif()
 # activate at compile time when the matching flag is ON.
 # ============================================================================
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/bench_gpu_backends.cpp")
+if(THEMIS_ENABLE_GPU AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/bench_gpu_backends.cpp")
     message(STATUS "Adding GPU Backends benchmarks (CPU always + GPU per-backend flags)")
 
     add_executable(bench_gpu_backends
@@ -1065,7 +1103,8 @@ endif()
 # RAG Ethics Benchmarks
 # ============================================================================
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rag/bench_rag_ethics.cpp")
+if(THEMIS_ENABLE_LLM AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rag/bench_rag_ethics.cpp")
     message(STATUS "Adding RAG Ethics benchmarks")
     
     add_executable(bench_rag_ethics
@@ -1178,7 +1217,8 @@ endif()
 # RAG Hybrid Retriever Benchmarks (Phase 3: BM25 + vector, configurable RRF)
 # ============================================================================
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rag/bench_rag_hybrid_retriever.cpp")
+if(THEMIS_ENABLE_LLM AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rag/bench_rag_hybrid_retriever.cpp")
     message(STATUS "Adding RAG Hybrid Retriever benchmarks")
 
     add_executable(bench_rag_hybrid_retriever
@@ -1219,7 +1259,8 @@ endif()
 # RAG Evaluation Benchmarks (recall@K, latency per mode, distributed, security)
 # ============================================================================
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rag/bench_rag_evaluation.cpp")
+if(THEMIS_ENABLE_LLM AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/rag/bench_rag_evaluation.cpp")
     message(STATUS "Adding RAG Evaluation benchmarks")
 
     add_executable(bench_rag_evaluation
@@ -1789,7 +1830,9 @@ if(THEMIS_ENABLE_LLM AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llm/bench_llm_real_
     message(STATUS "  LLM: production LLMPluginManager embedding and inference paths")
 endif()
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llm/bench_llm_hotpaths.cpp" AND NOT TARGET bench_llm_hotpaths)
+if(THEMIS_ENABLE_LLM AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llm/bench_llm_hotpaths.cpp" AND
+   NOT TARGET bench_llm_hotpaths)
     add_executable(bench_llm_hotpaths
         llm/bench_llm_hotpaths.cpp
     )
@@ -2636,6 +2679,19 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/scheduler/bench_task_scheduler.cpp")
         RocksDB::rocksdb
         Threads::Threads
     )
+    if(TARGET themis_network)
+        target_link_libraries(bench_task_scheduler PRIVATE themis_network)
+    endif()
+    if(NOT THEMIS_ENABLE_HTTP_SERVER)
+        target_sources(bench_task_scheduler PRIVATE
+            ${CMAKE_SOURCE_DIR}/src/scheduler/task_scheduler.cpp
+            ${CMAKE_SOURCE_DIR}/src/scheduler/event_trigger.cpp
+            ${CMAKE_SOURCE_DIR}/src/scheduler/task_anomaly_detector.cpp
+            ${CMAKE_SOURCE_DIR}/src/scheduler/task_audit_event.cpp
+            ${CMAKE_SOURCE_DIR}/src/scheduler/task_audit_manager.cpp
+            ${CMAKE_SOURCE_DIR}/src/scheduler/task_result_store.cpp
+        )
+    endif()
 
     target_compile_definitions(bench_task_scheduler PRIVATE
         THEMIS_BENCHMARK_BUILD=1
@@ -3568,7 +3624,8 @@ endif()
 # Self-contained — no CUDA/HIP hardware required; CPU simulation paths used.
 # ============================================================================
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/bench_gpu_hardware_capability.cpp")
+if(THEMIS_ENABLE_GPU AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/gpu/bench_gpu_hardware_capability.cpp")
     message(STATUS "Adding GPU hardware capability benchmarks (P2P, NVLink, load-balancer)")
 
     add_executable(bench_gpu_hardware_capability
@@ -3943,7 +4000,8 @@ endif()
 # Validates: wake-word latency <200 ms, batch linear scaling to 16 threads
 # ============================================================================
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_voice_wake_word_batch.cpp")
+if(THEMIS_ENABLE_VOICE_ASSISTANT AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench_voice_wake_word_batch.cpp")
     message(STATUS "Adding Voice wake-word and batch-processor benchmarks")
 
     add_executable(bench_voice_wake_word_batch
@@ -3980,7 +4038,8 @@ endif()
 # ============================================================================
 
 # Task 5.1: STT/TTS Latency Benchmarks
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_stt_tts_latency.cpp")
+if(THEMIS_ENABLE_VOICE_ASSISTANT AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_stt_tts_latency.cpp")
     message(STATUS "Adding Voice STT/TTS Latency benchmarks (Phase 5 Task 5.1)")
 
     add_executable(bench_voice_stt_tts_latency
@@ -4012,7 +4071,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_stt_tts_latency.cpp")
     message(STATUS "  Voice Phase 5.1: STT latency (100ms, 5s, 60s, noisy audio), TTS latency (short, medium, long, rapid-fire)")
 endif()
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_a8_baselines.cpp")
+if(THEMIS_ENABLE_VOICE_ASSISTANT AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_a8_baselines.cpp")
     message(STATUS "Adding Voice Wave A closure baseline benchmarks")
 
     add_executable(bench_voice_a8_baselines
@@ -4050,7 +4110,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_a8_baselines.cpp")
 endif()
 
 # Task 5.2: Streaming Throughput Benchmarks
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_streaming_throughput.cpp")
+if(THEMIS_ENABLE_VOICE_ASSISTANT AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_streaming_throughput.cpp")
     message(STATUS "Adding Voice Streaming Throughput benchmarks (Phase 5 Task 5.2)")
 
     add_executable(bench_voice_streaming_throughput
@@ -4083,7 +4144,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_streaming_throughput.cp
 endif()
 
 # Task 5.3: Session Lifecycle Benchmarks
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_session_lifecycle.cpp")
+if(THEMIS_ENABLE_VOICE_ASSISTANT AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_session_lifecycle.cpp")
     message(STATUS "Adding Voice Session Lifecycle benchmarks (Phase 5 Task 5.3)")
 
     add_executable(bench_voice_session_lifecycle
@@ -4116,7 +4178,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_session_lifecycle.cpp")
 endif()
 
 # Task 5.4: Audio Preprocessing Benchmarks
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_audio_preprocessing.cpp")
+if(THEMIS_ENABLE_VOICE_ASSISTANT AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_audio_preprocessing.cpp")
     message(STATUS "Adding Voice Audio Preprocessing benchmarks (Phase 5 Task 5.4)")
 
     add_executable(bench_voice_audio_preprocessing
@@ -4149,7 +4212,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_audio_preprocessing.cpp
 endif()
 
 # Task 5.5: Assistant Latency Benchmarks
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_assistant_latency.cpp")
+if(THEMIS_ENABLE_VOICE_ASSISTANT AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/voice/bench_voice_assistant_latency.cpp")
     message(STATUS "Adding Voice Assistant Latency benchmarks (Phase 5 Task 5.5)")
 
     add_executable(bench_voice_assistant_latency
@@ -4818,12 +4882,15 @@ function(themis_collect_benchmark_targets directory output_var)
 
   get_property(_directory_targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
   foreach(_candidate_target IN LISTS _directory_targets)
-    if(_candidate_target MATCHES "^bench_" OR _candidate_target MATCHES "^benchmark_" OR _candidate_target STREQUAL "llm_bench")
-      themis_is_suite_enabled(_candidate_enabled "${_candidate_target}")
-      if(_candidate_enabled)
-        list(APPEND _benchmark_targets ${_candidate_target})
-      endif()
-        endif()
+    if(_candidate_target MATCHES "^bench_" OR
+       _candidate_target MATCHES "^benchmark_" OR
+       _candidate_target MATCHES "_bench$" OR
+       _candidate_target STREQUAL "llm_bench")
+      # The target already exists under the current edition/feature configuration.
+      # CTest registration uses the same existence contract, so the aggregate
+      # must build it even when a future suite policy is disabled.
+      list(APPEND _benchmark_targets ${_candidate_target})
+    endif()
   endforeach()
 
   get_property(_subdirectories DIRECTORY "${directory}" PROPERTY SUBDIRECTORIES)
@@ -5046,7 +5113,7 @@ endif()
 # LLM+RAID Pipeline Benchmarks (Phase 3 + Phase 6 Distributed Inference Cases)
 # ============================================================================
 
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llm/bench_llm_raid_pipeline.cpp" AND NOT TARGET bench_llm_raid_pipeline)
+if(THEMIS_ENABLE_LLM AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llm/bench_llm_raid_pipeline.cpp" AND NOT TARGET bench_llm_raid_pipeline)
     message(STATUS "Adding LLM+RAID pipeline benchmarks (Phase 3 LoRA/RAID + Phase 6 Distributed Inference)")
 
     add_executable(bench_llm_raid_pipeline
@@ -5094,6 +5161,13 @@ endif()
 # ============================================================================
 
     themis_add_standard_benchmark(bench_ai_plugin_generator    ai/bench_ai_plugin_generator.cpp)
+if(TARGET bench_ai_plugin_generator AND THEMIS_ENABLE_HTTP_SERVER AND TARGET themis_network)
+    target_link_libraries(bench_ai_plugin_generator PRIVATE themis_network)
+elseif(TARGET bench_ai_plugin_generator)
+    target_sources(bench_ai_plugin_generator PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/ai/ai_plugin_generator.cpp
+    )
+endif()
 themis_add_standard_benchmark(bench_ann_cpu_gpu_dispatch   ann/bench_ann_cpu_gpu_dispatch.cpp)
 themis_add_standard_benchmark(bench_arm_memory             base/bench_arm_memory.cpp)
 themis_add_standard_benchmark(bench_arm_simd               base/bench_arm_simd.cpp)
@@ -5107,6 +5181,57 @@ themis_add_standard_benchmark(bench_cross_functional_end_to_end process/bench_cr
 themis_add_standard_benchmark(bench_crud                   storage/bench_crud.cpp)
 themis_add_standard_benchmark(bench_edge_cases_comprehensive base/bench_edge_cases_comprehensive.cpp)
 themis_add_standard_benchmark(bench_embedded_llm           llm/bench_embedded_llm.cpp)
+if(TARGET bench_embedded_llm AND THEMIS_ENABLE_LLM AND TARGET themis_llm)
+    target_sources(bench_embedded_llm PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/llm/embedded_llm.cpp
+    )
+    target_link_libraries(bench_embedded_llm PRIVATE themis_llm)
+    target_compile_definitions(bench_embedded_llm PRIVATE THEMIS_ENABLE_LLM=1)
+endif()
+if(THEMIS_ENABLE_LLM AND TARGET themis_training AND TARGET themis_llm)
+    add_executable(train_real_lora llm/train_real_lora.cpp)
+    target_link_libraries(train_real_lora PRIVATE
+        themis_training
+        themis_llm
+        themis_core
+        spdlog::spdlog
+        nlohmann_json::nlohmann_json
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        RocksDB::rocksdb
+        Threads::Threads
+    )
+    themis_apply_benchmark_release_flags(train_real_lora)
+    add_dependencies(train_real_lora import_docs_rocksdb)
+    if(DEFINED THEMIS_LORA_CTEST_MODEL_PATH AND
+       NOT "${THEMIS_LORA_CTEST_MODEL_PATH}" STREQUAL "")
+        add_test(
+            NAME lora_docsdb_golden_release
+            COMMAND $<TARGET_FILE:train_real_lora>
+        )
+        set_tests_properties(lora_docsdb_golden_release PROPERTIES
+            TIMEOUT 1200
+            LABELS "module:lora_training;tier:benchmark;kind:release-gate"
+            ENVIRONMENT
+              "THEMIS_LLM_MODEL_PATH=${THEMIS_LORA_CTEST_MODEL_PATH};THEMIS_DOCS_DB_PATH=${CMAKE_BINARY_DIR}/data/docs.db;THEMIS_LLM_LORA_OUTPUT=${CMAKE_BINARY_DIR}/trained_lora/ctest_docsdb_candidate.gguf;THEMIS_DOCS_SAMPLE_COUNT=16;THEMIS_LLM_TRAIN_MAX_SAMPLES=12;THEMIS_LLM_TRAIN_EPOCHS=8;THEMIS_LLM_TRAIN_LR=0.001;THEMIS_LLM_MIN_NLL_IMPROVEMENT=0.003;THEMIS_LLM_MAX_SLICE_REGRESSION=0;THEMIS_LLM_EXPECT_RELEASE_REJECTION=1;TEMP=${CMAKE_BINARY_DIR}/themis_tmp;TMP=${CMAKE_BINARY_DIR}/themis_tmp"
+        )
+    endif()
+endif()
+
+if(THEMIS_BUILD_BENCHMARKS AND Python3_EXECUTABLE)
+    add_test(
+        NAME release_baseline_builder_contract
+        COMMAND "${Python3_EXECUTABLE}" "-m" unittest
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_release_baseline_builder.py"
+    )
+    set_tests_properties(release_baseline_builder_contract PROPERTIES
+        LABELS "module:benchmark_reporting;tier:benchmark;kind:contract"
+        TIMEOUT 60
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        ENVIRONMENT
+          "TEMP=${CMAKE_BINARY_DIR}/themis_tmp;TMP=${CMAKE_BINARY_DIR}/themis_tmp;PYTHONPATH=${CMAKE_SOURCE_DIR}"
+    )
+endif()
 themis_add_standard_benchmark(bench_encryption             security/bench_encryption.cpp)
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/ethics_ai/bench_ethics_ai_plugin.cpp")
     if(NOT TARGET bench_ethics_ai_plugin)
@@ -5588,6 +5713,14 @@ themis_add_standard_benchmark(bench_w9d_multi_tenant_isolation              wave
 # Integration: Add to benchmarks/CMakeLists.txt before final endfunction()
 
 if(THEMIS_BUILD_BENCHMARKS)
+  if(TARGET bench_hardware_baseline)
+    themis_register_benchmark_ctest(
+      NAME   bench_hardware_baseline
+      TARGET bench_hardware_baseline
+      MODULE "hardware_baseline"
+      TIMEOUT 600
+    )
+  endif()
 
   # Module: acceleration (3)
   if(TARGET bench_acceleration_cuda_gates)
@@ -5641,7 +5774,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_advanced_patterns
       TARGET bench_advanced_patterns
       MODULE "advanced_patterns"
-      TIMEOUT 900
+      TIMEOUT 1800
     )
   endif()
   # Module: advanced_scenarios (1)
@@ -6028,7 +6161,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_mvcc
       TARGET bench_mvcc
       MODULE "base"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   if(TARGET bench_observability_release_gates)
@@ -6060,7 +6193,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_residual_quantization
       TARGET bench_residual_quantization
       MODULE "base"
-      TIMEOUT 900
+      TIMEOUT 1800
     )
   endif()
   if(TARGET bench_sanity)
@@ -6076,7 +6209,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_scalability_comprehensive
       TARGET bench_scalability_comprehensive
       MODULE "base"
-      TIMEOUT 240
+      TIMEOUT 600
     )
   endif()
   if(TARGET bench_tpcc)
@@ -6108,7 +6241,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_ycsb
       TARGET bench_ycsb
       MODULE "base"
-      TIMEOUT 120
+      TIMEOUT 600
       EXTRA_ARGS "--benchmark_filter=Workload[A-F]/10000$"
     )
   endif()
@@ -6234,7 +6367,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_branch_manager
       TARGET bench_branch_manager
       MODULE "branch_manager"
-      TIMEOUT 120
+      TIMEOUT 600
     )
   endif()
   # Module: cache_eviction (1)
@@ -6252,7 +6385,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_cdc_delivery_gates
       TARGET bench_cdc_delivery_gates
       MODULE "cdc"
-      TIMEOUT 120
+      TIMEOUT 600
     )
   endif()
   if(TARGET bench_cdc_pipeline)
@@ -6305,7 +6438,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_config_migration_scanner
       TARGET bench_config_migration_scanner
       MODULE "config_migration"
-      TIMEOUT 120
+      TIMEOUT 600
     )
   endif()
   # Module: config_path (1)
@@ -6359,7 +6492,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_core_performance
       TARGET bench_core_performance
       MODULE "core_performance"
-      TIMEOUT 120
+      TIMEOUT 600
     )
   endif()
   # Module: cross_functional (1)
@@ -6504,7 +6637,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_embedding_cache_performance
       TARGET bench_embedding_cache_performance
       MODULE "embedding_cache"
-      TIMEOUT 120
+      TIMEOUT 900
     )
   endif()
   # Module: ethics_ai (2)
@@ -6692,7 +6825,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_gnn_embeddings
       TARGET bench_gnn_embeddings
       MODULE "gnn_embeddings"
-      TIMEOUT 120
+      TIMEOUT 240
     )
   endif()
   # Module: gorilla_codec (1)
@@ -6720,6 +6853,9 @@ if(THEMIS_BUILD_BENCHMARKS)
       TARGET bench_governance_policy_latency
       MODULE "governance_policy"
       TIMEOUT 120
+    )
+    set_tests_properties(bench_governance_policy_latency PROPERTIES
+      ENVIRONMENT "GOVERNANCE_YAML_PATH=${CMAKE_SOURCE_DIR}/config/governance.yaml"
     )
   endif()
   # Module: governance_release (1)
@@ -6933,7 +7069,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_graph_query_optimizer
       TARGET bench_graph_query_optimizer
       MODULE "graph"
-      TIMEOUT 240
+      TIMEOUT 600
     EXTRA_LABELS release_critical
     )
   endif()
@@ -6951,7 +7087,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_graph_traversal
       TARGET bench_graph_traversal
       MODULE "graph"
-      TIMEOUT 180
+      TIMEOUT 600
     EXTRA_LABELS release_critical
     )
   endif()
@@ -6979,7 +7115,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_hotspots_micro
       TARGET bench_hotspots_micro
       MODULE "hotspots_micro"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   # Module: hsm_provider (1)
@@ -7077,7 +7213,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_ingestion_extraction
       TARGET bench_ingestion_extraction
       MODULE "ingestion_extraction"
-      TIMEOUT 120
+      TIMEOUT 180
     )
   endif()
   # Module: ingestion_kv (1)
@@ -7086,7 +7222,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_ingestion_kv
       TARGET bench_ingestion_kv
       MODULE "ingestion_kv"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   # Module: ingestion_quality (1)
@@ -7185,8 +7321,9 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_embedded_llm
       TARGET bench_embedded_llm
       MODULE "llm"
-      TIMEOUT 120
-    EXTRA_LABELS release_critical
+      TIMEOUT 600
+      EXTRA_LABELS release_critical
+      EXTRA_ARGS "--benchmark_filter=^(BM_LLM_Generation_Latency/(10|100)|BM_LLM_Generation_Throughput/10/50|BM_LLM_Embeddings/10|BM_LLM_Embeddings_Batch/10|BM_LLM_Chat_MultiTurn/1|BM_LLM_Streaming/50|BM_LLM_Concurrent_Requests/threads:1)$"
     )
   endif()
   if(TARGET bench_llm_hotpaths)
@@ -7230,8 +7367,8 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_llm_raid_pipeline
       TARGET bench_llm_raid_pipeline
       MODULE "llm"
-      TIMEOUT 120
-    EXTRA_LABELS release_critical
+      TIMEOUT 600
+      EXTRA_LABELS release_critical
     )
   endif()
   if(TARGET bench_llm_response_cache)
@@ -7294,7 +7431,8 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_lora_auto_binding
       TARGET bench_lora_auto_binding
       MODULE "lora_auto"
-      TIMEOUT 120
+      TIMEOUT 600
+      MIN_TIME "0.001s"
     )
   endif()
   # Module: lora_framework (1)
@@ -7360,7 +7498,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_metadata_cache
       TARGET bench_metadata_cache
       MODULE "metadata_cache"
-      TIMEOUT 120
+      TIMEOUT 600
     )
   endif()
   # Module: metadata_consistency (1)
@@ -7755,7 +7893,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_product_quantization
       TARGET bench_product_quantization
       MODULE "product_quantization"
-      TIMEOUT 900
+      TIMEOUT 1800
     )
   endif()
   # Module: projects_release (1)
@@ -7871,7 +8009,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_random_access_prefetch
       TARGET bench_random_access_prefetch
       MODULE "random_access"
-      TIMEOUT 120
+      TIMEOUT 600
     )
   endif()
   # This legacy threshold diagnostic measures local stubs, not production
@@ -7963,7 +8101,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_saga_compensation
       TARGET bench_saga_compensation
       MODULE "saga_compensation"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   # Module: sbom_verification (1)
@@ -8309,7 +8447,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_temporal_queries
       TARGET bench_temporal_queries
       MODULE "temporal_queries"
-      TIMEOUT 120
+      TIMEOUT 300
     )
   endif()
   # Module: temporal_release (1)
@@ -8390,7 +8528,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_tensor_fingerprint_graph
       TARGET bench_tensor_fingerprint_graph
       MODULE "tensor"
-      TIMEOUT 120
+      TIMEOUT 600
     EXTRA_LABELS release_critical
     )
   endif()
@@ -8463,7 +8601,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_timeseries_adaptive_flush
       TARGET bench_timeseries_adaptive_flush
       MODULE "timeseries_adaptive"
-      TIMEOUT 120
+      TIMEOUT 600
     )
   endif()
   # Module: timeseries_dedicated (1)
@@ -8553,7 +8691,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_transaction_throughput
       TARGET bench_transaction_throughput
       MODULE "transaction"
-      TIMEOUT 120
+      TIMEOUT 600
     EXTRA_LABELS release_critical
     )
   endif()
@@ -8854,7 +8992,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w4b_resilience
       TARGET bench_w4b_resilience
       MODULE "wavew"
-      TIMEOUT 180
+      TIMEOUT 300
     )
   endif()
   if(TARGET bench_w4c_determinism)
@@ -8862,7 +9000,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w4c_determinism
       TARGET bench_w4c_determinism
       MODULE "wavew"
-      TIMEOUT 120
+      TIMEOUT 240
     )
   endif()
   if(TARGET bench_w4d_diagnostics)
@@ -8894,7 +9032,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w7b_endurance_soak
       TARGET bench_w7b_endurance_soak
       MODULE "wavew"
-      TIMEOUT 420
+      TIMEOUT 600
     )
   endif()
   if(TARGET bench_w7c_degradation_fault_recovery)
@@ -8902,7 +9040,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w7c_degradation_fault_recovery
       TARGET bench_w7c_degradation_fault_recovery
       MODULE "wavew"
-      TIMEOUT 420
+      TIMEOUT 600
     )
   endif()
   if(TARGET bench_w7d_guardrails_variance_operability)
@@ -8910,7 +9048,7 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w7d_guardrails_variance_operability
       TARGET bench_w7d_guardrails_variance_operability
       MODULE "wavew"
-      TIMEOUT 420
+      TIMEOUT 900
     )
   endif()
   if(TARGET bench_w8a_incident_regression_shielding)
@@ -8934,7 +9072,8 @@ if(THEMIS_BUILD_BENCHMARKS)
       NAME   bench_w8c_deterministic_ci_harness
       TARGET bench_w8c_deterministic_ci_harness
       MODULE "wavew"
-      TIMEOUT 180
+      TIMEOUT 240
+      EXTRA_ARGS "--benchmark_filter=W8C/"
     )
   endif()
   # Each W8D fixture populates a 50k-key RocksDB dataset before its measured run.

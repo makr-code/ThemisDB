@@ -356,6 +356,7 @@ BENCHMARK_DEFINE_F(SagaBenchmarkFixture, CompensationWithErrors)(benchmark::Stat
 }
 
 BENCHMARK_REGISTER_F(SagaBenchmarkFixture, CompensationWithErrors)
+    ->UseRealTime()
     ->Unit(benchmark::kMicrosecond);
 
 // ============================================================================

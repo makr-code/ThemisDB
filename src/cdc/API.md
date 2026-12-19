@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-30"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-19"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -59,6 +59,14 @@ Doxygen comments.
   preserves at-least-once delivery semantics. This overload was validated by
   `test_api_grpc_batch_transaction_api_FocusedTests` for commit/reopen and
   rollback/no-outbox behavior, not for relay/crash idempotence.
+- `TransactionManager` lazily reserves sequence blocks with
+  `OutboxWriter::reserveSequenceRange()` when a per-manager block is exhausted,
+  then stages each selected sequence with `writeReservedToOutbox()` in the
+  application transaction. The short reservation transaction removes the
+  prior lock held across the lifetime of an open writer transaction, while the
+  normal commit path reuses in-memory block numbers without another RocksDB
+  counter transaction. Entity and outbox records remain atomic at application
+  commit; failed application commits can leave sequence-number gaps.
 - `OutboxRelay::relayOnce()` counts a record as published only after the
   PUBLISHED state write succeeds. If the Changefeed event is already durable
   but the state write fails, the record remains PENDING and can be reconciled

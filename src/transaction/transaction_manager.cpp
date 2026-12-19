@@ -30,6 +30,7 @@
 #include <limits>
 #include <stdexcept>
 #include <thread>
+#include <unordered_map>
 
 namespace themis {
 
@@ -79,6 +80,38 @@ static TransactionManager::Status rollbackOperationError(
     return status;
 }
 
+struct TransactionManager::OutboxSequenceAllocator {
+    static constexpr size_t kReservationBlockSize = 1024;
+
+    uint64_t reserve(RocksDBWrapper& db, size_t count) {
+        if (count == 0) {
+            throw std::invalid_argument(
+                "outbox sequence reservation count must be greater than zero");
+        }
+        std::lock_guard<std::mutex> lock(mutex);
+        const uint64_t required = static_cast<uint64_t>(count);
+        if (next_sequence == 0 ||
+            next_sequence > last_sequence ||
+            last_sequence - next_sequence + 1 < required) {
+            cdc::OutboxWriter writer(db.getRawDB());
+            const size_t reservation_size =
+                std::max(count, kReservationBlockSize);
+            next_sequence = writer.reserveSequenceRange(reservation_size);
+            last_sequence =
+                next_sequence +
+                static_cast<uint64_t>(reservation_size - 1);
+        }
+        const uint64_t first = next_sequence;
+        next_sequence += required;
+        return first;
+    }
+
+private:
+    std::mutex mutex;
+    uint64_t next_sequence{0};
+    uint64_t last_sequence{0};
+};
+
 TransactionManager::OwnerLifetime::Call::Call(
     std::shared_ptr<OwnerLifetime> state)
     : state_(std::move(state)) {
@@ -122,6 +155,8 @@ TransactionManager::TransactionManager(RocksDBWrapper& db,
                                        GraphIndexManager& graphIdx,
                                        VectorIndexManager& vecIdx)
     : owner_lifetime_(std::make_shared<OwnerLifetime>(this)),
+      outbox_sequence_allocator_(
+          std::make_shared<OutboxSequenceAllocator>()),
       db_(db), secIdx_(secIdx), graphIdx_(graphIdx), vecIdx_(vecIdx) {
     try {
         deadlock_detector_running_ = true;
@@ -586,7 +621,8 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(Isolation
     auto txn_id = generateTransactionId();
     std::shared_ptr<Transaction> txn(new Transaction(
         txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation,
-        &lock_manager_, std::string_view{}, owner_lifetime_));
+        &lock_manager_, std::string_view{}, owner_lifetime_,
+        outbox_sequence_allocator_));
     // Inject history/conflict managers so the transaction can record history entries
     // and build conflict artifacts.
     txn->history_mgr_  = history_mgr_;
@@ -609,7 +645,7 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(Isolation
     updateStatsWithSeqLock([this]() {
         total_begun_.fetch_add(1, std::memory_order_relaxed);
     });
-    THEMIS_INFO("Transaction {} begun (isolation: {})", txn_id,
+    THEMIS_DEBUG("Transaction {} begun (isolation: {})", txn_id,
                isolation == IsolationLevel::READ_UNCOMMITTED  ? "READ_UNCOMMITTED"  :
                isolation == IsolationLevel::READ_COMMITTED    ? "READ_COMMITTED"    :
                isolation == IsolationLevel::REPEATABLE_READ   ? "REPEATABLE_READ"   :
@@ -640,7 +676,8 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(
     std::shared_ptr<Transaction> txn(new Transaction(
                                               txn_id, db_, secIdx_, graphIdx_, vecIdx_,
                                               isolation, &lock_manager_,
-                                              std::string(tenant_id), owner_lifetime_));
+                                              std::string(tenant_id), owner_lifetime_,
+                                              outbox_sequence_allocator_));
     txn->history_mgr_  = history_mgr_;
     txn->conflict_mgr_ = conflict_mgr_;
     applyDefaultTimeout(*txn);
@@ -666,7 +703,7 @@ TransactionManager::TransactionId TransactionManager::beginTransaction(
     updateStatsWithSeqLock([this]() {
         total_begun_.fetch_add(1, std::memory_order_relaxed);
     });
-    THEMIS_INFO("Transaction {} begun for tenant '{}' (isolation: {})", txn_id, tenant_id,
+    THEMIS_DEBUG("Transaction {} begun for tenant '{}' (isolation: {})", txn_id, tenant_id,
                isolation == IsolationLevel::READ_UNCOMMITTED  ? "READ_UNCOMMITTED"  :
                isolation == IsolationLevel::READ_COMMITTED    ? "READ_COMMITTED"    :
                isolation == IsolationLevel::REPEATABLE_READ   ? "REPEATABLE_READ"   :
@@ -1404,7 +1441,10 @@ size_t TransactionManager::abortTimedOutTransactions() {
  */
 TransactionManager::Transaction TransactionManager::begin(IsolationLevel isolation) {
     auto txn_id = generateTransactionId();
-    Transaction txn(txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation, &lock_manager_);
+    Transaction txn(
+        txn_id, db_, secIdx_, graphIdx_, vecIdx_, isolation,
+        &lock_manager_, std::string_view{}, nullptr,
+        outbox_sequence_allocator_);
     txn.history_mgr_  = history_mgr_;
     txn.conflict_mgr_ = conflict_mgr_;
     applyDefaultTimeout(txn);
@@ -1422,7 +1462,7 @@ TransactionManager::Transaction::Transaction(TransactionId id,
                                              LockManager* lock_manager,
                                              std::string_view tenant_id)
     : Transaction(id, db, secIdx, graphIdx, vecIdx, isolation,
-                  lock_manager, tenant_id, nullptr) {}
+                  lock_manager, tenant_id, nullptr, nullptr) {}
 
 TransactionManager::Transaction::Transaction(
     TransactionId id,
@@ -1433,13 +1473,16 @@ TransactionManager::Transaction::Transaction(
     IsolationLevel isolation,
     LockManager* lock_manager,
     std::string_view tenant_id,
-    std::shared_ptr<OwnerLifetime> owner_lifetime)
+    std::shared_ptr<OwnerLifetime> owner_lifetime,
+    std::shared_ptr<OutboxSequenceAllocator> outbox_sequence_allocator)
     : id_(id), owner_lifetime_(std::move(owner_lifetime)),
       db_(db), secIdx_(secIdx), graphIdx_(graphIdx),
       vecIdx_(vecIdx), isolation_(isolation),
       start_time_(std::chrono::system_clock::now()),
       lock_manager_(lock_manager),
-      tenant_id_(tenant_id) {
+      tenant_id_(tenant_id),
+      outbox_sequence_allocator_(
+          std::move(outbox_sequence_allocator)) {
     if (!validEntityTenant(tenant_id)) {
         throw std::invalid_argument(
             "Transaction: invalid tenant namespace component");
@@ -1470,13 +1513,14 @@ TransactionManager::Transaction::Transaction(
         const std::string raw(ddl_generation.value()->begin(),
                               ddl_generation.value()->end());
         try {
-            ddl_generation_snapshot_ = std::stoull(raw);
+            ddl_generation_snapshot_ =
+                std::stoull(raw);
         } catch (...) {
             ddl_generation_snapshot_ = 0;
         }
     }
     saga_ = std::make_unique<Saga>();
-    THEMIS_INFO("Transaction {} initialized with MVCC and SAGA support (isolation: {})",
+    THEMIS_DEBUG("Transaction {} initialized with MVCC and SAGA support (isolation: {})",
                id_,
                isolation_ == IsolationLevel::READ_UNCOMMITTED ? "READ_UNCOMMITTED" :
                isolation_ == IsolationLevel::READ_COMMITTED   ? "READ_COMMITTED"   :
@@ -1484,6 +1528,8 @@ TransactionManager::Transaction::Transaction(
                isolation_ == IsolationLevel::SERIALIZABLE     ? "SERIALIZABLE"     :
                                                                 "UNKNOWN");
 }
+
+TransactionManager::Transaction::~Transaction() = default;
 
 void TransactionManager::Transaction::captureDuration() noexcept {
     finished_duration_ms_.store(
@@ -1549,8 +1595,13 @@ TransactionManager::Transaction::Transaction(Transaction&& other)
       our_values_(std::move(other.our_values_)),
       savepoints_(std::move(other.savepoints_)),
       write_set_(std::move(other.write_set_)),
+      pending_outbox_records_(std::move(other.pending_outbox_records_)),
+      outbox_sequence_allocator_(
+          std::move(other.outbox_sequence_allocator_)),
       read_only_(other.read_only_),
-      tenant_id_(std::move(other.tenant_id_)) {
+      tenant_id_(std::move(other.tenant_id_)),
+      ddl_generation_snapshot_(other.ddl_generation_snapshot_),
+      ddl_fence_checked_(other.ddl_fence_checked_) {
     other.finished_.store(true, std::memory_order_release);
     other.rollback_cleanup_pending_ = false;
     other.commit_outcome_unknown_ = false;
@@ -1598,6 +1649,9 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         saga_ = std::move(other.saga_);
         savepoints_ = std::move(other.savepoints_);
         write_set_ = std::move(other.write_set_);
+        pending_outbox_records_ = std::move(other.pending_outbox_records_);
+        outbox_sequence_allocator_ =
+            std::move(other.outbox_sequence_allocator_);
         lock_manager_ = other.lock_manager_;
         other.lock_manager_ = nullptr;
         history_mgr_  = other.history_mgr_;
@@ -1608,6 +1662,8 @@ TransactionManager::Transaction& TransactionManager::Transaction::operator=(Tran
         our_values_  = std::move(other.our_values_);
         read_only_ = other.read_only_;
         tenant_id_   = std::move(other.tenant_id_);
+        ddl_generation_snapshot_ = other.ddl_generation_snapshot_;
+        ddl_fence_checked_ = other.ddl_fence_checked_;
         timeout_ms_.store(other.timeout_ms_.load(std::memory_order_acquire), std::memory_order_release);
         finished_duration_ms_.store(other.finished_duration_ms_.load(std::memory_order_acquire), std::memory_order_release);
         rollback_cleanup_pending_ = other.rollback_cleanup_pending_;
@@ -1685,8 +1741,6 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
         } catch (...) {
             return Status::Error("putEntity: malformed DDL generation fence");
         }
-    } else if (ddl_generation_snapshot_ != 0) {
-        return Status::Error("putEntity: DDL fence blocks stale snapshot");
     }
 
     // SSI: check for predicate conflict before writing
@@ -1696,14 +1750,10 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
     }
 
     const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
-    if (!mvcc_txn_->getForUpdate(ver_key)) {
-        return Status::Error("putEntity: failed to lock version marker");
-    }
-
-    auto version_result = mvcc_txn_->get(ver_key);
+    auto version_result = mvcc_txn_->getForUpdateChecked(ver_key);
     if (!version_result) {
         return Status::Error(
-            "putEntity: failed to read version marker: " +
+            "putEntity: failed to lock and read version marker: " +
             version_result.error().message());
     }
     const auto& raw_version = version_result.value();
@@ -1716,19 +1766,25 @@ TransactionManager::Status TransactionManager::Transaction::putEntity(std::strin
         current_version = *decoded;
     }
 
-    const auto entity_result = mvcc_txn_->get(key);
-    if (!entity_result) {
+    auto preimage = mvcc_txn_->get(key);
+    if (!preimage) {
         return Status::Error(
-            "putEntity: failed to read entity: " +
-            entity_result.error().message());
+            "putEntity: failed to read entity preimage: " +
+            preimage.error().message());
     }
+    if (preimage.value() &&
+        !BaseEntity::deserialize(pk, *preimage.value()).isParseSuccessful()) {
+        return Status::Error("putEntity: malformed entity preimage");
+    }
+
     if (current_version == std::numeric_limits<uint64_t>::max()) {
         return Status::Error("putEntity: version counter exhausted");
     }
 
     // A normal put is also the explicit migration point for an existing legacy
     // entity: the write and its first marker commit atomically.
-    return stageEntityPut(table, entity, current_version + 1);
+    return stageEntityPut(
+        table, entity, current_version + 1, &preimage.value());
 }
 
 /**
@@ -1823,8 +1879,9 @@ TransactionManager::Transaction::readEntityJson(
             "readEntityJson: invalid tenant, table, or primary key");
     }
 
-    const std::string relational_key = KeySchema::makeRelationalKey(
-        makeNamespacedTable(table), pk);
+    const std::string relational_key = tenant_id_.empty()
+        ? KeySchema::makeRelationalKey(table, pk)
+        : KeySchema::makeRelationalKey(makeNamespacedTable(table), pk);
     auto value = mvcc_txn_->get(relational_key);
     if (!value) {
         return tl::unexpected(value.error());
@@ -1833,7 +1890,8 @@ TransactionManager::Transaction::readEntityJson(
         return std::optional<std::string>{};
     }
 
-    const auto entity = BaseEntity::deserialize(pk, *value.value());
+    const auto entity = BaseEntity::deserialize(
+        pk, std::move(*value.value()));
     return std::optional<std::string>{entity.toJson()};
 }
 
@@ -2054,27 +2112,53 @@ static std::string versionKey(std::string_view table, std::string_view pk) {
 }
 
 TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
-    std::string_view table, const BaseEntity& entity, uint64_t new_version)
+    std::string_view table,
+    const BaseEntity& entity,
+    uint64_t new_version,
+    const std::optional<std::vector<uint8_t>>* preimage)
 {
     const std::string pk = entity.getPrimaryKey();
     if (!validEntityKeyComponents(tenant_id_, table, pk)) {
         return Status::Error("putEntity: invalid tenant, table, or primary key");
     }
-    const auto relational_key = KeySchema::makeRelationalKey(
-        makeNamespacedTable(table), pk);
-    const auto preimage = mvcc_txn_->get(relational_key);
-    if (!preimage) {
-        return Status::Error("putEntity: failed to read entity preimage: " +
-                             preimage.error().message());
-    }
-    if (preimage.value() &&
-        !BaseEntity::deserialize(pk, *preimage.value()).isParseSuccessful()) {
-        return Status::Error("putEntity: malformed entity preimage");
-    }
-    const std::string key = makeNamespacedKey(
-        std::string("entity:") + std::string(table) + ":" + pk);
+    const auto relational_key = tenant_id_.empty()
+        ? KeySchema::makeRelationalKey(table, pk)
+        : KeySchema::makeRelationalKey(makeNamespacedTable(table), pk);
     const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
     const auto serialized = entity.serialize();
+
+    if (preimage && *preimage &&
+        !BaseEntity::deserialize(pk, **preimage).isParseSuccessful()) {
+        return Status::Error("putEntity: malformed entity preimage");
+    }
+
+    std::string namespaced_table;
+    std::string_view index_table = table;
+    if (!tenant_id_.empty()) {
+        namespaced_table = makeNamespacedTable(table);
+        index_table = namespaced_table;
+    }
+    auto status = preimage
+        ? secIdx_.put(
+            index_table, entity, serialized,
+            *preimage, *mvcc_txn_)
+        : secIdx_.put(
+            index_table, entity, serialized,
+            *mvcc_txn_);
+    if (!status.ok) {
+        if (status.message.find("existing entity is corrupt") !=
+            std::string::npos) {
+            return Status::Error(
+                "putEntity: malformed entity preimage: " + status.message);
+        }
+        const auto cleanup = rollbackOutcome();
+        return rollbackOperationError(
+            "putEntity: secondary-index update failed: " + status.message +
+            (cleanup == RollbackOutcome::RolledBack
+                ? "; rollback confirmed"
+                : "; rollback failed, unknown, or superseded"),
+            cleanup);
+    }
 
     if (history_mgr_ || conflict_mgr_) {
         captureSavepointEntityState(relational_key);
@@ -2099,6 +2183,8 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
             cleanup);
     }
     if (!tenant_id_.empty()) {
+        const std::string key = makeNamespacedKey(
+            std::string("entity:") + std::string(table) + ":" + pk);
         if (!mvcc_txn_->put(key, serialized)) {
             const auto cleanup = rollbackOutcome();
             return rollbackOperationError(rollbackStorageConfirmed(cleanup)
@@ -2117,26 +2203,14 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
             cleanup);
     }
 
-    auto status = secIdx_.put(makeNamespacedTable(table), entity, *mvcc_txn_);
-    if (!status.ok) {
-        const auto cleanup = rollbackOutcome();
-        return rollbackOperationError(
-            "putEntity: secondary-index update failed: " + status.message +
-            (rollbackStorageConfirmed(cleanup)
-                ? "; rollback confirmed"
-                : "; rollback failed, unknown, or superseded"),
-            cleanup);
-    }
-
     try {
-        cdc::OutboxWriter outbox_writer(db_.getRawDB());
         cdc::OutboxRecord outbox;
         outbox.collection = std::string(table);
         outbox.key = pk;
         outbox.event_type = Changefeed::ChangeEventType::EVENT_PUT;
-        outbox.value = std::string(serialized.begin(), serialized.end());
+        outbox.value = entity.toJson();
         outbox.metadata["tx_id"] = id_;
-        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+        pending_outbox_records_.push_back(std::move(outbox));
     } catch (const std::exception& e) {
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(
@@ -2225,14 +2299,13 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
     }
 
     try {
-        cdc::OutboxWriter outbox_writer(db_.getRawDB());
         cdc::OutboxRecord outbox;
         outbox.collection = std::string(table);
         outbox.key = std::string(pk);
         outbox.event_type = Changefeed::ChangeEventType::EVENT_DELETE;
         outbox.value = std::nullopt;
         outbox.metadata["tx_id"] = id_;
-        outbox_writer.writeToOutbox(*mvcc_txn_, outbox);
+        pending_outbox_records_.push_back(std::move(outbox));
     } catch (const std::exception& e) {
         const auto cleanup = rollbackOutcome();
         return rollbackOperationError(
@@ -2539,29 +2612,122 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
     if (entities.empty())
         return Status::OK();
 
+    if (!ddl_fence_checked_) {
+        const auto ddl_generation =
+            mvcc_txn_->getChecked(
+                "idxddl:generation",
+                std::numeric_limits<std::size_t>::max());
+        if (!ddl_generation) {
+            return Status::Error(
+                "bulkPutEntities: failed to read DDL generation fence: " +
+                ddl_generation.error().message());
+        }
+        if (ddl_generation.value()) {
+            try {
+                const uint64_t current = std::stoull(
+                    std::string(ddl_generation.value()->begin(),
+                                ddl_generation.value()->end()));
+                if (current != ddl_generation_snapshot_) {
+                    return Status::Error(
+                        "bulkPutEntities: DDL fence blocks stale snapshot");
+                }
+            } catch (...) {
+                return Status::Error(
+                    "bulkPutEntities: malformed DDL generation fence");
+            }
+        } else if (ddl_generation_snapshot_ != 0) {
+            return Status::Error(
+                "bulkPutEntities: DDL fence blocks stale snapshot");
+        }
+        ddl_fence_checked_ = true;
+    }
+
     std::vector<std::string> version_keys;
+    std::vector<std::string> relational_keys;
+    std::unordered_map<std::string, uint64_t> versions;
+    std::unordered_map<std::string, size_t> remaining_keys;
     version_keys.reserve(entities.size());
+    relational_keys.reserve(entities.size());
     for (size_t i = 0; i < entities.size(); ++i) {
         const std::string pk = entities[i].getPrimaryKey();
+        if (pk.empty()) {
+            return Status::Error(
+                "bulkPutEntities: entity[" + std::to_string(i) +
+                "] has an empty primary key");
+        }
         if (!validEntityKeyComponents(tenant_id_, table, pk)) {
             return Status::Error("bulkPutEntities: entity[" + std::to_string(i) +
                                  "] has invalid tenant, table, or primary key");
         }
         version_keys.push_back(makeNamespacedKey(versionKey(table, pk)));
+        relational_keys.push_back(tenant_id_.empty()
+            ? KeySchema::makeRelationalKey(table, pk)
+            : KeySchema::makeRelationalKey(makeNamespacedTable(table), pk));
+        ++remaining_keys[relational_keys.back()];
     }
 
     std::sort(version_keys.begin(), version_keys.end());
     version_keys.erase(std::unique(version_keys.begin(), version_keys.end()),
                        version_keys.end());
     for (const auto& key : version_keys) {
-        if (!mvcc_txn_->getForUpdate(key)) {
+        auto result = mvcc_txn_->getForUpdateChecked(key);
+        if (!result) {
             return Status::Error("bulkPutEntities: failed to lock version marker");
         }
+        uint64_t current_version = 0;
+        if (result.value()) {
+            const auto decoded = decodeVersion(*result.value());
+            if (!decoded) {
+                return Status::Error(
+                    "bulkPutEntities: malformed version marker");
+            }
+            current_version = *decoded;
+        }
+        versions.emplace(key, current_version);
+    }
+
+    auto preimage_result = mvcc_txn_->multiGetChecked(relational_keys);
+    if (!preimage_result) {
+        return Status::Error(
+            "bulkPutEntities: failed to batch-read entity preimages: " +
+            preimage_result.error().message());
+    }
+    std::unordered_map<
+        std::string,
+        std::optional<std::vector<uint8_t>>> current_preimages;
+    current_preimages.reserve(relational_keys.size());
+    for (size_t i = 0; i < relational_keys.size(); ++i) {
+        current_preimages.insert_or_assign(
+            relational_keys[i],
+            std::move(preimage_result.value()[i]));
     }
 
     const size_t initial_write_count = write_set_.size();
     for (size_t i = 0; i < entities.size(); ++i) {
-        const auto status = putEntity(table, entities[i]);
+        const auto& entity = entities[i];
+        const std::string pk = entity.getPrimaryKey();
+        const std::string relational_key = tenant_id_.empty()
+            ? KeySchema::makeRelationalKey(table, pk)
+            : KeySchema::makeRelationalKey(makeNamespacedTable(table), pk);
+        if (isolation_ == IsolationLevel::SERIALIZABLE) {
+            const auto conflict =
+                checkSerializableWriteConflict(relational_key);
+            if (!conflict.empty()) {
+                return Status::Error(
+                    "bulkPutEntities[" + std::to_string(i) + "]: " + conflict);
+            }
+        }
+        const std::string ver_key = makeNamespacedKey(versionKey(table, pk));
+        auto version = versions.find(ver_key);
+        if (version == versions.end() ||
+            version->second == std::numeric_limits<uint64_t>::max()) {
+            return Status::Error(
+                "bulkPutEntities[" + std::to_string(i) +
+                "]: version marker unavailable or exhausted");
+        }
+        auto& current_preimage = current_preimages.at(relational_key);
+        const auto status = stageEntityPut(
+            table, entity, ++version->second, &current_preimage);
         if (!status.ok) {
             if (!isFinished() && write_set_.size() > initial_write_count) {
                 rollback();
@@ -2570,6 +2736,10 @@ TransactionManager::Status TransactionManager::Transaction::bulkPutEntities(
                 "bulkPutEntities[" + std::to_string(i) + "]: " + status.message);
             error.finalization_outcome = status.finalization_outcome;
             return error;
+        }
+        auto remaining = remaining_keys.find(relational_key);
+        if (remaining != remaining_keys.end() && --remaining->second > 0) {
+            current_preimage = entity.serialize();
         }
     }
 
@@ -2600,6 +2770,11 @@ TransactionManager::Status TransactionManager::Transaction::bulkEraseEntities(
     version_keys.reserve(pks.size());
     for (size_t i = 0; i < pks.size(); ++i) {
         const auto& pk = pks[i];
+        if (pk.empty()) {
+            return Status::Error(
+                "bulkEraseEntities: pk[" + std::to_string(i) +
+                "] has an empty primary key");
+        }
         if (!validEntityKeyComponents(tenant_id_, table, pk)) {
             return Status::Error("bulkEraseEntities: pk[" + std::to_string(i) +
                                  "] has invalid tenant, table, or primary key");
@@ -2759,6 +2934,7 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
         const auto compensation = saga_->compensate();
         if (cleanup_ok) {
+            pending_outbox_records_.clear();
             rollback_cleanup_pending_ = false;
             mvcc_txn_.reset();
             if (lock_manager_) {
@@ -2781,9 +2957,12 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     }
 
     // Read-only fast path: release the snapshot without writing to the WAL.
-    if (read_only_) {
-        THEMIS_DEBUG("Transaction {} is read-only — skipping WAL write on commit (duration: {} ms)",
-                     id_, getDurationMs());
+    // An empty write set is also read-only even when callers did not opt in
+    // explicitly with setReadOnly().
+    if (read_only_ || write_set_.empty()) {
+        THEMIS_DEBUG(
+            "Transaction {} has no staged writes — skipping WAL commit (duration: {} ms)",
+            id_, getDurationMs());
         rollback_cleanup_pending_ = true;
         const bool cleanup_ok =
             mvcc_txn_->rollbackWithStatus(); // releases the RocksDB snapshot; no data is written
@@ -2804,7 +2983,114 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
         record_publication_state_ = RecordPublicationState::AwaitingAttempt;
         return status;
     }
-    
+
+    // DDL fencing applies only when this transaction staged writes. A rejected
+    // write may leave an otherwise empty transaction valid for finalization.
+    if (!write_set_.empty()) {
+        const auto ddl_generation = db_.get("idxddl:generation");
+        if (!ddl_generation) {
+            rollback_cleanup_pending_ = true;
+            const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+            if (cleanup_ok) {
+                pending_outbox_records_.clear();
+                rollback_cleanup_pending_ = false;
+                mvcc_txn_.reset();
+            }
+            auto status = Status::Error(
+                "commit: DDL fence read failed: " +
+                ddl_generation.error().message());
+            status.finalization_outcome = cleanup_ok
+                ? FinalizationOutcome::RolledBack
+                : FinalizationOutcome::CleanupFailedOrUnknown;
+            return status;
+        }
+        if (ddl_generation.value()) {
+            try {
+                const uint64_t current =
+                    std::stoull(std::string(
+                        ddl_generation.value()->begin(),
+                        ddl_generation.value()->end()));
+                if (current != ddl_generation_snapshot_) {
+                    rollback_cleanup_pending_ = true;
+                    const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+                    if (cleanup_ok) {
+                        pending_outbox_records_.clear();
+                        rollback_cleanup_pending_ = false;
+                        mvcc_txn_.reset();
+                        if (lock_manager_) {
+                            lock_manager_->releasePredicateLocks(id_);
+                        }
+                    }
+                    auto status = Status::Error(
+                        "commit: DDL fence blocks stale snapshot (snapshot=" +
+                        std::to_string(ddl_generation_snapshot_) +
+                        ", current=" + std::to_string(current) + ")");
+                    status.finalization_outcome = cleanup_ok
+                        ? FinalizationOutcome::RolledBack
+                        : FinalizationOutcome::CleanupFailedOrUnknown;
+                    return status;
+                }
+            } catch (...) {
+                rollback_cleanup_pending_ = true;
+                const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+                if (cleanup_ok) {
+                    pending_outbox_records_.clear();
+                    rollback_cleanup_pending_ = false;
+                    mvcc_txn_.reset();
+                }
+                auto status = Status::Error("commit: malformed DDL generation fence");
+                status.finalization_outcome = cleanup_ok
+                    ? FinalizationOutcome::RolledBack
+                    : FinalizationOutcome::CleanupFailedOrUnknown;
+                return status;
+            }
+        } else if (ddl_generation_snapshot_ != 0) {
+            rollback_cleanup_pending_ = true;
+            const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+            if (cleanup_ok) {
+                pending_outbox_records_.clear();
+                rollback_cleanup_pending_ = false;
+                mvcc_txn_.reset();
+            }
+            auto status = Status::Error("commit: DDL fence blocks stale snapshot");
+            status.finalization_outcome = cleanup_ok
+                ? FinalizationOutcome::RolledBack
+                : FinalizationOutcome::CleanupFailedOrUnknown;
+            return status;
+        }
+    }
+
+    if (!pending_outbox_records_.empty()) {
+        try {
+            cdc::OutboxWriter outbox_writer(db_.getRawDB());
+            const uint64_t first_sequence = outbox_sequence_allocator_
+                ? outbox_sequence_allocator_->reserve(
+                    db_, pending_outbox_records_.size())
+                : outbox_writer.reserveSequenceRange(
+                    pending_outbox_records_.size());
+            for (size_t i = 0; i < pending_outbox_records_.size(); ++i) {
+                outbox_writer.writeReservedToOutbox(
+                    *mvcc_txn_, pending_outbox_records_[i],
+                    first_sequence + static_cast<uint64_t>(i));
+            }
+        } catch (const std::exception& e) {
+            rollback_cleanup_pending_ = true;
+            const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
+            if (cleanup_ok) {
+                pending_outbox_records_.clear();
+                rollback_cleanup_pending_ = false;
+                mvcc_txn_.reset();
+            }
+            auto status = Status::Error(
+                "commit: outbox reservation or staging failed: " +
+                std::string(e.what()));
+            status.finalization_outcome = cleanup_ok
+                ? FinalizationOutcome::RolledBack
+                : FinalizationOutcome::CleanupFailedOrUnknown;
+            return status;
+        }
+    }
+
     THEMIS_DEBUG("Committing MVCC transaction {} with {} SAGA steps (duration: {} ms)", 
                 id_, saga_->stepCount(), getDurationMs());
     
@@ -2833,7 +3119,6 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
             default:
                 conflict_type = "commit_error"; break;
         }
-
         // Build and persist ConflictRecord(s) if a ConflictManager is available.
         std::vector<std::string> conflict_record_ids;
         std::vector<std::string> conflict_keys;
@@ -2884,6 +3169,7 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
 
         const bool cleanup_ok = mvcc_txn_->rollbackWithStatus();
         if (cleanup_ok) {
+            pending_outbox_records_.clear();
             rollback_cleanup_pending_ = false;
             mvcc_txn_.reset();
             if (lock_manager_) {
@@ -2913,6 +3199,7 @@ TransactionManager::Status TransactionManager::Transaction::commitOwned() {
     
     // Success - clear SAGA (no compensation needed)
     saga_->clear();
+    pending_outbox_records_.clear();
     // Completed sessions remain queryable, but must not retain RocksDB's
     // operation guard and block database shutdown.
     mvcc_txn_.reset();
@@ -2962,6 +3249,7 @@ TransactionManager::Transaction::rollbackOwned() {
             if (!cleanup_ok) {
                 return RollbackOutcome::CleanupFailedOrUnknown;
             }
+            pending_outbox_records_.clear();
             rollback_cleanup_pending_ = false;
             mvcc_txn_.reset();
             if (lock_manager_) {
@@ -3003,6 +3291,7 @@ TransactionManager::Transaction::rollbackOwned() {
     const auto compensation = saga_->compensate();
     
     if (cleanup_ok) {
+        pending_outbox_records_.clear();
         rollback_cleanup_pending_ = false;
         mvcc_txn_.reset();
         if (lock_manager_) {
@@ -3035,6 +3324,7 @@ TransactionManager::Status TransactionManager::Transaction::setSavePoint() {
     }
     SavepointEntry savepoint;
     savepoint.write_set_size = write_set_.size();
+    savepoint.pending_outbox_size = pending_outbox_records_.size();
     savepoints_.reserve(savepoints_.size() + 1);
     mvcc_txn_->setSavePoint();
     savepoints_.push_back(std::move(savepoint));
@@ -3084,6 +3374,10 @@ bool TransactionManager::Transaction::restoreSavepointBookkeeping(
         }
     }
     write_set_.resize(savepoint.write_set_size);
+    if (pending_outbox_records_.size() < savepoint.pending_outbox_size) {
+        return false;
+    }
+    pending_outbox_records_.resize(savepoint.pending_outbox_size);
     return true;
 }
 
@@ -3165,6 +3459,7 @@ TransactionManager::Status TransactionManager::Transaction::createSavepoint(std:
     SavepointEntry savepoint;
     savepoint.name = std::move(sname);
     savepoint.write_set_size = write_set_.size();
+    savepoint.pending_outbox_size = pending_outbox_records_.size();
     savepoints_.reserve(savepoints_.size() + 1);
     mvcc_txn_->setSavePoint();
     savepoints_.push_back(std::move(savepoint));

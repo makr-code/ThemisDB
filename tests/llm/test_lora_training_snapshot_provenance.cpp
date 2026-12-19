@@ -30,11 +30,13 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <future>
 #include <map>
 #include <memory>
@@ -238,6 +240,164 @@ bool writeGgufAdapter(const fs::path& path, const json& metadata,
 }
 
 }  // namespace
+
+TEST(LoRAReleaseGate, RequiresStrictHoldoutImprovementAndConsistentMetrics) {
+    TrainingJobRequest request;
+    request.require_improvement = true;
+    request.require_golden_evaluation = false;
+    TrainingJobResult result;
+    result.train_loss = 1.4;
+    result.eval_loss = 1.2;
+    result.eval_perplexity = std::exp(result.eval_loss);
+    result.baseline_eval_loss = 1.3;
+    result.train_samples = 8;
+    result.eval_samples = 2;
+    result.slice_metrics = {
+        {"global", {{"eval_loss", 1.2},
+                    {"baseline_eval_loss", 1.3}}}};
+
+    EXPECT_TRUE(LoRAOrchestrator::trainingReleaseMetricError(request, result).empty());
+    EXPECT_TRUE(LoRAOrchestrator::trainingReleaseMetricError(
+                    request, result, 1.25).empty());
+    EXPECT_NE(LoRAOrchestrator::trainingReleaseMetricError(
+                  request, result, result.eval_loss)
+                  .find("incumbent regression"),
+              std::string::npos);
+    auto regressed = result.slice_metrics;
+    regressed["global"]["eval_loss"] = 1.35;
+    const auto valid_slices = result.slice_metrics;
+    result.slice_metrics = regressed;
+    EXPECT_NE(LoRAOrchestrator::trainingReleaseMetricError(request, result)
+                  .find("golden slice regression"),
+              std::string::npos);
+    result.slice_metrics = valid_slices;
+
+    request.min_eval_loss_improvement = 0.15;
+    EXPECT_NE(LoRAOrchestrator::trainingReleaseMetricError(request, result)
+                  .find("required_improvement"),
+              std::string::npos);
+    request.min_eval_loss_improvement = 0.0;
+
+    result.eval_loss = 1.3;
+    result.eval_perplexity = std::exp(result.eval_loss);
+    EXPECT_NE(LoRAOrchestrator::trainingReleaseMetricError(request, result)
+                  .find("release gate rejected"),
+              std::string::npos);
+}
+
+TEST(LoRAReleaseGate, RejectsMissingAndNonFiniteQualityEvidence) {
+    TrainingJobRequest request;
+    request.require_improvement = false;
+    request.require_golden_evaluation = false;
+    TrainingJobResult result;
+
+    EXPECT_NE(LoRAOrchestrator::trainingReleaseMetricError(request, result)
+                  .find("non-finite"),
+              std::string::npos);
+
+    result.train_loss = 1.0;
+    result.eval_loss = 1.0;
+    result.eval_perplexity =
+        std::numeric_limits<double>::quiet_NaN();
+    result.baseline_eval_loss = 1.1;
+    result.train_samples = 2;
+    result.eval_samples = 1;
+    result.slice_metrics = {
+        {"global", {{"eval_loss", 1.0},
+                    {"baseline_eval_loss", 1.1}}}};
+    EXPECT_NE(LoRAOrchestrator::trainingReleaseMetricError(request, result)
+                  .find("non-finite"),
+              std::string::npos);
+
+    result.eval_perplexity = std::exp(result.eval_loss);
+    result.eval_samples = 0;
+    EXPECT_NE(LoRAOrchestrator::trainingReleaseMetricError(request, result)
+                  .find("empty train or holdout"),
+              std::string::npos);
+}
+
+TEST(LoRAReleaseGate, RequiresThemisDbGoldenDatasetIdentityAndSampleCount) {
+    TrainingJobRequest request;
+    request.require_golden_evaluation = true;
+    TrainingJobResult result;
+    result.train_loss = 1.4;
+    result.eval_loss = 1.1;
+    result.eval_perplexity = std::exp(result.eval_loss);
+    result.baseline_eval_loss = 1.3;
+    result.train_samples = 8;
+    result.eval_samples = 1;
+    result.slice_metrics = {
+        {"domain", {{"eval_loss", 1.1},
+                    {"baseline_eval_loss", 1.3}}}};
+
+    EXPECT_NE(LoRAOrchestrator::trainingReleaseMetricError(request, result)
+                  .find("golden evaluation dataset"),
+              std::string::npos);
+
+    request.evaluation_data.samples.resize(1);
+    request.evaluation_dataset_id = "domain-golden";
+    request.evaluation_dataset_version = "hlc:merkle";
+    result.evaluation_dataset_id = "domain-golden";
+    result.evaluation_dataset_version = "hlc:merkle";
+    EXPECT_TRUE(
+        LoRAOrchestrator::trainingReleaseMetricError(request, result).empty());
+}
+
+TEST(LoRACanaryGate, PromotesOnlySufficientStableCandidateTraffic) {
+    LoRAOrchestrator::LoRACanaryPolicy policy;
+    policy.min_requests = 100;
+    policy.max_error_rate = 0.01;
+    policy.max_relative_p99_regression = 0.05;
+    policy.max_nll_regression = 0.02;
+    LoRAOrchestrator::LoRACanaryObservation incumbent{
+        120, 1, 100.0, 9.49};
+    LoRAOrchestrator::LoRACanaryObservation candidate{
+        120, 1, 104.0, 9.50};
+
+    EXPECT_TRUE(
+        LoRAOrchestrator::evaluateLoRACanary(
+            candidate, incumbent, policy).promote);
+
+    candidate.p99_latency_ms = 110.0;
+    EXPECT_FALSE(
+        LoRAOrchestrator::evaluateLoRACanary(
+            candidate, incumbent, policy).promote);
+    candidate.p99_latency_ms = 100.0;
+    candidate.request_count = 99;
+    EXPECT_FALSE(
+        LoRAOrchestrator::evaluateLoRACanary(
+            candidate, incumbent, policy).promote);
+    candidate.request_count = 120;
+    candidate.golden_eval_nll = 9.52;
+    EXPECT_FALSE(
+        LoRAOrchestrator::evaluateLoRACanary(
+            candidate, incumbent, policy).promote);
+}
+
+TEST(LoRACanaryGate, EmitsRollbackAuditWhenCandidateIsDenied) {
+    LoRAOrchestrator::Config config;
+    config.use_multi_lora_manager = false;
+    LoRAOrchestrator orchestrator(config);
+    bool rollback_event = false;
+    orchestrator.registerEventCallback(
+        [&](LoRAOrchestrator::EventType type,
+            const std::string&, const json& payload) {
+            if (type == LoRAOrchestrator::EventType::CanaryRolledBack) {
+                rollback_event = payload.contains("decision_reason");
+            }
+        });
+    LoRAOrchestrator::LoRACanaryObservation incumbent{
+        120, 0, 100.0, 9.49};
+    LoRAOrchestrator::LoRACanaryObservation candidate{
+        120, 2, 100.0, 9.49};
+    LoRAOrchestrator::LoRACanaryPolicy policy;
+    policy.min_requests = 100;
+    policy.max_error_rate = 0.01;
+    const auto decision = orchestrator.promoteCanary(
+        "missing", "v2", candidate, incumbent, policy);
+    EXPECT_FALSE(decision.promote);
+    EXPECT_TRUE(rollback_event);
+}
 
 // ─── Merkle root ────────────────────────────────────────────────────────────
 

@@ -199,6 +199,15 @@ std::string OutboxWriter::makeKey(uint64_t seq) const {
  * @details Reserves the counter in a separate RocksDB transaction.
  */
 uint64_t OutboxWriter::nextSequence() {
+    return reserveSequenceRange(1);
+}
+
+uint64_t OutboxWriter::reserveSequenceRange(size_t count) {
+    if (count == 0) {
+        throw error::invalidArgument(
+            "OutboxWriter: sequence reservation count must be greater than zero");
+    }
+
     std::unique_ptr<rocksdb::Transaction> reservation(
         db_->BeginTransaction(rocksdb::WriteOptions{}));
     if (!reservation) {
@@ -216,15 +225,24 @@ uint64_t OutboxWriter::nextSequence() {
         s = reservation->GetForUpdate(read_opts, SEQUENCE_KEY, &seq_value);
     }
 
-    uint64_t next = 1;
+    uint64_t first = 1;
     if (s.ok()) {
-        next = nextOutboxSequence(seq_value);
+        first = nextOutboxSequence(seq_value);
     } else if (!s.IsNotFound()) {
         throw CDCException(ErrorCode::DB_READ_FAILED, ErrorSeverity::FAILURE,
                            "OutboxWriter: failed to read outbox sequence", s.ToString());
     }
 
-    std::string next_str = std::to_string(next);
+    const uint64_t range_offset = static_cast<uint64_t>(count - 1);
+    if (range_offset > std::numeric_limits<uint64_t>::max() - first) {
+        throw CDCException(
+                           ErrorCode::DB_OPERATION_FAILED,
+                           ErrorSeverity::FAILURE,
+                           "OutboxWriter: outbox sequence exhausted",
+                           "sequence range overflow");
+    }
+    const uint64_t last = first + range_offset;
+    const std::string next_str = std::to_string(last);
     rocksdb::Status ws;
     if (cf_) {
         ws = reservation->Put(cf_, SEQUENCE_KEY, next_str);
@@ -241,7 +259,7 @@ uint64_t OutboxWriter::nextSequence() {
                            "OutboxWriter: sequence reservation commit unconfirmed",
                            commit_status.ToString());
     }
-    return next;
+    return first;
 }
 
 // ============================================================
@@ -286,18 +304,32 @@ OutboxRecord &OutboxWriter::writeToOutbox(rocksdb::Transaction *txn, OutboxRecor
 
 OutboxRecord &OutboxWriter::writeToOutbox(
     RocksDBWrapper::TransactionWrapper& txn, OutboxRecord& rec) {
+    uint64_t sequence = 0;
+    bool sequence_loaded = false;
+    auto& result = writeToOutbox(
+        txn, rec, sequence, sequence_loaded);
+    publishSequence(txn, sequence);
+    return result;
+}
+
+OutboxRecord& OutboxWriter::writeReservedToOutbox(
+    RocksDBWrapper::TransactionWrapper& txn,
+    OutboxRecord& rec,
+    uint64_t sequence) {
     if (rec.key.empty()) {
         throw error::invalidArgument(
-            "OutboxWriter::writeToOutbox: record key cannot be empty");
+            "OutboxWriter::writeReservedToOutbox: record key cannot be empty");
     }
     if (cf_ && cf_ != db_->DefaultColumnFamily()) {
         throw error::invalidArgument(
-            "OutboxWriter::writeToOutbox: transaction wrapper supports only the default column family");
+            "OutboxWriter: transaction wrapper supports only the default column family");
+    }
+    if (sequence == 0) {
+        throw error::invalidArgument(
+            "OutboxWriter::writeReservedToOutbox: sequence must be greater than zero");
     }
 
-    const uint64_t next = nextSequence();
-
-    rec.outbox_sequence = next;
+    rec.outbox_sequence = sequence;
     rec.state = OutboxState::PENDING;
     rec.relay_attempts = 0;
     rec.published_at_ms = 0;
@@ -306,21 +338,74 @@ OutboxRecord &OutboxWriter::writeToOutbox(
         std::chrono::duration_cast<std::chrono::milliseconds>(
             now.time_since_epoch()).count());
 
-
     const std::string serialized = rec.toJson().dump();
-    std::vector<uint8_t> outbox_bytes(serialized.begin(), serialized.end());
-    if (!txn.put(makeKey(next), outbox_bytes)) {
+    const std::vector<uint8_t> outbox_bytes(
+        serialized.begin(), serialized.end());
+    if (!txn.put(makeKey(sequence), outbox_bytes)) {
         throw CDCException(
             ErrorCode::DB_WRITE_FAILED,
             ErrorSeverity::FAILURE,
             "OutboxWriter: failed to stage outbox record",
             "TransactionWrapper put failed");
     }
+    return rec;
+}
+
+OutboxRecord& OutboxWriter::writeToOutbox(
+    RocksDBWrapper::TransactionWrapper& txn,
+    OutboxRecord& rec,
+    uint64_t& sequence,
+    bool& sequence_loaded) {
+    if (!sequence_loaded) {
+        auto sequence_result = txn.getForUpdateChecked(SEQUENCE_KEY);
+        if (!sequence_result) {
+            throw CDCException(
+                ErrorCode::DB_READ_FAILED,
+                ErrorSeverity::FAILURE,
+                "OutboxWriter: failed to reserve sequence in application transaction",
+                sequence_result.error().message());
+        }
+        sequence = 0;
+        if (sequence_result.value()) {
+            const auto first =
+                nextOutboxSequence(std::string(
+                    sequence_result.value()->begin(),
+                    sequence_result.value()->end()));
+            sequence = first - 1;
+        }
+        sequence_loaded = true;
+    }
+    if (sequence == std::numeric_limits<uint64_t>::max()) {
+        throw CDCException(
+            ErrorCode::DB_OPERATION_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxWriter: outbox sequence exhausted",
+            "counter overflow");
+    }
+    ++sequence;
+    const uint64_t next = sequence;
+
+    writeReservedToOutbox(txn, rec, next);
 
     THEMIS_DEBUG(
         "OutboxWriter: staged record seq={} key={} in application transaction",
         next, rec.key);
     return rec;
+}
+
+void OutboxWriter::publishSequence(
+    RocksDBWrapper::TransactionWrapper& txn,
+    uint64_t sequence) {
+    const auto value = std::to_string(sequence);
+    if (!txn.put(
+            SEQUENCE_KEY,
+            std::vector<uint8_t>(value.begin(), value.end()))) {
+        throw CDCException(
+            ErrorCode::DB_WRITE_FAILED,
+            ErrorSeverity::FAILURE,
+            "OutboxWriter: failed to publish sequence in application transaction",
+            "TransactionWrapper put failed");
+    }
 }
 
 // ============================================================

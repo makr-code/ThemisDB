@@ -2131,7 +2131,8 @@ protected:
 };
 
 // Write Heavy: 80% Write, 20% Read
-BENCHMARK_F(ReadWriteRatioBench, WriteHeavy_80W_20R)(benchmark::State& state) {
+// Use wall-clock timing for rate counters because Windows CPU-time samples may round to zero.
+BENCHMARK_DEFINE_F(ReadWriteRatioBench, WriteHeavy_80W_20R)(benchmark::State& state) {
     std::uniform_int_distribution<int> ops(0, 99);
     std::uniform_int_distribution<int> entity_id(0, 9999);
     
@@ -2148,9 +2149,10 @@ BENCHMARK_F(ReadWriteRatioBench, WriteHeavy_80W_20R)(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 100);
     state.counters["write_ratio"] = benchmark::Counter(80.0, benchmark::Counter::kAvgIterations);
 }
+BENCHMARK_REGISTER_F(ReadWriteRatioBench, WriteHeavy_80W_20R)->UseRealTime();
 
 // Balanced: 50% Write, 50% Read
-BENCHMARK_F(ReadWriteRatioBench, Balanced_50W_50R)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(ReadWriteRatioBench, Balanced_50W_50R)(benchmark::State& state) {
     std::uniform_int_distribution<int> ops(0, 99);
     std::uniform_int_distribution<int> entity_id(0, 9999);
     
@@ -2167,9 +2169,10 @@ BENCHMARK_F(ReadWriteRatioBench, Balanced_50W_50R)(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 100);
     state.counters["write_ratio"] = benchmark::Counter(50.0, benchmark::Counter::kAvgIterations);
 }
+BENCHMARK_REGISTER_F(ReadWriteRatioBench, Balanced_50W_50R)->UseRealTime();
 
 // Read Heavy: 20% Write, 80% Read
-BENCHMARK_F(ReadWriteRatioBench, ReadHeavy_20W_80R)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(ReadWriteRatioBench, ReadHeavy_20W_80R)(benchmark::State& state) {
     std::uniform_int_distribution<int> ops(0, 99);
     std::uniform_int_distribution<int> entity_id(0, 9999);
     
@@ -2186,9 +2189,10 @@ BENCHMARK_F(ReadWriteRatioBench, ReadHeavy_20W_80R)(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 100);
     state.counters["write_ratio"] = benchmark::Counter(20.0, benchmark::Counter::kAvgIterations);
 }
+BENCHMARK_REGISTER_F(ReadWriteRatioBench, ReadHeavy_20W_80R)->UseRealTime();
 
 // Read Only: 100% Read
-BENCHMARK_F(ReadWriteRatioBench, ReadOnly_0W_100R)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(ReadWriteRatioBench, ReadOnly_0W_100R)(benchmark::State& state) {
     std::uniform_int_distribution<int> entity_id(0, 9999);
     
     for (auto _ : state) {
@@ -2199,9 +2203,10 @@ BENCHMARK_F(ReadWriteRatioBench, ReadOnly_0W_100R)(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 100);
     state.counters["write_ratio"] = benchmark::Counter(0.0, benchmark::Counter::kAvgIterations);
 }
+BENCHMARK_REGISTER_F(ReadWriteRatioBench, ReadOnly_0W_100R)->UseRealTime();
 
 // Write Only: 100% Write
-BENCHMARK_F(ReadWriteRatioBench, WriteOnly_100W_0R)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(ReadWriteRatioBench, WriteOnly_100W_0R)(benchmark::State& state) {
     int write_id = 10000;
     for (auto _ : state) {
         for (int i = 0; i < 100; ++i) {
@@ -2211,6 +2216,7 @@ BENCHMARK_F(ReadWriteRatioBench, WriteOnly_100W_0R)(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * 100);
     state.counters["write_ratio"] = benchmark::Counter(100.0, benchmark::Counter::kAvgIterations);
 }
+BENCHMARK_REGISTER_F(ReadWriteRatioBench, WriteOnly_100W_0R)->UseRealTime();
 
 // ============================================================================
 // PARALLELITY & CONCURRENCY SCALING
@@ -2944,7 +2950,7 @@ protected:
 };
 
 // Sustained high load - tests throughput under pressure
-BENCHMARK_F(SelfProtectionBench, SustainedLoad_70W_30R)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(SelfProtectionBench, SustainedLoad_70W_30R)(benchmark::State& state) {
     std::atomic<int> write_counter(0);
     std::uniform_int_distribution<int> ops(0, 99);
     std::uniform_int_distribution<int> read_id(0, 4999);
@@ -2967,9 +2973,10 @@ BENCHMARK_F(SelfProtectionBench, SustainedLoad_70W_30R)(benchmark::State& state)
     }
     state.SetItemsProcessed(state.iterations() * 500);
 }
+BENCHMARK_REGISTER_F(SelfProtectionBench, SustainedLoad_70W_30R)->UseRealTime();
 
 // Burst load - sudden spike in traffic
-BENCHMARK_F(SelfProtectionBench, BurstLoad_NormalThen10xSpike)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(SelfProtectionBench, BurstLoad_NormalThen10xSpike)(benchmark::State& state) {
     std::atomic<int> write_counter(0);
     
     for (auto _ : state) {
@@ -2993,6 +3000,7 @@ BENCHMARK_F(SelfProtectionBench, BurstLoad_NormalThen10xSpike)(benchmark::State&
     }
     state.SetItemsProcessed(state.iterations() * 1100);
 }
+BENCHMARK_REGISTER_F(SelfProtectionBench, BurstLoad_NormalThen10xSpike)->UseRealTime();
 
 // Connection exhaustion - many concurrent threads
 BENCHMARK_DEFINE_F(SelfProtectionBench, ConcurrentConnections_32Threads)(benchmark::State& state) {
@@ -3013,7 +3021,7 @@ BENCHMARK_DEFINE_F(SelfProtectionBench, ConcurrentConnections_32Threads)(benchma
 BENCHMARK_REGISTER_F(SelfProtectionBench, ConcurrentConnections_32Threads)->UseRealTime();
 
 // Memory pressure - large documents
-BENCHMARK_F(SelfProtectionBench, MemoryPressure_100KB_Documents)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(SelfProtectionBench, MemoryPressure_100KB_Documents)(benchmark::State& state) {
     std::atomic<int> write_counter(0);
     
     for (auto _ : state) {
@@ -3027,6 +3035,7 @@ BENCHMARK_F(SelfProtectionBench, MemoryPressure_100KB_Documents)(benchmark::Stat
     }
     state.SetItemsProcessed(state.iterations() * 50);
 }
+BENCHMARK_REGISTER_F(SelfProtectionBench, MemoryPressure_100KB_Documents)->UseRealTime();
 
 // ============================================================================
 // BEST-PRACTICE VS ANTI-PATTERN COMPARISON
@@ -3050,7 +3059,7 @@ protected:
 };
 
 // Anti-pattern: Creating new index for each operation
-BENCHMARK_F(BestPracticeBench, AntiPattern_NewIndex_PerOperation)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(BestPracticeBench, AntiPattern_NewIndex_PerOperation)(benchmark::State& state) {
     for (auto _ : state) {
         for (int i = 0; i < 100; ++i) {
             auto sim = std::make_unique<SecondaryIndexManager>(fixture_->getDb());
@@ -3066,9 +3075,10 @@ BENCHMARK_F(BestPracticeBench, AntiPattern_NewIndex_PerOperation)(benchmark::Sta
     }
     state.SetItemsProcessed(state.iterations() * 100);
 }
+BENCHMARK_REGISTER_F(BestPracticeBench, AntiPattern_NewIndex_PerOperation)->UseRealTime();
 
 // Best-practice: Reuse index manager and connections
-BENCHMARK_F(BestPracticeBench, BestPractice_ReuseIndex_Manager)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(BestPracticeBench, BestPractice_ReuseIndex_Manager)(benchmark::State& state) {
     auto sim = std::make_unique<SecondaryIndexManager>(fixture_->getDb());
     sim->createIndex("best_practice", "id");
     
@@ -3085,9 +3095,10 @@ BENCHMARK_F(BestPracticeBench, BestPractice_ReuseIndex_Manager)(benchmark::State
     sim.reset();
     state.SetItemsProcessed(state.iterations() * 100);
 }
+BENCHMARK_REGISTER_F(BestPracticeBench, BestPractice_ReuseIndex_Manager)->UseRealTime();
 
 // Best-practice: Batch vs individual operations
-BENCHMARK_F(BestPracticeBench, BestPractice_Batch_1000Items)(benchmark::State& state) {
+BENCHMARK_DEFINE_F(BestPracticeBench, BestPractice_Batch_1000Items)(benchmark::State& state) {
     auto sim = std::make_unique<SecondaryIndexManager>(fixture_->getDb());
     sim->createIndex("batch", "id");
     
@@ -3110,6 +3121,7 @@ BENCHMARK_F(BestPracticeBench, BestPractice_Batch_1000Items)(benchmark::State& s
     sim.reset();
     state.SetItemsProcessed(state.iterations() * 1000);
 }
+BENCHMARK_REGISTER_F(BestPracticeBench, BestPractice_Batch_1000Items)->UseRealTime();
 
 // ============================================================================
 // GAP ANALYSIS - COMPARING WITH STANDARDS
@@ -3138,7 +3150,7 @@ protected:
  * Expected: ~1M writes/sec on SSD (per RocksDB documentation)
  * Actual: Measure to identify gap
  */
-BENCHMARK_F(GapAnalysisBench, Gap_RocksDB_SequentialWrites_vs_Expected)
+BENCHMARK_DEFINE_F(GapAnalysisBench, Gap_RocksDB_SequentialWrites_vs_Expected)
     (benchmark::State& state) {
     auto sim = std::make_unique<SecondaryIndexManager>(fixture_->getDb());
     sim->createIndex("rocksdb_baseline", "id");
@@ -3157,13 +3169,14 @@ BENCHMARK_F(GapAnalysisBench, Gap_RocksDB_SequentialWrites_vs_Expected)
     // Expected: 1M ops/sec, actual measurement shows gap
     state.SetItemsProcessed(state.iterations() * 1000);
 }
+BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_RocksDB_SequentialWrites_vs_Expected)->UseRealTime();
 
 /**
  * Random access performance
  * Expected: 10-50% of sequential throughput
  * Actual: Measure to identify gap
  */
-BENCHMARK_F(GapAnalysisBench, Gap_RandomVsSequential_AccessPattern)
+BENCHMARK_DEFINE_F(GapAnalysisBench, Gap_RandomVsSequential_AccessPattern)
     (benchmark::State& state) {
     auto sim = std::make_unique<SecondaryIndexManager>(fixture_->getDb());
     sim->createIndex("random_access", "id");
@@ -3192,6 +3205,7 @@ BENCHMARK_F(GapAnalysisBench, Gap_RandomVsSequential_AccessPattern)
     sim.reset();
     state.SetItemsProcessed(state.iterations() * 100);
 }
+BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_RandomVsSequential_AccessPattern)->UseRealTime();
 
 /**
  * Concurrent operations efficiency
@@ -3233,7 +3247,7 @@ BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_ConcurrencyScaling_8Threads)->UseReal
  * Expected: <5% overhead vs non-transactional
  * Actual: Measure overhead
  */
-BENCHMARK_F(GapAnalysisBench, Gap_TransactionOverhead_MultiOp)
+BENCHMARK_DEFINE_F(GapAnalysisBench, Gap_TransactionOverhead_MultiOp)
     (benchmark::State& state) {
     auto sim = std::make_unique<SecondaryIndexManager>(fixture_->getDb());
     sim->createIndex("transaction_test", "id");
@@ -3254,13 +3268,14 @@ BENCHMARK_F(GapAnalysisBench, Gap_TransactionOverhead_MultiOp)
     sim.reset();
     state.SetItemsProcessed(state.iterations() * 100 * 5);
 }
+BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_TransactionOverhead_MultiOp)->UseRealTime();
 
 /**
  * Index creation overhead
  * Expected: O(1) for empty index, O(n*log(n)) for populated
  * Actual: Measure to identify gaps
  */
-BENCHMARK_F(GapAnalysisBench, Gap_IndexCreation_NewIndexCost)
+BENCHMARK_DEFINE_F(GapAnalysisBench, Gap_IndexCreation_NewIndexCost)
     (benchmark::State& state) {
     int counter = 0;
     
@@ -3272,6 +3287,7 @@ BENCHMARK_F(GapAnalysisBench, Gap_IndexCreation_NewIndexCost)
     }
     state.SetItemsProcessed(state.iterations());
 }
+BENCHMARK_REGISTER_F(GapAnalysisBench, Gap_IndexCreation_NewIndexCost)->UseRealTime();
 
 // ============================================================================
 // PHASE 2H: BACKGROUND THREAD OPTIMIZATIONS (Simple Write Test)

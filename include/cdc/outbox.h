@@ -135,13 +135,65 @@ public:
      * @throws cdc::CDCException if the key is empty, a non-default column
      *         family was configured, the counter is malformed or exhausted,
      *         or sequence reservation or record staging fails.
-     * @note This overload supports only the default column family. It reserves
-     *       the shared sequence in a separate RocksDB transaction, then stages
-     *       only the record in the application transaction. A rolled-back
-     *       application transaction can leave a sequence gap.
+     * @note This overload supports only the default column family. Reservation
+     *       and record staging occur in the application transaction, so rollback
+     *       releases both without persisting a gap.
      */
     OutboxRecord& writeToOutbox(RocksDBWrapper::TransactionWrapper& txn,
                                 OutboxRecord& rec);
+
+    /**
+     * @brief Stage an outbox record using a transaction-local sequence cache.
+     * @param[in,out] txn Active application transaction.
+     * @param[in,out] rec Record receiving the next sequence.
+     * @param[in,out] sequence Last sequence reserved in this transaction.
+     * @param[in,out] sequence_loaded True after the shared counter has been
+     *        locked and loaded. The transaction owner must publish @p sequence
+     *        before committing.
+     * @return The updated pending record.
+     */
+    OutboxRecord& writeToOutbox(
+        RocksDBWrapper::TransactionWrapper& txn,
+        OutboxRecord& rec,
+        uint64_t& sequence,
+        bool& sequence_loaded);
+
+    /**
+     * @brief Reserve a contiguous range of outbox sequence numbers.
+     * @param count Number of records to reserve; must be greater than zero.
+     * @return First sequence number in the reserved range.
+     * @throws cdc::CDCException if the counter is malformed or exhausted, the
+     *         reservation range overflows, or the reservation transaction fails.
+     * @note Reservation is committed independently so application transactions
+     *       never retain the shared counter lock. If an application transaction
+     *       later aborts, the reserved range becomes a documented gap.
+     */
+    uint64_t reserveSequenceRange(size_t count);
+
+    /**
+     * @brief Stage a record with an already reserved sequence number.
+     * @param[in,out] txn Active application transaction.
+     * @param[in,out] rec Record receiving pending-state metadata.
+     * @param sequence Sequence previously returned by reserveSequenceRange().
+     * @return The staged record.
+     * @throws cdc::CDCException if validation or record staging fails.
+     * @note The application transaction still atomically commits the record
+     *       with its associated entity mutations.
+     */
+    OutboxRecord& writeReservedToOutbox(
+        RocksDBWrapper::TransactionWrapper& txn,
+        OutboxRecord& rec,
+        uint64_t sequence);
+
+    /**
+     * @brief Publish a transaction-local outbox sequence reservation.
+     * @param[in,out] txn Active application transaction.
+     * @param sequence Last sequence allocated by this transaction.
+     * @throws cdc::CDCException when publication fails.
+     */
+    static void publishSequence(
+        RocksDBWrapper::TransactionWrapper& txn,
+        uint64_t sequence);
 
 private:
     rocksdb::TransactionDB*      db_;

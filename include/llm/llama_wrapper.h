@@ -152,7 +152,7 @@ public:
         size_t inference_vram_reservation_mb = 0;
         
         // Performance optimizations (llama.cpp features)
-        bool use_flash_attn = true;   // Flash Attention for 15-25% speedup
+        bool use_flash_attn = false;  // Opt in only when backend capabilities are verified
         bool use_kv_cache_reuse = true; // KV-Cache Reuse for 10-20x first-token speedup
         bool enable_embeddings = false; // Enable embeddings extraction mode
         
@@ -413,7 +413,8 @@ public:
 
     /**
      * @brief Evaluate a prompt and draft tokens with the target model.
-     * @param request Request whose tokenized prompt must fit the loaded context
+     * @param request Request whose tokenized prompt must fit the loaded context;
+     *        an optional lora_adapter_id is bound only for this evaluation.
      *                and batch limits.
      * @param draft_token_ids Token IDs from the target vocabulary; each ID must
      *                        be in range. An empty list returns prompt logits
@@ -421,7 +422,7 @@ public:
      * @return Logit rows for the prompt's final position and each draft token.
      * @throws std::invalid_argument if the prompt exceeds loaded limits or a
      *         draft token is outside the target vocabulary.
-     * @throws std::runtime_error if model loading or decoding fails.
+     * @throws std::runtime_error if model loading, adapter binding, or decoding fails.
      * @note Clears the target context's KV memory before evaluating the prompt.
      *       Serializes with generation and the other guarded context operations.
      */
@@ -726,6 +727,15 @@ private:
      * @return Return value.
      */
     float getProbability(float* logits, llama_token token, int32_t n_vocab);
+    /**
+     * @brief Computes softmax probability for a known greedy argmax token.
+     * @param logits Non-null vocabulary logits; @p token must be an argmax.
+     * @param token Greedy-selected token.
+     * @param n_vocab Positive vocabulary size.
+     * @return Stable softmax probability, or zero for invalid input.
+     * @note Avoids a second maximum scan; non-argmax callers must use getProbability().
+     */
+    float getGreedyProbability(float* logits, llama_token token, int32_t n_vocab);
     /**
      * @brief Synchronize Draft To Target.
      * @param[in] accepted_tokens Input parameter.

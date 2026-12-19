@@ -3658,9 +3658,10 @@ LoRASlot* MultiLoRAManager::loadLoRAInternal(
     
     // Log load event
     logGPUTransferEvent("load", lora_id, -1, result->primary_gpu,
-                       result->vram_bytes, "LoRA loaded successfully");
+                       result->vram_bytes, "LoRA registered; native attachment deferred");
     
-    spdlog::info("LoRA loaded successfully: {} ({} MB VRAM, GPU(s): {})", 
+    spdlog::info("LoRA registered: {} ({} MB estimate, GPU placement: {}, "
+                 "native attachment deferred until model binding)",
                  lora_id, result->vram_bytes / (1024 * 1024),
                  result->assigned_gpus.size());
     
@@ -4624,8 +4625,13 @@ bool MultiLoRAManager::updateFusionWeights(
     // Update configuration
     config_it->second.weights = new_weights;
     
-    // Invalidate cache entry to force recomputation
-    invalidateFusionCache(fusion_id);
+    // The method already owns mutex_; invalidate the entry directly to avoid
+    // recursively locking the manager's non-recursive mutex.
+    const auto cache_it = fusion_cache_.find(fusion_id);
+    if (cache_it != fusion_cache_.end()) {
+        fusion_cache_.erase(cache_it);
+        fusion_invalidations_++;
+    }
     
     spdlog::info("Updated fusion weights for: {}", fusion_id);
     return true;

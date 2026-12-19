@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 #include "storage/base_entity.h"
 #include "storage/history_manager.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 #include "transaction/transaction_manager.h"
 #include "storage/key_schema.h"
@@ -407,6 +408,27 @@ TEST_F(NamedSavepointTest, RollbackRestoresRepeatedEntityWritesAndWriteSet) {
     ASSERT_TRUE(stored);
     ASSERT_TRUE(stored.value());
     EXPECT_EQ(*stored.value(), original.serialize());
+}
+
+TEST_F(NamedSavepointTest, RollbackRestoresDeferredOutboxRecords) {
+    auto txn = mgr_->begin();
+    ASSERT_TRUE(txn.putEntity(
+        "users", makeEntity("outbox-before", "before")).ok);
+    ASSERT_TRUE(txn.createSavepoint("sp").ok);
+    ASSERT_TRUE(txn.putEntity(
+        "users", makeEntity("outbox-after", "after")).ok);
+
+    ASSERT_TRUE(txn.rollbackToSavepoint("sp").ok);
+    ASSERT_TRUE(txn.commit().ok);
+
+    const auto first = db_->get(
+        "cdc_outbox:00000000000000000001");
+    const auto second = db_->get(
+        "cdc_outbox:00000000000000000002");
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(first.value());
+    ASSERT_TRUE(second);
+    EXPECT_FALSE(second.value());
 }
 
 TEST_F(NamedSavepointTest, RollbackRestoresHistoryAndPersistsAcrossReopen) {

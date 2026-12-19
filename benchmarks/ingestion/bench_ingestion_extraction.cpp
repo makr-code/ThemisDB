@@ -297,4 +297,6 @@ static void BM_CheckpointStore(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations() * kWorkers * 2LL);
     state.SetLabel("Checkpoint write+read × " + std::to_string(kWorkers) + " workers");
 }
-BENCHMARK(BM_CheckpointStore)->Arg(1)->Arg(4)->Arg(16)->Arg(64);
+BENCHMARK(BM_CheckpointStore)
+    ->Arg(1)->Arg(4)->Arg(16)->Arg(64)
+    ->UseRealTime();

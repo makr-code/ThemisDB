@@ -70,8 +70,10 @@ endif()
 target_link_libraries(themis_docs_builder
     PRIVATE
         RocksDB::rocksdb
-        pthread
 )
+if(NOT WIN32)
+    target_link_libraries(themis_docs_builder PRIVATE pthread)
+endif()
 
 if(WITH_YAML AND yaml-cpp_FOUND)
     target_link_libraries(themis_docs_builder PRIVATE yaml-cpp)

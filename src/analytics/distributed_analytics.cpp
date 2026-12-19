@@ -940,8 +940,9 @@ DistributedAnalyticsSharding::executeDistributed(const OLAPQuery &query) {
             if (config_.enable_circuit_breaker) {
                 DistributedAnalyticsSharding::CircuitBreakerState cb_state = this->updateCircuitBreakerState(const_cast<ShardEntry&>(e));
                 if (cb_state == DistributedAnalyticsSharding::CircuitBreakerState::OPEN) {
-                    spdlog::warn("DistributedAnalyticsSharding: shard '{}' skipped (circuit breaker OPEN)",
-                                 e.shard_id);
+                    spdlog::debug(
+                        "DistributedAnalyticsSharding: shard '{}' skipped (circuit breaker OPEN)",
+                        e.shard_id);
                     continue;  // Skip OPEN shards - fail-closed
                 }
                 half_open_probe =

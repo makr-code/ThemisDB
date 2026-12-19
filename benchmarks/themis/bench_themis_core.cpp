@@ -514,8 +514,9 @@ void BM_WireServer_TLSHandshakePing(benchmark::State& state) {
     const char* key = std::getenv("THEMIS_BENCH_WIRE_TLS_KEY");
     if (cert == nullptr || key == nullptr || cert[0] == '\0' ||
         key[0] == '\0') {
-        state.SkipWithError(
-            "set THEMIS_BENCH_WIRE_TLS_CERT and THEMIS_BENCH_WIRE_TLS_KEY");
+        state.SkipWithMessage(
+            "Optional TLS benchmark skipped: set THEMIS_BENCH_WIRE_TLS_CERT "
+            "and THEMIS_BENCH_WIRE_TLS_KEY");
         return;
     }
 

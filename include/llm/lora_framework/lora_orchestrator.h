@@ -63,6 +63,28 @@ using json = nlohmann::json;
  */
 class LoRAOrchestrator {
 public:
+    struct LoRACanaryPolicy {
+        size_t min_requests = 100;
+        double max_error_rate = 0.01;
+        double max_relative_p99_regression = 0.05;
+        double max_nll_regression = 0.0;
+    };
+
+    struct LoRACanaryObservation {
+        size_t request_count = 0;
+        size_t error_count = 0;
+        double p99_latency_ms = 0.0;
+        double golden_eval_nll = 0.0;
+    };
+
+    struct LoRACanaryDecision {
+        bool promote = false;
+        std::string reason;
+        double observed_error_rate = 0.0;
+        double latency_regression = 0.0;
+        double nll_regression = 0.0;
+    };
+
     enum class JobStatus {
         Pending,
         Running,
@@ -78,6 +100,50 @@ public:
         Versioning,
         Deployment
     };
+
+    /**
+     * @brief Validate mandatory quality evidence before adapter publication.
+     * @param request Training policy, including whether improvement is required.
+     * @param result Measured train/holdout metrics from the backend.
+     * @return Empty string when releasable, otherwise the release-gate reason.
+     * @note This gate is intentionally backend-independent. NaN, missing sample
+     *       counts, inconsistent perplexity, and non-improving holdout loss are
+     *       rejected before artifact storage or registry publication.
+     */
+    [[nodiscard]] static std::string trainingReleaseMetricError(
+        const TrainingJobRequest& request,
+        const TrainingJobResult& result,
+        std::optional<double> incumbent_eval_loss = std::nullopt);
+
+    /**
+     * @brief Decide whether a candidate LoRA can replace its live incumbent.
+     * @param candidate Bounded candidate traffic observations.
+     * @param incumbent Incumbent observations from the same canary window.
+     * @param policy Minimum volume and maximum error/latency/NLL regressions.
+     * @return Promotion decision with explicit fail-closed reason and drift values.
+     */
+    [[nodiscard]] static LoRACanaryDecision evaluateLoRACanary(
+        const LoRACanaryObservation& candidate,
+        const LoRACanaryObservation& incumbent,
+        const LoRACanaryPolicy& policy);
+
+    /**
+     * @brief Atomically promote a candidate version or restore the incumbent.
+     * @param adapter_id Adapter runtime slot.
+     * @param candidate_version Stored GGUF version to evaluate.
+     * @param candidate Bounded candidate canary observations.
+     * @param incumbent Incumbent observations from the same traffic window.
+     * @param policy Canary release thresholds.
+     * @return Gate decision; false with a failed rollback reason is fail-closed.
+     * @note Promotion and rollback use the configured adapter registrar and
+     *       emit CanaryPromoted/CanaryRolledBack audit events.
+     */
+    [[nodiscard]] LoRACanaryDecision promoteCanary(
+        const std::string& adapter_id,
+        const std::string& candidate_version,
+        const LoRACanaryObservation& candidate,
+        const LoRACanaryObservation& incumbent,
+        const LoRACanaryPolicy& policy);
     
     struct JobInfo {
         std::string job_id;
@@ -108,7 +174,9 @@ public:
         JobQueued,
         JobStarted,
         JobCompleted,
-        JobFailed
+        JobFailed,
+        CanaryPromoted,
+        CanaryRolledBack
     };
     
     using EventCallback = std::function<void(EventType, const std::string&, const json&)>;
@@ -174,10 +242,15 @@ public:
         std::string work_root = "data/lora_training";     ///< Job-private scratch directories.
         std::string artifact_root = "data/lora_artifacts"; ///< Versioned artifact store root.
         std::string cas_root = "data/lora_adapter_cas";    ///< Immutable adapter CAS root.
+        std::optional<TrainingSnapshotFingerprint> golden_evaluation_snapshot;
         AdapterTrainingMethod method = AdapterTrainingMethod::AdaLoRA;
         AdaLoRAScheduleParams adalora;       ///< AdaLoRA budget schedule.
         double holdout_fraction = 0.1;       ///< (0, 0.5]
         bool require_improvement = true;     ///< Fail if adapter eval loss >= baseline.
+        double min_eval_loss_improvement = 0.0; ///< Minimum absolute holdout CE gain.
+        double max_slice_regression = 0.0;      ///< Maximum allowed golden-slice NLL regression.
+        bool require_incumbent_improvement = true; ///< Require rolling jobs to beat current adapter.
+        bool require_golden_evaluation = false;    ///< Require separate domain golden evaluation.
         std::uint64_t seed = 42;
     };
 

@@ -1121,9 +1121,31 @@ Result<CachedModel*> LazyModelLoader::loadModelInternal(
     
     // Initialize context parameters
     llama_context_params ctx_params = llama_context_default_params();
-    ctx_params.n_ctx = config_obj.value("n_ctx", config_.default_n_ctx);
+    const int requested_n_ctx =
+        config_obj.value("n_ctx", config_.default_n_ctx);
+    const uint32_t trained_n_ctx =
+        std::max<uint32_t>(1, llama_model_n_ctx_train(lmodel));
+    ctx_params.n_ctx =
+        std::min<uint32_t>(static_cast<uint32_t>(requested_n_ctx), trained_n_ctx);
+    if (ctx_params.n_ctx != static_cast<uint32_t>(requested_n_ctx)) {
+        spdlog::warn(
+            "Clamping llama context from {} to the model training limit {}",
+            requested_n_ctx, trained_n_ctx);
+    }
     ctx_params.n_batch = config_obj.value("n_batch", 512);
     ctx_params.n_threads = config_obj.value("n_threads", 8);
+#ifdef LLAMA_FLASH_ATTN
+    ctx_params.flash_attn_type =
+        config_obj.value("use_flash_attn", false)
+            ? LLAMA_FLASH_ATTN_TYPE_ENABLED
+            : LLAMA_FLASH_ATTN_TYPE_DISABLED;
+#else
+    if (config_obj.value("use_flash_attn", false)) {
+        spdlog::warn(
+            "Forcing Flash Attention off: this llama.cpp build cannot use it");
+    }
+    ctx_params.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_DISABLED;
+#endif
     
     // Configure RoPE scaling (Phase 3.1)
     if (config_obj.value("rope_scaling_enabled", false)) {
