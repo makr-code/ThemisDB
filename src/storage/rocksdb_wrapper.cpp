@@ -189,7 +189,6 @@ bool copyPortableLiveSnapshot(
     rocksdb::LiveFilesStorageInfoOptions live_options;
     live_options.include_checksum_info = false;
     live_options.wal_size_for_flush = 0;
-    live_options.atomic_flush = true;
     rocksdb::Status live_status =
         base_db->GetLiveFilesStorageInfo(live_options, &files);
     if (!live_status.ok()) {
