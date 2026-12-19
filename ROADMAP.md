@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-16"
+Last Updated: "2026-12-19"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,8 +14,8 @@ Human_Author: "ThemisDB Contributors"
 
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
-**Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-16 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, and VSIX out-of-box GitHub metadata bootstrap/readiness gating)
+**Version:** 2.4.5-alpha
+**Last Updated:** 2026-12-19 (release-status authority synchronized to the canonical root `VERSION` and `RELEASE_TYPE`; provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, and VSIX out-of-box GitHub metadata bootstrap/readiness gating)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -47,7 +47,7 @@ Exact model backend not verifiable from final document text alone.
 ThemisDB is a high-performance multi-model database with native AI/LLM integration. This top-level roadmap aggregates the status and planned work across tracked source modules. The project follows a phased approach: stabilise core infrastructure first, then harden distributed and AI layers, and finally deliver operational excellence at hyperscale.
 
 **Overall Timeline:** Q1 2026 – Q4 2027  
-**Current Release:** v2.4.0-alpha
+**Current Release:** v2.4.5-alpha
 
 ### Developer tooling setup
 
@@ -111,7 +111,7 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
 ## Canonical Status Authority
 
 - `ROADMAP.md` is the single source of truth for release-readiness, GA status, blocker status, and implementation posture in active workflow documentation.
-- The current root release pair is `VERSION=2.4.0` and `RELEASE_TYPE=alpha`; `stable` is the canonical release type for GA. The alpha lane is not GA or production-ready.
+- The current root release pair is `VERSION=2.4.5` and `RELEASE_TYPE=alpha`; `stable` is the canonical release type for GA. The alpha lane is not GA or production-ready.
 - `ai_context/` contains active operational context for AI agents and engineering coordination; it is explanatory and must remain aligned to the root roadmap rather than redefining the project status.
 - `ai_working/` contains historical execution snapshots and evidence records. These files are explicitly non-normative and must not be used as the basis for current GA or launch claims unless explicitly promoted by root governance documents.
 - Canonical read order for active status: `ROADMAP.md` -> module `src/<module>/ROADMAP.md` -> current governance/release docs -> `ai_context/` operational summaries -> `ai_working/` historical evidence.
