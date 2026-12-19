@@ -123,6 +123,9 @@ Public references and non-contract comparisons are collected in
 That report distinguishes `direct`, `proxy`, and `diagnostic` evidence and must
 not be used as a Release/GA claim or as a replacement for the JSON contracts.
 
+For the consolidated release-evidence map, use
+[`RELEASE_EVIDENCE_INDEX_2026-12-19.md`](RELEASE_EVIDENCE_INDEX_2026-12-19.md).
+
 ## Interpretation
 
 - `stable`: eligible for same-contract comparison.
