@@ -17,7 +17,7 @@ on:
     # Weekly Saturday 01:00 UTC — all compliance jobs.
     # License and dependency-freshness (previously monthly) now run weekly;
     # the marginal runner cost is negligible and simplifies cron management.
-    - cron: '0 1 * * 6'
+    - cron: '5 1 * * 6'
   workflow_dispatch:
     inputs:
       evidence_window_days:

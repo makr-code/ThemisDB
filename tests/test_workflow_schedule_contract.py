@@ -31,6 +31,14 @@ def test_scheduled_workflows_do_not_share_exact_cron_slots() -> None:
     assert not collisions
 
 
+def test_scheduled_workflows_avoid_top_of_hour_starts() -> None:
+    minute_zero = []
+    for cron, workflows in scheduled_workflows().items():
+        if cron.split()[0] == "0":
+            minute_zero.extend(f"{workflow.name}:{cron}" for _, workflow in workflows)
+    assert minute_zero == []
+
+
 def test_redundant_wiki_schedule_is_removed() -> None:
     workflow = yaml.load(
         (WORKFLOWS / "wiki-pr-gate.yml").read_text(encoding="utf-8"),
@@ -55,7 +63,7 @@ def test_housekeeping_uses_one_schedule_for_all_weekly_jobs() -> None:
         (WORKFLOWS / "maintenance-housekeeping.yml").read_text(encoding="utf-8"),
         Loader=yaml.BaseLoader,
     )
-    assert workflow["on"]["schedule"] == [{"cron": "0 5 * * 1"}]
+    assert workflow["on"]["schedule"] == [{"cron": "5 5 * * 1"}]
     for job_name in ("sync-labels", "sync-milestones", "recommend-closures"):
         assert "github.event_name == 'schedule'" in workflow["jobs"][job_name]["if"]
 
@@ -67,7 +75,7 @@ def test_multi_schedule_security_and_governance_jobs_are_event_routed() -> None:
     )
     assert "21 11 * * 1" in security["jobs"]["trivy"]["if"]
     assert "21 11 * * 1" in security["jobs"]["gitleaks"]["if"]
-    assert "0 13 * * 0" in security["jobs"]["kubesec"]["if"]
+    assert "5 13 * * 0" in security["jobs"]["kubesec"]["if"]
 
     governance = yaml.load(
         (WORKFLOWS / "compliance-governance-gates.yml").read_text(encoding="utf-8"),
@@ -75,5 +83,5 @@ def test_multi_schedule_security_and_governance_jobs_are_event_routed() -> None:
     )
     assert "30 3 * * *" in governance["jobs"]["maturity-verification"]["if"]
     assert "30 3 * * *" in governance["jobs"]["waiver-expiration-check"]["if"]
-    assert "0 8 * * MON" in governance["jobs"]["gate-audit-summary"]["if"]
-    assert "0 8 1 1,4,7,10 *" in governance["jobs"]["branch-protection-drift"]["if"]
+    assert "5 8 * * MON" in governance["jobs"]["gate-audit-summary"]["if"]
+    assert "5 8 1 1,4,7,10 *" in governance["jobs"]["branch-protection-drift"]["if"]

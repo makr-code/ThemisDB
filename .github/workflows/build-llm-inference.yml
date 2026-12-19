@@ -25,7 +25,7 @@ name: "Build: LLM Inferencing [TinyLlama + embeddings + RAG + LoRA]"
 on:
   schedule:
     # Weekly regression monitoring — Monday 03:00 UTC
-    - cron: '0 3 * * 1'
+    - cron: '5 3 * * 1'
   workflow_dispatch:
     inputs:
       force_model_download:

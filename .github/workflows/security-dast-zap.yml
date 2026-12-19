@@ -38,7 +38,7 @@ name: "Security: OWASP ZAP DAST"
 
 on:
   schedule:
-    - cron: '0 14 * * 0'   # Weekly Sunday 14:00 UTC — baseline scan
+    - cron: '5 14 * * 0'   # Weekly Sunday 14:05 UTC — baseline scan
   workflow_dispatch:
     inputs:
       scan_mode:

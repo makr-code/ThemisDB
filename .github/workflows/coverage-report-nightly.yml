@@ -4,7 +4,7 @@ name: "Maintenance: Nightly Coverage Collection & Baseline Update"
 on:
   schedule:
     # Collect after the Mainline/sanitizer peak to avoid a shared 02:00 runner burst.
-    - cron: '0 10 * * *'
+    - cron: '5 10 * * *'
   workflow_dispatch:
     inputs:
       generate_baseline:

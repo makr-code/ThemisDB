@@ -10,7 +10,7 @@ on:
     workflows: ["Build: Mainline", "Release: Docker Image Consumer"]
     types: [completed]
   schedule:
-    - cron: '0 9 * * MON-FRI'  # Monday-Friday at 9:00 UTC
+    - cron: '5 9 * * MON-FRI'  # Monday-Friday at 9:00 UTC
   workflow_dispatch:
     inputs:
       lookback_minutes:

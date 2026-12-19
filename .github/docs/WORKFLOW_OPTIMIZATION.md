@@ -187,6 +187,14 @@ Each optimization change must prove:
 - Housekeeping's three Monday schedules were collapsed into one run; one
   schedule now executes labels, milestones, and closure recommendations once
   instead of repeating all three jobs three times.
+- Privileged release consumers restore existing caches but set
+  `cache_write_enabled=false` on `workflow_run`; reusable cache saves are
+  therefore read-only for the untrusted downstream event while push/manual
+  producers remain cache writers.
+- Canonical release packages receive SLSA build-provenance attestations and
+  `gh attestation verify` succeeds before publication.
+- All 49 scheduled entries now use non-zero start minutes in addition to
+  unique cron expressions, avoiding GitHub's documented top-of-hour load.
 - Security scanner and governance multi-schedule workflows are now routed by
   `github.event.schedule`: weekly scanners and daily/weekly/quarterly
   governance jobs no longer execute on every cron of the same workflow.

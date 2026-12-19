@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # GitHub Actions Workflows Inventory
 
-**Generated:** 2026-12-19 12:17:42
+**Generated:** 2026-12-19 13:04:42
 
 **Total Workflows:** 104
 
@@ -237,7 +237,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 2 * * 1
+- Schedule: 5 2 * * 1
 
 **Jobs (4):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
@@ -278,7 +278,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 20 * * 0, 0 6 * * 2
+- Schedule: 5 20 * * 0, 5 6 * * 2
 
 **Jobs (4):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
@@ -312,7 +312,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 3 * * 0
+- Schedule: 5 3 * * 0
 
 **Jobs (12):**
 - `preflight-build-status`: Validate: Preflight Build Status Gate (runs-on: ubuntu-latest)
@@ -465,7 +465,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 3 * * 1
+- Schedule: 5 3 * * 1
 
 **Jobs (7):**
 - `setup-and-download`: Build: Download SHA256-pinned TinyLlama (runs-on: N/A)
@@ -511,7 +511,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: push, schedule, workflow_dispatch
 - Branches: develop
-- Schedule: 0 2 * * *
+- Schedule: 5 2 * * *
 
 **Jobs (4):**
 - `mark-build-pending`: Build: Mark Pending State (runs-on: ubuntu-24.04)
@@ -620,7 +620,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 8 * * *
+- Schedule: 5 8 * * *
 
 **Jobs (9):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
@@ -796,7 +796,7 @@ Exact model backend not verifiable from final document text alone.
 - Branches: develop
 - Tags: v*-rc.*
 - Paths: 7 path filters
-- Schedule: 30 3 * * *, 0 8 * * MON, 0 8 1 1,4,7,10 *
+- Schedule: 30 3 * * *, 5 8 * * MON, 5 8 1 1,4,7,10 *
 - Types: submitted, created
 
 **Jobs (12):**
@@ -851,7 +851,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: release, schedule, workflow_dispatch
-- Schedule: 0 1 * * 6
+- Schedule: 5 1 * * 6
 - Types: published
 
 **Jobs (6):**
@@ -930,7 +930,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 10 * * *
+- Schedule: 5 10 * * *
 
 **Jobs (1):**
 - `coverage-collection`: Collect Coverage & Update Baseline (runs-on: ubuntu-latest)
@@ -1523,7 +1523,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 9 * * 1
+- Schedule: 5 9 * * 1
 
 **Jobs (2):**
 - `module-doxygen-xml`: Build: Module Doxygen XML Artifacts (runs-on: ubuntu-latest)
@@ -2094,7 +2094,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: workflow_run, schedule, workflow_dispatch
-- Schedule: 0 9 * * MON-FRI
+- Schedule: 5 9 * * MON-FRI
 - Types: completed
 
 **Jobs (2):**
@@ -2133,7 +2133,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 6 * * 0
+- Schedule: 5 6 * * 0
 
 **Jobs (3):**
 - `ci-health-dashboard`: Maintenance: CI Health Dashboard (runs-on: ubuntu-latest)
@@ -2207,7 +2207,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 12 * * *
+- Schedule: 5 12 * * *
 
 **Jobs (1):**
 - `inspect-latest-develop-evidence`: Validate: Latest develop CTest evidence retention (runs-on: ubuntu-24.04)
@@ -2279,7 +2279,7 @@ Exact model backend not verifiable from final document text alone.
 - Events: push, schedule, workflow_dispatch
 - Branches: develop, community
 - Paths: 6 path filters
-- Schedule: 0 15 * * 0
+- Schedule: 5 15 * * 0
 
 **Jobs (2):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
@@ -2311,7 +2311,7 @@ Exact model backend not verifiable from final document text alone.
 - Events: push, schedule, workflow_dispatch
 - Branches: develop, community
 - Paths: 29 path filters
-- Schedule: 0 7 * * *
+- Schedule: 5 7 * * *, 10 5 * * 1
 
 **Jobs (12):**
 - `ai-context-sync`: Validate: AI Context lint and sync (runs-on: ubuntu-latest)
@@ -2366,7 +2366,7 @@ Exact model backend not verifiable from final document text alone.
 - Events: schedule, push, workflow_dispatch, pull_request_target, issues
 - Branches: develop, develop, community
 - Paths: 6 path filters
-- Schedule: 0 5 * * 1
+- Schedule: 5 5 * * 1
 - Types: opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled, opened, reopened, edited, labeled, unlabeled
 
 **Jobs (5):**
@@ -2402,7 +2402,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 4 * * 2, 0 4 * * 4
+- Schedule: 5 4 * * 2, 5 4 * * 4
 
 **Jobs (3):**
 - `gs3-gap-triage`: Maintenance: GS3 Gap Triage (runs-on: ubuntu-latest)
@@ -2506,7 +2506,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 10 * * 1
+- Schedule: 5 10 * * 1
 
 **Jobs (3):**
 - `scan`: Validate: Source Implementation Audit (runs-on: ubuntu-latest)
@@ -2645,7 +2645,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: workflow_run, schedule, workflow_dispatch
-- Schedule: 0 1 * * *
+- Schedule: 5 1 * * *
 - Types: completed
 
 **Jobs (1):**
@@ -2753,7 +2753,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 6 * * *
+- Schedule: 5 6 * * *
 
 **Jobs (2):**
 - `build`: build (runs-on: ubuntu-latest)
@@ -2981,18 +2981,18 @@ Exact model backend not verifiable from final document text alone.
 - group: ci-release-matrix.${{ github.ref_name || github.ref }}-${{ inputs.build_matrix || 'os' }}-${{ inputs.os || 'all' }}-${{ inputs.architecture || 'all' }}
 - cancel-in-progress: False
 
-**Actions Used (11):**
+**Actions Used (12):**
 - `./.github/actions/bootstrap-build-tracker`
 - `./.github/actions/check-build-status`
 - `./.github/actions/status-flags-and-issues`
 - `./.github/actions/write-run-summary`
+- `actions/attest-build-provenance`
 - `actions/cache`
 - `actions/checkout`
 - `actions/download-artifact`
 - `actions/github-script`
 - `actions/upload-artifact`
-- `workflow:./.github/workflows/release-build-matrix.yml`
-- ... and 1 more
+- ... and 2 more
 
 ---
 
@@ -3721,7 +3721,7 @@ Exact model backend not verifiable from final document text alone.
 **Triggers:**
 - Events: push, schedule, workflow_dispatch
 - Branches: develop, minimal, community, enterprise, hyperscaler, military
-- Schedule: 0 12 * * 0
+- Schedule: 5 12 * * 0
 
 **Jobs (6):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
@@ -3767,7 +3767,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 21 11 * * 1, 0 13 * * 0
+- Schedule: 21 11 * * 1, 5 13 * * 0
 
 **Jobs (4):**
 - `trivy`: Security: Trivy Vulnerability Scan (runs-on: ubuntu-latest)
@@ -3805,7 +3805,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch, workflow_call
-- Schedule: 0 14 * * 0
+- Schedule: 5 14 * * 0
 
 **Jobs (5):**
 - `validate-inputs`: Validate: ZAP Scan Inputs (runs-on: ubuntu-latest)
@@ -3882,7 +3882,7 @@ Exact model backend not verifiable from final document text alone.
 - Events: pull_request, schedule, workflow_dispatch
 - Branches: develop, community, enterprise, hyperscaler, military, minimal
 - Paths: 38 path filters
-- Schedule: 0 0 * * 0
+- Schedule: 5 0 * * 0
 
 **Jobs (4):**
 - `run-summary`: Validate: Run Summary (runs-on: ubuntu-latest)
@@ -3921,7 +3921,7 @@ Exact model backend not verifiable from final document text alone.
 
 **Triggers:**
 - Events: schedule, workflow_dispatch
-- Schedule: 0 18 28 3 *, 0 18 27 6 *, 0 18 26 9 *, 0 18 20 12 *
+- Schedule: 5 18 28 3 *, 5 18 27 6 *, 5 18 26 9 *, 5 18 20 12 *
 
 **Jobs (2):**
 - `pentest-readiness`: Security: Quarterly Pentest Readiness (runs-on: ubuntu-latest)

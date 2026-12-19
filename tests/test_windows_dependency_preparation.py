@@ -820,6 +820,7 @@ endif()
         self.assertIn("windows_dependency_mode == 'consume'", save["with"]["key"])
         self.assertIn("compile-", save["with"]["key"])
         self.assertIn("dependency_cache_key", save["with"]["key"])
+        self.assertIn("inputs.cache_write_enabled", save["if"])
 
     def test_metrics_count_only_zips_and_report_actual_install_reuse(self):
         with tempfile.TemporaryDirectory() as temp:
