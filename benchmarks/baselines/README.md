@@ -116,6 +116,13 @@ Hardware storage is diagnostic-only until each configured path is a distinct
 physical volume. Duplicate NVMe/SATA paths are reported as skipped, and shared
 F: RAID results are not eligible for production comparison.
 
+## External Technical Context
+
+Public references and non-contract comparisons are collected in
+[`EXTERNAL_BENCHMARK_COMPARISON_2026-12-19.md`](EXTERNAL_BENCHMARK_COMPARISON_2026-12-19.md).
+That report distinguishes `direct`, `proxy`, and `diagnostic` evidence and must
+not be used as a Release/GA claim or as a replacement for the JSON contracts.
+
 ## Interpretation
 
 - `stable`: eligible for same-contract comparison.
