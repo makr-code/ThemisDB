@@ -43,6 +43,9 @@ namespace gates {
     // Keep construction samples long enough to measure steady-state allocation
     // and initialization, rather than a millisecond-scale CPU ramp-up window.
     constexpr int CONSTRUCTION_ITERATIONS = 10000;
+    constexpr int INITIALIZATION_ITERATIONS = 10000;
+    constexpr int ATTENTION_CONSTRUCTION_ITERATIONS = 100000;
+    constexpr int STEADY_STATE_ITERATIONS = 10000;
 
     // Construction gates (microseconds)
     constexpr double LORA_LAYER_CONSTRUCTION_US = 50.0;      // Phase 5 target: <50µs
@@ -93,7 +96,9 @@ static void BM_LoRA_KaimingInitialization(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_LoRA_KaimingInitialization)
-    ->Unit(benchmark::kMicrosecond)->Iterations(gates::ITERATIONS);
+    ->Unit(benchmark::kMicrosecond)
+    ->UseRealTime()
+    ->Iterations(gates::INITIALIZATION_ITERATIONS);
 
 static void BM_LoRA_ZeroInitialization(benchmark::State& state) {
     for (int warmup = 0; warmup < 8; ++warmup) {
@@ -106,7 +111,9 @@ static void BM_LoRA_ZeroInitialization(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_LoRA_ZeroInitialization)
-    ->Unit(benchmark::kMicrosecond)->Iterations(gates::ITERATIONS);
+    ->Unit(benchmark::kMicrosecond)
+    ->UseRealTime()
+    ->Iterations(gates::INITIALIZATION_ITERATIONS);
 
 static void BM_LoRALayer_Construction(benchmark::State& state) {
     size_t dim = state.range(0);
@@ -117,16 +124,15 @@ static void BM_LoRALayer_Construction(benchmark::State& state) {
         benchmark::DoNotOptimize(warmup);
     }
     
-    double total_nanoseconds = 0.0;
+    const auto measurement_start = std::chrono::steady_clock::now();
     for (auto _ : state) {
-        const auto construction_start = std::chrono::steady_clock::now();
-        {
-            LoRALayer layer(dim, dim, rank);
-            benchmark::DoNotOptimize(layer);
-            total_nanoseconds += std::chrono::duration<double, std::nano>(
-                std::chrono::steady_clock::now() - construction_start).count();
-        }
+        LoRALayer layer(dim, dim, rank);
+        benchmark::DoNotOptimize(layer);
     }
+    const auto measurement_end = std::chrono::steady_clock::now();
+    const double total_nanoseconds =
+        std::chrono::duration<double, std::nano>(
+            measurement_end - measurement_start).count();
     
     // Phase 5 gate: LoRA layer construction <50µs for standard dimensions
     if (dim == 768) {  // Standard BERT dimension
@@ -155,16 +161,15 @@ static void BM_AttentionLoRA_Construction(benchmark::State& state) {
         benchmark::DoNotOptimize(warmup);
     }
     
-    double total_nanoseconds = 0.0;
+    const auto measurement_start = std::chrono::steady_clock::now();
     for (auto _ : state) {
-        const auto construction_start = std::chrono::steady_clock::now();
-        {
-            AttentionLoRA attn(dim, rank);
-            benchmark::DoNotOptimize(attn);
-            total_nanoseconds += std::chrono::duration<double, std::nano>(
-                std::chrono::steady_clock::now() - construction_start).count();
-        }
+        AttentionLoRA attn(dim, rank);
+        benchmark::DoNotOptimize(attn);
     }
+    const auto measurement_end = std::chrono::steady_clock::now();
+    const double total_nanoseconds =
+        std::chrono::duration<double, std::nano>(
+            measurement_end - measurement_start).count();
     
     // Phase 5 gate: Attention construction <50µs for standard dimensions
     if (dim == 768) {
@@ -183,7 +188,8 @@ BENCHMARK(BM_AttentionLoRA_Construction)
     ->Range(256, 4096)
     ->Arg(768)
     ->Unit(benchmark::kMicrosecond)
-    ->Iterations(gates::CONSTRUCTION_ITERATIONS);
+    ->UseRealTime()
+    ->Iterations(gates::ATTENTION_CONSTRUCTION_ITERATIONS);
 
 static void BM_Sequential_Construction(benchmark::State& state) {
     size_t num_layers = state.range(0);
@@ -378,7 +384,8 @@ static void BM_LoRALayer_Backward(benchmark::State& state) {
 }
 BENCHMARK(BM_LoRALayer_Backward)
     ->Range(256, 4096)->Unit(benchmark::kMicrosecond)
-    ->Iterations(gates::ITERATIONS);
+    ->UseRealTime()
+    ->Iterations(gates::STEADY_STATE_ITERATIONS);
 
 static void BM_AttentionLoRA_Backward(benchmark::State& state) {
     size_t dim = state.range(0);
@@ -411,7 +418,8 @@ static void BM_AttentionLoRA_Backward(benchmark::State& state) {
 }
 BENCHMARK(BM_AttentionLoRA_Backward)
     ->Range(256, 4096)->Unit(benchmark::kMicrosecond)
-    ->Iterations(gates::ITERATIONS);
+    ->UseRealTime()
+    ->Iterations(gates::STEADY_STATE_ITERATIONS);
 
 static void BM_Sequential_Backward(benchmark::State& state) {
     size_t num_layers = state.range(0);
@@ -447,7 +455,8 @@ static void BM_Sequential_Backward(benchmark::State& state) {
 }
 BENCHMARK(BM_Sequential_Backward)
     ->Range(1, 16)->Unit(benchmark::kMicrosecond)
-    ->Iterations(gates::ITERATIONS);
+    ->UseRealTime()
+    ->Iterations(gates::STEADY_STATE_ITERATIONS);
 
 // ===== Parameter Management Benchmarks =====
 
