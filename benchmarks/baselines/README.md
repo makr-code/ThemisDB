@@ -101,6 +101,21 @@ exists and no common benchmark is skipped. Workload, hardware, runtime and model
 settings are never inferred from benchmark names; they must be expressed in the
 manifest.
 
+## Versioned Production Profiles
+
+- `contracts/read-fastpath-v1.json`: transactional read contract.
+- `contracts/real-llm-v1.json`: fixed-model, fixed-prompt Q4_0 generation.
+- `contracts/transaction-core-v1.json`: read, write and uniform contention.
+- `contracts/transaction-savepoints-v1.json`: stable nested/release savepoint
+  latency cases.
+- `contracts/transaction-savepoints-v1.json` intentionally excludes
+  `SavepointRelease/10`; it remains diagnostic because it has real commit/storage
+  variance above the stable comparison threshold.
+
+Hardware storage is diagnostic-only until each configured path is a distinct
+physical volume. Duplicate NVMe/SATA paths are reported as skipped, and shared
+F: RAID results are not eligible for production comparison.
+
 ## Interpretation
 
 - `stable`: eligible for same-contract comparison.
