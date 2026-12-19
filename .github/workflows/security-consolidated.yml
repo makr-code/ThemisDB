@@ -24,7 +24,7 @@ name: "Security: Consolidated Scans"
 on:
   schedule:
     - cron: '21 11 * * 1'  # Weekly Monday 11:21 UTC — Trivy + Gitleaks (was security.yml)
-    - cron: '0 13 * * 0'   # Weekly Sunday 13:00 UTC — KubeSec (was security-scanning.yml)
+    - cron: '5 13 * * 0'   # Weekly Sunday 13:05 UTC — KubeSec (was security-scanning.yml)
   workflow_dispatch:
     inputs:
       dry_run:
@@ -212,7 +212,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: >
-      (github.event_name == 'schedule' && github.event.schedule == '0 13 * * 0') ||
+      (github.event_name == 'schedule' && github.event.schedule == '5 13 * * 0') ||
       (github.event_name == 'workflow_dispatch' && (inputs.run_kubesec == true || inputs.run_kubesec == 'true'))
     permissions:
       actions: read

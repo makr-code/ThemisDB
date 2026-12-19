@@ -76,7 +76,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
     def test_ctest_evidence_monitor_fails_closed_for_missing_or_expired_artifacts(self) -> None:
         workflow = load_workflow("maintenance-ctest-evidence-monitor.yml")
         triggers = workflow.get(True, workflow.get("on", {}))
-        self.assertEqual(triggers["schedule"], [{"cron": "0 12 * * *"}])
+        self.assertEqual(triggers["schedule"], [{"cron": "5 12 * * *"}])
         self.assertEqual(workflow["permissions"], {"actions": "read", "contents": "read"})
         job = workflow["jobs"]["inspect-latest-develop-evidence"]
         script = job["steps"][0]["run"]
@@ -129,6 +129,47 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn('"$PYTHON" tools/ci/summarize_ctest_evidence.py', summary_step["run"])
         self.assertIn("windows_ctest_result", workflow["jobs"]["gate-summary"]["outputs"])
+
+    def test_privileged_release_builds_restore_but_do_not_write_caches(self) -> None:
+        for name in ("release-mainline.yml", "release-nightly.yml"):
+            workflow = load_workflow(name)
+            matrix = workflow["jobs"]["build-matrix"]
+            self.assertIn("cache_write_enabled", matrix["with"])
+            self.assertIn("github.event_name != 'workflow_run'", matrix["with"]["cache_write_enabled"])
+
+        matrix = load_workflow("release-build-matrix.yml")
+        self.assertIn("cache_write_enabled", matrix[True]["workflow_call"]["inputs"])
+        self.assertEqual(
+            matrix["jobs"]["release-platform-matrix"]["with"]["cache_write_enabled"],
+            "${{ inputs.cache_write_enabled }}",
+        )
+
+        reusable = load_workflow("reusable-cmake-build.yml")
+        save = next(
+            step for step in reusable["jobs"]["build"]["steps"]
+            if step.get("name") == "Save updated compiler and dependency cache"
+        )
+        self.assertIn("inputs.cache_write_enabled", save["if"])
+
+    def test_release_packages_are_attested_and_verified_before_publication(self) -> None:
+        workflow = load_workflow("release-mainline.yml")
+        package = workflow["jobs"]["package"]
+        self.assertEqual(package["permissions"]["id-token"], "write")
+        self.assertEqual(package["permissions"]["attestations"], "write")
+        attest = next(
+            step for step in package["steps"]
+            if step.get("name") == "Attest final release packages"
+        )
+        self.assertIn("attest-build-provenance", attest["uses"])
+        self.assertIn("release/*.zip", attest["with"]["subject-path"])
+
+        validate = workflow["jobs"]["validate-release-manifest"]
+        self.assertEqual(validate["permissions"]["attestations"], "read")
+        verification = next(
+            step for step in validate["steps"]
+            if step.get("name") == "Validate artifacts, checksums, and metadata"
+        )
+        self.assertIn("gh attestation verify", verification["run"])
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("timeout"), "requires POSIX timeout")
     def test_linux_ctest_build_falls_back_when_github_sccache_is_unavailable(self) -> None:
@@ -1828,7 +1869,7 @@ async function exercise(operation, existing, allowMissing = false, existingState
         triggers = workflow.get(True, workflow.get("on"))
         self.assertEqual(
             [entry["cron"] for entry in triggers["schedule"]],
-            ["0 4 * * 2", "0 4 * * 4"],
+            ["5 4 * * 2", "5 4 * * 4"],
         )
         jobs = workflow["jobs"]
         self.assertIn("github.event.schedule == '0 4 * * 2'", jobs["gs3-gap-triage"]["if"])

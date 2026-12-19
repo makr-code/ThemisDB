@@ -2,7 +2,7 @@ name: "Release: DevDB VS Code extension"
 
 on:
   schedule:
-    - cron: "0 6 * * *"
+    - cron: "5 6 * * *"
   workflow_dispatch:
 
 permissions:

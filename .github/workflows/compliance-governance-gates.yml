@@ -31,8 +31,8 @@ on:
     types: [created]
   schedule:
     - cron: '30 3 * * *'    # Daily 03:30 UTC — maturity verification + waiver expiration (staggered from maintenance-docs 04:00)
-    - cron: '0 8 * * MON'   # Weekly Monday 08:00 UTC — gate audit summary
-    - cron: '0 8 1 1,4,7,10 *'  # Quarterly — branch protection drift detection
+    - cron: '5 8 * * MON'   # Weekly Monday 08:05 UTC — gate audit summary
+    - cron: '5 8 1 1,4,7,10 *'  # Quarterly — branch protection drift detection
   workflow_dispatch:
     inputs:
       rc_tag:
@@ -536,7 +536,7 @@ jobs:
     name: "Compliance: Weekly Gate Audit Summary"
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    if: (github.event_name == 'schedule' && github.event.schedule == '0 8 * * MON') || github.event_name == 'workflow_dispatch'
+    if: (github.event_name == 'schedule' && github.event.schedule == '5 8 * * MON') || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@v5
 
@@ -1114,7 +1114,7 @@ jobs:
     name: "Governance: Branch Protection Drift Detection"
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '0 8 1 1,4,7,10 *')
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.event.schedule == '5 8 1 1,4,7,10 *')
     permissions:
       contents: read
       issues: write

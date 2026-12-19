@@ -214,6 +214,7 @@ jobs:
       build_matrix: community-only
       source_sha: ${{ github.event.workflow_run.head_sha || github.sha }}
       release_type_override: nightly
+      cache_write_enabled: ${{ github.event_name != 'workflow_run' }}
 
   generate-metadata:
     name: "Release: Generate Build Metadata"

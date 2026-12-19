@@ -18,6 +18,11 @@ on:
         required: false
         default: 'off'
         type: string
+      cache_write_enabled:
+        description: "Persist cache snapshots after configure/build."
+        required: false
+        default: true
+        type: boolean
       dependency_cache_key:
         description: Source/configure/toolchain identity of the completed prerequisite snapshot
         required: false
@@ -831,7 +836,7 @@ jobs:
 
       - name: Save dependency snapshot before ThemisDB compile
         id: dependency_save
-        if: ${{ !cancelled() && steps.reuse_validate.outcome != 'success' && inputs.windows_dependency_mode == 'prepare' && (steps.dependency_prepare.outcome == 'success' || steps.dependency_prepare.outcome == 'failure') }}
+        if: ${{ inputs.cache_write_enabled && !cancelled() && steps.reuse_validate.outcome != 'success' && inputs.windows_dependency_mode == 'prepare' && (steps.dependency_prepare.outcome == 'success' || steps.dependency_prepare.outcome == 'failure') }}
         continue-on-error: true
         timeout-minutes: 30
         uses: actions/cache/save@v5
@@ -1125,7 +1130,7 @@ jobs:
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Save updated compiler and dependency cache
-        if: ${{ !cancelled() && steps.cache_after.outcome == 'success' && steps.cache_after.outputs.fingerprint != steps.cache_before.outputs.fingerprint && (!(inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha) || steps.restore_cmake_cache.outputs.cache-hit != 'true') }}
+        if: ${{ inputs.cache_write_enabled && !cancelled() && steps.cache_after.outcome == 'success' && steps.cache_after.outputs.fingerprint != steps.cache_before.outputs.fingerprint && (!(inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha) || steps.restore_cmake_cache.outputs.cache-hit != 'true') }}
         uses: actions/cache/save@v5
         with:
           path: |
