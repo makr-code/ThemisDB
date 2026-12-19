@@ -51,6 +51,43 @@ Quelle: `v2.4.5-transaction-core-contract.json`,
 Alle fünf Fälle sind stabil. OCC, transaktionaler CDC-Outbox und der aktuelle
 RocksDB-Durability-Pfad bleiben Bestandteil des Contracts.
 
+#### OCC-Skalierung unter Uniform Contention
+
+Der Contract enthält 64 gleichverteilte Hot Keys. Bezogen auf den 1-Thread-Wert
+fällt der beobachtete Durchsatz auf 11,6 % bei 8 Threads und 2,94 % bei
+32 Threads:
+
+```text
+8 Threads:  969 / 8.324 = 11,6 %
+32 Threads: 245 / 8.324 = 2,94 %
+```
+
+Gegen eine rein lineare Nichtkonflikt-Referenz entsprechen die Werte lediglich
+1,46 % (`969 / (8 × 8.324)`) bzw. 0,09 %
+(`245 / (32 × 8.324)`). Diese Linearreferenz ist kein OCC-Gate, sondern nur ein
+oberes Vergleichsmodell: Konfliktaborts, Retries, OCC-Version-Locks,
+Secondary-Index-Gates und transaktionaler CDC-Aufwand verändern die Servicezeit.
+
+Eine zweite, ergänzende Rechnung nutzt die jeweils gemeldete Median-Latenz:
+
+```text
+8 Threads:  969 / (8  × 1e6 / 919,66 µs)  = 11,1 %
+32 Threads: 245 / (32 × 1e6 / 2599,61 µs) = 2,0 %
+```
+
+Diese 11,1 %/2,0 % sind eine Concurrency-Effizienz bezogen auf die beobachtete
+Median-Servicezeit, nicht die allgemein theoretisch maximal erreichbare TPS.
+
+Little's Law ist hier ausschließlich ein Konsistenztest zwischen Durchsatz,
+Latenz und In-Flight-Transaktionen, nicht ein Beweis für lineare Skalierung.
+Die Degradation entspricht dem bekannten Contention-Muster, dass OCC und
+andere optimistic schemes nach einem Konflikt-Schwellenwert durch Abort- und
+Retry-Arbeit deutlich schlechter skalieren können; aktuelle Forschung zeigt
+zugleich, dass moderne OCC-Varianten diesen Kollaps nicht in jedem Workload
+zeigen
+([Opportunities for Optimism](https://www.vldb.org/pvldb/vol13/p629-huang.pdf),
+[Brook-2PL preprint](https://arxiv.org/pdf/2508.18576)).
+
 ### Transaction-Savepoints
 
 Quelle: `v2.4.5-transaction-savepoints-contract.json`,
@@ -82,6 +119,34 @@ Quelle: `v2.4.0-real-llm-contract.json`,
 | Median Tokens/s | 237,53 |
 | Tokens/s-CV | 4,66 % |
 | Prompt-SHA256 | `628749c8…caa5` |
+
+#### Speicherbandbreiten-Roofline
+
+Die RTX 3060 hat 360 GB/s Speicherbandbreite. Mit der gemessenen
+637.699.456-Byte-GGUF-Datei ergibt sich:
+
+```text
+360.000.000.000 bytes/s / 637.699.456 bytes
+≈ 564,5 tokens/s
+
+237,53 / 564,5 ≈ 42,1 %
+```
+
+Dies ist nur eine obere Schätzung für bandbreitengebundenes Decode mit
+vollständig residenten Gewichten. Der gemessene Wert liegt plausibel darunter;
+Ergebnis ist keine Hard-Performance-Garantie.
+
+Im Contract beträgt Prefill im Median 5,346 ms und Decode 171,388 ms. Prefill
+macht damit etwa 3,0 % der End-to-End-Zeit aus. Die 42-Token-Ausgabe verzerrt
+gegenüber einem längeren Decode-Lauf daher weniger stark als die reine Zahl
+vermuten lässt, bleibt aber ein anderer Betriebspunkt. Eine direkte
+Vergleichsmessung muss TTFT/Prefill, Decode/TPOT, Output-Länge und Batch/Context
+separat ausweisen.
+
+Methodische Grundlage:
+[Efficient LLM Inference limit study](https://ar5iv.labs.arxiv.org/html/2507.14397)
+und
+[RTX 3060 family](https://www.nvidia.com/en-au/geforce/graphics-cards/30-series/rtx-3060-3060ti/).
 
 ## Externe DB-Referenzen
 
@@ -228,6 +293,40 @@ aber nicht mit TinyLlama 1.1B verglichen werden.
 - pgvector-Retrieval mit einem ThemisDB-Result ohne gleichen Dataset/Recall.
 - Gemeinsamer DB+LLM-End-to-End-Durchsatz ohne externen Kandidatencontract.
 
+## Historische Kennzahlen und Notebook-Hygiene
+
+Ältere Dokumente enthalten Zielwerte oder narrative Speedups, die nicht mit
+denselben Beweisartefakten wie die aktuellen Contracts belegt sind:
+
+- `150.000–200.000 tpmC` ist in Benchmark-Dokumentation als ThemisDB-Ziel und
+  Wettbewerbsorientierung dokumentiert, nicht als gemessener TPC-C-Baseline.
+- `4x schnelleres RAG` und verwandte 3,3–4,4×-Aussagen existieren in
+  archivierten/statusnahen Dokumenten. Ohne denselben Dataset-, Cache-,
+  Quality-, Model- und Hardwarevertrag bleiben sie `unverified historical
+  claim`.
+- `379×` bzw. JCC-H-basierte Speedup-Aussagen wurden in den aktuellen Contracts
+  und Raw-Input-Artefakten nicht als reproduzierbare Same-SHA-Evidenz gefunden
+  und bleiben ebenfalls ausgeschlossen.
+
+Diese Aussagen dürfen in Forschung, Frontend oder wissenschaftlicher
+Publikation nur als historischer Anspruch mit explizitem Hinweis auf fehlende
+Vertragsartefakte erscheinen — niemals als produktiver Messwert.
+
+## Offene wissenschaftliche Messgates
+
+1. **Statistische Präzision:** Bootstrap- oder robuste Konfidenzintervalle,
+   P25/P75/IQR zusätzlich zu Median/P99/CV.
+2. **Host-Pinning:** exaktes CPU-Modell, RAM, NVMe-Firmware/RAID, OS-Build,
+   Vulkan-/NVIDIA-Treiber und RocksDB-WAL-Parameter.
+3. **Warmup-Protokoll:** Anzahl ungemessener Iterationen, Page-Cache-
+   Vorbereitung, Modell-Load und Kernel-Warmup im Manifest.
+4. **LLM-Ablation:** TTFT, TPOT, reines Decode, Prefill, E2E und gleiche
+   Output-Länge gegen llama.cpp/Ollama.
+5. **Transaction-Ablation:** CDC-Outbox an/aus, Indexgate an/aus sowie OCC
+   gegen pessimistische oder adaptive Konkurrenz auf identischem Hot-Key-Profil.
+6. **Independent invocations:** getrennte Prozesse und, wo möglich, separate
+   Runs statt nur Google-Benchmark-Wiederholungen im selben Prozess.
+
 ## Empfohlene Veröffentlichungsform
 
 ```text
@@ -268,5 +367,10 @@ Classification: proxy, different dataset scale, persistence, OS and hardware
 - [pgvector benchmark methodology and results](https://pgvector.app/benchmarks/)
 - [Arynwood local AI benchmark repository](https://github.com/Arynwood-Technology/local-ai-benchmarks)
 - [Bounded llama.cpp Vulkan performance report](https://github.com/rcarmo/llama-cpp/blob/master/docs/local/cross-platform/vulkan-performance-report.md)
+- [NVIDIA RTX 3060 family specifications](https://www.nvidia.com/en-au/geforce/graphics-cards/30-series/rtx-3060-3060ti/)
+- [Efficient LLM Inference limit study](https://ar5iv.labs.arxiv.org/html/2507.14397)
+- [Opportunities for Optimism in contended multicore transactions](https://www.vldb.org/pvldb/vol13/p629-huang.pdf)
+- [Brook-2PL preprint](https://arxiv.org/pdf/2508.18576)
+- [Staring into the Abyss](https://dspace.mit.edu/entities/publication/d96f339e-700e-4284-8716-9c9a84f23b40)
 
 Exact model backend not verifiable from final document text alone.

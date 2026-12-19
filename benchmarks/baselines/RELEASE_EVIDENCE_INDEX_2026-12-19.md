@@ -49,6 +49,20 @@ hashes and benchmark set recorded in the generated baseline JSON.
 - Decode throughput median: 237,53 tokens/s.
 - Real-time CV: 4,86 %.
 - Model and prompt SHA-256 values are mandatory comparison fields.
+- Bandwidth ceiling check: 360 GB/s / 637,699,456-byte GGUF ≈ 564.5 tokens/s;
+  measured 237.53 tokens/s is approximately 42.1 % of this first-order upper
+  bound. Prefill is about 3.0 % of E2E time.
+
+### Contention Interpretation
+
+Uniform-contention scaling is not linear. Relative to 1-thread throughput,
+8-thread throughput is 11.6 % and 32-thread throughput 2.94 %. Relative to a
+pure linear 8×/32× reference, the values are 1.46 % and 0.09 %. This indicates
+strong conflict amplification in the deliberately uniform 64-key write set;
+the separate median-service-time concurrency efficiencies are 11.1 % and
+2.0 %. Little's Law is used only as a consistency check because retries and
+service time change under contention; it is not an independent linear
+throughput target.
 
 ### Transaction Core
 
@@ -114,6 +128,19 @@ The machine-readable consumer flow is defined in:
 
 Publication must remain draft-first, checksum-verified, capability-gated and
 human-reviewed.
+
+## Scientific Research Gate
+
+The external-comparison report now classifies historical targets and narrative
+speedups separately from same-SHA benchmark evidence. Before a public
+scientific comparison:
+
+- add confidence intervals and IQR/P25/P75;
+- pin host CPU/RAM/storage/OS/driver/WAL settings;
+- record warmup and independent process invocations;
+- separate TTFT/prefill from decode/TPOT;
+- add CDC-off/on and OCC-versus-locking ablations;
+- require identical external candidate contracts.
 
 ## Reproduce and Compare
 
