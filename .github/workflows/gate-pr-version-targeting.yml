@@ -32,6 +32,7 @@ jobs:
   validate-target-version:
     name: "Validate: PR Version Targeting"
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -128,6 +129,7 @@ jobs:
       - validate-target-version
     if: failure() && github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       pull-requests: write
       issues: write
@@ -160,6 +162,7 @@ jobs:
       - validate-target-version
       - gate-feedback
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

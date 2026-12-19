@@ -6,8 +6,8 @@ name: "Benchmark: Thematic Diagnostics (not a performance gate)"
 
 on:
   schedule:
-    - cron: '0 3 * * *'
-    - cron: '0 4 * * 2'
+    - cron: '0 20 * * 0'
+    - cron: '0 6 * * 2'
   workflow_dispatch:
     inputs:
       scenario:
@@ -45,6 +45,7 @@ jobs:
     if: always()
     needs: [hardware-detection, thematic-suite-daily, thematic-suite-weekly]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

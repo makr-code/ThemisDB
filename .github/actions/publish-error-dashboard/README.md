@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-10-29"
+Last Updated: "2026-12-19"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Publish Error Dashboard Action
 
 Generates and publishes build error monitoring dashboards in multiple formats:
@@ -69,12 +83,11 @@ Generates and publishes build error monitoring dashboards in multiple formats:
 ```yaml
 - name: Aggregate Errors
   id: aggregate
-  uses: ./.github/actions/capture-build-errors@main
-  # ... error parsing steps
+  run: python3 tools/ci/parse_build_errors.py build.log --compiler gcc --json build/build-errors.json
 
 - name: Publish Dashboard
   if: steps.aggregate.outputs.has-errors == 'true'
-  uses: ./.github/actions/publish-error-dashboard@main
+  uses: ./.github/actions/publish-error-dashboard
   with:
     metrics-artifact: build-error-metrics
     dashboard-title: 'Build #${{ github.run_number }} - Error Report'

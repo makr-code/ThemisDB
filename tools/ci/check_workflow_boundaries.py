@@ -39,7 +39,6 @@ FORBIDDEN_EXACT_PATHS = {
 ALL_PATH_PULL_REQUEST_WORKFLOWS = {
     ".github/workflows/gate-pr-file-size.yml",
     # Size gates must run for every changed path or oversized files can bypass them.
-    ".github/workflows/gate-pr-artifact-size.yml",
 }
 
 

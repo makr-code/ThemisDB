@@ -836,26 +836,15 @@
       "new_name": "Release: Build Matrix"
     },
     {
-      "filename": "release-docker-approval.yml",
-      "current_name": "Release: Docker Approval Gate",
+      "filename": "release-publication-approval.yml",
+      "current_name": "Release: Publication Approval Router",
       "triggers": [],
       "primary_trigger": null,
       "secondary_tags": [
         "governance"
       ],
       "recommended_emoji": "\ud83c\udfaf",
-      "new_name": "\ud83c\udfaf Release: Docker Approval Gate"
-    },
-    {
-      "filename": "release-linux-distro-approval.yml",
-      "current_name": "Release: Linux Distro Approval Gate",
-      "triggers": [],
-      "primary_trigger": null,
-      "secondary_tags": [
-        "governance"
-      ],
-      "recommended_emoji": "\ud83c\udfaf",
-      "new_name": "\ud83c\udfaf Release: Linux Distro Approval Gate"
+      "new_name": "\ud83c\udfaf Release: Publication Approval Router"
     },
     {
       "filename": "release-mainline-approval.yml",
@@ -876,28 +865,6 @@
       "secondary_tags": [],
       "recommended_emoji": "",
       "new_name": "Release: Rollback"
-    },
-    {
-      "filename": "release-windows-distro-approval.yml",
-      "current_name": "Release: Windows Distro Approval Gate",
-      "triggers": [],
-      "primary_trigger": null,
-      "secondary_tags": [
-        "governance"
-      ],
-      "recommended_emoji": "\ud83c\udfaf",
-      "new_name": "\ud83c\udfaf Release: Windows Distro Approval Gate"
-    },
-    {
-      "filename": "release-winget-approval.yml",
-      "current_name": "Release: WinGet Approval Gate",
-      "triggers": [],
-      "primary_trigger": null,
-      "secondary_tags": [
-        "governance"
-      ],
-      "recommended_emoji": "\ud83c\udfaf",
-      "new_name": "\ud83c\udfaf Release: WinGet Approval Gate"
     },
     {
       "filename": "reusable-benchmark-runner.yml",

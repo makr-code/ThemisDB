@@ -1,7 +1,7 @@
 name: "Gate: PR File Size"
 
-# Intentionally has no paths filter: this lightweight check must inspect every
-# newly added or enlarged file, regardless of extension or repository location.
+# Intentionally has no paths filter: this lightweight all-path policy must
+# inspect every newly added or enlarged tracked file.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -13,46 +13,65 @@ on:
       - military
       - minimal
 
+permissions:
+  contents: read
+
 concurrency:
   group: gate-pr-file-size-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-permissions:
-  contents: read
-
 jobs:
-  validate-file-size:
-    name: "Validate: Changed file size"
-    runs-on: ubuntu-latest
+  file-size-policy:
+    name: "Gate: Canonical PR File Size Policy"
+    uses: ./.github/workflows/reusable-pr-file-size.yml
+    with:
+      base_ref: ${{ github.event.pull_request.base.sha }}
+      head_ref: ${{ github.event.pull_request.head.sha }}
+    permissions:
+      contents: read
+
+  gate-feedback:
+    name: "Gate: File Size Feedback"
+    needs: [file-size-policy]
+    if: failure() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
     steps:
-      - name: Checkout pull request history
-        uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - name: Test file-size policy
-        id: policy_tests
-        run: python3 -m unittest tools.tests.test_check_added_file_sizes -v
-
-      - name: Enforce changed file-size policy
-        id: file_size_gate
+      - name: Label and explain failed gate
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v9.0.0
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          python3 tools/ci/check_added_file_sizes.py \
-            --base "$BASE_SHA" \
-            --head "$HEAD_SHA"
-
-      - name: Write file-size gate summary
-        if: always()
-        run: |
-          {
-            echo "## Gate: PR File Size"
-            echo ""
-            echo "- Unit tests: ${{ steps.policy_tests.outcome }}"
-            echo "- Changed-file policy: ${{ steps.file_size_gate.outcome }}"
-            echo "- Limit: 5 MiB (5,242,880 bytes)"
-            echo "- Allowlist: exact repository paths only"
-          } >> "$GITHUB_STEP_SUMMARY"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          script: |
+            const marker = '<!-- ci-file-size:policy-failure -->';
+            const body = `${marker}\n## File-size gate failed\n\n` +
+              `Run: ${process.env.RUN_URL}\n\n` +
+              'A newly added or enlarged tracked file exceeds 5 MiB. ' +
+              'Reduce the file or add an exact reviewed path with rationale to `tools/ci/large_file_allowlist.json`.';
+            const { data: comments } = await github.rest.issues.listComments({
+              ...context.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+            const existing = comments.find(comment => (comment.body || '').startsWith(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                ...context.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+            await github.rest.issues.addLabels({
+              ...context.repo,
+              issue_number: context.issue.number,
+              labels: ['ci/failure'],
+            });

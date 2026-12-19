@@ -23,8 +23,8 @@ name: "Security: Consolidated Scans"
 
 on:
   schedule:
-    - cron: '21 4 * * 1'   # Weekly Monday 04:21 UTC — Trivy + Gitleaks (was security.yml)
-    - cron: '0 2 * * 0'    # Weekly Sunday 02:00 UTC — KubeSec (was security-scanning.yml)
+    - cron: '21 11 * * 1'  # Weekly Monday 11:21 UTC — Trivy + Gitleaks (was security.yml)
+    - cron: '0 13 * * 0'   # Weekly Sunday 13:00 UTC — KubeSec (was security-scanning.yml)
   workflow_dispatch:
     inputs:
       dry_run:
@@ -62,7 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     if: >
-      github.event_name == 'schedule' ||
+      (github.event_name == 'schedule' && github.event.schedule == '21 11 * * 1') ||
       (github.event_name == 'workflow_dispatch' && (inputs.run_trivy == true || inputs.run_trivy == 'true'))
     permissions:
       actions: read
@@ -133,7 +133,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: >
-      github.event_name == 'schedule' ||
+      (github.event_name == 'schedule' && github.event.schedule == '21 11 * * 1') ||
       (github.event_name == 'workflow_dispatch' && (inputs.run_gitleaks == true || inputs.run_gitleaks == 'true'))
     permissions:
       actions: read
@@ -212,7 +212,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: >
-      github.event_name == 'schedule' ||
+      (github.event_name == 'schedule' && github.event.schedule == '0 13 * * 0') ||
       (github.event_name == 'workflow_dispatch' && (inputs.run_kubesec == true || inputs.run_kubesec == 'true'))
     permissions:
       actions: read
@@ -247,6 +247,7 @@ jobs:
   run-summary:
     name: Workflow run summary
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [trivy, gitleaks, kubesec]
     if: always()
     permissions:

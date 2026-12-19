@@ -81,6 +81,7 @@ jobs:
   pre-validation:
     name: "Validate: Maintainer and Command"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
       issues: write
@@ -185,6 +186,7 @@ jobs:
     needs: [pre-validation]
     if: needs.pre-validation.result == 'success' && needs.pre-validation.outputs.gate-skip != 'true' && needs.pre-validation.outputs.gate-is-maintainer == 'true' && needs.pre-validation.outputs.gate-status == 'approve'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       issues: write
@@ -195,6 +197,42 @@ jobs:
       name: ${{ inputs.environment_name }}
       url: ${{ inputs.environment_url }}
     steps:
+      - name: Validate required-reviewer environment policy
+        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+        env:
+          ENVIRONMENT_NAME: ${{ inputs.environment_name }}
+        with:
+          script: |
+            const environmentName = process.env.ENVIRONMENT_NAME || '';
+            if (!environmentName) {
+              core.setFailed('Publication environment name is empty.');
+              return;
+            }
+
+            try {
+              const { data } = await github.rest.repos.getEnvironment({
+                ...context.repo,
+                environment_name: environmentName,
+              });
+              const rules = Array.isArray(data.protection_rules) ? data.protection_rules : [];
+              const requiredReviewers = rules.some(rule =>
+                rule.type === 'required_reviewers' &&
+                Array.isArray(rule.reviewers) &&
+                rule.reviewers.length > 0
+              );
+              if (!requiredReviewers) {
+                core.setFailed(
+                  `Environment "${environmentName}" has no required reviewers; configure protected publication approval before dispatching.`
+                );
+                return;
+              }
+              core.info(`Environment "${environmentName}" has ${rules.find(rule => rule.type === 'required_reviewers').reviewers.length} required reviewer(s).`);
+            } catch (error) {
+              core.setFailed(
+                `Unable to verify required-reviewer protection for environment "${environmentName}": ${error.message}`
+              );
+            }
+
       - name: Extract version from issue body
         id: extract_version
         uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
@@ -365,6 +403,7 @@ jobs:
     needs: [pre-validation, approval-gate]
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

@@ -35,6 +35,7 @@ import os
 import sys
 import yaml
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Any, Set
 from collections import defaultdict
@@ -128,6 +129,7 @@ class WorkflowAnalyzer:
                 'needs': job_config.get('needs', []),
                 'strategy': job_config.get('strategy', {}),
                 'uses': job_config.get('uses', ''),
+                'timeout_minutes': job_config.get('timeout-minutes', ''),
                 'steps_count': len(job_config.get('steps', [])) if 'steps' in job_config else 0
             }
             job_list.append(job_info)
@@ -338,6 +340,18 @@ class WorkflowAnalyzer:
         categories = self.categorize_workflows()
         
         with open(output_path, 'w', encoding='utf-8') as f:
+            f.write("---\n")
+            f.write('Author: "ThemisDB Contributors"\n')
+            f.write('Created: "2026-02-21"\n')
+            f.write(f'Last Updated: "{datetime.now().strftime("%Y-%m-%d")}"\n')
+            f.write('Status: "active"\n')
+            f.write("AI_Used: true\n")
+            f.write('AI_Models: "unknown"\n')
+            f.write('AI_Contributor: "GitHub Copilot"\n')
+            f.write("Human_Review: false\n")
+            f.write('Human_Author: "ThemisDB Contributors"\n')
+            f.write("---\n\n")
+            f.write("Exact model backend not verifiable from final document text alone.\n\n")
             f.write("# GitHub Actions Workflows Inventory\n\n")
             f.write(f"**Generated:** {self._get_timestamp()}\n\n")
             f.write(f"**Total Workflows:** {len(self.workflows)}\n\n")
@@ -415,6 +429,8 @@ class WorkflowAnalyzer:
         for job in workflow['jobs']:
             runner = ', '.join(job['runs_on']) if job['runs_on'] else 'N/A'
             f.write(f"- `{job['id']}`: {job['name']} (runs-on: {runner})\n")
+            if job['timeout_minutes']:
+                f.write(f"  - Timeout: `{job['timeout_minutes']}` minutes\n")
             if job['uses']:
                 f.write(f"  - Reusable workflow: `{job['uses']}`\n")
         f.write("\n")
@@ -539,7 +555,7 @@ def main():
     print(f"Generating inventory document: {output_path}")
     analyzer.generate_inventory_markdown(output_path)
     
-    print("\n✓ Workflow inventory generated successfully!")
+    print("\n[OK] Workflow inventory generated successfully!")
     print(f"  Output: {output_path}")
 
 

@@ -18,9 +18,7 @@ name: "Maintenance: Housekeeping"
 
 on:
   schedule:
-    - cron: '0 5 * * 1'   # Monday 05:00 UTC — label sync
-    - cron: '15 5 * * 1'  # Monday 05:15 UTC — milestone sync
-    - cron: '0 7 * * 1'   # Monday 07:00 UTC — issue closure recommendations
+    - cron: '0 5 * * 1'   # Monday 05:00 UTC — labels, milestones, recommendations
   push:
     branches: [develop]
     paths:
@@ -64,13 +62,6 @@ on:
         required: false
         default: ''
         type: string
-  pull_request:
-    branches: [develop, community]
-    paths:
-      - '.github/labels.yml'
-      - '.github/milestones.yml'
-      - '.github/workflows/maintenance-housekeeping.yml'
-    types: [opened, reopened, edited, synchronize, ready_for_review, labeled, unlabeled]
   # Threat boundary: pull_request_target uses base-repository workflow code only.
   # The assignment job reads issue text as data; it never checks out or executes PR-head content.
   pull_request_target:
@@ -98,6 +89,7 @@ jobs:
     if: always()
     needs: [sync-labels, sync-milestones, assign-milestone, recommend-closures]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

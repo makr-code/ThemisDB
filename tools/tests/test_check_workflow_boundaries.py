@@ -105,12 +105,8 @@ jobs:
 
 
 def test_repository_size_gates_may_run_without_path_filter():
-    for path in (
-        ".github/workflows/gate-pr-artifact-size.yml",
-        ".github/workflows/gate-pr-file-size.yml",
-    ):
-        violations = guard.validate_workflow_file(Path(path))
-        assert not any("must define paths" in violation for violation in violations)
+    violations = guard.validate_workflow_file(Path(".github/workflows/gate-pr-file-size.yml"))
+    assert not any("must define paths" in violation for violation in violations)
 
 
 def test_other_pull_request_workflows_still_require_paths(tmp_path: Path):
@@ -511,17 +507,6 @@ def test_cmake_cache_retries_disable_forced_launcher_without_resetting_toolchain
     scripts = "\n".join(step.get("run", "") for step in steps)
     assert 'vcpkg_binary_sources="clear;files,${vcpkg_cache_dir},readwrite"' in scripts
     assert ";nuget," not in scripts
-
-
-def test_mainline_cmake_commands_preserve_disabled_sccache_backend():
-    workflow = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "build-mainline.yml"
-    commands = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]["build"]["with"]
-    for command_name in ("configure_command", "build_command"):
-        assert "export SCCACHE_GHA_ENABLED=true" not in commands[command_name]
-    assert "export SCCACHE_GHA_ENABLED=false" in commands["build_command"]
-    assert 'echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"' in commands["build_command"]
-    assert '"${SCCACHE_PATH:-sccache}" --stop-server || true' in commands["build_command"]
-    assert "-DTHEMIS_ENABLE_COMPILER_CACHE=OFF" in commands["build_command"]
 
 
 @pytest.mark.parametrize("stage", ["Configure", "Build"])
@@ -1023,7 +1008,6 @@ def test_linux_release_commands_keep_configured_sccache_backend(
 def test_custom_cmake_callers_declare_binary_directories():
     workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
     expected = {
-        "build-mainline.yml": {"build-fast", "build"},
         "build-clang-fast.yml": {"build-clang-fast"},
         "build-sanitizer-nightly.yml": {"build-sanitizer", "build-tsan"},
         "edition-hyperscaler-ci.yml": {"build-hyperscaler"},

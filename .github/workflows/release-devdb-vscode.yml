@@ -2,7 +2,7 @@ name: "Release: DevDB VS Code extension"
 
 on:
   schedule:
-    - cron: "0 3 * * *"
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -16,6 +16,7 @@ jobs:
   build:
     if: github.repository == 'makr-code/ThemisDB' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     permissions:
       contents: read
     outputs:
@@ -84,6 +85,7 @@ jobs:
     needs:
       - build
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     environment: devdb-marketplace-production
     permissions:
       contents: read

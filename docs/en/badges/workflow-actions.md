@@ -1,15 +1,22 @@
 ---
 Author: "ThemisDB Team"
 Created: 2026-10-27
-Last Updated: 2026-10-27
+Last Updated: 2026-12-19
 Status: active
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
 ---
+
+Exact model backend not verifiable from final document text alone.
 
 # Workflow Actions Badges
 
 This page provides a badge for every workflow in `.github/workflows/`.
 
-**Total workflows:** 99
+**Total workflows:** 104
 
 | Workflow File | Workflow Name | Badge |
 |---|---|---|
@@ -27,7 +34,6 @@ This page provides a badge for every workflow in `.github/workflows/`.
 | `build-wave-b-llm-benchmarks.yml` | Build: Wave B LLM Benchmarks | [![build-wave-b-llm-benchmarks.yml](https://github.com/makr-code/ThemisDB/actions/workflows/build-wave-b-llm-benchmarks.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/build-wave-b-llm-benchmarks.yml) |
 | `build-wave-b-transaction.yml` | Build: Wave B Transaction | [![build-wave-b-transaction.yml](https://github.com/makr-code/ThemisDB/actions/workflows/build-wave-b-transaction.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/build-wave-b-transaction.yml) |
 | `build-widget.yml` | Build: WinGet E2E Validation | [![build-widget.yml](https://github.com/makr-code/ThemisDB/actions/workflows/build-widget.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/build-widget.yml) |
-| `codeql.yml` | Security: CodeQL Advanced (Deprecated) | [![codeql.yml](https://github.com/makr-code/ThemisDB/actions/workflows/codeql.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/codeql.yml) |
 | `compliance-governance-gates.yml` | Compliance: Governance Gates | [![compliance-governance-gates.yml](https://github.com/makr-code/ThemisDB/actions/workflows/compliance-governance-gates.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/compliance-governance-gates.yml) |
 | `compliance-supply-chain.yml` | Compliance: Supply Chain | [![compliance-supply-chain.yml](https://github.com/makr-code/ThemisDB/actions/workflows/compliance-supply-chain.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/compliance-supply-chain.yml) |
 | `copilot-code-review.yml` | Automation: Copilot Code Review Setup | [![copilot-code-review.yml](https://github.com/makr-code/ThemisDB/actions/workflows/copilot-code-review.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/copilot-code-review.yml) |
@@ -77,21 +83,27 @@ This page provides a badge for every workflow in `.github/workflows/`.
 | `publish-wiki.yml` | Publish: GitHub Wiki | [![publish-wiki.yml](https://github.com/makr-code/ThemisDB/actions/workflows/publish-wiki.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/publish-wiki.yml) |
 | `release-build-matrix.yml` | Release: Build Matrix | [![release-build-matrix.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-build-matrix.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-build-matrix.yml) |
 | `release-changelog.yml` | Release: Changelog | [![release-changelog.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-changelog.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-changelog.yml) |
-| `release-docker-approval.yml` | Release: Docker Approval Gate | [![release-docker-approval.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-docker-approval.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-docker-approval.yml) |
+| `release-publication-approval.yml` | Release: Publication Approval Router | [![release-publication-approval.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-publication-approval.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-publication-approval.yml) |
 | `release-docker-image.yml` | Release: Docker Image Consumer | [![release-docker-image.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-docker-image.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-docker-image.yml) |
 | `release-evidence-chain.yml` | Governance: Release Evidence Chain | [![release-evidence-chain.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-evidence-chain.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-evidence-chain.yml) |
 | `release-linux-distribution.yml` | Release: Linux Distribution Consumer | [![release-linux-distribution.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-linux-distribution.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-linux-distribution.yml) |
-| `release-linux-distro-approval.yml` | Release: Linux Distro Approval Gate | [![release-linux-distro-approval.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-linux-distro-approval.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-linux-distro-approval.yml) |
 | `release-mainline-approval.yml` | Release: GitHub Release Approval Gate | [![release-mainline-approval.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-mainline-approval.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-mainline-approval.yml) |
 | `release-mainline.yml` | Release: Packaging | [![release-mainline.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-mainline.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-mainline.yml) |
 | `release-nightly.yml` | Release: Nightly | [![release-nightly.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-nightly.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-nightly.yml) |
 | `release-promote.yml` | Release: Promote (Semi-Automatic) | [![release-promote.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-promote.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-promote.yml) |
 | `release-rollback.yml` | Release: Rollback | [![release-rollback.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-rollback.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-rollback.yml) |
 | `release-windows-distribution.yml` | Release: Windows Distribution Consumer | [![release-windows-distribution.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-windows-distribution.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-windows-distribution.yml) |
-| `release-windows-distro-approval.yml` | Release: Windows Distro Approval Gate | [![release-windows-distro-approval.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-windows-distro-approval.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-windows-distro-approval.yml) |
-| `release-winget-approval.yml` | Release: WinGet Approval Gate | [![release-winget-approval.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-winget-approval.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-winget-approval.yml) |
 | `release-winget.yml` | Release: WinGet Consumer | [![release-winget.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-winget.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-winget.yml) |
 | `release-wordpress-press.yml` | Release: WordPress Press | [![release-wordpress-press.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-wordpress-press.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-wordpress-press.yml) |
+| `build-llama-submodule.yml` | Build: Patched llama.cpp submodule | [![build-llama-submodule.yml](https://github.com/makr-code/ThemisDB/actions/workflows/build-llama-submodule.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/build-llama-submodule.yml) |
+| `gate-pr-file-size.yml` | Gate: PR File Size | [![gate-pr-file-size.yml](https://github.com/makr-code/ThemisDB/actions/workflows/gate-pr-file-size.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/gate-pr-file-size.yml) |
+| `maintenance-ctest-evidence-monitor.yml` | Maintenance: CTest Evidence Expiry Monitor | [![maintenance-ctest-evidence-monitor.yml](https://github.com/makr-code/ThemisDB/actions/workflows/maintenance-ctest-evidence-monitor.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/maintenance-ctest-evidence-monitor.yml) |
+| `maintenance-developer-diaries.yml` | Maintenance: Source Backlogs, Diaries and Issue Preview | [![maintenance-developer-diaries.yml](https://github.com/makr-code/ThemisDB/actions/workflows/maintenance-developer-diaries.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/maintenance-developer-diaries.yml) |
+| `maintenance-source-audit.yml` | Maintenance: Developer Documentation Evidence Audit | [![maintenance-source-audit.yml](https://github.com/makr-code/ThemisDB/actions/workflows/maintenance-source-audit.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/maintenance-source-audit.yml) |
+| `release-devdb-vscode.yml` | Release: DevDB VS Code extension | [![release-devdb-vscode.yml](https://github.com/makr-code/ThemisDB/actions/workflows/release-devdb-vscode.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/release-devdb-vscode.yml) |
+| `reusable-mainline-validation-gates.yml` | Reusable: Mainline Validation Gates | [![reusable-mainline-validation-gates.yml](https://github.com/makr-code/ThemisDB/actions/workflows/reusable-mainline-validation-gates.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/reusable-mainline-validation-gates.yml) |
+| `reusable-pr-file-size.yml` | Reusable: PR File Size Policy | [![reusable-pr-file-size.yml](https://github.com/makr-code/ThemisDB/actions/workflows/reusable-pr-file-size.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/reusable-pr-file-size.yml) |
+| `test-helm-chart.yml` | Gate: Helm Chart | [![test-helm-chart.yml](https://github.com/makr-code/ThemisDB/actions/workflows/test-helm-chart.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/test-helm-chart.yml) |
 | `reusable-benchmark-build-run-report.yml` | Reusable: Benchmark Build/Run/Report | [![reusable-benchmark-build-run-report.yml](https://github.com/makr-code/ThemisDB/actions/workflows/reusable-benchmark-build-run-report.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/reusable-benchmark-build-run-report.yml) |
 | `reusable-benchmark-runner.yml` | Reusable: Benchmark Runner | [![reusable-benchmark-runner.yml](https://github.com/makr-code/ThemisDB/actions/workflows/reusable-benchmark-runner.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/reusable-benchmark-runner.yml) |
 | `reusable-cmake-build.yml` | Reusable: CMake Build Pipeline | [![reusable-cmake-build.yml](https://github.com/makr-code/ThemisDB/actions/workflows/reusable-cmake-build.yml/badge.svg)](https://github.com/makr-code/ThemisDB/actions/workflows/reusable-cmake-build.yml) |

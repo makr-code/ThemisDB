@@ -111,6 +111,7 @@ jobs:
   gate_status:
     name: "Validate: Gate Status Summary"
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     needs: [phase7_validation, phase7_tests]
     if: always()
     steps:
@@ -126,6 +127,7 @@ jobs:
   wrapper_summary:
     name: "Validate: Wrapper Summary"
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     needs: [phase7_validation, phase7_tests, gate_status]
     if: always()
     steps:

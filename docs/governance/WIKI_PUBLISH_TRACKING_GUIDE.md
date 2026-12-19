@@ -1,9 +1,18 @@
-# Wiki Publish Review Tracking System
+---
+Author: "ThemisDB Contributors"
+Created: "2026-09-23"
+Last Updated: "2026-12-19"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
 
-**Author:** ThemisDB Contributors
-**Created:** 2026-09-23
-**Last Updated:** 2026-09-23
-**Status:** active
+Exact model backend not verifiable from final document text alone.
+
+# Wiki Publish Review Tracking System
 
 ## Overview
 
@@ -24,7 +33,6 @@ The system consists of three interdependent workflows:
 **Triggers:**
 - `workflow_run`: After "Maintenance: Docs" or "Maintenance: AI Working Cleanup - LLM Wiki" complete successfully
 - `workflow_dispatch`: Manual trigger with optional parameters
-- `schedule`: Daily at 03:00 UTC
 
 **Key Steps:**
 1. Checkout repository

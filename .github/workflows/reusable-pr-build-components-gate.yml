@@ -223,6 +223,7 @@ jobs:
   build-components-summary:
     name: "Validate: Build Components Summary"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always() && github.event_name == 'pull_request'
     needs: [release-critical-tests, server-authorization-inventory]
     steps:

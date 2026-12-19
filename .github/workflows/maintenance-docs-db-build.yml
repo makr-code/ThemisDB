@@ -40,8 +40,8 @@ on:
       - '.github/workflows/reusable-docs-db-builder.yml'
 
   schedule:
-    # Weekly Sunday 02:00 UTC — ensure artifact is not expired without a recent push.
-    - cron: '0 2 * * 0'
+    # Weekly Sunday 15:00 UTC — ensure artifact is not expired without a recent push.
+    - cron: '0 15 * * 0'
 
   workflow_dispatch:
     inputs:
@@ -82,6 +82,7 @@ jobs:
     if: always()
     needs: [build-docs-db]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

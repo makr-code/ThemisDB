@@ -48,6 +48,7 @@ jobs:
     if: always()
     needs: [phase3-setup, phase3-gpu-measurement, phase3-cpu-measurement, phase3-consolidate, phase3-report]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -62,6 +63,7 @@ jobs:
   phase3-setup:
     name: "Benchmark: Phase 3 Setup & Infrastructure Validation"
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     outputs:
       execution_mode: ${{ steps.setup.outputs.execution_mode }}
       has_gpu: ${{ steps.setup.outputs.has_gpu }}
@@ -292,6 +294,7 @@ jobs:
     name: "Automation: Phase 3 Consolidate & Generate Evidence"
     needs: [phase3-setup, phase3-gpu-measurement, phase3-cpu-measurement]
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     if: always() && inputs.skip_long_measurements != true
     steps:
       - name: Checkout code
@@ -464,6 +467,7 @@ jobs:
     name: "Automation: Phase 3 Completion Report"
     needs: phase3-consolidate
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always() && inputs.skip_long_measurements != true
     steps:
       - name: Checkout code

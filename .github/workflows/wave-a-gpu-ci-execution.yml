@@ -17,7 +17,7 @@ on:
       - 'scripts/validate_gpu_baselines.py'
       - '.github/workflows/wave-a-gpu-ci-execution.yml'
   schedule:
-    - cron: '15 3 * * *'  # Nightly GPU verification lane
+    - cron: '15 8 * * *'  # Nightly GPU verification lane after governance/maintenance windows
   workflow_dispatch:
 
 concurrency:
@@ -31,6 +31,7 @@ jobs:
     if: always()
     needs: [phase1-health-check, phase2-build-gpu-module, phase3-test-execution, phase4-baseline-validation, phase5-summary]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -45,6 +46,7 @@ jobs:
   phase1-health-check:
     name: "Validate: Phase 1 - Health Check & GPU/CPU Detection"
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     outputs:
       gpu_available: ${{ steps.detect-gpu.outputs.gpu_available }}
       execution_mode: ${{ steps.detect-gpu.outputs.execution_mode }}
@@ -146,6 +148,7 @@ jobs:
   phase2-build-gpu-module:
     name: "Build: Phase 2 - Build GPU Module (CUDA optional)"
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     needs: phase1-health-check
     steps:
       - name: Checkout repository
@@ -207,6 +210,7 @@ jobs:
   phase3-test-execution:
     name: "Validate: Phase 3 - Wave A GPU Test Execution"
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     needs: [phase1-health-check, phase2-build-gpu-module]
     strategy:
       matrix:
@@ -272,6 +276,7 @@ jobs:
   phase4-baseline-validation:
     name: "Validate: Phase 4 - Baseline Validation"
     runs-on: ubuntu-latest
+    timeout-minutes: 360
     needs: [phase1-health-check, phase3-test-execution]
     if: needs.phase1-health-check.outputs.execution_mode == 'gpu'
     steps:
@@ -316,6 +321,7 @@ jobs:
   phase5-summary:
     name: "Automation: Phase 5 - Wave A CI Summary"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: [phase1-health-check, phase2-build-gpu-module, phase3-test-execution, phase4-baseline-validation]
     if: always()
     steps:

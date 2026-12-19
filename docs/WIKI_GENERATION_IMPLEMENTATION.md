@@ -1,7 +1,19 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-09-02"
+Last Updated: "2026-12-19"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Wiki Generation Implementation: Breadcrumbs & Document Sorting
 
-**Date:** 2026-09-02  
-**Status:** Complete  
 **Components Modified:** 3 files  
 **Features Added:** 2 major (breadcrumbs, currency sorting)
 
@@ -137,7 +149,7 @@ workflow_dispatch:
     fail_on_broken_links: ['false', 'true'] # Strict link validation
 ```
 
-**Automatic Scheduling:** Nightly at 03:00 UTC with breadcrumbs and currency sorting enabled.
+**Automatic Scheduling:** Nightly at 01:00 UTC with breadcrumbs and currency sorting enabled.
 
 ### 4. Best Practices Documentation
 

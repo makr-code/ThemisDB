@@ -1,8 +1,8 @@
 // Called only after successful, non-dry-run GitHub Release publication.
 // The caller must serialize reconciliation for a given tag across all creators.
 const registries = [
-  { name: 'WinGet', keyword: 'publish-winget', label: 'winget-release', distro: 'winget', environment: 'winget-production', approval: 'release-winget-approval.yml', workflow: 'release-winget.yml' },
-  { name: 'Docker', keyword: 'publish-docker', label: 'docker-release', distro: 'docker', environment: 'docker-production', approval: 'release-docker-approval.yml', workflow: 'release-docker-image.yml' },
+  { name: 'WinGet', keyword: 'publish-winget', label: 'winget-release', distro: 'winget', environment: 'winget-production', approval: 'release-publication-approval.yml', workflow: 'release-winget.yml' },
+  { name: 'Docker', keyword: 'publish-docker', label: 'docker-release', distro: 'docker', environment: 'docker-production', approval: 'release-publication-approval.yml', workflow: 'release-docker-image.yml' },
 ];
 
 // Distro approval wrappers currently dispatch to stable, so nightly issues must

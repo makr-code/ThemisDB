@@ -49,8 +49,7 @@ on:
       - '.github/ISSUE_TEMPLATE/docs_audit.md'
       - '.github/workflows/maintenance-docs.yml'
   schedule:
-    - cron: '0 4 * * *'   # Daily 04:00 UTC — all daily doc checks (maturity, orphan, hygiene)
-    - cron: '0 5 * * 1'   # Weekly Monday 05:00 UTC — src/include alignment
+    - cron: '0 7 * * *'   # Daily 07:00 UTC — all daily doc checks (maturity, orphan, hygiene)
   workflow_dispatch:
     inputs:
       dry_run:
@@ -128,6 +127,7 @@ jobs:
   ai-context-sync:
     name: "Validate: AI Context lint and sync"
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -184,6 +184,7 @@ jobs:
   developer-llm-wiki:
     name: "Validate: Developer LLM Wiki sync"
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       issues: write
@@ -568,6 +569,7 @@ jobs:
   docs-orphan-check:
     name: "Validate: docs/de + docs/en Orphan Check"
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       issues: write
@@ -662,6 +664,7 @@ jobs:
   root-docs-hygiene:
     name: "Validate: Repo root markdown hygiene"
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       issues: write
@@ -758,6 +761,7 @@ jobs:
   src-docs-alignment:
     name: "Validate: src/include ↔ docs/de Alignment"
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       issues: write
@@ -919,6 +923,7 @@ jobs:
   docs-audit-issue-seed:
     name: "Validate: Docs audit issue seeding"
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     if: github.event_name == 'workflow_dispatch' && inputs.seed_docs_audit_issues == true
     permissions:
       contents: read
@@ -955,6 +960,7 @@ jobs:
   roadmap-status-drift:
     name: "Validate: ROADMAP [~] status drift"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 5 * * 1'
     permissions:
       contents: read
@@ -1077,6 +1083,7 @@ jobs:
   docs-reconciliation:
     name: "Validate: Docs issue/PR reconciliation"
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     if: github.event_name == 'workflow_dispatch' || github.event.schedule == '0 5 * * 1'
     permissions:
       contents: read

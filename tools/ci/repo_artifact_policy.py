@@ -75,17 +75,23 @@ def _resolve_allowlist(path: Path) -> dict[str, str]:
     return normalized
 
 
-def _added_paths(root: Path, base_ref: str, head_ref: str) -> list[str]:
+def _changed_paths(root: Path, base_ref: str, head_ref: str) -> list[tuple[str, str, str]]:
     result = _git(
         root,
         "diff",
         "--no-renames",
-        "--diff-filter=A",
-        "--name-only",
+        "--diff-filter=AM",
+        "--name-status",
         "-z",
         f"{base_ref}...{head_ref}",
     )
-    return [os.fsdecode(path) for path in result.stdout.split(b"\0") if path]
+    fields = [field for field in result.stdout.split(b"\0") if field]
+    changes: list[tuple[str, str, str]] = []
+    for index in range(0, len(fields), 2):
+        status = os.fsdecode(fields[index])
+        path = os.fsdecode(fields[index + 1])
+        changes.append((status[0], path, path))
+    return changes
 
 
 def _blob_size(root: Path, revision: str, file_path: str) -> int:
@@ -93,7 +99,7 @@ def _blob_size(root: Path, revision: str, file_path: str) -> int:
     return int(result.stdout.strip())
 
 
-def check_added_files(
+def check_changed_files(
     root: Path,
     base_ref: str,
     head_ref: str,
@@ -103,14 +109,14 @@ def check_added_files(
         if not allowlist_path.is_absolute():
             allowlist_path = root / allowlist_path
         allowlist = _resolve_allowlist(allowlist_path)
-        paths = _added_paths(root, base_ref, head_ref)
+        changes = _changed_paths(root, base_ref, head_ref)
     except (ValueError, subprocess.CalledProcessError) as exc:
         detail = exc.stderr.decode(errors="replace").strip() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
         print(f"artifact policy check failed: {detail}", file=sys.stderr)
         return 2
 
     failures: list[str] = []
-    for file_path in paths:
+    for status, old_path, file_path in changes:
         try:
             size = _blob_size(root, head_ref, file_path)
         except (ValueError, subprocess.CalledProcessError) as exc:
@@ -120,6 +126,19 @@ def check_added_files(
 
         if size <= MAX_FILE_BYTES:
             continue
+        if status == "M":
+            try:
+                previous_size = _blob_size(root, base_ref, old_path)
+            except (ValueError, subprocess.CalledProcessError) as exc:
+                detail = exc.stderr.decode(errors="replace").strip() if isinstance(exc, subprocess.CalledProcessError) else str(exc)
+                print(f"artifact policy check failed for {old_path}: {detail}", file=sys.stderr)
+                return 2
+            if previous_size > MAX_FILE_BYTES:
+                print(
+                    f"ALLOW {file_path}: pre-existing blob remains above the limit "
+                    f"({previous_size} -> {size} bytes)"
+                )
+                continue
         rationale = allowlist.get(file_path)
         if rationale:
             print(f"ALLOW {file_path}: {size} bytes ({rationale})")
@@ -136,8 +155,11 @@ def check_added_files(
         )
         return 1
 
-    print(f"Artifact size gate passed: checked {len(paths)} added file(s).")
+    print(f"Artifact size gate passed: checked {len(changes)} added or modified file(s).")
     return 0
+
+
+check_added_files = check_changed_files
 
 
 def _tree_ref(root: Path, ref: str) -> str:
@@ -534,7 +556,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     root = args.repo_root.resolve()
     if args.command == "check":
-        return check_added_files(root, args.base_ref, args.head_ref, args.allowlist)
+        return check_changed_files(root, args.base_ref, args.head_ref, args.allowlist)
     return write_inventory(root, args.before_ref, args.after_ref, args.output)
 
 

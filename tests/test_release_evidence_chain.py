@@ -191,7 +191,7 @@ class ReleaseEvidenceChainTests(unittest.TestCase):
             environment="docker-production",
             workflow_name="release-docker-image.yml",
             workflow_run_id="2002",
-            source_workflow="release-docker-approval.yml",
+            source_workflow="release-publication-approval.yml",
             source_run_id="1999",
         )
         ledger = evidence_chain.ReleaseEvidenceLedger(self.ledger_path)

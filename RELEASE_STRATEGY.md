@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-03-15"
-Last Updated: "2026-12-16"
+Last Updated: "2026-12-19"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -38,7 +38,7 @@ Exact model backend not verifiable from final document text alone.
 - Scheduled nightly builds perform the deeper full validation pass for integration, packaging, and distribution readiness.
 - Regular release publication remains human-gated and is not triggered by every merge or push; nightly GitHub prereleases and validated Docker manifests use the automatic flow in §8.
 - The separately governed DevDB VS Code extension is published by
-  `release-devdb-vscode.yml` from a nightly 03:00 UTC `develop` build as an
+  `release-devdb-vscode.yml` from a nightly 06:00 UTC `develop` build as an
   independently versioned stable release. Build/test/package/digest
   failures block publication; ThemisDB CMake, Docker, and edition release jobs
   are not dependencies.
@@ -367,7 +367,7 @@ Assets depend on which platform lanes and package generators succeed. The releas
 
 - Nightly releases are marked as `prerelease=true` on GitHub
 - Nightly images do not receive the `latest` tag.
-- WinGet is not submitted automatically. An explicit nightly version, prerelease opt-in, maintainer command and protected environment approval are required on the issue-driven path; a partial release without a suitable Windows ZIP cannot be submitted. Upstream acceptance and availability are not verified.
+- WinGet is not submitted automatically. An explicit nightly version, prerelease opt-in, maintainer command and configured environment boundary are required on the issue-driven path; a partial release without a suitable Windows ZIP cannot be submitted. Upstream acceptance and availability are not verified. Remote required-reviewer protection is a separately audited SOC control.
 - A manual dry run builds and validates where the gates permit, but does not create a release, promote Docker manifests, or update tracking issues. Inspect its actual job results for skips and failures. Publishing runs can fail or be partial after some side effects have already occurred; they do not automatically roll back an already published release.
 
 ---
@@ -795,7 +795,7 @@ For historical reassignment work, also verify:
 
 ## 11.4 Release Publishing Approval Gates (2026 Security Hardening)
 
-Regular GitHub release publication and the issue-driven registry paths are human-gated to prevent accidental publication of incomplete or problematic releases. Nightly GitHub prereleases and validated nightly Docker manifests follow the automated exception in §8. The mainline and registry gates use commands on their respective tracking issues. The registry wrappers additionally require their protected GitHub Environment approval. Manual or reusable WinGet dispatch remains separately controlled and defaults to prerelease opt-out and dry-run.
+Regular GitHub release publication and the issue-driven registry paths are human-gated to prevent accidental publication of incomplete or problematic releases. Nightly GitHub prereleases and validated nightly Docker manifests follow the automated exception in §8. The mainline and registry gates use commands on their respective tracking issues. The consolidated registry router applies the target-specific GitHub Environment boundary; required reviewers and wait timers must be configured and audited in GitHub. Manual or reusable WinGet dispatch remains separately controlled and defaults to prerelease opt-out and dry-run.
 
 ### Edition and packaging readiness evidence
 
@@ -834,7 +834,7 @@ Posts standalone /publish-release comment
         ↓
 Publishes GitHub Release; creates or reuses downstream tracking issues
         ↓
-Each downstream issue requires its own command and environment approval;
+Each downstream issue requires its own command and target environment boundary;
 monitor the dispatched workflow and verify its result separately
 ```
 
@@ -863,14 +863,14 @@ Put review notes in a separate comment. Restaging the same draft reuses its open
 
 ### GitHub Release → Downstream Approval Paths
 
-After the GitHub Release exists, maintainers can independently approve these downstream publication paths:
+After the GitHub Release exists, maintainers can independently approve these downstream publication paths through one issue-comment router:
 
-1. **WinGet submission** (`release-winget-approval.yml`)
-2. **Docker build + push** (`release-docker-approval.yml`)
-3. **Linux distro bundle** (`release-linux-distro-approval.yml`)
-4. **Windows distro bundle** (`release-windows-distro-approval.yml`)
+1. **WinGet submission** (`release-publication-approval.yml`)
+2. **Docker build + push** (`release-publication-approval.yml`)
+3. **Linux distro bundle** (`release-publication-approval.yml`)
+4. **Windows distro bundle** (`release-publication-approval.yml`)
 
-### WinGet Community Publication (`release-winget-approval.yml`)
+### WinGet Community Publication (`release-publication-approval.yml`)
 
 **Trigger:** A standalone whole-comment `/publish-winget`, `/approve-winget`, or `@publish-winget`, case-insensitive.
 
@@ -881,7 +881,7 @@ After the GitHub Release exists, maintainers can independently approve these dow
 
 **Action:**
 1. Validates commenter permissions
-2. After protected environment approval, dispatches `release-winget.yml` with the version extracted from that issue
+2. After passing the configured target Environment boundary, dispatches `release-winget.yml` with the version extracted from that issue
 3. The downstream workflow resolves that published, non-draft GitHub Release and its Windows ZIP, validates the payload and generates manifests
 4. It attempts to create a draft PR to `microsoft/winget-pkgs`; monitor the downstream run and PR separately
 5. Community review and merge are required before verifying package availability
@@ -890,7 +890,7 @@ After the GitHub Release exists, maintainers can independently approve these dow
 - A version with a suffix or a GitHub Release marked prerelease requires explicit opt-in on the WinGet issue, as well as a published, non-draft release. Change the issue field from `**WinGet prerelease opt-in:** false` to `**WinGet prerelease opt-in:** true` before approving. Missing means false; invalid or duplicate fields fail the gate. The wrapper does not infer opt-in from the release.
 - Community reviewers control merge timing (not automatic)
 
-### Docker Registry Publication (`release-docker-approval.yml`)
+### Docker Registry Publication (`release-publication-approval.yml`)
 
 **Trigger:** A standalone whole-comment `/publish-docker`, `/approve-docker`, or `@publish-docker`, case-insensitive.
 
@@ -901,7 +901,7 @@ After the GitHub Release exists, maintainers can independently approve these dow
 
 **Action:**
 1. Validates commenter permissions
-2. After protected environment approval, dispatches `release-docker-image.yml` for the issue version with `push_to_registry=true`
+2. After passing the configured target Environment boundary, dispatches `release-docker-image.yml` for the issue version with `push_to_registry=true`
 3. Comments that dispatch was requested; inspect the downstream run for build and publication results
 
 **Security Note:**
@@ -911,11 +911,11 @@ After the GitHub Release exists, maintainers can independently approve these dow
 
 ### Linux and Windows Distribution Bundles
 
-On the corresponding open tracking issue, use standalone `/publish-linux`, `/approve-linux`, or `@publish-linux` for `release-linux-distro-approval.yml`, and `/publish-windows`, `/approve-windows`, or `@publish-windows` for `release-windows-distro-approval.yml`. These wrappers dispatch the respective distribution workflows after environment approval; a dispatch is not confirmation that a bundle was published or that a community submission was merged.
+On the corresponding open tracking issue, use standalone `/publish-linux`, `/approve-linux`, or `@publish-linux`, and `/publish-windows`, `/approve-windows`, or `@publish-windows`. The consolidated `release-publication-approval.yml` router dispatches the respective distribution workflow after target-specific policy and the configured Environment boundary; a dispatch is not confirmation that a bundle was published or that a community submission was merged.
 
-All four registry gates also accept the standalone `/hold-<registry>` or `/pause-<registry>`, `/reject-<registry>` or `/cancel-<registry>`, and `/rollback-<registry>` commands, where `<registry>` is `winget`, `docker`, `linux`, or `windows`. These decisions do not dispatch the downstream workflow. Commands must be newly created comments; editing an existing comment does not trigger a command, so post a new comment to retry. Extra text or multiple commands are not valid approval comments.
+All four publication routes in the router accept the standalone `/hold-<registry>` or `/pause-<registry>`, `/reject-<registry>` or `/cancel-<registry>`, and `/rollback-<registry>` commands, where `<registry>` is `winget`, `docker`, `linux`, or `windows`. These decisions do not dispatch the downstream workflow. Commands must be newly created comments; editing an existing comment does not trigger a command, so post a new comment to retry. Extra text or multiple commands are not valid approval comments.
 
-After environment approval and before dispatch, the reusable registry gate rechecks that the issue is open and its body and required label have not changed. If that check fails, inspect the issue and post a fresh command after resolving the change.
+After the Environment job becomes eligible and before dispatch, the reusable registry gate rechecks that the issue is open and its body and required label have not changed. Required reviewers or wait timers remain a GitHub-side SOC control and are not proven by repository YAML.
 
 ### Approval Workflow Permission Model
 
@@ -932,7 +932,7 @@ All approval gates enforce the same permission model:
 
 ### Tracking Issues
 
-Downstream tracking issues are keyed by release version and registry. A retry reuses a matching open issue rather than creating another; a closed match or duplicate matches fail visibly and require human reconciliation. Registry wrappers skip comments on closed issues before requesting environment approval, and their summaries report the skip; the reusable gate fails if called directly with a closed issue. Neither reopens the issue. Legacy open issues receive updated instructions in an appended comment rather than having their human-edited bodies overwritten. A missing WinGet opt-in field remains false and is not automatically added. Idempotent issue creation does **not** make dispatch idempotent: repeated new approval comments can request multiple runs. Check existing runs before retrying.
+Downstream tracking issues are keyed by release version and registry. A retry reuses a matching open issue rather than creating another; a closed match or duplicate matches fail visibly and require human reconciliation. The consolidated router skips comments on closed issues before entering the Environment job, and its summary reports the skip; the reusable gate fails if called directly with a closed issue. Neither reopens the issue. Legacy open issues receive updated instructions in an appended comment rather than having their human-edited bodies overwritten. A missing WinGet opt-in field remains false and is not automatically added. Idempotent issue creation does **not** make dispatch idempotent: repeated new approval comments can request multiple runs. Check existing runs before retrying.
 
 The approval comment identifies the requested workflow and its run listing, not a confirmed downstream run or publication. Failures are visible in workflow results and the human-loop escalation issue. If GitHub publication succeeds but downstream issue creation fails, the release remains public and the review issue reports that reconciliation is needed. A gate summary reports job outcomes (`FAIL`, `CANCELLED`, `PASS WITH SKIPS`, or `PASS`); a successful wrapper summary is not evidence that the downstream workflow, upstream PR merge, or package publication succeeded.
 

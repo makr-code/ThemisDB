@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-02-21"
+Last Updated: "2026-12-19"
+Status: "active"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Team"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 > **Build:** `cmake --preset linux-ninja-release && cmake --build --preset linux-ninja-release`
 
 # CI/CD Tools
@@ -6,40 +20,58 @@ This directory contains tools and scripts for analyzing and managing GitHub Acti
 
 ## Available Tools
 
-### analyze_workflows.py
+### Workflow inventory generation
 
-Analyzes all GitHub Actions workflows in the repository and generates a comprehensive inventory.
+Generate the complete local workflow inventory with:
 
-**Features:**
-- Parses all workflow YAML files
-- Extracts metadata (triggers, jobs, runners, actions, permissions)
-- Categorizes workflows by purpose
-- Identifies common patterns and duplications
-- Generates detailed markdown documentation
-
-**Usage:**
 ```bash
-# Install dependencies
-pip install -r requirements.txt
-
-# Run from repository root
-python3 tools/ci/analyze_workflows.py
-
-# Output will be generated at:
-# docs/ci-cd/workflows-inventory.md
+python tools/ci/analyze_workflows.py
 ```
 
-**Requirements:**
-- Python 3.7 or higher
-- PyYAML 6.0.1 or higher
+The generated `docs/ci-cd/workflows-inventory.md` includes triggers, jobs,
+runners, timeout budgets, actions, permissions, and concurrency. The canonical
+registry remains the governance source for purpose and ownership; generated
+inventory and registry must agree on the local file count.
 
-**Output:**
-The script generates `docs/ci-cd/workflows-inventory.md` with:
-- Summary statistics
-- Workflows grouped by category
-- Detailed workflow information
-- Common patterns analysis
-- Actions usage summary
+### CMake reuse audit
+
+Generate the complete local workflow classification with:
+
+```bash
+python tools/ci/generate_cmake_reuse_audit.py
+```
+
+The output `.github/workflows/cmake-reuse-audit.csv` covers every local YAML
+workflow and distinguishes canonical reusable consumers, direct CMake/CTest
+execution, and non-CMake/exceptions. The test
+`tools/tests/test_generate_cmake_reuse_audit.py` verifies full inventory
+coverage and that focused RAG lanes use the reusable build engine.
+
+### Workflow timeout policy
+
+Check that every directly executing job has a bounded runtime:
+
+```bash
+python tools/ci/check_workflow_timeouts.py
+```
+
+Use `--fix` only in a reviewed remediation batch; the tool classifies
+summary/status jobs, normal gates/maintenance, release operations, and
+heavy build/security lanes into explicit 15/60/180/360-minute budgets without
+changing existing timeouts.
+
+### Remote workflow cutover
+
+After a CI refactor reaches the repository default branch, compare GitHub's
+active workflow records with the local tree:
+
+```bash
+python tools/ci/check_remote_workflow_cutover.py --fail-on-active
+```
+
+The command is read-only. It reports active `.github/workflows/*` records whose
+files are absent locally; administrators can then disable exactly those paths
+after reviewing the merge. Dynamic Copilot/Dependabot workflows are excluded.
 
 ### parse_build_errors.py
 
@@ -93,24 +125,24 @@ pip install PyYAML>=6.0.1
 
 ## Development
 
-### Adding New Analysis Features
+### Adding a Workflow Inventory Generator
 
-To add new analysis capabilities to `analyze_workflows.py`:
+When implementing the replacement workflow inventory generator:
 
-1. Add extraction methods to the `WorkflowAnalyzer` class
-2. Update the `analyze_workflow()` method to collect new data
-3. Add reporting methods for the new data
-4. Update the markdown generation in `generate_inventory_markdown()`
+1. Parse workflow events, jobs, permissions, concurrency, and local call edges.
+2. Detect missing local script/action/workflow references.
+3. Keep local YAML facts separate from GitHub API runtime facts.
+4. Generate a registry diff instead of overwriting canonical prose without review.
 
-### Running Tests
+### Running Checks
 
 ```bash
-# Test the script
-python3 analyze_workflows.py
-
-# Verify output
-cat ../../docs/ci-cd/workflows-inventory.md
+python tools/ci/check_workflow_boundaries.py --all
+python tools/ci/check_workflow_fail_open.py
 ```
+
+Use the canonical workflow registry and optimization contract for inventory
+review until a replacement generator is implemented and tested.
 
 ## Future Enhancements
 

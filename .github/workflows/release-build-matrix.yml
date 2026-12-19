@@ -81,6 +81,7 @@ jobs:
     outputs:
       runtime_gate_result: ${{ steps.release_gate.outputs.runtime_gate_result }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -101,6 +102,7 @@ jobs:
   linux-release:
     name: "Build: Linux Release"
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -116,6 +118,7 @@ jobs:
   windows-release:
     name: "Build: Windows Release"
     runs-on: windows-latest
+    timeout-minutes: 180
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -131,6 +134,7 @@ jobs:
   prepare-release-matrix:
     name: "Build: Prepare Release Build Matrix"
     runs-on: ubuntu-24.04
+    timeout-minutes: 180
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       windows_lane: ${{ steps.plan.outputs.windows_lane }}

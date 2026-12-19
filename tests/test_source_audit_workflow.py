@@ -17,7 +17,7 @@ class SourceAuditWorkflowTests(unittest.TestCase):
 
     def test_is_repeatable_and_defaults_to_develop_dry_run(self) -> None:
         self.assertIn("schedule:", self.text)
-        self.assertRegex(self.text, r"cron:\s*[\"']0 3 \* \* 1[\"']")
+        self.assertRegex(self.text, r"cron:\s*[\"']0 10 \* \* 1[\"']")
         self.assertRegex(self.text, r"default:\s*develop")
         self.assertRegex(self.text, r"dry_run:[\s\S]*?default:\s*true")
 

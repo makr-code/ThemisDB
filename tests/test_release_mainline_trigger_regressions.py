@@ -72,6 +72,7 @@ class ReleaseMainlineTriggerTests(unittest.TestCase):
             condition = jobs[name]["if"]
             with self.subTest(job=name):
                 self.assertNotIn("github.event_name == 'release'", condition)
+                self.assertNotIn("github.event_name == 'push'", condition)
                 self.assertIn("github.event_name == 'workflow_dispatch'", condition)
         for name in ("publish-community", "publish-private"):
             self.assertIn("inputs.dry_run != true", jobs[name]["if"])
@@ -84,6 +85,7 @@ class ReleaseMainlineTriggerTests(unittest.TestCase):
                       jobs["llm-inference-gate"]["if"])
         self.assertIn("needs.publish-community.result == 'success'", jobs["changelog"]["if"])
         self.assertIn("needs.publish-private.result == 'success'", jobs["changelog"]["if"])
+        self.assertNotIn("github.event_name == 'push'", jobs["changelog"]["if"])
         # All other jobs depend on the guarded entry jobs, directly or transitively.
         for name, job in jobs.items():
             if name not in ("mark-release-pending", "preflight-release-policy"):

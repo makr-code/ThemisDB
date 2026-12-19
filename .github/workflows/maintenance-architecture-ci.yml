@@ -13,7 +13,7 @@ name: "Maintenance: Architecture CI"
 
 on:
   schedule:
-    - cron: "0 2 * * 1"   # Monday 02:00 UTC
+    - cron: "30 6 * * 1"  # Monday 06:30 UTC
   workflow_dispatch:
     inputs:
       dry_run:
@@ -44,6 +44,7 @@ jobs:
     if: always()
     needs: [generate-architecture, publish-architecture]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

@@ -17,18 +17,6 @@ on:
       - '.github/workflows/benchmark-gate.yml'
       - '.github/workflows/reusable-cmake-build.yml'
       - 'tools/ci/validate_benchmark_smoke.py'
-  push:
-    branches:
-      - develop
-      - community
-      - 'release/**'
-    paths:
-      - 'benchmarks/**'
-      - 'CMakeLists.txt'
-      - 'benchmarks/wave4/release_gate_manifest.json'
-      - '.github/workflows/benchmark-gate.yml'
-      - '.github/workflows/reusable-cmake-build.yml'
-      - 'tools/ci/validate_benchmark_smoke.py'
   workflow_dispatch:
 
 permissions:
@@ -44,6 +32,7 @@ jobs:
     if: always()
     needs: [build-wave4-release-gates, run-wave4-release-gates]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

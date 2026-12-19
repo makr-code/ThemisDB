@@ -209,6 +209,33 @@ class RepoArtifactPolicyTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_rejects_file_enlarged_across_limit(self) -> None:
+        path = "artifacts/growing-output.bin"
+        self._commit_file(path, 128)
+        enlarged_path = self.repo / path
+        enlarged_path.write_bytes(b"\0" * (MAX_FILE_BYTES + 1))
+        self._git("add", path)
+        self._git("commit", "-qm", f"enlarge {path}")
+
+        result = self._run_gate()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(path, result.stderr)
+
+    def test_allows_preexisting_oversized_file_to_remain_unchanged_or_grow(self) -> None:
+        path = "artifacts/legacy-large-output.bin"
+        self._commit_file(path, MAX_FILE_BYTES + 1)
+        self.base_ref = self._git("rev-parse", "HEAD").stdout.strip()
+        with (self.repo / path).open("ab") as stream:
+            stream.write(b"\0")
+        self._git("add", path)
+        self._git("commit", "-qm", f"modify {path}")
+
+        result = self._run_gate()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("pre-existing blob remains above the limit", result.stdout)
+
     def test_allowlist_rejects_globs(self) -> None:
         self._write_allowlist({"tests/fixtures/*.bin": "Too broad."})
 

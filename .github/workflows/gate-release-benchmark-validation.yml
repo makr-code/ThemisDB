@@ -272,6 +272,7 @@ jobs:
   release_gate_decision:
     name: "Gate: Release Readiness Decision"
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     needs: audit_benchmarks
     if: always()
     permissions:
@@ -442,6 +443,7 @@ jobs:
   gate_summary:
     name: "Summary: Release Benchmark Gate"
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     needs: [audit_benchmarks, release_gate_decision]
     if: always()
     permissions:

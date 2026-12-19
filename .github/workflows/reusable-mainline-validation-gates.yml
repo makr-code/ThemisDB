@@ -2,6 +2,12 @@ name: "Reusable: Mainline Validation Gates"
 
 on:
   workflow_call:
+    inputs:
+      windows_full_suite:
+        description: "Run the complete Windows CTest inventory; false selects release_critical tests."
+        required: false
+        default: false
+        type: boolean
     outputs:
       ctest_result:
         description: Result of the Linux CTest gate.
@@ -12,9 +18,16 @@ on:
       macos_kqueue_result:
         description: Result of the macOS kqueue test gate.
         value: ${{ jobs.gate-summary.outputs.macos_kqueue_result }}
+      windows_ctest_result:
+        description: Result of the scoped Windows CTest gate.
+        value: ${{ jobs.gate-summary.outputs.windows_ctest_result }}
 
 permissions:
   contents: read
+
+concurrency:
+  group: mainline-validation-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   linux-ctest:
@@ -60,7 +73,9 @@ jobs:
         if [ "${SCCACHE_GHA_ENABLED:-false}" = "true" ] &&
            ! timeout 30s "${SCCACHE_PATH:-sccache}" --zero-stats >/dev/null 2>&1; then
           echo "::warning::GitHub sccache backend unavailable; using the local compiler cache"
-          timeout 10s "${SCCACHE_PATH:-sccache}" --stop-server >/dev/null 2>&1 || true
+          if ! timeout 10s "${SCCACHE_PATH:-sccache}" --stop-server >/dev/null 2>&1; then
+            echo "sccache server was already stopped"
+          fi
           export SCCACHE_GHA_ENABLED=false
           echo "SCCACHE_GHA_ENABLED=false" >> "$GITHUB_ENV"
         fi
@@ -134,21 +149,34 @@ jobs:
         -DTHEMIS_BUILD_TESTS=ON
         -DTHEMIS_BUILD_BENCHMARKS=OFF
         -DTHEMIS_MODELS_MODE=SKIP
-      build_command: >-
-        set -euo pipefail;
-        export VCPKG_ROOT="${GITHUB_WORKSPACE}/vcpkg";
-        export PATH="${VCPKG_ROOT}:${PATH}";
-        export VCPKG_MAX_CONCURRENCY=1;
-        export CMAKE_BUILD_PARALLEL_LEVEL=1;
-        export CMAKE_C_COMPILER_LAUNCHER=sccache;
-        export CMAKE_CXX_COMPILER_LAUNCHER=sccache;
-        cmake --build --preset windows-debug --parallel 1
-      validation_command: >-
-        set -euo pipefail;
-        THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1
-        ctest --test-dir build-msvc-windows-debug --output-on-failure -j 1
-        --timeout 60 --no-tests=error
-        --output-junit "${GITHUB_WORKSPACE}/build-msvc-windows-debug/ctest-results.xml"
+      build_command: |-
+        set -euo pipefail
+        export VCPKG_ROOT="${GITHUB_WORKSPACE}/vcpkg"
+        export PATH="${VCPKG_ROOT}:${PATH}"
+        export VCPKG_MAX_CONCURRENCY=1
+        export CMAKE_BUILD_PARALLEL_LEVEL=1
+        export CMAKE_C_COMPILER_LAUNCHER=sccache
+        export CMAKE_CXX_COMPILER_LAUNCHER=sccache
+        if [ "${{ inputs.windows_full_suite }}" = "true" ]; then
+          cmake --build --preset windows-debug --parallel 1
+        else
+          cmake --build --preset windows-debug --parallel 1 --target themis_release_critical_tests
+        fi
+      validation_command: |-
+        set -euo pipefail
+        export THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1
+        ctest_args=(
+          --test-dir build-msvc-windows-debug
+          --output-on-failure
+          -j 1
+          --timeout 60
+          --no-tests=error
+          --output-junit "${GITHUB_WORKSPACE}/build-msvc-windows-debug/ctest-results.xml"
+        )
+        if [ "${{ inputs.windows_full_suite }}" != "true" ]; then
+          ctest_args+=(--label-regex release_critical)
+        fi
+        ctest "${ctest_args[@]}"
       artifact_name: ctest-evidence-windows-${{ github.sha }}-${{ github.run_id }}
       artifact_paths: |
         build-msvc-windows-debug/Testing
@@ -159,7 +187,7 @@ jobs:
       ctest_junit_path: build-msvc-windows-debug/ctest-results.xml
       ctest_summary_path: build-msvc-windows-debug/ctest-summary.md
       summary_title: "Gate: Mainline Windows CTest"
-      timeout_minutes: '360'
+      timeout_minutes: ${{ inputs.windows_full_suite && '360' || '180' }}
 
   benchmarks:
     name: "Gate: Mainline Benchmarks"
@@ -314,7 +342,8 @@ jobs:
   gate-summary:
     name: "Validate: Mainline Gate Summary"
     runs-on: ubuntu-24.04
-    needs: [linux-ctest, benchmarks, macos-kqueue]
+    timeout-minutes: 15
+    needs: [linux-ctest, windows-ctest, benchmarks, macos-kqueue]
     if: always()
     permissions:
       contents: read
@@ -322,12 +351,14 @@ jobs:
       ctest_result: ${{ needs.linux-ctest.result }}
       benchmark_result: ${{ needs.benchmarks.result }}
       macos_kqueue_result: ${{ needs.macos-kqueue.result }}
+      windows_ctest_result: ${{ needs.windows-ctest.result }}
     steps:
       - name: Summarize validation gate results
         env:
           CTEST_RESULT: ${{ needs.linux-ctest.result }}
           BENCHMARK_RESULT: ${{ needs.benchmarks.result }}
           MACOS_RESULT: ${{ needs.macos-kqueue.result }}
+          WINDOWS_CTEST_RESULT: ${{ needs.windows-ctest.result }}
         run: |
           {
             echo "## Mainline validation gates"
@@ -335,6 +366,7 @@ jobs:
             echo "| Gate | Result |"
             echo "|---|---|"
             echo "| Linux CTest | ${CTEST_RESULT} |"
+            echo "| Windows CTest | ${WINDOWS_CTEST_RESULT} |"
             echo "| Benchmarks | ${BENCHMARK_RESULT} |"
             echo "| macOS kqueue CTest | ${MACOS_RESULT} |"
           } >> "$GITHUB_STEP_SUMMARY"

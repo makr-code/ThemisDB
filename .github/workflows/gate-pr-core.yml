@@ -85,65 +85,6 @@ on:
       - tools/ci/**/*.sh
       - tools/ci/workflow_fail_open_allowlist.json
       - tools/tests/**/*.py
-  push:
-    branches: [develop]
-    paths:
-      - CMakeLists.txt
-      - CMakePresets.json
-      - cmake/**/*.cmake
-      - cmake/**/*.txt
-      - cmake/**/*.in
-      - src/aql/**
-      - src/server/**
-      - include/server/**
-      - src/auth/**
-      - include/auth/**
-      - src/api/**
-      - include/api/**
-      - src/network/**
-      - include/network/**
-      - proto/**
-      - '**/*.proto'
-      - tests/test_server_authorization_evidence.py
-      - include/aql/**
-      - src/query/aql_parser*
-      - include/query/aql_parser*
-      - tests/*.cpp
-      - tests/**/*.cpp
-      - tests/CMakeLists.txt
-      - tests/**/CMakeLists.txt
-      - tests/test_test_registration.py
-      - tests/test_cmake_registration_contracts.py
-      - src/storage/**
-      - include/storage/**
-      - tests/storage/**
-      - tests/test_wal_process_crash_report.py
-      - tests/test_wal_process_crash_workflows.py
-      - tests/test_final_runtime_inference_gate.py
-      - tests/test_runtime_smoke_gate.py
-      - tests/test_docker_base_image_security.py
-      - tests/test_docker_runtime_package_regressions.py
-      - tests/test_docker_platform_validation.py
-      - tests/test_release_runtime_payload.py
-      - tests/cmake/RunRegisteredTest.cmake
-      - scripts/release/runtime_smoke_gate.py
-      - scripts/release/validate_runtime_payload.py
-      - scripts/release/runtime-dependencies-ubuntu-24.04.txt
-      - docker/Dockerfile.unified
-      - Dockerfile
-      - .github/dependabot.yml
-      - tools/ci/check_test_registration.py
-      - tools/ci/workflow_fail_open_allowlist.json
-      - tools/ci/check_workflow_fail_open.py
-      - tools/ci/check_workflow_boundaries.py
-      - tools/ci/summarize_ctest_evidence.py
-      - tools/tests/test_check_workflow_boundaries.py
-      - tools/tests/test_ctest_evidence.py
-      - tools/tests/test_workflow_fail_open.py
-      - .github/workflows/**/*.yml
-      - .github/workflows/**/*.yaml
-      - .github/workflows/gate-pr-core.yml
-      - .github/WORKFLOW_GUIDELINES.md
   workflow_dispatch:
     inputs:
       run_scan_if_missing:
@@ -473,14 +414,13 @@ jobs:
 
   # ────────────────────────────────────────────────────────────────────────────
   # GATE 5 — Reproducible Build Metadata
-  # Applies to: PRs and pushes targeting develop; cmake/build-system changes
+  # Applies to: PRs targeting develop; cmake/build-system changes
   # ────────────────────────────────────────────────────────────────────────────
   reproducible-builds:
     name: "Validate: Reproducible Build Metadata"
     runs-on: ubuntu-latest
-    if: >
-      github.event_name == 'push' ||
-      (github.event_name == 'pull_request' && github.base_ref == 'develop')
+    timeout-minutes: 60
+    if: github.event_name == 'pull_request' && github.base_ref == 'develop'
     steps:
       - uses: actions/checkout@v5
 
@@ -685,8 +625,11 @@ jobs:
             tests.test_test_registration.TestRegistrationGuardTests.test_ctest_evidence_mode_rejects_missing_executable_without_building \
             tools.tests.test_ctest_evidence \
             tools.tests.test_workflow_fail_open \
+            tools.tests.test_check_workflow_timeouts \
+            tests.test_workflow_schedule_contract \
             -v
           python3 tools/ci/check_workflow_fail_open.py
+          python3 tools/ci/check_workflow_timeouts.py
 
       - name: Enforce workflow boundaries on changed files
         run: |
@@ -1080,6 +1023,7 @@ jobs:
   gates-summary:
     name: "Validate: PR Gates Summary"
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: always()
     needs:
       - preflight-ci-policy
