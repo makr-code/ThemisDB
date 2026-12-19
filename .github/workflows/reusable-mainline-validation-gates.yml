@@ -184,6 +184,7 @@ jobs:
         build-msvc-windows-debug/ctest-summary.md
       artifact_retention_days: '90'
       ctest_build_directory: build-msvc-windows-debug
+      ctest_label_filter: ${{ inputs.windows_full_suite && '' || 'release_critical' }}
       ctest_junit_path: build-msvc-windows-debug/ctest-results.xml
       ctest_summary_path: build-msvc-windows-debug/ctest-summary.md
       summary_title: "Gate: Mainline Windows CTest"

@@ -596,8 +596,9 @@ def validate_module_phase_changes(
         current_state, evidence = current.split("\n", 1)
         previous = before.get(key)
         if previous is None:
-            continue
-        previous_state = previous.split("\n", 1)[0]
+            previous_state = ""
+        else:
+            previous_state = previous.split("\n", 1)[0]
         gate_id = f"T0-MODULE-PHASE-{phase}"
         if previous_state == "x" and current_state != "x":
             results.append(GateResult(
@@ -627,6 +628,18 @@ def validate_module_phase_changes(
                     remediation="Add a test, benchmark, commit/PR, or documentation reference.",
                     artifact_path=relative,
                 ))
+
+    for (phase, description), previous in before.items():
+        if previous.split("\n", 1)[0] != "x" or (phase, description) in after:
+            continue
+        results.append(GateResult(
+            gate_id=f"T0-MODULE-PHASE-{phase}",
+            status="FAIL",
+            severity="critical",
+            details=f"Completed phase task was removed or renamed: {description}",
+            remediation="Preserve completed task identity; route any replacement through explicit closure approval.",
+            artifact_path=relative,
+        ))
 
     if not results:
         results.append(GateResult(

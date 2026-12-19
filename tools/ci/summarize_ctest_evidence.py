@@ -63,12 +63,15 @@ def _read_expected_tests(
     *,
     ctest_preset: str = "",
     repo_root: Path | None = None,
+    label_filter: str = "",
 ) -> list[dict[str, Any]]:
     command = ["ctest"]
     if ctest_preset:
         command.extend(["--preset", ctest_preset])
     else:
         command.extend(["--test-dir", str(build_dir)])
+    if label_filter:
+        command.extend(["-L", label_filter])
     command.append("--show-only=json-v1")
     result = subprocess.run(
         command,
@@ -84,6 +87,27 @@ def _read_expected_tests(
     return [test for test in tests if isinstance(test, dict) and not _is_disabled(test)]
 
 
+def _read_build_profile(build_dir: Path) -> dict[str, str]:
+    profile: dict[str, str] = {}
+    cache_path = build_dir / "CMakeCache.txt"
+    if cache_path.is_file():
+        for line in cache_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line or line.startswith(("//", "#")) or "=" not in line:
+                continue
+            key_and_type, value = line.split("=", 1)
+            key = key_and_type.split(":", 1)[0]
+            if key in {
+                "CMAKE_BUILD_TYPE",
+                "CMAKE_GENERATOR",
+                "THEMIS_BUILD_TESTS",
+                "THEMIS_BUILD_BENCHMARKS",
+                "THEMIS_ENABLE_LLM",
+                "THEMIS_MODELS_MODE",
+            }:
+                profile[key] = value
+    return profile
+
+
 def _summarize(
     expected_tests: list[dict[str, Any]],
     junit_path: Path,
@@ -93,8 +117,12 @@ def _summarize(
     commit_sha: str,
     workflow_run_url: str,
     run_attempt: int = 1,
+    workflow_run_attempt: int | None = None,
     build_profile: dict[str, str] | None = None,
+    target_scope: str = "full enabled CTest inventory",
 ) -> tuple[str, bool]:
+    if workflow_run_attempt is not None:
+        run_attempt = workflow_run_attempt
     issues: list[str] = []
     actual: dict[str, str] = {}
     try:
@@ -167,13 +195,13 @@ def _summarize(
         "THEMIS_BUILD_BENCHMARKS": "OFF",
     }
     lines = [
-        f"## Full CTest Evidence — {platform}",
+        f"## CTest Evidence — {platform}",
         "",
         f"- **Status:** {status}",
         f"- **Commit:** `{commit_sha}`",
         f"- **Workflow run:** {workflow_run_url}",
         f"- **Run attempt:** {run_attempt}",
-        "- **Target scope:** full enabled CTest inventory",
+        f"- **Target scope:** {target_scope}",
         f"- **Build profile:** `{json.dumps(profile, sort_keys=True)}`",
         f"- **Enabled registered tests:** {total}",
         f"- **JUnit testcases:** {len(cases)}",
@@ -207,29 +235,14 @@ def summarize(
     repo_root: Path,
     run_attempt: int = 1,
     ctest_preset: str = "",
+    label_filter: str = "",
 ) -> bool:
     modules = {
         path.name
         for path in (repo_root / "src").iterdir()
         if path.is_dir()
     }
-    build_profile: dict[str, str] = {}
-    cache_path = build_dir / "CMakeCache.txt"
-    if cache_path.is_file():
-        for line in cache_path.read_text(encoding="utf-8", errors="replace").splitlines():
-            if not line or line.startswith(("//", "#")) or "=" not in line:
-                continue
-            key_and_type, value = line.split("=", 1)
-            key = key_and_type.split(":", 1)[0]
-            if key in {
-                "CMAKE_BUILD_TYPE",
-                "CMAKE_GENERATOR",
-                "THEMIS_BUILD_TESTS",
-                "THEMIS_BUILD_BENCHMARKS",
-                "THEMIS_ENABLE_LLM",
-                "THEMIS_MODELS_MODE",
-            }:
-                build_profile[key] = value
+    build_profile = _read_build_profile(build_dir)
     if not build_profile.get("CMAKE_GENERATOR"):
         build_profile["CMAKE_GENERATOR"] = "unknown"
     build_profile.setdefault("THEMIS_BUILD_TESTS", "ON")
@@ -239,6 +252,7 @@ def summarize(
             build_dir,
             ctest_preset=ctest_preset,
             repo_root=repo_root,
+            label_filter=label_filter,
         )
         summary, valid = _summarize(
             expected_tests,
@@ -249,10 +263,15 @@ def summarize(
             workflow_run_url=workflow_run_url,
             run_attempt=run_attempt,
             build_profile=build_profile,
+            target_scope=(
+                f"CTest label filter `{label_filter}`"
+                if label_filter
+                else "full enabled CTest inventory"
+            ),
         )
     except (OSError, ValueError, json.JSONDecodeError, subprocess.SubprocessError) as exc:
         summary = (
-            f"## Full CTest Evidence — {platform}\n\n"
+            f"## CTest Evidence — {platform}\n\n"
             "- **Status:** FAIL\n"
             f"- **Commit:** `{commit_sha}`\n"
             f"- **Workflow run:** {workflow_run_url}\n\n"
@@ -276,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run-attempt", required=True, type=int)
     parser.add_argument("--repo-root", type=Path, default=Path("."))
     parser.add_argument("--ctest-preset", default="")
+    parser.add_argument("--label-filter", default="")
     args = parser.parse_args(argv)
     valid = summarize(
         args.build_dir,
@@ -287,6 +307,7 @@ def main(argv: list[str] | None = None) -> int:
         run_attempt=args.run_attempt,
         repo_root=args.repo_root.resolve(),
         ctest_preset=args.ctest_preset,
+        label_filter=args.label_filter,
     )
     print(args.output.read_text(encoding="utf-8"), end="")
     return 0 if valid else 1

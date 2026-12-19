@@ -120,6 +120,34 @@ Merge Commit: abc1234
         self.assertEqual(result["status"], "FAIL")
         self.assertIn("reopened", result["gates"][0]["details"])
 
+    def test_new_completed_task_and_removed_completed_task_are_blocked(self) -> None:
+        base = self._commit(
+            "## Implementation Phases\n\n"
+            "### Phase 1\n"
+            "- [ ] Existing task\n"
+            "- [x] Locked task\n",
+            "base",
+        )
+        head = self._commit(
+            "## Implementation Phases\n\n"
+            "### Phase 1\n"
+            "- [ ] Existing task\n"
+            "- [x] Newly added complete task\n"
+            "  - Evidence: tests/example/test_new.cpp\n",
+            "change tasks",
+        )
+
+        result = tier0_gate_validator.validate_module_phase_changes(
+            self.repo,
+            self.roadmap,
+            base,
+            head,
+        )
+
+        self.assertEqual(result["status"], "FAIL")
+        self.assertTrue(any("closure sign-off" in gate["details"] for gate in result["gates"]))
+        self.assertTrue(any("removed or renamed" in gate["details"] for gate in result["gates"]))
+
 
 if __name__ == "__main__":
     unittest.main()

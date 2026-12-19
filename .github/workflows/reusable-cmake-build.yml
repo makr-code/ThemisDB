@@ -1243,6 +1243,7 @@ jobs:
           CTEST_COMMIT_SHA: ${{ github.sha }}
           CTEST_WORKFLOW_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CTEST_PRESET: ${{ inputs.ctest_preset }}
+          CTEST_LABEL_FILTER: ${{ inputs.ctest_label_filter }}
           PYTHON: ${{ runner.os == 'Windows' && 'python' || 'python3' }}
         run: |
           set -euo pipefail
@@ -1254,7 +1255,8 @@ jobs:
             --commit-sha "${CTEST_COMMIT_SHA}" \
             --workflow-run-url "${CTEST_WORKFLOW_RUN_URL}" \
             --run-attempt "${{ github.run_attempt }}" \
-            --ctest-preset "${CTEST_PRESET}"
+            --ctest-preset "${CTEST_PRESET}" \
+            --label-filter "${CTEST_LABEL_FILTER}"
           cat "${CTEST_SUMMARY_PATH}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload artifacts

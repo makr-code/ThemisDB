@@ -102,6 +102,10 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertIn("THEMIS_CTEST_DISABLE_ON_DEMAND_BUILD=1", lane["validation_command"])
         self.assertIn("--label-regex release_critical", lane["validation_command"])
         self.assertIn("inputs.windows_full_suite", lane["validation_command"])
+        self.assertEqual(
+            lane["ctest_label_filter"],
+            "${{ inputs.windows_full_suite && '' || 'release_critical' }}",
+        )
         self.assertIn("--no-tests=error", lane["validation_command"])
         self.assertIn("--output-junit", lane["validation_command"])
 
