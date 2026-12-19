@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
+import { DEVDB_MCP_ADAPTER_VERSION } from "../mcpCompatibility";
 
 test("VSIX file list contains only the preview runtime and required metadata", () => {
   const root = resolve(__dirname, "../..");
@@ -15,6 +16,7 @@ test("VSIX file list contains only the preview runtime and required metadata", (
   assert.deepEqual(files, [
     "LICENSE",
     "README.md",
+    "BOOTSTRAP_RUNBOOK.md",
     "copilot-plugin/.plugin/plugin.json",
     "copilot-plugin/hooks/hooks.json",
     "copilot-plugin/scripts/guard-mutations.cjs",
@@ -25,6 +27,10 @@ test("VSIX file list contains only the preview runtime and required metadata", (
     "copilot-plugin/extensions/themisdb-evidence/page.mjs",
     "copilot-plugin/extensions/themisdb-evidence/server.mjs",
     "dist/devdbClient.js",
+    "dist/devdbBootstrap.js",
+    "dist/devdbSync.js",
+    "dist/devdbRepositorySync.js",
+    "dist/devdbChatIngest.js",
     "dist/codeql/codeql_sarif_mcp.py",
     "dist/codeql/inspect_codeql_sarif.py",
     "dist/codeql/strict_json.py",
@@ -34,11 +40,13 @@ test("VSIX file list contains only the preview runtime and required metadata", (
     "dist/backendSetup.js",
     "dist/setupWizard.js",
     "dist/mcpSecurity.js",
+    "dist/mcpCompatibility.js",
     "dist/mcpServer.js",
     "dist/modelDownload.js",
     "dist/ollamaPull.js",
     "dist/security.js",
     "dist/securityDashboard.js",
+    "dist/setupState.js",
     "icon.png",
     "instructions/themisdb-evidence.instructions.md",
     "prompts/themisdb-review-pr.prompt.md",
@@ -47,6 +55,11 @@ test("VSIX file list contains only the preview runtime and required metadata", (
     "skills/themisdb-vsix-skill-authoring/SKILL.md",
     "package.json"
   ].sort());
+});
+
+test("MCP adapter version matches the extension package version", () => {
+  const manifest = JSON.parse(readFileSync(resolve(__dirname, "../../package.json"), "utf8"));
+  assert.equal(DEVDB_MCP_ADAPTER_VERSION, manifest.version);
 });
 
 test("contributed chat customizations resolve to packaged files and valid skill names", () => {
@@ -90,9 +103,20 @@ test("contributed chat customizations resolve to packaged files and valid skill 
 test("Marketplace icon is a square PNG included in the manifest", () => {
   const root = resolve(__dirname, "../..");
   const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+  assert.notEqual(manifest.preview, true);
   assert.equal(manifest.icon, "icon.png");
+  assert.ok(manifest.categories.includes("Other"));
+  assert.ok(manifest.categories.includes("Data Science"));
+  for (const tag of ["copilot", "mcp", "github", "traceability"]) {
+    assert.ok(manifest.keywords.includes(tag));
+  }
+  assert.deepEqual(manifest.extensionKind, ["workspace"]);
+  assert.equal(manifest.engines.vscode, "^1.148.0");
+  assert.equal(manifest.galleryBanner.theme, "dark");
+  assert.ok(!manifest.keywords.includes("preview"));
   const icon = readFileSync(resolve(root, manifest.icon));
   assert.deepEqual(icon.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  assert.equal(icon[25], 6, "marketplace icon must use PNG RGBA color type");
   assert.equal(icon.readUInt32BE(16), 256);
   assert.equal(icon.readUInt32BE(20), 256);
 });
@@ -101,12 +125,13 @@ test("packaged license is the unmodified repository Government Clause license", 
   const root = resolve(__dirname, "../..");
   const license = readFileSync(resolve(root, "LICENSE"));
   const repositoryLicense = resolve(root, "../../LICENSE");
-  assert.equal(
-    createHash("sha256").update(license).digest("hex"),
-    "6fa2fef000de227eb13debbe5767292b971573ba1bdf6825e23299a0256ae913"
-  );
   if (existsSync(repositoryLicense)) {
     assert.deepEqual(license, readFileSync(repositoryLicense));
+  } else {
+    assert.equal(
+      createHash("sha256").update(license).digest("hex"),
+      "6fa2fef000de227eb13debbe5767292b971573ba1bdf6825e23299a0256ae913"
+    );
   }
   const manifest = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   assert.equal(manifest.license, "LicenseRef-ThemisDB-Government-Clause");

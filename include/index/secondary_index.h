@@ -13,6 +13,7 @@
 
 #include "storage/rocksdb_wrapper.h"
 #include "index/index_compression.h"
+#include "index/secondary_index_metadata_cache.h"
 #include "query/request_context.h"
 #include <string>
 #include <string_view>
@@ -523,6 +524,8 @@ public:
     // Online-Rebuild mit minimalem Lese-Impact:
     // Baut den Index in einem Shadow-Prefix auf, während der Live-Index für Reads verfügbar
     // bleibt. Am Ende wird in einem einzigen WriteBatch atomar auf den Live-Prefix umgeschaltet.
+    // Der komplette Entity-Snapshot wird validiert; Les-/Schreib-/Parsefehler und Abbruch
+    // verhindern die Veröffentlichung und lassen den Live-Index unverändert.
     // throttle_us: Mikrosekunden Pause alle 100 Entities (0 = kein Throttling)
     // progress: optionaler Callback progress(done,total) -> true=weiter, false=abbrechen
     Status rebuildIndexOnline(const std::string& table, const std::string& column,
@@ -697,6 +700,10 @@ private:
     loadFulltextIndexedColumns_(std::string_view table) const;
     Result<std::unordered_map<std::string, std::string>>
     loadPartialIndexedColumns_(std::string_view table) const;
+    Result<SecondaryIndexMetadataCache::IndexMetadata>
+    loadValidatedMetadata_(std::string_view table) const;
+    Result<SecondaryIndexMetadataCache::IndexMetadata>
+    validatedMetadata_(std::string_view table) const;
     
     // TTL-Helpers
     int64_t getTTLSeconds_(std::string_view table, std::string_view column) const;

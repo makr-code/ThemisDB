@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-30"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-15"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot"
+AI_Contributor: "GitHub Copilot; OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Team"
 ---
@@ -22,7 +22,7 @@ standalone target and focused tests do not establish deployment or release
 qualification.
 
 Source level: **level1**, SOT: **module-behavior / build-test**;
-documentation milestone: **DOC-WEEKLY-2026-49**. Canonical call/data evidence is
+documentation milestone: **DOC-WEEKLY-2026-W51**. Canonical call/data evidence is
 indexed in the [architecture](ARCHITECTURE.md#three-call-and-data-flows).
 
 On 2026-12-01, the standalone Windows/MSVC registry target passed 16 cases;
@@ -164,7 +164,9 @@ On 2026-12-11, a dedicated Google Benchmark target and CTest smoke were added.
 In a fresh Release build on WSL2 using the Windows-mounted F: filesystem,
 1,000 manifests totaling 85,780 bytes were created outside the measured
 window. Across 20 one-iteration repetitions, nearest-rank p95 was 51.377 ms
-for refresh, 1.107 ms for list and 88.318 us for one selected load. The
+for refresh, 1.107 ms for list and 88.318 us for one selected load. After the
+handle-bound no-follow implementation, the same benchmark profile measured
+69.085 ms refresh p95, 1.190 ms list p95 and 88.586 us load p95. The
 benchmark reports package and manifest-byte counters plus mean, median and p95.
 The run is reproducible local evidence, not a release-CI baseline or approval
 of the proposed <=100 ms gate: storage identity, representative hardware and
@@ -194,6 +196,9 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   accept `load(name, revision_sha256)` and
   `readResourceWithRevision(name, path, revision_sha256)`; malformed or stale
   pins fail with `ERR_LLM_SKILL_INVALID_METADATA`.
+  The optional LLM tools now accept the same revision as an optional input and
+  forward it to those pinned overloads; malformed or stale tool pins return no
+  success content.
   Resource reads return a digest of current bytes but do not pin resource
   contents across calls or establish an atomic package revision.
 - **Target / decision:** Refine the existing immutable revision task beyond
@@ -213,8 +218,11 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   eager resource hydration. The focused Windows suite now checks body and
   description changes, manifest removal, refreshed selection and exact SHA-256
   values. The adapter fixture also checks stale errors without success fields
-  and digest association after refresh; broader package-revision and
-  host-association acceptance remains open.
+  and digest association after refresh. The 2026-12-11
+  `test_skill_registry_LlmFocusedTests` CTest passed after adding exact pin,
+  stale pin and malformed/non-string pin coverage for both load and resource
+  tools. Broader immutable multi-file package revision and host association
+  remain open.
 
 ### SKILL-FUNC-02 — Bounded discovery and read cost
 
@@ -266,11 +274,12 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   contract reviewer. Files: `include/agent_skills/skill_registry.h`,
   `src/agent_skills/skill_registry.cpp`,
   `tests/agent_skills/test_skill_registry.cpp`.
-- **Source evidence / observed:** [publication](skill_registry.cpp) lines
-  436–592 retains the previous snapshot on failure; readers hold shared
+- **Source evidence / observed:** [publication](skill_registry.cpp) retains
+  the previous snapshot on failure; readers hold shared
   snapshots outside the lock. Concurrent refreshes publish on completion,
-  not invocation order. [Path checks](skill_registry.cpp) lines 348–407
-  precede open; root/package/parent replacement is not atomic. The existing
+  not invocation order. POSIX walks the absolute package path with
+  `openat`/`O_NOFOLLOW`; Windows rejects reparse components and compares each
+  opened handle's resolved path with the selected path before reading. The existing
   [concurrency fixture](../../tests/agent_skills/test_skill_registry.cpp)
   lines 163–209 does not mutate selected file bytes.
 - **Target / decision:** The refresh scheduling contract is now explicit:
@@ -303,7 +312,8 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   and resource operations. This closes package disappearance/recovery coverage,
   not multi-file package transaction identity.
   The 2026-12-11 full registry suites passed on Windows/MSVC and WSL2/GCC
-  after the handle-bound implementation. A dedicated resource replacement
+  after the handle-bound implementation, and both installed-package consumer
+  CTests passed with the resulting library. A dedicated resource replacement
   stress test alternated a regular file with an external symlink for 400
   replacements and 4,000 reads; the WSL2 run passed 10/10 repetitions without
   returning external content.
@@ -323,13 +333,13 @@ project. Target: v3.0.0; architecture choices remain unapproved.
   immutable opened-file identity.
   [ordinary dispatch](../llm/ai_orchestrator.cpp) lines 450–550 applies mode
   checks separately from delegated execution. Build inclusion and fixture
-  calls exist; no production activation caller was found in the bounded
-  `src/`, `include/`, `examples/` search.
+  calls exist, and `main_server` now owns the process runtime; there is still
+  no production transport caller of trusted selection activation.
 - **Target / blocking decision:** Qualify existing direct typed
   registry/adapter composition, standalone installed consumers and modular/
   monolithic linkage (including shared error-registry implementation).
-  Host owner must identify and approve an actual activation site before
-  claiming production integration; its exact file is not established.
+  Host owner must identify and approve an authenticated transport-to-selection
+  caller before claiming production serving integration.
   Specify a host-owned association of selected name/root/path/current bytes
   with each later authorized operation, reconciling revision decisions from
   SKILL-FUNC-01. Preserve existing delegation; do not reimplement it, equate
@@ -365,14 +375,14 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 ### Phase 2: Core Implementation
 - [~] Qualify standalone and root-build integration across supported editions.
 ### Phase 3: Error Handling & Edge Cases
-- [ ] Specify immutable-revision mismatch and trusted-root replacement behavior
+- [~] Specify immutable-revision mismatch and trusted-root replacement behavior
   (SKILL-FUNC-01/03).
 ### Phase 4: Tests
 - [~] Run independent core tests and LLM adapter policy/failure integration tests.
 ### Phase 5: Performance / Hardening
-- [~] Measure 1,000-package discovery and loading; retain the untrusted-writer
-  restriction until an atomic filesystem strategy is implemented and tested
-  (SKILL-FUNC-02/03).
+- [~] Measure 1,000-package discovery and loading; retain roots as trusted
+  admission sources until package identity/source authorization is approved
+  (SKILL-FUNC-02/01/04).
 ### Phase 6: Documentation & Acceptance
 - [~] Record build, integration and benchmark evidence before closing extraction.
 
@@ -387,16 +397,121 @@ project. Target: v3.0.0; architecture choices remain unapproved.
 - [x] **SKILL-OPEN-01 — approved atomic-open strategy and owner.** Selected
   one reviewed, cross-platform strategy that binds path validation to the file
   handle, rejects symlink/reparse replacement, and supplies deterministic
-  replacement fixtures. Windows/MSVC and WSL2/GCC registry suites and the WSL
+  replacement fixtures. Owner: Agent Skills core maintainer. Windows/MSVC and WSL2/GCC registry suites and the WSL
   replacement stress test pass. The trusted-root rule remains only as a
   source-admission invariant and can be replaced independently by a reviewed
   package-admission/identity policy under `SKILL-HOST-01`.
-- [?] **SKILL-HOST-01 — approve the production host activation site.** Name
-  the owner and concrete serving component, registry-root source, refresh and
-  shutdown lifecycle, mode/tool policy, principal/tenant propagation, selected
-  name/root/path/bytes identity, and failure behavior. Acceptance requires a
-  host-level test proving that `load_skill` does not itself execute or publish
-  an operation and that every later authorized action is separately admitted.
+- [~] **SKILL-HOST-01 — production host activation.** Approval to proceed was
+  accepted by `makr-code` on 2026-12-14. The implementation target is the
+  authenticated LLM/RAG ingress owned by `HttpServer` (including
+  `POST /api/v1/llm/aql/rag`); the owning module is `server`, while an
+  individual maintainer is not recorded. This approval authorizes
+  implementation against that seam; it does not mean activation is complete.
+  `HttpServer` owns a read-only `SkillRegistry` when the operator supplies
+  absolute `THEMIS_AGENT_SKILLS_ROOT`; startup scans once and aborts if the
+  configured root is invalid. The catalog endpoints use `llm.skill.list` and
+  exact-name `llm.skill.read`; exact manifest SHA-256 is required and loaded
+  instructions are marked untrusted. The additional opt-in
+  `POST /api/v1/llm/rag` handoff accepts one selected skill only when both
+  `llm.skill.read` for that exact package and `data.read` for the requested
+  collection succeed for the same non-empty verified principal and non-empty
+  tenant; missing either value denies a selected-skill request. Its default
+  instruction budget is 16 KiB, selection is request-scoped, each incoming
+  request rechecks authorization, and no reusable delegation capability is
+  created. The skill is untrusted RAG context only; tools, scripts, mutations,
+  and publication remain disabled.
+  **Revocation and expiry decision:** selection ends with the request and is
+  never carried into later requests; there is no user-selected TTL or persistent
+  grant. Revoking a grant affects subsequent requests after the active policy
+  engine accepts the update; an in-flight request cannot be recalled. Static
+  policy-file changes require the host's supported reload or restart. A changed
+  or removed pinned package fails its next load; new package discovery requires
+  restart. The current retrieval deadline is cooperative and does not bound
+  synchronous inference. Thus the host flow is source-wired, not production
+  qualified. Test execution, request lifetime/timeout, operational root
+  protection and supported-platform qualification remain open. No tool
+  handlers are registered and no Excerpt bridge is added; MCP network handler
+  dispatch remains disabled pending resource authorization. Keep Excerpt data
+  and operations unavailable until their admission, rights and ingress gates
+  pass.
+  Separately, a process host and authenticated HTTP transport are implemented;
+  production gates remain open.
+  `AgentSkillsHostRuntime` in `src/llm/` is owned by `main_server`; it uses an
+  explicit configured root, synchronous startup refresh, validated mode spec,
+  required/optional readiness policy and a retained selection issuer. The
+  approved serving transport is `GET/POST /api/v1/agent/skills` in `HttpServer`,
+  attached before listener readiness and registered under the `llm` route
+  scope. It requires a verified principal and tenant, exact policy grants for
+  non-admin callers, and rejects a supplied tenant header that differs from
+  the authenticated tenant. GET returns metadata only. POST accepts exactly
+  `name`, `revision_sha256` and `prompt`, checks the pinned revision before
+  inference, creates a fresh per-request orchestrator, disables retrieval,
+  supplies selected instructions as untrusted guidance, and exposes only the
+  three read-only selection-bound tools with a 512-token maximum. Tool JSON
+  cannot supply caller identity or replace the selected package identity.
+  The modular LLM inventory previously included `domain_follower.cpp` to
+  address missing `DomainFollower` link definitions. Review fix `3760d019`
+  removed that incomplete integration and deleted the file; the current
+  [modular inventory](../../cmake/ModularBuild.cmake) no longer includes it.
+  The Windows Debug `themis_server` target built successfully on 2026-12-12,
+  before the rollback; it does not validate the current LoRA RPC startup path.
+  `test_route_authorization_ingress_server_FocusedTests` passed 1/1 and
+  exercises the actual loopback TCP listener for metadata-only listing,
+  missing authentication, missing exact policy grant, tenant mismatch, stale
+  revision rejection before inference, successful fake-provider inference,
+  and draining two concurrent in-flight inferences before shutdown returns.
+  On 2026-12-13, the rebuilt listener target passed
+  `test_route_authorization_ingress_server_FocusedTests` (1/1, 109.54 s);
+  the direct `AgentSkillsInferenceDrainsBeforeServerStopReturns` GoogleTest
+  also passed (1/1, 8.198 s) and then passed three consecutive repetitions
+  (3/3). Both provider calls entered before shutdown;
+  stop remained blocked until both were released and completed with HTTP 200.
+  This is bounded two-request drain evidence, not sustained-load or bounded
+  shutdown evidence.
+  `test_agent_skills_host_bootstrap_LlmFocusedTests` also passed 1/1, covering
+  the host startup/runtime contract.
+  The endpoint is one-shot and is not a multi-step agent loop. It grants no
+  database, retrieval or effect operation. The launched
+  `agent_skills_server_process_e2e` passed 1/1, verifying authenticated
+  metadata-only listing, unauthenticated denial, tenant binding, and denial of
+  POST for a principal with only the list grant. The listener and process tests
+  passed together 2/2 on the final rerun. Broader drain-under-load evidence,
+  WIX installer/release-package deployment, delegated action authorization,
+  the full product and platform build matrix remain open.
+  Human transport and E2E acceptance for this Agent Skills scope was granted
+  on 2026-12-13. This approval does not mark registered MSI
+  install/upgrade/uninstall, delegated-effect authorization, sustained-load
+  qualification, or overall production/GA readiness complete.
+  A fresh Windows Debug run also staged the `runtime` install
+  component with `cmake --install ... --component runtime` and passed the same
+  process E2E against the staged `bin\themis_server.exe`; this is install-tree
+  evidence, not an archive/installer test. The two Skills-specific listener
+  GTests passed directly together (2/2, 12.4 seconds). A later combined CTest
+  rerun passed the process E2E but timed out the full listener suite at its
+  120-second limit during concurrent builds; it is not a combined pass.
+  A component-scoped CPack ZIP was then generated with
+  `CPACK_ARCHIVE_COMPONENT_INSTALL=ON` and
+  `CPACK_COMPONENTS_ALL=runtime`. After extraction, the process E2E passed
+  against the archive's `bin\themis_server.exe`, verifying authenticated
+  listing, tenant binding and exact list-only policy. A subsequent full
+  monolithic Windows Debug CPack ZIP was generated after building the missing
+  Geo shader and `themis-vector-legacy-assessment` tool. Extraction confirmed
+  `themis_server.exe`, `haversine_distance.comp.spv`, and the assessment tool
+  were present; the process E2E passed against that archive's server binary.
+  CPack emitted developer warnings for CMP0207 path normalization. WIX
+  generation initially lacked `candle.exe`; a repository-signature-verified
+  WiX 3.14.1 NuGet package was then staged temporarily. WiX Light failed under
+  the long temp path with LGHT0103 for staged files whose path length was 283
+  characters, even though those files existed. Repeating with the short
+  output prefix `C:\wxs-agent\packages` generated the 151,114,552-byte MSI.
+  Windows Installer administrative extraction succeeded and the Skills
+  process E2E passed against the extracted `themis_server.exe`. This validates
+  MSI payload extraction, not a registered install/upgrade/uninstall. The MSI
+  component allow-list is `runtime;tools;models;documentation`, so it omits
+  the `shaders` component; the extracted MSI contained no SPIR-V files, unlike
+  the ZIP. Shader availability is not covered by this Skills E2E. The main
+  configuration schema advertises `llm.orchestrator` at the `llm` level and
+  rejects invalid/unknown orchestrator fields.
 
 ## Known Issues & Limitations
 

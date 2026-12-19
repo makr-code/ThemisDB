@@ -23,7 +23,7 @@ Status: Active
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `5d47f70209f8ca15`
+- Hash: `64d38995a30bb24f`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -59,7 +59,7 @@ Status: Active
 
 ## RELEASE_STRATEGY.md
 - Kategorie: governance_and_docs
-- Hash: `bfe311ba4ccf5f02`
+- Hash: `4e41cf92113a835e`
 - Titel: ThemisDB Release Strategy
 - Auszug:
   - ---
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `68c001a12aa8c934`
+- Hash: `d7f73aeeabe2bc9c`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -77,7 +77,7 @@ Status: Active
 
 ## VERSIONING.md
 - Kategorie: governance_and_docs
-- Hash: `285e16afdaacf741`
+- Hash: `e6295bbf1414247a`
 - Titel: ThemisDB — Versioning Policy
 - Auszug:
   - > **Status:** Active
@@ -347,7 +347,7 @@ Status: Active
 
 ## ai_context/api_contracts/llm.md
 - Kategorie: governance_and_docs
-- Hash: `401a16551d921613`
+- Hash: `4bafdd3e052779b1`
 - Titel: LLM Module Contract
 - Auszug:
   - ---
@@ -464,7 +464,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/GRAPH.md
 - Kategorie: governance_and_docs
-- Hash: `c816baeb28dd1ce9`
+- Hash: `6556e4fc4387134c`
 - Titel: Graph — Developer LLM Wiki
 - Auszug:
   - ---
@@ -491,7 +491,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `e5dd7dffe4d782ea`
+- Hash: `56caf1abd368149f`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---

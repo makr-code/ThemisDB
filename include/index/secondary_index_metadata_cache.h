@@ -44,6 +44,9 @@ public:
     };
 
     struct IndexMetadata {
+        // Entries are safe for mutation only after strict persistence validation.
+        // External/default-constructed entries are deliberately not trusted.
+        bool strictly_validated = false;
         std::vector<std::string> regular_indexes;       // Equality indexes
         std::vector<std::string> range_indexes;         // Range indexes
         std::vector<std::string> sparse_indexes;        // Sparse indexes

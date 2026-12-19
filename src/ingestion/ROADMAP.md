@@ -13,7 +13,7 @@
 **AI_Contributor:** GitHub Copilot
 **Human_Review:** false
 **Human_Author:** ThemisDB Team
-**Last Updated:** 2026-12-11
+**Last Updated:** 2026-12-14
 
 > Exact model backend not verifiable from final document text alone.
 
@@ -53,11 +53,15 @@ broader implementation and acceptance gates. See the
   cover no-write rejection, entity-storage decode, and distinct collection
   encodings for the same PK. The bounded filesystem manager wiring is tracked
   separately under ING-FLOW-01; other connectors and raw adapter invocations
-  are not thereby supplied a tenant context. Source-row writes remain a
-  separate preceding operation.
-  Raw RocksDB, external batch/MVCC, rotation/buffering, restore/rebuild,
-  deletion and ANN candidate paths remain blockers; gRPC vector,
-  filtered-vector and dense-hybrid methods stay fail-closed.
+  are not thereby supplied a tenant context. The source-row write follows the
+  vector write and is not atomic with it. If the source write fails, the
+  committed vector remains visible in the adapter cache and the caller receives
+  an error requiring reconciliation.
+  Raw RocksDB, external batch/MVCC, rotation/buffering, broader
+  restore/rebuild orchestration, deletion and ANN candidate paths remain
+  blockers. Bounded scoped gRPC Vector/Filtered/Hybrid is now
+  single-node E2E-verified through an explicit host binding; this does not
+  make unscoped or tenantless legacy data eligible.
 
 - [~] **ING-FLOW-01 — Filesystem extraction to an acknowledged sink**
   (Owner: ingestion; files: `ingestion_manager.cpp`,
@@ -75,9 +79,23 @@ broader implementation and acceptance gates. See the
   output, workflow errors, and sink errors fail the item. Focused integration
   tests exercise a real filesystem source and RocksDB-backed
   `VectorIndexSinkAdapter` with a deterministic test embedding backend.
+  A follow-on focused test proves that the same explicit filesystem path can
+  use an already scoped manager initialized with a complete brute-force
+  `VectorGenerationContract`: it verifies the exact v2 key and ownership,
+  absence of a legacy `vec:` key, and search after manager destruction,
+  database reopen and rebuild.
+  The 2026-12-14 assessment is **functional single-node bounded slice
+  E2E-verified, not product/cluster production-ready**. Remaining gates
+  include authoritative legacy cutover/rollback, tenantless document
+  migration, certificate-to-principal tenant mapping, cluster fencing,
+  representative recall/concurrency/SLA, HA/ANN orchestration and fsync
+  directory durability.
   **Not complete:** connector-only filesystem use remains count/extraction
   only and must not be interpreted as persistence; this slice does not wire
-  other connectors. TVOWN ownership metadata is not storage-key isolation.
+  `main_server` or other connectors. Scope is never inferred from connector
+  records, chunk IDs, file paths or index names; the host must configure both
+  the manager and adapter plus a matching trusted `VectorWriteContext`.
+  TVOWN ownership metadata on an unscoped manager is not storage-key isolation.
   The per-manager write guard rejects same-key owner changes and adoption of a
   previously unowned record, but it does not require ownership on first
   generic writes or coordinate concurrent managers/raw writers; the physical

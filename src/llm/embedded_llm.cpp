@@ -10,6 +10,7 @@
 
 
 #include "llm/embedded_llm.h"
+#include "themis/llm/llm_factory.h"
 #include "llm/embedding_finite.h"
 #include "llm/prompt_safety_utils.h"
 #ifdef THEMIS_ENABLE_GGML_BRIDGE
@@ -68,6 +69,71 @@ void registerGgmlBridgeTypesOnce() {
 namespace themis {
 namespace llm {
 
+namespace {
+
+class RegisteredEmbeddedLLM final : public IEmbeddedLLM {
+public:
+    bool isReady() const override { return impl().isReady(); }
+    std::string generate(const std::string& prompt) override {
+        return impl().generate(prompt);
+    }
+    void generateStreaming(
+        const std::string& prompt,
+        const std::function<void(const std::string&)>& token_cb) override {
+        (void)impl().generateStreaming(prompt, token_cb);
+    }
+    std::vector<float> embed(const std::string& text) override {
+        return impl().embed(text);
+    }
+    std::vector<std::vector<float>> embedBatch(
+        const std::vector<std::string>& texts) override {
+        return impl().embedBatch(texts);
+    }
+    std::string generateWithParams(
+        const std::string& prompt, float temperature, float top_p,
+        int max_tokens) override {
+        return impl().generateWithParams(prompt, temperature, top_p, max_tokens);
+    }
+    std::string chat(
+        const std::vector<ChatMessage>& messages,
+        ChatFormat format) override {
+        return impl().chat(messages, format);
+    }
+    nlohmann::json generateAsMCP(
+        const std::string& prompt, int max_tokens) override {
+        return impl().generateAsMCP(prompt, max_tokens);
+    }
+    nlohmann::json generateAsJsonMarkdown(
+        const std::string& prompt, int max_tokens) override {
+        return impl().generateAsJsonMarkdown(prompt, max_tokens);
+    }
+    InferenceResponse generateFull(const InferenceRequest& request) override {
+        return impl().generateFull(request);
+    }
+    bool hasEthicalGuidelines() const override {
+        return impl().hasEthicalGuidelines();
+    }
+    EthicalGuidelinesManager* getEthicalGuidelines() override {
+        return impl().getEthicalGuidelines();
+    }
+    nlohmann::json getStats() const override { return impl().getStats(); }
+    void clearCache() override { impl().clearCache(); }
+    std::string getModelInfo() const override { return impl().getModelInfo(); }
+
+private:
+    static EmbeddedLLM& impl() {
+        return EmbeddedLLMManager::instance().get();
+    }
+};
+
+const bool embedded_llm_factory_registered = [] {
+    registerEmbeddedLLMFactory(
+        [] { return std::make_shared<RegisteredEmbeddedLLM>(); });
+    return true;
+}();
+
+} // namespace
+
 // ═══════════════════════════════════════════════════════════
 // EmbeddedLLM Implementation
 // ═══════════════════════════════════════════════════════════
@@ -118,6 +184,14 @@ EmbeddedLLM::~EmbeddedLLM() {
     if (wrapper_) {
         wrapper_->unloadModel();
     }
+}
+
+MultiLoRAManager* EmbeddedLLM::loraManager() noexcept {
+    return wrapper_ ? wrapper_->loraManager() : nullptr;
+}
+
+const MultiLoRAManager* EmbeddedLLM::loraManager() const noexcept {
+    return wrapper_ ? static_cast<const LlamaWrapper&>(*wrapper_).loraManager() : nullptr;
 }
 
 /**
@@ -604,14 +678,6 @@ std::string EmbeddedLLM::applyEthicalGuidelines(
  */
 EthicalGuidelinesManager* EmbeddedLLM::getEthicalGuidelines() {
     return ethical_guidelines_.get();
-}
-
-MultiLoRAManager* EmbeddedLLM::loraManager() noexcept {
-    return wrapper_ ? wrapper_->loraManager() : nullptr;
-}
-
-const MultiLoRAManager* EmbeddedLLM::loraManager() const noexcept {
-    return wrapper_ ? static_cast<const LlamaWrapper&>(*wrapper_).loraManager() : nullptr;
 }
 
 bool EmbeddedLLM::hasEthicalGuidelines() const {

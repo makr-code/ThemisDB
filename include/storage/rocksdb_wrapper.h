@@ -123,6 +123,33 @@ class RocksDBWrapper {
     class ScopedVectorWriteGuard;
 
 public:
+    /**
+     * Effective durability of a successful local write.
+     *
+     * AsyncWal only means that the process writes the RocksDB WAL; it does
+     * not claim power-loss durability for an individual acknowledged commit.
+     */
+    enum class LocalWriteDurability {
+        WalDisabled,
+        AsyncWal,
+        SynchronousWal
+    };
+
+    /**
+     * Explicit completion classification for local commits.
+     *
+     * DurabilityUnconfirmed is deliberately distinct from a normal failed
+     * conflict: after a synchronous write reports an I/O error, RocksDB may
+     * have accepted the write without confirming the requested sync.
+     */
+    enum class CommitOutcome {
+        Committed,
+        Failed,
+        RetryableConflict,
+        DurabilityUnconfirmed,
+        UnsupportedDurability
+    };
+
     struct Config {
         std::string db_path = "./data/rocksdb";
         // Optional separates
@@ -151,6 +178,7 @@ public:
         bool partition_filters = true;
         double high_pri_pool_ratio = 0.5; // Anteil für Index/Filter im Cache
         int bloom_bits_per_key = 10;
+        // Canonical WAL switch for wrapper-managed writes.
         bool enable_wal = true;
         bool enable_blobdb = true;
         bool enable_statistics = true;          // allow disabling stats in microbenchmarks
@@ -233,8 +261,9 @@ public:
         // Values: "none", "lz4", "zstd", "snappy", "zlib", "bzip2", "lz4hc"
         std::string compression_default = "none";
         std::string compression_bottommost = "none";
-        // Legacy compatibility flags used by some tests
-        bool wal_enabled = true;         // maps to enable_wal
+        // Deprecated diagnostic input retained for source compatibility. This
+        // does not override enable_wal or any effective RocksDB write option.
+        bool wal_enabled = true;
         bool create_if_missing = true;   // respected in options configuration
 
         // v1.1.0: TTL (Time-To-Live) support
@@ -407,6 +436,12 @@ public:
     /// @param pairs Key-value pairs to write.
     /// @return true if all writes were committed successfully.
     bool putBatch(const std::vector<KeyValuePair>& pairs);
+
+    /**
+     * @brief Effective durability used by ordinary wrapper-managed writes.
+     * @note This reports runtime write options, not merely configured intent.
+     */
+    [[nodiscard]] LocalWriteDurability localWriteDurability() const noexcept;
 
     // ===== Streaming Blob API (v2.0.0, PERF-D5) =====
 
@@ -632,6 +667,19 @@ public:
         /// @return true on success.
         bool commit();
 
+        /// @brief Commit and expose the explicit local completion outcome.
+        [[nodiscard]] CommitOutcome commitWithOutcome();
+
+        /// @brief Return the outcome of the most recent explicit or bool commit.
+        [[nodiscard]] CommitOutcome getLastCommitOutcome() const noexcept {
+            return last_commit_outcome_;
+        }
+
+        /// @brief Effective durability requested by this transaction's write options.
+        [[nodiscard]] LocalWriteDurability durability() const noexcept {
+            return durability_;
+        }
+
         /// @brief Roll back the transaction.
         void rollback();
 
@@ -723,6 +771,8 @@ public:
         std::unordered_map<std::string, std::optional<std::vector<uint8_t>>> staged_values_;
         bool secondary_index_write_locked_ = false;
         CommitFailureType last_commit_failure_type_ = CommitFailureType::None;
+        LocalWriteDurability durability_ = LocalWriteDurability::AsyncWal;
+        CommitOutcome last_commit_outcome_ = CommitOutcome::Failed;
         friend class RocksDBWrapper;
         friend class SecondaryIndexManager;
         friend class GraphIndexManager;
@@ -751,6 +801,14 @@ public:
      */
     [[nodiscard]] std::unique_ptr<TransactionWrapper> beginDurableTransaction(
         TransactionIsolationLevel isolation = TransactionIsolationLevel::ReadCommitted);
+
+    /**
+     * @brief Report whether this open wrapper is exclusively owned by FreshV2 graph storage.
+     * @return True after a successful FreshV2 activation in this process.
+     * @note This process-local fence complements the persisted ownership marker;
+     *       it invalidates graph managers constructed before FreshV2 activation.
+     */
+    [[nodiscard]] bool graphStorageOwnedByFreshV2() const noexcept;
 
     // ===== Iteration / Scanning =====
 
@@ -1153,7 +1211,8 @@ private:
      *
      * Generic storage mutation APIs are rejected for a leased scoped namespace.
      * The capability is acquired only by VectorIndexManager and is valid only
-     * for the exact vector prefix and descriptor key captured at initialization.
+     * for the exact vector prefix, descriptor key and generation key captured
+     * at initialization.
      */
     class ScopedVectorWriteGuard {
     public:
@@ -1163,12 +1222,13 @@ private:
 
     private:
         ScopedVectorWriteGuard(RocksDBWrapper& db, std::string vector_prefix,
-                               std::string manifest_key);
+                               std::string manifest_key, std::string generation_key);
         [[nodiscard]] bool ownsKey(std::string_view key) const noexcept;
 
         RocksDBWrapper* db_;
         std::string vector_prefix_;
         std::string manifest_key_;
+        std::string generation_key_;
         friend class RocksDBWrapper;
         friend class WriteBatchWrapper;
         friend class VectorIndexManager;
@@ -1176,14 +1236,22 @@ private:
 
     [[nodiscard]] std::unique_ptr<ScopedVectorWriteGuard>
     acquireScopedVectorWriteGuard(std::string vector_prefix,
-                                  std::string manifest_key);
+                                  std::string manifest_key,
+                                  std::string generation_key);
     [[nodiscard]] std::unique_ptr<WriteBatchWrapper>
     createScopedVectorWriteBatch(const ScopedVectorWriteGuard& guard);
     [[nodiscard]] bool putScopedVector(
         const ScopedVectorWriteGuard& guard, std::string_view key,
-        const std::vector<uint8_t>& value);
+        const std::vector<uint8_t>& value, std::string_view generation_key,
+        const std::vector<uint8_t>& generation_value,
+        std::string_view manifest_key,
+        const std::vector<uint8_t>& manifest_value);
     [[nodiscard]] bool delScopedVector(
-        const ScopedVectorWriteGuard& guard, std::string_view key);
+        const ScopedVectorWriteGuard& guard, std::string_view key,
+        std::string_view generation_key,
+        const std::vector<uint8_t>& generation_value,
+        std::string_view manifest_key,
+        const std::vector<uint8_t>& manifest_value);
     [[nodiscard]] bool isScopedVectorWriteAllowedLocked(
         std::string_view key, const ScopedVectorWriteGuard* guard) const;
     void releaseScopedVectorWriteGuard(const std::string& manifest_key) noexcept;
@@ -1255,6 +1323,15 @@ private:
     // prevents another process from opening the same path; this mutex orders
     // in-process graph preflight through commit.
     mutable std::mutex graph_write_mutex_;
+    enum class GraphStorageOwnership : std::uint8_t {
+        Unclaimed,
+        FreshV2
+    };
+    // Process-local ownership fence complements the persisted marker. It
+    // prevents already-constructed legacy graph managers from continuing after
+    // a fresh-v2 activation even if the marker is later tampered with.
+    std::atomic<GraphStorageOwnership> graph_storage_ownership_{
+        GraphStorageOwnership::Unclaimed};
     mutable std::mutex scoped_vector_write_mutex_;
     // Held from the first secondary-index mutation through terminal batch/txn
     // handling so committed and staged unique checks cannot interleave.

@@ -13,13 +13,20 @@ foreach(_src IN LISTS ENTITY_MODULE_TEST_SOURCES)
         continue()
     endif()
 
+    set(_entity_test_libs ${TEST_LIBS})
+    if(MSVC AND _stem STREQUAL "test_entity_write_concerns" AND TEST_GMOCK_LIB)
+        # Avoid a second GoogleTest registry owned by gmock.dll. This target's
+        # main and registrations must resolve through the same gtest_main.dll.
+        list(REMOVE_ITEM _entity_test_libs ${TEST_GMOCK_LIB})
+    endif()
+
     add_executable(${_target} "${_src}")
     target_include_directories(${_target} PRIVATE
         ${THEMIS_ROOT_DIR}/include
         ${THEMIS_ROOT_DIR}/src
     )
     target_link_libraries(${_target} PRIVATE
-        ${TEST_LIBS}
+        ${_entity_test_libs}
         themis_core
         spdlog::spdlog
         Threads::Threads

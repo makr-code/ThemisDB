@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 (Next release in progress)
 
 ### Added - Governed Agent Skills entity-read host
+### Added - Fresh Developer DB graph-v2 storage mode
 
 <!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
 > Exact model backend not verifiable from final document text alone.
@@ -29,6 +30,73 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   transaction and is not an exactly-once guarantee. Other data-tool families,
   forced cancellation, and atomic external-policy revocation remain
   deliberately unadmitted/open.
+- GraphIndexManager can now be explicitly selected for a fresh, initially empty
+  Developer DB using length-prefixed v2 edge, outgoing and incoming keys. A
+  persistent ownership marker rejects legacy managers and PropertyGraph access;
+  no dual-read, migration or legacy fallback is introduced.
+
+### Added - Incremental DevDB PR snapshot freshness
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Incremental GitHub synchronization now refreshes changed PR file and
+  commit-SHA snapshots, verifies stable head/base identities and expected
+  counts before and after the collection reads, and records GitHub's 3,000-file
+  or 250-commit boundaries as explicit incomplete snapshots. The sync remains
+  manually invoked with an in-memory-only optional token.
+
+### Added - Reviewed cloud-chat summary import
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The DevDB VSIX now accepts an explicitly selected, externally redacted
+  cloud-chat summary JSON containing only `reviewed_id`, `summary`, `created_at`
+  and `refs`. It does not connect to cloud providers, discover sessions or
+  accept transcript fields; the reviewed-document path remains attested,
+  idempotent and hidden from the published read-only MCP.
+
+### Added - Automatic DevDB VSIX Marketplace publication
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The extension-only CI pipeline now publishes one nightly successful `develop`
+  build at 03:00 UTC as a unique stable Marketplace release through OIDC. Ordinary
+  pushes do not publish. Build, test, package,
+  identity, and SHA-256 checks are upstream blockers; unrelated ThemisDB
+  workflows are not dependencies. Duplicate suppression is intentionally
+  disabled so publication failures remain visible.
+
+### Added - Incremental DevDB GitHub synchronization
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The VSIX can now explicitly refresh a bootstrapped repository from a durable
+  `updated_at` watermark. The internal write path checkpoints issue/PR pages
+  and resumes idempotently; Copilot remains exposed through read-only MCP.
+
+### Added - Bounded repository snapshot ingest
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The VSIX can now snapshot one explicitly selected trusted workspace into
+  local `repo_files` documents with path/content hashes, deletion tombstones,
+  secret/binary/build exclusions and resumable batch checkpoints. The public
+  read-only MCP allowlist remains unchanged.
+
+### Added - Reviewed chat summary ingest
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- The VSIX can inspect one explicitly selected VS Code chat export locally,
+  suggest same-repository issue/PR references, and write only a human-reviewed
+  redacted summary after a separate attestation. Raw transcripts and cloud
+  session discovery remain excluded.
 
 ### Documentation - Core-to-client readiness reconciliation
 

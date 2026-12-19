@@ -5,6 +5,7 @@
 #include <chrono>
 #include <filesystem>
 #include <future>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -189,6 +190,132 @@ TEST_F(SecondaryIndexStagedWritesTest, SameKeyMutationsObserveTheBatchOverlay) {
     ASSERT_TRUE(u2);
     EXPECT_FALSE(u2.value());
     EXPECT_EQ(countPrefix("idx:users:value:s%3Apending:"), 0u);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       RejectsMalformedMetadataBeforePutDeleteAndRebuild) {
+    struct Case {
+        std::string table;
+        std::string meta_key;
+        std::string invalid_value;
+    };
+    const std::vector<Case> cases{
+        {"regular_meta", "idxmeta:regular_meta:value", "sometimes"},
+        {"composite_meta", "idxmeta:composite_meta:first+second", "sometimes"},
+        {"range_meta", "ridxmeta:range_meta:value", "r2"},
+        {"sparse_meta", "sidxmeta:sparse_meta:value", "sometimes"},
+        {"geo_meta", "gidxmeta:geo_meta:value", "location"},
+        {"ttl_meta", "ttlidxmeta:ttl_meta:value", "60junk"},
+        {"fulltext_meta", "ftidxmeta:fulltext_meta:value", "{}"},
+        {"partial_meta", "pidxmeta:partial_meta:value", "|unique"}};
+
+    for (const auto& item : cases) {
+        SCOPED_TRACE(item.table);
+        if (item.table == "regular_meta") {
+            ASSERT_TRUE(index_->createIndex(item.table, "value").ok);
+        } else if (item.table == "composite_meta") {
+            ASSERT_TRUE(index_->createCompositeIndex(
+                item.table, {"first", "second"}).ok);
+        } else if (item.table == "range_meta") {
+            ASSERT_TRUE(index_->createRangeIndex(item.table, "value").ok);
+        } else if (item.table == "sparse_meta") {
+            ASSERT_TRUE(index_->createSparseIndex(item.table, "value").ok);
+        } else if (item.table == "geo_meta") {
+            ASSERT_TRUE(index_->createGeoIndex(item.table, "value").ok);
+        } else if (item.table == "ttl_meta") {
+            ASSERT_TRUE(index_->createTTLIndex(item.table, "value", 60).ok);
+        } else if (item.table == "fulltext_meta") {
+            ASSERT_TRUE(index_->createFulltextIndex(item.table, "value").ok);
+        } else {
+            ASSERT_TRUE(index_->createPartialIndex(
+                item.table, "value", "active = 'yes'").ok);
+        }
+
+        const std::vector<uint8_t> invalid_value(
+            item.invalid_value.begin(), item.invalid_value.end());
+        ASSERT_TRUE(db_->put(item.meta_key, invalid_value));
+        db_->secondaryIndexMetadataCache().invalidate(item.table);
+
+        auto batch = db_->createWriteBatch();
+        ASSERT_TRUE(batch);
+        const auto status = index_->put(item.table, entity("bad"), *batch);
+        EXPECT_FALSE(status.ok);
+        EXPECT_NE(status.message.find("metadata"), std::string::npos);
+        EXPECT_FALSE(batch->commit());
+        batch->rollback();
+
+        auto txn = db_->beginTransaction();
+        ASSERT_TRUE(txn && txn->isActive());
+        const auto transaction_status =
+            index_->put(item.table, entity("bad-transaction"), *txn);
+        EXPECT_FALSE(transaction_status.ok);
+        EXPECT_NE(transaction_status.message.find("metadata"), std::string::npos);
+        EXPECT_FALSE(txn->commit());
+        txn->rollback();
+
+        const auto stored = db_->get(
+            KeySchema::makeRelationalKey(item.table, "bad"));
+        ASSERT_TRUE(stored);
+        EXPECT_FALSE(stored.value());
+    }
+
+    ASSERT_TRUE(index_->createIndex("delete_meta", "value").ok);
+    ASSERT_TRUE(index_->put("delete_meta", entity("kept", "old")).ok);
+    ASSERT_TRUE(db_->del("idxstate:regular:delete_meta:value"));
+    db_->secondaryIndexMetadataCache().invalidate("delete_meta");
+
+    const auto erase = index_->erase("delete_meta", "kept");
+    EXPECT_FALSE(erase.ok);
+    const auto kept =
+        db_->get(KeySchema::makeRelationalKey("delete_meta", "kept"));
+    ASSERT_TRUE(kept);
+    EXPECT_TRUE(kept.value());
+
+    const auto before = countPrefix("idx:delete_meta:value:s%3Aold:");
+    index_->rebuildIndex("delete_meta", "value");
+    EXPECT_EQ(countPrefix("idx:delete_meta:value:s%3Aold:"), before);
+    const auto online = index_->rebuildIndexOnline("delete_meta", "value");
+    EXPECT_FALSE(online.ok);
+
+    ASSERT_TRUE(index_->createIndex("missing_meta", "value").ok);
+    ASSERT_TRUE(db_->del("idxmeta:missing_meta:value"));
+    db_->secondaryIndexMetadataCache().invalidate("missing_meta");
+    const auto missing = index_->put("missing_meta", entity("missing"));
+    EXPECT_FALSE(missing.ok);
+    EXPECT_NE(missing.message.find("metadata"), std::string::npos);
+}
+
+TEST_F(SecondaryIndexStagedWritesTest,
+       RejectsMalformedCachedMetadataWithoutFreshReadFallback) {
+    ASSERT_TRUE(index_->createIndex("cache_meta", "value").ok);
+    SecondaryIndexMetadataCache::IndexMetadata malformed;
+    malformed.strictly_validated = true;
+    malformed.regular_indexes = {"value"};
+    malformed.regular_indexes_set = {"value"};
+    db_->secondaryIndexMetadataCache().set("cache_meta", malformed);
+
+    auto batch = db_->createWriteBatch();
+    ASSERT_TRUE(batch);
+    const auto status = index_->put("cache_meta", entity("cached"), *batch);
+    EXPECT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("cached secondary-index metadata"),
+              std::string::npos);
+    EXPECT_FALSE(batch->commit());
+    batch->rollback();
+}
+
+TEST_F(SecondaryIndexStagedWritesTest, RejectsTTLExpiryOverflow) {
+    ASSERT_TRUE(index_->createTTLIndex(
+        "ttl_overflow", "value", std::numeric_limits<int64_t>::max()).ok);
+    db_->secondaryIndexMetadataCache().invalidate("ttl_overflow");
+
+    const auto status = index_->put("ttl_overflow", entity("overflow"));
+    EXPECT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("overflow"), std::string::npos);
+    const auto stored =
+        db_->get(KeySchema::makeRelationalKey("ttl_overflow", "overflow"));
+    ASSERT_TRUE(stored);
+    EXPECT_FALSE(stored.value());
 }
 
 TEST_F(SecondaryIndexStagedWritesTest,

@@ -393,6 +393,18 @@ binaries, and use validated authoritative data and a crash-safe recovery
 protocol; neither a marker ignored by old binaries nor legacy key parsing
 provides that protection.
 
+The narrowed Developer DB exception is a **fresh-v2-only mode**, selected
+explicitly by host configuration. Its empty-database constructor writes an
+ownership marker; marked restarts reject legacy graph keys. In this mode
+`GraphIndexManager` uses only `graph:v2:` index-family keys for edge documents
+and adjacency, length-prefixed components permit separator-bearing IDs, and
+query/HTTP/MCP consumers obtain documents through the manager. There is no
+dual-read, fallback or migration. `PropertyGraphManager` refuses construction
+on a marked v2 store, and all of its fenced mutation paths reject an active
+process-local v2 ownership claim. This also invalidates PropertyGraph objects
+constructed before v2 activation. This slice does not close the general production graph
+migration, old-binary fencing or cross-instance release gates.
+
 ## Failure Semantics
 
 - Check the return type and error metadata of the specific operation; not every

@@ -2,6 +2,7 @@
 #include "index/secondary_index.h"
 #include "storage/rocksdb_wrapper.h"
 #include "storage/base_entity.h"
+#include "storage/key_schema.h"
 #include <filesystem>
 #include <thread>
 #include <chrono>
@@ -488,6 +489,67 @@ TEST_F(IndexStatsTest, RebuildIndexOnline_ProgressCallback) {
     EXPECT_GE(calls, 1u);
     auto stats = indexMgr_->getIndexStats("users", "email");
     EXPECT_EQ(stats.entry_count, 8u);
+}
+
+TEST_F(IndexStatsTest, RebuildIndexOnline_AbortPreservesLiveIndexAndCanRecover) {
+    ASSERT_TRUE(indexMgr_->createIndex("users", "email", false).ok);
+    for (int i = 0; i < 8; ++i) {
+        BaseEntity entity("user" + std::to_string(i));
+        entity.setField("email", "old" + std::to_string(i) + "@test.com");
+        ASSERT_TRUE(indexMgr_->put("users", entity).ok);
+    }
+
+    size_t visited = 0;
+    const auto aborted = indexMgr_->rebuildIndexOnline(
+        "users", "email", 0, [&](size_t done, size_t total) {
+            visited = done;
+            EXPECT_EQ(total, 8u);
+            return done < 3;
+        });
+    ASSERT_FALSE(aborted.ok);
+    EXPECT_EQ(visited, 3u);
+
+    // An incomplete shadow must never replace the published live index.
+    auto [live_status, live_keys] =
+        indexMgr_->scanKeysEqual("users", "email", "old0@test.com");
+    ASSERT_TRUE(live_status.ok);
+    EXPECT_EQ(live_keys, std::vector<std::string>({"user0"}));
+    EXPECT_EQ(indexMgr_->getIndexStats("users", "email").entry_count, 8u);
+
+    // A subsequent attempt clears the incomplete shadow and publishes a
+    // complete replacement.
+    ASSERT_TRUE(indexMgr_->rebuildIndexOnline("users", "email").ok);
+    EXPECT_EQ(indexMgr_->getIndexStats("users", "email").entry_count, 8u);
+    size_t shadow_count = 0;
+    ASSERT_TRUE(db_->scanPrefix(
+        "__rb__:idx:users:email:",
+        [&shadow_count](std::string_view, std::string_view) {
+            ++shadow_count;
+            return true;
+        }));
+    EXPECT_EQ(shadow_count, 0u);
+}
+
+TEST_F(IndexStatsTest, RebuildIndexOnline_CorruptEntityFailsWithoutPublication) {
+    ASSERT_TRUE(indexMgr_->createIndex("users", "email", false).ok);
+    BaseEntity entity("user0");
+    entity.setField("email", "published@test.com");
+    ASSERT_TRUE(indexMgr_->put("users", entity).ok);
+
+    const std::vector<uint8_t> corrupt{'{'};
+    ASSERT_TRUE(db_->put(
+        KeySchema::makeRelationalKey("users", "corrupt"), corrupt));
+
+    const auto status =
+        indexMgr_->rebuildIndexOnline("users", "email");
+    ASSERT_FALSE(status.ok);
+    EXPECT_NE(status.message.find("corrupt"), std::string::npos);
+
+    auto [live_status, live_keys] =
+        indexMgr_->scanKeysEqual("users", "email", "published@test.com");
+    ASSERT_TRUE(live_status.ok);
+    EXPECT_EQ(live_keys, std::vector<std::string>({"user0"}));
+    EXPECT_EQ(indexMgr_->getIndexStats("users", "email").entry_count, 1u);
 }
 
 // Test: rebuildIndexOnline leaves live index accessible during the scan phase

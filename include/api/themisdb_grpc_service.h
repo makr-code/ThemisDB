@@ -27,6 +27,9 @@ class RocksDBWrapper;
 class TransactionManager;
 class AuthMiddleware;
 class PolicyEngine;
+namespace server {
+class ScopedVectorReaderResolver;
+}
 } // namespace themis
 
 // Interface forward declarations (always available without proto stubs)
@@ -62,7 +65,7 @@ public:
      * @param db Shared storage owner.
      * @param txn_mgr Shared transaction manager; required for mutations.
      * @param aql_engine Shared query engine, optionally absent.
-     * @param vector_index Shared vector index, optionally absent.
+     * @param vector_reader Exact scoped reader resolver, optionally absent.
      * @param auth Shared application validator; null denies document calls.
      * @param policy_engine Borrowed server-owned exact resource policy engine.
      * @param entity_tenant_id Server-configured tenant for the database.
@@ -73,7 +76,7 @@ public:
         std::shared_ptr<RocksDBWrapper>          db,
         std::shared_ptr<TransactionManager>      txn_mgr,
         std::shared_ptr<themis::IQueryEngine>    aql_engine,
-        std::shared_ptr<themis::IVectorIndex>    vector_index,
+        std::shared_ptr<themis::server::ScopedVectorReaderResolver> vector_reader,
         std::shared_ptr<AuthMiddleware> auth = {},
         themis::PolicyEngine* policy_engine = nullptr,
         std::string entity_tenant_id = {}
@@ -106,7 +109,7 @@ private:
     std::shared_ptr<TransactionManager>         txn_mgr_;
     std::shared_ptr<AuthMiddleware>             auth_;
     std::shared_ptr<themis::IQueryEngine>       aql_engine_;
-    std::shared_ptr<themis::IVectorIndex>       vector_index_;
+    std::shared_ptr<themis::server::ScopedVectorReaderResolver> vector_reader_;
     themis::PolicyEngine*                       policy_engine_ = nullptr; // borrowed
     std::string                                 entity_tenant_id_;
 

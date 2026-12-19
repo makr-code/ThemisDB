@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-12-12"
-Last Updated: "2026-12-12"
+Last Updated: "2026-12-13"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -98,7 +98,47 @@ untrusted.
   passed against the extracted server:
   `python tests/server/test_agent_skills_server_process.py --binary <extracted>\ThemisDB-2.4.0-alpha-Windows-x64\bin\themis_server.exe`.
   CPack emitted CMP0207 developer warnings about Windows path normalization.
-- A separate `cpack -C Debug --config .\build-msvc-windows-debug\CPackConfig.cmake -G WIX -B <temp>\wix` attempt failed because CPack could not find the WiX `candle.exe`; the available `wix.exe --version` reports `7.0.0+b8977d6`. No MSI was generated or installed.
-- Remaining gates include WIX installer generation/deployment, broader
+- WiX v3.14.1 was downloaded as a NuGet package into a temporary directory;
+  `dotnet nuget verify --all` accepted its repository signature. The tools
+  were added to `PATH` only for CPack. The first WIX build reached WiX Light
+  but failed with LGHT0103: generated source paths were 283 characters and
+  `light.exe` reported staged files missing even though they existed.
+  Re-running with the short output prefix `C:\wxs-agent\packages` generated
+  `ThemisDB-2.4.0-alpha-Windows-x64.msi` (151,114,552 bytes).
+- `msiexec /a` extracted an administrative image to
+  `C:\wxs-agent\admin-image`; the Skills process E2E passed against its
+  `themis_server.exe`. This does not register/install the product or verify
+  upgrade/uninstall behavior. The MSI's current component allow-list omits
+  `shaders`, and the extracted MSI contained no SPIR-V files; shader
+  availability is outside this Skills E2E.
+- Remaining gates include registered MSI install/upgrade/uninstall, broader
   shutdown-under-load evidence, delegated action authorization, full
   product/platform qualification, and human acceptance.
+
+## Concurrent inference drain check
+
+- The loopback shutdown test now holds two Agent Skills POST inferences
+  simultaneously, matching the fixture's two HTTP worker threads. Both
+  provider calls entered before shutdown; `stop()` remained blocked until
+  both were released, both requests returned HTTP 200, and all threads joined.
+- Build passed:
+  `cmake --build .\build-msvc-windows-debug --config Debug --target module_server_test_route_authorization_ingress_focused --parallel 4`.
+- CTest passed 1/1 in 109.54 seconds:
+  `ctest --test-dir .\build-msvc-windows-debug -R '^test_route_authorization_ingress_server_FocusedTests$' --output-on-failure`.
+- Direct GoogleTest passed 1/1 in 8.198 seconds:
+  `.\build-msvc-windows-debug\bin\tests_by_module\server\Debug\module_server_test_route_authorization_ingress_focused.exe --gtest_filter=RouteAuthorizationIngress.AgentSkillsInferenceDrainsBeforeServerStopReturns`.
+- The direct test then passed three consecutive repetitions (3/3) with
+  `--gtest_repeat=3 --gtest_break_on_failure`.
+- This is bounded two-request evidence only; it does not establish sustained
+  load, process-owned worker quiescence, or a bounded shutdown deadline.
+
+## Human approval record
+
+- Human transport and E2E acceptance for this Agent Skills implementation
+  scope was granted on 2026-12-13.
+- Scope: authenticated HTTP route, tenant/policy/revision enforcement,
+  two-concurrent-inference shutdown drain, and the documented Windows
+  archive/process evidence.
+- The approval does not declare a registered MSI install/upgrade/uninstall,
+  delegated-effect authorization, the full platform/product matrix, sustained
+  load, or GA/release readiness complete.

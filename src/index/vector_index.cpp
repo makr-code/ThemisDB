@@ -60,6 +60,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <charconv>
 #include <cstdio>
 #include <cstdint>
 #include <queue>
@@ -68,21 +69,23 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <system_error>
 #include <unordered_set>
 #include <chrono>
 #include <nlohmann/json.hpp>
+#include <openssl/sha.h>
 #include <yaml-cpp/yaml.h>
 
 #if !defined(THEMIS_HNSW_ENABLED) && defined(THEMIS_ROCKSDB_AVAILABLE)
-#include <openssl/sha.h>
 #include <rocksdb/utilities/transaction_db.h>
 #include <array>
 #include <atomic>
 #include <bit>
 #include <cstdint>
-#include <system_error>
 #endif
 
 namespace themis {
@@ -145,6 +148,43 @@ std::string makeScopedVectorManifestKey(const VectorNamespaceIdentity& scope,
 	return key;
 }
 
+std::string makeScopedVectorGenerationKey(std::string_view manifestKey) {
+	std::string key(manifestKey);
+	key.append(":generation");
+	return key;
+}
+
+std::vector<uint8_t> encodeScopedVectorGeneration(uint64_t generation) {
+	const auto value =
+		std::string("themis.scoped-vector-generation:v1:") +
+		std::to_string(generation);
+	return std::vector<uint8_t>(value.begin(), value.end());
+}
+
+VectorIndexManager::Status decodeScopedVectorGeneration(
+	std::string_view value, uint64_t& generation) {
+	constexpr std::string_view prefix = "themis.scoped-vector-generation:v1:";
+	if (!value.starts_with(prefix)) {
+		return VectorIndexManager::Status::Error(
+			"scoped vector generation has an unsupported format");
+	}
+	const auto encoded = value.substr(prefix.size());
+	if (encoded.empty()) {
+		return VectorIndexManager::Status::Error(
+			"scoped vector generation is empty");
+	}
+	uint64_t parsed = 0;
+	const auto [end, error] = std::from_chars(
+		encoded.data(), encoded.data() + encoded.size(), parsed);
+	if (error != std::errc{} || end != encoded.data() + encoded.size() ||
+		std::to_string(parsed) != encoded) {
+		return VectorIndexManager::Status::Error(
+			"scoped vector generation is malformed");
+	}
+	generation = parsed;
+	return VectorIndexManager::Status::OK();
+}
+
 const char* scopedVectorMetricName(VectorIndexManager::Metric metric) noexcept {
 	switch (metric) {
 		case VectorIndexManager::Metric::L2:
@@ -157,28 +197,376 @@ const char* scopedVectorMetricName(VectorIndexManager::Metric metric) noexcept {
 	return nullptr;
 }
 
+const char* scopedVectorAnnBackendName() noexcept {
+#ifdef THEMIS_HNSW_ENABLED
+	return "hnsw";
+#else
+	return "brute-force";
+#endif
+}
+
 std::string makeScopedVectorManifestValue(const VectorNamespaceIdentity& scope,
 										  std::string_view objectName, int dim,
-										  const char* metric) {
+										  const char* metric, uint64_t entryCount,
+										  std::string_view contentSha256,
+										  const VectorGenerationContract& contract) {
 	return nlohmann::json{
 		{"format", "themis.scoped-vector-namespace"},
-		{"schema_version", 1},
+		{"schema_version", 2},
 		{"tenant_id", scope.tenant_id},
 		{"collection", scope.collection},
 		{"logical_index", objectName},
 		{"dimension", dim},
 		{"metric", metric},
+		{"entry_count", entryCount},
+		{"content_sha256", contentSha256},
+		{"generation_contract",
+		 nlohmann::json{
+		  {"embedding_model_id", contract.embedding_model_id},
+		  {"embedding_model_hash", contract.embedding_model_hash},
+		  {"embedding_dim", contract.embedding_dim},
+		  {"chunking_profile_id", contract.chunking_profile_id},
+		  {"chunking_profile_hash", contract.chunking_profile_hash},
+		  {"index_schema_version", contract.index_schema_version},
+		  {"ann_backend", contract.ann_backend},
+		 }},
 	}.dump();
 }
 
 VectorIndexManager::Status validateScopedVectorManifest(
 	std::string_view value, const VectorNamespaceIdentity& scope,
-	std::string_view objectName, int dim, const char* metric) {
-	if (value != makeScopedVectorManifestValue(
-			scope, objectName, dim, metric)) {
+	std::string_view objectName, int dim, const char* metric,
+	uint64_t& entryCount, std::string& contentSha256,
+	VectorGenerationContract& contract) {
+	try {
+		const auto manifest = nlohmann::json::parse(value, nullptr, false);
+		if (manifest.is_discarded() || !manifest.is_object()) {
+			return VectorIndexManager::Status::Error(
+				"scoped vector manifest is malformed");
+		}
+		if (manifest.value("format", "") != "themis.scoped-vector-namespace" ||
+			manifest.value("schema_version", 0) != 2 ||
+			manifest.value("tenant_id", "") != scope.tenant_id ||
+			manifest.value("collection", "") != scope.collection ||
+			manifest.value("logical_index", "") != objectName ||
+			manifest.value("dimension", 0) != dim ||
+			manifest.value("metric", "") != metric ||
+			!manifest.contains("entry_count") ||
+			!manifest["entry_count"].is_number_unsigned() ||
+			!manifest.contains("content_sha256") ||
+			!manifest["content_sha256"].is_string() ||
+			!manifest.contains("generation_contract") ||
+			!manifest["generation_contract"].is_object()) {
+			return VectorIndexManager::Status::Error(
+				"scoped vector manifest is malformed or does not match the requested namespace contract");
+		}
+		entryCount = manifest["entry_count"].get<uint64_t>();
+		contentSha256 = manifest["content_sha256"].get<std::string>();
+		const auto& generationContract = manifest["generation_contract"];
+		contract.embedding_model_id =
+			generationContract.value("embedding_model_id", "");
+		contract.embedding_model_hash =
+			generationContract.value("embedding_model_hash", "");
+		contract.embedding_dim =
+			generationContract.value("embedding_dim", 0u);
+		contract.chunking_profile_id =
+			generationContract.value("chunking_profile_id", "");
+		contract.chunking_profile_hash =
+			generationContract.value("chunking_profile_hash", "");
+		contract.index_schema_version =
+			generationContract.value("index_schema_version", "");
+		contract.ann_backend =
+			generationContract.value("ann_backend", "");
+		if (contentSha256.size() != 64) {
+			return VectorIndexManager::Status::Error(
+				"scoped vector manifest content digest is malformed");
+		}
+		for (const unsigned char byte : contentSha256) {
+			if (!((byte >= '0' && byte <= '9') ||
+				  (byte >= 'a' && byte <= 'f'))) {
+				return VectorIndexManager::Status::Error(
+					"scoped vector manifest content digest is malformed");
+			}
+		}
+	} catch (const std::exception& ex) {
 		return VectorIndexManager::Status::Error(
-			"scoped vector manifest is malformed or does not match the requested namespace contract");
+			std::string("scoped vector manifest is malformed: ") + ex.what());
 	}
+	return VectorIndexManager::Status::OK();
+}
+
+std::string sha256Hex(const std::vector<uint8_t>& bytes) {
+	std::array<unsigned char, SHA256_DIGEST_LENGTH> digest{};
+	static constexpr unsigned char empty = 0;
+	const auto* input = bytes.empty() ? &empty : bytes.data();
+	if (!SHA256(input, bytes.size(), digest.data())) {
+		throw std::runtime_error("cannot calculate scoped vector content checksum");
+	}
+	static constexpr char hex[] = "0123456789abcdef";
+	std::string result;
+	result.reserve(digest.size() * 2);
+	for (const unsigned char byte : digest) {
+		result.push_back(hex[byte >> 4]);
+		result.push_back(hex[byte & 0x0f]);
+	}
+	return result;
+}
+
+std::string sha256Hex(std::string_view bytes) {
+	return sha256Hex(std::vector<uint8_t>(bytes.begin(), bytes.end()));
+}
+
+constexpr std::string_view kScopedSnapshotFile = "scoped-ann-snapshot.json";
+
+struct ScopedSnapshotState {
+	uint64_t generation = 0;
+	uint64_t entry_count = 0;
+	std::string content_sha256;
+	std::map<std::string, std::vector<uint8_t>> records;
+};
+
+std::string computeScopedManifestDigest(
+	const std::map<std::string, std::vector<uint8_t>>& records);
+
+VectorIndexManager::Status readScopedSnapshotState(
+	RocksDBWrapper& db, const VectorNamespaceIdentity& scope,
+	std::string_view objectName, int dim, VectorIndexManager::Metric metric,
+	const VectorGenerationContract& contract, ScopedSnapshotState& state) {
+	const auto* metricName = scopedVectorMetricName(metric);
+	if (!metricName) {
+		return VectorIndexManager::Status::Error(
+			"scoped snapshot: unsupported distance metric");
+	}
+	const auto snapshot = db.createSnapshot();
+	if (!snapshot) {
+		return VectorIndexManager::Status::Error(
+			"scoped snapshot: cannot create storage snapshot: " +
+			snapshot.error().message());
+	}
+	auto iteratorResult = db.newSafeIterator(snapshot.value());
+	if (!iteratorResult) {
+		return VectorIndexManager::Status::Error(
+			"scoped snapshot: cannot create snapshot iterator: " +
+			iteratorResult.error().message());
+	}
+	auto iterator = std::move(iteratorResult.value());
+	const auto manifestKey = makeScopedVectorManifestKey(scope, objectName);
+	iterator.Seek(manifestKey);
+	if (!iterator.Valid() || iterator.key() != manifestKey) {
+		return VectorIndexManager::Status::Error(
+			"scoped snapshot: namespace manifest is missing");
+	}
+	VectorGenerationContract manifestContract;
+	if (auto status = validateScopedVectorManifest(
+			iterator.value(), scope, objectName, dim, metricName,
+			state.entry_count, state.content_sha256, manifestContract);
+		!status.ok) {
+		return status;
+	}
+	if (!manifestContract.isBound() || manifestContract != contract) {
+		return VectorIndexManager::Status::Error(
+			"scoped snapshot: persisted generation contract does not match");
+	}
+
+	const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
+	iterator.Seek(generationKey);
+	if (!iterator.Valid() || iterator.key() != generationKey) {
+		return VectorIndexManager::Status::Error(
+			"scoped snapshot: namespace generation is missing");
+	}
+	if (auto status = decodeScopedVectorGeneration(
+			iterator.value(), state.generation);
+		!status.ok) {
+		return VectorIndexManager::Status::Error(
+			"scoped snapshot: " + status.message);
+	}
+
+	const auto prefix = makeScopedVectorPrefix(scope, objectName);
+	iterator.Seek(prefix);
+	while (iterator.Valid() && iterator.key().starts_with(prefix)) {
+		const auto key = std::string(iterator.key());
+		state.records.emplace(
+			key, std::vector<uint8_t>(
+					 iterator.value().begin(), iterator.value().end()));
+		iterator.Next();
+	}
+	if (const auto error = iterator.statusMessage(); !error.empty()) {
+		return VectorIndexManager::Status::Error(
+			"scoped snapshot: storage scan failed: " + error);
+	}
+	if (state.records.size() != state.entry_count) {
+		return VectorIndexManager::Status::Error(
+			"scoped snapshot: namespace entry count does not match the manifest");
+	}
+	if (computeScopedManifestDigest(state.records) != state.content_sha256) {
+		return VectorIndexManager::Status::Error(
+			"scoped snapshot: namespace content digest does not match the manifest");
+	}
+	return VectorIndexManager::Status::OK();
+}
+
+VectorIndexManager::Status publishScopedSnapshot(
+	const std::filesystem::path& directory, const std::string& envelope) {
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	const auto targetStatus = fs::symlink_status(directory, ec);
+	if (!ec || fs::exists(targetStatus)) {
+		return VectorIndexManager::Status::Error(
+			"saveIndex: scoped snapshot target already exists");
+	}
+	if (ec != std::errc::no_such_file_or_directory) {
+		return VectorIndexManager::Status::Error(
+			"saveIndex: cannot inspect scoped snapshot target: " + ec.message());
+	}
+	ec.clear();
+	const auto parent = directory.has_parent_path()
+		? directory.parent_path() : fs::path(".");
+	fs::create_directories(parent, ec);
+	if (ec) {
+		return VectorIndexManager::Status::Error(
+			"saveIndex: cannot create scoped snapshot parent: " + ec.message());
+	}
+
+	fs::path temporaryDirectory;
+	for (int attempt = 0; attempt < 64; ++attempt) {
+		temporaryDirectory = parent /
+			(".scoped-ann-snapshot-" +
+			 std::to_string(std::chrono::steady_clock::now()
+				.time_since_epoch().count()) + "-" +
+			 std::to_string(attempt));
+		if (fs::create_directory(temporaryDirectory, ec)) break;
+		if (ec != std::errc::file_exists) {
+			return VectorIndexManager::Status::Error(
+				"saveIndex: cannot create temporary snapshot directory: " +
+				ec.message());
+		}
+		temporaryDirectory.clear();
+		ec.clear();
+	}
+	if (temporaryDirectory.empty()) {
+		return VectorIndexManager::Status::Error(
+			"saveIndex: cannot create temporary snapshot directory");
+	}
+	bool targetCreated = false;
+	bool targetFileCreated = false;
+	struct Cleanup {
+		fs::path temporary_file;
+		fs::path temporary_directory;
+		fs::path target_file;
+		fs::path target_directory;
+		bool* target_created;
+		bool* target_file_created;
+		~Cleanup() {
+			std::error_code ignore;
+			fs::remove(temporary_file, ignore);
+			fs::remove(temporary_directory, ignore);
+			if (*target_file_created) fs::remove(target_file, ignore);
+			if (*target_created) {
+				fs::remove(target_directory, ignore);
+			}
+		}
+	} cleanup{
+		temporaryDirectory / std::string(kScopedSnapshotFile),
+		temporaryDirectory,
+		directory / std::string(kScopedSnapshotFile),
+		directory,
+		&targetCreated,
+		&targetFileCreated,
+	};
+
+	{
+		std::ofstream output(cleanup.temporary_file, std::ios::binary | std::ios::trunc);
+		if (!output) {
+			return VectorIndexManager::Status::Error(
+				"saveIndex: cannot open temporary scoped snapshot");
+		}
+		output.write(envelope.data(), static_cast<std::streamsize>(envelope.size()));
+		output.flush();
+		output.close();
+		if (!output) {
+			return VectorIndexManager::Status::Error(
+				"saveIndex: cannot write temporary scoped snapshot");
+		}
+	}
+
+	ec.clear();
+	if (!fs::create_directory(directory, ec)) {
+		if (!ec) ec = std::make_error_code(std::errc::file_exists);
+		return VectorIndexManager::Status::Error(
+			"saveIndex: scoped snapshot target appeared before publication: " +
+			ec.message());
+	}
+	targetCreated = true;
+	ec.clear();
+	fs::create_hard_link(cleanup.temporary_file, cleanup.target_file, ec);
+	if (ec) {
+		return VectorIndexManager::Status::Error(
+			"saveIndex: cannot atomically publish scoped snapshot: " + ec.message());
+	}
+	targetFileCreated = true;
+	targetCreated = false;
+	targetFileCreated = false;
+	return VectorIndexManager::Status::OK();
+}
+
+std::string computeScopedManifestDigest(
+	const std::map<std::string, std::vector<uint8_t>>& records) {
+	std::vector<uint8_t> canonical;
+	for (const auto& [key, value] : records) {
+		std::array<uint8_t, 8> keySize{};
+		for (size_t i = 0; i < keySize.size(); ++i) {
+			keySize[i] = static_cast<uint8_t>(
+				(key.size() >> ((keySize.size() - i - 1) * 8)) & 0xff);
+		}
+		canonical.insert(canonical.end(), keySize.begin(), keySize.end());
+		canonical.insert(canonical.end(), key.begin(), key.end());
+		std::array<uint8_t, 8> valueSize{};
+		for (size_t i = 0; i < valueSize.size(); ++i) {
+			valueSize[i] = static_cast<uint8_t>(
+				(value.size() >> ((valueSize.size() - i - 1) * 8)) & 0xff);
+		}
+		canonical.insert(canonical.end(), valueSize.begin(), valueSize.end());
+		canonical.insert(canonical.end(), value.begin(), value.end());
+	}
+	return sha256Hex(canonical);
+}
+
+VectorIndexManager::Status buildScopedManifestState(
+	RocksDBWrapper& db, std::string_view prefix,
+	const std::map<std::string, std::optional<std::vector<uint8_t>>>& mutations,
+	uint64_t& entryCount, std::string& contentSha256) {
+	auto snapshot = db.createSnapshot();
+	if (!snapshot) {
+		return VectorIndexManager::Status::Error(
+			"scoped manifest: cannot create storage snapshot: " +
+			snapshot.error().message());
+	}
+	auto iteratorResult = db.newSafeIterator(snapshot.value());
+	if (!iteratorResult) {
+		return VectorIndexManager::Status::Error(
+			"scoped manifest: cannot create snapshot iterator: " +
+			iteratorResult.error().message());
+	}
+	auto iterator = std::move(iteratorResult.value());
+	std::map<std::string, std::vector<uint8_t>> records;
+	iterator.Seek(std::string(prefix));
+	while (iterator.Valid() && iterator.key().starts_with(prefix)) {
+		records.emplace(
+			iterator.key(),
+			std::vector<uint8_t>(iterator.value().begin(), iterator.value().end()));
+		iterator.Next();
+	}
+	if (!iterator.statusMessage().empty()) {
+		return VectorIndexManager::Status::Error(
+			"scoped manifest: storage scan failed: " +
+			iterator.statusMessage());
+	}
+	for (const auto& [key, value] : mutations) {
+		if (value) records.insert_or_assign(key, *value);
+		else records.erase(key);
+	}
+	entryCount = static_cast<uint64_t>(records.size());
+	contentSha256 = computeScopedManifestDigest(records);
 	return VectorIndexManager::Status::OK();
 }
 
@@ -629,8 +1017,7 @@ VectorIndexManager::Status VectorIndexManager::setAdvancedIndexConfig(const Adva
 		#ifndef THEMIS_GPU_ENABLED
 		if (needs_faiss) {
 			THEMIS_WARN("Advanced vector indexing requires THEMIS_GPU_ENABLED (FAISS support). "
-			            "Falling back to standard HNSW indexing.");
-			advanced_config_.enabled = false;
+			            "The manager will not fall back during initialization.");
 			return Status::Error("Advanced indexing requires FAISS support (THEMIS_GPU_ENABLED not defined)");
 		}
 		#endif
@@ -775,7 +1162,8 @@ VectorIndexManager::Status VectorIndexManager::shutdown() {
 	}
 	#endif
 	
-	if (autoSave_ && !savePath_.empty() && !objectName_.empty() && useHnsw_) {
+	if (autoSave_ && !savePath_.empty() && !objectName_.empty() &&
+	    (scoped_namespace_ || useHnsw_)) {
 		THEMIS_INFO("VectorIndexManager::shutdown - Auto-saving index for '{}' to '{}'", objectName_, savePath_);
 		auto status = saveIndex(savePath_);
 		if (!status.ok) {
@@ -844,11 +1232,26 @@ void VectorIndexManager::releaseHnswResources_() noexcept {
  */
 void VectorIndexManager::setAutoSavePath(const std::string& savePath, bool autoSave) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
-	if (scoped_namespace_ && (!savePath.empty() || autoSave)) {
-		throw std::runtime_error("setAutoSavePath: scoped snapshot persistence is unsupported");
+	if (scoped_namespace_ && !savePath.empty()) {
+		std::error_code ec;
+		const auto status = std::filesystem::symlink_status(savePath, ec);
+		if (!ec || std::filesystem::exists(status)) {
+			throw std::runtime_error(
+				"setAutoSavePath: scoped snapshot target already exists");
+		}
+		if (ec != std::errc::no_such_file_or_directory) {
+			throw std::runtime_error(
+				"setAutoSavePath: cannot inspect scoped snapshot target: " +
+				ec.message());
+		}
+		if (!scoped_generation_contract_.isBound()) {
+			throw std::runtime_error(
+				"setAutoSavePath: scoped snapshots require a complete generation contract");
+		}
 	}
 #ifdef THEMIS_HNSW_ENABLED
-	if (!savePath.empty() && (useHnsw_ || (objectName_.empty() && !advanced_config_.enabled))) {
+	if (!scoped_namespace_ && !savePath.empty() &&
+	    (useHnsw_ || (objectName_.empty() && !advanced_config_.enabled))) {
 		bool found = false;
 		const auto status = inspectHnswSnapshotPath(savePath, found);
 		if (!status.ok) throw std::runtime_error("setAutoSavePath: " + status.message);
@@ -1260,6 +1663,44 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 	const VectorNamespaceIdentity& identity, std::string_view objectName, int dim,
 	Metric metric, int M, int efConstruction, int efSearch,
 	const std::string& savePath) {
+	VectorGenerationContract contract;
+	contract.embedding_dim = static_cast<std::uint32_t>(std::max(dim, 0));
+	contract.index_schema_version = "2.0";
+	contract.ann_backend = scopedVectorAnnBackendName();
+	return initScopedImpl(
+		identity, objectName, dim, metric, M, efConstruction, efSearch,
+		savePath, contract);
+}
+
+VectorIndexManager::Status VectorIndexManager::initScoped(
+	const VectorNamespaceIdentity& identity, std::string_view objectName, int dim,
+	Metric metric, int M, int efConstruction, int efSearch,
+	const std::string& savePath, const VectorGenerationContract& contract) {
+	if (!contract.isBound()) {
+		return Status::Error(
+			"initScoped: generation contract is incomplete; use the unbound initScoped overload");
+	}
+	if (contract.embedding_dim != static_cast<std::uint32_t>(dim)) {
+		return Status::Error(
+			"initScoped: generation contract embedding dimension does not match");
+	}
+	if (contract.index_schema_version != "2.0") {
+		return Status::Error(
+			"initScoped: generation contract index schema is unsupported");
+	}
+	if (contract.ann_backend != scopedVectorAnnBackendName()) {
+		return Status::Error(
+			"initScoped: generation contract ANN backend does not match");
+	}
+	return initScopedImpl(
+		identity, objectName, dim, metric, M, efConstruction, efSearch,
+		savePath, contract);
+}
+
+VectorIndexManager::Status VectorIndexManager::initScopedImpl(
+	const VectorNamespaceIdentity& identity, std::string_view objectName, int dim,
+	Metric metric, int M, int efConstruction, int efSearch,
+	const std::string& savePath, const VectorGenerationContract& contract) {
 	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
 	std::lock_guard<std::mutex> namespaceInitLock(scopedNamespaceInitMutex);
 	if (!objectName_.empty() || scoped_namespace_) {
@@ -1292,9 +1733,10 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 	}
 
 	const auto manifestKey = makeScopedVectorManifestKey(identity, objectName);
+	const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
 	const auto vectorPrefix = makeScopedVectorPrefix(identity, objectName);
 	auto scopedWriteGuard =
-		db_.acquireScopedVectorWriteGuard(vectorPrefix, manifestKey);
+		db_.acquireScopedVectorWriteGuard(vectorPrefix, manifestKey, generationKey);
 	if (!scopedWriteGuard) {
 		return Status::Error(
 			"initScoped: another manager already owns this scoped namespace");
@@ -1311,25 +1753,64 @@ VectorIndexManager::Status VectorIndexManager::initScoped(
 	}
 	auto iterator = std::move(iteratorResult.value());
 	iterator.Seek(manifestKey);
-	if (iterator.Valid() && iterator.key() == manifestKey) {
+	const bool manifestExists = iterator.Valid() && iterator.key() == manifestKey;
+	if (manifestExists) {
+		uint64_t manifestEntryCount = 0;
+		std::string manifestContentSha256;
+		VectorGenerationContract manifestContract;
 		if (auto status = validateScopedVectorManifest(
-				iterator.value(), identity, objectName, dim, metricName);
+				iterator.value(), identity, objectName, dim, metricName,
+				manifestEntryCount, manifestContentSha256, manifestContract);
 			!status.ok) {
 			return status;
 		}
+		if (manifestContract != contract) {
+			return Status::Error(
+				"initScoped: persisted generation contract does not match the requested contract");
+		}
+		scoped_entry_count_ = manifestEntryCount;
+		scoped_content_sha256_ = std::move(manifestContentSha256);
+		scoped_generation_contract_ = manifestContract;
+		iterator.Seek(generationKey);
+		if (!iterator.Valid() || iterator.key() != generationKey) {
+			return Status::Error(
+				"initScoped: namespace generation record is missing");
+		}
+		if (auto status = decodeScopedVectorGeneration(
+				iterator.value(), scoped_generation_);
+			!status.ok) {
+			return Status::Error("initScoped: " + status.message);
+		}
 	} else {
+		iterator.Seek(generationKey);
+		if (iterator.Valid() && iterator.key() == generationKey) {
+			return Status::Error(
+				"initScoped: generation record exists without a namespace manifest");
+		}
 		iterator.Seek(vectorPrefix);
 		if (iterator.Valid() && iterator.key().starts_with(vectorPrefix)) {
 			return Status::Error(
 				"initScoped: existing scoped records have no namespace manifest");
 		}
-		const auto manifestValue =
-			makeScopedVectorManifestValue(identity, objectName, dim, metricName);
+		const std::string emptyDigest = sha256Hex(std::vector<uint8_t>{});
+		const auto manifestValue = makeScopedVectorManifestValue(
+			identity, objectName, dim, metricName, 0, emptyDigest, contract);
 		const std::vector<uint8_t> manifestBytes(
 			manifestValue.begin(), manifestValue.end());
-		if (!db_.putScopedVector(*scopedWriteGuard, manifestKey, manifestBytes)) {
-			return Status::Error("initScoped: cannot persist namespace manifest");
+		const auto generationBytes = encodeScopedVectorGeneration(0);
+		auto batch = db_.createScopedVectorWriteBatch(*scopedWriteGuard);
+		if (!batch) {
+			return Status::Error("initScoped: cannot create namespace metadata batch");
 		}
+		batch->put(manifestKey, manifestBytes);
+		batch->put(generationKey, generationBytes);
+		if (!batch->commit()) {
+			return Status::Error("initScoped: cannot persist namespace metadata");
+		}
+		scoped_generation_ = 0;
+		scoped_entry_count_ = 0;
+		scoped_content_sha256_ = emptyDigest;
+		scoped_generation_contract_ = contract;
 	}
 
 	scoped_namespace_ = identity;
@@ -1373,6 +1854,7 @@ VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
 
 	const auto prefix = makeScopedVectorPrefix(*scoped_namespace_, objectName_);
 	std::unordered_map<std::string, std::vector<float>> loaded;
+	std::map<std::string, std::vector<uint8_t>> manifestRecords;
 	std::string scanError;
 	const auto snapshot = db_.createSnapshot();
 	if (!snapshot) {
@@ -1391,17 +1873,42 @@ VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
 	if (!iterator.Valid() || iterator.key() != manifestKey) {
 		return Status::Error("scoped rebuild: namespace manifest is missing");
 	}
+	uint64_t manifestEntryCount = 0;
+	std::string manifestContentSha256;
+	VectorGenerationContract manifestContract;
 	if (const auto status = validateScopedVectorManifest(
 			iterator.value(), *scoped_namespace_, objectName_, dim_,
-			scopedVectorMetricName(metric_));
+			scopedVectorMetricName(metric_), manifestEntryCount,
+			manifestContentSha256, manifestContract);
 		!status.ok) {
 		return status;
+	}
+	if (manifestContract != scoped_generation_contract_) {
+		return Status::Error(
+			"scoped rebuild: persisted generation contract does not match the initialized contract");
+	}
+	const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
+	iterator.Seek(generationKey);
+	if (!iterator.Valid() || iterator.key() != generationKey) {
+		return Status::Error("scoped rebuild: namespace generation is missing");
+	}
+	uint64_t snapshotGeneration = 0;
+	if (const auto status = decodeScopedVectorGeneration(
+			iterator.value(), snapshotGeneration);
+		!status.ok) {
+		return Status::Error("scoped rebuild: " + status.message);
+	}
+	if (snapshotGeneration != scoped_generation_) {
+		return Status::Error(
+			"scoped rebuild: namespace generation changed since manager initialization");
 	}
 
 	iterator.Seek(prefix);
 	while (iterator.Valid() && iterator.key().starts_with(prefix)) {
 		const auto key = iterator.key();
 		const auto value = iterator.value();
+		manifestRecords.emplace(
+			key, std::vector<uint8_t>(value.begin(), value.end()));
 		std::string pk;
 		if (!decodeScopedVectorKey(key, prefix, pk)) {
 			scanError = "scoped rebuild: malformed or ambiguous physical key";
@@ -1434,6 +1941,17 @@ VectorIndexManager::Status VectorIndexManager::rebuildScopedFromStorage_() {
 		}
 	}
 	if (!scanError.empty()) return Status::Error(std::move(scanError));
+	if (manifestRecords.size() != manifestEntryCount ||
+		manifestEntryCount != scoped_entry_count_) {
+		return Status::Error(
+			"scoped rebuild: namespace entry count does not match the persisted manifest");
+	}
+	const auto actualContentSha256 = computeScopedManifestDigest(manifestRecords);
+	if (actualContentSha256 != manifestContentSha256 ||
+		manifestContentSha256 != scoped_content_sha256_) {
+		return Status::Error(
+			"scoped rebuild: namespace content digest does not match the persisted manifest");
+	}
 
 	std::unordered_map<std::string, std::vector<float>> candidateCache;
 	std::unordered_map<std::string, size_t> candidatePkToId;
@@ -1543,6 +2061,13 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 		}
 	}
 #endif
+	if (advanced_config_.enabled &&
+	    advanced_config_.index_type != AdvancedIndexConfig::Type::SCANN &&
+	    advanced_config_.index_type != AdvancedIndexConfig::Type::DISKANN) {
+		return Status::Error(
+			"init: FAISS advanced indexing has no verified manager write/publication "
+			"and query lifecycle; select ScaNN or a supported standard backend");
+	}
 	objectName_ = std::string(objectName);
 	dim_ = dim;
 	metric_ = metric;
@@ -1603,71 +2128,6 @@ VectorIndexManager::Status VectorIndexManager::init(std::string_view objectName,
 			return Status::Error("init: ANN backend initialization failed: " + std::string(e.what()));
 		}
 	}
-
-	#ifdef THEMIS_GPU_ENABLED
-	if (advanced_config_.enabled) {
-		try {
-			AdvancedVectorIndex::Config faiss_config;
-			faiss_config.nlist = advanced_config_.nlist;
-			faiss_config.nprobe = advanced_config_.nprobe;
-			faiss_config.use_pq = advanced_config_.use_pq;
-			faiss_config.pq_m = advanced_config_.pq_m;
-			faiss_config.pq_nbits = advanced_config_.pq_nbits;
-			faiss_config.use_gpu = advanced_config_.use_gpu;
-			faiss_config.gpu_device = advanced_config_.gpu_device;
-			faiss_config.train_size = advanced_config_.train_size;
-			
-			// Map index type
-			switch (advanced_config_.index_type) {
-				case AdvancedIndexConfig::Type::IVF_FLAT:
-					faiss_config.index_type = AdvancedVectorIndex::Config::Type::IVF_FLAT;
-					break;
-				case AdvancedIndexConfig::Type::IVF_PQ:
-					faiss_config.index_type = AdvancedVectorIndex::Config::Type::IVF_PQ;
-					break;
-				case AdvancedIndexConfig::Type::HNSW_FLAT:
-					faiss_config.index_type = AdvancedVectorIndex::Config::Type::HNSW_FLAT;
-					break;
-				case AdvancedIndexConfig::Type::IVF_HNSW_PQ:
-					faiss_config.index_type = AdvancedVectorIndex::Config::Type::IVF_HNSW_PQ;
-					break;
-				default:
-					// SCANN/DISKANN handled above; should not reach here
-					faiss_config.index_type = AdvancedVectorIndex::Config::Type::IVF_PQ;
-					break;
-			}
-			
-			advanced_index_ = std::make_unique<AdvancedVectorIndex>(dim, faiss_config);
-			THEMIS_INFO("Advanced vector index initialized for '{}'", objectName_);
-			
-			// Load existing index if available
-			if (!savePath_.empty()) {
-				namespace fs = std::filesystem;
-				std::string advanced_path = savePath_ + "/advanced";
-				if (fs::exists(advanced_path)) {
-					if (advanced_index_->load(advanced_path)) {
-						THEMIS_INFO("Advanced vector index loaded from '{}'", advanced_path);
-					} else {
-						ann_inconsistent_ = true;
-						return Status::Error("init: failed to load advanced index from '" + advanced_path + "'");
-					}
-				}
-			}
-			
-			// When using advanced index, skip standard HNSW initialization
-			// but still perform other initialization tasks if needed in the future
-			THEMIS_INFO("Using advanced vector index, skipping standard HNSW initialization");
-			useHnsw_ = false;  // Explicitly mark HNSW as disabled
-			return Status::OK();
-			
-		} catch (const std::exception& e) {
-			THEMIS_ERROR("Failed to initialize advanced vector index: {}", e.what());
-			advanced_index_.reset();
-			ann_inconsistent_ = true;
-			return Status::Error("init: advanced vector index initialization failed: " + std::string(e.what()));
-		}
-	}
-	#endif
 
 	// Advanced backends may have fallen back to HNSW after the initial check.
 	// Also detect an interrupted snapshot that appeared during initialization.
@@ -1945,10 +2405,44 @@ VectorIndexManager::Status VectorIndexManager::addEntity(const BaseEntity& e, st
 		// A later direct plaintext write must not be overwritten by an older
 		// encrypted write still buffered by this manager.
 		if (auto pending = flushEncBatch(); !pending.ok) return pending;
-		const bool stored = scoped_namespace_
-			? scoped_write_guard_ &&
-				  db_.putScopedVector(*scoped_write_guard_, key, serialized)
-			: db_.put(key, serialized);
+		bool stored = false;
+		if (scoped_namespace_) {
+			if (!scoped_write_guard_) {
+				return Status::Error("addEntity: scoped writer lease is unavailable");
+			}
+			if (scoped_generation_ == std::numeric_limits<uint64_t>::max()) {
+				return Status::Error("addEntity: scoped generation is exhausted");
+			}
+			const auto manifestKey =
+				makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
+			const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
+			const auto nextGeneration = scoped_generation_ + 1;
+			uint64_t nextEntryCount = 0;
+			std::string nextContentSha256;
+			const auto manifestStatus = buildScopedManifestState(
+				db_,
+				makeScopedVectorPrefix(*scoped_namespace_, objectName_),
+				{{key, serialized}},
+				nextEntryCount, nextContentSha256);
+			if (!manifestStatus.ok) return manifestStatus;
+			const auto manifestValue = makeScopedVectorManifestValue(
+				*scoped_namespace_, objectName_, dim_,
+				scopedVectorMetricName(metric_), nextEntryCount,
+				nextContentSha256, scoped_generation_contract_);
+			const std::vector<uint8_t> manifestBytes(
+				manifestValue.begin(), manifestValue.end());
+			stored = db_.putScopedVector(
+				*scoped_write_guard_, key, serialized, generationKey,
+				encodeScopedVectorGeneration(nextGeneration),
+				manifestKey, manifestBytes);
+			if (stored) {
+				scoped_generation_ = nextGeneration;
+				scoped_entry_count_ = nextEntryCount;
+				scoped_content_sha256_ = nextContentSha256;
+			}
+		} else {
+			stored = db_.put(key, serialized);
+		}
 		if (!stored) {
 			return Status::Error("addEntity: RocksDB put fehlgeschlagen");
 		}
@@ -2074,10 +2568,44 @@ VectorIndexManager::Status VectorIndexManager::removeByPk(std::string_view pk) {
 	if (auto pending = flushEncBatch(); !pending.ok) return pending;
 	// RocksDB löschen
 	std::string key = makeObjectKey(pk);
-	const bool deleted = scoped_namespace_
-		? scoped_write_guard_ &&
-			  db_.delScopedVector(*scoped_write_guard_, key)
-		: db_.del(key);
+	bool deleted = false;
+	if (scoped_namespace_) {
+		if (!scoped_write_guard_) {
+			return Status::Error("removeByPk: scoped writer lease is unavailable");
+		}
+		if (scoped_generation_ == std::numeric_limits<uint64_t>::max()) {
+			return Status::Error("removeByPk: scoped generation is exhausted");
+		}
+		const auto manifestKey =
+			makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
+		const auto generationKey = makeScopedVectorGenerationKey(manifestKey);
+		const auto nextGeneration = scoped_generation_ + 1;
+		uint64_t nextEntryCount = 0;
+		std::string nextContentSha256;
+		const auto manifestStatus = buildScopedManifestState(
+			db_,
+			makeScopedVectorPrefix(*scoped_namespace_, objectName_),
+			{{key, std::nullopt}},
+			nextEntryCount, nextContentSha256);
+		if (!manifestStatus.ok) return manifestStatus;
+		const auto manifestValue = makeScopedVectorManifestValue(
+			*scoped_namespace_, objectName_, dim_,
+			scopedVectorMetricName(metric_), nextEntryCount,
+			nextContentSha256, scoped_generation_contract_);
+		const std::vector<uint8_t> manifestBytes(
+			manifestValue.begin(), manifestValue.end());
+		deleted = db_.delScopedVector(
+			*scoped_write_guard_, key, generationKey,
+			encodeScopedVectorGeneration(nextGeneration),
+			manifestKey, manifestBytes);
+		if (deleted) {
+			scoped_generation_ = nextGeneration;
+			scoped_entry_count_ = nextEntryCount;
+			scoped_content_sha256_ = nextContentSha256;
+		}
+	} else {
+		deleted = db_.del(key);
+	}
 	if (!deleted) {
 		return Status::Error("removeByPk: RocksDB delete failed");
 	}
@@ -2204,7 +2732,14 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 				if (error) *error = std::move(status);
 				return {};
 			}
-			if (vector) consider(pk, *vector);
+			if (!vector) {
+				if (error) {
+					*error = Status::Error(
+						"vector search whitelist candidate is missing: " + pk);
+				}
+				return {};
+			}
+			consider(pk, *vector);
 		}
 	} else {
 		// If cache is empty (e.g., after restart and only HNSW was loaded),
@@ -2222,9 +2757,9 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 				if ((scanned++ % 64) == 0 && stopRequested()) {
 					return false;
 				}
-				std::string pk = KeySchema::extractPrimaryKey(key);
-				std::vector<uint8_t> bytes(value.begin(), value.end());
 				try {
+					std::string pk = KeySchema::extractPrimaryKey(key);
+					std::vector<uint8_t> bytes(value.begin(), value.end());
 					BaseEntity e = BaseEntity::deserialize(pk, bytes);
 					std::vector<float> v = {};
 
@@ -2235,8 +2770,15 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 							try {
 								auto enc_field = EncryptedField<std::vector<float>>::fromBase64(*enc_str);
 								v = enc_field.decrypt();
+							} catch (const std::exception& ex) {
+								scanFailure =
+									"vector search candidate decryption failed for " +
+									pk + ": " + ex.what();
+								return false;
 							} catch (...) {
-								// skip if decryption fails
+								scanFailure =
+									"vector search candidate decryption failed for " + pk;
+								return false;
 							}
 						}
 					}
@@ -2266,12 +2808,26 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 
 					if (v.size() == expected_dim) {
 						consider(pk, v);
+					} else {
+						scanFailure =
+							"vector search candidate has no valid vector for " + pk;
+						return false;
 					}
+				} catch (const std::exception& ex) {
+					scanFailure =
+						"vector search candidate decode failed: " +
+						std::string(ex.what());
+					return false;
 				} catch (...) {
-					// skip broken entries
+					scanFailure = "vector search candidate decode failed";
+					return false;
 				}
 				return true;
 			});
+			if (!scanFailure.empty()) {
+				if (error) *error = Status::Error(std::move(scanFailure));
+				return {};
+			}
 			if (!scan) {
 				if (error) *error = Status::Error("vector search storage scan failed: " + scan.error().message());
 				return {};
@@ -2329,6 +2885,13 @@ VectorIndexManager::bruteForceSearch_(const std::vector<float>& query, size_t k,
 					const auto& [pk, vec] = *cache_ptrs[i];
 					if (vec.size() == expected_dim) {
 						consider(pk, vec);
+					} else {
+						if (error) {
+							*error = Status::Error(
+								"vector search cache candidate has invalid dimension: " +
+								pk);
+						}
+						return {};
 					}
 				}
 			}
@@ -2400,10 +2963,12 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 	if (!std::all_of(query.begin(), query.end(), isFiniteVectorValue)) {
 		return {Status::Error("searchKnn: query contains NaN or Inf values"), std::vector<Result>()};
 	}
-	if (k == 0) return {Status::OK(), {}};
+	if (k == 0) return {Status::SearchComplete("none"), {}};
 	bool encryptVectors = false;
 	if (auto config = readVectorEncryptionSetting(encryptVectors); !config.ok) return {config, {}};
-	if (whitelist && whitelist->empty()) return {Status::OK(), {}};
+	if (whitelist && whitelist->empty()) {
+		return {Status::SearchComplete("secondary-filter"), {}};
+	}
 
 	const auto bruteForce = [&]() {
 #ifdef THEMIS_HNSW_ENABLED
@@ -2456,7 +3021,9 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 		if (stopIfRequested()) {
 			return std::pair<Status, std::vector<Result>>{Status::OK(), {}};
 		}
-		return std::pair<Status, std::vector<Result>>{Status::OK(), std::move(results)};
+		const bool fallback = advanced_config_.enabled || useHnsw_;
+		return std::pair<Status, std::vector<Result>>{
+			Status::SearchComplete("brute-force", fallback), std::move(results)};
 	};
     
 	// Preserve the existing encrypted brute-force behavior for non-HNSW
@@ -2527,7 +3094,14 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 			if (stopIfRequested()) {
 				return {Status::OK(), {}};
 			}
-			return {Status::OK(), std::move(out)};
+			const auto expected =
+				std::min(k, idToPk_.size());
+			if (out.size() < expected) {
+				return {Status::SearchIncomplete(
+					"searchKnn: HNSW returned fewer than the requested available top-k results",
+					"hnsw"), std::move(out)};
+			}
+			return {Status::SearchComplete("hnsw"), std::move(out)};
 		} catch (const std::exception& ex) {
 			hnsw_inconsistent_ = true;
 			return {Status::Error(std::string("searchKnn: HNSW search failed: ") + ex.what()), {}};
@@ -2681,7 +3255,7 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 				if (stopIfRequested()) {
 					return {Status::OK(), {}};
 				}
-				return {Status::OK(), std::move(filtered)};
+				return {Status::SearchComplete("hnsw"), std::move(filtered)};
 			}
 			// Wenn nicht genügend Treffer: Fallback für Rest via Brute-Force über Whitelist (korrekt und vollständig)
 			THEMIS_INFO("searchKnn: HNSW+Whitelist lieferte nur {} von {} – ergänze via Brute-Force",filtered.size(), k);
@@ -2736,7 +3310,20 @@ VectorIndexManager::searchKnnImpl_(const std::vector<float>& query, size_t k,
 			return {Status::OK(), {}};
 		}
 		logAuditEvent_("EMBEDDING_QUERY", objectName_, "searchKnn_ann",out.size());
-		return {Status::OK(), std::move(out)};
+		const auto expected = std::min(k, id_to_pk_snapshot.size());
+		if (out.size() < expected) {
+			return {Status::SearchIncomplete(
+				"searchKnn: ANN returned fewer than the requested available top-k results",
+				advanced_config_.index_type == AdvancedIndexConfig::Type::DISKANN
+					? "diskann"
+					: "scann"),
+				std::move(out)};
+		}
+		return {Status::SearchComplete(
+			advanced_config_.index_type == AdvancedIndexConfig::Type::DISKANN
+				? "diskann"
+				: "scann"),
+			std::move(out)};
 	}
 
 	// Fallback oder Whitelist-Fall: Brute-Force
@@ -2856,7 +3443,8 @@ VectorIndexManager::searchKnnEvaluatedImpl_(
 					entity_blob.error().message()), {}};
 		}
 		if (!entity_blob.value()) {
-			continue;
+			return {Status::Error(
+				"searchKnnEvaluated: candidate entity is missing from storage"), {}};
 		}
 
 		nlohmann::json doc_json;
@@ -2865,12 +3453,15 @@ VectorIndexManager::searchKnnEvaluatedImpl_(
 				candidate.pk, *entity_blob.value());
 			doc_json = nlohmann::json::parse(entity.toJson());
 			if (!doc_json.is_object()) {
-				continue;
+				return {Status::Error(
+					"searchKnnEvaluated: candidate entity is not a JSON object"), {}};
 			}
 			doc_json["_key"] = candidate.pk;
 			doc_json["_id"] = std::string(objectName_) + "/" + candidate.pk;
-		} catch (const std::exception&) {
-			continue;
+		} catch (const std::exception& ex) {
+			return {Status::Error(
+				"searchKnnEvaluated: candidate entity decode failed: " +
+				std::string(ex.what())), {}};
 		}
 
 		if (evaluator->evaluate(evaluator_type, &doc_json)) {
@@ -2884,7 +3475,18 @@ VectorIndexManager::searchKnnEvaluatedImpl_(
 		return {Status::OK(), {}};
 	}
 
-	return {Status::OK(), std::move(filtered)};
+	const size_t population = whitelist ? whitelist->size() : pkToId_.size();
+	if (!status.complete) {
+		return {status, std::move(filtered)};
+	}
+	if (filtered.size() < k &&
+		candidate_count < population) {
+		return {Status::SearchIncomplete(
+			"searchKnnEvaluated: candidate multiplier exhausted before top-k completion",
+			status.backend, status.fallback), std::move(filtered)};
+	}
+	return {Status::SearchComplete(status.backend, status.fallback),
+		std::move(filtered)};
 }
 
 std::pair<VectorIndexManager::Status, std::vector<VectorIndexManager::Result>>
@@ -2922,7 +3524,8 @@ VectorIndexManager::searchKnnRadiusEvaluated(
 					entity_blob.error().message()), {}};
 		}
 		if (!entity_blob.value()) {
-			continue;
+			return {Status::Error(
+				"searchKnnRadiusEvaluated: candidate entity is missing from storage"), {}};
 		}
 
 		nlohmann::json doc_json;
@@ -2931,12 +3534,15 @@ VectorIndexManager::searchKnnRadiusEvaluated(
 				candidate.pk, *entity_blob.value());
 			doc_json = nlohmann::json::parse(entity.toJson());
 			if (!doc_json.is_object()) {
-				continue;
+				return {Status::Error(
+					"searchKnnRadiusEvaluated: candidate entity is not a JSON object"), {}};
 			}
 			doc_json["_key"] = candidate.pk;
 			doc_json["_id"] = std::string(objectName_) + "/" + candidate.pk;
-		} catch (const std::exception&) {
-			continue;
+		} catch (const std::exception& ex) {
+			return {Status::Error(
+				"searchKnnRadiusEvaluated: candidate entity decode failed: " +
+				std::string(ex.what())), {}};
 		}
 
 		if (evaluator->evaluate(evaluator_type, &doc_json)) {
@@ -3343,7 +3949,7 @@ VectorIndexManager::searchKnnPreFiltered(
 		// Early exit if whitelist is empty
 		if (whitelistSet.empty()) {
 			THEMIS_INFO("searchKnnPreFiltered: Whitelist empty after filter on {}", filter.field);
-			return {Status::OK(), std::vector<Result>()};
+			return {Status::SearchComplete("secondary-filter"), std::vector<Result>()};
 		}
 	}
 
@@ -3636,10 +4242,130 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 	VectorIndexManager::Status VectorIndexManager::saveIndex(const std::string& directory) const {
 		namespace fs = std::filesystem;
 		std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
-		if (scoped_namespace_) return Status::Error("saveIndex: scoped snapshots are unsupported");
 		if (cache_inconsistent_) return Status::Error("saveIndex: vector cache is inconsistent");
 		if (ann_inconsistent_) return Status::Error("saveIndex: ANN state is inconsistent");
 		if (hnsw_inconsistent_) return Status::Error("saveIndex: HNSW state is inconsistent");
+		if (scoped_namespace_) {
+			try {
+				if (objectName_.empty() || dim_ <= 0 || m_ <= 0 ||
+					efConstruction_ <= 0 || efSearch_ <= 0 ||
+					isAdvancedIndexEnabled() || !scoped_generation_contract_.isBound()) {
+					return Status::Error(
+						"saveIndex: scoped manager or generation contract is unavailable");
+				}
+				ScopedSnapshotState state;
+				if (auto status = readScopedSnapshotState(
+						db_, *scoped_namespace_, objectName_, dim_, metric_,
+						scoped_generation_contract_, state);
+					!status.ok) {
+					return status;
+				}
+				if (state.generation != scoped_generation_ ||
+					state.entry_count != scoped_entry_count_ ||
+					state.content_sha256 != scoped_content_sha256_) {
+					return Status::Error(
+						"saveIndex: scoped storage state changed since manager initialization");
+				}
+
+				const auto prefix =
+					makeScopedVectorPrefix(*scoped_namespace_, objectName_);
+				std::map<std::string, std::string> storageHashes;
+				for (const auto& [physicalKey, bytes] : state.records) {
+					std::string pk;
+					if (!decodeScopedVectorKey(physicalKey, prefix, pk)) {
+						return Status::Error(
+							"saveIndex: scoped storage contains a malformed physical key");
+					}
+					const auto entity = BaseEntity::deserialize(pk, bytes);
+					std::optional<std::vector<float>> storedVector;
+					if (auto status =
+							validateScopedEntity_(entity, pk, storedVector);
+						!status.ok) {
+						return Status::Error("saveIndex: " + status.message);
+					}
+					if (metric_ == Metric::COSINE) normalizeL2(*storedVector);
+					const auto cached = cache_.find(pk);
+					if (cached == cache_.end() || cached->second != *storedVector) {
+						return Status::Error(
+							"saveIndex: scoped cache differs from authoritative storage");
+					}
+					storageHashes.emplace(pk, sha256Hex(bytes));
+				}
+				if (storageHashes.size() != cache_.size()) {
+					return Status::Error(
+						"saveIndex: scoped cache contains vectors missing from storage");
+				}
+#ifdef THEMIS_HNSW_ENABLED
+				if (scoped_generation_contract_.ann_backend != "hnsw" ||
+					!useHnsw_) {
+					return Status::Error(
+						"saveIndex: scoped HNSW backend is not active");
+				}
+#else
+				if (scoped_generation_contract_.ann_backend != "brute-force" ||
+					useHnsw_) {
+					return Status::Error(
+						"saveIndex: scoped brute-force backend is not active");
+				}
+#endif
+
+				nlohmann::json records = nlohmann::json::array();
+				for (const auto& [pk, digest] : storageHashes) {
+					records.push_back(
+						{{"pk", pk}, {"storage_sha256", digest}});
+				}
+				const auto payload = nlohmann::json{
+					{"format", "themis.scoped-ann-snapshot"},
+					{"schema_version", 1},
+					{"scope",
+					 nlohmann::json{
+					  {"tenant_id", scoped_namespace_->tenant_id},
+					  {"collection", scoped_namespace_->collection}}},
+					{"logical_index", objectName_},
+					{"dimension", dim_},
+					{"metric", scopedVectorMetricName(metric_)},
+					{"ann_backend", scoped_generation_contract_.ann_backend},
+					{"ann_parameters",
+					 nlohmann::json{{"M", m_},
+					                {"efConstruction", efConstruction_},
+					                {"efSearch", efSearch_}}},
+					{"generation_contract",
+					 nlohmann::json{
+					  {"embedding_model_id",
+					   scoped_generation_contract_.embedding_model_id},
+					  {"embedding_model_hash",
+					   scoped_generation_contract_.embedding_model_hash},
+					  {"embedding_dim",
+					   scoped_generation_contract_.embedding_dim},
+					  {"chunking_profile_id",
+					   scoped_generation_contract_.chunking_profile_id},
+					  {"chunking_profile_hash",
+					   scoped_generation_contract_.chunking_profile_hash},
+					  {"index_schema_version",
+					   scoped_generation_contract_.index_schema_version},
+					  {"ann_backend",
+					   scoped_generation_contract_.ann_backend}}},
+					{"generation", state.generation},
+					{"manifest",
+					 nlohmann::json{
+					  {"entry_count", state.entry_count},
+					  {"content_sha256", state.content_sha256}}},
+					{"records", std::move(records)},
+				};
+				const auto serializedPayload = payload.dump();
+				const auto envelope = nlohmann::json{
+					{"format", "themis.scoped-ann-snapshot-envelope"},
+					{"payload", payload},
+					{"payload_sha256", sha256Hex(serializedPayload)},
+				}.dump();
+				return publishScopedSnapshot(fs::path(directory), envelope);
+			} catch (const std::exception& ex) {
+				return Status::Error(
+					std::string("saveIndex: scoped snapshot failed: ") + ex.what());
+			} catch (...) {
+				return Status::Error("saveIndex: scoped snapshot failed");
+			}
+		}
 		if (const auto status = flushEncBatch(); !status.ok) {
 			return Status::Error("saveIndex: " + status.message);
 		}
@@ -3715,10 +4441,178 @@ VectorIndexManager::searchKnnRadiusPreFiltered(
 	VectorIndexManager::Status VectorIndexManager::loadIndex(const std::string& directory) {
 		namespace fs = std::filesystem;
 		std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
-		if (scoped_namespace_) return Status::Error("loadIndex: scoped snapshot restore is unsupported");
 		if (cache_inconsistent_) return Status::Error("loadIndex: vector cache is inconsistent");
 		if (ann_inconsistent_) return Status::Error("loadIndex: ANN state is inconsistent");
 		if (hnsw_inconsistent_) return Status::Error("loadIndex: HNSW state is inconsistent");
+		if (scoped_namespace_) {
+			try {
+				if (objectName_.empty() || dim_ <= 0 ||
+					!scoped_generation_contract_.isBound()) {
+					return Status::Error(
+						"loadIndex: scoped manager or generation contract is unavailable");
+				}
+				std::error_code ec;
+				const auto directoryStatus = fs::symlink_status(directory, ec);
+				if (ec || fs::is_symlink(directoryStatus) ||
+					!fs::is_directory(directoryStatus)) {
+					return Status::Error(
+						"loadIndex: scoped snapshot directory is not readable");
+				}
+				size_t entries = 0;
+				const std::filesystem::path snapshotName{
+					std::string(kScopedSnapshotFile)};
+				for (const auto& entry : fs::directory_iterator(directory, ec)) {
+					++entries;
+					if (entry.path().filename() != snapshotName) {
+						return Status::Error(
+							"loadIndex: scoped snapshot directory contains unexpected entries");
+					}
+				}
+				if (ec || entries != 1) {
+					return Status::Error(
+						"loadIndex: scoped snapshot directory is incomplete or unreadable");
+				}
+				const auto snapshotPath = fs::path(directory) / snapshotName;
+				const auto fileStatus = fs::symlink_status(snapshotPath, ec);
+				if (ec || fs::is_symlink(fileStatus) ||
+					!fs::is_regular_file(fileStatus)) {
+					return Status::Error(
+						"loadIndex: scoped snapshot file is not a regular file");
+				}
+				std::ifstream input(snapshotPath, std::ios::binary);
+				if (!input) {
+					return Status::Error(
+						"loadIndex: scoped snapshot file is unreadable");
+				}
+				const std::string encoded(
+					(std::istreambuf_iterator<char>(input)),
+					std::istreambuf_iterator<char>());
+				if (input.bad()) {
+					return Status::Error(
+						"loadIndex: scoped snapshot file cannot be read");
+				}
+				const auto envelope = nlohmann::json::parse(encoded);
+				if (!envelope.is_object() || envelope.size() != 3 ||
+					envelope.value("format", "") !=
+						"themis.scoped-ann-snapshot-envelope" ||
+					!envelope.contains("payload") ||
+					!envelope["payload"].is_object() ||
+					!envelope.contains("payload_sha256") ||
+					!envelope["payload_sha256"].is_string()) {
+					return Status::Error(
+						"loadIndex: scoped snapshot envelope is malformed");
+				}
+				const auto serializedPayload = envelope["payload"].dump();
+				const auto checksum =
+					envelope["payload_sha256"].get<std::string>();
+				if (checksum.size() != SHA256_DIGEST_LENGTH * 2 ||
+					sha256Hex(serializedPayload) != checksum) {
+					return Status::Error(
+						"loadIndex: scoped snapshot checksum mismatch");
+				}
+
+				ScopedSnapshotState state;
+				if (auto status = readScopedSnapshotState(
+						db_, *scoped_namespace_, objectName_, dim_, metric_,
+						scoped_generation_contract_, state);
+					!status.ok) {
+					return status;
+				}
+				const auto prefix =
+					makeScopedVectorPrefix(*scoped_namespace_, objectName_);
+				nlohmann::json records = nlohmann::json::array();
+				for (const auto& [physicalKey, bytes] : state.records) {
+					std::string pk;
+					if (!decodeScopedVectorKey(physicalKey, prefix, pk)) {
+						return Status::Error(
+							"loadIndex: scoped storage contains a malformed physical key");
+					}
+					const auto entity = BaseEntity::deserialize(pk, bytes);
+					std::optional<std::vector<float>> storedVector;
+					if (auto status =
+							validateScopedEntity_(entity, pk, storedVector);
+						!status.ok) {
+						return Status::Error("loadIndex: " + status.message);
+					}
+					records.push_back(
+						{{"pk", pk}, {"storage_sha256", sha256Hex(bytes)}});
+				}
+				const auto expectedPayload = nlohmann::json{
+					{"format", "themis.scoped-ann-snapshot"},
+					{"schema_version", 1},
+					{"scope",
+					 nlohmann::json{
+					  {"tenant_id", scoped_namespace_->tenant_id},
+					  {"collection", scoped_namespace_->collection}}},
+					{"logical_index", objectName_},
+					{"dimension", dim_},
+					{"metric", scopedVectorMetricName(metric_)},
+					{"ann_backend", scoped_generation_contract_.ann_backend},
+					{"ann_parameters",
+					 nlohmann::json{{"M", m_},
+					                {"efConstruction", efConstruction_},
+					                {"efSearch", efSearch_}}},
+					{"generation_contract",
+					 nlohmann::json{
+					  {"embedding_model_id",
+					   scoped_generation_contract_.embedding_model_id},
+					  {"embedding_model_hash",
+					   scoped_generation_contract_.embedding_model_hash},
+					  {"embedding_dim",
+					   scoped_generation_contract_.embedding_dim},
+					  {"chunking_profile_id",
+					   scoped_generation_contract_.chunking_profile_id},
+					  {"chunking_profile_hash",
+					   scoped_generation_contract_.chunking_profile_hash},
+					  {"index_schema_version",
+					   scoped_generation_contract_.index_schema_version},
+					  {"ann_backend",
+					   scoped_generation_contract_.ann_backend}}},
+					{"generation", state.generation},
+					{"manifest",
+					 nlohmann::json{
+					  {"entry_count", state.entry_count},
+					  {"content_sha256", state.content_sha256}}},
+					{"records", std::move(records)},
+				};
+				if (envelope["payload"] != expectedPayload ||
+					state.generation != scoped_generation_ ||
+					state.entry_count != scoped_entry_count_ ||
+					state.content_sha256 != scoped_content_sha256_) {
+					return Status::Error(
+						"loadIndex: scoped snapshot does not match the authoritative storage state");
+				}
+
+				const bool priorCacheInconsistent = cache_inconsistent_;
+				const bool priorAnnInconsistent = ann_inconsistent_;
+				const bool priorHnswInconsistent = hnsw_inconsistent_;
+				Status rebuilt;
+				try {
+					rebuilt = rebuildScopedFromStorage_();
+				} catch (const std::exception& ex) {
+					rebuilt = Status::Error(
+						"scoped rebuild failed: " + std::string(ex.what()));
+				} catch (...) {
+					rebuilt = Status::Error("scoped rebuild failed");
+				}
+				if (!rebuilt.ok) {
+					cache_inconsistent_ = priorCacheInconsistent;
+					ann_inconsistent_ = priorAnnInconsistent;
+					hnsw_inconsistent_ = priorHnswInconsistent;
+					return Status::Error("loadIndex: " + rebuilt.message);
+				}
+				return Status::OK();
+			} catch (const nlohmann::json::exception& ex) {
+				return Status::Error(
+					"loadIndex: scoped snapshot JSON is malformed: " +
+					std::string(ex.what()));
+			} catch (const std::exception& ex) {
+				return Status::Error(
+					"loadIndex: scoped snapshot failed: " + std::string(ex.what()));
+			} catch (...) {
+				return Status::Error("loadIndex: scoped snapshot failed");
+			}
+		}
 	#ifndef THEMIS_HNSW_ENABLED
 	#if defined(THEMIS_ROCKSDB_AVAILABLE)
 		try {
@@ -4023,6 +4917,32 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 		encBatchCount_ = 0;
 		pendingVectorOwnership_.clear();
 	}
+	std::optional<uint64_t> nextScopedGeneration;
+	std::optional<uint64_t> nextScopedEntryCount;
+	std::optional<std::string> nextScopedContentSha256;
+	if (scoped_namespace_) {
+		if (!scoped_write_guard_) {
+			return Status::Error("addBatch: scoped writer lease is unavailable");
+		}
+		if (scoped_generation_ == std::numeric_limits<uint64_t>::max()) {
+			return Status::Error("addBatch: scoped generation is exhausted");
+		}
+		nextScopedGeneration = scoped_generation_ + 1;
+		std::map<std::string, std::optional<std::vector<uint8_t>>> mutations;
+		for (size_t i = 0; i < batch_keys.size(); ++i) {
+			mutations.insert_or_assign(
+				batch_keys[i],
+				std::optional<std::vector<uint8_t>>(batch_serialized[i]));
+		}
+		uint64_t nextEntryCount = 0;
+		std::string nextContentSha256;
+		const auto manifestStatus = buildScopedManifestState(
+			db_, makeScopedVectorPrefix(*scoped_namespace_, objectName_),
+			mutations, nextEntryCount, nextContentSha256);
+		if (!manifestStatus.ok) return manifestStatus;
+		nextScopedEntryCount = nextEntryCount;
+		nextScopedContentSha256 = std::move(nextContentSha256);
+	}
 
 	// Phase 3 A-6: WriteBatch RAII exception-safety documentation
 	// - db_.createWriteBatch() returns std::unique_ptr<WriteBatchWrapper>
@@ -4038,6 +4958,19 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 			   : nullptr)
 		: db_.createWriteBatch();
 	if (!batch) return Status::Error("addBatch: failed to create write batch");
+	if (nextScopedGeneration) {
+		const auto manifestKey =
+			makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
+		batch->put(makeScopedVectorGenerationKey(manifestKey),
+				   encodeScopedVectorGeneration(*nextScopedGeneration));
+		const auto manifestValue = makeScopedVectorManifestValue(
+			*scoped_namespace_, objectName_, dim_,
+			scopedVectorMetricName(metric_), *nextScopedEntryCount,
+			*nextScopedContentSha256, scoped_generation_contract_);
+		batch->put(
+			manifestKey,
+			std::vector<uint8_t>(manifestValue.begin(), manifestValue.end()));
+	}
 	
 	for (size_t i = 0; i < batch_keys.size(); ++i) {
 		batch->put(batch_keys[i], batch_serialized[i]);
@@ -4046,6 +4979,11 @@ VectorIndexManager::Status VectorIndexManager::addBatch(
 	// Commit batch atomically
 	if (!batch->commit()) {
 		return Status::Error("addBatch: Failed to commit WriteBatch");
+	}
+	if (nextScopedGeneration) {
+		scoped_generation_ = *nextScopedGeneration;
+		scoped_entry_count_ = *nextScopedEntryCount;
+		scoped_content_sha256_ = *nextScopedContentSha256;
 	}
 	cache_inconsistent_ = true;
 	if (useHnsw_) hnsw_inconsistent_ = true;
@@ -4143,15 +5081,57 @@ VectorIndexManager::Status VectorIndexManager::removeBatch(
 		encBatchCount_ = 0;
 		pendingVectorOwnership_.clear();
 	}
+	std::optional<uint64_t> nextScopedGeneration;
+	std::optional<uint64_t> nextScopedEntryCount;
+	std::optional<std::string> nextScopedContentSha256;
+	if (scoped_namespace_) {
+		if (!scoped_write_guard_) {
+			return Status::Error("removeBatch: scoped writer lease is unavailable");
+		}
+		if (scoped_generation_ == std::numeric_limits<uint64_t>::max()) {
+			return Status::Error("removeBatch: scoped generation is exhausted");
+		}
+		nextScopedGeneration = scoped_generation_ + 1;
+		std::map<std::string, std::optional<std::vector<uint8_t>>> mutations;
+		for (const auto& pk : pks) {
+			mutations.insert_or_assign(makeObjectKey(pk), std::nullopt);
+		}
+		uint64_t nextEntryCount = 0;
+		std::string nextContentSha256;
+		const auto manifestStatus = buildScopedManifestState(
+			db_, makeScopedVectorPrefix(*scoped_namespace_, objectName_),
+			mutations, nextEntryCount, nextContentSha256);
+		if (!manifestStatus.ok) return manifestStatus;
+		nextScopedEntryCount = nextEntryCount;
+		nextScopedContentSha256 = std::move(nextContentSha256);
+	}
 	auto batch = scoped_namespace_
 		? (scoped_write_guard_
 			   ? db_.createScopedVectorWriteBatch(*scoped_write_guard_)
 			   : nullptr)
 		: db_.createWriteBatch();
 	if (!batch) return Status::Error("removeBatch: failed to create write batch");
+	if (nextScopedGeneration) {
+		const auto manifestKey =
+			makeScopedVectorManifestKey(*scoped_namespace_, objectName_);
+		batch->put(makeScopedVectorGenerationKey(manifestKey),
+				   encodeScopedVectorGeneration(*nextScopedGeneration));
+		const auto manifestValue = makeScopedVectorManifestValue(
+			*scoped_namespace_, objectName_, dim_,
+			scopedVectorMetricName(metric_), *nextScopedEntryCount,
+			*nextScopedContentSha256, scoped_generation_contract_);
+		batch->put(
+			manifestKey,
+			std::vector<uint8_t>(manifestValue.begin(), manifestValue.end()));
+	}
 	for (const auto& pk : pks) batch->del(makeObjectKey(pk));
 	if (!batch->commit()) {
 		return Status::Error("removeBatch: Failed to commit WriteBatch");
+	}
+	if (nextScopedGeneration) {
+		scoped_generation_ = *nextScopedGeneration;
+		scoped_entry_count_ = *nextScopedEntryCount;
+		scoped_content_sha256_ = *nextScopedContentSha256;
 	}
 	cache_inconsistent_ = true;
 	if (useHnsw_) hnsw_inconsistent_ = true;
@@ -4807,6 +5787,38 @@ std::optional<std::vector<float>> VectorIndexManager::getVectorByPk(std::string_
 	auto [status, vector] = readVectorByPk_(pk);
 	if (!status.ok) THEMIS_ERROR("getVectorByPk: {}", status.message);
 	return vector;
+}
+
+std::vector<std::string> VectorIndexManager::listPrimaryKeys() const {
+	std::lock_guard<std::recursive_mutex> stateLock(index_state_mutex_);
+	if (cache_inconsistent_ || ann_inconsistent_ || hnsw_inconsistent_ ||
+		objectName_.empty() || dim_ <= 0) {
+		return {};
+	}
+
+	std::vector<std::string> keys;
+	const auto prefix = scoped_namespace_
+		? makeScopedVectorPrefix(*scoped_namespace_, objectName_)
+		: KeySchema::makeVectorKey(objectName_, "");
+	const auto scan = db_.scanPrefix(prefix, [&](std::string_view key,
+	                                                    std::string_view) {
+		std::string pk;
+		if (scoped_namespace_) {
+			if (!decodeScopedVectorKey(key, prefix, pk)) {
+				return false;
+			}
+		} else {
+			pk.assign(key.substr(prefix.size()));
+		}
+		if (!pk.empty()) {
+			keys.push_back(std::move(pk));
+		}
+		return true;
+	});
+	if (!scan) {
+		return {};
+	}
+	return keys;
 }
 
 std::pair<VectorIndexManager::Status, std::optional<std::vector<float>>>

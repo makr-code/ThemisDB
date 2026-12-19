@@ -164,10 +164,11 @@ struct VectorSearchResult {
         : primary_key(std::move(pk)), distance(dist) {}
 };
 
-/// @brief Results from a vector search that observed a request stop condition.
+/// @brief Result from a vector search, including stop and provider failure.
 struct VectorSearchOutcome {
-    std::vector<VectorSearchResult> results; ///< Search results; empty when stopped.
+    std::vector<VectorSearchResult> results; ///< Search results; empty when stopped/failed.
     query::StopReason stop_reason{query::StopReason::None}; ///< None on completed search.
+    std::optional<std::string> provider_error; ///< Present for a provider failure, never for empty success.
 };
 
 /// @brief Abstract interface for vector indexes
@@ -205,7 +206,8 @@ public:
     /// @param k Maximum number of results to return.
     /// @param filter Optional expression evaluator, borrowed for the duration of this call.
     /// @param request Request deadline and cancellation state; must not be retained after return.
-    /// @return Results on completion, or an empty result with a distinct stop_reason when stopped.
+    /// @return Results on completion, an empty result with a distinct
+    ///         stop_reason when stopped, or provider_error on provider failure.
     /// @note The default implementation is source-compatible and checkpoint-only: it checks
     ///       before and after the legacy search call, discarding late results. Existing
     ///       implementations cannot be interrupted while that call is running. An implementation

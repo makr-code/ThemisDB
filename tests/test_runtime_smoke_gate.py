@@ -140,6 +140,30 @@ class RuntimeSmokeGateTests(unittest.TestCase):
             self.assertIn("server_log", report)
 
     @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
+    def test_native_grpc_smoke_settings_are_loopback_and_override_host_environment(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            create_server(root, SERVER.replace(
+                'config = json.load',
+                '''import os
+import socket
+assert os.environ["THEMIS_WAL_GRPC_HOST"] == "127.0.0.1"
+assert os.environ["THEMIS_WAL_GRPC_ENABLE_MTLS"] == "false"
+assert os.environ["THEMIS_WAL_GRPC_ALLOW_INSECURE"] == "true"
+grpc_listener = socket.socket()
+grpc_listener.bind(("127.0.0.1", int(os.environ["THEMIS_WAL_GRPC_PORT"])))
+config = json.load'''))
+            with mock.patch.dict(os.environ, {
+                "THEMIS_WAL_GRPC_HOST": "0.0.0.0",
+                "THEMIS_WAL_GRPC_PORT": "70000",
+                "THEMIS_WAL_GRPC_ENABLE_MTLS": "true",
+                "THEMIS_WAL_GRPC_ALLOW_INSECURE": "false",
+            }):
+                report = {}
+                GATE.validate_tree(root, report, 5)
+            self.assertIn("/health", report["health"]["endpoint"])
+
+    @unittest.skipIf(os.name == "nt", "POSIX executable fixture")
     def test_loader_success_does_not_hide_startup_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -329,6 +353,9 @@ else:
 
         self.assertEqual(len(creates), 1)
         self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", creates[0])
+        self.assertIn("THEMIS_WAL_GRPC_HOST=127.0.0.1", creates[0])
+        self.assertIn("THEMIS_WAL_GRPC_ENABLE_MTLS=false", creates[0])
+        self.assertIn("THEMIS_WAL_GRPC_ALLOW_INSECURE=true", creates[0])
         self.assertIn("127.0.0.1::8080", creates[0])
         self.assertEqual(creates[0][creates[0].index("--network") + 1],
                          creates[0][creates[0].index("--name") + 1])

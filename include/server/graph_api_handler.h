@@ -15,6 +15,7 @@
 
 #include <memory>
 #include <string>
+#include <mutex>
 #include <unordered_map>
 #include <boost/beast/http.hpp>
 
@@ -127,6 +128,8 @@ private:
     std::shared_ptr<GraphIndexManager> graph_index_;
     std::shared_ptr<themis::AuthMiddleware> auth_;
     std::unique_ptr<themis::graph::GraphQueryOptimizer> optimizer_;
+    std::mutex graph_mutation_mutex_;
+    std::mutex incremental_results_mutex_;
 
     std::unordered_map<
         themis::graph::GraphQueryOptimizer::IncrementalQueryHandle,

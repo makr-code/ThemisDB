@@ -37,13 +37,13 @@ release or security claim has been verified.
 
 ## Generated Module Roadmap Status
 
-> Generated: 2026-12-18 · Source SHA: `4846aa67c9c4aeb60f83e0c5b3cb7c667e3aec84`
+> Generated: 2026-12-18 · Source SHA: `2aeb67c1a0a1eeee1eb42529d4d1dd35018f48c1`
 
 This managed section consolidates current checkbox posture from `src/*/ROADMAP.md`. Detailed implementation state and acceptance criteria remain in each module roadmap.
 
 - Modules scanned: **75**
-- Extracted `ROADMAP.md` entries: **3169**
-- Open: **2361** · in progress: **700** · uncertain/blocked: **102**
+- Extracted `ROADMAP.md` entries: **3168**
+- Open: **2358** · in progress: **703** · uncertain/blocked: **101**
 
 Counts describe checkbox state in module-owned documents. They do not prove implementation, execution, acceptance, or release readiness.
 
@@ -65,7 +65,7 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 | `gpu` | 36 | 22 | 0 | **58** | [ROADMAP.md](gpu/ROADMAP.md) |
 | `llm_streaming` | 55 | 3 | 0 | **58** | [ROADMAP.md](llm_streaming/ROADMAP.md) |
 | `image_analysis` | 55 | 2 | 0 | **57** | [ROADMAP.md](image_analysis/ROADMAP.md) |
-| `storage` | 26 | 28 | 1 | **54** | [ROADMAP.md](storage/ROADMAP.md) |
+| `storage` | 25 | 29 | 1 | **54** | [ROADMAP.md](storage/ROADMAP.md) |
 | `access_model` | 35 | 16 | 0 | **51** | [ROADMAP.md](access_model/ROADMAP.md) |
 | `distributed_tensor` | 23 | 28 | 3 | **51** | [ROADMAP.md](distributed_tensor/ROADMAP.md) |
 | `projects` | 50 | 1 | 0 | **51** | [ROADMAP.md](projects/ROADMAP.md) |
@@ -86,7 +86,7 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 | `scraper` | 39 | 1 | 0 | **40** | [ROADMAP.md](scraper/ROADMAP.md) |
 | `aql` | 36 | 2 | 0 | **38** | [ROADMAP.md](aql/ROADMAP.md) |
 | `failover` | 37 | 1 | 0 | **38** | [ROADMAP.md](failover/ROADMAP.md) |
-| `graph` | 21 | 17 | 0 | **38** | [ROADMAP.md](graph/ROADMAP.md) |
+| `graph` | 20 | 17 | 0 | **37** | [ROADMAP.md](graph/ROADMAP.md) |
 | `replication` | 36 | 1 | 0 | **37** | [ROADMAP.md](replication/ROADMAP.md) |
 | `voice` | 36 | 1 | 0 | **37** | [ROADMAP.md](voice/ROADMAP.md) |
 | `ai` | 33 | 3 | 0 | **36** | [ROADMAP.md](ai/ROADMAP.md) |
@@ -117,8 +117,8 @@ Counts describe checkbox state in module-owned documents. They do not prove impl
 | `ai_working` | 12 | 2 | 0 | **14** | [ROADMAP.md](ai_working/ROADMAP.md) |
 | `evaluation` | 13 | 0 | 0 | **13** | [ROADMAP.md](evaluation/ROADMAP.md) |
 | `performance` | 13 | 0 | 0 | **13** | [ROADMAP.md](performance/ROADMAP.md) |
+| `agent_skills` | 2 | 10 | 0 | **12** | [ROADMAP.md](agent_skills/ROADMAP.md) |
 | `governance` | 11 | 1 | 0 | **12** | [ROADMAP.md](governance/ROADMAP.md) |
-| `agent_skills` | 3 | 8 | 1 | **11** | [ROADMAP.md](agent_skills/ROADMAP.md) |
 | `plugins` | 10 | 1 | 2 | **11** | [ROADMAP.md](plugins/ROADMAP.md) |
 | `timeseries` | 4 | 7 | 0 | **11** | [ROADMAP.md](timeseries/ROADMAP.md) |
 | `themis` | 0 | 10 | 17 | **10** | [ROADMAP.md](themis/ROADMAP.md) |

@@ -11,7 +11,7 @@ target_include_directories(themis_vector_legacy_assessment_lib
         "${THEMIS_ROOT_DIR}/src"
 )
 target_link_libraries(themis_vector_legacy_assessment_lib
-    PUBLIC themis_storage nlohmann_json::nlohmann_json OpenSSL::Crypto
+    PUBLIC themis_core themis_storage nlohmann_json::nlohmann_json OpenSSL::Crypto
 )
 
 add_executable(themis-vector-legacy-assessment main.cpp)

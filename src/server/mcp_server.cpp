@@ -893,6 +893,11 @@ void McpServer::attachHttpServer(std::shared_ptr<HttpServer> http_server) {
  * @details Calls: isOpen(), get(), themis::config::ConfigPathResolver::mapLegacyToNew(), std::filesystem::exists(), loadFromYAML(), spdlog::info(), spdlog::warn().
  */
 void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db) {
+    attachDatabase(std::move(db), false);
+}
+
+void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db,
+                               bool fresh_v2_graph_storage) {
     std::unordered_map<std::string, PendingApprovalState> invalidated;
     {
         std::lock_guard<std::mutex> lock(pending_approvals_mutex_);
@@ -926,7 +931,11 @@ void McpServer::attachDatabase(std::shared_ptr<RocksDBWrapper> db) {
         schema_mgr_ = std::make_unique<SchemaManager>(*db, index_mgr_.get());
         
         // Create GraphIndexManager for graph queries
-        graph_mgr_ = std::make_shared<GraphIndexManager>(*db);
+        graph_mgr_ = std::make_shared<GraphIndexManager>(
+            *db,
+            fresh_v2_graph_storage
+                ? GraphIndexManager::StorageMode::FreshV2
+                : GraphIndexManager::StorageMode::Legacy);
         
         // Create QueryEngine for AQL execution
         // Note: VectorIndexManager and SpatialIndexManager are optional
@@ -5423,6 +5432,17 @@ json McpServer::toolKgNodeProperties(const json& args) {
                     {"message", "node_id must be an unqualified graph vertex primary key"}};
         }
 
+        if (!graph_mgr_) {
+            return {{"status", "error"}, {"error_code", "DATABASE_UNAVAILABLE"},
+                    {"message", "Database not attached or not open"}};
+        }
+        if (graph_mgr_->storageMode() ==
+            GraphIndexManager::StorageMode::FreshV2) {
+            return {{"status", "error"},
+                    {"error_code", "NODE_PROPERTIES_UNSUPPORTED"},
+                    {"message", "Fresh-v2 graph storage stores edge topology only; node properties are unavailable"}};
+        }
+
         const std::string node_id = args["node_id"].get<std::string>();
         if (!validGraphNodeId(node_id)) {
             return {{"status", "error"}, {"error_code", "INVALID_GRAPH_IDENTIFIER"},
@@ -5437,11 +5457,6 @@ json McpServer::toolKgNodeProperties(const json& args) {
             !args["collection"].get_ref<const std::string&>().empty()) {
             return {{"status", "error"}, {"error_code", "COLLECTION_SCOPE_UNSUPPORTED"},
                     {"message", "Graph-node keys do not encode collection membership"}};
-        }
-
-        if (!graph_mgr_) {
-            return {{"status", "error"}, {"error_code", "DATABASE_UNAVAILABLE"},
-                    {"message", "Database not attached or not open"}};
         }
 
         const auto result = graph_mgr_->getNodeProperties(node_id);

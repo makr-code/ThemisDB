@@ -818,22 +818,16 @@ void RocksDBWrapper::configureOptions() {
     options_->enable_pipelined_write = false;
     // options_->allow_unordered_write = config_.allow_unordered_write;  // Not available in this version
     
-    // WAL Configuration
-    // NOTE: write_options_->sync controls per-write fsync, NOT whether the WAL is written.
-    // enable_wal only controls whether the WAL is disabled entirely (via disableWAL).
-    // Linking sync to enable_wal was a bug: it forced an fsync on every write whenever
-    // enable_wal=true (the default), capping sustained throughput at disk IOPS (~1-3 k/s).
-    // Now sync is only set by force_sync_on_write (handled below).  The WAL is still
-    // written to the kernel buffer on every write, ensuring crash-recovery after process
-    // faults.  For full power-loss durability also enable force_sync_on_write or
-    // wal_bytes_per_sync.
-    write_options_->sync = false;
-    // [DURABILITY] write_options_->sync=false: acknowledged writes may be lost on power failure
-    // between db_->Write() returning OK and the next OS fsync. This is the default for
-    // performance (throughput limited by disk IOPS when sync=true). Set
-    // THEMIS_ROCKSDB_SYNC=1 or config 'force_sync_on_write: true' for full durability.
-    // Only appropriate for non-critical data or testing environments.
-    write_options_->disableWAL = config_.disable_wal_for_benchmark;  // Phase 2F: Benchmark optimization
+    // Canonical wrapper write policy:
+    //   enable_wal controls WAL admission,
+    //   disable_wal_for_benchmark is an explicit measurement-only override,
+    //   force_sync_on_write controls per-ack WAL sync.
+    // wal_bytes_per_sync remains a periodic bound and is never an
+    // acknowledgement-time durability guarantee.
+    write_options_->disableWAL =
+        !config_.enable_wal || config_.disable_wal_for_benchmark;
+    write_options_->sync =
+        config_.force_sync_on_write && !write_options_->disableWAL;
     if (!config_.wal_dir.empty()) {
         options_->wal_dir = config_.wal_dir;
     }
@@ -954,12 +948,10 @@ void RocksDBWrapper::configureOptions() {
     // Force fsync on every write for maximum durability (~30% write overhead)
     // Recommended for financial data or critical writes
     if (config_.force_sync_on_write) {
-        write_options_->sync = true;
         THEMIS_INFO("[DURABILITY] write_options_->sync=true: each acknowledged write requests WAL fsync");
     } else {
-        write_options_->sync = false;
         THEMIS_WARN("[DURABILITY] write_options_->sync=false: acknowledged writes may be lost on power loss "
-                    "before OS fsync; set THEMIS_ROCKSDB_SYNC=1 or force_sync_on_write=true");
+                    "before OS fsync; set force_sync_on_write=true for per-write sync");
     }
 
     // Periodic background WAL flush (wal_bytes_per_sync > 0)
@@ -992,6 +984,16 @@ bool RocksDBWrapper::open() {
 bool RocksDBWrapper::openLocked() {
     if (config_.read_only) {
         THEMIS_ERROR("RocksDBWrapper::open: read-only mode is unsupported for TransactionDB; refusing to open");
+        return false;
+    }
+    if (write_options_->sync && write_options_->disableWAL) {
+        THEMIS_ERROR("RocksDBWrapper::open: synchronous local durability requires WAL; "
+                     "conflicting durability configuration is unsupported");
+        return false;
+    }
+    if (config_.force_sync_on_write && write_options_->disableWAL) {
+        THEMIS_ERROR("RocksDBWrapper::open: force_sync_on_write cannot be satisfied while "
+                     "WAL is disabled; refusing to open");
         return false;
     }
 
@@ -1252,6 +1254,9 @@ Result<void> RocksDBWrapper::closeLocked() {
         cf_handles_.clear();
         db_.reset();
     }
+    if (secondary_index_metadata_cache_) {
+        secondary_index_metadata_cache_->clear();
+    }
     ownership_lock_.reset();
     return OkVoid();
 }
@@ -1483,6 +1488,16 @@ bool RocksDBWrapper::putBatch(const std::vector<KeyValuePair>& pairs) {
     }
 
     return batch->commit();
+}
+
+RocksDBWrapper::LocalWriteDurability
+RocksDBWrapper::localWriteDurability() const noexcept {
+    if (!write_options_ || write_options_->disableWAL) {
+        return LocalWriteDurability::WalDisabled;
+    }
+    return write_options_->sync
+        ? LocalWriteDurability::SynchronousWal
+        : LocalWriteDurability::AsyncWal;
 }
 
 // ============================================================================
@@ -2240,6 +2255,10 @@ void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vec
         rejected_graph_write_ = true;
         return;
     }
+    if (graph_writer_ && RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        rejected_scoped_vector_write_ = true;
+        return;
+    }
     if (scoped_vector_writer_ && !scoped_vector_writer_->ownsKey(key)) {
         rejected_scoped_vector_write_ = true;
         return;
@@ -2267,6 +2286,10 @@ void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vec
 void RocksDBWrapper::WriteBatchWrapper::del(std::string_view key) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
+        return;
+    }
+    if (graph_writer_ && RocksDBWrapper::isScopedVectorStorageKey(key)) {
+        rejected_scoped_vector_write_ = true;
         return;
     }
     if (scoped_vector_writer_ && !scoped_vector_writer_->ownsKey(key)) {
@@ -2369,6 +2392,11 @@ RocksDBWrapper::GraphWriteGuard RocksDBWrapper::acquireGraphWriteGuard() {
     return GraphWriteGuard(*this);
 }
 
+bool RocksDBWrapper::graphStorageOwnedByFreshV2() const noexcept {
+    return graph_storage_ownership_.load(std::memory_order_acquire) ==
+           GraphStorageOwnership::FreshV2;
+}
+
 std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> RocksDBWrapper::createGraphWriteBatch(
     const GraphWriteGuard& guard) {
     if (guard.db_ != this || !guard.lock_.owns_lock()) {
@@ -2378,7 +2406,8 @@ std::unique_ptr<RocksDBWrapper::WriteBatchWrapper> RocksDBWrapper::createGraphWr
 }
 
 bool RocksDBWrapper::isGraphStorageKey(std::string_view key) noexcept {
-    return key.starts_with("node:") || key.starts_with("edge:") ||
+    return key == "themis:graph-storage-mode" ||
+           key.starts_with("node:") || key.starts_with("edge:") ||
            key.starts_with("label:") || key.starts_with("type:") ||
            key.starts_with("graph:");
 }
@@ -2388,10 +2417,12 @@ bool RocksDBWrapper::isScopedVectorStorageKey(std::string_view key) noexcept {
 }
 
 RocksDBWrapper::ScopedVectorWriteGuard::ScopedVectorWriteGuard(
-    RocksDBWrapper& db, std::string vector_prefix, std::string manifest_key)
+    RocksDBWrapper& db, std::string vector_prefix, std::string manifest_key,
+    std::string generation_key)
     : db_(&db),
       vector_prefix_(std::move(vector_prefix)),
-      manifest_key_(std::move(manifest_key)) {}
+      manifest_key_(std::move(manifest_key)),
+      generation_key_(std::move(generation_key)) {}
 
 RocksDBWrapper::ScopedVectorWriteGuard::~ScopedVectorWriteGuard() {
     if (db_) {
@@ -2401,14 +2432,17 @@ RocksDBWrapper::ScopedVectorWriteGuard::~ScopedVectorWriteGuard() {
 
 bool RocksDBWrapper::ScopedVectorWriteGuard::ownsKey(
     std::string_view key) const noexcept {
-    return key.starts_with(vector_prefix_) || key == manifest_key_;
+    return key.starts_with(vector_prefix_) || key == manifest_key_ ||
+           key == generation_key_;
 }
 
 std::unique_ptr<RocksDBWrapper::ScopedVectorWriteGuard>
 RocksDBWrapper::acquireScopedVectorWriteGuard(
-    std::string vector_prefix, std::string manifest_key) {
+    std::string vector_prefix, std::string manifest_key,
+    std::string generation_key) {
     if (!vector_prefix.starts_with("v2:vec:") ||
-        !manifest_key.starts_with("v2:vec-meta:")) {
+        !manifest_key.starts_with("v2:vec-meta:") ||
+        generation_key != manifest_key + ":generation") {
         return nullptr;
     }
 
@@ -2428,7 +2462,8 @@ RocksDBWrapper::acquireScopedVectorWriteGuard(
     try {
         return std::unique_ptr<ScopedVectorWriteGuard>(
             new ScopedVectorWriteGuard(*this, std::move(vector_prefix),
-                                       std::move(manifest_key)));
+                                       std::move(manifest_key),
+                                       std::move(generation_key)));
     } catch (...) {
         active_scoped_vector_leases_.erase(lease_key);
         throw;
@@ -2448,8 +2483,14 @@ RocksDBWrapper::createScopedVectorWriteBatch(
 
 bool RocksDBWrapper::putScopedVector(
     const ScopedVectorWriteGuard& guard, std::string_view key,
-    const std::vector<uint8_t>& value) {
-    if (!guard.ownsKey(key)) {
+    const std::vector<uint8_t>& value, std::string_view generation_key,
+    const std::vector<uint8_t>& generation_value,
+    std::string_view manifest_key,
+    const std::vector<uint8_t>& manifest_value) {
+    if (!guard.ownsKey(key) || generation_key != guard.generation_key_ ||
+        !guard.ownsKey(generation_key) ||
+        manifest_key != guard.manifest_key_ ||
+        !guard.ownsKey(manifest_key)) {
         return false;
     }
     auto txn = beginTransaction();
@@ -2461,12 +2502,27 @@ bool RocksDBWrapper::putScopedVector(
         txn->rollback();
         return false;
     }
+    if (!txn->put(generation_key, generation_value)) {
+        txn->rollback();
+        return false;
+    }
+    if (!txn->put(manifest_key, manifest_value)) {
+        txn->rollback();
+        return false;
+    }
     return txn->commit();
 }
 
 bool RocksDBWrapper::delScopedVector(
-    const ScopedVectorWriteGuard& guard, std::string_view key) {
-    if (!guard.ownsKey(key)) {
+    const ScopedVectorWriteGuard& guard, std::string_view key,
+    std::string_view generation_key,
+    const std::vector<uint8_t>& generation_value,
+    std::string_view manifest_key,
+    const std::vector<uint8_t>& manifest_value) {
+    if (!guard.ownsKey(key) || generation_key != guard.generation_key_ ||
+        !guard.ownsKey(generation_key) ||
+        manifest_key != guard.manifest_key_ ||
+        !guard.ownsKey(manifest_key)) {
         return false;
     }
     auto txn = beginTransaction();
@@ -2475,6 +2531,14 @@ bool RocksDBWrapper::delScopedVector(
     }
     txn->scoped_vector_writer_ = &guard;
     if (!txn->del(key)) {
+        txn->rollback();
+        return false;
+    }
+    if (!txn->put(generation_key, generation_value)) {
+        txn->rollback();
+        return false;
+    }
+    if (!txn->put(manifest_key, manifest_value)) {
         txn->rollback();
         return false;
     }
@@ -2692,9 +2756,19 @@ RocksDBWrapper::TransactionWrapper::TransactionWrapper(
 
     auto write_options = *db_->write_options_;
     if (synchronous_wal) {
+        if (write_options.disableWAL) {
+            THEMIS_ERROR("MVCC Transaction: synchronous WAL durability requested "
+                         "while the wrapper WAL is disabled");
+            state_ = State::CreationFailed;
+            return;
+        }
         write_options.sync = true;
-        write_options.disableWAL = false;
     }
+    durability_ = write_options.disableWAL
+        ? LocalWriteDurability::WalDisabled
+        : (write_options.sync
+            ? LocalWriteDurability::SynchronousWal
+            : LocalWriteDurability::AsyncWal);
     txn_.reset(operation_guard_->get()->BeginTransaction(
         write_options, *db_->txn_options_));
     if (!txn_) {
@@ -2972,6 +3046,11 @@ bool RocksDBWrapper::TransactionWrapper::del(std::string_view key) {
  * @details Calls: Prepare(), ok(), THEMIS_ERROR(), ToString(), Commit(), IsBusy(), THEMIS_WARN(), IsTimedOut().
  */
 bool RocksDBWrapper::TransactionWrapper::commit() {
+    return commitWithOutcome() == CommitOutcome::Committed;
+}
+
+RocksDBWrapper::CommitOutcome
+RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
     // observability scanner alert (line 1567): TransactionWrapper::commit() includes
     // THEMIS_ERROR logging on failure paths; success path logging is handled by the
     // caller (RocksDBWrapper::commitTransaction) — false positive.
@@ -2980,19 +3059,22 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
     // semantics — false positive.
     if (!txn_ || state_ != State::Active ||
         rejected_secondary_index_write_) {
-        return false;
+        last_commit_outcome_ = CommitOutcome::Failed;
+        return last_commit_outcome_;
     }
     std::unique_lock<std::mutex> vector_write_lock;
     if (db_) {
         vector_write_lock =
             std::unique_lock<std::mutex>(db_->scoped_vector_write_mutex_);
         if (rejected_scoped_vector_write_) {
-            return false;
+            last_commit_outcome_ = CommitOutcome::Failed;
+            return last_commit_outcome_;
         }
         for (const auto& key : mutation_keys_) {
             if (!db_->isScopedVectorWriteAllowedLocked(
                     key, scoped_vector_writer_)) {
-                return false;
+                    last_commit_outcome_ = CommitOutcome::Failed;
+                    return last_commit_outcome_;
             }
         }
     }
@@ -3009,7 +3091,8 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
             if (!prep_st.ok()) {
                 THEMIS_ERROR("Transaction prepare failed before commit: {}", prep_st.ToString());
                 // Transaction is still active but prepare failed, caller should rollback
-                return false;
+                last_commit_outcome_ = CommitOutcome::Failed;
+                return last_commit_outcome_;
             }
             prepared_ = true;
         }
@@ -3019,19 +3102,33 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
         if (!status.ok()) {
             if (status.IsBusy()) {
                 last_commit_failure_type_ = CommitFailureType::Busy;
+                last_commit_outcome_ = CommitOutcome::RetryableConflict;
                 THEMIS_WARN("MVCC Conflict detected (busy): {} - Transaction must be retried", status.ToString());
             } else if (status.IsTimedOut()) {
                 last_commit_failure_type_ = CommitFailureType::TimedOut;
+                last_commit_outcome_ = CommitOutcome::RetryableConflict;
                 THEMIS_WARN("MVCC Conflict detected (timed out): {} - Transaction must be retried", status.ToString());
             } else if (status.IsTryAgain()) {
                 last_commit_failure_type_ = CommitFailureType::TryAgain;
+                last_commit_outcome_ = CommitOutcome::RetryableConflict;
                 THEMIS_WARN("MVCC Conflict detected (try again): {} - Transaction must be retried", status.ToString());
             } else {
                 last_commit_failure_type_ = CommitFailureType::CommitError;
+                if (status.IsNotSupported() &&
+                    durability_ == LocalWriteDurability::SynchronousWal) {
+                    last_commit_outcome_ =
+                        CommitOutcome::UnsupportedDurability;
+                } else if (
+                    durability_ == LocalWriteDurability::SynchronousWal) {
+                    last_commit_outcome_ =
+                        CommitOutcome::DurabilityUnconfirmed;
+                } else {
+                    last_commit_outcome_ = CommitOutcome::Failed;
+                }
                 THEMIS_ERROR("Transaction commit failed: {}", status.ToString());
             }
             // Transaction is still active but commit failed, caller should rollback
-            return false;
+            return last_commit_outcome_;
         }
         
         state_ = State::Committed;
@@ -3044,14 +3141,18 @@ bool RocksDBWrapper::TransactionWrapper::commit() {
         }
         releaseSecondaryIndexWriteLock();
         operation_guard_.reset();
-        
+        last_commit_outcome_ = CommitOutcome::Committed;
         THEMIS_DEBUG("MVCC Transaction committed successfully");
-        return true;
+        return last_commit_outcome_;
     } catch (const std::exception& e) {
         THEMIS_ERROR("Exception during transaction commit: {}", e.what());
         // Transaction state is uncertain after exception, mark as failed
         state_ = State::CreationFailed;
-        return false;
+        last_commit_outcome_ =
+            durability_ == LocalWriteDurability::SynchronousWal
+                ? CommitOutcome::DurabilityUnconfirmed
+                : CommitOutcome::Failed;
+        return last_commit_outcome_;
     }
 }
 

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include "api/themisdb_grpc_service.h"
 #include "api/themisdb_grpc_service_factory.h"
+#include "server/scoped_vector_reader_resolver.h"
 #include "themis/base/interfaces/query_interface.h"
 #include "themis/base/interfaces/index_interface.h"
 
@@ -64,6 +65,22 @@ public:
     std::string getStatistics() const override { return "{}"; }
 };
 
+class StubVectorReaderResolver final
+    : public themis::server::ScopedVectorReaderResolver {
+public:
+    explicit StubVectorReaderResolver(
+        std::shared_ptr<themis::IVectorIndex> index)
+        : index_(std::move(index)) {}
+
+    std::shared_ptr<themis::IVectorIndex> resolve(
+        std::string_view, std::string_view) const override {
+        return index_;
+    }
+
+private:
+    std::shared_ptr<themis::IVectorIndex> index_;
+};
+
 } // namespace
 
 // ============================================================================
@@ -102,10 +119,11 @@ TEST(ThemisDBGrpcServiceTest, ServiceCallIsIdempotent) {
 
 TEST(ThemisDBGrpcServiceTest, ConstructWithWiredComponents) {
     auto engine = std::make_shared<StubQueryEngine>();
-    auto index  = std::make_shared<StubVectorIndex>();
+    auto resolver = std::make_shared<StubVectorReaderResolver>(
+        std::make_shared<StubVectorIndex>());
 
     ASSERT_NO_THROW({
-        ThemisDBGrpcService svc(nullptr, nullptr, engine, index);
+        ThemisDBGrpcService svc(nullptr, nullptr, engine, resolver);
         (void)svc.service();
     });
 }
@@ -141,9 +159,10 @@ TEST(ThemisDBGrpcServiceFactoryTest, BuildWithQueryEngine) {
 }
 
 TEST(ThemisDBGrpcServiceFactoryTest, BuildWithVectorIndex) {
-    auto index = std::make_shared<StubVectorIndex>();
+    auto resolver = std::make_shared<StubVectorReaderResolver>(
+        std::make_shared<StubVectorIndex>());
     auto svc = ThemisDBGrpcServiceFactory{}
-                   .withVectorIndex(index)
+                   .withScopedVectorReaderResolver(resolver)
                    .build();
     ASSERT_NE(svc, nullptr);
     SUCCEED();
@@ -151,10 +170,11 @@ TEST(ThemisDBGrpcServiceFactoryTest, BuildWithVectorIndex) {
 
 TEST(ThemisDBGrpcServiceFactoryTest, BuildFullyWired) {
     auto engine = std::make_shared<StubQueryEngine>();
-    auto index  = std::make_shared<StubVectorIndex>();
+    auto resolver = std::make_shared<StubVectorReaderResolver>(
+        std::make_shared<StubVectorIndex>());
     auto svc = ThemisDBGrpcServiceFactory{}
                    .withQueryEngine(engine)
-                   .withVectorIndex(index)
+                   .withScopedVectorReaderResolver(resolver)
                    .build();
     ASSERT_NE(svc, nullptr);
     // service() is non-null when proto stubs are compiled in.

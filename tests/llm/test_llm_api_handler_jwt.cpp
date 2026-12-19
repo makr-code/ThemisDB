@@ -206,12 +206,14 @@ struct VerifiedHandlerFixture {
 
     std::string makeToken(nlohmann::json payload) const {
         const nlohmann::json header{{"alg", "RS256"}, {"kid", "rag-key"}};
+        const std::string header_json = header.dump();
+        const std::string payload_json = payload.dump();
         const std::string unsigned_token =
             base64Url(std::vector<std::uint8_t>(
-                header.dump().begin(), header.dump().end())) +
+                header_json.begin(), header_json.end())) +
             "." +
             base64Url(std::vector<std::uint8_t>(
-                payload.dump().begin(), payload.dump().end()));
+                payload_json.begin(), payload_json.end()));
         return unsigned_token + "." + sign(signing_key.key(), unsigned_token);
     }
 

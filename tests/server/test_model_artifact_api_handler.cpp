@@ -54,6 +54,8 @@ protected:
                   "analytics:artifacts:purge"});
         addToken("reader-a", "reader-a", "tenant-a",
                  {"analytics:artifacts:read"});
+        addToken("purge-only", "purge-only", "tenant-a",
+                 {"analytics:artifacts:purge"});
         addToken("no-tenant", "no-tenant", "",
                  {"analytics:artifacts:read", "analytics:artifacts:write"});
         audit_ = std::make_shared<CapturingAuditLogger>();
@@ -287,6 +289,14 @@ TEST_F(ModelArtifactApiHandlerTest, PurgesOnlyTombstonedRetentionElapsedArtifact
               themisdb::analytics::ModelArtifactStore::PutStatus::Stored);
     ASSERT_EQ(store.tombstone(identity),
               themisdb::analytics::ModelArtifactStore::TombstoneStatus::Tombstoned);
+
+    auto purge_scope_only = makeRequest(
+        http::verb::post,
+        "/api/v1/ml/artifacts/automl/risk/v1/purge",
+        "purge-only",
+        R"({"minimum_retention_ms":1})");
+    purge_scope_only.set(http::field::content_type, "application/json");
+    EXPECT_EQ(handler_->handle(purge_scope_only).result(), http::status::forbidden);
 
     auto before = makeRequest(
         http::verb::post,

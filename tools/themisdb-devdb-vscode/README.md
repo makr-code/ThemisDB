@@ -1,42 +1,76 @@
----
+<!--
 Author: "ThemisDB Team"
 Created: "2026-11-27"
-Last Updated: "2026-11-30"
-Status: "preview"
+Last Updated: "2026-12-16"
+Status: "stable"
 AI_Used: true
 AI_Models: "unknown"
 AI_Contributor: "GitHub Copilot"
 Human_Review: false
 Human_Author: "unknown"
----
 
-> Exact model backend not verifiable from final document text alone.
+Exact model backend not verifiable from final document text alone.
+-->
 
-# ThemisDB DevDB Traceability (Preview)
+# ThemisDB DevDB + Copilot MCP for VS Code
 
-Explore stored issue and pull request relationships from a local ThemisDB
-developer database in VS Code. Use the read-only commands directly, or
-explicitly enable the MCP tools for a compatible Copilot session.
+This VS Code extension connects the local development stack end to end:
+**VS Code installs and operates the extension, ThemisDB stores the developer
+traceability data, an MCP server exposes a bounded read-only bridge, and
+GitHub Copilot consumes those tools from Chat.**
 
-**Preview requirements:** VS Code 1.148 or later and a running, compatible
-ThemisDB instance with imported DevDB snapshots for traceability. Use an existing
-backend or explicitly run **Set Up Local Backend and Model** to install a separate
-portable backend. Setup does not import GitHub history. The default
-`127.0.0.1:28091` points to a local pilot, not a server bundled with the extension.
+**Guided setup installs or connects a separate loopback ThemisDB instance,
+initializes indexes, imports a complete privacy-minimized GitHub metadata
+snapshot, and proves readiness before MCP can be enabled.** It requires VS Code
+1.148 or later. The default `127.0.0.1:28091` is an existing local pilot;
+the extension never assumes a server is bundled or already installed.
 
-Trace results cover stored snapshots and explicit parsed references only.
-They are not an exhaustive audit, and their freshness against GitHub is not
-checked. MCP is opt-in and unauthenticated; tool results may be shared with
-the selected Copilot model. Do not query sensitive records without considering
-the model's data handling.
+## How VS Code, the extension, ThemisDB, MCP, the plugin and Copilot fit together
 
-The Marketplace icon was generated with AI for this preview; exact model
+1. **VS Code** provides the extension host, command UI, local process/storage
+   boundary, SecretStorage and the MCP client used by compatible Copilot Chat
+   sessions.
+2. **The DevDB VSIX** is the installable control layer. It downloads or resumes
+   the approved native ThemisDB package, initializes one approved repository,
+   persists sanitized setup evidence and decides when the local database is
+   ready.
+3. **ThemisDB** is the data layer. It stores issue/PR metadata, optional
+   changed-file and commit snapshots, indexes and the completed-bootstrap
+   manifest in its own isolated local data directory.
+4. **The MCP subprocess supplied by the VSIX** is the access bridge. It talks
+   only to the configured numeric loopback DevDB origin and exposes eight
+   bounded, read-only traceability tools to the VS Code MCP client.
+5. **GitHub Copilot Chat** is the consumer. It may call those tools during an
+   explicitly enabled Copilot session and uses the returned stored evidence in
+   its response; it does not directly own or initialize the database.
+6. **The optional Copilot plugin bundled in the VSIX** is a policy/usage layer,
+   not the database or transport. Its hook blocks a small explicit set of
+   mutation tool names and its skills/instructions steer evidence handling.
+   Making the plugin available does not enable MCP, start ThemisDB, create
+   credentials or grant database access.
+
+In short: `VS Code -> DevDB VSIX -> local ThemisDB`; then, after separate
+approval, `Copilot Chat -> VS Code MCP client -> read-only MCP bridge -> ThemisDB`.
+
+Stored metadata includes issue/PR numbers, titles, state, labels, links,
+timestamps, base/merge metadata, and explicitly parsed closing references.
+The import does **not** store issue or PR bodies, comments, authors, changed-file
+patches, commit messages, chat transcripts, or embeddings. Optional operator
+tools can add bounded changed-file and commit-SHA snapshots.
+
+Copilot access is a separate, explicit opt-in. Results always describe stored
+snapshots rather than live GitHub state, and are not an exhaustive audit.
+MCP is unauthenticated on the numeric loopback endpoint, so its results may be
+sent to the selected Copilot model; review the privacy and security boundaries
+before enabling it.
+
+The Marketplace icon was generated with AI for this release; exact model
 backend is not verifiable from final document text alone.
 
 DevDB health and traceability operations are **read-only**. Separately
 confirmed setup can download/install/start native code and create a database;
 model commands write to a selected directory or the Ollama store.
-This preview is not
+This release is not
 production-ready, a production-readiness assessment, a complete E2E plan, or a
 source of truth. The local DevDB and GitHub remain authoritative only within
 their documented scopes.
@@ -88,7 +122,7 @@ their documented scopes.
   This limitation applies to the two standalone model commands above; the
   guided native setup separately configures its pinned optional model.
 
-## Guided local setup (preview 0.1.18)
+## Guided local setup (release 0.1.23)
 
 **Known release blocker (verified 2026-11-30):** the published Windows
 `v2.4.0-alpha` package includes Windows OS DLLs. A real network-disabled
@@ -100,7 +134,7 @@ or a corrected official package. Do not remove DLLs, disable application
 control, or interpret a matching download checksum as runtime compatibility.
 
 Open the extension's **Get started** walkthrough or run
-**ThemisDB DevDB Preview: Set Up Local Backend and Model** from the Command
+**ThemisDB DevDB: Set Up Local Backend and Model** from the Command
 Palette. It is also available from **Open Security and Capabilities**.
 
 1. Prefer **Connect an existing local backend** if one is already running.
@@ -123,8 +157,137 @@ Palette. It is also available from **Open Security and Capabilities**.
    With the optional model it additionally sends one fixed, non-sensitive
    eight-token inference request, with a 120-second request timeout.
    A failed start/check stops that window's process and retains installed
-   files/data for diagnosis. Only after successful checks can you apply the
-   new URL. MCP is not enabled and no issue/PR/chat corpus is imported.
+   files/data for diagnosis. MCP compatibility must also succeed before the
+   setup is recorded as healthy.
+5. Enter one `OWNER/REPO`, optionally provide a GitHub metadata-read token for
+   the full import, and approve the exact privacy scope. The token is held only
+   in extension memory for the active import; it is never persisted, logged or
+   forwarded to ThemisDB. Setup creates the issue/PR title and lookup indexes,
+   imports issue and PR metadata page by page, persists a backend checkpoint
+   after each confirmed batch and verifies final collection counts before the
+   state advances to `READY`. The URL is then saved in user settings. MCP still
+   requires a separate explicit enablement.
+6. To bring the metadata forward after development activity, run **Sync GitHub
+   Issue and PR Metadata**. This explicit opt-in sync starts from the durable
+   `updated_at` watermark, resumes interrupted pages, updates existing issue/PR
+   upserts and does not run in the background.
+
+The setup state is persisted in explicit, independently recorded phases:
+`NOT_INSTALLED`, `REVIEWED`, `INSTALLED`, `HEALTHY`, `READY`, and `MCP_ENABLED`.
+A setup cannot skip a phase. The manifest records the reviewed origin and
+available package, release, source, package digest, executable/configuration
+digests, exact healthy server and DevDB MCP compatibility evidence, plus the
+completed repository, schema version and issue/PR counts. MCP enablement is accepted only for the recorded ready origin while the live
+compatibility and bootstrap manifests and their stored counts still match.
+Disabling MCP returns the state to `READY`; changing the origin invalidates
+the state and fails closed to `NOT_INSTALLED`.
+
+Use **Show Sanitized Setup State** or the matching button in **Open Security
+and Capabilities** to write the allowlisted state manifest to the extension
+output channel. The manifest intentionally omits bearer tokens, secret storage,
+GitHub tokens and credentials.
+
+## Out-of-box GitHub bootstrap
+
+The guided bootstrap is self-contained in the VSIX and does not require Python,
+`gh`, a workspace clone or inherited GitHub credentials. It uses only
+`https://api.github.com/repos/...` and the loopback DevDB origin. A token is
+recommended for large repositories because unauthenticated GitHub access has
+low hourly request limits.
+
+For each approved repository, DevDB stores:
+
+- issues: number, title, state, labels, GitHub URL and creation/update timestamps;
+- pull requests: the same core metadata, base branch, merge status/commit,
+  and same-repository closing references parsed from the in-memory body;
+- a `devdb_bootstrap:v1` manifest with repository, schema/checkpoint state,
+  progress phase, and final issue/PR counts.
+
+The bootstrap does **not** store issue/PR bodies, comments, authors, changed
+file paths, commit messages, chat transcripts, patches or embeddings. Existing
+PR file/commit hydration remains a separately documented pilot capability.
+`READY` means the current bounded metadata tools have a complete persisted
+metadata snapshot for the selected repository; it does not claim GitHub
+freshness, complete code/change history or semantic-search quality.
+
+Writes use atomic entity batches and an idempotent upsert key. After each
+successful page, the backend manifest advances its next-page checkpoint.
+Cancellation, GitHub rate limiting, network failure and DevDB write failure
+leave confirmed pages and the checkpoint in place. Restart **Set Up Local
+Backend and Model**, select the same instance and same repository, and provide
+a token again if needed. A completed manifest can be checked and reused without
+re-fetching. A different repository is rejected instead of mixing data; use a
+separate DevDB instance.
+
+## Incremental GitHub synchronization
+
+After bootstrap, **Sync GitHub Issue and PR Metadata** performs a bounded
+incremental refresh without re-importing the full history. It:
+
+- fetches issues and pull requests sorted by `updated_at` descending;
+- stops at the previous durable watermark;
+- writes only newer records with stable `issues:<number>` and `prs:<number>`
+  keys;
+- refreshes changed PRs' `pr_file_sets` and `pr_commit_sets` from verified
+  before/after GitHub identities, so the snapshot metadata matches the refreshed
+  `head_sha` and `base_sha`;
+- records `files_complete: false` or `commits_complete: false` explicitly for
+  GitHub's 3,000-file and 250-commit limits instead of claiming completeness;
+- persists `devdb_sync:v1` after every successful page, including phase, page,
+  counts, watermark and completion timestamp;
+- resumes an interrupted sync from that phase/page instead of restarting;
+- keeps the optional token only in memory for the active command.
+
+The first sync deliberately uses the bootstrap start timestamp as its
+watermark, so records changed while the full bootstrap was in progress are
+refreshed rather than lost. Later syncs use the prior successful sync start
+time. The flow updates issue/PR metadata and bounded PR path/SHA snapshots, but
+does not add repository file contents, chat transcripts, authors, bodies,
+comments, embeddings or graph edges.
+It is manually invoked; the extension does not silently contact GitHub in the
+background.
+
+## Explicit repository snapshot ingest
+
+Run **Snapshot Selected Repository Files** after the backend is `READY`.
+Choose one trusted local folder and confirm the exact write. The VSIX scans the
+selected root without following symlinks and writes privacy-bounded
+`repo_files:<path-hash>` snapshots into the local DevDB. It stores relative
+paths, SHA-256 content hashes, UTF-8 text and byte sizes. Stable keys make
+reruns idempotent; changed files are replaced and removed files become
+tombstones without retaining the prior content.
+
+The scanner excludes VCS/dependency/build/cache directories and common
+credential/private-key files, skips binary and known high-confidence secret
+material, and enforces 10,000 files, 256 KiB per file and 50 MiB total.
+`devdb_repo_sync:v1` records the source-root fingerprint, exact scan identity,
+completed batch checkpoint and per-path hashes. A resumed scan is accepted only
+when the same root and scan identity are still present; a different root is
+rejected.
+
+Repository contents stay in the local DevDB and are **not** exposed by the
+published read-only Copilot MCP allowlist. This is a snapshot ingest workflow,
+not live file watching and not proof of Git provenance or GitHub freshness.
+
+## Explicit reviewed chat summary ingest
+
+Run **Import Reviewed Chat Summary** for either one explicitly selected VS Code
+`Chat: Export Chat...` JSON export or a separately prepared cloud-chat reviewed
+summary JSON. The VS Code path inspects request/response text locally to suggest
+at most 32 explicit same-repository GitHub issue/PR URLs, but does not return or
+persist the transcript. The cloud path accepts exactly `reviewed_id`, `summary`,
+`created_at` and `refs`; it never contacts a cloud provider or reads a cloud
+session history. The operator must review and attest both paths before writing.
+
+A separate confirmation attests that no raw transcript, secret or personal data
+is included. ThemisDB receives only the stable `chats:<sha256(id)>` key plus
+`summary`, `created_at` and `refs`; replay is idempotent. The published
+read-only MCP does not expose chats. The extension does not discover VS Code or
+cloud sessions, authenticate to cloud chat providers, or automatically upload
+conversations.
+
+See the [operator bootstrap runbook](BOOTSTRAP_RUNBOOK.md) for prerequisites,
+readiness diagnostics, retry, rollback, backup/restore and uninstall.
 
 ### Installation, model and lifecycle boundaries
 
@@ -174,7 +337,9 @@ Palette. It is also available from **Open Security and Capabilities**.
   GPU/VRAM auto-selection or useful embedding recommendation.
 - The config binds HTTP to `127.0.0.1`; the child environment excludes
   workspace credentials and `THEMIS_*` overrides, sets the gRPC host to
-  loopback, and does not permit insecure gRPC. No degraded-build or insecure
+  loopback, and does not permit insecure gRPC. The managed process receives
+  exactly the local single-tenant entity-write mode needed by guided bootstrap;
+  no parent `THEMIS_*` value is forwarded. No degraded-build or insecure
   HSM override is added. A release missing required runtime features may
   refuse startup; setup reports this instead of weakening those checks.
   Native code runs as the user, **not in a sandbox**. Loopback HTTP is
@@ -224,7 +389,7 @@ The packaged-host and live-pilot evidence below predates this setup feature.
 ## Additional traceability and Copilot capabilities
 
 - **Open Security and Capabilities** opens a VS Code webview with the current
-  preview's safety limits and buttons for existing commands. Opening the panel
+  release's safety limits and buttons for existing commands. Opening the panel
   sends no requests; each button invokes the existing command and its approval
   prompts. This webview is not a Copilot SDK canvas or an agent-facing tool.
 - The VSIX contributes the `themisdb-traceability`,
@@ -396,7 +561,7 @@ The packaged-host and live-pilot evidence below predates this setup feature.
   blocks; SDKs may concatenate them, so parse the JSON block rather than the
   entire normalized text as JSON.
 
-This preview does **not** create or traverse graph edges, unlock graph writes,
+This release does **not** create or traverse graph edges, unlock graph writes,
 read or write vectors, run arbitrary AQL, import data, start/stop Docker, or contact
 GitHub. The direct commands issue only documented GET requests; the DevDB MCP uses
 exact-entity GETs, the fixed read-only AQL scan, and the fixed indexed fulltext title search POSTs.
@@ -526,7 +691,19 @@ permission callback. This is not a VS Code Chat UI or consent test.
 An actual Copilot conversation is not yet verified. Isolate
 both the VS Code profile and `COPILOT_HOME` when running host tests: a separate
 VS Code profile alone does not isolate Copilot's own configuration.
-The package is a preview and is not installed or published by this command.
+The package is not installed or published by this command.
+
+Repository CI uses a separate VSIX-only pipeline,
+`.github/workflows/release-devdb-vscode.yml`. A successful `develop` build
+that touches the extension runs `npm ci`, `npm run build`, all focused tests,
+packages the VSIX, verifies its identity/digest and automatically publishes
+the exact artifact as a stable Marketplace release through OIDC. Automatic
+publication runs nightly at 03:00 UTC; ordinary pushes do not publish. Each runner
+derives a unique version from the checked-in extension version plus the
+GitHub run number and attempt; that CI-only change is not committed. A build,
+test, artifact or Marketplace authentication failure stops the release. This
+pipeline does not depend on the ThemisDB CMake/CTest or Docker release
+matrices, and no API token is stored in the repository.
 
 ## License
 
@@ -542,17 +719,17 @@ LicenseRef, not a standardized SPDX-listed license.
 | --- | --- |
 | `themisdbDevdb.baseUrl` | Application/user-level loopback REST URL; workspace and folder overrides are ignored, including in untrusted workspaces. Defaults to `http://127.0.0.1:28091` (the traceability pilot). |
 | `themisdbDevdb.requestTimeoutMs` | Per-request timeout, default 15 seconds, range 1–60 seconds. |
-| `ThemisDB DevDB Preview: Download a Hugging Face GGUF File` | Confirm a public source, local destination, trusted SHA-256 and size limit before downloading; does not load ThemisDB. |
-| `ThemisDB DevDB Preview: Pull a Model into the Local Ollama Store` | Confirm model and loopback endpoint before invoking Ollama; no GGUF export or ThemisDB load. |
-| `ThemisDB DevDB Preview: Enable Unauthenticated Read-Only MCP` | Explicitly approve the current numeric loopback origin and offer the MCP server to compatible connected Copilot sessions. |
-| `ThemisDB DevDB Preview: Disable Read-Only MCP` | Withdraw this window's server definition; check running and forwarded servers in the host's MCP controls. Withdrawal is not termination or revocation. |
-| `ThemisDB DevDB Preview: Enable CodeQL Snapshot Read-Only MCP` | Select one SARIF file and trusted Python executable, then explicitly approve the read-only server. |
-| `ThemisDB DevDB Preview: Disable CodeQL Snapshot Read-Only MCP` | Withdraw this window's CodeQL server definition; check running and forwarded servers in the host's MCP controls. Withdrawal is not termination or revocation. |
-| `ThemisDB DevDB Preview: Check Local DevDB Health` | Explicit GET health and version check. |
-| `ThemisDB DevDB Preview: Trace a PR (Read Only)` | Prompt for PR number, offset, and page size; issue GETs only. |
-| `ThemisDB DevDB Preview: Scan PRs for an Issue (Partial Snapshot)` | Confirm one credential-free page scan, then show its partiality caveat directly in VS Code and the output channel. |
-| `ThemisDB DevDB Preview: Store DevDB Bearer Token` | Store an optional token for the current origin and profile namespace in VS Code SecretStorage. |
-| `ThemisDB DevDB Preview: Clear Stored DevDB Bearer Token` | Remove the token for the current origin and the unused legacy unscoped token. |
+| `ThemisDB DevDB: Download a Hugging Face GGUF File` | Confirm a public source, local destination, trusted SHA-256 and size limit before downloading; does not load ThemisDB. |
+| `ThemisDB DevDB: Pull a Model into the Local Ollama Store` | Confirm model and loopback endpoint before invoking Ollama; no GGUF export or ThemisDB load. |
+| `ThemisDB DevDB: Enable Unauthenticated Read-Only MCP` | Explicitly approve the current numeric loopback origin and offer the MCP server to compatible connected Copilot sessions. |
+| `ThemisDB DevDB: Disable Read-Only MCP` | Withdraw this window's server definition; check running and forwarded servers in the host's MCP controls. Withdrawal is not termination or revocation. |
+| `ThemisDB DevDB: Enable CodeQL Snapshot Read-Only MCP` | Select one SARIF file and trusted Python executable, then explicitly approve the read-only server. |
+| `ThemisDB DevDB: Disable CodeQL Snapshot Read-Only MCP` | Withdraw this window's CodeQL server definition; check running and forwarded servers in the host's MCP controls. Withdrawal is not termination or revocation. |
+| `ThemisDB DevDB: Check Local DevDB Health` | Explicit GET health and version check. |
+| `ThemisDB DevDB: Trace a PR (Read Only)` | Prompt for PR number, offset, and page size; issue GETs only. |
+| `ThemisDB DevDB: Scan PRs for an Issue (Partial Snapshot)` | Confirm one credential-free page scan, then show its partiality caveat directly in VS Code and the output channel. |
+| `ThemisDB DevDB: Store DevDB Bearer Token` | Store an optional token for the current origin and profile namespace in VS Code SecretStorage. |
+| `ThemisDB DevDB: Clear Stored DevDB Bearer Token` | Remove the token for the current origin and the unused legacy unscoped token. |
 
 The previous unscoped token is not automatically used or migrated. Re-enter
 it for each intended origin if needed. Clearing a token removes only the
@@ -706,6 +883,20 @@ was not fully isolated and should not be repeated until their automatic startup
 can be suppressed. This verifies the VS Code MCP client test only—not a
 natural-language Copilot-session tool call, real DevDB access, or Docker
 end-to-end behavior.
+
+On 2026-12-15, the host scenario was updated for the persisted setup-state gate
+and was rerun with isolated user data and an isolated extension/workspace.
+The host recorded real provider registration, setup health, the compatibility
+manifest, `MCP_ENABLED`, and the enable-MCP command. The 2026-12-16 source
+adds a `READY` gate backed by live bootstrap-manifest and count checks; this
+new host path has not been exercised in that 2026-12-15 run. When VS Code entered the
+real MCP discovery/start boundary, the test window terminated its extension
+host before tool discovery; isolated reruns with trust disabled in either the
+launch arguments or user settings did not execute the remaining test body.
+The process exit code alone is therefore not accepted as host evidence.
+Provider registration and stdio MCP behavior are covered by automated tests,
+but a clean-host tool invocation and natural-language Copilot tool selection
+remain release gates.
 
 For the installed VS Code 1.148.0 build inspected on 2026-11-30,
 `--disable-extensions` disables user extensions, not built-in extensions.

@@ -211,6 +211,7 @@ test("backend config isolates storage, disables implicit downloads and defaults 
   try {
     assert.equal(backendEnvironment().THEMIS_HOST, undefined);
     assert.equal(backendEnvironment().THEMIS_WAL_GRPC_HOST, "127.0.0.1");
+    assert.equal(backendEnvironment().THEMIS_ENTITY_TRUSTED_SINGLE_TENANT, "1");
     assert.equal(backendEnvironment().NODE_OPTIONS, undefined);
     assert.equal(backendEnvironment().GITHUB_TOKEN, undefined);
   } finally {
@@ -240,10 +241,16 @@ test("resume verifies installation confinement, executable/config hashes and mis
   const signal = new AbortController().signal;
   const receipt = {
     directory, executable, config, model: false, tag: "v2.4.0-alpha", port: 28092,
-    executableSha256: await hashFile(executable, signal), configSha256: await hashFile(config, signal)
+    executableSha256: await hashFile(executable, signal), configSha256: await hashFile(config, signal),
+    asset: "backend.zip", source: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip",
+    sha256: digest
   };
   await fs.writeFile(join(directory, "receipt.json"), JSON.stringify(receipt));
-  assert.deepEqual(await loadInstallation(root, directory, signal), receipt);
+  assert.deepEqual(await loadInstallation(root, directory, signal), {
+    directory, executable, config, model: false, tag: "v2.4.0-alpha", port: 28092,
+    executableSha256: receipt.executableSha256, configSha256: receipt.configSha256,
+    packageName: receipt.asset, packageSource: receipt.source, packageSha256: receipt.sha256
+  });
   await fs.appendFile(config, " ");
   await assert.rejects(loadInstallation(root, directory, signal), /changed/);
   await fs.writeFile(config, JSON.stringify(backendConfig(directory, 28092, false)));
@@ -256,7 +263,9 @@ test("spawn failure is surfaced, clears ownership and does not leave a managed p
   const process = new BackendProcess();
   await assert.rejects(process.start({
     directory, executable: join(directory, "missing-backend"), config: join(directory, "server.json"),
-    executableSha256: digest, configSha256: digest, port: 0, model: false, tag: "v2.4.0-alpha"
+    executableSha256: digest, configSha256: digest, packageName: "backend.zip",
+    packageSource: "https://github.com/example/backend.zip", packageSha256: digest,
+    port: 0, model: false, tag: "v2.4.0-alpha"
   }, new AbortController().signal, () => undefined), /ENOENT|exited/);
   assert.equal(process.running, false);
   await process.stop();
@@ -270,6 +279,10 @@ test("installation publishes a resumable isolated instance and cancellation remo
   const port = address.port;
   await new Promise<void>((done, reject) => server.close(error => error ? reject(error) : done()));
   const parsed = parseRelease(release());
+  const disk = mock.method(fs, "statfs", async () => ({
+    type: 0, bsize: 1, blocks: 8 * 1024 ** 3,
+    bfree: 8 * 1024 ** 3, bavail: 8 * 1024 ** 3, files: 0, ffree: 0
+  }));
   const stub = mock.method(downloads, "downloadRelease", async (options: downloads.DownloadOptions) => {
     const target = join(options.directory, options.filename);
     await fs.writeFile(target, zipfile([{
@@ -303,7 +316,10 @@ test("installation publishes a resumable isolated instance and cancellation remo
       assert.equal(model.mock.callCount(), 0);
       assert.deepEqual(await fs.readdir(root), [installed.directory.split(/[\\/]/).at(-1)]);
     } finally { model.mock.restore(); }
-  } finally { stub.mock.restore(); }
+  } finally {
+    stub.mock.restore();
+    disk.mock.restore();
+  }
 }));
 
 test("application-control failures show the Windows status and do not recommend bypassing protection", () => fixture(async directory => {
@@ -319,7 +335,9 @@ test("application-control failures show the Windows status and do not recommend 
     try {
       await assert.rejects(runtime.start({
         directory, executable: "fixture-never-executed", config: "fixture-not-loaded",
-        executableSha256: digest, configSha256: digest, port: 0, model: false, tag: "v2.4.0-alpha"
+        executableSha256: digest, configSha256: digest, packageName: "backend.zip",
+        packageSource: "https://github.com/example/backend.zip", packageSha256: digest,
+        port: 0, model: false, tag: "v2.4.0-alpha"
       }, new AbortController().signal, () => undefined),
       /Windows application control.*0xC0E90002.*Do not disable Windows protections/);
       assert.equal(runtime.running, false);
@@ -369,7 +387,9 @@ test("owned runtime checks real loopback health and bounded inference, stops onl
     try {
       const start = runtime.start({
         directory: process.cwd(), executable: "fixture-never-executed", config: "fixture-not-loaded",
-        executableSha256: digest, configSha256: digest, port, model: true, tag: "v2.4.0-alpha"
+        executableSha256: digest, configSha256: digest, packageName: "backend.zip",
+        packageSource: "https://github.com/example/backend.zip", packageSha256: digest,
+        port, model: true, tag: "v2.4.0-alpha"
       }, new AbortController().signal, () => undefined);
       if (tokens === 2) {
         await start;

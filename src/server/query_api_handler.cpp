@@ -2332,8 +2332,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (field == "id") {
                   return edgeId;
                 }
-                auto eblob = checkedQueryApiRead(
-                    *storage_, themis::KeySchema::makeGraphEdgeKey(edgeId));
+                auto eblob = graph_index_->readEdgeDocument(edgeId);
                 if (!eblob) {
                   return std::nullopt;
                 }
@@ -2988,8 +2987,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (!needLoad) {
                   return true;
                 }
-                auto blob = checkedQueryApiRead(
-                    *storage_, themis::KeySchema::makeGraphEdgeKey(edgeId));
+                auto blob = graph_index_->readEdgeDocument(edgeId);
                 if (!blob) {
                   return false;
                 }
@@ -3016,8 +3014,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
                 if (p.field == "id") {
                     return cmp(edgeId, p.literal, p.op);
                 }
-                auto blob = checkedQueryApiRead(
-                    *storage_, themis::KeySchema::makeGraphEdgeKey(edgeId));
+                auto blob = graph_index_->readEdgeDocument(edgeId);
                 if (!blob) {
                   return false;
                 }
@@ -3224,8 +3221,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
             } else if (retMode == RetMode::Edge) {
                 res["count"] = themis::utils::conversion::safe_size_to_int(resultEdgeIds.size());
                 for (const auto& eid : resultEdgeIds) {
-                    auto eblob = checkedQueryApiRead(
-                        *storage_, themis::KeySchema::makeGraphEdgeKey(eid));
+                    auto eblob = graph_index_->readEdgeDocument(eid);
                     if (eblob) {
                         try {
                             auto edgeEnt = themis::BaseEntity::deserialize(eid, *eblob);
@@ -3292,8 +3288,7 @@ http::response<http::string_body> QueryApiHandler::handleQueryAql(
 
                     // Lade Edge-Entities
                     for (const auto& eid : edges) {
-                        auto eblob = checkedQueryApiRead(
-                            *storage_, themis::KeySchema::makeGraphEdgeKey(eid));
+                        auto eblob = graph_index_->readEdgeDocument(eid);
                         if (eblob) {
                             try {
                                 auto eent = themis::BaseEntity::deserialize(eid, *eblob);

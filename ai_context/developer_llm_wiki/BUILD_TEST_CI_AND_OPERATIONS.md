@@ -32,6 +32,28 @@ Status: Active
   `docs/operations/DEVELOPER_DIARY_SYNC.md` and
   `ai_context/developer_llm_wiki/DEVELOPER_DOC_REFRESH_CONTRACT.md`.
 
+## Independent DevDB VSIX Marketplace pipeline
+
+- `.github/workflows/release-devdb-vscode.yml` runs at 03:00 UTC nightly for
+  `develop` and supports manual dispatch on `develop`. Ordinary extension
+  pushes no longer publish, avoiding Marketplace version/queue churn.
+- Every successful run executes `npm ci`, `npm run build`, `npm test`, derives a
+  runner-local unique Marketplace version, packages and verifies the VSIX, and
+  then starts a downstream OIDC stable publication.
+- The publisher consumes the exact uploaded SHA-256 artifact. OIDC requires the
+  external `devdb-marketplace-production` Trusted Publishing policy; no token is
+  stored in the repository. External environment review rules must not gate the
+  job if publication after every successful build is required.
+- On 2026-12-16 the environment had no required reviewers or wait timer and a
+  custom branch policy allowing exactly `develop`; the Marketplace Trusted
+  Publishing policy itself remains publisher-owned external configuration.
+- The Marketplace identity is verified: extension
+  `makr-code.themisdb-devdb-vscode-preview` exists at `0.1.0`; the generated
+  CI versions are above the checked-in `0.1.20` base.
+- CMake, CTest, Docker, branch promotion, and edition release workflows are not
+  dependencies. Marketplace availability remains external and is not proven by
+  source or local workflow lint alone.
+
 ## Linux CTest compiler-cache health
 
 - The Linux CTest lane in `.github/workflows/reusable-mainline-validation-gates.yml`
@@ -647,7 +669,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-clang-fast.yml
 - Kategorie: build_test_ci
-- Hash: `7d5985d376be02c2`
+- Hash: `be8000e3c9068f47`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-content-regression.yml
@@ -977,7 +999,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/release-devdb-vscode.yml
 - Kategorie: build_test_ci
-- Hash: `f74a4fc018cff1cd`
+- Hash: `c2664370abdd1641`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-docker-approval.yml

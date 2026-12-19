@@ -1,6 +1,6 @@
 > Author: ThemisDB Team
 > Created: 2026-10-30
-> Last Updated: 2026-11-19
+> Last Updated: 2026-12-16
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -23,6 +23,7 @@ This page is a navigational summary. The declarations in `include/graph/` and `i
 | Surface | Header | Purpose and contract notes |
 |---|---|---|
 | `GraphIndexManager::boundedBfs` | [graph_index.h](../../include/index/graph_index.h) | Graph-scoped outgoing traversal with explicit depth, vertex, edge-examination, cooperative timeout, and optional candidate/content-meter bounds; errors do not return partial results. |
+| `GraphIndexManager::addEdge` / `deleteEdge` | [graph_index.h](../../include/index/graph_index.h) | Authoritative unscoped manager-owned edge document and bidirectional adjacency mutation. Same-ID add validates existing identity and atomically replaces endpoints and `_type`; loaded topology is published only after commit. Delete is idempotent; invalid or legacy-ambiguous identity fails closed. |
 | `GraphQueryOptimizer` | [graph_query_optimizer.h](../../include/graph/graph_query_optimizer.h) | Optimizes shortest-path, k-hop, pattern-match, and reachability plans; executes BFS/DFS/Dijkstra and supports streams and incremental BFS. Query constraints include bounds, filters, timeouts, and optional execution hints. |
 | `PathConstraints` | [path_constraints.h](../../include/graph/path_constraints.h) | Builds and checks path constraints, including required/forbidden vertices and edges, length, weight, uniqueness, custom predicates, and ontology rules. |
 | `ParallelTraversal` | [parallel_traversal.h](../../include/graph/parallel_traversal.h) | Multi-source BFS/DFS; `Config` carries depth/result caps, thread count, timeout, forbidden vertices, and fan-out threshold. |
@@ -43,6 +44,19 @@ This input-local check does **not** detect collisions with existing records,
 other batches, other managers, raw writers, or old binaries. The legacy graph
 keyspace remains ambiguous; this check is not a V2 cutover, migration, fencing
 mechanism, or a graph-integrity guarantee.
+
+The HTTP graph mutation handler delegates directly to
+`GraphIndexManager::addEdgeWithOutcome()` and `deleteEdgeWithOutcome()`. It
+does not perform a second
+generic graph-key write or delete. A successful HTTP response therefore follows
+the authoritative RocksDB batch commit; incremental-query notification is
+emitted afterward from the exact fenced predecessor returned by the mutation.
+A notification callback failure is logged and exposed as
+`incremental_queries_notified: false` on an otherwise successful committed
+response; it never converts that committed operation into an HTTP error.
+A commit failure reports an error and does not publish the staged in-memory
+topology. Caller-owned graph batches and transactions remain
+unsupported and fail closed rather than becoming a raw-key compatibility path.
 
 PropertyGraph type and typed-outgoing queries use the complete edge-ID suffix
 and a single snapshot. Matching ID/type documents with missing endpoints, and

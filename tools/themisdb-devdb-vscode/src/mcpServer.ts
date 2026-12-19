@@ -1,5 +1,9 @@
 import { DevDbClient, DevDbError } from "./devdbClient";
 import { mcpOrigin } from "./mcpSecurity";
+import {
+  DEVDB_MCP_ADAPTER_VERSION,
+  DEVDB_MCP_CONTRACT_VERSION
+} from "./mcpCompatibility";
 
 const tools = [
   {
@@ -194,7 +198,11 @@ async function callTool(client: DevDbClient, params: unknown): Promise<object> {
   }
 }
 
-export async function handleMessage(client: DevDbClient, message: unknown): Promise<object | undefined> {
+export async function handleMessage(
+  client: DevDbClient,
+  message: unknown,
+  expectedContractVersion?: number
+): Promise<object | undefined> {
   if (!record(message) || message.jsonrpc !== "2.0" || typeof message.method !== "string") {
     return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request." } };
   }
@@ -209,10 +217,29 @@ export async function handleMessage(client: DevDbClient, message: unknown): Prom
   switch (message.method) {
     case "initialize": {
       const requested = record(message.params) ? message.params.protocolVersion : undefined;
+      if (expectedContractVersion !== undefined) {
+        try {
+          await client.checkMcpCompatibility(expectedContractVersion);
+        } catch (error) {
+          return {
+            jsonrpc: "2.0",
+            id,
+            error: {
+              code: -32002,
+              message: error instanceof DevDbError
+                ? error.message
+                : "DevDB MCP compatibility check failed."
+            }
+          };
+        }
+      }
       result = {
         protocolVersion: typeof requested === "string" && protocols.includes(requested) ? requested : protocols[0],
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: "themisdb-devdb-readonly", version: "0.1.0" },
+        serverInfo: {
+          name: "themisdb-devdb-readonly",
+          version: DEVDB_MCP_ADAPTER_VERSION
+        },
         instructions: "Read-only local snapshots; exact entity lookup is limited to stored issues, PRs, PR file sets, and PR commit sets. Multi-entity lookup performs at most eight selected exact-key reads and fails as a whole if any read fails. Issue links are parsed closing references. PR path scope reports literal path counts from one selected stored snapshot only and never identifies missing tests or docs. PR scan pages may read the entire collection, are unordered, and never establish absence, completeness, or GitHub freshness. Issue candidate suggestions use only top BM25 matches from the stored PR-title index and do not establish completeness or GitHub freshness."
       };
       break;
@@ -233,8 +260,16 @@ export async function handleMessage(client: DevDbClient, message: unknown): Prom
 }
 
 async function main(): Promise<void> {
-  if (process.argv.length !== 4) {
+  if (process.argv.length !== 6) {
     throw new Error("Invalid launch configuration.");
+  }
+  const expectedContractVersion = Number(process.argv[4]);
+  if (!Number.isInteger(expectedContractVersion) ||
+      expectedContractVersion !== DEVDB_MCP_CONTRACT_VERSION) {
+    throw new Error("Unsupported DevDB MCP contract version.");
+  }
+  if (process.argv[5] !== DEVDB_MCP_ADAPTER_VERSION) {
+    throw new Error("Adapter version mismatch with bundled extension.");
   }
   const client = new DevDbClient(mcpOrigin(process.argv[2]), undefined, Number(process.argv[3]));
   // Bound input before readline can buffer an arbitrary-length line.
@@ -260,7 +295,9 @@ async function main(): Promise<void> {
         }) + "\n");
         continue;
       }
-      const reply = await handleMessage(client, request);
+      const reply = await handleMessage(
+        client, request, expectedContractVersion
+      );
       if (reply) {
         process.stdout.write(JSON.stringify(reply) + "\n");
       }

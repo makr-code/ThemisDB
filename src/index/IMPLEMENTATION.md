@@ -71,10 +71,17 @@ prescription to add behavior to an unrelated storage or embedding subsystem.
    prefix, validates every record and TVOWN tuple, then atomically replaces
    its manager-local cache and built-in HNSW state. A failed scan leaves the
    manager unavailable.
-5. HNSW `saveIndex()` and `loadIndex()` return an error without writing or
-   replacing the index until generation- and contract-bound persistence exists.
-   HNSW initialization also rejects existing vectors and unbound snapshot
-   artifacts. In non-HNSW RocksDB builds the plaintext
+5. Scoped `saveIndex()` and `loadIndex()` use the generation- and contract-bound
+   JSON format `scoped-ann-snapshot.json`. Its immutable target directory must
+   not already exist. The payload binds scope, logical index, metric/dimension,
+   HNSW or brute-force backend, ANN parameters, the complete generation
+   contract, generation, manifest count/digest and one storage hash per PK.
+   It contains no ANN binary and no authoritative vectors. Load requires an
+   initialized manager, validates all snapshot and current RocksDB fields, and
+   rebuilds cache/HNSW only from authoritative storage. Any failure leaves the
+   manager state unchanged. Unscoped HNSW `saveIndex()` and `loadIndex()` remain
+   unavailable, and unscoped HNSW initialization rejects unverified artifacts.
+   In non-HNSW RocksDB builds the unscoped plaintext
    fallback supports uncompressed `embedding` fields, with no active advanced
    backend or enabled/invalid vector or HNSW encryption configuration.
    The snapshot includes vectors and storage digests. Loading verifies all
@@ -89,9 +96,10 @@ collection, logical index name, and logical PK as separately length-prefixed
 physical key components. It never reads legacy `vec:` records. Scoped writes
 require exact TVOWN v1 ownership and plaintext embedding data; encrypted,
 SQ8, and lossless-compression representation fields are rejected even when a
-plaintext embedding is also present. Encrypted persistence, alternative ANN
-backends, and snapshot save/restore are rejected until they have a verified
-scoped lifecycle contract. The manager-local cache/HNSW keeps candidate
+plaintext embedding is also present. Encrypted persistence and alternative ANN
+backends remain rejected. Scoped snapshot save/load is limited to this
+storage-authoritative JSON recovery slice; it does not provide ANN binary
+restoration or a standalone backup. The manager-local cache/HNSW keeps candidate
 generation namespace-bounded, but does not fence other managers or raw storage
 writers. Scoped managers cannot mutate global vector/HNSW encryption settings.
 This slice does not enable gRPC VectorSearch, FilteredVectorSearch, or dense

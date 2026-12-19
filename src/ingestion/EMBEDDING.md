@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-30"
-Last Updated: "2026-10-31"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -43,15 +43,18 @@ relying on vector indexing.
 `ReindexDecisionEngine::decide_reindex()` compares old and new metadata in
 order, returning on the first match:
 
-1. embedding model ID changed;
+1. model ID, nonempty model hash or provider, or normalization changed;
 2. embedding dimensionality changed;
-3. chunking profile ID changed;
-4. index schema major version changed.
+3. chunking profile ID or parameters changed;
+4. index schema major version or selected index parameters changed.
 
 It reports a reason, a fixed estimate (3,600 seconds for model or dimension
 changes, 1,800 for chunking, and 7,200 for schema-major changes), and an
-`atomic_rollback_available` flag. The simplified APIs compare only their named
-metadata family.
+`atomic_rollback_available` flag. The simplified APIs compare only subsets of
+their named metadata family: the embedding-only API omits provider and
+normalization, the chunking-only API omits sentence boundary and size limits,
+and the schema-only API omits BM25, HNSW construction, and fusion parameters.
+Missing hashes or providers do not trigger a mismatch.
 
 This engine is a decision helper. In the inspected implementation it does not
 persist a manifest, build an index, perform dual reads, or invoke the separate
@@ -68,11 +71,10 @@ rollout behavior must not be assumed to exist based on these helpers alone.
 
 Embedding and chunking metadata structures serialize identifiers, dimensions,
 hash/provider fields, chunk profile parameters, and schema details to JSON.
-Keep the identifiers stable and update them when the model, output dimension, or
-chunking behavior changes; the decision helper compares profile ID rather than
-all individual chunking fields. Likewise, it compares only the schema major
-version, so parameter changes within a major version do not trigger this
-decision.
+Keep identifiers stable and update them when the model, output dimension, or
+chunking behavior changes. The full decision compares chunking parameters and
+selected schema parameters even when their identifiers and major version do
+not change. It does not validate artifact hashes or prove migration occurred.
 
 The `chunk_tt_decompose` step is optional and consumes already-produced
 embeddings. It applies a `shouldDecompose()` κ gate (default `min_kappa = 1.3`),

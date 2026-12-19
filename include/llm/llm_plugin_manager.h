@@ -82,6 +82,16 @@ public:
      *       and model unloading remain serialized by the concrete plugin.
      */
     [[nodiscard]] std::shared_ptr<ILLMPlugin> acquireDefaultPlugin() const;
+
+    /**
+     * @brief Acquire shared ownership of the current default plugin.
+     * @return A shared plugin handle, or an empty handle when no default exists.
+     * @throws std::system_error if locking the manager state fails.
+     * @note Selection is synchronized with registration, removal and default
+     *       changes. The handle keeps the selected plugin alive across those
+     *       changes and manager destruction; it does not synchronize plugin calls.
+     */
+    [[nodiscard]] std::shared_ptr<ILLMPlugin> getDefaultPluginHandle() const;
     
     /**
      * @brief Set Default Plugin.

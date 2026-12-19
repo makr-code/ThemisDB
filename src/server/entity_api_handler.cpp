@@ -806,6 +806,24 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         return *resp;
     }
     auto span = Tracer::startSpan("PUT /entities/:key");
+    bool primary_committed = false;
+    const auto makeIndeterminateResponse = [&, this](
+        http::status status,
+        const std::string& concern,
+        const std::string& detail) {
+        json response = {
+            {"success", false},
+            {"error", true},
+            {"status_code", static_cast<int>(status)},
+            {"write_concern", concern},
+            {"primary_committed", true},
+            {"outcome", "locally_committed_indeterminate"},
+            {"retry_safe", false},
+            {"message", "Entity primary write is committed, but the requested "
+                        "durability acknowledgement was not satisfied: " + detail}
+        };
+        return makeResponse(status, response.dump(), req);
+    };
     
     try {
         std::string concern_str = "ONE";
@@ -832,15 +850,29 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                 "Unsupported write_concern: " + concern_str,
                 req);
         }
-        if (concern_level != sharding::WriteConcern::ONE &&
-            (!config_.feature_replication ||
-             !replication_coordinator_ ||
-             !replication_coordinator_->isEnabled())) {
-            span.setStatus(false, "Replication unavailable");
-            return makeErrorResponse(
-                http::status::service_unavailable,
-                "Requested write concern cannot be met because replication is unavailable",
-                req);
+        sharding::WriteConcernConfig wc_config;
+        wc_config.level = concern_level;
+        wc_config.timeout = config_.write_concern_timeout;
+        if (concern_level != sharding::WriteConcern::ONE) {
+            if (!config_.feature_replication || !replication_coordinator_ ||
+                !wal_manager_) {
+                span.setStatus(false, "Replication unavailable");
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Requested write concern cannot be met because replication or "
+                    "durable WAL dependencies are unavailable",
+                    req);
+            }
+            const auto preflight =
+                replication_coordinator_->preflightWriteConcern(wc_config);
+            if (!preflight.success) {
+                span.setStatus(false, preflight.error_message);
+                return makeErrorResponse(
+                    http::status::service_unavailable,
+                    "Requested write concern cannot be met: " +
+                        preflight.error_message,
+                    req);
+            }
         }
 
         // Parse request body
@@ -882,6 +914,16 @@ http::response<http::string_body> EntityApiHandler::handlePut(
 
         if (auto resp = requireCollectionPolicy(req, request_auth, "write", table)) {
             return *resp;
+        }
+
+        if (config_.feature_raid &&
+            (!redundancy_manager_ || !hash_ring_ || !shard_topology_)) {
+            span.setStatus(false, "RAID dependencies unavailable");
+            return makeErrorResponse(
+                http::status::service_unavailable,
+                "Requested RAID durability cannot be met because its dependencies "
+                "are unavailable",
+                req);
         }
 
         span.setAttribute("entity.table", table);
@@ -995,6 +1037,7 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                 "Transactional entity write failed: " + commit_status.message,
                 req);
         }
+        primary_committed = true;
 
         // Geo MVP: Update spatial index if enabled (best-effort, non-transactional)
         if (spatial_index_ && config_.feature_geo) {
@@ -1037,31 +1080,25 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         // RAID redundancy: Apply redundancy strategy if enabled
         // This ensures RAID modes (MIRROR, STRIPE, PARITY, etc.) are applied at runtime
         bool raid_applied = false;
-        if (redundancy_manager_ && hash_ring_ && shard_topology_ && config_.feature_raid) {
+        if (config_.feature_raid) {
             const auto configured_redundancy = redundancy_manager_->getConfig(table);
-            bool mirror_all_required =
-                configured_redundancy.mode == sharding::RedundancyMode::MIRROR &&
-                configured_redundancy.write_concern == sharding::WriteConcern::ALL;
-            const auto fail_mirror_all = [this, &req, &span](
+            const auto raid_concern =
+                sharding::toString(configured_redundancy.write_concern);
+            const auto fail_raid_concern = [&, this](
                 const std::string& reason) {
                 const auto error =
-                    "MIRROR write did not satisfy ALL; the primary write may "
-                    "already be committed and replica state is indeterminate: " +
-                    reason;
+                    "Configured RAID write did not satisfy " + raid_concern +
+                    ": " + reason;
                 span.setAttribute("raid.success", false);
                 span.setAttribute("raid.error_message", reason);
                 span.setStatus(false, error);
-                return makeErrorResponse(
-                    http::status::service_unavailable, error, req);
+                return makeIndeterminateResponse(
+                    http::status::service_unavailable, raid_concern, error);
             };
             try {
                 // Get redundancy strategy for this collection (table)
                 auto strategy = redundancy_manager_->getStrategy(table);
                 if (strategy) {
-                    const auto strategy_config = strategy->getConfig();
-                    mirror_all_required =
-                        strategy_config.mode == sharding::RedundancyMode::MIRROR &&
-                        strategy_config.write_concern == sharding::WriteConcern::ALL;
                     THEMIS_DEBUG("Applying RAID redundancy for {}:{} using mode {}", 
                                 table, pk, static_cast<int>(strategy->getConfig().mode));
                     
@@ -1127,9 +1164,7 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                         THEMIS_WARN("RAID write failed for {}: {}", key, write_result.error_message);
                         span.setAttribute("raid.success", false);
                         span.setAttribute("raid.error_message", write_result.error_message);
-                        if (mirror_all_required) {
-                            return fail_mirror_all(write_result.error_message);
-                        }
+                        return fail_raid_concern(write_result.error_message);
                     } else {
                         raid_applied = true;  // Only set to true when actually successful
                         span.setAttribute("raid.success", true);
@@ -1139,15 +1174,13 @@ http::response<http::string_body> EntityApiHandler::handlePut(
                         THEMIS_DEBUG("RAID write successful for {}: {} shards written in {}ms", 
                                    key,write_result.written_shards.size(), write_result.latency.count());
                     }
-                } else if (mirror_all_required) {
-                    return fail_mirror_all("redundancy strategy is unavailable");
+                } else {
+                    return fail_raid_concern("redundancy strategy is unavailable");
                 }
             } catch (const std::exception& e) {
                 THEMIS_WARN("RAID redundancy processing error: {}", e.what());
-                if (mirror_all_required) {
-                    return fail_mirror_all(
-                        std::string("RAID processing failed: ") + e.what());
-                }
+                return fail_raid_concern(
+                    std::string("RAID processing failed: ") + e.what());
             }
         }
 
@@ -1157,12 +1190,8 @@ http::response<http::string_body> EntityApiHandler::handlePut(
 
         // Write concern enforcement (RAID replication)
         // Parse write concern from query params (default: ONE)
-        sharding::WriteConcernConfig wc_config;
-        wc_config.level = concern_level;
-        wc_config.timeout = std::chrono::milliseconds(5000); // 5s default
-
         // If replication coordinator exists and concern > ONE, wait for quorum
-        if (replication_coordinator_ && config_.feature_replication && wc_config.level != sharding::WriteConcern::ONE) {
+        if (wc_config.level != sharding::WriteConcern::ONE) {
             // Append to WAL to track LSN
             sharding::WALEntry wal_entry;
             wal_entry.lsn = wal_manager_ ? wal_manager_->getCurrentLSN() : sharding::LSN{0, 0};
@@ -1187,8 +1216,13 @@ http::response<http::string_body> EntityApiHandler::handlePut(
             if (!write_result.success) {
                 THEMIS_WARN("Write concern {} failed for {}: {}", concern_str, key, write_result.error_message);
                 span.setStatus(false, write_result.error_message);
-                return makeErrorResponse(http::status::service_unavailable,
-                    "Write concern not met: " + write_result.error_message, req);
+                const auto timeout =
+                    write_result.error_message.find("timeout") != std::string::npos;
+                return makeIndeterminateResponse(
+                    timeout ? http::status::gateway_timeout
+                            : http::status::service_unavailable,
+                    concern_str,
+                    write_result.error_message);
             }
             span.setAttribute("write_concern.level", concern_str);
             span.setAttribute("write_concern.acks", static_cast<int64_t>(write_result.replicas_acknowledged));
@@ -1205,11 +1239,23 @@ http::response<http::string_body> EntityApiHandler::handlePut(
     } catch (const json::exception& e) {
         THEMIS_ERROR("PUT entity JSON error: {}", e.what());
         span.setStatus(false, e.what());
+        if (primary_committed) {
+            return makeIndeterminateResponse(
+                http::status::internal_server_error,
+                "unknown",
+                "Post-commit durability processing failed");
+        }
         return makeErrorResponse(http::status::bad_request, 
             "Invalid JSON: " + std::string(e.what()), req);
     } catch (const std::exception& e) {
         THEMIS_ERROR("PUT entity error: {}", e.what());
         span.setStatus(false, e.what());
+        if (primary_committed) {
+            return makeIndeterminateResponse(
+                http::status::internal_server_error,
+                "unknown",
+                "Post-commit durability processing failed");
+        }
         return makeErrorResponse(http::status::internal_server_error, e.what(), req);
     }
 }

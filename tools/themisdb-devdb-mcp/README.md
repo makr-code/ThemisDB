@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-22"
-Last Updated: "2026-11-29"
+Last Updated: "2026-12-16"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,6 +17,14 @@ Exact model backend not verifiable from final document text alone.
 Dependency-free stdio [Model Context Protocol](https://modelcontextprotocol.io) server that
 exposes the REST API of the local ThemisDB developer database
 (`docker/docker-compose.devdb.yml`) as tools for GitHub Copilot in VS Code.
+
+For a clean desktop setup, the preview VSIX now provides a self-contained,
+checkpointed GitHub issue/PR metadata bootstrap in TypeScript. It does not
+require this Python adapter or `gh`; see
+[`themisdb-devdb-vscode/README.md`](../themisdb-devdb-vscode/README.md) and
+its [operator runbook](../themisdb-devdb-vscode/BOOTSTRAP_RUNBOOK.md). The
+Python import and hydration tools below remain the explicit operator path for
+advanced pilots and separately selected PR file/commit snapshots.
 
 ## Setup
 
@@ -361,14 +369,16 @@ which is reserved for issue targets.
 `prs.files_complete` is false so an absent file list cannot be mistaken for
 evidence that a PR touched no files. The metadata import does not enable
 graph writes. `themis_put_entity` and `themis_put_entities` perform idempotent
-upserts through the server's `PUT /entities/` route with the `table:pk` key in
-the request body, and reject responses that do not confirm the same key. The
+upserts through the server's `PUT /entities/{table:pk}` route, with the same
+key repeated in the request body, and reject responses that do not confirm
+the key. The
 adapter stores known array fields as compact JSON text because the current
 entity field projection cannot expose arbitrary JSON arrays; AQL and trace
 results decode those fields back into arrays for tool callers.
-The isolated traceability pilot currently contains 3,616 issue and 4,765 PR
-metadata records (verified 2026-11-24); this does not include commit details,
-chat transcripts, or embeddings.
+The isolated live pilot contains 3,971 issue and 5,173 PR metadata records
+(verified 2026-12-16). It also contains 5,165 complete file snapshots and
+5,169 complete commit snapshots; the known over-limit exclusions below remain.
+This import does not contain chat transcripts or embeddings.
 
 ### PR changed-file metadata
 
@@ -397,8 +407,11 @@ completeness cannot be established, or any incomplete
 or changing result. `files_complete` applies only to the recorded head/base
 snapshot; compare those IDs with GitHub before treating it as current.
 
-Completed PRs are written one at a time; a failure stops processing without
-claiming the remaining PRs were imported. With `--skip-oversized`, PRs hitting
+Non-batched selections are written one at a time. `--graphql-batch` writes
+confirmed groups of at most 20 through the atomic entity-batch endpoint. If a
+GraphQL batch fails, the same group is retried through the bounded REST path
+before any snapshot is reported; individual limit and validation failures still
+stop by default. With `--skip-oversized`, PRs hitting
 the GitHub limit are reported and processing continues; the command still exits
 nonzero if any PR was skipped. Rerunning the same selection replaces
 only the separate file-set records. It does not update `prs.files` or enable
@@ -417,9 +430,9 @@ python tools\themisdb-devdb-mcp\report_import_completeness.py
 The report exits nonzero for known incomplete or unavailable coverage. It
 compares projected metadata in sequential collection reads; it does not
 revalidate snapshot payloads, verify GitHub freshness, or provide an atomic
-database snapshot. On 2026-11-27 it counted 4,757 file sets and 4,761 commit
+database snapshot. On 2026-12-16 it counted 5,165 file sets and 5,169 commit
 sets, with eight and four PRs respectively missing eligible snapshots.
-Read-only GitHub checks on the same date found that all eight missing file
+Read-only GitHub checks found that all eight missing file
 snapshots (#120, #4442, #4813, #5547, #5548, #5899, #6250, and #8017)
 exceeded the importer's file-list threshold. The four missing commit snapshots
 (#4442, #4813, #5547, and #5548) exceeded its 250-commit threshold.

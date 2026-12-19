@@ -39,7 +39,9 @@ class DevDbGitHubImportTests(TestCase):
             })
 
         self.assertTrue(result["success"])
-        self.assertEqual(request.call_args.args[0:2], ("PUT", "/entities/"))
+        self.assertEqual(
+            request.call_args.args[0:2], ("PUT", "/entities/issues:431")
+        )
         body = request.call_args.args[2]
         self.assertEqual(body["key"], "issues:431")
         self.assertEqual(json.loads(body["blob"]), document)
@@ -390,6 +392,21 @@ class DevDbPrFileImportTests(TestCase):
             result = pr_files.main(["--skip-oversized", "--pr", "1", "--pr", "2"])
         self.assertEqual(result, 1)
         self.assertEqual(fetch.call_count, 1)
+
+    def test_graphql_file_failure_falls_back_to_rest_batch(self):
+        documents = [{"number": 1, "file_count": 1}, {"number": 2, "file_count": 2}]
+        with patch.object(
+            pr_files, "fetch_file_batch",
+            side_effect=pr_files.github.ImportError("GraphQL 502"),
+        ), patch.object(pr_files, "fetch_file_set", side_effect=documents) as fetch, \
+             patch.object(pr_files, "store_snapshot_batch") as store, \
+             redirect_stderr(io.StringIO()), redirect_stdout(io.StringIO()):
+            result = pr_files.main([
+                "--apply", "--graphql-batch", "--pr", "1", "--pr", "2"
+            ])
+        self.assertEqual(result, 0)
+        self.assertEqual(fetch.call_count, 2)
+        store.assert_called_once_with("pr_file_sets", documents)
 
     def test_oversized_stops_by_default(self):
         with patch.object(pr_files, "fetch_file_set", side_effect=pr_files.FileSetLimitError(

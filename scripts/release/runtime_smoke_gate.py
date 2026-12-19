@@ -126,12 +126,30 @@ def validate_tree(root, report, timeout, dependencies_only=False):
         raise ValueError(f"Invalid server version: {report['version']!r}")
     if dependencies_only:
         return
-    with socket.socket() as listener:
+    with socket.socket() as listener, socket.socket() as grpc_listener:
         listener.bind(("127.0.0.1", 0))
+        grpc_listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
+        grpc_port = grpc_listener.getsockname()[1]
+    env.update({
+        "THEMIS_WAL_GRPC_HOST": "127.0.0.1",
+        "THEMIS_WAL_GRPC_PORT": str(grpc_port),
+        "THEMIS_WAL_GRPC_ENABLE_MTLS": "false",
+        "THEMIS_WAL_GRPC_ALLOW_INSECURE": "true",
+    })
     with tempfile.TemporaryDirectory(prefix="themis-runtime-data-") as data:
         log = Path(data) / "server.log"
         config = Path(data) / "config.json"
+        env.update({
+            "THEMIS_HOST": "127.0.0.1",
+            "THEMIS_PORT": str(port),
+            "THEMIS_DATA_DIR": str(Path(data) / "db"),
+            "THEMIS_WORKER_THREADS": "2",
+            "THEMIS_WAL_GRPC_HOST": "127.0.0.1",
+            "THEMIS_WAL_GRPC_PORT": str(grpc_port),
+            "THEMIS_WAL_GRPC_ENABLE_MTLS": "false",
+            "THEMIS_WAL_GRPC_ALLOW_INSECURE": "true",
+        })
         config.write_text(json.dumps({
             "server": {"host": "127.0.0.1", "port": port, "worker_threads": 2},
             "storage": {"rocksdb_path": str(Path(data) / "db")},
@@ -180,9 +198,12 @@ def validate_image(image, report, timeout, dependencies_only):
     name = "themis-runtime-gate-" + uuid.uuid4().hex
     command(["docker", "network", "create", name])
     try:
-        # Isolate the development-mode server and publish only on runner loopback.
+        # Isolate development-mode listeners and publish only HTTP on runner loopback.
         command(["docker", "create", "--name", name, "--network", name,
                  "-e", "THEMIS_ALLOW_UNAUTHENTICATED=true",
+                 "-e", "THEMIS_WAL_GRPC_HOST=127.0.0.1",
+                 "-e", "THEMIS_WAL_GRPC_ENABLE_MTLS=false",
+                 "-e", "THEMIS_WAL_GRPC_ALLOW_INSECURE=true",
                  "-p", "127.0.0.1::8080", image])
         try:
             command(["docker", "start", name])

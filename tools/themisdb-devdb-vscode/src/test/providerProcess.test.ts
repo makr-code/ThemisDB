@@ -7,6 +7,10 @@ import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { test } from "node:test";
+import {
+  beginSetupReview, evidenceFromCompatibility, notInstalledState,
+  SETUP_STATE_KEY, transitionSetupState
+} from "../setupState";
 
 type Definition = { command: string; args: string[]; env: Record<string, string> };
 type Provider = { provideMcpServerDefinitions(): Definition[] };
@@ -36,6 +40,54 @@ test("provider definition launches read-only MCP process and withdrawal does not
       response.writeHead(404).end("{}");
     } else if (request.method === "GET" && (request.url === "/health" || request.url === "/version")) {
       response.end('{"marker":"synthetic"}');
+    } else if (request.method === "GET" && request.url === "/api/capabilities") {
+      response.end(JSON.stringify({
+        devdb_mcp: {
+          contract_version: 1, read_tools_version: 1,
+          provider_name: "ThemisDB DevDB", database_schema_version: 1,
+          embedding_generation: "not-used-for-read-only-snapshot-tools"
+        }
+      }));
+    } else if (request.method === "GET" && request.url === "/entities/devdb_bootstrap:v1") {
+      response.end(JSON.stringify({
+        blob: JSON.stringify({
+          format: "themisdb-github-bootstrap-v1",
+          schema_version: 1,
+          status: "complete",
+          repository: "makr-code/themisdb",
+          indexes_ready: true,
+          phase: "complete",
+          next_page: 1,
+          started_at: "2026-12-16T06:00:00.000Z",
+          updated_at: "2026-12-16T07:00:00.000Z",
+          completed_at: "2026-12-16T07:00:00.000Z",
+          issue_count: 8000,
+          pr_count: 8200
+        })
+      }));
+    } else if (request.method === "POST" && request.url === "/query/aql") {
+      let body = "";
+      request.on("data", chunk => { body += chunk; });
+      request.on("end", () => {
+        response.end(JSON.stringify({
+          result: Array(JSON.parse(body).query.includes("IN issues") ? 8000 : 8200).fill(1),
+          count: JSON.parse(body).query.includes("IN issues") ? 8000 : 8200
+        }));
+      });
+      return;
+    } else if (request.method === "GET" && request.url?.startsWith("/index/stats?table=")) {
+      const table = new URL(request.url, "http://127.0.0.1").searchParams.get("table");
+      response.end(JSON.stringify(table === "issues" ? [
+        { table, column: "number", type: "regular" },
+        { table, column: "state", type: "regular" },
+        { table, column: "title", type: "fulltext" }
+      ] : [
+        { table, column: "number", type: "regular" },
+        { table, column: "state", type: "regular" },
+        { table, column: "merged", type: "regular" },
+        { table, column: "base", type: "regular" },
+        { table, column: "title", type: "fulltext" }
+      ]));
     } else {
       response.writeHead(405).end("{}");
     }
@@ -87,9 +139,46 @@ test("provider definition launches read-only MCP process and withdrawal does not
       return request === "vscode" ? vscode : previous.call(this, request, parent, isMain);
     };
     const extension = require("../extension") as typeof import("../extension");
+    const reviewed = beginSetupReview(
+      notInstalledState(),
+      { origin, installation: null }
+    );
+    const healthy = transitionSetupState(
+      transitionSetupState(reviewed, "INSTALLED"),
+      "HEALTHY",
+      {
+        ...reviewed.evidence,
+        compatibility: evidenceFromCompatibility({
+          status: "compatible",
+          contract_version: 1,
+          read_tools_version: 1,
+          provider_name: "ThemisDB DevDB",
+          database_schema_version: 1,
+          embedding_generation: "not-used-for-read-only-snapshot-tools",
+          server_version: { marker: "synthetic" },
+          capabilities: {}
+        })
+      }
+    );
+    const state = transitionSetupState(healthy, "READY", {
+      ...healthy.evidence,
+      bootstrap: {
+        repository: "makr-code/themisdb",
+        database_schema_version: 1,
+        issue_count: 8000,
+        pr_count: 8200,
+        completed_at: "2026-12-16T07:00:00.000Z"
+      }
+    });
     extension.activate({
       subscriptions: [], extensionPath: resolve(__dirname, "../.."),
-      secrets: { async get() { secretReads++; return "synthetic-secret"; } }
+      secrets: { async get() { secretReads++; return "synthetic-secret"; } },
+      globalState: {
+        get<T>(key: string) {
+          return key === SETUP_STATE_KEY ? state as T : undefined;
+        },
+        async update() {}
+      }
     } as unknown as import("vscode").ExtensionContext);
     loader._load = previous;
     assert.ok(provider);
@@ -99,7 +188,7 @@ test("provider definition launches read-only MCP process and withdrawal does not
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     await enable();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
-    assert.deepEqual(requests, []);
+    assert.equal(requests.length, 0);
     approve = true;
     await enable();
     const definitions = provider.provideMcpServerDefinitions();
@@ -139,7 +228,17 @@ test("provider definition launches read-only MCP process and withdrawal does not
       "themis_trace_issue", "themis_scan_issue_prs", "themis_suggest_issue_prs", "themis_get_entities"
     ]);
     assert.equal((await call(3, "themis_put_entity", { table: "prs", number: 42 })).isError, true);
-    assert.deepEqual(requests, []);
+    assert.deepEqual(
+      requests.map((request) => request.url).sort(),
+      [
+        "/api/capabilities", "/api/capabilities",
+        "/entities/devdb_bootstrap:v1",
+        "/health", "/health",
+        "/index/stats?table=issues", "/index/stats?table=prs",
+        "/query/aql", "/query/aql",
+        "/version", "/version"
+      ]
+    );
     const found = await call(4, "themis_get_entity", { table: "prs", number: 42 });
     assert.equal(found.isError, false);
     assert.equal(JSON.parse(found.content[0].text).id, "pr:42");
@@ -149,13 +248,23 @@ test("provider definition launches read-only MCP process and withdrawal does not
     await disable();
     assert.deepEqual(provider.provideMcpServerDefinitions(), []);
     assert.equal((await call(6, "themis_health", {})).isError, false);
-    assert.deepEqual(requests, [
+    assert.deepEqual(requests.filter((request) =>
+      request.url !== "/api/capabilities" &&
+      request.url !== "/entities/devdb_bootstrap:v1" &&
+      request.url !== "/health" &&
+      !request.url?.startsWith("/index/stats?table=") &&
+      request.url !== "/query/aql" &&
+      request.url !== "/version"), [
       { method: "GET", url: "/entities/prs:42", auth: undefined },
       { method: "GET", url: "/entities/prs:42", auth: undefined },
-      { method: "GET", url: "/entities/prs:43", auth: undefined },
-      { method: "GET", url: "/health", auth: undefined },
-      { method: "GET", url: "/version", auth: undefined }
+      { method: "GET", url: "/entities/prs:43", auth: undefined }
     ]);
+    assert.equal(requests.filter((request) => request.url === "/health").length, 3);
+    assert.equal(requests.filter((request) => request.url === "/version").length, 3);
+    assert.equal(
+      requests.filter((request) => request.url === "/api/capabilities").length,
+      2
+    );
     assert.equal(secretReads, 0);
     child.stdin.end();
     assert.equal((await bounded(exit, "MCP process exit"))[0], 0);

@@ -147,7 +147,8 @@ struct ReindexDecision {
  * @brief Determines whether reindex is required based on metadata changes
  *
  * Implements the core logic from EMBEDDING_VERSION_GOVERNANCE.md §Reindex Decision Logic.
- * Checks 4 trigger conditions and returns a decision with reason and estimated duration.
+ * Compares embedding, chunking, and index schema metadata and returns the
+ * first matching trigger with a reason and estimated duration.
  *
  * **Thread Safety:** Not thread-safe; caller must serialize calls.
  *
@@ -173,11 +174,9 @@ class ReindexDecisionEngine {
   /**
    * @brief Determine if reindex is required
    *
-   * Checks 4 trigger conditions in order:
-   * 1. Embedding model ID change (e.g., 0.9 -> 1.0)
-   * 2. Embedding dimensionality change (e.g., 384 -> 1024)
-   * 3. Chunking profile change (e.g., chunk_size 256 -> 512)
-   * 4. Index schema major version change (e.g., 1.x -> 2.0)
+   * Compares model ID, nonempty model hashes and providers, normalization,
+   * dimension, chunk profile ID and parameters, schema major version, and
+   * selected index parameters, returning the first matching trigger.
    *
    * @param old_metadata Current index embedding metadata
    * @param new_metadata Proposed embedding model
@@ -202,8 +201,8 @@ class ReindexDecisionEngine {
   /**
    * @brief Simplified API for embedding-only reindex decision
    *
-   * Used when only embedding model/dimension change is relevant.
-   * Ignores chunking and schema for faster path.
+   * Checks model ID, nonempty model hashes, and dimension. It does not check
+   * provider, normalization, chunking, or index schema.
    *
    * @param old_metadata Current embedding metadata
    * @param new_metadata Proposed embedding metadata
@@ -216,7 +215,8 @@ class ReindexDecisionEngine {
   /**
    * @brief Simplified API for chunking-only reindex decision
    *
-   * Used when only chunking profile change is relevant.
+   * Checks profile ID, size, overlap, strategy, and version; other chunking
+   * fields are checked only by decide_reindex().
    *
    * @param old_chunking Current chunking profile
    * @param new_chunking Proposed chunking profile
@@ -229,7 +229,8 @@ class ReindexDecisionEngine {
   /**
    * @brief Simplified API for schema-only reindex decision
    *
-   * Used when only schema version change is relevant.
+   * Checks schema major version, index type, HNSW M, and metric; other index
+   * parameters are checked only by decide_reindex().
    *
    * @param old_schema Current index schema
    * @param new_schema Proposed index schema

@@ -47,6 +47,36 @@ class CMakeRegistrationContracts(unittest.TestCase):
             root,
         )
 
+    def test_embedded_llm_stub_defines_lora_manager_contract(self):
+        header = (ROOT / "include" / "llm" / "embedded_llm.h").read_text(
+            encoding="utf-8"
+        )
+        stub = (ROOT / "src" / "llm" / "embedded_llm_stub.cpp").read_text(
+            encoding="utf-8"
+        )
+        modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(
+            encoding="utf-8"
+        )
+
+        self.assertIn(
+            "[[nodiscard]] MultiLoRAManager* loraManager() noexcept;", header
+        )
+        self.assertIn(
+            "[[nodiscard]] const MultiLoRAManager* loraManager() const noexcept;",
+            header,
+        )
+        self.assertRegex(
+            stub,
+            r"MultiLoRAManager\*\s+EmbeddedLLM::loraManager\(\)\s+noexcept\s*"
+            r"\{\s*return nullptr;\s*\}",
+        )
+        self.assertRegex(
+            stub,
+            r"const MultiLoRAManager\*\s+EmbeddedLLM::loraManager\(\)\s+const\s+"
+            r"noexcept\s*\{\s*return nullptr;\s*\}",
+        )
+        self.assertIn("../src/llm/embedded_llm_stub.cpp", modular)
+
     def test_query_lora_provider_uses_lightweight_factory_boundary(self):
         modular = (ROOT / "cmake" / "ModularBuild.cmake").read_text(encoding="utf-8")
         query_source = (
@@ -230,6 +260,76 @@ endforeach()
                         text=True, capture_output=True, check=True,
                     )
 
+    def test_retired_adapter_sync_source_is_absent_and_checker_is_registered(self):
+        implementation = "../src/llm/lora_framework/adapter_sync_manager.cpp"
+        modular_lines = {
+            line.strip()
+            for line in (ROOT / "cmake" / "ModularBuild.cmake")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        }
+        monolithic_lines = {
+            line.strip()
+            for line in (ROOT / "cmake" / "CMakeLists.txt")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        }
+        self.assertNotIn(implementation, modular_lines)
+        self.assertNotIn(implementation, monolithic_lines)
+
+        test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
+        self.assertIn(
+            'if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_adapter_sync.cpp")',
+            test_cmake,
+        )
+        selection = test_cmake[
+            test_cmake.index("file(GLOB_RECURSE ALL_TEST_SOURCES"):
+            test_cmake.index("# Focused-only tests currently requiring")
+        ].replace("${CMAKE_CURRENT_SOURCE_DIR}", (ROOT / "tests").as_posix())
+        with tempfile.TemporaryDirectory(prefix="themis-adapter-registration-") as directory:
+            source = Path(directory) / "src"
+            source.mkdir()
+            (source / "CMakeLists.txt").write_text(
+                f"""cmake_minimum_required(VERSION 3.20)
+project(AdapterRegistration NONE)
+set(THEMIS_ROOT_DIR [[{ROOT}]])
+{selection}
+if(EXISTS "${{THEMIS_ROOT_DIR}}/tests/test_adapter_sync.cpp")
+    message(FATAL_ERROR "Retired adapter sender test source still exists")
+endif()
+function(add_executable target)
+    add_library(${{target}} INTERFACE)
+    target_sources(${{target}} INTERFACE ${{ARGN}})
+endfunction()
+function(target_include_directories)
+endfunction()
+function(target_link_libraries)
+endfunction()
+function(target_compile_definitions)
+endfunction()
+function(themis_register_module_focused_test)
+    cmake_parse_arguments(TEST "" "NAME;TARGET" "" ${{ARGN}})
+    set_property(GLOBAL PROPERTY registered_adapter_test "${{TEST_NAME}};${{TEST_TARGET}}")
+endfunction()
+add_subdirectory("${{THEMIS_ROOT_DIR}}/tests/adapter" adapter)
+get_target_property(checker_sources module_adapter_consistency_checker_focused INTERFACE_SOURCES)
+get_property(registered GLOBAL PROPERTY registered_adapter_test)
+if(NOT "${{THEMIS_ROOT_DIR}}/tests/adapter/test_adapter_consistency_checker.cpp" IN_LIST checker_sources
+   OR NOT "${{THEMIS_ROOT_DIR}}/src/llm/lora_framework/adapter_consistency_checker.cpp" IN_LIST checker_sources
+   OR NOT registered STREQUAL "adapter_consistency_checker_FocusedTests;module_adapter_consistency_checker_focused")
+    message(FATAL_ERROR "Adapter consistency checker coverage is missing")
+endif()
+""",
+                encoding="utf-8",
+            )
+            for enabled in (False, True):
+                with self.subTest(llm_enabled=enabled):
+                    subprocess.run(
+                        ["cmake", "-S", str(source), "-B", str(Path(directory) / f"build-{enabled}"),
+                         "-G", "Ninja", f"-DTHEMIS_ENABLE_LLM={'ON' if enabled else 'OFF'}"],
+                        text=True, capture_output=True, check=True,
+                    )
+
     def test_unified_rag_sources_do_not_duplicate_suites(self):
         test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
         selection = test_cmake[
@@ -282,6 +382,63 @@ file(WRITE "${CMAKE_BINARY_DIR}/sources.txt" "${ALL_TEST_SOURCES};${reincluded}"
                         module_copy = str(ROOT / "tests" / "rag" / f"test_rag_prompt_{stem}.cpp")
                         self.assertNotIn(root_copy, sources)
                         self.assertEqual(sources.count(module_copy), expected)
+
+    def test_unified_shader_integrity_source_is_registered_once(self):
+        self.assertFalse(
+            (ROOT / "tests" / "test_shader_integrity.cpp").exists(),
+            "shader integrity tests must have one active source",
+        )
+        test_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
+        selection = test_cmake[
+            test_cmake.index("file(GLOB_RECURSE ALL_TEST_SOURCES"):
+            test_cmake.index("# These implementation-bridge suites")
+        ]
+        shader = test_cmake[
+            test_cmake.index("# Re-include the canonical shader integrity test"):
+            test_cmake.index("# Re-include the GPU memory pool test")
+        ]
+        with tempfile.TemporaryDirectory(prefix="themis-unified-shader-") as directory:
+            source = Path(directory) / "src"
+            source.mkdir()
+            cmake_source = """
+function(add_executable target)
+    add_library(${target} INTERFACE)
+endfunction()
+function(target_link_libraries)
+endfunction()
+function(target_compile_definitions)
+endfunction()
+function(themis_register_module_focused_test)
+endfunction()
+""" + selection + """
+add_library(themis_tests INTERFACE)
+function(target_sources target visibility)
+    _target_sources(${target} INTERFACE ${ARGN})
+endfunction()
+""" + shader + """
+get_target_property(reincluded themis_tests INTERFACE_SOURCES)
+file(WRITE "${CMAKE_BINARY_DIR}/sources.txt" "${ALL_TEST_SOURCES};${reincluded}")
+"""
+            cmake_source = cmake_source.replace(
+                "${CMAKE_CURRENT_SOURCE_DIR}", (ROOT / "tests").as_posix()
+            )
+            (source / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.20)\n"
+                "project(UnifiedShaderSources NONE)\n" + cmake_source,
+                encoding="utf-8",
+            )
+            build = Path(directory) / "build"
+            subprocess.run(
+                ["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja"],
+                text=True, capture_output=True, check=True,
+            )
+            sources = (build / "sources.txt").read_text(encoding="utf-8").split(";")
+            shader_sources = [
+                path for path in sources if path.endswith("/test_shader_integrity.cpp")
+            ]
+            self.assertEqual(
+                shader_sources, [str(ROOT / "tests" / "shader" / "test_shader_integrity.cpp")]
+            )
 
     def test_module_dependencies_and_scraper_includes(self):
         test_sources = {

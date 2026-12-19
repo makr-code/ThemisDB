@@ -194,7 +194,16 @@ def main(argv: list[str] | None = None) -> int:
         batch_size = 20 if args.graphql_batch else 1
         for offset in range(0, len(selected), batch_size):
             batch = selected[offset:offset + batch_size]
-            documents = fetch_commit_batch(batch) if args.graphql_batch else {}
+            documents: dict[int, dict[str, Any] | None] = {}
+            if args.graphql_batch:
+                try:
+                    documents = fetch_commit_batch(batch)
+                except (github.ImportError, subprocess.TimeoutExpired) as exc:
+                    print(
+                        f"GraphQL commit batch failed; retrying {len(batch)} PR(s) with REST: {exc}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
             verified: list[dict[str, Any]] = []
             for number in batch:
                 try:

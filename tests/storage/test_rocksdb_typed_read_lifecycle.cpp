@@ -101,6 +101,76 @@ private:
     std::shared_ptr<ReadControlState> control_;
 };
 
+class WalSyncFailure {
+public:
+    void arm() noexcept {
+        triggered_.store(false, std::memory_order_relaxed);
+        armed_.store(true, std::memory_order_release);
+    }
+
+    bool consume() noexcept {
+        if (!armed_.exchange(false, std::memory_order_acq_rel)) {
+            return false;
+        }
+        triggered_.store(true, std::memory_order_release);
+        return true;
+    }
+
+    bool triggered() const noexcept {
+        return triggered_.load(std::memory_order_acquire);
+    }
+
+private:
+    std::atomic<bool> armed_{false};
+    std::atomic<bool> triggered_{false};
+};
+
+class WalSyncFaultFile final : public rocksdb::WritableFileWrapper {
+public:
+    WalSyncFaultFile(std::unique_ptr<rocksdb::WritableFile> target,
+                     WalSyncFailure& failure)
+        : rocksdb::WritableFileWrapper(target.get()),
+          target_(std::move(target)),
+          failure_(failure) {}
+
+    rocksdb::Status Sync() override {
+        if (failure_.consume()) {
+            return rocksdb::Status::IOError(
+                "injected local commit WAL sync failure");
+        }
+        return rocksdb::WritableFileWrapper::Sync();
+    }
+
+private:
+    std::unique_ptr<rocksdb::WritableFile> target_;
+    WalSyncFailure& failure_;
+};
+
+class WalSyncFaultEnv final : public rocksdb::EnvWrapper {
+public:
+    explicit WalSyncFaultEnv(WalSyncFailure& failure)
+        : rocksdb::EnvWrapper(rocksdb::Env::Default()), failure_(failure) {}
+
+    rocksdb::Status NewWritableFile(
+        const std::string& filename,
+        std::unique_ptr<rocksdb::WritableFile>* result,
+        const rocksdb::EnvOptions& options) override {
+        auto status = rocksdb::EnvWrapper::NewWritableFile(
+            filename, result, options);
+        constexpr std::string_view suffix = ".log";
+        if (status.ok() && filename.size() >= suffix.size() &&
+            filename.compare(
+                filename.size() - suffix.size(), suffix.size(), suffix) == 0) {
+            *result = std::make_unique<WalSyncFaultFile>(
+                std::move(*result), failure_);
+        }
+        return status;
+    }
+
+private:
+    WalSyncFailure& failure_;
+};
+
 class RocksDbTypedReadLifecycleTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -143,6 +213,74 @@ protected:
 
     std::filesystem::path path_;
 };
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       LocalDurabilityReflectsEffectiveWriteOptions) {
+    auto cfg = config();
+    RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+    EXPECT_EQ(db.localWriteDurability(),
+              RocksDBWrapper::LocalWriteDurability::AsyncWal);
+
+    auto durable = db.beginDurableTransaction();
+    ASSERT_NE(durable, nullptr);
+    EXPECT_EQ(durable->durability(),
+              RocksDBWrapper::LocalWriteDurability::SynchronousWal);
+    ASSERT_TRUE(durable->put("durable", std::vector<uint8_t>{1}));
+    EXPECT_EQ(durable->commitWithOutcome(),
+              RocksDBWrapper::CommitOutcome::Committed);
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       UnsupportedDurabilityFailsClosed) {
+    auto cfg = config();
+    cfg.enable_wal = false;
+    cfg.force_sync_on_write = true;
+    RocksDBWrapper db(cfg);
+
+    EXPECT_FALSE(db.open());
+    EXPECT_FALSE(db.isOpen());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       DurableTransactionIsUnavailableWithoutWal) {
+    auto cfg = config();
+    cfg.enable_wal = false;
+    RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+
+    EXPECT_EQ(db.localWriteDurability(),
+              RocksDBWrapper::LocalWriteDurability::WalDisabled);
+    EXPECT_EQ(db.beginDurableTransaction(), nullptr);
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       SynchronousCommitSyncFailureIsExplicitAndFailClosed) {
+    WalSyncFailure failure;
+    WalSyncFaultEnv env(failure);
+    auto cfg = config();
+    cfg.env = &env;
+    cfg.force_sync_on_write = true;
+    RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+
+    auto txn = db.beginTransaction();
+    ASSERT_NE(txn, nullptr);
+    ASSERT_TRUE(txn->put("sync-failure", std::vector<uint8_t>{7}));
+    failure.arm();
+    EXPECT_EQ(txn->commitWithOutcome(),
+              RocksDBWrapper::CommitOutcome::DurabilityUnconfirmed);
+    EXPECT_EQ(txn->getLastCommitOutcome(),
+              RocksDBWrapper::CommitOutcome::DurabilityUnconfirmed);
+    EXPECT_TRUE(failure.triggered());
+    txn.reset();
+
+    ASSERT_TRUE(db.close());
+    ASSERT_TRUE(db.open());
+    // The failed sync is indeterminate; only observe that recovery remains
+    // readable, without interpreting either presence or absence as fallback.
+    ASSERT_TRUE(db.get("sync-failure"));
+}
 
 TEST_F(RocksDbTypedReadLifecycleTest,
        SingleAndMultiGetPreserveFoundNotFoundCardinalityAndOrder) {

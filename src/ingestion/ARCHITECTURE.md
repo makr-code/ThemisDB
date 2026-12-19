@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-01"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -223,11 +223,14 @@ Kafka code additionally requires `THEMIS_ENABLE_KAFKA` and librdkafka in the
    is conditional on content in the modular build.
 
    For an explicitly injected [`VectorIndexSinkAdapter`](ingestion_sinks.cpp),
-   source rows go via `SecondaryIndexManager::put` to `ingestion_sources` keyed
-   by exact chunk ID, containing source ID and snippet; the vector entity uses
-   that chunk ID, embedding, metadata and typed source reference, then goes to
-   `VectorIndexManager`. A source row can remain if the vector write fails;
-   dimensions and nonempty source/text are required. The graph adapter writes
+   the vector entity is persisted first through `VectorIndexManager`, then its
+   source row is upserted through `SecondaryIndexManager::put` to
+   `ingestion_sources`, keyed by exact chunk ID. If the source write fails, the
+   vector remains committed and is visible in the adapter's local cache; the
+   two writes are not atomic. RAG checks source identity during materialization,
+   but a stale row with the same source identity may pass; other consumers do
+   not inherit that check. Dimensions and nonempty source/text are required. The
+   graph adapter writes
    node key `node_key_prefix + node.id` via `RocksDBWrapper`, then relations
    via `GraphIndexManager`; collection is not an argument. An independently
    injected `DocumentStoreSinkAdapter` calls `IDocumentStore::put` and on
@@ -238,6 +241,17 @@ Kafka code additionally requires `THEMIS_ENABLE_KAFKA` and librdkafka in the
    `source_doc_id`/UUID description differs from this implementation. The
    bundle writes graph → vector → document, attempts every configured sink once,
    and reports partial outcomes without rollback.
+
+   The filesystem manager's explicit workflow-publication option can publish
+   through that adapter into a `VectorIndexManager` that the host has already
+   initialized with `initScoped()` and a complete `VectorGenerationContract`.
+   This is an explicit configuration boundary, not connector-level scope
+   discovery: the host supplies the persistent adapter and matching trusted
+   tenant/collection context, and chunk IDs remain logical primary keys only.
+   Focused integration coverage proves the scoped v2 key, absence of the legacy
+   `vec:` key, exact ownership, and search after manager destruction, database
+   reopen and rebuild. It does not add `main_server` construction, route other
+   connectors, or make source-row/vector publication atomic.
    Identity, version, scope and required-writer assumptions are tracked in
    [ING-FLOW-03](ROADMAP.md#functional-pipeline-contracts-proposed-refinements);
    underlying content publication is tracked by the

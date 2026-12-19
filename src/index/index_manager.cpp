@@ -199,7 +199,7 @@ public:
         }
         if (!status.ok) {
             THEMIS_WARN("VectorIndexAdapter::search: request-aware evaluator search failed: {}", status.message);
-            return {};
+            return {{}, query::StopReason::None, status.message};
         }
 
         std::vector<VectorSearchResult> out = {};

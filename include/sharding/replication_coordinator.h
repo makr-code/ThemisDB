@@ -71,6 +71,18 @@ public:
     );
 
     /**
+     * Validate that a write concern can be attempted before a primary mutation.
+     * @param concern Requested write concern.
+     * @return A successful result only for ONE or a currently configured,
+     *         enabled replication path for stronger concerns.
+     * @note This validates dependencies and topology; it does not claim that a
+     *       future write has received replica acknowledgements.
+     */
+    ReplicationResult preflightWriteConcern(
+        const WriteConcernConfig& concern
+    ) const;
+
+    /**
      * Record replica acknowledgment (called by shipper or apply endpoint)
      * @param acknowledgment Verified follower identity/source/outcome evidence.
      * @note Only a currently configured follower with matching source identity

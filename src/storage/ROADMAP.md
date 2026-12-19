@@ -624,6 +624,18 @@ roadmap until executed host evidence exists.
   durability claim. Verify selected critical paths with fault/reopen tests and
   separately document platform/filesystem limits; benchmark synchronous and
   asynchronous profiles only against configuration-matched baselines.
+  Progress 2026-12-18: wrapper-managed ordinary writes now derive one
+  effective durability mode from `enable_wal`,
+  `disable_wal_for_benchmark`, and `force_sync_on_write`.
+  `wal_enabled` remains available to source consumers but is diagnostic-only;
+  it no longer claims to override the effective write options. Open rejects
+  synchronous durability with a disabled WAL, and durable transaction creation
+  is unavailable in that mode. `commitWithOutcome()` distinguishes confirmed
+  commit from retryable conflict, ordinary failure, unsupported sync, and
+  durability-unconfirmed synchronous failure without fallback. Focused
+  effective-option and sync-failure/reopen cases were added. Platform/filesystem
+  limits, batch completion APIs, caller inventory, and process-kill evidence
+  remain open.
   `TransactionManager::Transaction` uses the ordinary constructor;
   `beginDurableTransaction` is used by inspected sharding paths. The current
   source confirms that the wrapper does not read `Config::enable_wal` or

@@ -17,7 +17,7 @@ Automatically refreshed from module roadmaps and explicitly supported task docum
 <!-- developer-diary-managed:start -->
 
 Scan inventory: 75 module directories, 1691 Markdown files, 239 supported task sources.
-Tasks: 2875 open, 707 in progress, 102 uncertain/blocked, 14 issue/PR-linked.
+Tasks: 2872 open, 710 in progress, 101 uncertain/blocked, 14 issue/PR-linked.
 
 Priority order is explicit source priority only (critical, high, medium, low); unspecified items remain unranked.
 This is a derived index, not a module contract or completion/status assertion. Module-local sources remain authoritative.
@@ -42,12 +42,12 @@ Explicit open/in-progress entries: 51; all extracted entries: 51.
 
 ### `agent_skills`
 
-Explicit open/in-progress entries: 11; all extracted entries: 12.
+Explicit open/in-progress entries: 12; all extracted entries: 12.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [~] **unranked** \*\*Status / owner / scope:\*\* partial implementation; Agent Skills core maintainer, host — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-01 — Selected metadata versus content identity — `src/agent_skills/ROADMAP.md:183`
-- [~] **unranked** \*\*Status / owner / scope:\*\* partial; Agent Skills core/performance maintainer\. — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-02 — Bounded discovery and read cost — `src/agent_skills/ROADMAP.md:221`
-- [~] **unranked** \*\*Status / owner / scope:\*\* partial; Agent Skills build owner with LLM — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-04 — Direct composition and explicit host handoff — `src/agent_skills/ROADMAP.md:313`
+- [~] **unranked** \*\*Status / owner / scope:\*\* partial implementation; Agent Skills core maintainer, host — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-01 — Selected metadata versus content identity — `src/agent_skills/ROADMAP.md:185`
+- [~] **unranked** \*\*Status / owner / scope:\*\* partial; Agent Skills core/performance maintainer\. — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-02 — Bounded discovery and read cost — `src/agent_skills/ROADMAP.md:229`
+- [~] **unranked** \*\*Status / owner / scope:\*\* partial; Agent Skills build owner with LLM — Context: Agent Skills roadmap &gt; Priority action packets &gt; SKILL\-FUNC\-04 — Direct composition and explicit host handoff — `src/agent_skills/ROADMAP.md:323`
 
 ### `ai`
 
@@ -82,8 +82,8 @@ Explicit open/in-progress entries: 45; all extracted entries: 51.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** \*\*P1: Align transport adapters with the modular server migration\*\* — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:35`
-- [ ] **unranked** \*\*P1: Make GraphQL AQL provider, schema/runtime contract, and result semantics explicit \(API\-FUNC\-01\)\*\* — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:117`
-- [ ] **unranked** An absent engine cannot silently satisfy \`aql\` or \`aqlMutation\` — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:150`
+- [ ] **unranked** \*\*P1: Make GraphQL AQL provider, schema/runtime contract, and result semantics explicit \(API\-FUNC\-01\)\*\* — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:122`
+- [ ] **unranked** An absent engine cannot silently satisfy \`aql\` or \`aqlMutation\` — Context: API Module Roadmap &gt; In Progress — `src/api/ROADMAP.md:155`
 
 ### `aql`
 
@@ -285,7 +285,7 @@ Explicit open/in-progress entries: 58; all extracted entries: 58.
 
 ### `graph`
 
-Explicit open/in-progress entries: 40; all extracted entries: 40.
+Explicit open/in-progress entries: 39; all extracted entries: 39.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **unranked** mrr ≥ 0\.35 and hits@10 ≥ 0\.55 on a documented evaluation fixture — Context: Graph Module \- Future Enhancements &gt; Wave B Acceptance Gates \(B2\) — `src/graph/FUTURE_ENHANCEMENTS.md:132`
@@ -315,9 +315,9 @@ Explicit open/in-progress entries: 67; all extracted entries: 67.
 Explicit open/in-progress entries: 82; all extracted entries: 83.
 
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
-- [ ] **high** Compare periodic rebuild/consolidation with candidate incremental graph — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1050`
-- [ ] **high** Specify atomic publication, retention, recovery, and rollback semantics — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1053`
-- [ ] **high** Add crash/fault tests at acknowledged\-write, compaction, and snapshot — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1055`
+- [ ] **high** Compare periodic rebuild/consolidation with candidate incremental graph — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1138`
+- [ ] **high** Specify atomic publication, retention, recovery, and rollback semantics — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1141`
+- [ ] **high** Add crash/fault tests at acknowledged\-write, compaction, and snapshot — Context: Index Module Roadmap &gt; Research and Gap Analysis — v2\.5\.0 / v3\.0\.0 \(Issue \#7427\) &gt; v3\.0\.0 — Strategic capability and lifecycle waves \(conditional\) &gt; Wave 3\.0\-C — High\-churn index lifecycle and recovery \(Priority: P1, conditional\) — `src/index/ROADMAP.md:1143`
 
 ### `ingestion`
 
@@ -344,7 +344,7 @@ Explicit open/in-progress entries: 143; all extracted entries: 145.
 **Deterministic summary:** No Copilot summary is present; see the source-backed task list below.
 - [ ] **critical** All files with shared state access without proper synchronization — Context: TODO: Critical Gaps in llm Module &gt; 🔴 CRITICAL PRIORITY \(Must Fix Before Production\) &gt; 1\. Data Race \(330 occurrences\) — `src/llm/TODO_CRITICAL_GAPS.md:13`
 - [ ] **critical** All files with resource acquisition without exception\-safe release — Context: TODO: Critical Gaps in llm Module &gt; 🔴 CRITICAL PRIORITY \(Must Fix Before Production\) &gt; 3\. Resource Leaked in Exception \(108 occurrences\) — `src/llm/TODO_CRITICAL_GAPS.md:29`
-- [ ] **unranked** Embedding\- und Query\-Cache Version Governance vereinheitlichen \(Target: Q4 2026\) — Context: LLM Module \- Future Enhancements &gt; RAG\-Readiness Audit Backlog \(2026\-09\-23\) — `src/llm/FUTURE_ENHANCEMENTS.md:621`
+- [ ] **unranked** Embedding\- und Query\-Cache Version Governance vereinheitlichen \(Target: Q4 2026\) — Context: LLM Module \- Future Enhancements &gt; RAG\-Readiness Audit Backlog \(2026\-09\-23\) — `src/llm/FUTURE_ENHANCEMENTS.md:710`
 
 ### `llm_l_wiki`
 

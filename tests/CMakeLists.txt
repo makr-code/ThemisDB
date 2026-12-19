@@ -370,6 +370,12 @@ file(GLOB_RECURSE ALL_TEST_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/test_*.cpp"
 )
 
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_adapter_sync.cpp")
+    message(FATAL_ERROR
+        "tests/test_adapter_sync.cpp is retired; keep adapter consistency "
+        "coverage in tests/adapter/test_adapter_consistency_checker.cpp")
+endif()
+
 # simdjson is optional; only build its integration tests when its imported
 # target is available so the test source receives the package include path.
 if(NOT TARGET simdjson::simdjson)
@@ -1368,27 +1374,16 @@ target_sources(themis_tests PRIVATE
 )
 endif()
 
-# Re-include shader integrity test excluded by ".*test_shader_integrity\\.cpp$".
+# Re-include the canonical shader integrity test excluded by
+# ".*test_shader_integrity\\.cpp$".
 # shader_integrity.cpp uses only OpenSSL SHA-256 (no GPU dependency) and is
 # now compiled unconditionally as a core acceleration source.  The test covers:
 #  - SHA-256 hash computation (13 test cases)
 #  - Hash registration, strict/non-strict verification modes
 #  - Manifest file parsing
 # No GPU hardware is required.
-set(_shader_integrity_test_src "")
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/shader/test_shader_integrity.cpp")
-    set(_shader_integrity_test_src "${CMAKE_CURRENT_SOURCE_DIR}/shader/test_shader_integrity.cpp")
-elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/test_shader_integrity.cpp")
-    set(_shader_integrity_test_src "${CMAKE_CURRENT_SOURCE_DIR}/test_shader_integrity.cpp")
-endif()
-
-if(_shader_integrity_test_src)
-    target_sources(themis_tests PRIVATE
-        ${_shader_integrity_test_src}
-    )
-endif()
 target_sources(themis_tests PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/test_shader_integrity.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/shader/test_shader_integrity.cpp
 )
 
 # Re-include the GPU memory pool test excluded by the broad ".*test_gpu_.*\\.cpp$"

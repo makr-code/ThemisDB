@@ -86,9 +86,15 @@ protected:
     void TearDown() override {
         if (server_) {
             server_->stop();
+            server_.reset();
         }
+        tx_manager_.reset();
+        vector_index_.reset();
+        graph_index_.reset();
+        secondary_index_.reset();
         if (storage_) {
             storage_->close();
+            storage_.reset();
         }
         if (!db_path_.empty()) {
             std::filesystem::remove_all(db_path_);
@@ -101,21 +107,21 @@ protected:
     void setupTestData() {
         // Insert test vectors
         themis::BaseEntity e1("doc1");
-        e1.setField("vec", std::vector<float>{1.0f, 0.0f, 0.0f});
+        e1.setField("embedding", std::vector<float>{1.0f, 0.0f, 0.0f});
         e1.setField("content", "first document");
-        const auto e1_status = vector_index_->addEntity(e1, "vec");
+        const auto e1_status = vector_index_->addEntity(e1, "embedding");
         ASSERT_TRUE(e1_status.ok) << e1_status.message;
 
         themis::BaseEntity e2("doc2");
-        e2.setField("vec", std::vector<float>{0.0f, 1.0f, 0.0f});
+        e2.setField("embedding", std::vector<float>{0.0f, 1.0f, 0.0f});
         e2.setField("content", "second document");
-        const auto e2_status = vector_index_->addEntity(e2, "vec");
+        const auto e2_status = vector_index_->addEntity(e2, "embedding");
         ASSERT_TRUE(e2_status.ok) << e2_status.message;
 
         themis::BaseEntity e3("doc3");
-        e3.setField("vec", std::vector<float>{0.0f, 0.0f, 1.0f});
+        e3.setField("embedding", std::vector<float>{0.0f, 0.0f, 1.0f});
         e3.setField("content", "third document");
-        ASSERT_TRUE(vector_index_->addEntity(e3, "vec").ok);
+        ASSERT_TRUE(vector_index_->addEntity(e3, "embedding").ok);
     }
 
     void clearVectorIndex() {
@@ -128,6 +134,44 @@ protected:
         for (const auto& pk : pks) {
             vector_index_->removeByPk(pk);
         }
+    }
+
+    void replaceServerWithScann(std::string_view object_name,
+                                size_t leaves = 1,
+                                size_t leaves_to_search = 1) {
+        if (server_) {
+            server_->stop();
+            server_.reset();
+        }
+        tx_manager_.reset();
+        vector_index_.reset();
+
+        vector_index_ = std::make_shared<themis::VectorIndexManager>(*storage_);
+        themis::VectorIndexManager::AdvancedIndexConfig config;
+        config.enabled = true;
+        config.index_type =
+            themis::VectorIndexManager::AdvancedIndexConfig::Type::SCANN;
+        config.scann_num_leaves = leaves;
+        config.scann_leaves_to_search = leaves_to_search;
+        config.scann_reorder_num_neighbors = 200;
+        config.pq_m = 1;
+        ASSERT_TRUE(vector_index_->setAdvancedIndexConfig(config).ok);
+        ASSERT_TRUE(vector_index_->init(
+            object_name, 3, themis::VectorIndexManager::Metric::L2).ok);
+        vector_index_->setVectorEncryptionEnabled(false);
+        tx_manager_ = std::make_shared<themis::TransactionManager>(
+            *storage_, *secondary_index_, *graph_index_, *vector_index_);
+
+        ++port_;
+        themis::server::HttpServer::Config scfg;
+        scfg.host = "127.0.0.1";
+        scfg.port = port_;
+        scfg.num_threads = 2;
+        server_ = std::make_unique<themis::server::HttpServer>(
+            scfg, storage_, secondary_index_, graph_index_, vector_index_,
+            tx_manager_);
+        server_->start();
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
     http::response<http::string_body> httpPostResponse(const std::string& target, const json& body) {
@@ -271,48 +315,19 @@ TEST_F(HttpVectorApiTest, VectorIndexStats_ReturnsConfiguration) {
     EXPECT_EQ(response["efSearch"], 64);
 }
 
-TEST_F(HttpVectorApiTest, VectorBatchInsert_EncryptsMetadata_WhenSchemaEnabled) {
+TEST_F(HttpVectorApiTest, VectorBatchInsertFailsClosedWithoutScopedWriter) {
     // Insert with metadata field 'content' which is marked encrypted by schema
     json request = {
-        {"vector_field", "vec"},
+        {"vector_field", "embedding"},
         {"items", json::array({
             json{{"pk","sec1"},{"vector", {1.0f, 0.0f, 0.0f}}, {"fields", json{{"content","secret meta"}}}}
         })}
     };
     auto resp = httpPost("/vector/batch_insert", request);
-    ASSERT_TRUE(resp.contains("inserted"));
-    EXPECT_EQ(resp["inserted"], 1);
-
-    // Read back underlying entity from storage and verify encryption markers
-    // Stored entity key uses object_name prefix (test_docs) + ':' + pk
-    auto raw = storage_->get("test_docs:sec1");
-    ASSERT_TRUE(raw);
-    ASSERT_TRUE(raw.value());
-    // Native binary deserialization (entity stored via BaseEntity::serialize)
-    themis::BaseEntity ent =
-        themis::BaseEntity::deserialize("sec1", *raw.value());
-    // Plaintext field "content" should have been replaced with monostate
-    auto fContent = ent.getField("content");
-    ASSERT_TRUE(fContent.has_value());
-    EXPECT_TRUE(std::holds_alternative<std::monostate>(*fContent));
-    // Encryption marker boolean
-    auto fEnc = ent.getField("content_enc");
-    ASSERT_TRUE(fEnc.has_value());
-    ASSERT_TRUE(std::holds_alternative<bool>(*fEnc));
-    EXPECT_TRUE(std::get<bool>(*fEnc));
-    // Encrypted blob JSON stored as string in field content_encrypted
-    auto fBlob = ent.getField("content_encrypted");
-    ASSERT_TRUE(fBlob.has_value());
-    ASSERT_TRUE(std::holds_alternative<std::string>(*fBlob));
-    auto blobStr = std::get<std::string>(*fBlob);
-    // Parse inner JSON for key metadata presence
-    auto blobJson = json::parse(blobStr);
-    ASSERT_TRUE(blobJson.contains("key_id"));
-    ASSERT_TRUE(blobJson.contains("key_version"));
-    // Optional: presence of cryptographic fields
-    ASSERT_TRUE(blobJson.contains("iv"));
-    ASSERT_TRUE(blobJson.contains("tag"));
-    ASSERT_TRUE(blobJson.contains("ciphertext"));
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_TRUE(resp["error"].get<bool>());
+    EXPECT_FALSE(
+        storage_->get("test_docs:sec1").has_value());
 }
 
 TEST_F(HttpVectorApiTest, VectorIndexConfigGet_ReturnsCurrentConfig) {
@@ -363,52 +378,36 @@ TEST_F(HttpVectorApiTest, VectorIndexConfigPut_RejectsInvalidEfSearch) {
     }
 }
 
-TEST_F(HttpVectorApiTest, VectorIndexSave_CreatesFiles) {
+TEST_F(HttpVectorApiTest, VectorIndexSave_FailsClosedWithoutVerifiedGeneration) {
     if (!vector_index_->isHnswEnabled()) {
         GTEST_SKIP() << "HNSW unavailable";
     }
     const auto save_dir = save_dir_.string();
     
-    // Clean up if exists
     std::filesystem::remove_all(save_dir);
-    
     json request = {{"directory", save_dir}};
     auto response = httpPost("/vector/index/save", request);
 
-    ASSERT_TRUE(response.contains("message"));
-    EXPECT_EQ(response["message"], "Vector index saved successfully");
-    ASSERT_TRUE(response.contains("directory"));
-    EXPECT_EQ(response["directory"], save_dir);
-    
-    // Verify files were created
-    EXPECT_TRUE(std::filesystem::exists(save_dir + "/meta.txt"));
-    EXPECT_TRUE(std::filesystem::exists(save_dir + "/labels.txt"));
-    EXPECT_TRUE(std::filesystem::exists(save_dir + "/index.bin"));
+    ASSERT_TRUE(response.contains("error"));
+    EXPECT_TRUE(response["error"].get<bool>());
+    EXPECT_TRUE(response["message"].get<std::string>().find(
+                    "verified database generation") != std::string::npos);
+    EXPECT_FALSE(std::filesystem::exists(save_dir));
 }
 
-TEST_F(HttpVectorApiTest, VectorIndexLoad_RestoresFromDisk) {
+TEST_F(HttpVectorApiTest, VectorIndexLoad_FailsClosedWithoutVerifiedSnapshot) {
     if (!vector_index_->isHnswEnabled()) {
         GTEST_SKIP() << "HNSW unavailable";
     }
     const auto save_dir = save_dir_.string();
     
-    // First save the index
     std::filesystem::remove_all(save_dir);
-    
-    json save_request = {{"directory", save_dir}};
-    auto save_response = httpPost("/vector/index/save", save_request);
-    ASSERT_EQ(save_response["message"], "Vector index saved successfully");
-    
-    // Now load it (in real scenario this would be after server restart)
     json load_request = {{"directory", save_dir}};
     auto load_response = httpPost("/vector/index/load", load_request);
 
-    ASSERT_TRUE(load_response.contains("message"));
-    EXPECT_EQ(load_response["message"], "Vector index loaded successfully");
-    ASSERT_TRUE(load_response.contains("directory"));
-    EXPECT_EQ(load_response["directory"], save_dir);
-    
-    // Verify config is still correct after load
+    ASSERT_TRUE(load_response.contains("error"));
+    EXPECT_TRUE(load_response["error"].get<bool>());
+    EXPECT_FALSE(std::filesystem::exists(save_dir));
     auto config = httpGet("/vector/index/config");
     EXPECT_EQ(config["objectName"], "test_docs");
     EXPECT_EQ(config["dimension"], 3);
@@ -416,16 +415,16 @@ TEST_F(HttpVectorApiTest, VectorIndexLoad_RestoresFromDisk) {
 }
 
 #if !defined(THEMIS_HNSW_ENABLED) && defined(THEMIS_ROCKSDB_AVAILABLE)
-TEST_F(HttpVectorApiTest, VectorIndexPersistenceRejectsUnsupportedFallbackFields) {
+TEST_F(HttpVectorApiTest, VectorIndexPersistenceSupportsCanonicalFallbackField) {
     if (vector_index_->isHnswEnabled()) {
         GTEST_SKIP() << "Requires the non-HNSW backend";
     }
     const auto request = json{{"directory", save_dir_.string()}};
     const auto save = httpPostResponse("/vector/index/save", request);
-    EXPECT_EQ(save.result(), http::status::internal_server_error);
-    EXPECT_NE(json::parse(save.body())["message"].get<std::string>().find("embedding"),
-              std::string::npos);
-    EXPECT_FALSE(std::filesystem::exists(save_dir_));
+    EXPECT_EQ(save.result(), http::status::ok);
+    EXPECT_EQ(json::parse(save.body())["message"],
+              "Vector index saved successfully");
+    EXPECT_TRUE(std::filesystem::exists(save_dir_));
 }
 
 TEST_F(HttpVectorApiTest, FallbackPersistenceColdRestoreAndRejectsStaleOrCorruptSnapshot) {
@@ -526,8 +525,8 @@ TEST_F(HttpVectorApiTest, FallbackPersistenceRejectsNonFiniteVectors) {
     ASSERT_TRUE(writer.init("nonfinite_docs", 3, themis::VectorIndexManager::Metric::DOT).ok);
     themis::BaseEntity entity("issue:123");
     entity.setField("embedding", std::vector<float>{std::numeric_limits<float>::infinity(), 0.0f, 0.0f});
-    ASSERT_TRUE(writer.addEntity(entity).ok);
-    EXPECT_FALSE(writer.saveIndex(save_dir_.string()).ok);
+    EXPECT_FALSE(writer.addEntity(entity).ok);
+    EXPECT_EQ(writer.getVectorCount(), 0u);
 }
 #endif
 
@@ -611,7 +610,7 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_RejectsUnverifiableIdentityBeforeAny
         for (const json& identity : std::vector<json>{"model-a", "model-b", "", nullptr, 42}) {
             SCOPED_TRACE("location=" + std::to_string(location) + ", identity=" + identity.dump());
             json request = {
-                {"vector_field", "vec"},
+                {"vector_field", "embedding"},
                 {"items", json::array({
                     json{{"pk", "identity-first"}, {"vector", {1.0, 0.0, 0.0}}},
                     json{{"pk", "identity-second"}, {"vector", {0.0, 1.0, 0.0}}}
@@ -624,8 +623,12 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_RejectsUnverifiableIdentityBeforeAny
             ASSERT_EQ(response.result(), http::status::bad_request) << response.body();
             EXPECT_EQ(json::parse(response.body()).at("message"),
                       "Field 'model_id' cannot be verified by the vector index");
-            EXPECT_FALSE(storage_->get(themis::KeySchema::makeVectorKey("test_docs", "identity-first")).has_value());
-            EXPECT_FALSE(storage_->get(themis::KeySchema::makeVectorKey("test_docs", "identity-second")).has_value());
+            EXPECT_FALSE(storage_->get(
+                themis::KeySchema::makeVectorKey("test_docs", "identity-first"))
+                             .has_value());
+            EXPECT_FALSE(storage_->get(
+                themis::KeySchema::makeVectorKey("test_docs", "identity-second"))
+                             .has_value());
             const auto search = httpPostResponse("/vector/search", {{"vector", {1.0, 0.0, 0.0}}, {"k", 10}});
             ASSERT_EQ(search.result(), http::status::ok) << search.body();
             EXPECT_EQ(json::parse(search.body()).at("count"), 3);
@@ -647,7 +650,9 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_IdentityPreflightPrecedesAutoInit) {
     const auto response = handler.handleBatchInsert(req);
     EXPECT_EQ(response.result(), http::status::bad_request) << response.body();
     EXPECT_LE(uninitialized->getDimension(), 0);
-    EXPECT_FALSE(storage_->get(themis::KeySchema::makeVectorKey("vectors", "first")).has_value());
+    EXPECT_FALSE(storage_->get(
+        themis::KeySchema::makeVectorKey("vectors", "first"))
+                     .has_value());
 }
 
 TEST_F(HttpVectorApiTest, VectorSearch_RespectsKParameter) {
@@ -663,6 +668,109 @@ TEST_F(HttpVectorApiTest, VectorSearch_RespectsKParameter) {
     
     auto results = response["results"];
     ASSERT_EQ(results.size(), 1);
+}
+
+TEST_F(HttpVectorApiTest, VectorSearchScannIncompleteTopKIsExplicitAtHttpBoundary) {
+    replaceServerWithScann("scann_http_partial", 3, 1);
+    const auto config = httpGet("/vector/index/config");
+    EXPECT_EQ(config.at("searchBackend"), "scann");
+    EXPECT_EQ(config.at("advancedSearchEnabled"), true);
+    std::vector<themis::BaseEntity> entities;
+    for (size_t i = 0; i < 9; ++i) {
+        themis::BaseEntity entity("pk-" + std::to_string(i));
+        entity.setField(
+            "embedding",
+            std::vector<float>{
+                static_cast<float>((i / 3) + 1),
+                static_cast<float>((i % 3) + 1),
+                static_cast<float>(i + 1)});
+        entities.push_back(std::move(entity));
+    }
+    ASSERT_TRUE(vector_index_->addBatch(entities).ok);
+
+    const auto response = httpPostResponse(
+        "/vector/search",
+        json{{"vector", {1.0f, 1.0f, 1.0f}}, {"k", 9}});
+    ASSERT_EQ(response.result(), http::status::partial_content) << response.body();
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.at("complete"), false);
+    EXPECT_EQ(body.at("backend"), "scann");
+    EXPECT_EQ(body.at("fallback"), false);
+    EXPECT_TRUE(body.contains("incomplete_reason"));
+    EXPECT_LT(body.at("count"), 9);
+}
+
+TEST_F(HttpVectorApiTest, VectorSearchUnwiredFaissInitializationFailsClosedAtHandlerBoundary) {
+    auto rejected = std::make_shared<themis::VectorIndexManager>(*storage_);
+    themis::VectorIndexManager::AdvancedIndexConfig config;
+    config.enabled = true;
+    config.index_type =
+        themis::VectorIndexManager::AdvancedIndexConfig::Type::IVF_FLAT;
+    const auto configure = rejected->setAdvancedIndexConfig(config);
+    (void)configure;
+    const auto initialized = rejected->init(
+        "rejected-faiss", 3, themis::VectorIndexManager::Metric::L2);
+    ASSERT_FALSE(initialized.ok);
+    EXPECT_TRUE(
+        initialized.message.find("no verified manager") != std::string::npos ||
+        initialized.message.find("THEMIS_GPU_ENABLED") != std::string::npos);
+
+    themis::server::VectorApiHandler handler(storage_, rejected, nullptr);
+    http::request<http::string_body> req{
+        http::verb::post, "/vector/search", 11};
+    req.set(http::field::content_type, "application/json");
+    req.body() = json{{"vector", {1.0f, 0.0f, 0.0f}}, {"k", 1}}.dump();
+    req.prepare_payload();
+    const auto response = handler.handleSearch(req);
+    EXPECT_EQ(response.result(), http::status::internal_server_error)
+        << response.body();
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.at("error"), true);
+    EXPECT_FALSE(body.contains("results"));
+    EXPECT_FALSE(rejected->isAdvancedIndexEnabled());
+}
+
+TEST_F(HttpVectorApiTest, VectorSearchScannFilterReportsExactFallbackAtHttpBoundary) {
+    replaceServerWithScann("scann_http_filter", 1, 1);
+    ASSERT_TRUE(secondary_index_->createIndex("scann_http_filter", "group", true).ok);
+
+    for (size_t i = 0; i < 2; ++i) {
+        themis::BaseEntity entity("pk-" + std::to_string(i));
+        entity.setField(
+            "embedding",
+            std::vector<float>{static_cast<float>(i), 1.0f, 0.0f});
+        entity.setField("group", i == 0 ? "wanted" : "other");
+        ASSERT_TRUE(vector_index_->addEntity(entity).ok);
+        ASSERT_TRUE(secondary_index_->put("scann_http_filter", entity).ok);
+    }
+
+    const auto direct = httpPostResponse(
+        "/vector/search",
+        json{{"vector", {0.0f, 1.0f, 0.0f}}, {"k", 2}});
+    ASSERT_EQ(direct.result(), http::status::ok) << direct.body();
+    const auto direct_body = json::parse(direct.body());
+    EXPECT_EQ(direct_body.at("backend"), "scann");
+    EXPECT_EQ(direct_body.at("fallback"), false);
+    EXPECT_EQ(direct_body.at("complete"), true);
+    ASSERT_EQ(direct_body.at("count"), 2);
+    EXPECT_EQ(direct_body.at("results").at(0).at("pk"), "pk-0");
+    EXPECT_FLOAT_EQ(
+        direct_body.at("results").at(0).at("distance").get<float>(), 0.0f);
+
+    const auto response = httpPostResponse(
+        "/vector/search",
+        json{{"vector", {0.0f, 1.0f, 0.0f}},
+             {"k", 2},
+             {"filter", {{"group", "wanted"}}}});
+    ASSERT_EQ(response.result(), http::status::ok) << response.body();
+    const auto body = json::parse(response.body());
+    EXPECT_EQ(body.at("complete"), true);
+    EXPECT_EQ(body.at("backend"), "brute-force");
+    EXPECT_EQ(body.at("fallback"), true);
+    ASSERT_EQ(body.at("count"), 1);
+    EXPECT_EQ(body.at("results").at(0).at("pk"), "pk-0");
+    EXPECT_FLOAT_EQ(
+        body.at("results").at(0).at("distance").get<float>(), 0.0f);
 }
 
 TEST_F(HttpVectorApiTest, VectorSearch_RejectsUnsupportedFilters) {
@@ -834,26 +942,20 @@ TEST_F(HttpVectorApiTest, VectorSearch_RejectsInvalidK) {
     }
 }
 
-TEST_F(HttpVectorApiTest, VectorBatchInsert_InsertsItems) {
+TEST_F(HttpVectorApiTest, VectorBatchInsertDoesNotUseGlobalFallback) {
     // Insert two additional docs via batch_insert with vector_field 'vec'
     json request = {
-        {"vector_field", "vec"},
+        {"vector_field", "embedding"},
         {"items", json::array({
             json{{"pk","doc4"},{"vector", {1.0f, 0.0f, 0.0f}}, {"fields", json{{"content","fourth"}}}},
             json{{"pk","doc5"},{"vector", {0.0f, 1.0f, 0.0f}}, {"fields", json{{"content","fifth"}}}}
         })}
     };
     auto resp = httpPost("/vector/batch_insert", request);
-    ASSERT_TRUE(resp.contains("inserted"));
-    EXPECT_EQ(resp["inserted"], 2);
-
-    // Verify new vector searchable
-    json searchReq = {{"vector", {0.0f, 1.0f, 0.0f}}, {"k", 1}};
-    auto searchResp = httpPost("/vector/search", searchReq);
-    ASSERT_TRUE(searchResp.contains("results"));
-    auto results = searchResp["results"];
-    ASSERT_GE(results.size(), 1);
-    EXPECT_EQ(results[0]["pk"], "doc5");
+    ASSERT_TRUE(resp.contains("error"));
+    EXPECT_TRUE(resp["error"].get<bool>());
+    EXPECT_FALSE(vector_index_->getVectorByPk("doc4").has_value());
+    EXPECT_FALSE(vector_index_->getVectorByPk("doc5").has_value());
 }
 
 TEST_F(HttpVectorApiTest, VectorBatchInsert_InvalidVectorField_ReturnsError) {
@@ -868,50 +970,20 @@ TEST_F(HttpVectorApiTest, VectorBatchInsert_InvalidVectorField_ReturnsError) {
     ASSERT_TRUE(response.contains("error"));
     EXPECT_EQ(response["error"], true);
     ASSERT_TRUE(response.contains("message"));
-    if (response["message"].is_string()) {
-        EXPECT_NE(response["message"].get<std::string>().find("vector_field"), std::string::npos);
-    } else {
-        FAIL() << "Expected 'message' field to be a string";
-    }
 }
 
-TEST_F(HttpVectorApiTest, VectorDeleteByFilter_SupportsPksAndPrefix) {
-    // Ensure an extra PK exists to delete
-    json insertReq = {
-        {"vector_field", "vec"},
-        {"items", json::array({ json{{"pk","tmp-1"},{"vector", {0.0f, 1.0f, 0.0f}}} })}
-    };
-    (void)httpPost("/vector/batch_insert", insertReq);
-
-    // Delete by PK
+TEST_F(HttpVectorApiTest, VectorDeleteFailsClosedWithoutScopedWriter) {
     json delByPk = {{"pks", json::array({"doc2"})}};
     auto delResp1 = httpDelete("/vector/by-filter", delByPk);
-    ASSERT_TRUE(delResp1.contains("deleted"));
-    EXPECT_EQ(delResp1["deleted"], 1);
-
-    // Verify doc2 no longer the nearest to [0,1,0]
-    json searchReq = {{"vector", {0.0f, 1.0f, 0.0f}}, {"k", 1}};
-    auto searchResp = httpPost("/vector/search", searchReq);
-    ASSERT_TRUE(searchResp.contains("results"));
-    auto results = searchResp["results"];
-    ASSERT_GE(results.size(), 1);
-    if (results[0]["pk"].is_string()) {
-        EXPECT_NE(results[0]["pk"].get<std::string>(), std::string("doc2"));
-    } else {
-        FAIL() << "Expected 'pk' field to be a string";
-    }
-
-    // Delete by prefix
-    json delByPrefix = {{"prefix", "tmp-"}};
-    auto delResp2 = httpDelete("/vector/by-filter", delByPrefix);
-    ASSERT_TRUE(delResp2.contains("method"));
-    EXPECT_EQ(delResp2["method"], "prefix");
+    ASSERT_TRUE(delResp1.contains("error"));
+    EXPECT_TRUE(delResp1["error"].get<bool>());
+    EXPECT_TRUE(vector_index_->getVectorByPk("doc2").has_value());
 }
 
 TEST_F(HttpVectorApiTest, VectorSearch_CursorPagination_Works) {
     // Insert a few extras to ensure more than k results
     json batch = {
-        {"vector_field", "vec"},
+        {"vector_field", "embedding"},
         {"items", json::array({
             json{{"pk","p1"},{"vector", {1.0f, 0.0f, 0.0f}}},
             json{{"pk","p2"},{"vector", {1.0f, 0.0f, 0.0f}}},
@@ -972,12 +1044,12 @@ TEST_F(HttpVectorApiTest, VectorIndexStats_DOTMetric_NoNormalization) {
     
     // Add vectors with different magnitudes (DOT does NOT normalize)
     themis::BaseEntity e1("doc1");
-    e1.setField("vec", std::vector<float>{1.0f, 0.0f});
-    ASSERT_TRUE(vector_index_dot->addEntity(e1, "vec").ok);
+    e1.setField("embedding", std::vector<float>{1.0f, 0.0f});
+    ASSERT_TRUE(vector_index_dot->addEntity(e1, "embedding").ok);
     
     themis::BaseEntity e2("doc2");
-    e2.setField("vec", std::vector<float>{10.0f, 0.0f}); // 10x magnitude
-    ASSERT_TRUE(vector_index_dot->addEntity(e2, "vec").ok);
+    e2.setField("embedding", std::vector<float>{10.0f, 0.0f}); // 10x magnitude
+    ASSERT_TRUE(vector_index_dot->addEntity(e2, "embedding").ok);
     
     // Verify DOT metric configuration
     EXPECT_EQ(vector_index_dot->getMetric(), themis::VectorIndexManager::Metric::DOT);
@@ -1005,22 +1077,20 @@ TEST_F(HttpVectorApiTest, VectorIndexStats_DOTMetric_NoNormalization) {
 // Tests: POST /vector/index/incremental-reindex
 // ============================================================
 
-TEST_F(HttpVectorApiTest, IncrementalReindex_EmptyIndex_ReturnsOk) {
+TEST_F(HttpVectorApiTest, IncrementalReindex_UnscopedEmptyIndexFailsClosed) {
     clearVectorIndex();
 
     // No vectors in the index
     auto response = httpPost("/vector/index/incremental-reindex", json::object());
 
-    ASSERT_TRUE(response.contains("success"));
-    EXPECT_TRUE(response["success"].get<bool>());
-    EXPECT_EQ(response["added"].get<int>(),     0);
-    EXPECT_EQ(response["removed"].get<int>(),   0);
-    EXPECT_EQ(response["updated"].get<int>(),   0);
-    EXPECT_EQ(response["unchanged"].get<int>(), 0);
-    EXPECT_FALSE(response["full_rebuild_triggered"].get<bool>());
+    ASSERT_TRUE(response.contains("error"));
+    EXPECT_TRUE(response["error"].get<bool>());
+    EXPECT_NE(response["message"].get<std::string>().find(
+                  "namespace ownership and generation"),
+              std::string::npos);
 }
 
-TEST_F(HttpVectorApiTest, IncrementalReindex_SyncedIndex_AllUnchanged) {
+TEST_F(HttpVectorApiTest, IncrementalReindex_UnscopedPopulatedIndexFailsClosed) {
     clearVectorIndex();
 
     // Insert three vectors via the API
@@ -1033,27 +1103,29 @@ TEST_F(HttpVectorApiTest, IncrementalReindex_SyncedIndex_AllUnchanged) {
         })}
     };
     auto ins = httpPost("/vector/batch_insert", batch);
-    ASSERT_TRUE(ins.contains("inserted"));
+    ASSERT_TRUE(ins.contains("error"));
+    EXPECT_TRUE(ins["error"].get<bool>());
 
     auto response = httpPost("/vector/index/incremental-reindex", json::object());
 
-    ASSERT_TRUE(response.contains("success"));
-    EXPECT_TRUE(response["success"].get<bool>());
-    // All three are already in the index and storage; nothing to do
-    EXPECT_EQ(response["added"].get<int>(),     0);
-    EXPECT_EQ(response["removed"].get<int>(),   0);
-    EXPECT_EQ(response["unchanged"].get<int>(), 3);
-    EXPECT_EQ(response["vector_count"].get<int>(), 3);
+    ASSERT_TRUE(response.contains("error"));
+    EXPECT_TRUE(response["error"].get<bool>());
+    EXPECT_NE(response["message"].get<std::string>().find(
+                  "namespace ownership and generation"),
+              std::string::npos);
 }
 
-TEST_F(HttpVectorApiTest, IncrementalReindex_WithCustomThreshold_ReturnsOk) {
+TEST_F(HttpVectorApiTest, IncrementalReindex_UnscopedCustomThresholdFailsClosed) {
     json body = {
         {"rebuild_threshold", 0.50f}
     };
     auto response = httpPost("/vector/index/incremental-reindex", body);
 
-    ASSERT_TRUE(response.contains("success"));
-    EXPECT_TRUE(response["success"].get<bool>());
+    ASSERT_TRUE(response.contains("error"));
+    EXPECT_TRUE(response["error"].get<bool>());
+    EXPECT_NE(response["message"].get<std::string>().find(
+                  "namespace ownership and generation"),
+              std::string::npos);
 }
 
 TEST_F(HttpVectorApiTest, IncrementalReindex_InvalidJson_ReturnsBadRequest) {

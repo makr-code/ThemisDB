@@ -135,7 +135,10 @@ def main():
     ) as directory:
         root = Path(directory)
         config = root / "config.json"
-        settings = {"features": {"mcp": not args.mcp_disabled}}
+        settings = {
+            "features": {"mcp": not args.mcp_disabled},
+            "vector_index": {"scoped_collections": []},
+        }
         certificate = None
         if args.tls:
             from cryptography import x509
@@ -223,6 +226,46 @@ def main():
             environment["THEMIS_TOKEN_READONLY_TENANT"] = "tenant-beta"
             environment["THEMIS_TOKEN_ANALYST_TENANT"] = "tenant-alpha"
             environment.pop("THEMIS_TOKEN_RAG_TENANT", None)
+
+        for case, scoped_collections, expected_error in (
+            (
+                "non-array",
+                {"collection": "docs"},
+                "vector_index.scoped_collections must be an array",
+            ),
+            (
+                "non-empty",
+                [{}],
+                "scoped-vector gRPC host integration is unavailable",
+            ),
+        ):
+            rejected_settings = {
+                **settings,
+                "vector_index": {"scoped_collections": scoped_collections},
+            }
+            config.write_text(json.dumps(rejected_settings), encoding="utf-8")
+            rejected = subprocess.run(
+                [os.path.abspath(args.binary), "--db",
+                 str(root / f"rejected-scoped-{case}-db"),
+                 "--host", host, "--port", str(port), "--threads", "2",
+                 "--config", str(config), "--server-profile", "minimal",
+                 "--allow-stub-hsm", "--allow-degraded-build"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                env=environment,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+            )
+            if rejected.returncode != 1 or expected_error not in rejected.stdout:
+                raise RuntimeError(
+                    f"server did not reject {case} scoped_collections "
+                    f"(exit {rejected.returncode}):\n{rejected.stdout[-12000:]}"
+                )
+        config.write_text(json.dumps(settings), encoding="utf-8")
+
         with ExitStack() as stack, (root / "server.log").open("w+", encoding="utf-8") as log:
             mcp_jwt = None
             if args.combined_e2e:

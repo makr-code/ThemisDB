@@ -20,6 +20,8 @@ RELEASE_MAINLINE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release-mainl
 RELEASE_NIGHTLY_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release-nightly.yml"
 REUSABLE_CMAKE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "reusable-cmake-build.yml"
 PR_BUILD_COMPONENTS_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "reusable-pr-build-components-gate.yml"
+CLANG_FAST_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-clang-fast.yml"
+SETUP_CPP_ACTION = REPO_ROOT / ".github" / "actions" / "setup-cpp-build" / "action.yml"
 MAINLINE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "build-mainline.yml"
 MAINLINE_VALIDATION_GATES = REPO_ROOT / ".github" / "workflows" / "reusable-mainline-validation-gates.yml"
 WORDPRESS_PRESS_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release-wordpress-press.yml"
@@ -524,6 +526,27 @@ class PreflightReleasePolicyRegressionTests(unittest.TestCase):
         install = install.split('echo "CTest gate dependencies installed"', 1)[0]
         packages = install.replace("\\", " ").split()
         self.assertTrue({"libvulkan-dev", "glslc", "spirv-headers"} <= set(packages))
+
+    def test_clang_fast_and_release_critical_install_vulkan_dependencies(self) -> None:
+        clang = extract_yaml_job_block(CLANG_FAST_WORKFLOW.read_text(encoding="utf-8"), "build-clang-fast")
+        clang_setup = clang.split("setup_command:", 1)[1].split("configure_command:", 1)[0]
+        clang_install = clang_setup.split("sudo apt-get install -y --no-install-recommends", 1)[1]
+        self.assertTrue({"libvulkan-dev", "glslc", "spirv-headers"} <= set(clang_install.split()))
+
+        release = extract_yaml_job_block(
+            PR_BUILD_COMPONENTS_WORKFLOW.read_text(encoding="utf-8"), "release-critical-tests"
+        )
+        setup = release.split("- name: Setup C++ build dependencies", 1)[1].split(
+            "- name: Configure (community-release)", 1
+        )[0]
+        self.assertIn("uses: ./.github/actions/setup-cpp-build", setup)
+        extras = setup.split("extra-packages:", 1)[1].splitlines()[0].split()
+        self.assertIn("spirv-headers", extras)
+        action = SETUP_CPP_ACTION.read_text(encoding="utf-8")
+        base = action.split('BASE_PKGS="', 1)[1].split('"', 1)[0].split()
+        self.assertTrue({"libvulkan-dev", "glslc"} <= set(base))
+        for job in (clang, release):
+            self.assertNotRegex(job, r"-DTHEMIS_ENABLE_VULKAN=(?:OFF|FALSE|0)\b")
 
     def test_dis10_release_platform_test_links_zlib_and_registers_evidence_environment(self) -> None:
         sharding_cmake = SHARDING_CMAKELISTS.read_text(encoding="utf-8")

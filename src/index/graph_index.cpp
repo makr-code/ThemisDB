@@ -12,6 +12,7 @@
 // Graph adjacency index implementation
 
 #include "index/graph_index.h"
+#include "index/detail/graph_key_codec.h"
 #include "index/connection_guard.h"  // Phase 3 A-6: Connection leak prevention
 #include <stdexcept>
 #include "storage/rocksdb_wrapper.h"
@@ -94,14 +95,31 @@ std::optional<int64_t> parseTemporalFieldForEdge(const BaseEntity& edge,
 	return std::nullopt;
 }
 
-std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
-                                                      std::string_view edgeId) {
-	const auto stored = db.get(KeySchema::makeGraphEdgeKey(edgeId));
+struct ExistingGraphEdgeIdentity {
+	std::string from;
+	std::string to;
+	std::string graphId;
+};
+
+bool readExistingGraphEdgeIdentity(
+	RocksDBWrapper& db,
+	GraphIndexManager::StorageMode storageMode,
+	std::string_view edgeId,
+	std::optional<ExistingGraphEdgeIdentity>& identity,
+	std::string& error) {
+	const auto storageKey = storageMode == GraphIndexManager::StorageMode::FreshV2
+		? index::detail::graphKey(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::edge, {edgeId})
+		: KeySchema::makeGraphEdgeKey(edgeId);
+	const auto stored = db.get(storageKey);
 	if (!stored) {
-		return "cannot verify existing edge: " + stored.error().message();
+		error = "cannot verify existing edge: " + stored.error().message();
+		return false;
 	}
 	if (!stored.value()) {
-		return std::nullopt;
+		identity.reset();
+		return true;
 	}
 
 	try {
@@ -111,7 +129,8 @@ std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
 		const auto to = existing.getFieldAsString("_to");
 		if (!storedId || std::string_view(*storedId) != edgeId || !from || !to ||
 			from->empty() || to->empty()) {
-			return "existing edge identity or endpoints cannot be verified";
+			error = "existing edge identity or endpoints cannot be verified";
+			return false;
 		}
 		if (const auto encryptedFields = existing.getFieldAsString("encrypt_fields")) {
 			const auto isEndpoint = [](std::string_view field) {
@@ -122,7 +141,8 @@ std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
 				if (fields.is_array()) {
 					for (const auto& field : fields) {
 						if (field.is_string() && isEndpoint(field.get<std::string>())) {
-							return "existing edge has encrypted endpoints that cannot be verified";
+							error = "existing edge has encrypted endpoints that cannot be verified";
+							return false;
 						}
 					}
 				}
@@ -140,7 +160,8 @@ std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
 						const auto last = field.find_last_not_of(" \t\n\r");
 						field = field.substr(0, last + 1);
 						if (isEndpoint(field)) {
-							return "existing edge has encrypted endpoints that cannot be verified";
+							error = "existing edge has encrypted endpoints that cannot be verified";
+							return false;
 						}
 					}
 					if (comma == std::string::npos) {
@@ -150,15 +171,22 @@ std::optional<std::string> existingGraphEdgeConflict(RocksDBWrapper& db,
 				}
 			}
 		}
-		if (storedId->find(':') != std::string::npos ||
-			from->find(':') != std::string::npos ||
-			to->find(':') != std::string::npos) {
-			return "existing edge has ambiguous legacy key components";
+		if (storageMode == GraphIndexManager::StorageMode::Legacy &&
+			(storedId->find(':') != std::string::npos ||
+			 from->find(':') != std::string::npos ||
+			 to->find(':') != std::string::npos)) {
+			error = "existing edge has ambiguous legacy key components";
+			return false;
 		}
-	} catch (const std::exception& error) {
-		return "existing edge cannot be decoded: " + std::string(error.what());
+		identity = ExistingGraphEdgeIdentity{
+			*from,
+			*to,
+			existing.getFieldAsString("_graph").value_or("")};
+	} catch (const std::exception& exception) {
+		error = "existing edge cannot be decoded: " + std::string(exception.what());
+		return false;
 	}
-	return std::nullopt;
+	return true;
 }
 
 bool canonicalizeLegacySensitiveSelector(const BaseEntity& source,
@@ -192,7 +220,217 @@ std::vector<uint8_t> GraphIndexManager::toBytes(std::string_view sv) {
 	return std::vector<uint8_t>(sv.begin(), sv.end());
 }
 
-GraphIndexManager::GraphIndexManager(RocksDBWrapper& db) : db_(db) {}
+GraphIndexManager::GraphIndexManager(RocksDBWrapper& db)
+	: GraphIndexManager(db, StorageMode::Legacy) {}
+
+GraphIndexManager::GraphIndexManager(RocksDBWrapper& db, StorageMode storage_mode)
+	: db_(db), storage_mode_(storage_mode) {
+	if (storage_mode_ == StorageMode::FreshV2) {
+		initializeFreshV2Storage_();
+	} else {
+		if (db_.graph_storage_ownership_.load(std::memory_order_acquire) ==
+			RocksDBWrapper::GraphStorageOwnership::FreshV2) {
+			throw std::runtime_error(
+				"legacy graph mode refuses an in-process fresh-v2 database");
+		}
+		const auto marker = db_.get("themis:graph-storage-mode");
+		if (!marker) {
+			throw std::runtime_error(
+				"legacy graph mode cannot inspect the graph storage marker: " +
+				marker.error().message());
+		}
+		if (marker.value()) {
+			throw std::runtime_error(
+				"legacy graph mode refuses a database carrying an explicit graph storage marker");
+		}
+	}
+}
+
+GraphIndexManager::StorageMode GraphIndexManager::storageMode() const noexcept {
+	return storage_mode_;
+}
+
+std::string GraphIndexManager::edgeKey_(std::string_view edgeId) const {
+	if (storage_mode_ == StorageMode::FreshV2) {
+		return index::detail::graphKey(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::edge, {edgeId});
+	}
+	return KeySchema::makeGraphEdgeKey(edgeId);
+}
+
+std::string GraphIndexManager::outKey_(std::string_view fromPk,
+									   std::string_view edgeId) const {
+	if (storage_mode_ == StorageMode::FreshV2) {
+		return index::detail::graphKey(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::out, {fromPk, edgeId});
+	}
+	return KeySchema::makeGraphOutdexKey(fromPk, edgeId);
+}
+
+std::string GraphIndexManager::inKey_(std::string_view toPk,
+									  std::string_view edgeId) const {
+	if (storage_mode_ == StorageMode::FreshV2) {
+		return index::detail::graphKey(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::in, {toPk, edgeId});
+	}
+	return KeySchema::makeGraphIndexKey(toPk, edgeId);
+}
+
+std::string GraphIndexManager::outPrefix_() const {
+	return storage_mode_ == StorageMode::FreshV2
+		? index::detail::graphKeyPrefix(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::out, {})
+		: std::string("graph:out:");
+}
+
+std::string GraphIndexManager::outPrefix_(std::string_view fromPk) const {
+	return storage_mode_ == StorageMode::FreshV2
+		? index::detail::graphKeyPrefix(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::out, {fromPk})
+		: "graph:out:" + std::string(fromPk) + ":";
+}
+
+std::string GraphIndexManager::inPrefix_() const {
+	return storage_mode_ == StorageMode::FreshV2
+		? index::detail::graphKeyPrefix(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::in, {})
+		: std::string("graph:in:");
+}
+
+std::string GraphIndexManager::inPrefix_(std::string_view toPk) const {
+	return storage_mode_ == StorageMode::FreshV2
+		? index::detail::graphKeyPrefix(
+			index::detail::GraphKeyFamily::index,
+			index::detail::GraphKeyKind::in, {toPk})
+		: "graph:in:" + std::string(toPk) + ":";
+}
+
+void GraphIndexManager::initializeFreshV2Storage_() {
+	constexpr std::string_view marker = "themis:graph-storage-mode";
+	constexpr std::string_view markerValue = "fresh-v2";
+	[[maybe_unused]] const auto graphFence = db_.acquireGraphWriteGuard();
+	const auto markerRead = db_.get(marker);
+	if (!markerRead) {
+		throw std::runtime_error(
+			"fresh-v2 graph mode: cannot inspect graph storage marker: " +
+			markerRead.error().message());
+	}
+	const auto existing = markerRead.value();
+	if (!existing) {
+		auto expected = RocksDBWrapper::GraphStorageOwnership::Unclaimed;
+		if (!db_.graph_storage_ownership_.compare_exchange_strong(
+				expected, RocksDBWrapper::GraphStorageOwnership::FreshV2,
+				std::memory_order_acq_rel)) {
+			throw std::runtime_error(
+				"fresh-v2 graph mode: graph storage is already owned by another manager");
+		}
+
+		auto iteratorResult = db_.newSafeIterator();
+		if (!iteratorResult) {
+			db_.graph_storage_ownership_.store(
+				RocksDBWrapper::GraphStorageOwnership::Unclaimed,
+				std::memory_order_release);
+			throw std::runtime_error(
+				"fresh-v2 graph mode: cannot inspect database: " +
+				iteratorResult.error().message());
+		}
+		auto iterator = std::move(iteratorResult.value());
+		iterator.SeekToFirst();
+		if (iterator.Valid()) {
+			db_.graph_storage_ownership_.store(
+				RocksDBWrapper::GraphStorageOwnership::Unclaimed,
+				std::memory_order_release);
+			throw std::runtime_error(
+				"fresh-v2 graph mode requires an empty database; no graph marker is present");
+		}
+		const auto iteratorError = iterator.statusMessage();
+		if (!iteratorError.empty()) {
+			db_.graph_storage_ownership_.store(
+				RocksDBWrapper::GraphStorageOwnership::Unclaimed,
+				std::memory_order_release);
+			throw std::runtime_error(
+				"fresh-v2 graph mode: database inspection failed: " + iteratorError);
+		}
+		const std::vector<std::uint8_t> value(
+			markerValue.begin(), markerValue.end());
+		auto batch = db_.createGraphWriteBatch(graphFence);
+		if (!batch) {
+			db_.graph_storage_ownership_.store(
+				RocksDBWrapper::GraphStorageOwnership::Unclaimed,
+				std::memory_order_release);
+			throw std::runtime_error(
+				"fresh-v2 graph mode: cannot create graph ownership transaction");
+		}
+		batch->putGraph(marker, value);
+		if (!batch->commit()) {
+			db_.graph_storage_ownership_.store(
+				RocksDBWrapper::GraphStorageOwnership::Unclaimed,
+				std::memory_order_release);
+			throw std::runtime_error(
+				"fresh-v2 graph mode: failed to persist graph storage marker");
+		}
+		return;
+	}
+	if (std::string(existing->begin(), existing->end()) !=
+		std::string(markerValue)) {
+		throw std::runtime_error(
+			"fresh-v2 graph mode: database carries an incompatible graph storage marker");
+	}
+
+	auto iteratorResult = db_.newSafeIterator();
+	if (!iteratorResult) {
+		throw std::runtime_error(
+			"fresh-v2 graph mode: cannot validate marked database: " +
+			iteratorResult.error().message());
+	}
+	auto iterator = std::move(iteratorResult.value());
+	iterator.SeekToFirst();
+	while (iterator.Valid()) {
+		const auto key = iterator.key();
+		if (key.starts_with("node:") || key.starts_with("edge:") ||
+			key.starts_with("label:") || key.starts_with("type:") ||
+			(key.starts_with("graph:") && !key.starts_with("graph:v2:"))) {
+			throw std::runtime_error(
+				"fresh-v2 graph mode: legacy graph keys are present; refusing startup");
+		}
+		if (key.starts_with("graph:v2:")) {
+			const auto decoded = index::detail::decodeGraphKey(key);
+			if (!decoded ||
+				decoded->family != index::detail::GraphKeyFamily::index ||
+				(decoded->kind != index::detail::GraphKeyKind::edge &&
+				 decoded->kind != index::detail::GraphKeyKind::out &&
+				 decoded->kind != index::detail::GraphKeyKind::in)) {
+				throw std::runtime_error(
+					"fresh-v2 graph mode: malformed or unsupported graph key; refusing startup");
+			}
+		}
+		iterator.Next();
+	}
+	const auto iteratorError = iterator.statusMessage();
+	if (!iteratorError.empty()) {
+		throw std::runtime_error(
+			"fresh-v2 graph mode: database validation failed: " + iteratorError);
+	}
+	auto expected = RocksDBWrapper::GraphStorageOwnership::Unclaimed;
+	if (!db_.graph_storage_ownership_.compare_exchange_strong(
+			expected, RocksDBWrapper::GraphStorageOwnership::FreshV2,
+			std::memory_order_acq_rel) &&
+		expected != RocksDBWrapper::GraphStorageOwnership::FreshV2) {
+		throw std::runtime_error(
+			"fresh-v2 graph mode: graph storage is already owned by another manager");
+	}
+}
+
+std::optional<std::vector<uint8_t>>
+GraphIndexManager::readEdgeDocument(std::string_view edgeId) const {
+	return checkedGraphRead(db_, edgeKey_(edgeId));
+}
 
 /**
  * @brief Phase 1: Set audit logger for tracking graph operations
@@ -307,54 +545,127 @@ GraphIndexManager::Status GraphIndexManager::putNode(const BaseEntity& node) {
 }
 
 GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge) {
+	return addEdgeWithOutcome(edge).status;
+}
+
+GraphIndexManager::EdgeMutationResult
+GraphIndexManager::addEdgeWithOutcome(const BaseEntity& edge) {
 	if (!db_.isOpen()) {
-	  return Status::Error("addEdge: Datenbank ist nicht geöffnet");
+	  return {Status::Error("addEdge: Datenbank ist nicht geöffnet"), {}, {}, {}, {}, false};
 	}
 
 	auto eidOpt = edge.getFieldAsString("id");
 	auto fromOpt = edge.getFieldAsString("_from");
 	auto toOpt = edge.getFieldAsString("_to");
 	if (!eidOpt || !fromOpt || !toOpt) {
-		return Status::Error("addEdge: Felder 'id', '_from' und '_to' sind erforderlich");
+		return {Status::Error("addEdge: Felder 'id', '_from' und '_to' sind erforderlich"),
+		        {}, {}, {}, {}, false};
 	}
 
 	// QW-45 Guard: Fail-closed validation for empty _from/_to fields
 	if (fromOpt->empty()) {
 		THEMIS_ERROR("QW-45 Guard: Edge rejected - _from field is empty (fail-closed)");
-		return Status::Error("addEdge: QW-45 Guard - _from node ID cannot be empty");
+		return {Status::Error("addEdge: QW-45 Guard - _from node ID cannot be empty"),
+		        *eidOpt, {}, {}, {}, false};
 	}
 	if (toOpt->empty()) {
 		THEMIS_ERROR("QW-45 Guard: Edge rejected - _to field is empty (fail-closed)");
-		return Status::Error("addEdge: QW-45 Guard - _to node ID cannot be empty");
+		return {Status::Error("addEdge: QW-45 Guard - _to node ID cannot be empty"),
+		        *eidOpt, {}, {}, {}, false};
 	}
 	if (eidOpt->empty()) {
 		THEMIS_ERROR("QW-45 Guard: Edge rejected - id field is empty (fail-closed)");
-		return Status::Error("addEdge: QW-45 Guard - edge ID cannot be empty");
+		return {Status::Error("addEdge: QW-45 Guard - edge ID cannot be empty"),
+		        {}, {}, {}, {}, false};
+	}
+	if (storage_mode_ == StorageMode::FreshV2 &&
+		(eidOpt->size() > 1024 || fromOpt->size() > 1024 || toOpt->size() > 1024 ||
+		 hasGraphIdControlCharacter(*eidOpt) ||
+		 hasGraphIdControlCharacter(*fromOpt) ||
+		 hasGraphIdControlCharacter(*toOpt))) {
+		return {Status::Error("addEdge: fresh-v2 graph components are invalid"),
+		        *eidOpt, {}, {}, {}, false};
+	}
+	const auto graphIdOpt = edge.getFieldAsString("_graph");
+	const auto typeOpt = edge.getFieldAsString("_type");
+	if (storage_mode_ == StorageMode::FreshV2 &&
+		((graphIdOpt && (graphIdOpt->size() > 1024 ||
+		                 hasGraphIdControlCharacter(*graphIdOpt))) ||
+		 (typeOpt && (typeOpt->size() > 128 ||
+		              hasGraphIdControlCharacter(*typeOpt))))) {
+		return {Status::Error("addEdge: fresh-v2 graph metadata is invalid"),
+		        *eidOpt, {}, {}, {}, false};
 	}
 
 	auto graph_fence = db_.acquireGraphWriteGuard();
+	const auto ownershipMarker = db_.get("themis:graph-storage-mode");
+	if (!ownershipMarker) {
+		return {Status::Error("addEdge: cannot inspect graph storage ownership marker"),
+		        *eidOpt, {}, {}, {}, false};
+	}
+	if (db_.graph_storage_ownership_.load(std::memory_order_acquire) ==
+		RocksDBWrapper::GraphStorageOwnership::FreshV2 &&
+		storage_mode_ == StorageMode::Legacy) {
+		return {Status::Error("addEdge: graph storage ownership marker changed"),
+		        *eidOpt, {}, {}, {}, false};
+	}
+	if ((storage_mode_ == StorageMode::Legacy && ownershipMarker.value()) ||
+		(storage_mode_ == StorageMode::FreshV2 &&
+		 (!ownershipMarker.value() ||
+		  std::string(ownershipMarker.value()->begin(),
+					  ownershipMarker.value()->end()) != "fresh-v2"))) {
+		return {Status::Error("addEdge: graph storage ownership marker changed"),
+		        *eidOpt, {}, {}, {}, false};
+	}
 	auto batch = db_.createGraphWriteBatch(graph_fence);
 	if (!batch) {
-	  return Status::Error("addEdge: Konnte WriteBatch nicht erstellen");
+	  return {Status::Error("addEdge: Konnte WriteBatch nicht erstellen"),
+	          *eidOpt, {}, {}, {}, false};
 	}
+
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(
+			db_, storage_mode_, *eidOpt, existing, identityError)) {
+		return {Status::Error("addEdge: refusing to overwrite: " + identityError),
+		        *eidOpt, {}, {}, {}, false};
+	}
+
+	std::unique_lock<std::shared_mutex> topologyLock(topology_mutex_);
 	auto st = addEdge(edge, *batch);
-	if (!st.ok) { batch->rollback(); return st; }
+	if (!st.ok) {
+	  batch->rollback();
+	  return {st, *eidOpt, {}, {}, {}, false};
+	}
 	if (!batch->commit()) {
-	  return Status::Error("addEdge: Commit des Batches fehlgeschlagen");
+	  batch->rollback();
+	  return {Status::Error("addEdge: Commit des Batches fehlgeschlagen"),
+	          *eidOpt, {}, {}, {}, false};
 	}
 
 	const std::string& eid = *eidOpt;
 	const std::string& from = *fromOpt;
 	const std::string& to = *toOpt;
-	auto raw = db_.get(KeySchema::makeGraphOutdexKey(from, eid));
-	if (!raw) {
-		return Status::Error("addEdge: post-commit read failed: " +
-							 raw.error().message());
+	if (topologyLoaded_.load(std::memory_order_acquire)) {
+		if (existing) {
+			removeEdgeFromTopologyUnlocked_(eid, existing->from, existing->to, existing->graphId);
+		}
+		addEdgeToTopologyUnlocked_(
+			eid, from, to, edge.getFieldAsString("_graph").value_or(""));
 	}
+	auto raw = db_.get(outKey_(from, eid));
+	const bool raw_present = raw && raw.value().has_value();
+	const size_t raw_size = raw_present ? raw.value()->size() : 0;
 	THEMIS_INFO("addEdge: from={} to={} edge={} raw_present={} raw_size={}",
-				from, to, eid, raw.value().has_value(),
-				raw.value() ? raw.value()->size() : 0);
-	return Status::OK();
+				from, to, eid, raw_present, raw_size);
+	return {
+		Status::OK(),
+		eid,
+		existing ? std::optional<std::string>(existing->from) : std::nullopt,
+		existing ? std::optional<std::string>(existing->to) : std::nullopt,
+		existing ? std::optional<std::string>(existing->graphId) : std::nullopt,
+		true
+	};
 }
 
 /**
@@ -364,45 +675,87 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge) {
  * @details Calls: isOpen(), Status::Error(), empty(), KeySchema::makeGraphEdgeKey(), get(), Status::OK(), BaseEntity::deserialize(), std::string().
  */
 GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId) {
+	return deleteEdgeWithOutcome(edgeId).status;
+}
+
+GraphIndexManager::EdgeMutationResult
+GraphIndexManager::deleteEdgeWithOutcome(std::string_view edgeId) {
 	if (!db_.isOpen()) {
-	  return Status::Error("deleteEdge: Datenbank ist nicht geöffnet");
+	  return {Status::Error("deleteEdge: Datenbank ist nicht geöffnet"),
+	          std::string(edgeId), {}, {}, {}, false};
 	}
 	if (edgeId.empty()) {
-	  return Status::Error("deleteEdge: edgeId darf nicht leer sein");
+	  return {Status::Error("deleteEdge: edgeId darf nicht leer sein"),
+	          {}, {}, {}, {}, false};
 	}
-	if (edgeId.find(':') != std::string_view::npos) {
-		return Status::Error("deleteEdge: ambiguous legacy graph edge ID");
+	if (storage_mode_ == StorageMode::Legacy &&
+		edgeId.find(':') != std::string_view::npos) {
+		return {Status::Error("deleteEdge: ambiguous legacy graph edge ID"),
+		        std::string(edgeId), {}, {}, {}, false};
 	}
 
 	// Edge laden, um _from/_to zu ermitteln
 	auto graph_fence = db_.acquireGraphWriteGuard();
+	const auto ownershipMarker = db_.get("themis:graph-storage-mode");
+	if (!ownershipMarker) {
+		return {Status::Error("deleteEdge: cannot inspect graph storage ownership marker"),
+		        std::string(edgeId), {}, {}, {}, false};
+	}
+	if (db_.graph_storage_ownership_.load(std::memory_order_acquire) ==
+		RocksDBWrapper::GraphStorageOwnership::FreshV2 &&
+		storage_mode_ == StorageMode::Legacy) {
+		return {Status::Error("deleteEdge: graph storage ownership marker changed"),
+		        std::string(edgeId), {}, {}, {}, false};
+	}
+	if ((storage_mode_ == StorageMode::Legacy && ownershipMarker.value()) ||
+		(storage_mode_ == StorageMode::FreshV2 &&
+		 (!ownershipMarker.value() ||
+		  std::string(ownershipMarker.value()->begin(),
+					  ownershipMarker.value()->end()) != "fresh-v2"))) {
+		return {Status::Error("deleteEdge: graph storage ownership marker changed"),
+		        std::string(edgeId), {}, {}, {}, false};
+	}
 	auto batch = db_.createGraphWriteBatch(graph_fence);
 	if (!batch) {
-	  return Status::Error("deleteEdge: Konnte WriteBatch nicht erstellen");
+	  return {Status::Error("deleteEdge: Konnte WriteBatch nicht erstellen"),
+	          std::string(edgeId), {}, {}, {}, false};
 	}
 
-	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
-	auto blob = checkedGraphRead(db_, edgeKey);
-	if (!blob) {
-		// Idempotent: nichts zu löschen
-		return Status::OK();
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(
+			db_, storage_mode_, edgeId, existing, identityError)) {
+		return {Status::Error("deleteEdge: " + identityError),
+		        std::string(edgeId), {}, {}, {}, false};
+	}
+	if (!existing) {
+		// Idempotent: nothing to delete.
+		return {Status::OK(), std::string(edgeId), {}, {}, {}, false};
 	}
 
-	BaseEntity e = BaseEntity::deserialize(std::string(edgeId), *blob);
-	auto fromOpt = e.getFieldAsString("_from");
-	auto toOpt = e.getFieldAsString("_to");
-	if (!fromOpt || !toOpt || fromOpt->empty() || toOpt->empty() ||
-		fromOpt->find(':') != std::string::npos ||
-		toOpt->find(':') != std::string::npos) {
-		return Status::Error("deleteEdge: missing or ambiguous legacy endpoints");
-	}
-
+	std::unique_lock<std::shared_mutex> topologyLock(topology_mutex_);
 	auto st = deleteEdge(edgeId, *batch);
-	if (!st.ok) { batch->rollback(); return st; }
-	if (!batch->commit()) {
-	  return Status::Error("deleteEdge: Commit des Batches fehlgeschlagen");
+	if (!st.ok) {
+	  batch->rollback();
+	  return {st, std::string(edgeId), {}, {}, {}, false};
 	}
-	return Status::OK();
+	if (!batch->commit()) {
+	  batch->rollback();
+	  return {Status::Error("deleteEdge: Commit des Batches fehlgeschlagen"),
+	          std::string(edgeId), {}, {}, {}, false};
+	}
+	if (topologyLoaded_.load(std::memory_order_acquire)) {
+		removeEdgeFromTopologyUnlocked_(
+			std::string(edgeId), existing->from, existing->to, existing->graphId);
+	}
+	return {
+		Status::OK(),
+		std::string(edgeId),
+		existing->from,
+		existing->to,
+		existing->graphId,
+		true
+	};
 }
 
 /**
@@ -440,13 +793,33 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 		THEMIS_ERROR("QW-45 Guard: Edge rejected in WriteBatch - id field is empty (fail-closed)");
 		return Status::Error("addEdge(batch): QW-45 Guard - edge ID cannot be empty");
 	}
-	if (eidOpt->find(':') != std::string::npos ||
-		fromOpt->find(':') != std::string::npos ||
-		toOpt->find(':') != std::string::npos) {
+	if (storage_mode_ == StorageMode::Legacy &&
+		(eidOpt->find(':') != std::string::npos ||
+		 fromOpt->find(':') != std::string::npos ||
+		 toOpt->find(':') != std::string::npos)) {
 		return Status::Error("addEdge(batch): ambiguous legacy graph key component");
 	}
-	if (const auto conflict = existingGraphEdgeConflict(db_, *eidOpt)) {
-		return Status::Error("addEdge(batch): refusing to overwrite " + *conflict);
+	if (storage_mode_ == StorageMode::FreshV2 &&
+		(eidOpt->size() > 1024 || fromOpt->size() > 1024 || toOpt->size() > 1024 ||
+		 hasGraphIdControlCharacter(*eidOpt) ||
+		 hasGraphIdControlCharacter(*fromOpt) ||
+		 hasGraphIdControlCharacter(*toOpt))) {
+		return Status::Error("addEdge(batch): fresh-v2 graph components are invalid");
+	}
+	const auto graphIdOpt = edge.getFieldAsString("_graph");
+	const auto typeOpt = edge.getFieldAsString("_type");
+	if (storage_mode_ == StorageMode::FreshV2 &&
+		((graphIdOpt && (graphIdOpt->size() > 1024 ||
+		                 hasGraphIdControlCharacter(*graphIdOpt))) ||
+		 (typeOpt && (typeOpt->size() > 128 ||
+		              hasGraphIdControlCharacter(*typeOpt))))) {
+		return Status::Error("addEdge(batch): fresh-v2 graph metadata is invalid");
+	}
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(
+			db_, storage_mode_, *eidOpt, existing, identityError)) {
+		return Status::Error("addEdge(batch): refusing to overwrite " + identityError);
 	}
 	
 	const std::string& eid = *eidOpt; const std::string& from = *fromOpt; const std::string& to = *toOpt;
@@ -563,23 +936,16 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 		return Status::Error(std::string("addEdge: encryption failed: ") + e.what());
 	}
 
-	// Extract graphId from edge (optional field)
-	std::string graphId = edge.getFieldAsString("_graph").value_or("");
-
-	{
-		// LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
-		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
-		// Edge speichern (Primärspeicher)
-		batch.putGraph(KeySchema::makeGraphEdgeKey(eid), stored.serialize());
-		// Adjazenz-Indizes
-		batch.putGraph(KeySchema::makeGraphOutdexKey(from, eid), toBytes(to));
-		batch.putGraph(KeySchema::makeGraphIndexKey(to, eid), toBytes(from));
-
-		// Update in-memory topology if loaded
-		if (topologyLoaded_.load(std::memory_order_acquire)) {
-			addEdgeToTopologyUnlocked_(eid, from, to, graphId);
-		}
+	// A replacement is one batch: remove the old adjacency keys before adding
+	// the new document and adjacency. In-memory topology is published only by
+	// the manager-owned commit path after RocksDB succeeds.
+	if (existing) {
+		batch.delGraph(outKey_(existing->from, eid));
+		batch.delGraph(inKey_(existing->to, eid));
 	}
+	batch.putGraph(edgeKey_(eid), stored.serialize());
+	batch.putGraph(outKey_(from, eid), toBytes(to));
+	batch.putGraph(inKey_(to, eid), toBytes(from));
 
 	return Status::OK();
 }
@@ -598,35 +964,27 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId,
 	if (edgeId.empty()) {
 	  return Status::Error("deleteEdge(tx): edgeId leer");
 	}
-	if (edgeId.find(':') != std::string_view::npos) {
+	if (storage_mode_ == StorageMode::Legacy &&
+		edgeId.find(':') != std::string_view::npos) {
 		return Status::Error("deleteEdge(tx): ambiguous legacy graph edge ID");
 	}
-	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
-	auto blob = checkedGraphRead(db_, edgeKey);
-	if (!blob) {
+	if (storage_mode_ == StorageMode::FreshV2 &&
+		(edgeId.size() > 1024 || hasGraphIdControlCharacter(edgeId))) {
+		return Status::Error("deleteEdge(batch): fresh-v2 edge ID is invalid");
+	}
+	const std::string edgeKey = edgeKey_(edgeId);
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(
+			db_, storage_mode_, edgeId, existing, identityError)) {
+		return Status::Error("deleteEdge(batch): " + identityError);
+	}
+	if (!existing) {
 	  return Status::OK();
 	}
-	BaseEntity e = BaseEntity::deserialize(std::string(edgeId), *blob);
-	auto fromOpt = e.getFieldAsString("_from");
-	auto toOpt = e.getFieldAsString("_to");
-	if (!fromOpt || !toOpt || fromOpt->empty() || toOpt->empty() ||
-		fromOpt->find(':') != std::string::npos ||
-		toOpt->find(':') != std::string::npos) {
-		return Status::Error("deleteEdge(tx): missing or ambiguous legacy endpoints");
-	}
-	std::string graphId = e.getFieldAsString("_graph").value_or("");
-	{
-		// LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
-		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
-		batch.delGraph(edgeKey);
-		batch.delGraph(KeySchema::makeGraphOutdexKey(*fromOpt, std::string(edgeId)));
-		batch.delGraph(KeySchema::makeGraphIndexKey(*toOpt, std::string(edgeId)));
-
-		// Update in-memory topology if loaded
-		if (topologyLoaded_.load(std::memory_order_acquire)) {
-			removeEdgeFromTopologyUnlocked_(std::string(edgeId), *fromOpt, *toOpt, graphId);
-		}
-	}
+	batch.delGraph(edgeKey);
+	batch.delGraph(outKey_(existing->from, edgeId));
+	batch.delGraph(inKey_(existing->to, edgeId));
 	return Status::OK();
 }
 
@@ -680,7 +1038,7 @@ GraphIndexManager::outNeighbors(std::string_view fromPk) const {
 
 	// Fallback to RocksDB scan (O(log N))
 	std::vector<std::string> result;
-	const std::string prefix = std::string("graph:out:") + std::string(fromPk) + ":";
+	const std::string prefix = outPrefix_(fromPk);
 	const auto scan = db_.scanPrefix(prefix, [&result](std::string_view /*key*/, std::string_view val){
 		result.emplace_back(std::string(val));
 		return true;
@@ -745,7 +1103,7 @@ GraphIndexManager::inNeighbors(std::string_view toPk) const {
 
 	// Fallback to RocksDB scan (O(log N))
 	std::vector<std::string> result;
-	const std::string prefix = std::string("graph:in:") + std::string(toPk) + ":";
+	const std::string prefix = inPrefix_(toPk);
 	db_.scanPrefix(prefix, [&result](std::string_view /*key*/, std::string_view val){
 		result.emplace_back(std::string(val));
 		return true;
@@ -788,21 +1146,48 @@ GraphIndexManager::outAdjacency(std::string_view fromPk) const {
 
 	// Fallback: RocksDB-Scan – EdgeId aus Key extrahieren
 	std::vector<AdjacencyInfo> result;
-	const std::string prefix = std::string("graph:out:") + std::string(fromPk) + ":";
-	db_.scanPrefix(prefix, [&result](std::string_view key, std::string_view val){
-		/**
-		 * @brief Key Str.
-		 * @param[in] key Input parameter.
-		 * @return Return value.
-		 */
-		std::string keyStr(key);
-		size_t lastColon = keyStr.rfind(':');
-		if (lastColon != std::string::npos) {
-			std::string edgeId = keyStr.substr(lastColon + 1);
-			result.push_back({.edgeId = edgeId, .targetPk = std::string(val), .graphId = ""});
+	std::string scanError;
+	const std::string prefix = outPrefix_(fromPk);
+	db_.scanPrefix(prefix, [&result, &scanError, fromPk, this](std::string_view key,
+												          std::string_view val) {
+		std::string graphId, parsedFrom, edgeId;
+		if (!parseOutKey_(key, graphId, parsedFrom, edgeId)) {
+			if (storage_mode_ == StorageMode::FreshV2) {
+				scanError = "outAdjacency: malformed fresh-v2 adjacency key";
+				return false;
+			}
+			return true;
 		}
+		if (storage_mode_ == StorageMode::FreshV2) {
+			try {
+				const auto blob = readEdgeDocument(edgeId);
+				if (!blob) {
+					scanError = "outAdjacency: edge document is missing";
+					return false;
+				}
+				const auto edge = BaseEntity::deserialize(edgeId, *blob);
+				const auto storedId = edge.getFieldAsString("id");
+				const auto storedFrom = edge.getFieldAsString("_from");
+				const auto storedTo = edge.getFieldAsString("_to");
+				if (!storedId || *storedId != edgeId || !storedFrom ||
+					*storedFrom != std::string(fromPk) || !storedTo ||
+					*storedTo != std::string(val)) {
+					scanError = "outAdjacency: edge document does not match adjacency";
+					return false;
+				}
+				graphId = edge.getFieldAsString("_graph").value_or("");
+			} catch (const std::exception&) {
+				scanError = "outAdjacency: edge document is invalid";
+				return false;
+			}
+		}
+		result.push_back({.edgeId = std::move(edgeId),
+			.targetPk = std::string(val), .graphId = std::move(graphId)});
 		return true;
 	});
+	if (!scanError.empty()) {
+		return {Status::Error(scanError), {}};
+	}
 	return {Status::OK(), std::move(result)};
 }
 
@@ -841,22 +1226,48 @@ GraphIndexManager::inAdjacency(std::string_view toPk) const {
 
 	// Fallback: RocksDB-Scan – EdgeId aus Key extrahieren
 	std::vector<AdjacencyInfo> result;
-	const std::string prefix = std::string("graph:in:") + std::string(toPk) + ":";
-	db_.scanPrefix(prefix, [&result](std::string_view key, std::string_view val){
-		/**
-		 * @brief Key Str.
-		 * @param[in] key Input parameter.
-		 * @return Return value.
-		 */
-		std::string keyStr(key);
-		size_t lastColon = keyStr.rfind(':');
-		if (lastColon != std::string::npos) {
-			std::string edgeId = keyStr.substr(lastColon + 1);
-			// hier ist val = fromPk
-			result.push_back({.edgeId = edgeId, .targetPk = std::string(val), .graphId = ""});
+	std::string scanError;
+	const std::string prefix = inPrefix_(toPk);
+	db_.scanPrefix(prefix, [&result, &scanError, toPk, this](std::string_view key,
+													      std::string_view val) {
+		std::string graphId, parsedTo, edgeId;
+		if (!parseInKey_(key, graphId, parsedTo, edgeId)) {
+			if (storage_mode_ == StorageMode::FreshV2) {
+				scanError = "inAdjacency: malformed fresh-v2 adjacency key";
+				return false;
+			}
+			return true;
 		}
+		if (storage_mode_ == StorageMode::FreshV2) {
+			try {
+				const auto blob = readEdgeDocument(edgeId);
+				if (!blob) {
+					scanError = "inAdjacency: edge document is missing";
+					return false;
+				}
+				const auto edge = BaseEntity::deserialize(edgeId, *blob);
+				const auto storedId = edge.getFieldAsString("id");
+				const auto storedFrom = edge.getFieldAsString("_from");
+				const auto storedTo = edge.getFieldAsString("_to");
+				if (!storedId || *storedId != edgeId || !storedFrom ||
+					*storedFrom != std::string(val) || !storedTo ||
+					*storedTo != std::string(toPk)) {
+					scanError = "inAdjacency: edge document does not match adjacency";
+					return false;
+				}
+				graphId = edge.getFieldAsString("_graph").value_or("");
+			} catch (const std::exception&) {
+				scanError = "inAdjacency: edge document is invalid";
+				return false;
+			}
+		}
+		result.push_back({.edgeId = std::move(edgeId),
+			.targetPk = std::string(val), .graphId = std::move(graphId)});
 		return true;
 	});
+	if (!scanError.empty()) {
+		return {Status::Error(scanError), {}};
+	}
 	return {Status::OK(), std::move(result)};
 }
 
@@ -877,7 +1288,7 @@ GraphIndexManager::bfs(std::string_view startPk, int maxDepth) const {
 		// Fallback: scan the underlying graph keys directly so a stale or unloaded
 		// topology never turns a valid persisted vertex into a false "Start node not found".
 		std::unordered_set<std::string> seen;
-		db_.scanPrefix("graph:out:", [&seen](std::string_view key, std::string_view /*val*/) {
+		db_.scanPrefix(outPrefix_(), [&seen](std::string_view key, std::string_view /*val*/) {
 			std::string graphId, fromPk, edgeId;
 			if (!parseOutKey_(key, graphId, fromPk, edgeId)) {
 				return true;
@@ -887,7 +1298,7 @@ GraphIndexManager::bfs(std::string_view startPk, int maxDepth) const {
 			}
 			return true;
 		});
-		db_.scanPrefix("graph:in:", [&seen](std::string_view key, std::string_view /*val*/) {
+		db_.scanPrefix(inPrefix_(), [&seen](std::string_view key, std::string_view /*val*/) {
 			std::string graphId, toPk, edgeId;
 			if (!parseInKey_(key, graphId, toPk, edgeId)) {
 				return true;
@@ -950,26 +1361,10 @@ GraphIndexManager::bfs(std::string_view startPk, int maxDepth) const {
 		  continue;
 		}
 
-		const std::string prefix = std::string("graph:out:");
+		const std::string prefix = outPrefix_();
 		db_.scanPrefix(prefix, [&](std::string_view key, std::string_view val){
-			/**
-			 * @brief Robust parsing that supports both formats: - graph:out:<graphId>:<fromPk>:<edgeId> - graph:out:<fromPk>:<edgeId>
-			 * @param[in] key Input parameter.
-			 * @return Return value.
-			 */
-			std::string keyStr(key);
-			size_t lastColon = keyStr.rfind(':');
-			if (lastColon == std::string::npos) {
-			  return true;
-			}
-			const size_t prefixLen = std::string("graph:out:").size();
-			if (keyStr.size() <= prefixLen) {
-			  return true;
-			}
-			std::string middle = keyStr.substr(prefixLen, lastColon - prefixLen);
-			size_t innerColon = middle.rfind(':');
-			std::string fromPk = (innerColon == std::string::npos) ? middle : middle.substr(innerColon + 1);
-			if (fromPk != node) {
+			std::string graphId, fromPk, edgeId;
+			if (!parseOutKey_(key, graphId, fromPk, edgeId) || fromPk != node) {
 			  return true;
 			}
 
@@ -1011,9 +1406,10 @@ GraphIndexManager::boundedBfs(
 	constexpr std::size_t max_edge_document_bytes = 64 * 1024;
 	constexpr auto max_timeout = std::chrono::seconds(30);
 
-	const auto validComponent = [](std::string_view value, std::size_t maxBytes) {
+	const auto validComponent = [this](std::string_view value, std::size_t maxBytes) {
 		return !value.empty() && value.size() <= maxBytes &&
-			value.find(':') == std::string_view::npos &&
+			(storage_mode_ == StorageMode::FreshV2 ||
+			 value.find(':') == std::string_view::npos) &&
 			value.find('\0') == std::string_view::npos;
 	};
 	if (!db_.isOpen()) {
@@ -1058,7 +1454,9 @@ GraphIndexManager::boundedBfs(
 	// This is detection only: if both keys are missing, ownership/completeness
 	// cannot be inferred from legacy storage.
 	if (maxDepth > 0) {
-		const std::string inPrefix = "graph:in:" + std::string(graphId) + ":";
+		const std::string inPrefix = storage_mode_ == StorageMode::FreshV2
+			? inPrefix_()
+			: "graph:in:" + std::string(graphId) + ":";
 		iterator.Seek(inPrefix);
 		while (iterator.Valid() && iterator.key().starts_with(inPrefix)) {
 			if (std::chrono::steady_clock::now() >= deadline) {
@@ -1079,22 +1477,40 @@ GraphIndexManager::boundedBfs(
 				}
 			}
 
-			const auto suffix = iterator.key().substr(inPrefix.size());
-			const auto separator = suffix.find(':');
-			if (separator == std::string_view::npos) {
+			std::string parsedGraph, targetPk, edgeId;
+			if (!parseInKey_(iterator.key(), parsedGraph, targetPk, edgeId)) {
 				return {Status::Error("boundedBfs: malformed incoming adjacency entry"), {}};
 			}
-			const auto targetPk = suffix.substr(0, separator);
-			const auto edgeId = suffix.substr(separator + 1);
 			const auto sourcePk = iterator.value();
 			if (!validComponent(targetPk, max_key_component_bytes) ||
 				!validComponent(edgeId, max_key_component_bytes) ||
 				!validComponent(sourcePk, max_key_component_bytes)) {
 				return {Status::Error("boundedBfs: malformed incoming adjacency entry"), {}};
 			}
-			const std::string outKey =
-				"graph:out:" + std::string(graphId) + ":" +
-				std::string(sourcePk) + ":" + std::string(edgeId);
+			if (storage_mode_ == StorageMode::FreshV2) {
+				edgeIterator.Seek(edgeKey_(edgeId));
+				if (!edgeIterator.Valid() ||
+					edgeIterator.key() != edgeKey_(edgeId)) {
+					return {Status::Error("boundedBfs: edge document is missing"), {}};
+				}
+				try {
+					const auto bytes = edgeIterator.value();
+					const std::vector<std::uint8_t> document(bytes.begin(),
+															  bytes.end());
+					const auto edge =
+						BaseEntity::deserialize(edgeId, document);
+					if (edge.getFieldAsString("_graph").value_or("") != graphId) {
+						iterator.Next();
+						continue;
+					}
+				} catch (...) {
+					return {Status::Error("boundedBfs: edge document is invalid"), {}};
+				}
+			}
+			const std::string outKey = storage_mode_ == StorageMode::FreshV2
+				? outKey_(sourcePk, edgeId)
+				: "graph:out:" + std::string(graphId) + ":" +
+					std::string(sourcePk) + ":" + edgeId;
 			edgeIterator.Seek(outKey);
 			const auto outError = edgeIterator.statusMessage();
 			if (!outError.empty()) {
@@ -1122,8 +1538,9 @@ GraphIndexManager::boundedBfs(
 			continue;
 		}
 
-		const std::string prefix = "graph:out:" + std::string(graphId) + ":" +
-			currentVertexId + ":";
+		const std::string prefix = storage_mode_ == StorageMode::FreshV2
+			? outPrefix_(currentVertexId)
+			: "graph:out:" + std::string(graphId) + ":" + currentVertexId + ":";
 		iterator.Seek(prefix);
 		while (iterator.Valid() && iterator.key().starts_with(prefix)) {
 			if (std::chrono::steady_clock::now() >= deadline) {
@@ -1144,17 +1561,22 @@ GraphIndexManager::boundedBfs(
 				}
 			}
 
-			const auto edgeIdView = iterator.key().substr(prefix.size());
+			std::string parsedGraph, parsedSource, parsedEdge;
+			if (!parseOutKey_(iterator.key(), parsedGraph, parsedSource, parsedEdge) ||
+				parsedSource != currentVertexId) {
+				return {Status::Error("boundedBfs: malformed graph adjacency entry"), {}};
+			}
 			const auto targetPkView = iterator.value();
-			if (!validComponent(edgeIdView, max_key_component_bytes) ||
+			if (!validComponent(parsedEdge, max_key_component_bytes) ||
 				!validComponent(targetPkView, max_key_component_bytes)) {
 				return {Status::Error("boundedBfs: malformed graph adjacency entry"), {}};
 			}
-			const std::string edgeId(edgeIdView);
+			const std::string edgeId = std::move(parsedEdge);
 			const std::string targetPk(targetPkView);
 
-			const std::string edgeStorageKey =
-				"edge:" + std::string(graphId) + ":" + edgeId;
+			const std::string edgeStorageKey = storage_mode_ == StorageMode::FreshV2
+				? edgeKey_(edgeId)
+				: "edge:" + std::string(graphId) + ":" + edgeId;
 			edgeIterator.Seek(edgeStorageKey);
 			const auto edgeIteratorError = edgeIterator.statusMessage();
 			if (!edgeIteratorError.empty()) {
@@ -1189,14 +1611,20 @@ GraphIndexManager::boundedBfs(
 			const auto storedId = edge.getFieldAsString("id");
 			const auto fromPk = edge.getFieldAsString("_from");
 			const auto toPk = edge.getFieldAsString("_to");
+			if (storage_mode_ == StorageMode::FreshV2 &&
+				edge.getFieldAsString("_graph").value_or("") != graphId) {
+				iterator.Next();
+				continue;
+			}
 			if (!storedId || *storedId != edgeId || !fromPk || *fromPk != currentVertexId ||
 				!toPk || *toPk != targetPk) {
 				return {Status::Error("boundedBfs: edge document does not match its adjacency entry"), {}};
 			}
 			// The same snapshot must also contain the matching reverse adjacency.
 			// Reuse the document iterator only after consuming its value.
-			const std::string reverseKey =
-				"graph:in:" + std::string(graphId) + ":" + targetPk + ":" + edgeId;
+			const std::string reverseKey = storage_mode_ == StorageMode::FreshV2
+				? inKey_(targetPk, edgeId)
+				: "graph:in:" + std::string(graphId) + ":" + targetPk + ":" + edgeId;
 			edgeIterator.Seek(reverseKey);
 			const auto reverseIteratorError = edgeIterator.statusMessage();
 			if (!reverseIteratorError.empty()) {
@@ -1322,12 +1750,18 @@ GraphIndexManager::bfs(std::string_view startPk, int maxDepth, std::string_view 
 			// graph_id required for on-disk scan in multi-graph mode
 			return {Status::Error("bfs: graph_id required for scan without topology"), {}};
 		}
-		const std::string prefix = std::string("graph:out:") + graphFilter + ":" + std::string(node) + ":";
+		const std::string prefix = storage_mode_ == StorageMode::FreshV2
+			? outPrefix_(node)
+			: "graph:out:" + graphFilter + ":" + node + ":";
 		db_.scanPrefix(prefix, [&](std::string_view key, std::string_view val){
 			// Extract edgeId from key
 			std::string gid, from, edgeId;
 			if (!parseOutKey_(key, gid, from, edgeId)) {
 			  return true;
+			}
+			if (storage_mode_ == StorageMode::FreshV2 &&
+				getEdgeField(edgeId, "_graph").value_or("") != graphFilter) {
+				return true;
 			}
 
 			// Filter by edge type
@@ -1366,81 +1800,190 @@ GraphIndexManager::Status GraphIndexManager::rebuildTopology() {
 	  return Status::Error("rebuildTopology: Datenbank ist nicht geöffnet");
 	}
 
-	// LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
-	std::lock_guard<std::shared_mutex> lock(topology_mutex_);
+	[[maybe_unused]] const auto graphFence = db_.acquireGraphWriteGuard();
+	auto snapshotResult = db_.createSnapshot();
+	if (!snapshotResult) {
+		return Status::Error("rebuildTopology: could not create graph snapshot");
+	}
+	auto snapshot = std::move(snapshotResult.value());
+	auto outgoingResult = db_.newSafeIterator(snapshot);
+	auto incomingResult = db_.newSafeIterator(snapshot);
+	auto documentResult = db_.newSafeIterator(snapshot);
+	if (!outgoingResult || !incomingResult || !documentResult) {
+		return Status::Error("rebuildTopology: could not create graph iterators");
+	}
+	auto outgoing = std::move(outgoingResult.value());
+	auto incoming = std::move(incomingResult.value());
+	auto document = std::move(documentResult.value());
 
 	// W5: Materialize edge topology locally to avoid [this] capture and mutable state closure
 	std::unordered_map<std::string, std::vector<GraphIndexManager::AdjacencyInfo>> local_out_edges;
 	std::unordered_map<std::string, std::vector<GraphIndexManager::AdjacencyInfo>> local_in_edges;
+	std::unordered_set<std::string> outgoingEdgeIds;
+	std::unordered_set<std::string> incomingEdgeIds;
+	std::string rebuildError;
 
 	// Scan all outgoing edges: graph:out:<graph_id>:<fromPk>:<edgeId> -> toPk
 	size_t out_scan_count = 0;
 	// W5: Non-capturing lambda with explicit local container; db access via outer scope
-	const auto outScan = db_.scanPrefix(
-		"graph:out:",
-		[&local_out_edges, &out_scan_count, this](std::string_view key, std::string_view val) {
+	const auto outgoingPrefix = outPrefix_();
+	for (outgoing.Seek(outgoingPrefix);
+		 outgoing.Valid() && outgoing.key().starts_with(outgoingPrefix);
+		 outgoing.Next()) {
+		const auto key = outgoing.key();
+		const auto value = outgoing.value();
 		std::string graphId, fromPk, edgeId;
-		const std::string keyStr(key);
-		const size_t lastColon = keyStr.rfind(':');
-		if (lastColon == std::string::npos) {
-		  return true;
+		if (!parseOutKey_(key, graphId, fromPk, edgeId)) {
+			if (storage_mode_ == StorageMode::FreshV2) {
+				rebuildError = "rebuildTopology: malformed fresh-v2 outgoing key";
+				break;
+			}
+			continue;
 		}
-		edgeId = keyStr.substr(lastColon + 1);
-		// W5: Use db_ from outer scope through this - limited to data access only
-		if (auto blob = checkedGraphRead(
-				db_, KeySchema::makeGraphEdgeKey(edgeId)); blob.has_value()) {
-			BaseEntity edge = BaseEntity::deserialize(edgeId, *blob);
-			fromPk = edge.getFieldAsString("_from").value_or("");
-			graphId = edge.getFieldAsString("_graph").value_or("");
+		const auto documentKey = edgeKey_(edgeId);
+		document.Seek(documentKey);
+		if (!document.statusMessage().empty()) {
+			rebuildError = "rebuildTopology: outgoing edge document read failed: " +
+				document.statusMessage();
+			break;
 		}
-		if (fromPk.empty() && !parseOutKey_(key, graphId, fromPk, edgeId)) {
-		  return true;
+		if (document.Valid() && document.key() == documentKey) {
+			try {
+				const auto bytes = document.value();
+				const std::vector<std::uint8_t> blob(bytes.begin(), bytes.end());
+				BaseEntity edge = BaseEntity::deserialize(edgeId, blob);
+				const auto storedId = edge.getFieldAsString("id");
+				const auto storedFrom = edge.getFieldAsString("_from");
+				const auto storedTo = edge.getFieldAsString("_to");
+				if (!storedId || *storedId != edgeId || !storedFrom ||
+					!storedTo || storedFrom->empty() || storedTo->empty() ||
+					(storage_mode_ == StorageMode::FreshV2 &&
+					 (*storedFrom != fromPk || *storedTo != std::string(value)))) {
+					if (storage_mode_ == StorageMode::FreshV2) {
+						rebuildError =
+							"rebuildTopology: outgoing edge document does not match adjacency";
+						break;
+					}
+					continue;
+				}
+				fromPk = *storedFrom;
+				graphId = edge.getFieldAsString("_graph").value_or("");
+			} catch (const std::exception&) {
+				if (storage_mode_ == StorageMode::FreshV2) {
+					rebuildError = "rebuildTopology: outgoing edge document is invalid";
+					break;
+				}
+				continue;
+			}
+		} else if (storage_mode_ == StorageMode::FreshV2) {
+			rebuildError = "rebuildTopology: outgoing edge document is missing";
+			break;
 		}
-		std::string toPk(val);
+		if (fromPk.empty()) {
+			continue;
+		}
+		std::string toPk(value);
+		if (storage_mode_ == StorageMode::FreshV2 &&
+			!outgoingEdgeIds.insert(edgeId).second) {
+			rebuildError = "rebuildTopology: duplicate fresh-v2 outgoing edge";
+			break;
+		}
 		// W5: Add to local container, not member; update after scan completes
 		local_out_edges[fromPk].push_back({edgeId, toPk, graphId});
 		++out_scan_count;
-		return true;
-	});
-	if (!outScan) {
-		return Status::Error("rebuildTopology: outgoing edge scan failed: " +
-							 outScan.error().message());
+	}
+	if (rebuildError.empty() && !outgoing.statusMessage().empty()) {
+		rebuildError =
+			"rebuildTopology: outgoing adjacency scan failed: " +
+			outgoing.statusMessage();
 	}
 	THEMIS_INFO("rebuildTopology: scanned {} outgoing edge keys", out_scan_count);
 
 	// Scan all incoming edges: graph:in:<graph_id>:<toPk>:<edgeId> -> fromPk
 	// W5: Non-capturing lambda with explicit local container; db access via outer scope
-	const auto inScan = db_.scanPrefix(
-		"graph:in:",
-		[&local_in_edges, this](std::string_view key, std::string_view val) {
+	if (!rebuildError.empty()) {
+		return Status::Error(rebuildError);
+	}
+	const auto incomingPrefix = inPrefix_();
+	for (incoming.Seek(incomingPrefix);
+		 incoming.Valid() && incoming.key().starts_with(incomingPrefix);
+		 incoming.Next()) {
+		const auto key = incoming.key();
+		const auto value = incoming.value();
 		std::string graphId, toPk, edgeId;
-		const std::string keyStr(key);
-		const size_t lastColon = keyStr.rfind(':');
-		if (lastColon == std::string::npos) {
-		  return true;
+		if (!parseInKey_(key, graphId, toPk, edgeId)) {
+			if (storage_mode_ == StorageMode::FreshV2) {
+				rebuildError = "rebuildTopology: malformed fresh-v2 incoming key";
+				break;
+			}
+			continue;
 		}
-		edgeId = keyStr.substr(lastColon + 1);
-		// W5: Use db_ from outer scope through this - limited to data access only
-		if (auto blob = checkedGraphRead(
-				db_, KeySchema::makeGraphEdgeKey(edgeId)); blob.has_value()) {
-			BaseEntity edge = BaseEntity::deserialize(edgeId, *blob);
-			toPk = edge.getFieldAsString("_to").value_or("");
-			graphId = edge.getFieldAsString("_graph").value_or("");
+		const auto documentKey = edgeKey_(edgeId);
+		document.Seek(documentKey);
+		if (!document.statusMessage().empty()) {
+			rebuildError = "rebuildTopology: incoming edge document read failed: " +
+				document.statusMessage();
+			break;
 		}
-		if (toPk.empty() && !parseInKey_(key, graphId, toPk, edgeId)) {
-		  return true;
+		if (document.Valid() && document.key() == documentKey) {
+			try {
+				const auto bytes = document.value();
+				const std::vector<std::uint8_t> blob(bytes.begin(), bytes.end());
+				BaseEntity edge = BaseEntity::deserialize(edgeId, blob);
+				const auto storedId = edge.getFieldAsString("id");
+				const auto storedFrom = edge.getFieldAsString("_from");
+				const auto storedTo = edge.getFieldAsString("_to");
+				if (!storedId || *storedId != edgeId || !storedFrom ||
+					!storedTo || storedFrom->empty() || storedTo->empty() ||
+					(storage_mode_ == StorageMode::FreshV2 &&
+					 (*storedTo != toPk || *storedFrom != std::string(value)))) {
+					if (storage_mode_ == StorageMode::FreshV2) {
+						rebuildError =
+							"rebuildTopology: incoming edge document does not match adjacency";
+						break;
+					}
+					continue;
+				}
+				toPk = *storedTo;
+				graphId = edge.getFieldAsString("_graph").value_or("");
+			} catch (const std::exception&) {
+				if (storage_mode_ == StorageMode::FreshV2) {
+					rebuildError = "rebuildTopology: incoming edge document is invalid";
+					break;
+				}
+				continue;
+			}
+		} else if (storage_mode_ == StorageMode::FreshV2) {
+			rebuildError = "rebuildTopology: incoming edge document is missing";
+			break;
 		}
-		std::string fromPk(val);
+		if (toPk.empty()) {
+			continue;
+		}
+		std::string fromPk(value);
+		if (storage_mode_ == StorageMode::FreshV2 &&
+			!incomingEdgeIds.insert(edgeId).second) {
+			rebuildError = "rebuildTopology: duplicate fresh-v2 incoming edge";
+			break;
+		}
 		// W5: Add to local container, not member; update after scan completes
 		local_in_edges[toPk].push_back({edgeId, fromPk, graphId});
-		return true;
-	});
-	if (!inScan) {
-		return Status::Error("rebuildTopology: incoming edge scan failed: " +
-							 inScan.error().message());
+	}
+	if (rebuildError.empty() && !incoming.statusMessage().empty()) {
+		rebuildError =
+			"rebuildTopology: incoming adjacency scan failed: " +
+			incoming.statusMessage();
+	}
+	if (!rebuildError.empty()) {
+		return Status::Error(rebuildError);
+	}
+	if (storage_mode_ == StorageMode::FreshV2 &&
+		outgoingEdgeIds != incomingEdgeIds) {
+		return Status::Error(
+			"rebuildTopology: fresh-v2 outgoing and incoming adjacency differ");
 	}
 
-	// W5: Update members only after scan completes; preserve atomic topologyLoaded_ behavior
+	std::lock_guard<std::shared_mutex> lock(topology_mutex_);
 	outEdges_ = std::move(local_out_edges);
 	inEdges_ = std::move(local_in_edges);
 	topologyLoaded_.store(true, std::memory_order_release);
@@ -1565,9 +2108,7 @@ GraphIndexManager::allVertices() const {
 	// Slow path: topology not yet in memory – enumerate vertices directly from
 	// RocksDB by scanning the outdex and index key prefixes.
 	std::unordered_set<std::string> seen;
-	constexpr std::string_view kOutPrefix = "graph:out:";
-	constexpr std::string_view kInPrefix  = "graph:in:";
-	db_.scanPrefix(std::string(kOutPrefix), [&seen](std::string_view key, std::string_view /*val*/) {
+	db_.scanPrefix(outPrefix_(), [&seen](std::string_view key, std::string_view /*val*/) {
 		std::string graphId, fromPk, edgeId;
 		if (!parseOutKey_(key, graphId, fromPk, edgeId)) {
 			return true;
@@ -1577,7 +2118,7 @@ GraphIndexManager::allVertices() const {
 		}
 		return true;
 	});
-	db_.scanPrefix(std::string(kInPrefix), [&seen](std::string_view key, std::string_view /*val*/) {
+	db_.scanPrefix(inPrefix_(), [&seen](std::string_view key, std::string_view /*val*/) {
 		std::string graphId, toPk, edgeId;
 		if (!parseInKey_(key, graphId, toPk, edgeId)) {
 			return true;
@@ -1628,7 +2169,7 @@ std::vector<std::string> GraphIndexManager::getAllVertices() const {
 	// RocksDB. Fall back to the persisted adjacency index instead of returning an
 	// empty vertex set and incorrectly reporting the start node as missing.
 	std::unordered_set<std::string> seen;
-	db_.scanPrefix("graph:out:", [&seen](std::string_view key, std::string_view /*val*/) {
+	db_.scanPrefix(outPrefix_(), [&seen](std::string_view key, std::string_view /*val*/) {
 		std::string graphId, fromPk, edgeId;
 		if (!parseOutKey_(key, graphId, fromPk, edgeId)) {
 			return true;
@@ -1638,7 +2179,7 @@ std::vector<std::string> GraphIndexManager::getAllVertices() const {
 		}
 		return true;
 	});
-	db_.scanPrefix("graph:in:", [&seen](std::string_view key, std::string_view /*val*/) {
+	db_.scanPrefix(inPrefix_(), [&seen](std::string_view key, std::string_view /*val*/) {
 		std::string graphId, toPk, edgeId;
 		if (!parseInKey_(key, graphId, toPk, edgeId)) {
 			return true;
@@ -1656,14 +2197,13 @@ std::vector<std::string> GraphIndexManager::getAllVertices() const {
 // ────────────────────────────────────────────────────────────────────────────
 
 double GraphIndexManager::getEdgeWeight_(std::string_view graphId, std::string_view edgeId) const {
-	// Try both storage formats: with graphId (edge:<graphId>:<edgeId>) and without (edge:<edgeId>)
-	const std::string edgeKeyWithGid = std::string("edge:") + std::string(graphId) + ":" + std::string(edgeId);
-	auto blob = checkedGraphRead(db_, edgeKeyWithGid);
-	if (!blob.has_value()) {
-		const std::string edgeKey = std::string("edge:") + std::string(edgeId);
-		blob = checkedGraphRead(db_, edgeKey);
-		if (!blob.has_value()) return 1.0; // Default weight
+	auto blob = readEdgeDocument(edgeId);
+	if (!blob.has_value() && storage_mode_ == StorageMode::Legacy && !graphId.empty()) {
+		blob = checkedGraphRead(
+			db_, std::string("edge:") + std::string(graphId) + ":" +
+				 std::string(edgeId));
 	}
+	if (!blob.has_value()) return 1.0;
 
 	BaseEntity edge = BaseEntity::deserialize(std::string(edgeId), *blob);
 	// Prefer numeric representation
@@ -1715,14 +2255,13 @@ double GraphIndexManager::getEdgeWeight_(std::string_view graphId, std::string_v
 // Public method for retrieving edge weight with custom attribute
 double GraphIndexManager::getEdgeWeight(std::string_view graphId, std::string_view edgeId, 
                                        std::string_view weightAttribute) const {
-	// Try both storage formats: with graphId (edge:<graphId>:<edgeId>) and without (edge:<edgeId>)
-	const std::string edgeKeyWithGid = std::string("edge:") + std::string(graphId) + ":" + std::string(edgeId);
-	auto blob = checkedGraphRead(db_, edgeKeyWithGid);
-	if (!blob.has_value()) {
-		const std::string edgeKey = std::string("edge:") + std::string(edgeId);
-		blob = checkedGraphRead(db_, edgeKey);
-		if (!blob.has_value()) return 1.0; // Default weight
+	auto blob = readEdgeDocument(edgeId);
+	if (!blob.has_value() && storage_mode_ == StorageMode::Legacy && !graphId.empty()) {
+		blob = checkedGraphRead(
+			db_, std::string("edge:") + std::string(graphId) + ":" +
+				 std::string(edgeId));
 	}
+	if (!blob.has_value()) return 1.0;
 
 	BaseEntity edge = BaseEntity::deserialize(std::string(edgeId), *blob);
 	std::string attrName = std::string(weightAttribute);
@@ -1778,9 +2317,8 @@ std::optional<std::string> GraphIndexManager::getEdgeField(
 	// Try both storage formats: "edge:<edgeId>" and, for in-memory topology keys,
 	// iterate over all known graphIds.  Prefer the format without graphId for
 	// simplicity (matches the common single-graph use-case).
-	const std::string edgeKey = std::string("edge:") + std::string(edgeId);
-	auto blob = checkedGraphRead(db_, edgeKey);
-	if (!blob.has_value()) {
+	auto blob = readEdgeDocument(edgeId);
+	if (!blob.has_value() && storage_mode_ == StorageMode::Legacy) {
 		/**
 		 * @brief Try the topology keys in the in-memory edge map to find a graphId LOCK: Tier 1 (Global topology protection, read-only) — Phase 3 A-5
 		 * @param[in] topology_mutex_ Input parameter.
@@ -1813,6 +2351,9 @@ std::optional<std::string> GraphIndexManager::getEdgeField(
 
 std::optional<std::string> GraphIndexManager::getNodeField(
 	std::string_view vertexId, std::string_view fieldName) const {
+	if (storage_mode_ == StorageMode::FreshV2) {
+		return std::nullopt;
+	}
 	const std::string nodeKey = KeySchema::makeGraphNodeKey(vertexId);
 	auto blob = checkedGraphRead(db_, nodeKey);
 	if (!blob.has_value()) {
@@ -1824,6 +2365,9 @@ std::optional<std::string> GraphIndexManager::getNodeField(
 
 GraphIndexManager::NodePropertiesResult GraphIndexManager::getNodeProperties(
     std::string_view vertexId) const {
+    if (storage_mode_ == StorageMode::FreshV2) {
+        return {NodePropertiesStatus::NotFound, {}};
+    }
     if (vertexId.empty() || vertexId.size() > 1024 ||
         vertexId.find(':') != std::string_view::npos ||
         hasGraphIdControlCharacter(vertexId)) {
@@ -1858,14 +2402,13 @@ GraphIndexManager::NodePropertiesResult GraphIndexManager::getNodeProperties(
 }
 
 std::string GraphIndexManager::getEdgeType_(std::string_view graphId, std::string_view edgeId) const {
-	// Try both storage formats: with graphId (edge:<graphId>:<edgeId>) and without (edge:<edgeId>)
-	const std::string edgeKeyWithGid = std::string("edge:") + std::string(graphId) + ":" + std::string(edgeId);
-	auto blob = checkedGraphRead(db_, edgeKeyWithGid);
-	if (!blob.has_value()) {
-		const std::string edgeKey = std::string("edge:") + std::string(edgeId);
-		blob = checkedGraphRead(db_, edgeKey);
-		if (!blob.has_value()) return ""; // No type
+	auto blob = readEdgeDocument(edgeId);
+	if (!blob.has_value() && storage_mode_ == StorageMode::Legacy && !graphId.empty()) {
+		blob = checkedGraphRead(
+			db_, std::string("edge:") + std::string(graphId) + ":" +
+				 std::string(edgeId));
 	}
+	if (!blob.has_value()) return "";
 
 	BaseEntity edge = BaseEntity::deserialize(std::string(edgeId), *blob);
 	if (auto typeOpt = edge.getFieldAsString("_type"); typeOpt) {
@@ -1898,6 +2441,18 @@ std::string GraphIndexManager::getEdgeType_(std::string_view graphId, std::strin
  * @details Calls: rfind(), s(), substr(), find(), clear().
  */
 bool GraphIndexManager::parseOutKey_(std::string_view key, std::string& graphId, std::string& fromPk, std::string& edgeId) {
+	const auto decoded = index::detail::decodeGraphKey(key);
+	if (decoded) {
+		if (decoded->family != index::detail::GraphKeyFamily::index ||
+			decoded->kind != index::detail::GraphKeyKind::out ||
+			decoded->components.size() != 2) {
+			return false;
+		}
+		graphId.clear();
+		fromPk = decoded->components[0];
+		edgeId = decoded->components[1];
+		return true;
+	}
 	// Expect: graph:out:<graph_id>:<fromPk>:<edgeId>
 	if (key.rfind("graph:out:", 0) != 0) {
 	  return false;
@@ -1939,6 +2494,18 @@ bool GraphIndexManager::parseOutKey_(std::string_view key, std::string& graphId,
  * @details Calls: rfind(), s(), substr(), find(), clear().
  */
 bool GraphIndexManager::parseInKey_(std::string_view key, std::string& graphId, std::string& toPk, std::string& edgeId) {
+	const auto decoded = index::detail::decodeGraphKey(key);
+	if (decoded) {
+		if (decoded->family != index::detail::GraphKeyFamily::index ||
+			decoded->kind != index::detail::GraphKeyKind::in ||
+			decoded->components.size() != 2) {
+			return false;
+		}
+		graphId.clear();
+		toPk = decoded->components[0];
+		edgeId = decoded->components[1];
+		return true;
+	}
 	// Expect: graph:in:<graph_id>:<toPk>:<edgeId>
 	if (key.rfind("graph:in:", 0) != 0) {
 	  return false;
@@ -2041,35 +2608,13 @@ GraphIndexManager::dijkstra(std::string_view startPk, std::string_view targetPk)
 			}
 		} else {
 			// Fallback: RocksDB scan (all graphs)
-			const std::string prefix = std::string("graph:out:");
+			const std::string prefix = outPrefix_();
 			db_.scanPrefix(prefix, [&](std::string_view key, std::string_view val) {
-				/**
-				 * @brief Robust parse (support optional graphId segment)
-				 * @param[in] key Input parameter.
-				 * @return Return value.
-				 */
-				std::string keyStr(key);
-				size_t lastColon = keyStr.rfind(':');
-				if (lastColon == std::string::npos) {
+				std::string graphId, fromPk, edgeId;
+				if (!parseOutKey_(key, graphId, fromPk, edgeId) ||
+					fromPk != node) {
 				  return true;
 				}
-				const size_t prefixLen = std::string("graph:out:").size();
-				if (keyStr.size() <= prefixLen) {
-				  return true;
-				}
-				std::string middle = keyStr.substr(prefixLen, lastColon - prefixLen);
-				size_t innerColon = middle.rfind(':');
-				std::string fromPk = (innerColon == std::string::npos) ? middle : middle.substr(innerColon + 1);
-				if (fromPk != node) {
-				  return true;
-				}
-
-				std::string edgeId = keyStr.substr(lastColon + 1);
-				std::string graphId = {};
-				if (innerColon == std::string::npos) {
-				  graphId.clear();
-				}
-				else graphId = middle.substr(0, innerColon);
 
 				/**
 				 * @brief Neighbor.
@@ -2210,13 +2755,19 @@ GraphIndexManager::dijkstra(std::string_view startPk, std::string_view targetPk,
 			if (graphFilter.empty()) {
 				return {Status::Error("dijkstra: graph_id required for scan without topology"), {}};
 			}
-			const std::string prefix = std::string("graph:out:") + graphFilter + ":" + std::string(node) + ":";
+			const std::string prefix = storage_mode_ == StorageMode::FreshV2
+				? outPrefix_(node)
+				: "graph:out:" + graphFilter + ":" + node + ":";
 			db_.scanPrefix(prefix, [&](std::string_view key, std::string_view val) {
 				std::string gid, from, edgeId;
 				if (!parseOutKey_(key, gid, from, edgeId)) {
 				  return true;
 				}
 
+				if (storage_mode_ == StorageMode::FreshV2) {
+					const auto graph = getEdgeField(edgeId, "_graph");
+					if (!graph || *graph != graphFilter) return true;
+				}
 				// Filter by edge type
 				std::string edgeType = getEdgeType_(gid, edgeId);
 				if (!typeFilter.empty() && edgeType != typeFilter) {
@@ -2347,7 +2898,7 @@ GraphIndexManager::aStar(std::string_view startPk, std::string_view targetPk, He
 			}
 		} else {
 			// Fallback: RocksDB scan (all graphs)
-			const std::string prefix = std::string("graph:out:");
+			const std::string prefix = outPrefix_();
 			db_.scanPrefix(prefix, [&](std::string_view key, std::string_view val) {
 				// Parse key to check if it belongs to this node
 				std::string graphId, fromPk, edgeId;
@@ -2419,6 +2970,10 @@ GraphIndexManager::aStar(std::string_view startPk, std::string_view targetPk, He
  * @details Calls: isActive(), Status::Error(), getFieldAsString(), empty(), THEMIS_ERROR(), nlohmann::json::parse(), is_array(), is_string().
  */
 GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, RocksDBWrapper::TransactionWrapper& txn) {
+	if (storage_mode_ == StorageMode::FreshV2) {
+		return Status::Error(
+			"addEdge(txn): fresh-v2 graph transactions are explicitly unsupported");
+	}
 	if (!txn.graph_writer_) {
 		return Status::Error("addEdge(txn): caller-owned graph transactions are not supported");
 	}
@@ -2446,13 +3001,24 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
 		THEMIS_ERROR("QW-45 Guard: Edge rejected in Transaction - id field is empty (fail-closed)");
 		return Status::Error("addEdge(txn): QW-45 Guard - edge ID cannot be empty");
 	}
-	if (eidOpt->find(':') != std::string::npos ||
-		fromOpt->find(':') != std::string::npos ||
-		toOpt->find(':') != std::string::npos) {
+	if (storage_mode_ == StorageMode::Legacy &&
+		(eidOpt->find(':') != std::string::npos ||
+		 fromOpt->find(':') != std::string::npos ||
+		 toOpt->find(':') != std::string::npos)) {
 		return Status::Error("addEdge(txn): ambiguous legacy graph key component");
 	}
-	if (const auto conflict = existingGraphEdgeConflict(db_, *eidOpt)) {
-		return Status::Error("addEdge(txn): refusing to overwrite " + *conflict);
+	if (storage_mode_ == StorageMode::FreshV2 &&
+		(eidOpt->size() > 1024 || fromOpt->size() > 1024 || toOpt->size() > 1024 ||
+		 hasGraphIdControlCharacter(*eidOpt) ||
+		 hasGraphIdControlCharacter(*fromOpt) ||
+		 hasGraphIdControlCharacter(*toOpt))) {
+		return Status::Error("addEdge(txn): fresh-v2 graph components are invalid");
+	}
+	std::optional<ExistingGraphEdgeIdentity> existing;
+	std::string identityError;
+	if (!readExistingGraphEdgeIdentity(
+			db_, storage_mode_, *eidOpt, existing, identityError)) {
+		return Status::Error("addEdge(txn): refusing to overwrite " + identityError);
 	}
 	
 	const std::string& eid = *eidOpt; 
@@ -2572,11 +3138,11 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
   // LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
 		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
 		// Edge speichern (Primärspeicher)
-		txn.put(KeySchema::makeGraphEdgeKey(eid), stored.serialize());
+		txn.put(edgeKey_(eid), stored.serialize());
 
 		// Adjazenz-Indizes
-		txn.put(KeySchema::makeGraphOutdexKey(from, eid), toBytes(to));
-		txn.put(KeySchema::makeGraphIndexKey(to, eid), toBytes(from));
+		txn.put(outKey_(from, eid), toBytes(to));
+		txn.put(inKey_(to, eid), toBytes(from));
 
 		// Update in-memory topology if loaded
 		if (topologyLoaded_.load(std::memory_order_acquire)) {
@@ -2595,6 +3161,10 @@ GraphIndexManager::Status GraphIndexManager::addEdge(const BaseEntity& edge, Roc
  * @details Calls: isActive(), Status::Error(), empty(), KeySchema::makeGraphEdgeKey(), get(), Status::OK(), BaseEntity::deserialize(), std::string().
  */
 GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId, RocksDBWrapper::TransactionWrapper& txn) {
+	if (storage_mode_ == StorageMode::FreshV2) {
+		return Status::Error(
+			"deleteEdge(txn): fresh-v2 graph transactions are explicitly unsupported");
+	}
 	if (!txn.graph_writer_) {
 		return Status::Error("deleteEdge(txn): caller-owned graph transactions are not supported");
 	}
@@ -2604,11 +3174,16 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId,
 	if (edgeId.empty()) {
 	  return Status::Error("deleteEdge(mvcc): edgeId leer");
 	}
-	if (edgeId.find(':') != std::string_view::npos) {
+	if (storage_mode_ == StorageMode::Legacy &&
+		edgeId.find(':') != std::string_view::npos) {
 		return Status::Error("deleteEdge(mvcc): ambiguous legacy graph edge ID");
 	}
+	if (storage_mode_ == StorageMode::FreshV2 &&
+		(edgeId.size() > 1024 || hasGraphIdControlCharacter(edgeId))) {
+		return Status::Error("deleteEdge(mvcc): fresh-v2 edge ID is invalid");
+	}
 	
-	const std::string edgeKey = KeySchema::makeGraphEdgeKey(edgeId);
+	const std::string edgeKey = edgeKey_(edgeId);
 	
 	// Read edge from MVCC snapshot
 	auto blob_result = txn.get(edgeKey);
@@ -2625,9 +3200,14 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId,
 	auto fromOpt = e.getFieldAsString("_from");
 	auto toOpt = e.getFieldAsString("_to");
 	if (!fromOpt || !toOpt || fromOpt->empty() || toOpt->empty() ||
-		fromOpt->find(':') != std::string::npos ||
-		toOpt->find(':') != std::string::npos) {
-		return Status::Error("deleteEdge(mvcc): missing or ambiguous legacy endpoints");
+		(storage_mode_ == StorageMode::Legacy &&
+		 (fromOpt->find(':') != std::string::npos ||
+		  toOpt->find(':') != std::string::npos)) ||
+		(storage_mode_ == StorageMode::FreshV2 &&
+		 (fromOpt->size() > 1024 || toOpt->size() > 1024 ||
+		  hasGraphIdControlCharacter(*fromOpt) ||
+		  hasGraphIdControlCharacter(*toOpt)))) {
+		return Status::Error("deleteEdge(mvcc): missing or ambiguous endpoints");
 	}
 	std::string graphId = e.getFieldAsString("_graph").value_or("");
 	
@@ -2635,8 +3215,8 @@ GraphIndexManager::Status GraphIndexManager::deleteEdge(std::string_view edgeId,
   // LOCK: Tier 1 (Global topology protection) — Phase 3 A-5
 		std::lock_guard<std::shared_mutex> lock(topology_mutex_);
 		txn.del(edgeKey);
-		txn.del(KeySchema::makeGraphOutdexKey(*fromOpt, std::string(edgeId)));
-		txn.del(KeySchema::makeGraphIndexKey(*toOpt, std::string(edgeId)));
+		txn.del(outKey_(*fromOpt, edgeId));
+		txn.del(inKey_(*toOpt, edgeId));
 
 		// Update in-memory topology if loaded
 		if (topologyLoaded_.load(std::memory_order_acquire)) {
@@ -2680,8 +3260,7 @@ GraphIndexManager::bfsAtTime(std::string_view startPk, int64_t timestamp_ms, int
 
 		for (const auto& info : adj) {
 			// Load edge to check temporal validity
-			std::string edgeKey = KeySchema::makeGraphEdgeKey(info.edgeId);
-			auto blob = checkedGraphRead(db_, edgeKey);
+			auto blob = readEdgeDocument(info.edgeId);
 			if (!blob) {
 			  continue;
 			}
@@ -2779,8 +3358,7 @@ GraphIndexManager::dijkstraAtTime(
 				continue;
 			}
 			for (const auto& info : adjacency) {
-				const std::string edgeKey = KeySchema::makeGraphEdgeKey(info.edgeId);
-				auto blob = checkedGraphRead(db_, edgeKey);
+				auto blob = readEdgeDocument(info.edgeId);
 				if (!blob) {
 					continue;
 				}
@@ -2856,8 +3434,7 @@ GraphIndexManager::dijkstraAtTime(
 
 		for (const auto& info : adj) {
 			// Load edge to check temporal validity and weight
-			std::string edgeKey = KeySchema::makeGraphEdgeKey(info.edgeId);
-			auto blob = checkedGraphRead(db_, edgeKey);
+			auto blob = readEdgeDocument(info.edgeId);
 			if (!blob) {
 			  continue;
 			}
@@ -2922,29 +3499,10 @@ GraphIndexManager::getEdgesInTimeRange(int64_t range_start_ms, int64_t range_end
 	std::vector<EdgeInfo> result;
 
 	// Scan all edges with prefix "graph:out:"
-	std::string prefix = "graph:out:";
+	std::string prefix = outPrefix_();
 	db_.scanPrefix(prefix, [this, &filter, require_full_containment, &result](std::string_view key, std::string_view val) {
-		/**
-		 * @brief Parse key: graph:out:<from_pk>:<edge_id>
-		 * @param[in] key Input parameter.
-		 * @return Return value.
-		 */
-		std::string keyStr(key);
-		size_t firstColon = keyStr.find(':');
-		if (firstColon == std::string::npos) {
-		  return true;
-		}
-		size_t secondColon = keyStr.find(':', firstColon + 1);
-		if (secondColon == std::string::npos) {
-		  return true;
-		}
-		size_t thirdColon = keyStr.find(':', secondColon + 1);
-		if (thirdColon == std::string::npos) {
-		  return true;
-		}
-
-		std::string fromPk = keyStr.substr(secondColon + 1, thirdColon - secondColon - 1);
-		std::string edgeId = keyStr.substr(thirdColon + 1);
+		std::string graphId, fromPk, edgeId;
+		if (!parseOutKey_(key, graphId, fromPk, edgeId)) return true;
 		/**
 		 * @brief To Pk.
 		 * @param[in] val Input parameter.
@@ -2953,8 +3511,7 @@ GraphIndexManager::getEdgesInTimeRange(int64_t range_start_ms, int64_t range_end
 		std::string toPk(val);
 
 		// Load edge entity to check temporal fields (edges use "edge:" prefix, not "entity:")
-		std::string edgeKey = "edge:" + edgeId;
-		auto blob = checkedGraphRead(db_, edgeKey);
+		auto blob = readEdgeDocument(edgeId);
 		if (!blob.has_value()) {
 		  return true;
 		}
@@ -2990,20 +3547,10 @@ GraphIndexManager::getOutEdgesInTimeRange(std::string_view fromPk, int64_t range
 	std::vector<EdgeInfo> result;
 
 	// Scan edges with prefix "graph:out:<from_pk>:"
-	std::string prefix = "graph:out:" + std::string(fromPk) + ":";
+	std::string prefix = outPrefix_(fromPk);
 	db_.scanPrefix(prefix, [this, &filter, &fromPk, require_full_containment, &result](std::string_view key, std::string_view val) {
-		/**
-		 * @brief Parse key: graph:out:<from_pk>:<edge_id>
-		 * @param[in] key Input parameter.
-		 * @return Return value.
-		 */
-		std::string keyStr(key);
-		size_t lastColon = keyStr.rfind(':');
-		if (lastColon == std::string::npos) {
-		  return true;
-		}
-		
-		std::string edgeId = keyStr.substr(lastColon + 1);
+		std::string graphId, parsedFrom, edgeId;
+		if (!parseOutKey_(key, graphId, parsedFrom, edgeId)) return true;
 		/**
 		 * @brief To Pk.
 		 * @param[in] val Input parameter.
@@ -3012,8 +3559,7 @@ GraphIndexManager::getOutEdgesInTimeRange(std::string_view fromPk, int64_t range
 		std::string toPk(val);
 
 		// Load edge entity to check temporal fields (edges use "edge:" prefix, not "entity:")
-		std::string edgeKey = "edge:" + edgeId;
-		auto blob = checkedGraphRead(db_, edgeKey);
+		auto blob = readEdgeDocument(edgeId);
 		if (!blob.has_value()) {
 		  return true;
 		}
@@ -3051,7 +3597,7 @@ GraphIndexManager::aggregateEdgePropertyInTimeRange(std::string_view property, A
 	double minv = 0.0, maxv = 0.0;
 	bool have_minmax = false;
 
-	std::string prefix = "graph:out:";
+	std::string prefix = outPrefix_();
 	db_.scanPrefix(prefix, [this, &filter, require_full_containment, &res, &sum, &value_count, &minv, &maxv, &have_minmax, &property, &edge_type, &agg](std::string_view key, std::string_view /*val*/) {
 		// Parse key: support both formats:
 		// - new: graph:out:<graph_id>:<fromPk>:<edgeId>
@@ -3062,19 +3608,8 @@ GraphIndexManager::aggregateEdgePropertyInTimeRange(std::string_view property, A
 			return true;
 		}
 
-		// Load edge entity. Edges are stored as "edge:<edgeId>" (KeySchema::makeGraphEdgeKey).
-		// Older or other parts of the code sometimes expect "edge:<graphId>:<edgeId>",
-		// so attempt both forms to be robust.
-		std::string edgeKeyWithGid = std::string("edge:") + graphId + ":" + edgeId;
-		auto blob = checkedGraphRead(db_, edgeKeyWithGid);
-		if (!blob.has_value()) {
-			// Fallback to edge without graph id
-			std::string edgeKey = std::string("edge:") + edgeId;
-			blob = checkedGraphRead(db_, edgeKey);
-			if (!blob.has_value()) {
-			  return true;
-			}
-		}
+		auto blob = readEdgeDocument(edgeId);
+		if (!blob.has_value()) return true;
 
 		BaseEntity edge = BaseEntity::deserialize(edgeId, *blob);
 		std::optional<int64_t> valid_from = edge.getFieldAsInt("valid_from");
@@ -3157,24 +3692,13 @@ GraphIndexManager::getTemporalStats(int64_t range_start_ms, int64_t range_end_ms
 	TemporalStats stats;
 
 	// Scan all edges with prefix "graph:out:"
-	std::string prefix = "graph:out:";
+	std::string prefix = outPrefix_();
 	db_.scanPrefix(prefix, [this, &filter, require_full_containment, &stats](std::string_view key, std::string_view /*val*/) {
-		/**
-		 * @brief Parse key: graph:out:<from_pk>:<edge_id>
-		 * @param[in] key Input parameter.
-		 * @return Return value.
-		 */
-		std::string keyStr(key);
-		size_t thirdColon = keyStr.rfind(':');
-		if (thirdColon == std::string::npos) {
-		  return true;
-		}
-
-		std::string edgeId = keyStr.substr(thirdColon + 1);
+		std::string graphId, fromPk, edgeId;
+		if (!parseOutKey_(key, graphId, fromPk, edgeId)) return true;
 
 		// Load edge entity to check temporal fields
-		std::string edgeKey = "edge:" + edgeId;
-		auto blob = checkedGraphRead(db_, edgeKey);
+		auto blob = readEdgeDocument(edgeId);
 		if (!blob.has_value()) {
 		  return true;
 		}
@@ -3358,11 +3882,17 @@ GraphIndexManager::bfsWithConstraints(
 				return {Status::Error("bfsWithConstraints: graph_id required for scan without topology"), {}};
 			}
 
-			const std::string prefix = std::string("graph:out:") + graphFilter + ":" + std::string(node) + ":";
+			const std::string prefix = storage_mode_ == StorageMode::FreshV2
+				? outPrefix_(node)
+				: "graph:out:" + graphFilter + ":" + node + ":";
 			db_.scanPrefix(prefix, [&](std::string_view key, std::string_view val){
 				std::string gid, from, edgeId;
 				if (!parseOutKey_(key, gid, from, edgeId)) {
 				  return true;
+				}
+				if (storage_mode_ == StorageMode::FreshV2) {
+					const auto graph = getEdgeField(edgeId, "_graph");
+					if (!graph || *graph != graphFilter) return true;
 				}
 
 				// Filter by edge type
@@ -3570,11 +4100,17 @@ GraphIndexManager::dijkstraWithConstraints(
 			if (graphFilter.empty()) {
 				return {Status::Error("dijkstraWithConstraints: graph_id required for scan without topology"), {}};
 			}
-			const std::string prefix = std::string("graph:out:") + graphFilter + ":" + current.node + ":";
+			const std::string prefix = storage_mode_ == StorageMode::FreshV2
+				? outPrefix_(current.node)
+				: "graph:out:" + graphFilter + ":" + current.node + ":";
 			db_.scanPrefix(prefix, [&](std::string_view key, std::string_view val){
 				std::string gid, from, edgeId;
 				if (!parseOutKey_(key, gid, from, edgeId)) {
 				  return true;
+				}
+				if (storage_mode_ == StorageMode::FreshV2) {
+					const auto graph = getEdgeField(edgeId, "_graph");
+					if (!graph || *graph != graphFilter) return true;
 				}
 				AdjacencyInfo info;
 				info.edgeId = edgeId;

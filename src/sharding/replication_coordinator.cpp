@@ -71,48 +71,14 @@ ReplicationCoordinator::ReplicationResult ReplicationCoordinator::waitForReplica
     const WriteConcernConfig& concern
 ) {
     ReplicationResult result;
+
+    result = preflightWriteConcern(concern);
+    if (!result.success || concern.level == WriteConcern::ONE) {
+        return result;
+    }
     result.success = false;
 
-    if (concern.level == WriteConcern::INVALID) {
-        result.error_message = "Unsupported or malformed write concern";
-        result.replicas_required = 1;
-        return result;
-    }
-
-    if (concern.level == WriteConcern::ONE) {
-        result.success = true;
-        result.replicas_acknowledged = 1;
-        result.replicas_required = 1;
-        return result;
-    }
-
-    if (!enabled_.load(std::memory_order_acquire) || !shipper_) {
-        result.error_message = "Replication unavailable for requested write concern";
-        result.replicas_acknowledged = 1;
-        result.replicas_required =
-            calculateRequiredReplicas(concern.level, getReplicaCount() + 1);
-        return result;
-    }
-
-    if (shipper_->getPrimaryId().empty() ||
-        shipper_->getSourceEpoch() == 0) {
-        result.error_message =
-            "Replication source identity is unavailable for requested write concern";
-        result.replicas_acknowledged = 1;
-        result.replicas_required =
-            calculateRequiredReplicas(concern.level, getReplicaCount() + 1);
-        return result;
-    }
-
     const auto replica_info = shipper_->getReplicaInfo();
-    if (replica_info.empty()) {
-        result.error_message = "No configured replicas are available for requested write concern";
-        result.replicas_acknowledged = 1;
-        result.replicas_required =
-            calculateRequiredReplicas(concern.level, 1);
-        return result;
-    }
-
     std::unordered_set<std::string> expected_replica_ids;
     expected_replica_ids.reserve(replica_info.size());
     for (const auto& replica : replica_info) {
@@ -120,17 +86,9 @@ ReplicationCoordinator::ReplicationResult ReplicationCoordinator::waitForReplica
             expected_replica_ids.insert(replica.replica_id);
         }
     }
-    if (expected_replica_ids.empty()) {
-        result.error_message = "No configured replica identities are available";
-        result.replicas_acknowledged = 1;
-        result.replicas_required =
-            calculateRequiredReplicas(concern.level, 1);
-        return result;
-    }
-
-    size_t total_replicas = expected_replica_ids.size() + 1; // +1 for primary
-    size_t required = calculateRequiredReplicas(concern.level, total_replicas);
-    result.replicas_required = required;
+    const size_t total_replicas = expected_replica_ids.size() + 1;
+    const size_t required =
+        calculateRequiredReplicas(concern.level, total_replicas);
 
     auto start = std::chrono::steady_clock::now();
     std::string lsn_key = entry_lsn.toString();
@@ -219,6 +177,64 @@ ReplicationCoordinator::ReplicationResult ReplicationCoordinator::waitForReplica
     // Periodic cleanup of old entries
     cleanupPendingWrites();
 
+    return result;
+}
+
+ReplicationCoordinator::ReplicationResult
+ReplicationCoordinator::preflightWriteConcern(
+    const WriteConcernConfig& concern
+) const {
+    ReplicationResult result;
+    result.replicas_acknowledged = 1;
+
+    if (concern.level == WriteConcern::INVALID) {
+        result.error_message = "Unsupported or malformed write concern";
+        result.replicas_required = 1;
+        return result;
+    }
+
+    if (concern.level == WriteConcern::ONE) {
+        result.success = true;
+        result.replicas_required = 1;
+        return result;
+    }
+
+    if (!enabled_.load(std::memory_order_acquire) || !shipper_) {
+        result.error_message =
+            "Replication unavailable for requested write concern";
+        result.replicas_required =
+            calculateRequiredReplicas(concern.level, getReplicaCount() + 1);
+        return result;
+    }
+
+    if (shipper_->getPrimaryId().empty() ||
+        shipper_->getSourceEpoch() == 0) {
+        result.error_message =
+            "Replication source identity is unavailable for requested write concern";
+        result.replicas_required =
+            calculateRequiredReplicas(concern.level, getReplicaCount() + 1);
+        return result;
+    }
+
+    const auto replica_info = shipper_->getReplicaInfo();
+    std::unordered_set<std::string> expected_replica_ids;
+    expected_replica_ids.reserve(replica_info.size());
+    for (const auto& replica : replica_info) {
+        if (!replica.replica_id.empty()) {
+            expected_replica_ids.insert(replica.replica_id);
+        }
+    }
+
+    const size_t total_replicas = expected_replica_ids.size() + 1;
+    result.replicas_required =
+        calculateRequiredReplicas(concern.level, total_replicas);
+    if (replica_info.empty() || expected_replica_ids.empty()) {
+        result.error_message =
+            "No configured replicas are available for requested write concern";
+        return result;
+    }
+
+    result.success = true;
     return result;
 }
 

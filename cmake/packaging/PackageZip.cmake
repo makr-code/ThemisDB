@@ -48,4 +48,7 @@ if(NOT TARGET package-zip)
             VERBATIM
         )
     endif()
+    if(TARGET docs_database)
+        add_dependencies(package-zip docs_database)
+    endif()
 endif()

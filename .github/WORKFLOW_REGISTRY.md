@@ -308,7 +308,7 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 | `release-docker-image.yml` | Release: Docker Image Consumer (Docker Hub publish) | distribution |
 | `release-docker-approval.yml` | Release: Docker Approval Gate (Docker release approval) | approval |
 | `release-winget.yml` | Release: WinGet Consumer (WinGet publish) | distribution |
-| `release-devdb-vscode.yml` | Manual DevDB VSIX preview and approval-gated Marketplace publishing; extension integration is required | distribution |
+| `release-devdb-vscode.yml` | Independent nightly DevDB VSIX build/test and stable Marketplace publishing from `develop` | distribution |
 | `release-winget-approval.yml` | Release: WinGet Approval Gate (WinGet approval) | approval |
 | `release-windows-distribution.yml` | Release: Windows Distribution Consumer (Windows MSI/ZIP) | distribution |
 | `release-windows-distro-approval.yml` | Release: Windows Distro Approval Gate (Windows approval) | approval |

@@ -8,6 +8,7 @@ const ISSUE_RESPONSE_BYTES = 262_144;
 const ENTITY_TOOL_RESPONSE_BYTES = 60_000;
 const ENTITY_BATCH_MAX_ITEMS = 8;
 const ENTITY_TABLES = new Set(["issues", "prs", "pr_file_sets", "pr_commit_sets"]);
+const BOOTSTRAP_TABLES = new Set(["issues", "prs"] as const);
 const SCAN_MAX_OFFSET = 10_000;
 const SCAN_MAX_LIMIT = 50;
 const PR_PATH_SCOPE_MAX_FILES = 2_999;
@@ -133,6 +134,17 @@ export interface HealthCheck {
   errors: string[];
 }
 
+export interface CompatibilityCheck {
+  status: "compatible";
+  contract_version: number;
+  read_tools_version: 1;
+  provider_name: string;
+  database_schema_version: 1;
+  embedding_generation: "not-used-for-read-only-snapshot-tools";
+  server_version: unknown;
+  capabilities: Record<string, unknown>;
+}
+
 export class DevDbError extends Error {
   constructor(message: string, readonly statusCode?: number, readonly kind: "invalid" | "read_error" = "read_error") {
     super(message);
@@ -223,6 +235,331 @@ export class DevDbClient {
           ? "unavailable"
           : "partial";
     return result;
+  }
+
+  async checkMcpCompatibility(expectedContractVersion: number): Promise<CompatibilityCheck> {
+    if (!Number.isInteger(expectedContractVersion) || expectedContractVersion < 1) {
+      throw new DevDbError("MCP contract version is invalid.", undefined, "invalid");
+    }
+    const [health, capabilities] = await Promise.all([
+      this.checkHealth(),
+      this.get("/api/capabilities")
+    ]);
+    if (health.status !== "reachable") {
+      throw new DevDbError(
+        `DevDB is not fully reachable for MCP: ${health.errors.join("; ") || "health/version failed"}.`
+      );
+    }
+    if (!isRecord(capabilities)) {
+      throw new DevDbError("DevDB capabilities response is invalid.");
+    }
+    const devdbMcp = capabilities.devdb_mcp;
+    if (!isRecord(devdbMcp) || devdbMcp.contract_version !== expectedContractVersion) {
+      const actual = isRecord(devdbMcp) && typeof devdbMcp.contract_version === "number"
+        ? devdbMcp.contract_version
+        : "missing";
+      throw new DevDbError(
+        `DevDB MCP contract mismatch: extension requires ${expectedContractVersion}, backend reports ${actual}.`
+      );
+    }
+    if (devdbMcp.read_tools_version !== 1) {
+      throw new DevDbError("DevDB read-tool contract is incompatible with this adapter.");
+    }
+    if (typeof devdbMcp.provider_name !== "string" || devdbMcp.provider_name.length === 0) {
+      throw new DevDbError("DevDB MCP provider_name is missing or invalid.");
+    }
+    if (devdbMcp.database_schema_version !== 1) {
+      throw new DevDbError("DevDB database schema contract is incompatible with this adapter.");
+    }
+    if (devdbMcp.embedding_generation !== "not-used-for-read-only-snapshot-tools") {
+      throw new DevDbError("DevDB embedding generation contract is incompatible with this adapter.");
+    }
+    return {
+      status: "compatible",
+      contract_version: expectedContractVersion,
+      read_tools_version: 1,
+      provider_name: devdbMcp.provider_name,
+      database_schema_version: 1,
+      embedding_generation: "not-used-for-read-only-snapshot-tools",
+      server_version: health.version,
+      capabilities
+    };
+  }
+
+  async ensureDevdbTraceabilityIndexes(signal?: AbortSignal): Promise<void> {
+    const indexes = [
+      { table: "issues", field: "number", column: "number" },
+      { table: "issues", field: "state", column: "state" },
+      { table: "issues", field: "title", column: "title", type: "fulltext" },
+      { table: "prs", field: "number", column: "number" },
+      { table: "prs", field: "state", column: "state" },
+      { table: "prs", field: "merged", column: "merged" },
+      { table: "prs", field: "base", column: "base" },
+      { table: "prs", field: "title", column: "title", type: "fulltext" }
+    ];
+    for (const index of indexes) {
+      const result = await this.requestJson("POST", "/index/create", index, signal);
+      if (!isRecord(result) || result.success !== true) {
+        throw new DevDbError(
+          `DevDB did not confirm the ${index.table}.${index.column} index.`,
+          undefined,
+          "invalid"
+        );
+      }
+    }
+  }
+
+  async verifyDevdbTraceabilityIndexes(signal?: AbortSignal): Promise<void> {
+    const expected = {
+      issues: { number: "regular", state: "regular", title: "fulltext" },
+      prs: {
+        number: "regular",
+        state: "regular",
+        merged: "regular",
+        base: "regular",
+        title: "fulltext"
+      }
+    } as const;
+    for (const [table, columns] of Object.entries(expected)) {
+      const response = await this.get(
+        `/index/stats?table=${encodeURIComponent(table)}`,
+        false,
+        MAX_RESPONSE_BYTES,
+        this.timeoutMs,
+        signal
+      );
+      if (!Array.isArray(response)) {
+        throw new DevDbError(`DevDB returned invalid index metadata for ${table}.`, undefined, "invalid");
+      }
+      for (const [column, type] of Object.entries(columns)) {
+        const match = response.some(index =>
+          isRecord(index) && index.table === table &&
+          index.column === column && index.type === type
+        );
+        if (!match) {
+          throw new DevDbError(
+            `Required DevDB ${table}.${column} ${type} index is unavailable.`,
+            undefined,
+            "invalid"
+          );
+        }
+      }
+    }
+  }
+
+  async writeBootstrapEntities(
+    table: "issues" | "prs",
+    records: Array<Record<string, unknown>>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (!BOOTSTRAP_TABLES.has(table) || records.length < 1 || records.length > 100) {
+      throw new DevDbError("Bootstrap entity batch is invalid.", undefined, "invalid");
+    }
+    const operations = records.map(record => {
+      const number = record.number;
+      if (!Number.isSafeInteger(number) || (number as number) < 1) {
+        throw new DevDbError(`${table}: bootstrap record has an invalid number.`, undefined, "invalid");
+      }
+      const stored = { ...record };
+      const encodedFields = table === "issues" ? ["labels"] : ["fixes", "files"];
+      for (const field of encodedFields) {
+        if (!Array.isArray(stored[field])) {
+          throw new DevDbError(`${table}.${field} must be an array.`, undefined, "invalid");
+        }
+        stored[field] = JSON.stringify(stored[field]);
+      }
+      return {
+        op: "put",
+        key: `${table}:${number}`,
+        blob: JSON.stringify(stored)
+      };
+    });
+    const result = await this.requestJson("POST", "/entities/batch", { operations }, signal);
+    if (!isRecord(result) || result.success !== true ||
+        result.total !== records.length || result.succeeded !== records.length ||
+        result.failed !== 0) {
+      throw new DevDbError(`DevDB did not atomically confirm the ${table} bootstrap batch.`, undefined, "invalid");
+    }
+  }
+
+  async readBootstrapManifest(signal?: AbortSignal): Promise<Record<string, unknown> | null> {
+    let result: unknown;
+    try {
+      result = await this.get("/entities/devdb_bootstrap:v1", false, MAX_RESPONSE_BYTES, this.timeoutMs, signal);
+    } catch (error) {
+      if (error instanceof DevDbError && error.statusCode === 404) return null;
+      throw error;
+    }
+    if (!isRecord(result) || typeof result.blob !== "string") {
+      throw new DevDbError("DevDB bootstrap manifest response is invalid.", undefined, "invalid");
+    }
+    try {
+      const parsed = JSON.parse(result.blob);
+      if (!isRecord(parsed)) {
+        throw new Error("not an object");
+      }
+      return parsed;
+    } catch {
+      throw new DevDbError("DevDB bootstrap manifest contains invalid JSON.", undefined, "invalid");
+    }
+  }
+
+  async writeBootstrapManifest(
+    manifest: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const key = "devdb_bootstrap:v1";
+    const result = await this.requestJson("PUT", `/entities/${key}`, {
+      key,
+      blob: JSON.stringify(manifest)
+    }, signal);
+    if (!isRecord(result) || result.success !== true || result.key !== key) {
+      throw new DevDbError("DevDB did not confirm the bootstrap manifest write.", undefined, "invalid");
+    }
+  }
+
+  async readSyncManifest(signal?: AbortSignal): Promise<Record<string, unknown> | null> {
+    return this.readNamedManifest("devdb_sync:v1", signal);
+  }
+
+  async writeSyncManifest(
+    manifest: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const key = "devdb_sync:v1";
+    const result = await this.requestJson("PUT", `/entities/${key}`, {
+      key,
+      blob: JSON.stringify(manifest)
+    }, signal);
+    if (!isRecord(result) || result.success !== true || result.key !== key) {
+      throw new DevDbError("DevDB did not confirm the sync manifest write.", undefined, "invalid");
+    }
+  }
+
+  async readRepositoryManifest(signal?: AbortSignal): Promise<Record<string, unknown> | null> {
+    return this.readNamedManifest("devdb_repo_sync:v1", signal);
+  }
+
+  async writeRepositoryManifest(
+    manifest: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const key = "devdb_repo_sync:v1";
+    const result = await this.requestJson("PUT", `/entities/${key}`, {
+      key,
+      blob: JSON.stringify(manifest)
+    }, signal);
+    if (!isRecord(result) || result.success !== true || result.key !== key) {
+      throw new DevDbError("DevDB did not confirm the repository sync manifest write.", undefined, "invalid");
+    }
+  }
+
+  async writeRepositoryFiles(
+    records: Array<Record<string, unknown>>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (records.length < 1 || records.length > 100) {
+      throw new DevDbError("Repository file batch is invalid.", undefined, "invalid");
+    }
+    const operations = records.map(record => {
+      const pathHash = record.path_hash;
+      if (typeof pathHash !== "string" || !/^[0-9a-f]{64}$/.test(pathHash)) {
+        throw new DevDbError("Repository file path hash is invalid.", undefined, "invalid");
+      }
+      return {
+        op: "put",
+        key: `repo_files:${pathHash}`,
+        blob: JSON.stringify(record)
+      };
+    });
+    const result = await this.requestJson("POST", "/entities/batch", { operations }, signal);
+    if (!isRecord(result) || result.success !== true ||
+        result.total !== records.length || result.succeeded !== records.length ||
+        result.failed !== 0) {
+      throw new DevDbError(
+        "DevDB did not atomically confirm the repository file batch.",
+        undefined,
+        "invalid"
+      );
+    }
+  }
+
+  async writeReviewedChat(
+    document: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const id = document.id;
+    if (typeof id !== "string" || !/^chat:[0-9a-f]{64}$/.test(id)) {
+      throw new DevDbError("Reviewed chat ID is invalid.", undefined, "invalid");
+    }
+    const result = await this.requestJson("POST", "/entities/batch", {
+      operations: [{
+        op: "put",
+        key: `chats:${id.slice(5)}`,
+        blob: JSON.stringify(document)
+      }]
+    }, signal);
+    if (!isRecord(result) || result.success !== true ||
+        result.total !== 1 || result.succeeded !== 1 || result.failed !== 0) {
+      throw new DevDbError(
+        "DevDB did not atomically confirm the reviewed chat write.",
+        undefined,
+        "invalid"
+      );
+    }
+  }
+
+  async writePrSnapshots(
+    records: Array<Record<string, unknown>>,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (records.length < 1 || records.length > 100) {
+      throw new DevDbError("PR snapshot batch is invalid.", undefined, "invalid");
+    }
+    const operations = records.map(record => {
+      const id = record.id;
+      if (typeof id !== "string" ||
+          !/^pr_(?:file|commit)_set:[1-9][0-9]{0,18}$/.test(id)) {
+        throw new DevDbError("PR snapshot ID is invalid.", undefined, "invalid");
+      }
+      const number = id.slice(id.indexOf(":") + 1);
+      const collection = id.startsWith("pr_file_set:") ? "pr_file_sets" : "pr_commit_sets";
+      return {
+        op: "put",
+        key: `${collection}:${number}`,
+        blob: JSON.stringify(record)
+      };
+    });
+    const result = await this.requestJson("POST", "/entities/batch", { operations }, signal);
+    if (!isRecord(result) || result.success !== true ||
+        result.total !== records.length || result.succeeded !== records.length ||
+        result.failed !== 0) {
+      throw new DevDbError(
+        "DevDB did not atomically confirm the PR snapshot batch.",
+        undefined,
+        "invalid"
+      );
+    }
+  }
+
+  async countBootstrapEntities(
+    table: "issues" | "prs",
+    signal?: AbortSignal
+  ): Promise<number> {
+    if (!BOOTSTRAP_TABLES.has(table)) {
+      throw new DevDbError("Bootstrap collection is invalid.", undefined, "invalid");
+    }
+    const result = await this.requestJson("POST", "/query/aql", {
+      query: `FOR entity IN ${table} RETURN 1`,
+      allow_full_scan: true
+    }, signal);
+    if (!isRecord(result) || !Array.isArray(result.result) ||
+        !Number.isSafeInteger(result.count) || (result.count as number) < 0 ||
+        result.result.length !== result.count ||
+        !result.result.every(value => value === 1)) {
+      throw new DevDbError(`DevDB did not return a valid ${table} collection count.`, undefined, "invalid");
+    }
+    return result.count as number;
   }
 
   async readEntity(table: string, number: number): Promise<Record<string, unknown>> {
@@ -756,7 +1093,8 @@ export class DevDbClient {
     path: string,
     issueMode = false,
     maxResponseBytes = issueMode ? ISSUE_RESPONSE_BYTES : MAX_RESPONSE_BYTES,
-    requestTimeoutMs = this.timeoutMs
+    requestTimeoutMs = this.timeoutMs,
+    signal?: AbortSignal
   ): Promise<unknown> {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (this.token) {
@@ -769,7 +1107,7 @@ export class DevDbClient {
         method: "GET",
         headers,
         redirect: "manual",
-        signal: AbortSignal.timeout(requestTimeoutMs)
+        signal: combineSignals(signal, requestTimeoutMs)
       });
     } catch {
       throw new DevDbError(`DevDB request failed or timed out at ${this.baseUrl}.`);
@@ -790,6 +1128,78 @@ export class DevDbClient {
       throw new DevDbError(`DevDB returned invalid JSON for GET ${path}.`, undefined, "invalid");
     }
   }
+
+  private async requestJson(
+    method: "POST" | "PUT",
+    path: string,
+    body: unknown,
+    signal?: AbortSignal
+  ): Promise<unknown> {
+    const headers: Record<string, string> = {
+      Accept: "application/json",
+      "Content-Type": "application/json"
+    };
+    if (this.token) {
+      headers.Authorization = `Bearer ${this.token}`;
+    }
+    let response: Response;
+    try {
+      response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: JSON.stringify(body),
+        redirect: "manual",
+        signal: combineSignals(signal, this.timeoutMs)
+      });
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      throw new DevDbError(`DevDB request failed or timed out at ${this.baseUrl}.`);
+    }
+    if (response.status >= 300 && response.status < 400) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new DevDbError(`DevDB refused HTTP redirect for ${method} ${path}.`, response.status);
+    }
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      throw new DevDbError(`HTTP ${response.status} ${method} ${path}.`, response.status);
+    }
+    const text = await readBoundedBody(response, path, MAX_RESPONSE_BYTES, false, method);
+    try {
+      return text.length > 0 ? JSON.parse(text) : {};
+    } catch {
+      throw new DevDbError(`DevDB returned invalid JSON for ${method} ${path}.`, undefined, "invalid");
+    }
+  }
+
+  private async readNamedManifest(
+    key: string,
+    signal?: AbortSignal
+  ): Promise<Record<string, unknown> | null> {
+    let result: unknown;
+    try {
+      result = await this.get(
+        `/entities/${key}`, false, MAX_RESPONSE_BYTES, this.timeoutMs, signal
+      );
+    } catch (error) {
+      if (error instanceof DevDbError && error.statusCode === 404) return null;
+      throw error;
+    }
+    if (!isRecord(result) || typeof result.blob !== "string") {
+      throw new DevDbError(`${key}: invalid manifest response.`, undefined, "invalid");
+    }
+    try {
+      const parsed = JSON.parse(result.blob);
+      if (!isRecord(parsed)) throw new Error("not an object");
+      return parsed;
+    } catch {
+      throw new DevDbError(`${key}: invalid manifest JSON.`, undefined, "invalid");
+    }
+  }
+}
+
+function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 function unverifiablePRPathScope(number: number, reason: string): PRPathScope {

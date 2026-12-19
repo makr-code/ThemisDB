@@ -1098,6 +1098,28 @@ InferenceRequest AIOrchestrator::buildRequest(const OrchestratorContext& ctx,
     req.top_p       = mode.budgets.top_p;
     req.top_k       = mode.budgets.top_k;
 
+    if (mode.mode_id == ModeId::Agentic) {
+        auto registered_tools = impl_->tool_registry.listTools();
+        std::sort(registered_tools.begin(), registered_tools.end());
+        req.tools.reserve(registered_tools.size());
+        for (const auto& name : registered_tools) {
+            if (!impl_->tool_registry.isAllowed(name, mode)) {
+                continue;
+            }
+            const auto spec = impl_->tool_registry.getSpec(name);
+            if (!spec) {
+                continue;
+            }
+            ToolDefinition definition;
+            definition.name = spec->name;
+            definition.description = spec->description;
+            definition.parameters = spec->args_schema.is_object()
+                ? spec->args_schema
+                : json::object();
+            req.tools.push_back(std::move(definition));
+        }
+    }
+
     if (ctx.system_prompt.has_value()) {
         req.system_prompt = ctx.system_prompt;
     }
@@ -1206,6 +1228,12 @@ OrchestratorResult AIOrchestrator::runAsk(const OrchestratorContext& ctx,
 
     result.success                    = true;
     result.text                       = resp.text;
+    if (!resp.success) {
+        result.error = resp.error_message.empty()
+            ? "LLM inference provider reported failure"
+            : resp.error_message;
+        result.metadata.extra["generation_status"] = "provider_failure";
+    }
     result.metadata.tokens_prompt     = resp.tokens_prompt;
     result.metadata.tokens_generated  = resp.tokens_generated;
     result.metadata.latency.llm_ms    =

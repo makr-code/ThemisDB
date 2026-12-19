@@ -21,7 +21,7 @@ Status: Active
 
 - Added: 0
 - Removed: 0
-- Changed: 2
+- Changed: 0
 
 ## Added
 
@@ -33,5 +33,4 @@ Status: Active
 
 ## Changed
 
-- src/index/ROADMAP.md
-- src/storage/ROADMAP.md
+- none

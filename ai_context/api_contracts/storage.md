@@ -113,6 +113,21 @@ weaken the C++ contract.
   environment; a supplied environment must outlive the wrapper and its RocksDB
   handles. The field is appended to preserve existing aggregate-initializer
   ordering, but consumers that depend on binary layout must rebuild.
+- `RocksDBWrapper::localWriteDurability()` reports the effective ordinary-write
+  options (`WalDisabled`, `AsyncWal`, or `SynchronousWal`).
+  `Config::enable_wal` is the canonical WAL switch and
+  `disable_wal_for_benchmark` is an explicit measurement-only override. The
+  retained `wal_enabled` field is diagnostic-only and does not override those
+  effective options. `force_sync_on_write=true` is rejected during `open()`
+  whenever the effective configuration has disabled the WAL.
+- `TransactionWrapper::commitWithOutcome()` returns an explicit
+  `CommitOutcome`; `commit()` remains the boolean convenience view and reports
+  true only for `Committed`. A failed synchronous commit is
+  `DurabilityUnconfirmed`, and a backend not-supported result is
+  `UnsupportedDurability`; neither is retried or converted into an asynchronous
+  fallback. `beginDurableTransaction()` is rejected when the wrapper WAL is
+  disabled. A successful asynchronous-WAL commit establishes process-restart
+  recovery evidence only, not per-commit power-loss durability.
 - `RocksDBWrapper::open()` rejects `Config::read_only=true` before closing an
   existing DB or accessing its paths. It does not provide read-only access; the
   flag is not a guard for mutating maintenance operations such as restore.

@@ -63,6 +63,37 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   pass in `test_vector_write_validation_IndexFocusedTests` with the
   `vscode-windows-debug-isolated` preset on 2026-12-11. This descriptor is not a
   content generation or backup/restore contract.
+- [x] Add a versioned `:generation` sidecar that is created atomically with the
+  descriptor and advanced in the same transaction/write batch as each
+  successful scoped mutation. Startup and rebuild reject missing, malformed,
+  unsupported or orphaned generation state; existing descriptor-only namespaces
+  are not migrated. The counter is not a content digest, entry count, model
+  contract, ANN snapshot, or backup/restore guarantee. On 2026-12-13 in this
+  isolated worktree's Release `build-local-ingestion`, the focused target
+  built successfully; CTest passed 1/1 and direct GoogleTest execution passed
+  29 cases with one HNSW-only skip.
+- [x] Evolve scoped manifests to schema v2 with `entry_count`,
+  `content_sha256`, and `VectorGenerationContract`. Scoped direct and owned
+  batch mutations commit record, generation and manifest changes atomically;
+  startup and rebuild validate the exact snapshot count and digest. Explicit
+  callers must supply a complete model/chunk/schema/backend contract; the
+  legacy overload persists only a coherent unbound/default v2 contract.
+  Schema-v1 manifests with a generation sidecar fail closed without migration.
+- [x] Extend the scoped `RocksDBWrapper` lease to cover the generation key and
+  refuse close/reopen/checkpoint/backup replacement while a scoped manager is
+  active. Generic batches and pre-staged writes remain fenced at commit. A
+  focused real RocksDB backup regression creates a generation-contract-bound
+  namespace, proves restore is refused while the lease is active, restores a
+  later backup after manager release, and verifies the restored manifest count,
+  digest, generation and exact two-record scoped search state.
+- [x] Enforce complete `VectorGenerationContract` fields at the server
+  configuration boundary for non-empty `vector_index.scoped_collections`.
+  Validation happens before RocksDB open, including dimension, schema and
+  build ANN-backend agreement, and host startup uses the contract-bearing
+  `initScoped` overload. `main_server` publishes those exact managers through
+  the scoped resolver; gRPC Vector, FilteredVector and bounded Hybrid routes
+  are enabled only for authorized configured bindings. Dense hydration and
+  multi-collection hybrid remain closed.
 - [x] `test_vector_write_validation_IndexFocusedTests` builds and passes 1/1
   in the Windows Debug isolated build on 2026-12-11, including isolation,
   restart, owner-corruption, and unsupported-representation cases.
@@ -73,15 +104,60 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   build compiled `module_index_test_vector_write_validation_focused` with
   `THEMIS_HNSW_ENABLED`; `test_vector_write_validation_IndexFocusedTests`
   passed 1/1 on 2026-12-11, including scoped-manager HNSW activation assertions.
-- [!] This is not gRPC readiness. Scoped mode currently rejects encryption,
+- [x] Capture real scoped-HNSW release latency evidence with the production
+  `VectorIndexManager` path. `BM_ScopedHnswSearchTailLatency` writes 5,000
+  128-dimensional TVOWN-v1 records into a contract-bearing scoped HNSW
+  namespace and measures per-query tail latency at `k=10`; each result comes
+  from the production storage/cache/ANN path, not the dedicated-gate stub.
+  On 2026-12-14, Windows Release on 20×3.696 GHz with AVX2/FMA measured median
+  p50 119.8 us, p95 172 us and p99 219 us across three repetitions
+  (minimum time 0.2 s). This closes a single-machine HNSW latency evidence gap;
+  it is not representative-hardware, recall, concurrency, rebuild, cross-node,
+  or production SLA evidence.
+- [x] Add `themis-vector-legacy-assessment` as read-only offline production
+  tooling for exact legacy `vec:` inventory and explicit authority-mapping
+  validation. The report is bound to one default-column-family RocksDB snapshot,
+  hashes keys and values without publishing payloads, classifies TVOWN claims as
+  unresolved, never parses key spelling for owners, and is published outside the
+  source by temp-file/hard-link without overwrite. Mapping validation requires
+  every inventoried vector exactly once and rejects stale, duplicate, incomplete,
+  ambiguous or malformed authority records. A `stage` API/CLI now requires an
+  explicit per-namespace plan, complete generation contract and build-matching
+  backend, and copies exact source `BaseEntity` values into a new destination
+  through contract-bearing `initScoped()`/manager-owned adds. It creates v2
+  manifests, generation/count/digest and TVOWN v1 records, self-validates by
+  close/reopen/rebuild/search, closes all resources, and deletes only its newly
+  created destination on failure. Mapping/plan inference, overwrite, source
+  replacement, adoption, dual-read, cutover and rollback remain absent.
+- [x] **2026-12-14 bounded E2E assessment:** strict manifests/generations,
+  scoped HNSW snapshot recovery, real RocksDB backup restore, legacy read-only
+  assessment/staging, startup contract validation and scoped HTTP/gRPC
+  Vector/Filtered/Hybrid lanes are source- and focused-test-verified on one
+  node. The F-build focused HNSW/vector, legacy, ingestion, HTTP, gRPC service,
+  TLS and process tests passed for the exercised lane. This is a
+  **functional single-node bounded slice E2E-verified, not product/cluster
+  production-ready**.
+- [!] The scoped lane is not production readiness. Scoped mode currently rejects encryption,
   encoded/encrypted vector representations, alternative ANN backends, and
-  snapshot save/restore; external/raw writers and concurrent managers are not
-  fenced. The descriptor only binds namespace configuration and does not
-  establish content generation, migration, backup/restore, or crash-safe
-  publication. `incrementalReindex()` remains unsupported. No gRPC vector or
-  dense-hybrid handler is wired or enabled; those handlers remain fail-closed
-  (`UNIMPLEMENTED`) pending the design's authorization, writer-coordination,
-  generation, migration, backup/restore, and backend candidate-isolation gates.
+  ANN-binary snapshot publication. The scoped JSON snapshot path itself is
+  generation- and manifest-bound and the focused HNSW save/load/reopen path
+  is verified. The wrapper-local lease and directory lock fence
+  cooperating writes/openers within their documented boundaries, but do not
+  cover wrapper bypasses, aliases or cluster/network filesystem semantics. The
+  descriptor and commit counter do not establish ANN snapshot identity,
+  authoritative legacy migration, cross-node fencing, or crash-safe ANN
+  publication. RocksDB backup state is now verified for this scoped manager,
+  but higher-level backup orchestration and generation-bound ANN artifacts
+  remain open.   Staging does not establish live-writer fencing, source
+  replacement, adoption, dual-read parity, cutover/rollback, serving
+  authorization, or production readiness. `incrementalReindex()`, dense
+  `fetch_docs`, multi-collection hybrid and other unsupported lifecycle paths
+  remain fail-closed pending the remaining gates.
+  Open release blockers are authoritative live cutover/rollback,
+  certificate-to-principal tenant mapping, multi-node/cluster fencing and
+  network production evidence, recall/concurrency/SLA on representative
+  hardware, tenantless-document migration, HA/ANN orchestration,
+  power-loss/fsync directory durability, and full multi-domain sign-off.
 
 ## In Progress
 
@@ -266,7 +342,7 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   lookup families fail instead of returning absent/no-match results, then
   recover after the fault is cleared. Range, anchored-range, geo, full-text
   metadata/scoring reads and the standalone `InvertedIndex` remain open.
-- [ ] **P0: Validate index metadata before mutation** (Target: v2.5.0).
+- [~] **P0: Validate index metadata before mutation** (Target: v2.5.0).
   `secondary_index.cpp` interprets unknown regular/sparse uniqueness markers
   as non-unique, parses TTL with `std::stoll` without checking complete input,
   and falls back to default fulltext configuration on parse errors. The
@@ -280,6 +356,18 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   disable constraints or leave partial effects; valid supported formats,
   including any explicitly retained historical marker, remain usable.
   Test both write paths and cache hit/miss with real RocksDB.
+  Progress (2026-12-18): batch and transaction put/delete callers now perform
+  strict metadata preflight before staging the relational mutation or index
+  changes. Cached snapshots must be structurally complete and strictly
+  validated; fresh scans validate each marker, required active state, TTL
+  integer and full-text schema. Historical empty regular/sparse uniqueness
+  markers remain explicitly accepted. Unknown uniqueness markers, malformed
+  range/state/geo/partial/full-text values, missing required state/config maps,
+  and TTL expiry overflow fail closed. Offline and online rebuilds run the
+  same metadata preflight before touching live entries. Focused tests cover
+  both mutation paths, cache hit/miss, delete, rebuild and TTL overflow with
+  real RocksDB. Completion remains open for the separate rebuild atomicity and
+  broad scan-failure cleanup work described by adjacent roadmap items.
 - [ ] **P1: Specify and prevalidate chunked bulk writes** (Target: v2.5.0).
   `putBatch` validates primary keys only while processing each chunk and reads
   old entities from the database, so an invalid later input can be reported
@@ -335,11 +423,15 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   (Target: v2.5.0). `rebuildIndex` removes live entries and writes replacements
   individually; callback cancellation can leave a partial index. Its range
   cleanup targets the legacy prefix while rebuilt entries use the v1 prefix.
-  `rebuildIndexOnline` uses a shadow prefix and batch promotion, but does not
-  reconcile concurrent mutations with the scanned shadow, and ignores
-  individual storage-write and scan outcomes. Its range rebuilding-state
-  write is also unchecked. Both APIs return `void`; the HTTP rebuild handler
-  treats early return/no-op as success and then reports statusless statistics.
+  The bounded online-rebuild slice now holds the secondary-index writer gate,
+  validates a complete entity snapshot, persists replacements under a shadow
+  prefix, and atomically promotes only a fully traversed build. Iterator/read,
+  entity-parse, shadow-write, and publication-commit failures return an error;
+  cancellation and corruption preserve the published live index. Interrupted
+  shadow state is recoverable by the next attempt, which clears it before
+  rebuilding. This slice covers the existing TTL, full-text, geo, sparse, range,
+  composite, regular, and partial online builders. `rebuildIndex` and the HTTP
+  rebuild contract still require status-returning completion/failure work.
   Offline cancellation can leave the live index partial while its active
   marker remains; online range rebuild remains unavailable if it exits before
   successful promotion. Offline and online fulltext rebuilds create token
@@ -387,6 +479,12 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   failure is explicit, and any configured fallback is observable rather than
   inferred from an advanced-index object. Coordinate ingress wiring and
   truthful configuration/status with [server](../server/ROADMAP.md).
+  Progress (2026-12-18): the FAISS manager lifecycle now fails closed instead
+  of presenting a configured-object fallback; ScaNN direct HTTP selection and
+  exact filtered fallback carry explicit backend/completeness metadata, and
+  focused HTTP tests cover complete fallback plus incomplete top-k. The
+  checkbox remains open because FAISS-enabled and DiskANN runtime acceptance
+  is not yet evidenced by this change.
 - [ ] **P1: Measure and bound search/write contention** (Target: v3.0.0).
   Using `benchmarks/ann/bench_vector_search.cpp` or a production-backed
   extension, compare warm-cache, empty-cache and enabled ANN paths under
@@ -422,6 +520,14 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
     adds; validate stored identity/endpoints before edge deletion and reject
     ambiguous node-cascade inputs. Existing data and concurrent writers remain
     outside this guard.
+  - [x] Add a narrowly scoped, explicitly selected fresh Developer DB v2 mode.
+    It activates only on an empty store, persists an ownership marker, uses the
+    length-prefixed index-family codec for all GraphIndex edge/out/in paths,
+    accepts separator-bearing identifiers, refuses legacy graph keys and
+    disables PropertyGraph on the marked database. There is no fallback,
+    compatibility read, migration or general production cutover; restart and
+    focused real-RocksDB validation remain the evidence boundary for this
+    mode.
 - [~] hardening backend parity and deterministic fallback across mixed GPU/runtime capabilities (Target: Q3 2026)
 - [~] benchmark stabilization for vector search, rebuild, spatial, and quantization hot paths (Target: Q3 2026)
 - [~] diagnostics consistency for lifecycle, rebuild, and distributed index incidents (Target: Q3 2026)
@@ -443,11 +549,13 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   - Cover all direct, batch, transactional, buffered, rotated and ingestion
     writers; HTTP, AQL, wire/RPC, hybrid, ANN and internal readers; and
     rebuild/incremental reindex paths. Do not rely on an adapter-only gate.
-  - Bind save/load, restart, backup/restore and ANN artifacts to the same
-    durable generation; reject missing, mismatched or unprovable identity and
-    require rebuilding from authoritative data rather than relabeling old
-    vectors. Prove commit failure, rollback, concurrent-manager/process,
-    migration, crash and restore behavior with integration tests.
+  - The bounded scoped manager now binds its JSON save/load recovery to the
+    durable generation, complete contract and authoritative PK/storage hashes,
+    and rebuilds ANN state from storage rather than persisting an ANN binary.
+    Remaining gates are durable filesystem crash recovery, multi-process and
+    cluster coordination, migration, rollback, and broader backup/restore
+    integration. Unscoped save/load and ANN binary artifacts still require
+    equivalent durable identity before use.
   - Partial hardening: manager direct, owned batch and rotated writes reject
     missing, wrong-dimensional and non-finite vectors; external batch/MVCC
     mutations fail closed before staging; invalid updates are preflighted
@@ -479,22 +587,24 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
     `VectorIndexManager::addEntity`, `addBatch`, rotation/buffering writers and
     `IndexManager`'s `IVectorIndex::insert(pk, vector)` adapter do not require
     this owner. `removeByPk`, cache/PK-label search state and `searchKnn*`
-    candidate readers have no owner predicate. `rebuildFromStorage` and
-    incremental reindex cannot establish a trusted owner; save/load snapshots
-    are not bound to an owner generation. External `WriteBatchWrapper` and
+    candidate readers have no owner predicate. Generic `rebuildFromStorage`
+    and incremental reindex cannot establish a trusted owner; the scoped
+    manager is the explicit exception for its versioned generation-bound
+    recovery. External `WriteBatchWrapper` and
     MVCC mutation overloads reject before staging because they cannot publish
     commit-safely, while raw RocksDB writes bypass manager hooks. Each of these
     paths needs a source-backed ownership and publication contract before the
     schema can be used to scope candidates.
     Existing ANN/whitelist candidate search therefore cannot prove collection
     membership from keys or index namespace, and post-filtering global ANN
-    candidates is not an authorization boundary. Keep built-in gRPC vector,
-    filtered-vector, and dense-hybrid searches fail-closed until a versioned
-    tenant/collection/PK schema is enforced across every writer,
-    reader, rebuild, persistence, and ANN backend. Migration must derive
-    ownership from authoritative source records, reject unowned legacy vectors
-    (no dual-read or key parsing), and prove same-PK/cross-collection candidate,
-    score, and document non-interference before enabling candidates.
+    candidates is not an authorization boundary. The bounded gRPC lane now uses
+    only exact configured v2 scoped managers and stays fail-closed for the
+    unscoped/global path. Broader enabling remains blocked until the versioned
+    tenant/collection/PK schema is enforced across every writer, reader,
+    rebuild, persistence, and ANN backend. Migration must derive ownership from
+    authoritative source records, reject unowned legacy vectors (no dual-read
+    or key parsing), and prove same-PK/cross-collection candidate, score, and
+    document non-interference before widening candidates.
   - Transactional cache publication remains open. A correct design must tie
     committed storage and all search-visible cache/HNSW/ANN state to a shared,
     namespace-safe generation or equivalent ordering mechanism, across manager

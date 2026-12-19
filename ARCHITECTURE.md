@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-12-15T08:08:19.887770+00:00`
+> Generated: `2026-12-17T18:04:13.405676+00:00`
 
 ## Statistics
 
@@ -14,10 +14,10 @@
 | Modules with private plugin | 4 |
 | Modules with API contracts | 6 |
 | Documentation sources scanned | 1298 |
-| Developer Wiki source files | 9692 |
+| Developer Wiki source files | 9700 |
 | Developer Wiki module/API entries | 80 |
-| Developer Wiki generated | `2026-12-14T03:03:11+00:00` |
-| ai_working artifacts | 393 |
+| Developer Wiki generated | `2026-12-15T13:47:11+00:00` |
+| ai_working artifacts | 401 |
 
 ## Module Architecture Diagram
 
@@ -350,9 +350,9 @@ Isolated modules (no incoming/outgoing dependency): 31
 ## Knowledge Sources
 
 ### Developer Wiki
-- Generated at: `2026-12-14T03:03:11+00:00`
-- Source hash: `ca885e189b85c00f38205a3f8d3379c1859d6667193177897d5f75c69c0bfe22`
-- Source file count: 9692
+- Generated at: `2026-12-15T13:47:11+00:00`
+- Source hash: `67cac08984cf0ec3c92389a50471a12c51b4f7acb631ff921c4e756e7c11e415`
+- Source file count: 9700
 - Module/API entries indexed: 80
 
 ### ai_working Artifacts
@@ -366,12 +366,12 @@ JSON analysis artifacts: 42
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `f6346be8bd59584e` |
+| `ARCHITECTURE.md` | `2d1f999656dcdc74` |
 | `FUTURE_ENHANCEMENTS.md` | `04604948731bec24` |
-| `ROADMAP.md` | `68c001a12aa8c934` |
+| `ROADMAP.md` | `d7f73aeeabe2bc9c` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
 | `ai_context/MODULES_AND_NAMESPACES.md` | `b76a31687665bacf` |
-| `ai_context/api_contracts/` | `3f0cc5fc8b9cc476` |
-| `ai_context/developer_llm_wiki/` | `3e443092f6ea9354` |
-| `ai_working/` | `11bc1436b13a5439` |
-| `docs/` | `8a1016ade43aadc5` |
+| `ai_context/api_contracts/` | `22da09828b61bc13` |
+| `ai_context/developer_llm_wiki/` | `2235aa5f0f6b1633` |
+| `ai_working/` | `e012bc4d6c7ad8ac` |
+| `docs/` | `28769a9ac3b4e322` |

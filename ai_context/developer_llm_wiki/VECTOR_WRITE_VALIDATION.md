@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-11-24"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-13"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -158,7 +158,17 @@ is used by the bounded filesystem workflow publication route only when the
 host explicitly configures a persistent vector sink and matching owner context;
 dry-run bypasses publication. Connector-only filesystem ingestion remains
 extraction/counting only, and other connector types are not wired to this
-route. No default tenant source is provided. This does not cover
+route. No default tenant source is provided.
+
+The explicit filesystem workflow can publish into a manager that the host has
+already initialized with `initScoped()` and a complete generation contract.
+Focused recovery coverage now proves the exact length-prefixed v2 key, no
+legacy `vec:` key, exact TVOWN ownership and search after destruction, database
+reopen and scoped rebuild. This is evidence for explicit host configuration
+only: neither the adapter nor the connector derives scope from chunk IDs,
+source metadata, file paths or index names. The path is not wired into
+`main_server` or other connectors.
+
 `VectorIndexManager` direct and manager-owned batch add/update paths enforce a
 same-key overwrite guard: if either stored/pending or incoming entity has
 `vector_ownership`, both must decode as valid TVOWN v1 values and have the exact
@@ -175,7 +185,8 @@ generation remain outside this guard, and no existing entities are migrated.
 The adapter writes the vector before its source row, so a rejected ownership
 change leaves the old source row untouched. The two storage writes are not
 transactional: a source write failure is reported but does not roll back an
-already committed vector.
+already committed vector. The adapter's local `findByChunkId()` cache reflects
+that committed vector even when source materialization fails.
 
 ## Bounded scoped vector-manager slice
 
@@ -188,9 +199,52 @@ namespace from one RocksDB snapshot before replacing manager-local cache and
 built-in HNSW state. Reads, deletes, and candidate generation use that manager's
 namespace. Writes and recovery reject encrypted, SQ8, or lossless-compression
 representation fields, including records that also contain a plaintext
-embedding. Snapshot save/restore, alternative ANN backends, and
-`incrementalReindex()` remain unsupported. Raw writers and other managers are
-not fenced, and the scoped manager is not wired into the gRPC provider.
+embedding. Alternative ANN backends and `incrementalReindex()` remain
+unsupported. Scoped snapshot save/restore is limited to a complete generation
+contract and the storage-authoritative JSON format described below. A wrapper-local lease rejects
+overlapping generic writes, previously staged mutations and a second
+same-namespace manager. The lease covers the descriptor, vector prefix and
+generation key and prevents close/reopen or checkpoint/backup replacement while
+active. Separately, the database-directory lock rejects a second cooperating
+wrapper/process for the same directory; bypasses, aliases and network/cluster
+filesystem semantics remain unproved.
+
+Focused RocksDB evidence now covers backup restoration after the lease is
+released: restore is refused while a scoped manager remains active, then
+rebuilds the exact schema-v2 manifest count/digest, generation sidecar and
+two-record scoped search state. It separately covers immutable scoped JSON
+snapshot publication and storage-authoritative load. This does not verify
+orchestrator-level restore or ANN binary persistence.
+
+The descriptor is atomically created with a versioned `:generation` sidecar at
+zero. Each successful scoped direct mutation or manager-owned batch advances it
+once in the same transaction/write batch and updates the schema-v2 manifest
+entry count and SHA-256 content digest atomically; rejected writes and empty
+batches do not. The manifest's `VectorGenerationContract` binds model ID/hash
+and dimension, chunk profile ID/hash, index schema and ANN backend. The
+explicit API requires all fields and rejects mismatches. The legacy overload
+creates a coherent unbound/default v2 contract, while partial caller-supplied
+contracts are not persisted. Startup and rebuild read descriptor, generation
+and records from one snapshot and validate count/digest. Schema-v1 manifests
+with a sidecar, malformed, unsupported, orphaned or descriptor-only state fail
+closed without migration. `scoped-ann-snapshot.json` binds the complete
+contract, scope, logical index, ANN parameters, generation, manifest count and
+digest, plus every PK/storage hash under one deterministic payload checksum.
+The destination must not exist and is never overwritten. Load requires an
+initialized manager, checks the exact current RocksDB state and rebuilds
+cache/HNSW only from storage; no snapshot vector or ANN binary is authority.
+Power-loss directory durability, multi-process/cluster coordination and a
+general backup/restore contract remain open.
+The server host now prevalidates every non-empty
+`vector_index.scoped_collections` entry before opening RocksDB, requires all
+model/chunk/schema/backend fields, requires dimension agreement, and requires
+the backend name to match the current build (`hnsw` or `brute-force`). Startup
+uses the contract-bearing `initScoped` overload and retains those managers for
+the process lifetime. `ScopedVectorWriterRegistry` now also implements the
+read-side exact resolver used by gRPC `VectorSearch`; resolution accepts only
+server-verified tenant plus authorized collection and never selects a client
+index name or falls back to the global manager. Absent scoped configuration
+therefore makes vector RPC resolution fail closed.
 `test_vector_write_validation_IndexFocusedTests` passed 1/1 in the Windows
 Debug isolated build on 2026-12-11. The optional CPU backend uses
 `THEMIS_ENABLE_HNSW=ON` (default OFF), maps to the vcpkg `hnsw` feature before
@@ -199,15 +253,17 @@ hnswlib is unavailable. The Windows Debug HNSW-isolated build compiled the
 focused target with `THEMIS_HNSW_ENABLED`; the same CTest passed 1/1, including
 scoped-manager HNSW activation assertions.
 
-This does not enable gRPC vector, filtered-vector or dense-hybrid calls:
-the RPC provider remains unscoped and does not bind candidate generation to
-the authenticated collection. TVOWN alone is metadata, not candidate
-isolation; the separate scoped API is not wired to these RPCs.
+This enables gRPC `VectorSearch`, `FilteredVectorSearch`, and bounded dense
+`HybridSearch` through the exact configured scoped manager. Dense
+`HybridSearch` rejects document hydration and still does not select a client
+index or search multiple collections.
+TVOWN alone is metadata, not candidate isolation; the resolver's isolation
+comes from the manager-bound scoped namespace.
 `VectorBatchEncryption.PersistedOwnershipGuardRejectsCrossOwnerOverwriteAfterReopen`
 closes and reopens RocksDB, constructs a new manager, and verifies that a
 cross-owner overwrite is rejected without changing the stored entity while a
 same-owner overwrite remains accepted. This proves persisted metadata comparison
-only; it does not restore cache/ANN state, establish storage-generation
+only; it does not restore cache/ANN state, establish complete storage-generation
 completeness, or provide general restart/recovery guarantees. Migration and
 candidate-generation isolation remain unproved.
 

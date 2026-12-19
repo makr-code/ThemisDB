@@ -265,7 +265,8 @@ cancellation/finalization semantics before treating these methods as
 cancellation-aware. The separate process-level gRPC smoke test does not cover
 batch methods or cancellation through the production listener.
 
-`ThemisDBGrpcServiceFactory` can inject `IQueryEngine` and `IVectorIndex`.
+`ThemisDBGrpcServiceFactory` can inject `IQueryEngine` and the exact-scope
+`ScopedVectorReaderResolver`.
 `main_server` constructs a host-owned `QueryEngine` adapter and injects it into
 the registered service. The host also passes the HTTP server's
 `AuthMiddleware`, borrowed `PolicyEngine`, and configured entity tenant; an
@@ -279,14 +280,18 @@ does not select it.
 `FOR var IN collection RETURN var` read. Nested/subquery, graph, CTE, mutation,
 dynamic-collection and unsupported forms are rejected before engine
 execution. `FullTextSearch` and sparse-only `HybridSearch` authorize their
-requested collection. The `IVectorIndex` adapter injected by `main_server` still searches
-an unscoped global index, so `VectorSearch`, `FilteredVectorSearch`, and dense
-hybrid return `UNIMPLEMENTED` before index access even when a policy grant
-exists. `VectorIndexManager::initScoped()` now provides a separate
-manager-bound key/cache/ANN core, but the host does not resolve or inject it for
-requests and it does not cover all writers, migration, generation recovery, or
-backup/restore. No collection isolation is inferred from post-filtering or
-document retrieval.
+requested collection. `VectorSearch` then resolves only the exact configured
+tenant/collection through `ScopedVectorWriterRegistry`; the registry retains
+the configured scoped managers and provides no global fallback. `k=0` defaults
+to 10, `k` is capped at 1000, `ef_search` overrides and document fetches are
+rejected, and provider errors become `UNAVAILABLE` without hits.
+`FilteredVectorSearch` applies the same checks and resolves the same exact
+provider, then supplies a narrow JSON-context comparator evaluator to the
+manager's evaluator-aware search. It supports only conjunctive exact top-level
+scalar comparisons and `in`; malformed or unsupported filters fail before
+resolution. Candidate filtering is manager/provider-internal, not a global
+post-filter. Dense hybrid remains `UNIMPLEMENTED`; no collection isolation is
+inferred from document retrieval.
 The manager's TVOWN write guard only compares ownership for the same key within
 that manager; it is not caller authentication, cross-manager coordination or
 read/candidate isolation. Generic vector writes can still create an unowned
@@ -294,8 +299,8 @@ first record.
 The direct-service suite covers explicit grants/denials, pre-provider denial,
 AQL isolation, tenant mismatch and concurrent independent grants. The
 process-level test verifies anonymous denial for all six query/search RPCs, an
-exact-grant authenticated AQL read, and denial for an ungranted resource.
-Provider-present scoped vector search, full authorized listener coverage,
+exact-grant authenticated AQL read, denial for an ungranted resource, and a
+real scoped-vector listener hit. Full authorized listener coverage,
 tenant data-plane isolation and TLS/mTLS remain open gates; transport
 encryption does not grant application scope or collection access. See the
 [server roadmap](../server/ROADMAP.md#in-progress) for remaining boundaries.

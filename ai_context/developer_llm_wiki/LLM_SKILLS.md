@@ -61,14 +61,17 @@ host-supplied error-registry linkage for the current scan-limit contract.
 A fresh Windows/MSVC Debug standalone build passed the same two CTests after
 the package consumer harness was updated to propagate spdlog's transitive
 `fmt_DIR` and scope the vcpkg runtime DLL path for the nested CTest. The
-Ubuntu/WSL2 pair passed again after that change; production host activation
+Ubuntu/WSL2 pair passed again after that change. A later source-wired
+read-only `HttpServer` catalog path is described below; production qualification
 and an exhaustive platform matrix remain open.
 
 The optional `registerSkillTools()` helper exposes `list_skills`, `load_skill`,
 and `read_skill_resource` through the existing `ToolRegistry`. Registration
 does not enable these tools: the active `ModeSpec` allow/deny rules still
 control calls. List entries and load output include `revision_sha256`; resource output includes
-`manifest_sha256` and `resource_sha256`. See the [package catalog](../../config/agent_skills/README.md)
+`manifest_sha256` and `resource_sha256`. Load and resource calls accept an
+optional `revision_sha256` from the list result and fail closed for malformed
+or stale selections. See the [package catalog](../../config/agent_skills/README.md)
 for the shipped skills and their purposes. They do not
 automatically invoke one another. Mutation and file-edit guidance does not
 grant execution or filesystem permission. The YAML configuration skill treats
@@ -139,6 +142,18 @@ resource-specific capabilities and account candidate/content usage. Existing
 handlers and RAG remain on their prior authorization paths and are not
 constrained by this context.
 
+`SkillSelectionIssuer` adds the host-owned selection-association boundary in
+`llm`. A trusted host must create the non-JSON-serializable association from
+authenticated principal/tenant and resolved mode state. It binds an opaque
+handle to canonical package root, exact name, pinned manifest revision,
+optional normalized resource path/revision, an allow policy decision and a
+steady-clock evaluation time. `revalidate()` calls the existing pinned
+`SkillRegistry` APIs and rejects root, name, manifest, or resource mismatches.
+This block performs no tool dispatch, package execution, database access, or
+production host activation; selection handles and identity must never be
+accepted from tool JSON or model output. Public list/load/resource result JSON
+is unchanged.
+
 ## Excerpt contract and proposed integration
 
 The [proposed ADR](../../docs/architecture/ADR-excerpt-knowledge-entities.md#skill-system-independent-modules-host-coordinated-integration)
@@ -202,15 +217,52 @@ directory, which contains these packages. Package presence does not make them
 discoverable or activate tools. A host must configure
 `SkillRegistryOptions::roots` to the deployed `agent_skills` directory (or
 another trusted root), call `refresh()`, handle failures, and explicitly
-register and allow any skill tools it intends to expose. Custom deployments
-that omit the runtime config payload must copy the packages to their chosen
-trusted root.
+register and allow any skill tools it intends to expose.
+
+The `llm.agent_skills` bootstrap helper is disabled by default, requires an
+explicit canonical root, performs the initial refresh before reporting
+readiness, supports an explicit required or optional startup policy, and
+serializes later host refresh calls. A host-supplied platform packaged root is
+selected only by explicit opt-in; there is no fallback scan or watcher.
+`AgentSkillsHostRuntime` composes the catalog with a successfully loaded and
+validated mode spec, retains the base `AIOrchestrator` and
+`SkillSelectionIssuer`, and is activated by `main_server` before listeners.
+Exactly one Agentic mode is required before readiness. Each selected Agentic
+inference forwards only registered tools accepted by `ToolRegistry::isAllowed`,
+including mode denies; other modes receive no tool definitions. Provider
+failure status is preserved even if a failed response contains partial text.
+A successful catalog refresh restores readiness after a transient catalog
+failure when the validated mode pack is still available. Some providers use
+`InferenceRequest::tools` to force grammar-constrained tool-call JSON, so the
+one-shot endpoint may not permit a free-form final answer and does not run a
+follow-up inference after a tool call. Required failures block startup; optional
+failures remain unavailable. Tools are not attached to network MCP, and the
+HTTP route does not authorize effects.
+Custom deployments that omit the runtime config payload must copy the packages
+to their chosen trusted root.
 
 With the current CMake Linux package prefix `/usr`, the primary installed
 directory is `/usr/etc/themisdb/agent_skills`; a compatibility copy is also
 installed under `/usr/bin/config/agent_skills`. Windows installs and ZIP
 packages carry it under `config/agent_skills` at the install/package root.
 These paths describe current packaging behavior, not a default registry root.
+
+`src/main_server.cpp` now accepts an explicit `THEMIS_AGENT_SKILLS_ROOT`
+environment setting and passes it to `HttpServer`. A configured root must be
+absolute and successfully scan at startup or server construction fails; the
+snapshot is refreshed only by restarting the server. With no root configured,
+the endpoints return unavailable. The authenticated HTTP catalog exposes
+`GET /api/v1/llm/skills` (metadata only) and
+`POST /api/v1/llm/skills/load` (exact listed manifest SHA-256 required).
+Requests require the general `llm` access gate plus explicit
+`llm.skill.list`/`llm.skill.read` policy grants over the catalog or exact skill
+resource. Verified principal and optional tenant come from the authorization
+result, not request payloads. Loaded instructions are returned as
+`trust_level: "untrusted"`; this route does not invoke an LLM, ToolRegistry,
+RAG, script, Excerpt operation, or publication. Operator-managed roots remain
+trusted admission inputs and should not be writable by untrusted processes.
+This closes only a read-only host attachment slice, not production
+qualification or the planned action/delegation flow.
 
 ## AutoML artifact inference skill
 
@@ -282,9 +334,11 @@ limitations.
 On 2026-12-11, `AgentSkillsRegistryBenchmarkSmoke` passed in a fresh WSL2
 Release build. For 1,000 packages and 85,780 manifest bytes, 20 one-iteration
 repetitions reported nearest-rank p95 of 51.377 ms for refresh, 1.107 ms for
-list and 88.318 us for one selected load. This is local benchmark evidence on
-the F: Windows-mounted filesystem, not an approved release-CI storage profile
-or a qualified latency gate.
+list and 88.318 us for one selected load. After handle-bound no-follow opens
+were implemented, the same profile measured 69.085 ms refresh p95, 1.190 ms
+list p95 and 88.586 us load p95. This is local benchmark evidence on the F:
+Windows-mounted filesystem, not an approved release-CI storage profile or a
+qualified latency gate.
 On the active Windows/MSVC Debug build
 `F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-e2e`, direct CTest
 execution passed `registry_AgentSkillsFocusedTests` in 12.89 seconds on
@@ -313,7 +367,7 @@ package-directory removal/recovery fixture. Load and resource reads returned
 NOT_FOUND while the package directory was absent and retained list metadata
 stayed visible; recreating the package and refreshing restored load and
 resource operations. This strengthens snapshot-lifetime coverage but does not
-establish an atomic replacement or untrusted-writer strategy.
+establish a multi-file package transaction or untrusted-source admission policy.
 The optional tool adapter now rejects extra JSON fields in
 `list_skills`, `load_skill`, and `read_skill_resource` at runtime with
 `ERR_TOOL_INVALID_INPUT`, matching the schemas' `additionalProperties: false`.
@@ -341,10 +395,115 @@ qualification.
 
 `SKILL-OPEN-01` is implemented: POSIX uses a full `openat`/`O_NOFOLLOW` chain,
 Windows rejects reparse components and validates each opened handle against
-the expected final path, and the cross-platform registry suites pass. The
-remaining human approval gate is `SKILL-HOST-01`: a concrete serving host,
-lifecycle, policy and selected-identity handoff, with a test showing that skill
-loading itself neither executes nor publishes an operation.
+the expected final path, and the cross-platform registry suites pass. Approval
+to proceed with `SKILL-HOST-01` was accepted by `makr-code` on 2026-12-14.
+The authenticated `HttpServer` has an opt-in catalog and a separate pinned,
+read-only Skill-to-RAG handoff through `THEMIS_AGENT_SKILLS_ROOT`. RAG requires
+skill-read plus collection-read authorization for the same non-empty verified
+principal and non-empty tenant, allows one 16 KiB-default skill body per
+request, and treats it as untrusted context only. Each new request rechecks the
+active policy; policy reload timing and in-flight cancellation are not
+guaranteed, and the existing
+retrieval deadline does not cancel synchronous inference. No tool execution,
+scripts, or mutations are enabled. The HTTP source and focused tests are
+present, but this run has not qualified their execution or supported platforms.
+Package signatures/immutable multi-file revisions and operation-level
+delegated authorization remain open. MCP network handler dispatch remains
+disabled pending resource authorization. Excerpt operations remain blocked on
+their separate admission, rights and ingress gates. See the
+[Agent Skills roadmap](../../src/agent_skills/ROADMAP.md).
+Separately, on 2026-12-12, `main_server` activation was narrowed to a process-owned
+runtime. It performs initial refresh plus mode-spec validation before listener
+readiness and retains catalog/orchestrator/issuer lifetime. The approved
+authenticated HTTP transport is `GET/POST /api/v1/agent/skills`; its route is
+registered under `llm` scope, requires verified principal and tenant context,
+applies exact policy grants to non-admin callers, and treats a supplied tenant
+header only as a consistency check. GET exposes metadata only. POST accepts a
+name, pinned manifest revision and prompt, rejects stale selection before
+inference, and creates a fresh orchestrator per request. The selected
+instructions are passed as untrusted guidance; retrieval is disabled and the
+orchestrator exposes only metadata, instruction and package-relative resource
+read tools bound to the host-selected skill. Tool JSON cannot carry principal,
+tenant, package, root or revision identity. This is a one-shot HTTP operation,
+not a multi-step agent loop, and it grants no database, retrieval or effect
+operation. No network MCP Agent Skills route exists. The focused server target
+built successfully in the Windows Debug modular profile after adding
+`domain_follower.cpp` to the modular LLM source inventory.
+`test_route_authorization_ingress_server_FocusedTests` passed and covers the
+actual loopback TCP listener, authorization and revision behavior,
+successful fake-provider inference, and draining two concurrent in-flight
+inferences during shutdown. On 2026-12-13, the rebuilt listener CTest passed
+1/1 in 109.54 seconds; the direct
+`AgentSkillsInferenceDrainsBeforeServerStopReturns` GoogleTest passed 1/1 in
+8.198 seconds and passed three additional consecutive repetitions (3/3).
+Both provider calls entered before shutdown; stop waited until release and
+both HTTP 200 responses completed. This is bounded two-request
+coverage, not sustained-load or bounded-shutdown evidence. The focused
+`test_agent_skills_host_bootstrap_LlmFocusedTests` CTest also passed 1/1. The
+launched `agent_skills_server_process_e2e` passed,
+verifying metadata-only listing, unauthenticated denial, tenant binding, and
+list-only policy denial of POST. The listener and process tests passed
+together 2/2 on the earlier final rerun. A fresh Windows Debug run also staged
+the `runtime` install component with `cmake --install ... --component runtime`
+and passed the same process E2E against the staged `bin\themis_server.exe`.
+A follow-up CPack run generated a component-scoped ZIP with
+`CPACK_ARCHIVE_COMPONENT_INSTALL=ON` and `CPACK_COMPONENTS_ALL=runtime`;
+after extraction, the same process E2E passed against the ZIP's
+`bin\themis_server.exe`. This verifies the Windows Debug runtime-component
+archive. A subsequent full monolithic Windows Debug CPack ZIP was generated
+after building the missing Geo shader and `themis-vector-legacy-assessment`
+tool. Extraction confirmed the server, `haversine_distance.comp.spv`, and
+assessment tool were present; the process E2E passed against the archived
+`bin\themis_server.exe`. CPack emitted developer warnings for CMP0207 path
+normalization. This verifies the Debug ZIP, not the WIX installer or a release
+package. WIX generation initially lacked `candle.exe`; a
+repository-signature-verified WiX 3.14.1 NuGet package was staged temporarily.
+WiX Light failed with LGHT0103 under a long temp path (283 characters) even
+though the staged files existed. With the short output prefix
+`C:\wxs-agent\packages`, CPack generated the 151,114,552-byte MSI.
+Administrative extraction succeeded, and the Skills process E2E passed
+against the extracted `themis_server.exe`; this was not a registered
+install/upgrade/uninstall. The MSI component allow-list omits `shaders`, and
+the extracted MSI had no SPIR-V files, unlike the ZIP; shader availability is
+not covered by this Skills E2E.
+The two Skills-specific listener GTests passed directly together (2/2, 12.4
+seconds). A later combined CTest rerun passed the process E2E but timed out
+the full listener suite at its 120-second limit during concurrent builds.
+Human transport and E2E acceptance for this Agent Skills scope was granted on
+2026-12-13. Registered WIX install/upgrade/uninstall, release-package
+qualification, broader drain-under-load evidence, separate delegated action
+authorization, the full product/platform build matrix, and overall
+production/GA readiness remain open; these focused results do not close
+`SKILL-HOST-01`.
+
+Focused 2026-12-12 packaging validation passed on both available standalone
+toolchains. The WSL2/GCC Debug build in
+`/tmp/themis-agent-skills-standalone-validation` passed
+`agent_skills_installed_package_consumer`,
+`registry_AgentSkillsFocusedTests`, and
+`selection_AgentSkillsFocusedTests` (3/3, 19.97 seconds). The corresponding
+Windows/MSVC Debug standalone build in
+`F:/CopilotSessionBuilds/ThemisDB/build/agent-skills-standalone-validation`
+passed the same three CTests (3/3, 32.89 seconds). These runs verify package
+relocation/consumer linkage plus current-platform selection tests; they do not
+claim a root server release package.
+
+The Windows root modular Debug build
+`F:/CopilotSessionBuilds/ThemisDB/build/windows-debug-e2e` passed
+`registry_AgentSkillsFocusedTests`, `selection_AgentSkillsFocusedTests`, and
+`test_agent_skills_host_bootstrap_LlmFocusedTests` (3/3, 21.99 seconds). The
+host runtime cases cover disabled/default startup, required versus optional
+activation failures, explicit packaged-root selection, atomic selection-tool
+publication, stale manifest/resource rejection, serialized refresh/activation,
+and terminal shutdown. This evidence alone does not establish HTTP or network
+MCP Agent Skills route coverage.
+
+The main Draft-7 schema now models `llm.orchestrator` under
+`llm.properties` rather than as an unknown keyword inside the Agent Skills
+`allOf` clause. Boundary cases verify disabled skills, enabled skills plus
+orchestrator, enabled skills without `root`, invalid orchestrator types and
+unknown orchestrator fields. The focused host runtime CTest passed 1/1 after
+adding this schema-placement regression.
 
 ## Canonical sources
 

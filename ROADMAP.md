@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-11"
+Last Updated: "2026-12-16"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.0-alpha  
-**Last Updated:** 2026-12-11 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, and the LLM/RAG WikiIndexStore namespace boundary)
+**Last Updated:** 2026-12-16 (provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, and VSIX out-of-box GitHub metadata bootstrap/readiness gating)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -32,7 +32,7 @@ Exact model backend not verifiable from final document text alone.
 >
 > Cross-module architecture evidence:
 > - [Modular server and provider/consumer rollout](src/server/MODULAR_SERVER_IMPLEMENTATION_PLAN.md) — proposed, not implemented; module-local roadmaps own execution.
-> - [Separate Agent Skills and Excerpt module boundaries](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries) — the version-1 standalone contract library and initial trusted-server RocksDB/TransactionManager base-profile adapter are implemented; production ingress wiring, source rights, migration, and G3-G6 evidence remain pending.
+> - [Separate Agent Skills and Excerpt module boundaries](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries) — the version-1 standalone contract library and initial trusted-server RocksDB/TransactionManager base-profile adapter are implemented; authenticated read-only Skill-to-RAG source wiring is present, while production qualification, source rights, migration, and G3-G6 evidence remain pending.
 > - `docs/architecture/MODULE_ARCHITECTURE.md`
 > - `docs/architecture/MODULE_INTEGRATION_CONTRACTS.md`
 > - `docs/architecture/DATA_FLOW_PATHS.md`
@@ -51,11 +51,15 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
 
 ### Developer tooling setup
 
-- [~] VSIX guided isolated backend and optional GGUF setup (Target: Q4 2026).
+- [~] VSIX guided isolated backend, GitHub metadata bootstrap and optional GGUF setup (Target: Q4 2026).
   Acceptance: explicit per-stage approval, official host-matched digest-verified
   packages, confined extraction, separate persistent data/config, loopback
-  runtime ownership, pinned optional model, failure/cancellation cleanup and
-  focused tests. See [VSIX setup boundaries](tools/themisdb-devdb-vscode/README.md#guided-local-setup-preview-0118).
+  runtime ownership, one-repository privacy-minimized full issue/PR metadata
+  import, idempotent page checkpoints, index/schema proof, live readiness
+  manifest/count verification before MCP, pinned optional model,
+  failure/cancellation cleanup and focused tests. See
+  [VSIX setup boundaries](tools/themisdb-devdb-vscode/README.md#guided-local-setup-preview-0120)
+  and the [bootstrap runbook](tools/themisdb-devdb-vscode/BOOTSTRAP_RUNBOOK.md).
   Source and focused verification cover the setup mechanism. An unmodified
   published Windows `v2.4.0-alpha` package failed two isolated native startup
   attempts with `0xC0E90002`; Code Integrity identified its bundled `bcrypt.dll`.
@@ -68,8 +72,41 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
   checks the target size instead; isolated Windows Sandbox and Linux fixtures
   passed with symlinks. A new CI package and successful startup remain pending;
   that run's skipped Windows runtime gate is not startup evidence.
+  The 2026-12-16 local out-of-box pilot imported 3,971 issue and 5,173 PR
+  metadata records, plus 5,165 file and 5,169 commit snapshots, into a separate
+  persistent `F:` developer database; only eight documented file-limit and
+  four commit-limit PRs remain incomplete. A live MCP PR trace verified matching
+  stored file/commit snapshots.
+  The VSIX now also exposes an explicitly approved incremental GitHub metadata
+  sync with durable updated-at watermark/page checkpoints, idempotent issue/PR
+  upserts, verified PR file/commit snapshot refreshes and in-memory-only token
+  handling. File/commit API limits are represented as explicitly incomplete
+  snapshots. It is not a background watcher; embeddings remain separate.
+  An explicit trusted-workspace repository snapshot now writes bounded UTF-8
+  source text with stable path/content hashes, secret/binary exclusions,
+  deletion tombstones and resumable batch checkpoints; `repo_files` is not
+  exposed by the published read-only MCP.
+  Explicitly selected VS Code chat exports and separately prepared cloud-chat
+  reviewed-summary JSON files can now be converted by a human into redacted
+  summaries and evidence references. The VSIX writes only idempotent `chats:*`
+  summary documents after attestation; raw transcripts, automatic/cloud session
+  discovery, provider connectors and embeddings remain excluded.
+  A host-selected, fresh-Developer-DB-only GraphIndex storage mode now uses
+  length-prefixed `graph:v2:` edge and adjacency keys, persisted ownership
+  fencing, separator-safe IDs and fail-closed legacy rejection. This is not a
+  migration or general graph cutover; focused CMake/CTest evidence is required
+  before enabling it in the managed Developer DB.
+  The independent DevDB workflow now builds, tests, packages and publishes the
+  exact SHA-256 VSIX as a nightly 03:00 UTC Marketplace stable release through
+  OIDC; ordinary pushes do not publish, and a build/test/package failure blocks publication without depending on
+  ThemisDB CMake, Docker, or edition release lanes.
+  Marketplace identity `makr-code.themisdb-devdb-vscode-preview` was verified
+  at published version `0.1.0`; only Trusted Publishing/OIDC policy setup and
+  integration into `develop` remain before the first automatic push.
   Successful official-package startup, full GGUF inference, cross-platform runtime and attended Copilot
   Chat E2E evidence remain open. No GA/readiness gate is closed.
+  PR snapshot freshness is bounded by GitHub's file/commit limits and explicit
+  manual sync; embeddings remain out of scope for this metadata-ready baseline.
 
 ## Canonical Status Authority
 
@@ -783,12 +820,17 @@ See the [LLM hybrid boundary](src/llm/ARCHITECTURE.md) and
 - [~] **P1 -- Portable Agent Skill packages:** implement the file-based MVP for
   **metadata-only, progressively disclosed** `SKILL.md` catalog and bounded
   `SkillRegistry` integration with existing LLM modes and allowlisted tools.
-  The initial implementation and three opt-in guidance packages are present;
-  race-safe path opening, zero-body-byte discovery, focused build/test evidence,
-  and representative performance evidence remain pending. Preserve the
-  distinction between untrusted procedural instructions and executable, authorized tools;
-  no arbitrary bundled script execution or database persistence in the initial
-  scope (Target: Q2 2027 proposal). The `agent_skills` registry module is separate
+  The initial implementation, three opt-in guidance packages, race-safe path
+  opening, and registry-focused build/test evidence are present. An opt-in,
+  exact-revision, read-only Skill-to-RAG path is source-wired with separate
+  skill-read and collection-read policies, same-principal/tenant binding, one
+  selected skill, and a 16 KiB default instruction cap; its HTTP tests still
+  require execution and release/platform qualification. Zero-body-byte
+  discovery and representative performance evidence remain pending. Preserve
+  the distinction between untrusted procedural instructions and executable,
+  authorized tools; no arbitrary bundled script execution or database
+  persistence in the initial scope (Target: Q2 2027 proposal). The
+  `agent_skills` registry module is separate
   from the future `excerpt` entity/evidence module; a trusted host coordinates
   them without a direct module dependency. See the [module-boundary ADR](docs/architecture/ADR-excerpt-knowledge-entities.md#planned-module-boundaries),
   [LLM module roadmap](src/llm/ROADMAP.md) and
@@ -1447,6 +1489,41 @@ Decision: `audit/ADR_DIS-05_CANONICAL_2PC_COORDINATOR.md` selects `TwoPhaseCommi
 - [ ] Per-Query Retrieval Guardrails (`PerQueryRetrievalGuardrails`): federated cost/pruning interface; SLO-validated benchmarks; gate: ≤5 % throughput regression vs no-guardrail baseline. (Target: Q3 2026)
 
 #### HybridSearch Production Hardening (#1323)
+- [x] gRPC bounded dense/sparse slice: exact scoped vector provider plus
+  exact-collection AQL, deterministic key/rank fusion, dense-only and
+  sparse-only paths, and fail-closed provider/result handling. (2026-12)
+- [x] Scoped vector E2E/readiness slice: strict v2 generation manifests,
+  HNSW snapshot save/reopen/restore, generation-bound backup restore,
+  bounded HTTP and gRPC Vector/Filtered/Hybrid routes, tenant-bound sparse
+  and full-text document fetch, mTLS process transport, legacy assessment
+  and staging, and fail-closed gRPC startup readiness. (2026-12-14)
+
+**Bounded assessment (2026-12-14):** the delivered vector lane is
+**functional single-node bounded slice E2E-verified; it is not product-,
+multi-node-, or cluster-production-ready**. The scoped HNSW benchmark on the
+session's Windows Release F build recorded p50 **119.8 us**, p95 **172 us**,
+and p99 **219 us** for 5,000 vectors, dimension 128, `k=10`, across three
+repetitions. This is local latency evidence, not an SLA or recall result.
+
+Session build/CTest evidence used for this assessment (full shell transcripts
+are not retained in this document):
+
+- `cmake --build F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-hnsw-isolated --config Debug` / focused targets: PASS.
+- `ctest --test-dir F:\CopilotSessionBuilds\ThemisDB\build\windows-debug-hnsw-isolated -C Debug -R "test_vector_write_validation_IndexFocusedTests|test_vector_legacy_assessment_IndexFocusedTests|test_api_grpc_search_cancellation_api_FocusedTests|GrpcApiServerTests|grpc_main_server_query_process_e2e|grpc_main_server_startup_failure_e2e|test_ingestion_filesystem_workflow_publication_ingestion_FocusedTests|test_http_vector_network_FocusedTests|test_scoped_vector_writer_http_network_FocusedTests"`: scoped CTests reported PASS for their registered cases in this session; snapshot and backup/restore cases are inside the HNSW/vector focused suite, and TLS/mTLS file/config checks are inside the gRPC service CTests plus the process E2E.
+- Developer-Wiki verification for the resulting source/docs delta: **0 findings** in the sync's delta report.
+
+The individual release gates remain open:
+
+- [ ] authoritative live cutover, source-writer stop/fence, parity proof, and
+  rollback for legacy migration;
+- [ ] certificate-to-principal and certificate-to-tenant mapping;
+- [ ] multi-node/cluster fencing and network-production evidence;
+- [ ] recall, concurrency, representative-hardware and SLA evidence;
+- [ ] tenantless document migration;
+- [ ] HA and ANN orchestration;
+- [ ] power-loss/fsync and directory-durability evidence;
+- [ ] full multi-domain release sign-off.
+- [ ] gRPC dense `fetch_docs` and multi-collection hybrid search.
 - [ ] `SearchStats` struct: add `p50_ms`, `p95_ms`, `p99_ms`, `guardrail_deny_count`, `layer_skip_count` fields. (Target: Q3 2026)
 - [ ] Configurable metric selection via `HybridSearchConfig::distance_metric` (L2 / Cosine / IP); strict validation — reject unknown metric at construction time with `SearchError::INVALID_METRIC`. (Target: Q3 2026)
 - [ ] Activate `PerQueryRetrievalGuardrails` with SLO benchmarks; gate in bench_search_release_gates.cpp SRCP-7. (Target: Q3 2026)

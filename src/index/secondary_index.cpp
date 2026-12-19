@@ -36,6 +36,7 @@
 #include <cstdint>
 #include <limits>
 #include <thread>
+#include <variant>
 #include "utils/geometric_distances.h"
 
 namespace themis {
@@ -55,6 +56,13 @@ SecondaryIndexManager::Status secondaryStorageReadFailure(
 	return SecondaryIndexManager::Status::Error(
 		std::string(operation) + ": storage read failed: " +
 		error.error().message());
+}
+
+std::optional<int64_t> checkedExpiry(int64_t now, int64_t ttl_seconds) {
+	if (ttl_seconds <= 0 || now > std::numeric_limits<int64_t>::max() - ttl_seconds) {
+		return std::nullopt;
+	}
+	return now + ttl_seconds;
 }
 
 /**
@@ -1832,23 +1840,32 @@ SecondaryIndexManager::getFulltextConfig(std::string_view table, std::string_vie
 		std::string configStr(val->begin(), val->end());
 		auto configJson = nlohmann::json::parse(configStr);
 		
-		FulltextConfig config;
-		config.stemming_enabled = configJson.value("stemming_enabled", false);
-		config.language = configJson.value("language", std::string("none"));
-		config.stopwords_enabled = configJson.value("stopwords_enabled", false);
-		if (configJson.contains("stopwords") && configJson["stopwords"].is_array()) {
-			config.stopwords.clear();
-			for (const auto& s : configJson["stopwords"]) {
-				if (s.is_string()) {
-				  config.stopwords.emplace_back(s.get<std::string>());
-				}
-			}
+		if (!configJson.is_object() ||
+			!configJson.contains("type") || !configJson["type"].is_string() ||
+			configJson["type"] != "fulltext" ||
+			!configJson.contains("stemming_enabled") ||
+			!configJson["stemming_enabled"].is_boolean() ||
+			!configJson.contains("language") || !configJson["language"].is_string() ||
+			!configJson.contains("stopwords_enabled") ||
+			!configJson["stopwords_enabled"].is_boolean() ||
+			!configJson.contains("stopwords") || !configJson["stopwords"].is_array() ||
+			!configJson.contains("normalize_umlauts") ||
+			!configJson["normalize_umlauts"].is_boolean()) {
+			return std::nullopt;
 		}
-		config.normalize_umlauts = configJson.value("normalize_umlauts", false);
+		FulltextConfig config;
+		config.stemming_enabled = configJson["stemming_enabled"].get<bool>();
+		config.language = configJson["language"].get<std::string>();
+		config.stopwords_enabled = configJson["stopwords_enabled"].get<bool>();
+		config.stopwords.clear();
+		for (const auto& s : configJson["stopwords"]) {
+			if (!s.is_string()) return std::nullopt;
+			config.stopwords.emplace_back(s.get<std::string>());
+		}
+		config.normalize_umlauts = configJson["normalize_umlauts"].get<bool>();
 		return config;
 	} catch (...) {
-		// Legacy format (just "fulltext" marker) - return default config
-		return FulltextConfig{};
+		return std::nullopt;
 	}
 }
 
@@ -1856,15 +1873,37 @@ SecondaryIndexManager::getFulltextConfig(std::string_view table, std::string_vie
 Result<std::unordered_set<std::string>>
 SecondaryIndexManager::loadIndexedColumns_(std::string_view table) const {
 	std::unordered_set<std::string> cols;
+	std::string validation_error;
 	const std::string prefix = std::string("idxmeta:") + std::string(table) + ":";
-	const auto scan = db_.scanPrefix(prefix, [&cols, &prefix](std::string_view key, [[maybe_unused]] std::string_view value) {
+	const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
 		// key = idxmeta:<table>:<column> oder idxmeta:<table>:col1+col2+...
 		std::string_view rest = key.substr(prefix.size());
+		if (rest.empty() || (value != "unique" && value != "regular" && !value.empty())) {
+			validation_error = "malformed regular-index metadata for " + std::string(rest);
+			return false;
+		}
+		const auto state = db_.get(makeSecondaryIndexStateKey(
+			"regular", table, rest));
+		if (!state) {
+			validation_error = "failed to read regular-index state for " +
+				std::string(rest) + ": " + state.error().message();
+			return false;
+		}
+		if (!state.value() || std::string_view(
+			reinterpret_cast<const char*>(state.value()->data()), state.value()->size()) != "active") {
+			validation_error = "missing or inactive regular-index state for " +
+				std::string(rest);
+			return false;
+		}
 		cols.insert(std::string(rest));
 		return true;
 	});
 	if (!scan) {
 		return tl::unexpected(scan.error());
+	}
+	if (!validation_error.empty()) {
+		return Err<std::unordered_set<std::string>>(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION, validation_error);
 	}
 	return Ok(std::move(cols));
 }
@@ -1872,14 +1911,35 @@ SecondaryIndexManager::loadIndexedColumns_(std::string_view table) const {
 Result<std::unordered_set<std::string>>
 SecondaryIndexManager::loadRangeIndexedColumns_(std::string_view table) const {
 	std::unordered_set<std::string> cols;
+	std::string validation_error;
 	const std::string prefix = std::string("ridxmeta:") + std::string(table) + ":";
-	const auto scan = db_.scanPrefix(prefix, [&cols, &prefix](std::string_view key, [[maybe_unused]] std::string_view value) {
+	const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
 		std::string_view rest = key.substr(prefix.size());
+		if (rest.empty() || value != "r1") {
+			validation_error = "malformed range-index metadata for " + std::string(rest);
+			return false;
+		}
+		const auto state = db_.get(makeRangeIndexStateKey(table, rest));
+		if (!state) {
+			validation_error = "failed to read range-index state for " +
+				std::string(rest) + ": " + state.error().message();
+			return false;
+		}
+		if (!state.value() || std::string_view(
+			reinterpret_cast<const char*>(state.value()->data()), state.value()->size()) != "active") {
+			validation_error = "missing or inactive range-index state for " +
+				std::string(rest);
+			return false;
+		}
 		cols.insert(std::string(rest));
 		return true;
 	});
 	if (!scan) {
 		return tl::unexpected(scan.error());
+	}
+	if (!validation_error.empty()) {
+		return Err<std::unordered_set<std::string>>(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION, validation_error);
 	}
 	return Ok(std::move(cols));
 }
@@ -1887,14 +1947,36 @@ SecondaryIndexManager::loadRangeIndexedColumns_(std::string_view table) const {
 Result<std::unordered_set<std::string>>
 SecondaryIndexManager::loadSparseIndexedColumns_(std::string_view table) const {
 	std::unordered_set<std::string> cols;
+	std::string validation_error;
 	const std::string prefix = std::string("sidxmeta:") + std::string(table) + ":";
-	const auto scan = db_.scanPrefix(prefix, [&cols, &prefix](std::string_view key, [[maybe_unused]] std::string_view value) {
+	const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
 		std::string_view rest = key.substr(prefix.size());
+		if (rest.empty() || (value != "unique" && value != "regular" && !value.empty())) {
+			validation_error = "malformed sparse-index metadata for " + std::string(rest);
+			return false;
+		}
+		const auto state = db_.get(makeSecondaryIndexStateKey(
+			"sparse", table, rest));
+		if (!state) {
+			validation_error = "failed to read sparse-index state for " +
+				std::string(rest) + ": " + state.error().message();
+			return false;
+		}
+		if (!state.value() || std::string_view(
+			reinterpret_cast<const char*>(state.value()->data()), state.value()->size()) != "active") {
+			validation_error = "missing or inactive sparse-index state for " +
+				std::string(rest);
+			return false;
+		}
 		cols.insert(std::string(rest));
 		return true;
 	});
 	if (!scan) {
 		return tl::unexpected(scan.error());
+	}
+	if (!validation_error.empty()) {
+		return Err<std::unordered_set<std::string>>(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION, validation_error);
 	}
 	return Ok(std::move(cols));
 }
@@ -1902,14 +1984,36 @@ SecondaryIndexManager::loadSparseIndexedColumns_(std::string_view table) const {
 Result<std::unordered_set<std::string>>
 SecondaryIndexManager::loadGeoIndexedColumns_(std::string_view table) const {
 	std::unordered_set<std::string> cols;
+	std::string validation_error;
 	const std::string prefix = std::string("gidxmeta:") + std::string(table) + ":";
-	const auto scan = db_.scanPrefix(prefix, [&cols, &prefix](std::string_view key, [[maybe_unused]] std::string_view value) {
+	const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
 		std::string_view rest = key.substr(prefix.size());
+		if (rest.empty() || value != "geo") {
+			validation_error = "malformed geo-index metadata for " + std::string(rest);
+			return false;
+		}
+		const auto state = db_.get(makeSecondaryIndexStateKey(
+			"geo", table, rest));
+		if (!state) {
+			validation_error = "failed to read geo-index state for " +
+				std::string(rest) + ": " + state.error().message();
+			return false;
+		}
+		if (!state.value() || std::string_view(
+			reinterpret_cast<const char*>(state.value()->data()), state.value()->size()) != "active") {
+			validation_error = "missing or inactive geo-index state for " +
+				std::string(rest);
+			return false;
+		}
 		cols.insert(std::string(rest));
 		return true;
 	});
 	if (!scan) {
 		return tl::unexpected(scan.error());
+	}
+	if (!validation_error.empty()) {
+		return Err<std::unordered_set<std::string>>(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION, validation_error);
 	}
 	return Ok(std::move(cols));
 }
@@ -1917,14 +2021,44 @@ SecondaryIndexManager::loadGeoIndexedColumns_(std::string_view table) const {
 Result<std::unordered_set<std::string>>
 SecondaryIndexManager::loadTTLIndexedColumns_(std::string_view table) const {
 	std::unordered_set<std::string> cols;
+	std::string validation_error;
 	const std::string prefix = std::string("ttlidxmeta:") + std::string(table) + ":";
-	const auto scan = db_.scanPrefix(prefix, [&cols, &prefix](std::string_view key, [[maybe_unused]] std::string_view value) {
+	const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
 		std::string_view rest = key.substr(prefix.size());
+		size_t consumed = 0;
+		int64_t ttl = 0;
+		try {
+			ttl = std::stoll(std::string(value), &consumed);
+		} catch (...) {
+			validation_error = "malformed TTL-index metadata for " + std::string(rest);
+			return false;
+		}
+		if (rest.empty() || consumed != value.size() || ttl <= 0) {
+			validation_error = "malformed TTL-index metadata for " + std::string(rest);
+			return false;
+		}
+		const auto state = db_.get(makeSecondaryIndexStateKey(
+			"ttl", table, rest));
+		if (!state) {
+			validation_error = "failed to read TTL-index state for " +
+				std::string(rest) + ": " + state.error().message();
+			return false;
+		}
+		if (!state.value() || std::string_view(
+			reinterpret_cast<const char*>(state.value()->data()), state.value()->size()) != "active") {
+			validation_error = "missing or inactive TTL-index state for " +
+				std::string(rest);
+			return false;
+		}
 		cols.insert(std::string(rest));
 		return true;
 	});
 	if (!scan) {
 		return tl::unexpected(scan.error());
+	}
+	if (!validation_error.empty()) {
+		return Err<std::unordered_set<std::string>>(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION, validation_error);
 	}
 	return Ok(std::move(cols));
 }
@@ -1932,14 +2066,51 @@ SecondaryIndexManager::loadTTLIndexedColumns_(std::string_view table) const {
 Result<std::unordered_set<std::string>>
 SecondaryIndexManager::loadFulltextIndexedColumns_(std::string_view table) const {
 	std::unordered_set<std::string> cols;
+	std::string validation_error;
 	const std::string prefix = std::string("ftidxmeta:") + std::string(table) + ":";
-	const auto scan = db_.scanPrefix(prefix, [&cols, &prefix](std::string_view key, [[maybe_unused]] std::string_view value) {
+	const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
 		std::string_view rest = key.substr(prefix.size());
+		try {
+			const auto json = nlohmann::json::parse(value);
+			if (!json.is_object() ||
+				!json.contains("type") || !json["type"].is_string() ||
+				json["type"] != "fulltext" ||
+				!json.contains("stemming_enabled") || !json["stemming_enabled"].is_boolean() ||
+				!json.contains("language") || !json["language"].is_string() ||
+				!json.contains("stopwords_enabled") || !json["stopwords_enabled"].is_boolean() ||
+				!json.contains("stopwords") || !json["stopwords"].is_array() ||
+				!json.contains("normalize_umlauts") || !json["normalize_umlauts"].is_boolean()) {
+				throw std::runtime_error("invalid fulltext schema");
+			}
+			for (const auto& stopword : json["stopwords"]) {
+				if (!stopword.is_string()) throw std::runtime_error("invalid stopword");
+			}
+		} catch (...) {
+			validation_error = "malformed fulltext-index metadata for " + std::string(rest);
+			return false;
+		}
+		const auto state = db_.get(makeSecondaryIndexStateKey(
+			"fulltext", table, rest));
+		if (!state) {
+			validation_error = "failed to read fulltext-index state for " +
+				std::string(rest) + ": " + state.error().message();
+			return false;
+		}
+		if (!state.value() || std::string_view(
+			reinterpret_cast<const char*>(state.value()->data()), state.value()->size()) != "active") {
+			validation_error = "missing or inactive fulltext-index state for " +
+				std::string(rest);
+			return false;
+		}
 		cols.insert(std::string(rest));
 		return true;
 	});
 	if (!scan) {
 		return tl::unexpected(scan.error());
+	}
+	if (!validation_error.empty()) {
+		return Err<std::unordered_set<std::string>>(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION, validation_error);
 	}
 	return Ok(std::move(cols));
 }
@@ -1947,33 +2118,292 @@ SecondaryIndexManager::loadFulltextIndexedColumns_(std::string_view table) const
 Result<std::unordered_map<std::string, std::string>>
 SecondaryIndexManager::loadPartialIndexedColumns_(std::string_view table) const {
 	std::unordered_map<std::string, std::string> result; // column -> predicate
+	std::string validation_error;
 	const std::string prefix = std::string("pidxmeta:") + std::string(table) + ":";
-	const auto scan = db_.scanPrefix(prefix, [&result, &prefix](std::string_view key, std::string_view value) {
+	const auto scan = db_.scanPrefix(prefix, [&](std::string_view key, std::string_view value) {
 		std::string col(key.substr(prefix.size()));
 		std::string metaVal(value.begin(), value.end());
-		// Strip "|unique" suffix to get just the predicate
-		auto pipePos = metaVal.find('|');
-		std::string predicate = (pipePos != std::string::npos) ? metaVal.substr(0, pipePos) : metaVal;
+		const auto pipePos = metaVal.find('|');
+		const bool unique = pipePos != std::string::npos;
+		std::string predicate = unique ? metaVal.substr(0, pipePos) : metaVal;
+		if (col.empty() || predicate.empty() ||
+			(unique && metaVal.substr(pipePos) != "|unique")) {
+			validation_error = "malformed partial-index metadata for " + col;
+			return false;
+		}
+		const auto state = db_.get(makeSecondaryIndexStateKey(
+			"partial", table, col));
+		if (!state) {
+			validation_error = "failed to read partial-index state for " +
+				col + ": " + state.error().message();
+			return false;
+		}
+		if (!state.value() || std::string_view(
+			reinterpret_cast<const char*>(state.value()->data()), state.value()->size()) != "active") {
+			validation_error = "missing or inactive partial-index state for " + col;
+			return false;
+		}
 		result[col] = predicate;
 		return true;
 	});
 	if (!scan) {
 		return tl::unexpected(scan.error());
 	}
+	if (!validation_error.empty()) {
+		return Err<std::unordered_map<std::string, std::string>>(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION, validation_error);
+	}
 	return Ok(std::move(result));
+}
+
+Result<SecondaryIndexMetadataCache::IndexMetadata>
+SecondaryIndexManager::loadValidatedMetadata_(std::string_view table) const {
+	SecondaryIndexMetadataCache::IndexMetadata metadata;
+
+	auto regular = loadIndexedColumns_(table);
+	if (!regular) return tl::unexpected(regular.error());
+	metadata.regular_indexes_set = std::move(regular.value());
+	metadata.regular_indexes.assign(metadata.regular_indexes_set.begin(),
+								   metadata.regular_indexes_set.end());
+
+	auto range = loadRangeIndexedColumns_(table);
+	if (!range) return tl::unexpected(range.error());
+	metadata.range_indexes_set = std::move(range.value());
+	metadata.range_indexes.assign(metadata.range_indexes_set.begin(),
+								 metadata.range_indexes_set.end());
+
+	auto sparse = loadSparseIndexedColumns_(table);
+	if (!sparse) return tl::unexpected(sparse.error());
+	metadata.sparse_indexes.assign(sparse.value().begin(), sparse.value().end());
+
+	auto geo = loadGeoIndexedColumns_(table);
+	if (!geo) return tl::unexpected(geo.error());
+	metadata.geo_indexes.assign(geo.value().begin(), geo.value().end());
+
+	auto ttl = loadTTLIndexedColumns_(table);
+	if (!ttl) return tl::unexpected(ttl.error());
+	metadata.ttl_indexes.assign(ttl.value().begin(), ttl.value().end());
+
+	auto fulltext = loadFulltextIndexedColumns_(table);
+	if (!fulltext) return tl::unexpected(fulltext.error());
+	metadata.fulltext_indexes.assign(fulltext.value().begin(),
+									fulltext.value().end());
+
+	auto partial = loadPartialIndexedColumns_(table);
+	if (!partial) return tl::unexpected(partial.error());
+	for (const auto& [column, predicate] : partial.value()) {
+		metadata.partial_indexes.emplace_back(column);
+		metadata.partial_predicates.emplace(column, predicate);
+	}
+
+	const auto validateStateSet = [&](std::string_view statePrefix,
+									  const auto& columns)
+		-> Result<std::monostate> {
+		std::string error;
+		const std::string prefix = std::string(statePrefix) + ":" +
+			std::string(table) + ":";
+		const auto scan = db_.scanPrefix(
+			prefix, [&](std::string_view key, std::string_view value) {
+				const std::string column(key.substr(prefix.size()));
+				if (value != "active" || !columns.contains(column)) {
+					error = "state without matching valid metadata at " +
+						std::string(key);
+					return false;
+				}
+				return true;
+			});
+		if (!scan) return tl::unexpected(scan.error());
+		if (!error.empty()) {
+			return Err<std::monostate>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION, error);
+		}
+		return Ok(std::monostate{});
+	};
+	for (const auto state_check : {
+		validateStateSet("idxstate:regular", metadata.regular_indexes_set),
+		validateStateSet("idxstate:sparse",
+			[&metadata]() {
+				return std::unordered_set<std::string>(
+					metadata.sparse_indexes.begin(), metadata.sparse_indexes.end());
+			}()),
+		validateStateSet("idxstate:geo",
+			std::unordered_set<std::string>(
+				metadata.geo_indexes.begin(), metadata.geo_indexes.end())),
+		validateStateSet("idxstate:ttl",
+			std::unordered_set<std::string>(
+				metadata.ttl_indexes.begin(), metadata.ttl_indexes.end())),
+		validateStateSet("idxstate:fulltext",
+			std::unordered_set<std::string>(
+				metadata.fulltext_indexes.begin(), metadata.fulltext_indexes.end())),
+		validateStateSet("idxstate:partial",
+			std::unordered_set<std::string>(
+				metadata.partial_indexes.begin(), metadata.partial_indexes.end()))}) {
+		if (!state_check) {
+			return tl::unexpected(state_check.error());
+		}
+	}
+	const auto rangeState = validateStateSet(
+		"ridxstate", metadata.range_indexes_set);
+	if (!rangeState) return tl::unexpected(rangeState.error());
+
+	try {
+		for (const auto& column : metadata.regular_indexes) {
+			const auto raw = checkedSecondaryRead(db_,
+				makeIndexMetaKey(table, column));
+			if (!raw || (*raw != std::vector<uint8_t>({'r','e','g','u','l','a','r'}) &&
+						*raw != std::vector<uint8_t>({'u','n','i','q','u','e'}) &&
+						!raw->empty())) {
+				return Err<SecondaryIndexMetadataCache::IndexMetadata>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"missing or malformed regular-index metadata for " +
+						std::string(column));
+			}
+			const bool unique =
+				*raw == std::vector<uint8_t>({'u','n','i','q','u','e'});
+			metadata.regular_unique[column] = unique;
+			if (column.find('+') != std::string::npos) {
+				metadata.composite_unique[column] = unique;
+			}
+		}
+		for (const auto& column : metadata.sparse_indexes) {
+			const auto raw = checkedSecondaryRead(db_,
+				makeSparseIndexMetaKey(table, column));
+			if (!raw || (*raw != std::vector<uint8_t>({'r','e','g','u','l','a','r'}) &&
+						*raw != std::vector<uint8_t>({'u','n','i','q','u','e'}) &&
+						!raw->empty())) {
+				return Err<SecondaryIndexMetadataCache::IndexMetadata>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"missing or malformed sparse-index metadata for " +
+						std::string(column));
+			}
+			metadata.sparse_unique[column] =
+				*raw == std::vector<uint8_t>({'u','n','i','q','u','e'});
+		}
+		for (const auto& column : metadata.ttl_indexes) {
+			metadata.ttl_seconds[column] = getTTLSeconds_(table, column);
+			const auto now =
+				std::chrono::duration_cast<std::chrono::seconds>(
+					std::chrono::system_clock::now().time_since_epoch()).count();
+			if (!checkedExpiry(now, metadata.ttl_seconds[column])) {
+				return Err<SecondaryIndexMetadataCache::IndexMetadata>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"TTL expiry overflow for " + std::string(column));
+			}
+		}
+		for (const auto& column : metadata.fulltext_indexes) {
+			const auto config = getFulltextConfig(table, column);
+			if (!config) {
+				return Err<SecondaryIndexMetadataCache::IndexMetadata>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"missing or malformed fulltext-index metadata for " +
+						std::string(column));
+			}
+			metadata.fulltext_configs[column] = {
+				config->stemming_enabled, config->language,
+				config->stopwords_enabled, config->stopwords,
+				config->normalize_umlauts};
+		}
+		for (const auto& column : metadata.partial_indexes) {
+			const auto raw = checkedSecondaryRead(
+				db_, makePartialIndexMetaKey(table, column));
+			const std::string marker(raw ? std::string(raw->begin(), raw->end()) : "");
+			const auto delimiter = marker.find('|');
+			const bool unique = delimiter != std::string::npos;
+			if (!raw || marker.empty() ||
+				(unique && marker.substr(delimiter) != "|unique")) {
+				return Err<SecondaryIndexMetadataCache::IndexMetadata>(
+					errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+					"missing or malformed partial-index metadata for " +
+						std::string(column));
+			}
+			metadata.partial_unique[column] = unique;
+		}
+	} catch (const std::exception& error) {
+		return Err<SecondaryIndexMetadataCache::IndexMetadata>(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"failed to validate index metadata: " + std::string(error.what()));
+	}
+
+	metadata.strictly_validated = true;
+	return metadata;
+}
+
+Result<SecondaryIndexMetadataCache::IndexMetadata>
+SecondaryIndexManager::validatedMetadata_(std::string_view table) const {
+	auto& cache = db_.secondaryIndexMetadataCache();
+	auto [cached, generation] = cache.getWithGeneration(table);
+	const auto exactKeys = [](const auto& vector, const auto& set) {
+		return vector.size() == set.size() &&
+			std::all_of(vector.begin(), vector.end(),
+				[&set](const auto& value) { return set.contains(value); });
+	};
+	const auto exactMapKeys = [](const auto& vector, const auto& map) {
+		return vector.size() == map.size() &&
+			std::all_of(vector.begin(), vector.end(),
+				[&map](const auto& value) { return map.contains(value); });
+	};
+	if (cached) {
+		const auto compositeCount = std::count_if(
+			cached->regular_indexes.begin(), cached->regular_indexes.end(),
+			[](const auto& value) {
+				return value.find('+') != std::string::npos;
+			});
+		if (!cached->strictly_validated ||
+			!exactKeys(cached->regular_indexes, cached->regular_indexes_set) ||
+			!exactKeys(cached->range_indexes, cached->range_indexes_set) ||
+			!exactMapKeys(cached->regular_indexes, cached->regular_unique) ||
+			!exactMapKeys(cached->sparse_indexes, cached->sparse_unique) ||
+			!exactMapKeys(cached->ttl_indexes, cached->ttl_seconds) ||
+			!exactMapKeys(cached->fulltext_indexes, cached->fulltext_configs) ||
+			!exactMapKeys(cached->partial_indexes, cached->partial_predicates) ||
+			!exactMapKeys(cached->partial_indexes, cached->partial_unique) ||
+			cached->composite_unique.size() !=
+				static_cast<size_t>(compositeCount) ||
+			!std::all_of(cached->regular_indexes.begin(),
+				cached->regular_indexes.end(), [&cached](const auto& value) {
+					return value.find('+') == std::string::npos ||
+						cached->composite_unique.contains(value);
+				}) ||
+			!std::all_of(cached->ttl_seconds.begin(), cached->ttl_seconds.end(),
+					[](const auto& entry) {
+						const auto now =
+							std::chrono::duration_cast<std::chrono::seconds>(
+								std::chrono::system_clock::now().time_since_epoch()).count();
+						return checkedExpiry(now, entry.second).has_value();
+					})) {
+			return Err<SecondaryIndexMetadataCache::IndexMetadata>(
+				errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+				"malformed cached secondary-index metadata");
+		}
+		return *cached;
+	}
+
+	auto loaded = loadValidatedMetadata_(table);
+	if (!loaded) return loaded;
+	(void)cache.setIfGeneration(table, loaded.value(), generation);
+	return loaded;
 }
 
 int64_t SecondaryIndexManager::getTTLSeconds_(std::string_view table, std::string_view column) const {
 	std::string metaKey = makeTTLIndexMetaKey(table, column);
 	auto val = checkedSecondaryRead(db_, metaKey);
 	if (!val) {
-	  return 0;
+	  throw StorageReadException(Error(
+		  errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+		  "missing TTL-index metadata for " + std::string(table) + "." + std::string(column)));
 	}
 	std::string ttlStr(val->begin(), val->end());
+	size_t consumed = 0;
 	try {
-		return std::stoll(ttlStr);
+		const auto ttl = std::stoll(ttlStr, &consumed);
+		if (consumed != ttlStr.size() || ttl <= 0) {
+			throw std::invalid_argument("invalid TTL");
+		}
+		return ttl;
 	} catch (...) {
-		return 0;
+		throw StorageReadException(Error(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"malformed TTL-index metadata for " + std::string(table) + "." + std::string(column)));
 	}
 }
 
@@ -1981,9 +2411,16 @@ bool SecondaryIndexManager::isUniqueIndex_(std::string_view table, std::string_v
 	std::string metaKey = makeIndexMetaKey(table, column);
 	auto val = checkedSecondaryRead(db_, metaKey);
 	if (!val) {
-	  return false;
+		throw StorageReadException(Error(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"missing regular-index metadata"));
 	}
 	std::string metaValue(val->begin(), val->end());
+	if (metaValue != "unique" && metaValue != "regular" && !metaValue.empty()) {
+		throw StorageReadException(Error(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"malformed regular-index metadata"));
+	}
 	return metaValue == "unique";
 }
 
@@ -1991,9 +2428,16 @@ bool SecondaryIndexManager::isUniqueCompositeIndex_(std::string_view table, cons
 	std::string metaKey = makeCompositeIndexMetaKey(table, columns);
 	auto val = checkedSecondaryRead(db_, metaKey);
 	if (!val) {
-	  return false;
+		throw StorageReadException(Error(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"missing composite-index metadata"));
 	}
 	std::string metaValue(val->begin(), val->end());
+	if (metaValue != "unique" && metaValue != "regular" && !metaValue.empty()) {
+		throw StorageReadException(Error(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"malformed composite-index metadata"));
+	}
 	return metaValue == "unique";
 }
 
@@ -2001,9 +2445,16 @@ bool SecondaryIndexManager::isSparseIndexUnique_(std::string_view table, std::st
 	std::string metaKey = makeSparseIndexMetaKey(table, column);
 	auto val = checkedSecondaryRead(db_, metaKey);
 	if (!val) {
-	  return false;
+		throw StorageReadException(Error(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"missing sparse-index metadata"));
 	}
 	std::string metaValue(val->begin(), val->end());
+	if (metaValue != "unique" && metaValue != "regular" && !metaValue.empty()) {
+		throw StorageReadException(Error(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"malformed sparse-index metadata"));
+	}
 	return metaValue == "unique";
 }
 
@@ -2011,10 +2462,20 @@ bool SecondaryIndexManager::isPartialIndexUnique_(std::string_view table, std::s
 	std::string metaKey = makePartialIndexMetaKey(table, column);
 	auto val = checkedSecondaryRead(db_, metaKey);
 	if (!val) {
-	  return false;
+		throw StorageReadException(Error(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"missing partial-index metadata"));
 	}
 	std::string metaValue(val->begin(), val->end());
-	return metaValue.find("|unique") != std::string::npos;
+	const auto delimiter = metaValue.find('|');
+	if (metaValue.empty() ||
+		(delimiter != std::string::npos &&
+		 metaValue.substr(delimiter) != "|unique")) {
+		throw StorageReadException(Error(
+			errors::ErrorCode::ERR_STORAGE_CORRUPTION,
+			"malformed partial-index metadata"));
+	}
+	return delimiter != std::string::npos;
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -2364,6 +2825,12 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(std::string_view table,
 	  return Status::Error(
 	      "put(tx): secondary-index writer gate is unavailable");
 	}
+	const auto metadata = validatedMetadata_(table);
+	if (!metadata) {
+		batch.rejectSecondaryIndexWrite();
+		return Status::Error("put(batch): invalid index metadata: " +
+			metadata.error().message());
+	}
 
 	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
 	std::optional<std::vector<uint8_t>> oldBlob;
@@ -2449,6 +2916,12 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(std::string_view tabl
 	  batch.rejectSecondaryIndexWrite();
 	  return Status::Error(
 	      "erase(tx): secondary-index writer gate is unavailable");
+	}
+	const auto metadata = validatedMetadata_(table);
+	if (!metadata) {
+		batch.rejectSecondaryIndexWrite();
+		return Status::Error("erase(batch): invalid index metadata: " +
+			metadata.error().message());
 	}
 
 	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
@@ -2650,7 +3123,15 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 	// v1.3.4 OPTIMIZATION: Use metadata cache to avoid repeated DB scans
 	auto& cache = db_.secondaryIndexMetadataCache();
 	auto [cachedMetadata, cacheGeneration] = cache.getWithGeneration(table);
-	const bool hasCachedMetadata = cachedMetadata.has_value();
+	if (!cachedMetadata || !cachedMetadata->strictly_validated) {
+		auto validated = validatedMetadata_(table);
+		if (!validated) {
+			return Status::Error("updateIndexesForPut_: invalid index metadata: " +
+				validated.error().message());
+		}
+		cachedMetadata = std::move(validated.value());
+	}
+	const bool hasCachedMetadata = true;
 
 	std::unordered_map<std::string, bool> regularUniqueCache;
 	std::unordered_map<std::string, bool> sparseUniqueCache;
@@ -2771,13 +3252,18 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 
 		// v1.3.5: cache per-column fulltext config to avoid db.get + JSON parse on every insert
 		for (const auto& fcol : metadata.fulltext_indexes) {
-			auto cfg = getFulltextConfig(table, fcol).value_or(FulltextConfig{});
+			const auto config = getFulltextConfig(table, fcol);
+			if (!config) {
+				return Status::Error(
+					"updateIndexesForPut_: invalid fulltext-index metadata for " +
+					std::string(fcol));
+			}
 			SecondaryIndexMetadataCache::CachedFulltextConfig cached;
-			cached.stemming_enabled  = cfg.stemming_enabled;
-			cached.language          = cfg.language;
-			cached.stopwords_enabled = cfg.stopwords_enabled;
-			cached.stopwords         = cfg.stopwords;
-			cached.normalize_umlauts = cfg.normalize_umlauts;
+			cached.stemming_enabled  = config->stemming_enabled;
+			cached.language          = config->language;
+			cached.stopwords_enabled = config->stopwords_enabled;
+			cached.stopwords         = config->stopwords;
+			cached.normalize_umlauts = config->normalize_umlauts;
 			metadata.fulltext_configs[fcol] = std::move(cached);
 		}
 
@@ -3022,7 +3508,12 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 		  continue;
 		}
 		
-		int64_t expireTimestamp = currentTimestamp + ttlSeconds;
+		const auto expire = checkedExpiry(currentTimestamp, ttlSeconds);
+		if (!expire) {
+			return Status::Error("updateIndexesForPut_: TTL expiry overflow for " +
+				std::string(table) + "." + tcol);
+		}
+		int64_t expireTimestamp = *expire;
 		const std::string ttlKey = makeTTLIndexKey(table, tcol, expireTimestamp, pk);
 		batch.put(ttlKey, pkBytes);
 	}
@@ -3048,7 +3539,13 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(std::s
 				config.normalize_umlauts = c.normalize_umlauts;
 			}
 		} else {
-			config = getFulltextConfig(table, fcol).value_or(FulltextConfig{});
+			const auto parsed = getFulltextConfig(table, fcol);
+			if (!parsed) {
+				return Status::Error(
+					"updateIndexesForPut_: invalid fulltext-index metadata for " +
+					std::string(fcol));
+			}
+			config = *parsed;
 		}
 		auto tokens = tokenize(*maybeText, config);
 		
@@ -3138,7 +3635,15 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(std
 	// Use metadata cache to avoid repeated DB meta-scans on every delete/upsert.
 	auto& cache = db_.secondaryIndexMetadataCache();
 	auto cachedMetadata = cache.get(table);
-	const bool hasCachedMetadata = cachedMetadata.has_value();
+	if (!cachedMetadata || !cachedMetadata->strictly_validated) {
+		auto validated = validatedMetadata_(table);
+		if (!validated) {
+			return Status::Error("updateIndexesForDelete_: invalid index metadata: " +
+				validated.error().message());
+		}
+		cachedMetadata = std::move(validated.value());
+	}
+	const bool hasCachedMetadata = true;
 
 	std::unordered_set<std::string> indexedColsCache;
 	std::unordered_set<std::string> rangeColsCache;
@@ -3422,7 +3927,13 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(std
 					config.normalize_umlauts = c.normalize_umlauts;
 				}
 			} else {
-				config = getFulltextConfig(table, fcol).value_or(FulltextConfig{});
+				const auto parsed = getFulltextConfig(table, fcol);
+				if (!parsed) {
+					return Status::Error(
+						"updateIndexesForDelete_: invalid fulltext-index metadata for " +
+						std::string(fcol));
+				}
+				config = *parsed;
 			}
 			auto tokens = tokenize(*maybeText, config);
 			
@@ -4405,7 +4916,12 @@ SecondaryIndexManager::computeBM25Scores_(
 	}
 	
 	// Get index config and parse phrases; tokenize query without quoted phrases
-	auto config = getFulltextConfig(table, column).value_or(FulltextConfig{});
+	const auto configOpt = getFulltextConfig(table, column);
+	if (!configOpt) {
+		return {Status::Error("computeBM25Scores_: invalid fulltext metadata"),
+			std::vector<FulltextResult>()};
+	}
+	auto config = *configOpt;
 	auto parsePhrases = [](std::string_view q) {
 		std::vector<std::string> phrases = {};
 
@@ -4786,7 +5302,12 @@ SecondaryIndexManager::scanFulltextPhrase(
 	}
 	
 	// Get index config and tokenize phrase
-	auto config = getFulltextConfig(table, column).value_or(FulltextConfig{});
+	const auto configOpt = getFulltextConfig(table, column);
+	if (!configOpt) {
+		return {Status::Error("scanFulltextPhrase: invalid fulltext metadata"),
+			std::vector<FulltextResult>()};
+	}
+	const auto& config = *configOpt;
 	auto tokens = tokenize(phrase, config);
 	
 	if (tokens.empty()) {
@@ -4946,7 +5467,12 @@ SecondaryIndexManager::scanFulltextFuzzy(
 	}
 	
 	// Get index config and tokenize query
-	auto config = getFulltextConfig(table, column).value_or(FulltextConfig{});
+	const auto configOpt = getFulltextConfig(table, column);
+	if (!configOpt) {
+		return {Status::Error("scanFulltextFuzzy: invalid fulltext metadata"),
+			std::vector<FulltextResult>()};
+	}
+	const auto& config = *configOpt;
 	auto queryTokens = tokenize(query, config);
 	
 	if (queryTokens.empty()) {
@@ -5185,6 +5711,12 @@ void SecondaryIndexManager::rebuildIndex(const std::string& table, const std::st
 
 void SecondaryIndexManager::rebuildIndex(const std::string& table, const std::string& column,
 										 std::function<bool(size_t,size_t)> progress) {
+	const auto metadata = validatedMetadata_(table);
+	if (!metadata) {
+		THEMIS_ERROR("rebuildIndex: invalid index metadata: {}",
+					 metadata.error().message());
+		return;
+	}
 	// Start metrics tracking
 	auto start_time = std::chrono::steady_clock::now();
 	
@@ -5287,7 +5819,12 @@ void SecondaryIndexManager::rebuildIndex(const std::string& table, const std::st
 			auto maybeVal = entity.extractField(column);
 			if (!maybeVal || isNullOrEmpty_(maybeVal)) { if (!advance()) { aborted = true; return false; } return true; }
 
-			int64_t expire_ts = now_ts + ttl_sec;
+			const auto expiry = checkedExpiry(now_ts, ttl_sec);
+			if (!expiry) {
+				aborted = true;
+				return false;
+			}
+			int64_t expire_ts = *expiry;
 			std::string ttlKey = makeTTLIndexKey(table, column, expire_ts, pk);
 			writeIndexEntry(ttlKey, pk);
 			if (!advance()) { aborted = true; return false; }
@@ -5298,7 +5835,9 @@ void SecondaryIndexManager::rebuildIndex(const std::string& table, const std::st
 		}
 	} else if (indexType == "fulltext") {
 		// Get index config for consistent tokenization
-		auto config = getFulltextConfig(table, column).value_or(FulltextConfig{});
+		const auto configOpt = getFulltextConfig(table, column);
+		if (!configOpt) return;
+		const auto& config = *configOpt;
 		
 		bool aborted = false;
 		db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
@@ -5520,7 +6059,27 @@ SecondaryIndexManager::rebuildIndexOnline(
 	const std::string& table, const std::string& column,
 	uint32_t throttle_us,
 	std::function<bool(size_t,size_t)> progress) {
+	const auto metadata = validatedMetadata_(table);
+	if (!metadata) {
+		return Status::Error("rebuildIndexOnline: invalid index metadata: " +
+							 metadata.error().message());
+	}
 	auto start_time = std::chrono::steady_clock::now();
+	auto publicationBatch = db_.createWriteBatch();
+	if (!publicationBatch) {
+		return Status::Error(
+			"rebuildIndexOnline: failed to create atomic publication batch");
+	}
+	// Keep entity/index writers out for the whole build.  They use the same
+	// RocksDB secondary-index writer gate for direct, batch, and MVCC writes.
+	// Failure after this point is safe: the live index is untouched and the
+	// batch destructor releases the gate.
+	if (!publicationBatch->acquireSecondaryIndexWriteLock()) {
+		return Status::Error(
+			"rebuildIndexOnline: secondary-index writer gate is unavailable");
+	}
+
+	try {
 
 	// Step 1: Determine index type and live prefix (mirrors rebuildIndex logic)
 	std::string indexType = {};
@@ -5562,6 +6121,9 @@ SecondaryIndexManager::rebuildIndexOnline(
 	} else if (checkedSecondaryRead(db_, makeIndexMetaKey(table, column)).has_value()) {
 		indexType = "regular";
 		livePrefix = std::string("idx:") + table + ":" + column + ":";
+	} else if (checkedSecondaryRead(db_, makePartialIndexMetaKey(table, column)).has_value()) {
+		indexType = "partial";
+		livePrefix = std::string("pidx:") + table + ":" + column + ":";
 	} else {
 		return Status::Error("rebuildIndexOnline: no index found for " +
 							 table + "." + column);
@@ -5591,16 +6153,68 @@ SecondaryIndexManager::rebuildIndexOnline(
 
 	// Step 4: Count entities for progress reporting
 	const std::string entityPrefix = KeySchema::makeRelationalKey(table, "");
+	auto snapshotResult = db_.createSnapshot();
+	if (!snapshotResult) {
+		return Status::Error("rebuildIndexOnline: entity snapshot failed: " +
+							 snapshotResult.error().message());
+	}
+	auto scanSnapshotPrefix =
+		[this, &snapshotResult](std::string_view prefix,
+								const RocksDBWrapper::ScanCallback& callback) -> Status {
+		auto iteratorResult = db_.newSafeIterator(snapshotResult.value());
+		if (!iteratorResult) {
+			return Status::Error("failed to create snapshot iterator: " +
+								 iteratorResult.error().message());
+		}
+		auto iterator = std::move(iteratorResult.value());
+		iterator.Seek(std::string(prefix));
+		while (iterator.Valid() && iterator.key().starts_with(prefix)) {
+			if (!callback(iterator.key(), iterator.value())) {
+				return Status::OK();
+			}
+			iterator.Next();
+		}
+		const auto terminal = iterator.status();
+		if (!terminal) {
+			return Status::Error("snapshot iterator failed: " +
+								 terminal.error().message());
+		}
+		return Status::OK();
+	};
+
 	size_t total = 0;
-	const auto countScan = db_.scanPrefix(
+	std::string entityValidationError;
+	const auto countScan = scanSnapshotPrefix(
 		entityPrefix,
-		[&total](std::string_view, std::string_view) {
+		[&](std::string_view key, std::string_view value) {
+			if (key.size() <= entityPrefix.size()) {
+				entityValidationError = "entity key has an empty primary key";
+				return false;
+			}
+			const std::string pk(key.substr(entityPrefix.size()));
+			try {
+				auto entity = BaseEntity::deserialize(
+					pk, BaseEntity::Blob(value.begin(), value.end()));
+				if (!entity.isParseSuccessful()) {
+					entityValidationError =
+						"entity '" + pk + "' is corrupt";
+					return false;
+				}
+			} catch (const std::exception& error) {
+				entityValidationError =
+					"entity '" + pk + "' is corrupt: " + error.what();
+				return false;
+			}
 			++total;
 			return true;
 		});
-	if (!countScan) {
+	if (!entityValidationError.empty()) {
+		return Status::Error("rebuildIndexOnline: entity validation failed: " +
+							 entityValidationError);
+	}
+	if (!countScan.ok) {
 		return Status::Error("rebuildIndexOnline: entity count scan failed: " +
-							 countScan.error().message());
+							 countScan.message);
 	}
 
 	size_t done = 0;
@@ -5616,10 +6230,13 @@ SecondaryIndexManager::rebuildIndexOnline(
 
 	// Writes a new entry to the shadow prefix
 	bool writeFailed = false;
+	size_t shadowWrites = 0;
 	auto writeShadow = [&](const std::string& liveKey, const std::string& pk) {
 		std::string shadowKey = "__rb__:" + liveKey;
 		if (!db_.put(shadowKey, toBytes(pk))) {
 			writeFailed = true;
+		} else {
+			++shadowWrites;
 		}
 	};
 
@@ -5629,25 +6246,25 @@ SecondaryIndexManager::rebuildIndexOnline(
 		int64_t ttl_sec = getTTLSeconds_(table, column);
 		auto now_ts = std::chrono::duration_cast<std::chrono::seconds>(
 		    std::chrono::system_clock::now().time_since_epoch()).count();
+		const auto expiry = checkedExpiry(now_ts, ttl_sec);
+		if (!expiry) {
+			return Status::Error("rebuildIndexOnline: TTL expiry overflow");
+		}
 		bool aborted = false;
-		const auto entityScan = db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lc = key.rfind(':');
-			if (lc == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lc + 1));
+		const auto entityScan = scanSnapshotPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
+			std::string pk(key.substr(entityPrefix.size()));
 			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
 			auto maybeVal = entity.extractField(column);
 			if (!maybeVal || isNullOrEmpty_(maybeVal)) { if (!advance()) { aborted = true; return false; } return true; }
-			int64_t expire_ts = now_ts + ttl_sec;
+			int64_t expire_ts = *expiry;
 			writeShadow(makeTTLIndexKey(table, column, expire_ts, pk), pk);
 			if (writeFailed) { aborted = true; return false; }
 			if (!advance()) { aborted = true; return false; }
 			return true;
 		});
-		if (!entityScan) {
+		if (!entityScan.ok) {
 			return Status::Error("rebuildIndexOnline: TTL entity scan failed: " +
-								 entityScan.error().message());
+								 entityScan.message);
 		}
 		if (aborted) {
 			return Status::Error(writeFailed
@@ -5655,14 +6272,15 @@ SecondaryIndexManager::rebuildIndexOnline(
 				: "rebuildIndexOnline: aborted by progress callback");
 		}
 	} else if (indexType == "fulltext") {
-		auto config = getFulltextConfig(table, column).value_or(FulltextConfig{});
+		const auto configOpt = getFulltextConfig(table, column);
+		if (!configOpt) {
+			return Status::Error(
+				"rebuildIndexOnline: invalid fulltext-index metadata");
+		}
+		const auto& config = *configOpt;
 		bool aborted = false;
-		const auto entityScan = db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lc = key.rfind(':');
-			if (lc == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lc + 1));
+		const auto entityScan = scanSnapshotPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
+			std::string pk(key.substr(entityPrefix.size()));
 			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
 			auto maybeVal = entity.extractField(column);
 			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
@@ -5673,9 +6291,9 @@ SecondaryIndexManager::rebuildIndexOnline(
 			if (!advance()) { aborted = true; return false; }
 			return true;
 		});
-		if (!entityScan) {
+		if (!entityScan.ok) {
 			return Status::Error("rebuildIndexOnline: fulltext entity scan failed: " +
-								 entityScan.error().message());
+								 entityScan.message);
 		}
 		if (aborted) {
 			return Status::Error(writeFailed
@@ -5684,12 +6302,8 @@ SecondaryIndexManager::rebuildIndexOnline(
 		}
 	} else if (indexType == "geo") {
 		bool aborted = false;
-		const auto entityScan = db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lc = key.rfind(':');
-			if (lc == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lc + 1));
+		const auto entityScan = scanSnapshotPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
+			std::string pk(key.substr(entityPrefix.size()));
 			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
 			auto maybeLat = entity.extractField(column + "_lat");
 			auto maybeLon = entity.extractField(column + "_lon");
@@ -5699,28 +6313,27 @@ SecondaryIndexManager::rebuildIndexOnline(
 					std::stod(scalarIndexText(*maybeLat)),
 					std::stod(scalarIndexText(*maybeLon)), 12);
 				writeShadow(makeGeoIndexKey(table, column, geohash, pk), pk);
-			} catch (...) {}
+			} catch (const std::exception&) {
+				aborted = true;
+				return false;
+			}
 			if (writeFailed) { aborted = true; return false; }
 			if (!advance()) { aborted = true; return false; }
 			return true;
 		});
-		if (!entityScan) {
+		if (!entityScan.ok) {
 			return Status::Error("rebuildIndexOnline: geo entity scan failed: " +
-								 entityScan.error().message());
+								 entityScan.message);
 		}
 		if (aborted) {
 			return Status::Error(writeFailed
 				? "rebuildIndexOnline: failed to write shadow geo index"
-				: "rebuildIndexOnline: aborted by progress callback");
+				: "rebuildIndexOnline: invalid geo entity or aborted by progress callback");
 		}
 	} else if (indexType == "sparse") {
 		bool aborted = false;
-		const auto entityScan = db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lc = key.rfind(':');
-			if (lc == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lc + 1));
+		const auto entityScan = scanSnapshotPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
+			std::string pk(key.substr(entityPrefix.size()));
 			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
 			auto maybeVal = entity.extractField(column);
 			if (!maybeVal || isNullOrEmpty_(maybeVal)) { if (!advance()) { aborted = true; return false; } return true; }
@@ -5729,9 +6342,9 @@ SecondaryIndexManager::rebuildIndexOnline(
 			if (!advance()) { aborted = true; return false; }
 			return true;
 		});
-		if (!entityScan) {
+		if (!entityScan.ok) {
 			return Status::Error("rebuildIndexOnline: sparse entity scan failed: " +
-								 entityScan.error().message());
+								 entityScan.message);
 		}
 		if (aborted) {
 			return Status::Error(writeFailed
@@ -5740,12 +6353,8 @@ SecondaryIndexManager::rebuildIndexOnline(
 		}
 	} else if (indexType == "range") {
 		bool aborted = false;
-		const auto entityScan = db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lc = key.rfind(':');
-			if (lc == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lc + 1));
+		const auto entityScan = scanSnapshotPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
+			std::string pk(key.substr(entityPrefix.size()));
 			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
 			auto maybeVal = entity.extractField(column);
 			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
@@ -5754,9 +6363,9 @@ SecondaryIndexManager::rebuildIndexOnline(
 			if (!advance()) { aborted = true; return false; }
 			return true;
 		});
-		if (!entityScan) {
+		if (!entityScan.ok) {
 			return Status::Error("rebuildIndexOnline: range entity scan failed: " +
-								 entityScan.error().message());
+								 entityScan.message);
 		}
 		if (aborted) {
 			return Status::Error(writeFailed
@@ -5775,12 +6384,8 @@ SecondaryIndexManager::rebuildIndexOnline(
 			pos = p + 1;
 		}
 		bool aborted = false;
-		const auto entityScan = db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lc = key.rfind(':');
-			if (lc == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lc + 1));
+		const auto entityScan = scanSnapshotPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
+			std::string pk(key.substr(entityPrefix.size()));
 			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
 			std::vector<std::string> values = {};
 
@@ -5795,23 +6400,49 @@ SecondaryIndexManager::rebuildIndexOnline(
 			if (!advance()) { aborted = true; return false; }
 			return true;
 		});
-		if (!entityScan) {
+		if (!entityScan.ok) {
 			return Status::Error("rebuildIndexOnline: composite entity scan failed: " +
-								 entityScan.error().message());
+								 entityScan.message);
 		}
 		if (aborted) {
 			return Status::Error(writeFailed
 				? "rebuildIndexOnline: failed to write shadow composite index"
 				: "rebuildIndexOnline: aborted by progress callback");
 		}
+	} else if (indexType == "partial") {
+		auto predicate = getPartialIndexPredicate(table, column);
+		if (!predicate) {
+			return Status::Error(
+				"rebuildIndexOnline: partial index predicate is unavailable");
+		}
+		bool aborted = false;
+		const auto entityScan = scanSnapshotPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
+			std::string pk(key.substr(entityPrefix.size()));
+			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
+			if (!evaluatePartialPredicate_(entity, *predicate)) {
+				if (!advance()) { aborted = true; return false; }
+				return true;
+			}
+			auto maybeVal = entity.extractField(column);
+			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
+			writeShadow(makePartialIndexKey(table, column, *maybeVal, pk), pk);
+			if (writeFailed) { aborted = true; return false; }
+			if (!advance()) { aborted = true; return false; }
+			return true;
+		});
+		if (!entityScan.ok) {
+			return Status::Error("rebuildIndexOnline: partial entity scan failed: " +
+								 entityScan.message);
+		}
+		if (aborted) {
+			return Status::Error(writeFailed
+				? "rebuildIndexOnline: failed to write shadow partial index"
+				: "rebuildIndexOnline: aborted by progress callback");
+		}
 	} else { // regular
 		bool aborted = false;
-		const auto entityScan = db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lc = key.rfind(':');
-			if (lc == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lc + 1));
+		const auto entityScan = scanSnapshotPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
+			std::string pk(key.substr(entityPrefix.size()));
 			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
 			auto maybeVal = entity.extractField(column);
 			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
@@ -5820,9 +6451,9 @@ SecondaryIndexManager::rebuildIndexOnline(
 			if (!advance()) { aborted = true; return false; }
 			return true;
 		});
-		if (!entityScan) {
+		if (!entityScan.ok) {
 			return Status::Error("rebuildIndexOnline: regular entity scan failed: " +
-								 entityScan.error().message());
+								 entityScan.message);
 		}
 		if (aborted) {
 			return Status::Error(writeFailed
@@ -5831,19 +6462,20 @@ SecondaryIndexManager::rebuildIndexOnline(
 		}
 	}
 
+	if (done != total) {
+		return Status::Error(
+			"rebuildIndexOnline: incomplete entity traversal (" +
+			std::to_string(done) + "/" + std::to_string(total) + ")");
+	}
+
 	// Step 6: Atomic swap – in one WriteBatch:
 	//   a) delete all stale live entries
 	//   b) promote each shadow entry to the live prefix
 	//   c) delete each shadow entry
 	// During this brief batch write the live index briefly transitions; concurrent
 	// readers may observe either old or new entries, but never an empty index.
-	auto batch = db_.createWriteBatch();
-	if (!batch) {
-		return Status::Error("rebuildIndexOnline: failed to create atomic swap batch");
-	}
-
-	const auto liveScan = db_.scanPrefix(livePrefix, [&batch](std::string_view k, std::string_view) {
-		batch->del(k);
+	const auto liveScan = db_.scanPrefix(livePrefix, [&publicationBatch](std::string_view k, std::string_view) {
+		publicationBatch->del(k);
 		return true;
 	});
 	if (!liveScan) {
@@ -5851,23 +6483,31 @@ SecondaryIndexManager::rebuildIndexOnline(
 							 liveScan.error().message());
 	}
 
-	const auto shadowScan = db_.scanPrefix(shadowPrefix, [&batch](std::string_view k, std::string_view v) {
+	size_t shadowEntries = 0;
+	const auto shadowScan = db_.scanPrefix(shadowPrefix, [&](std::string_view k, std::string_view v) {
 		// live key = shadow key with the leading "__rb__:" (7 chars) stripped
 		std::string liveKey(k.substr(7));
-		batch->put(liveKey, std::vector<uint8_t>(v.begin(), v.end()));
-		batch->del(k);
+		publicationBatch->put(liveKey, std::vector<uint8_t>(v.begin(), v.end()));
+		publicationBatch->del(k);
+		++shadowEntries;
 		return true;
 	});
 	if (!shadowScan) {
 		return Status::Error("rebuildIndexOnline: shadow index scan failed: " +
 							 shadowScan.error().message());
 	}
+	if (shadowEntries != shadowWrites) {
+		return Status::Error(
+			"rebuildIndexOnline: incomplete shadow verification (" +
+			std::to_string(shadowEntries) + "/" +
+			std::to_string(shadowWrites) + ")");
+	}
 	if (indexType == "range") {
-		batch->put(
+		publicationBatch->put(
 			makeRangeIndexStateKey(table, column),
 			toBytes("active"));
 	}
-	if (!batch->commit()) {
+	if (!publicationBatch->commit()) {
 		return Status::Error("rebuildIndexOnline: atomic index swap commit failed");
 	}
 
@@ -5878,6 +6518,12 @@ SecondaryIndexManager::rebuildIndexOnline(
 	rebuild_metrics_.rebuild_entities_processed.fetch_add(done, std::memory_order_relaxed);
 	rebuild_metrics_.online_rebuild_count.fetch_add(1, std::memory_order_relaxed);
 	return Status::OK();
+	} catch (const StorageReadException& error) {
+		return secondaryStorageReadFailure("rebuildIndexOnline", error);
+	} catch (const std::exception& error) {
+		return Status::Error("rebuildIndexOnline: unexpected build failure: " +
+							 std::string(error.what()));
+	}
 }
 
 SecondaryIndexManager::IndexStats
@@ -6170,6 +6816,12 @@ SecondaryIndexManager::Status SecondaryIndexManager::put(
 	  return Status::Error(
 	      "put(mvcc): secondary-index writer gate is unavailable");
 	}
+	const auto metadata = validatedMetadata_(table);
+	if (!metadata) {
+		txn.rejectSecondaryIndexWrite();
+		return Status::Error("put(mvcc): invalid index metadata: " +
+			metadata.error().message());
+	}
 
 	const std::string& pk = entity.getPrimaryKey();
 	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
@@ -6257,6 +6909,12 @@ SecondaryIndexManager::Status SecondaryIndexManager::erase(
 	  return Status::Error(
 	      "erase(mvcc): secondary-index writer gate is unavailable");
 	}
+	const auto metadata = validatedMetadata_(table);
+	if (!metadata) {
+		txn.rejectSecondaryIndexWrite();
+		return Status::Error("erase(mvcc): invalid index metadata: " +
+			metadata.error().message());
+	}
 
 	const std::string relKey = KeySchema::makeRelationalKey(table, pk);
 	
@@ -6323,7 +6981,15 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 	// v1.3.4 OPTIMIZATION: Use metadata cache to avoid repeated DB scans
 	auto& cache = db_.secondaryIndexMetadataCache();
 	auto [cachedMetadata, cacheGeneration] = cache.getWithGeneration(table);
-	const bool hasCachedMetadata = cachedMetadata.has_value();
+	if (!cachedMetadata || !cachedMetadata->strictly_validated) {
+		auto validated = validatedMetadata_(table);
+		if (!validated) {
+			return Status::Error("updateIndexesForPut_(mvcc): invalid index metadata: " +
+				validated.error().message());
+		}
+		cachedMetadata = std::move(validated.value());
+	}
+	const bool hasCachedMetadata = true;
 
 	if (cachedMetadata &&
 	    cachedMetadata->regular_indexes_set.empty() &&
@@ -6455,13 +7121,18 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 
 		// v1.3.5: cache per-column fulltext config to avoid db.get + JSON parse on every insert
 		for (const auto& fcol : metadata.fulltext_indexes) {
-			auto cfg = getFulltextConfig(table, fcol).value_or(FulltextConfig{});
+			const auto config = getFulltextConfig(table, fcol);
+			if (!config) {
+				return Status::Error(
+					"updateIndexesForPut_(mvcc): invalid fulltext-index metadata for " +
+					std::string(fcol));
+			}
 			SecondaryIndexMetadataCache::CachedFulltextConfig cached;
-			cached.stemming_enabled  = cfg.stemming_enabled;
-			cached.language          = cfg.language;
-			cached.stopwords_enabled = cfg.stopwords_enabled;
-			cached.stopwords         = cfg.stopwords;
-			cached.normalize_umlauts = cfg.normalize_umlauts;
+			cached.stemming_enabled  = config->stemming_enabled;
+			cached.language          = config->language;
+			cached.stopwords_enabled = config->stopwords_enabled;
+			cached.stopwords         = config->stopwords;
+			cached.normalize_umlauts = config->normalize_umlauts;
 			metadata.fulltext_configs[fcol] = std::move(cached);
 		}
 
@@ -6733,7 +7404,12 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 		  continue;
 		}
 		
-		int64_t expireTimestamp = currentTimestamp + ttlSeconds;
+		const auto expire = checkedExpiry(currentTimestamp, ttlSeconds);
+		if (!expire) {
+			return Status::Error("updateIndexesForPut_(mvcc): TTL expiry overflow for " +
+				std::string(table) + "." + tcol);
+		}
+		int64_t expireTimestamp = *expire;
 		const std::string ttlKey = makeTTLIndexKey(table, tcol, expireTimestamp, pk);
 		if (!stageIndexPut(ttlKey, pkBytes)) {
 			return Status::Error("updateIndexesForPut_(mvcc): failed to stage TTL index entry");
@@ -6761,7 +7437,13 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForPut_(
 				config.normalize_umlauts = c.normalize_umlauts;
 			}
 		} else {
-			config = getFulltextConfig(table, fcol).value_or(FulltextConfig{});
+			const auto parsed = getFulltextConfig(table, fcol);
+			if (!parsed) {
+				return Status::Error(
+					"updateIndexesForPut_(mvcc): invalid fulltext-index metadata for " +
+					std::string(fcol));
+			}
+			config = *parsed;
 		}
 		auto tokens = tokenize(*maybeText, config);
 		
@@ -6869,7 +7551,15 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 	// Use metadata cache to avoid repeated DB meta-scans on every delete/upsert.
 	auto& cache = db_.secondaryIndexMetadataCache();
 	auto cachedMetadata = cache.get(table);
-	const bool hasCachedMetadata = cachedMetadata.has_value();
+	if (!cachedMetadata || !cachedMetadata->strictly_validated) {
+		auto validated = validatedMetadata_(table);
+		if (!validated) {
+			return Status::Error("updateIndexesForDelete_(mvcc): invalid index metadata: " +
+				validated.error().message());
+		}
+		cachedMetadata = std::move(validated.value());
+	}
+	const bool hasCachedMetadata = true;
 
 	std::unordered_set<std::string> indexedColsCache;
 	std::unordered_set<std::string> rangeColsCache;
@@ -7185,7 +7875,13 @@ SecondaryIndexManager::Status SecondaryIndexManager::updateIndexesForDelete_(
 					config.normalize_umlauts = c.normalize_umlauts;
 				}
 			} else {
-				config = getFulltextConfig(table, fcol).value_or(FulltextConfig{});
+				const auto parsed = getFulltextConfig(table, fcol);
+				if (!parsed) {
+					return Status::Error(
+						"updateIndexesForDelete_(mvcc): invalid fulltext-index metadata for " +
+						std::string(fcol));
+				}
+				config = *parsed;
 			}
 			auto tokens = tokenize(*maybeText, config);
 			

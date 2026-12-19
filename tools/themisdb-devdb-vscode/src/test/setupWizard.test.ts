@@ -3,6 +3,7 @@ import Module from "node:module";
 import { join } from "node:path";
 import { test } from "node:test";
 import type { Installation } from "../backendSetup";
+import { SETUP_STATE_KEY, type SetupState } from "../setupState";
 
 interface Scenario {
   cancelChoice?: boolean;
@@ -18,10 +19,15 @@ async function runScenario(scenario: Scenario = {}) {
   const events: string[] = [];
   const notices: string[] = [];
   const errors: string[] = [];
+  const stateValues = new Map<string, unknown>();
+  const phases: string[] = [];
   const installation: Installation = {
     directory: join(process.cwd(), ".setup-ui-fixture", "instance-test"),
     executable: "fixture-not-executed", config: "fixture-not-loaded", model: false,
-    tag: "v2.4.0-alpha", port: 28092, executableSha256: "a".repeat(64), configSha256: "b".repeat(64)
+    tag: "v2.4.0-alpha", port: 28092, executableSha256: "a".repeat(64), configSha256: "b".repeat(64),
+    packageName: "backend.zip",
+    packageSource: "https://github.com/makr-code/ThemisDB/releases/download/v2.4.0-alpha/backend.zip",
+    packageSha256: "a".repeat(64)
   };
   const vscode = {
     env: { remoteName: scenario.remote ? "ssh-remote" : undefined },
@@ -42,7 +48,11 @@ async function runScenario(scenario: Scenario = {}) {
         if (scenario.cancelChoice) return undefined;
         return choices.find(value => value.action === "install") ?? choices[0];
       },
-      async showInputBox() { return "28092"; },
+      async showInputBox(options: { title?: string }) {
+        if (options.title?.includes("GitHub repository")) return "makr-code/ThemisDB";
+        if (options.title?.includes("GitHub API token")) return "";
+        return "28092";
+      },
       async showInformationMessage(message: string, options: { detail?: string } = {}, ...choices: string[]) {
         notices.push(`${message}\n${options.detail ?? ""}`);
         if ((message.startsWith("Look up") && scenario.deny === "lookup") ||
@@ -52,7 +62,8 @@ async function runScenario(scenario: Scenario = {}) {
       async showWarningMessage(message: string, options: { detail?: string }, ...choices: string[]) {
         notices.push(`${message}\n${options.detail ?? ""}`);
         if ((message.includes("download and install") && scenario.deny === "install") ||
-            (message.startsWith("Start ") && scenario.deny === "start")) return undefined;
+            (message.startsWith("Start ") && scenario.deny === "start") ||
+            (message.startsWith("Initialize ") && scenario.deny === "use")) return undefined;
         return choices[0];
       },
       async showErrorMessage(message: string) { errors.push(message); },
@@ -84,6 +95,29 @@ async function runScenario(scenario: Scenario = {}) {
     },
     async loadInstallation() { events.push("verify-files"); return installation; }
   };
+  const devdb = {
+    normalizeBaseUrl(value: string) {
+      const url = new URL(value);
+      if (url.protocol !== "http:") throw new Error("invalid origin");
+      return url.origin;
+    },
+    DevDbClient: class {
+      async checkHealth() { return { status: "reachable", base_url: "http://127.0.0.1:28092", errors: [] }; }
+      async checkMcpCompatibility() {
+        events.push("compatibility");
+        return {
+          status: "compatible",
+          contract_version: 1,
+          read_tools_version: 1,
+          provider_name: "ThemisDB DevDB",
+          database_schema_version: 1,
+          embedding_generation: "not-used-for-read-only-snapshot-tools",
+          server_version: { version: "2.4.0" },
+          capabilities: {}
+        };
+      }
+    }
+  };
   const loader = Module as unknown as { _load: (request: string, parent: unknown, isMain: boolean) => unknown };
   const original = loader._load;
   const modulePath = require.resolve("../setupWizard");
@@ -91,6 +125,20 @@ async function runScenario(scenario: Scenario = {}) {
   loader._load = function (request, parent, isMain) {
     if (request === "vscode") return vscode;
     if (request === "./backendSetup") return core;
+    if (request === "./devdbClient") return devdb;
+    if (request === "./devdbBootstrap") return {
+      ...require("../devdbBootstrap") as typeof import("../devdbBootstrap"),
+      async bootstrapDevDb() {
+        events.push("bootstrap");
+        return {
+          repository: "makr-code/themisdb",
+          database_schema_version: 1,
+          issue_count: 100,
+          pr_count: 100,
+          completed_at: "2026-12-16T07:00:00.000Z"
+        };
+      }
+    };
     return original.call(this, request, parent, isMain);
   };
   try {
@@ -98,7 +146,14 @@ async function runScenario(scenario: Scenario = {}) {
     wizard.registerSetup({
       subscriptions: [],
       globalStorageUri: { scheme: "file", fsPath: join(process.cwd(), ".setup-ui-fixture") },
-      globalState: { get() {}, async update() { events.push("receipt-pointer"); } }
+      globalState: {
+        get<T>(key: string) { return stateValues.get(key) as T | undefined; },
+        async update(key: string, value: unknown) {
+          stateValues.set(key, value);
+          if (key === "themisdbDevdb.lastSetupDirectory") events.push("receipt-pointer");
+          if (key === SETUP_STATE_KEY) phases.push((value as SetupState).phase);
+        }
+      }
     } as unknown as import("vscode").ExtensionContext, {
       appendLine() {}, show() {}
     } as unknown as import("vscode").OutputChannel);
@@ -106,7 +161,7 @@ async function runScenario(scenario: Scenario = {}) {
     const setup = handlers.get("themisdbDevdb.setup");
     assert.ok(setup);
     await setup();
-    return { events, errors, notices, handlers };
+    return { events, errors, notices, handlers, phases };
   } finally { loader._load = original; delete require.cache[modulePath]; }
 }
 
@@ -115,13 +170,14 @@ test("guided setup has independent lookup, download, process-start and settings 
   assert.deepEqual((await runScenario({ deny: "lookup" })).events, []);
   assert.deepEqual((await runScenario({ deny: "install" })).events, ["lookup"]);
   assert.deepEqual((await runScenario({ deny: "start" })).events, ["lookup", "install", "receipt-pointer"]);
-  assert.deepEqual((await runScenario({ deny: "use" })).events, ["lookup", "install", "receipt-pointer", "verify-files", "start"]);
+  assert.deepEqual((await runScenario({ deny: "use" })).events, ["lookup", "install", "receipt-pointer", "verify-files", "start", "compatibility"]);
   const allowed = await runScenario();
-  assert.deepEqual(allowed.events, ["lookup", "install", "receipt-pointer", "verify-files", "start", "settings"]);
+  assert.deepEqual(allowed.events, ["lookup", "install", "receipt-pointer", "verify-files", "start", "compatibility", "bootstrap", "settings"]);
+  assert.deepEqual(allowed.phases, ["REVIEWED", "INSTALLED", "HEALTHY", "READY"]);
   assert.deepEqual(allowed.errors, []);
   assert.ok(allowed.notices.some(text => text.includes("NOT GA") && text.includes("SHA-256")));
   assert.ok(allowed.notices.some(text => text.includes("NOT sandboxed") && text.includes("No automatic startup")));
-  assert.ok(allowed.notices.some(text => text.includes("does not establish traceability API compatibility")));
+  assert.ok(allowed.notices.some(text => text.includes("Not stored: issue/PR bodies")));
 });
 
 test("untrusted and remote windows cannot provision or start, and verification failures do not save the URL", async () => {
@@ -132,6 +188,7 @@ test("untrusted and remote windows cannot provision or start, and verification f
   }
   const failed = await runScenario({ failure: true });
   assert.ok(!failed.events.includes("settings"));
+  assert.deepEqual(failed.phases, ["REVIEWED", "INSTALLED"]);
   assert.match(failed.errors[0], /failed verification/);
 });
 

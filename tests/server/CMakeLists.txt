@@ -149,6 +149,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
        NOT THEMIS_ENABLE_HTTP_SERVER)
         continue()
     endif()
+    if(_stem STREQUAL "test_tensor_index_http_e2e" AND NOT THEMIS_ENABLE_HTTP_SERVER)
+        continue()
+    endif()
     file(READ "${_src}" _src_contents)
     string(FIND "${_src_contents}" "BENCHMARK(" _has_benchmark_macro)
 
@@ -201,6 +204,14 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         ${THEMIS_ROOT_DIR}/src
     )
     set(_server_test_libs ${TEST_LIBS})
+    if(WIN32 AND _stem STREQUAL "test_scoped_vector_writer_registry")
+        target_sources(${_target} PRIVATE
+            "${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp")
+        list(REMOVE_ITEM _server_test_libs GTest::gtest_main)
+        if(TARGET GTest::gtest)
+            list(APPEND _server_test_libs GTest::gtest)
+        endif()
+    endif()
     # These tests do not use GMock; its Windows DLL can carry a separate GTest registry.
     if((_stem STREQUAL "test_api_integration"
         OR _stem STREQUAL "test_rag_collection_policy"
@@ -209,6 +220,7 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         OR _stem STREQUAL "test_lora_api_handler_focused"
         OR _stem STREQUAL "test_model_artifact_api_handler"
         OR _stem STREQUAL "test_server_listen_settings"
+        OR _stem STREQUAL "test_excerpt_entity_repository"
         OR _stem MATCHES "^test_route_authorization_"
         OR _stem MATCHES "^test_mcp_")
        AND TEST_GMOCK_LIB)
@@ -218,6 +230,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/tests/test_gtest_main.cpp)
         list(REMOVE_ITEM _server_test_libs GTest::gtest_main ${TEST_GMOCK_LIB})
+    endif()
+    if(_stem STREQUAL "test_tensor_index_http_e2e" AND TEST_GMOCK_LIB)
+        list(REMOVE_ITEM _server_test_libs ${TEST_GMOCK_LIB})
     endif()
     set(_server_production_test_lib themis_core)
     if(_stem STREQUAL "test_route_authorization_matrix" AND TARGET themis_security)
@@ -257,6 +272,9 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
     if(_stem STREQUAL "test_api_integration" AND TARGET themis_tensor)
         target_link_libraries(${_target} PRIVATE themis_tensor)
     endif()
+    if(_stem STREQUAL "test_tensor_index_http_e2e" AND TARGET themis_tensor)
+        target_link_libraries(${_target} PRIVATE themis_tensor)
+    endif()
     if(_stem STREQUAL "test_mcp_graph_query" OR _stem STREQUAL "test_mcp_kg_tools" OR
        _stem STREQUAL "test_mcp_http_approval" OR _stem STREQUAL "test_mcp_network")
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_MCP=1)
@@ -293,8 +311,8 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             NAME ${_ctest}
             TARGET ${_target}
             TIER unit
-            TIMEOUT 120
-            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*
+            TIMEOUT 180
+            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*:ExcerptApiIntegrationTest.*:PlainExcerptApiIntegrationTest.*
             LABELS release_critical server transaction http_ingress rollback
         )
         themis_register_module_focused_test(
@@ -592,6 +610,38 @@ if(TARGET module_server_test_mcp_network_focused AND
         unset(_combined_options)
     endif()
     unset(_mcp_sdk_python)
+endif()
+
+if(TARGET themis_server AND THEMIS_ENABLE_LLM AND Python3_Interpreter_FOUND)
+    add_test(
+        NAME agent_skills_server_process_e2e
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_agent_skills_server_process.py"
+            --binary "$<TARGET_FILE:themis_server>"
+    )
+    set_tests_properties(agent_skills_server_process_e2e PROPERTIES
+        LABELS "module:server;server;agent-skills;authorization;integration"
+        WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+        TIMEOUT 180
+    )
+endif()
+
+# These cases require a real HTTP listener to distinguish successful startup
+# from early rejection; no-HTTP server builds must not run this process test.
+if(TARGET themis_server AND NOT THEMIS_ENABLE_LLM AND
+   THEMIS_ENABLE_HTTP_SERVER AND Python3_Interpreter_FOUND)
+    add_test(
+        NAME agent_skills_server_process_no_llm
+        COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/test_agent_skills_server_process.py"
+            --binary "$<TARGET_FILE:themis_server>"
+            --llm-disabled-only
+    )
+    set_tests_properties(agent_skills_server_process_no_llm PROPERTIES
+        LABELS "module:server;server;agent-skills;integration"
+        WORKING_DIRECTORY "${THEMIS_ROOT_DIR}"
+        TIMEOUT 1200
+    )
 endif()
 
 if(WIN32 AND TARGET module_server_test_mcp_graph_query_focused)

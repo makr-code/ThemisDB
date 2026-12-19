@@ -3083,6 +3083,8 @@ GraphQueryOptimizer::registerIncrementalBFS(
     int max_depth,
     const QueryConstraints& constraints,
     IncrementalQueryCallback callback) {
+    std::lock_guard<std::recursive_mutex> processing_lock(
+        incremental_processing_mutex_);
 
     const IncrementalQueryHandle handle =
         next_incremental_handle_.fetch_add(1, std::memory_order_relaxed);
@@ -3100,7 +3102,10 @@ GraphQueryOptimizer::registerIncrementalBFS(
         entry.last_result.insert(result.value().begin(), result.value().end());
     }
 
-    incremental_queries_[handle] = std::move(entry);
+    {
+        std::lock_guard<std::mutex> lock(incremental_queries_mutex_);
+        incremental_queries_[handle] = std::move(entry);
+    }
     return handle;
 }
 
@@ -3110,6 +3115,9 @@ GraphQueryOptimizer::registerIncrementalBFS(
  * @details Calls: erase().
  */
 void GraphQueryOptimizer::unregisterIncrementalQuery(IncrementalQueryHandle handle) {
+    std::lock_guard<std::recursive_mutex> processing_lock(
+        incremental_processing_mutex_);
+    std::lock_guard<std::mutex> lock(incremental_queries_mutex_);
     incremental_queries_.erase(handle);
 }
 
@@ -3120,8 +3128,19 @@ void GraphQueryOptimizer::unregisterIncrementalQuery(IncrementalQueryHandle hand
  * @details Calls: empty(), insert(), count(), executeBFS(), new_result(), value(), begin(), end().
  */
 size_t GraphQueryOptimizer::onGraphChange(const GraphChangeSet& changes) {
-    if (changes.empty() || incremental_queries_.empty()) {
+    if (changes.empty()) {
         return 0;
+    }
+    std::lock_guard<std::recursive_mutex> processing_lock(
+        incremental_processing_mutex_);
+    std::vector<std::pair<IncrementalQueryHandle, IncrementalQueryEntry>> queries;
+    {
+        std::lock_guard<std::mutex> lock(incremental_queries_mutex_);
+        if (incremental_queries_.empty()) {
+            return 0;
+        }
+        queries.reserve(incremental_queries_.size());
+        queries.assign(incremental_queries_.begin(), incremental_queries_.end());
     }
 
     // Collect all vertex IDs touched by the change set (edge endpoints + vertex IDs).
@@ -3149,12 +3168,18 @@ size_t GraphQueryOptimizer::onGraphChange(const GraphChangeSet& changes) {
     // PendingCallback: holds the callback and its delta snapshot for deferred
     // invocation after the map iteration is complete.
     struct PendingCallback {
+        IncrementalQueryHandle handle;
         IncrementalQueryCallback callback;
         IncrementalQueryResult delta;
+        std::unordered_set<std::string> previousResult;
+        std::unordered_set<std::string> committedResult;
+        uint64_t previousGeneration = 0;
+        uint64_t committedGeneration = 0;
     };
     std::vector<PendingCallback> pending;
 
-    for (auto& [handle, entry] : incremental_queries_) {
+    for (const auto& [handle, entrySnapshot] : queries) {
+        auto entry = entrySnapshot;
         // A query is affected when:
         //   1. Its start_vertex is directly changed, or
         //   2. Any changed vertex appears in the previous result set.
@@ -3206,14 +3231,55 @@ size_t GraphQueryOptimizer::onGraphChange(const GraphChangeSet& changes) {
             entry.last_result.clear();
         }
 
-        pending.push_back({entry.callback, std::move(delta)});
+        {
+            std::lock_guard<std::mutex> lock(incremental_queries_mutex_);
+            const auto active = incremental_queries_.find(handle);
+            if (active == incremental_queries_.end()) {
+                continue;
+            }
+            active->second.last_result = entry.last_result;
+            active->second.notification_generation++;
+        }
+        pending.push_back({
+            handle,
+            entry.callback,
+            std::move(delta),
+            entrySnapshot.last_result,
+            entry.last_result,
+            entrySnapshot.notification_generation,
+            entry.notification_generation + 1
+        });
     }
 
-    // Second pass: invoke callbacks outside the map iteration.
-    // This ensures that any unregisterIncrementalQuery() call inside a callback
-    // does not invalidate iterators used in the first pass above.
+    std::exception_ptr callbackError;
     for (auto& p : pending) {
-        p.callback(p.delta);
+        {
+            std::lock_guard<std::mutex> lock(incremental_queries_mutex_);
+            const auto active = incremental_queries_.find(p.handle);
+            if (active == incremental_queries_.end() ||
+                active->second.notification_generation != p.committedGeneration ||
+                active->second.last_result != p.committedResult) {
+                continue;
+            }
+        }
+        try {
+            p.callback(p.delta);
+        } catch (...) {
+            if (!callbackError) {
+                callbackError = std::current_exception();
+            }
+            std::lock_guard<std::mutex> lock(incremental_queries_mutex_);
+            const auto active = incremental_queries_.find(p.handle);
+            if (active != incremental_queries_.end() &&
+                active->second.notification_generation == p.committedGeneration &&
+                active->second.last_result == p.committedResult) {
+                active->second.last_result = std::move(p.previousResult);
+                active->second.notification_generation = p.previousGeneration;
+            }
+        }
+    }
+    if (callbackError) {
+        std::rethrow_exception(callbackError);
     }
 
     return pending.size();

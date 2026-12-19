@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <unordered_map>
 #include <boost/beast/http.hpp>
@@ -66,6 +67,8 @@ struct EntityApiConfig {
     bool feature_geo = false;  // Enable geo/spatial index
     bool feature_replication = false;  // Enable replication/write concern
     bool feature_raid = false;  // Enable RAID-style redundancy via RedundancyStrategy
+    /** @brief Maximum replica acknowledgement wait for entity write concerns. */
+    std::chrono::milliseconds write_concern_timeout{5000};
 
     /** @brief This node's shard ID; empty disables local-target acknowledgement. */
     std::string local_shard_id;
@@ -140,10 +143,11 @@ public:
      *        key and whose JSON body contains the blob. An optional body `key`
      *        must exactly match the URL key; mismatch or a non-string key returns
      *        HTTP 400 before any entity mutation.
-     * @return HTTP 201 after the primary write and configured RAID operation
-     *         succeed. MIRROR with write concern ALL returns HTTP 503 when any
-     *         target does not acknowledge; because the primary may already be
-     *         committed, that response describes an indeterminate partial write.
+     * @return HTTP 201 after the primary write and every configured durability
+     *         acknowledgement succeed. Unsupported concerns and unavailable
+     *         dependencies are rejected before mutation. A post-commit timeout,
+     *         quorum/ack or RAID failure returns a non-success response marked
+     *         `locally_committed_indeterminate`; retry safety is not claimed.
      * @note CDC after-images, geo-hook input, logical WAL values and replica
      *       writes use the post-encryption BaseEntity representation. A field
      *       protected by the collection schema is unavailable to derived

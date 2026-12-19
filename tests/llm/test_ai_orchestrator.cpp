@@ -76,6 +76,16 @@ public:
     bool importLoRA(const std::string&, const std::vector<uint8_t>&) override { return true; }
 };
 
+class CapturingToolDefinitionLLMPlugin final : public EchoLLMPlugin {
+public:
+    InferenceResponse generate(const InferenceRequest& request) override {
+        last_tools = request.tools;
+        return EchoLLMPlugin::generate(request);
+    }
+
+    std::vector<ToolDefinition> last_tools;
+};
+
 class CaptureRagRequestLLMPlugin : public EchoLLMPlugin {
 public:
     InferenceResponse generateRAG(const RAGContext&,
@@ -2082,6 +2092,71 @@ TEST(AgenticToolCallTest, ValidToolCallJson_Dispatched) {
     EXPECT_EQ(tool_out.value("result", -1), 7);
     // raw_response should carry the tool name and result.
     EXPECT_EQ(result.raw_response.value("tool_name", ""), "calc_tool");
+}
+
+TEST(AgenticToolCallTest, InferenceToolDefinitionsHonorAgenticAllowAndDenyRules) {
+    ModePack pack;
+    pack.default_mode = "agentic";
+
+    ModeSpec agentic;
+    agentic.id = "agentic";
+    agentic.mode_id = ModeId::Agentic;
+    agentic.tools_allowed = {"visible_tool", "denied_tool"};
+    agentic.tools_denied = {"denied_tool"};
+    pack.modes.push_back(agentic);
+
+    ModeSpec ask;
+    ask.id = "ask";
+    ask.mode_id = ModeId::Ask;
+    ask.tools_allowed = {"visible_tool"};
+    pack.modes.push_back(ask);
+
+    AIOrchestrator orchestrator(pack);
+    ToolSpec visible_spec;
+    visible_spec.name = "visible_tool";
+    visible_spec.description = "A tool visible to the Agentic mode.";
+    visible_spec.args_schema = {
+        {"type", "object"},
+        {"properties", {{"query", {{"type", "string"}}}}},
+        {"required", json::array({"query"})},
+    };
+    orchestrator.toolRegistry().registerTool(
+        visible_spec,
+        [](const json&, const ModeSpec&) { return json::object(); });
+
+    ToolSpec denied_spec;
+    denied_spec.name = "denied_tool";
+    denied_spec.description = "Denied by the Agentic mode.";
+    denied_spec.args_schema = {{"type", "object"}};
+    orchestrator.toolRegistry().registerTool(
+        denied_spec,
+        [](const json&, const ModeSpec&) { return json::object(); });
+
+    ToolSpec unlisted_spec;
+    unlisted_spec.name = "unlisted_tool";
+    unlisted_spec.description = "Not in the Agentic allowlist.";
+    unlisted_spec.args_schema = {{"type", "object"}};
+    orchestrator.toolRegistry().registerTool(
+        unlisted_spec,
+        [](const json&, const ModeSpec&) { return json::object(); });
+
+    auto provider = std::make_shared<CapturingToolDefinitionLLMPlugin>();
+    orchestrator.setLLMPlugin(provider);
+
+    OrchestratorContext context;
+    context.mode_id = "agentic";
+    context.query = "ordinary text";
+    ASSERT_TRUE(orchestrator.run(context).success);
+    ASSERT_EQ(provider->last_tools.size(), 1u);
+    EXPECT_EQ(provider->last_tools.front().name, "visible_tool");
+    EXPECT_EQ(provider->last_tools.front().description,
+              visible_spec.description);
+    EXPECT_EQ(provider->last_tools.front().parameters,
+              visible_spec.args_schema);
+
+    context.mode_id = "ask";
+    ASSERT_TRUE(orchestrator.run(context).success);
+    EXPECT_TRUE(provider->last_tools.empty());
 }
 
 TEST(AgenticToolCallTest, DelegatedContextReachesDelegatedHandler) {

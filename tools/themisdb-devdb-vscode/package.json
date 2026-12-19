@@ -1,9 +1,13 @@
 {
   "name": "themisdb-devdb-vscode-preview",
-  "displayName": "ThemisDB DevDB Traceability (Preview)",
-  "description": "Explore local ThemisDB issue and pull request snapshots with read-only Copilot MCP tools.",
+  "displayName": "ThemisDB DevDB + Copilot MCP for VS Code",
+  "description": "VS Code extension that provisions local ThemisDB traceability data and connects GitHub Copilot through a bounded read-only MCP provider.",
   "icon": "icon.png",
-  "version": "0.1.19",
+  "galleryBanner": {
+    "color": "#071C2C",
+    "theme": "dark"
+  },
+  "version": "0.1.25",
   "publisher": "makr-code",
   "license": "LicenseRef-ThemisDB-Government-Clause",
   "repository": {
@@ -13,21 +17,32 @@
   "engines": {
     "vscode": "^1.148.0"
   },
+  "extensionKind": [
+    "workspace"
+  ],
   "categories": [
+    "Data Science",
     "Other"
   ],
   "keywords": [
     "themisdb",
     "devdb",
-    "preview",
+    "copilot",
+    "mcp",
+    "github",
+    "traceability",
     "read-only"
   ],
   "activationEvents": [
     "onCommand:themisdbDevdb.setup",
+    "onCommand:themisdbDevdb.syncGithub",
+    "onCommand:themisdbDevdb.syncRepository",
+    "onCommand:themisdbDevdb.importReviewedChat",
     "onCommand:themisdbDevdb.stopBackend",
     "onCommand:themisdbDevdb.pullOllamaModel",
     "onCommand:themisdbDevdb.downloadModel",
     "onCommand:themisdbDevdb.openSecurityDashboard",
+    "onCommand:themisdbDevdb.showSetupState",
     "onCommand:themisdbDevdb.enableAgentPlugin",
     "onCommand:themisdbDevdb.disableAgentPlugin",
     "onCommand:themisdbDevdb.checkHealth",
@@ -48,7 +63,7 @@
       {
         "id": "themisdbDevdb.getStarted",
         "title": "Get started with a local ThemisDB DevDB",
-        "description": "Connect an existing backend or explicitly install a separate backend and optional GGUF.",
+        "description": "Connect or install a backend, initialize GitHub metadata and optionally install a GGUF.",
         "steps": [
           {
             "id": "openSetup",
@@ -65,7 +80,7 @@
           {
             "id": "reviewMcp",
             "title": "Review Copilot access separately",
-            "description": "Setup does not enable MCP or import history. Health is not traceability compatibility or Copilot Chat E2E.\n[Review security and capabilities](command:themisdbDevdb.openSecurityDashboard)",
+            "description": "Setup initializes a bounded issue/PR metadata snapshot. Review readiness and security separately; MCP is not enabled automatically.\n[Review security and capabilities](command:themisdbDevdb.openSecurityDashboard)",
             "media": {
               "image": "icon.png",
               "altText": "ThemisDB developer database capabilities"
@@ -119,87 +134,107 @@
     "commands": [
       {
         "command": "themisdbDevdb.setup",
-        "title": "Set Up Local Backend and Model",
-        "category": "ThemisDB DevDB Preview"
+        "title": "Set Up Local Backend, GitHub History and Model",
+        "category": "ThemisDB DevDB"
+      },
+      {
+        "command": "themisdbDevdb.syncGithub",
+        "title": "Sync GitHub Issue and PR Metadata",
+        "category": "ThemisDB DevDB"
+      },
+      {
+        "command": "themisdbDevdb.syncRepository",
+        "title": "Snapshot Selected Repository Files",
+        "category": "ThemisDB DevDB"
+      },
+      {
+        "command": "themisdbDevdb.importReviewedChat",
+        "title": "Import Reviewed Chat Summary",
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.stopBackend",
         "title": "Stop Backend Started by This Window",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.pullOllamaModel",
         "title": "Pull a Model into the Local Ollama Store",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.downloadModel",
         "title": "Download a Hugging Face GGUF File",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.openSecurityDashboard",
         "title": "Open Security and Capabilities",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
+      },
+      {
+        "command": "themisdbDevdb.showSetupState",
+        "title": "Show Sanitized Setup State",
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.enableAgentPlugin",
         "title": "Make Optional Copilot Plugin Available",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.disableAgentPlugin",
         "title": "Withdraw Optional Copilot Plugin",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.enableMcp",
         "title": "Enable Unauthenticated Read-Only MCP",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.disableMcp",
         "title": "Disable Read-Only MCP",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.enableCodeqlMcp",
         "title": "Enable CodeQL Snapshot Read-Only MCP",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.disableCodeqlMcp",
         "title": "Disable CodeQL Snapshot Read-Only MCP",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.checkHealth",
         "title": "Check Local DevDB Health",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.tracePullRequest",
         "title": "Trace a PR (Read Only)",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.scanIssuePullRequests",
         "title": "Scan PRs for an Issue (Partial Snapshot)",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.setBearerToken",
         "title": "Store DevDB Bearer Token",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       },
       {
         "command": "themisdbDevdb.clearBearerToken",
         "title": "Clear Stored DevDB Bearer Token",
-        "category": "ThemisDB DevDB Preview"
+        "category": "ThemisDB DevDB"
       }
     ],
     "configuration": {
-      "title": "ThemisDB DevDB Preview",
+      "title": "ThemisDB DevDB",
       "properties": {
         "themisdbDevdb.baseUrl": {
           "type": "string",
@@ -220,12 +255,13 @@
     "capabilities": {
       "untrustedWorkspaces": {
         "supported": true,
-        "description": "This preview reads a configured loopback DevDB or an explicitly selected CodeQL snapshot and stores an optional bearer token in VS Code SecretStorage."
+        "description": "This extension reads a configured loopback DevDB or an explicitly selected CodeQL snapshot and stores an optional bearer token in VS Code SecretStorage."
       }
     }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
+    "build": "npm run compile",
     "compile": "tsc -p ./ && node scripts/bundle-backend.cjs && node scripts/bundle-codeql.cjs",
     "test": "npm run compile && node --test dist/test/*.test.js copilot-plugin/extensions/themisdb-evidence/board.test.mjs",
     "package": "vsce package --no-dependencies"

@@ -45,6 +45,8 @@ namespace utils {
 /// - Key-Schema:
 ///   - Out: graph:out:<from_pk>:<edge_id>  -> value: <to_pk>
 ///   - In:  graph:in:<to_pk>:<edge_id>    -> value: <from_pk>
+///   - Opt-in fresh-v2 mode uses the length-prefixed graph:v2: index-family
+///     codec for edge documents and both adjacency directions.
 /// - Atomare Operationen via WriteBatch
 /// - In-Memory Topologie für O(1) Nachbarschaftsabfragen
 /// - Saubere Fehler über Status-Rückgabe, kein Exception-API nach außen
@@ -56,6 +58,17 @@ namespace utils {
 /// units and triggers C4273 in mixed build/import scenarios.
 class GraphIndexManager {
 public:
+    /**
+     * @brief Selects the on-disk graph-key format owned by this manager.
+     * @note FreshV2 is intentionally host-selected. Its constructor accepts only
+     *       an empty database or one carrying the matching v2 ownership marker;
+     *       it never interprets legacy graph keys as v2 and provides no fallback.
+     */
+    enum class StorageMode {
+        Legacy,
+        FreshV2
+    };
+
     struct AdjacencyInfo {
         std::string edgeId;
         std::string targetPk;
@@ -79,6 +92,15 @@ public:
         std::size_t edgesExamined = 0;
     };
 
+    struct EdgeMutationResult {
+        Status status;
+        std::string edgeId;
+        std::optional<std::string> previousFrom;
+        std::optional<std::string> previousTo;
+        std::optional<std::string> previousGraphId;
+        bool committedChange = false;
+    };
+
     /**
      * @brief Meter for graph traversal candidates and serialized content.
      * @param candidates Number of newly examined candidates.
@@ -88,7 +110,38 @@ public:
     using BoundedTraversalWorkMeter =
         std::function<bool(std::size_t candidates, std::size_t content_bytes)>;
 
+    /**
+     * @brief Construct a graph manager with legacy storage behavior.
+     * @param db Open RocksDB wrapper that outlives the manager.
+     * @throws std::runtime_error when the database carries an explicit graph
+     *         storage marker that excludes legacy access.
+     */
     explicit GraphIndexManager(RocksDBWrapper& db);
+
+    /**
+     * @brief Construct a graph manager for the explicitly selected storage contract.
+     * @param db Open RocksDB wrapper that outlives the manager.
+     * @param storage_mode Legacy default or explicit FreshV2 for a fresh
+     *        Developer DB. FreshV2 has no legacy fallback.
+     * @throws std::runtime_error when the selected mode cannot inspect ownership,
+     *         FreshV2 cannot mark an empty database, or a marked database contains
+     *         incompatible, legacy, malformed or unsupported graph keys.
+     * @note Mode is immutable. Only Legacy is retained by default so existing
+     *       deployments are unchanged.
+     */
+    GraphIndexManager(RocksDBWrapper& db, StorageMode storage_mode);
+
+    /// @brief Return the immutable storage mode selected at construction.
+    [[nodiscard]] StorageMode storageMode() const noexcept;
+
+    /**
+     * @brief Read one edge document through the selected mode's exact key.
+     * @param edgeId Edge identifier used by the manager-owned document key.
+     * @return Serialized edge bytes, or std::nullopt when absent.
+     * @note FreshV2 never probes legacy `edge:` keys.
+     */
+    [[nodiscard]] std::optional<std::vector<uint8_t>>
+    readEdgeDocument(std::string_view edgeId) const;
     
     // Set optional audit logger for tracking graph operations (Phase 1)
     void setAuditLogger(std::shared_ptr<utils::AuditLogger> logger, std::string user_context = "system");
@@ -115,18 +168,27 @@ public:
     ///   - _from: Quell-Knoten-ID (non-empty, fail-closed QW-45 Guard)
     ///   - _to: Ziel-Knoten-ID (non-empty, fail-closed QW-45 Guard)
     /// 
-    /// @return Status::OK() after persistence, or Status::Error() for invalid
-    ///         input, unreadable/malformed existing data, or ambiguous legacy
-    ///         identity/endpoints.
+    /// @return Status::OK() after the edge document and both adjacency keys
+    ///         commit, or Status::Error() for invalid input, unreadable/malformed
+    ///         existing data, ambiguous legacy identity/endpoints, or commit
+    ///         failure.
     /// 
     /// @note **QW-45 Fail-Closed Guard:** Empty or missing _from/_to node IDs are rejected
     ///       before persistence to prevent graph topology corruption. The guards ensure that
     ///       every edge has valid, non-empty source and target node references. Any validation
     ///       failure returns Status::Error() immediately (fail-closed behavior).
+    /// @note Repeating the same ID atomically replaces its document and
+    ///       endpoints. The old outgoing/incoming keys are deleted in the same
+    ///       RocksDB batch. A loaded topology is changed while holding its
+    ///       publication lock, and only after commit; failed commits leave the
+    ///       previously published topology unchanged.
     /// @note The manager-owned path holds the wrapper's graph-writer capability
     ///       from committed-record preflight through batch commit. Caller-owned
     ///       batch and transaction overloads fail closed because their commit
     ///       lifetime cannot be fenced by the manager.
+    /// @thread_safety Concurrent manager-owned mutations are serialized by the
+    ///       wrapper graph writer. Topology readers observe the complete old or
+    ///       committed replacement after an internally synchronized publication.
     /// @warning The legacy writer rejects ':' in id, _from, and _to. Generic
     /// wrapper writes to graph key prefixes are rejected. Mutable raw RocksDB
     /// handles remain outside this capability boundary.
@@ -137,7 +199,43 @@ public:
     Status putNode(const BaseEntity& node);
 
     Status addEdge(const BaseEntity& edge);
+
+    /**
+     * @brief Adds or atomically replaces an edge and reports its fenced prior identity.
+     * @param edge Edge entity with non-empty id, _from and _to fields.
+     *        Separator-bearing components are accepted only in FreshV2 mode.
+     * @return Commit status plus the prior committed endpoints/graph identity when
+     *         the edge existed. `committedChange` is true only after RocksDB commit.
+     * @note The previous identity is captured under the same graph-writer fence as
+     *       the replacement, so transport-side incremental notifications cannot
+     *       observe a different concurrently committed predecessor.
+     * @thread_safety Concurrent mutations are serialized by the manager-owned
+     *               graph-writer fence; readers observe old or committed topology.
+     */
+    [[nodiscard]] EdgeMutationResult addEdgeWithOutcome(const BaseEntity& edge);
+
+    /**
+     * @brief Atomically deletes one committed edge document and its adjacency.
+     * @param edgeId Non-empty edge identifier; separators are accepted only
+     *        in FreshV2 mode.
+     * @return Status::OK() if deleted or already absent; Status::Error() when
+     *         existing identity/endpoints are invalid, ambiguous, unreadable,
+     *         or the batch cannot commit.
+     * @note Topology is invalidated/published only after commit. Repeating a
+     *       delete is idempotent.
+     * @thread_safety Uses the same manager-owned graph-write and topology
+     *       publication synchronization as addEdge().
+     */
     Status deleteEdge(std::string_view edgeId);
+
+    /**
+     * @brief Atomically deletes an edge and reports its fenced prior identity.
+     * @param edgeId Non-empty, separator-free edge identifier.
+     * @return Commit status plus prior endpoints/graph identity. A missing edge is
+     *         a successful idempotent outcome with `committedChange == false`.
+     * @thread_safety Uses the same manager-owned graph-writer fence as addEdgeWithOutcome().
+     */
+    [[nodiscard]] EdgeMutationResult deleteEdgeWithOutcome(std::string_view edgeId);
 
     // Varianten für Transaktionen: nutzen bestehende WriteBatch
     /// @brief Caller-owned graph batches fail closed.
@@ -289,8 +387,10 @@ public:
 
     /**
      * @brief Traverse outgoing edges in one property graph with explicit work limits.
-     * @param startPk Start vertex ID; non-empty, at most 1024 bytes, and must not contain ':'.
-     * @param graphId Graph scope used by the persisted property-graph keys; same key limits apply.
+     * @param startPk Start vertex ID; non-empty and at most 1024 bytes. ':' is
+     *        rejected by Legacy mode and preserved by FreshV2.
+     * @param graphId Graph scope; same limits apply. It may contain ':' in
+     *        FreshV2 and is matched from the edge document.
      * @param maxDepth Maximum number of edges from the start vertex, from 0 through 8.
      * @param maxVertices Maximum returned vertices, including the start, from 1 through 4096.
      * @param maxEdges Maximum incoming preflight and outgoing traversal entries
@@ -423,6 +523,8 @@ public:
      * @note Uses only KeySchema::makeGraphNodeKey(vertexId), performs one exact
      *       point read and one entity decode, and never scans or falls back to
      *       another key namespace. The returned entity is owned by the result.
+     *       FreshV2 stores no legacy node documents and always returns NotFound;
+     *       transports may report this as an explicit unsupported operation.
      */
     [[nodiscard]] NodePropertiesResult getNodeProperties(
         std::string_view vertexId) const;
@@ -444,6 +546,18 @@ public:
 
 private:
     RocksDBWrapper& db_;
+    StorageMode storage_mode_ = StorageMode::Legacy;
+
+    [[nodiscard]] std::string edgeKey_(std::string_view edgeId) const;
+    [[nodiscard]] std::string outKey_(std::string_view fromPk,
+                                       std::string_view edgeId) const;
+    [[nodiscard]] std::string inKey_(std::string_view toPk,
+                                      std::string_view edgeId) const;
+    [[nodiscard]] std::string outPrefix_() const;
+    [[nodiscard]] std::string outPrefix_(std::string_view fromPk) const;
+    [[nodiscard]] std::string inPrefix_() const;
+    [[nodiscard]] std::string inPrefix_(std::string_view toPk) const;
+    void initializeFreshV2Storage_();
 
     // ========================================================================
     // Thread Safety: Lock Hierarchy (Phase 3 A-5 Circular Lock Ordering)

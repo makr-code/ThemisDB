@@ -112,6 +112,9 @@ class ILLMPlugin;
 struct ModePack;
 namespace lora { class LoRAOrchestrator; }
 } }
+namespace themis { namespace llm { class AgentSkillsHostRuntime; } }
+namespace themis { namespace llm { namespace lora { class LoRAOrchestrator; } } }
+namespace themis { namespace llm { class SkillRegistry; } }
 namespace themis::server::detail { class McpSubscriptionManager; }
 namespace themis::performance::phase3 { class BaoOptimizer; }
 namespace themis::performance { class WorkloadAdaptiveOptimizer; }
@@ -357,6 +360,18 @@ public:
         bool health_error_service_enabled = true; // Enable separate health/error service
         std::string health_error_service_bind_address = "127.0.0.1"; // Bind to localhost by default
         uint16_t health_error_service_port = 9090; // Default health/error service port
+        /**
+         * @brief Optional absolute path to the operator-managed Agent Skills root.
+         * @note Empty disables the catalog. A configured root is scanned during
+         *       construction; scan failure aborts server startup.
+         */
+        std::string agent_skills_root;
+        /**
+         * @brief Maximum instruction bytes accepted for one Agent Skill.
+         * @note The default 16 KiB bound applies to catalog loads and optional
+         *       read-only RAG guidance; larger packages fail closed at startup.
+         */
+        std::size_t agent_skills_max_instruction_bytes = 16 * 1024;
         
         Config() = default;
         Config(std::string h, uint16_t p, size_t threads = 0) 
@@ -512,6 +527,15 @@ public:
     [[nodiscard]] const std::string& getEntityTenantId() const noexcept {
         return config_.entity_tenant_id;
     }
+
+    /**
+     * @brief Install the host-owned scoped vector writer registry.
+     * @param registry Exact writer map built from configured scoped managers.
+     * @note The server retains the registry while running; writer routes fail
+     *       closed when it is absent. Configure before admitting requests.
+     */
+    void setScopedVectorWriterRegistry(
+        std::shared_ptr<ScopedVectorWriterRegistry> registry);
 
     std::shared_ptr<themis::utils::AuditLogger> getAuditLogger() const {
         return audit_logger_;
@@ -697,6 +721,16 @@ public:
     void setMcpServer(std::shared_ptr<themis::server::McpServer> mcp_server);
 
     /**
+     * @brief Attach or detach the runtime used by Agent Skills HTTP routes.
+     * @param runtime Shared runtime owner; null makes the routes unavailable.
+     * @throws std::system_error if locking the handler state fails.
+     * @note Concurrent requests retain their runtime snapshot across replacement
+     *       or detachment. The runtime itself controls its readiness and shutdown.
+     */
+    void setAgentSkillsHostRuntime(
+        std::shared_ptr<themis::llm::AgentSkillsHostRuntime> runtime);
+
+    /**
      * @brief Attach the process LoRA orchestrator to HTTP LoRA routes.
      * @param orchestrator Concrete orchestrator used by the LoRA API handler.
      * @return Nothing.
@@ -797,6 +831,7 @@ private:
         HttpServer* server_;
         beast::flat_buffer buffer_;
         http::request<http::string_body> request_;
+        std::unique_ptr<http::request_parser<http::string_body>> request_parser_;
         http::response<http::string_body> response_;
         net::steady_timer read_timer_; ///< I/O timeout timer: armed before async_read and async_write
     };
@@ -863,6 +898,7 @@ private:
         HttpServer* server_;
         beast::flat_buffer buffer_;
         http::request<http::string_body> request_;
+        std::unique_ptr<http::request_parser<http::string_body>> request_parser_;
         http::response<http::string_body> response_;
         net::steady_timer read_timer_; ///< I/O timeout timer: armed before async_read and async_write
     };
@@ -1709,7 +1745,27 @@ private:
     std::optional<http::response<http::string_body>> requireRegisteredAccess(
         const http::request<http::string_body>& req,
         bool websocket_upgrade = false);
-
+#if THEMIS_ENABLE_LLM
+    /**
+     * @brief Serve read-only Agent Skills catalog requests after ingress authentication.
+     * @param req Request that has already passed the LLM ingress scope check;
+     *        the method also requires an explicit route/action policy.
+     * @param path_only Canonical request path without query parameters; only
+     *        the catalog and exact-revision load paths are handled.
+     * @param method HTTP method; list accepts GET and load accepts POST.
+     * @return An HTTP response for a recognized skills path, or `std::nullopt`
+     *         for unrelated paths. Invalid input, policy denial, unavailable
+     *         catalog, missing skill and stale revision receive error responses.
+     * @note Identity and optional tenant come from the verified authorization
+     *       decision. Listing exposes metadata only; loading returns untrusted
+     *       text at an exact manifest digest without invoking tools or actions.
+     */
+    [[nodiscard]] std::optional<http::response<http::string_body>>
+    handleAgentSkillsRequest(
+        const http::request<http::string_body>& req,
+        std::string_view path_only,
+        http::verb method);
+#endif
     /**
      * @brief Authorize exact GET-only native HTTP/2 CDC subscriptions.
      * @param req Subscription request with headers and an unmodified target.
@@ -1735,7 +1791,8 @@ private:
      * @param[in] resource_path Path to the resource.
      * @param[in] require_explicit_policy When true, authenticated non-admin
      *        requests are denied if no policy explicitly authorizes the resource.
-     *        Maintenance resources always require explicit policy, including admin.
+     *        Maintenance resources and explicit skill list/read decisions require
+     *        policy evaluation for admin as well.
      * @param[out] auth_context Receives the identity from the same successful
      *        authorization decision; remains empty when authentication is disabled.
      * @param[in] client_ip_override Trusted client IP for policy evaluation, if
@@ -1771,6 +1828,8 @@ private:
     [[nodiscard]] http::response<http::string_body> handleAgentSkillsExecute(
         const http::request<http::string_body>& req);
 #endif
+    [[nodiscard]] http::response<http::string_body> handleAgentSkillsRequest(
+        const http::request<http::string_body>& req);
 
     // Extract user, tenant, and groups from a validated bearer token.
     // Returns an empty context if auth is disabled or token validation fails.
@@ -1836,6 +1895,8 @@ private:
     std::shared_ptr<SecondaryIndexManager> secondary_index_;
     std::shared_ptr<GraphIndexManager> graph_index_;
     std::shared_ptr<VectorIndexManager> vector_index_;
+    std::shared_ptr<ScopedVectorWriterRegistry>
+        scoped_vector_writer_registry_;
     std::shared_ptr<themis::tensor::TensorIndexManager> tensor_index_manager_;
     std::shared_ptr<ProcessGraphManager> process_graph_;
     std::shared_ptr<TransactionManager> tx_manager_;
@@ -1863,6 +1924,9 @@ private:
     std::shared_ptr<LLMInteractionStore> llm_store_;
     rocksdb::ColumnFamilyHandle* llm_cf_handle_ = nullptr;
     std::shared_ptr<themis::server::LoRAApiHandler> lora_api_handler_;
+#if THEMIS_ENABLE_LLM
+    std::shared_ptr<themis::llm::SkillRegistry> agent_skills_registry_;
+#endif
     // Prompt Manager for managing prompt templates (in-memory or RocksDB-backed)
     std::shared_ptr<themis::prompt_engineering::PromptManager> prompt_manager_;
     rocksdb::ColumnFamilyHandle* prompt_cf_handle_ = nullptr;
@@ -2232,6 +2296,7 @@ private:
 
     // Data race prevention mutexes for shared member variables
     std::mutex api_handlers_mutex_;           // Protects all API handlers: monitoring_api_, cache_api_, cache_admin_api_, ethics_api_, graph_api_, vector_api_, prompt_api_
+    std::shared_ptr<themis::llm::AgentSkillsHostRuntime> agent_skills_host_runtime_; // Protected by api_handlers_mutex_.
     std::mutex tensor_index_manager_mutex_;   // Protects the injected tensor index manager owner.
     std::mutex storage_mutex_;                // Protects storage_ access
     std::mutex registry_mutex_;               // Protects registry_ access

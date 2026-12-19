@@ -254,7 +254,7 @@ acceptance criteria.
 | **Atomicity** | Commit writes all-or-nothing to storage | Via WAL + write batching |
 | **Consistency** | Isolation + validation rules prevent inconsistent state | Schema + foreign key checks (if enabled) |
 | **Isolation** | MVCC + locking per isolation level | See table above |
-| **Durability** | Committed writes survive crashes (fsync on commit) | SyncWrite default for txns |
+| **Durability** | Ordinary commits use the effective `RocksDBWrapper` policy; synchronous transactions request and expose confirmation of per-commit WAL sync | `force_sync_on_write` or `beginDurableTransaction`; async WAL commits do not claim power-loss durability |
 
 ### Authorization commit fence
 

@@ -24,6 +24,7 @@
 #include <string_view>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -2309,9 +2310,15 @@ TEST_F(ApiIntegrationTest, EntityPutLogicalWalUsesEncryptedRepresentation) {
         (std::filesystem::path(databasePath()) / "protected-field-wal").string();
     auto wal_manager =
         std::make_shared<themis::sharding::WALManager>(wal_config);
+    themis::sharding::WALShipperConfig shipper_config;
+    shipper_config.primary_id = "primary";
+    shipper_config.source_epoch = 7;
+    auto wal_shipper = std::make_shared<themis::sharding::WALShipper>(
+        wal_manager, shipper_config);
+    wal_shipper->addReplica("replica-1", "https://replica-1");
     auto replication_coordinator =
         std::make_shared<themis::sharding::ReplicationCoordinator>(
-            std::shared_ptr<themis::sharding::WALShipper>{});
+            wal_shipper);
 
     themis::server::EntityApiConfig config;
     config.trusted_single_tenant_mode = true;
@@ -2330,7 +2337,24 @@ TEST_F(ApiIntegrationTest, EntityPutLogicalWalUsesEncryptedRepresentation) {
     }.dump();
     request.prepare_payload();
 
-    const auto response = handler.handlePut(request);
+    auto response_future = std::async(std::launch::async, [&] {
+        return handler.handlePut(request);
+    });
+    std::optional<themis::sharding::LSN> appended_lsn;
+    for (int attempt = 0; attempt < 100 && !appended_lsn; ++attempt) {
+        const auto entries = wal_manager->readRange(wal_manager->getOldestLSN());
+        if (!entries.empty()) {
+            appended_lsn = entries.front().lsn;
+        } else {
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    }
+    ASSERT_TRUE(appended_lsn.has_value());
+    replication_coordinator->recordAcknowledgment(
+        themis::sharding::ReplicationAcknowledgment{
+            "replica-1", "primary", 7, *appended_lsn, "applied"});
+
+    const auto response = response_future.get();
     ASSERT_EQ(response.result(), http::status::created) << response.body();
 
     const auto entries = wal_manager->readRange(wal_manager->getOldestLSN());
@@ -2341,6 +2365,80 @@ TEST_F(ApiIntegrationTest, EntityPutLogicalWalUsesEncryptedRepresentation) {
         json::parse(entries.front().data.at("value").get<std::string>());
     EXPECT_EQ(wal_entity.dump().find("must-not-reach-wal"), std::string::npos);
     EXPECT_TRUE(wal_entity.contains("secret_encrypted"));
+}
+
+TEST_F(ApiIntegrationTest, EntityWriteConcernOneSucceedsOverHttp) {
+    const auto response = put(
+        "/entities/http_write_concern:one?write_concern=ONE",
+        {{"blob", R"({"value":1})"}});
+
+    EXPECT_EQ(response.result(), http::status::created);
+    const auto stored = storage_->get(KeySchema::makeRelationalKey(
+        "http_write_concern", "one"));
+    EXPECT_TRUE(stored && stored.value().has_value());
+}
+
+TEST_F(ApiIntegrationTest, EntityInvalidWriteConcernFailsOverHttpBeforeMutation) {
+    const auto response = put(
+        "/entities/http_write_concern:invalid?write_concern=eventually",
+        {{"blob", R"({"value":1})"}});
+
+    EXPECT_EQ(response.result(), http::status::bad_request);
+    const auto stored = storage_->get(KeySchema::makeRelationalKey(
+        "http_write_concern", "invalid"));
+    EXPECT_TRUE(stored && !stored.value().has_value());
+}
+
+TEST_F(ApiIntegrationTest,
+       EntityUnavailableReplicationConcernFailsOverHttpBeforeMutation) {
+    const auto response = put(
+        "/entities/http_write_concern:majority?write_concern=MAJORITY",
+        {{"blob", R"({"value":1})"}});
+
+    EXPECT_EQ(response.result(), http::status::service_unavailable);
+    const auto stored = storage_->get(KeySchema::makeRelationalKey(
+        "http_write_concern", "majority"));
+    EXPECT_TRUE(stored && !stored.value().has_value());
+}
+
+TEST_F(ApiIntegrationTest,
+       EntityAllConcernWithDisabledCoordinatorFailsOverHttpBeforeMutation) {
+    server_->stop();
+    server_.reset();
+
+    themis::sharding::WALManagerConfig wal_config;
+    wal_config.wal_directory =
+        (std::filesystem::path(databasePath()) / "http-disabled-wal").string();
+    auto wal = std::make_shared<themis::sharding::WALManager>(wal_config);
+    themis::sharding::WALShipperConfig shipper_config;
+    shipper_config.primary_id = "primary";
+    shipper_config.source_epoch = 7;
+    auto shipper =
+        std::make_shared<themis::sharding::WALShipper>(wal, shipper_config);
+    shipper->addReplica("replica-1", "https://replica-1");
+    auto coordinator =
+        std::make_shared<themis::sharding::ReplicationCoordinator>(shipper);
+    coordinator->setEnabled(false);
+
+    themis::server::HttpServer::Config server_config;
+    server_config.host = kHost;
+    server_config.port = serverPort();
+    server_config.num_threads = 2;
+    server_config.trusted_single_tenant_entity_crud = true;
+    server_ = std::make_unique<themis::server::HttpServer>(
+        server_config, storage_, secondary_index_, graph_index_, vector_index_,
+        tx_manager_, nullptr, wal, coordinator);
+    server_->start();
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+    const auto response = put(
+        "/entities/http_write_concern:all-disabled?write_concern=ALL",
+        {{"blob", R"({"value":1})"}});
+
+    EXPECT_EQ(response.result(), http::status::service_unavailable);
+    const auto stored = storage_->get(KeySchema::makeRelationalKey(
+        "http_write_concern", "all-disabled"));
+    EXPECT_TRUE(stored && !stored.value().has_value());
 }
 
 // ===========================================================================

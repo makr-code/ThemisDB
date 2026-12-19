@@ -1562,6 +1562,149 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("${LOOKBACK_DAYS} days", issue_job["steps"][1]["run"])
 
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_status_action_upserts_pending_tracker(self) -> None:
+        action = yaml.safe_load(
+            (ROOT / ".github" / "actions" / "status-flags-and-issues" / "action.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        script = action["runs"]["steps"][0]["with"]["script"]
+        harness = r"""
+        const assert = require('node:assert/strict');
+        const AsyncFunction = Object.getPrototypeOf(async function() {}).constructor;
+        const run = new AsyncFunction('github', 'context', 'core', 'require', process.env.SCRIPT);
+        const calls = [];
+        const outputs = {};
+        const existing = process.env.SCENARIO === 'update'
+          ? [{number: 42, title: 'tracker', body: 'marker', labels: [{name: 'other'}]}]
+          : [];
+        const issues = {
+          listForRepo() {},
+          async getLabel() {},
+          async create(data) { calls.push(['create', data]); return {data: {number: 43}}; },
+          async update(data) { calls.push(['update', data]); },
+        };
+        const github = {rest: {issues}, async paginate() { return existing; }};
+        const core = {
+          setOutput(key, value) { outputs[key] = value; },
+          setFailed(message) { throw new Error(message); },
+          warning(message) { throw new Error(message); },
+        };
+        const context = {repo: {owner: 'owner', repo: 'repo'}, workflow: 'Build', runId: 123, sha: 'abcdef123'};
+        (async () => {
+          await run(github, context, core, require);
+          if (process.env.SCENARIO === 'missing') {
+            assert.deepEqual(calls, []);
+            assert.equal(outputs.action_result, 'unchanged');
+            return;
+          }
+          assert.equal(calls.length, 1);
+          assert.equal(calls[0][0], process.env.SCENARIO === 'update' ? 'update' : 'create');
+          assert.match(calls[0][1].body, /^marker\npending\n\n---\nsource_workflow: Build/);
+          assert.deepEqual(calls[0][1].labels,
+            process.env.SCENARIO === 'update' ? ['other', 'status/build-pending'] : ['status/build-pending']);
+          assert.equal(outputs.issue_number, process.env.SCENARIO === 'update' ? '42' : '43');
+          assert.equal(outputs.action_result, process.env.SCENARIO === 'update' ? 'updated' : 'created');
+          assert.equal(outputs.applied_labels, 'status/build-pending');
+        })().catch(error => { console.error(error); process.exitCode = 1; });
+        """
+        for scenario in ("create", "update", "missing"):
+            with self.subTest(scenario=scenario):
+                result = subprocess.run(
+                    ["node", "-e", harness],
+                    env={
+                        **os.environ,
+                        "SCRIPT": script,
+                        "SCENARIO": scenario,
+                        "INPUT_OPERATION": "upsert_issue",
+                        "INPUT_ISSUE_TITLE": "tracker",
+                        "INPUT_ISSUE_BODY": "marker\npending",
+                        "INPUT_ISSUE_MARKER": "marker",
+                        "INPUT_LABELS_TO_ADD": "status/build-pending",
+                        "INPUT_ALLOW_MISSING": str(scenario == "missing").lower(),
+                        "INPUT_ISSUE_NUMBER": "",
+                        "INPUT_ISSUE_BODY_FILE": "",
+                        "INPUT_STATUS_GROUP": "",
+                        "INPUT_SOURCE_WORKFLOW": "",
+                        "INPUT_SOURCE_RUN_ID": "",
+                        "INPUT_SOURCE_SHA": "",
+                    },
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_status_action_executes_build_tracker_operations(self) -> None:
+        action = yaml.safe_load(
+            (ROOT / ".github" / "actions" / "status-flags-and-issues" / "action.yml").read_text(
+                encoding="utf-8"
+            )
+        )
+        script = action["runs"]["steps"][0]["with"]["script"]
+        harness = r"""
+const assert = require('node:assert/strict');
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const run = new AsyncFunction('github', 'context', 'core', 'require', process.env.SCRIPT);
+const context = {repo: {owner: 'owner', repo: 'repo'}, workflow: 'Build', runId: 123, sha: 'abcdef0123'};
+
+async function exercise(operation, existing, allowMissing = false) {
+  const writes = [];
+  const outputs = {};
+  Object.assign(process.env, {
+    INPUT_OPERATION: operation,
+    INPUT_ISSUE_TITLE: 'Build tracker',
+    INPUT_ISSUE_BODY: 'Build status',
+    INPUT_ISSUE_MARKER: '<!-- tracker -->',
+    INPUT_LABELS_TO_ADD: 'ci/build-ok',
+    INPUT_STATUS_GROUP: operation === 'replace_status_group' ? 'ci/build-ok,ci/build-failed' : '',
+    INPUT_ALLOW_MISSING: String(allowMissing),
+  });
+  const issue = {number: 42, title: 'Build tracker', body: '<!-- tracker -->',
+                 labels: [{name: 'ci/build-failed'}, {name: 'keep'}]};
+  const github = {
+    paginate: async () => existing ? [issue] : [],
+    rest: {issues: {
+      listForRepo: () => {},
+      getLabel: async () => {},
+      update: async request => writes.push({method: 'update', ...request}),
+      create: async request => { writes.push({method: 'create', ...request}); return {data: {number: 43}}; },
+    }},
+  };
+  const core = {
+    setOutput: (name, value) => { outputs[name] = value; },
+    setFailed: message => { throw new Error(message); },
+    warning: message => { throw new Error(message); },
+  };
+  await run(github, context, core, require);
+  return {writes, outputs};
+}
+
+(async () => {
+  for (const [existing, method, result] of [[false, 'create', 'created'], [true, 'update', 'updated']]) {
+    const {writes, outputs} = await exercise('upsert_issue', existing);
+    assert.equal(outputs.action_result, result);
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].method, method);
+    assert.match(writes[0].body, /^Build status\n\n---\nsource_workflow: Build\nsource_run: 123/);
+    assert.match(writes[0].body, /source_sha: abcdef0$/);
+  }
+  const missing = await exercise('upsert_issue', false, true);
+  assert.equal(missing.outputs.action_result, 'unchanged');
+  assert.deepEqual(missing.writes, []);
+  const replaced = await exercise('replace_status_group', true);
+  assert.equal(replaced.outputs.action_result, 'labels-updated');
+  assert.deepEqual(replaced.writes[0].labels, ['keep', 'ci/build-ok']);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(
+            ["node", "-e", harness],
+            env={**os.environ, "SCRIPT": script},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_recovered_gate_upserts_do_not_create_missing_tracker_issues(self) -> None:
         action = yaml.safe_load(
             (ROOT / ".github" / "actions" / "status-flags-and-issues" / "action.yml").read_text(

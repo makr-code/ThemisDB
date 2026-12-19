@@ -2367,6 +2367,7 @@ set(THEMIS_CORE_SOURCES
     ../src/server/cache_admin_api_handler.cpp
     ../src/server/admin_api_handler.cpp
     ../src/server/vector_api_handler.cpp
+    ../src/server/scoped_vector_writer_registry.cpp
     $<$<BOOL:${THEMIS_ENABLE_HTTP_SERVER}>:../src/server/model_artifact_api_handler.cpp>
     ../src/server/rope_api_handler.cpp
     ../src/server/spatial_api_handler.cpp
@@ -5303,6 +5304,7 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/model_loader.cpp          # Ollama-style lazy loading
         ../src/llm/model_quantization_pipeline.cpp  # GGUF/AWQ/GPTQ quantization pipeline (Phase 3)
         ../src/llm/multi_lora_manager.cpp    # vLLM-style multi-LoRA
+        ../src/llm/llama_lora_adapter.cpp    # GGUF metadata/read and base-model compatibility
         ../src/llm/async_inference_engine.cpp # Async threading (independent from DB)
         ../src/llm/shared_worker_pool.cpp    # Shared work-stealing thread pool (Phase 2)
         # v1.3.1: Cache Reuse Integration (Phase 2)
@@ -5408,6 +5410,7 @@ if(THEMIS_ENABLE_LLM)
         ../src/llm/agent_skills_host_bootstrap.cpp # Opt-in Agent Skill catalog lifecycle
         ../src/llm/skill_selection_association.cpp # Host-owned pinned selection
         ../src/llm/skill_mode_policy.cpp          # Restrict skill modes without expanding policy
+        ../src/llm/agent_skills_host_runtime.cpp  # Process-owned validated-mode host composition
         ../src/llm/mode_spec_bootstrap.cpp        # Server bootstrap: llm.orchestrator.mode_spec_path / --mode-spec resolution
 
         # MCP ↔ Orchestrator bridge (compiled when both THEMIS_ENABLE_LLM and THEMIS_ENABLE_MCP are active)

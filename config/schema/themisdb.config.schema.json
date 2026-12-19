@@ -14,6 +14,12 @@
           "description": "Filesystem path for the RocksDB data directory",
           "minLength": 1
         },
+        "graph_storage_mode": {
+          "type": "string",
+          "description": "Graph key storage contract. Fresh-v2 accepts only an empty database or a matching v2-marked database and never migrates legacy graph keys.",
+          "enum": ["legacy", "fresh-v2"],
+          "default": "legacy"
+        },
         "memtable_size_mb": {
           "type": "integer",
           "description": "RocksDB write-buffer / memtable size in megabytes",
@@ -128,6 +134,63 @@
         "load_on_startup": {
           "type": "boolean",
           "description": "Restore index from snapshot on startup"
+        },
+        "scoped_collections": {
+          "type": "array",
+          "description": "Host-owned collection definitions for scoped vector namespaces. Every non-empty definition requires a complete generation contract.",
+          "items": {
+            "type": "object",
+            "required": [
+              "collection",
+              "logical_index_name",
+              "embedding_model_id",
+              "embedding_model_hash",
+              "embedding_dim",
+              "chunking_profile_id",
+              "chunking_profile_hash",
+              "index_schema_version",
+              "ann_backend"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "collection": {
+                "type": "string",
+                "minLength": 1
+              },
+              "logical_index_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "embedding_model_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "embedding_model_hash": {
+                "type": "string",
+                "minLength": 1
+              },
+              "embedding_dim": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "chunking_profile_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "chunking_profile_hash": {
+                "type": "string",
+                "minLength": 1
+              },
+              "index_schema_version": {
+                "type": "string",
+                "enum": ["2.0"]
+              },
+              "ann_backend": {
+                "type": "string",
+                "enum": ["hnsw", "brute-force"]
+              }
+            }
+          }
         }
       }
     },

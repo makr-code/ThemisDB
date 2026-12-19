@@ -7,12 +7,27 @@ import {
 import { LEGACY_SECRET_KEY, profileId, secretKey, userOrigin } from "./security";
 import { isAbsolute, join } from "node:path";
 import { mcpOrigin } from "./mcpSecurity";
+import {
+  DEVDB_MCP_ADAPTER_VERSION,
+  DEVDB_MCP_CONTRACT_VERSION
+} from "./mcpCompatibility";
 import { openSecurityDashboard } from "./securityDashboard";
 import { downloadModel, MAX_MODEL_BYTES, resolveDirectory, validateFilename, validateSource } from "./modelDownload";
 import { pullOllamaModel, validateOllamaModel, validateOllamaPort } from "./ollamaPull";
 import { registerSetup } from "./setupWizard";
+import { syncDevDb, type SyncTarget } from "./devdbSync";
+import { syncRepositorySnapshot, type RepositorySyncTarget } from "./devdbRepositorySync";
+import {
+  importReviewedChat, inspectChatExport, loadReviewedChat, splitReviewedRefs,
+  validateReviewedChat, type ChatIngestTarget
+} from "./devdbChatIngest";
+import {
+  evidenceFromCompatibility, invalidateSetupState, persistSetupState,
+  readSetupState, sanitizeSetupState, setupBootstrapEvidenceMatches, setupHealthyEvidenceMatches,
+  transitionSetupState, withdrawMcpState
+} from "./setupState";
 
-const OUTPUT_CHANNEL_NAME = "ThemisDB DevDB Preview";
+const OUTPUT_CHANNEL_NAME = "ThemisDB DevDB";
 const MCP_WITHDRAWAL_NOTICE = "This does not guarantee process termination or revoke access or credentials. Check and stop any running or forwarded servers in the host's MCP controls.";
 const CODEQL_BOOTSTRAP =
   "import sys; sys.path.insert(0,sys.argv[1]); from codeql_sarif_mcp import main; raise SystemExit(main(sys.argv[2:]))";
@@ -22,7 +37,296 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(output);
   registerSetup(context, output);
   context.subscriptions.push(vscode.commands.registerCommand(
-    "themisdbDevdb.openSecurityDashboard", openSecurityDashboard
+    "themisdbDevdb.syncGithub",
+    async () => {
+      try {
+        const origin = mcpOrigin(configuredOrigin());
+        const state = readSetupState(context.globalState);
+        if ((state.phase !== "READY" && state.phase !== "MCP_ENABLED") ||
+            state.evidence.origin !== origin ||
+            state.evidence.bootstrap === null) {
+          throw new DevDbError(
+            "GitHub sync requires completed DevDB setup and matching READY evidence."
+          );
+        }
+        const githubToken = await vscode.window.showInputBox({
+          title: "GitHub incremental sync token (not stored)",
+          password: true,
+          prompt: "Optional metadata-read token for the current DevDB repository. The token remains in memory only for this sync."
+        });
+        if (githubToken === undefined) return;
+        const repository = state.evidence.bootstrap.repository;
+        const choice = await vscode.window.showWarningMessage(
+          `Sync ${repository} into ${origin}?`,
+          {
+            modal: true,
+            detail: "Fetches GitHub issue and PR metadata sorted by most recently updated, writes only records newer than the durable sync watermark, and advances the checkpoint after every confirmed page. Bodies, comments, authors, files, commits, chats and embeddings are not imported. The token is not persisted or sent to ThemisDB. Existing data is retained."
+          },
+          "Sync GitHub metadata"
+        );
+        if (choice !== "Sync GitHub metadata") return;
+        const client = new DevDbClient(origin, undefined, 30_000);
+        const result = await vscode.window.withProgress({
+          location: vscode.ProgressLocation.Notification,
+          title: `Syncing ${repository}`,
+          cancellable: true
+        }, async (progress, cancellation) => {
+          const controller = new AbortController();
+          const listener = cancellation.onCancellationRequested(() => controller.abort());
+          if (cancellation.isCancellationRequested) controller.abort();
+          try {
+            return await syncDevDb({
+              target: client as SyncTarget,
+              repository,
+              githubToken,
+              signal: controller.signal,
+              onProgress: message => progress.report({ message })
+            });
+          } finally {
+            listener.dispose();
+          }
+        });
+        void vscode.window.showInformationMessage(
+          `GitHub sync complete: ${result.issues_updated} issues and ` +
+          `${result.prs_updated} PRs updated; ${result.pr_snapshots_updated} PR ` +
+          `file/commit snapshot pairs refreshed through ${result.synced_through}.`
+        );
+      } catch (error) {
+        output.appendLine(`GitHub sync: ${errorMessage(error)}`);
+        output.show(true);
+        void vscode.window.showErrorMessage(
+          `ThemisDB GitHub sync failed: ${errorMessage(error)}`
+        );
+      }
+    }
+  ));
+  context.subscriptions.push(vscode.commands.registerCommand(
+    "themisdbDevdb.syncRepository",
+    async () => {
+      try {
+        if (!vscode.workspace.isTrusted) {
+          throw new DevDbError("Repository ingestion requires a trusted VS Code window.");
+        }
+        const origin = mcpOrigin(configuredOrigin());
+        const state = readSetupState(context.globalState);
+        if ((state.phase !== "READY" && state.phase !== "MCP_ENABLED") ||
+            state.evidence.origin !== origin) {
+          throw new DevDbError(
+            "Repository sync requires completed DevDB setup for the configured origin."
+          );
+        }
+        const selected = await vscode.window.showOpenDialog({
+          title: "Select repository root to snapshot into local DevDB",
+          canSelectFiles: false,
+          canSelectFolders: true,
+          canSelectMany: false
+        });
+        if (!selected?.length || selected[0].scheme !== "file") return;
+        const root = await resolveDirectory(localSelectedPath(selected[0]));
+        const confirmation = await vscode.window.showWarningMessage(
+          `Snapshot trusted text files from ${root}?`,
+          {
+            modal: true,
+            detail: "Scans regular UTF-8 text files only; skips symlinks, dependencies/build/cache directories, credential-like filenames and known private-key/token patterns. Per-file, file-count and total-byte limits apply. Content is written to this loopback DevDB as repo_files snapshots but is not exposed by the published read-only MCP. Deleted files become tombstones. No file leaves the host."
+          },
+          "Snapshot repository"
+        );
+        if (confirmation !== "Snapshot repository") return;
+        const client = new DevDbClient(origin, undefined, 30_000);
+        const result = await vscode.window.withProgress({
+          location: vscode.ProgressLocation.Notification,
+          title: "Snapshotting repository into DevDB",
+          cancellable: true
+        }, async (progress, cancellation) => {
+          const controller = new AbortController();
+          const listener = cancellation.onCancellationRequested(() => controller.abort());
+          if (cancellation.isCancellationRequested) controller.abort();
+          try {
+            return await syncRepositorySnapshot({
+              target: client as RepositorySyncTarget,
+              root,
+              signal: controller.signal,
+              onProgress: message => progress.report({ message })
+            });
+          } finally {
+            listener.dispose();
+          }
+        });
+        void vscode.window.showInformationMessage(
+          `Repository snapshot complete: ${result.files_added} added, ` +
+          `${result.files_updated} updated, ${result.files_deleted} deleted, ` +
+          `${result.files_skipped} skipped.`
+        );
+      } catch (error) {
+        output.appendLine(`Repository sync: ${errorMessage(error)}`);
+        output.show(true);
+        void vscode.window.showErrorMessage(
+          `ThemisDB repository sync failed: ${errorMessage(error)}`
+        );
+      }
+    }
+  ));
+  context.subscriptions.push(vscode.commands.registerCommand(
+    "themisdbDevdb.importReviewedChat",
+    async () => {
+      try {
+        const origin = mcpOrigin(configuredOrigin());
+        const state = readSetupState(context.globalState);
+        if ((state.phase !== "READY" && state.phase !== "MCP_ENABLED") ||
+            state.evidence.origin !== origin ||
+            state.evidence.bootstrap === null) {
+          throw new DevDbError(
+            "Reviewed chat import requires completed DevDB setup for the configured origin."
+          );
+        }
+        const source = await vscode.window.showQuickPick([
+          {
+            label: "Prepare a VS Code chat export",
+            detail: "Inspect metadata locally, then review and enter a redacted summary."
+          },
+          {
+            label: "Import a cloud-chat reviewed summary JSON",
+            detail: "Use a separately prepared, already-redacted file; no cloud service is contacted."
+          }
+        ], {
+          title: "Reviewed chat source",
+          placeHolder: "No automatic local or cloud chat discovery is performed."
+        });
+        if (source === undefined) return;
+        const cloudReviewed = source.label.startsWith("Import a cloud-chat");
+        const selected = await vscode.window.showOpenDialog({
+          title: cloudReviewed
+            ? "Select one reviewed cloud-chat summary JSON"
+            : "Select one VS Code chat export to inspect",
+          canSelectFiles: true,
+          canSelectFolders: false,
+          canSelectMany: false,
+          filters: {
+            [cloudReviewed ? "Reviewed summary JSON" : "VS Code chat export"]: ["json"]
+          }
+        });
+        if (!selected?.length || selected[0].scheme !== "file") return;
+        const repository = state.evidence.bootstrap.repository;
+        if (cloudReviewed) {
+          const reviewed = await loadReviewedChat(localSelectedPath(selected[0]));
+          const confirmation = await vscode.window.showWarningMessage(
+            `Import reviewed cloud-chat summary ${reviewed.reviewed_id}?`,
+            {
+              modal: true,
+              detail: "Attest that this externally prepared file contains only a reviewed, redacted summary, timestamp and explicit references. The extension did not contact a cloud provider and will not store raw transcript content."
+            },
+            "I reviewed and attest"
+          );
+          if (confirmation !== "I reviewed and attest") return;
+          const client = new DevDbClient(origin, undefined, 30_000);
+          const id = await importReviewedChat(client as ChatIngestTarget, reviewed);
+          void vscode.window.showInformationMessage(
+            `Reviewed cloud-chat summary imported as ${id}; no transcript was stored.`
+          );
+          return;
+        }
+        const inspection = await inspectChatExport(localSelectedPath(selected[0]), repository);
+        const reviewedId = await vscode.window.showInputBox({
+          title: "Reviewed chat ID",
+          prompt: "Stable, non-sensitive identifier. Reusing it replaces the prior reviewed summary.",
+          validateInput(value) {
+            try {
+              validateReviewedChat({
+                reviewed_id: value,
+                summary: "validation placeholder",
+                created_at: "2026-01-01T00:00:00Z",
+                refs: []
+              });
+              return undefined;
+            } catch { return "Use 1-128 letters, digits, dot, underscore or hyphen."; }
+          }
+        });
+        if (reviewedId === undefined) return;
+        const summary = await vscode.window.showInputBox({
+          title: "Reviewed and redacted chat summary",
+          prompt: "Maximum 8192 UTF-8 bytes. Do not paste a transcript, secrets, credentials or personal data.",
+          validateInput(value) {
+            try {
+              validateReviewedChat({
+                reviewed_id: reviewedId,
+                summary: value,
+                created_at: "2026-01-01T00:00:00Z",
+                refs: []
+              });
+              return undefined;
+            } catch { return "Enter a non-empty redacted summary within 8192 UTF-8 bytes."; }
+          }
+        });
+        if (summary === undefined) return;
+        const createdAt = await vscode.window.showInputBox({
+          title: "Reviewed chat timestamp",
+          value: new Date().toISOString(),
+          prompt: "ISO-8601 timestamp with timezone for the summarized session.",
+          validateInput(value) {
+            try {
+              validateReviewedChat({
+                reviewed_id: reviewedId, summary, created_at: value, refs: []
+              });
+              return undefined;
+            } catch { return "Enter an ISO-8601 timestamp with timezone."; }
+          }
+        });
+        if (createdAt === undefined) return;
+        const refsText = await vscode.window.showInputBox({
+          title: "Explicit chat references",
+          value: inspection.suggested_refs.join(", "),
+          prompt: `${inspection.request_count} requests inspected; explicit same-repository URL suggestions only. Confirm comma-separated issue:, pr:, commit: or file: refs.${inspection.suggestions_truncated ? " Suggestions truncated at 32." : ""}`,
+          validateInput(value) {
+            try {
+              validateReviewedChat({
+                reviewed_id: reviewedId,
+                summary,
+                created_at: createdAt,
+                refs: splitReviewedRefs(value)
+              });
+              return undefined;
+            } catch { return "Use at most 32 unique valid issue:, pr:, commit: or file: references."; }
+          }
+        });
+        if (refsText === undefined) return;
+        const reviewed = validateReviewedChat({
+          reviewed_id: reviewedId,
+          summary,
+          created_at: createdAt,
+          refs: splitReviewedRefs(refsText)
+        });
+        const confirmation = await vscode.window.showWarningMessage(
+          `Import reviewed chat summary ${reviewed.reviewed_id}?`,
+          {
+            modal: true,
+            detail: "Attest that the summary is redacted, contains no raw transcript, secrets or personal data, and that every supplied reference was reviewed. Only the summary, timestamp and references are sent to the configured loopback DevDB."
+          },
+          "I reviewed and attest"
+        );
+        if (confirmation !== "I reviewed and attest") return;
+        const client = new DevDbClient(origin, undefined, 30_000);
+        const id = await importReviewedChat(client as ChatIngestTarget, reviewed);
+        void vscode.window.showInformationMessage(
+          `Reviewed chat summary imported as ${id}; no transcript was stored.`
+        );
+      } catch (error) {
+        output.appendLine(`Reviewed chat import: ${errorMessage(error)}`);
+        output.show(true);
+        void vscode.window.showErrorMessage(
+          `ThemisDB reviewed chat import failed: ${errorMessage(error)}`
+        );
+      }
+    }
+  ));
+  context.subscriptions.push(vscode.commands.registerCommand(
+    "themisdbDevdb.openSecurityDashboard", () => openSecurityDashboard()
+  ));
+  context.subscriptions.push(vscode.commands.registerCommand(
+    "themisdbDevdb.showSetupState", () => {
+      output.show(true);
+      output.appendLine("=== DevDB setup state manifest (sanitized) ===");
+      output.appendLine(JSON.stringify(sanitizeSetupState(readSetupState(context.globalState)), null, 2));
+    }
   ));
   context.subscriptions.push(vscode.commands.registerCommand("themisdbDevdb.pullOllamaModel", async () => {
     try {
@@ -172,8 +476,30 @@ export function activate(context: vscode.ExtensionContext): void {
   const disableMcp = async () => {
     generation++;
     mcpDefinition = undefined;
-    await vscode.commands.executeCommand("setContext", "themisdbDevdb.mcpEnabled", false);
+    const state = readSetupState(context.globalState);
+    let next = state;
+    try {
+      const origin = mcpOrigin(configuredOrigin());
+      if (state.evidence.origin !== null && state.evidence.origin !== origin) {
+        next = invalidateSetupState(state);
+      } else if (state.phase === "MCP_ENABLED") {
+        next = withdrawMcpState(state);
+      }
+    } catch {
+      if (state.phase !== "NOT_INSTALLED") {
+        next = invalidateSetupState(state);
+      }
+    }
+    const contextUpdate = vscode.commands.executeCommand(
+      "setContext",
+      "themisdbDevdb.mcpEnabled",
+      false
+    );
     changed.fire();
+    if (next !== state) {
+      await persistSetupState(context.globalState, next);
+    }
+    await contextUpdate;
   };
   void vscode.commands.executeCommand("setContext", "themisdbDevdb.mcpEnabled", false);
   context.subscriptions.push(changed, vscode.lm.registerMcpServerDefinitionProvider("themisdbDevdbReadOnly", {
@@ -199,6 +525,17 @@ export function activate(context: vscode.ExtensionContext): void {
       const origin = mcpOrigin(configuredOrigin());
       const timeoutSetting = vscode.workspace.getConfiguration("themisdbDevdb").inspect<number>("requestTimeoutMs");
       const timeout = timeoutSetting?.globalValue ?? timeoutSetting?.defaultValue ?? 15_000;
+      const setupState = readSetupState(context.globalState);
+      if ((setupState.phase !== "READY" && setupState.phase !== "MCP_ENABLED") ||
+          setupState.evidence.origin !== origin) {
+        if (setupState.evidence.origin !== null && setupState.evidence.origin !== origin) {
+          await persistSetupState(context.globalState, invalidateSetupState(setupState));
+        }
+        throw new DevDbError(
+          "DevDB MCP requires a healthy setup with completed bootstrap evidence for the exact configured origin. " +
+          "Run ThemisDB setup and initialize a GitHub repository first."
+        );
+      }
       // Validate before publishing a definition; no stored credentials are loaded.
       new DevDbClient(origin, undefined, timeout);
       const choice = await vscode.window.showWarningMessage(
@@ -209,13 +546,39 @@ export function activate(context: vscode.ExtensionContext): void {
       if (choice !== "Enable MCP" || generation !== requestGeneration || configuredOrigin() !== origin) {
         return;
       }
+      const client = new DevDbClient(origin, undefined, timeout);
+      const [compatibility, bootstrapManifest] = await Promise.all([
+        client.checkMcpCompatibility(DEVDB_MCP_CONTRACT_VERSION),
+        client.readBootstrapManifest(),
+        client.verifyDevdbTraceabilityIndexes()
+      ]);
+      if (generation !== requestGeneration || configuredOrigin() !== origin) {
+        await disableMcp();
+        return;
+      }
+      const currentState = readSetupState(context.globalState);
+      if (!setupHealthyEvidenceMatches(currentState, origin, compatibility)) {
+        await persistSetupState(context.globalState, invalidateSetupState(currentState));
+        throw new DevDbError("The live DevDB compatibility manifest no longer matches the healthy setup.");
+      }
+      const [issueCount, prCount] = await Promise.all([
+        client.countBootstrapEntities("issues"),
+        client.countBootstrapEntities("prs")
+      ]);
+      if (!setupBootstrapEvidenceMatches(currentState, bootstrapManifest, issueCount, prCount)) {
+        await persistSetupState(context.globalState, invalidateSetupState(currentState));
+        throw new DevDbError(
+          "The live DevDB bootstrap manifest or stored counts no longer match the completed setup."
+        );
+      }
       mcpDefinition = new vscode.McpStdioServerDefinition(
         "ThemisDB DevDB Read Only", process.execPath,
-        [join(context.extensionPath, "dist", "mcpServer.js"), origin, String(timeout)],
+        [join(context.extensionPath, "dist", "mcpServer.js"), origin, String(timeout),
+          String(DEVDB_MCP_CONTRACT_VERSION), DEVDB_MCP_ADAPTER_VERSION],
         { ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "", NODE_PATH: "", NODE_USE_ENV_PROXY: "",
           THEMIS_DEVDB_BEARER_TOKEN: "", HTTP_PROXY: "", HTTPS_PROXY: "",
           http_proxy: "", https_proxy: "", ALL_PROXY: "", all_proxy: "" },
-        "0.1.0"
+        DEVDB_MCP_ADAPTER_VERSION
       );
       changed.fire();
       await Promise.resolve();
@@ -224,7 +587,21 @@ export function activate(context: vscode.ExtensionContext): void {
         await disableMcp();
         return;
       }
-      vscode.window.showInformationMessage("Read-only MCP enabled; select it in the Copilot session's MCP tools.");
+      await persistSetupState(
+        context.globalState,
+        transitionSetupState(
+          readSetupState(context.globalState),
+          "MCP_ENABLED",
+          {
+            ...readSetupState(context.globalState).evidence,
+            compatibility: evidenceFromCompatibility(compatibility)
+          }
+        )
+      );
+      vscode.window.showInformationMessage(
+        `Read-only MCP enabled (contract v${compatibility.contract_version}); ` +
+        "select it in the Copilot session's MCP tools."
+      );
     } catch (error) {
       await disableMcp();
       vscode.window.showErrorMessage(errorMessage(error));
@@ -299,7 +676,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand("themisdbDevdb.checkHealth", async () => {
       output.show(true);
-      output.appendLine("=== Local DevDB health check (preview) ===");
+      output.appendLine("=== Local DevDB health check ===");
       try {
         const client = await createClient(context);
         if (!client) {
@@ -507,7 +884,7 @@ async function promptInteger(
 function reportError(output: vscode.OutputChannel, error: unknown): void {
   const message = errorMessage(error);
   output.appendLine(`Error: ${message}`);
-  vscode.window.showErrorMessage(`ThemisDB DevDB Preview: ${message}`);
+  vscode.window.showErrorMessage(`ThemisDB DevDB: ${message}`);
 }
 
 function errorMessage(error: unknown): string {

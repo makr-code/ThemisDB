@@ -58,28 +58,48 @@ Related issues: #7093, #7167
   before engine execution; this narrow gRPC parser is not a general AQL
   authorization solution. `FullTextSearch` and sparse-only `HybridSearch`
   authorize their server-built query's exact requested collection.
-- `VectorSearch` and `FilteredVectorSearch` require the exact collection grant
-  but return `UNIMPLEMENTED` before touching the vector index: the wired
-  `IVectorIndex` adapter searches an unscoped global index and exposes no
-  collection-bounded candidate operation. A separate manager-bound
-  `VectorIndexManager::initScoped()` core now provides length-prefixed `v2:vec:`
-  keys and per-manager candidate isolation, but `main_server` does not resolve
-  or inject it for RPC requests. The current adapter's persisted namespace
-  remains configured vector index name plus caller-supplied primary key. The
-  normal ingestion vector adapter requires explicit tenant/target-collection
-  context and stores TVOWN with that entity, but other writers/readers,
-  cross-manager coordination, migration, generation and backup/restore are not
-  covered by the scoped core. Vector and dense-hybrid RPCs therefore remain
-  fail-closed.
-  Sparse-only hybrid search may execute its generated collection-bound AQL
-  query only when an AQL engine is wired; otherwise it returns `UNIMPLEMENTED`
-  even if a vector provider is present. Do not infer collection isolation from
-  post-filtering, key naming, or storage document fetches.
+- `VectorSearch` requires the exact grant and then resolves a provider through
+  the host-owned `ScopedVectorReaderResolver`. The resolver accepts only the
+  verified server tenant and authorized collection; no client index name or
+  global provider fallback exists. `main_server` supplies the existing
+  `ScopedVectorWriterRegistry`, whose exact bindings retain the configured
+  `VectorIndexManager::initScoped()` instances. Unknown scope is
+  `FAILED_PRECONDITION`; an explicit provider failure is `UNAVAILABLE` and
+  returns no hits. `k=0` defaults to 10, negative or >1000 `k` values are
+  invalid, and client `ef_search` overrides and `fetch_docs=true` are rejected.
+  `FilteredVectorSearch` uses the same exact scoped resolver. It accepts a
+  non-empty conjunction of exact top-level `AttributeFilter` predicates and
+  passes a `themis_json_context_v1` evaluator into the provider's
+  evaluator-aware search. Supported operators are `eq`, `ne`, `gt`, `gte`,
+  `lt`, `lte`, and `in`; values are JSON scalars (or arrays of scalars for
+  `in`). Unsupported operators, nested fields, malformed values, client
+  `ef_search` overrides, and `fetch_docs=true` fail before provider resolution.
+  Filtering is provider-internal; no global candidate generation or
+  post-filter fallback exists. Bounded dense `HybridSearch` uses that exact
+  provider, while its optional sparse component executes generated
+  collection-bound AQL. Results are deduplicated by exact key and rank-fused
+  deterministically. Dense-only requests do not require AQL; sparse-only
+  requests still require it. Dense `fetch_docs=true`, client index selection,
+  multi-collection search, and ANN production/benchmark gates remain
+  unsupported. Sparse-only `fetch_docs=true` resolves every keyed hit from
+  storage and only hydrates documents whose `tenant_id` is a non-empty exact
+  match to the server-configured entity tenant; missing documents are omitted.
+  `FullTextSearch fetch_docs=true` uses the same storage resolver and requires
+  the AQL result's key and `tenant_id` to match the exact authorized identity.
+  Missing/mismatched tenant metadata is `FAILED_PRECONDITION`; storage and
+  decoding failures are `INTERNAL`; either clears all partial hits. Direct AQL
+  JSON is never used as the full-text document attachment. Malformed AQL
+  result shapes fail closed instead of fabricating score-shaped hits.
+- `ThemisDBGrpcServiceFactory::withVectorIndex()` has intentionally been
+  replaced by `withScopedVectorReaderResolver()`. Integrators must migrate to
+  an exact host-owned resolver; retaining a global `IVectorIndex` would bypass
+  the collection-bound candidate guarantee.
 - The process-level test starts `themis_server`, verifies anonymous denial for
   all six RPCs, performs authenticated `ExecuteAQL` and `StreamAQL` reads with
   an exact grant, exercises listener-backed `FullTextSearch` and sparse-only
-  `HybridSearch`, and verifies ungranted collection reads are denied.
-  Provider-present collection-scoped vector retrieval remains unavailable;
+  `HybridSearch`, verifies ungranted collection reads are denied, seeds a valid
+  generation-contract-bound scoped vector, and asserts dense-only and combined
+  sparse+dense real gRPC hits.
   TLS/mTLS, certificate mapping, tenant-isolated storage, and listener
   deadline/cancellation coverage are not established by this test.
 - `FullTextSearch` and the sparse AQL stage of `HybridSearch` call
@@ -90,7 +110,8 @@ Related issues: #7093, #7167
   cancellation requires an override that polls `RequestContext::shouldStop()`.
   Any observed stop returns `CANCELLED`/`DEADLINE_EXCEEDED`, `success=false`
   and no hits. This cancellation behavior applies to sparse-only
-  `HybridSearch`; dense hybrid and vector stages do not enter the global index.
+  `HybridSearch`; `VectorSearch` and `FilteredVectorSearch` poll through their
+  exact scoped provider, while dense hybrid remains disabled.
 - Unary `ExecuteAQL` and server-streaming `StreamAQL` build a request context
   from the gRPC `ServerContext` (polled synchronously, no worker thread) and call
   the same context-aware `IQueryEngine::execute`. Order: transaction/empty-query/
@@ -109,13 +130,14 @@ Related issues: #7093, #7167
 
 ## gRPC collection-bounded search availability
 
-The vector and filtered-vector RPCs do not currently run candidate search or
-document resolution. Their previous post-search fetch behavior is not a
-collection-isolation boundary and is not an available contract. The
-manager-bound scoped index core exists, but it is not connected to the gRPC
-provider. Re-enable these paths only after host-side scope resolution, every
-writer/reader lifecycle, migration, generation recovery, and backend candidate
-isolation are verified; see
+`VectorSearch`, `FilteredVectorSearch` and bounded dense `HybridSearch` now run
+only through the exact host-configured scoped provider. Their document-fetch
+paths remain fail-closed. Full-text and sparse-only hybrid document hydration
+is available only for query results or stored records carrying the exact
+server-configured `tenant_id`; tenantless and mismatched records fail without
+partial hits and require explicit data migration. The remaining provider gates
+cover complete writer/reader lifecycle, authoritative migration, generation
+recovery and backend candidate isolation; see
 [`SVR-GRPC-AQL-01`](../server/ROADMAP.md#in-progress).
 
 The index now contains a strict version-1 ownership value codec at
@@ -132,10 +154,10 @@ adoption of a previously unowned record. This is a per-manager write guard:
 it does not authenticate a first owner, coordinate concurrent managers or raw
 writers, require ownership on an unowned first insert, or scope reads, restore,
 rebuild, delete, cache or ANN candidate generation. Existing records are not
-classified or migrated. Existing vector RPC behavior remains `UNIMPLEMENTED`
-before provider execution, and dense hybrid search remains unavailable. The
-separate `initScoped()` index core provides an exact-prefix snapshot-rebuild
-path, but does not satisfy the host integration or full lifecycle gates.
+classified or migrated. Plain `VectorSearch` now uses the exact configured
+scoped manager, while filtered-vector and dense hybrid search remain
+unavailable. The scoped index core provides an exact-prefix snapshot-rebuild
+path, but does not satisfy the broader full lifecycle gates.
 
 ## Transactional gRPC `BatchWrite`
 
