@@ -1,0 +1,49 @@
+{
+  "contract_version": 1,
+  "profile": "windows-release-transaction-core-contract-v1",
+  "workload": {
+    "name": "themis-transaction-core-v1",
+    "dataset": "deterministic-users",
+    "read_population": 1000,
+    "reads_per_transaction": 10,
+    "writes_per_transaction": 10,
+    "uniform_contention_keys": 128,
+    "cache_policy": "warm",
+    "durability": "RocksDB default transaction durability with OCC and transactional CDC"
+  },
+  "hardware": {
+    "cpu": "Intel Core i7-10700F class, 20 logical CPUs",
+    "gpu": "not used",
+    "ram": "64 GiB class",
+    "storage": "F: RAID-backed build and benchmark path",
+    "platform": "Windows 11 AMD64"
+  },
+  "runtime": {
+    "product": "ThemisDB",
+    "version": "2.4.5",
+    "build_type": "Release",
+    "database_settings": {
+      "wal": "default",
+      "isolation": "ReadCommitted",
+      "occ": "version markers enabled",
+      "cdc": "transactional outbox enabled"
+    },
+    "models": []
+  },
+  "execution": {
+    "min_repetitions": 10,
+    "min_time_seconds": 2,
+    "threads": [1, 8, 32],
+    "warmup": "fixture setup and deterministic population",
+    "source_hash_policy": "all input SHA-256 values required"
+  },
+  "included_benchmarks": [
+    "BM_TransactionConcurrentCommitUniform/real_time/threads:*",
+    "TransactionBenchmarkFixture/ReadOnlyTransaction/real_time/threads:1",
+    "TransactionBenchmarkFixture/WriteOnlyTransaction/real_time/threads:1"
+  ],
+  "comparison_metrics": [
+    "real_time",
+    "items_per_second"
+  ]
+}

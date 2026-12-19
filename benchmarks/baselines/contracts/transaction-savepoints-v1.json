@@ -1,0 +1,48 @@
+{
+  "contract_version": 1,
+  "profile": "windows-release-transaction-savepoints-contract-v1",
+  "workload": {
+    "name": "themis-transaction-savepoints-v1",
+    "dataset": "deterministic-users",
+    "population": 1000,
+    "cache_policy": "warm",
+    "nested_savepoint_depths": [2, 5, 10],
+    "released_savepoints": 5,
+    "writes_per_savepoint": 1,
+    "durability": "RocksDB default transaction durability with transactional CDC"
+  },
+  "hardware": {
+    "cpu": "Intel Core i7-10700F class, 20 logical CPUs",
+    "gpu": "not used",
+    "ram": "64 GiB class",
+    "storage": "F: RAID-backed build and benchmark path",
+    "platform": "Windows 11 AMD64"
+  },
+  "runtime": {
+    "product": "ThemisDB",
+    "version": "2.4.5",
+    "build_type": "Release",
+    "database_settings": {
+      "wal": "default",
+      "isolation": "ReadCommitted",
+      "cdc": "transactional outbox enabled"
+    },
+    "models": []
+  },
+  "execution": {
+    "min_repetitions": 15,
+    "min_time_seconds": 3,
+    "threads": 1,
+    "warmup": "fixture setup and deterministic population",
+    "source_hash_policy": "all input SHA-256 values required"
+  },
+  "included_benchmarks": [
+    "TransactionBenchmarkFixture/SavepointNested/2/real_time",
+    "TransactionBenchmarkFixture/SavepointNested/5/real_time",
+    "TransactionBenchmarkFixture/SavepointNested/10/real_time",
+    "TransactionBenchmarkFixture/SavepointRelease/5/real_time"
+  ],
+  "comparison_metrics": [
+    "real_time"
+  ]
+}
