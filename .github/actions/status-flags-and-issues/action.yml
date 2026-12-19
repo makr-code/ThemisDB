@@ -38,6 +38,10 @@ inputs:
     description: 'Unique marker to find existing tracker issue in body'
     required: false
     default: ''
+  issue-state:
+    description: 'Optional state for an existing issue during upsert_issue: open|closed'
+    required: false
+    default: ''
   target-type:
     description: 'Target kind for comment_issue: issue|pr|auto'
     required: false
@@ -102,6 +106,7 @@ runs:
         INPUT_ISSUE_BODY: ${{ inputs.issue-body }}
         INPUT_ISSUE_BODY_FILE: ${{ inputs.issue-body-file }}
         INPUT_ISSUE_MARKER: ${{ inputs.issue-marker }}
+        INPUT_ISSUE_STATE: ${{ inputs.issue-state }}
         INPUT_TARGET_TYPE: ${{ inputs.target-type }}
         INPUT_LABELS_TO_ADD: ${{ inputs.labels-to-add }}
         INPUT_LABELS_TO_REMOVE: ${{ inputs.labels-to-remove }}
@@ -134,6 +139,11 @@ runs:
             issueBody = fs.readFileSync(issueBodyFile, 'utf8');
           }
           const issueMarker = process.env.INPUT_ISSUE_MARKER || '';
+          const issueState = (process.env.INPUT_ISSUE_STATE || '').trim().toLowerCase();
+          if (issueState && !['open', 'closed'].includes(issueState)) {
+            core.setFailed(`status-flags-and-issues: invalid issue-state: ${issueState}`);
+            return;
+          }
           const targetType = (process.env.INPUT_TARGET_TYPE || 'auto').trim().toLowerCase();
           const sourceWorkflow = process.env.INPUT_SOURCE_WORKFLOW || context.workflow;
           const sourceRunId = process.env.INPUT_SOURCE_RUN_ID || String(context.runId || '');
@@ -344,6 +354,7 @@ runs:
                 labels: merged,
               };
               if (issueTitle && issue.title !== issueTitle) updateReq.title = issueTitle;
+              if (issueState && issue.state !== issueState) updateReq.state = issueState;
               await github.rest.issues.update(updateReq);
               out.issue_number = String(issue.number);
               out.action_result = 'updated';

@@ -30,7 +30,11 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## 19.1 Übersicht
 
-ThemisDB implementiert ein umfassendes Production-Grade Monitoring- und Observability-Stack basierend auf branchenüblichen Open-Source-Tools. Die Architektur folgt den **Three Pillars of Observability**: Metrics (Prometheus), Logs (Strukturierte Logs), und Traces (OpenTelemetry).
+ThemisDB enthält Metrics-, Log-, Profiling-, Alerting- und
+OpenTelemetry-Komponenten. Einige Provider/Exporter sind implementiert, während
+produktive Query-Profiler-/Trace-/Alerting-Verdrahtung und Wave-D-SLO-Nachweise
+weiterhin offen sind. Das Kapitel beschreibt deshalb einen Ziel- und
+Komponentenstand, keine pauschale Production-Grade-Freigabe.
 
 **Design-Prinzipien:**
 - **Metrics-First**: Prometheus als primäre Metriken-Datenbank
@@ -1794,7 +1798,8 @@ sum(increase(themis_llm_response_cache_cost_saved_usd[30d]))
 
 ## 19.7 Zusammenfassung
 
-ThemisDB bietet ein **Production-Ready Observability-Stack** mit:
+ThemisDB inventarisiert einen möglichen Observability-Stack. Verfügbare
+Komponenten sind nicht automatisch aktiver Produktionspfad:
 
 - **48 Prometheus-Metriken** für Server, RocksDB, Indexes, Vectors
 - **Kumulative Histogramme** für Latenz-Tracking (P50/P95/P99)

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Chapter 11: Realtime Data Streaming mit Change Data Capture
 
 ## v2.4.0-alpha roadmap alignment
@@ -19,7 +33,9 @@ Change Data Capture (CDC) ist eine kritische Komponente moderner Datenarchitektu
 1. **Real-Time Analytics:** Streaming von Datenänderungen in ein OLAP-System (z.B. ClickHouse)
 2. **Event Sourcing:** Rekonstruktion des Anwendungszustands aus dem Event Log
 3. **Materialized Views:** Automatische Aktualisierung von Aggregationen
-4. **Audit Trails:** BSI-konforme Nachvollziehbarkeit aller Datenänderungen
+4. **Audit-Trails:** CDC kann Änderungsnachweise unterstützen; BSI-Konformität,
+   Vollständigkeit, Manipulationsschutz und Retention sind ein separater
+   Kontroll-/Audit-Nachweis
 5. **Cross-System Sync:** Spiegelung von Daten in externe Systeme (Elasticsearch, Redis Cache)
 6. **Kafka Integration:** Streaming in ein zentrales Event-Bus-System
 
@@ -1714,7 +1730,11 @@ Im nächsten Kapitel schauen wir uns Computer Vision-Anwendungen an, wo wir Bild
 
 <!-- Source: include/cdc/ — changefeed.h, cdc_materialized_view.h, cdc_admin.h, consumer_group.h -->
 
-> **Production-Ready seit v1.8.0** – Das CDC-Modul von ThemisDB bietet eine vollständige Change-Data-Capture-Infrastruktur: von der sequenzbasierten `Changefeed`-Engine über automatisch aktualisierte `CdcMaterializedView`s bis hin zu Kafka-ähnlichen `ConsumerGroup`s mit Offset-Tracking.
+> **Quell-/Komponentenstatus:** ThemisDB enthält `Changefeed`,
+> `CdcMaterializedView`, `CdcAdmin`, `ConsumerGroup` und optionale
+> Transport-/Relay-Pfade. Die aktive CDC-Roadmap führt Host-Wiring, durable
+> Publikation, Recovery, Operations- und Tenant-Evidenz weiterhin als offene
+> Release-Gates; „vollständig production-ready“ ist deshalb nicht belegt.
 
 ### 11.10.1 Changefeed — Sequence-based CDC Engine
 
@@ -1734,7 +1754,8 @@ Changefeed (Sequence-Counter)
         ├── Persistent CDC-Log (RocksDB CF)
         │       └── Replay / PITR
         │
-        └── Kafka / WebSocket / gRPC Transports
+        └── optionale Kafka- / WebSocket-Transporte;
+            kein bestätigter gRPC-CDC-Produktionspfad
 ```
 
 **API-Nutzung:**
@@ -1942,24 +1963,24 @@ cdc_group:{group_id}:offset  → "1_523_447"  (decimal, committed sequence)
 | Resume-from-Offset | Kein Log-Scan beim Neustart |
 | Durable Offsets | Persistent in RocksDB gespeichert |
 
-### 11.10.5 CDC-Performance-Kennzahlen (v1.8.0)
+### 11.10.5 CDC-Performance-Zielwerte (nicht aktuell releasevalidiert)
 
 | Metrik | Wert |
 |--------|------|
-| Event-Ingestion-Rate | 100.000 Events/s (RocksDB-gebunden) |
-| Long-Poll-Latenz | < 5 ms (median) |
-| Consumer-Group-Commit | < 1 ms / Batch |
-| GDPR-Redaktion | < 10 ms / Schlüssel |
-| CDC-Log-Kompression | 70% (ZSTD) |
+| Event-Ingestion-Rate | historisches Ziel: 100.000 Events/s; Rohartefakt und Durable-Settings offen |
+| Long-Poll-Latenz | historisches Ziel: < 5 ms Median; aktueller Run offen |
+| Consumer-Group-Commit | historisches Ziel: < 1 ms/Batch; aktueller Run offen |
+| GDPR-Redaktion | historisches Ziel: < 10 ms/Schlüssel; kein Zertifizierungsnachweis |
+| CDC-Log-Kompression | historischer Richtwert: 70 % ZSTD; Workload-/Rohartefakt offen |
 
 ### 11.10.6 Gesamtübersicht: CDC-Komponenten (v1.8.0)
 
 | Komponente | Status | Zweck |
 |------------|--------|-------|
-| `Changefeed` | ✅ Production-Ready | Sequence-based Event-Capture |
-| `CdcMaterializedView` | ✅ Production-Ready | Inkrementelle View-Aktualisierung |
-| `CdcAdmin` | ✅ Production-Ready | Retention, GDPR, Metriken |
-| `ConsumerGroup` | ✅ Production-Ready | Kafka-ähnliche Offset-Verwaltung |
+| `Changefeed` | 🟡 Source-Komponente; Capture-/Publish-Grenze offen | Sequence-based Event-Capture |
+| `CdcMaterializedView` | 🟡 API vorhanden; Subscription-/Host-Lifecycle offen | Inkrementelle View-Aktualisierung |
+| `CdcAdmin` | 🟡 Handler vorhanden; Betriebs-/Recovery-Evidenz offen | Retention, Redaktions- und Metrikflächen |
+| `ConsumerGroup` | 🟡 Offset-/Gruppenlogik vorhanden; End-to-End offen | Kafka-ähnliche Offset-Verwaltung |
 
 **Weiterführende Ressourcen:**
 - [Kapitel 20: Backup & PITR](chapter_20_backup.md) — PITR verwendet CDC intern für Replay
@@ -1982,7 +2003,11 @@ cdc_group:{group_id}:offset  → "1_523_447"  (decimal, committed sequence)
 
 ## 11.9 Ingestion-Modul — Multi-Source Daten-Intake (v1.5)
 
-Das Ingestion-Modul (`include/ingestion/`, `src/ingestion/`) implementiert eine produktionsreife, mehrquellen-fähige Daten-Intake-Pipeline: Kafka, S3/GCS/Azure, REST-API, HuggingFace-Datasets, Filesystem, WebCrawler, CDC (PostgreSQL), JDBC/ODBC und ein Plugin-API für eigene Konnektoren.
+Das Ingestion-Modul (`include/ingestion/`, `src/ingestion/`) enthält
+Quelladapter und eine Orchestrierungsfläche für Kafka, Object Storage,
+REST/HuggingFace, Filesystem, Crawler, CDC und Datenbankquellen. Nicht alle
+Adapter besitzen denselben Durable-Recovery-, Sink-, E2E-, Security- oder
+Performance-Nachweis; siehe die aktive Ingestion-Roadmap.
 
 ### 11.9.1 IngestionBuilder — Fluent API
 

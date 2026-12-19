@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 19: Monitoring & Observability
 
 ## v2.4.0-alpha roadmap alignment
@@ -60,7 +74,7 @@ global:
 scrape_configs:
   - job_name: 'themisdb'
     static_configs:
-      - targets: ['localhost:8529']
+      - targets: ['localhost:8080']  # Container-Vertrag; native Listen-Fallbacks separat konfigurieren
     metrics_path: '/metrics'
 EOF
 

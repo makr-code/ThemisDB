@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 35: Data Modeling Patterns & Anti-Patterns {#chapter_35_data-modeling-patterns-anti-patterns}
 
 ## v2.4.0-alpha roadmap alignment
@@ -62,7 +76,7 @@ Die Wahl der Speicherstrategie bestimmt fundamental die Write-Throughput, Query-
 
 #### Bucketing Patterns {#chapter_35_1_1_1_bucketing-patterns}
 
-*Bucketing* bezeichnet die Aggregation von Datenpunkten in zeitliche Intervalle (*Buckets* oder [Time Windows](../appendix_h_glossary.md#bucket--time-window)). Wir unterscheiden zwischen Fixed-Width und Variable-Width Bucketing:
+*Bucketing* bezeichnet die Aggregation von Datenpunkten in zeitliche Intervalle (*Buckets* oder [Time Windows](appendix_h_glossary.md#bucket--time-window)). Wir unterscheiden zwischen Fixed-Width und Variable-Width Bucketing:
 
 **Fixed-Width Bucketing** (konstante Intervallgröße):
 
@@ -124,7 +138,7 @@ Für analytische Workloads (Aggregationen über Zeitbereiche) bietet *columnar s
 
 #### Down-Sampling und Aggregation {#chapter_35_1_1_3_downsampling}
 
-*Down-Sampling* ([Downsampling](../appendix_h_glossary.md#downsampling)) reduziert die Datengranularität für historische Daten durch Pre-Aggregation:
+*Down-Sampling* ([Downsampling](appendix_h_glossary.md#downsampling)) reduziert die Datengranularität für historische Daten durch Pre-Aggregation:
 
 ```aql
 -- Down-Sampling: 1-Sekunden-Daten → 5-Minuten-Aggregate
@@ -250,7 +264,7 @@ FOR metric IN metrics
 
 ### 35.1.4 RocksDB-Specific Optimizations {#chapter_35_1_4_rocksdb-optimizations}
 
-ThemisDB nutzt [RocksDB](../appendix_h_glossary.md#rocksdb) als Storage-Engine, deren LSM-Tree-Architektur optimale Eigenschaften für Time-Series-Workloads bietet[^ts2].
+ThemisDB nutzt [RocksDB](appendix_h_glossary.md#rocksdb) als Storage-Engine, deren LSM-Tree-Architektur optimale Eigenschaften für Time-Series-Workloads bietet[^ts2].
 
 [^ts2]: Jensen et al., "Time Series Management Systems: A Survey", IEEE TKDE 2017
 
@@ -293,7 +307,10 @@ rocksdb::Status status = rocksdb::DBWithTTL::Open(
 
 ### 35.1.5 Performance Benchmarks {#chapter_35_1_5_performance-benchmarks}
 
-Wir präsentieren Performance-Charakteristiken verschiedener Storage-Strategien basierend auf synthetischen Benchmarks (1 Milliarde Datenpunkte, 1000 Metriken, Intel Xeon, NVMe SSD):
+Die folgende Tabelle ist ein synthetisches Planungsmodell, kein bestätigter
+ThemisDB-Release-Benchmark. Eine vergleichbare 1-Milliarden-Punkte-Aussage
+benötigt das aktuelle Build-/Testprofil, die verwendeten Storage-Pfade, Hardware,
+Durability-Einstellungen, Wiederholungen und Rohartefakte.
 
 | Storage Strategy | Write Throughput | Query Latency P95 | Compression Ratio | Storage/GB |
 |------------------|------------------|-------------------|-------------------|------------|
@@ -302,7 +319,7 @@ Wir präsentieren Performance-Charakteristiken verschiedener Storage-Strategien 
 | Bucketed (1h Fixed) | 1.0M pts/s | 20ms | 8:1 | 12.5 GB |
 | Gorilla Compression | 1.2M pts/s | 25ms | 12:1 | 8.3 GB |
 
-**Methodik:**
+**Historische/illustrative Methodik:**
 - **Workload:** 1000 Metriken à 1 Million Datenpunkte (1 Punkt/Sekunde)
 - **Hardware:** Intel Xeon Gold 6248R, 128 GB RAM, Samsung 980 Pro NVMe
 - **Query-Mix:** 70% Range-Scans (1h), 20% Aggregationen (24h), 10% Point-Lookups
@@ -318,7 +335,7 @@ Wir präsentieren Performance-Charakteristiken verschiedener Storage-Strategien 
 
 ## 35.2 Temporale Daten (Temporal Data) {#chapter_35_2_temporale-daten}
 
-Temporale Daten ([Time-Series Data](../appendix_h_glossary.md#time-series-data) mit Versionierung) unterscheiden sich von reinen Time-Series durch die Modellierung von Gültigkeitszeiträumen und Versionierung von Entitäten. Wir präsentieren Bitemporal Modeling, Slowly Changing Dimensions und Audit-Trail-Implementierungen für GDPR-konforme Historisierung[^temp1].
+Temporale Daten ([Time-Series Data](appendix_h_glossary.md#time-series-data) mit Versionierung) unterscheiden sich von reinen Time-Series durch die Modellierung von Gültigkeitszeiträumen und Versionierung von Entitäten. Wir präsentieren Bitemporal Modeling, Slowly Changing Dimensions und Audit-Trail-Implementierungen für GDPR-konforme Historisierung[^temp1].
 
 [^temp1]: Date, Darwen & Lorentzos, "Temporal Data & the Relational Model", Morgan Kaufmann 2002
 
@@ -569,7 +586,7 @@ Die Dokumentenmodellierung in Multi-Model-Datenbanken balanciert zwischen Flexib
 
 ### 35.3.2 Embedded vs. Referenced Relationships {#chapter_35_3_2_embedded-vs-referenced}
 
-Die Wahl zwischen *Embedding* ([Embedding](../appendix_h_glossary.md#embedding)) und *Referencing* folgt der Kardinalität und Update-Frequenz der Beziehung.
+Die Wahl zwischen *Embedding* ([Embedding](appendix_h_glossary.md#embedding)) und *Referencing* folgt der Kardinalität und Update-Frequenz der Beziehung.
 
 ```json
 // EMBEDDED: One-to-Few (Adresse gehört zu User)

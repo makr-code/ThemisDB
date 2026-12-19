@@ -2967,17 +2967,17 @@ if __name__ == '__main__':
 ### 23.8.2 Quality Assurance Checklist
 
 **Pre-Commit Checks:**
-- ✅ Alle Unit Tests passed (>80% Coverage)
-- ✅ Code Linting ohne Errors
-- ✅ No new Security Vulnerabilities
-- ✅ Build erfolgreich
+- [ ] Unit-Tests für die exakte Revision ausführen; Coverage aktuell nicht als verfügbar annehmen
+- [ ] Code-Linting ohne Errors
+- [ ] Keine neuen Security-Vulnerabilities
+- [ ] Build erfolgreich
 
 **Pre-Merge Checks (Pull Request):**
-- ✅ Integration Tests passed
-- ✅ Code Review approved (2+ reviewers)
-- ✅ Documentation aktualisiert
-- ✅ No Performance Regression (Baseline)
-- ✅ Branch up-to-date mit main
+- [ ] Integrationstests für die exakte Revision ausgeführt
+- [ ] Code Review mit erforderlicher menschlicher Freigabe
+- [ ] Dokumentation aktualisiert
+- [ ] Kein Performance-Regression-Nachweis gegen einen freigegebenen Baseline-Run
+- [ ] Branch gegen den kanonischen Zielbranch synchronisiert
 
 **Pre-Release Checks:**
 - ✅ Full E2E Test Suite passed

@@ -30,18 +30,18 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick {#chapter_38_0_ueberblick}
 
-Wir präsentieren ein wissenschaftlich fundiertes, praxisorientiertes [Observability](../appendix_h_glossary.md#observability)- und [SRE](../appendix_h_glossary.md#site-reliability-engineering)-Playbook für [ThemisDB](../appendix_h_glossary.md#themisdb)-Deployments in Produktionsumgebungen. Moderne Database-Systeme erfordern strukturierte [Metriken](../appendix_h_glossary.md#metrics), korrelierte [Logs](../appendix_h_glossary.md#logging), verteiltes [Tracing](../appendix_h_glossary.md#distributed-tracing) und klare [SLOs](../appendix_h_glossary.md#service-level-objective) für zuverlässigen Betrieb[^1][^2]. Wir kombinieren Best Practices aus dem Google SRE Book[^1], OpenTelemetry-Standards[^3] und produktionserprobten ThemisDB-Konfigurationen zu einem ganzheitlichen Monitoring-Framework.
+Wir präsentieren ein wissenschaftlich fundiertes, praxisorientiertes [Observability](appendix_h_glossary.md#observability)- und [SRE](appendix_h_glossary.md#site-reliability-engineering)-Playbook für [ThemisDB](appendix_h_glossary.md#themisdb)-Deployments in Produktionsumgebungen. Moderne Database-Systeme erfordern strukturierte [Metriken](appendix_h_glossary.md#metrics), korrelierte [Logs](appendix_h_glossary.md#logging), verteiltes [Tracing](appendix_h_glossary.md#distributed-tracing) und klare [SLOs](appendix_h_glossary.md#service-level-objective) für zuverlässigen Betrieb[^1][^2]. Wir kombinieren Best Practices aus dem Google SRE Book[^1], OpenTelemetry-Standards[^3] und produktionserprobten ThemisDB-Konfigurationen zu einem ganzheitlichen Monitoring-Framework.
 
 **Was wir in diesem Kapitel behandeln:**
 
-- **[Metriken](../appendix_h_glossary.md#metrics):** Core DB-Metriken ([Latenz](../appendix_h_glossary.md#latency), [Throughput](../appendix_h_glossary.md#throughput), [Replication Lag](../appendix_h_glossary.md#replication-lag)), System-Metriken, [AQL](../appendix_h_glossary.md#aql)-spezifische Indikatoren
-- **[Logging](../appendix_h_glossary.md#logging):** Strukturierte Log-Formate ([JSON Lines](../appendix_h_glossary.md#json-lines)), Parsing-Pipelines, Korrelation mit [Trace-IDs](../appendix_h_glossary.md#trace-id)
-- **[Distributed Tracing](../appendix_h_glossary.md#distributed-tracing):** [OpenTelemetry](../appendix_h_glossary.md#opentelemetry)-Integration, AQL-Request-Propagierung, Sampling-Strategien
-- **[Dashboards](../appendix_h_glossary.md#dashboard):** [Grafana](../appendix_h_glossary.md#grafana)-Visualisierungen für Latenz, Fehler, Replikation, Ressourcendruck
-- **[SLI/SLO](../appendix_h_glossary.md#service-level-indicator):** Definitionen für [Availability](../appendix_h_glossary.md#availability), Latenz, [Durability](../appendix_h_glossary.md#durability); [Error Budget](../appendix_h_glossary.md#error-budget)-Management
-- **[Alerting](../appendix_h_glossary.md#alerting):** Symptom-basierte Alerts, Multi-Window-Burn-Rate, Rauschreduktion
-- **[Runbooks](../appendix_h_glossary.md#runbook):** Diagnose- und Mitigations-Playbooks für häufige Störungen
-- **[Chaos Engineering](../appendix_h_glossary.md#chaos-engineering):** Failure-Mode-Testing, GameDay-Checklisten
+- **[Metriken](appendix_h_glossary.md#metrics):** Core DB-Metriken ([Latenz](appendix_h_glossary.md#latency), [Throughput](appendix_h_glossary.md#throughput), [Replication Lag](appendix_h_glossary.md#replication-lag)), System-Metriken, [AQL](appendix_h_glossary.md#aql)-spezifische Indikatoren
+- **[Logging](appendix_h_glossary.md#logging):** Strukturierte Log-Formate ([JSON Lines](appendix_h_glossary.md#json-lines)), Parsing-Pipelines, Korrelation mit [Trace-IDs](appendix_h_glossary.md#trace-id)
+- **[Distributed Tracing](appendix_h_glossary.md#distributed-tracing):** [OpenTelemetry](appendix_h_glossary.md#opentelemetry)-Integration, AQL-Request-Propagierung, Sampling-Strategien
+- **[Dashboards](appendix_h_glossary.md#dashboard):** [Grafana](appendix_h_glossary.md#grafana)-Visualisierungen für Latenz, Fehler, Replikation, Ressourcendruck
+- **[SLI/SLO](appendix_h_glossary.md#service-level-indicator):** Definitionen für [Availability](appendix_h_glossary.md#availability), Latenz, [Durability](appendix_h_glossary.md#durability); [Error Budget](appendix_h_glossary.md#error-budget)-Management
+- **[Alerting](appendix_h_glossary.md#alerting):** Symptom-basierte Alerts, Multi-Window-Burn-Rate, Rauschreduktion
+- **[Runbooks](appendix_h_glossary.md#runbook):** Diagnose- und Mitigations-Playbooks für häufige Störungen
+- **[Chaos Engineering](appendix_h_glossary.md#chaos-engineering):** Failure-Mode-Testing, GameDay-Checklisten
 
 **Voraussetzungen:** Grundlagenwissen aus → Kapitel 19: Performance Monitoring und → Kapitel 27: Troubleshooting.
 
@@ -129,17 +129,17 @@ graph TB
     style Improve fill:#43e97b
 ```
 
-**Abb. 38.0:** Observability-Architektur mit Three Pillars (Metrics, Logs, Traces) und integrierten Alert-Workflows[^2]. Wir nutzen [Prometheus](../appendix_h_glossary.md#prometheus) für Time-Series-Metriken, [Loki](../appendix_h_glossary.md#loki) für Log-Aggregation, [Tempo](../appendix_h_glossary.md#tempo)/[Jaeger](../appendix_h_glossary.md#jaeger) für Distributed Tracing und [Grafana](../appendix_h_glossary.md#grafana) als zentrale Visualisierungs-Platform.
+**Abb. 38.0:** Observability-Architektur mit Three Pillars (Metrics, Logs, Traces) und integrierten Alert-Workflows[^2]. Wir nutzen [Prometheus](appendix_h_glossary.md#prometheus) für Time-Series-Metriken, [Loki](appendix_h_glossary.md#loki) für Log-Aggregation, [Tempo](appendix_h_glossary.md#tempo)/[Jaeger](appendix_h_glossary.md#jaeger) für Distributed Tracing und [Grafana](appendix_h_glossary.md#grafana) als zentrale Visualisierungs-Platform.
 
 ---
 
 ## 38.1 Metriken (What to Measure) {#chapter_38_1_metrics}
 
-[Metriken](../appendix_h_glossary.md#metrics) sind quantitative Messungen von System-Verhalten über Zeit, die wir als [Time-Series-Daten](../appendix_h_glossary.md#time-series) in [Prometheus](../appendix_h_glossary.md#prometheus) oder kompatiblen [TSDB](../appendix_h_glossary.md#time-series-database)-Systemen speichern[^4]. Für [ThemisDB](../appendix_h_glossary.md#themisdb)-Deployments kategorisieren wir Metriken in drei Schichten: Database-Layer (AQL-Performance, Replikation), System-Layer (CPU, Memory, I/O) und Application-Layer (Request-Rate, Error-Rate). Wir folgen dem RED-Prinzip (Rate, Errors, Duration) für Request-basierte Services und dem USE-Prinzip (Utilization, Saturation, Errors) für Ressourcen[^5].
+[Metriken](appendix_h_glossary.md#metrics) sind quantitative Messungen von System-Verhalten über Zeit, die wir als [Time-Series-Daten](appendix_h_glossary.md#time-series) in [Prometheus](appendix_h_glossary.md#prometheus) oder kompatiblen [TSDB](appendix_h_glossary.md#time-series-database)-Systemen speichern[^4]. Für [ThemisDB](appendix_h_glossary.md#themisdb)-Deployments kategorisieren wir Metriken in drei Schichten: Database-Layer (AQL-Performance, Replikation), System-Layer (CPU, Memory, I/O) und Application-Layer (Request-Rate, Error-Rate). Wir folgen dem RED-Prinzip (Rate, Errors, Duration) für Request-basierte Services und dem USE-Prinzip (Utilization, Saturation, Errors) für Ressourcen[^5].
 
 ### 38.1.1 Core Database-Metriken {#chapter_38_1_1_core-db-metrics}
 
-Wir erfassen kritische Database-Performance-Indikatoren durch [Prometheus](../appendix_h_glossary.md#prometheus)-Exporter und [StatsD](../appendix_h_glossary.md#statsd)-Integration. Diese [Metriken](../appendix_h_glossary.md#metrics) bilden die Grundlage für [Alerting](../appendix_h_glossary.md#alerting) und Kapazitätsplanung.
+Wir erfassen kritische Database-Performance-Indikatoren durch [Prometheus](appendix_h_glossary.md#prometheus)-Exporter und [StatsD](appendix_h_glossary.md#statsd)-Integration. Diese [Metriken](appendix_h_glossary.md#metrics) bilden die Grundlage für [Alerting](appendix_h_glossary.md#alerting) und Kapazitätsplanung.
 
 **Prometheus Metric-Definition (themisdb_exporter.yaml):**
 
@@ -201,8 +201,8 @@ themisdb_replication_lag_seconds > 2
 |--------|--------------|--------------|----------------|------------|
 | Query Latenz (Read) | < 10ms | < 100ms | > 200ms | User Experience |
 | Query Latenz (Write) | < 20ms | < 200ms | > 500ms | Data Freshness |
-| [Throughput](../appendix_h_glossary.md#throughput) | > 1000 qps | > 800 qps | < 500 qps | Capacity |
-| [Replication Lag](../appendix_h_glossary.md#replication-lag) | < 100ms | < 1s | > 5s | Data Consistency |
+| [Throughput](appendix_h_glossary.md#throughput) | > 1000 qps | > 800 qps | < 500 qps | Capacity |
+| [Replication Lag](appendix_h_glossary.md#replication-lag) | < 100ms | < 1s | > 5s | Data Consistency |
 | Cache Hit Rate | > 95% | > 90% | < 80% | Performance |
 | Active Connections | < 500 | < 800 | > 1000 | Resource Pool |
 
@@ -210,7 +210,7 @@ themisdb_replication_lag_seconds > 2
 
 ### 38.1.2 System-Metriken {#chapter_38_1_2_system-metrics}
 
-System-Level-[Metriken](../appendix_h_glossary.md#metrics) erfassen wir mit [Node Exporter](../appendix_h_glossary.md#node-exporter) und korrelieren sie mit Database-Performance für Root-Cause-Analyse[^5].
+System-Level-[Metriken](appendix_h_glossary.md#metrics) erfassen wir mit [Node Exporter](appendix_h_glossary.md#node-exporter) und korrelieren sie mit Database-Performance für Root-Cause-Analyse[^5].
 
 ```yaml
 # node_exporter Configuration (systemd unit)
@@ -242,7 +242,7 @@ WantedBy=multi-user.target
 
 ### 38.1.3 AQL-Spezifische Metriken {#chapter_38_1_3_aql-metrics}
 
-[AQL](../appendix_h_glossary.md#aql)-Query-Pattern erfordern spezifische [Metriken](../appendix_h_glossary.md#metrics) für [Graph Traversals](../appendix_h_glossary.md#graph-traversal), [Vector Search](../appendix_h_glossary.md#vector-search) und komplexe [JOINs](../appendix_h_glossary.md#join)[^6]. Wir instrumentieren den AQL-Executor mit Custom-Metrics.
+[AQL](appendix_h_glossary.md#aql)-Query-Pattern erfordern spezifische [Metriken](appendix_h_glossary.md#metrics) für [Graph Traversals](appendix_h_glossary.md#graph-traversal), [Vector Search](appendix_h_glossary.md#vector-search) und komplexe [JOINs](appendix_h_glossary.md#join)[^6]. Wir instrumentieren den AQL-Executor mit Custom-Metrics.
 
 ```python
 # aql_metrics.py - Custom AQL Metrics Collection
@@ -296,7 +296,7 @@ def execute_aql_query(query_text, query_type):
 | Simple Read | 5ms | 15ms | O(1) | Low CPU, Cache-friendly |
 | Range Scan | 12ms | 45ms | O(log n) | Medium CPU, Index I/O |
 | Graph Traversal (depth 3) | 85ms | 250ms | O(d × f^d) | High CPU, Memory |
-| [Vector Search](../appendix_h_glossary.md#vector-search) k=10 | 35ms | 120ms | O(log n) | High CPU, [HNSW](../appendix_h_glossary.md#hnsw) |
+| [Vector Search](appendix_h_glossary.md#vector-search) k=10 | 35ms | 120ms | O(log n) | High CPU, [HNSW](appendix_h_glossary.md#hnsw) |
 | Aggregation (GROUP BY) | 120ms | 400ms | O(n) | High CPU, Memory |
 | Multi-Collection JOIN | 180ms | 650ms | O(n × m) | Very High Memory |
 
@@ -306,13 +306,13 @@ def execute_aql_query(query_text, query_type):
 
 ## 38.2 Logging {#chapter_38_2_logging}
 
-Strukturiertes [Logging](../appendix_h_glossary.md#logging) mit [Trace-ID](../appendix_h_glossary.md#trace-id)-Korrelation ermöglicht Request-Flow-Rekonstruktion über verteilte Services hinweg[^2][^3]. Wir verwenden [JSON Lines](../appendix_h_glossary.md#json-lines)-Format für maschinelle Parsierbarkeit und Integration mit [Loki](../appendix_h_glossary.md#loki)/[Elasticsearch](../appendix_h_glossary.md#elasticsearch).
+Strukturiertes [Logging](appendix_h_glossary.md#logging) mit [Trace-ID](appendix_h_glossary.md#trace-id)-Korrelation ermöglicht Request-Flow-Rekonstruktion über verteilte Services hinweg[^2][^3]. Wir verwenden [JSON Lines](appendix_h_glossary.md#json-lines)-Format für maschinelle Parsierbarkeit und Integration mit [Loki](appendix_h_glossary.md#loki)/[Elasticsearch](appendix_h_glossary.md#elasticsearch).
 
 ### 38.2.1 Strukturierte Log-Formate {#chapter_38_2_1_structured-logs}
 
 ### 38.2.1 Strukturierte Log-Formate {#chapter_38_2_1_structured-logs}
 
-Wir verwenden [JSON Lines](../appendix_h_glossary.md#json-lines)-Format (ein JSON-Objekt pro Zeile) für maschinelle Parsierbarkeit und Kompatibilität mit [Loki](../appendix_h_glossary.md#loki), [Elasticsearch](../appendix_h_glossary.md#elasticsearch) und [CloudWatch](../appendix_h_glossary.md#cloudwatch)[^7].
+Wir verwenden [JSON Lines](appendix_h_glossary.md#json-lines)-Format (ein JSON-Objekt pro Zeile) für maschinelle Parsierbarkeit und Kompatibilität mit [Loki](appendix_h_glossary.md#loki), [Elasticsearch](appendix_h_glossary.md#elasticsearch) und [CloudWatch](appendix_h_glossary.md#cloudwatch)[^7].
 
 ```json
 // ThemisDB Structured Log Example
@@ -341,11 +341,11 @@ Wir verwenden [JSON Lines](../appendix_h_glossary.md#json-lines)-Format (ein JSO
 - `level` (DEBUG, INFO, WARN, ERROR, FATAL)
 - `service` (themisdb, themisdb-api, themisdb-replicator)
 - `component` (aql-executor, storage-engine, replication-manager)
-- `trace_id` (für Korrelation mit [Distributed Tracing](../appendix_h_glossary.md#distributed-tracing))
+- `trace_id` (für Korrelation mit [Distributed Tracing](appendix_h_glossary.md#distributed-tracing))
 
 **Best Practices:**
 - JSON Lines: Ein Event pro Zeile (newline-delimited)
-- Keine [PII](../appendix_h_glossary.md#personally-identifiable-information) in Logs; User-IDs statt Namen/Emails
+- Keine [PII](appendix_h_glossary.md#personally-identifiable-information) in Logs; User-IDs statt Namen/Emails
 - Query-Hashes statt vollständiger Query-Texte (Performance + Privacy)
 - Rotate & Compress mit zstd (Level 3-6)
 - Strukturierte Felder statt Freitext für Filterbarkeit
@@ -405,7 +405,7 @@ Wir implementieren eine dreistufige Pipeline: Collection → Processing → Stor
 
 ### 38.2.3 Log-Korrelation mit Trace-IDs {#chapter_38_2_3_log-correlation}
 
-[Trace-IDs](../appendix_h_glossary.md#trace-id) ermöglichen Request-Flow-Rekonstruktion über Service-Grenzen hinweg[^3].
+[Trace-IDs](appendix_h_glossary.md#trace-id) ermöglichen Request-Flow-Rekonstruktion über Service-Grenzen hinweg[^3].
 
 ```python
 # log_correlation.py - Trace-ID Propagation
@@ -457,11 +457,11 @@ def handle_request(request):
 
 ## 38.3 Distributed Tracing {#chapter_38_3_tracing}
 
-[Distributed Tracing](../appendix_h_glossary.md#distributed-tracing) visualisiert Request-Flows durch verteilte Systeme und identifiziert Latenz-Hotspots[^3]. Wir nutzen [OpenTelemetry](../appendix_h_glossary.md#opentelemetry)-Standards für Vendor-neutrale Instrumentation.
+[Distributed Tracing](appendix_h_glossary.md#distributed-tracing) visualisiert Request-Flows durch verteilte Systeme und identifiziert Latenz-Hotspots[^3]. Wir nutzen [OpenTelemetry](appendix_h_glossary.md#opentelemetry)-Standards für Vendor-neutrale Instrumentation.
 
 ### 38.3.1 OpenTelemetry Setup (Go API Layer) {#chapter_38_3_1_otel-setup}
 
-Wir instrumentieren den ThemisDB API-Gateway mit [OpenTelemetry](../appendix_h_glossary.md#opentelemetry) Go SDK für automatisches [Tracing](../appendix_h_glossary.md#distributed-tracing) von HTTP-Requests und Database-Queries[^3].
+Wir instrumentieren den ThemisDB API-Gateway mit [OpenTelemetry](appendix_h_glossary.md#opentelemetry) Go SDK für automatisches [Tracing](appendix_h_glossary.md#distributed-tracing) von HTTP-Requests und Database-Queries[^3].
 
 ```go
 // tracing.go - OpenTelemetry Initialization
@@ -554,7 +554,7 @@ func ExecuteAQLWithTracing(ctx context.Context, query string) (*Result, error) {
 
 ### 38.3.2 Trace-Sampling-Strategien {#chapter_38_3_2_sampling}
 
-[Sampling](../appendix_h_glossary.md#sampling) reduziert Trace-Volume und Storage-Kosten bei beibehaltener statistischer Signifikanz[^3]. Wir nutzen adaptive Sampling-Strategien basierend auf [Latenz](../appendix_h_glossary.md#latency) und Error-Status.
+[Sampling](appendix_h_glossary.md#sampling) reduziert Trace-Volume und Storage-Kosten bei beibehaltener statistischer Signifikanz[^3]. Wir nutzen adaptive Sampling-Strategien basierend auf [Latenz](appendix_h_glossary.md#latency) und Error-Status.
 
 **Tabelle 38.4:** Trace-Sampling-Strategien und Trade-offs
 
@@ -631,7 +631,7 @@ def execute_with_sampling(query: str):
 
 ### 38.3.3 Trace-Propagation über Service-Grenzen {#chapter_38_3_3_propagation}
 
-Wir propagieren [Trace-Context](../appendix_h_glossary.md#trace-context) via W3C Traceparent-Header über alle Services hinweg[^3].
+Wir propagieren [Trace-Context](appendix_h_glossary.md#trace-context) via W3C Traceparent-Header über alle Services hinweg[^3].
 
 ```bash
 # W3C Traceparent Format
@@ -644,7 +644,7 @@ traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 
 ## 38.4 Dashboards (Grafana) {#chapter_38_4_dashboards}
 
-[Grafana](../appendix_h_glossary.md#grafana)-[Dashboards](../appendix_h_glossary.md#dashboard) visualisieren [Metriken](../appendix_h_glossary.md#metrics), [Logs](../appendix_h_glossary.md#logging) und [Traces](../appendix_h_glossary.md#distributed-tracing) in einheitlicher UI für schnelle Problem-Diagnose[^8]. Wir präsentieren produktionserprobte Dashboard-Konfigurationen für ThemisDB-Monitoring.
+[Grafana](appendix_h_glossary.md#grafana)-[Dashboards](appendix_h_glossary.md#dashboard) visualisieren [Metriken](appendix_h_glossary.md#metrics), [Logs](appendix_h_glossary.md#logging) und [Traces](appendix_h_glossary.md#distributed-tracing) in einheitlicher UI für schnelle Problem-Diagnose[^8]. Wir präsentieren produktionserprobte Dashboard-Konfigurationen für ThemisDB-Monitoring.
 
 ### 38.4.1 Latenz & Throughput Dashboard {#chapter_38_4_1_latency-throughput}
 
@@ -787,7 +787,7 @@ sum(rate(themisdb_requests_total[5m])) by (operation)
 
 ### 38.4.3 Ressourcen-Dashboard {#chapter_38_4_3_ressourcen-dashboard}
 
-Ressourcen-Monitoring basiert auf USE-Metriken (siehe Abschnitt 38.1.2) und identifiziert Hardware-Bottlenecks. Wir nutzen [Node Exporter](../appendix_h_glossary.md#node-exporter)-Metriken für System-Level-Observability.
+Ressourcen-Monitoring basiert auf USE-Metriken (siehe Abschnitt 38.1.2) und identifiziert Hardware-Bottlenecks. Wir nutzen [Node Exporter](appendix_h_glossary.md#node-exporter)-Metriken für System-Level-Observability.
 
 **Panel: CPU Utilization per Node (Heatmap)**
 
@@ -836,7 +836,7 @@ rate(node_disk_io_time_seconds_total[5m])
 
 ### 38.4.4 Replication & Consistency Dashboard {#chapter_38_4_4_replication-consistency}
 
-Replication-Monitoring visualisiert Lag-Metriken und Consistency-Indikatoren für Multi-Node-Deployments. Kritisch für [Eventual Consistency](../appendix_h_glossary.md#eventual-consistency)-Szenarien.
+Replication-Monitoring visualisiert Lag-Metriken und Consistency-Indikatoren für Multi-Node-Deployments. Kritisch für [Eventual Consistency](appendix_h_glossary.md#eventual-consistency)-Szenarien.
 
 **Panel: Replication Lag per Follower**
 
@@ -960,27 +960,27 @@ groups:
 
 ## 38.5 SLI/SLO & Error Budgets {#chapter_38_5_sli-slo}
 
-[Service Level Indicators (SLI)](../appendix_h_glossary.md#service-level-indicator) und [Service Level Objectives (SLO)](../appendix_h_glossary.md#service-level-objective) definieren messbare Ziele für System-Zuverlässigkeit und balancieren Innovation gegen Stabilität via [Error Budgets](../appendix_h_glossary.md#error-budget)[^1][^9]. Wir folgen dem Google SRE-Ansatz: SLIs messen tatsächliches User-Experience, SLOs definieren akzeptable Grenzen, Error Budgets erlauben kalkulierte Risiken.
+[Service Level Indicators (SLI)](appendix_h_glossary.md#service-level-indicator) und [Service Level Objectives (SLO)](appendix_h_glossary.md#service-level-objective) definieren messbare Ziele für System-Zuverlässigkeit und balancieren Innovation gegen Stabilität via [Error Budgets](appendix_h_glossary.md#error-budget)[^1][^9]. Wir folgen dem Google SRE-Ansatz: SLIs messen tatsächliches User-Experience, SLOs definieren akzeptable Grenzen, Error Budgets erlauben kalkulierte Risiken.
 
 ### 38.5.1 SLI-Definitionen {#chapter_38_5_1_sli-definitions}
 
-Wir definieren [SLIs](../appendix_h_glossary.md#service-level-indicator) für vier kritische Dimensionen: [Availability](../appendix_h_glossary.md#availability), [Latenz](../appendix_h_glossary.md#latency), [Durability](../appendix_h_glossary.md#durability), Freshness[^9].
+Wir definieren [SLIs](appendix_h_glossary.md#service-level-indicator) für vier kritische Dimensionen: [Availability](appendix_h_glossary.md#availability), [Latenz](appendix_h_glossary.md#latency), [Durability](appendix_h_glossary.md#durability), Freshness[^9].
 
 **Tabelle 38.5:** ThemisDB SLI/SLO-Definitionen mit Error Budgets
 
 | SLI | Messung | SLO-Target | Zeitfenster | Error Budget (30d) | Business Impact |
 |-----|---------|------------|-------------|-------------------|-----------------|
-| [Availability](../appendix_h_glossary.md#availability) | `(HTTP 2xx+3xx)/Total` | 99.95% | 30 Tage | 21.6 Min | User kann nicht zugreifen |
+| [Availability](appendix_h_glossary.md#availability) | `(HTTP 2xx+3xx)/Total` | 99.95% | 30 Tage | 21.6 Min | User kann nicht zugreifen |
 | Latenz Read P99 | `histogram_quantile(0.99, ...)` | < 200ms | 5 Min | 0.05% Requests | Langsame Dashboards |
 | Latenz Write P99 | `histogram_quantile(0.99, ...)` | < 400ms | 5 Min | 0.05% Requests | Verzögerte Datenspeicherung |
-| [Durability](../appendix_h_glossary.md#durability) | Data Loss Events | 0 | 30 Tage | 0 Events | Datenverlust |
+| [Durability](appendix_h_glossary.md#durability) | Data Loss Events | 0 | 30 Tage | 0 Events | Datenverlust |
 | Freshness (Repl) | Replication Lag P99 | < 2s | 5 Min | 0.01% (>2s) | Stale Reads |
 
 **Methodologie:** SLO-Targets basieren auf historischen P95-Werten + 20% Safety Margin, validiert über 90-Tage-Baseline.
 
 ### 38.5.2 Error Budget Berechnung {#chapter_38_5_2_error-budget}
 
-[Error Budget](../appendix_h_glossary.md#error-budget) = `(1 - SLO) × Zeitfenster`. Wir implementieren automatische Budget-Tracking mit [Prometheus](../appendix_h_glossary.md#prometheus).
+[Error Budget](appendix_h_glossary.md#error-budget) = `(1 - SLO) × Zeitfenster`. Wir implementieren automatische Budget-Tracking mit [Prometheus](appendix_h_glossary.md#prometheus).
 
 ```python
 # error_budget.py - Error Budget Calculator und Tracker
@@ -1137,7 +1137,7 @@ labels:
 
 ## 38.6 Alerting Design {#chapter_38_6_alerting}
 
-[Alerting](../appendix_h_glossary.md#alerting)-Systeme müssen früh, präzise und rauscharm warnen[^1][^9]. Wir implementieren Multi-Window-Burn-Rate-Alerts, symptom-basierte Notifications mit [Prometheus Alertmanager](../appendix_h_glossary.md#alertmanager) und intelligentes Alert-Routing.
+[Alerting](appendix_h_glossary.md#alerting)-Systeme müssen früh, präzise und rauscharm warnen[^1][^9]. Wir implementieren Multi-Window-Burn-Rate-Alerts, symptom-basierte Notifications mit [Prometheus Alertmanager](appendix_h_glossary.md#alertmanager) und intelligentes Alert-Routing.
 
 ### 38.6.1 Alert-Design-Prinzipien {#chapter_38_6_1_alert-principles}
 
@@ -1147,7 +1147,7 @@ Wir folgen dem "Symptom-not-Cause"-Prinzip: Alerts warnen bei User-Impact (hohe 
 1. **Actionable:** Jeder Alert erfordert menschliche Intervention
 2. **Symptom-based:** User-Experience-Impact, nicht Server-Metriken
 3. **Multi-window:** Mehrere Zeitfenster zur False-Positive-Reduktion
-4. **Contextualized:** Alerts enthalten [Runbook](../appendix_h_glossary.md#runbook)-Links, Dashboards, Logs
+4. **Contextualized:** Alerts enthalten [Runbook](appendix_h_glossary.md#runbook)-Links, Dashboards, Logs
 5. **Routed:** Alerts gehen an richtiges Team (DB-Team, SRE, On-Call)
 
 ### 38.6.2 Prometheus Alert Rules {#chapter_38_6_2_alert-rules}
@@ -1276,7 +1276,7 @@ groups:
 
 ### 38.6.3 Alertmanager Configuration {#chapter_38_6_3_alertmanager}
 
-[Alertmanager](../appendix_h_glossary.md#alertmanager) dedupliziert, gruppiert und routet Alerts zu verschiedenen Notification-Channels[^4].
+[Alertmanager](appendix_h_glossary.md#alertmanager) dedupliziert, gruppiert und routet Alerts zu verschiedenen Notification-Channels[^4].
 
 ```yaml
 # alertmanager.yaml - Alert Routing und Grouping
@@ -1466,7 +1466,7 @@ traceroute storage-backend.local
 
 ### 38.7.3 Runbook: Replication Lag {#chapter_38_7_3_runbook-replication-lag}
 
-Replication Lag beeinträchtigt Read-Freshness und kann zu Inconsistencies führen. Kritisch bei [Eventual Consistency](../appendix_h_glossary.md#eventual-consistency)-Architekturen.
+Replication Lag beeinträchtigt Read-Freshness und kann zu Inconsistencies führen. Kritisch bei [Eventual Consistency](appendix_h_glossary.md#eventual-consistency)-Architekturen.
 
 **Symptom:** Replication Lag > SLO-Threshold (z.B. > 2 Sekunden für 99% der Zeit).
 
@@ -1541,7 +1541,7 @@ Out-of-Memory (OOM) Events führen zu Process-Kills und Service-Outages. Proakti
 
 ## 38.7 Runbooks (Operations Playbooks) {#chapter_38_7_runbooks}
 
-[Runbooks](../appendix_h_glossary.md#runbook) sind strukturierte Diagnose- und Mitigations-Playbooks für häufige Incidents[^1]. Wir präsentieren produktionserprobte Runbooks für ThemisDB-spezifische Probleme mit klaren Schritt-für-Schritt-Anleitungen.
+[Runbooks](appendix_h_glossary.md#runbook) sind strukturierte Diagnose- und Mitigations-Playbooks für häufige Incidents[^1]. Wir präsentieren produktionserprobte Runbooks für ThemisDB-spezifische Probleme mit klaren Schritt-für-Schritt-Anleitungen.
 
 ### 38.7.1 Runbook: Hohe Query-Latenz {#chapter_38_7_1_runbook-latency}
 
@@ -1767,7 +1767,7 @@ kubectl exec themisdb-0 -- themisdb-admin \
 
 ## 38.8 Chaos Engineering & GameDays {#chapter_38_8_chaos}
 
-[Chaos Engineering](../appendix_h_glossary.md#chaos-engineering) testet System-Resilienz durch kontrollierte Failure-Injection[^10]. Wir führen monatliche GameDays durch, um Incident-Response zu üben und Schwachstellen zu identifizieren.
+[Chaos Engineering](appendix_h_glossary.md#chaos-engineering) testet System-Resilienz durch kontrollierte Failure-Injection[^10]. Wir führen monatliche GameDays durch, um Incident-Response zu üben und Schwachstellen zu identifizieren.
 
 ### 38.8.1 Failure Modes Testing {#chapter_38_8_1_failure-modes}
 
@@ -1843,7 +1843,7 @@ experiments:
 
 ## 38.9 Capacity Planning {#chapter_38_9_capacity}
 
-Proaktive [Capacity Planning](../appendix_h_glossary.md#capacity-planning) verhindert Performance-Degradation durch Ressourcen-Erschöpfung[^1]. Wir extrapolieren Wachstumsraten und planen Headroom für Traffic-Spikes.
+Proaktive [Capacity Planning](appendix_h_glossary.md#capacity-planning) verhindert Performance-Degradation durch Ressourcen-Erschöpfung[^1]. Wir extrapolieren Wachstumsraten und planen Headroom für Traffic-Spikes.
 
 ### 38.9.1 Wachstums-Forecasting {#chapter_38_9_1_forecasting}
 
@@ -1917,7 +1917,7 @@ print(f"Growth Rate: {forecast['growth_percentage']:.1f}% per day")
 
 ## 38.10 On-Call Playbook Essentials {#chapter_38_10_oncall}
 
-Effektives [On-Call](../appendix_h_glossary.md#on-call)-Management reduziert [MTTR](../appendix_h_glossary.md#mean-time-to-recovery) und On-Call-Burden[^1]. Wir implementieren strukturierte Escalation-Policies und Post-Mortem-Prozesse.
+Effektives [On-Call](appendix_h_glossary.md#on-call)-Management reduziert [MTTR](appendix_h_glossary.md#mean-time-to-recovery) und On-Call-Burden[^1]. Wir implementieren strukturierte Escalation-Policies und Post-Mortem-Prozesse.
 
 **On-Call Rotation:**
 - **Primary On-Call:** 1 Woche Rotation, 24/7 Verfügbarkeit
@@ -1966,20 +1966,20 @@ Effektives [On-Call](../appendix_h_glossary.md#on-call)-Management reduziert [MT
 
 ## Zusammenfassung {#chapter_38_11_zusammenfassung}
 
-Wir präsentierten ein ganzheitliches [Observability](../appendix_h_glossary.md#observability)- und [SRE](../appendix_h_glossary.md#site-reliability-engineering)-Framework für [ThemisDB](../appendix_h_glossary.md#themisdb)-Produktionsumgebungen. Die Three Pillars ([Metrics](../appendix_h_glossary.md#metrics), [Logs](../appendix_h_glossary.md#logging), [Traces](../appendix_h_glossary.md#distributed-tracing)) kombiniert mit klaren [SLOs](../appendix_h_glossary.md#service-level-objective), präzisem [Alerting](../appendix_h_glossary.md#alerting) und strukturierten [Runbooks](../appendix_h_glossary.md#runbook) bilden die Grundlage für zuverlässigen Database-Betrieb.
+Wir präsentierten ein ganzheitliches [Observability](appendix_h_glossary.md#observability)- und [SRE](appendix_h_glossary.md#site-reliability-engineering)-Framework für [ThemisDB](appendix_h_glossary.md#themisdb)-Produktionsumgebungen. Die Three Pillars ([Metrics](appendix_h_glossary.md#metrics), [Logs](appendix_h_glossary.md#logging), [Traces](appendix_h_glossary.md#distributed-tracing)) kombiniert mit klaren [SLOs](appendix_h_glossary.md#service-level-objective), präzisem [Alerting](appendix_h_glossary.md#alerting) und strukturierten [Runbooks](appendix_h_glossary.md#runbook) bilden die Grundlage für zuverlässigen Database-Betrieb.
 
 **Key Takeaways:**
 
-1. **Metrics:** [Prometheus](../appendix_h_glossary.md#prometheus) + [Grafana](../appendix_h_glossary.md#grafana) für Time-Series-Monitoring, RED/USE-Prinzipien
-2. **Logging:** Strukturierte [JSON Lines](../appendix_h_glossary.md#json-lines), [Trace-ID](../appendix_h_glossary.md#trace-id)-Korrelation, Tiered Retention
-3. **Tracing:** [OpenTelemetry](../appendix_h_glossary.md#opentelemetry) für Request-Flow-Visibility, adaptive Sampling
+1. **Metrics:** [Prometheus](appendix_h_glossary.md#prometheus) + [Grafana](appendix_h_glossary.md#grafana) für Time-Series-Monitoring, RED/USE-Prinzipien
+2. **Logging:** Strukturierte [JSON Lines](appendix_h_glossary.md#json-lines), [Trace-ID](appendix_h_glossary.md#trace-id)-Korrelation, Tiered Retention
+3. **Tracing:** [OpenTelemetry](appendix_h_glossary.md#opentelemetry) für Request-Flow-Visibility, adaptive Sampling
 4. **SLI/SLO:** Error Budgets balancieren Innovation vs. Stability, Multi-Window Burn-Rate-Alerts
-5. **Alerting:** Symptom-based, Actionable, Context-rich mit [Runbook](../appendix_h_glossary.md#runbook)-Links
+5. **Alerting:** Symptom-based, Actionable, Context-rich mit [Runbook](appendix_h_glossary.md#runbook)-Links
 6. **Runbooks:** Strukturierte Playbooks für High-Latency, Replication-Lag, OOM, Disk-Full
 7. **Chaos:** Monatliche GameDays validieren Resilienz, Post-Mortems dokumentieren Learnings
 8. **Capacity:** Proaktives Forecasting mit 40-50% Headroom-Targets
 
-**Iterativer Improvement-Prozess:** Observability ist kontinuierliche Verbesserung. Nutzen Sie Post-Mortems für Runbook-Updates, [Chaos Engineering](../appendix_h_glossary.md#chaos-engineering) für Resilienz-Testing, und [Capacity Planning](../appendix_h_glossary.md#capacity-planning) für proaktive Skalierung. Für tiefere Performance-Analyse siehe → Kapitel 39: Performance Tuning Cookbook, für Incident-Management → Kapitel 27: Troubleshooting.
+**Iterativer Improvement-Prozess:** Observability ist kontinuierliche Verbesserung. Nutzen Sie Post-Mortems für Runbook-Updates, [Chaos Engineering](appendix_h_glossary.md#chaos-engineering) für Resilienz-Testing, und [Capacity Planning](appendix_h_glossary.md#capacity-planning) für proaktive Skalierung. Für tiefere Performance-Analyse siehe → Kapitel 39: Performance Tuning Cookbook, für Incident-Management → Kapitel 27: Troubleshooting.
 
 ---
 

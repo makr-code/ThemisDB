@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 16: Horizontal Scaling mit Sharding
 
 ## v2.4.0-alpha roadmap alignment
@@ -9,7 +23,11 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick
 
-ThemisDB bietet **Production-Ready Horizontal Scaling** durch Hash-basiertes Sharding mit automatischem Rebalancing. Dieses Kapitel erklärt die Sharding-Architektur, Deployment-Szenarien und Performance-Charakteristiken für Enterprise-Umgebungen.
+ThemisDB enthält Hash-, Range-, Raft-, Transfer- und Rebalancing-Komponenten für
+Sharding. Die Alpha-Release-Klassifikation ist jedoch nicht production-ready;
+verteilte Recovery-, Transport-, Autorisierungs-, Deployment- und
+repräsentative Performance-Evidenz bleiben offen. Dieses Kapitel trennt deshalb
+Quellkomponenten und Ziele von freigegebenem Betriebsverhalten.
 
 **Was Sie in diesem Kapitel lernen werden:**
 - Sharding-Architektur und Routing-Mechanismen
@@ -20,7 +38,7 @@ ThemisDB bietet **Production-Ready Horizontal Scaling** durch Hash-basiertes Sha
 
 **Voraussetzungen:** Kapitel 2 (Architektur), Kapitel 21 (Performance)
 
-**Status:** ✅ Production-Ready seit v1.4 (Dezember 2025)
+**Status:** 🟡 Komponentenreich, `v2.4.0-alpha`; Multi-Node-Release-Gates offen
 
 ---
 
@@ -234,7 +252,7 @@ sharding:
 
 **Charakteristiken:**
 - **Kapazität:** 2× Single-Node (~20 TB)
-- **Throughput:** ~1.8× Single-Node (91% Scaling Efficiency)
+- **Historisches Zielbeispiel Throughput:** ~1.8× Single-Node (91 % Scaling-Effizienz; nicht aktuell releasevalidiert)
 - **Redundanz:** RF=2 (jeder Shard hat 1 Replica auf anderem Node)
 - **Kosten:** 2× Hardware, <2× Betriebskosten
 
@@ -290,9 +308,9 @@ sharding:
 
 **Charakteristiken:**
 - **Kapazität:** 8× Single-Node (~80 TB)
-- **Throughput:** ~7.3× Single-Node (91% Scaling Efficiency)
-- **p99 Latenz:** 1.25ms (nur 0.43× Single-Node dank Parallelität!)
-- **Rebalance-Zeit:** ~8-10 Minuten bei 4→8 Expansion
+- **Historisches Zielbeispiel Throughput:** ~7.3× Single-Node (91 % Scaling-Effizienz; nicht aktuell releasevalidiert)
+- **Historisches Beispiel p99:** 1,25 ms; Hardware, Workload und Rohartefakt erneut zu validieren
+- **Historisches Rebalance-Ziel:** ~8–10 Minuten bei 4→8-Erweiterung
 
 **Use Case:** Große Enterprise Deployments (40-80 TB, 400K+ ops/sec)
 
@@ -1097,7 +1115,8 @@ services:
 
 ### 16.11.1 Hot Spare
 
-**Neu in v1.4.0-alpha:** Automatisches Failover bei Node-Ausfällen mit Hot-Spare-Nodes für maximale Verfügbarkeit.
+**Status:** Hot-Spare-/Failover-Komponenten sind vorhanden; ein automatischer,
+end-to-end belegter `v1.4.0`-Produktionspfad ist nicht bestätigt.
 
 **Konzept:**
 
@@ -1354,7 +1373,9 @@ watch -n 0.5 'curl -s http://localhost:8765/cluster/status | jq .nodes'
 
 ### 16.11.2 WAL Replication
 
-**Neu in v1.4.0-alpha:** Write-Ahead-Log basierte Replikation für Zero-Data-Loss und kontinuierliche Synchronisation.
+**Status:** WAL-Replikationskomponenten sind vorhanden. Zero-Data-Loss,
+Follower-ACK, Transport, Recovery und kontinuierliche Synchronisation müssen
+über den realen Hostpfad nachgewiesen werden und sind nicht pauschal GA.
 
 **Konzept:**
 
@@ -1395,8 +1416,9 @@ replication:
 ```
 
 **Vorteile:**
-- ✅ Zero Data Loss garantiert
-- ✅ Replica immer auf aktuellem Stand
+- 🟡 Zero-Data-Loss-/Replica-Freshness-Ziel; hängt von durablem Transport,
+  ACK-Semantik, Quorum und Recovery-Evidenz ab
+- 🟡 Replica-Freshness muss über den realen Replikationspfad gemessen werden
 
 **Nachteile:**
 - ⚠️ Höhere Write-Latenz (+50-100ms)
@@ -1688,12 +1710,17 @@ rebalance:
 
 ## 16.13 Zusammenfassung
 
-**ThemisDB Sharding bietet:**
-- ✅ **Production-Ready:** 91% Scaling Efficiency bis 8 Nodes
-- ✅ **Auto-Rebalancing:** <15% Dip, <5min Recovery
-- ✅ **Fault Tolerant:** <60s Recovery bei Replica-Failure
-- ✅ **Cost-Efficient:** 67-92% günstiger als Hyperscaler
-- ✅ **Native Multi-Model:** Sharding funktioniert über alle Datenmodelle
+**ThemisDB-Sharding-Quellen enthalten:**
+- 🟡 Hash-/Range-/Raft-/Transfer-/Rebalancing-Komponenten und fokussierte Tests
+- 🟡 Skalierungs-, Rebalancing- und Recovery-Zielwerte; aktuelle
+  repräsentative Hardware- und Fault-Run-Nachweise sind offen
+- 🟡 Multi-Model-Pfade, deren atomare Cross-Model- und Clustersemantik separat
+  zu validieren ist
+
+**Nicht freigegeben:** Aussagen wie 91 % Effizienz, `<15 %` Rebalancing-Dip,
+`<5 min` Recovery, `<60 s` Replica-Recovery oder 67–92 % Kostenvorteil gelten
+nur als historische Ziele/Benchmarks, solange kein aktuelles, SHA-gebundenes
+Evidenzartefakt verlinkt ist.
 
 **Nächste Schritte:**
 - Kapitel 19: Monitoring für detailliertes Observability-Setup
@@ -1721,7 +1748,8 @@ rebalance:
 - `tools/fault_injector.py` - Chaos-Engineering-Tool
 
 **Konfiguration:**
-- `config/sharding/shard-router-example.yaml` - Production-Ready Config
+- `config/sharding/shard-router-example.yaml` - historisches Konfigurationsbeispiel;
+  vor Nutzung gegen aktuellen Router-, Security- und Multi-Node-Vertrag prüfen
 - `.github/workflows/sharding-benchmark.yml` - CI/CD Benchmarks
 
 ## 16.14 Sharding C++ Produktions-API (v1.x) {#sharding-cpp-api}

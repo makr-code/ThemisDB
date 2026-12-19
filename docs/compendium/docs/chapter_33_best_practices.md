@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 33: Best Practices & Design Patterns
 
 [docs](../../README.md) > [compendium](../README.md) > [chapters](./README.md)
@@ -30,7 +44,11 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick
 
-Production-ready ThemisDB-Anwendungen folgen bewährten Patterns für Performance, Sicherheit, und Wartbarkeit. Dieses Kapitel sammelt Battle-tested Best Practices aus realen Deployments.
+Dieses Kapitel sammelt Design- und Betriebs-Patterns für ThemisDB-Anwendungen.
+Sie unterstützen produktionsorientierte Entscheidungen, ersetzen aber weder
+Release-Gates, aktuelle Benchmarks noch Deployment-spezifische Tests. Tabellen
+mit Latenz- und Durchsatzwerten sind mangels angehängter Run-Manifeste als
+illustrative Vergleiche zu lesen.
 
 **Was Sie in diesem Kapitel lernen:**
 - Normalisierung und Normalformen
@@ -467,7 +485,9 @@ Wir beobachten, dass NoSQL-Systeme Denormalisierung als First-Class-Konzept unte
 | **Insert New Order** | 1.2ms (3 inserts) | 0.8ms (1 insert) | **1.5x** | Transactional insert |
 | **Storage Overhead** | 100% (baseline) | 180% (+80%) | - | 1M orders, redundante Customer-Daten |
 
-*Testsystem: ThemisDB 3.11, 8 CPU cores, 32GB RAM, NVMe SSD, Median von 1000 Runs*
+*Historisches/illustratives Rechenbeispiel; kein aktuelles ThemisDB-Release. Die
+kanonische Revision ist `v2.4.0-alpha`. Konkrete Werte benötigen Revision,
+Workload, Rohartefakt und Wiederholungsnachweis.*
 
 **Wissenschaftliche Referenzen:**
 
@@ -487,7 +507,7 @@ Wir klassifizieren Schema-Änderungen nach ihrer Kompatibilität mit existierend
 
 **Expand-Only Changes:** Wir präferieren additive Änderungen (neue Spalten mit Defaults, neue Collections), die keine Migration existierender Daten erfordern. Diese sind inherent backward-compatible.
 
-**Blue-Green Deployment:** Wir deployen parallele Schema-Versionen und switchen Traffic nach erfolgreicher Validierung (siehe [Kapitel 35](chapter_35_data_modeling.md#chapter_35_versioning)).
+**Blue-Green Deployment:** Wir deployen parallele Schema-Versionen und switchen Traffic nach erfolgreicher Validierung (siehe [Kapitel 35](chapter_35_data_modeling_patterns.md#chapter_35_versioning)).
 
 **Dual-Write Pattern:** Wir schreiben temporär in alte und neue Schema-Varianten parallel, um schrittweise Migration zu ermöglichen.
 

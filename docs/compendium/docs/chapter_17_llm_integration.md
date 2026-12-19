@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 17: LLM-Integration und Prompt Engineering
 
 ## v2.4.0-alpha roadmap alignment
@@ -9,14 +23,21 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick
 
-ThemisDB bietet eine nahtlose Integration von Large Language Models (LLMs) direkt in die Datenbankebene. Diese Integration ermöglicht es, LLM-Funktionalitäten wie Text-Generierung, Embedding-Erstellung, semantische Suche und RAG (Retrieval Augmented Generation) Patterns direkt in AQL-Queries zu verwenden.
+ThemisDB enthält LLM-, llama.cpp-, Embedding-, RAG- und Prompt-Komponenten, die
+über unterschiedliche C++-APIs und opt-in Hostpfade erreichbar sind. Die
+Quell-/Provider-Präsenz ist nicht automatisch eine freigegebene Datenbanksyntax,
+ein produktiver Modell-Endpoint oder eine durchgängige Releasequalifikation.
 
 **Hauptvorteile:**
-- **Native LLM-Funktionen** - PROMPT(), GENERATE(), EMBED() direkt in AQL
+- **Parser-/Handler-Fläche** - `LLM INFER`, `LLM RAG` und `LLM EMBED`;
+  die häufig dokumentierten Funktionen `PROMPT()`, `GENERATE()` und `EMBED()`
+  sind in dieser Form kein belegter, vollständiger AQL-Vertrag
 - **Text-to-AQL Generierung** - Natürlichsprachliche Query-Erstellung
 - **RAG Patterns** - Semantische Suche mit Kontext-Anreicherung
 - **Vector Search Integration** - Kombiniert mit Chapter 8 für Semantic Search
-- **Multi-Model LLM** - Unterstützung für OpenAI, Anthropic, Ollama, lokale Models
+- **Provider-Integration** - konkrete llama.cpp-/Plugin-/lokale Providerpfade;
+  externe OpenAI-/Anthropic-/Ollama-Anforderungen separat konfigurieren und
+  gegen den aktiven Host nachweisen
 
 ```mermaid
 graph TB
@@ -3275,9 +3296,13 @@ FOR v, e, p IN 1..10 OUTBOUND
 
 ### 17.13.6 LoRA Production Workflow & PEFT Framework Integration
 
-**Production-Ready Training Pipeline mit HuggingFace PEFT**
+**PEFT-/Training-Integrationsbeispiel (Produktionsfreigabe offen)**
 
-ThemisDB integriert mit dem HuggingFace PEFT (Parameter-Efficient Fine-Tuning) Framework für professionelle LoRA-Trainings-Workflows:
+Dieses Szenario zeigt einen möglichen HuggingFace-PEFT-Workflow. Der
+Repository-Quellstand belegt Schnittstellen und einzelne CPU-/Testpfade, aber
+noch keine freigegebene End-to-End-Training-, Serving-, Qualitäts- oder
+Durchsatzqualifikation. Beispiel-Clientaufrufe sind gegen den aktuellen SDK-
+Vertrag zu prüfen.
 
 **Schritt 1: Daten Export aus ThemisDB**
 
@@ -4335,7 +4360,8 @@ CommBackend selectBackend() {
 | 4 | 4.0x | 3.6x | 90% | 10% |
 | 8 | 8.0x | 6.8x | 85% | 15% |
 
-**Benchmark-Results (Llama-2-7B, LoRA Rank 16):**
+**Historische/illustrative Skalierungswerte (Llama-2-7B, LoRA Rank 16); kein
+aktueller Resultatartefakt:**
 
 ```aql
 // Multi-GPU Scaling Benchmark
@@ -5668,22 +5694,26 @@ ThemisDB's umfassende LLM-Integration ermöglicht:
 
 Die Integration von LLMs direkt in die Datenbankebene reduziert Latenz, vereinfacht Architektur und ermöglicht völlig neue Anwendungsfälle von intelligenter Datenanalyse bis zu automatisierter Content-Generierung.
 
-**Leistungs-Highlights:**
+**Historische Performance-Ziele und Beispielmesswerte — keine aktuelle
+Produktions- oder Releasegarantie:**
 
-| Feature | Metrik | Zielwert | Production-Ready |
-|---------|--------|----------|------------------|
-| Embedding Generation | < 50ms/doc | ✅ 30ms | ✅ Yes |
-| RAG Retrieval (50K docs) | P95 < 200ms | ✅ 100ms | ✅ Yes |
-| LoRA Adapter Switch | < 100ms | ✅ 50ms | ✅ Yes |
-| QLoRA Memory | 65% reduction | ✅ 65% | ✅ Yes |
-| Multi-GPU Efficiency | > 85% @ 4 GPUs | ✅ 90% | ✅ Yes |
-| Fused Kernels Speedup | 2-3x | ✅ 2.9x | ✅ Yes |
+| Feature | Historisches Ziel | Historischer Beispielwert | Aktueller Evidenzstatus |
+|---------|-------------------|---------------------------|-------------------------|
+| Embedding Generation | < 50 ms/doc | 30 ms | Representative Modell-/Hardware-Evidenz offen |
+| RAG Retrieval (50K Docs) | P95 < 200 ms | 100 ms | Korpus, Host, Workload und Artefakt offen |
+| LoRA Adapter Switch | < 100 ms | 50 ms | Release-qualifizierter Adapter-/Serving-Pfad offen |
+| QLoRA Memory | 65 % Reduktion | 65 % | Reale Modell-/Hardware- und Build-Profil-Evidenz offen |
+| Multi-GPU Efficiency | > 85 % @ 4 GPUs | 90 % | Reproduzierbarer Multi-GPU-Benchmark offen |
+| Fused Kernels Speedup | 2–3× | 2,9× | Simulierte/komponentenbasierte Messung; nicht als Produkt-SLO freigegeben |
 
 ---
 
 ## 17.24 LLM Produktionskomponenten — C++ API (v1.0)
 
-Dieser Abschnitt dokumentiert die drei produktionsreifen C++ Schlüsselkomponenten des LLM-Moduls: **LlamaWrapper** (Multi-Modal Inference), **MultiLoRAManager** (vLLM-inspiriertes LoRA-Management) und **ProductionValidator** (End-to-End Validierungsrahmen).
+Dieser Abschnitt inventarisiert drei C++-Komponenten: `LlamaWrapper`,
+`MultiLoRAManager` und `ProductionValidator`. Ihre Quell-, Build- und Testpfade
+sind nicht gleichbedeutend mit einer produktionsfreigegebenen End-to-End-,
+Hardware-, Provider- oder Deployment-Qualifikation.
 
 ### 17.24.1 LlamaWrapper — llama.cpp Integration mit Vision-Support
 
@@ -6710,7 +6740,7 @@ damit die aktive Selbst-Abfrage (FLARE) im RAG-Stack.  Zuvor war
 `performDynamicRetrieval()` immer leer — die FLARE-Schleife lief also ohne
 neues Material.
 
-**Referenz-Dokumentation:** [docs/flare_retrieval_callback_bridge.md](../../docs/flare_retrieval_callback_bridge.md)
+**Referenz-Dokumentation:** [docs/flare_retrieval_callback_bridge.md](../../ARCHIVED/implementation-summaries/flare_retrieval_callback_bridge.md)
 
 ### 17.30.1 RetrievalCallback und `setRetrievalCallback()`
 
@@ -6814,7 +6844,7 @@ cmake -DTHEMIS_ENABLE_LLM=ON -DTHEMIS_ENABLE_LORA=ON ..
 | Komponente | Implementierung | Status | Empfehlung |
 |-----------|----------------|--------|------------|
 | `LoRAAdapterManager` | `include/llm/lora_framework/lora_adapter_manager.h` | Legacy (deprecated) | Nicht für Neuentwicklung |
-| `MultiLoRAManager` | vLLM-Style, Multi-GPU-Unterstützung | Produktionsreif ✅ | Empfohlen |
+| `MultiLoRAManager` | vLLM-inspirierte API und Multi-GPU-/Fallback-Pfade | 🟡 Source-Komponente; Host-/Hardware-Evidenz offen | Empfohlener Entwicklungspfad |
 
 > **Wichtig:** Der legacy `LoRAAdapterManager` lädt Adapter, wendet sie aber nicht auf Modellgewichte an (bekanntes Issue: `applyAdapter()` ohne Gewichtsfusion). Für produktiven Einsatz ausschließlich `MultiLoRAManager` verwenden.
 
@@ -6918,10 +6948,10 @@ ThemisDB unterstützt **ONNX**-Modelle und **CLIP** (Contrastive Language–Imag
 
 | Feature | Status | Build-Flag |
 |---------|--------|-----------|
-| ONNX Runtime Integration | ✅ Produktionsreif | `-DTHEMIS_ENABLE_ONNX=ON` |
-| CLIP-Embeddings (Text+Bild) | ✅ Produktionsreif | `-DTHEMIS_ENABLE_CLIP=ON` |
+| ONNX Runtime Integration | 🟡 Build-/Runtime-Pfad; Modell- und Provider-Evidenz prüfen | `-DTHEMIS_ENABLE_ONNX=ON` |
+| CLIP-Embeddings (Text+Bild) | 🟡 Plugin-/Fallback-Pfad; reale Modellinferenz prüfen | `-DTHEMIS_ENABLE_CLIP=ON` |
 | Vision/LLaVA Multi-Modal | ⚠️ Experimentell | `-DTHEMIS_ENABLE_VISION=ON` |
-| Flash Attention (CUDA) | ✅ Produktionsreif | CUDA erforderlich |
+| Flash Attention (CUDA) | 🟡 Kernel-/Fallback-Pfad; representative GPU-Evidenz offen | CUDA erforderlich |
 
 ---
 
@@ -6937,7 +6967,7 @@ ThemisDB unterstützt **ONNX**-Modelle und **CLIP** (Contrastive Language–Imag
 | `applyAdapter()` gibt true zurück, aber Modell zeigt keine Veränderung | `applyAdapter()` fusioniert keine Gewichte im Legacy-Manager | `MultiLoRAManager::loadAndApply()` verwenden |
 | Memory Leak bei VRAMAllocator | `new`/`delete` statt Smart Pointer | `std::unique_ptr<VRAMAllocator>` verwenden |
 | LLM-Modul nicht verfügbar | Build-Flag fehlt | `-DTHEMIS_ENABLE_LLM=ON` beim Build setzen |
-| llama.cpp nicht gefunden | Externes Submodul fehlt | `git submodule update --init external/llama.cpp` |
+| llama.cpp nicht gefunden | Externes Submodul fehlt | `git submodule update --init llama.cpp` |
 | Embedding-Dimensionen stimmen nicht überein | Falsches Embedding-Modell | `embedding_dim` in Config prüfen; Konsistenz zwischen Index-Erstellung und Abfrage |
 | RAG gibt irrelevante Ergebnisse | Zu niedriger `similarity_threshold` | `similarity_threshold` auf ≥0.75 erhöhen; HNSW `ef_search` erhöhen |
 | Vision-Feature instabil | LLaVA experimenteller Status | Feature-Flag deaktivieren für Produktion; Stable-Version abwarten |
@@ -6952,11 +6982,11 @@ ThemisDB unterstützt **ONNX**-Modelle und **CLIP** (Contrastive Language–Imag
 |-------|----------------------|--------------------------|
 | LLM Modul Übersicht | [`src/llm/README.md`](../../../src/llm/README.md) | [`docs/de/llm/README.md`](../../../docs/de/llm/README.md) |
 | LoRA Framework Build | [`src/llm/lora_framework/`](../../../src/llm/lora_framework/) | [`docs/de/lora/LORA_BUILD_GUIDE.md`](../../../docs/de/lora/LORA_BUILD_GUIDE.md) |
-| LoRA Stabilitätsanalyse | [`include/llm/lora_framework/lora_adapter_manager.h`](../../../include/llm/lora_framework/lora_adapter_manager.h) | [`docs/de/lora/SYSTEMATIC_LORA_ANALYSIS.md`](../../../docs/de/lora/SYSTEMATIC_LORA_ANALYSIS.md) |
+| LoRA Stabilitätsanalyse | [`include/llm/lora_framework/lora_adapter_manager.h`](../../../include/llm/llama_lora_adapter.h) | [`docs/de/lora/SYSTEMATIC_LORA_ANALYSIS.md`](../../../docs/de/lora/SYSTEMATIC_LORA_ANALYSIS.md) |
 | RAG Architektur | [`src/rag/ARCHITECTURE.md`](../../../src/rag/ARCHITECTURE.md) | [`docs/de/rag/PRIMARY_SOURCES.md`](../../../docs/de/rag/PRIMARY_SOURCES.md) |
 | Kontinuierliches Lernen | [`src/rag/`](../../../src/rag/) | [`docs/de/rag/KONTINUIERLICHES_LERNEN.md`](../../../docs/de/rag/KONTINUIERLICHES_LERNEN.md) |
 | ONNX/CLIP | [`src/onnx_clip/`](../../../src/onnx_clip/) | [`docs/de/onnx_clip/`](../../../docs/de/onnx_clip/) |
-| llama.cpp Integration | [`external/llama.cpp`](../../../external/llama.cpp) | [`docs/de/llama_cpp/`](../../../docs/de/llama_cpp/) |
+| llama.cpp Integration | [`external/llama.cpp`](../../../.gitmodules) | [`docs/de/llama_cpp/`](../../../docs/de/llama_cpp/) |
 
 **→ Verwandte Kapitel:** [Kapitel 8 (Vector Search)](chapter_08_vector.md) · [Kapitel 16 (ML)](chapter_16_ml.md) · [Kapitel 24 (AI Ethics)](chapter_24_ai_ethics.md)
 

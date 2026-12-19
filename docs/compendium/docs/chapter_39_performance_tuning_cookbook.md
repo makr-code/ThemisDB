@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 39: Performance Tuning Cookbook {#chapter_39_performance-tuning-cookbook}
 
 ## v2.4.0-alpha roadmap alignment
@@ -9,16 +23,20 @@ The chapter aligns to the current implementation status, operational constraints
 
 ## Überblick {#chapter_39_0_ueberblick}
 
-Wir präsentieren ein wissenschaftlich fundiertes, praxisorientiertes Tuning-Kochbuch für [ThemisDB](../appendix_h_glossary.md#themisdb). Performance-Optimierung in Datenbanksystemen folgt systematischen Prinzipien, die wir in diesem Kapitel anhand konkreter Symptom-Diagnose-Fix-Pattern vermitteln. Jede Sektion kombiniert theoretische Grundlagen mit messbaren [Benchmarks](../appendix_h_glossary.md#benchmark) und produktionserprobten [AQL](../appendix_h_glossary.md#aql)-Beispielen. Wir orientieren uns an Graefes Optimierungstheorie[^2] und den RocksDB-Performance-Best-Practices[^3], adaptiert für ThemisDBs [MVCC](../appendix_h_glossary.md#mvcc)-basierte Architektur (siehe auch → Kapitel 2: Architektur-Grundlagen).
+Wir präsentieren ein praxisorientiertes Tuning-Kochbuch mit
+Symptom-Diagnose-Fix-Mustern. Theoretische Grundlagen, Konfigurationsbeispiele
+und historische Messwerte sind getrennt zu behandeln. Sie sind keine
+produktionserprobte oder aktuelle ThemisDB-Release-Baseline, solange kein
+SHA-, Hardware-, Workload- und Rohartefakt verlinkt ist.
 
 **Was wir in diesem Kapitel behandeln:**
 
-- **Query-Optimierung:** [EXPLAIN](../appendix_h_glossary.md#explain)-Analyse, [Filter Pushdown](../appendix_h_glossary.md#filter-pushdown), N+1-Problem-Vermeidung, [JOIN](../appendix_h_glossary.md#join)-Strategien
-- **Indexierungs-Strategien:** [B-Tree](../appendix_h_glossary.md#btree), [Hash](../appendix_h_glossary.md#hash-index), [Persistent Index](../appendix_h_glossary.md#persistent-index), [Covering Indexes](../appendix_h_glossary.md#covering-index), Selektivität
-- **Cache-Tuning:** [LRU](../appendix_h_glossary.md#lru), [ARC](../appendix_h_glossary.md#arc), Hit-Rate-Monitoring, Memory-Limits
-- **Storage-Engine:** [RocksDB](../appendix_h_glossary.md#rocksdb)-[LSM-Tree](../appendix_h_glossary.md#lsm-tree)-Konfiguration, [Compaction](../appendix_h_glossary.md#compaction), [Bloom Filter](../appendix_h_glossary.md#bloom-filter)
+- **Query-Optimierung:** [EXPLAIN](appendix_h_glossary.md#explain)-Analyse, [Filter Pushdown](appendix_h_glossary.md#filter-pushdown), N+1-Problem-Vermeidung, [JOIN](appendix_h_glossary.md#join)-Strategien
+- **Indexierungs-Strategien:** [B-Tree](appendix_h_glossary.md#btree), [Hash](appendix_h_glossary.md#hash-index), [Persistent Index](appendix_h_glossary.md#persistent-index), [Covering Indexes](appendix_h_glossary.md#covering-index), Selektivität
+- **Cache-Tuning:** [LRU](appendix_h_glossary.md#lru), [ARC](appendix_h_glossary.md#arc), Hit-Rate-Monitoring, Memory-Limits
+- **Storage-Engine:** [RocksDB](appendix_h_glossary.md#rocksdb)-[LSM-Tree](appendix_h_glossary.md#lsm-tree)-Konfiguration, [Compaction](appendix_h_glossary.md#compaction), [Bloom Filter](appendix_h_glossary.md#bloom-filter)
 - **System-Level-Tuning:** OS-Parameter (sysctl), Netzwerk (TCP), Filesystem (ext4, XFS), SSD/NVMe-Optimierung
-- **Spezial-Workloads:** [Vector Search](../appendix_h_glossary.md#vector-search) ([HNSW](../appendix_h_glossary.md#hnsw)), [Graph Traversal](../appendix_h_glossary.md#graph-traversal), [Batching](../appendix_h_glossary.md#batching)
+- **Spezial-Workloads:** [Vector Search](appendix_h_glossary.md#vector-search) ([HNSW](appendix_h_glossary.md#hnsw)), [Graph Traversal](appendix_h_glossary.md#graph-traversal), [Batching](appendix_h_glossary.md#batching)
 - **Produktions-Konfigurationen:** Beispiel-Templates für verschiedene Workload-Profile
 
 ---
@@ -70,12 +88,12 @@ Diese Checkliste bietet sofortige Diagnose-Ansätze für häufige Performance-Pr
 
 **Symptom-basierte Schnelldiagnose:**
 
-- **Latenz hoch (P99 > 100ms)?** → [EXPLAIN](../appendix_h_glossary.md#explain)-Analyse durchführen, [Index](../appendix_h_glossary.md#index)-Pfade prüfen, [Projection Pushdown](../appendix_h_glossary.md#projection-pushdown) anwenden, LIMIT setzen (siehe → Sektion 39.2)
-- **Durchsatz gering (< 1000 ops/s)?** → [Batching](../appendix_h_glossary.md#batching) aktivieren, Parallelisierung erhöhen, [Connection Pool](../appendix_h_glossary.md#connection-pool) vergrößern (siehe → Sektion 39.3)
-- **CPU-Auslastung hoch (> 80%)?** → Sort/Regex/Full-Scan reduzieren, [Index](../appendix_h_glossary.md#index) nutzen, [Cache](../appendix_h_glossary.md#cache)-Hit-Rate prüfen (siehe → Sektion 39.4)
-- **IO-Wait hoch (> 20%)?** → [Covering Index](../appendix_h_glossary.md#covering-index) einsetzen, [Compaction](../appendix_h_glossary.md#compaction) (zstd) aktivieren, Cold Data auslagern (siehe → Sektion 39.5)
-- **Memory-Verbrauch hoch (> 85%)?** → [Cache](../appendix_h_glossary.md#cache)-Größe begrenzen, Streaming statt Materialisierung, LIMIT/Pagination erzwingen (siehe → Sektion 39.4)
-- **Lock-Contention/Deadlocks?** → Konsistente Lock-Order, kürzere [Transaktionen](../appendix_h_glossary.md#transaction), Retry mit Exponential Backoff (siehe → Sektion 39.9)
+- **Latenz hoch (P99 > 100ms)?** → [EXPLAIN](appendix_h_glossary.md#explain)-Analyse durchführen, [Index](appendix_h_glossary.md#index)-Pfade prüfen, [Projection Pushdown](appendix_h_glossary.md#projection-pushdown) anwenden, LIMIT setzen (siehe → Sektion 39.2)
+- **Durchsatz gering (< 1000 ops/s)?** → [Batching](appendix_h_glossary.md#batching) aktivieren, Parallelisierung erhöhen, [Connection Pool](appendix_h_glossary.md#connection-pool) vergrößern (siehe → Sektion 39.3)
+- **CPU-Auslastung hoch (> 80%)?** → Sort/Regex/Full-Scan reduzieren, [Index](appendix_h_glossary.md#index) nutzen, [Cache](appendix_h_glossary.md#cache)-Hit-Rate prüfen (siehe → Sektion 39.4)
+- **IO-Wait hoch (> 20%)?** → [Covering Index](appendix_h_glossary.md#covering-index) einsetzen, [Compaction](appendix_h_glossary.md#compaction) (zstd) aktivieren, Cold Data auslagern (siehe → Sektion 39.5)
+- **Memory-Verbrauch hoch (> 85%)?** → [Cache](appendix_h_glossary.md#cache)-Größe begrenzen, Streaming statt Materialisierung, LIMIT/Pagination erzwingen (siehe → Sektion 39.4)
+- **Lock-Contention/Deadlocks?** → Konsistente Lock-Order, kürzere [Transaktionen](appendix_h_glossary.md#transaction), Retry mit Exponential Backoff (siehe → Sektion 39.9)
 
 ```mermaid
 flowchart TD
@@ -136,7 +154,7 @@ Query-Optimierung ist der wichtigste Hebel für Performance-Verbesserungen in Da
 
 ### 39.2.1 EXPLAIN-Analyse-Workflow {#chapter_39_2_1_explain-workflow}
 
-Wir beginnen jede Optimierung mit einer EXPLAIN-Analyse, um den [Query-Plan](../appendix_h_glossary.md#query-plan) zu inspizieren. ThemisDBs [Query Optimizer](../appendix_h_glossary.md#query-optimizer) generiert einen Ausführungsplan, den wir auf ineffiziente Operationen (Full Scans, fehlende Indexes, späte Filterung) prüfen (siehe auch → Kapitel 34: Query Optimization Deep-Dive).
+Wir beginnen jede Optimierung mit einer EXPLAIN-Analyse, um den [Query-Plan](appendix_h_glossary.md#query-plan) zu inspizieren. ThemisDBs [Query Optimizer](appendix_h_glossary.md#query-optimizer) generiert einen Ausführungsplan, den wir auf ineffiziente Operationen (Full Scans, fehlende Indexes, späte Filterung) prüfen (siehe auch → Kapitel 34: Query Optimization Deep-Dive).
 
 ```aql
 -- EXPLAIN-Analyse durchführen
@@ -175,7 +193,7 @@ FOR u IN users
 
 ### 39.2.2 Early Projection & Filter Pushdown {#chapter_39_2_2_early-projection-filter}
 
-[Filter Pushdown](../appendix_h_glossary.md#filter-pushdown) und frühe [Projektion](../appendix_h_glossary.md#projection) reduzieren die Datenmenge, die durch die Query-Pipeline fließt[^5]. Wir demonstrieren den Effekt anhand eines typischen Anti-Patterns:
+[Filter Pushdown](appendix_h_glossary.md#filter-pushdown) und frühe [Projektion](appendix_h_glossary.md#projection) reduzieren die Datenmenge, die durch die Query-Pipeline fließt[^5]. Wir demonstrieren den Effekt anhand eines typischen Anti-Patterns:
 
 ```aql
 -- ❌ FALSCH: Späte Projektion
@@ -237,7 +255,7 @@ FOR v, e, p IN 1..3 OUTBOUND 'users/alice' GRAPH 'social'
 
 ## 39.3 Indexierungs-Strategien {#chapter_39_3_indexing-strategies}
 
-Indizes sind der wichtigste Mechanismus zur Beschleunigung von Lesezugriffen in Datenbanksystemen[^2]. Wir präsentieren eine wissenschaftlich fundierte Taxonomie der in ThemisDB verfügbaren [Index](../appendix_h_glossary.md#index)-Typen und deren optimale Einsatzgebiete. Die Wahl des richtigen Index-Typs kann Abfragezeiten um Faktor 10-1000 verbessern, während eine suboptimale Wahl zu Index-Bloat und verschlechterter Write-Performance führt.
+Indizes sind der wichtigste Mechanismus zur Beschleunigung von Lesezugriffen in Datenbanksystemen[^2]. Wir präsentieren eine wissenschaftlich fundierte Taxonomie der in ThemisDB verfügbaren [Index](appendix_h_glossary.md#index)-Typen und deren optimale Einsatzgebiete. Die Wahl des richtigen Index-Typs kann Abfragezeiten um Faktor 10-1000 verbessern, während eine suboptimale Wahl zu Index-Bloat und verschlechterter Write-Performance führt.
 
 ### 39.3.1 Index-Typ-Übersicht {#chapter_39_3_1_index-type-overview}
 
@@ -247,9 +265,9 @@ ThemisDB unterstützt fünf primäre Index-Typen mit unterschiedlichen Leistungs
 
 | Index-Typ | Struktur | Best-Use-Case | Lookup-Zeit | Space-Overhead | Build-Zeit |
 |-----------|----------|---------------|-------------|----------------|------------|
-| [B-Tree](../appendix_h_glossary.md#btree) | Baum | Range-Queries | O(log n) | 15-20% | 2.3s / 1M docs |
-| [Hash](../appendix_h_glossary.md#hash-index) | Hash-Tabelle | Equality Lookups | O(1) avg | 10-12% | 1.1s / 1M docs |
-| [Persistent](../appendix_h_glossary.md#persistent-index) | LSM-Tree | Cold Start | O(log n) | 18-22% | 2.8s / 1M docs |
+| [B-Tree](appendix_h_glossary.md#btree) | Baum | Range-Queries | O(log n) | 15-20% | 2.3s / 1M docs |
+| [Hash](appendix_h_glossary.md#hash-index) | Hash-Tabelle | Equality Lookups | O(1) avg | 10-12% | 1.1s / 1M docs |
+| [Persistent](appendix_h_glossary.md#persistent-index) | LSM-Tree | Cold Start | O(log n) | 18-22% | 2.8s / 1M docs |
 | Geo | R-Tree | Spatial Queries | O(log n) | 25-30% | 3.5s / 1M docs |
 | Fulltext | Inverted | Text Search | O(k log n) | 40-60% | 5.2s / 1M docs |
 
@@ -257,7 +275,7 @@ ThemisDB unterstützt fünf primäre Index-Typen mit unterschiedlichen Leistungs
 
 ### 39.3.2 Covering Indexes {#chapter_39_3_2_covering-indexes}
 
-Ein [Covering Index](../appendix_h_glossary.md#covering-index) enthält alle Felder, die eine Query benötigt, sodass kein Dokument-Lookup erforderlich ist[^6]. Wir demonstrieren den Performance-Gewinn am Beispiel einer typischen Dashboard-Query:
+Ein [Covering Index](appendix_h_glossary.md#covering-index) enthält alle Felder, die eine Query benötigt, sodass kein Dokument-Lookup erforderlich ist[^6]. Wir demonstrieren den Performance-Gewinn am Beispiel einer typischen Dashboard-Query:
 
 ```aql
 -- Ohne Covering Index: 145ms (Index Lookup + Document Fetch)
@@ -278,7 +296,7 @@ FOR u IN users
 
 ### 39.3.3 Index-Selektivität und Multi-Column-Order {#chapter_39_3_3_index-selectivity}
 
-Die [Selektivität](../appendix_h_glossary.md#selectivity) eines Index (Anzahl eindeutiger Werte / Gesamtzahl der Werte) bestimmt dessen Effektivität. Wir ordnen Index-Spalten nach dem Selektivitätsprinzip: Hochselektive Spalten zuerst, niederselektive zuletzt.
+Die [Selektivität](appendix_h_glossary.md#selectivity) eines Index (Anzahl eindeutiger Werte / Gesamtzahl der Werte) bestimmt dessen Effektivität. Wir ordnen Index-Spalten nach dem Selektivitätsprinzip: Hochselektive Spalten zuerst, niederselektive zuletzt.
 
 **Beispiel:**
 ```aql
@@ -295,11 +313,11 @@ CREATE INDEX idx_correct ON events(user_id, timestamp, status)
 
 ## 39.4 Batching & Parallelism {#chapter_39_4_batching-parallelism}
 
-[Batching](../appendix_h_glossary.md#batching) und Parallelisierung sind essenzielle Techniken zur Maximierung des Durchsatzes in verteilten Datenbanksystemen. Wir präsentieren Best Practices für Batch-Größen, [Connection Pooling](../appendix_h_glossary.md#connection-pool), und asynchrone I/O-Pattern, die den Durchsatz typischerweise um Faktor 5-20 steigern.
+[Batching](appendix_h_glossary.md#batching) und Parallelisierung sind essenzielle Techniken zur Maximierung des Durchsatzes in verteilten Datenbanksystemen. Wir präsentieren Best Practices für Batch-Größen, [Connection Pooling](appendix_h_glossary.md#connection-pool), und asynchrone I/O-Pattern, die den Durchsatz typischerweise um Faktor 5-20 steigern.
 
 ### 39.4.1 Batch Insert/Update {#chapter_39_4_1_batch-operations}
 
-Batch-Operationen reduzieren Netzwerk-Round-Trips und [Transaktion](../appendix_h_glossary.md#transaction)s-Overhead. Wir empfehlen Batch-Größen von 100-1000 Dokumenten, abhängig von der Dokumentgröße.
+Batch-Operationen reduzieren Netzwerk-Round-Trips und [Transaktion](appendix_h_glossary.md#transaction)s-Overhead. Wir empfehlen Batch-Größen von 100-1000 Dokumenten, abhängig von der Dokumentgröße.
 
 ```aql
 -- ❌ FALSCH: Pro-Dokument Transaction (10s für 1000 Docs)
@@ -366,7 +384,7 @@ class QueueWorker:
 
 ## 39.5 Cache-Tuning & Memory-Management {#chapter_39_5_cache-memory}
 
-[Cache](../appendix_h_glossary.md#cache)-Optimierung ist kritisch für hohe Read-Performance. Wir konfigurieren ThemisDBs Multi-Layer-Cache-Hierarchie ([LRU](../appendix_h_glossary.md#lru), [ARC](../appendix_h_glossary.md#arc)) für optimale [Hit-Rate](../appendix_h_glossary.md#cache-hit-rate) (Target: > 90%) und vermeiden Memory-Pressure durch Pagination und Streaming.
+[Cache](appendix_h_glossary.md#cache)-Optimierung ist kritisch für hohe Read-Performance. Wir konfigurieren ThemisDBs Multi-Layer-Cache-Hierarchie ([LRU](appendix_h_glossary.md#lru), [ARC](appendix_h_glossary.md#arc)) für optimale [Hit-Rate](appendix_h_glossary.md#cache-hit-rate) (Target: > 90%) und vermeiden Memory-Pressure durch Pagination und Streaming.
 
 ### 39.5.1 Cache-Sizing und Eviction-Policies {#chapter_39_5_1_cache-sizing}
 
@@ -382,13 +400,13 @@ cache:
 ```
 
 **Eviction-Policy-Wahl:**
-- **[LRU](../appendix_h_glossary.md#lru):** Einfach, gut für Sequential Access (Scan-heavy)
-- **[ARC](../appendix_h_glossary.md#arc):** Adaptiv, optimal für Mixed Workloads (Read+Scan)[^7]
-- **[LFU](../appendix_h_glossary.md#lfu):** Frequency-based, gut für Hot-Data-Scenarios
+- **[LRU](appendix_h_glossary.md#lru):** Einfach, gut für Sequential Access (Scan-heavy)
+- **[ARC](appendix_h_glossary.md#arc):** Adaptiv, optimal für Mixed Workloads (Read+Scan)[^7]
+- **[LFU](appendix_h_glossary.md#lfu):** Frequency-based, gut für Hot-Data-Scenarios
 
 **Detaillierte Eviction-Policy-Vergleichstabelle:**
 
-| [Policy](../appendix_h_glossary.md#eviction-policy) | Hit Rate | Memory Overhead | CPU Cost | Best Use Case | Implementierung |
+| [Policy](appendix_h_glossary.md#eviction-policy) | Hit Rate | Memory Overhead | CPU Cost | Best Use Case | Implementierung |
 |---------|----------|-----------------|----------|---------------|-----------------|
 | LRU | 85-90% | Niedrig (O(1)) | Niedrig | Sequential Scans | Doubly-Linked List |
 | ARC | 92-96% | Mittel (2× LRU) | Mittel | Mixed Workloads | Dual LRU (Recency + Frequency) |
@@ -397,11 +415,11 @@ cache:
 
 **Methodologie:** Benchmarks mit 100k Unique Keys, 1M Total Accesses, Zipf-Distribution (α=0.9), 10% Cache-Size.
 
-**ARC-Algorithmus-Details:** [Adaptive Replacement Cache (ARC)](../appendix_h_glossary.md#arc) balanciert automatisch zwischen Recency (T1) und Frequency (T2) durch adaptives Partitionieren des Cache-Space[^7]. Die Self-Tuning-Eigenschaft eliminiert manuelles Tuning und erreicht Hit-Rates nahe theoretischem Optimum (Bélády's Algorithm).
+**ARC-Algorithmus-Details:** [Adaptive Replacement Cache (ARC)](appendix_h_glossary.md#arc) balanciert automatisch zwischen Recency (T1) und Frequency (T2) durch adaptives Partitionieren des Cache-Space[^7]. Die Self-Tuning-Eigenschaft eliminiert manuelles Tuning und erreicht Hit-Rates nahe theoretischem Optimum (Bélády's Algorithm).
 
 ### 39.5.2 Cache-Warming-Strategien {#chapter_39_5_2_cache-warming}
 
-[Cache Warming](../appendix_h_glossary.md#cache-warming) reduziert Cold-Start-Latenz nach System-Neustarts durch proaktives Pre-Population des Cache mit Hot-Data. Wir nutzen Query-Log-Replay und priorisierte Datenladung für optimale Startup-Performance.
+[Cache Warming](appendix_h_glossary.md#cache-warming) reduziert Cold-Start-Latenz nach System-Neustarts durch proaktives Pre-Population des Cache mit Hot-Data. Wir nutzen Query-Log-Replay und priorisierte Datenladung für optimale Startup-Performance.
 
 **Cache-Warming-Techniken:**
 
@@ -442,7 +460,7 @@ def warm_cache(db, query_log_path):
 
 ### 39.5.3 Multi-Tier Caching {#chapter_39_5_3_multi-tier-cache}
 
-[Multi-Tier Cache](../appendix_h_glossary.md#multi-tier-cache)-Hierarchien kombinieren schnellen L1-Cache (RAM) mit größerem L2-Cache (SSD) für ausgewogene Latenz-Kapazität-Trade-offs. Wir implementieren intelligente Promotion/Demotion-Policies basierend auf Access-Frequenz und Recency.
+[Multi-Tier Cache](appendix_h_glossary.md#multi-tier-cache)-Hierarchien kombinieren schnellen L1-Cache (RAM) mit größerem L2-Cache (SSD) für ausgewogene Latenz-Kapazität-Trade-offs. Wir implementieren intelligente Promotion/Demotion-Policies basierend auf Access-Frequenz und Recency.
 
 **Cache-Hierarchie-Architektur:**
 
@@ -475,7 +493,11 @@ L3 Storage (Persistent, ∞):
 | L3 (Disk) | ∞ | 4% | 45ms | 4% Requests |
 | **Weighted Avg** | - | - | **5.2ms** | **100%** |
 
-**Methodologie:** Read-Heavy Workload (95% Reads), 200GB Working Set, Zipf α=1.1, gemessen über 24h Production-Traffic.
+**Illustrative Methodologie:** Das Beispiel verwendet einen Read-Heavy Workload
+(95 % Reads), 200-GB-Working-Set und Zipf `α=1.1`. Die Zahlen sind kein
+aktueller 24-h-Production-Traffic-Nachweis, sondern bis zur Bereitstellung eines
+SHA-, Hardware-, Compiler- und workloadgebundenen Rohartefakts als Beispiel zu
+lesen.
 
 ### 39.5.4 Streaming und Pagination {#chapter_39_5_4_streaming-pagination}
 
@@ -519,11 +541,11 @@ FOR u IN users
 
 ## 39.6 Storage & I/O-Optimierung {#chapter_39_6_storage-io}
 
-Storage-Layer-Optimierung fokussiert auf [RocksDB](../appendix_h_glossary.md#rocksdb)-[Compaction](../appendix_h_glossary.md#compaction), Kompression (zstd), und SSD/NVMe-Tuning. Wir reduzieren Write-Amplification durch intelligente Compaction-Strategien und maximieren Read-Performance durch [Bloom Filter](../appendix_h_glossary.md#bloom-filter). Für tiefgehende Architekturdetails siehe → Kapitel 8: Storage Layer Deep-Dive.
+Storage-Layer-Optimierung fokussiert auf [RocksDB](appendix_h_glossary.md#rocksdb)-[Compaction](appendix_h_glossary.md#compaction), Kompression (zstd), und SSD/NVMe-Tuning. Wir reduzieren Write-Amplification durch intelligente Compaction-Strategien und maximieren Read-Performance durch [Bloom Filter](appendix_h_glossary.md#bloom-filter). Für tiefgehende Architekturdetails siehe → Kapitel 8: Storage Layer Deep-Dive.
 
 ### 39.6.1 Kompression {#chapter_39_6_1_compression}
 
-ThemisDB unterstützt zstd-Kompression für SST-Files und [WAL](../appendix_h_glossary.md#write-ahead-log). Wir empfehlen Level 3-6 für balancierte Kompression-Ratio vs. CPU-Overhead.
+ThemisDB unterstützt zstd-Kompression für SST-Files und [WAL](appendix_h_glossary.md#write-ahead-log). Wir empfehlen Level 3-6 für balancierte Kompression-Ratio vs. CPU-Overhead.
 
 ```yaml
 # themis.conf - Storage-Konfiguration
@@ -547,7 +569,7 @@ wal:
 
 ### 39.6.2 RocksDB Compaction-Strategien {#chapter_39_6_2_compaction-strategies}
 
-[RocksDB](../appendix_h_glossary.md#rocksdb) nutzt [Log-Structured Merge Trees (LSM-Tree)](../appendix_h_glossary.md#lsm-tree), die Write-Performance durch Append-Only-Operationen optimieren. Die [Compaction](../appendix_h_glossary.md#compaction)-Strategie bestimmt, wie SST-Files im Hintergrund reorganisiert werden, um Read-Performance zu maximieren und Storage-Overhead zu minimieren[^10]. Wir vergleichen die zwei primären Ansätze: Level-basiert (Standard) und Universal (Write-optimiert).
+[RocksDB](appendix_h_glossary.md#rocksdb) nutzt [Log-Structured Merge Trees (LSM-Tree)](appendix_h_glossary.md#lsm-tree), die Write-Performance durch Append-Only-Operationen optimieren. Die [Compaction](appendix_h_glossary.md#compaction)-Strategie bestimmt, wie SST-Files im Hintergrund reorganisiert werden, um Read-Performance zu maximieren und Storage-Overhead zu minimieren[^10]. Wir vergleichen die zwei primären Ansätze: Level-basiert (Standard) und Universal (Write-optimiert).
 
 **Compaction-Strategie-Vergleich:**
 
@@ -579,7 +601,7 @@ rocksdb_config:
 
 ### 39.6.3 Bloom Filter Tuning {#chapter_39_6_3_bloom-filter}
 
-[Bloom Filter](../appendix_h_glossary.md#bloom-filter) sind probabilistische Datenstrukturen, die Nicht-Existenz-Queries beschleunigen, indem sie teure Disk-I/O für nicht vorhandene Keys vermeiden[^11]. Wir konfigurieren die False-Positive-Rate durch `bits_per_key` und balancieren Memory-Overhead gegen Query-Performance.
+[Bloom Filter](appendix_h_glossary.md#bloom-filter) sind probabilistische Datenstrukturen, die Nicht-Existenz-Queries beschleunigen, indem sie teure Disk-I/O für nicht vorhandene Keys vermeiden[^11]. Wir konfigurieren die False-Positive-Rate durch `bits_per_key` und balancieren Memory-Overhead gegen Query-Performance.
 
 **Bloom Filter Performance-Trade-offs:**
 
@@ -604,7 +626,7 @@ Für `bits_per_key = 10` (m/n = 10) und optimales k ≈ 7 ergibt sich FPR ≈ 1%
 
 ### 39.6.4 Block Cache Sizing {#chapter_39_6_4_block-cache}
 
-Der [Block Cache](../appendix_h_glossary.md#block-cache) in RocksDB cached SST-File-Blöcke im RAM für schnelle Wiederverwendung. Wir dimensionieren den Cache basierend auf Working-Set-Größe und Target-Hit-Rate (> 90% für OLTP-Workloads).
+Der [Block Cache](appendix_h_glossary.md#block-cache) in RocksDB cached SST-File-Blöcke im RAM für schnelle Wiederverwendung. Wir dimensionieren den Cache basierend auf Working-Set-Größe und Target-Hit-Rate (> 90% für OLTP-Workloads).
 
 **Cache-Hit-Rate-Optimierung:**
 
@@ -667,7 +689,7 @@ Wir empfehlen ext4 mit `noatime` für Single-Server-Deployments und XFS für Mul
 
 ## 39.7 System-Level OS-Tuning {#chapter_39_7_system-os-tuning}
 
-Operating-System-Level-Optimierungen sind essentiell für maximale Datenbankperformance, da sie fundamentale Ressourcen-Allokation und I/O-Verhalten beeinflussen. Wir konfigurieren Linux-Kernel-Parameter ([Swappiness](../appendix_h_glossary.md#swappiness), Dirty Pages), [I/O-Scheduler](../appendix_h_glossary.md#io-scheduler), und Memory-Management ([NUMA](../appendix_h_glossary.md#numa), [Transparent Huge Pages](../appendix_h_glossary.md#transparent-huge-pages)) für ThemisDB-spezifische Workloads. Diese Low-Level-Tunings können Latenz um 30-50% reduzieren ohne Applikationsänderungen[^12].
+Operating-System-Level-Optimierungen sind essentiell für maximale Datenbankperformance, da sie fundamentale Ressourcen-Allokation und I/O-Verhalten beeinflussen. Wir konfigurieren Linux-Kernel-Parameter ([Swappiness](appendix_h_glossary.md#swappiness), Dirty Pages), [I/O-Scheduler](appendix_h_glossary.md#io-scheduler), und Memory-Management ([NUMA](appendix_h_glossary.md#numa), [Transparent Huge Pages](appendix_h_glossary.md#transparent-huge-pages)) für ThemisDB-spezifische Workloads. Diese Low-Level-Tunings können Latenz um 30-50% reduzieren ohne Applikationsänderungen[^12].
 
 ### 39.7.1 Linux Kernel Parameter {#chapter_39_7_1_kernel-params}
 
@@ -713,7 +735,7 @@ echo "vm.max_map_count=262144" >> /etc/sysctl.conf
 
 ### 39.7.2 Disk I/O Schedulers {#chapter_39_7_2_io-schedulers}
 
-Linux bietet mehrere [I/O-Scheduler](../appendix_h_glossary.md#io-scheduler) mit unterschiedlichen Trade-offs zwischen Fairness, Latenz, und Throughput. Moderne NVMe-SSDs profitieren von `none` (Multi-Queue), während SATA-SSDs `mq-deadline` benötigen[^13].
+Linux bietet mehrere [I/O-Scheduler](appendix_h_glossary.md#io-scheduler) mit unterschiedlichen Trade-offs zwischen Fairness, Latenz, und Throughput. Moderne NVMe-SSDs profitieren von `none` (Multi-Queue), während SATA-SSDs `mq-deadline` benötigen[^13].
 
 **I/O-Scheduler-Vergleich:**
 
@@ -745,7 +767,7 @@ echo 'ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", ATTR{queue/scheduler}="no
 
 ### 39.7.3 Memory Management {#chapter_39_7_3_memory-management}
 
-Fortgeschrittenes Memory-Management umfasst [Transparent Huge Pages (THP)](../appendix_h_glossary.md#transparent-huge-pages), [NUMA](../appendix_h_glossary.md#numa)-Affinity, und Memory-Pinning für Performance-kritische Daten.
+Fortgeschrittenes Memory-Management umfasst [Transparent Huge Pages (THP)](appendix_h_glossary.md#transparent-huge-pages), [NUMA](appendix_h_glossary.md#numa)-Affinity, und Memory-Pinning für Performance-kritische Daten.
 
 **Transparent Huge Pages (THP):**
 THP reduziert TLB-Misses durch größere Page-Sizes (2MB statt 4KB), kann aber zu Latency-Spikes durch Compaction führen. Für Datenbanken empfehlen wir `madvise`-Modus (opt-in)[^12].
@@ -866,7 +888,7 @@ client = Client(
 
 ## 39.9 Vector-Search-Performance {#chapter_39_9_vector-search}
 
-[Vector Search](../appendix_h_glossary.md#vector-search) mit [HNSW](../appendix_h_glossary.md#hnsw)-Indizes erfordert spezialisiertes Tuning für hohe Recall-Raten bei minimaler Latenz. Wir konfigurieren HNSW-Parameter (M, efConstruction, efSearch), Quantisierung ([PQ](../appendix_h_glossary.md#product-quantization), [SQ](../appendix_h_glossary.md#scalar-quantization)), und GPU-Acceleration.
+[Vector Search](appendix_h_glossary.md#vector-search) mit [HNSW](appendix_h_glossary.md#hnsw)-Indizes erfordert spezialisiertes Tuning für hohe Recall-Raten bei minimaler Latenz. Wir konfigurieren HNSW-Parameter (M, efConstruction, efSearch), Quantisierung ([PQ](appendix_h_glossary.md#product-quantization), [SQ](appendix_h_glossary.md#scalar-quantization)), und GPU-Acceleration.
 
 ### 39.9.1 HNSW-Parameter-Tuning {#chapter_39_9_1_hnsw-params}
 
@@ -903,7 +925,7 @@ client.create_index(
 
 ### 39.9.2 Quantisierung {#chapter_39_9_2_quantization}
 
-[Product Quantization (PQ)](../appendix_h_glossary.md#product-quantization) reduziert Index-Größe um Faktor 16-32 bei 1-3% Recall-Verlust[^9].
+[Product Quantization (PQ)](appendix_h_glossary.md#product-quantization) reduziert Index-Größe um Faktor 16-32 bei 1-3% Recall-Verlust[^9].
 
 ```python
 # pq_config.py - Product Quantization
@@ -954,7 +976,7 @@ client.execute("""
 
 ## 39.10 Graph-Workload-Optimierung {#chapter_39_10_graph-workloads}
 
-[Graph Traversal](../appendix_h_glossary.md#graph-traversal)-Queries erfordern Depth- und Fanout-Limitierung zur Vermeidung exponentieller Explosion. Wir präsentieren Strategien für Bidirectional BFS, Community-Precomputation, und Materialized Paths.
+[Graph Traversal](appendix_h_glossary.md#graph-traversal)-Queries erfordern Depth- und Fanout-Limitierung zur Vermeidung exponentieller Explosion. Wir präsentieren Strategien für Bidirectional BFS, Community-Precomputation, und Materialized Paths.
 
 ### 39.10.1 Depth und Fanout Limiting {#chapter_39_10_1_depth-fanout}
 
@@ -1016,15 +1038,15 @@ FOR u IN users
 
 ## 39.11 Transaktionen & Lock-Optimierung {#chapter_39_11_transactions-locking}
 
-[Transaction](../appendix_h_glossary.md#transaction)-Tuning fokussiert auf Lock-Granularität, Deadlock-Vermeidung, und Retry-Strategien. Wir minimieren Lock-Contention durch strikte Lock-Order und kurze Transaction-Scopes. Die Wahl des richtigen [Isolation Level](../appendix_h_glossary.md#isolation-level) balanciert Daten-Konsistenz gegen Concurrency-Performance.
+[Transaction](appendix_h_glossary.md#transaction)-Tuning fokussiert auf Lock-Granularität, Deadlock-Vermeidung, und Retry-Strategien. Wir minimieren Lock-Contention durch strikte Lock-Order und kurze Transaction-Scopes. Die Wahl des richtigen [Isolation Level](appendix_h_glossary.md#isolation-level) balanciert Daten-Konsistenz gegen Concurrency-Performance.
 
 ### 39.11.1 Isolation Level Trade-offs {#chapter_39_11_1_isolation-levels}
 
-SQL-Standard definiert vier [Isolation Levels](../appendix_h_glossary.md#isolation-level), die unterschiedliche Trade-offs zwischen Performance und Anomalie-Vermeidung bieten. ThemisDB implementiert alle vier Levels über [MVCC](../appendix_h_glossary.md#mvcc), wobei höhere Isolation-Levels Throughput reduzieren[^14].
+SQL-Standard definiert vier [Isolation Levels](appendix_h_glossary.md#isolation-level), die unterschiedliche Trade-offs zwischen Performance und Anomalie-Vermeidung bieten. ThemisDB implementiert alle vier Levels über [MVCC](appendix_h_glossary.md#mvcc), wobei höhere Isolation-Levels Throughput reduzieren[^14].
 
 **Isolation Level Performance-Vergleich:**
 
-| [Isolation Level](../appendix_h_glossary.md#isolation-level) | Throughput | Latency (P99) | Anomalies Prevented | Overhead | Use Case |
+| [Isolation Level](appendix_h_glossary.md#isolation-level) | Throughput | Latency (P99) | Anomalies Prevented | Overhead | Use Case |
 |---------------|------------|---------------|---------------------|----------|----------|
 | Read Uncommitted | 85k TPS | 1.2ms | None (Dirty Reads möglich) | Minimal | Non-Critical Analytics |
 | Read Committed | 72k TPS | 1.8ms | Dirty Reads | +15% | Standard OLTP |
@@ -1057,7 +1079,7 @@ COMMIT
 
 ### 39.11.2 Lock-Optimierung-Strategien {#chapter_39_11_2_lock-optimization}
 
-Lock-Contention ist häufigste Ursache für Performance-Degradation in OLTP-Systemen. Wir reduzieren Contention durch [Lock Escalation](../appendix_h_glossary.md#lock-escalation)-Prevention, Timeout-Konfiguration, und Batch-Locking.
+Lock-Contention ist häufigste Ursache für Performance-Degradation in OLTP-Systemen. Wir reduzieren Contention durch [Lock Escalation](appendix_h_glossary.md#lock-escalation)-Prevention, Timeout-Konfiguration, und Batch-Locking.
 
 **Lock-Granularität-Hierarchie:**
 ```
@@ -1096,7 +1118,7 @@ COMMIT
 
 ### 39.11.3 Optimistische vs. Pessimistische Concurrency {#chapter_39_11_3_optimistic-concurrency}
 
-[Optimistic Concurrency](../appendix_h_glossary.md#optimistic-concurrency) verzichtet auf Locks beim Lesen und prüft bei Commit auf Konflikte (via MVCC `_rev`-Field). Dies reduziert Lock-Contention bei niedrigen Konflikt-Raten drastisch.
+[Optimistic Concurrency](appendix_h_glossary.md#optimistic-concurrency) verzichtet auf Locks beim Lesen und prüft bei Commit auf Konflikte (via MVCC `_rev`-Field). Dies reduziert Lock-Contention bei niedrigen Konflikt-Raten drastisch.
 
 **Concurrency-Control-Vergleich:**
 
@@ -1202,7 +1224,11 @@ def process_bulk_orders(order_ids):
 
 ## 39.12 Configuration Templates {#chapter_39_12_config-templates}
 
-Wir präsentieren produktionserprobte Konfigurations-Templates für unterschiedliche Workload-Profile. Jedes Template wurde in realen Szenarien validiert und erreicht spezifische Performance-Targets. Die Templates dienen als Ausgangspunkt und müssen workload-spezifisch angepasst werden.
+Die folgenden Konfigurations-Templates sind Ausgangspunkte für unterschiedliche
+Workload-Profile. Sie sind nicht ohne den passenden Host-, Hardware-, Storage-
+und Sicherheitskontext validiert und garantieren keine konkreten
+Performance-Ziele. Vor produktiver Nutzung sind Workload, Reproduzierbarkeit und
+Rollback-Effekt zu messen.
 
 ### 39.12.1 High-Throughput OLTP {#chapter_39_12_1_oltp-template}
 
@@ -1272,7 +1298,7 @@ indexes:
 
 ### 39.12.3 Vector Search Workload {#chapter_39_12_3_vector-template}
 
-Optimiert für [Vector Search](../appendix_h_glossary.md#vector-search) mit [HNSW](../appendix_h_glossary.md#hnsw)-Indizes.
+Optimiert für [Vector Search](appendix_h_glossary.md#vector-search) mit [HNSW](appendix_h_glossary.md#hnsw)-Indizes.
 
 ```yaml
 # themis.conf - Vector Search Configuration
@@ -1414,16 +1440,16 @@ if __name__ == '__main__':
 
 ## Zusammenfassung {#chapter_39_14_zusammenfassung}
 
-Dieses Kochbuch präsentierte systematische Performance-Optimierung für [ThemisDB](../appendix_h_glossary.md#themisdb) über alle kritischen Domänen hinweg: Query-Optimierung, Indexierung, Caching, Storage, Netzwerk, und Workload-spezifische Tuning-Strategien. Wir betonten durchgängig die Bedeutung von Messung und Validierung: Beginnen Sie stets mit [EXPLAIN](../appendix_h_glossary.md#explain)-Analyse und Profiling, identifizieren Sie den kritischen Bottleneck, wenden Sie gezielte Optimierungen an, und verifizieren Sie den Erfolg mit reproduzierbaren [Benchmarks](../appendix_h_glossary.md#benchmark).
+Dieses Kochbuch präsentierte systematische Performance-Optimierung für [ThemisDB](appendix_h_glossary.md#themisdb) über alle kritischen Domänen hinweg: Query-Optimierung, Indexierung, Caching, Storage, Netzwerk, und Workload-spezifische Tuning-Strategien. Wir betonten durchgängig die Bedeutung von Messung und Validierung: Beginnen Sie stets mit [EXPLAIN](appendix_h_glossary.md#explain)-Analyse und Profiling, identifizieren Sie den kritischen Bottleneck, wenden Sie gezielte Optimierungen an, und verifizieren Sie den Erfolg mit reproduzierbaren [Benchmarks](appendix_h_glossary.md#benchmark).
 
 **Die wichtigsten Takeaways:**
 
-1. **Query-Optimierung:** [Filter Pushdown](../appendix_h_glossary.md#filter-pushdown), [Early Projection](../appendix_h_glossary.md#projection), N+1-Vermeidung → 60-95% Latenzreduktion
-2. **Indexierung:** Richtige Index-Typ-Wahl ([B-Tree](../appendix_h_glossary.md#btree) vs. [Hash](../appendix_h_glossary.md#hash-index)), [Covering Indexes](../appendix_h_glossary.md#covering-index), Selektivitäts-basierte Multi-Column-Order → 10-1000× Speedup
+1. **Query-Optimierung:** [Filter Pushdown](appendix_h_glossary.md#filter-pushdown), [Early Projection](appendix_h_glossary.md#projection), N+1-Vermeidung → 60-95% Latenzreduktion
+2. **Indexierung:** Richtige Index-Typ-Wahl ([B-Tree](appendix_h_glossary.md#btree) vs. [Hash](appendix_h_glossary.md#hash-index)), [Covering Indexes](appendix_h_glossary.md#covering-index), Selektivitäts-basierte Multi-Column-Order → 10-1000× Speedup
 3. **Batching:** 100-1000 Docs pro Batch, Connection Pooling, Backpressure-Handling → 5-20× Durchsatz-Steigerung
-4. **Cache-Tuning:** 40-60% RAM-Allokation, [ARC](../appendix_h_glossary.md#arc)-Policy für Mixed Workloads, Streaming für Large Resultsets → > 90% Hit-Rate
+4. **Cache-Tuning:** 40-60% RAM-Allokation, [ARC](appendix_h_glossary.md#arc)-Policy für Mixed Workloads, Streaming für Large Resultsets → > 90% Hit-Rate
 5. **Storage:** zstd-Kompression Level 3-6, NVMe-Tuning, XFS für Parallelität → 30-50% I/O-Reduktion
-6. **Vector Search:** [HNSW](../appendix_h_glossary.md#hnsw) M=16-32, efSearch=64-128, [PQ](../appendix_h_glossary.md#product-quantization)-Quantisierung → 96-98% Recall bei < 20ms P99-Latenz
+6. **Vector Search:** [HNSW](appendix_h_glossary.md#hnsw) M=16-32, efSearch=64-128, [PQ](appendix_h_glossary.md#product-quantization)-Quantisierung → 96-98% Recall bei < 20ms P99-Latenz
 7. **Graph:** Depth/Fanout-Limiting, Bidirectional BFS, Community-Caching → Subsekundenlatenz statt Minuten
 8. **Transactions:** Strikte Lock-Order, Retry mit Exponential Backoff, kurze Transaction-Scopes → Deadlock-Eliminierung
 
@@ -1866,4 +1892,4 @@ optimizer.reset_stats();
 | Performance Primärquellen | [`docs/de/performance/PRIMARY_SOURCES.md`](../../de/performance/PRIMARY_SOURCES.md) |
 
 **→ Zurück:** [Kapitel 38: Observability & SRE](chapter_38_observability_sre.md)
-**→ Weiter:** [Kapitel 40: Data Governance](chapter_40_data_governance.md)
+**→ Weiter:** [Kapitel 40: Data Governance](chapter_40_data_governance_compliance.md)

@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 12: Computer Vision & Bildanalyse
 
 ## v2.4.0-alpha roadmap alignment
@@ -845,10 +859,10 @@ ThemisDB ermöglicht effiziente Computer Vision Anwendungen durch:
 - HNSW Index für schnelle Similarity Search
 - JSON für flexible Metadata
 
-✅ **Production-Ready:**
-- Skalierbare Storage (Partitionierung)
-- Batch-Processing Support
-- Integration mit ML-Frameworks
+🟡 **Quell-/Integrationsstatus:**
+- Storage-, Embedding-, Batch- und Plugin-Komponenten sind vorhanden.
+- Skalierung, reale Modellinferenz, Host-Aktivierung und representative
+  Performance für die produktive Vision-Pipeline bleiben releaseabhängig.
 
 **Key Takeaways:**
 1. Speichere Metadata in DB, Bilder in Object Storage
@@ -863,7 +877,11 @@ ThemisDB ermöglicht effiziente Computer Vision Anwendungen durch:
 
 ## 12.10 Stable Diffusion Image Generation Plugin (v2.1)
 
-ThemisDB verfügt über ein produktionsreifes **Stable Diffusion Plugin** (`include/stable_diffusion/`, `src/stable_diffusion/`), das Text-zu-Bild- und Bild-zu-Bild-Generierung direkt in die Datenbankpipeline integriert.
+ThemisDB enthält ein optionales **Stable-Diffusion-Plugin** und mehrere
+Generator-Strategien (`include/stable_diffusion/`, `src/stable_diffusion/`).
+Der reale Modellpfad, Memory-/Compatibility-Grenzen, Bildqualität,
+Performance und produktive Hostintegration sind noch nicht als
+`Production-Ready` freigegeben.
 
 ### Architektur
 

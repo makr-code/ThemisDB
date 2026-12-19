@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 41: Hands-on Labs – Praxisorientierte Systemadministration {#chapter_41_hands-on-labs-praxisorientierte-systemadministration}
 
 ## v2.4.0-alpha roadmap alignment
@@ -6,6 +20,13 @@ The current release baseline is v2.4.0-alpha. This chapter reflects the source-v
 
 The chapter aligns to the current implementation status, operational constraints, and validation expectations for the v2.4.0-alpha release line.
 
+> **Lab-Vertragswarnung:** Die folgenden Docker-, Port-, Route- und
+> Response-Beispiele sind historisch bzw. didaktisch und nicht vollständig mit
+> dem aktuellen Server-/Containervertrag synchronisiert. Insbesondere darf
+> Port `8529` und die ArangoDB-ähnliche `/_api/*`-Fläche nicht als aktuelle
+> ThemisDB-API angenommen werden. Vor Ausführung müssen Image-Tag, Port,
+> Health-Route, `/entities`-/`/query/aql`-Payload und Ergebnisformat gegen den
+> aktuellen Build geprüft werden.
 
 ## 41.1 Einleitung: Experimentelles Lernen in der Datenbankadministration {#chapter_41_1_einleitung-experimentelles-lernen}
 
@@ -88,7 +109,10 @@ Container-Technologie basiert auf Linux-Kernel-Features wie *Namespaces* und *Co
 
 ### 41.2.2 Lernziele {#chapter_41_2_2_lernziele}
 
-Nach Abschluss dieses Labs beherrschen Sie grundlegende Container-Orchestrierung und können ThemisDB-Instanzen produktionsreif deployen. Sie verstehen die Unterschiede zwischen Container- und VM-basierter Virtualisierung.
+Nach Abschluss dieses Labs beherrschen Sie grundlegende Container-Orchestrierung
+und können eine ThemisDB-Labinstanz starten und prüfen. Ein produktives
+Deployment erfordert zusätzlich Release-, Security-, Backup-, HA- und
+Recovery-Nachweise außerhalb dieses Labs.
 
 Nach Abschluss dieses Labs können Sie:
 - ThemisDB-Container mit Docker orchestrieren
@@ -275,13 +299,15 @@ curl -s -u root:StrongPass123! \
 
 ### 41.2.6 Performance-Benchmarks {#chapter_41_2_6_performance-benchmarks}
 
-Performance-Messungen validieren, dass das Deployment produktionsreif ist und erwartete Durchsatzraten erreicht. Wir messen Schreib- und Lesedurchsatz unter verschiedenen Lastszenarien.
+Die Messungen validieren nur die aktuelle Labkonfiguration. Sie beweisen keine
+Produktionsreife und ersetzen weder Release-Benchmarks noch Dauerlast-,
+Recovery- oder Security-Nachweise.
 
 **Schreibdurchsatz messen (Bulk Insert):**
 
 ```bash
 # Bulk-Insert Performance-Test (1000 Dokumente)
-curl -X POST http://localhost:8529/_api/cursor \
+curl -X POST http://localhost:8080/query/aql \
   -u root:StrongPass123! \
   -H "Content-Type: application/json" \
   -d '{
@@ -296,7 +322,7 @@ curl -X POST http://localhost:8529/_api/cursor \
 **Lesedurchsatz messen (Full Collection Scan):**
 
 ```bash
-curl -X POST http://localhost:8529/_api/cursor \
+curl -X POST http://localhost:8080/query/aql \
   -u root:StrongPass123! \
   -H "Content-Type: application/json" \
   -d '{
@@ -1070,7 +1096,10 @@ curl -X DELETE -u root:StrongPass123! \
 
 ## 41.5 Zusammenfassung und Best Practices {#chapter_41_5_zusammenfassung-best-practices}
 
-Durch die drei progressiven Labs haben wir fundamentale Fähigkeiten in Container-Orchestrierung, Query-Optimierung und Vektor-Suche erworben. Diese Kompetenzen bilden die Basis für produktionsreife ThemisDB-Deployments.
+Durch die drei progressiven Labs erwerben Sie Labkompetenz in
+Container-Orchestrierung, Query-Optimierung und Vektor-Suche. Die Übungen
+ersetzen keine produktive Release-, Recovery-, Security- oder
+Performance-Qualifikation.
 
 ### 41.5.1 Gelernte Konzepte {#chapter_41_5_1_gelernte-konzepte}
 
@@ -1080,9 +1109,11 @@ Durch die drei Labs haben wir folgende Produktions-Skills erworben:
 2. **Query-Optimierung:** EXPLAIN/PROFILE-Analyse, Index-Strategien, Projection Pushdown
 3. **Vektor-Suche:** Embedding-Generierung, HNSW-Indexierung, ANN-Queries mit Recall-Tuning
 
-### 41.5.2 Production-Ready Checklist {#chapter_41_5_2_production-ready-checklist}
+### 41.5.2 Deployment-Readiness-Checkliste {#chapter_41_5_2_production-ready-checklist}
 
-Für produktionsreife Deployments müssen alle drei Lab-Bereiche systematisch validiert werden. Diese Checkliste stellt sicher, dass keine kritischen Aspekte übersehen werden.
+Die Checkliste unterstützt die Vorbereitung eines Deployments. Vor Produktion
+müssen zusätzlich die aktuellen Release-, Wave-, Security-, Recovery- und
+SLO-Artefakte geprüft werden.
 
 **Deployment (Lab A):**
 - [ ] Container mit Named Volumes für Datenpersistenz

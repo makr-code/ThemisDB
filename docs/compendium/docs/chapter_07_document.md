@@ -1,3 +1,17 @@
+---
+Author: "ThemisDB Contributors"
+Created: "2026-12-18"
+Last Updated: "2026-12-18"
+Status: "review"
+AI_Used: true
+AI_Models: "unknown"
+AI_Contributor: "GitHub Copilot"
+Human_Review: false
+Human_Author: "ThemisDB Contributors"
+---
+
+Exact model backend not verifiable from final document text alone.
+
 # Kapitel 7: Dokument-Speicherung
 
 ## v2.4.0-alpha roadmap alignment
@@ -26,7 +40,10 @@ Das Document Model ist ideal für Anwendungen mit:
 
 ### Dokumente in ThemisDB
 
-ThemisDB speichert Dokumente als JSON mit vollem ACID-Support:
+ThemisDB bietet Dokument-/JSON-APIs und transaktionsnahe Komponenten. Der aktive
+Durable-Document-, Transaktions- und Host-Wiring-Vertrag muss pro Zielpfad
+geprüft werden; die reine Dokumentform garantiert nicht automatisch atomare
+Sekundärindex-, Graph-, Vector- oder CDC-Publikation.
 
 ```python
 from themisdb import ThemisDB
