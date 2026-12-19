@@ -75,3 +75,23 @@ jobs:
               issue_number: context.issue.number,
               labels: ['ci/failure'],
             });
+
+  gate-summary:
+    name: "Gate: File Size Summary"
+    needs: [file-size-policy]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Write run summary
+        env:
+          POLICY_RESULT: ${{ needs.file-size-policy.result }}
+        run: |
+          {
+            echo "## File size gate"
+            echo
+            echo "- Policy result: **${POLICY_RESULT}**"
+            echo "- Allowed limit: 5 MiB for added or enlarged tracked files"
+          } >> "$GITHUB_STEP_SUMMARY"

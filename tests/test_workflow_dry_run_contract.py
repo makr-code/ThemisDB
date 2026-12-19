@@ -1906,9 +1906,9 @@ async function exercise(operation, existing, allowMissing = false, existingState
             ["5 4 * * 2", "5 4 * * 4"],
         )
         jobs = workflow["jobs"]
-        self.assertIn("github.event.schedule == '0 4 * * 2'", jobs["gs3-gap-triage"]["if"])
-        self.assertIn("github.event.schedule == '0 4 * * 2'", jobs["doxygen-header-update"]["if"])
-        self.assertIn("github.event.schedule == '0 4 * * 4'", jobs["security-alert-triage"]["if"])
+        self.assertIn("github.event.schedule == '5 4 * * 2'", jobs["gs3-gap-triage"]["if"])
+        self.assertIn("github.event.schedule == '5 4 * * 2'", jobs["doxygen-header-update"]["if"])
+        self.assertIn("github.event.schedule == '5 4 * * 4'", jobs["security-alert-triage"]["if"])
         dry_run = triggers["workflow_dispatch"]["inputs"]["dry_run"]
         self.assertEqual(dry_run["type"], "boolean")
         self.assertIs(dry_run["default"], True)
@@ -2267,7 +2267,7 @@ async function exercise(operation, existing, allowMissing = false, existingState
 
         codeql = load_workflow("security-codeql.yml")
         self.assertIn("schedule", codeql.get(True, codeql.get("on")))
-        self.assertEqual(codeql["permissions"]["security-events"], "write")
+        self.assertEqual(codeql["permissions"], {"contents": "read", "actions": "read"})
         expected_upload = (
             "${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true "
             "&& 'never' || 'always' }}"
@@ -2280,6 +2280,10 @@ async function exercise(operation, existing, allowMissing = false, existingState
         )
         for job_name in ("analyze", "analyze-csharp", "analyze-rust"):
             with self.subTest(codeql_job=job_name):
+                self.assertEqual(
+                    codeql["jobs"][job_name]["permissions"]["security-events"],
+                    "write",
+                )
                 steps = codeql["jobs"][job_name]["steps"]
                 analyze = next(step for step in steps if "codeql-action/analyze@" in step.get("uses", ""))
                 self.assertEqual(analyze["with"]["upload"], expected_upload)

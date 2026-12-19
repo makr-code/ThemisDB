@@ -14,7 +14,7 @@ Exact model backend not verifiable from final document text alone.
 
 # GitHub Actions Workflows Inventory
 
-**Generated:** 2026-12-19 13:35:00
+**Generated:** 2026-12-19 14:31:27
 
 **Total Workflows:** 104
 
@@ -29,7 +29,7 @@ Exact model backend not verifiable from final document text alone.
 ## Summary Statistics
 
 - **Total Workflows:** 104
-- **Total Jobs:** 411
+- **Total Jobs:** 412
 - **Unique Actions Used:** 62
 
 ### Workflows by Category
@@ -1380,10 +1380,12 @@ Exact model backend not verifiable from final document text alone.
 - Branches: develop, community, enterprise, hyperscaler, military, minimal
 - Types: opened, synchronize, reopened, ready_for_review
 
-**Jobs (2):**
+**Jobs (3):**
 - `file-size-policy`: Gate: Canonical PR File Size Policy (runs-on: N/A)
   - Reusable workflow: `./.github/workflows/reusable-pr-file-size.yml`
 - `gate-feedback`: Gate: File Size Feedback (runs-on: ubuntu-24.04)
+  - Timeout: `5` minutes
+- `gate-summary`: Gate: File Size Summary (runs-on: ubuntu-24.04)
   - Timeout: `5` minutes
 
 **Permissions:**
@@ -4159,7 +4161,7 @@ Exact model backend not verifiable from final document text alone.
 ### Runner Distribution
 
 - ubuntu-latest: 275 jobs
-- ubuntu-24.04: 45 jobs
+- ubuntu-24.04: 46 jobs
 - ubuntu-22.04: 13 jobs
 - windows-latest: 6 jobs
 - self-hosted: 3 jobs
