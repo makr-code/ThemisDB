@@ -14,6 +14,25 @@ import audit_benchmark_coverage
 
 
 class BenchmarkModuleMatrixTests(unittest.TestCase):
+    def test_wave7_p2d05_defaults_do_not_construct_nested_config_in_parameter_list(self):
+        source_path = (
+            REPO_ROOT / "benchmarks" / "wave7"
+            / "bench_p2_d05_compression_state_store.cpp"
+        )
+        source = source_path.read_text(encoding="utf-8")
+
+        for simulator in ("CompressionSimulator", "StateStoreSimulator"):
+            self.assertNotRegex(
+                source,
+                rf"explicit\s+{simulator}\s*\(\s*const\s+Config&\s+"
+                rf"cfg\s*=\s*Config\s*\(\s*\)",
+            )
+            self.assertRegex(
+                source,
+                rf"{simulator}\s*\(\s*\)\s*:\s*{simulator}\s*"
+                rf"\(\s*Config\s*\{{\s*\}}\s*\)",
+            )
+
     def test_benchmark_sources_avoid_nondeterministic_random_device_seeds(self):
         violations = []
         for source in (REPO_ROOT / "benchmarks").rglob("*"):

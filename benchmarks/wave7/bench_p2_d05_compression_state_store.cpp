@@ -92,6 +92,8 @@ public:
         float semantic_similarity = 0.92f;
     };
 
+    // Keep Config out of the default argument; GCC rejects constructing a
+    // nested aggregate with member initializers before the enclosing class ends.
     CompressionSimulator() : CompressionSimulator(Config{}) {}
 
     explicit CompressionSimulator(const Config& cfg)
@@ -152,6 +154,8 @@ public:
         int32_t recovery_latency_ms = 75;
     };
 
+    // Use the same overload split so its Config aggregate is constructed only
+    // after StateStoreSimulator's declaration is complete.
     StateStoreSimulator() : StateStoreSimulator(Config{}) {}
 
     explicit StateStoreSimulator(const Config& cfg)
