@@ -210,10 +210,38 @@ std::filesystem::path uniqueStorageFile(const std::filesystem::path& directory) 
     return directory / ("themis-hardware-baseline-" + suffix + ".bin");
 }
 
+bool isDistinctStorageVolume(
+    int selector,
+    const std::filesystem::path& directory) {
+    if (selector == 0) {
+        return true;
+    }
+    std::error_code error;
+    const auto candidate =
+        std::filesystem::weakly_canonical(
+            std::filesystem::absolute(directory, error), error);
+    const auto default_volume =
+        std::filesystem::weakly_canonical(
+            std::filesystem::absolute(
+                std::filesystem::temp_directory_path(), error),
+            error);
+    if (error) {
+        return false;
+    }
+    return candidate.root_name() != default_volume.root_name();
+}
+
 void BM_StorageSequentialReadWrite(benchmark::State& state) {
     const auto directory = hardwareStoragePath(static_cast<int>(state.range(0)));
     if (directory.empty()) {
         state.SkipWithMessage("Set THEMIS_HW_NVME_PATH or THEMIS_HW_SATA_PATH");
+        return;
+    }
+    if (!isDistinctStorageVolume(
+            static_cast<int>(state.range(0)), directory)) {
+        state.SkipWithMessage(
+            "Configured hardware path shares the default temporary volume; "
+            "independent storage baseline requires a distinct volume");
         return;
     }
     std::error_code ec;
