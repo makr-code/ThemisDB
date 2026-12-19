@@ -293,6 +293,33 @@ aber nicht mit TinyLlama 1.1B verglichen werden.
 - pgvector-Retrieval mit einem ThemisDB-Result ohne gleichen Dataset/Recall.
 - Gemeinsamer DB+LLM-End-to-End-Durchsatz ohne externen Kandidatencontract.
 
+### Multi-Model- und Graph-RAG-Referenzen
+
+**Klasse:** `diagnostic` / zukünftiger `reference_workload`
+
+M2Bench beziehungsweise UniBench zeigen weiterhin vorrangig relational-,
+Dokument- und Graph-Komponenten. Der GredoDB-Preprint berichtet bis zu
+107,89× für GCDI und 356,72× für GCDA; diese Zahlen charakterisieren das
+GredoDB-Vergleichssystem und den jeweiligen M2Bench-Kontext, nicht ThemisDB.
+Sie sind außerdem nicht als Vektor-/Graph-RAG-Evidenz verwendbar.
+
+MAP-Bench v1 (`arXiv:2611.38913`) schließt diese methodische Lücke mit 19
+Read-only-Pipelines (H/A/V/G) über semantisch konsistente OpenAlex-Entitäten.
+Es misst relationale, Dokument-, Graph- und Vektoroperatoren sowie Cold/Hot-
+Medianlatenz, Ressourcen und Query-Komplexität. Das macht MAP-Bench zum
+geeigneten Kandidaten für einen direkten AQL-/Pre-Filtering-Contract.
+
+ThemisDB besitzt dafür noch keine ausführbaren oder vergleichbaren Ergebnisse.
+Der neue Contract unter `benchmarks/map_bench/` bleibt `blocked`, bis
+MAP-S/M/L-Provenienz und -Rechte, Dataset-Hashes, alle 19 nativen AQL-Abfragen,
+Result- und ANN-Qualität, Graphpfade, Ressourcen und Plan-Evidenz vorhanden
+sind. Das vorhandene synthetische MMDB-Component-Profil ist kein Ersatz.
+
+Quellen:
+[MAP-Bench](https://arxiv.org/abs/2611.38913),
+[MAP-Bench artifact repository](https://github.com/user-kk/MAP-Bench),
+[GredoDB/M2Bench preprint](https://arxiv.org/abs/2603.01598v2).
+
 ## Historische Kennzahlen und Notebook-Hygiene
 
 Ältere Dokumente enthalten Zielwerte oder narrative Speedups, die nicht mit

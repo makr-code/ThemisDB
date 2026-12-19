@@ -324,7 +324,11 @@ and [server API contract](API.md).
   COPY bounds, cancellation, disconnect and shutdown; verify persisted results
   through the storage/query API after reconnect. Also test SQL translation
   parity and fragmented/coalesced protocol messages at the socket boundary.
-  Existing string-shape tests alone do not satisfy this gate.
+  BenchBase acceptance additionally requires provider-backed DDL, prepared
+  DML, relation-complete SELECTs and serializable rollback/restart behavior for
+  the pinned TPC-C, YCSB and SmallBank profiles in
+  `benchmarks/benchbase/`. Existing string-shape tests alone do not satisfy this
+  gate.
 
 - [ ] **P0: Wire or retire ImportApiHandler (SVR-IMP-01)**
   (Target: v2.5.0). Define one production owner and shutdown order for its

@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "suite": "benchbase-postgres",
+  "status": "blocked",
+  "profiles": {
+    "tpcc": {
+      "template": "config/sample_tpcc_config.xml",
+      "isolation": "TRANSACTION_SERIALIZABLE",
+      "transactions": [
+        "NewOrder",
+        "Payment",
+        "OrderStatus",
+        "Delivery",
+        "StockLevel"
+      ]
+    },
+    "ycsb": {
+      "template": "config/sample_ycsb_config.xml",
+      "isolation": "TRANSACTION_SERIALIZABLE",
+      "transactions": [
+        "ReadRecord",
+        "InsertRecord",
+        "ScanRecord",
+        "UpdateRecord",
+        "DeleteRecord",
+        "ReadModifyWriteRecord"
+      ]
+    },
+    "smallbank": {
+      "template": "config/sample_smallbank_config.xml",
+      "isolation": "TRANSACTION_SERIALIZABLE",
+      "transactions": [
+        "Amalgamate",
+        "Balance",
+        "DepositChecking",
+        "SendPayment",
+        "TransactSavings",
+        "WriteCheck"
+      ]
+    }
+  },
+  "upstream": {
+    "project": "cmu-db/benchbase",
+    "license": "Apache-2.0",
+    "source": "https://github.com/cmu-db/benchbase"
+  },
+  "capabilities": {
+    "postgres_listener": {
+      "verified": false,
+      "evidence": "No production acceptor or PostgresSession composition is present."
+    },
+    "framed_protocol": {
+      "verified": false,
+      "evidence": "Fragmented/coalesced extended-protocol messages are not accepted end to end."
+    },
+    "ddl_create_table": {
+      "verified": false,
+      "evidence": "BenchBase setup requires relation/schema creation through JDBC."
+    },
+    "prepared_dml": {
+      "verified": false,
+      "evidence": "Extended Execute does not provide real mutation execution."
+    },
+    "relational_select": {
+      "verified": false,
+      "evidence": "BenchBase transaction validation requires joins, ordering, aggregates and complete result rows."
+    },
+    "transaction_semantics": {
+      "verified": false,
+      "evidence": "BEGIN/COMMIT/ROLLBACK state is tracked, but durable provider-backed rollback/commit is not proven."
+    }
+  }
+}

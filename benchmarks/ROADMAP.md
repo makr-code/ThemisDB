@@ -46,6 +46,17 @@ Exact model backend not verifiable from final document text alone.
   - [ ] Implement server-backed Wikipedia full-text/query and recovery scenarios against verified APIs before reporting those dimensions.
   - [ ] Implement and validate database-backed TPC-C, TPC-H, Sysbench and cross-database comparison drivers; the central entry points do not claim these results.
   - [ ] Integrate pinned reference drivers/adapters and dataset/query/ground-truth checksums; validate operation semantics and correctness before claiming external comparability.
+  - [~] Add fail-closed BenchBase integration for TPC-C, YCSB and SmallBank
+    (Target: 2027-Q1). The pinned-asset orchestrator, PostgreSQL templates and
+    contract tests are present under `benchmarks/benchbase/`. Execution remains
+    blocked until production PostgreSQL listener ownership, framed JDBC
+    protocol, DDL, prepared DML, relation-complete SELECT and durable
+    transaction semantics have independent end-to-end evidence.
+  - [~] Add MAP-Bench as a bounded 19-query multi-model/Graph-RAG contract
+    (Target: 2027-Q1). The pinned upstream revision, H/A/V/G catalog and
+    capability gates are present under `benchmarks/map_bench/`. Dataset
+    licensing/hash pinning, native AQL translations, result/ANN validation,
+    graph traversal, resource capture and plan evidence remain blocking.
   - [ ] Collect server-scoped resources, storage footprint and request latency histograms; keep client cost and setup/index build separate.
   - [ ] Complete the 273-binary resource pass; triage native crashes, hardware-dependent measurement errors and the gossip network/scalability timeout. The interrupted baseline pass is incomplete.
 - [~] Wave-6-Operability-Härtung: reproduzierbarer Repro-/Triage-Runbook-Pfad für finale Go/No-Go-Entscheidungen (Target: 2026-Q3)

@@ -241,8 +241,13 @@ repository-wide class-hierarchy census or a measured performance report.
   success-shaped placeholder results on unsupported/error paths; framing
   drops fragmented or coalesced messages. `SVR-PG-01` already tracks the
   broader path; refine its acceptance for shared translation, real socket
-  framing, and provider-backed execution. Do not treat this as a measured
-  performance issue. See [server](src/server/ROADMAP.md) and
+  framing, and provider-backed execution. Acceptance for BenchBase must
+  additionally prove JDBC DDL, prepared INSERT/UPDATE/DELETE, complete
+  relational SELECT results, serializable commit/rollback/restart behavior and
+  TPC-C/YCSB/SmallBank correctness invariants through a production-owned
+  listener. The fail-closed orchestrator and capability manifest are in
+  `benchmarks/benchbase/`. Do not treat this as a measured performance issue.
+  See [server](src/server/ROADMAP.md) and
   [query](src/query/ROADMAP.md).
 - **Server composition — partial-startup cleanup gap:** A failure after
   RocksDB/provider acquisition can return from `main` without deterministically

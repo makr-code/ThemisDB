@@ -113,6 +113,7 @@ for:
 - TinyLlama/Ollama RTX 3060 proxy values;
 - llama.cpp Vulkan RTX 3060 proxy values;
 - pgvector retrieval values;
+- MAP-Bench v1 as a blocked candidate contract, not measured evidence;
 - direct/proxy/diagnostic classification.
 
 External numbers are not winners or proof until a candidate produces the same

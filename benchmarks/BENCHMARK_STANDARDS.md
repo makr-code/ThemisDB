@@ -240,6 +240,8 @@ tensor or distance-kernel timings establish end-to-end database rankings.
 | Domain | Reference workload | Evidence required before a comparable run |
 |---|---|---|
 | KV / serving | YCSB A-F | Pinned upstream client/workload revision; identical operation mixes, key distributions, record/field sizes and scan semantics; validated read/write success and durability |
+| OLTP / JDBC | BenchBase TPC-C, YCSB and SmallBank | Pinned BenchBase JAR/revision; production PostgreSQL listener; JDBC DDL and prepared DML; complete relational results; serializable commit/rollback/restart evidence; workload-specific consistency checks |
+| Multi-model analytics / Graph-RAG | MAP-Bench H/A/V/G | Pinned upstream revision, legally usable OpenAlex MAP-S/M/L artifact and ETL hashes, 19 native query translations, result/ANN validation, cold/hot independent runs, server resources and AQL plans |
 | Vector index | ANN-Benchmarks | Identical dataset/query/ground-truth hashes, distance metric and k; recall@k versus throughput/latency; index build time and size; distinguish index-only from database access |
 | Vector database | VectorDBBench | Pinned runner/dataset and matching client concurrency/filter semantics; recall@k, latency, throughput, ingestion/index build time and server resources |
 | Analytics | ClickBench | Identical dataset/queries, result validation, engine configuration, cold/warm policy, per-query times, load time and storage footprint |
@@ -269,6 +271,19 @@ runner default is a smoke/baseline setting, not a sufficient publication protoco
 Matching names or adding metadata does not make an adapter standard-conformant.
 Reference-driver adapters and validated external datasets remain open work in
 `ROADMAP.md`; current local runs must not be presented as certified results.
+
+The repository-owned BenchBase integration is under `benchmarks/benchbase/`.
+Its capability manifest is fail-closed. A BenchBase result is not admissible
+until the PostgreSQL listener, framed protocol, DDL, prepared DML, relational
+SELECT and durable transaction gates all carry reviewed end-to-end evidence.
+The orchestrator additionally requires pinned JAR/revision hashes and newly
+produced nonempty result artifacts.
+
+The repository-owned MAP-Bench contract is under `benchmarks/map_bench/`.
+It is blocked until dataset rights/checksums, native AQL correctness, vector
+quality, graph traversal, resource observation and query-plan/complexity
+evidence are complete. Do not compare the synthetic component MMDB benchmark
+with MAP-Bench or use its results as Graph-RAG evidence.
 
 The Python YCSB-inspired canonical HTTP path is documented in
 [`ycsb/README.md`](ycsb/README.md). It requires real operation adapters and has no
