@@ -396,6 +396,15 @@ static void BM_W4A_06_MixedConcurrent(benchmark::State& state) {
         }
     }
 
+    const auto close_result = db->close();
+    if (!close_result) {
+        state.SkipWithError(
+            ("W4A mixed workload failed to close RocksDB: " +
+             close_result.error().message()).c_str());
+        return;
+    }
+    db.reset();
+
     state.SetItemsProcessed(total_ops.load());
     state.counters["gate_id"]      = 6.0;   // W4A-06
     state.counters["threads"]      = static_cast<double>(kThreads);
