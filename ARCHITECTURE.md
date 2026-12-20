@@ -2,7 +2,7 @@
 
 > **Auto-generated** — do not edit manually.
 > Source: `tools/architecture-generator/generate_architecture.py`
-> Generated: `2026-12-20T07:36:59.771049+00:00`
+> Generated: `2026-12-20T12:38:46.273387+00:00`
 
 ## Statistics
 
@@ -13,10 +13,10 @@
 | Modules with public plugin | 10 |
 | Modules with private plugin | 4 |
 | Modules with API contracts | 6 |
-| Documentation sources scanned | 1302 |
-| Developer Wiki source files | 9731 |
+| Documentation sources scanned | 1303 |
+| Developer Wiki source files | 9728 |
 | Developer Wiki module/API entries | 80 |
-| Developer Wiki generated | `2026-12-19T16:52:52+00:00` |
+| Developer Wiki generated | `2026-12-20T10:18:02+00:00` |
 | ai_working artifacts | 429 |
 
 ## Module Architecture Diagram
@@ -350,9 +350,9 @@ Isolated modules (no incoming/outgoing dependency): 31
 ## Knowledge Sources
 
 ### Developer Wiki
-- Generated at: `2026-12-19T16:52:52+00:00`
-- Source hash: `94057f76715f7ca5bd7384e278cad63d165c1537d5c2481ec28e93f04c1519ae`
-- Source file count: 9731
+- Generated at: `2026-12-20T10:18:02+00:00`
+- Source hash: `d1b9260f6a0754c8f01d2c7c3a22729082033357ad1628e8ba44a1b61c3cd538`
+- Source file count: 9728
 - Module/API entries indexed: 80
 
 ### ai_working Artifacts
@@ -360,18 +360,18 @@ Wave/batch reports: 20
 JSON analysis artifacts: 42
 
 ### Documentation Sources
-1302 documentation files scanned from `docs/` and repository root governance files.
+1303 documentation files scanned from `docs/` and repository root governance files.
 
 ## Source Hashes
 
 | Source | SHA-256 prefix |
 |--------|----------------|
-| `ARCHITECTURE.md` | `f886fdaed9dfdd50` |
+| `ARCHITECTURE.md` | `0c5e4bf8474f464c` |
 | `FUTURE_ENHANCEMENTS.md` | `04604948731bec24` |
-| `ROADMAP.md` | `c2dfed44955e3385` |
+| `ROADMAP.md` | `210bb6bfdad2a0a0` |
 | `ai_context/ARCHITECTURE_CLASSIFICATION.md` | `57a7f2182a1193c8` |
 | `ai_context/MODULES_AND_NAMESPACES.md` | `b76a31687665bacf` |
 | `ai_context/api_contracts/` | `61bb6c256f654a6c` |
-| `ai_context/developer_llm_wiki/` | `711a2ceb746fefe4` |
+| `ai_context/developer_llm_wiki/` | `9a47f82a3e07e4de` |
 | `ai_working/` | `cfb23a3988f8b272` |
-| `docs/` | `4884ad27d58310ec` |
+| `docs/` | `0307b59e71dcf907` |
