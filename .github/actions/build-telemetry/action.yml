@@ -12,4 +12,7 @@ runs:
       run: |
         set -euo pipefail
         PYTHON_BIN="$(command -v python3 || command -v python)"
-        "$PYTHON_BIN" tools/ci/install_build_telemetry_wrappers.py
+        installer="${GITHUB_ACTION_PATH}/../../../tools/ci/install_build_telemetry_wrappers.py"
+        wrapper="${GITHUB_ACTION_PATH}/../../../tools/ci/build_telemetry_wrapper.py"
+        THEMIS_BUILD_TELEMETRY_WRAPPER="${wrapper}" \
+          "$PYTHON_BIN" "${installer}"

@@ -425,15 +425,29 @@ endif()
 # PERFORMANCE MEASUREMENT FEATURE FLAGS
 # ============================================================================
 
-if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)$")
+set(_themis_release_configuration_available FALSE)
+if(CMAKE_CONFIGURATION_TYPES)
+    foreach(_themis_config IN LISTS CMAKE_CONFIGURATION_TYPES)
+        if(_themis_config MATCHES "^(Release|RelWithDebInfo)$")
+            set(_themis_release_configuration_available TRUE)
+            break()
+        endif()
+    endforeach()
+elseif(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)$")
+    set(_themis_release_configuration_available TRUE)
+endif()
+
+if(_themis_release_configuration_available)
     # Release binaries always compile the in-process telemetry recording adapter.
     # Collection remains local to the process and does not enable outbound tracing.
     # High-overhead detailed, GPU, and PMU instrumentation remain explicit opt-in.
     if(NOT DEFINED THEMIS_ENABLE_CYCLE_METRICS)
+        set(_themis_cycle_metrics_release_default TRUE)
         set(THEMIS_ENABLE_CYCLE_METRICS ON CACHE BOOL
             "Release telemetry: enable low-overhead CPU cycle measurement")
     endif()
     if(NOT DEFINED THEMIS_ENABLE_METRICS_EXPORT)
+        set(_themis_metrics_export_release_default TRUE)
         set(THEMIS_ENABLE_METRICS_EXPORT ON CACHE BOOL
             "Release telemetry: enable in-process metrics recording/export adapter")
     endif()
@@ -544,7 +558,12 @@ endif()
 
 # Set compile definitions based on options
 if(THEMIS_ENABLE_CYCLE_METRICS)
-    list(APPEND THEMIS_GLOBAL_COMPILE_DEFINITIONS THEMIS_ENABLE_CYCLE_METRICS)
+    if(CMAKE_CONFIGURATION_TYPES AND _themis_cycle_metrics_release_default)
+        list(APPEND THEMIS_GLOBAL_COMPILE_DEFINITIONS
+            "$<$<CONFIG:Release,RelWithDebInfo>:THEMIS_ENABLE_CYCLE_METRICS>")
+    else()
+        list(APPEND THEMIS_GLOBAL_COMPILE_DEFINITIONS THEMIS_ENABLE_CYCLE_METRICS)
+    endif()
     message(STATUS "Cycle metrics: ENABLED")
 endif()
 
@@ -637,7 +656,12 @@ endif()
 # ── End Wave 3 optional dependencies ─────────────────────────────────────────
 
 if(THEMIS_ENABLE_METRICS_EXPORT)
-    list(APPEND THEMIS_GLOBAL_COMPILE_DEFINITIONS THEMIS_ENABLE_METRICS_EXPORT)
+    if(CMAKE_CONFIGURATION_TYPES AND _themis_metrics_export_release_default)
+        list(APPEND THEMIS_GLOBAL_COMPILE_DEFINITIONS
+            "$<$<CONFIG:Release,RelWithDebInfo>:THEMIS_ENABLE_METRICS_EXPORT>")
+    else()
+        list(APPEND THEMIS_GLOBAL_COMPILE_DEFINITIONS THEMIS_ENABLE_METRICS_EXPORT)
+    endif()
     message(STATUS "Metrics export: ENABLED")
 endif()
 
