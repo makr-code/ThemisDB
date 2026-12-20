@@ -232,6 +232,7 @@ def select_release(
     repo: str, version: str | None, allow_prerelease: bool, include_nightly: bool,
     required_assets: list[tuple[str, re.Pattern[str]]],
     runtime_asset: str = "",
+    allow_missing_docs_db: bool = False,
 ) -> dict[str, Any]:
     if version:
         tag = f"v{version}"
@@ -241,7 +242,10 @@ def select_release(
         if not release_is_published(release):
             raise MetadataError(f"Release {tag} exists but is not published (draft or missing published_at).")
         if runtime_asset and (allow_prerelease or not (release.get("prerelease") or "-" in tag)):
-            validate_runtime_asset(repo, release, required_assets, runtime_asset)
+            validate_runtime_asset(
+                repo, release, required_assets, runtime_asset,
+                allow_missing_docs_db=allow_missing_docs_db,
+            )
         return release
 
     releases = gh_api(f"repos/{repo}/releases?per_page=100")
@@ -267,7 +271,10 @@ def select_release(
             continue
         if runtime_asset:
             try:
-                validate_runtime_asset(repo, release, required_assets, runtime_asset)
+                validate_runtime_asset(
+                    repo, release, required_assets, runtime_asset,
+                    allow_missing_docs_db=allow_missing_docs_db,
+                )
             except RuntimePayloadError as exc:
                 warn(f"Skipping {tag} during automatic release selection: {exc}")
                 continue
@@ -289,6 +296,7 @@ def select_release(
 def validate_runtime_asset(
     repo: str, release: dict[str, Any],
     required_assets: list[tuple[str, re.Pattern[str]]], key: str,
+    *, allow_missing_docs_db: bool = False,
 ) -> None:
     tag = release["tag_name"]
     assets = [asset for asset in release.get("assets") or []
@@ -307,7 +315,7 @@ def validate_runtime_asset(
             sys.executable, str(Path(__file__).with_name("validate_runtime_payload.py")),
             str(Path(directory) / name),
         ]
-        if release.get("prerelease") or "-" in tag:
+        if allow_missing_docs_db or release.get("prerelease") or "-" in tag:
             command.append("--allow-missing-docs-db")
         result = subprocess.run(command, check=False, capture_output=True, text=True)
         if result.returncode:
@@ -323,8 +331,12 @@ def resolve_release(
     include_nightly: bool,
     required_assets: list[tuple[str, re.Pattern[str]]],
     runtime_asset: str = "",
+    allow_missing_docs_db: bool = False,
 ) -> dict[str, Any]:
-    release = select_release(repo, version, allow_prerelease, include_nightly, required_assets, runtime_asset)
+    release = select_release(
+        repo, version, allow_prerelease, include_nightly, required_assets, runtime_asset,
+        allow_missing_docs_db,
+    )
     tag = release.get("tag_name") or ""
     match = COMMUNITY_TAG_RE.match(tag)
     if not match:
@@ -420,6 +432,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repository-only", action="store_true", help="Resolve repository metadata and VERSION only; no release lookup")
     parser.add_argument("--require-asset", action="append", default=[], metavar="KEY=REGEX", help="Require exactly one release asset matching REGEX")
     parser.add_argument("--validate-runtime-asset", default="", metavar="KEY", help="Require a matched asset to pass runtime payload validation before release selection")
+    parser.add_argument(
+        "--allow-missing-docs-db",
+        action="store_true",
+        help="Allow the selected runtime asset to omit the optional compiled docs.db",
+    )
     parser.add_argument("--repo-root", default=".", help="Repository checkout root for LICENSE/VERSION")
     parser.add_argument("--output", default="", help="Write resolved metadata JSON to this path")
     parser.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT", ""), help="Append step outputs to this file")
@@ -445,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
             explicit = normalize_version(args.version) if args.version.strip() else None
             metadata.update(resolve_release(
                 repo, explicit, args.allow_prerelease, args.include_nightly, required_assets,
-                args.validate_runtime_asset,
+                args.validate_runtime_asset, args.allow_missing_docs_db,
             ))
             metadata["source"] = "explicit" if explicit else "latest-published"
             ref = metadata["tag"]

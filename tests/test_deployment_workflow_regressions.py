@@ -1386,6 +1386,9 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertEqual(detect["env"]["REPOSITORY"], "${{ github.repository }}")
         self.assertIn("scripts/release/resolve_release_metadata.py", detect["run"])
         self.assertIn("--validate-runtime-asset windows-zip", detect["run"])
+        self.assertIn("--allow-missing-docs-db", detect["run"])
+        self.assertIn("$PayloadArgs = @('--allow-missing-docs-db')",
+                      step("release-winget.yml", "generate-manifests", "generate")["run"])
         metadata_upload = next(s for s in jobs["detect-release"]["steps"]
                                if s.get("uses", "").startswith("actions/upload-artifact"))
         self.assertIn({"name": metadata_upload["with"]["name"], "path": "release-metadata/"},
