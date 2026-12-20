@@ -220,6 +220,7 @@ jobs:
           fi
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: PR Feedback"
     needs: [benchmark-ctest-coverage]
     if: always() && github.event_name == 'pull_request'
@@ -337,6 +338,7 @@ jobs:
             }
 
   run-summary:
+    continue-on-error: true
     name: Workflow run summary
     runs-on: ubuntu-latest
     timeout-minutes: 15

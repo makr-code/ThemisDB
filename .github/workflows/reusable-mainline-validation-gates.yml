@@ -343,6 +343,7 @@ jobs:
           if-no-files-found: warn
 
   gate-summary:
+    continue-on-error: true
     name: "Validate: Mainline Gate Summary"
     runs-on: ubuntu-24.04
     timeout-minutes: 15

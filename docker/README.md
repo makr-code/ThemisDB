@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2025-12-14"
-Last Updated: "2026-12-09"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -176,6 +176,12 @@ Ports `18765`, `8765`, `8529` and `5432` are not served by the container; older 
 | `/etc/themis/config.yaml` | Default config ([config/config.yaml](config/config.yaml)); mount your own file read-only to replace it |
 | `/var/lib/themis/data` | RocksDB data (`VOLUME`); `THEMIS_DATA_DIR` / `storage.rocksdb_path` |
 | `/logs` | Audit logs (`audit.jsonl`, `retention_audit.jsonl`) of the published image |
+| `/opt/themis/share/doc` | Matching `README.md`, `CHANGELOG.md`, quick-start, setup, release, versioning, and license documents, plus this guide as `DOCKER.md` |
+
+The release workflow validates these documentation files inside every platform
+image. It also renders [HUB_README.md](HUB_README.md) with the exact release tag
+and updates the Docker Hub short and long descriptions only after the signed
+multi-architecture manifest has been published successfully.
 
 Settings precedence: **CLI flag > environment variable > config file > built-in default**.
 
@@ -200,7 +206,9 @@ not transport-measured quorum, until `OPERATOR-RUNTIME-01` and
 | Worker threads | `--threads` | `THEMIS_WORKER_THREADS` | `server.worker_threads` |
 
 Authentication-disabled operation is explicit development opt-in only:
-`THEMIS_ALLOW_UNAUTHENTICATED=true`. Non-loopback production listeners must
+`THEMIS_ALLOW_UNAUTHENTICATED=true`. Community images set this default in the
+entrypoint only when the variable is absent; a caller-provided value is never
+overwritten. Non-loopback production listeners must
 configure authentication. Authenticated non-loopback listeners require TLS or
 `THEMIS_TRUSTED_PROXY=true` behind a verified trusted-proxy topology.
 

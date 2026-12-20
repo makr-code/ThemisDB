@@ -21,6 +21,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [validate-wave-closure-packages, gate-feedback]
@@ -65,6 +66,7 @@ jobs:
           retention-days: 30
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: Feedback (label + comment on failure)"
     needs:
       - validate-wave-closure-packages

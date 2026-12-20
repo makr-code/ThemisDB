@@ -538,6 +538,7 @@ jobs:
 
   # 5. Gate Audit Summary (weekly)
   gate-audit-summary:
+    continue-on-error: true
     name: "Compliance: Weekly Gate Audit Summary"
     runs-on: ubuntu-latest
     timeout-minutes: 15

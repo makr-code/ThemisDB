@@ -42,6 +42,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [release_publish_from_issue]

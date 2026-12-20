@@ -8,6 +8,12 @@
 !VERSION
 !RELEASE_TYPE
 !LICENSE
+!README.md
+!CHANGELOG.md
+!QUICKSTART.md
+!SETUP.md
+!RELEASE_STRATEGY.md
+!VERSIONING.md
 !vcpkg-configuration.json
 
 # Required directories and their contents

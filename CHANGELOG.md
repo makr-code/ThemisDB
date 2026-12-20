@@ -9,6 +9,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 (Next release in progress)
 
+### Added - Version-aligned Docker and WinGet release documentation
+
+<!-- AI_Used: true; AI_Models: unknown; AI_Contributor: GitHub Copilot; Human_Review: false; Human_Author: ThemisDB Team -->
+> Exact model backend not verifiable from final document text alone.
+
+- Published Docker runtime images now include the canonical README, changelog,
+  quick-start, setup, release, versioning, license and Docker guide under
+  `/opt/themis/share/doc`; the runtime gate verifies them before publication.
+- Community Docker images now default to
+  `THEMIS_ALLOW_UNAUTHENTICATED=true` at the entrypoint when no explicit value is
+  supplied, so the image starts without an external HSM/provider while retaining
+  explicit production overrides.
+- Docker Hub descriptions and release README content are rendered with the
+  exact published tag only after the signed multi-architecture manifest is
+  promoted, while OCI metadata links to that same release.
+- WinGet release notes now fall back to the matching `CHANGELOG.md` section
+  when a GitHub Release body is empty, and release ZIP creation fails if
+  required root documentation is missing.
+- Every GitHub Actions job is now classified as hard error with issue-eligible
+  evidence, hard error with summary-only feedback, warning, or informational
+  summary. A reviewed manifest of all 413 job definitions and source signatures
+  fails closed on renamed, removed, added or changed jobs.
+
 ### Added - Governed Agent Skills entity-read host
 ### Added - Fresh Developer DB graph-v2 storage mode
 

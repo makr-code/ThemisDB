@@ -124,6 +124,7 @@ jobs:
           echo "  3. Confirm automation assigned the matching milestone on the PR"
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: Feedback (label + comment on failure)"
     needs:
       - validate-target-version
@@ -156,6 +157,7 @@ jobs:
             });
 
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs:

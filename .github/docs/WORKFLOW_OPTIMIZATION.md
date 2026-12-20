@@ -116,6 +116,10 @@ must be scoped to the missing platform, architecture, target, or test set.
 - Releases have one canonical manifest and package identity.
 - Docker, WinGet, Linux, and Windows delivery consume rather than rebuild the
   canonical package set.
+- Release documentation stays version-aligned: Windows packages retain the
+  canonical root docs, WinGet embeds release notes or a matching
+  `CHANGELOG.md` section, Docker images carry the same root docs, and the
+  Docker Hub README updates only after signed image publication.
 - Approval gates authorize publication; they do not duplicate build logic.
 
 ### Layer 4: security, maintenance, and observability

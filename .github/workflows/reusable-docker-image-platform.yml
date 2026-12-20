@@ -98,6 +98,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [prepare-llm-model-cache, build]
@@ -412,13 +413,14 @@ jobs:
               [
                 "org.opencontainers.image.title=ThemisDB",
                 "org.opencontainers.image.source=\(.repository_url)",
-                "org.opencontainers.image.url=\(.homepage)",
+                "org.opencontainers.image.url=\(.repository_url)/releases/tag/\($version | if startswith(\"v\") then . else \"v\" + . end)",
                 "org.opencontainers.image.documentation=\(.repository_url)#readme",
                 "org.opencontainers.image.description=\(.description | gsub("[\r\n]+"; " "))",
                 "org.opencontainers.image.licenses=\(.license)",
                 "org.opencontainers.image.vendor=\(.publisher)",
                 "org.opencontainers.image.version=\($version)",
-                "org.opencontainers.image.revision=\($revision)"
+                "org.opencontainers.image.revision=\($revision)",
+                "com.themisdb.release-notes=\(.repository_url)/releases/tag/\($version | if startswith(\"v\") then . else \"v\" + . end)"
               ] | .[]' "${META}"
             echo "OCI_LABELS_EOF"
           } >> "${GITHUB_OUTPUT}"

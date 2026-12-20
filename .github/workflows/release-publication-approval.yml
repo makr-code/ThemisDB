@@ -126,6 +126,7 @@ jobs:
         Monitor `release-windows-distribution.yml` for manifest and endpoint publication.
 
   summary:
+    continue-on-error: true
     name: "Validate: Publication Approval Summary"
     needs: [docker-publish, winget-publish, linux-distro-publish, windows-distro-publish]
     if: always()

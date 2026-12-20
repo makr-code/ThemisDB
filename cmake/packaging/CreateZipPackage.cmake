@@ -188,11 +188,13 @@ set(_required_root_docs
     SETUP.md
     VERSION
     VERSIONING.md
+    LICENSE
 )
 foreach(_doc IN LISTS _required_root_docs)
-    if(EXISTS "${THEMIS_SOURCE_DIR}/${_doc}")
-        file(COPY "${THEMIS_SOURCE_DIR}/${_doc}" DESTINATION "${_package_root}")
+    if(NOT EXISTS "${THEMIS_SOURCE_DIR}/${_doc}")
+        message(FATAL_ERROR "Release package requires ${_doc} at the repository root")
     endif()
+    file(COPY "${THEMIS_SOURCE_DIR}/${_doc}" DESTINATION "${_package_root}")
 endforeach()
 
 if(EXISTS "${THEMIS_SOURCE_DIR}/docs/packaging/runtime-layout.md")
