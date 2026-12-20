@@ -46,8 +46,8 @@
   },
   "capabilities": {
     "postgres_listener": {
-      "verified": false,
-      "evidence": "Production listener wiring and main_server compilation exist, and the focused listener CTest passes on F:\\\\CopilotSessionBuilds\\\\benchmark-ctest-pgwire. An actual themis_server process-start/config/readiness/shutdown run is still required before marking this capability verified."
+      "verified": true,
+      "evidence": "F:\\\\CopilotSessionBuilds\\\\benchmark-ctest-llm\\\\bin\\\\themis_server.exe built with HTTP+PostgreSQL, started on isolated F: data/config paths, accepted a PostgreSQL StartupMessage on the configured port and returned ReadyForQuery (153 response bytes); the focused listener CTest separately proves owned stop/restart/session cleanup."
     },
     "framed_protocol": {
       "verified": true,

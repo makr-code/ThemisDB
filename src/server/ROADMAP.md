@@ -320,8 +320,12 @@ and [server API contract](API.md).
   `test_postgres_wire_listener_network_FocusedTests` exercises enable/disable
   resolution, bind failure, fragmented startup/query, coalesced startup,
   simple and extended frames, protocol rejection, restart, and stop cleanup.
-  The capability remains blocked until that CTest and a real server-process
-  composition run retain execution evidence.
+  On 2026-12-20 the focused CTest passed 10/10 GTests and the full
+  `themis_server` build with HTTP+PostgreSQL accepted a real StartupMessage on
+  an isolated configured port and returned `ReadyForQuery`; the BenchBase
+  `framed_protocol` and `postgres_listener` capabilities are therefore
+  verified. DDL, prepared DML, relational SELECT completeness and durable
+  transaction semantics remain blocked.
   Remaining acceptance is verification of authentication/principal context;
   reject unauthenticated startup rather than trusting a supplied username.
   Route Simple Query and extended Parse/Bind/Execute through the same validated
