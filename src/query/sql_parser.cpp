@@ -55,6 +55,8 @@ std::string sqlValueToAQL(const SQLValue& val) {
             std::ostringstream oss = {};
             oss << v;
             return oss.str();
+        } else if constexpr (std::is_same_v<T, SQLParameter>) {
+            return "$" + std::to_string(v.index);
         } else {
             // std::string – emit as a quoted AQL string literal
             std::string out = {};
@@ -142,6 +144,9 @@ enum class SQLTokenType {
     INSERT, INTO, VALUES,
     UPDATE, SET,
     DELETE,
+    CREATE, TABLE, INDEX, JOIN, INNER, LEFT, RIGHT, FULL, CROSS, OUTER,
+    ON, GROUP,
+    PRIMARY, KEY, UNIQUE, FOREIGN, REFERENCES, CONSTRAINT, IF, EXISTS,
     AND, OR, NOT, IN, LIKE,
     IS, NUL, // NULL keyword (NUL to avoid conflict with NULL macro)
     TRUE_KW, FALSE_KW,
@@ -154,9 +159,10 @@ enum class SQLTokenType {
     GT,     // >
     GTE,    // >=
     // Punctuation
+    PLUS, MINUS,
     COMMA, LPAREN, RPAREN, DOT, STAR, SEMICOLON,
     // Literals
-    IDENT, STRING_LIT, INT_LIT, FLOAT_LIT,
+    IDENT, STRING_LIT, INT_LIT, FLOAT_LIT, PARAMETER,
     // Special
     END_OF_INPUT, INVALID
 };
@@ -183,6 +189,26 @@ static const std::unordered_map<std::string, SQLTokenType> kKeywords = {
     {"UPDATE",   SQLTokenType::UPDATE},
     {"SET",      SQLTokenType::SET},
     {"DELETE",   SQLTokenType::DELETE},
+    {"CREATE",   SQLTokenType::CREATE},
+    {"TABLE",    SQLTokenType::TABLE},
+    {"INDEX",    SQLTokenType::INDEX},
+    {"JOIN",     SQLTokenType::JOIN},
+    {"INNER",    SQLTokenType::INNER},
+    {"LEFT",     SQLTokenType::LEFT},
+    {"RIGHT",    SQLTokenType::RIGHT},
+    {"FULL",     SQLTokenType::FULL},
+    {"CROSS",    SQLTokenType::CROSS},
+    {"OUTER",    SQLTokenType::OUTER},
+    {"ON",       SQLTokenType::ON},
+    {"GROUP",    SQLTokenType::GROUP},
+    {"PRIMARY",  SQLTokenType::PRIMARY},
+    {"KEY",      SQLTokenType::KEY},
+    {"UNIQUE",   SQLTokenType::UNIQUE},
+    {"FOREIGN",  SQLTokenType::FOREIGN},
+    {"REFERENCES", SQLTokenType::REFERENCES},
+    {"CONSTRAINT", SQLTokenType::CONSTRAINT},
+    {"IF",       SQLTokenType::IF},
+    {"EXISTS",   SQLTokenType::EXISTS},
     {"AND",      SQLTokenType::AND},
     {"OR",       SQLTokenType::OR},
     {"NOT",      SQLTokenType::NOT},
@@ -237,6 +263,19 @@ public:
                 continue;
             }
 
+            if (c == '$' && pos_ + 1 < input_.size() &&
+                std::isdigit(static_cast<unsigned char>(input_[pos_ + 1]))) {
+                ++pos_;
+                std::string parameter;
+                while (pos_ < input_.size() &&
+                       std::isdigit(static_cast<unsigned char>(input_[pos_]))) {
+                    parameter.push_back(input_[pos_++]);
+                }
+                tokens.push_back(
+                    {SQLTokenType::PARAMETER, parameter, start});
+                continue;
+            }
+
             // Identifiers / keywords
             if (std::isalpha(c) || c == '_') {
                 tokens.push_back(readIdent(start));
@@ -269,6 +308,8 @@ public:
                         tokens.push_back({SQLTokenType::INVALID, "!", start}); ++pos_;
                     }
                     break;
+                case '+': tokens.push_back({SQLTokenType::PLUS, "+", start}); ++pos_; break;
+                case '-': tokens.push_back({SQLTokenType::MINUS, "-", start}); ++pos_; break;
                 case ',': tokens.push_back({SQLTokenType::COMMA, ",", start}); ++pos_; break;
                 case '(': tokens.push_back({SQLTokenType::LPAREN, "(", start}); ++pos_; break;
                 case ')': tokens.push_back({SQLTokenType::RPAREN, ")", start}); ++pos_; break;
@@ -391,7 +432,7 @@ public:
             SQLASTNode node;
             node.statement_type = SQLStatementType::Select;
             node.select = std::move(res.value());
-            return Ok(std::move(node));
+            return finish(std::move(node));
         }
         if (current().type == SQLTokenType::INSERT) {
             auto res = parseInsert();
@@ -401,7 +442,7 @@ public:
             SQLASTNode node;
             node.statement_type = SQLStatementType::Insert;
             node.insert = std::move(res.value());
-            return Ok(std::move(node));
+            return finish(std::move(node));
         }
         if (current().type == SQLTokenType::UPDATE) {
             auto res = parseUpdate();
@@ -411,7 +452,7 @@ public:
             SQLASTNode node;
             node.statement_type = SQLStatementType::Update;
             node.update = std::move(res.value());
-            return Ok(std::move(node));
+            return finish(std::move(node));
         }
         if (current().type == SQLTokenType::DELETE) {
             auto res = parseDelete();
@@ -421,10 +462,50 @@ public:
             SQLASTNode node;
             node.statement_type = SQLStatementType::Delete;
             node.del = std::move(res.value());
-            return Ok(std::move(node));
+            return finish(std::move(node));
+        }
+        if (current().type == SQLTokenType::CREATE) {
+            if (tokens_.size() > pos_ + 1 &&
+                tokens_[pos_ + 1].type == SQLTokenType::UNIQUE) {
+                auto result = parseCreateIndex();
+                if (!result) {
+                    return Err<SQLASTNode>(
+                        result.error().code(), result.error().context());
+                }
+                SQLASTNode node;
+                node.statement_type = SQLStatementType::CreateIndex;
+                node.create_index = std::move(result.value());
+                node.create_index->unique = true;
+                return finish(std::move(node));
+            }
+            if (tokens_.size() > pos_ + 1 &&
+                tokens_[pos_ + 1].type == SQLTokenType::TABLE) {
+                auto result = parseCreateTable();
+                if (!result) {
+                    return Err<SQLASTNode>(
+                        result.error().code(), result.error().context());
+                }
+                SQLASTNode node;
+                node.statement_type = SQLStatementType::CreateTable;
+                node.create_table = std::move(result.value());
+                return finish(std::move(node));
+            }
+            if (tokens_.size() > pos_ + 1 &&
+                tokens_[pos_ + 1].type == SQLTokenType::INDEX) {
+                auto result = parseCreateIndex();
+                if (!result) {
+                    return Err<SQLASTNode>(
+                        result.error().code(), result.error().context());
+                }
+                SQLASTNode node;
+                node.statement_type = SQLStatementType::CreateIndex;
+                node.create_index = std::move(result.value());
+                return finish(std::move(node));
+            }
         }
 
-        return parseError("Expected SELECT, INSERT, UPDATE, or DELETE");
+        return parseError(
+            "Expected SELECT, INSERT, UPDATE, DELETE, CREATE TABLE, or CREATE INDEX");
     }
 
 private:
@@ -456,6 +537,13 @@ private:
         return false;
     }
 
+    Result<SQLASTNode> finish(SQLASTNode node) {
+        if (!check(SQLTokenType::END_OF_INPUT)) {
+            return parseError("Unexpected trailing SQL tokens");
+        }
+        return Ok(std::move(node));
+    }
+
     Result<SQLASTNode> parseError(const std::string& msg) const {
         return Err<SQLASTNode>(
             errors::ErrorCode::ERR_QUERY_PARSE_FAILED,
@@ -474,6 +562,91 @@ private:
         return Err<T>(src.error().code(), src.error().context());
     }
 
+    Result<SQLSelectItem> parseSelectItem() {
+        SQLSelectItem item;
+        if (match(SQLTokenType::STAR)) {
+            item.star = true;
+            return Ok(std::move(item));
+        }
+        if (!check(SQLTokenType::IDENT)) {
+            auto err = parseError("Expected select item");
+            return Err<SQLSelectItem>(
+                err.error().code(), err.error().context());
+        }
+
+        std::string first = current().value;
+        advance();
+        std::string upper = first;
+        std::transform(
+            upper.begin(), upper.end(), upper.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+
+        if ((upper == "COUNT" || upper == "SUM" || upper == "AVG" ||
+             upper == "MIN" || upper == "MAX") &&
+            match(SQLTokenType::LPAREN)) {
+            item.aggregate = upper;
+            if (match(SQLTokenType::STAR)) {
+                item.star = true;
+            } else {
+                if (!check(SQLTokenType::IDENT)) {
+                    auto err = parseError("Expected aggregate argument");
+                    return Err<SQLSelectItem>(
+                        err.error().code(), err.error().context());
+                }
+                item.column = current().value;
+                advance();
+                if (match(SQLTokenType::DOT)) {
+                    item.table = std::move(item.column);
+                    if (!check(SQLTokenType::IDENT)) {
+                        auto err = parseError(
+                            "Expected column after aggregate table qualifier");
+                        return Err<SQLSelectItem>(
+                            err.error().code(), err.error().context());
+                    }
+                    item.column = current().value;
+                    advance();
+                }
+            }
+            if (!match(SQLTokenType::RPAREN)) {
+                auto err = parseError("Expected ')' after aggregate");
+                return Err<SQLSelectItem>(
+                    err.error().code(), err.error().context());
+            }
+        } else {
+            item.column = std::move(first);
+            if (match(SQLTokenType::DOT)) {
+                item.table = std::move(item.column);
+                if (check(SQLTokenType::STAR)) {
+                    item.star = true;
+                    advance();
+                } else if (check(SQLTokenType::IDENT)) {
+                    item.column = current().value;
+                    advance();
+                } else {
+                    auto err = parseError(
+                        "Expected column after table qualifier");
+                    return Err<SQLSelectItem>(
+                        err.error().code(), err.error().context());
+                }
+            }
+        }
+
+        if (match(SQLTokenType::AS)) {
+            if (!check(SQLTokenType::IDENT)) {
+                auto err = parseError("Expected alias after AS");
+                return Err<SQLSelectItem>(
+                    err.error().code(), err.error().context());
+            }
+            item.alias = current().value;
+            advance();
+        } else if (check(SQLTokenType::IDENT) &&
+                   !isKeyword(current().type)) {
+            item.alias = current().value;
+            advance();
+        }
+        return Ok(std::move(item));
+    }
+
 
     /**
      * @brief Parse Select.
@@ -485,40 +658,26 @@ private:
         advance(); // consume SELECT
         SQLSelectStatement stmt;
 
-        // Optional DISTINCT (accepted but not propagated to AQL)
-        match(SQLTokenType::DISTINCT);
+        stmt.distinct = match(SQLTokenType::DISTINCT);
 
-        // Column list or *
-        if (check(SQLTokenType::STAR)) {
-            stmt.star = true;
-            advance();
-        } else {
-            while (true) {
-                if (!check(SQLTokenType::IDENT)) {
-                    auto err = parseError("Expected column name in SELECT");
-                    return Err<SQLSelectStatement>(err.error().code(), err.error().context());
+        while (true) {
+            auto item = parseSelectItem();
+            if (!item) {
+                return Err<SQLSelectStatement>(
+                    item.error().code(), item.error().context());
+            }
+            stmt.items.push_back(std::move(item.value()));
+            const auto& parsed = stmt.items.back();
+            if (parsed.star && parsed.aggregate.empty()) {
+                if (parsed.table.empty()) {
+                    stmt.star = true;
                 }
-                std::string col = current().value;
-                advance();
-                // Optional table prefix: col might have been "tbl" and next is DOT
-                if (check(SQLTokenType::DOT)) {
-                    advance();
-                    if (!check(SQLTokenType::IDENT)) {
-                        auto err = parseError("Expected column name after '.'");
-                        return Err<SQLSelectStatement>(err.error().code(), err.error().context());
-                    }
-                    col = current().value; // use only the column part
-                    advance();
-                }
-                // Optional alias (AS alias)
-                if (check(SQLTokenType::AS)) {
-                    advance(); // skip AS
-                    if (check(SQLTokenType::IDENT)) advance(); // skip alias
-                }
-                stmt.columns.push_back(col);
-                if (!match(SQLTokenType::COMMA)) {
-                  break;
-                }
+            }
+            if (!parsed.aggregate.empty() || !parsed.star) {
+                stmt.columns.push_back(parsed.column);
+            }
+            if (!match(SQLTokenType::COMMA)) {
+                break;
             }
         }
 
@@ -533,9 +692,61 @@ private:
         }
         stmt.table = current().value;
         advance();
-        // Optional table alias
-        if (check(SQLTokenType::AS)) { advance(); if (check(SQLTokenType::IDENT)) advance(); }
-        else if (check(SQLTokenType::IDENT) && !isKeyword(current().type)) { advance(); }
+        if (check(SQLTokenType::AS)) {
+            advance();
+            if (!check(SQLTokenType::IDENT)) {
+                auto err = parseError("Expected table alias after AS");
+                return Err<SQLSelectStatement>(
+                    err.error().code(), err.error().context());
+            }
+            stmt.table_alias = current().value;
+            advance();
+        } else if (check(SQLTokenType::IDENT) && !isKeyword(current().type)) {
+            stmt.table_alias = current().value;
+            advance();
+        }
+
+        while (check(SQLTokenType::INNER) || check(SQLTokenType::JOIN)) {
+            match(SQLTokenType::INNER);
+            if (!match(SQLTokenType::JOIN)) {
+                auto err = parseError("Expected JOIN");
+                return Err<SQLSelectStatement>(
+                    err.error().code(), err.error().context());
+            }
+            SQLJoin join;
+            if (!check(SQLTokenType::IDENT)) {
+                auto err = parseError("Expected table name after JOIN");
+                return Err<SQLSelectStatement>(
+                    err.error().code(), err.error().context());
+            }
+            join.table = current().value;
+            advance();
+            if (match(SQLTokenType::AS)) {
+                if (!check(SQLTokenType::IDENT)) {
+                    auto err = parseError("Expected table alias after AS");
+                    return Err<SQLSelectStatement>(
+                        err.error().code(), err.error().context());
+                }
+                join.alias = current().value;
+                advance();
+            } else if (check(SQLTokenType::IDENT) &&
+                       !isKeyword(current().type)) {
+                join.alias = current().value;
+                advance();
+            }
+            if (!match(SQLTokenType::ON)) {
+                auto err = parseError("Expected ON after JOIN table");
+                return Err<SQLSelectStatement>(
+                    err.error().code(), err.error().context());
+            }
+            auto condition = parseExpr();
+            if (!condition) {
+                return Err<SQLSelectStatement>(
+                    condition.error().code(), condition.error().context());
+            }
+            join.condition = std::move(condition.value());
+            stmt.joins.push_back(std::move(join));
+        }
 
         // Optional WHERE
         if (match(SQLTokenType::WHERE)) {
@@ -544,6 +755,33 @@ private:
               return Err<SQLSelectStatement>(expr.error().code(), expr.error().context());
             }
             stmt.where = std::move(expr.value());
+        }
+
+        if (match(SQLTokenType::GROUP)) {
+            if (!match(SQLTokenType::BY)) {
+                auto err = parseError("Expected BY after GROUP");
+                return Err<SQLSelectStatement>(
+                    err.error().code(), err.error().context());
+            }
+            while (check(SQLTokenType::IDENT)) {
+                std::string column = current().value;
+                advance();
+                if (check(SQLTokenType::DOT)) {
+                    advance();
+                    if (!check(SQLTokenType::IDENT)) {
+                        auto err = parseError(
+                            "Expected column after '.' in GROUP BY");
+                        return Err<SQLSelectStatement>(
+                            err.error().code(), err.error().context());
+                    }
+                    column = current().value;
+                    advance();
+                }
+                stmt.group_by.push_back(std::move(column));
+                if (!match(SQLTokenType::COMMA)) {
+                    break;
+                }
+            }
         }
 
         // Optional ORDER BY
@@ -557,6 +795,18 @@ private:
                 SQLSortSpec spec;
                 spec.column = current().value;
                 advance();
+                if (check(SQLTokenType::DOT)) {
+                    advance();
+                    if (!check(SQLTokenType::IDENT)) {
+                        auto err = parseError(
+                            "Expected column after '.' in ORDER BY");
+                        return Err<SQLSelectStatement>(
+                            err.error().code(), err.error().context());
+                    }
+                    spec.table = std::move(spec.column);
+                    spec.column = current().value;
+                    advance();
+                }
                 if (match(SQLTokenType::DESC)) {
                     spec.ascending = false;
                 } else {
@@ -599,6 +849,23 @@ private:
                 }();
                 advance();
             }
+        }
+        if (match(SQLTokenType::OFFSET)) {
+            if (!check(SQLTokenType::INT_LIT)) {
+                auto err = parseError("Expected integer after OFFSET");
+                return Err<SQLSelectStatement>(
+                    err.error().code(), err.error().context());
+            }
+            stmt.offset = [&]() -> int64_t {
+                try {
+                    return std::stoll(current().value);
+                } catch (...) {
+                    throw std::runtime_error(
+                        "SQL OFFSET value '" + current().value +
+                        "' is out of integer range");
+                }
+            }();
+            advance();
         }
 
         // Optional trailing semicolon
@@ -708,11 +975,20 @@ private:
                 auto err = parseError("Expected '=' in SET assignment");
                 return Err<SQLUpdateStatement>(err.error().code(), err.error().context());
             }
-            auto val = parseLiteralValue();
-            if (!val) {
-              return Err<SQLUpdateStatement>(val.error().code(), val.error().context());
+            auto expression = parseAdditive();
+            if (!expression) {
+                return Err<SQLUpdateStatement>(
+                    expression.error().code(),
+                    expression.error().context());
             }
-            stmt.assignments.push_back({col, std::move(val.value())});
+            SQLAssignment assignment;
+            assignment.column = std::move(col);
+            assignment.expression = std::move(expression.value());
+            if (const auto literal = std::dynamic_pointer_cast<SQLLiteralExpr>(
+                    assignment.expression)) {
+                assignment.value = literal->value;
+            }
+            stmt.assignments.push_back(std::move(assignment));
             if (!match(SQLTokenType::COMMA)) {
               break;
             }
@@ -769,6 +1045,309 @@ private:
 
         match(SQLTokenType::SEMICOLON);
         return Ok(std::move(stmt));
+    }
+
+    Result<SQLCreateTableStatement> parseCreateTable() {
+        advance(); // CREATE
+        advance(); // TABLE
+        SQLCreateTableStatement statement;
+        if (match(SQLTokenType::IF)) {
+            if (!match(SQLTokenType::NOT) || !match(SQLTokenType::EXISTS)) {
+                auto err = parseError("Expected NOT EXISTS after IF");
+                return Err<SQLCreateTableStatement>(
+                    err.error().code(), err.error().context());
+            }
+            statement.if_not_exists = true;
+        }
+        if (!check(SQLTokenType::IDENT)) {
+            auto err = parseError("Expected table name after CREATE TABLE");
+            return Err<SQLCreateTableStatement>(
+                err.error().code(), err.error().context());
+        }
+        statement.table = current().value;
+        advance();
+        if (!match(SQLTokenType::LPAREN)) {
+            auto err = parseError("Expected '(' after table name");
+            return Err<SQLCreateTableStatement>(
+                err.error().code(), err.error().context());
+        }
+
+        while (!check(SQLTokenType::RPAREN) &&
+               !check(SQLTokenType::END_OF_INPUT)) {
+            if (match(SQLTokenType::CONSTRAINT)) {
+                if (check(SQLTokenType::IDENT)) {
+                    advance();
+                }
+            }
+            if (check(SQLTokenType::PRIMARY) ||
+                check(SQLTokenType::UNIQUE) ||
+                check(SQLTokenType::FOREIGN)) {
+                auto constraint = parseTableConstraint();
+                if (!constraint) {
+                    return Err<SQLCreateTableStatement>(
+                        constraint.error().code(),
+                        constraint.error().context());
+                }
+                statement.constraints.push_back(
+                    std::move(constraint.value()));
+            } else {
+                auto column = parseColumnDefinition();
+                if (!column) {
+                    return Err<SQLCreateTableStatement>(
+                        column.error().code(), column.error().context());
+                }
+                statement.columns.push_back(std::move(column.value()));
+            }
+            if (!match(SQLTokenType::COMMA)) {
+                break;
+            }
+        }
+        if (!match(SQLTokenType::RPAREN)) {
+            auto err = parseError("Expected ')' after table definition");
+            return Err<SQLCreateTableStatement>(
+                err.error().code(), err.error().context());
+        }
+        match(SQLTokenType::SEMICOLON);
+        return Ok(std::move(statement));
+    }
+
+    Result<SQLColumnDefinition> parseColumnDefinition() {
+        if (!check(SQLTokenType::IDENT)) {
+            auto err = parseError("Expected column name");
+            return Err<SQLColumnDefinition>(
+                err.error().code(), err.error().context());
+        }
+        SQLColumnDefinition column;
+        column.name = current().value;
+        advance();
+        if (!check(SQLTokenType::IDENT)) {
+            auto err = parseError("Expected SQL type for column " + column.name);
+            return Err<SQLColumnDefinition>(
+                err.error().code(), err.error().context());
+        }
+        column.type_name = current().value;
+        advance();
+        while (check(SQLTokenType::IDENT) &&
+               !isColumnModifier(current().value)) {
+            column.type_name += " " + current().value;
+            advance();
+        }
+        if (match(SQLTokenType::LPAREN)) {
+            std::size_t depth = 1;
+            column.type_name.push_back('(');
+            while (depth > 0 && !check(SQLTokenType::END_OF_INPUT)) {
+                if (check(SQLTokenType::LPAREN)) {
+                    ++depth;
+                    column.type_name.push_back('(');
+                } else if (check(SQLTokenType::RPAREN)) {
+                    --depth;
+                    if (depth == 0) {
+                        column.type_name.push_back(')');
+                        advance();
+                        break;
+                    }
+                    column.type_name.push_back(')');
+                } else {
+                    column.type_name += current().value;
+                }
+                advance();
+            }
+            if (depth != 0) {
+                auto err = parseError("Unterminated SQL type modifier");
+                return Err<SQLColumnDefinition>(
+                    err.error().code(), err.error().context());
+            }
+        }
+        if (match(SQLTokenType::NOT)) {
+            if (!match(SQLTokenType::NUL)) {
+                auto err = parseError("Expected NULL after NOT");
+                return Err<SQLColumnDefinition>(
+                    err.error().code(), err.error().context());
+            }
+            column.nullable = false;
+        } else {
+            match(SQLTokenType::NUL);
+        }
+        if (match(SQLTokenType::PRIMARY)) {
+            if (!match(SQLTokenType::KEY)) {
+                auto err = parseError("Expected KEY after PRIMARY");
+                return Err<SQLColumnDefinition>(
+                    err.error().code(), err.error().context());
+            }
+            column.primary_key = true;
+            column.nullable = false;
+        }
+        if (match(SQLTokenType::UNIQUE)) {
+            column.unique = true;
+        }
+        if (match(SQLTokenType::REFERENCES)) {
+            if (!check(SQLTokenType::IDENT)) {
+                auto err = parseError("Expected referenced table");
+                return Err<SQLColumnDefinition>(
+                    err.error().code(), err.error().context());
+            }
+            column.referenced_table = current().value;
+            advance();
+            if (!match(SQLTokenType::LPAREN) ||
+                !check(SQLTokenType::IDENT)) {
+                auto err = parseError(
+                    "Expected referenced column in parentheses");
+                return Err<SQLColumnDefinition>(
+                    err.error().code(), err.error().context());
+            }
+            column.referenced_column = current().value;
+            advance();
+            if (!match(SQLTokenType::RPAREN)) {
+                auto err = parseError("Expected ')' after referenced column");
+                return Err<SQLColumnDefinition>(
+                    err.error().code(), err.error().context());
+            }
+        }
+        // Bounded DDL accepts but does not preserve default clauses. Reject them
+        // rather than silently changing insert semantics.
+        if (current().type == SQLTokenType::IDENT) {
+            return Err<SQLColumnDefinition>(
+                errors::ErrorCode::ERR_QUERY_PARSE_FAILED,
+                "Unsupported column modifier '" + current().value + "'");
+        }
+        return Ok(std::move(column));
+    }
+
+    Result<SQLTableConstraint> parseTableConstraint() {
+        SQLTableConstraint constraint;
+        if (match(SQLTokenType::PRIMARY)) {
+            if (!match(SQLTokenType::KEY)) {
+                auto err = parseError("Expected KEY after PRIMARY");
+                return Err<SQLTableConstraint>(
+                    err.error().code(), err.error().context());
+            }
+            constraint.kind = SQLTableConstraint::Kind::PrimaryKey;
+            auto columns = parseIdentifierList();
+            if (!columns) {
+                return Err<SQLTableConstraint>(
+                    columns.error().code(), columns.error().context());
+            }
+            constraint.columns = std::move(columns.value());
+            return Ok(std::move(constraint));
+        }
+        if (match(SQLTokenType::UNIQUE)) {
+            constraint.kind = SQLTableConstraint::Kind::Unique;
+            auto columns = parseIdentifierList();
+            if (!columns) {
+                return Err<SQLTableConstraint>(
+                    columns.error().code(), columns.error().context());
+            }
+            constraint.columns = std::move(columns.value());
+            return Ok(std::move(constraint));
+        }
+        if (match(SQLTokenType::FOREIGN)) {
+            if (!match(SQLTokenType::KEY)) {
+                auto err = parseError("Expected KEY after FOREIGN");
+                return Err<SQLTableConstraint>(
+                    err.error().code(), err.error().context());
+            }
+            constraint.kind = SQLTableConstraint::Kind::ForeignKey;
+            auto columns = parseIdentifierList();
+            if (!columns) {
+                return Err<SQLTableConstraint>(
+                    columns.error().code(), columns.error().context());
+            }
+            constraint.columns = std::move(columns.value());
+            if (!match(SQLTokenType::REFERENCES) ||
+                !check(SQLTokenType::IDENT)) {
+                auto err = parseError(
+                    "Expected REFERENCES table after FOREIGN KEY");
+                return Err<SQLTableConstraint>(
+                    err.error().code(), err.error().context());
+            }
+            constraint.referenced_table = current().value;
+            advance();
+            auto referenced = parseIdentifierList();
+            if (!referenced) {
+                return Err<SQLTableConstraint>(
+                    referenced.error().code(), referenced.error().context());
+            }
+            constraint.referenced_columns =
+                std::move(referenced.value());
+            if (constraint.columns.size() !=
+                constraint.referenced_columns.size()) {
+                auto err = parseError(
+                    "Foreign-key column count does not match references");
+                return Err<SQLTableConstraint>(
+                    err.error().code(), err.error().context());
+            }
+            return Ok(std::move(constraint));
+        }
+        auto err = parseError("Unsupported table constraint");
+        return Err<SQLTableConstraint>(
+            err.error().code(), err.error().context());
+    }
+
+    Result<SQLCreateIndexStatement> parseCreateIndex() {
+        advance(); // CREATE
+        SQLCreateIndexStatement statement;
+        if (match(SQLTokenType::UNIQUE)) {
+            statement.unique = true;
+        }
+        if (!match(SQLTokenType::INDEX)) {
+            auto err = parseError("Expected INDEX after CREATE");
+            return Err<SQLCreateIndexStatement>(
+                err.error().code(), err.error().context());
+        }
+        if (!check(SQLTokenType::IDENT)) {
+            auto err = parseError("Expected index name");
+            return Err<SQLCreateIndexStatement>(
+                err.error().code(), err.error().context());
+        }
+        statement.name = current().value;
+        advance();
+        if (!match(SQLTokenType::ON) || !check(SQLTokenType::IDENT)) {
+            auto err = parseError("Expected ON table after index name");
+            return Err<SQLCreateIndexStatement>(
+                err.error().code(), err.error().context());
+        }
+        statement.table = current().value;
+        advance();
+        auto columns = parseIdentifierList();
+        if (!columns) {
+            return Err<SQLCreateIndexStatement>(
+                columns.error().code(), columns.error().context());
+        }
+        statement.columns = std::move(columns.value());
+        match(SQLTokenType::SEMICOLON);
+        return Ok(std::move(statement));
+    }
+
+    Result<std::vector<std::string>> parseIdentifierList() {
+        if (!match(SQLTokenType::LPAREN)) {
+            auto err = parseError("Expected '(' before identifier list");
+            return Err<std::vector<std::string>>(
+                err.error().code(), err.error().context());
+        }
+        std::vector<std::string> values;
+        while (check(SQLTokenType::IDENT)) {
+            values.push_back(current().value);
+            advance();
+            if (!match(SQLTokenType::COMMA)) {
+                break;
+            }
+        }
+        if (values.empty() || !match(SQLTokenType::RPAREN)) {
+            auto err = parseError("Expected nonempty identifier list and ')'");
+            return Err<std::vector<std::string>>(
+                err.error().code(), err.error().context());
+        }
+        return Ok(std::move(values));
+    }
+
+    static bool isColumnModifier(const std::string& value) {
+        std::string upper = value;
+        std::transform(
+            upper.begin(), upper.end(), upper.begin(),
+            [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+        return upper == "NOT" || upper == "NULL" ||
+               upper == "PRIMARY" || upper == "UNIQUE" ||
+               upper == "REFERENCES";
     }
 
 
@@ -847,7 +1426,7 @@ private:
      * @details Calls: parsePrimary(), check(), advance(), match(), parseError(), error(), code(), context().
      */
     Result<std::shared_ptr<SQLExpr>> parseComparison() {
-        auto left = parsePrimary();
+        auto left = parseAdditive();
         if (!left) {
           return left;
         }
@@ -910,7 +1489,7 @@ private:
         // LIKE
         if (check(SQLTokenType::LIKE)) {
             advance();
-            auto right = parsePrimary();
+            auto right = parseAdditive();
             if (!right) {
               return right;
             }
@@ -931,13 +1510,36 @@ private:
             default: return left; // no operator – just return the primary
         }
 
-        auto right = parsePrimary();
+        auto right = parseAdditive();
         if (!right) {
           return right;
         }
         return Ok<std::shared_ptr<SQLExpr>>(
             std::make_shared<SQLBinaryOpExpr>(op, std::move(left.value()), std::move(right.value()))
         );
+    }
+
+    Result<std::shared_ptr<SQLExpr>> parseAdditive() {
+        auto left = parsePrimary();
+        if (!left) {
+            return left;
+        }
+        while (check(SQLTokenType::PLUS) ||
+               check(SQLTokenType::MINUS)) {
+            std::string operation =
+                check(SQLTokenType::PLUS) ? "+" : "-";
+            advance();
+            auto right = parsePrimary();
+            if (!right) {
+                return right;
+            }
+            left = Ok<std::shared_ptr<SQLExpr>>(
+                std::make_shared<SQLBinaryOpExpr>(
+                    std::move(operation),
+                    std::move(left.value()),
+                    std::move(right.value())));
+        }
+        return left;
     }
 
     /**
@@ -965,6 +1567,25 @@ private:
             return Ok<std::shared_ptr<SQLExpr>>(
                 std::make_shared<SQLLiteralExpr>(SQLValue{std::nullptr_t{}})
             );
+        }
+        if (check(SQLTokenType::PARAMETER)) {
+            std::size_t index = 0;
+            const auto parameter = current().value;
+            const auto conversion = std::from_chars(
+                parameter.data(),
+                parameter.data() + parameter.size(),
+                index);
+            if (conversion.ec != std::errc{} ||
+                conversion.ptr != parameter.data() + parameter.size() ||
+                index == 0) {
+                return Err<std::shared_ptr<SQLExpr>>(
+                    errors::ErrorCode::ERR_QUERY_PARSE_FAILED,
+                    "Invalid positional parameter $" + parameter);
+            }
+            advance();
+            return Ok<std::shared_ptr<SQLExpr>>(
+                std::make_shared<SQLLiteralExpr>(
+                    SQLValue{SQLParameter{index}}));
         }
         // TRUE / FALSE
         if (match(SQLTokenType::TRUE_KW)) {
@@ -1070,6 +1691,23 @@ private:
             advance();
             return Ok(SQLValue{v});
         }
+        if (check(SQLTokenType::PARAMETER)) {
+            std::size_t index = 0;
+            const auto conversion = std::from_chars(
+                current().value.data(),
+                current().value.data() + current().value.size(),
+                index);
+            if (conversion.ec != std::errc{} ||
+                conversion.ptr !=
+                    current().value.data() + current().value.size() ||
+                index == 0) {
+                return Err<SQLValue>(
+                    errors::ErrorCode::ERR_QUERY_PARSE_FAILED,
+                    "Invalid positional parameter $" + current().value);
+            }
+            advance();
+            return Ok(SQLValue{SQLParameter{index}});
+        }
         // Allow bare identifiers as string values in some contexts
         if (check(SQLTokenType::IDENT)) {
             std::string v = current().value; advance();
@@ -1092,6 +1730,14 @@ private:
             case SQLTokenType::DESC:   case SQLTokenType::LIMIT:  case SQLTokenType::OFFSET:
             case SQLTokenType::INSERT: case SQLTokenType::INTO:   case SQLTokenType::VALUES:
             case SQLTokenType::UPDATE: case SQLTokenType::SET:    case SQLTokenType::DELETE:
+            case SQLTokenType::CREATE: case SQLTokenType::TABLE:  case SQLTokenType::INDEX:
+            case SQLTokenType::JOIN:   case SQLTokenType::INNER:  case SQLTokenType::ON:
+            case SQLTokenType::LEFT:   case SQLTokenType::RIGHT:
+            case SQLTokenType::FULL:   case SQLTokenType::CROSS:
+            case SQLTokenType::OUTER:
+            case SQLTokenType::GROUP:  case SQLTokenType::PRIMARY:case SQLTokenType::KEY:
+            case SQLTokenType::UNIQUE: case SQLTokenType::FOREIGN:case SQLTokenType::REFERENCES:
+            case SQLTokenType::CONSTRAINT: case SQLTokenType::IF: case SQLTokenType::EXISTS:
             case SQLTokenType::AND:    case SQLTokenType::OR:     case SQLTokenType::NOT:
             case SQLTokenType::IN:     case SQLTokenType::LIKE:   case SQLTokenType::IS:
             case SQLTokenType::NUL:    case SQLTokenType::TRUE_KW: case SQLTokenType::FALSE_KW:
@@ -1155,6 +1801,12 @@ Result<std::string> SQLToAQLTranspiler::transpile(const SQLASTNode& ast) {
                 return Err<std::string>(errors::ErrorCode::ERR_QUERY_INVALID, "Missing DELETE node");
             }
             return Ok(transpileDelete(*ast.del));
+
+        case SQLStatementType::CreateTable:
+        case SQLStatementType::CreateIndex:
+            return Err<std::string>(
+                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                "DDL AST is executed by a relational schema provider, not AQL transpilation");
     }
     return Err<std::string>(errors::ErrorCode::ERR_QUERY_INVALID, "Unknown SQL statement type");
 }
@@ -1274,7 +1926,12 @@ std::string SQLToAQLTranspiler::transpileUpdate(const SQLUpdateStatement& stmt) 
         if (i > 0) {
           aql << ", ";
         }
-        aql << stmt.assignments[i].column << ": " << valueToAQL(stmt.assignments[i].value);
+        aql << stmt.assignments[i].column << ": ";
+        if (stmt.assignments[i].expression) {
+            aql << stmt.assignments[i].expression->toAQL(var);
+        } else {
+            aql << valueToAQL(stmt.assignments[i].value);
+        }
     }
     aql << "} IN " << stmt.table;
 

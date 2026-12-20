@@ -2270,6 +2270,7 @@ set(THEMIS_CORE_SOURCES
     ../src/query/result_type_annotation.cpp
     ../src/query/query_plan_visualizer.cpp
     ../src/query/sql_parser.cpp
+    ../src/query/relational_sql_executor.cpp
     ../src/query/sparql_parser.cpp
     ../src/query/cypher_parser.cpp
     ../src/query/gremlin_parser.cpp

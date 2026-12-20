@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-20"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -17,6 +17,10 @@ SOT domain: api-contract
 Canonical references: `include/server/api_gateway.h`, `include/server/distributed_gateway.h`, `include/server/auth_middleware.h`, `include/server/mcp_server.h`, `include/server/vector_api_handler.h`, `include/utils/logger.h`, `src/server/api_gateway.cpp`, `src/server/distributed_gateway.cpp`, `src/server/auth_middleware.cpp`, `src/server/http_server.cpp`, `src/server/mcp_server.cpp`, `src/server/entity_api_handler.cpp`, `src/server/vector_api_handler.cpp`, `src/server/buffer_api_handler.cpp`, `src/utils/logger.cpp`, `src/gpu/gpu_error.cpp`, `tests/server/test_api_gateway.cpp`, `tests/server/test_api_integration.cpp`, `tests/server/test_mcp_graph_query.cpp`, `tests/test_distributed_gateway.cpp`
 Additional canonical references for HTTP listener TLS and certificate identity: `include/server/http_server.h`, `include/auth/mtls_authenticator.h`, `src/main_server.cpp`, `src/auth/mtls_authenticator.cpp`, `config/config.yaml`, `config/core/security.yaml`, `config/editions/military.yaml`, `cmake/features/NetworkFeatures.cmake`, `tests/network/test_http_server_network.cpp`, `tests/server/test_mcp_network.cpp`, `tests/server/test_mcp_server_startup.py`, `tests/auth/test_auth_middleware.cpp`, `tests/auth/CMakeLists.txt`, `tests/security/test_mtls_authenticator.cpp`, `tests/CMakeLists.txt`, `tests/server/CMakeLists.txt`
 Additional canonical references for PostgreSQL wire listener and framing: `include/server/postgres_wire_listener.h`, `include/server/postgres_session.h`, `include/server/server_listen_settings.h`, `src/server/postgres_wire_listener.cpp`, `src/server/postgres_session.cpp`, `src/main_server.cpp`, `tests/network/test_postgres_wire_listener.cpp`, `tests/network/CMakeLists.txt`, `config/config.yaml`
+Additional canonical references for provider-backed relational SQL:
+`include/query/sql_parser.h`, `src/query/sql_parser.cpp`,
+`include/query/relational_sql_executor.h`,
+`src/query/relational_sql_executor.cpp`
 Additional canonical references for PolicyEngine composition: `include/server/policy_engine.h`, `include/server/opa_adapter.h`, `src/server/policy_engine.cpp`, `src/server/opa_adapter.cpp`, `src/server/policy_api_handler.cpp`, `src/governance/policy_file_watcher.cpp`, `include/server/route_auth_policy.inc`, `tests/server/test_rag_collection_policy.cpp`, `tests/server/CMakeLists.txt`, `tests/CMakeLists.txt`
 Additional canonical references for client-address provenance and proxy trust: `src/server/http2_session.cpp`, `src/server/http3_session.cpp`, `config/gateway/nginx-gateway.conf`, `docker/nginx/nginx.conf`, `docs/api/AUTHENTICATION_AND_RATE_LIMITING.md`
 Additional canonical references for HTTP rate limiting: `include/server/rate_limiting_middleware.h`, `include/server/rate_limiter.h`, `include/server/rate_limiter_v2.h`, `src/server/rate_limiting_middleware.cpp`, `src/server/rate_limiter_v2.cpp`, `tests/test_rate_limiting_middleware.cpp`, `tests/CMakeLists.txt`, `config/config.yaml`
@@ -50,9 +54,10 @@ missing explicit trust acknowledgement, invalid addresses, bind failures and
 runtime requests for a binary without the compile-time capability are startup
 errors. The server never substitutes the old protocol-only session path.
 
-`PostgresWireListener` is the process-owned acceptor. It receives the same
-host-owned `QueryEngine` used by server transport composition, owns accepted
-sessions and worker threads, and removes sessions when their sockets close.
+`PostgresWireListener` is the process-owned acceptor. It receives one
+host-owned `query::RelationalSqlExecutor`, which retains the same RocksDB and
+secondary-index providers composed by `main_server`; it owns accepted sessions
+and worker threads and removes sessions when their sockets close.
 Shutdown is ordered after HTTP intake and before gRPC/provider teardown: intake
 is canceled, active sessions are closed, and workers are joined.
 
@@ -65,10 +70,33 @@ negotiation requests receive `N` and continue on plaintext. Extended-protocol
 errors suppress subsequent command responses until `Sync`; binary Bind/Result
 formats are rejected explicitly until typed binary decoding is implemented.
 
-This is a listener/framing prerequisite only. Authentication still preserves
-the explicitly acknowledged trust behavior, transactions still track protocol state rather
-than durable rollback, simple query DML remains unsupported, and complete
-BenchBase SQL semantics are not claimed.
+Simple Query and extended Parse/Bind/Describe/Execute use the same provider. The
+canonical `SQLParser` AST admits bounded `CREATE TABLE`/`CREATE INDEX`,
+prepared INSERT/UPDATE/DELETE, and SELECT with equality/range predicates, inner
+joins, DISTINCT, ordering, COUNT/numeric aggregates, LIMIT and OFFSET. Schemas preserve
+column types, nullability and primary/unique/foreign-key/index metadata under
+RocksDB keys owned by the relational provider; rows and index changes are
+published atomically through `SecondaryIndexManager` transactions. Text
+parameters are accepted for PostgreSQL text, integer, bigint, numeric, boolean,
+DATE and TIMESTAMP OIDs; malformed values, unsupported OIDs and binary
+parameter/result formats fail closed. Zero or omitted OIDs are inferred from
+column/operator context before raw text conversion, and Describe(S) returns
+those inferred OIDs. Bind conversion and provider-level semantic validation
+complete before BindComplete; failed extended messages are
+ignored until Sync. Persisted `NUMERIC(p,s)` values are rounded to their
+declared scale before each atomic write. Simple SELECT emits a schema-derived
+RowDescription. In the extended protocol, RowDescription is emitted only by
+Describe; Execute emits DataRows and one exact command row count, never a
+duplicate RowDescription. Provider, scan and result limits are bounded at
+100,000 rows and 64 MiB per statement.
+
+Catalog SQL, COPY, transaction blocks and unadmitted SQL fail with an explicit
+error rather than a synthetic result. Authentication still preserves the
+explicitly acknowledged development trust behavior. Durable
+BEGIN/COMMIT/ROLLBACK, serializable multi-statement visibility and full
+PostgreSQL catalog compatibility are not implemented.
+Synthetic PostgreSQL framing and Describe tests do not establish real JDBC
+interoperability; a real PostgreSQL JDBC/BenchBase run remains a separate gate.
 
 ## Public surfaces
 

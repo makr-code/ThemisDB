@@ -8,20 +8,24 @@
 #ifdef THEMIS_ENABLE_POSTGRES_WIRE
 
 #include "index/secondary_index.h"
-#include "query/query_engine.h"
+#include "query/relational_sql_executor.h"
+#include "query/sql_parser.h"
 #include "server/postgres_session.h"
 #include "server/postgres_wire_listener.h"
 #include "server/server_activation_profile.h"
 #include "server/server_listen_settings.h"
+#include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
 
 #include <boost/asio.hpp>
 
 #include <array>
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -76,6 +80,103 @@ std::vector<std::uint8_t> simpleQuery(const std::string& query) {
     return frontendMessage('Q', std::move(payload));
 }
 
+std::vector<std::uint8_t> extendedSequence(
+    const std::string& statement,
+    const std::string& query,
+    const std::vector<std::int32_t>& parameter_types,
+    const std::vector<std::optional<std::string>>& parameter_values,
+    const std::string& portal = "portal",
+    std::int32_t max_rows = 0,
+    bool describe_portal = false) {
+    std::vector<std::uint8_t> parse_payload(
+        statement.begin(), statement.end());
+    parse_payload.push_back(0);
+    parse_payload.insert(parse_payload.end(), query.begin(), query.end());
+    parse_payload.push_back(0);
+    appendU16(parse_payload, static_cast<std::uint16_t>(parameter_types.size()));
+    for (const auto oid : parameter_types) {
+        appendU32(
+            parse_payload, static_cast<std::uint32_t>(oid));
+    }
+    auto frames = frontendMessage('P', std::move(parse_payload));
+
+    std::vector<std::uint8_t> bind_payload(portal.begin(), portal.end());
+    bind_payload.push_back(0);
+    bind_payload.insert(
+        bind_payload.end(), statement.begin(), statement.end());
+    bind_payload.push_back(0);
+    appendU16(bind_payload, 0);
+    appendU16(
+        bind_payload,
+        static_cast<std::uint16_t>(parameter_values.size()));
+    for (const auto& value : parameter_values) {
+        if (!value) {
+            appendU32(bind_payload, 0xFFFFFFFFU);
+            continue;
+        }
+        appendU32(
+            bind_payload,
+            static_cast<std::uint32_t>(value->size()));
+        bind_payload.insert(
+            bind_payload.end(), value->begin(), value->end());
+    }
+    appendU16(bind_payload, 0);
+    const auto bind = frontendMessage('B', std::move(bind_payload));
+    frames.insert(frames.end(), bind.begin(), bind.end());
+
+    if (describe_portal) {
+        std::vector<std::uint8_t> describe_payload;
+        describe_payload.push_back('P');
+        describe_payload.insert(
+            describe_payload.end(), portal.begin(), portal.end());
+        describe_payload.push_back(0);
+        const auto describe =
+            frontendMessage('D', std::move(describe_payload));
+        frames.insert(frames.end(), describe.begin(), describe.end());
+    }
+
+    std::vector<std::uint8_t> execute_payload(portal.begin(), portal.end());
+    execute_payload.push_back(0);
+    appendU32(
+        execute_payload, static_cast<std::uint32_t>(max_rows));
+    const auto execute = frontendMessage('E', std::move(execute_payload));
+    frames.insert(frames.end(), execute.begin(), execute.end());
+
+    const auto sync = frontendMessage('S', {});
+    frames.insert(frames.end(), sync.begin(), sync.end());
+    return frames;
+}
+
+std::vector<std::uint8_t> parseDescribeSequence(
+    const std::string& statement,
+    const std::string& query,
+    const std::vector<std::int32_t>& parameter_types) {
+    std::vector<std::uint8_t> parse_payload(
+        statement.begin(), statement.end());
+    parse_payload.push_back(0);
+    parse_payload.insert(parse_payload.end(), query.begin(), query.end());
+    parse_payload.push_back(0);
+    appendU16(
+        parse_payload,
+        static_cast<std::uint16_t>(parameter_types.size()));
+    for (const auto oid : parameter_types) {
+        appendU32(
+            parse_payload, static_cast<std::uint32_t>(oid));
+    }
+    auto frames = frontendMessage('P', std::move(parse_payload));
+
+    std::vector<std::uint8_t> describe_payload{'S'};
+    describe_payload.insert(
+        describe_payload.end(), statement.begin(), statement.end());
+    describe_payload.push_back(0);
+    const auto describe =
+        frontendMessage('D', std::move(describe_payload));
+    frames.insert(frames.end(), describe.begin(), describe.end());
+    const auto sync = frontendMessage('S', {});
+    frames.insert(frames.end(), sync.begin(), sync.end());
+    return frames;
+}
+
 struct BackendMessage {
     char type;
     std::vector<std::uint8_t> payload;
@@ -108,6 +209,86 @@ void waitForReady(tcp::socket& socket) {
     FAIL() << "server did not emit ReadyForQuery";
 }
 
+std::vector<BackendMessage> readUntilReady(tcp::socket& socket) {
+    std::vector<BackendMessage> messages;
+    for (int attempt = 0; attempt < 128; ++attempt) {
+        messages.push_back(readBackendMessage(socket));
+        if (messages.back().type == 'Z') {
+            break;
+        }
+    }
+    return messages;
+}
+
+std::vector<std::optional<std::string>> decodeDataRow(
+    const BackendMessage& message) {
+    if (message.type != 'D' || message.payload.size() < 2) {
+        return {};
+    }
+    std::size_t offset = 2;
+    const auto count =
+        (static_cast<std::uint16_t>(message.payload[0]) << 8) |
+        static_cast<std::uint16_t>(message.payload[1]);
+    std::vector<std::optional<std::string>> values;
+    values.reserve(count);
+    for (std::uint16_t index = 0; index < count; ++index) {
+        EXPECT_LE(offset + 4, message.payload.size());
+        const auto encoded =
+            (static_cast<std::uint32_t>(message.payload[offset]) << 24) |
+            (static_cast<std::uint32_t>(message.payload[offset + 1]) << 16) |
+            (static_cast<std::uint32_t>(message.payload[offset + 2]) << 8) |
+            static_cast<std::uint32_t>(message.payload[offset + 3]);
+        offset += 4;
+        if (encoded == 0xFFFFFFFFU) {
+            values.emplace_back(std::nullopt);
+            continue;
+        }
+        EXPECT_LE(offset + encoded, message.payload.size());
+        values.emplace_back(std::string(
+            reinterpret_cast<const char*>(
+                message.payload.data() + offset),
+            encoded));
+        offset += encoded;
+    }
+    return values;
+}
+
+std::string commandTag(const BackendMessage& message) {
+    if (message.type != 'C' || message.payload.empty()) {
+        return {};
+    }
+    return std::string(
+        message.payload.begin(),
+        std::find(
+            message.payload.begin(),
+            message.payload.end(),
+            std::uint8_t{0}));
+}
+
+std::vector<std::int32_t> parameterOids(
+    const BackendMessage& message) {
+    if (message.type != 't' || message.payload.size() < 2) {
+        return {};
+    }
+    const auto count =
+        (static_cast<std::uint16_t>(message.payload[0]) << 8) |
+        static_cast<std::uint16_t>(message.payload[1]);
+    std::vector<std::int32_t> result;
+    std::size_t offset = 2;
+    result.reserve(count);
+    for (std::uint16_t index = 0; index < count; ++index) {
+        EXPECT_LE(offset + 4, message.payload.size());
+        const auto encoded =
+            (static_cast<std::uint32_t>(message.payload[offset]) << 24) |
+            (static_cast<std::uint32_t>(message.payload[offset + 1]) << 16) |
+            (static_cast<std::uint32_t>(message.payload[offset + 2]) << 8) |
+            static_cast<std::uint32_t>(message.payload[offset + 3]);
+        result.push_back(static_cast<std::int32_t>(encoded));
+        offset += 4;
+    }
+    return result;
+}
+
 bool waitForSessionCount(
     themis::server::PostgresWireListener& listener,
     std::size_t expected) {
@@ -138,9 +319,9 @@ protected:
         ASSERT_TRUE(database_->open());
         secondary_index_ =
             std::make_shared<themis::SecondaryIndexManager>(*database_);
-        query_engine_ =
-            std::make_shared<themis::query::QueryEngine>(
-                *database_, *secondary_index_);
+        sql_executor_ =
+            std::make_shared<themis::query::RelationalSqlExecutor>(
+                database_, secondary_index_);
     }
 
     void TearDown() override {
@@ -148,7 +329,7 @@ protected:
             listener_->stop();
             listener_.reset();
         }
-        query_engine_.reset();
+        sql_executor_.reset();
         secondary_index_.reset();
         if (database_) {
             (void)database_->close();
@@ -166,7 +347,7 @@ protected:
         config.allow_insecure_trust = true;
         listener_ =
             std::make_shared<themis::server::PostgresWireListener>(
-                config, query_engine_);
+                config, sql_executor_);
         listener_->start();
         return listener_;
     }
@@ -184,9 +365,38 @@ protected:
     std::string database_path_;
     std::shared_ptr<themis::RocksDBWrapper> database_;
     std::shared_ptr<themis::SecondaryIndexManager> secondary_index_;
-    std::shared_ptr<themis::query::QueryEngine> query_engine_;
+    std::shared_ptr<themis::query::RelationalSqlExecutor> sql_executor_;
     std::shared_ptr<themis::server::PostgresWireListener> listener_;
 };
+
+TEST(RelationalSqlParserTest, ParsesBenchBaseDdlPreparedDmlAndJoinSubset) {
+    themis::query::SQLParser parser;
+    const auto ddl = parser.parse(
+        "CREATE TABLE account ("
+        "id BIGINT PRIMARY KEY, name VARCHAR(32) NOT NULL, "
+        "balance NUMERIC(12,2) NOT NULL)");
+    ASSERT_TRUE(ddl) << (ddl ? "" : ddl.error().message());
+    ASSERT_TRUE(ddl->create_table);
+    EXPECT_EQ(ddl->create_table->columns.at(2).type_name, "NUMERIC(12,2)");
+
+    const auto mutation = parser.parse(
+        "UPDATE account SET balance = balance + $1 WHERE id = $2");
+    ASSERT_TRUE(mutation) << (mutation ? "" : mutation.error().message());
+    ASSERT_TRUE(mutation->update->assignments.front().expression);
+
+    const auto joined = parser.parse(
+        "SELECT a.id, COUNT(*) AS c FROM account a "
+        "JOIN balance b ON a.id = b.account_id WHERE a.id = $1");
+    ASSERT_TRUE(joined) << (joined ? "" : joined.error().message());
+    ASSERT_EQ(joined->select->joins.size(), 1u);
+    EXPECT_EQ(joined->select->items.at(1).aggregate, "COUNT");
+
+    const auto distinct = parser.parse(
+        "SELECT DISTINCT active FROM account");
+    ASSERT_TRUE(distinct)
+        << (distinct ? "" : distinct.error().message());
+    EXPECT_TRUE(distinct->select->distinct);
+}
 
 TEST(PostgresWireConfigurationTest, ListenerIsDisabledByDefault) {
     const auto disabled =
@@ -263,7 +473,7 @@ TEST_F(PostgresWireListenerTest, EnabledListenerStartsAndRejectsNullProvider) {
     EXPECT_THROW(
         themis::server::PostgresWireListener(
             themis::server::PostgresWireListener::Config{},
-            query_engine_),
+            sql_executor_),
         std::invalid_argument);
 
     startListener();
@@ -285,9 +495,365 @@ TEST_F(PostgresWireListenerTest, BindFailureRejectsStartup) {
     config.allow_insecure_trust = true;
     listener_ =
         std::make_shared<themis::server::PostgresWireListener>(
-            config, query_engine_);
+            config, sql_executor_);
     EXPECT_THROW(listener_->start(), boost::system::system_error);
     EXPECT_FALSE(listener_->isRunning());
+}
+
+TEST_F(PostgresWireListenerTest, EnforcesRelationalReviewFindings) {
+    const auto executeOk = [&](const std::string& sql) {
+        const auto result = sql_executor_->execute(sql, {});
+        EXPECT_TRUE(result)
+            << (result ? "" : result.error().context());
+        return result;
+    };
+
+    const auto unknown_prepare =
+        sql_executor_->prepare(
+            "SELECT absent FROM missing_prepare_table", {});
+    EXPECT_FALSE(unknown_prepare);
+
+    ASSERT_TRUE(executeOk(
+        "CREATE TABLE review_parent ("
+        "id BIGINT PRIMARY KEY, code VARCHAR(16) UNIQUE, "
+        "nonunique_name VARCHAR(16))"));
+    EXPECT_FALSE(sql_executor_->prepare(
+        "SELECT absent FROM review_parent", {}));
+    const auto invalid_table_fk = sql_executor_->execute(
+        "CREATE TABLE invalid_fk_table (id BIGINT PRIMARY KEY, "
+        "parent_id BIGINT, "
+        "FOREIGN KEY (parent_id) REFERENCES missing_parent(id))",
+        {});
+    EXPECT_FALSE(invalid_table_fk);
+    const auto invalid_column_fk = sql_executor_->execute(
+        "CREATE TABLE invalid_fk_column (id BIGINT PRIMARY KEY, "
+        "parent_id BIGINT, "
+        "FOREIGN KEY (parent_id) REFERENCES review_parent(absent))",
+        {});
+    EXPECT_FALSE(invalid_column_fk);
+    const auto invalid_unique_fk = sql_executor_->execute(
+        "CREATE TABLE invalid_fk_unique (id BIGINT PRIMARY KEY, "
+        "parent_name VARCHAR(16), "
+        "FOREIGN KEY (parent_name) "
+        "REFERENCES review_parent(nonunique_name))",
+        {});
+    EXPECT_FALSE(invalid_unique_fk);
+    themis::query::SQLParser parser;
+    const auto invalid_arity = parser.parse(
+        "CREATE TABLE invalid_fk_arity (id BIGINT PRIMARY KEY, "
+        "left_id BIGINT, right_id BIGINT, "
+        "FOREIGN KEY (left_id, right_id) "
+        "REFERENCES review_parent(id))");
+    EXPECT_FALSE(invalid_arity);
+
+    ASSERT_TRUE(executeOk(
+        "CREATE TABLE review_child (id BIGINT PRIMARY KEY, "
+        "parent_code VARCHAR(16), "
+        "FOREIGN KEY (parent_code) REFERENCES review_parent(code))"));
+    ASSERT_TRUE(executeOk(
+        "INSERT INTO review_parent "
+        "(id, code, nonunique_name) VALUES (1, 'parent-a', 'shared')"));
+    ASSERT_TRUE(executeOk(
+        "INSERT INTO review_child "
+        "(id, parent_code) VALUES (10, 'parent-a')"));
+    const auto referenced_update = sql_executor_->execute(
+        "UPDATE review_parent SET code = 'parent-b' WHERE id = 1",
+        {});
+    EXPECT_FALSE(referenced_update);
+    const auto parent_after_rejected_update = executeOk(
+        "SELECT code FROM review_parent WHERE id = 1");
+    ASSERT_EQ(parent_after_rejected_update->rows.size(), 1U);
+    EXPECT_EQ(
+        parent_after_rejected_update->rows.front().front(),
+        "parent-a");
+
+    ASSERT_TRUE(executeOk(
+        "CREATE TABLE review_indexed (id BIGINT PRIMARY KEY, "
+        "value VARCHAR(16))"));
+    ASSERT_TRUE(executeOk(
+        "CREATE INDEX review_nonunique ON review_indexed (value)"));
+    ASSERT_TRUE(executeOk(
+        "INSERT INTO review_indexed (id, value) VALUES (1, 'duplicate')"));
+    ASSERT_TRUE(executeOk(
+        "INSERT INTO review_indexed (id, value) VALUES (2, 'duplicate')"));
+    const auto conflicting_unique = sql_executor_->execute(
+        "CREATE UNIQUE INDEX review_unique_same_columns "
+        "ON review_indexed (value)",
+        {});
+    EXPECT_FALSE(conflicting_unique);
+
+    ASSERT_TRUE(executeOk(
+        "CREATE TABLE review_projection (id BIGINT PRIMARY KEY, "
+        "category VARCHAR(16))"));
+    ASSERT_TRUE(executeOk(
+        "INSERT INTO review_projection (id, category) VALUES (1, 'x')"));
+    ASSERT_TRUE(executeOk(
+        "INSERT INTO review_projection (id, category) VALUES (2, 'x')"));
+    ASSERT_TRUE(executeOk(
+        "INSERT INTO review_projection (id, category) VALUES (3, NULL)"));
+    const auto distinct = executeOk(
+        "SELECT DISTINCT category FROM review_projection "
+        "ORDER BY category");
+    ASSERT_EQ(distinct->rows.size(), 2U);
+    EXPECT_NE(distinct->rows.front(), distinct->rows.back());
+    const auto count_column = executeOk(
+        "SELECT COUNT(category) AS total FROM review_projection");
+    ASSERT_EQ(count_column->rows.size(), 1U);
+    EXPECT_EQ(count_column->rows.front().front(), "2");
+    const auto count_star = executeOk(
+        "SELECT COUNT(*) AS total FROM review_projection");
+    ASSERT_EQ(count_star->rows.size(), 1U);
+    EXPECT_EQ(count_star->rows.front().front(), "3");
+
+    ASSERT_TRUE(executeOk(
+        "CREATE TABLE review_counter ("
+        "id BIGINT PRIMARY KEY, amount INTEGER NOT NULL)"));
+    ASSERT_TRUE(executeOk(
+        "INSERT INTO review_counter (id, amount) VALUES (1, 5)"));
+    const auto decrement = sql_executor_->execute(
+        "UPDATE review_counter SET amount = amount - $1 WHERE id = 1",
+        {{23, std::string{"2"}}});
+    ASSERT_TRUE(decrement)
+        << (decrement ? "" : decrement.error().context());
+    const auto counter = executeOk(
+        "SELECT amount FROM review_counter WHERE id = 1");
+    ASSERT_EQ(counter->rows.size(), 1U);
+    EXPECT_EQ(counter->rows.front().front(), "3");
+    ASSERT_EQ(counter->columns.size(), 1U);
+    EXPECT_EQ(counter->columns.front().type_oid, 23);
+    ASSERT_TRUE(executeOk(
+        "INSERT INTO review_counter (id, amount) "
+        "VALUES (2, 2147483647)"));
+    const auto underflow = sql_executor_->execute(
+        "UPDATE review_counter SET amount = amount - $1 WHERE id = 2",
+        {{23, std::string{"-1"}}});
+    EXPECT_FALSE(underflow);
+
+    ASSERT_TRUE(executeOk(
+        "CREATE TABLE review_temporal (id BIGINT PRIMARY KEY, "
+        "event_date DATE NOT NULL, event_ts TIMESTAMP NOT NULL)"));
+    const auto valid_temporal = sql_executor_->execute(
+        "INSERT INTO review_temporal (id, event_date, event_ts) "
+        "VALUES ($1, $2, $3)",
+        {{20, std::string{"1"}},
+         {1082, std::string{"2024-02-29"}},
+         {1114, std::string{"2024-02-29 23:59:59.123"}}});
+    ASSERT_TRUE(valid_temporal)
+        << (valid_temporal ? "" : valid_temporal.error().context());
+    const auto invalid_date = sql_executor_->execute(
+        "INSERT INTO review_temporal (id, event_date, event_ts) "
+        "VALUES ($1, $2, $3)",
+        {{20, std::string{"2"}},
+         {1082, std::string{"2023-02-29"}},
+         {1114, std::string{"2023-02-28 12:00:00"}}});
+    EXPECT_FALSE(invalid_date);
+    const auto invalid_timestamp = sql_executor_->execute(
+        "INSERT INTO review_temporal (id, event_date, event_ts) "
+        "VALUES ($1, $2, $3)",
+        {{20, std::string{"3"}},
+         {1082, std::string{"2024-01-01"}},
+         {1114, std::string{"2024-01-01 24:00:00"}}});
+    EXPECT_FALSE(invalid_timestamp);
+    const auto temporal = executeOk(
+        "SELECT event_date, event_ts FROM review_temporal WHERE id = 1");
+    ASSERT_EQ(temporal->rows.size(), 1U);
+    ASSERT_EQ(temporal->columns.size(), 2U);
+    EXPECT_EQ(temporal->columns[0].type_oid, 1082);
+    EXPECT_EQ(temporal->columns[1].type_oid, 1114);
+    EXPECT_EQ(temporal->rows[0][0], "2024-02-29");
+    EXPECT_EQ(
+        temporal->rows[0][1], "2024-02-29 23:59:59.123");
+}
+
+TEST_F(PostgresWireListenerTest,
+       DdlVisibilityAndCreateIndexRetryAreRecoverable) {
+    ASSERT_TRUE(database_->put(
+        themis::KeySchema::makeRelationalKey(
+            "failed_constraint_table", "orphan"),
+        "malformed relational row"));
+    EXPECT_FALSE(sql_executor_->execute(
+        "CREATE TABLE failed_constraint_table ("
+        "id BIGINT PRIMARY KEY, code VARCHAR(16) UNIQUE)",
+        {}));
+
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE retry_unique ("
+        "id BIGINT PRIMARY KEY, value INTEGER)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO retry_unique (id, value) VALUES (1, 7)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO retry_unique (id, value) VALUES (2, 7)",
+        {}));
+    EXPECT_FALSE(sql_executor_->execute(
+        "CREATE UNIQUE INDEX retry_unique_value "
+        "ON retry_unique (value)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO retry_unique (id, value) VALUES (3, 7)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "DELETE FROM retry_unique WHERE id = 2",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "DELETE FROM retry_unique WHERE id = 3",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE UNIQUE INDEX retry_unique_value "
+        "ON retry_unique (value)",
+        {}));
+
+    sql_executor_.reset();
+    secondary_index_.reset();
+    ASSERT_TRUE(database_->close());
+    ASSERT_TRUE(database_->open());
+    secondary_index_ =
+        std::make_shared<themis::SecondaryIndexManager>(*database_);
+    sql_executor_ =
+        std::make_shared<themis::query::RelationalSqlExecutor>(
+            database_, secondary_index_);
+
+    EXPECT_FALSE(sql_executor_->execute(
+        "SELECT id FROM failed_constraint_table", {}));
+    EXPECT_FALSE(sql_executor_->execute(
+        "INSERT INTO retry_unique (id, value) VALUES (4, 7)",
+        {}));
+    EXPECT_TRUE(sql_executor_->execute(
+        "INSERT INTO retry_unique (id, value) VALUES (4, 8)",
+        {}));
+}
+
+TEST_F(PostgresWireListenerTest,
+       InfersOidZeroParametersBeforeConversionAndRejectsInvalidValues) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE oid_inference ("
+        "id BIGINT PRIMARY KEY, small INTEGER NOT NULL)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO oid_inference (id, small) VALUES (10, 2)",
+        {}));
+
+    const auto described = sql_executor_->describeParameterTypes(
+        "SELECT id FROM oid_inference WHERE id >= $1", {0});
+    ASSERT_TRUE(described)
+        << (described ? "" : described.error().context());
+    ASSERT_EQ(described->size(), 1U);
+    EXPECT_EQ(described->front(), 20);
+
+    const auto bound = sql_executor_->bind(
+        "SELECT id FROM oid_inference WHERE id >= $1",
+        {0},
+        {std::string{"2"}});
+    ASSERT_TRUE(bound) << (bound ? "" : bound.error().context());
+    ASSERT_EQ(bound->size(), 1U);
+    EXPECT_EQ(bound->front().type_oid, 20);
+    const auto selected = sql_executor_->execute(
+        "SELECT id FROM oid_inference WHERE id >= $1", *bound);
+    ASSERT_TRUE(selected)
+        << (selected ? "" : selected.error().context());
+    ASSERT_EQ(selected->rows.size(), 1U);
+    EXPECT_EQ(selected->rows.front().front(), "10");
+
+    const auto invalid = sql_executor_->bind(
+        "SELECT id FROM oid_inference WHERE small = $1",
+        {0},
+        {std::string{"not-an-integer"}});
+    EXPECT_FALSE(invalid);
+}
+
+TEST_F(PostgresWireListenerTest,
+       RejectsMixedAggregatesAndChecksBigintArithmetic) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE arithmetic_review ("
+        "id BIGINT PRIMARY KEY, value BIGINT NOT NULL)",
+        {}));
+    EXPECT_FALSE(sql_executor_->execute(
+        "SELECT id, COUNT(*) FROM arithmetic_review", {}));
+    EXPECT_FALSE(sql_executor_->execute(
+        "SELECT id FROM arithmetic_review GROUP BY id", {}));
+
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO arithmetic_review (id, value) VALUES ($1, $2)",
+        {{20, std::string{"1"}},
+         {20, std::string{"9223372036854775807"}}}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO arithmetic_review (id, value) VALUES ($1, $2)",
+        {{20, std::string{"2"}},
+         {20, std::string{"-9223372036854775808"}}}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "UPDATE arithmetic_review SET value = value + $1 WHERE id = 1",
+        {{20, std::string{"0"}}}));
+
+    EXPECT_FALSE(sql_executor_->execute(
+        "UPDATE arithmetic_review SET value = value + $1 WHERE id = 1",
+        {{20, std::string{"1"}}}));
+    EXPECT_FALSE(sql_executor_->execute(
+        "UPDATE arithmetic_review SET value = value - $1 WHERE id = 2",
+        {{20, std::string{"1"}}}));
+
+    const auto values = sql_executor_->execute(
+        "SELECT value FROM arithmetic_review ORDER BY id", {});
+    ASSERT_TRUE(values)
+        << (values ? "" : values.error().context());
+    ASSERT_EQ(values->rows.size(), 2U);
+    ASSERT_EQ(values->columns.size(), 1U);
+    EXPECT_EQ(values->columns.front().type_oid, 20);
+    EXPECT_EQ(
+        values->rows[0][0],
+        std::optional<std::string>{"9223372036854775807"});
+    EXPECT_EQ(
+        values->rows[1][0],
+        std::optional<std::string>{"-9223372036854775808"});
+}
+
+TEST_F(PostgresWireListenerTest,
+       ValidatesMultirowSelfReferencesAgainstFinalRows) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE self_ref_review ("
+        "id BIGINT PRIMARY KEY, code BIGINT UNIQUE, "
+        "parent_code BIGINT, "
+        "FOREIGN KEY (parent_code) REFERENCES self_ref_review(code))",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO self_ref_review (id, code, parent_code) "
+        "VALUES (1, 1, NULL)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO self_ref_review (id, code, parent_code) "
+        "VALUES (2, 2, 1)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO self_ref_review (id, code, parent_code) "
+        "VALUES (3, 3, 1)",
+        {}));
+
+    const auto valid = sql_executor_->execute(
+        "UPDATE self_ref_review "
+        "SET code = code + 10, parent_code = 11 WHERE id >= 1",
+        {});
+    ASSERT_TRUE(valid) << (valid ? "" : valid.error().context());
+    EXPECT_EQ(valid->command_tag, "UPDATE 3");
+
+    EXPECT_FALSE(sql_executor_->execute(
+        "UPDATE self_ref_review "
+        "SET code = code + 10, parent_code = 999 WHERE id >= 1",
+        {}));
+    const auto unchanged = sql_executor_->execute(
+        "SELECT code, parent_code FROM self_ref_review ORDER BY id",
+        {});
+    ASSERT_TRUE(unchanged)
+        << (unchanged ? "" : unchanged.error().context());
+    ASSERT_EQ(unchanged->rows.size(), 3U);
+    EXPECT_EQ(
+        unchanged->rows[0],
+        (std::vector<std::optional<std::string>>{"11", "11"}));
+    EXPECT_EQ(
+        unchanged->rows[1],
+        (std::vector<std::optional<std::string>>{"12", "11"}));
+    EXPECT_EQ(
+        unchanged->rows[2],
+        (std::vector<std::optional<std::string>>{"13", "11"}));
 }
 
 TEST_F(PostgresWireListenerTest, FragmentedStartupAndSimpleQueryAreFramed) {
@@ -351,9 +917,12 @@ TEST_F(PostgresWireListenerTest, CoalescedStartupSimpleAndExtendedMessagesAreFra
 
     std::vector<std::uint8_t> parse_payload;
     parse_payload.push_back(0);
-    parse_payload.insert(parse_payload.end(), {'S', 'E', 'L', 'E', 'C', 'T', ' ',
-                                               'v', 'e', 'r', 's', 'i', 'o', 'n',
-                                               '(', ')', 0});
+    parse_payload.insert(
+        parse_payload.end(),
+        {'C', 'R', 'E', 'A', 'T', 'E', ' ', 'T', 'A', 'B', 'L', 'E', ' ',
+         'f', 'r', 'a', 'm', 'e', '_', 't', 'a', 'b', 'l', 'e', ' ',
+         '(', 'i', 'd', ' ', 'B', 'I', 'G', 'I', 'N', 'T', ' ', 'P',
+         'R', 'I', 'M', 'A', 'R', 'Y', ' ', 'K', 'E', 'Y', ')', 0});
     appendU16(parse_payload, 0);
     auto extended = frontendMessage('P', std::move(parse_payload));
 
@@ -391,6 +960,460 @@ TEST_F(PostgresWireListenerTest, CoalescedStartupSimpleAndExtendedMessagesAreFra
     EXPECT_TRUE(extended_ready);
 }
 
+TEST_F(PostgresWireListenerTest,
+       PortalDescribeProducesExactlyOneRowDescription) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE describe_once (id BIGINT PRIMARY KEY, value TEXT)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO describe_once (id, value) VALUES (1, 'one')",
+        {}));
+
+    startListener();
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+
+    const auto sequence = extendedSequence(
+        "describe_once_statement",
+        "SELECT id, value FROM describe_once WHERE id = $1",
+        {20},
+        {std::string{"1"}},
+        "describe_once_portal",
+        0,
+        true);
+    asio::write(socket, asio::buffer(sequence));
+    const auto messages = readUntilReady(socket);
+    EXPECT_EQ(
+        std::count_if(
+            messages.begin(), messages.end(),
+            [](const BackendMessage& message) {
+                return message.type == 'T';
+            }),
+        1);
+    EXPECT_TRUE(std::any_of(
+        messages.begin(), messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == '1';
+        }));
+    EXPECT_TRUE(std::any_of(
+        messages.begin(), messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == '2';
+        }));
+    EXPECT_TRUE(std::any_of(
+        messages.begin(), messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        }));
+}
+
+TEST_F(PostgresWireListenerTest,
+       InvalidTypedBindErrorsWithoutBindCompleteAndWaitsForSync) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE bind_validation (id INTEGER PRIMARY KEY)",
+        {}));
+
+    startListener();
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+
+    const auto sequence = extendedSequence(
+        "invalid_integer_bind",
+        "INSERT INTO bind_validation (id) VALUES ($1)",
+        {23},
+        {std::string{"not-an-integer"}},
+        "invalid_bind_portal");
+    asio::write(socket, asio::buffer(sequence));
+    const auto messages = readUntilReady(socket);
+    EXPECT_TRUE(std::any_of(
+        messages.begin(), messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == '1';
+        }));
+    EXPECT_TRUE(std::any_of(
+        messages.begin(), messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'E';
+        }));
+    EXPECT_FALSE(std::any_of(
+        messages.begin(), messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == '2';
+        }));
+    EXPECT_FALSE(std::any_of(
+        messages.begin(), messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'C';
+        }));
+    EXPECT_EQ(messages.back().type, 'Z');
+}
+
+TEST_F(PostgresWireListenerTest,
+       OidZeroDescribeAndBindUseInferredBigintSemantics) {
+    ASSERT_TRUE(sql_executor_->execute(
+        "CREATE TABLE protocol_oid_inference ("
+        "id BIGINT PRIMARY KEY, small INTEGER NOT NULL)",
+        {}));
+    ASSERT_TRUE(sql_executor_->execute(
+        "INSERT INTO protocol_oid_inference (id, small) VALUES (10, 2)",
+        {}));
+
+    startListener();
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+
+    const auto describe_query =
+        "SELECT id FROM protocol_oid_inference WHERE id >= $1";
+    asio::write(
+        socket,
+        asio::buffer(parseDescribeSequence(
+            "inferred_bigint", describe_query, {0})));
+    const auto description = readUntilReady(socket);
+    const auto parameter_description = std::find_if(
+        description.begin(), description.end(),
+        [](const BackendMessage& message) {
+            return message.type == 't';
+        });
+    ASSERT_NE(parameter_description, description.end());
+    EXPECT_EQ(
+        parameterOids(*parameter_description),
+        (std::vector<std::int32_t>{20}));
+
+    const auto valid_bind = extendedSequence(
+        "inferred_bigint_bind",
+        describe_query,
+        {0},
+        {std::string{"2"}},
+        "inferred_bigint_portal");
+    asio::write(socket, asio::buffer(valid_bind));
+    const auto valid_messages = readUntilReady(socket);
+    EXPECT_TRUE(std::any_of(
+        valid_messages.begin(),
+        valid_messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == '2';
+        }));
+    const auto valid_row = std::find_if(
+        valid_messages.begin(),
+        valid_messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'D';
+        });
+    ASSERT_NE(valid_row, valid_messages.end());
+    EXPECT_EQ(decodeDataRow(*valid_row).front(), "10");
+
+    const auto invalid_bind = extendedSequence(
+        "invalid_inferred_integer",
+        "SELECT id FROM protocol_oid_inference WHERE small = $1",
+        {0},
+        {std::string{"not-an-integer"}},
+        "invalid_inferred_portal");
+    asio::write(socket, asio::buffer(invalid_bind));
+    const auto invalid_messages = readUntilReady(socket);
+    EXPECT_TRUE(std::any_of(
+        invalid_messages.begin(),
+        invalid_messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'E';
+        }));
+    EXPECT_FALSE(std::any_of(
+        invalid_messages.begin(),
+        invalid_messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == '2';
+        }));
+    EXPECT_EQ(invalid_messages.back().type, 'Z');
+}
+
+TEST_F(PostgresWireListenerTest, PersistsDdlAndPreparedDmlThroughSimpleAndExtendedPaths) {
+    startListener();
+    auto socket = connectClient();
+    asio::write(socket, asio::buffer(makeStartupMessage()));
+    waitForReady(socket);
+
+    const auto executeSimple = [&](const std::string& sql) {
+        asio::write(
+            socket,
+            asio::buffer(simpleQuery(sql)));
+        return readUntilReady(socket);
+    };
+    const auto expectCommand = [&](
+        const std::vector<BackendMessage>& messages,
+        const std::string& expected) {
+        const auto error = std::find_if(
+            messages.begin(), messages.end(),
+            [](const BackendMessage& message) {
+                return message.type == 'E';
+            });
+        EXPECT_EQ(error, messages.end());
+        const auto complete = std::find_if(
+            messages.begin(), messages.end(),
+            [](const BackendMessage& message) {
+                return message.type == 'C';
+            });
+        ASSERT_NE(complete, messages.end());
+        EXPECT_EQ(commandTag(*complete), expected);
+    };
+
+    expectCommand(
+        executeSimple(
+            "CREATE TABLE accounts ("
+            "id BIGINT PRIMARY KEY, "
+            "name VARCHAR(32) NOT NULL UNIQUE, "
+            "active BOOLEAN NOT NULL, "
+            "balance NUMERIC(12,2) NOT NULL)"),
+        "CREATE TABLE");
+    expectCommand(
+        executeSimple(
+            "CREATE TABLE balances ("
+            "id BIGINT PRIMARY KEY, "
+            "owner_id BIGINT NOT NULL, "
+            "amount NUMERIC(12,2) NOT NULL, "
+            "FOREIGN KEY (owner_id) REFERENCES accounts(id))"),
+        "CREATE TABLE");
+    expectCommand(
+        executeSimple(
+            "CREATE INDEX balances_owner_idx ON balances (owner_id)"),
+        "CREATE INDEX");
+
+    const auto insertAccount = extendedSequence(
+        "insert_account",
+        "INSERT INTO accounts (id, name, active, balance) "
+        "VALUES ($1, $2, $3, $4)",
+        {20, 1043, 16, 1700},
+        {std::string{"1"}, std::string{"alpha"},
+         std::string{"true"}, std::string{"10.50"}});
+    asio::write(socket, asio::buffer(insertAccount));
+    expectCommand(
+        readUntilReady(socket),
+        "INSERT 0 1");
+
+    const auto insertBalance = extendedSequence(
+        "insert_balance",
+        "INSERT INTO balances (id, owner_id, amount) VALUES ($1, $2, $3)",
+        {20, 20, 1700},
+        {std::string{"11"}, std::string{"1"}, std::string{"3.25"}});
+    asio::write(socket, asio::buffer(insertBalance));
+    expectCommand(readUntilReady(socket), "INSERT 0 1");
+
+    const auto invalidForeignKey = extendedSequence(
+        "invalid_foreign_key",
+        "INSERT INTO balances (id, owner_id, amount) VALUES ($1, $2, $3)",
+        {20, 20, 1700},
+        {std::string{"12"}, std::string{"999"}, std::string{"1.0"}});
+    asio::write(socket, asio::buffer(invalidForeignKey));
+    const auto foreign_key_messages = readUntilReady(socket);
+    EXPECT_TRUE(std::any_of(
+        foreign_key_messages.begin(), foreign_key_messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'E';
+        }));
+    EXPECT_FALSE(std::any_of(
+        foreign_key_messages.begin(), foreign_key_messages.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'C';
+        }));
+
+    const auto updateAccount = extendedSequence(
+        "update_account",
+        "UPDATE accounts SET balance = balance + $1 WHERE id = $2",
+        {1700, 20},
+        {std::string{"2.50"}, std::string{"1"}});
+    asio::write(socket, asio::buffer(updateAccount));
+    expectCommand(readUntilReady(socket), "UPDATE 1");
+
+    const auto joined = executeSimple(
+        "SELECT a.id, a.name, b.amount "
+        "FROM accounts a JOIN balances b ON a.id = b.owner_id "
+        "WHERE a.active = TRUE AND a.id >= 1 "
+        "ORDER BY a.id DESC LIMIT 1 OFFSET 0");
+    expectCommand(joined, "SELECT 1");
+    ASSERT_TRUE(std::any_of(
+        joined.begin(), joined.end(),
+        [](const BackendMessage& message) { return message.type == 'T'; }));
+    const auto joined_row = std::find_if(
+        joined.begin(), joined.end(),
+        [](const BackendMessage& message) { return message.type == 'D'; });
+    ASSERT_NE(joined_row, joined.end());
+    const auto joined_values = decodeDataRow(*joined_row);
+    ASSERT_EQ(joined_values.size(), 3U);
+    EXPECT_EQ(joined_values[0], "1");
+    EXPECT_EQ(joined_values[1], "alpha");
+    EXPECT_EQ(joined_values[2], "3.25");
+
+    const auto aggregate = executeSimple(
+        "SELECT COUNT(*) AS total FROM accounts");
+    expectCommand(aggregate, "SELECT 1");
+    const auto aggregate_row = std::find_if(
+        aggregate.begin(), aggregate.end(),
+        [](const BackendMessage& message) { return message.type == 'D'; });
+    ASSERT_NE(aggregate_row, aggregate.end());
+    EXPECT_EQ(decodeDataRow(*aggregate_row).front(), "1");
+
+    const auto sum = executeSimple(
+        "SELECT SUM(amount) AS amount FROM balances");
+    expectCommand(sum, "SELECT 1");
+    const auto sum_row = std::find_if(
+        sum.begin(), sum.end(),
+        [](const BackendMessage& message) { return message.type == 'D'; });
+    ASSERT_NE(sum_row, sum.end());
+    EXPECT_EQ(decodeDataRow(*sum_row).front(), "3.25");
+
+    const auto preparedRead = extendedSequence(
+        "read_account",
+        "SELECT name, balance FROM accounts WHERE id = $1 ORDER BY id",
+        {20},
+        {std::string{"1"}},
+        "read_portal");
+    asio::write(socket, asio::buffer(preparedRead));
+    const auto read_messages = readUntilReady(socket);
+    expectCommand(read_messages, "SELECT 1");
+    const auto read_row = std::find_if(
+        read_messages.begin(), read_messages.end(),
+        [](const BackendMessage& message) { return message.type == 'D'; });
+    ASSERT_NE(read_row, read_messages.end());
+    const auto read_values = decodeDataRow(*read_row);
+    ASSERT_EQ(read_values.size(), 2U);
+    EXPECT_EQ(read_values[0], "alpha");
+    EXPECT_EQ(read_values[1], "13.0");
+
+    socket.close();
+    auto reconnect = connectClient();
+    asio::write(reconnect, asio::buffer(makeStartupMessage()));
+    waitForReady(reconnect);
+    asio::write(
+        reconnect,
+        asio::buffer(simpleQuery(
+            "SELECT id, balance FROM accounts WHERE id = 1")));
+    const auto after_reconnect = readUntilReady(reconnect);
+    expectCommand(after_reconnect, "SELECT 1");
+    const auto persisted_row = std::find_if(
+        after_reconnect.begin(), after_reconnect.end(),
+        [](const BackendMessage& message) { return message.type == 'D'; });
+    ASSERT_NE(persisted_row, after_reconnect.end());
+    EXPECT_EQ(
+        decodeDataRow(*persisted_row)[1],
+        "13.0");
+
+    const auto insertDeleteCandidate = extendedSequence(
+        "insert_delete_candidate",
+        "INSERT INTO accounts (id, name, active, balance) "
+        "VALUES ($1, $2, $3, $4)",
+        {20, 1043, 16, 1700},
+        {std::string{"2"}, std::string{"temporary"},
+         std::string{"false"}, std::string{"0.0"}});
+    asio::write(reconnect, asio::buffer(insertDeleteCandidate));
+    expectCommand(readUntilReady(reconnect), "INSERT 0 1");
+
+    const auto pagedRead = extendedSequence(
+        "paged_read",
+        "SELECT name FROM accounts ORDER BY id",
+        {},
+        {},
+        "paged_portal",
+        1);
+    asio::write(reconnect, asio::buffer(pagedRead));
+    const auto first_page = readUntilReady(reconnect);
+    EXPECT_TRUE(std::any_of(
+        first_page.begin(), first_page.end(),
+        [](const BackendMessage& message) {
+            return message.type == 's';
+        }));
+    EXPECT_FALSE(std::any_of(
+        first_page.begin(), first_page.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'C';
+        }));
+
+    std::vector<std::uint8_t> continue_payload{
+        'p', 'a', 'g', 'e', 'd', '_', 'p', 'o', 'r', 't', 'a', 'l', 0};
+    appendU32(continue_payload, 0);
+    auto continuation =
+        frontendMessage('E', std::move(continue_payload));
+    const auto sync = frontendMessage('S', {});
+    continuation.insert(
+        continuation.end(), sync.begin(), sync.end());
+    asio::write(reconnect, asio::buffer(continuation));
+    expectCommand(readUntilReady(reconnect), "SELECT 2");
+
+    const auto deleteCandidate = extendedSequence(
+        "delete_candidate",
+        "DELETE FROM accounts WHERE id = $1",
+        {20},
+        {std::string{"2"}});
+    asio::write(reconnect, asio::buffer(deleteCandidate));
+    expectCommand(readUntilReady(reconnect), "DELETE 1");
+
+    const auto provider_read = sql_executor_->execute(
+        "SELECT id, name, balance FROM accounts WHERE id = 1", {});
+    ASSERT_TRUE(provider_read)
+        << (provider_read ? "" : provider_read.error().context());
+    ASSERT_EQ(provider_read->rows.size(), 1U);
+    EXPECT_EQ(provider_read->rows.front()[1], "alpha");
+
+    for (const auto& unsupported : {
+             "BEGIN",
+             "SELECT * FROM accounts LEFT JOIN balances "
+             "ON accounts.id = balances.owner_id",
+             "SELECT COUNT(*) AS total FROM accounts GROUP BY id",
+             "SELECT unsupported_function(accounts.id) FROM accounts"}) {
+        asio::write(
+            reconnect,
+            asio::buffer(simpleQuery(unsupported)));
+        const auto error_messages = readUntilReady(reconnect);
+        EXPECT_TRUE(std::any_of(
+            error_messages.begin(), error_messages.end(),
+            [](const BackendMessage& message) {
+                return message.type == 'E';
+            }));
+        EXPECT_FALSE(std::any_of(
+            error_messages.begin(), error_messages.end(),
+            [](const BackendMessage& message) {
+                return message.type == 'C';
+            }));
+    }
+
+    const auto binary_parse = extendedSequence(
+        "unsupported_parameter",
+        "SELECT * FROM accounts WHERE id = $1",
+        {17},
+        {std::string{"1"}});
+    asio::write(reconnect, asio::buffer(binary_parse));
+    const auto unsupported_parameter = readUntilReady(reconnect);
+    EXPECT_TRUE(std::any_of(
+        unsupported_parameter.begin(), unsupported_parameter.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'E';
+        }));
+    EXPECT_FALSE(std::any_of(
+        unsupported_parameter.begin(), unsupported_parameter.end(),
+        [](const BackendMessage& message) {
+            return message.type == 'C';
+        }));
+
+    reconnect.close();
+    listener_->stop();
+    listener_.reset();
+    sql_executor_.reset();
+    secondary_index_.reset();
+    ASSERT_TRUE(database_->close());
+    ASSERT_TRUE(database_->open());
+    secondary_index_ =
+        std::make_shared<themis::SecondaryIndexManager>(*database_);
+    sql_executor_ =
+        std::make_shared<themis::query::RelationalSqlExecutor>(
+            database_, secondary_index_);
+    const auto after_restart = sql_executor_->execute(
+        "SELECT id, name, balance FROM accounts WHERE id = 1", {});
+    ASSERT_TRUE(after_restart)
+        << (after_restart ? "" : after_restart.error().context());
+    ASSERT_EQ(after_restart->rows.size(), 1U);
+    EXPECT_EQ(after_restart->rows.front()[1], "alpha");
+}
+
 TEST_F(PostgresWireListenerTest, MalformedAndOversizedFramesAreRejected) {
     startListener();
     auto malformed_socket = connectClient();
@@ -425,8 +1448,10 @@ TEST_F(PostgresWireListenerTest, ExtendedErrorSkipsToSyncAndBinaryBindIsRejected
     std::vector<std::uint8_t> parse_payload(1, 0);
     parse_payload.insert(
         parse_payload.end(),
-        {'S', 'E', 'L', 'E', 'C', 'T', ' ', 'v', 'e', 'r',
-         's', 'i', 'o', 'n', '(', ')', 0});
+        {'C', 'R', 'E', 'A', 'T', 'E', ' ', 'T', 'A', 'B', 'L', 'E', ' ',
+         'f', 'r', 'a', 'm', 'e', '_', 'e', 'r', 'r', 'o', 'r', ' ',
+         '(', 'i', 'd', ' ', 'B', 'I', 'G', 'I', 'N', 'T', ' ', 'P',
+         'R', 'I', 'M', 'A', 'R', 'Y', ' ', 'K', 'E', 'Y', ')', 0});
     appendU16(parse_payload, 0);
     asio::write(
         socket, asio::buffer(frontendMessage('P', std::move(parse_payload))));

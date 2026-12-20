@@ -29,6 +29,17 @@ Related milestone: `v2.5.0 → v3.0.0 module rollout`
 ## Current Status
 Read-query parser, optimizer, execution, federation, and query plan caching are in active use. `QueryCacheManager` result caching has no source-established production owner or query-execution call site; its module test registration is not host-wiring evidence. AQL mutation parsing and executor scaffolding are not production-ready; the P0 DML storage and atomicity gate below remains open.
 
+The canonical `SQLParser` and the RocksDB-backed `RelationalSqlExecutor` now
+provide the bounded PostgreSQL/BenchBase slice: persisted table/index
+metadata, prepared statement parameters, statement-atomic DML and bounded
+relational SELECT. This path is separate from the unfinished AQL mutation
+executor and does not establish AQL write readiness or multi-statement durable
+transactions. Parameter OID 0 is inferred from schema/operator context before
+conversion. CREATE TABLE/index metadata publication follows physical index
+success and supports ordered retry, not crash-atomic DDL. Mixed aggregates and
+GROUP BY remain fail-closed; multi-row UPDATE validates FK state against the
+assembled final table row set.
+
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave A (Q3–Q4 2026):** Query planning determinism, timeout behavior consistency, cancellation semantics, distributed write stress
 - **Wave A Exit Criteria:** Deterministic chaos evidence (query timeout, cancellation) + release-critical CI GREEN + federated execution baselines

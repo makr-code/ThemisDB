@@ -87,6 +87,7 @@
 #include "index/graph_index.h"
 #include "index/vector_index.h"
 #include "query/query_engine.h"
+#include "query/relational_sql_executor.h"
 #include "query/aql_runner.h"
 #include "themis/base/interfaces/query_interface.h"
 #include "tensor/tensor_index_manager.h"
@@ -5528,10 +5529,6 @@ int main(int argc, char* argv[]) {
 #ifdef THEMIS_ENABLE_GRPC
         host_query_engine_required = true;
 #endif
-#ifdef THEMIS_ENABLE_POSTGRES_WIRE
-        host_query_engine_required =
-            host_query_engine_required || postgres_listen.enabled;
-#endif
         std::shared_ptr<themis::query::QueryEngine> host_query_engine;
         if (host_query_engine_required) {
             host_query_engine =
@@ -5543,6 +5540,8 @@ int main(int argc, char* argv[]) {
 #ifdef THEMIS_ENABLE_POSTGRES_WIRE
         std::shared_ptr<themis::server::PostgresWireListener>
             postgres_wire_listener;
+        std::shared_ptr<themis::query::RelationalSqlExecutor>
+            postgres_sql_executor;
 #endif
 
 #ifdef THEMIS_ENABLE_GRPC
@@ -5774,6 +5773,9 @@ int main(int argc, char* argv[]) {
 
 #ifdef THEMIS_ENABLE_POSTGRES_WIRE
         if (postgres_listen.enabled) {
+            postgres_sql_executor =
+                std::make_shared<themis::query::RelationalSqlExecutor>(
+                    db, secondary_index);
             themis::server::PostgresWireListener::Config postgres_config;
             postgres_config.host = postgres_listen.host;
             postgres_config.port = postgres_listen.port;
@@ -5782,7 +5784,7 @@ int main(int argc, char* argv[]) {
                 postgres_listen.allow_insecure_trust;
             postgres_wire_listener =
                 std::make_shared<themis::server::PostgresWireListener>(
-                    std::move(postgres_config), host_query_engine);
+                    std::move(postgres_config), postgres_sql_executor);
             host_readiness->declare(
                 "transport.postgres",
                 true,
@@ -6588,6 +6590,7 @@ int main(int argc, char* argv[]) {
             postgres_wire_listener->stop();
             postgres_wire_listener.reset();
         }
+        postgres_sql_executor.reset();
 #endif
 
 #ifdef THEMIS_ENABLE_GRPC

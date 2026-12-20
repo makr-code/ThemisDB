@@ -724,6 +724,7 @@ set(THEMIS_QUERY_SOURCES
     ../src/query/index_cache.cpp
     ../src/query/bm25_scorer.cpp
     ../src/query/sql_parser.cpp
+    ../src/query/relational_sql_executor.cpp
     ../src/query/aql_translator.cpp
     ../src/query/aql_mutation_translator.cpp
     ../src/query/aql_runner.cpp

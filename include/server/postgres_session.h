@@ -25,6 +25,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 
 namespace asio = boost::asio;
@@ -32,10 +33,9 @@ namespace asio = boost::asio;
 // Forward declarations for ThemisDB components
 namespace themis {
     namespace query {
-        class QueryEngine;
+        class RelationalSqlExecutor;
+        struct RelationalSqlParameter;
     }
-    class RocksDBWrapper;
-    class SecondaryIndexManager;
 }
 
 class PostgresSession : public std::enable_shared_from_this<PostgresSession> {
@@ -59,14 +59,15 @@ public:
     /**
      * @brief Construct a production-composed PostgreSQL session.
      * @param socket Accepted TCP socket; ownership moves to the session.
-     * @param query_engine Shared host-owned query provider. Null is rejected.
+     * @param sql_executor Shared host-owned persistent relational provider. Null
+     *        is rejected.
      * @param on_close Optional listener cleanup callback; it is invoked once
      *        after the socket is closed.
-     * @throws std::invalid_argument when @p query_engine is null.
+     * @throws std::invalid_argument when @p sql_executor is null.
      * @note No protocol-only construction path exists.
      */
     explicit PostgresSession(asio::ip::tcp::socket socket, 
-                             std::shared_ptr<themis::query::QueryEngine> query_engine,
+                             std::shared_ptr<themis::query::RelationalSqlExecutor> sql_executor,
                              std::function<void()> on_close = {});
     ~PostgresSession();
 
@@ -99,7 +100,10 @@ public:
      * @param[in] stmt Input parameter.
      * @param[in] params Input parameter.
      */
-    void handleBind(const std::string& portal, const std::string& stmt, const std::vector<std::string>& params);
+    void handleBind(
+        const std::string& portal,
+        const std::string& stmt,
+        const std::vector<themis::query::RelationalSqlParameter>& params);
     /**
      * @brief Handle Execute.
      * @param[in] portal Input parameter.
@@ -177,6 +181,8 @@ public:
      * @param[in] values Input parameter.
      */
     void sendDataRow(const std::vector<std::string>& values);
+    void sendDataRow(
+        const std::vector<std::optional<std::string>>& values);
     void sendDataRowBinary(const std::vector<std::pair<std::vector<uint8_t>, int32_t>>& values);
     /**
      * @brief Send Portal Suspended.
@@ -295,12 +301,6 @@ private:
     char currentTransactionStatus() const;
     
     /**
-     * @brief Translate Query.
-     * @param[in] postgresQuery Input parameter.
-     * @return Return value.
-     */
-    std::string translateQuery(const std::string& postgresQuery);
-    /**
      * @brief Is Schema Query.
      * @param[in] query Input parameter.
      * @return True when the operation succeeds.
@@ -311,51 +311,6 @@ private:
      * @param[in] query Input parameter.
      */
     void handleSchemaQuery(const std::string& query);
-    
-    struct QueryInfo {
-        std::string type; // SELECT, INSERT, UPDATE, DELETE
-        std::vector<std::string> selectColumns;
-        std::string tableName;
-        std::string whereClause;
-        std::string orderBy;
-        std::string groupBy;
-        std::vector<std::string> aggregates;
-        int limit = -1;
-        int offset = -1;
-        std::string joinTable;
-        std::string joinCondition;
-    };
-    
-    /**
-     * @brief Parse Select Query.
-     * @param[in] query Input parameter.
-     * @return Return value.
-     */
-    QueryInfo parseSelectQuery(const std::string& query);
-    /**
-     * @brief Build Cypher From Select.
-     * @param[in] info Input parameter.
-     * @return Return value.
-     */
-    std::string buildCypherFromSelect(const QueryInfo& info);
-    /**
-     * @brief Parse Insert Query.
-     * @param[in] query Input parameter.
-     * @return Return value.
-     */
-    std::string parseInsertQuery(const std::string& query);
-    /**
-     * @brief Parse Update Query.
-     * @param[in] query Input parameter.
-     * @return Return value.
-     */
-    std::string parseUpdateQuery(const std::string& query);
-    /**
-     * @brief Parse Delete Query.
-     * @param[in] query Input parameter.
-     * @return Return value.
-     */
-    std::string parseDeleteQuery(const std::string& query);
     
     asio::ip::tcp::socket socket_;
     asio::steady_timer readTimeoutTimer_;
@@ -377,20 +332,6 @@ private:
     static constexpr std::chrono::seconds kReadTimeout{30};
     static constexpr std::chrono::seconds kWriteTimeout{30};
     
-    // Transaction state tracking
-    enum class TransactionState {
-        IDLE,           // 'I' - not in a transaction
-        IN_TRANSACTION, // 'T' - in a transaction block
-        FAILED          // 'E' - in a failed transaction block
-    };
-    std::atomic<TransactionState> transactionState_{TransactionState::IDLE};
-    
-    // COPY protocol state
-    std::atomic<bool> copyInProgress_{false};
-    std::vector<std::string> copyBuffer_;
-    std::string copyTableName_;   // table name extracted from COPY … FROM STDIN
-    mutable std::mutex copyMutex_;
-    
     // Prepared statements and portals
     struct PreparedStatement {
         std::string query = {};
@@ -399,9 +340,11 @@ private:
     
     struct Portal {
         std::string statementName;
-        std::vector<std::string> params;
+        std::vector<themis::query::RelationalSqlParameter> params;
         size_t currentRow = 0;  // For result streaming
-        std::vector<std::vector<std::string>> cachedResults;  // Cached query results
+        std::vector<std::vector<std::optional<std::string>>> cachedResults;
+        std::vector<FieldDescription> fields;
+        std::string commandTag;
         bool resultsComplete = false;  // Whether all results have been fetched
     };
     
@@ -411,7 +354,7 @@ private:
     mutable std::mutex portalsMutex_;
     
     // Optional: Query engine for database integration
-    std::shared_ptr<themis::query::QueryEngine> queryEngine_;
+    std::shared_ptr<themis::query::RelationalSqlExecutor> sqlExecutor_;
     std::function<void()> onClose_;
 };
 

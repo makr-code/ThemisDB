@@ -23,6 +23,10 @@ Canonical_References:
   - "../../include/query/mutation_execution_plan.h"
   - "../../include/query/mutation_executor.h"
   - "../../include/query/mutation_transaction.h"
+  - "../../include/query/sql_parser.h"
+  - "../../include/query/relational_sql_executor.h"
+  - "../../src/query/sql_parser.cpp"
+  - "../../src/query/relational_sql_executor.cpp"
   - "../../include/core/query_engine_builder.h"
   - "../index/ROADMAP.md"
   - "../storage/ROADMAP.md"
@@ -64,6 +68,27 @@ Exact model backend not verifiable from final document text alone.
 ## Scope, boundaries, and ownership
 
 `src/query/` owns AQL parsing, translation, planning/optimization, execution coordination, query functions, result handling, caching, and query-side federation. `QueryEngine` exposes both interface-injected and concrete RocksDB/index constructors; not every execution path is implemented solely through the injected interfaces. It does not own their persistence or index implementations. Network request admission is outside this module.
+
+The relational-SQL boundary is independent of the AQL mutation prototype.
+`SQLParser` owns the bounded SQL AST and `RelationalSqlExecutor` is the only
+provider in this slice that persists PostgreSQL-style schema metadata and
+executes provider-backed DDL/DML/SELECT. It retains host-owned shared storage
+and secondary-index providers, serializes its own operations, and uses
+RocksDB transactions plus `SecondaryIndexManager` for statement-atomic row and
+index publication. The PostgreSQL listener is a consumer; no transport-local
+translator is retained. Durable multi-statement transaction control is outside
+the executor contract. DDL uses ordered publication rather than a combined
+schema/index transaction: CREATE TABLE schema metadata is last, after all
+constraint indexes; CREATE INDEX schema metadata follows physical creation.
+An interrupted CREATE INDEX can be retried through the same DDL, but callers
+must not infer crash-atomicity from successful synchronous cleanup.
+
+The provider owns PostgreSQL parameter typing for this bounded slice. Zero or
+omitted OIDs are inferred from INSERT targets, UPDATE targets and expression
+column/operator context before raw text conversion. PostgreSQL Describe(S)
+therefore consumes the same provider inference as Bind. Multi-row UPDATE
+foreign-key validation is performed against an assembled final table row set;
+incoming child checks remain part of the pre-commit gate.
 
 ## Provider / consumer boundary
 

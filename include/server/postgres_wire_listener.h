@@ -21,7 +21,7 @@
 
 namespace themis {
 namespace query {
-class QueryEngine;
+class RelationalSqlExecutor;
 }
 }
 
@@ -32,7 +32,8 @@ namespace themis::server {
 /**
  * @brief Owns the PostgreSQL acceptor, worker threads and accepted sessions.
  * @details The listener borrows no raw provider pointer: each accepted session
- *          receives the same host-owned `QueryEngine` instance supplied here.
+ *          receives the same host-owned persistent relational SQL provider
+ *          supplied here.
  *          `start()` performs the bind before workers are launched, and
  *          `stop()` closes intake, terminates every live session and joins all
  *          listener workers.
@@ -56,15 +57,15 @@ public:
     /**
      * @brief Construct an inactive listener.
      * @param config Bind and worker configuration.
-     * @param query_engine Shared host-owned query provider.
-     * @throws std::invalid_argument when @p query_engine is null, the host is
+     * @param sql_executor Shared host-owned persistent SQL provider.
+     * @throws std::invalid_argument when @p sql_executor is null, the host is
      *         empty, or trust authentication was not explicitly enabled.
      * @note No provider is created internally and no protocol-only fallback is
      *       available.
      */
     PostgresWireListener(
         Config config,
-        std::shared_ptr<themis::query::QueryEngine> query_engine);
+        std::shared_ptr<themis::query::RelationalSqlExecutor> sql_executor);
 
     PostgresWireListener(const PostgresWireListener&) = delete;
     PostgresWireListener& operator=(const PostgresWireListener&) = delete;
@@ -106,7 +107,7 @@ private:
     void removeSession(std::uint64_t id) noexcept;
 
     Config config_;
-    std::shared_ptr<themis::query::QueryEngine> query_engine_;
+    std::shared_ptr<themis::query::RelationalSqlExecutor> sql_executor_;
     boost::asio::io_context io_context_;
     boost::asio::ip::tcp::acceptor acceptor_;
     std::vector<std::thread> workers_;

@@ -7,7 +7,7 @@
 
 #include "server/postgres_wire_listener.h"
 
-#include "query/query_engine.h"
+#include "query/relational_sql_executor.h"
 #include "server/postgres_session.h"
 #include "utils/logger.h"
 
@@ -19,13 +19,13 @@ namespace themis::server {
 
 PostgresWireListener::PostgresWireListener(
     Config config,
-    std::shared_ptr<themis::query::QueryEngine> query_engine)
+    std::shared_ptr<themis::query::RelationalSqlExecutor> sql_executor)
     : config_(std::move(config))
-    , query_engine_(std::move(query_engine))
+    , sql_executor_(std::move(sql_executor))
     , acceptor_(io_context_) {
-    if (!query_engine_) {
+    if (!sql_executor_) {
         throw std::invalid_argument(
-            "PostgresWireListener requires the host QueryEngine");
+            "PostgresWireListener requires the host relational SQL provider");
     }
     if (config_.host.empty()) {
         throw std::invalid_argument(
@@ -193,7 +193,7 @@ void PostgresWireListener::doAccept() {
             auto weak_self = weak_from_this();
             auto session = std::make_shared<PostgresSession>(
                 std::move(socket),
-                query_engine_,
+                sql_executor_,
                 [weak_self, id] {
                     if (const auto listener = weak_self.lock()) {
                         listener->removeSession(id);

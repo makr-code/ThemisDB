@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-12-19"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-20"
 Status: "draft"
 AI_Used: true
 AI_Models: "unknown"
@@ -20,11 +20,24 @@ The supported workload names are `tpcc`, `ycsb`, and `smallbank`.
 
 ## Current Status
 
-Execution is deliberately blocked. The checked-in capability manifest does
-not yet prove a production PostgreSQL listener, framed PostgreSQL protocol,
-provider-backed DDL/DML, complete relational SELECT execution, or durable
-transaction semantics. The existing TPC-C/YCSB Lite binaries must not be
-published as BenchBase-compatible or official reference results.
+Execution remains blocked on real JDBC interoperability and durable
+multi-statement transactions. The checked-in capability manifest records
+provider-backed DDL, prepared DML, bounded relational SELECT, and synthetic
+PostgreSQL frame/Describe behavior verified by the focused socket CTest. These
+tests are protocol evidence, not proof that a real PostgreSQL JDBC driver can
+complete authentication, prepare, Describe, bind and transact against the
+listener. The existing TPC-C/YCSB Lite binaries must not be published as
+BenchBase-compatible or official reference results. No BenchBase run may start
+until both `jdbc_interoperability` and `transaction_semantics` are
+independently verified.
+
+OID-0 bind values are inferred from column/operator context before text
+conversion, and Describe(S) returns those inferred PostgreSQL OIDs. DDL
+metadata is published only after physical UNIQUE/index creation succeeds;
+failed CREATE INDEX can be retried after its underlying condition is fixed.
+This ordered-publication behavior is not crash-atomic DDL. Direct provider
+arithmetic/temporal/FK tests remain provider evidence rather than protocol
+evidence. Binary formats remain blocked.
 
 `run_benchbase.py` is fail-closed:
 
@@ -39,14 +52,22 @@ published as BenchBase-compatible or official reference results.
 ## Required Production Gates
 
 1. Start one production-owned PostgreSQL wire listener on a configured port.
-2. Prove fragmented and coalesced startup, simple-query and extended-protocol
-   frames with a real PostgreSQL JDBC driver.
-3. Execute BenchBase `CREATE TABLE`/index setup through the listener.
-4. Execute JDBC prepared INSERT/UPDATE/DELETE with row-count semantics.
-5. Execute relation-complete SELECTs used by all three workloads, including
-   joins, ordering, aggregates and result types.
-6. Prove commit, rollback, abort state and restart persistence.
-7. Add TPC-C consistency checks, YCSB readback and SmallBank balance
+2. [verified for synthetic frames] Prove fragmented/coalesced startup,
+   simple-query, extended Parse/Bind/Describe/Execute and error-to-Sync
+   framing. Real PostgreSQL JDBC completion remains a separate gate.
+3. [verified] Execute bounded BenchBase `CREATE TABLE`/index setup through the
+   listener with persisted schema and index metadata after physical index
+   success. This does not establish crash-atomic DDL.
+4. [verified] Execute prepared INSERT/UPDATE/DELETE with row-count semantics.
+5. [verified] Execute the admitted relation-complete SELECT subset used by the
+   workloads, including joins, ordering, aggregates and result types.
+6. [blocked] Prove durable multi-statement commit, rollback, abort state and restart
+   persistence; BEGIN/COMMIT/ROLLBACK currently fail closed.
+7. [blocked] Verify a real upstream BenchBase/PostgreSQL JDBC run, separately
+   from synthetic socket framing and Describe tests.
+8. [blocked] Add PostgreSQL binary parameter/result format interoperability;
+   current admission remains text-only.
+9. Add TPC-C consistency checks, YCSB readback and SmallBank balance
    invariants before accepting throughput.
 
 ## Planned Invocation

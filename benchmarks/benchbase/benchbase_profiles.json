@@ -51,23 +51,39 @@
     },
     "framed_protocol": {
       "verified": true,
-      "evidence": "ctest --test-dir F:\\\\CopilotSessionBuilds\\\\benchmark-ctest-pgwire -R ^test_postgres_wire_listener_network_FocusedTests$ --output-on-failure passed 1/1 in 2.94 s, covering fragmented/coalesced frames, malformed/oversized rejection, extended error-to-Sync handling, binary-format rejection, restart and cleanup."
+      "evidence": "Focused synthetic PostgreSQL socket tests cover fragmented/coalesced frames, Parse/Bind/Describe/Execute framing, malformed/oversized rejection, extended error-to-Sync handling, binary-format rejection, restart and cleanup. This is not real JDBC evidence."
+    },
+    "describe_protocol": {
+      "verified": true,
+      "evidence": "The focused synthetic socket CTest exercises Describe(S) and Describe(P): an OID-0 BIGINT parameter is returned as OID 20, and the standard Parse -> Bind -> Describe(P) -> Execute sequence emits exactly one RowDescription."
     },
     "ddl_create_table": {
-      "verified": false,
-      "evidence": "BenchBase setup requires relation/schema creation through JDBC."
+      "verified": true,
+      "evidence": "Provider/socket tests persist CREATE TABLE metadata only after all UNIQUE/composite physical indexes succeed, and explicit CREATE INDEX metadata only after physical creation succeeds. A failed CREATE TABLE index path is not exposed after reopen; a failed unique CREATE INDEX is retryable after resolving duplicates. This is ordered publication plus cleanup/retry evidence, not a crash-atomic DDL claim."
     },
     "prepared_dml": {
-      "verified": false,
-      "evidence": "Extended Execute does not provide real mutation execution."
+      "verified": true,
+      "evidence": "The focused synthetic CTest proves extended Parse/Bind/Describe/Execute prepared INSERT, UPDATE and DELETE, exact command row counts, OID-0 inference for a BIGINT predicate, persisted readback, and invalid inferred or unsupported binds before BindComplete. A real F: themis_server process additionally completed CREATE TABLE, prepared INSERT and OID-0 BIGINT SELECT with the expected 1/2/n/C/Z and 1/2/T/C/Z frames. Direct provider-only arithmetic, overflow, temporal and multi-row FK checks are not represented as PostgreSQL protocol cases."
     },
     "relational_select": {
+      "verified": true,
+      "evidence": "The same focused socket CTest proves schema-derived RowDescription, complete DataRows, equality/range predicates, inner joins, ordering, COUNT/SUM aggregates, LIMIT/OFFSET, prepared SELECT, reconnect readback and explicit unsupported-query errors. Mixed aggregate/non-aggregate SELECT and GROUP BY fail closed."
+    },
+    "provider_arithmetic_temporal_fk": {
+      "verified": true,
+      "evidence": "Direct RelationalSqlExecutor tests cover checked INT64 addition/subtraction and both overflow boundaries, strict date/timestamp conversion, DDL retry visibility, and final-row multi-update self-referential FK validation. These are provider tests, not JDBC or extended-protocol claims."
+    },
+    "binary_formats": {
       "verified": false,
-      "evidence": "BenchBase transaction validation requires joins, ordering, aggregates and complete result rows."
+      "evidence": "PostgreSQL binary parameter and result formats remain rejected; only text-format binding/results are admitted and binary interoperability is not proven."
     },
     "transaction_semantics": {
       "verified": false,
-      "evidence": "BEGIN/COMMIT/ROLLBACK state is tracked, but durable provider-backed rollback/commit is not proven."
+      "evidence": "BEGIN/COMMIT/ROLLBACK are explicitly rejected; durable provider-backed multi-statement commit/rollback is not implemented or proven."
+    },
+    "jdbc_interoperability": {
+      "verified": false,
+      "evidence": "No real upstream BenchBase run with the PostgreSQL JDBC driver has been completed; synthetic protocol/frame tests do not satisfy this gate."
     }
   }
 }

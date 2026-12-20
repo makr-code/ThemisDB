@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-20"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -51,6 +51,9 @@ Canonical_References:
   - "../../src/server/chunked_response_writer.cpp"
   - "../../src/server/mcp_server.cpp"
   - "../../src/server/postgres_session.cpp"
+  - "../../include/query/relational_sql_executor.h"
+  - "../../src/query/relational_sql_executor.cpp"
+  - "../../tests/network/test_postgres_wire_listener.cpp"
   - "../../src/server/auth_middleware.cpp"
   - "../../include/server/policy_engine.h"
   - "../../src/server/policy_engine.cpp"
@@ -1476,8 +1479,9 @@ evidence of a committed data merge or an executed end-to-end test.
 **PostgreSQL wire status:** `THEMIS_ENABLE_POSTGRES_WIRE` conditionally compiles
 the production `PostgresWireListener`, `PostgresSession` and framing lifecycle.
 Runtime exposure remains off by default. `main_server.cpp` creates one
-host-owned `QueryEngine` for the listener and gRPC composition rather than
-letting a transport create database/index providers. The listener owns its
+host-owned `query::RelationalSqlExecutor` from its RocksDB and
+`SecondaryIndexManager` collaborators rather than letting a transport create
+database/index providers. The listener owns its
 acceptor, workers and accepted sessions; explicit stop drains no socket work,
 closes every retained session and joins workers in reverse transport shutdown
 order. Fragmented/coalesced startup and regular frames share one bounded
@@ -1487,20 +1491,30 @@ acknowledgement because principal authentication is not yet wired; binary
 parameter/result formats are rejected and extended protocol errors are drained
 until `Sync` before further command responses.
 
-The listener/framing prerequisite does not make the session production-complete:
-the separately acknowledged development mode still accepts any non-empty
-username and sends
-`AuthenticationOk` without credential verification; simple queries are mostly
-translated and answered with `SELECT 0` rather than executed; extended Execute
-has a direct `QueryEngine` path for SELECT only, while mutations also return
-`SELECT 0`. Its BEGIN/COMMIT/ROLLBACK handling only changes protocol status and
-does not use `TransactionManager`. The SELECT path materializes results through
-`executeAndEntities` and does not honor `maxRows`; COPY TO returns sample rows,
-and COPY FROM buffers input before processing. The socket-level listener tests prove lifecycle and frontend framing, but the
-existing `tests/test_postgres_wire.cpp` still checks translation strings rather
-than SQL/database compatibility. Do not claim authenticated,
-transactional, bounded, or end-to-end PostgreSQL support until
-[SVR-PG-01](ROADMAP.md#in-progress) passes.
+The separately acknowledged development mode still accepts any non-empty
+username and sends `AuthenticationOk` without credential verification. It is
+the only active PostgreSQL authentication path and is not broadened here.
+Simple Query and extended Parse/Bind/Describe/Execute both route to the canonical SQL
+parser and the persistent relational provider. The bounded admitted surface
+covers table/index DDL, primary/unique/foreign-key metadata, prepared
+INSERT/UPDATE/DELETE with row counts, typed text/numeric/bool/date/timestamp
+values, and SELECT predicates, joins, DISTINCT, ordering, aggregates,
+LIMIT/OFFSET and schema-complete rows. Bind validates declared typed values
+or infers zero/omitted OIDs from provider column/operator context before
+conversion, and Describe(S) reports the inferred OIDs. Validation completes
+before BindComplete. Extended Execute does not emit RowDescription; portal
+metadata is supplied by Describe and simple Query emits its own metadata.
+Portals cache only completed provider rows and honor `maxRows`. Catalog
+SQL, COPY, transaction blocks and all unsupported forms return explicit errors;
+there is no transport-local translator or synthetic `SELECT 0` fallback.
+
+Focused synthetic socket evidence now covers real RocksDB schema/row/index
+publication, extended prepared writes, Describe framing, readback across
+reconnect and database reopen, RowDescription/DataRows, joins, aggregates and
+unsupported SQL. It does not prove real JDBC interoperability. Durable
+multi-statement transactions, PostgreSQL principal authentication and the full
+catalog remain open; do not claim transaction-complete or benchmark-complete
+support until [SVR-PG-01](ROADMAP.md#in-progress) passes its remaining gate.
 
 ## Datenfluss
 

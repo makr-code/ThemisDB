@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-20"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -27,7 +27,7 @@ Human_Author: "unknown"
 # Server Module Roadmap
 
 ## Current Status
-The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire now has a production-owned, opt-in listener and bounded frontend framing, but the listener does not establish authenticated, provider-backed transaction, DDL, prepared-DML, or complete relational SQL compatibility; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
+The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire now has a production-owned, opt-in listener and bounded provider-backed DDL/DML/SELECT framing, but it does not establish authenticated PostgreSQL principal context, real JDBC interoperability, or durable multi-statement transaction semantics; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
 
 On 2026-12-08, `themis_server` began constructing one process-shared
 `LoRAOrchestrator`, registering it with the lightweight LoRA factory and
@@ -308,8 +308,8 @@ and [server API contract](API.md).
   production-owned `PostgresWireListener` behind `protocols.postgres_wire` and
   `THEMIS_POSTGRES_WIRE_*` activation. It fails startup for malformed binds and
   for runtime enablement without `THEMIS_ENABLE_POSTGRES_WIRE`; accepted
-  sessions retain the same host-owned `QueryEngine` used by the production
-  composition, and no protocol-only constructor remains. Shutdown closes
+  sessions retain the same host-owned `RelationalSqlExecutor` used by the
+  production composition, and no protocol-only constructor remains. Shutdown closes
   intake, closes sessions, and joins workers before provider teardown. The
   frontend parser now retains fragmented bytes, drains coalesced messages,
   supports SSLRequest fallback, bounds startup/regular frames, validates
@@ -320,21 +320,42 @@ and [server API contract](API.md).
   `test_postgres_wire_listener_network_FocusedTests` exercises enable/disable
   resolution, bind failure, fragmented startup/query, coalesced startup,
   simple and extended frames, protocol rejection, restart, and stop cleanup.
-  On 2026-12-20 the focused CTest passed 10/10 GTests and the full
+  On 2026-12-20 the focused CTest passed 15/15 GTests and the full
   `themis_server` build with HTTP+PostgreSQL accepted a real StartupMessage on
   an isolated configured port and returned `ReadyForQuery`; the BenchBase
   `framed_protocol` and `postgres_listener` capabilities are therefore
-  verified. DDL, prepared DML, relational SELECT completeness and durable
-  transaction semantics remain blocked.
+  verified. The next bounded provider-backed slice now persists relational
+  schemas, primary/unique/foreign-key/index metadata and rows in RocksDB and
+  uses `SecondaryIndexManager` for entity and index publication. Simple Query
+  and extended Parse/Bind/Describe/Execute share one `RelationalSqlExecutor`; prepared
+  INSERT/UPDATE/DELETE return real row counts and typed text/integer/bigint/
+  numeric/bool/date/timestamp parameters are parsed in the canonical
+  `SQLParser` AST rather
+  than substituted as SQL literals. SELECT supports schema-backed row
+  descriptions, equality/range predicates, inner joins, DISTINCT, ordering,
+  COUNT and numeric aggregates, `LIMIT`/`OFFSET`, complete DataRows and explicit
+  bounded errors. Extended Execute does not duplicate the Describe
+  RowDescription. Zero/omitted OIDs are inferred from column/operator context
+  before conversion and returned by Describe(S); invalid inferred values fail
+  before BindComplete. CREATE TABLE metadata is published after constraint
+  indexes succeed and CREATE INDEX metadata after physical creation; same-DDL
+  retry is the recovery behavior, not a crash-atomic DDL claim. The focused
+  socket CTest exercises persisted DDL, extended DML,
+  readback after reconnect/restart, joins/aggregates and unsupported SQL; the
+  BenchBase `ddl_create_table`, `prepared_dml` and `relational_select` gates
+  are therefore incrementally verified. Checked BIGINT arithmetic, temporal
+  conversion and multi-row final-state FK checks have direct-provider evidence
+  and are not claimed as extended-protocol tests. Durable multi-statement
+  BEGIN/COMMIT/ROLLBACK remains explicitly unsupported and its capability
+  remains blocked. Synthetic framing/Describe tests are not real JDBC evidence.
   Remaining acceptance is verification of authentication/principal context;
   reject unauthenticated startup rather than trusting a supplied username.
   Route Simple Query and extended Parse/Bind/Execute through the same validated
   auth, query and transaction services.
-  Implement actual mutation execution and TransactionManager-backed
-  BEGIN/COMMIT/ROLLBACK semantics; do not return success-shaped `SELECT 0`
-  results for unexecuted statements. Replace literal placeholder substitution
-  with parser-aware typed binding. Reuse the query module's `SQLParser`/
-  `SQLToAQLTranspiler` rather than maintaining transport-local SQL translation.
+  Add TransactionManager-backed BEGIN/COMMIT/ROLLBACK before claiming durable
+  transaction semantics. Extend the canonical parser/provider only for
+  workload evidence-backed SQL shapes; do not restore transport-local SQL
+  translation or `SELECT 0` fallbacks.
   Bound message, parameter, COPY and result
   memory; honor portal `maxRows`, and propagate deadline/cancellation and
   backend errors without converting failures into empty success results.

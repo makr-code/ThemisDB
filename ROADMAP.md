@@ -236,15 +236,17 @@ repository-wide class-hierarchy census or a measured performance report.
   provider and keyspace work in
   [gRPC](src/rpc_grpc/ROADMAP.md) and [API](src/api/ROADMAP.md); keep the
   composition flat and use the server-owned canonical providers.
-- **PostgreSQL wire path — duplicated translation and unimplemented runtime:**
-  The reviewed session has no production listener/construction site and owns
-  separate SQL translation beside the query module's `SQLParser`/
-  `SQLToAQLTranspiler`. Simple Query and extended Execute diverge, with
-  success-shaped placeholder results on unsupported/error paths; framing
-  drops fragmented or coalesced messages. `SVR-PG-01` already tracks the
-  broader path; refine its acceptance for shared translation, real socket
-  framing, and provider-backed execution. Do not treat this as a measured
-  performance issue. See [server](src/server/ROADMAP.md) and
+- **PostgreSQL wire path — remaining durability/authentication gates:**
+  Listener ownership and bounded framing are production-composed, and both
+  Simple Query and extended execution now use the canonical SQL parser plus a
+  RocksDB-backed relational provider for persisted DDL, prepared DML and the
+  admitted relational SELECT subset. Socket tests cover real readback and
+  fail-closed unsupported SQL. Principal authentication and durable
+  multi-statement BEGIN/COMMIT/ROLLBACK remain open under `SVR-PG-01`; do not
+  treat the current DDL/DML slice as complete BenchBase transactional
+  compatibility. OID-0 binding is schema-context inferred, and DDL metadata
+  is published after physical index success with retry-based recovery rather
+  than crash-atomic guarantees. See [server](src/server/ROADMAP.md) and
   [query](src/query/ROADMAP.md).
 - **Server composition — partial-startup cleanup gap:** A failure after
   RocksDB/provider acquisition can return from `main` without deterministically

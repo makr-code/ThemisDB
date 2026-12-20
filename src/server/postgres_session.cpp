@@ -13,19 +13,12 @@
 
 #include "server/postgres_session.h"
 #include <stdexcept>
-#include "query/query_engine.h"
-#include "query/aql_parser.h"
-#include "query/aql_translator.h"
-#include "storage/base_entity.h"
+#include "query/relational_sql_executor.h"
 #include "version.h"
 #include <boost/beast/core.hpp>
 #include <algorithm>
-#include <cstdlib>
 #include <iostream>
-#include <sstream>
-#include <iomanip>
 #include <cctype>
-#include <charconv>
 #include <cstring>
 #include <limits>
 #include <string_view>
@@ -79,148 +72,6 @@ namespace {
     }
 
     /**
-     * @brief Helper function to escape SQL string literals HIGH-GAP FIX: string_concat_loop — use push_back/append instead of += to avoid temp copies
-     * @param[in] input Input parameter.
-     * @return Return value.
-     * @details Calls: reserve(), size(), append(), push_back().
-     */
-    std::string escapeSQLString(const std::string& input) {
-        std::string result = {};
-        result.reserve(input.size() + 10);
-        
-        for (char c : input) {
-            if (c == '\'') {
-                // PostgreSQL escapes single quotes by doubling
-                result.append("''");
-            } else if (c == '\\') {
-                // Escape backslashes
-                result.append("\\\\");
-            } else if (c == '\0') {
-                // Skip null bytes or handle specially
-                continue;
-            } else {
-                result.push_back(c);
-            }
-        }
-        
-        return result;
-    }
-    
-    /**
-     * @brief Contains Control Characters.
-     * @param[in] input Input parameter.
-     * @return True when the operation succeeds.
-     * @details Calls: std::any_of(), begin(), end(), std::iscntrl().
-     */
-    bool containsControlCharacters(const std::string& input) {
-        return std::any_of(input.begin(), input.end(), [](unsigned char c) {
-            return (c == '\0' || (std::iscntrl(c) && c != '\t' && c != '\n' && c != '\r'));
-        });
-    }
-
-    /**
-     * @brief Is Integer Oid.
-     * @param[in] paramType Input parameter.
-     * @return True when the operation succeeds.
-     * @details Implements isIntegerOid without additional internal calls.
-     */
-    bool isIntegerOid(int32_t paramType) {
-        return paramType == 20 || paramType == 21 || paramType == 23;
-    }
-
-    /**
-     * @brief Is Floating Oid.
-     * @param[in] paramType Input parameter.
-     * @return True when the operation succeeds.
-     * @details Implements isFloatingOid without additional internal calls.
-     */
-    bool isFloatingOid(int32_t paramType) {
-        return paramType == 700 || paramType == 701 || paramType == 1700;
-    }
-
-    /**
-     * @brief Is Boolean Oid.
-     * @param[in] paramType Input parameter.
-     * @return True when the operation succeeds.
-     * @details Implements isBooleanOid without additional internal calls.
-     */
-    bool isBooleanOid(int32_t paramType) {
-        return paramType == 16;
-    }
-
-    std::string replaceAllPlaceholders(
-        std::string query,
-        const std::vector<std::pair<std::string, std::string>>& replacements) {
-        for (const auto& [placeholder, value] : replacements) {
-            size_t pos = 0;
-            while ((pos = query.find(placeholder, pos)) != std::string::npos) {
-                const size_t next = pos + placeholder.size() ;
-                const bool digit_continuation = next < query.size() &&
-                    std::isdigit(static_cast<unsigned char>(query[next]));
-                if (digit_continuation) {
-                    pos = next;
-                    continue;
-                }
-                query.replace(pos, placeholder.length(), value);
-                pos += value.length();
-            }
-        }
-        return query;
-    }
-
-    /**
-     * @brief Helper function to safely bind parameter value
-     * @param[in] param Input parameter.
-     * @param[in] paramType Input parameter.
-     * @return Return value.
-     * @throws std::runtime_error if an error occurs.
-     * @details Calls: containsControlCharacters(), isIntegerOid(), data(), size(), std::from_chars(), isFloatingOid(), std::strtod(), c_str().
-     */
-    std::string bindParameterValue(const std::string& param, int32_t paramType) {
-        // Handle NULL
-        if (param == "NULL") {
-            return "NULL";
-        }
-        if (containsControlCharacters(param)) {
-            throw std::runtime_error("bound parameter contains control characters");
-        }
-
-        if (isIntegerOid(paramType)) {
-            int64_t value = 0;
-            const auto* begin = param.data();
-            const auto* end = begin + param.size() ;
-            const auto result = std::from_chars(begin, end, value);
-            if (result.ec != std::errc{} || result.ptr != end) {
-                throw std::runtime_error("invalid integer bound parameter");
-            }
-            return param;
-        }
-
-        if (isFloatingOid(paramType)) {
-            char* parse_end = nullptr;
-            const auto numeric = std::strtod(param.c_str(), &parse_end);
-            static_cast<void>(numeric);
-            if (parse_end == nullptr || parse_end != param.c_str() + param.size() ) {
-                throw std::runtime_error("invalid floating-point bound parameter");
-            }
-            return param;
-        }
-
-        if (isBooleanOid(paramType)) {
-            if (param == "t" || param == "true" || param == "1") {
-                return "TRUE";
-            }
-            if (param == "f" || param == "false" || param == "0") {
-                return "FALSE";
-            }
-            throw std::runtime_error("invalid boolean bound parameter");
-        }
-
-        // For all other types (text, varchar, etc.), escape and quote
-        return "'" + escapeSQLString(param) + "'";
-    }
-
-    /**
      * @brief Log Current Exception.
      * @param[in] context Input parameter.
      * @details Calls: what().
@@ -238,16 +89,16 @@ namespace {
 
 PostgresSession::PostgresSession(
     asio::ip::tcp::socket socket,
-    std::shared_ptr<themis::query::QueryEngine> queryEngine,
+    std::shared_ptr<themis::query::RelationalSqlExecutor> sqlExecutor,
     std::function<void()> onClose)
     : socket_(std::move(socket))
     , readTimeoutTimer_(socket_.get_executor())
     , writeTimeoutTimer_(socket_.get_executor())
-    , queryEngine_(std::move(queryEngine))
+    , sqlExecutor_(std::move(sqlExecutor))
     , onClose_(std::move(onClose)) {
-    if (!queryEngine_) {
+    if (!sqlExecutor_) {
         throw std::invalid_argument(
-            "PostgresSession requires the host QueryEngine");
+            "PostgresSession requires the host relational SQL provider");
     }
     receiveBuffer_.reserve(8192);
 }
@@ -374,16 +225,7 @@ void PostgresSession::cancelWriteTimeout() {
 }
 
 char PostgresSession::currentTransactionStatus() const {
-    switch (transactionState_.load(std::memory_order_acquire)) {
-        case TransactionState::IN_TRANSACTION:
-            return 'T';
-        case TransactionState::FAILED:
-            return 'E';
-        case TransactionState::IDLE:
-        [[fallthrough]];
-        default:
-            return 'I';
-    }
+    return 'I';
 }
 
 void PostgresSession::handleStartupMessage(int32_t protocolVersion, 
@@ -453,158 +295,107 @@ void PostgresSession::handleStartupMessage(int32_t protocolVersion,
  * @details Calls: find_first_not_of(), sendErrorResponse(), sendReadyForQuery(), currentTransactionStatus(), substr(), find_last_not_of(), reserve(), size().
  */
 void PostgresSession::handleQuery(const std::string& query) {
-    // Trim query (HIGH-GAP FIX: avoid unnecessary copy of query, use trim-in-place)
-    // GAP_CATEGORY: copy_overhead — use string_view to avoid intermediate copies
     std::string_view trimmed = query;
-    
-    // Find first non-whitespace
-    size_t start = query.find_first_not_of(" \t\n\r");
+    const size_t start = query.find_first_not_of(" \t\n\r");
     if (start == std::string::npos) {
-        // Query is all whitespace
         sendErrorResponse("FAILURE", "42601", "Syntax error: empty query");
         sendReadyForQuery(currentTransactionStatus());
         return;
     }
     trimmed = trimmed.substr(start);
-    
-    // Find last non-whitespace and remove trailing semicolon
-    size_t end = query.find_last_not_of(" \t\n\r;");
-    if (end != std::string::npos) {
+    const size_t end = query.find_last_not_of(" \t\n\r;");
+    if (end != std::string::npos && end >= start) {
         trimmed = trimmed.substr(0, end - start + 1);
     }
-    
-    // Create uppercase version only when needed (HIGH-GAP FIX: defer copy)
-    std::string upperQuery = {};
+
+    std::string upperQuery;
     upperQuery.reserve(trimmed.size());
-    std::transform(trimmed.begin(), trimmed.end(), std::back_inserter(upperQuery), ::toupper);
-    
-    // Handle transaction commands
-    if (upperQuery == "BEGIN" || upperQuery == "START TRANSACTION" || upperQuery == "BEGIN TRANSACTION") {
-        transactionState_.store(TransactionState::IN_TRANSACTION, std::memory_order_release);
-        sendCommandComplete("BEGIN");
-        sendReadyForQuery('T');
-        return;
-    }
-    
-    if (upperQuery == "COMMIT" || upperQuery == "END") {
-        TransactionState state = transactionState_.load(std::memory_order_acquire);
-        if (state == TransactionState::IN_TRANSACTION) {
-            transactionState_.store(TransactionState::IDLE, std::memory_order_release);
-            sendCommandComplete("COMMIT");
-        } else if (state == TransactionState::FAILED) {
-            sendErrorResponse("WARNING", "25P02", "Current transaction is aborted, commands ignored until end of transaction block");
-            transactionState_.store(TransactionState::IDLE, std::memory_order_release);
-        } else {
-            sendErrorResponse("WARNING", "25P01", "There is no transaction in progress");
-        }
+    std::transform(
+        trimmed.begin(), trimmed.end(), std::back_inserter(upperQuery),
+        [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
+
+    if (upperQuery == "BEGIN" ||
+        upperQuery == "START TRANSACTION" ||
+        upperQuery == "BEGIN TRANSACTION" ||
+        upperQuery == "COMMIT" ||
+        upperQuery == "END" ||
+        upperQuery == "ROLLBACK" ||
+        upperQuery == "ABORT") {
+        sendErrorResponse(
+            "ERROR",
+            "0A000",
+            "Durable multi-statement transactions are not supported");
         sendReadyForQuery('I');
         return;
     }
-    
-    if (upperQuery == "ROLLBACK" || upperQuery == "ABORT") {
-        if (transactionState_.load(std::memory_order_acquire) != TransactionState::IDLE) {
-            transactionState_.store(TransactionState::IDLE, std::memory_order_release);
-            sendCommandComplete("ROLLBACK");
-        } else {
-            sendErrorResponse("WARNING", "25P01", "There is no transaction in progress");
-        }
+
+    if (isSchemaQuery(std::string(trimmed))) {
+        sendErrorResponse(
+            "ERROR",
+            "0A000",
+            "PostgreSQL catalog SQL is not supported by this bounded provider");
         sendReadyForQuery('I');
         return;
     }
-    
-    // Handle schema queries (pg_catalog, information_schema) for BI tool compatibility
-    if (isSchemaQuery(query)) {
-        handleSchemaQuery(query);
-        sendReadyForQuery(currentTransactionStatus());
-        return;
-    }
-    
-    // Handle special PostgreSQL functions
-    if (query.find("SELECT version()") != std::string::npos ||
-        query.find("select version()") != std::string::npos) {
+
+    if (upperQuery == "SELECT VERSION()") {
         std::vector<FieldDescription> fields = {
-            {"version", 0, 0, 25, -1, -1, 0} // text type
+            {"version", 0, 0, 25, -1, -1, 0}
         };
         sendRowDescription(fields);
-        sendDataRow({"PostgreSQL 14.0 (ThemisDB " THEMIS_VERSION_STRING " compatibility mode)"});
+        sendDataRow(std::vector<std::string>{
+            "PostgreSQL 14.0 (ThemisDB " THEMIS_VERSION_STRING
+            " bounded relational provider)"});
         sendCommandComplete("SELECT 1");
-        sendReadyForQuery(currentTransactionStatus());
+        sendReadyForQuery('I');
         return;
     }
-    
-    if (query.find("SELECT current_database()") != std::string::npos ||
-        query.find("select current_database()") != std::string::npos) {
+
+    if (upperQuery == "SELECT CURRENT_DATABASE()") {
         std::vector<FieldDescription> fields = {
             {"current_database", 0, 0, 19, -1, -1, 0}
         };
         sendRowDescription(fields);
-        sendDataRow({databaseName_.empty() ? "themisdb" : databaseName_});
+        sendDataRow(std::vector<std::string>{
+            databaseName_.empty() ? "themisdb" : databaseName_});
         sendCommandComplete("SELECT 1");
-        sendReadyForQuery(currentTransactionStatus());
+        sendReadyForQuery('I');
         return;
     }
-    
-    // Handle COPY commands
+
     if (upperQuery.find("COPY") == 0) {
-        // COPY FROM STDIN or COPY TO STDOUT
-        if (upperQuery.find("FROM STDIN") != std::string::npos) {
-            // COPY table FROM STDIN — extract table name from between COPY and (
-            std::string copyTableName = {};
-            {
-                // Original (non-uppercased) query for accurate table name
-                constexpr size_t kCopyPrefixLen = sizeof("COPY ") - 1; // 5 chars
-                std::string q = query;
-                size_t start = kCopyPrefixLen;
-                while (start < q.size() && q[start] == ' ') { ++start; }
-                // Find end: first of '(' (column list), whitespace, or end-of-string
-                size_t end = q.find_first_of(" (", start);
-                if (end == std::string::npos) { end = q.size(); }
-                copyTableName = q.substr(start, end - start);
-            }
-            {
-                std::lock_guard<std::mutex> lock(copyMutex_);
-                copyTableName_ = std::move(copyTableName);
-                copyBuffer_.clear();
-            }
-            copyInProgress_.store(true, std::memory_order_release);
-            std::vector<int16_t> formatCodes = {0}; // Text format
-            sendCopyInResponse(formatCodes);
-            return; // Don't send ReadyForQuery yet
-        } else if (upperQuery.find("TO STDOUT") != std::string::npos) {
-            // COPY table TO STDOUT
-            // Send CopyOutResponse and start sending data
-            std::vector<int16_t> formatCodes = {0}; // Text format
-            sendCopyOutResponse(formatCodes);
-            
-            // Send sample data (in production, query database)
-            // Format: tab-separated values, newline-terminated
-            std::string sampleData = "1\tAlice\talice@example.com\n2\tBob\tbob@example.com\n";
-            sendCopyData(std::vector<uint8_t>(sampleData.begin(), sampleData.end()));
-            
-            // End of data
-            sendCopyDone();
-            sendCommandComplete("COPY 2"); // 2 rows
-            sendReadyForQuery(currentTransactionStatus());
-            return;
-        }
+        sendErrorResponse(
+            "ERROR", "0A000", "COPY is not supported by this bounded provider");
+        sendReadyForQuery('I');
+        return;
     }
-    
-    // Translate SQL to Cypher for regular queries
-    try {
-        std::string cypherQuery = translateQuery(query);
-        
-        // Execute Cypher query against ThemisDB
-        // When QueryEngine is available, queries would be executed here
-        // For protocol-only mode, return empty result
-        sendCommandComplete("SELECT 0");
-    } catch (const std::exception& e) {
-        sendErrorResponse("FAILURE", "42601", std::string("Query translation failed: ") + e.what());
-        if (transactionState_.load(std::memory_order_acquire) == TransactionState::IN_TRANSACTION) {
-            transactionState_.store(TransactionState::FAILED, std::memory_order_release);
-        }
+
+    const auto result = sqlExecutor_->execute(std::string(trimmed), {});
+    if (!result) {
+        sendErrorResponse("ERROR", "42000", result.error().context());
+        sendReadyForQuery('I');
+        return;
     }
-    
-    sendReadyForQuery(currentTransactionStatus());
+    if (!result->columns.empty()) {
+        std::vector<FieldDescription> fields;
+        fields.reserve(result->columns.size());
+        for (const auto& column : result->columns) {
+            fields.push_back({
+                column.name,
+                0,
+                0,
+                column.type_oid,
+                column.type_size,
+                column.type_modifier,
+                0});
+        }
+        sendRowDescription(std::move(fields));
+    }
+    for (const auto& row : result->rows) {
+        sendDataRow(row);
+    }
+    sendCommandComplete(result->command_tag);
+    sendReadyForQuery('I');
 }
 
 /**
@@ -616,30 +407,31 @@ void PostgresSession::handleQuery(const std::string& query) {
  */
 void PostgresSession::handleParse(const std::string& stmt, const std::string& query, 
                                  const std::vector<int32_t>& paramTypes) {
-    // PostgreSQL Parse message handler
-    // Validates query syntax and stores prepared statement
-    
-    try {
-        // Validate query syntax by attempting translation
-        std::string trimmedQuery = query;
-        trimmedQuery.erase(0, trimmedQuery.find_first_not_of(" \t\n\r"));
-        trimmedQuery.erase(trimmedQuery.find_last_not_of(" \t\n\r;") + 1);
-        
-        if (trimmedQuery.empty()) {
-            sendErrorResponse("FAILURE", "42601", "Empty query string");
-            return;
-        }
-        
-        // Store the prepared statement with parameter types
-        {
-            std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
-            preparedStatements_[stmt] = {query, paramTypes};
-        }
-        sendParseComplete();
-        
-    } catch (const std::exception& e) {
-        sendErrorResponse("FAILURE", "42601", std::string("Parse error: ") + e.what());
+    std::string trimmedQuery = query;
+    const auto first = trimmedQuery.find_first_not_of(" \t\n\r");
+    if (first == std::string::npos) {
+        sendErrorResponse("ERROR", "42601", "Empty query string");
+        return;
     }
+    trimmedQuery.erase(0, first);
+    const auto last = trimmedQuery.find_last_not_of(" \t\n\r;");
+    if (last == std::string::npos) {
+        sendErrorResponse("ERROR", "42601", "Empty query string");
+        return;
+    }
+    trimmedQuery.erase(last + 1);
+
+    const auto validation =
+        sqlExecutor_->prepare(trimmedQuery, paramTypes);
+    if (!validation) {
+        sendErrorResponse("ERROR", "42601", validation.error().context());
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
+        preparedStatements_[stmt] = {trimmedQuery, paramTypes};
+    }
+    sendParseComplete();
 }
 
 /**
@@ -650,32 +442,32 @@ void PostgresSession::handleParse(const std::string& stmt, const std::string& qu
  * @details Calls: lock(), find(), end(), sendErrorResponse(), empty(), size(), std::to_string(), sendBindComplete().
  */
 void PostgresSession::handleBind(const std::string& portal, const std::string& stmt, 
-                                const std::vector<std::string>& params) {
-    // PostgreSQL Bind message handler
-    // Binds parameters to prepared statement and creates portal
-    
+                                const std::vector<themis::query::RelationalSqlParameter>& params) {
     PreparedStatement preparedStmt;
     {
         std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
         auto stmtIt = preparedStatements_.find(stmt);
         if (stmtIt == preparedStatements_.end()) {
-            sendErrorResponse("FAILURE", "26000", "Prepared statement not found: " + stmt);
+            sendErrorResponse("ERROR", "26000", "Prepared statement not found: " + stmt);
             return;
         }
         preparedStmt = stmtIt->second;
     }
-    // Validate parameter count
-    if (!preparedStmt.paramTypes.empty() && params.size() != preparedStmt.paramTypes.size()) {
-        sendErrorResponse("FAILURE", "08P01", 
-            "Parameter count mismatch: expected " + std::to_string(preparedStmt.paramTypes.size()) +
-            ", got " + std::to_string(params.size()));
+    std::vector<std::optional<std::string>> values;
+    values.reserve(params.size());
+    for (const auto& parameter : params) {
+        values.push_back(parameter.text);
+    }
+    const auto binding = sqlExecutor_->bind(
+        preparedStmt.query, preparedStmt.paramTypes, std::move(values));
+    if (!binding) {
+        sendErrorResponse(
+            "ERROR", "22P02", binding.error().context());
         return;
     }
-    
-    // Create portal with bound parameters
     {
         std::lock_guard<std::mutex> lock(portalsMutex_);
-        portals_[portal] = {stmt, params};
+        portals_[portal] = {stmt, *binding};
     }
     sendBindComplete();
 }
@@ -687,15 +479,12 @@ void PostgresSession::handleBind(const std::string& portal, const std::string& s
  * @details Calls: lock(), find(), end(), sendErrorResponse(), reserve(), size(), std::to_string(), emplace_back().
  */
 void PostgresSession::handleExecute(const std::string& portal, int32_t maxRows) {
-    // PostgreSQL Execute message handler with result streaming
-    // Executes portal with bound parameters and returns results (up to maxRows)
-    
     Portal portalData;
     {
         std::lock_guard<std::mutex> lock(portalsMutex_);
         auto portalIt = portals_.find(portal);
         if (portalIt == portals_.end()) {
-            sendErrorResponse("FAILURE", "34000", "Portal not found: " + portal);
+            sendErrorResponse("ERROR", "34000", "Portal not found: " + portal);
             return;
         }
         portalData = portalIt->second;
@@ -706,218 +495,49 @@ void PostgresSession::handleExecute(const std::string& portal, int32_t maxRows) 
         std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
         auto stmtIt = preparedStatements_.find(portalData.statementName);
         if (stmtIt == preparedStatements_.end()) {
-            sendErrorResponse("FAILURE", "26000", "Prepared statement not found");
+            sendErrorResponse("ERROR", "26000", "Prepared statement not found");
             return;
         }
         preparedStmt = stmtIt->second;
     }
     
-    try {
-        // Get query with bound parameters
-        std::string query = preparedStmt.query;
-        const auto& params = portalData.params;
-        const auto& paramTypes = preparedStmt.paramTypes;
-        
-        // Replace $1, $2, etc. using typed, placeholder-safe literal binding.
-        std::vector<std::pair<std::string, std::string>> replacements;
-        replacements.reserve(params.size());
-        for (size_t i = 0; i < params.size(); ++i) {
-            std::string placeholder = "$" + std::to_string(i + 1);
-            int32_t paramType = (i < paramTypes.size()) ? paramTypes[i] : 25; // default to text
-            replacements.emplace_back(std::move(placeholder), bindParameterValue(params[i], paramType));
-        }
-        std::sort(replacements.begin(), replacements.end(),
-                  [](const auto& lhs, const auto& rhs) { return static_cast<bool>( lhs.first.size() < rhs.first.size()); });
-        query = replaceAllPlaceholders(std::move(query), replacements);
-        
-        // If this is the first execution, fetch and cache results
-        if (!portalData.resultsComplete && portalData.currentRow == 0) {
-            // Handle schema queries
-            if (isSchemaQuery(query)) {
-                handleSchemaQuery(query);
-                portalData.resultsComplete = true;
-                std::lock_guard<std::mutex> lock(portalsMutex_);
-                auto portalIt = portals_.find(portal);
-                if (portalIt != portals_.end()) {
-                    portalIt->second = portalData;
-                }
-                return;
-            }
-            
-            // Handle special PostgreSQL functions
-            if (query.find("version()") != std::string::npos) {
-                std::vector<FieldDescription> fields = {
-                    {"version", 0, 0, 25, -1, -1, 0}
-                };
-                sendRowDescription(fields);
-                sendDataRow({"PostgreSQL 14.0 (ThemisDB 1.3.0 compatibility mode)"});
-                sendCommandComplete("SELECT 1");
-                portalData.resultsComplete = true;
-                std::lock_guard<std::mutex> lock(portalsMutex_);
-                auto portalIt = portals_.find(portal);
-                if (portalIt != portals_.end()) {
-                    portalIt->second = portalData;
-                }
-                return;
-            }
-            
-            // If query engine is available, execute actual query
-            if (queryEngine_) {
-                // Execute query using ThemisDB QueryEngine
-                // Note: This requires SQL-to-AQL translation
-                std::string aqlQuery = translateQuery(query);
-                
-                // For SELECT queries, execute and return results
-                std::string upperQuery = query;
-                std::transform(upperQuery.begin(), upperQuery.end(), upperQuery.begin(), ::toupper);
-                
-                if (upperQuery.find("SELECT") == 0) {
-                    // Execute via AQLParser + QueryEngine
-                    QueryInfo info = parseSelectQuery(query);
-                    std::vector<FieldDescription> fields = {};
-
-                    for (const auto& col : info.selectColumns) {
-                        if (col == "*") {
-                            fields.push_back({"?column?", 0, 0, 25, -1, -1, 0});
-                        } else {
-                            std::string colName = col;
-                            size_t dotPos = colName.find('.');
-                            if (dotPos != std::string::npos) {
-                                colName = colName.substr(dotPos + 1);
-                            }
-                            fields.push_back({colName, 0, 0, 25, -1, -1, 0});
-                        }
-                    }
-
-                    // PG protocol: RowDescription MUST precede any DataRow/CommandComplete
-                    if (!fields.empty()) {
-                        sendRowDescription(fields);
-                    }
-
-                    // Guard: skip AQL execution if table name could not be determined
-                    if (info.tableName.empty()) {
-                        sendCommandComplete("SELECT 0");
-                        portalData.resultsComplete = true;
-                        std::lock_guard<std::mutex> lock(portalsMutex_);
-                        auto portalIt = portals_.find(portal);
-                        if (portalIt != portals_.end()) {
-                            portalIt->second = portalData;
-                        }
-                        return;
-                    }
-
-                    // Build a simple AQL: FOR doc IN <table> [FILTER …] RETURN doc
-                    std::string aql = "FOR doc IN " + info.tableName + " RETURN doc";
-                    if (!info.whereClause.empty()) {
-                        aql = "FOR doc IN " + info.tableName +
-                              " FILTER " + info.whereClause + " RETURN doc";
-                    }
-
-                    size_t row_count = 0;
-                    try {
-                        ::themis::query::AQLParser parser;
-                        auto parse_res = parser.parse(aql);
-                        if (parse_res.has_value()) {
-                            auto trans = ::themis::query::AQLTranslator::translate(*parse_res);
-                            if (trans.success) {
-                                auto exec_res = queryEngine_->executeAndEntities(
-                                    trans.conjunctive_query);
-                                if (exec_res.has_value()) {
-                                    for (const auto& entity : exec_res.value()) {
-                                        // Project columns from entity JSON
-                                        nlohmann::json doc = nlohmann::json::parse(
-                                            entity.toJson());
-                                        std::vector<std::string> row_vals = {};
-
-                                        for (const auto& f : fields) {
-                                            if (doc.contains(f.name)) {
-                                                const auto& v = doc[f.name];
-                                                // Return plain string values without extra quotes
-                                                row_vals.push_back(
-                                                    v.is_string() ? v.get<std::string>()
-                                                                  : v.dump());
-                                            } else {
-                                                row_vals.push_back("");
-                                            }
-                                        }
-                                        sendDataRow(row_vals);
-                                        ++row_count;
-                                    }
-                                }
-                            }
-                        }
-                    } catch (const std::exception& ex) {
-                        // Log and fall through – RowDescription already sent; client will
-                        // receive an empty result set with 0 rows
-                        std::cerr << "PostgresSession: SELECT execution error: "
-                                  << ex.what() << "\n";
-                    }
-
-                    sendCommandComplete("SELECT " + std::to_string(row_count));
-                    portalData.resultsComplete = true;
-                    std::lock_guard<std::mutex> lock(portalsMutex_);
-                    auto portalIt = portals_.find(portal);
-                    if (portalIt != portals_.end()) {
-                        portalIt->second = portalData;
-                    }
-                    return;
-                } else {
-                    // Non-SELECT queries (INSERT, UPDATE, DELETE)
-                    sendCommandComplete("SELECT 0");
-                    portalData.resultsComplete = true;
-                    std::lock_guard<std::mutex> lock(portalsMutex_);
-                    auto portalIt = portals_.find(portal);
-                    if (portalIt != portals_.end()) {
-                        portalIt->second = portalData;
-                    }
-                    return;
-                }
-            }
-            
-            // No query engine available - return error
-            sendErrorResponse("FAILURE", "XX000", 
-                "Query execution not available: QueryEngine not initialized. " 
-                "This is a protocol-only implementation.");
-            portalData.resultsComplete = true;
-            std::lock_guard<std::mutex> lock(portalsMutex_);
-            auto portalIt = portals_.find(portal);
-            if (portalIt != portals_.end()) {
-                portalIt->second = portalData;
-            }
+    if (portalData.currentRow == 0 &&
+        portalData.cachedResults.empty() &&
+        !portalData.resultsComplete) {
+        const auto execution = sqlExecutor_->execute(
+            preparedStmt.query, portalData.params);
+        if (!execution) {
+            sendErrorResponse("ERROR", "42000", execution.error().context());
             return;
         }
-        
-        // Result streaming: Send cached results up to maxRows
-        if (maxRows == 0) {
-            // maxRows == 0 means no limit, send all remaining rows
-            maxRows = portalData.cachedResults.size() - portalData.currentRow;
-        }
-        
-        size_t rowsToSend = std::min(static_cast<size_t>(maxRows), 
-                                      portalData.cachedResults.size() - portalData.currentRow);
-        
-        for (size_t i = 0; i < rowsToSend; ++i) {
-            sendDataRow(portalData.cachedResults[portalData.currentRow + i]);
-        }
-        
-        portalData.currentRow += rowsToSend;
-        
-        // Check if all results have been sent
-        if (portalData.currentRow >= portalData.cachedResults.size()) {
-            sendCommandComplete("SELECT " + std::to_string(portalData.cachedResults.size()));
-            portalData.resultsComplete = true;
-        } else {
-            // More rows available, send PortalSuspended
-            sendPortalSuspended();
-        }
+        portalData.commandTag = execution->command_tag;
+        portalData.cachedResults = execution->rows;
+    }
+
+    const auto remaining =
+        portalData.cachedResults.size() - portalData.currentRow;
+    const auto rows_to_send =
+        maxRows == 0
+            ? remaining
+            : std::min<std::size_t>(
+                  remaining, static_cast<std::size_t>(maxRows));
+    for (std::size_t index = 0; index < rows_to_send; ++index) {
+        sendDataRow(
+            portalData.cachedResults[portalData.currentRow + index]);
+    }
+    portalData.currentRow += rows_to_send;
+    if (portalData.currentRow >= portalData.cachedResults.size()) {
+        sendCommandComplete(portalData.commandTag);
+        portalData.resultsComplete = true;
+    } else {
+        sendPortalSuspended();
+    }
+    {
         std::lock_guard<std::mutex> lock(portalsMutex_);
         auto portalIt = portals_.find(portal);
         if (portalIt != portals_.end()) {
-            portalIt->second = portalData;
+            portalIt->second = std::move(portalData);
         }
-        
-    } catch (const std::exception& e) {
-        sendErrorResponse("FAILURE", "XX000", std::string("Execute error: ") + e.what());
     }
 }
 
@@ -925,132 +545,83 @@ void PostgresSession::handleExecute(const std::string& portal, int32_t maxRows) 
  * @brief Handle Describe.
  * @param[in] type Input parameter.
  * @param[in] name Input parameter.
- * @details Calls: lock(), find(), end(), sendErrorResponse(), sendParameterDescription(), std::transform(), begin(), parseSelectQuery().
+ * @details Uses the relational provider for schema and result metadata.
  */
 void PostgresSession::handleDescribe(char type, const std::string& name) {
-    // PostgreSQL Describe message handler
-    // Returns description of statement or portal
-    
+    PreparedStatement statement;
+    std::vector<themis::query::RelationalSqlParameter> parameters;
     if (type == 'S') {
-        // Describe statement - return ParameterDescription and RowDescription
-        PreparedStatement stmt;
-        {
-            std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
-            auto stmtIt = preparedStatements_.find(name);
-            if (stmtIt == preparedStatements_.end()) {
-                sendErrorResponse("FAILURE", "26000", "Prepared statement not found: " + name);
-                return;
-            }
-            stmt = stmtIt->second;
+        std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
+        const auto it = preparedStatements_.find(name);
+        if (it == preparedStatements_.end()) {
+            sendErrorResponse(
+                "ERROR", "26000",
+                "Prepared statement not found: " + name);
+            return;
         }
-        // Send ParameterDescription
-        sendParameterDescription(stmt.paramTypes);
-        
-        // Parse query to determine result columns
-        try {
-            std::string query = stmt.query;
-            std::string upperQuery = query;
-            std::transform(upperQuery.begin(), upperQuery.end(), upperQuery.begin(), ::toupper);
-            
-            if (upperQuery.find("SELECT") == 0) {
-                // Parse SELECT to get columns
-                QueryInfo info = parseSelectQuery(query);
-                
-                // Build field descriptions
-                std::vector<FieldDescription> fields = {};
-
-                for (const auto& col : info.selectColumns) {
-                    if (col == "*") {
-                        // Generic field for SELECT *
-                        fields.push_back({"?column?", 0, 0, 25, -1, -1, 0}); // text type
-                    } else {
-                        // Extract column name
-                        std::string colName = col;
-                        size_t dotPos = colName.find('.');
-                        if (dotPos != std::string::npos) {
-                            colName = colName.substr(dotPos + 1);
-                        }
-                        fields.push_back({colName, 0, 0, 25, -1, -1, 0}); // text type
-                    }
-                }
-                
-                if (fields.empty()) {
-                    fields.push_back({"?column?", 0, 0, 25, -1, -1, 0});
-                }
-                
-                sendRowDescription(fields);
-            } else {
-                // Non-SELECT query - send NoData
-                sendNoData();
-            }
-        } catch (const std::exception& e) {
-            // If parsing fails, send generic row description
-            std::cerr << "[PostgresSession] handleDescribe (statement): parse error: " << e.what() << "\n";
-            std::vector<FieldDescription> fields = {
-                {"?column?", 0, 0, 25, -1, -1, 0}
-            };
-            sendRowDescription(fields);
+        statement = it->second;
+        const auto parameter_types =
+            sqlExecutor_->describeParameterTypes(
+                statement.query, statement.paramTypes);
+        if (!parameter_types) {
+            sendErrorResponse(
+                "ERROR", "42000", parameter_types.error().context());
+            return;
         }
-        
-    } else if (type == 'P') {
-        // Describe portal - return RowDescription only
+        parameters.reserve(parameter_types->size());
+        for (const auto oid : *parameter_types) {
+            parameters.push_back({oid, std::nullopt});
+        }
+        sendParameterDescription(*parameter_types);
+    } else {
         Portal portal;
         {
             std::lock_guard<std::mutex> lock(portalsMutex_);
-            auto portalIt = portals_.find(name);
-            if (portalIt == portals_.end()) {
-                sendErrorResponse("FAILURE", "34000", "Portal not found: " + name);
+            const auto it = portals_.find(name);
+            if (it == portals_.end()) {
+                sendErrorResponse(
+                    "ERROR", "34000", "Portal not found: " + name);
                 return;
             }
-            portal = portalIt->second;
+            portal = it->second;
         }
-        PreparedStatement stmt;
         {
             std::lock_guard<std::mutex> lock(preparedStatementsMutex_);
-            auto stmtIt = preparedStatements_.find(portal.statementName);
-            if (stmtIt == preparedStatements_.end()) {
-                sendErrorResponse("FAILURE", "26000", "Prepared statement not found");
+            const auto it =
+                preparedStatements_.find(portal.statementName);
+            if (it == preparedStatements_.end()) {
+                sendErrorResponse(
+                    "ERROR", "26000", "Prepared statement not found");
                 return;
             }
-            stmt = stmtIt->second;
+            statement = it->second;
         }
-        // Return same row description as for statement
-        try {
-            std::string query = stmt.query;
-            std::string upperQuery = query;
-            std::transform(upperQuery.begin(), upperQuery.end(), upperQuery.begin(), ::toupper);
-            
-            if (upperQuery.find("SELECT") == 0) {
-                QueryInfo info = parseSelectQuery(query);
-                std::vector<FieldDescription> fields = {};
-
-                for (const auto& col : info.selectColumns) {
-                    if (col == "*") {
-                        fields.push_back({"?column?", 0, 0, 25, -1, -1, 0});
-                    } else {
-                        std::string colName = col;
-                        size_t dotPos = colName.find('.');
-                        if (dotPos != std::string::npos) {
-                            colName = colName.substr(dotPos + 1);
-                        }
-                        fields.push_back({colName, 0, 0, 25, -1, -1, 0});
-                    }
-                }
-                if (fields.empty()) {
-                    fields.push_back({"?column?", 0, 0, 25, -1, -1, 0});
-                }
-                sendRowDescription(fields);
-            } else {
-                sendNoData();
-            }
-        } catch (const std::exception& e) {
-            std::cerr << "[PostgresSession] handleDescribe (portal): parse error: " << e.what() << "\n";
-            std::vector<FieldDescription> fields = {
-                {"?column?", 0, 0, 25, -1, -1, 0}
-            };
-            sendRowDescription(fields);
-        }
+        parameters = std::move(portal.params);
     }
+
+    const auto description =
+        sqlExecutor_->describe(statement.query, parameters);
+    if (!description) {
+        sendErrorResponse("ERROR", "42000", description.error().context());
+        return;
+    }
+    if (description->empty()) {
+        sendNoData();
+        return;
+    }
+    std::vector<FieldDescription> fields;
+    fields.reserve(description->size());
+    for (const auto& column : *description) {
+        fields.push_back({
+            column.name,
+            0,
+            0,
+            column.type_oid,
+            column.type_size,
+            column.type_modifier,
+            0});
+    }
+    sendRowDescription(std::move(fields));
 }
 
 /**
@@ -1112,27 +683,10 @@ void PostgresSession::handleTerminate() {
  * @details Calls: load(), sendErrorResponse(), dataStr(), begin(), end(), stream(), std::getline(), empty().
  */
 void PostgresSession::handleCopyData(const std::vector<uint8_t>& data) {
-    // PostgreSQL CopyData message handler
-    // Receives data rows during COPY IN operation
-    
-    if (!copyInProgress_.load(std::memory_order_acquire)) {
-        sendErrorResponse("FAILURE", "57014", "COPY operation not in progress");
-        return;
-    }
-    
-    // Parse the data based on format (text or binary)
-    // For text format (CSV/TSV), parse and accumulate rows
-    std::string dataStr(data.begin(), data.end());
-    
-    // Split by newlines to get individual rows
-    std::istringstream stream(dataStr);
-    std::string line = {};
-    while (std::getline(stream, line)) {
-        if (!line.empty()) {
-            std::lock_guard<std::mutex> lock(copyMutex_);
-            copyBuffer_.push_back(line);
-        }
-    }
+    static_cast<void>(data);
+    sendErrorResponse(
+        "ERROR", "0A000",
+        "COPY is not supported by the relational SQL provider");
 }
 
 /**
@@ -1140,123 +694,9 @@ void PostgresSession::handleCopyData(const std::vector<uint8_t>& data) {
  * @details Calls: load(), sendErrorResponse(), lock(), size(), substr(), find_first_not_of(), find_last_not_of(), clear().
  */
 void PostgresSession::handleCopyDone() {
-    // PostgreSQL CopyDone message handler
-    // Signals end of COPY IN operation
-    
-    if (!copyInProgress_.load(std::memory_order_acquire)) {
-        sendErrorResponse("FAILURE", "57014", "COPY operation not in progress");
-        return;
-    }
-    
-    // Process accumulated data
-    size_t rowsInserted = 0;
-    
-    std::vector<std::string> copyBuffer;
-    std::string copyTableName = {};
-    {
-        std::lock_guard<std::mutex> lock(copyMutex_);
-        copyBuffer = copyBuffer_;
-        copyTableName = copyTableName_;
-    }
-
-    if (queryEngine_) {
-        // Insert each CSV row from copyBuffer_ as an AQL document.
-        // Rows are CSV-formatted; we map each field to a sequential column name
-        // since the protocol does not forward column names in COPY FROM STDIN.
-        for (const auto& row : copyBuffer) {
-            // Parse CSV fields with RFC 4180 quoted field support.
-            std::vector<std::string> fields;
-            {
-                size_t pos = 0;
-                const size_t len = row.size();
-                while (pos <= len) {
-                    std::string field = {};
-                    if (pos < len && row[pos] == '"') {
-                        // Quoted field
-                        ++pos;
-                        while (pos < len) {
-                            if (row[pos] == '"') {
-                                if (pos + 1 < len && row[pos + 1] == '"') {
-                                    field += '"';
-                                    pos += 2;
-                                } else {
-                                    ++pos;
-                                    break;
-                                }
-                            } else {
-                                field += row[pos++];
-                            }
-                        }
-                        // Skip optional comma after closing quote
-                        if (pos < len && row[pos] == ',') {
-                          ++pos;
-                        }
-                    } else {
-                        // Unquoted field — read until comma or end
-                        size_t start = pos;
-                        while (pos < len && row[pos] != ',') {
-                          ++pos;
-                        }
-                        field = row.substr(start, pos - start);
-                        // Trim surrounding whitespace
-                        auto ltrim = field.find_first_not_of(" \t");
-                        auto rtrim = field.find_last_not_of(" \t");
-                        if (ltrim == std::string::npos) {
-                            field.clear();
-                        } else {
-                            field = field.substr(ltrim, rtrim - ltrim + 1);
-                        }
-                        if (pos < len) ++pos;  // skip comma
-                    }
-                    fields.push_back(field);
-                }
-            }
-            if (fields.empty()) {
-              continue;
-            }
-
-            // Build JSON document: {col0: "v0", col1: "v1", ...}
-            nlohmann::json doc;
-            for (size_t i = 0; i < fields.size(); ++i) {
-                doc["col" + std::to_string(i)] = fields[i];
-            }
-
-            // Build AQL: INSERT <doc> INTO <table>
-            std::string aql = "INSERT " + doc.dump() + " INTO " + copyTableName;
-            try {
-                ::themis::query::AQLParser parser;
-                auto parse_res = parser.parse(aql);
-                if (parse_res.has_value()) {
-                    auto trans = ::themis::query::AQLTranslator::translate(*parse_res);
-                    if (trans.success) {
-                        queryEngine_->executeAndEntities(
-                            trans.conjunctive_query);
-                        ++rowsInserted;
-                    }
-                }
-            } catch (const std::exception& ex) {
-                std::cerr << "PostgresSession COPY INSERT error: " << ex.what() << "\n";
-            }
-        }
-    } else {
-        // No query engine - return error
-        sendErrorResponse("FAILURE", "XX000", 
-            "COPY operation not available: QueryEngine not initialized");
-        copyInProgress_.store(false, std::memory_order_release);
-        std::lock_guard<std::mutex> lock(copyMutex_);
-        copyBuffer_.clear();
-        copyTableName_.clear();
-        return;
-    }
-    
-    // Send CommandComplete with actual row count
-    sendCommandComplete("COPY " + std::to_string(rowsInserted));
-    
-    // Clean up
-    copyInProgress_.store(false, std::memory_order_release);
-    std::lock_guard<std::mutex> lock(copyMutex_);
-    copyBuffer_.clear();
-    copyTableName_.clear();
+    sendErrorResponse(
+        "ERROR", "0A000",
+        "COPY is not supported by the relational SQL provider");
 }
 
 /**
@@ -1265,18 +705,10 @@ void PostgresSession::handleCopyDone() {
  * @details Calls: store(), lock(), clear(), sendErrorResponse().
  */
 void PostgresSession::handleCopyFail(const std::string& message) {
-    // PostgreSQL CopyFail message handler
-    // Signals that client wants to abort COPY operation
-    
-    // Clean up any buffered data
-    // Send error response if needed
-    copyInProgress_.store(false, std::memory_order_release);
-    {
-        std::lock_guard<std::mutex> lock(copyMutex_);
-        copyBuffer_.clear();
-        copyTableName_.clear();
-    }
-    sendErrorResponse("FAILURE", "57014", "COPY operation canceled: " + message);
+    static_cast<void>(message);
+    sendErrorResponse(
+        "ERROR", "0A000",
+        "COPY is not supported by the relational SQL provider");
 }
 
 // Send methods
@@ -1399,6 +831,16 @@ void PostgresSession::sendRowDescription(const std::vector<FieldDescription>& fi
  * @details Calls: size(), push_back(), insert(), end(), begin(), writeMessage().
  */
 void PostgresSession::sendDataRow(const std::vector<std::string>& values) {
+    std::vector<std::optional<std::string>> nullable;
+    nullable.reserve(values.size());
+    for (const auto& value : values) {
+        nullable.emplace_back(value);
+    }
+    sendDataRow(nullable);
+}
+
+void PostgresSession::sendDataRow(
+    const std::vector<std::optional<std::string>>& values) {
     std::vector<uint8_t> payload;
     
     // Column count
@@ -1407,15 +849,20 @@ void PostgresSession::sendDataRow(const std::vector<std::string>& values) {
     payload.push_back(colCount & 0xFF);
     
     for (const auto& value : values) {
-        // Column length
-        int32_t len = value.size();
+        if (!value) {
+            for (int index = 0; index < 4; ++index) {
+                payload.push_back(0xFF);
+            }
+            continue;
+        }
+        const int32_t len = static_cast<int32_t>(value->size());
         payload.push_back((len >> 24) & 0xFF);
         payload.push_back((len >> 16) & 0xFF);
         payload.push_back((len >> 8) & 0xFF);
         payload.push_back(len & 0xFF);
         
         // Column value
-        payload.insert(payload.end(), value.begin(), value.end());
+        payload.insert(payload.end(), value->begin(), value->end());
     }
     
     writeMessage('D', payload);
@@ -1637,11 +1084,6 @@ void PostgresSession::sendErrorResponse(const std::string& severity, const std::
                                        const std::string& message) {
     if (processingExtendedMessage_) {
         extendedProtocolFailed_ = true;
-        if (transactionState_.load(std::memory_order_acquire) ==
-            TransactionState::IN_TRANSACTION) {
-            transactionState_.store(
-                TransactionState::FAILED, std::memory_order_release);
-        }
     }
     std::vector<uint8_t> payload;
     
@@ -1863,13 +1305,13 @@ bool PostgresSession::processFrontendFrame(
                 parameter_format_count != parameter_count) {
                 throwProtocolError("Bind parameter format count does not match values");
             }
-            std::vector<std::string> parameters;
+            std::vector<themis::query::RelationalSqlParameter> parameters;
             parameters.reserve(parameter_count);
             for (std::uint16_t index = 0; index < parameter_count; ++index) {
                 const auto encoded_length = readU32(payload, offset);
                 const auto length = static_cast<std::int32_t>(encoded_length);
                 if (length == -1) {
-                    parameters.emplace_back("NULL");
+                    parameters.push_back({0, std::nullopt});
                     continue;
                 }
                 if (length < 0 ||
@@ -1877,9 +1319,12 @@ bool PostgresSession::processFrontendFrame(
                         payload.size() - offset) {
                     throwProtocolError("Bind parameter length is invalid");
                 }
-                parameters.emplace_back(
-                    reinterpret_cast<const char*>(payload.data() + offset),
-                    static_cast<std::size_t>(length));
+                parameters.push_back({
+                    0,
+                    std::string(
+                        reinterpret_cast<const char*>(
+                            payload.data() + offset),
+                        static_cast<std::size_t>(length))});
                 offset += static_cast<std::size_t>(length);
             }
 
@@ -2120,731 +1565,11 @@ bool PostgresSession::isSchemaQuery(const std::string& query) {
  * @details Calls: std::transform(), begin(), end(), find(), sendRowDescription(), sendDataRow(), sendCommandComplete(), listCollections().
  */
 void PostgresSession::handleSchemaQuery(const std::string& query) {
-    std::string lowerQuery = query;
-    std::transform(lowerQuery.begin(), lowerQuery.end(), lowerQuery.begin(), ::tolower);
-    
-    // Handle common BI tool schema introspection queries
-    // These provide PostgreSQL-compatible system catalog responses
-    // In a full implementation with QueryEngine, these would query actual database metadata
-    
-    if (lowerQuery.find("pg_catalog.pg_type") != std::string::npos) {
-        // Return PostgreSQL type information for common types
-        std::vector<FieldDescription> fields = {
-            {"oid", 0, 0, 26, 4, -1, 0},
-            {"typname", 0, 0, 19, 64, -1, 0},
-            {"typlen", 0, 0, 21, 2, -1, 0}
-        };
-        sendRowDescription(fields);
-        // Standard PostgreSQL types required for BI tool compatibility
-        sendDataRow({"16", "bool", "1"});
-        sendDataRow({"20", "int8", "8"});
-        sendDataRow({"21", "int2", "2"});
-        sendDataRow({"23", "int4", "4"});
-        sendDataRow({"25", "text", "-1"});
-        sendDataRow({"1043", "varchar", "-1"});
-        sendDataRow({"700", "float4", "4"});
-        sendDataRow({"701", "float8", "8"});
-        sendDataRow({"1082", "date", "4"});
-        sendDataRow({"1114", "timestamp", "8"});
-        sendCommandComplete("SELECT 10");
-    } else if (lowerQuery.find("pg_catalog.pg_namespace") != std::string::npos) {
-        // Return schema/namespace information
-        std::vector<FieldDescription> fields = {
-            {"oid", 0, 0, 26, 4, -1, 0},
-            {"nspname", 0, 0, 19, 64, -1, 0}
-        };
-        sendRowDescription(fields);
-        // Standard PostgreSQL namespaces
-        sendDataRow({"2200", "public"});
-        sendDataRow({"11", "pg_catalog"});
-        sendDataRow({"99", "pg_toast"});
-        sendDataRow({"2200", "information_schema"});
-        sendCommandComplete("SELECT 4");
-    } else if (lowerQuery.find("pg_catalog.pg_class") != std::string::npos) {
-        // Return table information
-        // Note: In production with QueryEngine, this would query actual table metadata
-        std::vector<FieldDescription> fields = {
-            {"oid", 0, 0, 26, 4, -1, 0},
-            {"relname", 0, 0, 19, 64, -1, 0},
-            {"relkind", 0, 0, 18, 1, -1, 0},
-            {"relnamespace", 0, 0, 26, 4, -1, 0}
-        };
-        sendRowDescription(fields);
-        
-        if (queryEngine_) {
-            // Query actual collections from the database via the key-schema scan.
-            auto collections = queryEngine_->listCollections();
-            int oid = 16384;
-            for (const auto& col : collections) {
-                sendDataRow({std::to_string(oid++), col, "r", "2200"});
-            }
-            if (collections.empty()) {
-                // No data yet: return a sentinel row so BI tools see the structure.
-                sendDataRow({"16384", "themisdb_default", "r", "2200"});
-                sendCommandComplete("SELECT 1");
-            } else {
-                sendCommandComplete("SELECT " + std::to_string(collections.size()));
-            }
-        } else {
-            // No query engine - return empty result
-            sendCommandComplete("SELECT 0");
-        }
-    } else if (lowerQuery.find("pg_catalog.pg_attribute") != std::string::npos) {
-        // Return column information
-        std::vector<FieldDescription> fields = {
-            {"attrelid", 0, 0, 26, 4, -1, 0},
-            {"attname", 0, 0, 19, 64, -1, 0},
-            {"atttypid", 0, 0, 26, 4, -1, 0},
-            {"attnum", 0, 0, 21, 2, -1, 0}
-        };
-        sendRowDescription(fields);
-        
-        if (queryEngine_) {
-            // Sample the first document from each collection to derive column names.
-            // This gives best-effort schema introspection without requiring separate
-            // metadata storage.
-            auto collections = queryEngine_->listCollections();
-            int total_cols = 0;
-            int oid = 16384;
-            for (const auto& col : collections) {
-                std::string aql = "FOR doc IN " + col + " LIMIT 1 RETURN doc";
-                try {
-                    ::themis::query::AQLParser parser;
-                    auto parse_res = parser.parse(aql);
-                    if (parse_res.has_value()) {
-                        auto trans = ::themis::query::AQLTranslator::translate(*parse_res);
-                        if (trans.success) {
-                            auto exec_res = queryEngine_->executeAndEntities(
-                                trans.conjunctive_query);
-                            if (exec_res.has_value() && !exec_res.value().empty()) {
-                                nlohmann::json doc = nlohmann::json::parse(
-                                    exec_res.value().front().toJson());
-                                int attnum = 1;
-                                for (auto it = doc.begin(); it != doc.end(); ++it, ++attnum) {
-                                    // atttypid 25 = text (generic fallback)
-                                    sendDataRow({std::to_string(oid), it.key(), "25",
-                                                 std::to_string(attnum)});
-                                    ++total_cols;
-                                }
-                            }
-                        }
-                    }
-                } catch (const std::exception& e) {
-                    std::cerr << "[PostgresSession] pg_attribute query: document parse error: " << e.what() << "\n";
-                }
-                ++oid;
-            }
-            sendCommandComplete("SELECT " + std::to_string(total_cols));
-        } else {
-            // No query engine - return empty result
-            sendCommandComplete("SELECT 0");
-        }
-    } else if (lowerQuery.find("information_schema.tables") != std::string::npos) {
-        // INFORMATION_SCHEMA.TABLES
-        std::vector<FieldDescription> fields = {
-            {"table_catalog", 0, 0, 19, 64, -1, 0},
-            {"table_schema", 0, 0, 19, 64, -1, 0},
-            {"table_name", 0, 0, 19, 64, -1, 0},
-            {"table_type", 0, 0, 19, 64, -1, 0}
-        };
-        sendRowDescription(fields);
-        sendDataRow({"themisdb", "public", "users", "BASE TABLE"});
-        sendDataRow({"themisdb", "public", "orders", "BASE TABLE"});
-        sendDataRow({"themisdb", "public", "products", "BASE TABLE"});
-        sendCommandComplete("SELECT 3");
-    } else if (lowerQuery.find("information_schema.columns") != std::string::npos) {
-        // INFORMATION_SCHEMA.COLUMNS
-        std::vector<FieldDescription> fields = {
-            {"table_name", 0, 0, 19, 64, -1, 0},
-            {"column_name", 0, 0, 19, 64, -1, 0},
-            {"data_type", 0, 0, 19, 64, -1, 0},
-            {"ordinal_position", 0, 0, 23, 4, -1, 0}
-        };
-        sendRowDescription(fields);
-        sendDataRow({"users", "id", "integer", "1"});
-        sendDataRow({"users", "name", "text", "2"});
-        sendDataRow({"users", "email", "text", "3"});
-        sendCommandComplete("SELECT 3");
-    } else {
-        // Generic schema query - return empty result
-        sendCommandComplete("SELECT 0");
-    }
-}
-
-/**
- * @brief Parse Select Query.
- * @param[in] query Input parameter.
- * @return Return value.
- * @throws std::runtime_error if an error occurs.
- * @details Calls: std::transform(), begin(), end(), find(), substr(), erase(), find_first_not_of(), find_last_not_of().
- */
-PostgresSession::QueryInfo PostgresSession::parseSelectQuery(const std::string& query) {
-    QueryInfo info;
-    info.type = "SELECT";
-    
-    std::string upperQuery = query;
-    std::transform(upperQuery.begin(), upperQuery.end(), upperQuery.begin(), ::toupper);
-    
-    // Find SELECT clause
-    size_t selectPos = upperQuery.find("SELECT");
-    size_t fromPos = upperQuery.find("FROM");
-    
-    if (selectPos == std::string::npos || fromPos == std::string::npos) {
-        throw std::runtime_error("Invalid SELECT query");
-    }
-    
-    // Extract columns
-    std::string columnsStr = query.substr(selectPos + 6, fromPos - selectPos - 6);
-    // Trim whitespace
-    columnsStr.erase(0, columnsStr.find_first_not_of(" \t\n\r"));
-    columnsStr.erase(columnsStr.find_last_not_of(" \t\n\r") + 1);
-    
-    // Simple column parsing (split by comma)
-    size_t start = 0;
-    size_t end = columnsStr.find(',');
-    while (end != std::string::npos) {
-        std::string col = columnsStr.substr(start, end - start);
-        col.erase(0, col.find_first_not_of(" \t\n\r"));
-        col.erase(col.find_last_not_of(" \t\n\r") + 1);
-        
-        // Check for aggregates
-        if (col.find("COUNT(") != std::string::npos || col.find("count(") != std::string::npos ||
-            col.find("SUM(") != std::string::npos || col.find("sum(") != std::string::npos ||
-            col.find("AVG(") != std::string::npos || col.find("avg(") != std::string::npos ||
-            col.find("MIN(") != std::string::npos || col.find("min(") != std::string::npos ||
-            col.find("MAX(") != std::string::npos || col.find("max(") != std::string::npos) {
-            info.aggregates.push_back(col);
-        }
-        info.selectColumns.push_back(col);
-        
-        start = end + 1;
-        end = columnsStr.find(',', start);
-    }
-    // Last column
-    std::string col = columnsStr.substr(start);
-    col.erase(0, col.find_first_not_of(" \t\n\r"));
-    col.erase(col.find_last_not_of(" \t\n\r") + 1);
-    if (col.find("COUNT(") != std::string::npos || col.find("count(") != std::string::npos ||
-        col.find("SUM(") != std::string::npos || col.find("sum(") != std::string::npos ||
-        col.find("AVG(") != std::string::npos || col.find("avg(") != std::string::npos ||
-        col.find("MIN(") != std::string::npos || col.find("min(") != std::string::npos ||
-        col.find("MAX(") != std::string::npos || col.find("max(") != std::string::npos) {
-        info.aggregates.push_back(col);
-    }
-    info.selectColumns.push_back(col);
-    
-    // Extract table name
-    size_t wherePos = upperQuery.find("WHERE", fromPos);
-    size_t orderPos = upperQuery.find("ORDER BY", fromPos);
-    size_t groupPos = upperQuery.find("GROUP BY", fromPos);
-    size_t limitPos = upperQuery.find("LIMIT", fromPos);
-    size_t joinPos = upperQuery.find("JOIN", fromPos);
-    
-    size_t tableEnd = std::string::npos;
-    if (wherePos != std::string::npos) {
-      tableEnd = wherePos;
-    }
-    else if (joinPos != std::string::npos) tableEnd = joinPos;
-    else if (groupPos != std::string::npos) tableEnd = groupPos;
-    else if (orderPos != std::string::npos) tableEnd = orderPos;
-    else if (limitPos != std::string::npos) tableEnd = limitPos;
-    else tableEnd = query.size();
-    
-    std::string tableName = query.substr(fromPos + 4, tableEnd - fromPos - 4);
-    tableName.erase(0, tableName.find_first_not_of(" \t\n\r"));
-    tableName.erase(tableName.find_last_not_of(" \t\n\r") + 1);
-    info.tableName = tableName;
-    
-    // Extract WHERE clause
-    if (wherePos != std::string::npos) {
-        size_t whereEnd = std::string::npos;
-        if (groupPos != std::string::npos && groupPos > wherePos) {
-          whereEnd = groupPos;
-        }
-        else if (orderPos != std::string::npos && orderPos > wherePos) whereEnd = orderPos;
-        else if (limitPos != std::string::npos && limitPos > wherePos) whereEnd = limitPos;
-        else whereEnd = query.size();
-        
-        info.whereClause = query.substr(wherePos + 5, whereEnd - wherePos - 5);
-        info.whereClause.erase(0, info.whereClause.find_first_not_of(" \t\n\r"));
-        info.whereClause.erase(info.whereClause.find_last_not_of(" \t\n\r") + 1);
-    }
-    
-    // Extract ORDER BY
-    if (orderPos != std::string::npos) {
-        size_t orderEnd = limitPos != std::string::npos ? limitPos : query.size();
-        info.orderBy = query.substr(orderPos + 8, orderEnd - orderPos - 8);
-        info.orderBy.erase(0, info.orderBy.find_first_not_of(" \t\n\r"));
-        info.orderBy.erase(info.orderBy.find_last_not_of(" \t\n\r") + 1);
-    }
-    
-    // Extract GROUP BY
-    if (groupPos != std::string::npos) {
-        size_t groupEnd = std::string::npos;
-        if (orderPos != std::string::npos && orderPos > groupPos) {
-          groupEnd = orderPos;
-        }
-        else if (limitPos != std::string::npos && limitPos > groupPos) groupEnd = limitPos;
-        else groupEnd = query.size();
-        
-        info.groupBy = query.substr(groupPos + 8, groupEnd - groupPos - 8);
-        info.groupBy.erase(0, info.groupBy.find_first_not_of(" \t\n\r"));
-        info.groupBy.erase(info.groupBy.find_last_not_of(" \t\n\r") + 1);
-    }
-    
-    // Extract LIMIT
-    if (limitPos != std::string::npos) {
-        std::string limitStr = query.substr(limitPos + 5);
-        limitStr.erase(0, limitStr.find_first_not_of(" \t\n\r"));
-        info.limit = std::stoi(limitStr);
-    }
-    
-    // Extract JOIN
-    if (joinPos != std::string::npos) {
-        size_t joinEnd = wherePos != std::string::npos ? wherePos : query.size();
-        std::string joinClause = query.substr(joinPos, joinEnd - joinPos);
-        // Basic JOIN parsing - extract table name
-        // Full JOIN support would require more complex parsing
-        size_t onPos = joinClause.find(" ON ");
-        if (onPos != std::string::npos) {
-            std::string tablePart = joinClause.substr(0, onPos);
-            // Extract table name (skip "JOIN" keyword)
-            size_t tableStart = tablePart.find("JOIN") + 4;
-            tablePart = tablePart.substr(tableStart);
-            tablePart.erase(0, tablePart.find_first_not_of(" \t\n\r"));
-            tablePart.erase(tablePart.find_last_not_of(" \t\n\r") + 1);
-            info.joinTable = tablePart;
-        }
-    }
-    
-    return info;
-}
-
-/**
- * @brief Build Cypher From Select.
- * @param[in] info Input parameter.
- * @return Return value.
- * @details Calls: empty(), find(), replace(), length(), size(), col(), data(), str().
- */
-std::string PostgresSession::buildCypherFromSelect(const QueryInfo& info) {
-    std::string cypher = "MATCH (n:" + info.tableName + ")";
-    
-    // Add WHERE clause
-    if (!info.whereClause.empty()) {
-        // Simple WHERE translation: convert SQL comparisons to Cypher property access
-        std::string whereClause = info.whereClause;
-        
-        // Replace table.column with n.column
-        size_t pos = 0;
-        while ((pos = whereClause.find(info.tableName + ".", pos)) != std::string::npos) {
-            whereClause.replace(pos, info.tableName.length() + 1, "n.");
-            pos += 2;
-        }
-        
-        cypher += " WHERE ";
-        cypher += whereClause;
-    }
-    
-    // Build RETURN clause
-    // PHASE2-OPTIMIZATION: string_concat_loop — use ostringstream to avoid O(n²) allocations
-    std::ostringstream return_clause_oss = {};
-    return_clause_oss << " RETURN ";
-    
-    if (!info.aggregates.empty()) {
-        // Handle aggregates
-        for (size_t i = 0; i <info.aggregates.size(); ++i) {
-            if (i > 0) {
-              return_clause_oss << ", ";
-            }
-            
-            std::string agg = info.aggregates[i];
-            // Convert SQL aggregate to Cypher (e.g., COUNT(*) -> count(n))
-            if (agg.find("COUNT(*)") != std::string::npos || agg.find("count(*)") != std::string::npos) {
-                return_clause_oss << "count(n)";
-            } else if (agg.find("COUNT(") != std::string::npos || agg.find("count(") != std::string::npos) {
-                // Extract column name
-                size_t start = agg.find('(') + 1;
-                size_t end = agg.find(')');
-                std::string_view col(agg.data() + start, end - start);
-                return_clause_oss << "count(n." << col << ")";
-            } else if (agg.find("SUM(") != std::string::npos || agg.find("sum(") != std::string::npos) {
-                size_t start = agg.find('(') + 1;
-                size_t end = agg.find(')');
-                std::string_view col(agg.data() + start, end - start);
-                return_clause_oss << "sum(n." << col << ")";
-            } else if (agg.find("AVG(") != std::string::npos || agg.find("avg(") != std::string::npos) {
-                size_t start = agg.find('(') + 1;
-                size_t end = agg.find(')');
-                std::string_view col(agg.data() + start, end - start);
-                return_clause_oss << "avg(n." << col << ")";
-            } else if (agg.find("MIN(") != std::string::npos || agg.find("min(") != std::string::npos) {
-                size_t start = agg.find('(') + 1;
-                size_t end = agg.find(')');
-                std::string_view col(agg.data() + start, end - start);
-                return_clause_oss << "min(n." << col << ")";
-            } else if (agg.find("MAX(") != std::string::npos || agg.find("max(") != std::string::npos) {
-                size_t start = agg.find('(') + 1;
-                size_t end = agg.find(')');
-                std::string_view col(agg.data() + start, end - start);
-                return_clause_oss << "max(n." << col << ")";
-            }
-        }
-    } else if (info.selectColumns.size() == 1 && info.selectColumns[0] == "*") {
-        return_clause_oss << "n";
-    } else {
-        // Regular columns
-        for (size_t i = 0; i <info.selectColumns.size(); ++i) {
-            if (i > 0) {
-              return_clause_oss << ", ";
-            }
-            std::string_view col = info.selectColumns[i];
-            if (col == "*") {
-                return_clause_oss << "n";
-            } else {
-                return_clause_oss << "n." << col;
-            }
-        }
-    }
-    cypher += return_clause_oss.str();
-    
-    // Add ORDER BY
-    if (!info.orderBy.empty()) {
-        std::string orderBy = info.orderBy;
-        // Replace column references with n.column
-        size_t pos = 0;
-        while ((pos = orderBy.find(info.tableName + ".", pos)) != std::string::npos) {
-            orderBy.replace(pos, info.tableName.length() + 1, "n.");
-            pos += 2;
-        }
-        cypher += " ORDER BY " + orderBy;
-    }
-    
-    // Add LIMIT
-    if (info.limit > 0) {
-        cypher += " LIMIT " + std::to_string(info.limit);
-    }
-    
-    return cypher;
-}
-
-/**
- * @brief Parse INSERT INTO statement
- * @param[in] query Input parameter.
- * @return Return value.
- * @throws std::runtime_error if an error occurs.
- * @details Calls: std::transform(), begin(), end(), find(), size(), std::isspace(), substr(), erase().
- */
-std::string PostgresSession::parseInsertQuery(const std::string& query) {
-    // INSERT INTO table (col1, col2, ...) VALUES (val1, val2, ...)
-    std::string upperQuery = query;
-    std::transform(upperQuery.begin(), upperQuery.end(), upperQuery.begin(), ::toupper);
-    
-    size_t intoPos = upperQuery.find("INTO");
-    if (intoPos == std::string::npos) {
-        throw std::runtime_error("Invalid INSERT statement: missing INTO");
-    }
-    
-    // Extract table name
-    size_t tableStart = intoPos + 4;
-    while (tableStart < query.size() && std::isspace(query[tableStart])) {
-      tableStart++;
-    }
-    
-    size_t tableEnd = tableStart;
-    while (tableEnd < query.size() && !std::isspace(query[tableEnd]) && query[tableEnd] != '(') tableEnd++;
-    
-    std::string tableName = query.substr(tableStart, tableEnd - tableStart);
-    
-    // Extract columns
-    size_t colsStart = query.find('(', tableEnd);
-    size_t colsEnd = query.find(')', colsStart);
-    if (colsStart == std::string::npos || colsEnd == std::string::npos) {
-        throw std::runtime_error("Invalid INSERT statement: missing column list");
-    }
-    
-    std::string colsList = query.substr(colsStart + 1, colsEnd - colsStart - 1);
-    std::vector<std::string> columns;
-    size_t pos = 0;
-    while (pos < colsList.size()) {
-        size_t commaPos = colsList.find(',', pos);
-        if (commaPos == std::string::npos) {
-          commaPos = colsList.size();
-        }
-        
-        std::string col = colsList.substr(pos, commaPos - pos);
-        col.erase(0, col.find_first_not_of(" \t"));
-        col.erase(col.find_last_not_of(" \t") + 1);
-        columns.push_back(col);
-        
-        pos = commaPos + 1;
-    }
-    
-    // Extract values
-    size_t valuesPos = upperQuery.find("VALUES", colsEnd);
-    if (valuesPos == std::string::npos) {
-        throw std::runtime_error("Invalid INSERT statement: missing VALUES");
-    }
-    
-    size_t valsStart = query.find('(', valuesPos);
-    size_t valsEnd = query.find(')', valsStart);
-    if (valsStart == std::string::npos || valsEnd == std::string::npos) {
-        throw std::runtime_error("Invalid INSERT statement: missing values list");
-    }
-    
-    std::string valsList = query.substr(valsStart + 1, valsEnd - valsStart - 1);
-    std::vector<std::string> values;
-    pos = 0;
-    bool inQuote = false;
-    std::string currentValue = {};
-    char prevChar = '\0';
-    
-    for (char c : valsList) {
-        // Handle SQL string literals with '' escape sequence
-        if (c == '\'' && !inQuote) {
-            inQuote = true;
-            currentValue += c;
-        } else if (c == '\'' && inQuote) {
-            // Check if this is an escaped quote (two consecutive quotes)
-            currentValue += c;
-            // Peek ahead would require iterating differently, so we accept this limitation
-            inQuote = false;
-        } else if (c == ',' && !inQuote) {
-            currentValue.erase(0, currentValue.find_first_not_of(" \t"));
-            currentValue.erase(currentValue.find_last_not_of(" \t") + 1);
-            values.push_back(currentValue);
-            currentValue.clear();
-        } else {
-            currentValue += c;
-        }
-        prevChar = c;
-    }
-    if (!currentValue.empty()) {
-        currentValue.erase(0, currentValue.find_first_not_of(" \t"));
-        currentValue.erase(currentValue.find_last_not_of(" \t") + 1);
-        values.push_back(currentValue);
-    }
-    
-    // Build Cypher CREATE statement
-    std::string cypher = "CREATE (n:" + tableName + " {";
-    for (size_t i = 0; i < columns.size()  && i < values.size(); ++i) {
-        if (i > 0) {
-          cypher += ", ";
-        }
-        cypher += columns[i] + ": " + values[i];
-    }
-    cypher += "})";
-    
-    return cypher;
-}
-
-// Parse UPDATE statement
-/**
- * @brief Parse Update Query.
- * @param[in] query Input parameter.
- * @return Return value.
- * @throws std::runtime_error if an error occurs.
- * @details Calls: std::transform(), begin(), end(), find(), substr(), erase(), find_first_not_of(), find_last_not_of().
- */
-std::string PostgresSession::parseUpdateQuery(const std::string& query) {
-    // UPDATE table SET col1=val1, col2=val2 WHERE condition
-    std::string upperQuery = query;
-    std::transform(upperQuery.begin(), upperQuery.end(), upperQuery.begin(), ::toupper);
-    
-    size_t updatePos = upperQuery.find("UPDATE");
-    size_t setPos = upperQuery.find("SET", updatePos);
-    size_t wherePos = upperQuery.find("WHERE", setPos);
-    
-    if (setPos == std::string::npos) {
-        throw std::runtime_error("Invalid UPDATE statement: missing SET");
-    }
-    
-    // Extract table name - use upperQuery for finding but query for extraction
-    size_t tableStart = updatePos + 6; // Length of "UPDATE"
-    std::string tableName = query.substr(tableStart, setPos - tableStart);
-    tableName.erase(0, tableName.find_first_not_of(" \t\n\r"));
-    tableName.erase(tableName.find_last_not_of(" \t\n\r") + 1);
-    
-    // Extract SET clause
-    size_t setEnd = (wherePos != std::string::npos) ? wherePos : query.size();
-    std::string setClause = query.substr(setPos + 3, setEnd - setPos - 3);
-    setClause.erase(0, setClause.find_first_not_of(" \t\n\r"));
-    setClause.erase(setClause.find_last_not_of(" \t\n\r") + 1);
-    
-    // Build Cypher MATCH...SET statement
-    std::string cypher = "MATCH (n:" + tableName + ")";
-    
-    // Add WHERE clause if present
-    if (wherePos != std::string::npos) {
-        std::string whereClause = query.substr(wherePos + 5);
-        whereClause.erase(0, whereClause.find_first_not_of(" \t\n\r"));
-        whereClause.erase(whereClause.find_last_not_of(" \t\n\r;") + 1);
-        
-        // Replace table.column with n.column
-        size_t pos = 0;
-        while ((pos = whereClause.find(tableName + ".", pos)) != std::string::npos) {
-            whereClause.replace(pos, tableName.length() + 1, "n.");
-            pos += 2;
-        }
-        
-        cypher += " WHERE " + whereClause;
-    }
-    
-    // Add SET clause - simple approach: prepend n. only to left-hand side of assignments
-    // This handles cases like "SET price = price * 1.1" correctly
-    std::string cypherSetClause = setClause;
-    
-    // Replace explicit table.column references
-    size_t pos = 0;
-    while ((pos = cypherSetClause.find(tableName + ".", pos)) != std::string::npos) {
-        cypherSetClause.replace(pos, tableName.length() + 1, "n.");
-        pos += 2;
-    }
-    
-    // For assignments, only prefix the LHS column name with n. if not already prefixed
-    // Split by commas to handle multiple assignments
-    std::vector<std::string> assignments;
-    size_t start = 0;
-    bool inQuote = false;
-    for (size_t i = 0; i < cypherSetClause.size(); ++i) {
-        if ((cypherSetClause[i] == '\'' && (i == 0 || cypherSetClause[static_cast<int>(i - 1)] != '\\'))) {
-            inQuote = !inQuote;
-        } else if (cypherSetClause[i] == ',' && !inQuote) {
-            assignments.push_back(cypherSetClause.substr(start, i - start));
-            start = i + 1;
-        }
-    }
-    if (cypherSetClause.size() > start) {
-        assignments.push_back(cypherSetClause.substr(start));
-    }
-    
-    // Process each assignment
-    cypherSetClause.clear();
-    for (size_t i = 0; i < assignments.size(); ++i) {
-        std::string assignment = assignments[i];
-        assignment.erase(0, assignment.find_first_not_of(" \t"));
-        
-        // Find the = sign
-        size_t eqPos = assignment.find('=');
-        if (eqPos != std::string::npos) {
-            std::string lhs = assignment.substr(0, eqPos);
-            std::string rhs = assignment.substr(eqPos);
-            
-            lhs.erase(0, lhs.find_first_not_of(" \t"));
-            lhs.erase(lhs.find_last_not_of(" \t") + 1);
-            
-            // Prefix LHS with n. if not already done
-            if (lhs.find("n.") != 0 && lhs.find('.') == std::string::npos) {
-                lhs = "n." + lhs;
-            }
-            
-            assignment = lhs + rhs;
-        }
-        
-        if (i > 0) {
-          cypherSetClause += ", ";
-        }
-        cypherSetClause += assignment;
-    }
-    
-    cypher += " SET " + cypherSetClause;
-    
-    return cypher;
-}
-
-// Parse DELETE statement
-/**
- * @brief Parse Delete Query.
- * @param[in] query Input parameter.
- * @return Return value.
- * @throws std::runtime_error if an error occurs.
- * @details Calls: std::transform(), begin(), end(), find(), size(), std::isspace(), substr(), erase().
- */
-std::string PostgresSession::parseDeleteQuery(const std::string& query) {
-    // DELETE FROM table WHERE condition
-    std::string upperQuery = query;
-    std::transform(upperQuery.begin(), upperQuery.end(), upperQuery.begin(), ::toupper);
-    
-    size_t deletePos = upperQuery.find("DELETE");
-    size_t fromPos = upperQuery.find("FROM", deletePos);
-    size_t wherePos = upperQuery.find("WHERE", fromPos);
-    
-    if (fromPos == std::string::npos) {
-        throw std::runtime_error("Invalid DELETE statement: missing FROM");
-    }
-    
-    // Extract table name
-    size_t tableStart = fromPos + 4;
-    while (tableStart < query.size() && std::isspace(query[tableStart])) {
-      tableStart++;
-    }
-    
-    size_t tableEnd = (wherePos != std::string::npos) ? wherePos : query.size();
-    std::string tableName = query.substr(tableStart, tableEnd - tableStart);
-    tableName.erase(0, tableName.find_first_not_of(" \t\n\r"));
-    tableName.erase(tableName.find_last_not_of(" \t\n\r;") + 1);
-    
-    // Build Cypher MATCH...DELETE statement
-    std::string cypher = "MATCH (n:" + tableName + ")";
-    
-    // Add WHERE clause if present
-    if (wherePos != std::string::npos) {
-        std::string whereClause = query.substr(wherePos + 5);
-        whereClause.erase(0, whereClause.find_first_not_of(" \t\n\r"));
-        whereClause.erase(whereClause.find_last_not_of(" \t\n\r;") + 1);
-        
-        // Replace table.column with n.column
-        size_t pos = 0;
-        while ((pos = whereClause.find(tableName + ".", pos)) != std::string::npos) {
-            whereClause.replace(pos, tableName.length() + 1, "n.");
-            pos += 2;
-        }
-        
-        cypher += " WHERE " + whereClause;
-    }
-    
-    cypher += " DELETE n";
-    
-    return cypher;
-}
-
-/**
- * @brief Translate Query.
- * @param[in] postgresQuery Input parameter.
- * @return Return value.
- * @throws std::runtime_error if an error occurs.
- * @details Calls: erase(), find_first_not_of(), find_last_not_of(), std::transform(), begin(), end(), find(), parseSelectQuery().
- */
-std::string PostgresSession::translateQuery(const std::string& postgresQuery) {
-    // Trim and convert to uppercase for parsing
-    std::string query = postgresQuery;
-    query.erase(0, query.find_first_not_of(" \t\n\r"));
-    query.erase(query.find_last_not_of(" \t\n\r;") + 1);
-    
-    std::string upperQuery = query;
-    std::transform(upperQuery.begin(), upperQuery.end(), upperQuery.begin(), ::toupper);
-    
-    // Handle different SQL statement types.
-    // Parser helpers (parseSelectQuery, parseInsertQuery, etc.) throw
-    // std::runtime_error on malformed input.  We propagate these as-is so that
-    // the catch blocks in handleQuery/handleExecute/handleDescribe can convert
-    // them into PostgreSQL ErrorResponse messages.  All callers of translateQuery
-    // are already wrapped in try { … } catch (const std::exception& e) { … }.
-    if (upperQuery.find("SELECT") == 0) {
-        QueryInfo info = parseSelectQuery(query);
-        return buildCypherFromSelect(info);
-    } else if (upperQuery.find("INSERT INTO") == 0) {
-        return parseInsertQuery(query);
-    } else if (upperQuery.find("UPDATE") == 0) {
-        return parseUpdateQuery(query);
-    } else if (upperQuery.find("DELETE") == 0) {
-        return parseDeleteQuery(query);
-    } else if (upperQuery.find("BEGIN") == 0 || upperQuery.find("COMMIT") == 0 || 
-               upperQuery.find("ROLLBACK") == 0) {
-        // Transaction commands - accept but don't execute (no ACID guarantees yet)
-        return "// Transaction: " + query;
-    } else {
-        throw std::runtime_error("Unsupported SQL statement type: " + query.substr(0, 32));
-    }
+    static_cast<void>(query);
+    sendErrorResponse(
+        "ERROR",
+        "0A000",
+        "PostgreSQL catalog SQL is not supported by this bounded provider");
 }
 
 #endif // THEMIS_ENABLE_POSTGRES_WIRE
