@@ -1515,13 +1515,95 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertNotIn("persist-credentials", publish_checkout["with"])
         download = next(step for step in publish["steps"] if step.get("name") == "Download validated architecture outputs")
         self.assertEqual(download["with"]["name"], "architecture-outputs-${{ github.run_id }}")
-        self.assertIn("git push --force-with-lease origin", next(step for step in publish["steps"] if step.get("id") == "branch")["run"])
+        branch_script = next(step for step in publish["steps"] if step.get("id") == "branch")["run"]
+        self.assertIn('git push origin "$BRANCH"', branch_script)
+        self.assertNotIn("--force", branch_script)
         pr_step = next(step for step in publish["steps"] if step.get("name") == "Open or update pull request")
         self.assertEqual(pr_step["uses"], "./.github/actions/status-flags-and-issues")
         self.assertEqual(pr_step["with"]["operation"], "upsert_pr")
         self.assertEqual(pr_step["with"]["pr-draft"], "true")
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.dry_run", steps[-1]["env"]["DRY_RUN"])
         self.assertEqual(set(jobs["run-summary"]["needs"]), {"generate-architecture", "publish-architecture"})
+
+    def test_architecture_publish_fast_forwards_and_rejects_unrelated_conflicts(self) -> None:
+        workflow = load_workflow("maintenance-architecture-ci.yml")
+        steps = workflow["jobs"]["publish-architecture"]["steps"]
+        script = next(step["run"] for step in steps if step.get("id") == "branch")
+        script = script.replace("${{ github.event_name }}", "push")
+        branch = "chore/update-architecture-model"
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            remote = root / "remote.git"
+            work = root / "work"
+            work.mkdir()
+
+            def git(*args: str, cwd: Path = work) -> str:
+                return subprocess.run(
+                    ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+                ).stdout.strip()
+
+            git("init", "--bare", str(remote), cwd=root)
+            git(f"--git-dir={remote}", "config", "receive.denyNonFastForwards", "true")
+            git("init")
+            git("config", "user.name", "Test")
+            git("config", "user.email", "test@example.com")
+            git("remote", "add", "origin", str(remote))
+            for name in ("ARCHITECTURE.JSON", "ARCHITECTURE.md", "other.txt"):
+                (work / name).write_text("base\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "source")
+            base = git("rev-parse", "HEAD")
+            artifacts = work / "architecture-outputs"
+            artifacts.mkdir()
+            for name in ("ARCHITECTURE.JSON", "ARCHITECTURE.md"):
+                (artifacts / name).write_text("generated one\n", encoding="utf-8")
+
+            def publish() -> subprocess.CompletedProcess:
+                return subprocess.run(
+                    ["bash", "-e", "-c", script], cwd=work, capture_output=True, text=True,
+                    env={**os.environ, "GITHUB_OUTPUT": str(root / "output")},
+                )
+
+            first = publish()
+            self.assertEqual(first.returncode, 0, first.stderr)
+            first_tip = git("rev-parse", f"refs/remotes/origin/{branch}")
+            git("checkout", "--detach", base)
+            for name in ("ARCHITECTURE.JSON", "ARCHITECTURE.md"):
+                (work / name).write_text("source change\n", encoding="utf-8")
+                (artifacts / name).write_text("generated two\n", encoding="utf-8")
+            (work / "other.txt").write_text("source change\n", encoding="utf-8")
+            git("add", "ARCHITECTURE.JSON", "ARCHITECTURE.md", "other.txt")
+            git("commit", "-m", "new source")
+            source = git("rev-parse", "HEAD")
+
+            second = publish()
+            self.assertEqual(second.returncode, 0, second.stderr)
+            second_tip = git("rev-parse", f"refs/remotes/origin/{branch}")
+            git("merge-base", "--is-ancestor", first_tip, second_tip)
+            git("merge-base", "--is-ancestor", source, second_tip)
+            self.assertEqual((work / "ARCHITECTURE.JSON").read_text(), "generated two\n")
+            self.assertEqual((work / "ARCHITECTURE.md").read_text(), "generated two\n")
+            self.assertEqual((work / "other.txt").read_text(), "source change\n")
+
+            git("checkout", "--detach", source)
+            repeated = publish()
+            self.assertEqual(repeated.returncode, 0, repeated.stderr)
+            self.assertEqual(git("rev-parse", f"refs/remotes/origin/{branch}"), second_tip)
+
+            (work / "other.txt").write_text("branch change\n", encoding="utf-8")
+            git("add", "other.txt")
+            git("commit", "-m", "branch change")
+            git("push", "origin", branch)
+            branch_tip = git("rev-parse", "HEAD")
+            git("checkout", "--detach", source)
+            (work / "other.txt").write_text("conflicting source change\n", encoding="utf-8")
+            git("add", "other.txt")
+            git("commit", "-m", "conflicting source change")
+            conflict = publish()
+            self.assertNotEqual(conflict.returncode, 0)
+            self.assertIn("unrelated conflicts", conflict.stdout)
+            self.assertEqual(git("rev-parse", f"refs/remotes/origin/{branch}"), branch_tip)
 
     def test_manual_wiki_gate_dry_run_suppresses_issue_mutations(self) -> None:
         workflow = load_workflow("wiki-pr-gate.yml")
