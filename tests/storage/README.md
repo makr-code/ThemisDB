@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-04-17"
-Last Updated: "2026-11-01"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -60,3 +60,25 @@ For test/benchmark source maps, see
 [`../../src/storage/AUDIT.md`](../../src/storage/AUDIT.md). Run the relevant
 CTest target in the intended build configuration and record the result before
 claiming validation.
+
+## RocksDBWrapper acknowledged-write crash test
+
+`RocksDBWrapperProcessCrashTests` is the exact focused CTest target for the
+wrapper durability path. Its worker uses the production
+`RocksDBWrapper` Direct `putWithOutcome`, `TransactionWrapper::commitWithOutcome`,
+`WriteBatchWrapper::commitWithOutcome`, and
+`WriteBatchWithIndexWrapper::commitWithOutcome` APIs. After each synchronous
+`Committed` acknowledgement, the harness may terminate the worker process;
+a separate verifier process opens the database and checks the exact
+acknowledged values while also requiring the next value to be absent.
+
+This is a process-kill and process-restart test, not a power-loss test. It
+requires a local filesystem that honors RocksDB's synchronous WAL and fsync
+semantics, exclusive database-directory locking, and executable subprocess
+termination. Network filesystems, FUSE filesystems, storage emulators, and
+filesystems that weaken fsync, rename, file-lock, or crash-consistency
+guarantees are outside the supported evidence scope. Passing does not establish
+host power-loss, controller-cache loss, corrupted-media, NFS/SMB, or
+kill-inside-active-syscall behavior. On Windows, normal process termination and
+file-handle release are covered; POSIX signal delivery and filesystem behavior
+must be evidenced on the corresponding supported platform.

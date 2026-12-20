@@ -11,8 +11,10 @@
 #include "llm/inference_engine_enhanced.h"
 #include "llm/inference_admission.h"
 #include <stdexcept>
+#if defined(THEMIS_LLM_ENABLED)
 #include "llama_cpp/llama_cpp_plugin.h"
 #include "llm/llama_wrapper.h"
+#endif
 #include "llm/lookup_decoder.h"
 #include "llm/model_router.h"
 #include "llm/prompt_safety_utils.h"
@@ -153,6 +155,7 @@ themis::rag::TARGRetrieval::FullEntropyFn makeSpeculativeEntropyBridgeFn(
 InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
     const std::shared_ptr<ILLMPlugin>& plugin
 ) {
+#if defined(THEMIS_LLM_ENABLED)
     const auto llama_plugin = std::dynamic_pointer_cast<LlamaWrapper>(plugin);
     if (!llama_plugin) {
         return {};
@@ -179,6 +182,10 @@ InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
         }
         return clamped;
     };
+#else
+    (void)plugin;
+    return {};
+#endif
 }
 
 [[nodiscard]] bool supportsTokenizerlessNativeDraftTokens(
@@ -188,9 +195,11 @@ InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
         return false;
     }
 
+#if defined(THEMIS_LLM_ENABLED)
     if (std::dynamic_pointer_cast<LlamaWrapper>(plugin)) {
         return true;
     }
+#endif
 
     const auto info = plugin->getModelInfo();
     return info.has_value() && info->architecture == "llama";
@@ -208,6 +217,7 @@ InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
 
     InferenceAdmissionLease lease(
         *plugin, request, InferenceWorkload::TargetVerification);
+#if defined(THEMIS_LLM_ENABLED)
     if (const auto llama_wrapper = std::dynamic_pointer_cast<LlamaWrapper>(plugin)) {
         out_target_logits =
             llama_wrapper->computeTargetLogitsForTokens(request, draft_tokens);
@@ -220,6 +230,12 @@ InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
             llama_cpp->computeTargetLogitsForTokens(request, draft_tokens);
         return true;
     }
+#else
+    (void)request;
+    (void)draft_tokens;
+    (void)out_target_logits;
+    (void)lease;
+#endif
 
     return false;
 }

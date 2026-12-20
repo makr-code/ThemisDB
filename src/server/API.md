@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-18"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "MAI Code 2"
@@ -1110,13 +1110,20 @@ acceptance.
   `ONE`, `MAJORITY`, `ALL` or `QUORUM`; unknown values return 400. Stronger
   concerns preflight an enabled replication coordinator, authenticated source
   identity, configured replicas and a durable WAL before the primary mutation.
-  They do not fall back to ONE. Replica-ack wait failure returns 504 on
-  timeout or 503 for other replication failures and reports a
+  They do not fall back to ONE. A disabled coordinator therefore fails before
+  mutation; it cannot be treated as a primary-only success. For `ALL`, the
+  HTTP request remains pending and cannot return 201 until every configured
+  replica has supplied a valid `applied` ACK for the expected primary identity,
+  epoch and LSN. Replica-ack wait failure returns
+  504 on timeout or 503 for other replication failures and reports a
   `locally_committed_indeterminate` outcome with `primary_committed: true` and
   `retry_safe: false` because the transaction may already have committed.
   Callers must apply their own idempotency contract before retrying. Configured
   RAID dependencies and acknowledgements use the same fail-closed rule rather
-  than degrading to a primary-only success. The focused HTTP integration test verifies POST
+  than degrading to a primary-only success. Registered HTTP integration
+  source covers disabled-coordinator rejection and the intermediate state
+  where one of two required `ALL` ACKs has arrived, but no retained result is
+  claimed here. The focused HTTP integration source verifies POST
   and PUT versions 1->2, a stale optimistic transaction write being rejected,
   DELETE tombstone version 3, and recreation version 4.
 - `POST /entities/batch` accepts 1–10,000 entity `put` or `delete`
@@ -1216,7 +1223,14 @@ acceptance.
   backend cannot produce the requested available top-k, or an evaluator cannot
   inspect enough candidates to establish completion, the response is HTTP 206
   with `complete:false`, `incomplete_reason`, and only the candidates actually
-  produced. Operational backend failures remain errors and return no result set.
+  produced. An empty-cache brute-force record/decryption failure or terminal
+  RocksDB scan failure is HTTP 500 with no `results`; it is not represented as
+  an empty successful fallback. An unavailable requested FAISS/DiskANN build or
+  runtime, pending FAISS IVF training, and backend execution failure likewise
+  return an HTTP error with no result set. The server does not invent a backend
+  or silently switch an explicitly selected FAISS/DiskANN request to
+  HNSW/brute-force. Vulkan remains the primary GPU route; the vector manager's
+  FAISS path is CPU-backed.
 - `POST /vector/batch_insert` validates items and uses a manager-owned batch:
 - `POST /vector/batch_insert` and `DELETE /vector/by-filter` require a
   `collection` and optionally an exact `logical_index_name`. Scope is derived
@@ -1526,20 +1540,31 @@ mutation; see the [server roadmap](ROADMAP.md) and
 Consequently this route does not dispatch composite, sparse, geo, partial or
 full-text drops and can return success while the requested specialized index
 remains active. The manager's type-specific drop methods are separate APIs.
-The inspected HTTP test covers range drop only; no `/index/rebuild` route
-test was found in `tests/network` or `tests/server`.
+The inspected HTTP drop test covers range drop only.
 
-`POST /index/rebuild` dispatches to `IndexApiHandler::handleRebuild()`, which
-calls `rebuildIndex()` or `rebuildIndexOnline()` and then returns a JSON
-response with `success: true` and `getIndexStats()`. Both rebuild methods return
-`void`; no-index, scan/write failure and commit failure are not represented as
-a typed outcome.
-The handler does not pass a progress/cancellation callback or request context.
-Manager-level callbacks can abort direct rebuild calls, but their outcome is
-also not returned as a status. Statistics reads use statusless storage access.
-Do not treat the HTTP success response or reported counts as proof of a
-complete rebuild. The route-level `index:write` scope is not a resource
-authorization decision for create, drop or rebuild.
+`POST /index/rebuild` dispatches to `IndexApiHandler::handleRebuild()`. It
+always uses `SecondaryIndexManager::rebuildIndexOnline()`; accepting the
+legacy `online` input does not select the older, non-atomic
+`rebuildIndex()` path. The request requires `table` and `column`, and
+`throttle_us` remains an optional build throttle.
+
+The response always carries an explicit `outcome`:
+
+| Manager outcome | HTTP | JSON `outcome` |
+| --- | --- | --- |
+| completed | 200 | `success` |
+| writer/rebuild gate busy | 409 | `in_progress` |
+| no matching index | 501 | `unsupported` |
+| metadata, scan, write, cancellation or publication failure | 500 | `failure` |
+
+Only `success` is success-shaped (`"success": true` with post-build counts).
+All other outcomes use `"success": false` and a message. Atomic shadow
+publication retains the live generation until commit. HTTP does not expose the
+C++ progress callback; its real-ingress test source covers all four outcomes. The
+route-level `index:write` scope is not a resource authorization decision for
+rebuild. The four outcomes and their real-ingress test source are
+implemented; execution and restart/concurrent-writer acceptance remain
+roadmap gates.
 
 ### Index DDL provider boundary across transports
 

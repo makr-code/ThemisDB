@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-18"
+Last Updated: "2026-12-19"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,8 +14,87 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-18
+Datum: 2026-12-19
 Status: Active
+
+## CI/CD topology audit (2026-12-19)
+
+- The local inventory contains 104 workflow YAML files, 411 jobs, and 42,909
+  lines. It declares 26 `workflow_call` entry points, 31 `pull_request`
+  triggers, 16 `push` triggers, 40 schedules, 77 dispatch triggers and seven
+  `workflow_run` consumers; these are additive trigger counts.
+- No workflow uses both `push` and `pull_request`; seven duplicate validation
+  triggers and one inert Housekeeping PR trigger were removed. After the
+  cutover audit, eleven confirmed stale workflows are disabled, five superseded
+  local paths remain active until merge, and four platform/dynamic entries are
+  active. The remote-path mismatch is a cutover requirement, not execution proof.
+- The optimization target is task-scoped automation: exact compatible
+  artifacts first, lane-specific dependency/compiler caches second, and only
+  the smallest necessary fallback rebuild. Artifact reuse requires matching
+  source SHA, branch/edition, platform, architecture, toolchain, dependency
+  identity, CMake configuration and package digest.
+- [`docs/CI_CD_WORKFLOWS.md`](../../docs/CI_CD_WORKFLOWS.md) is the operator
+  overview; [`.github/WORKFLOW_REGISTRY.md`](../../.github/WORKFLOW_REGISTRY.md)
+  is the local inventory; and
+  [`.github/docs/WORKFLOW_OPTIMIZATION.md`](../../.github/docs/WORKFLOW_OPTIMIZATION.md)
+  defines the staged consolidation contract. The audit disabled only confirmed
+  stale remote entries and did not alter Rulesets or branch protection.
+- P0 correctness remediation is implemented: governance callers reuse
+  `tier0_gate_validator.py`, `release-mainline.yml` has no unreachable `push`
+  publication branch, Mainline cache cleanup satisfies the fail-open policy,
+  and the duplicate file-size lanes now use `reusable-pr-file-size.yml` with
+  `repo_artifact_policy.py`. Correctness and trigger semantics preceded
+  file-count reduction.
+- Four downstream approval wrappers were consolidated into
+  `release-publication-approval.yml`; destination-specific labels, command
+  families, environments and dispatch inputs remain separate jobs over the
+  canonical reusable approval policy.
+- Docker, WinGet, Linux and Windows publication Environments are configured
+  with required reviewers and a custom branch policy allowing only `develop`.
+  The shared approval reusable queries the selected Environment and fails
+  closed unless `required_reviewers` still contains at least one reviewer.
+- Mainline uses `release-build-matrix.yml` as the sole runtime/package
+  producer. The previous post-matrix fast compile and duplicate Linux build
+  were removed; CTest/benchmark lanes remain as distinct evidence profiles.
+- Push/manual Mainline Windows CTest is now limited to
+  `themis_release_critical_tests` and the `release_critical` label; scheduled
+  Mainline retains the full Windows inventory and 90-day evidence.
+- Windows dependency prepare/consume now carries compiler-cache state forward:
+  the actual compile job saves a post-build `-compile-` cache key and the next
+  prepare job restores the newest compatible snapshot. CMake build summaries
+  report backend, requests/hits/misses/rate, dependency-cache state and vcpkg
+  archive count.
+- Every directly executing workflow job now has an explicit
+  `timeout-minutes` budget; reusable callers remain bounded by the target
+  workflow. `tools/ci/check_workflow_timeouts.py` enforces the policy and can
+  insert classified 15/60/180/360-minute budgets without changing existing
+  limits.
+- `workflow_run` release consumers use the release build matrix in read-only
+  cache mode while trusted push/manual producers remain cache writers.
+- Final release packages are attested with build provenance and verified before
+  publication. All 49 scheduled entries now use non-zero start minutes to
+  avoid GitHub's top-of-hour queue contention.
+- The deprecated CodeQL no-op workflow `codeql.yml` was removed.
+  `security-codeql.yml` is the sole local CodeQL producer and remains
+  unchanged as the active policy.
+- The workflow inventory is generated for all 104 workflows, including
+  job timeout budgets, by `tools/ci/analyze_workflows.py`. The unreferenced
+  `setup-python-script`, `capture-build-errors`, and
+  `manage-governance-issue` actions were retired; tracker mutation remains on
+  `status-flags-and-issues`.
+- All 104 workflows now declare concurrency. Mainline validation uses
+  `mainline-validation-${{ github.ref }}` with `cancel-in-progress: false`.
+- The RAG security and embedding-version test lanes now use the canonical
+  `reusable-cmake-build.yml` while preserving target-help and CTest
+  registration guards. `.github/workflows/cmake-reuse-audit.csv` is generated
+  across all 104 workflows by
+  `tools/ci/generate_cmake_reuse_audit.py` (13 reusable consumers, 19 direct
+  CMake/CTest workflows, 72 non-CMake/exceptions).
+- Scheduled-workflow collisions were removed without changing job logic.
+  The 40 scheduled workflows use unique exact cron slots; the Wiki PR gate now
+  relies on its upstream `workflow_run` and manual dispatch, while heavy
+  coverage/GPU/security/documentation lanes were moved out of Mainline's
+  02:00 window.
 
 ## Source development backlog refresh
 
@@ -34,7 +113,7 @@ Status: Active
 
 ## Independent DevDB VSIX Marketplace pipeline
 
-- `.github/workflows/release-devdb-vscode.yml` runs at 03:00 UTC nightly for
+- `.github/workflows/release-devdb-vscode.yml` runs at 06:00 UTC nightly for
   `develop` and supports manual dispatch on `develop`. Ordinary extension
   pushes no longer publish, avoiding Marketplace version/queue churn.
 - Every successful run executes `npm ci`, `npm run build`, `npm test`, derives a
@@ -647,6 +726,16 @@ wiring is not a substitute for a green workflow run on the target commit.
 - The Gemma 4 service uses its own container, loopback ports, and persistent data volume. It does not replace or share data with the standard DevDB, the existing LLM DevDB, or the traceability pilot.
 - Copilot access requires an explicit local MCP configuration; no workspace registration is supplied. The standalone adapter exposes mutation tools and OCC does not reliably prevent lost updates; coordinate writers and never commit credentials. See the [adapter safety guidance](../../tools/themisdb-devdb-mcp/README.md). End-to-end Copilot inference remains unverified; health/readiness alone does not establish that the model loaded.
 - TinyLlama remains the pinned model for distribution and fast CI/smoke tests; it is not the local Gemma 4 DevDB model.
+
+## .github/workflows/reusable-pr-file-size.yml
+- Kategorie: build_test_ci
+- Hash: `233b2551783eabcf`
+- Titel: (binary or unreadable)
+
+## .github/workflows/release-publication-approval.yml
+- Kategorie: build_test_ci
+- Hash: `6fa1603e68b930dc`
+- Titel: (binary or unreadable)
 ## .github/workflows/benchmark-gate.yml
 - Kategorie: build_test_ci
 - Hash: `c9eef9353efbb853`
@@ -679,7 +768,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-llama-submodule.yml
 - Kategorie: build_test_ci
-- Hash: `cd4f3231d5709257`
+- Hash: `e8544766ec7ce75d`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-llm-inference.yml
@@ -759,7 +848,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/ga-promotion-signoff.yml
 - Kategorie: build_test_ci
-- Hash: `12754aec171561e4`
+- Hash: `a9b2e768397139cb`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-copilot-regression.yml
@@ -784,7 +873,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-community-failclosed.yml
 - Kategorie: build_test_ci
-- Hash: `7514579b278e50e6`
+- Hash: `52677c6f903fc133`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-core.yml
@@ -794,7 +883,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-doc-metadata.yml
 - Kategorie: build_test_ci
-- Hash: `504cf26ae42173b4`
+- Hash: `a76c24d94b5b7e75`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doxygen-governance.yml
@@ -804,7 +893,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-edition-license.yml
 - Kategorie: build_test_ci
-- Hash: `8c508978f04664d7`
+- Hash: `0867cbbf4b75a32b`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-file-size.yml
@@ -819,12 +908,12 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-hash-sbom.yml
 - Kategorie: build_test_ci
-- Hash: `32e1915ebe79c5b8`
+- Hash: `e417afccf701ef86`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-merge-readiness.yml
 - Kategorie: build_test_ci
-- Hash: `da04d82813e21ea2`
+- Hash: `1ce7dbd6a3a2ecc4`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-module-doxygen-xml.yml
@@ -834,7 +923,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-plugin-boundary.yml
 - Kategorie: build_test_ci
-- Hash: `893726259c7569a2`
+- Hash: `be8e53a9cc22aebf`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-primary-doc-structure.yml
@@ -919,7 +1008,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/maintenance-compendium-sync.yml
 - Kategorie: build_test_ci
-- Hash: `2dae37d283b05287`
+- Hash: `587c8ea3a9dd49bf`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ctest-evidence-monitor.yml
@@ -1014,7 +1103,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/release-evidence-chain.yml
 - Kategorie: build_test_ci
-- Hash: `b4d356065a311585`
+- Hash: `8a2ad24a9c9e1b70`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-linux-distribution.yml

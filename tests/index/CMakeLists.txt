@@ -163,6 +163,12 @@ foreach(_src IN LISTS INDEX_MODULE_TEST_SOURCES)
             CONFIGURATIONS Release Debug
         )
     endif()
+    if(_stem STREQUAL "test_vector_backend_contract")
+        if(THEMIS_ENABLE_DISKANN)
+            target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_DISKANN=1)
+        endif()
+        list(APPEND _labels index ann release_critical backend_contract bounded)
+    endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)
 
     if(_stem STREQUAL "test_ann_frontdoor")

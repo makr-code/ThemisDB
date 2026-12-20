@@ -220,7 +220,9 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
     # When building modularly the llama_cpp plugin may not be linked into
     # `themis_core`. Ensure focused LLM tests have the plugin implementation
     # available by compiling the plugin sources directly into the test target.
-    if(THEMIS_BUILD_MODULAR OR _stem STREQUAL "test_inference_performance")
+    if((THEMIS_BUILD_MODULAR AND
+        NOT _stem STREQUAL "test_llm_timeout_cancellation")
+       OR _stem STREQUAL "test_inference_performance")
         target_sources(${_target} PRIVATE
             ${THEMIS_ROOT_DIR}/src/llama_cpp/llama_cpp_plugin.cpp
             ${THEMIS_ROOT_DIR}/src/llama_cpp/llama_cpp_registrar.cpp
@@ -681,6 +683,9 @@ foreach(_src IN LISTS LLM_MODULE_TEST_SOURCES)
                 themis_llm
                 $<$<TARGET_EXISTS:themis_content>:themis_content>
             )
+        endif()
+        if(TARGET themis_llm_ext)
+            target_link_libraries(${_target} PRIVATE themis_llm_ext)
         endif()
         target_link_libraries(${_target} PRIVATE
             nlohmann_json::nlohmann_json

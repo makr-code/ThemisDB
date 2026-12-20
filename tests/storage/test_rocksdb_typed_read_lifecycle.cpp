@@ -283,6 +283,83 @@ TEST_F(RocksDbTypedReadLifecycleTest,
 }
 
 TEST_F(RocksDbTypedReadLifecycleTest,
+       SynchronousWriteBatchSyncFailureIsExplicit) {
+    WalSyncFailure failure;
+    WalSyncFaultEnv env(failure);
+    auto cfg = config();
+    cfg.env = &env;
+    cfg.force_sync_on_write = true;
+    RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+
+    auto batch = db.createWriteBatch();
+    ASSERT_NE(batch, nullptr);
+    ASSERT_TRUE(batch->putChecked("batch-sync", std::vector<uint8_t>{1}));
+    failure.arm();
+    EXPECT_EQ(batch->commitWithOutcome(),
+              RocksDBWrapper::CommitOutcome::DurabilityUnconfirmed);
+    EXPECT_EQ(batch->getLastCommitOutcome(),
+              RocksDBWrapper::CommitOutcome::DurabilityUnconfirmed);
+    EXPECT_TRUE(failure.triggered());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       SynchronousWriteBatchWithIndexSyncFailureIsExplicit) {
+    WalSyncFailure failure;
+    WalSyncFaultEnv env(failure);
+    auto cfg = config();
+    cfg.env = &env;
+    cfg.force_sync_on_write = true;
+    RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+
+    auto batch = db.createWriteBatchWithIndex();
+    ASSERT_NE(batch, nullptr);
+    ASSERT_TRUE(batch->putChecked(
+        "indexed-batch-sync", std::vector<uint8_t>{2}));
+    failure.arm();
+    EXPECT_EQ(batch->commitWithOutcome(),
+              RocksDBWrapper::CommitOutcome::DurabilityUnconfirmed);
+    EXPECT_EQ(batch->getLastCommitOutcome(),
+              RocksDBWrapper::CommitOutcome::DurabilityUnconfirmed);
+    EXPECT_TRUE(failure.triggered());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       SynchronousDirectWriteSyncFailureIsExplicit) {
+    WalSyncFailure failure;
+    WalSyncFaultEnv env(failure);
+    auto cfg = config();
+    cfg.env = &env;
+    cfg.force_sync_on_write = true;
+    RocksDBWrapper db(cfg);
+    ASSERT_TRUE(db.open());
+
+    failure.arm();
+    EXPECT_EQ(db.putWithOutcome(
+                  "direct-sync", std::vector<uint8_t>{3}),
+              RocksDBWrapper::CommitOutcome::DurabilityUnconfirmed);
+    EXPECT_TRUE(failure.triggered());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
+       CheckedBatchAdmissionRejectsForbiddenMutationWithoutFallback) {
+    RocksDBWrapper db(config());
+    ASSERT_TRUE(db.open());
+
+    auto batch = db.createWriteBatch();
+    ASSERT_NE(batch, nullptr);
+    batch->put("ordinary", std::vector<uint8_t>{1});
+    EXPECT_FALSE(batch->putChecked(
+        "node:forbidden", std::vector<uint8_t>{2}));
+    EXPECT_EQ(batch->commitWithOutcome(),
+              RocksDBWrapper::CommitOutcome::Failed);
+    const auto ordinary = db.get("ordinary");
+    ASSERT_TRUE(ordinary);
+    EXPECT_FALSE(ordinary.value());
+}
+
+TEST_F(RocksDbTypedReadLifecycleTest,
        SingleAndMultiGetPreserveFoundNotFoundCardinalityAndOrder) {
     RocksDBWrapper db(config());
     ASSERT_TRUE(db.open());

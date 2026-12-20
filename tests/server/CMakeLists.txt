@@ -312,8 +312,17 @@ foreach(_src IN LISTS SERVER_MODULE_TEST_SOURCES)
             TARGET ${_target}
             TIER unit
             TIMEOUT 180
-            ARGS --gtest_filter=IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*:ExcerptApiIntegrationTest.*:PlainExcerptApiIntegrationTest.*
+            ARGS --gtest_filter=ApiIntegrationTest.IndexRebuild_*:IsolatedTransactionApiIntegrationTest.*:AuthenticatedApiIntegrationTest.ModelArtifactTrainingRunListingUsesAuthenticatedHttpIngress:AuthenticatedApiIntegrationTest.ModelArtifactPurgeUsesAuthenticatedHttpIngress:AuthenticatedTensorProjectionIntegrationTest.HttpTensorMutationSurvivesConcurrentProjectionRefresh:TensorIndexApiIntegrationTest.*:AuthenticatedTensorIndexApiIntegrationTest.*:ExcerptApiIntegrationTest.*:PlainExcerptApiIntegrationTest.*
             LABELS release_critical server transaction http_ingress rollback
+        )
+        themis_register_module_focused_test(
+            MODULE server
+            NAME test_api_integration_entity_write_concern_server_FocusedTests
+            TARGET ${_target}
+            TIER unit
+            TIMEOUT 180
+            ARGS --gtest_filter=ApiIntegrationTest.EntityWriteConcernOneSucceedsOverHttp:ApiIntegrationTest.EntityInvalidWriteConcernFailsOverHttpBeforeMutation:ApiIntegrationTest.EntityUnavailableReplicationConcernFailsOverHttpBeforeMutation:ApiIntegrationTest.EntityAllConcernWithDisabledCoordinatorFailsOverHttpBeforeMutation:ApiIntegrationTest.EntityAllConcernWaitsForEveryConfiguredAckOverHttp
+            LABELS release_critical server http_ingress write_concern
         )
         themis_register_module_focused_test(
             MODULE server

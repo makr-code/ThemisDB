@@ -1234,7 +1234,8 @@ SchemaManager::SchemaMutationResult SchemaManager::setTableSchemaWithResult(
     }
     // Persistence is the acknowledgement boundary. Publish the override only
     // after the durable record is accepted.
-    if (!transaction->commit()) {
+    if (transaction->commitWithOutcome() !=
+        RocksDBWrapper::CommitOutcome::Committed) {
         transaction->rollback();
         return {SchemaMutationError::storage_failure,
                 "Failed to commit schema"};
@@ -1481,7 +1482,8 @@ SchemaManager::SchemaMutationResult SchemaManager::patchTableSchemaWithResult(
         return {SchemaMutationError::storage_failure,
                 "Failed to encode schema patch"};
     }
-    if (!transaction->commit()) {
+    if (transaction->commitWithOutcome() !=
+        RocksDBWrapper::CommitOutcome::Committed) {
         transaction->rollback();
         return {SchemaMutationError::storage_failure,
                 "Failed to commit schema patch"};
@@ -1531,7 +1533,8 @@ bool SchemaManager::deleteTableSchema(std::string_view table_name) {
                      table_name);
         return false;
     }
-    if (!transaction->commit()) {
+    if (transaction->commitWithOutcome() !=
+        RocksDBWrapper::CommitOutcome::Committed) {
         transaction->rollback();
         spdlog::warn("SchemaManager: Failed to commit schema deletion for table '{}'", table_name);
         return false;

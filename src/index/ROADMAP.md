@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-02"
-Last Updated: "2026-12-18"
+Last Updated: "2026-12-19"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -356,7 +356,7 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   disable constraints or leave partial effects; valid supported formats,
   including any explicitly retained historical marker, remain usable.
   Test both write paths and cache hit/miss with real RocksDB.
-  Progress (2026-12-18): batch and transaction put/delete callers now perform
+  Progress (2026-12-19): batch and transaction put/delete callers now perform
   strict metadata preflight before staging the relational mutation or index
   changes. Cached snapshots must be structurally complete and strictly
   validated; fresh scans validate each marker, required active state, TTL
@@ -364,10 +364,12 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   markers remain explicitly accepted. Unknown uniqueness markers, malformed
   range/state/geo/partial/full-text values, missing required state/config maps,
   and TTL expiry overflow fail closed. Offline and online rebuilds run the
-  same metadata preflight before touching live entries. Focused tests cover
-  both mutation paths, cache hit/miss, delete, rebuild and TTL overflow with
-  real RocksDB. Completion remains open for the separate rebuild atomicity and
-  broad scan-failure cleanup work described by adjacent roadmap items.
+  same metadata preflight before touching live entries. Focused test source
+  now covers both mutation paths, cache hit/miss, delete, rebuild and TTL
+  overflow with real RocksDB. No retained 2026-12-19 execution result was
+  available for this worktree, so the test and acceptance run remains open.
+  Separate rebuild atomicity and broad scan-failure cleanup remain tracked by
+  the adjacent roadmap items.
 - [ ] **P1: Specify and prevalidate chunked bulk writes** (Target: v2.5.0).
   `putBatch` validates primary keys only while processing each chunk and reads
   old entities from the database, so an invalid later input can be reported
@@ -419,54 +421,76 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   cancellation and peak memory for large builds; the current synchronous
   implementation is O(N), and unique builds retain an additional O(N) value
   set.
-- [ ] **P0: Make secondary-index rebuilds complete and recoverable**
-  (Target: v2.5.0). `rebuildIndex` removes live entries and writes replacements
-  individually; callback cancellation can leave a partial index. Its range
-  cleanup targets the legacy prefix while rebuilt entries use the v1 prefix.
-  The bounded online-rebuild slice now holds the secondary-index writer gate,
-  validates a complete entity snapshot, persists replacements under a shadow
-  prefix, and atomically promotes only a fully traversed build. Iterator/read,
-  entity-parse, shadow-write, and publication-commit failures return an error;
-  cancellation and corruption preserve the published live index. Interrupted
-  shadow state is recoverable by the next attempt, which clears it before
-  rebuilding. This slice covers the existing TTL, full-text, geo, sparse, range,
-  composite, regular, and partial online builders. `rebuildIndex` and the HTTP
-  rebuild contract still require status-returning completion/failure work.
-  Offline cancellation can leave the live index partial while its active
-  marker remains; online range rebuild remains unavailable if it exits before
-  successful promotion. Offline and online fulltext rebuilds create token
-  entries but do not rebuild the term-frequency
-  and document-length records used by BM25. Define explicit outcomes,
-  cancellation and recovery, type-specific completeness and a writer fence or
-  equivalent change reconciliation through publication. Validate duplicates
-  before publishing unique generations; use checked storage operations and
-  prevent incomplete generations from being served as complete. Acceptance:
-  direct and online rebuilds, callback cancellation, concurrent insert/update/
-  delete at scan and cutover, injected read/write/commit failures and restart
-  leave either a verified generation or explicit unavailability; check stale
-  v1 range entries and fulltext postings, frequencies, lengths and ranking
-  against a freshly built reference on real RocksDB. Unsupported rebuild
-  types must return an explicit error rather than silently doing nothing.
+- [~] **P0: Make secondary-index rebuilds complete and recoverable**
+  (Target: v2.5.0). The direct `rebuildIndex` contract returns `Status` and
+  uses the same checked shadow build/publication protocol as online rebuild.
+  Cancellation,
+  snapshot read, entity parse, shadow write, uniqueness and commit failures
+  preserve the published generation; a later attempt removes incomplete shadow
+  keys before retrying. The secondary-index writer gate covers scan through
+  atomic publication. Range publication removes both legacy and stale v1
+  entries and republishes the active state. Fulltext publication atomically
+  replaces postings, term-frequency and document-length families used by
+  BM25, and removes stale keys in all three families. Unsupported or malformed
+  definitions fail explicitly rather than silently returning.
+  Progress (2026-12-19): the HTTP path now exclusively selects the atomic
+  online rebuild. It propagates explicit success, in-progress, unsupported and
+  failure manager outcomes and does not fall back to the old success-shaped
+  API. Registered test source exercises every HTTP outcome. Execution evidence
+  and failure-injection/reopen coverage remain open; source presence and
+  registration do not close this P0. Focused real-RocksDB test source now covers
+  direct/offline and online cancellation with retry, plus a concurrent writer
+  held behind the scan-to-publication fence. The bounded
+  `bench_index_rebuild` resource target records elapsed time, live/shadow entry
+  counts, a logical write-entry proxy, and best-effort process RSS for 256
+  regular-index entities. On 2026-12-19 the Windows Debug isolated F: build
+  completed one iteration of each direct/offline and online resource case:
+  63.695 ms / 87.624 ms elapsed, 1,024 logical write entries (4x proxy), and
+  1.368 MiB / 0.412 MiB sampled process-RSS delta. Cancellation/retry completed
+  in 7.778 ms / 75.855 ms offline and 8.027 ms / 83.364 ms online; the
+  concurrent-writer cases preserved the old 256 entries and ended with 257
+  published entries after the fenced retry. This is bounded correctness and
+  resource evidence, not a production baseline: the write proxy excludes WAL,
+  SST and compaction I/O, RSS is not allocator-tracked memory, timing comes from
+  a Debug build, and repeatability/scale/tail-latency evidence remains open.
 - [ ] **P1: Bound secondary-index lifecycle resource use**
   (Target: v3.0.0). Creation and online promotion can accumulate an entire
-  generation in one write batch, while offline rebuild collects live keys and
-  performs individual writes. Benchmark build, rebuild and cutover with
+  generation in one write batch, while shadow rebuilds persist a generation
+  before publication. Benchmark build, rebuild and cutover with
   increasing recorded dataset sizes and concurrent writers; capture peak
   memory, write amplification, throughput and p95/p99 latency alongside
   correctness. Define configurable resource budgets and an operator-approved
   baseline before changing batching; bounded work must not weaken generation
   completeness or crash recovery.
-- [ ] **P0: Make incomplete fallback results explicit** (Target: v2.5.0).
-  In `src/index/vector_index.cpp`, the empty-cache brute-force scan skips
-  malformed entities and some decryption failures. Define and implement an
-  explicit error or documented partial-result contract, including iterator
-  failures; propagate it to query/server callers rather than reporting
-  unqualified complete results. Acceptance: real RocksDB tests inject corrupt
-  records, decryption and scan failures and verify no silent completeness
-  claim; normal empty results, cancellation and valid candidates retain their
-  specified behavior. Coordinate with the existing generation/publication
-  work below; do not claim the prefix proves namespace ownership.
-- [ ] **P0: Make advanced vector KNN selection truthful on the direct HTTP path**
+  Progress (2026-12-19): `bench_index_rebuild` replaces the previous
+  100,000-entity/seven-type workload with bounded direct/offline and online
+  cases at 256 regular entries, including cancellation/retry and one
+  concurrent-writer fence. The initial Debug run recorded 2.73k/s (offline) and
+  2.73k/s (online) aggregate throughput, RSS peaks of 36.884 MiB / 36.340 MiB,
+  successful cancellation preservation for all 256 entries, and
+  `writer_fenced=1` in both modes. This establishes the focused evidence shape,
+  not a production resource budget: it does not measure allocator ownership,
+  physical write amplification, repeatable or representative throughput, tail
+  latency, compaction, multiple concurrent writers or large/mixed index
+  families. Those remain open before this item can be closed.
+- [~] **P0: Make incomplete fallback results explicit** (Target: v2.5.0).
+  The empty-cache brute-force fallback must distinguish malformed records,
+  decryption failures and RocksDB iterator failures from a valid empty result,
+  and must preserve that outcome through query/server callers. Coordinate
+  with the existing generation/publication work below; do not claim the prefix
+  proves namespace ownership.
+  Progress (2026-12-19): corrupt-record and decryption exceptions stop the scan
+  with an empty error result; terminal RocksDB scan status is returned by the
+  wrapper and preserved by the manager. The legacy filtered brute-force path
+  now also consumes that status instead of reporting an empty success, and
+  evaluator filtering preserves the underlying complete/backend/fallback
+  outcome. Direct HTTP maps operational errors to HTTP 500 and incomplete
+  searches to HTTP 206, neither with a fallback-success payload. Focused
+  real-RocksDB tests cover malformed stored records, encrypted-record failures,
+  and a physically corrupted SST iterator failure. The item remains in
+  progress until those exact targets are configured and executed; no build or
+  test run was performed for this worktree update.
+- [~] **P0: Make advanced vector KNN selection truthful on the direct HTTP path**
   (Target: v2.5.0). `VectorApiHandler::handleSearch` composes
   `VectorIndexManager::searchKnn` directly, but `searchKnnImpl_` does not
   dispatch to `advanced_index_`; FAISS-backed IVF/HNSW/PQ initialization can
@@ -479,12 +503,33 @@ registered as first-class `AnnScopeKind` values with hot/cold routing and observ
   failure is explicit, and any configured fallback is observable rather than
   inferred from an advanced-index object. Coordinate ingress wiring and
   truthful configuration/status with [server](../server/ROADMAP.md).
-  Progress (2026-12-18): the FAISS manager lifecycle now fails closed instead
-  of presenting a configured-object fallback; ScaNN direct HTTP selection and
-  exact filtered fallback carry explicit backend/completeness metadata, and
-  focused HTTP tests cover complete fallback plus incomplete top-k. The
-  checkbox remains open because FAISS-enabled and DiskANN runtime acceptance
-  is not yet evidenced by this change.
+  Progress (2026-12-19): `VectorIndexManager` now compiles against real FAISS
+  via `THEMIS_HAS_FAISS`, publishes ID-mapped HNSW writes, trains and publishes
+  IVF only after the bounded `40 * nlist` set, and rejects pending/runtime
+  failures without HNSW or brute-force substitution. DiskANN now performs a
+  writable-path runtime check and rejects unverified existing graph metadata.
+  Direct HTTP preserves `faiss`/`diskann`, availability failures and partial
+  candidate metadata. Focused contract test source covers both compile-time
+  availability branches and bounded available/unavailable runtime paths, but
+  its execution is not established by this reconciliation. CUDA/GPU selection
+  is deliberately not part of this manager path; Vulkan remains primary. The
+  item remains in progress until configured FAISS and DiskANN artifacts run on
+  their production build targets and bounded recall/resource evidence is
+  recorded. CMake now registers the bounded
+  `module_index_test_vector_backend_contract_focused` target for the
+  `ann-disabled`, `ann-faiss-enabled`, and `ann-diskann-enabled` presets.
+  `ann-disabled` is the explicit unavailable-behavior gate; enabled presets
+  require real backend availability and install no substitute.
+
+  No build or measurement was run for this update, so the item remains open.
+  On an appropriate Linux runner, run:
+  `cmake --preset ann-disabled`,
+  `cmake --build --preset ann-disabled`,
+  and `ctest --preset ann-disabled`; then repeat the build and CTest commands
+  for `ann-faiss-enabled` and `ann-diskann-enabled`. Recall@k, tail latency,
+  peak memory, and disk-I/O evidence remain pending a runnable
+  backend-specific benchmark. Disabled-preset output must not be presented as
+  enabled-backend evidence.
 - [ ] **P1: Measure and bound search/write contention** (Target: v3.0.0).
   Using `benchmarks/ann/bench_vector_search.cpp` or a production-backed
   extension, compare warm-cache, empty-cache and enabled ANN paths under

@@ -2924,7 +2924,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/index/bench_index_rebuild.cpp")
         COMPONENT benchmarks
     )
 
-    message(STATUS "  IndexRebuild: secondary index build time, online rebuild read-QPS impact, WriteBatch throughput")
+    message(STATUS "  IndexRebuild: bounded online/offline resource, cancellation/retry, and writer-fence cases")
 endif()
 
 # ============================================================================

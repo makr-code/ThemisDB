@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-18"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-19"
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -44,6 +44,19 @@ in the roadmap.
 `GPUVectorIndex` only uses its CPU search path after a GPU runtime failure when
 `Config::allowCPUFallback` is enabled. With fallback disabled, single and batch
 search fail closed even after a GPU backend initialized successfully.
+
+`VectorIndexManager` reports optional FAISS and DiskANN as available only when
+both their build gate and runtime initialization succeed. FAISS IVF training
+gaps and unavailable or unwritable DiskANN paths fail closed; no synthetic
+backend or exact-search fallback is substituted. This manager path does not
+prioritize CUDA, preserving Vulkan as the primary GPU route.
+
+Secondary-index rebuilds are status-bearing and use shadow publication rather
+than a legacy non-atomic success path. Metadata and entity validation, scan,
+write, uniqueness and publication failures retain the live generation. HTTP
+`/index/rebuild` maps manager outcomes to explicit success, in-progress,
+unsupported and failure responses. These are source-backed contracts; their
+focused tests remain execution-gated by the [module roadmap](ROADMAP.md).
 
 makr-code approved the bounded graph compatibility migrations
 `INDEX-AUD-GI-01/02/03`. Direct rewrites of legacy `_sensitive=true` edges now

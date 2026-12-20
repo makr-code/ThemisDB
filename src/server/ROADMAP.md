@@ -1,8 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-08-17"
-Last Updated: "2026-12-18"
-Last Updated: "2026-12-14"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -178,7 +177,7 @@ and [server API contract](API.md).
   Measured coverage and full enabled-transport CI evidence remain acceptance
   requirements; do not infer them from registration or workflow changes.
 
-- [ ] **P0: Make index DDL providers consistent across transports**
+- [~] **P0: Make index DDL providers consistent across transports**
   (Target: v2.5.0). `POST /index/create` has a route-schema/handler mismatch:
   request validation requires `field`, while `IndexApiHandler::handleCreate()`
   consumes `table` and `column` or `columns`; full-text config is read from
@@ -186,12 +185,14 @@ and [server API contract](API.md).
   maps failed create statuses to HTTP 400, including storage/scan/commit
   failures. `POST /index/drop` dispatches only regular or range drop; other
   type values fall through to regular drop and can return success without
-  removing a specialized index. `POST /index/rebuild` calls void manager APIs
-  and returns `success: true` plus statusless stats even when the manager
-  returns early or does no work; the handler passes no progress/cancellation
-  callback or request context. Align payloads and type dispatch with the
-  supported index operations, expose typed completion/failure outcomes, and
-  preserve backend failures through HTTP. MCP's local index handlers also use
+  removing a specialized index. `POST /index/rebuild` now always uses the
+  atomic online manager path and returns explicit `success`, `in_progress`,
+  `unsupported`, or `failure` outcomes; no offline success-shaped fallback is
+  available. Registered HTTP test source covers all four outcomes, but no
+  retained execution result was available for this worktree. The handler still
+  has no request-context cancellation. Align payloads and type dispatch with
+  the remaining supported index operations and preserve backend failures
+  through HTTP. MCP's local index handlers also use
   `SecondaryIndexManager`, but `HttpServer` unregisters `create_index` and
   `drop_index` before network exposure. RPC create/drop only write/delete
   `_idx_meta:` descriptors, and `get_index_operations` lists those descriptors;
@@ -1043,7 +1044,7 @@ and storage closes exactly once.
   delivery before stream termination, disconnect, restart and duplicate ACK
   via real HTTP dispatch where the path is enabled. Measure concurrent stream
   impact and p95/p99 latency against an approved isolated-server baseline.
-- [ ] **P0: Reject unsatisfied entity write concerns before success**
+- [~] **P0: Reject unsatisfied entity write concerns before success**
   (Target: v2.5.0). `handlePut` now rejects malformed concern values and
   preflights WAL/coordinator topology and identity before mutation for
   MAJORITY, ALL and QUORUM. ONE remains a primary-local concern. There is no
@@ -1054,9 +1055,12 @@ and storage closes exactly once.
   `retry_safe: false`; they do not claim rollback. Focused tests cover
   invalid values, missing/disabled dependencies, timeout after primary
   commit, verified durable ACKs and RAID failure. Real HTTP coverage covers
-  ONE, invalid values and unavailable replication. The checkbox remains open
-  until the isolated entity target and server HTTP integration target execute
-  successfully, including a real HTTP ALL and disabled-coordinator path.
+  ONE, invalid values and unavailable replication. Registered real-HTTP test
+  source now drives ALL with two configured replicas, asserts that the request
+  remains pending after the first ACK, and checks disabled-coordinator
+  rejection, an empty WAL and no mutation. No retained 2026-12-19 execution
+  result was available for either the isolated entity target or the registered
+  HTTP target, so this source-complete P0 remains execution-gated.
 - [ ] **P0: Correct entity storage-error responses** (Target: v2.5.0).
   `src/server/entity_api_handler.cpp::handleGet` consumes the status-aware
   storage contract and returns 404 only for a confirmed missing key. Checked
@@ -1328,6 +1332,17 @@ and storage closes exactly once.
   prefiltering before ANN, with shared string/integer/double/boolean index
   encoding between request JSON and stored `BaseEntity` values; missing filter
   dependencies fail visibly.
+  Progress (2026-12-19): direct vector search now exposes real FAISS/DiskANN
+  manager availability and runtime errors as HTTP failures with no result set,
+  while complete and explicitly partial outcomes retain `backend`, `fallback`,
+  `complete` and `incomplete_reason`. Real-RocksDB focused test source now
+  covers malformed fallback records, encrypted-record decryption failure and
+  a physically corrupted SST iterator failure at the direct `/vector/search`
+  handler boundary; each verifies no result set is returned as fallback
+  success. Existing focused source also covers unavailable build gates plus
+  selected available/unavailable backend runtime paths. No build or execution
+  evidence was produced for this update. This does not close pagination bounds
+  or treat CUDA as a preferred GPU route; Vulkan stays the primary GPU path.
   Define bounded `k`, cursor and result-memory limits, reject
   malformed/overflowing cursors, and document snapshot/stability semantics
   across repeated searches. Acceptance: focused HTTP tests cover maximum and

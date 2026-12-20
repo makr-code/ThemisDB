@@ -18801,7 +18801,7 @@ http::response<http::string_body> HttpServer::handleIndexStats(
  * @brief Handle Index Rebuild.
  * @param[in] req Input parameter.
  * @return Return value.
- * @details Calls: json::parse(), body(), contains(), makeErrorResponse(), rebuildIndex(), getIndexStats(), makeResponse(), dump().
+ * @details Calls: json::parse(), body(), contains(), makeErrorResponse(), rebuildIndexOnline(), getIndexStats(), makeResponse(), dump().
  */
 http::response<http::string_body> HttpServer::handleIndexRebuild(
     const http::request<http::string_body>& req
@@ -18816,16 +18816,42 @@ http::response<http::string_body> HttpServer::handleIndexRebuild(
         std::string table = body["table"];
         std::string column = body["column"];
 
-        // Rebuild the index
-        secondary_index_->rebuildIndex(table, column);
+        const uint32_t throttle_us = body.value("throttle_us", 0U);
+        const auto rebuild = secondary_index_->rebuildIndexOnline(
+            table, column, throttle_us);
+        json outcome_body = {
+            {"success", false},
+            {"outcome", "failure"},
+            {"table", table},
+            {"column", column},
+            {"online", true},
+            {"message", rebuild.message}
+        };
+        switch (rebuild.outcome) {
+        case SecondaryIndexManager::Status::Outcome::Success:
+            break;
+        case SecondaryIndexManager::Status::Outcome::InProgress:
+            outcome_body["outcome"] = "in_progress";
+            return makeResponse(
+                http::status::conflict, outcome_body.dump(), req);
+        case SecondaryIndexManager::Status::Outcome::Unsupported:
+            outcome_body["outcome"] = "unsupported";
+            return makeResponse(
+                http::status::not_implemented, outcome_body.dump(), req);
+        case SecondaryIndexManager::Status::Outcome::Failure:
+            return makeResponse(
+                http::status::internal_server_error, outcome_body.dump(), req);
+        }
 
         // Get updated stats
         auto stats = secondary_index_->getIndexStats(table, column);
         
         json resp = {
             {"success", true},
+            {"outcome", "success"},
             {"table", table},
             {"column", column},
+            {"online", true},
             {"entry_count", stats.entry_count},
             {"estimated_size_bytes", stats.estimated_size_bytes}
         };

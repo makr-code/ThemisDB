@@ -49,10 +49,26 @@ class SpatialIndexManager;
 class SecondaryIndexManager {
 public:
     struct Status {
+        enum class Outcome {
+            Success,
+            InProgress,
+            Unsupported,
+            Failure
+        };
+
         bool ok = true;
         std::string message;
+        Outcome outcome = Outcome::Success;
         static Status OK() { return {}; }
-        static Status Error(std::string msg) { return Status{false, std::move(msg)}; }
+        static Status Error(std::string msg) {
+            return Status{false, std::move(msg), Outcome::Failure};
+        }
+        static Status InProgress(std::string msg) {
+            return Status{false, std::move(msg), Outcome::InProgress};
+        }
+        static Status Unsupported(std::string msg) {
+            return Status{false, std::move(msg), Outcome::Unsupported};
+        }
     };
 
     /// Index compression configuration (v1.7.0).
@@ -547,11 +563,15 @@ public:
     // Liefert Statistiken für alle Indizes einer Tabelle
     std::vector<IndexStats> getAllIndexStats(const std::string& table);
     
-    // Rebuild eines Index (nützlich bei Inkonsistenzen)
-    void rebuildIndex(const std::string& table, const std::string& column);
+    // Rebuild eines Index (nützlich bei Inkonsistenzen).
+    // Failure/cancellation preserves the published generation; retry safely
+    // removes incomplete shadow state.
+    Status rebuildIndex(
+        const std::string& table, const std::string& column);
     // Rebuild mit Fortschritts-Callback: progress(done,total) -> true=weiter, false=abbrechen
-    void rebuildIndex(const std::string& table, const std::string& column,
-                      std::function<bool(size_t,size_t)> progress);
+    Status rebuildIndex(
+        const std::string& table, const std::string& column,
+        std::function<bool(size_t,size_t)> progress);
 
     // Online-Rebuild mit minimalem Lese-Impact:
     // Baut den Index in einem Shadow-Prefix auf, während der Live-Index für Reads verfügbar
@@ -560,9 +580,10 @@ public:
     // verhindern die Veröffentlichung und lassen den Live-Index unverändert.
     // throttle_us: Mikrosekunden Pause alle 100 Entities (0 = kein Throttling)
     // progress: optionaler Callback progress(done,total) -> true=weiter, false=abbrechen
-    Status rebuildIndexOnline(const std::string& table, const std::string& column,
-                              uint32_t throttle_us = 0,
-                              std::function<bool(size_t,size_t)> progress = nullptr);
+    Status rebuildIndexOnline(
+        const std::string& table, const std::string& column,
+        uint32_t throttle_us = 0,
+        std::function<bool(size_t,size_t)> progress = nullptr);
     
     // Rebuild aller Indizes einer Tabelle
     void reindexTable(const std::string& table);

@@ -1360,14 +1360,19 @@ Result<std::optional<std::string>> RocksDBWrapper::getString(std::string_view ke
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), rollback(), commit().
  */
 bool RocksDBWrapper::put(std::string_view key, const std::vector<uint8_t>& value) {
+    return putWithOutcome(key, value) == CommitOutcome::Committed;
+}
+
+RocksDBWrapper::CommitOutcome RocksDBWrapper::putWithOutcome(
+    std::string_view key, const std::vector<uint8_t>& value) {
     if (isGraphStorageKey(key)) {
         THEMIS_WARN("RocksDBWrapper::put: graph key writes require a graph-manager capability");
-        return false;
+        return CommitOutcome::Failed;
     }
     OperationGuard operation_guard(this);
     if (!operation_guard) {
         themis::utils::Logger::error("RocksDBWrapper::put: db_ is null");
-        return false;
+        return CommitOutcome::Failed;
     }
     
     // TransactionDB requires all writes to go through transactions for MVCC semantics
@@ -1375,21 +1380,20 @@ bool RocksDBWrapper::put(std::string_view key, const std::vector<uint8_t>& value
     auto txn = beginTransaction();
     if (!txn) {
         themis::utils::Logger::error("RocksDBWrapper::put: failed to begin transaction");
-        return false;
+        return CommitOutcome::Failed;
     }
     
     if (!txn->put(key, value)) {
         themis::utils::Logger::error("RocksDBWrapper::put (transaction): put failed");
         txn->rollback();
-        return false;
-    }
-    
-    if (!txn->commit()) {
-        themis::utils::Logger::error("RocksDBWrapper::put (transaction): commit failed");
-        return false;
+        return CommitOutcome::Failed;
     }
 
-    return true;
+    const auto outcome = txn->commitWithOutcome();
+    if (outcome != CommitOutcome::Committed) {
+        themis::utils::Logger::error("RocksDBWrapper::put (transaction): commit failed");
+    }
+    return outcome;
 }
 
 /**
@@ -1400,21 +1404,26 @@ bool RocksDBWrapper::put(std::string_view key, const std::vector<uint8_t>& value
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), val_vec(), begin(), end(), rollback(), commit().
  */
 bool RocksDBWrapper::put(std::string_view key, std::string_view value) {
+    return putWithOutcome(key, value) == CommitOutcome::Committed;
+}
+
+RocksDBWrapper::CommitOutcome RocksDBWrapper::putWithOutcome(
+    std::string_view key, std::string_view value) {
     if (isGraphStorageKey(key)) {
         THEMIS_WARN("RocksDBWrapper::put: graph key writes require a graph-manager capability");
-        return false;
+        return CommitOutcome::Failed;
     }
     OperationGuard operation_guard(this);
     if (!operation_guard) {
         themis::utils::Logger::error("RocksDBWrapper::put (string_view): db_ is null");
-        return false;
+        return CommitOutcome::Failed;
     }
     
     // TransactionDB requires all writes to go through transactions for MVCC semantics
     auto txn = beginTransaction();
     if (!txn) {
         themis::utils::Logger::error("RocksDBWrapper::put (string_view): failed to begin transaction");
-        return false;
+        return CommitOutcome::Failed;
     }
     
     // Convert string_view to vector for transaction API
@@ -1422,15 +1431,14 @@ bool RocksDBWrapper::put(std::string_view key, std::string_view value) {
     if (!txn->put(key, val_vec)) {
         themis::utils::Logger::error("RocksDBWrapper::put (string_view, transaction): put failed");
         txn->rollback();
-        return false;
-    }
-    
-    if (!txn->commit()) {
-        themis::utils::Logger::error("RocksDBWrapper::put (string_view, transaction): commit failed");
-        return false;
+        return CommitOutcome::Failed;
     }
 
-    return true;
+    const auto outcome = txn->commitWithOutcome();
+    if (outcome != CommitOutcome::Committed) {
+        themis::utils::Logger::error("RocksDBWrapper::put (string_view, transaction): commit failed");
+    }
+    return outcome;
 }
 
 /**
@@ -1440,21 +1448,25 @@ bool RocksDBWrapper::put(std::string_view key, std::string_view value) {
  * @details Calls: themis::utils::Logger::error(), beginTransaction(), rollback(), commit().
  */
 bool RocksDBWrapper::del(std::string_view key) {
+    return delWithOutcome(key) == CommitOutcome::Committed;
+}
+
+RocksDBWrapper::CommitOutcome RocksDBWrapper::delWithOutcome(std::string_view key) {
     if (isGraphStorageKey(key)) {
         THEMIS_WARN("RocksDBWrapper::del: graph key writes require a graph-manager capability");
-        return false;
+        return CommitOutcome::Failed;
     }
     OperationGuard operation_guard(this);
     if (!operation_guard) {
         themis::utils::Logger::error("RocksDBWrapper::del: db_ is null");
-        return false;
+        return CommitOutcome::Failed;
     }
 
     // Keep write path consistent with MVCC: always go through a transaction
     auto txn = beginTransaction();
     if (!txn) {
         themis::utils::Logger::error("RocksDBWrapper::del: failed to begin transaction");
-        return false;
+        return CommitOutcome::Failed;
     }
 
     // delete_no_nullptr scanner alert (line 880): txn is a non-null shared_ptr
@@ -1462,15 +1474,15 @@ bool RocksDBWrapper::del(std::string_view key) {
     if (!txn->del(key)) {
         themis::utils::Logger::error("RocksDBWrapper::del (transaction): delete failed");
         txn->rollback();
-        return false;
+        return CommitOutcome::Failed;
     }
 
-    if (!txn->commit()) {
+    const auto outcome = txn->commitWithOutcome();
+    if (outcome != CommitOutcome::Committed) {
         themis::utils::Logger::error("RocksDBWrapper::del (transaction): commit failed");
-        return false;
     }
 
-    return true;
+    return outcome;
 }
 
 /**
@@ -1480,26 +1492,33 @@ bool RocksDBWrapper::del(std::string_view key) {
  * @details Calls: themis::utils::Logger::error(), empty(), createWriteBatch(), put(), commit().
  */
 bool RocksDBWrapper::putBatch(const std::vector<KeyValuePair>& pairs) {
+    return putBatchWithOutcome(pairs) == CommitOutcome::Committed;
+}
+
+RocksDBWrapper::CommitOutcome RocksDBWrapper::putBatchWithOutcome(
+    const std::vector<KeyValuePair>& pairs) {
     OperationGuard operation_guard(this);
     if (!operation_guard) {
         themis::utils::Logger::error("RocksDBWrapper::putBatch: db_ is null");
-        return false;
+        return CommitOutcome::Failed;
     }
     if (pairs.empty()) {
-        return true;
+        return CommitOutcome::Committed;
     }
 
     auto batch = createWriteBatch();
     if (!batch) {
         themis::utils::Logger::error("RocksDBWrapper::putBatch: failed to create write batch");
-        return false;
+        return CommitOutcome::Failed;
     }
 
     for (const auto& kv : pairs) {
-        batch->put(kv.key, kv.value);
+        if (!batch->putChecked(kv.key, kv.value)) {
+            return CommitOutcome::Failed;
+        }
     }
 
-    return batch->commit();
+    return batch->commitWithOutcome();
 }
 
 RocksDBWrapper::LocalWriteDurability
@@ -2263,31 +2282,41 @@ void RocksDBWrapper::WriteBatchWrapper::rejectSecondaryIndexWrite() noexcept {
  * @details Calls: Put(), rocksdb::Slice(), data(), size().
  */
 void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vector<uint8_t>& value) {
+    (void)putChecked(key, value);
+}
+
+bool RocksDBWrapper::WriteBatchWrapper::putChecked(
+    std::string_view key, const std::vector<uint8_t>& value) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
-        return;
+        return false;
     }
     if (graph_writer_ && RocksDBWrapper::isScopedVectorStorageKey(key)) {
         rejected_scoped_vector_write_ = true;
-        return;
+        return false;
     }
     if (scoped_vector_writer_ && !scoped_vector_writer_->ownsKey(key)) {
         rejected_scoped_vector_write_ = true;
-        return;
+        return false;
     }
     if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
         std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
         if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
             rejected_scoped_vector_write_ = true;
-            return;
+            return false;
         }
         mutation_keys_.emplace_back(key);
     }
-    batch_->Put(
+    const auto status = batch_->Put(
         rocksdb::Slice(key.data(),key.size()),
         rocksdb::Slice(reinterpret_cast<const char*>(value.data()),value.size())
     );
+    if (!status.ok()) {
+        rejected_staging_write_ = true;
+        return false;
+    }
     staged_values_[std::string(key)] = value;
+    return true;
 }
 
 /**
@@ -2296,28 +2325,37 @@ void RocksDBWrapper::WriteBatchWrapper::put(std::string_view key, const std::vec
  * @details Calls: Delete(), rocksdb::Slice(), data(), size().
  */
 void RocksDBWrapper::WriteBatchWrapper::del(std::string_view key) {
+    (void)delChecked(key);
+}
+
+bool RocksDBWrapper::WriteBatchWrapper::delChecked(std::string_view key) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
-        return;
+        return false;
     }
     if (graph_writer_ && RocksDBWrapper::isScopedVectorStorageKey(key)) {
         rejected_scoped_vector_write_ = true;
-        return;
+        return false;
     }
     if (scoped_vector_writer_ && !scoped_vector_writer_->ownsKey(key)) {
         rejected_scoped_vector_write_ = true;
-        return;
+        return false;
     }
     if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
         std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
         if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
             rejected_scoped_vector_write_ = true;
-            return;
+            return false;
         }
         mutation_keys_.emplace_back(key);
     }
-    batch_->Delete(rocksdb::Slice(key.data(),key.size()));
+    const auto status = batch_->Delete(rocksdb::Slice(key.data(), key.size()));
+    if (!status.ok()) {
+        rejected_staging_write_ = true;
+        return false;
+    }
     staged_values_[std::string(key)] = std::nullopt;
+    return true;
 }
 
 void RocksDBWrapper::WriteBatchWrapper::putGraph(
@@ -2326,9 +2364,12 @@ void RocksDBWrapper::WriteBatchWrapper::putGraph(
         rejected_graph_write_ = true;
         return;
     }
-    batch_->Put(
+    const auto status = batch_->Put(
         rocksdb::Slice(key.data(), key.size()),
         rocksdb::Slice(reinterpret_cast<const char*>(value.data()), value.size()));
+    if (!status.ok()) {
+        rejected_staging_write_ = true;
+    }
 }
 
 void RocksDBWrapper::WriteBatchWrapper::delGraph(std::string_view key) {
@@ -2336,7 +2377,10 @@ void RocksDBWrapper::WriteBatchWrapper::delGraph(std::string_view key) {
         rejected_graph_write_ = true;
         return;
     }
-    batch_->Delete(rocksdb::Slice(key.data(), key.size()));
+    const auto status = batch_->Delete(rocksdb::Slice(key.data(), key.size()));
+    if (!status.ok()) {
+        rejected_staging_write_ = true;
+    }
 }
 
 /**
@@ -2345,38 +2389,47 @@ void RocksDBWrapper::WriteBatchWrapper::delGraph(std::string_view key) {
  * @details Calls: commitBatch(), get().
  */
 bool RocksDBWrapper::WriteBatchWrapper::commit() {
+    return commitWithOutcome() == CommitOutcome::Committed;
+}
+
+RocksDBWrapper::CommitOutcome
+RocksDBWrapper::WriteBatchWrapper::commitWithOutcome() {
     // observability scanner alert (line 1299): WriteBatchWrapper::commit() delegates
     // to commitBatch() which contains its own THEMIS_DEBUG trace — false positive.
     if (!db_ || rejected_graph_write_ || rejected_scoped_vector_write_ ||
+        rejected_staging_write_ ||
         rejected_secondary_index_write_) {
-        return false;
+        last_commit_outcome_ = CommitOutcome::Failed;
+        return last_commit_outcome_;
     }
     if (graph_writer_) {
-        const bool committed = db_->commitBatch(batch_.get());
-        if (committed) {
+        last_commit_outcome_ = db_->commitBatchWithOutcome(batch_.get());
+        if (last_commit_outcome_ == CommitOutcome::Committed) {
             releaseSecondaryIndexWriteLock();
         }
-        return committed;
+        return last_commit_outcome_;
     }
     // Admit the operation before taking scoped_vector_write_mutex_. Lifecycle
     // transitions acquire db_lifecycle_mutex_ before the same scoped lock.
     OperationGuard operation_guard(db_);
     if (!operation_guard) {
-        return false;
+        last_commit_outcome_ = CommitOutcome::Failed;
+        return last_commit_outcome_;
     }
     std::lock_guard<std::mutex> vector_lock(db_->scoped_vector_write_mutex_);
     for (const auto& key : mutation_keys_) {
         if (!db_->isScopedVectorWriteAllowedLocked(key, scoped_vector_writer_)) {
-            return false;
+            last_commit_outcome_ = CommitOutcome::Failed;
+            return last_commit_outcome_;
         }
     }
     std::lock_guard<std::mutex> graph_lock(db_->graph_write_mutex_);
-    const bool committed =
-        db_->commitBatch(batch_.get(), operation_guard.get());
-    if (committed) {
+    last_commit_outcome_ =
+        db_->commitBatchWithOutcome(batch_.get(), operation_guard.get());
+    if (last_commit_outcome_ == CommitOutcome::Committed) {
         releaseSecondaryIndexWriteLock();
     }
-    return committed;
+    return last_commit_outcome_;
 }
 
 /**
@@ -2388,6 +2441,10 @@ void RocksDBWrapper::WriteBatchWrapper::rollback() {
     mutation_keys_.clear();
     staged_values_.clear();
     rejected_secondary_index_write_ = false;
+    rejected_graph_write_ = false;
+    rejected_scoped_vector_write_ = false;
+    rejected_staging_write_ = false;
+    last_commit_outcome_ = CommitOutcome::Failed;
     releaseSecondaryIndexWriteLock();
 }
 
@@ -2603,22 +2660,31 @@ RocksDBWrapper::WriteBatchWithIndexWrapper::~WriteBatchWithIndexWrapper() = defa
  * @details Calls: Put(), rocksdb::Slice(), data(), size().
  */
 void RocksDBWrapper::WriteBatchWithIndexWrapper::put(std::string_view key, const std::vector<uint8_t>& value) {
+    (void)putChecked(key, value);
+}
+
+bool RocksDBWrapper::WriteBatchWithIndexWrapper::putChecked(
+    std::string_view key, const std::vector<uint8_t>& value) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
-        return;
+        return false;
     }
     if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
         std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
         if (!db_->isScopedVectorWriteAllowedLocked(key, nullptr)) {
             rejected_scoped_vector_write_ = true;
-            return;
+            return false;
         }
         mutation_keys_.emplace_back(key);
     }
-    batch_->Put(
+    const auto status = batch_->Put(
         rocksdb::Slice(key.data(),key.size()),
         rocksdb::Slice(reinterpret_cast<const char*>(value.data()),value.size())
     );
+    if (!status.ok()) {
+        rejected_staging_write_ = true;
+    }
+    return status.ok();
 }
 
 /**
@@ -2627,19 +2693,28 @@ void RocksDBWrapper::WriteBatchWithIndexWrapper::put(std::string_view key, const
  * @details Calls: Delete(), rocksdb::Slice(), data(), size().
  */
 void RocksDBWrapper::WriteBatchWithIndexWrapper::del(std::string_view key) {
+    (void)delChecked(key);
+}
+
+bool RocksDBWrapper::WriteBatchWithIndexWrapper::delChecked(std::string_view key) {
     if (RocksDBWrapper::isGraphStorageKey(key)) {
         rejected_graph_write_ = true;
-        return;
+        return false;
     }
     if (RocksDBWrapper::isScopedVectorStorageKey(key)) {
         std::lock_guard<std::mutex> lock(db_->scoped_vector_write_mutex_);
         if (!db_->isScopedVectorWriteAllowedLocked(key, nullptr)) {
             rejected_scoped_vector_write_ = true;
-            return;
+            return false;
         }
         mutation_keys_.emplace_back(key);
     }
-    batch_->Delete(rocksdb::Slice(key.data(),key.size()));
+    const auto status =
+        batch_->Delete(rocksdb::Slice(key.data(), key.size()));
+    if (!status.ok()) {
+        rejected_staging_write_ = true;
+    }
+    return status.ok();
 }
 
 std::optional<std::vector<uint8_t>> RocksDBWrapper::WriteBatchWithIndexWrapper::getFromBatch(std::string_view key) const {
@@ -2699,35 +2774,45 @@ RocksDBWrapper::WriteBatchWithIndexWrapper::getFromBatchAndDB(
  * @details Calls: get(), Write(), ok().
  */
 bool RocksDBWrapper::WriteBatchWithIndexWrapper::commit() {
+    return commitWithOutcome() == CommitOutcome::Committed;
+}
+
+RocksDBWrapper::CommitOutcome
+RocksDBWrapper::WriteBatchWithIndexWrapper::commitWithOutcome() {
     // observability scanner alert (line 1364): WriteBatchWithIndex commit path is
     // intentionally lightweight; transactional tracing is provided by TransactionWrapper
     // when full MVCC isolation is required — false positive.
     if (!db_ || !batch_ || rejected_graph_write_ ||
-        rejected_scoped_vector_write_) {
-      return false;
+        rejected_scoped_vector_write_ || rejected_staging_write_) {
+      last_commit_outcome_ = CommitOutcome::Failed;
+      return last_commit_outcome_;
     }
     
     // DESIGN NOTE: WriteBatchWithIndex uses direct DB write (not Transaction) for performance
     // This is intentional - batch operations provide atomicity without MVCC overhead
     // For full MVCC isolation, use TransactionWrapper instead
     
-    // WriteBatchWithIndex inherits from WriteBatch - cast to parent
-    rocksdb::WriteBatch* wb = dynamic_cast<rocksdb::WriteBatch*>(batch_.get());
+    rocksdb::WriteBatch* wb = batch_->GetWriteBatch();
     if (!wb) {
-      return false;
+      last_commit_outcome_ = CommitOutcome::Failed;
+      return last_commit_outcome_;
     }
     OperationGuard operation_guard(db_);
     if (!operation_guard) {
-        return false;
+        last_commit_outcome_ = CommitOutcome::Failed;
+        return last_commit_outcome_;
     }
     std::lock_guard<std::mutex> vector_lock(db_->scoped_vector_write_mutex_);
     for (const auto& key : mutation_keys_) {
         if (!db_->isScopedVectorWriteAllowedLocked(key, nullptr)) {
-            return false;
+            last_commit_outcome_ = CommitOutcome::Failed;
+            return last_commit_outcome_;
         }
     }
     std::lock_guard<std::mutex> graph_lock(db_->graph_write_mutex_);
-    return db_->commitBatch(wb, operation_guard.get());
+    last_commit_outcome_ =
+        db_->commitBatchWithOutcome(wb, operation_guard.get());
+    return last_commit_outcome_;
 }
 
 /**
@@ -2737,6 +2822,10 @@ bool RocksDBWrapper::WriteBatchWithIndexWrapper::commit() {
 void RocksDBWrapper::WriteBatchWithIndexWrapper::rollback() {
     batch_->Clear();
     mutation_keys_.clear();
+    rejected_graph_write_ = false;
+    rejected_scoped_vector_write_ = false;
+    rejected_staging_write_ = false;
+    last_commit_outcome_ = CommitOutcome::Failed;
 }
 
 /**
@@ -3182,7 +3271,15 @@ RocksDBWrapper::TransactionWrapper::commitWithOutcome() {
             if (!prep_st.ok()) {
                 THEMIS_ERROR("Transaction prepare failed before commit: {}", prep_st.ToString());
                 // Transaction is still active but prepare failed, caller should rollback
-                last_commit_outcome_ = CommitOutcome::Failed;
+                last_commit_outcome_ =
+                    (durability_ == LocalWriteDurability::SynchronousWal &&
+                     prep_st.IsNotSupported())
+                        ? CommitOutcome::UnsupportedDurability
+                        : ((durability_ ==
+                            LocalWriteDurability::SynchronousWal &&
+                            prep_st.IsIOError())
+                               ? CommitOutcome::DurabilityUnconfirmed
+                               : CommitOutcome::Failed);
                 return last_commit_outcome_;
             }
             prepared_ = true;
@@ -3424,17 +3521,28 @@ std::unique_ptr<RocksDBWrapper::TransactionWrapper> RocksDBWrapper::beginDurable
  * @details Calls: Write(), ok().
  */
 bool RocksDBWrapper::commitBatch(rocksdb::WriteBatch* batch) {
+    return commitBatchWithOutcome(batch) == CommitOutcome::Committed;
+}
+
+RocksDBWrapper::CommitOutcome
+RocksDBWrapper::commitBatchWithOutcome(rocksdb::WriteBatch* batch) {
     OperationGuard guard(this);
     if (!guard) {
-      return false;
+        return CommitOutcome::Failed;
     }
-    return commitBatch(batch, guard.get());
+    return commitBatchWithOutcome(batch, guard.get());
 }
 
 bool RocksDBWrapper::commitBatch(
     rocksdb::WriteBatch* batch, rocksdb::TransactionDB* guarded_db) {
-    if (!guarded_db) {
-        return false;
+    return commitBatchWithOutcome(batch, guarded_db) ==
+           CommitOutcome::Committed;
+}
+
+RocksDBWrapper::CommitOutcome RocksDBWrapper::commitBatchWithOutcome(
+    rocksdb::WriteBatch* batch, rocksdb::TransactionDB* guarded_db) {
+    if (!guarded_db || !batch || !write_options_) {
+        return CommitOutcome::Failed;
     }
     
     // DESIGN NOTE: WriteBatch uses direct DB write (not Transaction) for performance
@@ -3442,8 +3550,22 @@ bool RocksDBWrapper::commitBatch(
     // Batch operations are atomic at the RocksDB level but do not participate in
     // transaction isolation. For full MVCC isolation, use TransactionWrapper instead.
     
-    rocksdb::Status status = guarded_db->Write(*write_options_, batch);
-    return status.ok();
+    try {
+        rocksdb::Status status = guarded_db->Write(*write_options_, batch);
+        if (status.ok()) {
+            return CommitOutcome::Committed;
+        }
+        if (write_options_->sync && !write_options_->disableWAL) {
+            return status.IsNotSupported()
+                ? CommitOutcome::UnsupportedDurability
+                : CommitOutcome::DurabilityUnconfirmed;
+        }
+        return CommitOutcome::Failed;
+    } catch (...) {
+        return write_options_->sync && !write_options_->disableWAL
+            ? CommitOutcome::DurabilityUnconfirmed
+            : CommitOutcome::Failed;
+    }
 }
 
 /**

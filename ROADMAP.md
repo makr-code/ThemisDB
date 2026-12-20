@@ -15,7 +15,7 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.5-alpha
-**Last Updated:** 2026-12-19 (release-status authority synchronized to the canonical root `VERSION` and `RELEASE_TYPE`; provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, and VSIX out-of-box GitHub metadata bootstrap/readiness gating)
+**Last Updated:** 2026-12-19 (release-status authority synchronized to the canonical root `VERSION` and `RELEASE_TYPE`; provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, VSIX out-of-box GitHub metadata bootstrap/readiness gating, and the 2026-12-19 REST/index/storage source reconciliation; its focused tests remain execution-gated)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
 **Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
@@ -123,10 +123,10 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
 The rollout targets are M0 evidence/status reset by **2026-11-20**, v2.5.0 M1 Single-Node RC by **2027-03-31**, v3.0.0 M2 Multi-Node Beta by **2027-06-30**, and M3 GA Single-Node by **2027-06-30 subject to human sign-off**. These are planning targets, not a velocity-based forecast or a release commitment; M0 requires rebaselining. Their owners, measurable exits, and evidence links are tracked in the [audit roadmap crosswalk](audit/ROADMAP.md#cross-cutting-rollout-evidence-ownership-2026-11-09).
 
 - Current Wave A, Wave AB, Wave C, and Wave D closure manifests remain **open**. Issue closure or documentation updates do not promote these gates; only fresh, validated evidence can do so.
-- The test-quality baseline remains a dated static inventory and coverage is unavailable. Benchmark execution evidence was refreshed on 2026-12-19 in the Windows Release benchmark worktree: 406 registered CTests were discoverable with zero missing executables, focused production-path CTests were rebuilt and executed, and canonical JSON/Markdown release baselines were generated. The broad 155-case baseline remains `Conditionally Ready` (stable/watch/unstable/not-measurable cases remain explicit); only versioned, manifest-bound comparison profiles with stable required metrics may be treated as comparison-ready. This evidence does not close release or GA gates.
+- The test-quality baseline is a dated static inventory; coverage remains unavailable. The benchmark matrix is a dated inventory, not performance evidence: its latest recorded CI attempt failed during CMake configuration because RocksDB was unavailable, so benchmarks did not build or run.
 - Q3 pentest findings remain open in the evidence bundle. [#7813](https://github.com/makr-code/ThemisDB/issues/7813) tracks Q3-001, [#7491](https://github.com/makr-code/ThemisDB/issues/7491) owns the distinct RAG Q3-002 upload path, and [#7816](https://github.com/makr-code/ThemisDB/issues/7816) records Q3-003/004 triage without closing either finding. [#7817](https://github.com/makr-code/ThemisDB/issues/7817) separately tracks release-scoped BSI C5 evidence; Wave C/C4 remains gated.
 
-### Core-to-client hardening priorities (source reconciliation 2026-12-02)
+### Core-to-client hardening priorities (source reconciliation 2026-12-19)
 
 Start with a bounded single-node profile; the following is a dependency-aware
 work queue, not evidence that any profile has passed its release gates. Restrict
@@ -134,21 +134,23 @@ potentially unsafe exposed endpoints at a trusted ingress while authorization
 and deployment assumptions are being verified; confirmed security exposure or
 data-loss risk takes precedence over this ordering.
 
-1. **Transaction, storage and server:** reconcile single-owner terminal
-   decisions, RocksDB cleanup outcomes, counters/recovery records and HTTP
-   responses; validate races, retained handles, failures and reopen with real
-   storage and ingress. The current source has outcome-aware finalization and
-   HTTP rollback mappings, plus focused test sources; this reconciliation did
-   not establish their execution or full P0 acceptance. Earlier descriptions
-   of an unconditional HTTP rollback success in the
-   [transaction](src/transaction/ROADMAP.md) and
-   [server](src/server/ROADMAP.md) roadmaps need source and test reconciliation
-   before they are treated as current.
+1. **Transaction, storage and server:** direct/batch write completion now
+   exposes explicit local `CommitOutcome` values, and entity HTTP write
+   concerns fail closed before mutation or return explicit post-commit
+   uncertainty. Rebuild the focused targets and retain real-ingress,
+   fault/reopen, race and retained-handle results before closing the P0 gates.
+   Focused test source does not establish execution or full acceptance. See
+   [storage](src/storage/ROADMAP.md), [transaction](src/transaction/ROADMAP.md)
+   and [server](src/server/ROADMAP.md).
 2. **Storage, index and CDC:** establish commit, index and change-publication
    boundaries; prove staged checkpoint restore and recovery under failure and
    restart. A local commit, event capture, remote delivery and ownership
-   cutover are distinct guarantees. See [storage](src/storage/ROADMAP.md),
-   [index](src/index/ROADMAP.md) and [CDC](src/cdc/ROADMAP.md).
+   cutover are distinct guarantees. The 2026-12-19 index source adds strict
+   metadata preflight and status-bearing atomic shadow rebuild outcomes, with
+   corresponding test source. Concurrent writers, injected failures, restart,
+   and production/backend execution remain open. See
+   [storage](src/storage/ROADMAP.md), [index](src/index/ROADMAP.md) and
+   [CDC](src/cdc/ROADMAP.md).
 3. **Server, auth, security and cache:** establish trusted principal/tenant
    propagation and real-ingress authorization. Resolve cache-admin auth
    wiring and L3 tenant-key isolation, including the caller fingerprint
@@ -241,13 +243,8 @@ repository-wide class-hierarchy census or a measured performance report.
   success-shaped placeholder results on unsupported/error paths; framing
   drops fragmented or coalesced messages. `SVR-PG-01` already tracks the
   broader path; refine its acceptance for shared translation, real socket
-  framing, and provider-backed execution. Acceptance for BenchBase must
-  additionally prove JDBC DDL, prepared INSERT/UPDATE/DELETE, complete
-  relational SELECT results, serializable commit/rollback/restart behavior and
-  TPC-C/YCSB/SmallBank correctness invariants through a production-owned
-  listener. The fail-closed orchestrator and capability manifest are in
-  `benchmarks/benchbase/`. Do not treat this as a measured performance issue.
-  See [server](src/server/ROADMAP.md) and
+  framing, and provider-backed execution. Do not treat this as a measured
+  performance issue. See [server](src/server/ROADMAP.md) and
   [query](src/query/ROADMAP.md).
 - **Server composition — partial-startup cleanup gap:** A failure after
   RocksDB/provider acquisition can return from `main` without deterministically
@@ -448,6 +445,22 @@ from wrapper count alone.
 ### Storage recovery and streaming-ingest follow-up (2026-11-02)
 
 - STO-01 and STO-10 are **partially implemented** in current committed source; their test and performance evidence gates remain open. STO-07 remains open: a focused POSIX WAL subprocess test kills the worker after acknowledged appends, a rotation boundary, and a checkpoint boundary, then checks exact replay. That POSIX test remains unexecuted; kills inside syscalls, backup/restore and index consistency, required PR/nightly iteration artifacts, and the replay baseline remain open. Separately, the Windows Release `WALProcessCrashRecoveryTests` and `WALProcessUnobservedAppendTests` CTests passed 50 iterations each on 2026-12-07, with 46 and 42 iterations respectively crossing segment rotation. These portable harness runs do not execute the POSIX checkpoint test or prove in-syscall termination. The 2026-11-02 follow-up itself recorded no test or benchmark results; see [audit/ROADMAP.md](audit/ROADMAP.md) for diagnostic configure and Actions observations.
+- **Storage P0 wrapper durability test evidence (2026-12-19, source only):**
+  `RocksDBWrapperProcessCrashTests` is registered for the exact Direct,
+  Transaction, Batch, and BatchWithIndex production wrapper APIs. The dedicated
+  worker requires synchronous WAL durability, exposes the `CommitOutcome`,
+  blocks after each `Committed` acknowledgement, is forcibly terminated, and a
+  verifier subprocess checks exact acknowledged values and absence of the next
+  value. It is a local-filesystem process-restart test, not power-loss,
+  in-syscall, network-filesystem, storage-cache-loss, or corruption evidence.
+  No build or execution result is claimed for this change.
+- **Index/server REST P0 status (2026-12-19, source only):** strict
+  secondary-index metadata preflight, status-bearing shadow rebuilds, explicit
+  `/index/rebuild` HTTP outcomes, truthful vector backend failures, and
+  fail-closed entity write concerns are implemented with focused test source.
+  P0 items remain in progress until retained real-ingress, concurrent-writer,
+  fault/reopen and configured backend results are available. See the
+  [index](src/index/ROADMAP.md) and [server](src/server/ROADMAP.md) roadmaps.
 
 ## Current Roadmap Progress Metric (2026-12-01)
 

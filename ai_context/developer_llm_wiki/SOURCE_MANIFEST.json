@@ -1,8 +1,8 @@
 {
   "tool": "ai-dev-llm-wiki-sync",
   "version": "1.0.0",
-  "generated_at": "2026-12-18T13:01:33+00:00",
-  "source_count": 9729,
+  "generated_at": "2026-12-19T16:52:52+00:00",
+  "source_count": 9731,
   "sources": [
     {
       "path": ".github/workflows/benchmark-gate.yml",
@@ -49,9 +49,9 @@
     {
       "path": ".github/workflows/build-llama-submodule.yml",
       "category": "build_test_ci",
-      "size": 2885,
-      "sha256": "cd4f3231d5709257c091684510221099372024816dd523e3f327fe13d73f2b76",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 2980,
+      "sha256": "e8544766ec7ce75d69b1f17c71ffa65b6bfa62c9c9562d79750428d10e4c41c8",
+      "modified_utc": "2026-12-19T11:59:32+00:00"
     },
     {
       "path": ".github/workflows/build-llm-inference.yml",
@@ -161,9 +161,9 @@
     {
       "path": ".github/workflows/ga-promotion-signoff.yml",
       "category": "build_test_ci",
-      "size": 20756,
-      "sha256": "12754aec171561e49a976b7ec94d4ba795d3d369958a2fcb65e2957a6c9879b6",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 21209,
+      "sha256": "a9b2e768397139cb156d65093ea177c8c41293033968f63dbd4de818c8f08b8c",
+      "modified_utc": "2026-12-19T11:59:32+00:00"
     },
     {
       "path": ".github/workflows/gate-copilot-regression.yml",
@@ -196,9 +196,9 @@
     {
       "path": ".github/workflows/gate-pr-community-failclosed.yml",
       "category": "build_test_ci",
-      "size": 15416,
-      "sha256": "7514579b278e50e65ef54dd9f28bad154c6ca85ff59f31f32a7f776c261c2978",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 15801,
+      "sha256": "52677c6f903fc1333a19783e4b9d2d03c03a7ece16c161a7c0867cd92ec29c41",
+      "modified_utc": "2026-12-19T11:59:32+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-core.yml",
@@ -210,9 +210,9 @@
     {
       "path": ".github/workflows/gate-pr-doc-metadata.yml",
       "category": "build_test_ci",
-      "size": 17876,
-      "sha256": "504cf26ae42173b4413a182014982845efffa4a9613d1abe19dfa5f9a8c73bf8",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 18314,
+      "sha256": "a76c24d94b5b7e758a0353f46f24c97c2695e8f94ea1ada629a7a78e306d9aa5",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-doxygen-governance.yml",
@@ -224,9 +224,9 @@
     {
       "path": ".github/workflows/gate-pr-edition-license.yml",
       "category": "build_test_ci",
-      "size": 11009,
-      "sha256": "8c508978f04664d79502bc8ecd52ce0e10dcfed34b5f465b2b97809f22d62751",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 11282,
+      "sha256": "0867cbbf4b75a32b6cdc46ca8e59d5209846242e0d5f0f14a03adfe3681af693",
+      "modified_utc": "2026-12-19T11:59:32+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-file-size.yml",
@@ -245,16 +245,16 @@
     {
       "path": ".github/workflows/gate-pr-hash-sbom.yml",
       "category": "build_test_ci",
-      "size": 11021,
-      "sha256": "32e1915ebe79c5b8ce0798d320cf2b34ff41399e4da071357cdcd118d0c69965",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 11298,
+      "sha256": "e417afccf701ef86827a974442b7c48faf8be41358cafb1a792eff12d2c286fa",
+      "modified_utc": "2026-12-19T11:59:32+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-merge-readiness.yml",
       "category": "build_test_ci",
-      "size": 10792,
-      "sha256": "da04d82813e21ea28ca3ac88fb654e0c7d61a3f400013f25c9b2847b640bb221",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 11041,
+      "sha256": "1ce7dbd6a3a2ecc48fc1a5ebed0bfa39806766211c0169a55dc9470fe8a7877a",
+      "modified_utc": "2026-12-19T11:59:32+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-module-doxygen-xml.yml",
@@ -266,9 +266,9 @@
     {
       "path": ".github/workflows/gate-pr-plugin-boundary.yml",
       "category": "build_test_ci",
-      "size": 10279,
-      "sha256": "893726259c7569a2e33211dce8e9b9c8fb301775db0ee0e250d5dfd813f247f0",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 10544,
+      "sha256": "be8e53a9cc22aebfc52ebd797bb9c42c63ead1c3fc41a893d62ef2f5cb075243",
+      "modified_utc": "2026-12-19T11:59:32+00:00"
     },
     {
       "path": ".github/workflows/gate-pr-primary-doc-structure.yml",
@@ -385,9 +385,9 @@
     {
       "path": ".github/workflows/maintenance-compendium-sync.yml",
       "category": "build_test_ci",
-      "size": 16266,
-      "sha256": "2dae37d283b052877a4054d7ae1111ec357c1bd888c3887cc7d735fd602cc98a",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 16928,
+      "sha256": "587c8ea3a9dd49bf7c43fa3a4674bf00346cece575f62a63c1362f760979b8d6",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": ".github/workflows/maintenance-ctest-evidence-monitor.yml",
@@ -518,9 +518,9 @@
     {
       "path": ".github/workflows/release-evidence-chain.yml",
       "category": "build_test_ci",
-      "size": 16618,
-      "sha256": "b4d356065a31158564c415a5dc7cc0035b5f6cd02a3a87503529f6bc22524b6e",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 17005,
+      "sha256": "8a2ad24a9c9e1b7059678c9852c38ec900ce1a50e9405bb922a244cd757522ef",
+      "modified_utc": "2026-12-19T12:02:37+00:00"
     },
     {
       "path": ".github/workflows/release-linux-distribution.yml",
@@ -637,9 +637,9 @@
     {
       "path": ".github/workflows/reusable-docs-db-builder.yml",
       "category": "build_test_ci",
-      "size": 11368,
-      "sha256": "33c2d22f2916b5de4df12cd03a92ec20dece1355c12aed8db7cae9d3291d3529",
-      "modified_utc": "2026-12-13T11:21:37+00:00"
+      "size": 11641,
+      "sha256": "247e1adff18002028687ce9ec8e2911ca40c8eba8fa12bf19e139c27c6fb7fa9",
+      "modified_utc": "2026-12-19T11:59:32+00:00"
     },
     {
       "path": ".github/workflows/reusable-llm-model-cache.yml",
@@ -812,9 +812,9 @@
     {
       "path": "ROADMAP.md",
       "category": "governance_and_docs",
-      "size": 306033,
-      "sha256": "d7f73aeeabe2bc9c700a02120256c784d944a65c784ae1b3f7c6ba517600c7e5",
-      "modified_utc": "2026-12-18T10:23:39+00:00"
+      "size": 307454,
+      "sha256": "fd1faab1211648b265c8d6406a6167b10587c6e9d114bcaef0ef944c71857625",
+      "modified_utc": "2026-12-19T14:07:13+00:00"
     },
     {
       "path": "VERSIONING.md",
@@ -1036,16 +1036,16 @@
     {
       "path": "ai_context/api_contracts/storage.md",
       "category": "governance_and_docs",
-      "size": 17817,
-      "sha256": "dc18960cb92b0cc43571a010f860cb013c4440419a5bccbb3410c131110815ed",
-      "modified_utc": "2026-12-13T11:21:38+00:00"
+      "size": 18868,
+      "sha256": "b7ce567cff32a1afd8e1956bc1f1a871bdd1b2253447bb252068b24ff7a9e612",
+      "modified_utc": "2026-12-18T18:26:41+00:00"
     },
     {
       "path": "ai_context/api_contracts/transaction.md",
       "category": "governance_and_docs",
-      "size": 22339,
-      "sha256": "7f01af4ff1cf9d71e1f7ac49a3bc97764c370843794cc9b1858021e3e47a6a6c",
-      "modified_utc": "2026-12-15T11:04:40+00:00"
+      "size": 22506,
+      "sha256": "494e937ebd7fc181f0472a1e8e1b7c4df96ee58599ecc92ccc74e604c77dde3f",
+      "modified_utc": "2026-12-18T18:26:44+00:00"
     },
     {
       "path": "ai_context/developer_llm_wiki/AI_METADATA_AND_PROVENANCE.md",
@@ -18039,9 +18039,9 @@
     {
       "path": "docs/api/REST_API_REFERENCE.md",
       "category": "governance_and_docs",
-      "size": 18745,
-      "sha256": "3b5143acb83e132e254a85ddb0081e6b53cb353048d018fe9383739dba6a9b5d",
-      "modified_utc": "2026-12-13T11:22:03+00:00"
+      "size": 19236,
+      "sha256": "7f0f530aa769cb3e95d8ece2d178988e180e6e9e1d73c27ecb4f0a62ff334bfa",
+      "modified_utc": "2026-12-19T14:06:54+00:00"
     },
     {
       "path": "docs/api/RPC_GEOSPATIAL_QUERY.md",
@@ -21560,9 +21560,9 @@
     {
       "path": "docs/code_maturity_report.md",
       "category": "governance_and_docs",
-      "size": 2738279,
-      "sha256": "cf633fd7f86eccdbb333f4d8395fbb140c3b89c9749d4272ac4a0fc8e6de0e39",
-      "modified_utc": "2026-12-18T10:23:39+00:00"
+      "size": 2738296,
+      "sha256": "0279dc7ab3890f3fe4a6cd0b61279ce74ffcd4ca5090a5f50404fefda1d3b2e5",
+      "modified_utc": "2026-12-19T06:52:58+00:00"
     },
     {
       "path": "docs/community/Supporters.md",
@@ -21910,9 +21910,9 @@
     {
       "path": "docs/compendium/docs/INTEGRATION_MAPPING.md",
       "category": "governance_and_docs",
-      "size": 5200,
-      "sha256": "9ce7cf02d79c8d2b12f163f55326d2084db9bf487f0f77119b0c0ece52348ccd",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 5175,
+      "sha256": "c54e10154d7053b1f0ac580a7f42d290253775b1072eaa884e33ecfaa259444b",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/README.md",
@@ -21922,11 +21922,18 @@
       "modified_utc": "2026-12-13T11:22:04+00:00"
     },
     {
+      "path": "docs/compendium/docs/REALITY_CHECK.md",
+      "category": "governance_and_docs",
+      "size": 23343,
+      "sha256": "a74e4a6e1fa252bb79ca0ea5803aa3757962ad9acdefd43df92e0a9fad1f4ee9",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
+    },
+    {
       "path": "docs/compendium/docs/appendix_d_feature_status.md",
       "category": "governance_and_docs",
-      "size": 103974,
-      "sha256": "b963edacfedc3461ce0f8676bacfb049bae2eaaa74f4826cb718cc554767556c",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 104332,
+      "sha256": "1a0df70419a8944720c3b6707401034f5328c5bfe614457ee6490323ad67dfe3",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/appendix_e_incident_runbooks.md",
@@ -21952,9 +21959,9 @@
     {
       "path": "docs/compendium/docs/appendix_h_glossary.md",
       "category": "governance_and_docs",
-      "size": 37901,
-      "sha256": "db448285c6933f6a8f3ec293ec9a140cd2dedfca42f9f0abcda22ba1eb762889",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 38109,
+      "sha256": "dec18a05a09c69980e579f0833fe10d05a349fa827402ff23be700dfe682e72b",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/appendix_i_troubleshooting.md",
@@ -21973,44 +21980,44 @@
     {
       "path": "docs/compendium/docs/chapter_00_genesis.md",
       "category": "governance_and_docs",
-      "size": 29737,
-      "sha256": "de5a46f4c492de3922b111fceb14316a14f11d64508a16c52ae72c8063f3f34e",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 30168,
+      "sha256": "c8c19c01a1536ca2ccee553fefeadf00a3102a178098db131d9ba7fedf4d8eba",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_01_introduction.md",
       "category": "governance_and_docs",
-      "size": 25340,
-      "sha256": "00d2ebd29a5864af2911c2f9c7dc504b08e7755f21bab4eee73c6b0ba07609d9",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 25582,
+      "sha256": "ee5992dd5950ed8673ede7113b95f38cb1f1f87924e207147d0daebffd439103",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_02_architecture.md",
       "category": "governance_and_docs",
-      "size": 56149,
-      "sha256": "fc169e9e330ed602508ebdd05558f355a9e96fc5d18668783e7982a6b3ace829",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 56365,
+      "sha256": "f0a4c9fa04e63921b1cea8cd9f60c8e8ef5ee4af8fa7ade86deaaddcb61a9db7",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_03_multimodel.md",
       "category": "governance_and_docs",
-      "size": 25743,
-      "sha256": "6a4be5bed65eb59695c455dc23a29dab7fb5791893853b774a56e714bddf3fd7",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 25864,
+      "sha256": "69810a9aadaf0045e787b9f8a2c765ce42075c8e2873d9804c0e4591779ac438",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_04_installation.md",
       "category": "governance_and_docs",
-      "size": 17597,
-      "sha256": "e9acffc60bc6aa09d15b5b32100302777f7067aee5b7bb0310044cfd6a02fc87",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 18463,
+      "sha256": "cc4dc21bc96002833d5c88bc6c5abf2159e369a2a73dc183021a238cae72175c",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_05_relational.md",
       "category": "governance_and_docs",
-      "size": 46897,
-      "sha256": "954badad4af094803958ac7d6e2aebe292512a294bcbe9ccb0a9679cbc119c2b",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 47141,
+      "sha256": "ca4f4d29f77fd072aba6c2ba5d473580fdab2a2631bb1dab8dc5718d0b826365",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_06_graph.md",
@@ -22022,16 +22029,16 @@
     {
       "path": "docs/compendium/docs/chapter_07_document.md",
       "category": "governance_and_docs",
-      "size": 39354,
-      "sha256": "bd51970eaeadc907feb61a1eeaf89c50290423887d8717704468f20070534e6b",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 39880,
+      "sha256": "f1a1acc67ca313ee261b9aef733ecab1d30af7e05e2a1cdeb602aca456b1afa4",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_08_storage_layer.md",
       "category": "governance_and_docs",
-      "size": 37289,
-      "sha256": "91aba82c592efb7a39a988d96699a68dfa632f55663eb5c23d2c5104c133aed6",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 37879,
+      "sha256": "3ece5d7e9229d7816f85a65834eef78b4c5683931cbb44a2df3cc5940da9e45c",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_08_vector.md",
@@ -22043,37 +22050,37 @@
     {
       "path": "docs/compendium/docs/chapter_09_timeseries.md",
       "category": "governance_and_docs",
-      "size": 40071,
-      "sha256": "f72e968723427fe8052174215b7598d3023e7346d4fa4f1144475edb048c9391",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 40490,
+      "sha256": "b6be61ceffbc0c93fce8b8867a0bef9b3daf295ff48aad614da7e766385c0b7a",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_10_enterprise.md",
       "category": "governance_and_docs",
-      "size": 85401,
-      "sha256": "bcdb97fbb14592e3c93bbbd5e5097128c908bdea1af365a2edf401194085c965",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 86616,
+      "sha256": "5792794d91e99cca3f3ce3360967d93f92cf4cb22af42e35b125aab16253498f",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_11_realtime.md",
       "category": "governance_and_docs",
-      "size": 78179,
-      "sha256": "a4563ce969a70ad200c361c466f75893774420cc644b46842a946608230f75fd",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 79170,
+      "sha256": "9d717ff2d1720424f953c22df85055a3e821fcbeab7b972f43e811d75ef00565",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_12_computervision.md",
       "category": "governance_and_docs",
-      "size": 29915,
-      "sha256": "cd34f272da0cf15cf28f1b66fa2524990c5f4a159c9f4068ffd69629f9e082d1",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 30437,
+      "sha256": "7f2670a46eeecef1361f9abf49c411444928546856e6265d97aef6ce47189ef9",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_13_fulltext.md",
       "category": "governance_and_docs",
-      "size": 28062,
-      "sha256": "0a2d8d201d688854e22f4baf5c7b862eede22a5175993b9cc29a5f64e5244a5a",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 28446,
+      "sha256": "11ab821bb71230b6e4352bcfe165b5f4558f69e0666a18fa6cb203d13996bb2b",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_14_geospatial.md",
@@ -22092,37 +22099,37 @@
     {
       "path": "docs/compendium/docs/chapter_16_ml.md",
       "category": "governance_and_docs",
-      "size": 110400,
-      "sha256": "d8d2ca47aad15224d76bc419fbff02e0d817247028c576020d75f255442013b0",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 111022,
+      "sha256": "7e718597d8ca99fe1f65ff558cc4a584e98ba3e8df4197e89474bc7856e86857",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_16_sharding.md",
       "category": "governance_and_docs",
-      "size": 57725,
-      "sha256": "d7ecb90b8b19c3f4899c1f586a93837f8c9eca9f6c2722c785f504e886ca30e0",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 58969,
+      "sha256": "ec44f12bbe9cd45d7f00cd2d2159a2b8a54ddeb53cce4d32635226357baef53a",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_17_llm_integration.md",
       "category": "governance_and_docs",
-      "size": 228065,
-      "sha256": "0bf0305a9a157aad7595ee6454e41c566d9cb39d4414f09f21af080d7e374d4c",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 229475,
+      "sha256": "6b23cb85d5f32ebc135d2ff67d8563e866923ab3c3094a5c5e93e977c98e7d4f",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_17_scaling.md",
       "category": "governance_and_docs",
-      "size": 29332,
-      "sha256": "b76efb9188719db6f96d8170b892d5afb3e5063ac140767e0b1704f4870156b5",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 29636,
+      "sha256": "b704eb7119d6e2d544bc65d1f8b604b9b7c30bff1ebe18d7e20f609dd2979e60",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_18_ha.md",
       "category": "governance_and_docs",
-      "size": 53415,
-      "sha256": "3cbbc4db66d4766d9ee24322030c000b24333a533f7120850f35632c6f5b3bd5",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 54151,
+      "sha256": "045ddf14e2a7efb8163aba2a0796d23a829b84b841039cca12fcbb9d6eda2f57",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_18_ml.md",
@@ -22134,37 +22141,37 @@
     {
       "path": "docs/compendium/docs/chapter_19_monitoring.md",
       "category": "governance_and_docs",
-      "size": 25383,
-      "sha256": "cf25d2b32ec216e9090610ee5888f825c0d8c8a106b0ef50f0900ebcec3867f2",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 25752,
+      "sha256": "18ee9a08b2734d2a3e62da2e7d919b7d88e38922caa9c1777e32525c305093e8",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_19_monitoring_observability.md",
       "category": "governance_and_docs",
-      "size": 54382,
-      "sha256": "c1778e023360ee40bb2003d5bc9db863a25c631d7c3e815ed5d07a4e82919768",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 54519,
+      "sha256": "67b717a9e5406f86fb25a778778a7864d0d40a2c8fb205d0aae1d64091447e09",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_20_backup.md",
       "category": "governance_and_docs",
-      "size": 25192,
-      "sha256": "7e29c7cbb6b92555d99cc7c988d4074bfabc1a77498723aa169e36f6809aebd7",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 25689,
+      "sha256": "64b3842d16c3a185d25841295935255a7edb810b9ee9f727a9bc03de6746a23e",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_20_performance.md",
       "category": "governance_and_docs",
-      "size": 9810,
-      "sha256": "2f52af5a2984155dd68fc9aa7472a3f8f929f250edc1cfefd81a36c30083a324",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 9845,
+      "sha256": "c9671427604360d183b8714c664511c7cfa5d94e6f32ff8a7ced47db3bd1b154",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_21_auth.md",
       "category": "governance_and_docs",
-      "size": 58006,
-      "sha256": "1d11d45028c52a4067c783c2976ae2d77c90e106d7cb2f32bf74f53f06e676ab",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 58959,
+      "sha256": "c0af9f268a893af0986a00b798c317751c857271fce5a34eb4bcadd0e563ee91",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_21_performance.md",
@@ -22176,44 +22183,44 @@
     {
       "path": "docs/compendium/docs/chapter_22_clients.md",
       "category": "governance_and_docs",
-      "size": 35986,
-      "sha256": "66c5bf2b5e9572f7201ad26787d6ce4b7d33f886aa212affe120c6e1b445bac7",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 36767,
+      "sha256": "3e5cda5c1f2faa2ef5ad4803db5d2384119e73acd3b9e12ed6cba21aaf4a09d5",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_22_encryption.md",
       "category": "governance_and_docs",
-      "size": 18380,
-      "sha256": "b16d0fd33d47e0ba46d05987448731ff4652d5409d294fbd8f1c0b111cbb50c1",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 18840,
+      "sha256": "2061bb640f922f5465e3db2b689bfad80ad4e97175b2a405d3c918d71ed4a209",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_23_testing_qa.md",
       "category": "governance_and_docs",
-      "size": 102892,
-      "sha256": "2b53aae5918ef4ac4869034e65827cf6e68b58486bd97b8b71941fd1f21c39f3",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 103067,
+      "sha256": "b6dbeffe4f7bb71420d48365a5ef7524059f7c38257bbb4d0718f301f1c5441f",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_24_ai_ethics.md",
       "category": "governance_and_docs",
-      "size": 104574,
-      "sha256": "56f1e319a513bdb4ea67e3a69e415e6ee8ac7a216d7d8dd6a1b7cbec3840a17b",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 105147,
+      "sha256": "4b9aee0c71325be07bb5108f4c24394fb444c87d37dc3646a5ac82e76eb499a7",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_25_devops_infrastructure.md",
       "category": "governance_and_docs",
-      "size": 163038,
-      "sha256": "123ba7e1685198fec25cd03dbae8ac68237a61fde6a760f671c27aabfc7740a9",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 162015,
+      "sha256": "3abc68c8cb74096af4be89b42362a0db24ce05916da92c4ca752f618932e8f50",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_26_migration_legacy.md",
       "category": "governance_and_docs",
-      "size": 97037,
-      "sha256": "7f0145b3b6f7951ba2893b92d26b79c081db27ff711426480c516204db8e7d06",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 97520,
+      "sha256": "4ca6fa39dafc340a65cb7225f530f00e253ee751d9b0057888d30c6c26684437",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_27_troubleshooting.md",
@@ -22225,37 +22232,37 @@
     {
       "path": "docs/compendium/docs/chapter_28_aql_reference.md",
       "category": "governance_and_docs",
-      "size": 72802,
-      "sha256": "b74ee90aa325fed9f200e7084b1fc78b9536e9e9f5b3095d1eb3b0e76769ef73",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 73086,
+      "sha256": "76da9da932468bf5fdba99b60806cfa3f1bc2e27febcff047fc038e413096b2f",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_29_analytics_process_mining.md",
       "category": "governance_and_docs",
-      "size": 142166,
-      "sha256": "026fbe43579f7feecead8b852f51d98c2578ca82a7881f863a35eae794186a01",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 142689,
+      "sha256": "470a536518367f1661096f1796da8ccdb319dbab8bf00139e6df6294e7495684",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_30_deployment_operations.md",
       "category": "governance_and_docs",
-      "size": 98543,
-      "sha256": "f7539cc78ed833dc06069c3074564f121e83d4579368a786d9dcb4ac0b7a621b",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 97958,
+      "sha256": "243c412eabb4b620aa9ec2902eab56b83a06088507c8be311c9a92c71b440035",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_31_api_protocols.md",
       "category": "governance_and_docs",
-      "size": 158099,
-      "sha256": "c193c06e038654d90e81f8873ae51d08c8b0b32df27e6e895c5a2d13c140ea10",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 158541,
+      "sha256": "34767d30a97cbce6bbaa9f0a1ffbb4d01a1414e265bdefbab1b8ba39fc2899da",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_32_api_design_rest_principles.md",
       "category": "governance_and_docs",
-      "size": 35439,
-      "sha256": "581cc3f9433ef34ab6c3710f4337b56905d717df2a4991a9d20177ef9c51d4a8",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 35372,
+      "sha256": "16e76e9f09bd15056166083ce6b1bb6d318aaea25c1836af14aa3f0eef194351",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_32_aql_oop_implementation.md",
@@ -22267,72 +22274,72 @@
     {
       "path": "docs/compendium/docs/chapter_33_best_practices.md",
       "category": "governance_and_docs",
-      "size": 52438,
-      "sha256": "abf55893b8dd4e7cd724030ffe2920ae46c7a62d04c2c6e5e759f3cff0c6c1fe",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 53030,
+      "sha256": "065a4d0276bbe7cf862ea70d505205821b6f24b49d52dc4a6a93509c54473fbb",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_34_query_optimization.md",
       "category": "governance_and_docs",
-      "size": 74635,
-      "sha256": "974e400f8be445785449ea2b8d35dcb0b910d4255d1de8417b15835531e0034a",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 74739,
+      "sha256": "2ba4b47c20759d74434b430a132f576134f35de31badaa5546f1d83a556aed23",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_35_data_modeling_patterns.md",
       "category": "governance_and_docs",
-      "size": 87904,
-      "sha256": "86943839b2a5275cb15489db6bf8be0c9fe734ebb6f51a8403506d4f4fdb69fe",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 88326,
+      "sha256": "b54597ee0e2f764528d6aabf3a778b0b5ee77b8712bb1aba314a91e9d472fa8d",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_36_security_hardening.md",
       "category": "governance_and_docs",
-      "size": 226865,
-      "sha256": "d2849e4661a0b710ada8e66f3dea27810ef4a2bd72409f0f1ce2d5a13dcaa212",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 227662,
+      "sha256": "272660d5bba54b8ca60ba0baf67f18824fd46251f7af652f640e77408d9516c4",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_37_ecosystem_integration.md",
       "category": "governance_and_docs",
-      "size": 66946,
-      "sha256": "bfe3462044345ebff9e66234549b787a44721fbf44415d5b68871d15c1898eeb",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 66527,
+      "sha256": "891a9a516c781cfeb0058739f1179ea63b75654af572a4ad70c455dcab452618",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_38_observability_sre.md",
       "category": "governance_and_docs",
-      "size": 76371,
-      "sha256": "53e3a6e9bf7219350bbd0a4d1ef53b59f9cee2bee432d21b548626f1f602c929",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 76026,
+      "sha256": "ac35e7fdbf072f5308a898b74ab0455b5703e070388b5fbb0933d70b2ca071d1",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_39_performance_tuning_cookbook.md",
       "category": "governance_and_docs",
-      "size": 78895,
-      "sha256": "31228ab630632750315029957df7d12a04a7cc8ccd2fadecb4b26547eff9204d",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 78780,
+      "sha256": "3b6fc2ac2c881899605601d5b01fe25acdeb243ea1b4e4eb198811175064f686",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_40_data_governance_compliance.md",
       "category": "governance_and_docs",
-      "size": 57756,
-      "sha256": "3693de8f190dcae9d708fa521b5ecd549e16ff4ebd7dc7466a43e7fd956a732e",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 58740,
+      "sha256": "f433eef1efb932739b3dd7267e7d73adfe2cbe1d693750c574b9083e10f78be3",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_41_hands_on_labs.md",
       "category": "governance_and_docs",
-      "size": 44709,
-      "sha256": "10d7610fb27abf621a68438e48359fc78dcbc99d415a9feb0cd9df225d38db32",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 45560,
+      "sha256": "d0433dc952720ef6b92e72787e7dd03d4f5e4d66eb0ed5c9d671ea9d749d6cbc",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_42_docs_assistant_usage.md",
       "category": "governance_and_docs",
-      "size": 69647,
-      "sha256": "9755a73fc75d5b7b962a314e430ee0aa53261638f5ca131412b123fb9adf11d1",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 70051,
+      "sha256": "7016147ba5cbf04dbd4b881cdde15e54737491f7a5941ed7e8ebd90c510bd865",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/chapter_43_voice_streaming.md",
@@ -22372,9 +22379,9 @@
     {
       "path": "docs/compendium/docs/chapter_mvcc_hlc.md",
       "category": "governance_and_docs",
-      "size": 21734,
-      "sha256": "1f1e73af05bfc1d2214a13d76ed63c4f0aca885dbad16dc4b42ab8f807382a87",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 21719,
+      "sha256": "33908a3302c0ac6d0b3db4fc1995bb2a78259571bac3201845cdca7c28b1279c",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/cover.md",
@@ -22393,9 +22400,9 @@
     {
       "path": "docs/compendium/docs/index.md",
       "category": "governance_and_docs",
-      "size": 6075,
-      "sha256": "15dde04eb50470dbd9d9151dda4363947e560e81b8fd27ff64dbcd90307accb3",
-      "modified_utc": "2026-12-13T11:22:04+00:00"
+      "size": 6502,
+      "sha256": "f84a16e6bb62387521b400bf9da6176ab28926656192721be5456c09f24ddbe9",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "docs/compendium/docs/preface.md",
@@ -25711,9 +25718,9 @@
     {
       "path": "docs/de/features/features_index_maintenance.md",
       "category": "governance_and_docs",
-      "size": 6562,
-      "sha256": "95d3f92b4b23d6673ebad36035c5231a13d204769038e6065a9ff7b5276910d2",
-      "modified_utc": "2026-12-13T11:22:05+00:00"
+      "size": 8025,
+      "sha256": "76476b5265f58e667b75a4543fce20c2a40631f458b95d30a2f6e0991241c8ee",
+      "modified_utc": "2026-12-19T14:03:21+00:00"
     },
     {
       "path": "docs/de/features/features_indexes.md",
@@ -44044,9 +44051,9 @@
     {
       "path": "include/index/advanced_vector_index.h",
       "category": "modules_and_api",
-      "size": 8311,
-      "sha256": "1b90a9aa411d90abcf2bb638a6573e580e1d5087c1312c7b4c3cf85c46cf0465",
-      "modified_utc": "2026-12-13T11:22:14+00:00"
+      "size": 8843,
+      "sha256": "63574140dcf7c56a5ab241e8eeb1ae15faf6c5279beaa806efdaa4e7ea63e91a",
+      "modified_utc": "2026-12-19T09:02:38+00:00"
     },
     {
       "path": "include/index/ann_frontdoor.h",
@@ -44058,9 +44065,9 @@
     {
       "path": "include/index/ann_index.h",
       "category": "modules_and_api",
-      "size": 15089,
-      "sha256": "c9faa4624ece4bb1e1a3f21fbcf5bf6bc94af5a313b21ee03c4ec7ce835c3e8d",
-      "modified_utc": "2026-12-13T11:22:14+00:00"
+      "size": 15376,
+      "sha256": "d85ab4cd4fe2ebb16e6796267140355485446261851af12dc7f7882a0d6ae7ea",
+      "modified_utc": "2026-12-19T09:03:13+00:00"
     },
     {
       "path": "include/index/approximate_radius_search.h",
@@ -44324,16 +44331,16 @@
     {
       "path": "include/index/secondary_index.h",
       "category": "modules_and_api",
-      "size": 36620,
-      "sha256": "9690c6679acf25770de24681b5128ec01bdbc0aafcd5f5cc74de397efc73afa8",
-      "modified_utc": "2026-12-15T14:58:55+00:00"
+      "size": 37635,
+      "sha256": "61cfc1c5c4c9ec0f12a0a76b96ffd71741ea1692ec3973c570790f3886ba455f",
+      "modified_utc": "2026-12-19T09:07:17+00:00"
     },
     {
       "path": "include/index/secondary_index_metadata_cache.h",
       "category": "modules_and_api",
-      "size": 7170,
-      "sha256": "dbc504c5a0fb183ff97061764540fe4a22afa4da0d31a3a217579df8f03591b8",
-      "modified_utc": "2026-12-13T11:22:14+00:00"
+      "size": 7372,
+      "sha256": "5d252919309bd47e9ccfbf27aaae8028219e158b99e5554455d23dc88a472f17",
+      "modified_utc": "2026-12-18T18:24:27+00:00"
     },
     {
       "path": "include/index/spatial_index.h",
@@ -44366,9 +44373,9 @@
     {
       "path": "include/index/vector_index.h",
       "category": "modules_and_api",
-      "size": 64791,
-      "sha256": "dba74753b91aa8fcca28b73f1b708fed4cc660a49c6ba538ca79ee704580eeba",
-      "modified_utc": "2026-12-18T10:23:39+00:00"
+      "size": 67655,
+      "sha256": "2d223c5ea4c16961e6ccb9c0d40113669b1b72441afc369c2b7490ffaa0bffb3",
+      "modified_utc": "2026-12-19T09:07:54+00:00"
     },
     {
       "path": "include/index/vector_index_manager.h",
@@ -47271,9 +47278,9 @@
     {
       "path": "include/performance/phase3/diskann.h",
       "category": "modules_and_api",
-      "size": 6010,
-      "sha256": "d282f7bef97862e115cc71fb05c90a9c62583b6e2f75544ab116b16aa4769c69",
-      "modified_utc": "2026-12-13T11:22:15+00:00"
+      "size": 6059,
+      "sha256": "5f17c975378210e0812f7da17c07f220af50c18c1103c0b8a8da5459d14056f0",
+      "modified_utc": "2026-12-19T09:03:13+00:00"
     },
     {
       "path": "include/performance/phase3/feature_flags.h",
@@ -50799,9 +50806,9 @@
     {
       "path": "include/server/entity_api_handler.h",
       "category": "modules_and_api",
-      "size": 11531,
-      "sha256": "43032860b3960a84c27d45aa510a50cf17466d00b022af974394af7f36f9ee48",
-      "modified_utc": "2026-12-13T11:22:16+00:00"
+      "size": 11768,
+      "sha256": "7e24070913e7ed48fae3554e27a61725d9d843ebb94f55465447a17f5f2ca4b4",
+      "modified_utc": "2026-12-18T18:27:14+00:00"
     },
     {
       "path": "include/server/error_api_handler.h",
@@ -51527,9 +51534,9 @@
     {
       "path": "include/server/vector_api_handler.h",
       "category": "modules_and_api",
-      "size": 10038,
-      "sha256": "19b2ebe83a2463b860ae6b56588e574e657c092d8de30559a6f2e5f24a0ce7b5",
-      "modified_utc": "2026-12-18T10:28:25+00:00"
+      "size": 10203,
+      "sha256": "5cdc92b309928216369b1c09bf0cb79ed255d4eceb5260b005c664bba16d2ce1",
+      "modified_utc": "2026-12-18T18:25:47+00:00"
     },
     {
       "path": "include/server/voice_api_handler.h",
@@ -52143,9 +52150,9 @@
     {
       "path": "include/sharding/replication_coordinator.h",
       "category": "modules_and_api",
-      "size": 8325,
-      "sha256": "c6738d77247906cf46549c8fb6ee40862df947cdf262774bd576b752abeca0b8",
-      "modified_utc": "2026-12-16T07:12:08+00:00"
+      "size": 8853,
+      "sha256": "e38fc84a9e5888bb6bb74bc42936e79bcb57901e6da05f37da8aff111776c87e",
+      "modified_utc": "2026-12-18T18:25:09+00:00"
     },
     {
       "path": "include/sharding/retry_strategy.h",
@@ -52759,9 +52766,9 @@
     {
       "path": "include/storage/rocksdb_wrapper.h",
       "category": "modules_and_api",
-      "size": 60544,
-      "sha256": "61ddcd512ede3e519a68818cfc097940433de5b60c53442ba67d6eeef39c4d2b",
-      "modified_utc": "2026-12-18T10:23:39+00:00"
+      "size": 64891,
+      "sha256": "f9773cb5a96ff5b9177164c4af8f9a4471cfdc90966c2aa398f57de87cc393e8",
+      "modified_utc": "2026-12-19T09:02:54+00:00"
     },
     {
       "path": "include/storage/schema_dead_weight_detector.h",
@@ -52794,9 +52801,9 @@
     {
       "path": "include/storage/storage_api_contract.h",
       "category": "modules_and_api",
-      "size": 13297,
-      "sha256": "4ea60f9f713ed49b5bcce78050be389f8e0a1c4795618a2b046576322e0a46b7",
-      "modified_utc": "2026-12-13T11:22:17+00:00"
+      "size": 14329,
+      "sha256": "706fb9245d08c916089cc24fc2e194cf510736be3e8ac12c660fccae961f2915",
+      "modified_utc": "2026-12-19T09:03:50+00:00"
     },
     {
       "path": "include/storage/storage_audit_logger.h",
@@ -55594,9 +55601,16 @@
     {
       "path": "scripts/compendium-drift-scan.py",
       "category": "build_test_ci",
-      "size": 23803,
-      "sha256": "ca148772df7a7b2f7f55c5cfe1a5be3644eb26177633a1fb5dc4fcfef5509457",
-      "modified_utc": "2026-12-13T11:22:20+00:00"
+      "size": 25356,
+      "sha256": "b9444569c401d7516ca9a526dc28be8bd9f7bc52d82ab3fd6686c23544e1cea5",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
+    },
+    {
+      "path": "scripts/compendium_claim_guard.py",
+      "category": "build_test_ci",
+      "size": 6951,
+      "sha256": "d51c79e9ce3da5a777cb0ebdf8892aa6dfb0d8c2f9e232d79c17f2335bb54af9",
+      "modified_utc": "2026-12-19T06:52:29+00:00"
     },
     {
       "path": "scripts/compute_model_fingerprint.py",
@@ -56253,15 +56267,15 @@
       "path": "src/DEVELOPER_DIARIES.md",
       "category": "modules_and_api",
       "size": 76881,
-      "sha256": "b7b44201075b0a2f7e6cc4bdaac82f75792e531c14541909607e1e04f2677922",
-      "modified_utc": "2026-12-18T12:56:45+00:00"
+      "sha256": "b09ef8122aa03345e42b22feb0df7c3a866c82f9a0032cbd2f7b99ef325fee48",
+      "modified_utc": "2026-12-19T16:52:45+00:00"
     },
     {
       "path": "src/FUTURE_ENHANCEMENTS.md",
       "category": "modules_and_api",
       "size": 11654,
-      "sha256": "697ac085ad8171b03a692a18b0eba267b3ab8c9e604181b6a12c31f427343c56",
-      "modified_utc": "2026-12-18T12:56:45+00:00"
+      "sha256": "c94dbab2075496f3f5146e61615718e5fe6e18a75d1b4f6be3ce26a04fef0840",
+      "modified_utc": "2026-12-19T08:55:36+00:00"
     },
     {
       "path": "src/MODULE_FUNCTION_USAGE_MAP.md",
@@ -56295,8 +56309,8 @@
       "path": "src/ROADMAP.md",
       "category": "modules_and_api",
       "size": 8888,
-      "sha256": "80cbd6a8906926b413662cb5e054bd877866876b3be1abca681a94eb94b46d61",
-      "modified_utc": "2026-12-18T12:56:45+00:00"
+      "sha256": "acb7be17d93deec5c7352a372d17e30025a26db619d0d61d0846149f6e7af4ce",
+      "modified_utc": "2026-12-19T14:05:28+00:00"
     },
     {
       "path": "src/SECURITY.md",
@@ -61026,9 +61040,9 @@
     {
       "path": "src/index/API.md",
       "category": "modules_and_api",
-      "size": 28804,
-      "sha256": "d72f157dfae663ac5bc884043036b12a884f28366d6277fdceab2649be07900f",
-      "modified_utc": "2026-12-18T10:28:25+00:00"
+      "size": 32848,
+      "sha256": "7c12a7dd7175249c6b509134e26f86b2e510d93c2e93f31d63586c333f3de711",
+      "modified_utc": "2026-12-19T14:03:23+00:00"
     },
     {
       "path": "src/index/AQL_FTS_ROADMAP.md",
@@ -61138,9 +61152,9 @@
     {
       "path": "src/index/README.md",
       "category": "modules_and_api",
-      "size": 4545,
-      "sha256": "208c4bbbb3b9549228389b941ffe8d3f51d870b432a9aae59d37b6f0dbab63b7",
-      "modified_utc": "2026-12-16T07:13:02+00:00"
+      "size": 5369,
+      "sha256": "fae283f1df83133dba8f82a958a08c341e185a986715f5d4b96b4b7a847a09d4",
+      "modified_utc": "2026-12-19T14:03:17+00:00"
     },
     {
       "path": "src/index/RESEARCH.md",
@@ -61152,9 +61166,9 @@
     {
       "path": "src/index/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 87906,
-      "sha256": "1539a34a4c18b7501f171fd001855c6643daa6b77dceef89cba312c2b405c0ea",
-      "modified_utc": "2026-12-18T10:28:25+00:00"
+      "size": 92597,
+      "sha256": "e05092ecd65f3cdfbaacdcf1cc4e36994f2f4c91757998e7de0d7af6b9727880",
+      "modified_utc": "2026-12-19T16:47:14+00:00"
     },
     {
       "path": "src/index/RUNBOOK.md",
@@ -65443,9 +65457,9 @@
     {
       "path": "src/server/API.md",
       "category": "modules_and_api",
-      "size": 129447,
-      "sha256": "f39142c38058f09f2f5509a954ae1dda426d7023dd01bad1421a57f339a0535e",
-      "modified_utc": "2026-12-18T10:28:26+00:00"
+      "size": 132263,
+      "sha256": "781730150e92f6bff140df5d674d39dde5d3b2d0a61063803a4cce992ed6b9de",
+      "modified_utc": "2026-12-19T14:06:54+00:00"
     },
     {
       "path": "src/server/ARCHITECTURE.md",
@@ -65562,9 +65576,9 @@
     {
       "path": "src/server/README.md",
       "category": "modules_and_api",
-      "size": 6784,
-      "sha256": "98b43b3a3fb2f1f6b3ea52dc55c6bcf231cb07a31b384f4eae0abfe53a0d9c92",
-      "modified_utc": "2026-12-16T07:13:05+00:00"
+      "size": 7260,
+      "sha256": "4a5182f45dc5b62bd5e7d3e210bac9f85eeeb7d122d828f1123a22f1722068cc",
+      "modified_utc": "2026-12-19T14:03:46+00:00"
     },
     {
       "path": "src/server/RESEARCH.md",
@@ -65576,9 +65590,9 @@
     {
       "path": "src/server/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 149710,
-      "sha256": "8086ed70f4b65548efd23a9a99304e82c697fc47a5ac1bfc389c9abd34d5fd2f",
-      "modified_utc": "2026-12-18T10:28:26+00:00"
+      "size": 151160,
+      "sha256": "f3ab134da3920f96b2f62203bf0d154888ca06e4955af0cc4868f861296a920f",
+      "modified_utc": "2026-12-19T14:03:23+00:00"
     },
     {
       "path": "src/server/RUNBOOK.md",
@@ -65877,9 +65891,9 @@
     {
       "path": "src/storage/API.md",
       "category": "modules_and_api",
-      "size": 30299,
-      "sha256": "1655ecf8fce4f454251acb5f5b6288141a42de0b14b6625ba26eefb96f0292df",
-      "modified_utc": "2026-12-16T16:20:16+00:00"
+      "size": 30922,
+      "sha256": "19ec1b01dcf8bc9f31d2900b4b9499a7e9d5c3bcdbcb67018f7a10a5799d8fde",
+      "modified_utc": "2026-12-19T14:03:17+00:00"
     },
     {
       "path": "src/storage/ARCHITECTURE.md",
@@ -65989,9 +66003,9 @@
     {
       "path": "src/storage/README.md",
       "category": "modules_and_api",
-      "size": 9918,
-      "sha256": "e0cdab50191dc104e44587938c2949f6bc0334603eafcf9276957c56b9f452d2",
-      "modified_utc": "2026-12-16T16:20:16+00:00"
+      "size": 10329,
+      "sha256": "17b413b131c94232ef33010c18ca3971512caa078b73fb9feae9cdffb5920d45",
+      "modified_utc": "2026-12-19T14:03:17+00:00"
     },
     {
       "path": "src/storage/RESEARCH.md",
@@ -66003,9 +66017,9 @@
     {
       "path": "src/storage/ROADMAP.md",
       "category": "modules_and_api",
-      "size": 90611,
-      "sha256": "368fd705171d12698e017570a24c6b6ceddf762ce5451069971785716a648e73",
-      "modified_utc": "2026-12-18T06:35:33+00:00"
+      "size": 93290,
+      "sha256": "30e2be77731618bf1003e848fc543e8ac4fc931745cf9316d54d7b85012eefd9",
+      "modified_utc": "2026-12-19T14:06:54+00:00"
     },
     {
       "path": "src/storage/RUNBOOK.md",

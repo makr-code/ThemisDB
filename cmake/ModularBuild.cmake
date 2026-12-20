@@ -2448,6 +2448,9 @@ function(themis_build_modular)
         SOURCES ${THEMIS_STORAGE_SOURCES}
         DEPENDENCIES ${_themis_storage_deps}
     )
+    if(THEMIS_ENABLE_DISKANN)
+        target_compile_definitions(themis_storage PUBLIC THEMIS_ENABLE_DISKANN=1)
+    endif()
     if(THEMIS_HAS_GGML)
         target_compile_definitions(themis_storage PRIVATE THEMIS_ENABLE_GGML_BRIDGE=1)
     endif()

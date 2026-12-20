@@ -807,6 +807,7 @@ http::response<http::string_body> EntityApiHandler::handlePut(
     }
     auto span = Tracer::startSpan("PUT /entities/:key");
     bool primary_committed = false;
+    std::string concern_str = "ONE";
     const auto makeIndeterminateResponse = [&, this](
         http::status status,
         const std::string& concern,
@@ -826,7 +827,6 @@ http::response<http::string_body> EntityApiHandler::handlePut(
     };
     
     try {
-        std::string concern_str = "ONE";
         const auto request_target = std::string(req.target());
         const auto query_pos = request_target.find('?');
         if (query_pos != std::string::npos) {
@@ -1242,7 +1242,7 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         if (primary_committed) {
             return makeIndeterminateResponse(
                 http::status::internal_server_error,
-                "unknown",
+                concern_str,
                 "Post-commit durability processing failed");
         }
         return makeErrorResponse(http::status::bad_request, 
@@ -1253,7 +1253,7 @@ http::response<http::string_body> EntityApiHandler::handlePut(
         if (primary_committed) {
             return makeIndeterminateResponse(
                 http::status::internal_server_error,
-                "unknown",
+                concern_str,
                 "Post-commit durability processing failed");
         }
         return makeErrorResponse(http::status::internal_server_error, e.what(), req);

@@ -5699,357 +5699,29 @@ std::vector<SecondaryIndexManager::IndexStats> SecondaryIndexManager::getAllInde
 }
 
 /**
- * @brief Rebuild Index.
- * @param[in] table Input parameter.
- * @param[in] column Input parameter.
- * @details Implements rebuildIndex without additional internal calls.
+ * @brief Rebuild an index atomically while retaining the currently published generation.
+ * @return Status describing completion or failure.
  */
-void SecondaryIndexManager::rebuildIndex(const std::string& table, const std::string& column) {
-    // Delegiert auf Overload mit optionalem Progress-Callback
-    rebuildIndex(table, column, nullptr);
+SecondaryIndexManager::Status
+SecondaryIndexManager::rebuildIndex(const std::string& table, const std::string& column) {
+    return rebuildIndex(table, column, nullptr);
 }
 
-void SecondaryIndexManager::rebuildIndex(const std::string& table, const std::string& column,
-										 std::function<bool(size_t,size_t)> progress) {
-	const auto metadata = validatedMetadata_(table);
-	if (!metadata) {
-		THEMIS_ERROR("rebuildIndex: invalid index metadata: {}",
-					 metadata.error().message());
-		return;
-	}
-	// Start metrics tracking
-	auto start_time = std::chrono::steady_clock::now();
-	
-	// Helper to write entries
-	auto writeIndexEntry = [&](const std::string& key, const std::string& pk) {
-		std::vector<uint8_t> pkBytes(pk.begin(), pk.end());
-		db_.put(key, pkBytes);
-	};
-
-	// Determine index type
-	std::string indexType = {};
-	std::string indexPrefix = {};
-
-	if (checkedSecondaryRead(db_, makeTTLIndexMetaKey(table, column)).has_value()) {
-		indexType = "ttl";
-		indexPrefix = std::string("ttlidx:") + table + ":" + column + ":";
-	} else if (checkedSecondaryRead(db_, makeFulltextIndexMetaKey(table, column)).has_value()) {
-		indexType = "fulltext";
-		indexPrefix = std::string("ftidx:") + table + ":" + column + ":";
-	} else if (checkedSecondaryRead(db_, makeGeoIndexMetaKey(table, column)).has_value()) {
-		indexType = "geo";
-		indexPrefix = std::string("gidx:") + table + ":" + column + ":";
-	} else if (checkedSecondaryRead(db_, makeSparseIndexMetaKey(table, column)).has_value()) {
-		indexType = "sparse";
-		indexPrefix = std::string("sidx:") + table + ":" + column + ":";
-	} else if (checkedSecondaryRead(db_, makeRangeIndexMetaKey(table, column)).has_value()) {
-		indexType = "range";
-		indexPrefix = std::string("ridx:") + table + ":" + column + ":";
-	} else if (column.find('+') != std::string::npos) {
-		// Composite index
-		std::vector<std::string> cols;
-		size_t pos = 0;
-		while (pos < column.size()) {
-			size_t p = column.find('+', pos);
-			if (p == std::string::npos) {
-			  p = column.size();
-			}
-			cols.emplace_back(column.substr(pos, p - pos));
-			pos = p + 1;
-		}
-		if (checkedSecondaryRead(db_, makeCompositeIndexMetaKey(table, cols)).has_value()) {
-			indexType = "composite";
-			indexPrefix = std::string("idx:") + table + ":" + column + ":";
-		} else {
-			return; // No index
-		}
-	} else if (checkedSecondaryRead(db_, makeIndexMetaKey(table, column)).has_value()) {
-		indexType = "regular";
-		indexPrefix = std::string("idx:") + table + ":" + column + ":";
-	} else if (checkedSecondaryRead(db_, makePartialIndexMetaKey(table, column)).has_value()) {
-		indexType = "partial";
-		indexPrefix = std::string("pidx:") + table + ":" + column + ":";
-	} else {
-		return; // No index found
-	}
-
-	// Step 2: Delete all existing index entries
-	std::vector<std::string> keysToDelete;
-	db_.scanPrefix(indexPrefix, [&keysToDelete](std::string_view key, std::string_view) {
-		keysToDelete.emplace_back(key);
-		return true;
-	});
-
-	for (const auto& key : keysToDelete) {
-		db_.del(key);
-	}
-
-	// Step 3.0: Total entities under <table>:
-	const std::string entityPrefix = KeySchema::makeRelationalKey(table, "");
-	size_t total = 0;
-	db_.scanPrefix(entityPrefix, [&total]([[maybe_unused]] std::string_view k, [[maybe_unused]] std::string_view v) {
-		++total;
-		return true;
-	});
-	size_t done = 0;
-	auto advance = [&]() -> bool {
-		++done;
-		if (progress) {
-		  return progress(done, total);
-		}
-		return true;
-	};
-
-	// Step 3: Scan entities and rebuild
-	if (indexType == "ttl") {
-		int64_t ttl_sec = getTTLSeconds_(table, column);
-		auto now = std::chrono::system_clock::now();
-		auto now_ts = std::chrono::duration_cast<std::chrono::seconds>(now.time_since_epoch()).count();
-
-		bool aborted = false;
-		db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lastColon = key.rfind(':');
-			if (lastColon == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lastColon + 1));
-
-			BaseEntity::Blob blob(val.begin(), val.end());
-			BaseEntity entity = BaseEntity::deserialize(pk, blob);
-			auto maybeVal = entity.extractField(column);
-			if (!maybeVal || isNullOrEmpty_(maybeVal)) { if (!advance()) { aborted = true; return false; } return true; }
-
-			const auto expiry = checkedExpiry(now_ts, ttl_sec);
-			if (!expiry) {
-				aborted = true;
-				return false;
-			}
-			int64_t expire_ts = *expiry;
-			std::string ttlKey = makeTTLIndexKey(table, column, expire_ts, pk);
-			writeIndexEntry(ttlKey, pk);
-			if (!advance()) { aborted = true; return false; }
-			return true;
-		});
-		if (aborted) {
-		  return;
-		}
-	} else if (indexType == "fulltext") {
-		// Get index config for consistent tokenization
-		const auto configOpt = getFulltextConfig(table, column);
-		if (!configOpt) return;
-		const auto& config = *configOpt;
-		
-		bool aborted = false;
-		db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lastColon = key.rfind(':');
-			if (lastColon == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lastColon + 1));
-
-			BaseEntity::Blob blob(val.begin(), val.end());
-			BaseEntity entity = BaseEntity::deserialize(pk, blob);
-			auto maybeVal = entity.extractField(column);
-			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
-
-			auto tokens = tokenize(*maybeVal, config);
-			for (const auto& token : tokens) {
-				std::string ftKey = makeFulltextIndexKey(table, column, token, pk);
-				writeIndexEntry(ftKey, pk);
-			}
-			if (!advance()) { aborted = true; return false; }
-			return true;
-		});
-		if (aborted) {
-		  return;
-		}
-	} else if (indexType == "geo") {
-		bool aborted = false;
-		db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lastColon = key.rfind(':');
-			if (lastColon == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lastColon + 1));
-
-			BaseEntity::Blob blob(val.begin(), val.end());
-			BaseEntity entity = BaseEntity::deserialize(pk, blob);
-
-			std::string latField = column + "_lat";
-			std::string lonField = column + "_lon";
-			auto maybeLat = entity.extractField(latField);
-			auto maybeLon = entity.extractField(lonField);
-			if (!maybeLat || !maybeLon) { if (!advance()) { aborted = true; return false; } return true; }
-
-			try {
-				double lat = std::stod(scalarIndexText(*maybeLat));
-				double lon = std::stod(scalarIndexText(*maybeLon));
-				std::string geohash = encodeGeohash(lat, lon, 12);
-				std::string gkey = makeGeoIndexKey(table, column, geohash, pk);
-				writeIndexEntry(gkey, pk);
-			} catch (...) {
-				// skip invalid
-			}
-			if (!advance()) { aborted = true; return false; }
-			return true;
-		});
-		if (aborted) {
-		  return;
-		}
-	} else if (indexType == "sparse") {
-		bool aborted = false;
-		db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lastColon = key.rfind(':');
-			if (lastColon == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lastColon + 1));
-
-			BaseEntity::Blob blob(val.begin(), val.end());
-			BaseEntity entity = BaseEntity::deserialize(pk, blob);
-			auto maybeVal = entity.extractField(column);
-			if (!maybeVal || isNullOrEmpty_(maybeVal)) { if (!advance()) { aborted = true; return false; } return true; }
-
-			std::string skey = makeSparseIndexKey(table, column, *maybeVal, pk);
-			writeIndexEntry(skey, pk);
-			if (!advance()) { aborted = true; return false; }
-			return true;
-		});
-		if (aborted) {
-		  return;
-		}
-	} else if (indexType == "range") {
-		bool aborted = false;
-		db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lastColon = key.rfind(':');
-			if (lastColon == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lastColon + 1));
-
-			BaseEntity::Blob blob(val.begin(), val.end());
-			BaseEntity entity = BaseEntity::deserialize(pk, blob);
-			auto maybeVal = entity.extractField(column);
-			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
-
-			std::string rkey = makeRangeIndexKey(table, column, *maybeVal, pk);
-			writeIndexEntry(rkey, pk);
-			if (!advance()) { aborted = true; return false; }
-			return true;
-		});
-		if (aborted) {
-		  return;
-		}
-	} else if (indexType == "composite") {
-		// Parse columns
-		std::vector<std::string> columns;
-		size_t pos = 0;
-		while (pos < column.size()) {
-			size_t p = column.find('+', pos);
-			if (p == std::string::npos) {
-			  p = column.size();
-			}
-			columns.emplace_back(column.substr(pos, p - pos));
-			pos = p + 1;
-		}
-
-		bool aborted = false;
-		db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lastColon = key.rfind(':');
-			if (lastColon == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lastColon + 1));
-
-			BaseEntity::Blob blob(val.begin(), val.end());
-			BaseEntity entity = BaseEntity::deserialize(pk, blob);
-
-			std::vector<std::string> values = {};
-
-			values.reserve(columns.size());
-			for (const auto& col : columns) {
-				auto maybeVal = entity.extractField(col);
-				if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
-				values.emplace_back(*maybeVal);
-			}
-
-			std::string ckey = makeCompositeIndexKey(table, columns, values, pk);
-			writeIndexEntry(ckey, pk);
-			if (!advance()) { aborted = true; return false; }
-			return true;
-		});
-		if (aborted) {
-		  return;
-		}
-	} else if (indexType == "regular") {
-		bool aborted = false;
-		db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lastColon = key.rfind(':');
-			if (lastColon == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lastColon + 1));
-
-			BaseEntity::Blob blob(val.begin(), val.end());
-			BaseEntity entity = BaseEntity::deserialize(pk, blob);
-			auto maybeVal = entity.extractField(column);
-			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
-
-			std::string encoded = encodeKeyComponent(*maybeVal);
-			std::string idxKey = KeySchema::makeSecondaryIndexKey(table, column, encoded, pk);
-			writeIndexEntry(idxKey, pk);
-			if (!advance()) { aborted = true; return false; }
-			return true;
-		});
-		if (aborted) {
-		  return;
-		}
-	} else if (indexType == "partial") {
-		// Load predicate for this partial index
-		auto predOpt = getPartialIndexPredicate(table, column);
-		if (!predOpt) return; // shouldn't happen
-		const std::string& predicate = *predOpt;
-
-		bool aborted = false;
-		db_.scanPrefix(entityPrefix, [&](std::string_view key, std::string_view val) {
-			size_t lastColon = key.rfind(':');
-			if (lastColon == std::string::npos) {
-			  return true;
-			}
-			std::string pk(key.substr(lastColon + 1));
-
-			BaseEntity::Blob blob(val.begin(), val.end());
-			BaseEntity entity = BaseEntity::deserialize(pk, blob);
-
-			// Only index entities that satisfy the predicate
-			if (!evaluatePartialPredicate_(entity, predicate)) {
-				if (!advance()) { aborted = true; return false; }
-				return true;
-			}
-
-			auto maybeVal = entity.extractField(column);
-			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
-
-			std::string pidxKey =
-				makePartialIndexKey(table, column, *maybeVal, pk);
-			writeIndexEntry(pidxKey, pk);
-			if (!advance()) { aborted = true; return false; }
-			return true;
-		});
-		if (aborted) {
-		  return;
-		}
-	}
-	
-	// Update metrics at the end
-	auto end_time = std::chrono::steady_clock::now();
-	auto duration_ms = std::chrono::duration_cast<std::chrono::milliseconds>(end_time - start_time).count();
-	
-	rebuild_metrics_.rebuild_count.fetch_add(1, std::memory_order_relaxed);
-	rebuild_metrics_.rebuild_duration_ms.fetch_add(duration_ms, std::memory_order_relaxed);
-	rebuild_metrics_.rebuild_entities_processed.fetch_add(done, std::memory_order_relaxed);
+SecondaryIndexManager::Status
+SecondaryIndexManager::rebuildIndex(const std::string& table, const std::string& column,
+                                     std::function<bool(size_t, size_t)> progress) {
+    auto status = rebuildIndexOnline(table, column, 0, std::move(progress));
+    if (status.ok) {
+        rebuild_metrics_.online_rebuild_count.fetch_sub(
+            1, std::memory_order_relaxed);
+        rebuild_metrics_.rebuild_count.fetch_add(
+            1, std::memory_order_relaxed);
+    } else if (status.message.starts_with("rebuildIndexOnline:")) {
+        status.message.replace(0, std::string_view("rebuildIndexOnline").size(),
+                               "rebuildIndex");
+    }
+    return status;
 }
-
 // Online rebuild: keeps the live index available for reads throughout the scan phase.
 // New entries are written under a shadow prefix ("__rb__:<livePrefix>"). After the scan
 // completes, a single atomic WriteBatch deletes the stale live entries and promotes the
@@ -6064,6 +5736,7 @@ SecondaryIndexManager::rebuildIndexOnline(
 		return Status::Error("rebuildIndexOnline: invalid index metadata: " +
 							 metadata.error().message());
 	}
+	const auto& indexMetadata = metadata.value();
 	auto start_time = std::chrono::steady_clock::now();
 	auto publicationBatch = db_.createWriteBatch();
 	if (!publicationBatch) {
@@ -6075,8 +5748,8 @@ SecondaryIndexManager::rebuildIndexOnline(
 	// Failure after this point is safe: the live index is untouched and the
 	// batch destructor releases the gate.
 	if (!publicationBatch->acquireSecondaryIndexWriteLock()) {
-		return Status::Error(
-			"rebuildIndexOnline: secondary-index writer gate is unavailable");
+		return Status::InProgress(
+			"rebuildIndexOnline: another secondary-index rebuild or writer is in progress");
 	}
 
 	try {
@@ -6115,8 +5788,8 @@ SecondaryIndexManager::rebuildIndexOnline(
 			indexType = "composite";
 			livePrefix = std::string("idx:") + table + ":" + column + ":";
 		} else {
-			return Status::Error("rebuildIndexOnline: no index found for " +
-								 table + "." + column);
+			return Status::Unsupported("rebuildIndexOnline: no index found for " +
+									   table + "." + column);
 		}
 	} else if (checkedSecondaryRead(db_, makeIndexMetaKey(table, column)).has_value()) {
 		indexType = "regular";
@@ -6125,28 +5798,63 @@ SecondaryIndexManager::rebuildIndexOnline(
 		indexType = "partial";
 		livePrefix = std::string("pidx:") + table + ":" + column + ":";
 	} else {
-		return Status::Error("rebuildIndexOnline: no index found for " +
-							 table + "." + column);
+		return Status::Unsupported("rebuildIndexOnline: no index found for " +
+								   table + "." + column);
 	}
 
-	// Step 2: Shadow prefix – all new entries are written here during the scan
+	const bool uniqueIndex =
+		(indexType == "regular" &&
+		 indexMetadata.regular_unique.contains(column) &&
+		 indexMetadata.regular_unique.at(column)) ||
+		(indexType == "sparse" &&
+		 indexMetadata.sparse_unique.contains(column) &&
+		 indexMetadata.sparse_unique.at(column)) ||
+		(indexType == "partial" &&
+		 indexMetadata.partial_unique.contains(column) &&
+		 indexMetadata.partial_unique.at(column)) ||
+		(indexType == "composite" &&
+		 indexMetadata.composite_unique.contains(column) &&
+		 indexMetadata.composite_unique.at(column));
+
+	// Step 2: Shadow prefix – all new entries are written here during the scan.
+	// Fulltext also publishes its BM25 term-frequency and document-length
+	// families as one generation.
 	const std::string shadowPrefix = "__rb__:" + livePrefix;
+	std::vector<std::string> livePrefixes{livePrefix};
+	std::vector<std::string> shadowPrefixes{shadowPrefix};
+	if (indexType == "fulltext") {
+		livePrefixes.emplace_back(
+			"fttf:" + table + ":" + column + ":");
+		livePrefixes.emplace_back(
+			"ftdlen:" + table + ":" + column + ":");
+		shadowPrefixes.emplace_back("__rb__:" + livePrefixes[1]);
+		shadowPrefixes.emplace_back("__rb__:" + livePrefixes[2]);
+	} else if (indexType == "range") {
+		livePrefixes.emplace_back(
+			"ridx:" + table + ":" + column + ":");
+	}
 
 	// Step 3: Remove any stale shadow entries from a previously interrupted online rebuild
 	{
-		std::vector<std::string> stale;
-		const auto staleScan = db_.scanPrefix(shadowPrefix, [&stale](std::string_view k, std::string_view) {
-			stale.emplace_back(k);
-			return true;
-		});
-		if (!staleScan) {
-			return Status::Error("rebuildIndexOnline: stale shadow scan failed: " +
-								 staleScan.error().message());
-		}
-		for (const auto& k : stale) {
-			if (!db_.del(k)) {
-				return Status::Error("rebuildIndexOnline: failed to remove stale shadow key '" +
-									 k + "'");
+		for (const auto& prefix : shadowPrefixes) {
+			std::vector<std::string> stale;
+			const auto staleScan = db_.scanPrefix(
+				prefix,
+				[&stale](std::string_view k, std::string_view) {
+					stale.emplace_back(k);
+					return true;
+				});
+			if (!staleScan) {
+				return Status::Error(
+					"rebuildIndexOnline: stale shadow scan failed: " +
+					staleScan.error().message());
+			}
+			for (const auto& k : stale) {
+				if (!db_.del(k)) {
+					return Status::Error(
+						"rebuildIndexOnline: failed to remove stale shadow key '" +
+						k + "'");
+				}
 			}
 		}
 	}
@@ -6239,6 +5947,27 @@ SecondaryIndexManager::rebuildIndexOnline(
 			++shadowWrites;
 		}
 	};
+	auto writeShadowValue = [&](const std::string& liveKey,
+								const std::vector<uint8_t>& value) {
+		std::string shadowKey = "__rb__:" + liveKey;
+		if (!db_.put(shadowKey, value)) {
+			writeFailed = true;
+		} else {
+			++shadowWrites;
+		}
+	};
+	std::unordered_set<std::string> uniqueValues;
+	std::string uniqueViolation;
+	auto observeUnique = [&](std::string value) {
+		if (!uniqueIndex) return true;
+		if (!uniqueValues.emplace(std::move(value)).second) {
+			uniqueViolation =
+				"unique constraint violation while rebuilding " + table +
+				"." + column;
+			return false;
+		}
+		return true;
+	};
 
 	// Step 5: Scan all entities and write new entries to the shadow prefix.
 	//         The live index is NOT touched – reads continue to work normally.
@@ -6284,10 +6013,30 @@ SecondaryIndexManager::rebuildIndexOnline(
 			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
 			auto maybeVal = entity.extractField(column);
 			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
-			for (const auto& token : tokenize(*maybeVal, config)) {
+			if (isNullOrEmpty_(maybeVal)) {
+				if (!advance()) { aborted = true; return false; }
+				return true;
+			}
+			const auto tokens = tokenize(*maybeVal, config);
+			std::unordered_map<std::string, uint32_t> frequencies;
+			for (const auto& token : tokens) {
+				++frequencies[token];
+			}
+			for (const auto& [token, frequency] : frequencies) {
 				writeShadow(makeFulltextIndexKey(table, column, token, pk), pk);
 				if (writeFailed) { aborted = true; return false; }
+				const auto frequencyText = std::to_string(frequency);
+				writeShadowValue(
+					makeFulltextTFKey(table, column, token, pk),
+					std::vector<uint8_t>(
+						frequencyText.begin(), frequencyText.end()));
+				if (writeFailed) { aborted = true; return false; }
 			}
+			const auto lengthText = std::to_string(tokens.size());
+			writeShadowValue(
+				makeFulltextDocLenKey(table, column, pk),
+				std::vector<uint8_t>(lengthText.begin(), lengthText.end()));
+			if (writeFailed) { aborted = true; return false; }
 			if (!advance()) { aborted = true; return false; }
 			return true;
 		});
@@ -6337,7 +6086,8 @@ SecondaryIndexManager::rebuildIndexOnline(
 			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
 			auto maybeVal = entity.extractField(column);
 			if (!maybeVal || isNullOrEmpty_(maybeVal)) { if (!advance()) { aborted = true; return false; } return true; }
-			writeShadow(makeSparseIndexKey(table, column, encodeKeyComponent(*maybeVal), pk), pk);
+			if (!observeUnique(*maybeVal)) { aborted = true; return false; }
+			writeShadow(makeSparseIndexKey(table, column, *maybeVal, pk), pk);
 			if (writeFailed) { aborted = true; return false; }
 			if (!advance()) { aborted = true; return false; }
 			return true;
@@ -6347,6 +6097,10 @@ SecondaryIndexManager::rebuildIndexOnline(
 								 entityScan.message);
 		}
 		if (aborted) {
+			if (!uniqueViolation.empty()) {
+				return Status::Error(
+					"rebuildIndexOnline: " + uniqueViolation);
+			}
 			return Status::Error(writeFailed
 				? "rebuildIndexOnline: failed to write shadow sparse index"
 				: "rebuildIndexOnline: aborted by progress callback");
@@ -6395,6 +6149,10 @@ SecondaryIndexManager::rebuildIndexOnline(
 				if (!mv) { if (!advance()) { aborted = true; return false; } return true; }
 				values.emplace_back(*mv);
 			}
+			if (!observeUnique(nlohmann::json(values).dump())) {
+				aborted = true;
+				return false;
+			}
 			writeShadow(makeCompositeIndexKey(table, cols, values, pk), pk);
 			if (writeFailed) { aborted = true; return false; }
 			if (!advance()) { aborted = true; return false; }
@@ -6405,6 +6163,10 @@ SecondaryIndexManager::rebuildIndexOnline(
 								 entityScan.message);
 		}
 		if (aborted) {
+			if (!uniqueViolation.empty()) {
+				return Status::Error(
+					"rebuildIndexOnline: " + uniqueViolation);
+			}
 			return Status::Error(writeFailed
 				? "rebuildIndexOnline: failed to write shadow composite index"
 				: "rebuildIndexOnline: aborted by progress callback");
@@ -6425,6 +6187,7 @@ SecondaryIndexManager::rebuildIndexOnline(
 			}
 			auto maybeVal = entity.extractField(column);
 			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
+			if (!observeUnique(*maybeVal)) { aborted = true; return false; }
 			writeShadow(makePartialIndexKey(table, column, *maybeVal, pk), pk);
 			if (writeFailed) { aborted = true; return false; }
 			if (!advance()) { aborted = true; return false; }
@@ -6435,6 +6198,10 @@ SecondaryIndexManager::rebuildIndexOnline(
 								 entityScan.message);
 		}
 		if (aborted) {
+			if (!uniqueViolation.empty()) {
+				return Status::Error(
+					"rebuildIndexOnline: " + uniqueViolation);
+			}
 			return Status::Error(writeFailed
 				? "rebuildIndexOnline: failed to write shadow partial index"
 				: "rebuildIndexOnline: aborted by progress callback");
@@ -6446,6 +6213,7 @@ SecondaryIndexManager::rebuildIndexOnline(
 			BaseEntity entity = BaseEntity::deserialize(pk, BaseEntity::Blob(val.begin(), val.end()));
 			auto maybeVal = entity.extractField(column);
 			if (!maybeVal) { if (!advance()) { aborted = true; return false; } return true; }
+			if (!observeUnique(*maybeVal)) { aborted = true; return false; }
 			writeShadow(KeySchema::makeSecondaryIndexKey(table, column, encodeKeyComponent(*maybeVal), pk), pk);
 			if (writeFailed) { aborted = true; return false; }
 			if (!advance()) { aborted = true; return false; }
@@ -6456,6 +6224,10 @@ SecondaryIndexManager::rebuildIndexOnline(
 								 entityScan.message);
 		}
 		if (aborted) {
+			if (!uniqueViolation.empty()) {
+				return Status::Error(
+					"rebuildIndexOnline: " + uniqueViolation);
+			}
 			return Status::Error(writeFailed
 				? "rebuildIndexOnline: failed to write shadow regular index"
 				: "rebuildIndexOnline: aborted by progress callback");
@@ -6474,27 +6246,38 @@ SecondaryIndexManager::rebuildIndexOnline(
 	//   c) delete each shadow entry
 	// During this brief batch write the live index briefly transitions; concurrent
 	// readers may observe either old or new entries, but never an empty index.
-	const auto liveScan = db_.scanPrefix(livePrefix, [&publicationBatch](std::string_view k, std::string_view) {
-		publicationBatch->del(k);
-		return true;
-	});
-	if (!liveScan) {
-		return Status::Error("rebuildIndexOnline: live index scan failed: " +
-							 liveScan.error().message());
+	for (const auto& prefix : livePrefixes) {
+		const auto liveScan = db_.scanPrefix(
+			prefix,
+			[&publicationBatch](std::string_view k, std::string_view) {
+				publicationBatch->del(k);
+				return true;
+			});
+		if (!liveScan) {
+			return Status::Error(
+				"rebuildIndexOnline: live index scan failed: " +
+				liveScan.error().message());
+		}
 	}
 
 	size_t shadowEntries = 0;
-	const auto shadowScan = db_.scanPrefix(shadowPrefix, [&](std::string_view k, std::string_view v) {
-		// live key = shadow key with the leading "__rb__:" (7 chars) stripped
-		std::string liveKey(k.substr(7));
-		publicationBatch->put(liveKey, std::vector<uint8_t>(v.begin(), v.end()));
-		publicationBatch->del(k);
-		++shadowEntries;
-		return true;
-	});
-	if (!shadowScan) {
-		return Status::Error("rebuildIndexOnline: shadow index scan failed: " +
-							 shadowScan.error().message());
+	for (const auto& prefix : shadowPrefixes) {
+		const auto shadowScan = db_.scanPrefix(
+			prefix,
+			[&](std::string_view k, std::string_view v) {
+				// live key = shadow key with the leading "__rb__:" stripped
+				std::string liveKey(k.substr(7));
+				publicationBatch->put(
+					liveKey, std::vector<uint8_t>(v.begin(), v.end()));
+				publicationBatch->del(k);
+				++shadowEntries;
+				return true;
+			});
+		if (!shadowScan) {
+			return Status::Error(
+				"rebuildIndexOnline: shadow index scan failed: " +
+				shadowScan.error().message());
+		}
 	}
 	if (shadowEntries != shadowWrites) {
 		return Status::Error(
@@ -6505,6 +6288,10 @@ SecondaryIndexManager::rebuildIndexOnline(
 	if (indexType == "range") {
 		publicationBatch->put(
 			makeRangeIndexStateKey(table, column),
+			toBytes("active"));
+	} else if (indexType == "fulltext") {
+		publicationBatch->put(
+			makeSecondaryIndexStateKey("fulltext", table, column),
 			toBytes("active"));
 	}
 	if (!publicationBatch->commit()) {

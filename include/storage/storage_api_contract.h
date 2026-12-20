@@ -244,6 +244,25 @@ enum class StorageErrorCode : int {
 // ============================================================================
 
 /**
+ * @brief Direct and batch write completion contract.
+ *
+ * RocksDB-backed callers MUST use `CommitOutcome`-returning methods when an
+ * acknowledgement crosses a durability boundary:
+ *   - `RocksDBWrapper::putWithOutcome()`
+ *   - `RocksDBWrapper::delWithOutcome()`
+ *   - `RocksDBWrapper::putBatchWithOutcome()`
+ *   - transaction/batch `commitWithOutcome()`
+ *
+ * Only `CommitOutcome::Committed` confirms completion.  A synchronous write
+ * that reports an error is `DurabilityUnconfirmed`; synchronous durability
+ * support errors are `UnsupportedDurability`.  Neither outcome may be treated
+ * as a recoverable success, retried automatically, or downgraded to an
+ * asynchronous fallback.  Batch staging MUST be checked with `putChecked()`
+ * and `delChecked()` where admission failures are distinguishable, and a
+ * rejected staged mutation fails the whole batch.
+ */
+
+/**
  * @brief Returns true when @p code represents a durability-threatening failure.
  *
  * Durability-threatening codes mandate immediate operator alert and MUST NOT
@@ -273,6 +292,8 @@ enum class StorageErrorCode : int {
 //   3. Emit RECOVERY_INCOMPLETE (not silently drop) for torn WAL entries.
 //   4. Refuse PITR restore to future timestamps with PITR_INVALID_TIMESTAMP.
 //   5. Keep tiering migrations transparent to concurrent readers.
+//   6. Confirm direct/batch durability only via CommitOutcome::Committed;
+//      never fallback after UnsupportedDurability or DurabilityUnconfirmed.
 // ============================================================================
 
 }  // namespace storage

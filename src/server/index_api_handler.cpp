@@ -329,7 +329,7 @@ http::response<http::string_body> IndexApiHandler::handleStats(
  * @brief Handle Rebuild.
  * @param[in] req Input parameter.
  * @return Return value.
- * @details Calls: json::parse(), body(), contains(), makeErrorResponse(), value(), rebuildIndexOnline(), rebuildIndex(), getIndexStats().
+ * @details Calls: json::parse(), body(), contains(), makeErrorResponse(), value(), rebuildIndexOnline(), getIndexStats().
  */
 http::response<http::string_body> IndexApiHandler::handleRebuild(
     const http::request<http::string_body>& req
@@ -344,19 +344,34 @@ http::response<http::string_body> IndexApiHandler::handleRebuild(
         std::string table = body["table"];
         std::string column = body["column"];
 
-        // Rebuild the index – online mode keeps the live index readable throughout
-        bool online = body.value("online", false);
-        if (online) {
-            uint32_t throttle_us = body.value("throttle_us", 0);
-            const auto rebuild = secondary_index_->rebuildIndexOnline(
-                table, column, throttle_us);
-            if (!rebuild.ok) {
-                return makeErrorResponse(
-                    http::status::internal_server_error,
-                    rebuild.message, req);
-            }
-        } else {
-            secondary_index_->rebuildIndex(table, column);
+        // Always use the atomic, status-bearing rebuild path. The accepted
+        // legacy `online` field can no longer select the success-shaped,
+        // void-returning implementation.
+        const uint32_t throttle_us = body.value("throttle_us", 0U);
+        const auto rebuild = secondary_index_->rebuildIndexOnline(
+            table, column, throttle_us);
+        json outcome_body = {
+            {"success", false},
+            {"table", table},
+            {"column", column},
+            {"online", true},
+            {"message", rebuild.message}
+        };
+        switch (rebuild.outcome) {
+        case SecondaryIndexManager::Status::Outcome::Success:
+            break;
+        case SecondaryIndexManager::Status::Outcome::InProgress:
+            outcome_body["outcome"] = "in_progress";
+            return makeResponse(
+                http::status::conflict, outcome_body.dump(), req);
+        case SecondaryIndexManager::Status::Outcome::Unsupported:
+            outcome_body["outcome"] = "unsupported";
+            return makeResponse(
+                http::status::not_implemented, outcome_body.dump(), req);
+        case SecondaryIndexManager::Status::Outcome::Failure:
+            outcome_body["outcome"] = "failure";
+            return makeResponse(
+                http::status::internal_server_error, outcome_body.dump(), req);
         }
 
         // Get updated stats
@@ -364,9 +379,10 @@ http::response<http::string_body> IndexApiHandler::handleRebuild(
         
         json resp = {
             {"success", true},
+            {"outcome", "success"},
             {"table", table},
             {"column", column},
-            {"online", online},
+            {"online", true},
             {"entry_count", stats.entry_count},
             {"estimated_size_bytes", stats.estimated_size_bytes}
         };

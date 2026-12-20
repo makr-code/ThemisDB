@@ -21,6 +21,7 @@
     #include <faiss/IndexIVFPQ.h>
     #include <faiss/IndexIVFFlat.h>
     #include <faiss/IndexHNSW.h>
+    #include <faiss/IndexIDMap.h>
     #ifdef THEMIS_ENABLE_CUDA
         #include <faiss/gpu/GpuIndexIVFPQ.h>
         #include <faiss/gpu/GpuIndexIVFFlat.h>
@@ -202,8 +203,12 @@ bool AdvancedVectorIndex::initializeIndex() {
                 return false;
         }
         
+        auto id_map = std::make_unique<faiss::IndexIDMap>(idx);
+        id_map->own_fields = true;
+        idx = id_map.release();
         index_ = static_cast<void*>(idx);
         is_trained_ = idx->is_trained;
+        clearLastError_();
         return true;
         
     } catch (const std::exception& e) {
@@ -233,9 +238,11 @@ bool AdvancedVectorIndex::initializeIndex() {
 }
 
 bool AdvancedVectorIndex::train([[maybe_unused]] const float* vectors, [[maybe_unused]] size_t count) {
+    clearLastError_();
 #ifdef THEMIS_HAS_FAISS
     if (!index_) {
-        THEMIS_ERROR("Index not initialized");
+        setLastError_("Index not initialized");
+        THEMIS_ERROR("{}", last_error_);
         return false;
     }
     
@@ -264,7 +271,8 @@ bool AdvancedVectorIndex::train([[maybe_unused]] const float* vectors, [[maybe_u
         return true;
         
     } catch (const std::exception& e) {
-        THEMIS_ERROR("Training failed: {}", e.what());
+        setLastError_(std::string("Training failed: ") + e.what());
+        THEMIS_ERROR("{}", last_error_);
         return false;
     }
 #else
@@ -292,9 +300,11 @@ bool AdvancedVectorIndex::train([[maybe_unused]] const float* vectors, [[maybe_u
 }
 
 bool AdvancedVectorIndex::add([[maybe_unused]] const float* vectors, [[maybe_unused]] size_t count) {
+    clearLastError_();
 #ifdef THEMIS_HAS_FAISS
     if (!index_) {
-        THEMIS_ERROR("Index not initialized");
+        setLastError_("Index not initialized");
+        THEMIS_ERROR("{}", last_error_);
         return false;
     }
 
@@ -304,7 +314,8 @@ bool AdvancedVectorIndex::add([[maybe_unused]] const float* vectors, [[maybe_unu
     }
     
     if (!is_trained_) {
-        THEMIS_ERROR("Index not trained - call train() first");
+        setLastError_("Index not trained - call train() first");
+        THEMIS_ERROR("{}", last_error_);
         return false;
     }
     
@@ -315,7 +326,8 @@ bool AdvancedVectorIndex::add([[maybe_unused]] const float* vectors, [[maybe_unu
         return true;
         
     } catch (const std::exception& e) {
-        THEMIS_ERROR("Add failed: {}", e.what());
+        setLastError_(std::string("Add failed: ") + e.what());
+        THEMIS_ERROR("{}", last_error_);
         return false;
     }
 #else
@@ -340,9 +352,11 @@ bool AdvancedVectorIndex::add([[maybe_unused]] const float* vectors, [[maybe_unu
 }
 
 bool AdvancedVectorIndex::addWithIds([[maybe_unused]] const float* vectors, [[maybe_unused]] const int64_t* ids, [[maybe_unused]] size_t count) {
+    clearLastError_();
 #ifdef THEMIS_HAS_FAISS
     if (!index_) {
-        THEMIS_ERROR("Index not initialized");
+        setLastError_("Index not initialized");
+        THEMIS_ERROR("{}", last_error_);
         return false;
     }
 
@@ -352,7 +366,8 @@ bool AdvancedVectorIndex::addWithIds([[maybe_unused]] const float* vectors, [[ma
     }
     
     if (!is_trained_) {
-        THEMIS_ERROR("Index not trained - call train() first");
+        setLastError_("Index not trained - call train() first");
+        THEMIS_ERROR("{}", last_error_);
         return false;
     }
     
@@ -363,7 +378,8 @@ bool AdvancedVectorIndex::addWithIds([[maybe_unused]] const float* vectors, [[ma
         return true;
         
     } catch (const std::exception& e) {
-        THEMIS_ERROR("Add with IDs failed: {}", e.what());
+        setLastError_(std::string("Add with IDs failed: ") + e.what());
+        THEMIS_ERROR("{}", last_error_);
         return false;
     }
 #else
@@ -389,10 +405,12 @@ bool AdvancedVectorIndex::addWithIds([[maybe_unused]] const float* vectors, [[ma
 
 AdvancedVectorIndex::SearchResult AdvancedVectorIndex::search([[maybe_unused]] const float* query, [[maybe_unused]] size_t k) {
     SearchResult result = SearchResult{};
+    clearLastError_();
     
 #ifdef THEMIS_HAS_FAISS
     if (!index_) {
-        THEMIS_ERROR("Index not initialized");
+        setLastError_("Index not initialized");
+        THEMIS_ERROR("{}", last_error_);
         return result;
     }
     
@@ -417,7 +435,8 @@ AdvancedVectorIndex::SearchResult AdvancedVectorIndex::search([[maybe_unused]] c
         return result;
         
     } catch (const std::exception& e) {
-        THEMIS_ERROR("Search failed: {}", e.what());
+        setLastError_(std::string("Search failed: ") + e.what());
+        THEMIS_ERROR("{}", last_error_);
         return result;
     }
 #else

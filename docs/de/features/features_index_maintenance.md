@@ -108,7 +108,32 @@ Wann sinnvoll?
 Implementierungsdetails:
 - Stale Shadow-Entries eines abgebrochenen vorherigen Online-Rebuilds werden beim Start bereinigt.
 - Der Shadow-Prefix ist `__rb__:<livePrefix>` und nimmt an keiner regulären Index-Suche teil.
-- HTTP-Endpunkt: `POST /index/rebuild` mit `"online": true` (optional `"throttle_us": <N>`).
+- Das direkte API `rebuildIndex` und `rebuildIndexOnline` verwenden dieselbe
+  Shadow-Generation und atomare Veröffentlichung. Der Secondary-Index-Writer-Gate
+  bleibt vom Scan bis zur Publikation aktiv.
+- HTTP-Endpunkt: `POST /index/rebuild` verwendet immer den atomaren
+  Online-Rebuild. Das historische Feld `"online"` wird akzeptiert, steuert
+  aber keinen Offline-Fallback mehr; optional bleibt `"throttle_us": <N>`.
+  Antworten melden explizit `success`, `in_progress` (409), `unsupported`
+  (501) oder `failure` (500).
+
+### Begrenzte Rebuild-Ressourcenprüfung
+
+`bench_index_rebuild` enthält bewusst kleine, deterministische
+Resource-Fälle mit 256 regulären Indexeinträgen. Für direkten/offline und
+Online-Rebuild werden Laufzeit, Live-/Shadow-Entry-Zählwerte, ein logischer
+Write-Amplification-Proxy sowie Cancellation/Retry und ein blockierter
+gleichzeitiger Writer erfasst. Auf Windows und Linux wird, sofern verfügbar,
+zusätzlich der aktuelle Prozess-RSS mit 1-ms-Abtastung gemessen; ein
+allokator-genauer Memory-Tracker ist nicht angenommen.
+
+Der Write-Proxy zählt pro erzeugtem Eintrag nur den erwarteten Shadow-Put,
+Live-Delete, Promotion-Put und Shadow-Delete. Er ist weder ein Messwert für
+WAL-/SST-Bytes noch für Compaction-Amplification. Diese Fälle belegen keine
+Produktionslast, keinen p95/p99, keinen Multi-Prozess-Betrieb und keine
+realistischen Volltext-/Composite-/Range-Verteilungen. Ergebnisse aus dieser
+Prüfung dürfen nur mit exakt der dokumentierten Datenmenge, Konfiguration und
+Plattform interpretiert werden.
 
 ## Reindex der gesamten Tabelle
 

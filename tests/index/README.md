@@ -37,6 +37,10 @@ flags. Explicitly quarantined tests remain unregistered by these loops.
   guarantee that it is built or registered in every configuration.
 - GPU-related tests do not establish hardware parity unless run on the
   corresponding supported device and build.
+- `test_vector_backend_contract.cpp` is the bounded FAISS/DiskANN availability
+  and HTTP-routing contract. Use the `ann-disabled`, `ann-faiss-enabled`, and
+  `ann-diskann-enabled` configure/build/test presets; the disabled preset must
+  report explicit unavailability rather than a substitute backend.
 
 For current index behavior, see [`../../src/index/API.md`](../../src/index/API.md)
 and [`../../src/index/MODULE_GUIDE.md`](../../src/index/MODULE_GUIDE.md).

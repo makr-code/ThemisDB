@@ -261,6 +261,9 @@ TEST_F(EntityWriteConcernTest, AllRequiresEveryConfiguredReplicaAck) {
     coordinator->recordAcknowledgment(
         ReplicationAcknowledgment{
             "replica-1", "primary", 7, *lsn, "applied"});
+    EXPECT_EQ(response_future.wait_for(std::chrono::milliseconds(50)),
+              std::future_status::timeout)
+        << "ALL returned success before the final configured replica ACK";
     coordinator->recordAcknowledgment(
         ReplicationAcknowledgment{
             "replica-2", "primary", 7, *lsn, "applied"});
