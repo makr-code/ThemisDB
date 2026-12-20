@@ -756,6 +756,9 @@ def test_pinned_release_sources_use_workflow_revision_cache_tooling():
     assert checkout["with"]["persist-credentials"] is False
     assert set(checkout["with"]["sparse-checkout"].splitlines()) == {
         ".github/scripts/cache-directory-fingerprint.sh",
+        ".github/actions/build-telemetry/action.yml",
+        "tools/ci/install_build_telemetry_wrappers.py",
+        "tools/ci/build_telemetry_wrapper.py",
         "scripts/ci/release_build_artifact.py",
         "scripts/prepare-windows-dependencies.py",
         "triplets/x64-windows.cmake",
