@@ -66,6 +66,19 @@ def evaluate_sarif_upload_condition(
 
 
 class WorkflowDryRunContractTests(unittest.TestCase):
+    def test_wave_a_gpu_build_disables_unrelated_llm_in_both_modes(self) -> None:
+        workflow = load_workflow("wave-a-gpu-ci-execution.yml")
+        steps = workflow["jobs"]["phase2-build-gpu-module"]["steps"]
+        configure = next(
+            step["run"] for step in steps
+            if step.get("name") == "Configure CMake (GPU optional, CPU fallback)"
+        )
+        gpu, cpu = configure.split("\nelse\n", 1)
+        for mode, expected in ((gpu, "ON"), (cpu, "OFF")):
+            self.assertIn(f"-DTHEMIS_ENABLE_GPU={expected}", mode)
+            self.assertIn(f"-DTHEMIS_ENABLE_CUDA={expected}", mode)
+            self.assertIn("-DTHEMIS_ENABLE_LLM=OFF", mode)
+
     def test_mainline_full_suite_runs_for_each_develop_push(self) -> None:
         triggers = load_workflow("build-mainline.yml").get(
             True, load_workflow("build-mainline.yml").get("on", {})
