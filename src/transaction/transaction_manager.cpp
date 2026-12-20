@@ -201,15 +201,29 @@ TransactionManager::~TransactionManager() {
     }
 
     for (const auto& entry : outstanding) {
-        const auto& txn = entry.second;
-        std::lock_guard<std::recursive_mutex> operation_lock(txn->operation_mutex_);
-        bool expected = false;
-        if (!txn->finished_.compare_exchange_strong(
-                expected, true, std::memory_order_acq_rel)) {
-            continue;
+        const auto outcome = rollbackTransactionOutcome(entry.first);
+        if (!rollbackStorageConfirmed(outcome) &&
+            outcome != RollbackOutcome::CompetingDecision) {
+            THEMIS_WARN(
+                "Transaction {} destruction-time rollback was not confirmed: {}",
+                entry.first, static_cast<int>(outcome));
         }
+    }
+
+    std::vector<std::shared_ptr<Transaction>> unresolved;
+    {
+        std::lock_guard<std::mutex> lock(sessions_mutex_);
+        unresolved.reserve(active_transactions_.size());
+        for (const auto& [id, txn] : active_transactions_) {
+            (void)id;
+            unresolved.push_back(txn);
+        }
+    }
+    for (const auto& txn : unresolved) {
+        std::lock_guard<std::recursive_mutex> operation_lock(txn->operation_mutex_);
         // Retained handles remain callable for terminal-state inspection, but
         // manager destruction must remove the storage operation authority.
+        txn->finished_.store(true, std::memory_order_release);
         txn->mvcc_txn_.reset();
         txn->captureDuration();
     }

@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-31"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -14,7 +14,7 @@ Human_Author: "ThemisDB Team"
 
 # Developer LLM Wiki — Build/Test/CI/Operations
 
-Datum: 2026-12-19
+Datum: 2026-12-20
 Status: Active
 
 ## CI/CD topology audit (2026-12-19)
@@ -727,43 +727,53 @@ wiring is not a substitute for a green workflow run on the target commit.
 - Copilot access requires an explicit local MCP configuration; no workspace registration is supplied. The standalone adapter exposes mutation tools and OCC does not reliably prevent lost updates; coordinate writers and never commit credentials. See the [adapter safety guidance](../../tools/themisdb-devdb-mcp/README.md). End-to-end Copilot inference remains unverified; health/readiness alone does not establish that the model loaded.
 - TinyLlama remains the pinned model for distribution and fast CI/smoke tests; it is not the local Gemma 4 DevDB model.
 
-## .github/workflows/reusable-pr-file-size.yml
+## .github/workflows/codeql.yml
 - Kategorie: build_test_ci
-- Hash: `233b2551783eabcf`
+- Hash: `e578581a55abf58d`
 - Titel: (binary or unreadable)
 
-## .github/workflows/release-publication-approval.yml
+## .github/workflows/gate-pr-artifact-size.yml
 - Kategorie: build_test_ci
-- Hash: `6fa1603e68b930dc`
+- Hash: `4cf20be878c11a7d`
+- Titel: (binary or unreadable)
+
+## .github/workflows/release-docker-approval.yml
+- Kategorie: build_test_ci
+- Hash: `02a843d38264148b`
+- Titel: (binary or unreadable)
+
+## .github/workflows/release-linux-distro-approval.yml
+- Kategorie: build_test_ci
+- Hash: `6742891778f33a9e`
 - Titel: (binary or unreadable)
 ## .github/workflows/benchmark-gate.yml
 - Kategorie: build_test_ci
-- Hash: `c9eef9353efbb853`
+- Hash: `531bb2839faacb06`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/benchmark-performance-gate.yml
 - Kategorie: build_test_ci
-- Hash: `3511e9dc0d1245d7`
+- Hash: `0f3db57856b2ae4a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/benchmark-thematic-suites.yml
 - Kategorie: build_test_ci
-- Hash: `5c7b5be27f22e3dc`
+- Hash: `dd88a99d3faf90bf`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-benchmarks.yml
 - Kategorie: build_test_ci
-- Hash: `0bafb455c5ed8154`
+- Hash: `325574aaeac0c57e`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-clang-fast.yml
 - Kategorie: build_test_ci
-- Hash: `be8000e3c9068f47`
+- Hash: `e5e1ca863a008642`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-content-regression.yml
 - Kategorie: build_test_ci
-- Hash: `5797c4e6b6155a05`
+- Hash: `73f138030f07a74c`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-llama-submodule.yml
@@ -773,77 +783,72 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/build-llm-inference.yml
 - Kategorie: build_test_ci
-- Hash: `33870c809fce9df0`
+- Hash: `578e62e36ff7a704`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `318cedb9cc083d8f`
+- Hash: `5c7e0a67758c61b2`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-ollama-router.yml
 - Kategorie: build_test_ci
-- Hash: `0f6f7251a556c299`
+- Hash: `d44a60e4e2922f76`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-sanitizer-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `ffa37779c53a2555`
+- Hash: `b40d7a30f029fb84`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-a-gpu.yml
 - Kategorie: build_test_ci
-- Hash: `1c4655c5f03e94fb`
+- Hash: `27f4c1ca38a184c1`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-b-llm-benchmarks.yml
 - Kategorie: build_test_ci
-- Hash: `06d4bf8f34a54be2`
+- Hash: `11540b592537fd82`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-wave-b-transaction.yml
 - Kategorie: build_test_ci
-- Hash: `481d9fe767689d23`
+- Hash: `6859b1052afbcb36`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/build-widget.yml
 - Kategorie: build_test_ci
-- Hash: `6289f57417da9f3e`
-- Titel: (binary or unreadable)
-
-## .github/workflows/codeql.yml
-- Kategorie: build_test_ci
-- Hash: `e578581a55abf58d`
+- Hash: `79f1f7e5083a90f4`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/compliance-governance-gates.yml
 - Kategorie: build_test_ci
-- Hash: `beb84fc18b4711d6`
+- Hash: `9d5f61c9793041d6`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/compliance-supply-chain.yml
 - Kategorie: build_test_ci
-- Hash: `73a5549755905006`
+- Hash: `8ed35eb8839c7116`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/copilot-code-review.yml
 - Kategorie: build_test_ci
-- Hash: `67df9c187f101b65`
+- Hash: `49927e702d96cdd1`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/coverage-report-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `f625e78fea34c018`
+- Hash: `3b1db12f3c98891d`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/crda.yml
 - Kategorie: build_test_ci
-- Hash: `39624fa4a8b31ebd`
+- Hash: `92f4f7f3f0b21138`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/edition-hyperscaler-ci.yml
 - Kategorie: build_test_ci
-- Hash: `04ea5d998e55b00f`
+- Hash: `fd7ed1f1b7ad01b9`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/ga-promotion-signoff.yml
@@ -853,22 +858,17 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-copilot-regression.yml
 - Kategorie: build_test_ci
-- Hash: `fcd22f67a2a2b916`
+- Hash: `cc45e69f94e884cb`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-distributed-knowledge.yml
 - Kategorie: build_test_ci
-- Hash: `944d779cdb300320`
-- Titel: (binary or unreadable)
-
-## .github/workflows/gate-pr-artifact-size.yml
-- Kategorie: build_test_ci
-- Hash: `4cf20be878c11a7d`
+- Hash: `502f47a7859a01ce`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-benchmark-ctest.yml
 - Kategorie: build_test_ci
-- Hash: `cae2121c15ac636a`
+- Hash: `3985cbf4911e66ca`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-community-failclosed.yml
@@ -878,17 +878,17 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-core.yml
 - Kategorie: build_test_ci
-- Hash: `6700af5f70dc5423`
+- Hash: `e1bb8b4d38652c03`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doc-metadata.yml
 - Kategorie: build_test_ci
-- Hash: `a76c24d94b5b7e75`
+- Hash: `fce01f3a40c0954c`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-doxygen-governance.yml
 - Kategorie: build_test_ci
-- Hash: `b364d58bd1e526dd`
+- Hash: `c683eb07f145514e`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-edition-license.yml
@@ -898,12 +898,12 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-file-size.yml
 - Kategorie: build_test_ci
-- Hash: `2ea528b8ada5fe2c`
+- Hash: `4edccae3a788bdb1`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-final-runtime-api.yml
 - Kategorie: build_test_ci
-- Hash: `8d617b535b646e26`
+- Hash: `97b2347c40a03140`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-hash-sbom.yml
@@ -918,7 +918,7 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-module-doxygen-xml.yml
 - Kategorie: build_test_ci
-- Hash: `eed6be4c50b24f77`
+- Hash: `248ac2d264db9398`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-plugin-boundary.yml
@@ -928,177 +928,172 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/gate-pr-primary-doc-structure.yml
 - Kategorie: build_test_ci
-- Hash: `c958a6779c21a03a`
+- Hash: `8baf09263668ac73`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-rag-eval.yml
 - Kategorie: build_test_ci
-- Hash: `40775771c777a109`
+- Hash: `54216297c04d9eb8`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-rag-phase10.yml
 - Kategorie: build_test_ci
-- Hash: `c026f3a21a714495`
+- Hash: `777907f353241f0e`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-rag-phase7.yml
 - Kategorie: build_test_ci
-- Hash: `c56513ae1f6df7d9`
+- Hash: `92eb5302065820c3`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-rag-phase8.yml
 - Kategorie: build_test_ci
-- Hash: `2d36ad77b92e4ef3`
+- Hash: `237a652806488e98`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-rag-phase9.yml
 - Kategorie: build_test_ci
-- Hash: `556d618b16f14bfe`
+- Hash: `82e0fbf41a2c37ee`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-rag-security.yml
 - Kategorie: build_test_ci
-- Hash: `214ed93422c0a898`
+- Hash: `30bda17e9370a9e7`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-rag-version.yml
 - Kategorie: build_test_ci
-- Hash: `74c72f86d8ebf5c7`
+- Hash: `ef4413eabc109b94`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-pr-version-targeting.yml
 - Kategorie: build_test_ci
-- Hash: `75b4fe420b06a5a3`
+- Hash: `c9edae4d4e7d0068`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-release-benchmark-validation.yml
 - Kategorie: build_test_ci
-- Hash: `2deb76aec25f573f`
+- Hash: `714fecd32ba85455`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-wave-closure.yml
 - Kategorie: build_test_ci
-- Hash: `75a93752df76c2d2`
+- Hash: `0cb47e67c18fa462`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/gate-workflow-guidelines.yml
 - Kategorie: build_test_ci
-- Hash: `ab48765994565c25`
+- Hash: `a227c67ebbbd9a68`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ai-working.yml
 - Kategorie: build_test_ci
-- Hash: `d640d7edd4a934ff`
+- Hash: `7fdaa4672410be75`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-architecture-ci.yml
 - Kategorie: build_test_ci
-- Hash: `a0d13a7f0ed1f3db`
+- Hash: `ed27e4f01703ae15`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-build-issues.yml
 - Kategorie: build_test_ci
-- Hash: `b9d4a8ca435710ac`
+- Hash: `0f5b613ee07e9c4e`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ci-health.yml
 - Kategorie: build_test_ci
-- Hash: `32405ec99fc880ca`
+- Hash: `630ba6f9db1b8b2b`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-compendium-sync.yml
 - Kategorie: build_test_ci
-- Hash: `587c8ea3a9dd49bf`
+- Hash: `0c4592bbea3fb036`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-ctest-evidence-monitor.yml
 - Kategorie: build_test_ci
-- Hash: `74e1bb2c4aa30f4f`
+- Hash: `6b3c98ad3762868f`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-developer-diaries.yml
 - Kategorie: build_test_ci
-- Hash: `be2dfaa98df06931`
+- Hash: `a696c3088a22bbdb`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-docs-db-build.yml
 - Kategorie: build_test_ci
-- Hash: `c902cb537996f423`
+- Hash: `231cf3e819b910fc`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-docs.yml
 - Kategorie: build_test_ci
-- Hash: `ce164cf7a95894ee`
+- Hash: `23e81d5d73a01249`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-housekeeping.yml
 - Kategorie: build_test_ci
-- Hash: `e0f55d4d8cbb60e0`
+- Hash: `5363c78dd50116b8`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-issues.yml
 - Kategorie: build_test_ci
-- Hash: `0283193cb8979091`
+- Hash: `b45ecd65abf5be5c`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-pr-failure-diagnosis.yml
 - Kategorie: build_test_ci
-- Hash: `3886d56af20579ef`
+- Hash: `fce598f14a4084c8`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-soll-ist-gap-issues.yml
 - Kategorie: build_test_ci
-- Hash: `11e52c2b47b31d1c`
+- Hash: `36d6a1fb8fb5eacb`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-source-audit.yml
 - Kategorie: build_test_ci
-- Hash: `e19010b737bf6405`
+- Hash: `7642884aa0bce77b`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/maintenance-workflow-guardrails-observe.yml
 - Kategorie: build_test_ci
-- Hash: `583f638ec15bf4a5`
+- Hash: `59c44cba273da4ed`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/msvc.yml
 - Kategorie: build_test_ci
-- Hash: `4aa35e77384f8f8f`
+- Hash: `89243b4c9df8543d`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/nightly-governance-audit.yml
 - Kategorie: build_test_ci
-- Hash: `29d8c7f0b32a2565`
+- Hash: `af8d46ffa8429afc`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/publish-wiki.yml
 - Kategorie: build_test_ci
-- Hash: `a401e774bbe005b4`
+- Hash: `286479eec5b4465a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-build-matrix.yml
 - Kategorie: build_test_ci
-- Hash: `ac73ee8231acea9d`
+- Hash: `0ff08d9eebe89303`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-changelog.yml
 - Kategorie: build_test_ci
-- Hash: `dfec5228b322e601`
+- Hash: `1b3f5c0492974375`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-devdb-vscode.yml
 - Kategorie: build_test_ci
-- Hash: `c2664370abdd1641`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-docker-approval.yml
-- Kategorie: build_test_ci
-- Hash: `02a843d38264148b`
+- Hash: `0dc2072461bdf6d7`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-docker-image.yml
 - Kategorie: build_test_ci
-- Hash: `477fa24f9cd83339`
+- Hash: `d08b4426a9f2184a`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-evidence-chain.yml
@@ -1108,30 +1103,45 @@ wiring is not a substitute for a green workflow run on the target commit.
 
 ## .github/workflows/release-linux-distribution.yml
 - Kategorie: build_test_ci
-- Hash: `3da0a698d1108e48`
-- Titel: (binary or unreadable)
-
-## .github/workflows/release-linux-distro-approval.yml
-- Kategorie: build_test_ci
-- Hash: `6742891778f33a9e`
+- Hash: `f3245bdb2550fc05`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-mainline-approval.yml
 - Kategorie: build_test_ci
-- Hash: `fdf56d00b38f6e16`
+- Hash: `8aaffeff1b245b19`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-mainline.yml
 - Kategorie: build_test_ci
-- Hash: `3d5c23c3d816b751`
+- Hash: `1b85d3ca81b19b4c`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-nightly.yml
 - Kategorie: build_test_ci
-- Hash: `46b981aa7cbb8c21`
+- Hash: `4c583b90634f07d8`
 - Titel: (binary or unreadable)
 
 ## .github/workflows/release-promote.yml
 - Kategorie: build_test_ci
-- Hash: `73f6461397803be4`
+- Hash: `02890cd78d636c8f`
+- Titel: (binary or unreadable)
+
+## .github/workflows/release-publication-approval.yml
+- Kategorie: build_test_ci
+- Hash: `6fa1603e68b930dc`
+- Titel: (binary or unreadable)
+
+## .github/workflows/release-rollback.yml
+- Kategorie: build_test_ci
+- Hash: `5ecba2cfc53e6e7a`
+- Titel: (binary or unreadable)
+
+## .github/workflows/release-windows-distribution.yml
+- Kategorie: build_test_ci
+- Hash: `574fdcf01839b449`
+- Titel: (binary or unreadable)
+
+## .github/workflows/release-winget.yml
+- Kategorie: build_test_ci
+- Hash: `af5b236d34b5f184`
 - Titel: (binary or unreadable)

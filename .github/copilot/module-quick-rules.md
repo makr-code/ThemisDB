@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-09-20"
-Last Updated: "2026-11-30"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -54,6 +54,12 @@ Use this as the short operating contract for module work.
 - `IMPLEMENTATION.md` / `API.md`: scope, contract, edge cases, validation expectations
 - `RUNBOOK.md`: failure modes, recoveries, observability, rollback safety
 - `SECURITY.md`: trust boundaries, access, key handling, risk posture, incident handling
+
+## 8. Clean production implementation
+- Maintain one canonical production path. Do not add shims, wrappers, stubs,
+  simulations, compatibility aliases, dual APIs, or fallback branches.
+- Remove obsolete source and migrate call sites directly.
+- Keep test doubles under `tests/**` and outside production targets.
 
 ## Required issue packet
 - Scope

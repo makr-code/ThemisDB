@@ -169,6 +169,14 @@ public:
                                 SecondaryIndexManager& secIdx,
                                 GraphIndexManager& graphIdx,
                                 VectorIndexManager& vecIdx);
+    /**
+     * @brief Stops new manager calls and finalizes outstanding transactions.
+     *
+     * Active transactions are rolled back and, when crash recovery is enabled,
+     * their abort records are published before the storage authority is
+     * released. A rollback or recovery-publication failure is logged; retained
+     * transaction handles are then detached from storage before destruction.
+     */
     ~TransactionManager();
 
     class Transaction {

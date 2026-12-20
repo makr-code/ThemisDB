@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-19"
-Last Updated: "2026-12-16"
+Last Updated: "2026-12-20"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -49,10 +49,12 @@ Related issues: #7093, #7167
   `RecoveryRecordPending`, and `RecoveryRecordUnknown`; the bool
   `rollbackTransaction()` is true only for a confirmed rollback.
   `Transaction::commit()` and `rollbackOutcome()` delegate to the manager while
-  it is alive. Manager destruction rejects later handle
-  finalization and marks retained active handles as lost; it does not perform
-  rollback, compensation, or recovery-record publication in the destructor.
-  If RocksDB cleanup is unconfirmed, the manager retains
+  it is alive. Manager destruction stops new calls, attempts rollback for
+  every outstanding active session, and publishes the corresponding ABORT
+  recovery record when storage cleanup is confirmed. A transaction whose
+  rollback or record publication remains unresolved is detached from storage,
+  logged, and cannot be finalized later through the destroyed manager.
+  If RocksDB cleanup is unconfirmed during normal operation, the manager retains
   the session with its rollback decision fixed; a later rollback request retries
   storage cleanup without repeating SAGA compensation or publishing counters /
   recovery records. An indeterminate RocksDB commit outcome is tracked

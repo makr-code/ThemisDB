@@ -1217,7 +1217,7 @@ TEST_F(AuthenticatedTensorIndexApiIntegrationTest,
         "/api/v1/tensor/index/search",
         search_request,
         "Bearer crud-readonly-token");
-    EXPECT_EQ(other_tenant.result(), http::status::not_found)
+    EXPECT_EQ(other_tenant.result(), http::status::forbidden)
         << other_tenant.body();
 
     const auto denied_write = post(
@@ -1990,7 +1990,8 @@ TEST_F(ApiIntegrationTest, EntityBatch_ValidOperations_Returns200) {
     EXPECT_EQ(body.at("failed"), 0);
     EXPECT_EQ(read_version("batch_col", "item1"), std::optional<uint64_t>{2});
     EXPECT_EQ(read_version("batch_col", "item2"), std::optional<uint64_t>{1});
-    EXPECT_TRUE(storageHasValue(storage_, "entity:batch_col:item1", true));
+    EXPECT_TRUE(storageHasValue(
+        storage_, KeySchema::makeRelationalKey("batch_col", "item1"), true));
 
     const auto transaction_id = tx_manager_->beginTransaction();
     const auto transaction = tx_manager_->getTransaction(transaction_id);
@@ -2058,7 +2059,8 @@ TEST_F(ApiIntegrationTest, EntityBatch_ValidationErrorsRemainPerOperation) {
     EXPECT_EQ(body.at("total"), 2);
     EXPECT_EQ(body.at("succeeded"), 1);
     EXPECT_EQ(body.at("failed"), 1);
-    EXPECT_TRUE(storageHasValue(storage_, "entity:batch_partial:valid", true));
+    EXPECT_TRUE(storageHasValue(
+        storage_, KeySchema::makeRelationalKey("batch_partial", "valid"), true));
     EXPECT_TRUE(storageHasValue(storage_, "entity:invalid-key", false));
 }
 
@@ -2089,10 +2091,13 @@ TEST_F(ApiIntegrationTest, EntityBatch_UniqueIndexFailureAbortsValidWrites) {
     EXPECT_EQ(body.at("total"), 2);
     EXPECT_EQ(body.at("succeeded"), 0);
     EXPECT_EQ(body.at("failed"), 2);
-    EXPECT_TRUE(storageHasValue(storage_, "entity:batch_atomic:existing", true));
-    EXPECT_TRUE(storageHasValue(storage_, "entity:batch_atomic:duplicate", false));
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:batch_atomic:must_rollback", false));
+        storage_, KeySchema::makeRelationalKey("batch_atomic", "existing"), true));
+    EXPECT_TRUE(storageHasValue(
+        storage_, KeySchema::makeRelationalKey("batch_atomic", "duplicate"), false));
+    EXPECT_TRUE(storageHasValue(
+        storage_,
+        KeySchema::makeRelationalKey("batch_atomic", "must_rollback"), false));
     EXPECT_TRUE(storageHasValue(
         storage_, "occ:ver:batch_atomic:must_rollback", false));
 }
@@ -2135,7 +2140,8 @@ TEST_F(ApiIntegrationTest, EntityBatch_FieldEncryptionFailsClosedAndEncrypts) {
     ASSERT_EQ(unavailable.result(), http::status::ok) << unavailable.body();
     EXPECT_EQ(json::parse(unavailable.body()).at("succeeded"), 0);
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:batch_encrypted:fail_closed", false));
+        storage_,
+        KeySchema::makeRelationalKey("batch_encrypted", "fail_closed"), false));
 
     auto key_provider = std::make_shared<themis::MockKeyProvider>();
     key_provider->createKey("dek", 1);
@@ -2159,7 +2165,8 @@ TEST_F(ApiIntegrationTest, EntityBatch_FieldEncryptionFailsClosedAndEncrypts) {
     const auto encrypted = encrypted_handler.handleBatch(request);
     ASSERT_EQ(encrypted.result(), http::status::ok) << encrypted.body();
     EXPECT_EQ(json::parse(encrypted.body()).at("succeeded"), 1);
-    const auto stored = storage_->get("entity:batch_encrypted:stored");
+    const auto stored = storage_->get(
+        KeySchema::makeRelationalKey("batch_encrypted", "stored"));
     ASSERT_TRUE(stored);
     ASSERT_TRUE(stored.value());
     const auto entity =
@@ -2250,7 +2257,8 @@ TEST_F(ApiIntegrationTest, EntityPutAndBatchUseEncryptedGeoRepresentation) {
     ASSERT_EQ(single_response.result(), http::status::created)
         << single_response.body();
     EXPECT_EQ(spatial_index.getStats("protected_geo").entry_count, 1u);
-    const auto single_stored = storage_->get("entity:protected_geo:single");
+    const auto single_stored = storage_->get(
+        KeySchema::makeRelationalKey("protected_geo", "single"));
     ASSERT_TRUE(single_stored);
     ASSERT_TRUE(single_stored.value());
     const auto single_entity =
@@ -2277,7 +2285,8 @@ TEST_F(ApiIntegrationTest, EntityPutAndBatchUseEncryptedGeoRepresentation) {
     ASSERT_EQ(batch_response.result(), http::status::ok) << batch_response.body();
     EXPECT_EQ(json::parse(batch_response.body()).at("succeeded"), 1);
     EXPECT_EQ(spatial_index.getStats("protected_geo").entry_count, 0u);
-    const auto batch_stored = storage_->get("entity:protected_geo:batch");
+    const auto batch_stored = storage_->get(
+        KeySchema::makeRelationalKey("protected_geo", "batch"));
     ASSERT_TRUE(batch_stored);
     ASSERT_TRUE(batch_stored.value());
     const auto batch_entity =
@@ -2906,7 +2915,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
         : txn_id.get<themis::TransactionManager::TransactionId>();
 
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:network-rollback", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "network-rollback"), false));
 
     const auto unknown_rollback = post(
         "/transaction/rollback", json{{"transaction_id", numeric_txn_id + 1}});
@@ -2929,7 +2939,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
     EXPECT_EQ(rollback_body.value("status", std::string{}), "rolled_back");
     EXPECT_EQ(rollback_body.value("rollback_outcome", std::string{}), "rolled_back");
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:network-rollback", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "network-rollback"), false));
     const auto stats_after_rollback = tx_manager_->getStats();
     EXPECT_EQ(stats_after_rollback.total_aborted, 1u);
     EXPECT_EQ(stats_after_rollback.active_count, 0u);
@@ -2962,7 +2973,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest, TransactionBeginRollback_RoundTrip
               1u);
     EXPECT_EQ(count_abort_records(), 1);
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:network-rollback", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "network-rollback"), false));
 }
 
 TEST_F(IsolatedTransactionApiIntegrationTest,
@@ -3042,7 +3054,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     EXPECT_EQ(pending_body.value("rollback_outcome", std::string{}),
               "recovery_record_pending");
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:http-publication-retry", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "http-publication-retry"), false));
     EXPECT_EQ(tx_manager_->getTransaction(transaction_id), transaction);
     const auto pending_stats = tx_manager_->getStats();
     EXPECT_EQ(pending_stats.active_count, 1u);
@@ -3073,7 +3086,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     EXPECT_EQ(retried_body.value("rollback_outcome", std::string{}),
               "rolled_back");
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:http-publication-retry", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "http-publication-retry"), false));
     const auto completed_stats = tx_manager_->getStats();
     EXPECT_EQ(completed_stats.active_count, 0u);
     EXPECT_EQ(completed_stats.total_aborted, 1u);
@@ -3136,7 +3150,9 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     ASSERT_NE(transaction, nullptr);
     ASSERT_TRUE(std::filesystem::exists(recovery_log_path));
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:http-commit-publication-retry", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "http-commit-publication-retry"),
+        false));
 
     std::error_code rename_error;
     std::filesystem::rename(recovery_log_path, preserved_log_path, rename_error);
@@ -3188,7 +3204,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     EXPECT_EQ(pending_body.value("cleanup_status", std::string{}),
               "storage_finalization_confirmed");
     const auto persisted_after_pending =
-        storage_->get("entity:users:http-commit-publication-retry");
+        storage_->get(KeySchema::makeRelationalKey(
+            "users", "http-commit-publication-retry"));
     ASSERT_TRUE(persisted_after_pending);
     ASSERT_TRUE(persisted_after_pending.value());
     EXPECT_EQ(tx_manager_->getTransaction(transaction_id), transaction);
@@ -3220,7 +3237,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     const auto retried_body = json::parse(retried.body());
     EXPECT_EQ(retried_body.value("status", std::string{}), "committed");
     const auto persisted_after_retry =
-        storage_->get("entity:users:http-commit-publication-retry");
+        storage_->get(KeySchema::makeRelationalKey(
+            "users", "http-commit-publication-retry"));
     ASSERT_TRUE(persisted_after_retry);
     ASSERT_TRUE(persisted_after_retry.value());
     EXPECT_EQ(*persisted_after_retry.value(),
@@ -3270,7 +3288,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     EXPECT_EQ(invalid.result(), http::status::bad_request) << invalid.body();
     EXPECT_EQ(tx_manager_->getStats().active_count, active_before);
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:invalid-operation", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "invalid-operation"), false));
 }
 
 TEST_F(IsolatedTransactionApiIntegrationTest,
@@ -3309,7 +3328,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     ASSERT_TRUE(transaction->putEntity("users", staged_entity).ok);
     EXPECT_FALSE(transaction->isFinished());
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:server-stop-rollback", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "server-stop-rollback"), false));
     EXPECT_EQ(tx_manager_->getStats().active_count, 1u);
 
     server_->stop();
@@ -3350,7 +3370,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
                        themis::transaction::CrashRecoveryManager::EntryType::COMMIT;
         }));
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:server-stop-rollback", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "server-stop-rollback"), false));
 
     transaction.reset();
     storage_->close();
@@ -3379,7 +3400,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     staged_entity.setField("value", std::string("must-not-persist"));
     ASSERT_TRUE(transaction->putEntity("users", staged_entity).ok);
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:host-order-rollback", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "host-order-rollback"), false));
     EXPECT_FALSE(transaction->isFinished());
     EXPECT_EQ(tx_manager_->getStats().active_count, 1u);
 
@@ -3422,11 +3444,12 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     ASSERT_TRUE(storage_->open());
     EXPECT_TRUE(storage_->isOpen());
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:host-order-rollback", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "host-order-rollback"), false));
 }
 
 TEST_F(IsolatedTransactionApiIntegrationTest,
-       IndeterminateCommitCleanupFailureStaysUnknownAtRollbackHttpIngress) {
+       WalCommitFailureReportsConfirmedRollbackAtHttpIngress) {
     tx_manager_->enableCrashRecovery(
         (std::filesystem::path(databasePath()) / "indeterminate-recovery.log").string(),
         false);
@@ -3457,38 +3480,37 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     EXPECT_EQ(commit_body.value("status", std::string{}), "failed");
     EXPECT_TRUE(commit_body.contains("error"));
     EXPECT_EQ(commit_body.value("finalization_outcome", std::string{}),
-              "cleanup_failed_or_unknown");
+              "rolled_back");
     EXPECT_EQ(commit_body.value("cleanup_status", std::string{}),
-              "failed_or_unknown");
+              "rollback_confirmed");
 
     const auto after_commit = tx_manager_->getStats();
     EXPECT_EQ(after_commit.total_committed, 0u);
-    EXPECT_EQ(after_commit.total_aborted, 0u);
-    EXPECT_EQ(after_commit.active_count, 1u);
+    EXPECT_EQ(after_commit.total_aborted, 1u);
+    EXPECT_EQ(after_commit.active_count, 0u);
     EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
                   ->getMetrics().total_aborts_logged,
-              0u);
+              1u);
 
     const auto rollback = post(
         "/transaction/rollback", json{{"transaction_id", transaction_id}});
-    ASSERT_EQ(rollback.result(), http::status::internal_server_error)
+    ASSERT_EQ(rollback.result(), http::status::conflict)
         << rollback.body();
     const auto rollback_body = json::parse(rollback.body());
     EXPECT_EQ(rollback_body.value("status", std::string{}),
-              "rollback_unknown");
+              "already_completed");
     EXPECT_EQ(rollback_body.value("rollback_outcome", std::string{}),
-              "cleanup_failed_or_unknown");
+              "already_completed");
     EXPECT_EQ(rollback_body.value("message", std::string{}),
-              "RocksDB did not confirm rollback cleanup");
-    EXPECT_NE(rollback_body.value("status", std::string{}), "rolled_back");
+              "Transaction is no longer active");
 
     const auto after_rollback = tx_manager_->getStats();
     EXPECT_EQ(after_rollback.total_committed, 0u);
-    EXPECT_EQ(after_rollback.total_aborted, 0u);
-    EXPECT_EQ(after_rollback.active_count, 1u);
+    EXPECT_EQ(after_rollback.total_aborted, 1u);
+    EXPECT_EQ(after_rollback.active_count, 0u);
     EXPECT_EQ(tx_manager_->getCrashRecoveryManager()
                   ->getMetrics().total_aborts_logged,
-              0u);
+              1u);
     const auto entries =
         tx_manager_->getCrashRecoveryManager()->readAllEntries();
     EXPECT_EQ(std::count_if(entries.begin(), entries.end(),
@@ -3496,9 +3518,10 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
             return entry.txn_id == transaction_id &&
                    entry.type ==
                        themis::transaction::CrashRecoveryManager::EntryType::ABORT;
-        }), 0);
+        }), 1);
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:indeterminate-commit", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "indeterminate-commit"), false));
 }
 
 TEST_F(IsolatedTransactionApiIntegrationTest,
@@ -3528,7 +3551,8 @@ TEST_F(IsolatedTransactionApiIntegrationTest,
     const auto txn_id =
         body["transaction_id"].get<themis::TransactionManager::TransactionId>();
     EXPECT_TRUE(storageHasValue(
-        storage_, "entity:users:aggregate-before-error", false));
+        storage_,
+        KeySchema::makeRelationalKey("users", "aggregate-before-error"), false));
     const auto stats = tx_manager_->getStats();
     EXPECT_EQ(stats.total_begun, 1u);
     EXPECT_EQ(stats.total_aborted, 1u);

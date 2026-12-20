@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-12"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -108,7 +108,13 @@ For C++ and related code:
 - Document purpose, preconditions, postconditions, error modes, and edge cases.
 - Make ownership, lifetime, and thread-safety behavior explicit.
 - Prefer stable, small interfaces over hidden global state.
-- Avoid undocumented stubs, simulation-only paths, or silent fallback logic unless explicitly marked and approved.
+- Production source must use one canonical implementation. Do not add stubs,
+  simulation-only paths, shims, wrappers, compatibility aliases, dual APIs,
+  or silent fallbacks.
+- Remove obsolete source and migrate all consumers directly. Test doubles stay
+  under `tests/**` and must not be linked or exposed by production targets.
+- A direct-removal blocker must be documented as a human decision; it must not
+  result in a temporary compatibility layer.
 
 ## 3. Doxygen contract
 

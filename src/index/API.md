@@ -277,9 +277,9 @@ allowlist candidates are search errors rather than silently omitted records.
 For the empty-cache unscoped brute-force path, callback decode/decryption
 failures and terminal RocksDB iterator status produce `ok=false`,
 `complete=false`, and no candidates. The same evidence is preserved by the
-legacy post-filtered brute-force path; an exhausted filtering budget is
-`complete=false` rather than an unqualified fallback success. Direct callers
-must inspect `ok` and `complete` independently before using returned
+legacy post-filtered HNSW and brute-force paths; an exhausted filtering
+budget is `complete=false` rather than an unqualified fallback success. Direct
+callers must inspect `ok` and `complete` independently before using returned
 candidates.
 The manager initializes FAISS only when the build exposes
 `THEMIS_HAS_FAISS`, only on an empty unscoped namespace, and only for L2 or

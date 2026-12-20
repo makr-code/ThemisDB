@@ -72,35 +72,18 @@ cpp_best_practices:
     - "Prevent deadlocks by consistent locking order."
     - "Write clear, const-correct, exception-safe functions."
     - "Optimize only after profiling and consider cache friendliness."
-    - "Stubs, mocks, and simulation paths are forbidden by default; only add them after explicit human approval."
-    - "Any approved stub/mock/simulation path must be human-marked with purpose, activation conditions, production delta, approver reference, and removal plan."
+    - "Never add production stubs, mocks, simulations, shims, wrappers, compatibility aliases, dual APIs, or fallback paths."
+    - "Remove obsolete implementation and migrate every call site directly to the canonical API; do not wrap legacy code."
+    - "Keep test doubles under tests/** and never link, install, export, or select them through production configuration."
     - "Apply [[nodiscard]], [[deprecated]], [[maybe_unused]], [[noreturn]], [[likely]], [[unlikely]], and [[fallthrough]] consistently per the cpp_attributes rules above."
 
   non_production_path_governance:
-    - "Simulation/Stub/Mockup paths are forbidden without explicit human approval and explicit human marking."
-    - "Any approved non-production path must include approver reference and removal target."
+    - "Production source must not contain simulation, stub, mockup, shim, or wrapper paths."
+    - "A blocked direct removal must stop as a documented human decision, never become a compatibility layer."
 ```
 
-  Use this comment template directly above the stub/mock/simulation code path:
-
-  ```cpp
-  // STUB/SIMULATION NOTE:
-  // Purpose: <why this non-production path exists>
-  // Activation: <build flag/runtime condition/test-only gate>
-  // Production Delta: <how behavior differs from production>
-  // Removal Plan: <when/how this path will be removed>
-  ```
-
-  Mandatory human-marked approval template:
-
-  ```cpp
-  // NON-PRODUCTION PATH (Simulation/Stub/Mockup)
-  // Reason: <why needed>
-  // Activation: <when active>
-  // Production Delta: <difference to primary path>
-  // Approved By: <human name/role + ticket/PR reference>
-  // Removal Target: <date or milestone>
-  ```
+Comments or deprecation annotations are not substitutes for removal. If code is
+superseded, migrate consumers and delete it instead of retaining an API alias.
 
 ## C++ Attribute Quick Reference
 

@@ -39,11 +39,17 @@ Preferred Windows preset flow:
 - Use RAII and ownership-safe interfaces.
 - Prefer const-correctness and clear, boring code over clever abstractions.
 - Keep functions focused; avoid hidden side effects.
-- Do not introduce stubs as final production output.
-- If temporary simulation/stub paths are needed, document purpose, activation, and removal plan.
-- Do not introduce legacy/compatibility paths by default.
-- Legacy paths are only allowed with explicit human approval and must be clearly marked with reason, activation conditions, behavior delta, approver reference, and removal target.
-- Simulation/Stub/Mockup paths are forbidden without explicit human approval and explicit human marking.
+- Never introduce production stubs, mocks, simulations, shims, wrappers,
+  compatibility aliases, dual APIs, or fallback paths.
+- Remove obsolete and legacy source directly and migrate call sites, tests,
+  build targets, and documentation to the canonical implementation.
+- Do not preserve old behavior behind a flag, namespace, adapter, or
+  "temporary" layer. A wrapper is not an approved migration strategy.
+- Test doubles stay under `tests/**` and must not be reachable from production
+  targets.
+- If a direct removal is externally blocked, stop the narrow change and
+  document the exact dependency and human decision required; do not add an
+  intermediate path.
 
 ## Documentation Rules
 
@@ -63,5 +69,5 @@ This is mandatory for signature changes, renames, and cross-module edits.
 - Only optimize after evidence or profiling.
 
 ---
-Zuletzt geprueft (Root-Sync): 2026-05-26
+Zuletzt geprueft (Root-Sync): 2026-12-20
 

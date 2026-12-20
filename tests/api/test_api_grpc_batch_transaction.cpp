@@ -24,13 +24,21 @@
 
 namespace {
 
+constexpr std::string_view kEntityTenant = "tenant-a";
+
+std::string canonicalEntityKey(std::string_view key) {
+    return themis::KeySchema::makeRelationalKey(
+        std::string("tenant:") + std::string(kEntityTenant) + ":items", key);
+}
+
 class RunningBatchWriteServer {
 public:
     RunningBatchWriteServer(
         std::shared_ptr<themis::RocksDBWrapper> db,
         std::shared_ptr<themis::TransactionManager> transactions,
         std::shared_ptr<themis::AuthMiddleware> auth = configuredAuth())
-        : owner_(std::move(db), std::move(transactions), std::move(auth)) {
+        : owner_(std::move(db), std::move(transactions), nullptr, nullptr,
+                 std::move(auth), nullptr, std::string(kEntityTenant)) {
         auto* service = static_cast<themis::api::ThemisDBService::Service*>(
             owner_.service());
         if (!service) {
@@ -67,8 +75,10 @@ public:
 
     static std::shared_ptr<themis::AuthMiddleware> configuredAuth() {
         auto auth = std::make_shared<themis::AuthMiddleware>();
-        auth->addToken({"test-writer", "writer", "", {"data:read", "data:write"}});
-        auth->addToken({"test-reader", "reader", "", {"data:read"}});
+        auth->addToken({"test-writer", "writer", std::string(kEntityTenant),
+                        {"data:read", "data:write"}});
+        auth->addToken({"test-reader", "reader", std::string(kEntityTenant),
+                        {"data:read"}});
         auth->addToken({"test-tenant-writer", "writer", "other", {"data:read", "data:write"}});
         return auth;
     }
@@ -164,7 +174,7 @@ protected:
 TEST_F(GrpcBatchTransactionTest, DocumentCallsDenyAnonymousSpoofedAndReadOnlyWrites) {
     RunningBatchWriteServer server(db_, transactions_);
     ASSERT_TRUE(server.ready());
-    const auto id = transactions_->beginTransaction("");
+    const auto id = transactions_->beginTransaction(kEntityTenant);
     for (const auto& credential : {"", "Bearer unknown", "Bearer test-reader",
                                   "Bearer test-tenant-writer"}) {
         const auto expected = std::string(credential).empty() ||
@@ -213,7 +223,7 @@ TEST_F(GrpcBatchTransactionTest, DocumentCallsDenyAnonymousSpoofedAndReadOnlyWri
         EXPECT_EQ(server.stub().BatchWrite(&batch_context, batch, &batch_response).error_code(), expected);
     }
     ASSERT_TRUE(transactions_->commitTransaction(id).ok);
-    EXPECT_FALSE(read("entity:items:denied"));
+    EXPECT_FALSE(read(canonicalEntityKey("denied")));
     const auto [status, keys] = secondary_index_->scanKeysEqual("items", "email", "denied@example.test");
     ASSERT_TRUE(status.ok);
     EXPECT_TRUE(keys.empty());
@@ -241,7 +251,7 @@ TEST_F(GrpcBatchTransactionTest, MissingValidatorAndDuplicateCredentialsFailClos
     themis::api::BatchWriteResponse response;
     EXPECT_EQ(server.stub().BatchWrite(&context, request, &response).error_code(),
               grpc::StatusCode::UNAUTHENTICATED);
-    EXPECT_FALSE(read("entity:items:denied"));
+    EXPECT_FALSE(read(canonicalEntityKey("denied")));
 }
 
 TEST_F(GrpcBatchTransactionTest, AnonymousDocumentReadsCannotUseSpoofedIdentity) {
@@ -282,7 +292,9 @@ TEST_F(GrpcBatchTransactionTest, VerifiedTenantAutocommitCannotWriteGlobalNamesp
         ASSERT_TRUE(response.success());
     }
     ASSERT_TRUE(reopenStorage());
-    EXPECT_FALSE(read("entity:items:tenant-owned"));
+    EXPECT_FALSE(read(themis::KeySchema::makeRelationalKey(
+        "tenant:other:items", "tenant-owned"))
+                       .has_value());
     const auto id = transactions_->beginTransaction("other");
     const auto txn = transactions_->getTransaction(id);
     ASSERT_TRUE(txn);
@@ -331,7 +343,7 @@ TEST_F(GrpcBatchTransactionTest, AuthorizedAutocommitUsesSharedOCCAndRejectsStal
         themis::api::DeleteDocumentResponse stale_delete;
         EXPECT_EQ(server.stub().DeleteDocument(&stale_delete_context, erase, &stale_delete).error_code(),
                   grpc::StatusCode::ABORTED);
-        EXPECT_FALSE(read("entity:items:versioned"));
+        EXPECT_FALSE(read(canonicalEntityKey("versioned")));
         ASSERT_TRUE(read(themis::KeySchema::makeRelationalKey(
             "items", "versioned")));
 
@@ -345,7 +357,7 @@ TEST_F(GrpcBatchTransactionTest, AuthorizedAutocommitUsesSharedOCCAndRejectsStal
         ASSERT_TRUE(deleted.success());
     }
     ASSERT_TRUE(reopenStorage());
-    EXPECT_FALSE(read("entity:items:versioned"));
+    EXPECT_FALSE(read(canonicalEntityKey("versioned")));
     EXPECT_FALSE(read(themis::KeySchema::makeRelationalKey("items", "versioned")));
     const auto [status, keys] = secondary_index_->scanKeysEqual("items", "email", "two@example.test");
     ASSERT_TRUE(status.ok);
@@ -354,7 +366,8 @@ TEST_F(GrpcBatchTransactionTest, AuthorizedAutocommitUsesSharedOCCAndRejectsStal
 
 TEST_F(GrpcBatchTransactionTest,
        SuccessfulBatchCountsStagedItemsAndCommitPersistsEntityAndIndex) {
-    const auto transaction_id = transactions_->beginTransaction("");
+    const auto transaction_id =
+        transactions_->beginTransaction(kEntityTenant);
     themis::api::BatchWriteRequest request;
     request.set_transaction_id(std::to_string(transaction_id));
     addUpsert(request, "committed", R"({"email":"committed@example.test"})");
@@ -372,7 +385,7 @@ TEST_F(GrpcBatchTransactionTest,
         ASSERT_TRUE(response.success()) << response.error().message();
         EXPECT_EQ(response.upserted_count(), 1);
         EXPECT_EQ(response.deleted_count(), 0);
-        EXPECT_FALSE(read("entity:items:committed").has_value());
+        EXPECT_FALSE(read(canonicalEntityKey("committed")).has_value());
         EXPECT_FALSE(read(
             themis::KeySchema::makeRelationalKey("items", "committed")).has_value());
     }
@@ -381,7 +394,7 @@ TEST_F(GrpcBatchTransactionTest,
     ASSERT_TRUE(commit.ok) << commit.message;
     ASSERT_TRUE(reopenStorage());
 
-    EXPECT_FALSE(read("entity:items:committed").has_value());
+    EXPECT_FALSE(read(canonicalEntityKey("committed")).has_value());
     EXPECT_TRUE(read(
         themis::KeySchema::makeRelationalKey("items", "committed")).has_value());
     const auto [index_status, keys] = secondary_index_->scanKeysEqual(
@@ -414,7 +427,8 @@ TEST_F(GrpcBatchTransactionTest,
 
 TEST_F(GrpcBatchTransactionTest,
        ExplicitRollbackLeavesNoBatchEntityOrIndexAfterReopen) {
-    const auto transaction_id = transactions_->beginTransaction("");
+    const auto transaction_id =
+        transactions_->beginTransaction(kEntityTenant);
     themis::api::BatchWriteRequest request;
     request.set_transaction_id(std::to_string(transaction_id));
     addUpsert(request, "rolled-back", R"({"email":"rollback@example.test"})");
@@ -437,7 +451,7 @@ TEST_F(GrpcBatchTransactionTest,
               themis::TransactionManager::RollbackOutcome::RolledBack);
     ASSERT_TRUE(reopenStorage());
 
-    EXPECT_FALSE(read("entity:items:rolled-back").has_value());
+    EXPECT_FALSE(read(canonicalEntityKey("rolled-back")).has_value());
     EXPECT_FALSE(read(
         themis::KeySchema::makeRelationalKey("items", "rolled-back")).has_value());
     const auto [index_status, keys] = secondary_index_->scanKeysEqual(
@@ -453,7 +467,8 @@ TEST_F(GrpcBatchTransactionTest,
 
 TEST_F(GrpcBatchTransactionTest,
        InvalidDeleteRollsBackEarlierStagedUpserts) {
-    const auto transaction_id = transactions_->beginTransaction("");
+    const auto transaction_id =
+        transactions_->beginTransaction(kEntityTenant);
     themis::api::BatchWriteRequest request;
     request.set_transaction_id(std::to_string(transaction_id));
     addUpsert(request, "first", R"({"email":"first@example.test"})");
@@ -479,7 +494,7 @@ TEST_F(GrpcBatchTransactionTest,
     EXPECT_FALSE(transactions_->commitTransaction(transaction_id).ok);
     ASSERT_TRUE(reopenStorage());
 
-    EXPECT_FALSE(read("entity:items:first").has_value());
+    EXPECT_FALSE(read(canonicalEntityKey("first")).has_value());
     EXPECT_FALSE(read(
         themis::KeySchema::makeRelationalKey("items", "first")).has_value());
     const auto [index_status, keys] = secondary_index_->scanKeysEqual(
@@ -492,10 +507,12 @@ TEST_F(GrpcBatchTransactionTest,
        UniqueIndexConflictRollsBackWholeBatchAndBlocksLaterCommit) {
     themis::BaseEntity existing("reserved");
     existing.setField("email", "reserved@example.test");
-    ASSERT_TRUE(db_->put("entity:items:reserved", existing.serialize()));
+    existing.setField("tenant_id", std::string(kEntityTenant));
+    ASSERT_TRUE(db_->put(canonicalEntityKey("reserved"), existing.serialize()));
     ASSERT_TRUE(secondary_index_->put("items", existing).ok);
 
-    const auto transaction_id = transactions_->beginTransaction("");
+    const auto transaction_id =
+        transactions_->beginTransaction(kEntityTenant);
     themis::api::BatchWriteRequest request;
     request.set_transaction_id(std::to_string(transaction_id));
     addUpsert(request, "first", R"({"email":"first@example.test"})");
@@ -523,16 +540,16 @@ TEST_F(GrpcBatchTransactionTest,
     EXPECT_FALSE(commit.ok);
     ASSERT_TRUE(reopenStorage());
 
-    EXPECT_FALSE(read("entity:items:first").has_value());
-    EXPECT_FALSE(read("entity:items:conflict").has_value());
-    EXPECT_FALSE(read("entity:items:must-not-run").has_value());
+    EXPECT_FALSE(read(canonicalEntityKey("first")).has_value());
+    EXPECT_FALSE(read(canonicalEntityKey("conflict")).has_value());
+    EXPECT_FALSE(read(canonicalEntityKey("must-not-run")).has_value());
     EXPECT_FALSE(read(
         themis::KeySchema::makeRelationalKey("items", "first")).has_value());
     EXPECT_FALSE(read(
         themis::KeySchema::makeRelationalKey("items", "conflict")).has_value());
     EXPECT_FALSE(read(
         themis::KeySchema::makeRelationalKey("items", "must-not-run")).has_value());
-    EXPECT_TRUE(read("entity:items:reserved").has_value());
+    EXPECT_TRUE(read(canonicalEntityKey("reserved")).has_value());
 
     const auto [first_status, first_keys] = secondary_index_->scanKeysEqual(
         "items", "email", "first@example.test");
@@ -545,24 +562,24 @@ TEST_F(GrpcBatchTransactionTest,
     EXPECT_EQ(conflict_keys, (std::vector<std::string>{"reserved"}));
 }
 
-TEST_F(GrpcBatchTransactionTest, NonTransactionalReadsRespectKeyspacePrecedenceAfterReopen) {
-    ASSERT_TRUE(db_->put("items/direct", R"({"source":"direct"})"));
-    themis::BaseEntity entity("entity");
-    entity.setField("source", "entity");
-    ASSERT_TRUE(db_->put("entity:items:entity", entity.serialize()));
-    ASSERT_TRUE(db_->put("items/conflict", R"({"source":"direct-wins"})"));
-    ASSERT_TRUE(db_->put("entity:items:conflict", entity.serialize()));
-    ASSERT_TRUE(db_->put("items/shadow-corrupt", R"({"source":"direct"})"));
-    ASSERT_TRUE(db_->put("entity:items:shadow-corrupt", std::string("{invalid json")));
+TEST_F(GrpcBatchTransactionTest, CanonicalTenantReadsIgnoreLegacyKeysAfterReopen) {
+    themis::BaseEntity canonical("canonical");
+    canonical.setField("tenant_id", std::string(kEntityTenant));
+    canonical.setField("source", "canonical");
+    ASSERT_TRUE(db_->put(
+        canonicalEntityKey("canonical"), canonical.serialize()));
+    ASSERT_TRUE(db_->put(
+        "items/canonical",
+        R"({"tenant_id":"tenant-a","source":"legacy-direct"})"));
+    ASSERT_TRUE(db_->put(
+        "entity:items:canonical",
+        std::string("{invalid legacy json")));
 
     const auto verify = [&]() {
         RunningBatchWriteServer server(db_, transactions_);
         ASSERT_TRUE(server.ready());
         const std::vector<std::pair<std::string, std::string>> expected{
-            {"direct", R"({"source":"direct"})"},
-            {"entity", entity.toJson()},
-            {"conflict", R"({"source":"direct-wins"})"},
-            {"shadow-corrupt", R"({"source":"direct"})"},
+            {"canonical", canonical.toJson()},
         };
         for (const auto& [key, body] : expected) {
             grpc::ClientContext context;
@@ -615,8 +632,12 @@ TEST_F(GrpcBatchTransactionTest, NonTransactionalReadsRespectKeyspacePrecedenceA
 }
 
 TEST_F(GrpcBatchTransactionTest, CorruptEntityFailsBothReadRpcs) {
-    ASSERT_TRUE(db_->put("items/good", R"({"ok":true})"));
-    ASSERT_TRUE(db_->put("entity:items:corrupt", std::string("{invalid json")));
+    themis::BaseEntity good("good");
+    good.setField("tenant_id", std::string(kEntityTenant));
+    good.setField("ok", true);
+    ASSERT_TRUE(db_->put(canonicalEntityKey("good"), good.serialize()));
+    ASSERT_TRUE(db_->put(
+        canonicalEntityKey("corrupt"), std::string("{invalid json")));
     RunningBatchWriteServer server(db_, transactions_);
     ASSERT_TRUE(server.ready());
     {
@@ -648,7 +669,8 @@ TEST_F(GrpcBatchTransactionTest, CorruptEntityFailsBothReadRpcs) {
 }
 
 TEST_F(GrpcBatchTransactionTest, ClosedStorageFailsBothReadRpcs) {
-    ASSERT_TRUE(db_->put("entity:items:present", std::string("{invalid json")));
+    ASSERT_TRUE(db_->put(
+        canonicalEntityKey("present"), std::string("{invalid json")));
     RunningBatchWriteServer server(db_, transactions_);
     ASSERT_TRUE(server.ready());
     db_->close();

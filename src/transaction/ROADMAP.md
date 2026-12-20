@@ -372,10 +372,13 @@ proven host composition and durable audit recovery.
   callbacks. Counters and ABORT
   publication still occur once for the confirmed storage rollback; later calls
   retry only incomplete compensation. Neither `Saga` nor `Transaction`
-  destruction executes compensation callbacks, and manager destruction marks
-  retained active handles as lost rather than finalizing them implicitly.
-  Focused tests cover side-effect-free destruction, retry bounds, and recovery
-  from a first-attempt compensation failure.
+  destruction executes compensation callbacks. `TransactionManager`
+  destruction attempts one coordinated rollback and ABORT publication for
+  every active session before detaching retained handles from storage; an
+  unresolved rollback or publication is logged and never presented as a
+  successful finalization. Focused tests cover shutdown rollback/ABORT
+  publication, retry bounds, and recovery from a first-attempt compensation
+  failure.
   Direct `begin()` no
   longer increments managed-session begun counters. Participant COMMIT-intent replay reconstructs
   a prepared/in-doubt state when the PREPARE record is not present in that

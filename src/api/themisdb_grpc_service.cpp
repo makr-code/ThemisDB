@@ -692,6 +692,11 @@ private:
                 return {grpc::StatusCode::FAILED_PRECONDITION,
                         "Document mutations require TransactionManager"};
             }
+            if (!entity_tenant_id_.empty() &&
+                identity.tenant_id != entity_tenant_id_) {
+                return {grpc::StatusCode::PERMISSION_DENIED,
+                        "Credential tenant does not match the configured database tenant"};
+            }
             if (id.empty()) {
                 const auto transaction_id = txn_mgr_->beginTransaction(identity.tenant_id);
                 state.manager = txn_mgr_;
@@ -878,8 +883,8 @@ private:
          * @param found True only when an exact document exists and is authorized.
          * @return FAILED_PRECONDITION for missing, empty, or mismatched
          *         tenant metadata; INTERNAL for storage or decoding failures.
-         * @details Direct JSON and serialized BaseEntity storage are inspected
-         *          before either representation can be attached to a response.
+         * @details The canonical transaction tenant namespace is the sole
+         *          lookup path; no direct or legacy entity-key fallback exists.
          */
         [[nodiscard]] grpc::Status resolveTenantDocumentBody(
             std::string_view expected_tenant,
@@ -897,52 +902,11 @@ private:
                 return grpc::Status(grpc::StatusCode::INTERNAL, "storage read failed: database unavailable");
             }
 
-            const std::string direct_key = std::string(collection) + "/" + std::string(key);
-            const auto direct = db_->get(direct_key);
-            if (!direct) {
-                return grpc::Status(grpc::StatusCode::INTERNAL,
-                                    "storage read failed: " + direct.error().message());
-            }
-            if (direct.value()) {
-#if THEMIS_HAS_JSON
-                try {
-                    const auto document = nlohmann::json::parse(
-                        direct.value()->begin(), direct.value()->end());
-                    if (!document.is_object()) {
-                        throw std::runtime_error("direct document JSON root is not an object");
-                    }
-                    const auto tenant_it = document.find("tenant_id");
-                    if (tenant_it == document.end() ||
-                        !tenant_it->is_string() ||
-                        tenant_it->get_ref<const std::string&>().empty() ||
-                        std::string_view(
-                            tenant_it->get_ref<const std::string&>()) !=
-                            expected_tenant) {
-                        return grpc::Status(
-                            grpc::StatusCode::FAILED_PRECONDITION,
-                            "stored document tenant does not match the configured tenant");
-                    }
-                } catch (const nlohmann::json::exception& e) {
-                    return grpc::Status(
-                        grpc::StatusCode::INTERNAL,
-                        "direct document JSON is corrupt: " + std::string(e.what()));
-                } catch (const std::exception& e) {
-                    return grpc::Status(
-                        grpc::StatusCode::INTERNAL,
-                        "direct document JSON is invalid: " + std::string(e.what()));
-                }
-                body.assign(direct.value()->begin(), direct.value()->end());
-                found = true;
-                return grpc::Status::OK;
-#else
-                return grpc::Status(
-                    grpc::StatusCode::INTERNAL,
-                    "direct document tenant validation requires JSON support");
-#endif
-            }
-
-            const std::string entity_key = "entity:" + std::string(collection) + ":" + std::string(key);
-            const auto entity = db_->get(entity_key);
+            const std::string table =
+                "tenant:" + std::string(expected_tenant) + ":" +
+                std::string(collection);
+            const auto entity = db_->get(
+                KeySchema::makeRelationalKey(table, key));
             if (!entity) {
                 return grpc::Status(grpc::StatusCode::INTERNAL,
                                     "storage read failed: " + entity.error().message());
@@ -1015,6 +979,7 @@ private:
             if (active_txn) {
                 try {
                     auto entity = BaseEntity::fromJson(doc.key(), body);
+                    entity.setField("tenant_id", identity.tenant_id);
                     const auto version_result =
                         active_txn->getEntityVersion(doc.collection(), doc.key());
                     if (!version_result) {
@@ -1188,6 +1153,7 @@ private:
             if (active_txn) {
                 try {
                     auto entity = BaseEntity::fromJson(doc.key(), body);
+                    entity.setField("tenant_id", identity.tenant_id);
                     const auto version_result =
                         active_txn->getEntityVersion(doc.collection(), doc.key());
                     if (!version_result) {
@@ -1356,6 +1322,7 @@ private:
                             break;
                         }
                         auto entity = BaseEntity::fromJson(doc.key(), body);
+                        entity.setField("tenant_id", identity.tenant_id);
                         const auto version_result =
                             active_txn->getEntityVersion(doc.collection(), doc.key());
                         if (!version_result) {

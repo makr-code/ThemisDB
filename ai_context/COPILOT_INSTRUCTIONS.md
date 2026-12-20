@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-03-09"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -77,7 +77,7 @@ Task-specific minimum expectations:
 - Build/test/CI/operations work: consult `./developer_llm_wiki/BUILD_TEST_CI_AND_OPERATIONS.md` first, then verify against GitHub Actions logs, `.github/workflows/*.yml`, and affected scripts.
 - Roadmap/governance/release work: consult `./developer_llm_wiki/GOVERNANCE_AND_ROADMAP.md` first, then verify against `ROADMAP.md`, `FUTURE_ENHANCEMENTS.md`, `RELEASE_STRATEGY.md`, `BRANCHING_STRATEGY.md`, and `VERSIONING.md`.
 - C/C++ work: consult `./developer_llm_wiki/MODULES_AND_APIS.md` first, then `memory_management_policy.md`, `OOP_AND_SOC_PRINCIPLES.md`, `FUNCTION_CLASSIFICATION.md`, and the relevant `.github/instructions/*cpp*` rule files before editing code.
-   - For RocksDB Open APIs (`Open`, `OpenForReadOnly`, and Open-with-column-families), do not pass `std::unique_ptr<rocksdb::DB>*` as out-parameter at call sites. Use the portable ABI-safe pattern: `rocksdb::DB* db_raw = nullptr;` call the compatibility open wrapper with `&db_raw`; then transfer ownership with `std::unique_ptr<rocksdb::DB>(db_raw)`.
+   - For RocksDB Open APIs (`Open`, `OpenForReadOnly`, and Open-with-column-families), do not pass `std::unique_ptr<rocksdb::DB>*` as out-parameter at call sites. Use the ABI-safe native API pattern: `rocksdb::DB* db_raw = nullptr;` call `Open(..., &db_raw)`; then transfer ownership with `std::unique_ptr<rocksdb::DB>(db_raw)`.
   - Public API / header work: also consult the relevant files under `./api_contracts/` before editing `include/**`, and verify ownership, deprecation, documentation, and thread-safety expectations.
   - Internal core work: verify RAII rules, adapter boundaries, and internal-vs-public surface separation before editing `src/**` or internal headers.
   - Concurrency / performance work: verify locking model, atomic usage, timeout/cancellation behavior, hot-path classification, and benchmark expectations before changing behavior.
@@ -168,25 +168,29 @@ If the exact model backend cannot be determined with certainty, the document mus
 
 This rule standardizes AI provenance for Copilot, Claude, Ollama, and other AI agents in repository documentation and aligns with the documentation governance source-of-truth.
 
-## Human approval stop rule for legacy and non-production paths (MUST)
+## Clean production source rule (MUST)
 
-- Do not introduce, extend, or preserve a production legacy/compatibility,
-  stub, mock, or simulation path without explicit prior human approval.
-- Approval applies only to the exact path and task. Do not infer it from another
-  module, historical issue, maintainer silence, or an approval for a different
-  migration.
-- When approval is missing, stop only the affected decision path, preserve the
-  canonical behavior, and request human input with:
-  - exact scope and affected files;
-  - activation conditions;
-  - behavior delta versus the primary path;
-  - proposed owner and approver reference;
-  - removal target or sunset milestone.
-- Once approved, mark the path in code with those fields and keep the same
-  scope in module documentation. Missing marks are a review blocker.
-- Existing explicit approval for `INDEX-AUD-GI-01/02/03` applies only to the
-  bounded graph migrations documented in `src/index/ROADMAP.md`; it is not a
-  general compatibility approval.
+- Production targets must not contain a shim, wrapper, stub, mock, simulation,
+  compatibility alias, dual API, migration fallback, or alternate path retained
+  for old callers.
+- Remove obsolete source directly. Migrate every call site, test, CMake target,
+  API reference, and module document to the canonical implementation in the
+  same change.
+- Do not hide legacy behavior behind a feature flag, adapter namespace,
+  preprocessor branch, deprecated alias, or "temporary" wrapper. A wrapper is
+  not an acceptable migration strategy.
+- Test doubles are allowed only under `tests/**`; they must not be linked,
+  installed, exported, or selectable in production targets.
+- If direct removal is externally blocked, stop that narrow path, preserve the
+  canonical implementation without duplication, and document the exact files,
+  dependencies, required migration, owner, and decision. Historical approval,
+  maintainer silence, or prior exceptions do not authorize preservation.
+- Review treats any new production shim/wrapper/stub/mock/simulation/fallback as
+  a hard blocker. "Compatibility" is not a reason to retain production code.
+- Split large roadmap workloads into coherent module batches. Before building,
+  run `pwsh -NoProfile -File scripts/run-changed-scope.ps1 -PlanOnly`, review
+  the exact targets/tests, then execute that scope. Full Release builds remain
+  milestone or release gates, not per-edit validation.
 
 ## Root governance and release/versioning alignment (MUST)
 

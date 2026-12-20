@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-19
+Datum: 2026-12-20
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -23,7 +23,7 @@ Status: Active
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `64d38995a30bb24f`
+- Hash: `293b7d3034f54340`
 - Titel: Changelog
 - Auszug:
   - All notable changes to ThemisDB will be documented in this file.
@@ -32,7 +32,7 @@ Status: Active
 
 ## DOCUMENTATION_GOVERNANCE.md
 - Kategorie: governance_and_docs
-- Hash: `75ec298f5e873fe4`
+- Hash: `b3bc0a88f6e334ef`
 - Titel: ThemisDB Documentation Governance
 - Auszug:
   - > Author: ThemisDB Contributors
@@ -59,7 +59,7 @@ Status: Active
 
 ## RELEASE_STRATEGY.md
 - Kategorie: governance_and_docs
-- Hash: `4e41cf92113a835e`
+- Hash: `fed2cea95dbeb8b7`
 - Titel: ThemisDB Release Strategy
 - Auszug:
   - ---
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `fd1faab1211648b2`
+- Hash: `c2dfed44955e3385`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -122,7 +122,7 @@ Status: Active
 
 ## ai_context/COPILOT_INSTRUCTIONS.md
 - Kategorie: governance_and_docs
-- Hash: `022053e90d7cfce3`
+- Hash: `236b91f866066cb6`
 - Titel: Copilot Instructions (Repository-wide)
 - Auszug:
   - ---

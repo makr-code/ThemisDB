@@ -11,7 +11,7 @@
 #include "llm/inference_engine_enhanced.h"
 #include "llm/inference_admission.h"
 #include <stdexcept>
-#if defined(THEMIS_LLM_ENABLED)
+#if defined(THEMIS_ENABLE_LLM)
 #include "llama_cpp/llama_cpp_plugin.h"
 #include "llm/llama_wrapper.h"
 #endif
@@ -155,7 +155,7 @@ themis::rag::TARGRetrieval::FullEntropyFn makeSpeculativeEntropyBridgeFn(
 InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
     const std::shared_ptr<ILLMPlugin>& plugin
 ) {
-#if defined(THEMIS_LLM_ENABLED)
+#if defined(THEMIS_ENABLE_LLM)
     const auto llama_plugin = std::dynamic_pointer_cast<LlamaWrapper>(plugin);
     if (!llama_plugin) {
         return {};
@@ -195,7 +195,7 @@ InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
         return false;
     }
 
-#if defined(THEMIS_LLM_ENABLED)
+#if defined(THEMIS_ENABLE_LLM)
     if (std::dynamic_pointer_cast<LlamaWrapper>(plugin)) {
         return true;
     }
@@ -217,7 +217,7 @@ InferenceEngineEnhanced::TokenizerFn makeTokenizerBridgeForPlugin(
 
     InferenceAdmissionLease lease(
         *plugin, request, InferenceWorkload::TargetVerification);
-#if defined(THEMIS_LLM_ENABLED)
+#if defined(THEMIS_ENABLE_LLM)
     if (const auto llama_wrapper = std::dynamic_pointer_cast<LlamaWrapper>(plugin)) {
         out_target_logits =
             llama_wrapper->computeTargetLogitsForTokens(request, draft_tokens);
