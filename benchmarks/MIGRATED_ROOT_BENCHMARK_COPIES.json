@@ -1,0 +1,714 @@
+{
+  "schema_version": 1,
+  "description": "Reviewed hash-pinned legacy root benchmark migrations",
+  "entries": [
+    {
+      "root": "bench_active_vram_allocator.cpp",
+      "canonical": "gpu/bench_active_vram_allocator.cpp",
+      "root_sha256": "40cc6d8a7951bd03eaf62e8c71d864a4d7d54ffc5e75c289afefbf35c796a542",
+      "canonical_sha256": "9a2e5dc2cbcac1c7bec766fcd5ce60ec1405a44b6a4536af3edb3d416e4dd7d7"
+    },
+    {
+      "root": "bench_adaptive_query_cache.cpp",
+      "canonical": "query/bench_adaptive_query_cache.cpp",
+      "root_sha256": "fedb69da8b808a997a4607e82eda855bc7cdaa785f344e46978d0abea55bc047",
+      "canonical_sha256": "06fc226f4bcdf2ccdef5900f3cf3d206100fe433b6fa141e9bc9eba2e4fe4824"
+    },
+    {
+      "root": "bench_adaptive_query_compilation.cpp",
+      "canonical": "query/bench_adaptive_query_compilation.cpp",
+      "root_sha256": "16cd3c19a01bdfb68ed9a80b2b85ecfbc4b926fdc2e3d4533de00191e7f5efbe",
+      "canonical_sha256": "d61300456620830525e33555e8627103a9fc6ea8cfc98234df92d24ed95456a7"
+    },
+    {
+      "root": "bench_advanced_patterns.cpp",
+      "canonical": "base/bench_advanced_patterns.cpp",
+      "root_sha256": "0f0c1e6e95df3dbd6fea59172b09af7a4eeb8f34aa061a3f4d249c3571a85652",
+      "canonical_sha256": "25cd284fdbca724f5793f3f67dedc18df65a26e8b3233e34061160efe4fd11b8"
+    },
+    {
+      "root": "bench_ai_plugin_generator.cpp",
+      "canonical": "ai/bench_ai_plugin_generator.cpp",
+      "root_sha256": "a1a7470bec58cdd2e4c9a7130d048c7c74bcd64d9d22cee69cc935c62c7f81c3",
+      "canonical_sha256": "3feceff4f7cd07c52b3155b0ff13e4a7f7abd5c77dec136103ec4952c2929910"
+    },
+    {
+      "root": "bench_approximate_radius_search.cpp",
+      "canonical": "search/bench_approximate_radius_search.cpp",
+      "root_sha256": "12facc7e65e936c2036c2a21828b0aa00d7b67723a42010d41f03f5c07d679a7",
+      "canonical_sha256": "1ab65fa666a0e126bff6539824ce4e6321d1661f33bc085e620798174e032143"
+    },
+    {
+      "root": "bench_arm_memory.cpp",
+      "canonical": "base/bench_arm_memory.cpp",
+      "root_sha256": "aed9b251014a5f0690405033855f9ebf23528fe5b48e83a7a21d02380c7d73b8",
+      "canonical_sha256": "36b9df9016b5b6d6b783bd1cc619c0f61677ea77823f656b085a2dbe20840666"
+    },
+    {
+      "root": "bench_arm_simd.cpp",
+      "canonical": "base/bench_arm_simd.cpp",
+      "root_sha256": "633a1d05f7ef799f54be491573c2f90f78bb41b34d3bc7aa7dbb15d35a6e6dbf",
+      "canonical_sha256": "de993b8af06ca9347764c5cb87a9bb5590b9ce765aa2ef11a68772b2e8dac557"
+    },
+    {
+      "root": "bench_async_io_multiscan.cpp",
+      "canonical": "base/bench_async_io_multiscan.cpp",
+      "root_sha256": "c775183f8263d7d63e53226af77a73d69e6a43a08a4f7ecc08b360217ef3bad2",
+      "canonical_sha256": "6037c27de2139fd0d31b10fdbfe353f5584b357b51f9765914326d0c0904da1d"
+    },
+    {
+      "root": "bench_auto_buffers.cpp",
+      "canonical": "base/bench_auto_buffers.cpp",
+      "root_sha256": "694da5b0860a122a79c35a6f2fcd3d709725053d45f020d9696b9f3c506ac044",
+      "canonical_sha256": "092d295dbcf0fc8d027a289efae80dfdb9829f7524f8ef5285b2e8021971f61a"
+    },
+    {
+      "root": "bench_backend_comparison.cpp",
+      "canonical": "gpu/bench_backend_comparison.cpp",
+      "root_sha256": "f605422c0b530b45c7706aac9b28986bc972baa088dd54009c8f8ad0b9c480ac",
+      "canonical_sha256": "54a44199d090a9ed782fd234fdb6cb04632bbfed1742a0670c1ff072398e183d"
+    },
+    {
+      "root": "bench_batch_insert.cpp",
+      "canonical": "storage/bench_batch_insert.cpp",
+      "root_sha256": "20146256fcc4439fe4e2073c75aba068c9514adaad89f924d94265005e77c0f0",
+      "canonical_sha256": "0dc2d6a882f5b02f10af49b7fc90af4d59867671f67cfe4af0b5b76ae2822a48"
+    },
+    {
+      "root": "bench_binary_quantization.cpp",
+      "canonical": "ann/bench_binary_quantization.cpp",
+      "root_sha256": "a14fa2ce9e8cd5127a9738fc7c72176fce606399d615040af9d6a1de7638e351",
+      "canonical_sha256": "1595b689b133880eb3548b7e9e507c24ddf498c81d53a3c0fde02e3bd1723ba5"
+    },
+    {
+      "root": "bench_blob_zstd.cpp",
+      "canonical": "storage/bench_blob_zstd.cpp",
+      "root_sha256": "dedc3dab10d90998a1a06ee07df044085ef2213521be7864f89e666efe992225",
+      "canonical_sha256": "1bd4628ef8082bb40640a3008fb3e53a768db35d5bb6edfb4d70d03926d4e50c"
+    },
+    {
+      "root": "bench_changefeed_throughput.cpp",
+      "canonical": "cdc/bench_changefeed_throughput.cpp",
+      "root_sha256": "73235f74b81db7f76703c2888b6c4679bb666b74634f0639892f043d7cd6619a",
+      "canonical_sha256": "2c879762478ee98c291724674ff76a53cd452d6dc468274b3680423a5b01aff7"
+    },
+    {
+      "root": "bench_compliance_security_governance.cpp",
+      "canonical": "security/bench_compliance_security_governance.cpp",
+      "root_sha256": "adbe431e61575756323516bcc153eb7d876a16ee5325b5772a26173af2d8c676",
+      "canonical_sha256": "b878e1678d9b6dc696d48de8aa2bdbbafbeff24772519417bb31e9eee8ae6625"
+    },
+    {
+      "root": "bench_comprehensive.cpp",
+      "canonical": "base/bench_comprehensive.cpp",
+      "root_sha256": "86854d3342898a29225232a7c94a5d37b4a7d933cbb57f31feaab0e049f48eb2",
+      "canonical_sha256": "d03284ce1e9178071a15ff22350f8cb4e9bd9f14b85d038be67f3af5740da171"
+    },
+    {
+      "root": "bench_compression.cpp",
+      "canonical": "base/bench_compression.cpp",
+      "root_sha256": "37adccb126aa7d200bcd2ad0b3321b2f19bfe7fcce4fe897c7c9eca7a89106cd",
+      "canonical_sha256": "2f3a3f7f845e41b593c32a9697b0870bf9d5b687ca2af4ce53d3121452ed1ee4"
+    },
+    {
+      "root": "bench_continuous_query.cpp",
+      "canonical": "query/bench_continuous_query.cpp",
+      "root_sha256": "f6c699c1943242f02175229499920c2dab6a735fbac7e87c8cfbc078cd56e605",
+      "canonical_sha256": "fc71ed94d7ab667a0c891da2a52cbcf0dd502d92717bf242fe3c9aabf2481e9d"
+    },
+    {
+      "root": "bench_cross_functional_end_to_end.cpp",
+      "canonical": "process/bench_cross_functional_end_to_end.cpp",
+      "root_sha256": "75027fdb254f7b142a69a8436a35a26999fde6d7f688299521595117a9f74856",
+      "canonical_sha256": "beb2436611a5124209eb171f4775bf5ac3fdef28a544839ff3727e0284f7becc"
+    },
+    {
+      "root": "bench_crud.cpp",
+      "canonical": "storage/bench_crud.cpp",
+      "root_sha256": "b304bab6e9ad17f7d03c854777ec94dbe2efbadcf63f6c216c29ca00f3c341b9",
+      "canonical_sha256": "3af9e4df6d9be96e77f02ccce5b780e28cbc4ed17630ef44e87884aa053d5917"
+    },
+    {
+      "root": "bench_csv_export.cpp",
+      "canonical": "exporters/bench_csv_export.cpp",
+      "root_sha256": "c6cc0b9607ead98a8e4f7fae22e5ba1ea8026b17e2e76d8fcc1b5ad3a4a227d2",
+      "canonical_sha256": "8b5b641d1a5230b3d92bdd5f95d8b8f312497a8e08b00f856428b4a292d93092"
+    },
+    {
+      "root": "bench_cuda_vs_cpu.cpp",
+      "canonical": "gpu/bench_cuda_vs_cpu.cpp",
+      "root_sha256": "02b5543e4fab6872f3500dfdff5d385984eb8891179657664c7ba3d79557811a",
+      "canonical_sha256": "5495f442788b2dfd589a700536f59aad7d81f02a460308f1e3b9ba53c170c970"
+    },
+    {
+      "root": "bench_cycle_metrics.cpp",
+      "canonical": "monitoring/bench_cycle_metrics.cpp",
+      "root_sha256": "661e83c06547468805678e7849280066c11b71bd5cd45e1fd55de8f645914282",
+      "canonical_sha256": "22bbe7914d69740211c2f1c4df8ad01dbb95dd8a2d6cf30ee4ac119b269377c8"
+    },
+    {
+      "root": "bench_data_transfer.cpp",
+      "canonical": "gpu/bench_data_transfer.cpp",
+      "root_sha256": "33d4a9d93bc26ffa8aa82301061ab74792ad1550081d5efd5813c2f2f8d8d0f4",
+      "canonical_sha256": "2facca12c772b81f10f2b84d6a94fdfd9fd149bcb496b82dca9efd53f7f3f089"
+    },
+    {
+      "root": "bench_di_logging.cpp",
+      "canonical": "observability/bench_di_logging.cpp",
+      "root_sha256": "50eed25c6ed73bb9cbde80c56450f3c890c86a5f21da5202cd2a63f676454fe9",
+      "canonical_sha256": "86be6ba297155212704a04566da6d6fcdf3e15a7a1c07070683703a3bf7bf9ad"
+    },
+    {
+      "root": "bench_distributed_coordinator.cpp",
+      "canonical": "sharding/bench_distributed_coordinator.cpp",
+      "root_sha256": "7a3eed81ee1d85f05c08ee505b81524aa479f0ab1b1c22dc555f45b9174af860",
+      "canonical_sha256": "8d0146833d470189e5c7a90bb5a74eaae145a6885f8182cc3166235ed19197c3"
+    },
+    {
+      "root": "bench_docker_raid_comprehensive.cpp",
+      "canonical": "maintenance/bench_docker_raid_comprehensive.cpp",
+      "root_sha256": "f5e50d09be69eaf3899602e5fc4015514db08befd20dc3e57d4dfd682237b28c",
+      "canonical_sha256": "f5af215f318867985bb5bc8056a2b8e2862c40faa404b91f693c47be2c2cec2d"
+    },
+    {
+      "root": "bench_edge_cases_comprehensive.cpp",
+      "canonical": "base/bench_edge_cases_comprehensive.cpp",
+      "root_sha256": "616fe429d4721ca2c8c2e29c7bf79247a453b7e9cd91a2b2eaee1af6a11fc471",
+      "canonical_sha256": "88878cb40cec2714421c8bb7b662ae6b8031c9e52496ec6cc6203c4244a9cdcf"
+    },
+    {
+      "root": "bench_embedded_llm.cpp",
+      "canonical": "llm/bench_embedded_llm.cpp",
+      "root_sha256": "badab5db9abf0348ccec7a4e8751b30d050885d20ee0e13f5b1ef6b09d4018c4",
+      "canonical_sha256": "ce058dbc2b36bdac215ec16c740eed75d221f8703c9053e0548bbff4a4d44bfb"
+    },
+    {
+      "root": "bench_embedding_cache_performance.cpp",
+      "canonical": "cache/bench_embedding_cache_performance.cpp",
+      "root_sha256": "19b0339a38045d99025066f2c4d1daf63f857871c7a6d1408ac4ac481ffd0fb3",
+      "canonical_sha256": "21af26129715762ac6e948e59ac7af7d9ba2857690dd422b54ef75a16055d9d0"
+    },
+    {
+      "root": "bench_encryption.cpp",
+      "canonical": "security/bench_encryption.cpp",
+      "root_sha256": "6a576c66d4b97fc8338d99e48df9cd8bb56d1fa9a9a1b343290e214f18714892",
+      "canonical_sha256": "e7e2b8b75bf1fd4472c64afcaf1e56447dcd81ce5950531198e242010f7ec9f6"
+    },
+    {
+      "root": "bench_extended_context.cpp",
+      "canonical": "llm/bench_extended_context.cpp",
+      "root_sha256": "bf7e4f0e689f2c333f8fd0fc449c2162ecfb35d85f9920381a7015e43f053b95",
+      "canonical_sha256": "4f2d9a67bedd46f736c92d4a5bc9af29b30fc0dcb242a983a7b138e6424494e5"
+    },
+    {
+      "root": "bench_flash_attention.cpp",
+      "canonical": "llm/bench_flash_attention.cpp",
+      "root_sha256": "20669913d98359b2b75da7081ffe34f5107e2581f977e19823ffc04021c71cc7",
+      "canonical_sha256": "7fe050ce4bff2c750a67283778d2e3d0e931c2e6f50fbfbc22aa2927d12b206f"
+    },
+    {
+      "root": "bench_fused_kernels.cpp",
+      "canonical": "gpu/bench_fused_kernels.cpp",
+      "root_sha256": "4dd281047c4b0ce938dcc561a55d87672f9243caccd189f2f77247c55c8fc1ca",
+      "canonical_sha256": "c191febd6cb58838e5893dc325b10b73a0c86495ae5854a77d3600c1a9fec604"
+    },
+    {
+      "root": "bench_fused_lora_kernels.cpp",
+      "canonical": "gpu/bench_fused_lora_kernels.cpp",
+      "root_sha256": "ae435607cfbc45e82dc87c39e5e435ce291e83d69355f7893c40068606912b1f",
+      "canonical_sha256": "2292440e4b17b7cdf8325637215f71423846c2c6e3dd19086e47276f3fa13b79"
+    },
+    {
+      "root": "bench_geojson_parse.cpp",
+      "canonical": "geo/bench_geojson_parse.cpp",
+      "root_sha256": "78c38554382fa9710d7631e7d3c830f1f21387b7c55b39566064f4ed704e1ca0",
+      "canonical_sha256": "6c3a3eae094d162f3de101eca7416d39247685c334a3f32fc785af8a5ed14403"
+    },
+    {
+      "root": "bench_gnn_embeddings.cpp",
+      "canonical": "graph/bench_gnn_embeddings.cpp",
+      "root_sha256": "b56ebe37565c4fb74d44a27b0ce63adfcad00b2d88a0d03f498a57508caeca1a",
+      "canonical_sha256": "5b64d617223ea0ce6bd3c8695076e2d6d5b30d1b8b0d0eda9f6d24afb1cca6de"
+    },
+    {
+      "root": "bench_gorilla_codec.cpp",
+      "canonical": "base/bench_gorilla_codec.cpp",
+      "root_sha256": "36540019a7e5d5248b191e250842bd6a1c5aec9eb5eb8e168ea0af610827c6d7",
+      "canonical_sha256": "18c79e6f51ea2f07aee375e76b10ad46d03e4714037634c3bfbc29611eab80d5"
+    },
+    {
+      "root": "bench_gossip_config.cpp",
+      "canonical": "sharding/bench_gossip_config.cpp",
+      "root_sha256": "9a05df23d78e161bdc6d3e0f6b3049453738cfc0df73c0e5ee1e69e47617840e",
+      "canonical_sha256": "ba5a184d896c88774d79c4ebef3b4d18aed316a8894100a3a3a98c8a9e5bb9ab"
+    },
+    {
+      "root": "bench_hnsw_prefilter_minimal.cpp",
+      "canonical": "ann/bench_hnsw_prefilter_minimal.cpp",
+      "root_sha256": "238db19af14b5d6565f1b973a7e1b56b1be1b1aeccd15ce296e75c15f523d825",
+      "canonical_sha256": "c1407f08441a07daa41e72c9c4b7403dce48aba32319fa7fa566b8399e4b863c"
+    },
+    {
+      "root": "bench_hot_reload_manager.cpp",
+      "canonical": "maintenance/bench_hot_reload_manager.cpp",
+      "root_sha256": "6edec8be80af3987b3397bc3af86ceda94d95abaa4acb6bc7918f431b5fb2ee8",
+      "canonical_sha256": "9d814176abb120cb406ab82e2bdb7bfdaa566b20bdad82e268a8e08e8323bec4"
+    },
+    {
+      "root": "bench_hotspots_micro.cpp",
+      "canonical": "base/bench_hotspots_micro.cpp",
+      "root_sha256": "bb0bb44c8753010141d62e931608710d9bb190334d4a46f762f3cd10e32869d3",
+      "canonical_sha256": "92003c57c812b27c1a7f58eb524b628ae9eb53f4f66ead64e76edc7a4738f2db"
+    },
+    {
+      "root": "bench_hsm_provider.cpp",
+      "canonical": "security/bench_hsm_provider.cpp",
+      "root_sha256": "b361a381765980e919e1e451f736caa3536d5e5cc4a05469ee7944b7a2d4957c",
+      "canonical_sha256": "e2ab16c5f13a05e20870b23a31e60c14ac1b2afbe31d1a8be34ce44e12b63c1f"
+    },
+    {
+      "root": "bench_hybrid_aql_sugar.cpp",
+      "canonical": "aql/bench_hybrid_aql_sugar.cpp",
+      "root_sha256": "984ea47adf797998fa5e16d8587a79980a583b4a8912527ca74ca8ad8d380dad",
+      "canonical_sha256": "d75a2c210194216e5f5e21051165dcabfd8b6e557e1c19e3ac39d53f1fbd32cd"
+    },
+    {
+      "root": "bench_hybrid_vector_geo.cpp",
+      "canonical": "ann/bench_hybrid_vector_geo.cpp",
+      "root_sha256": "94a97527c518926b8effd6fdfa2bc62817810e28de9e9290fc51a8d971eb636b",
+      "canonical_sha256": "f0c1e12456eace3accd890ca58ac1fc4d90c64b0e5256a95ed52d790ea3c46fb"
+    },
+    {
+      "root": "bench_image_analysis.cpp",
+      "canonical": "image_analysis/bench_image_analysis.cpp",
+      "root_sha256": "23886007c6b43c4e7f497c2fbc1b1ded356e148d38926c311482f221ca3967b3",
+      "canonical_sha256": "899b7ce98f2d6dfe99b541fb239680b4c8a0bc3969f3a17d826de10493ca0dd0"
+    },
+    {
+      "root": "bench_image_analysis_latency.cpp",
+      "canonical": "image_analysis/bench_image_analysis_latency.cpp",
+      "root_sha256": "b16a95a5b06425215c5a7af3f0cb5735af065a13a015b29c92ded0a624fab833",
+      "canonical_sha256": "da3092cb054d7503c9d33d9597c9c5a8f2d27f97e5e6fa53d2fa9494f9a9dbba"
+    },
+    {
+      "root": "bench_importer_throughput.cpp",
+      "canonical": "importers/bench_importer_throughput.cpp",
+      "root_sha256": "fefc7b44a66410400104757f746171a1e92ce2ef7722517b4e4b17ca8e54f2b7",
+      "canonical_sha256": "9592698b827c3cdf2099d5cce75f520540c68cd9759a393a224a2a47f67272fe"
+    },
+    {
+      "root": "bench_insert_profiling.cpp",
+      "canonical": "storage/bench_insert_profiling.cpp",
+      "root_sha256": "2296af5a48d98ae13ec2920b8000405d036e5c27e04e3a66faae75fe82350c4a",
+      "canonical_sha256": "efe34fd402f861091707dad4dfaf407f0c72f8dc85ba5073b9b692455e4e5483"
+    },
+    {
+      "root": "bench_interval_tree_erase.cpp",
+      "canonical": "temporal/bench_interval_tree_erase.cpp",
+      "root_sha256": "6db96d1210b2867ef2aea3e977d0273036ce2f6e60fda039dc9acdf7e37ac6ae",
+      "canonical_sha256": "85a1aea89f40101594dd12971144ae38100f37371948454b9940bae8e023b516"
+    },
+    {
+      "root": "bench_knowledge_gap_detector_phase2.cpp",
+      "canonical": "rag/bench_knowledge_gap_detector_phase2.cpp",
+      "root_sha256": "37f289c1081b06205f60d51e30064bcedde6033314c65d91fe459883471d4d64",
+      "canonical_sha256": "16c49214a06472610b44ee18a627175a8c40c83feb8fbc35792e34c9ae771a79"
+    },
+    {
+      "root": "bench_latency_comprehensive.cpp",
+      "canonical": "base/bench_latency_comprehensive.cpp",
+      "root_sha256": "1ba44f1d83f3379cfce9b95ac27fd3f3cfcacd9c84627f56995225ae442a9664",
+      "canonical_sha256": "d4748d8386a9527767ff19f7442aee8e4f2c3160c236f28e880f4497f13d31a4"
+    },
+    {
+      "root": "bench_learned_quantization.cpp",
+      "canonical": "ann/bench_learned_quantization.cpp",
+      "root_sha256": "e426ef4d1fd8ae97b76fa8a331bc8bb229a442c71c0d9a724515cb5d20957e8b",
+      "canonical_sha256": "7e3b02adb8b6dc8c13a8700a1918b27abf2f67e35d1d1c000d199243ba5308e4"
+    },
+    {
+      "root": "bench_legal_lora_pipeline.cpp",
+      "canonical": "llm/bench_legal_lora_pipeline.cpp",
+      "root_sha256": "40b39f987dfa60162dd1899db98ce7cd7a8754fd2cf513349d606c7a0f802f4b",
+      "canonical_sha256": "f34b6133090ef1a047f1050806ebb3fe5325b309ef7fed611256ff255f140051"
+    },
+    {
+      "root": "bench_locality_aware_router.cpp",
+      "canonical": "sharding/bench_locality_aware_router.cpp",
+      "root_sha256": "474727d6f88a10f17d560e522fc3781af046860a56ac5d42fb27ac6f539335f3",
+      "canonical_sha256": "443a9b8fc4b834d792ce65deed1a3504f4b23bf29926caf477d4a4249b3e560e"
+    },
+    {
+      "root": "bench_lock_contention.cpp",
+      "canonical": "maintenance/bench_lock_contention.cpp",
+      "root_sha256": "8bb419b449c3d204f9ab41478b56e2063f709616f62c00505d429bb192b37fcd",
+      "canonical_sha256": "6d736c19371e9a2d5e147df00115d2b7aac1d2ca27857a9d215ecadb502e1c7f"
+    },
+    {
+      "root": "bench_lora_auto_binding.cpp",
+      "canonical": "llm/bench_lora_auto_binding.cpp",
+      "root_sha256": "aeb02e053a085a87a801bfdb4075dcf8a62e4c77d296cc31dbd2b7fce22e7788",
+      "canonical_sha256": "397716d96e2a207b8a58d99c3c093d87351952a8a871b0e6ed41fb196625c9cf"
+    },
+    {
+      "root": "bench_lora_framework.cpp",
+      "canonical": "llm/bench_lora_framework.cpp",
+      "root_sha256": "fb193d4ad7eb5be99530b391210392fa77964d47c608a97b9c384e54a6d44a10",
+      "canonical_sha256": "8bbc5bcdf5566e80eaf2ec651bcaf4aba8769a6fc7c6184e6b167cd0708d7986"
+    },
+    {
+      "root": "bench_lora_gpu.cpp",
+      "canonical": "gpu/bench_lora_gpu.cpp",
+      "root_sha256": "e83f26c97148362e28a16af897dd5bf6696e8b620960b746ed30c723da781869",
+      "canonical_sha256": "5217220fc3df525a54bab854fff10c544a5b3eeb82bd5d10410907f5f0d6be11"
+    },
+    {
+      "root": "bench_lora_inline.cpp",
+      "canonical": "llm/bench_lora_inline.cpp",
+      "root_sha256": "2496dd3edc28d60e0f79de45cf0de187aeb9edd314ab0fb9398c31c9b5851b6a",
+      "canonical_sha256": "cbb5135288d2cde9b19c98d3cbff31632ef341a4cd6f14f9ef505532973f2ad6"
+    },
+    {
+      "root": "bench_lora_training.cpp",
+      "canonical": "llm/bench_lora_training.cpp",
+      "root_sha256": "98b075e70e834db42171b635308c68637053373ecd60e17e1a678b3880a337fd",
+      "canonical_sha256": "c54b2e228d3c39b9598ea714453de648a12d660da21a47b45263a2e843edf98a"
+    },
+    {
+      "root": "bench_lossy_vs_lossless.cpp",
+      "canonical": "ann/bench_lossy_vs_lossless.cpp",
+      "root_sha256": "95061c13a17a997c1aff4f94cce5461aa37cec38097ce608fb4d6bac6eb458a5",
+      "canonical_sha256": "c78d5a5fdc3667c30306e6a98f1d62abb589a2dc6600775935d80429dcfaa05f"
+    },
+    {
+      "root": "bench_metrics_collector.cpp",
+      "canonical": "maintenance/bench_metrics_collector.cpp",
+      "root_sha256": "a6c16fdc2449dfa71c2f04289ed79b9d10417dbcb7d776a33595b277024652ad",
+      "canonical_sha256": "a46918f764a43d5f2b41a9be0a00840f4020d936434d4277cf38ce121fa186ac"
+    },
+    {
+      "root": "bench_mixed_precision_perf.cpp",
+      "canonical": "gpu/bench_mixed_precision_perf.cpp",
+      "root_sha256": "9735face67de5dd754be6e7f6d87d756e23bac68ef40d374e703bfd5c53bb4c6",
+      "canonical_sha256": "a96e8522abec22016ee670db5e9abd6dc3cef20c165c47ac2dd54cc7a62a6ba5"
+    },
+    {
+      "root": "bench_mmdb.cpp",
+      "canonical": "mmdb/bench_mmdb.cpp",
+      "root_sha256": "4d352ed91cc961e09207a21a61d4d26dabe377684b50c6d0941cbee21ba6aa5c",
+      "canonical_sha256": "a3ce13ea61b139309c78722a64102e3a7b94b7a597aa6e066e2cfbdab2e851c0"
+    },
+    {
+      "root": "bench_module_load_hot_reload.cpp",
+      "canonical": "base/bench_module_load_hot_reload.cpp",
+      "root_sha256": "e72d21d235170da552ea65b2d1e7a4fdf51b495476644fcbf75200de506f627b",
+      "canonical_sha256": "930295f07b3e9a3808bc58e6be2f611fc25f9208ce3a1360d1b100db78984aec"
+    },
+    {
+      "root": "bench_multi_gpu_lora_advanced.cpp",
+      "canonical": "gpu/bench_multi_gpu_lora_advanced.cpp",
+      "root_sha256": "dec82ee70aae6107f61f58e8bd639fc4e8c8b28241f5dc27479bcba433fdab1c",
+      "canonical_sha256": "420e90033802da225c0f1863d6b7fbc481a82c364a25f979d96817a491f758a7"
+    },
+    {
+      "root": "bench_multi_gpu_scaling.cpp",
+      "canonical": "gpu/bench_multi_gpu_scaling.cpp",
+      "root_sha256": "d5172fb1387a0fc5f37602231c2acb75ed38a3cdd15ce872a5b4952bb33a162b",
+      "canonical_sha256": "5287821fa23050405514a55c9d3e0b8be31bfedbe1fdb52613171989fcbcea63"
+    },
+    {
+      "root": "bench_multi_lora_fusion.cpp",
+      "canonical": "llm/bench_multi_lora_fusion.cpp",
+      "root_sha256": "69a16d704fdd1524d70d4f536856640f835254df75f1e4519a610f334a7d9696",
+      "canonical_sha256": "adcbbdf94f39d150d21dadf534f85519e8f5ac49de9a9312fbd8180dbe131804"
+    },
+    {
+      "root": "bench_multithreading_comprehensive.cpp",
+      "canonical": "base/bench_multithreading_comprehensive.cpp",
+      "root_sha256": "30f1fa678dbf6214ac746e7ebd3e6fcbf7e811ae362119def9bff776bba76e28",
+      "canonical_sha256": "ff417fda4a19d629e42e92517598b39ccab1837c315cb7d4cd288d809de19c04"
+    },
+    {
+      "root": "bench_mvcc.cpp",
+      "canonical": "storage/bench_mvcc.cpp",
+      "root_sha256": "d28e3454e4faf098f2eec8a03385701273d2450ee5abcde3436929ed4d7c098b",
+      "canonical_sha256": "276e3d6c7f6c2b931735cd7f739d706725960a7e7a8b0a46fde3c6595d0aff68"
+    },
+    {
+      "root": "bench_olap_analytics.cpp",
+      "canonical": "analytics/bench_olap_analytics.cpp",
+      "root_sha256": "93a2197fdfddc0c8b7ddb444ef392839ba13bc17a599fc7336d46954687b861e",
+      "canonical_sha256": "3eb6a3454af7a4d568e4a737db79eb5dd1567ea6a39305cd72316be8d0497a49"
+    },
+    {
+      "root": "bench_olap_performance.cpp",
+      "canonical": "analytics/bench_olap_performance.cpp",
+      "root_sha256": "0296b88ea8a3d382bbf7b6cb00149880e544b541e81a2189ef52267fddd6781b",
+      "canonical_sha256": "2c653ef3fd376ec0655d003664087bb4f569e522169a0d236727d51ef5413736"
+    },
+    {
+      "root": "bench_pagerank.cpp",
+      "canonical": "graph/bench_pagerank.cpp",
+      "root_sha256": "1dee0929a7f14a52b8ea022d4853b50f36742a4b9a6988600193b12c37dd2ebc",
+      "canonical_sha256": "4a6076f10c6de35c7ed459d3cd196bb2e9311f852627158135bd40c00cf1e6f6"
+    },
+    {
+      "root": "bench_parquet_export.cpp",
+      "canonical": "exporters/bench_parquet_export.cpp",
+      "root_sha256": "7ae5efe41d7e2871b5447ffcfb46a594ec20eb802832308e8534b8d6ea31747e",
+      "canonical_sha256": "c6464137bb28f6e4cb5086820c2b6f59c91715c8ddbb34612b0a355a0d903595"
+    },
+    {
+      "root": "bench_phase1_flash_attention.cpp",
+      "canonical": "llm/bench_phase1_flash_attention.cpp",
+      "root_sha256": "f3f46b9e7d01082780ae08860b3fdcd4fba19bcff7077e9bd8eaa8924614bfe5",
+      "canonical_sha256": "17ed75f2bb3a5925c674c6c49c3187057ea54908c321cf9fc24b5fb864e2a7e4"
+    },
+    {
+      "root": "bench_pii_stream_scanner.cpp",
+      "canonical": "utils/bench_pii_stream_scanner.cpp",
+      "root_sha256": "b7b7d50b12cee38ef91d2c4fe184ba35fbe6ad39ee6cc0c0ab96bbdb892e6864",
+      "canonical_sha256": "8986d69ab00c38a3df029fcb5cd3e1db4a4f547a1c426e39f55f9d8b19747d1e"
+    },
+    {
+      "root": "bench_plugin_hot_plug.cpp",
+      "canonical": "plugins/bench_plugin_hot_plug.cpp",
+      "root_sha256": "33bd367a5148437e5adc6eb1f056151f9a29d67f8acdc42b7e2cddf3e1598bb6",
+      "canonical_sha256": "a7cfef133e748c6d866679f20ac98e8ae91b43adec7d7fa817f880d081a0505a"
+    },
+    {
+      "root": "bench_plugin_system.cpp",
+      "canonical": "plugins/bench_plugin_system.cpp",
+      "root_sha256": "35c1b837ae18d6754f26680f787ded875f938aa86ce9a0fc77f1cb5f42359543",
+      "canonical_sha256": "e6a957fce5ba4883274e0c6c9314aec00b363bfe8e78bf4815244f4b109c66ee"
+    },
+    {
+      "root": "bench_policy_evaluation.cpp",
+      "canonical": "governance/bench_policy_evaluation.cpp",
+      "root_sha256": "048bd5539c049a30037358ddac0dce9ad8a29a8e467bf88d558f7a2cd1d8591e",
+      "canonical_sha256": "a653ed57c2813a47c07e5bb2c4791dd95fdf1bc907762210e02d129e57506f38"
+    },
+    {
+      "root": "bench_product_quantization.cpp",
+      "canonical": "ann/bench_product_quantization.cpp",
+      "root_sha256": "97bd2bce57982511104db3d0e55e59f89fbebe079c4a45fec20260f3a958c8cc",
+      "canonical_sha256": "b49dd91adcbf8e40eb1de0407754fc5aab323e9e0133067c8c03968d2035399c"
+    },
+    {
+      "root": "bench_qlora_gpu_kernels.cpp",
+      "canonical": "gpu/bench_qlora_gpu_kernels.cpp",
+      "root_sha256": "0bbe2d321408f112579cc9395e3799c50d7409f211254b0185bdf5b9f9f1c744",
+      "canonical_sha256": "e62476a900e93e8eeb90640f29f8c39cf72e95c6a77bca370bdbd483db09a144"
+    },
+    {
+      "root": "bench_raid_lora.cpp",
+      "canonical": "llm/bench_raid_lora.cpp",
+      "root_sha256": "743ccb2d131db1921c44e71994465b6a221121d2a78d5147086ce02ac2dfb773",
+      "canonical_sha256": "f86e03fe4703edb81365cc9ab50c294a682686387b0a1375a7095de6e2d03819"
+    },
+    {
+      "root": "bench_random_access_prefetch.cpp",
+      "canonical": "performance/bench_random_access_prefetch.cpp",
+      "root_sha256": "575523a5e2db8a654243cf2bdf89c7a0a2208815c38645d1428ef94bed3a4a76",
+      "canonical_sha256": "60fabbad7f6f9d4485cdf84d41ec68cfcbd86f2a6c5a276708dce3d3bd8beee9"
+    },
+    {
+      "root": "bench_residual_quantization.cpp",
+      "canonical": "ann/bench_residual_quantization.cpp",
+      "root_sha256": "57d4eebb8ef4319794036b1bddaf73212eea1ed9845dafc08dab9ad9917e34f7",
+      "canonical_sha256": "f9a72f2861a30e059d282461933df469e72191cf256be44ddfa557974860afe2"
+    },
+    {
+      "root": "bench_rotary_embeddings.cpp",
+      "canonical": "llm/bench_rotary_embeddings.cpp",
+      "root_sha256": "6b6b6630281b6ea7b49873c94e3a1c845cda8d1a8a4be4161eac61d8141d1bd6",
+      "canonical_sha256": "e0539724acc7e504e08a87f955c02bdaf5b82254eb66b2150526fc7d7ce3ea29"
+    },
+    {
+      "root": "bench_saga_compensation.cpp",
+      "canonical": "maintenance/bench_saga_compensation.cpp",
+      "root_sha256": "938478d0356c916f43e0a47cb3cbcb7da608c46b1e1f1c57afa46059a7000ebd",
+      "canonical_sha256": "2fd44cc488358a213e09bc299fe7e3799c3fc12f97f6cd41bc0f1e0ef592a1a4"
+    },
+    {
+      "root": "bench_sanity.cpp",
+      "canonical": "maintenance/bench_sanity.cpp",
+      "root_sha256": "2627d4e507b91813edfcbef7d0556cf0640e2142261d896d15f8d05bd0dbc2f5",
+      "canonical_sha256": "74994e321204857ef502d974171722dd84756ebfc0d3aece883cc49b01a14535"
+    },
+    {
+      "root": "bench_scalability_comprehensive.cpp",
+      "canonical": "base/bench_scalability_comprehensive.cpp",
+      "root_sha256": "1034e915782cc537e4840b524ba251d3f1062ae22bd10a06e67fa3be3954111a",
+      "canonical_sha256": "6ed71455f3363ad1635192a8a8c787cbdf66f3f1350470e47fca44f1e13bcfd1"
+    },
+    {
+      "root": "bench_shard_resource_manager.cpp",
+      "canonical": "sharding/bench_shard_resource_manager.cpp",
+      "root_sha256": "31602ce12c26efe07130a291b46e7230a5243ac9031376fa912f785eb7e1329d",
+      "canonical_sha256": "432087ba210739993fcce7e6dc823540283f0e4fd56f88363e0d45e6ceef58c0"
+    },
+    {
+      "root": "bench_shard_routing.cpp",
+      "canonical": "sharding/bench_shard_routing.cpp",
+      "root_sha256": "f5b76ffa6dfe36068cec69721c045185ac56c4ea119110d5a3199723d40653e2",
+      "canonical_sha256": "fce92404046dd897b69fe60063dfb7c08c7ad3a9db980c611e63c6730e61d749"
+    },
+    {
+      "root": "bench_simd_distance.cpp",
+      "canonical": "base/bench_simd_distance.cpp",
+      "root_sha256": "7a6c619155869179b3cfe98e46fcea4f251699e27632633270f24e18bd6d04c1",
+      "canonical_sha256": "80541b909d8c819055492cdd4be4e81d2c2d8761745dee05cfee9fdf46bcaebc"
+    },
+    {
+      "root": "bench_simple_insert_test.cpp",
+      "canonical": "storage/bench_simple_insert_test.cpp",
+      "root_sha256": "a8d346d58c238f467ca5f5181b44614b4cc1cab249a496f7fc7a4f2341aed248",
+      "canonical_sha256": "34da09e5c264175f6724b8bccdeaf72ed07274e696254201b3876946e62dac2d"
+    },
+    {
+      "root": "bench_snapshot_manager.cpp",
+      "canonical": "maintenance/bench_snapshot_manager.cpp",
+      "root_sha256": "5ef5643f61363abb9812b6f20d45dc16b487a379f6a689c77947d26ed58f1b05",
+      "canonical_sha256": "c12ee4e39a5dd9bbb8f1513d532cb17232f849f298300dd83fd27ddc26deb2fd"
+    },
+    {
+      "root": "bench_spatial_index.cpp",
+      "canonical": "geo/bench_spatial_index.cpp",
+      "root_sha256": "300c77fcde59595074c319e24f67614478d3e5b00fc5e6fc15382401026a6e03",
+      "canonical_sha256": "2549cf82b3369bb869128d0ae016890fa02d1c41e5fc26ace90e1bea3c107dde"
+    },
+    {
+      "root": "bench_spatial_join.cpp",
+      "canonical": "geo/bench_spatial_join.cpp",
+      "root_sha256": "e79b1c60341ce1957efff878d0ab6d84534cb1db571629406e5f95d08ba802f0",
+      "canonical_sha256": "0a18d4c3f14ffbdb20be5d7a158b0d7ae9c74adac75522831a7831baeac29fe6"
+    },
+    {
+      "root": "bench_task_scheduler.cpp",
+      "canonical": "scheduler/bench_task_scheduler.cpp",
+      "root_sha256": "175180ccbcc53883daaf42e62b8857e268b9ce8f9c0cbfdce70fc060a5bb4d46",
+      "canonical_sha256": "9c7171543dc4d6fef8dcf3b0d999e0832a061fe01ae5058c0f78c8db5490286a"
+    },
+    {
+      "root": "bench_text_extraction.cpp",
+      "canonical": "content/bench_text_extraction.cpp",
+      "root_sha256": "c6636b1440b3a3b56048208d87c5a1d675e6478e61ce6f5a8c149151b6f6b0c3",
+      "canonical_sha256": "ceea76c2e7c474e55264a4d7f9a7040b15cb173c160ca0b4e8105d50a49972ab"
+    },
+    {
+      "root": "bench_thread_pool_saturation.cpp",
+      "canonical": "scheduler/bench_thread_pool_saturation.cpp",
+      "root_sha256": "c6a17dfd92fbfde51633116af5417cdf32f596606fee8125b3b4b9dd0d7b91eb",
+      "canonical_sha256": "1151009b992ea7416c92586acfc43b382e70c117f9dfba45e124cdd686757fe4"
+    },
+    {
+      "root": "bench_tpcc.cpp",
+      "canonical": "tpc/bench_tpcc.cpp",
+      "root_sha256": "9fb66eac768ddd1c4c08539ef2b8ce5221fe94f3fcf75dd6e1ebb7f956f68075",
+      "canonical_sha256": "2ac41234af08781075b2a523a61d72c7ca95263c43af6145bbc01750f7fa70bc"
+    },
+    {
+      "root": "bench_tpch.cpp",
+      "canonical": "tpc/bench_tpch.cpp",
+      "root_sha256": "3cd8f6a0d082230a4792969a1b13b0422539307e98a87378fb0345656ec52466",
+      "canonical_sha256": "09972fab7d58bb179b770811e5c88a840e9151fdb8782ba7efc4d830c4d00d1c"
+    },
+    {
+      "root": "bench_update_pipeline.cpp",
+      "canonical": "maintenance/bench_update_pipeline.cpp",
+      "root_sha256": "fd538c58f2395bd954499e3aaccded21d41122775351a05d5b8f7e9bef556c6e",
+      "canonical_sha256": "2faac7062ae3afe3fec2a05c280ff2e6d5eccd7be996f55794704ff3dc794fde"
+    },
+    {
+      "root": "bench_user_storage_mount_latency.cpp",
+      "canonical": "user_storage_encrypted/bench_user_storage_mount_latency.cpp",
+      "root_sha256": "c3dec4b2fa36c7b97b3eb4731bf44f38192008dbd5f565d4dac7679992fee572",
+      "canonical_sha256": "bd288c1e9bcb8756c2967158291f2e1627ea59582c64e8e8fc7c9834d62a487a"
+    },
+    {
+      "root": "bench_v1_3_0_features.cpp",
+      "canonical": "performance_optimizations/bench_v1_3_0_features.cpp",
+      "root_sha256": "b98d27a44e288893d4d0f1bf415e9bb1c3a65d10a8bed7a604a52ad904b1397f",
+      "canonical_sha256": "788f739b6c7c53cbf09e4a87d97db39b29bddc86a3aca2b363cd0cc14ac02d5e"
+    },
+    {
+      "root": "bench_v1_3_4_optimizations.cpp",
+      "canonical": "performance_optimizations/bench_v1_3_4_optimizations.cpp",
+      "root_sha256": "660279b6d4d2d4a2cec10a4ac7329c24bb9c55914fe3db2fc985b35c9a997a1b",
+      "canonical_sha256": "d2d5cc1c1762c501f3d545d3886217b569ccb4075f2983da55d2f3465d6313bf"
+    },
+    {
+      "root": "bench_vector_compression_lossless.cpp",
+      "canonical": "ann/bench_vector_compression_lossless.cpp",
+      "root_sha256": "ca7880bee57bc512c11a78253e9907ff018bad02179a273bea46cfdfc7f4b5ee",
+      "canonical_sha256": "07d017792ec461abfc2f9a5d27d01ef3a1b874fc235ee1ff9052f1f950c56dcb"
+    },
+    {
+      "root": "bench_vector_prefilter.cpp",
+      "canonical": "ann/bench_vector_prefilter.cpp",
+      "root_sha256": "488365470a6e4132d63512361e3e321ba9d2fa5a8bf3984f921411f2f145051b",
+      "canonical_sha256": "4a7500041108bdf9d9d04ef4ab9ed3d2ae36b5d73d84b16946176b966bf8acc8"
+    },
+    {
+      "root": "bench_vector_search.cpp",
+      "canonical": "ann/bench_vector_search.cpp",
+      "root_sha256": "cc78c2f92231606dcb9e3105682446168f03c717ed679b77841896bf6df7434d",
+      "canonical_sha256": "0374953d7c4a1562bc8e667838c9320a30b63ba51d84e3694fdf1c6999ab418c"
+    },
+    {
+      "root": "bench_video_processor.cpp",
+      "canonical": "process/bench_video_processor.cpp",
+      "root_sha256": "fa80e6db5257fd55d0ccf751feac24aa17183f328a24ac41da99951b9400ec93",
+      "canonical_sha256": "7b626870b4aded2eaa6705f800421ce82b48752d26b4c18316bc9725494ad942"
+    },
+    {
+      "root": "bench_vulkan_lora.cpp",
+      "canonical": "gpu/bench_vulkan_lora.cpp",
+      "root_sha256": "18faed1187d5d4234efdf7accd1fb0628cfdfb9050d52e79366eac18df62c4bb",
+      "canonical_sha256": "3dabb40a0d23b454f1dc9f80045971731476437f922358a0b0ac0823d9d597dd"
+    },
+    {
+      "root": "bench_wal_stress.cpp",
+      "canonical": "storage/bench_wal_stress.cpp",
+      "root_sha256": "c5cca139bdedc77863087241d774837caa3cfac067a51cc1340f131cba904d34",
+      "canonical_sha256": "274fc9ded21fecc04069c8530f2095d95c808171ee448af7b2ebdda8a4a8d565"
+    },
+    {
+      "root": "bench_ycsb.cpp",
+      "canonical": "ycsb/bench_ycsb.cpp",
+      "root_sha256": "c7a69705bdb0f9ea95033fab9abc9785cb446dc710c46e2df4dcb04701510175",
+      "canonical_sha256": "06c4f8c84fc77db20f50e5983cb6f80d9658b0ec22b748a79462a14021365d05"
+    },
+    {
+      "root": "benchmark_distributed_hybrid_search.cpp",
+      "canonical": "search/benchmark_distributed_hybrid_search.cpp",
+      "root_sha256": "30fe12e492ff72d43c8a8afe527a84f19384173de7f11563cf2d8b6d5d8a5c25",
+      "canonical_sha256": "1c6f09e2ce3fd3c111eaf88a470dabc4881429bfdac2765af860695f11288355"
+    },
+    {
+      "root": "benchmark_hybrid_search.cpp",
+      "canonical": "search/benchmark_hybrid_search.cpp",
+      "root_sha256": "43369fb5f1459950eaa32d0165da5617618cf4700d10248cd2b895d7390adef2",
+      "canonical_sha256": "d59bbef8ae5045205c2d9697cd04fad6ca524ef8297b84604b96a5bc18c564d4"
+    },
+    {
+      "root": "benchmark_image_analysis.cpp",
+      "canonical": "image_analysis/benchmark_image_analysis.cpp",
+      "root_sha256": "351d0418273a41ec7b82f431a311a9ef9aedfb1db4dc6c6e813f30a14ec0c592",
+      "canonical_sha256": "800358f55f6a3d4c6f1770829f91ed563c2e781ab1f8cd6d5610f7b58a44bd03"
+    },
+    {
+      "root": "kernel_block_size_bench.cpp",
+      "canonical": "gpu/kernel_block_size_bench.cpp",
+      "root_sha256": "5701a12891b12a97d8c8a68f82830b9374e5151fbe8f659c59ac3d5aaba13c05",
+      "canonical_sha256": "cccfa313198f6e0fdba09218b5ba770558a826c74b90a56f53b1e6e380ede11a"
+    },
+    {
+      "root": "llm_bench.cpp",
+      "canonical": "llm/llm_bench.cpp",
+      "root_sha256": "f7e572356c35611fe8c8cceae78dd69a511e56c3b066ff5d5a75c8b84b86cb97",
+      "canonical_sha256": "5809b3a982c3bb4c42a3f2d2c585353ae1b86c5bb4d1b969fe2672802c287523"
+    }
+  ]
+}

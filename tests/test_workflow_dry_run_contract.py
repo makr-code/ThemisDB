@@ -990,6 +990,37 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 for step in feedback["steps"]
             )
         )
+        audit = next(
+            step for step in validation["steps"]
+            if step.get("name") == "Run benchmark coverage audit"
+        )
+        self.assertIn("PIPESTATUS[0]", audit["run"])
+        self.assertIn("-s /tmp/audit_report.json", audit["run"])
+        inventory = next(
+            step for step in validation["steps"]
+            if step.get("name") == "Inventory test and benchmark standard migration"
+        )
+        self.assertNotIn("--strict", inventory["run"])
+
+    def test_release_benchmark_summary_preserves_audit_findings_as_gate_inputs(self) -> None:
+        workflow = load_workflow("gate-release-benchmark-validation.yml")
+        audit_job = workflow["jobs"]["audit_benchmarks"]
+        audit = next(
+            step for step in audit_job["steps"]
+            if step.get("name") == "Run benchmark coverage audit"
+        )
+        self.assertIn("audit_exit=$?", audit["run"])
+        self.assertIn("-s /tmp/audit_report.json", audit["run"])
+        decision = workflow["jobs"]["release_gate_decision"]
+        self.assertIn(
+            "exit 1",
+            next(
+                step for step in decision["steps"]
+                if step.get("name") == "Parse gate status"
+            )["run"],
+        )
+        summary = workflow["jobs"]["gate_summary"]["steps"][0]["run"]
+        self.assertIn("needs.audit_benchmarks.outputs.gate_status", summary)
 
     def test_winget_e2e_dry_run_preserves_validation_and_suppresses_submission(self) -> None:
         workflow = load_workflow("build-widget.yml")
@@ -1470,7 +1501,7 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         publish = jobs["publish-architecture"]
         self.assertEqual(
             publish["permissions"],
-            {"contents": "write", "pull-requests": "write", "issues": "write"},
+            {"contents": "write", "pull-requests": "write"},
         )
         self.assertIn("needs.generate-architecture.outputs.changed == 'true'", publish["if"])
         self.assertIn("github.event_name != 'workflow_dispatch'", publish["if"])
@@ -1484,7 +1515,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         self.assertNotIn("persist-credentials", publish_checkout["with"])
         download = next(step for step in publish["steps"] if step.get("name") == "Download validated architecture outputs")
         self.assertEqual(download["with"]["name"], "architecture-outputs-${{ github.run_id }}")
-        self.assertIn("git push origin", next(step for step in publish["steps"] if step.get("id") == "branch")["run"])
+        self.assertIn("git push --force-with-lease origin", next(step for step in publish["steps"] if step.get("id") == "branch")["run"])
+        pr_step = next(step for step in publish["steps"] if step.get("name") == "Open or update pull request")
+        self.assertEqual(pr_step["uses"], "./.github/actions/status-flags-and-issues")
+        self.assertEqual(pr_step["with"]["operation"], "upsert_pr")
+        self.assertEqual(pr_step["with"]["pr-draft"], "true")
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.dry_run", steps[-1]["env"]["DRY_RUN"])
         self.assertEqual(set(jobs["run-summary"]["needs"]), {"generate-architecture", "publish-architecture"})
 
@@ -1969,13 +2004,18 @@ async function exercise(operation, existing, allowMissing = false, existingState
         self.assertIn("Job summary", {step.get("name") for step in security})
 
         doxygen = jobs["doxygen-header-update"]["steps"]
-        for name in ("Configure git for PR commit", "Create PR branch and open PR"):
+        for name in ("Configure git for PR commit", "Create and push PR branch"):
             step = next(step for step in doxygen if step.get("name") == name)
             with self.subTest(job="doxygen", step=name):
                 self.assertIn(mutation_guard, step["if"])
         preview = next(step for step in doxygen if step.get("name") == "Preview Doxygen PR publication (manual dry-run)")
         self.assertIn("inputs.dry_run == true", preview["if"])
         self.assertIn("No branch was pushed", preview["run"])
+        pr_step = next(step for step in doxygen if step.get("name") == "Open or update Doxygen pull request")
+        self.assertEqual(pr_step["uses"], "./.github/actions/status-flags-and-issues")
+        self.assertEqual(pr_step["with"]["operation"], "upsert_pr")
+        self.assertEqual(pr_step["with"]["pr-draft"], "true")
+        self.assertIn(mutation_guard, pr_step["if"])
         checkout = next(step for step in doxygen if step.get("name") == "Checkout repository")
         self.assertIn("persist-credentials", checkout["with"])
 
@@ -2169,6 +2209,33 @@ async function exercise(operation, existing, allowMissing = false, existingState
         self.assertEqual(preflight["permissions"], {"contents": "read", "issues": "write"})
         bootstrap = next(step for step in preflight["steps"] if step.get("name") == "Bootstrap build tracker issue (schedule gate)")
         self.assertEqual(bootstrap["if"], "github.event_name == 'schedule'")
+
+        for job_name in (
+            "wave-a-flow-benchmark-gates",
+            "nightly-benchmark-sweep",
+            "gpu-bench-cpu-fallback",
+        ):
+            dependency_step = next(
+                step for step in benchmarks["jobs"][job_name]["steps"]
+                if step.get("name") == "Install build dependencies"
+            )
+            self.assertIn("libcpp-httplib-dev", dependency_step["run"])
+        flow_deps = next(
+            step for step in benchmarks["jobs"]["wave-a-flow-benchmark-gates"]["steps"]
+            if step.get("name") == "Install build dependencies"
+        )
+        self.assertIn("libgtest-dev", flow_deps["run"])
+        cpu_build = next(
+            step for step in benchmarks["jobs"]["gpu-bench-cpu-fallback"]["steps"]
+            if step.get("name") == "Build GPU benchmark targets (CPU fallback)"
+        )
+        self.assertNotIn("exit 0", cpu_build["run"])
+        tests_cmake = (ROOT / "tests" / "CMakeLists.txt").read_text(encoding="utf-8")
+        for matrix_row in benchmarks["jobs"]["wave-a-longrun-evidence"]["strategy"]["matrix"]["include"]:
+            self.assertIn(
+                f"add_custom_target({matrix_row['build_target']}",
+                tests_cmake,
+            )
 
         gpu = load_workflow("build-wave-a-gpu.yml")
         self.assertEqual(gpu["permissions"], {"contents": "read"})
@@ -2369,10 +2436,26 @@ async function exercise(operation, existing, allowMissing = false, existingState
         self.assertIn("schedule", fortify.get(True, fortify.get("on")))
         fortify_steps = fortify["jobs"]["Fortify-AST-Scan"]["steps"]
         scanner = next(step for step in fortify_steps if "fortify/github-action@" in step.get("uses", ""))
-        self.assertEqual(
+        self.assertIn(
+            "steps.fortify-provider.outputs.available == 'true'",
             scanner["if"],
-            "github.event_name != 'workflow_dispatch' || inputs.dry_run != true",
         )
+        self.assertIn(
+            "github.event_name != 'workflow_dispatch' || inputs.dry_run != true",
+            scanner["if"],
+        )
+        provider = next(
+            step for step in fortify_steps
+            if step.get("id") == "fortify-provider"
+        )
+        self.assertIn("FOD_TENANT", provider["env"])
+        self.assertIn("SSC_TOKEN", provider["env"])
+        require_provider = next(
+            step for step in fortify_steps
+            if step.get("name") == "Require configured Fortify provider for live scans"
+        )
+        self.assertIn("available == 'false'", require_provider["if"])
+        self.assertIn("exit 1", require_provider["run"])
         self.assertEqual(
             {name: scanner["env"][name] for name in (
                 "FOD_TENANT", "FOD_USER", "FOD_PASSWORD", "SSC_URL",
@@ -2396,6 +2479,7 @@ async function exercise(operation, existing, allowMissing = false, existingState
         self.assertIn("intentionally skipped", skipped["run"])
         self.assertIn("Scheduled runs", skipped["run"])
 
+    @unittest.skipIf(os.name == "nt", "Bash script execution is covered by Linux CI")
     def test_dast_dry_run_retains_reports_and_rejects_unsupported_modes(self) -> None:
         workflow = load_workflow("security-dast-zap.yml")
         triggers = workflow.get(True, workflow.get("on"))
@@ -2429,10 +2513,12 @@ async function exercise(operation, existing, allowMissing = false, existingState
         )
         for scan_mode, event_name, accepted in cases:
             with self.subTest(scan_mode=scan_mode, event=event_name):
+                portable_script = "\n".join(
+                    validation_script.splitlines()[1:]
+                )
                 result = subprocess.run(
-                    ["bash", "-e"],
-                    input=validation_script,
-                    text=True,
+                    ["bash"],
+                    input=portable_script.encode("utf-8"),
                     capture_output=True,
                     env={
                         **os.environ,
@@ -2441,7 +2527,11 @@ async function exercise(operation, existing, allowMissing = false, existingState
                         "GITHUB_OUTPUT": os.devnull,
                     },
                 )
-                self.assertEqual(result.returncode == 0, accepted, result.stderr)
+                self.assertEqual(
+                    result.returncode == 0,
+                    accepted,
+                    result.stderr.decode("utf-8", errors="replace"),
+                )
 
         jobs = workflow["jobs"]
         for job_name, upload_name, artifact_name in (

@@ -721,6 +721,9 @@ jobs:
       contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Resolve final WordPress outcome
         id: status
         shell: bash

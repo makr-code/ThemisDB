@@ -430,8 +430,21 @@ ImportStats PostgreSQLImporter::importData(
     // Reset in-session conflict resolver for this import job
     conflict_resolver_.reset();
     
-    // Parse dump file
-    if (!parseDumpFile(source_path, options, stats, progress_callback)) {
+    // Malformed dump content is untrusted input and must be reported as an
+    // import error rather than escaping as an exception to synchronous callers.
+    bool parse_succeeded = false;
+    try {
+        parse_succeeded =
+            parseDumpFile(source_path, options, stats, progress_callback);
+    } catch (const std::exception& exception) {
+        addError(
+            stats,
+            ImportErrorCode::PARSE_CREATE_TABLE,
+            ImportErrorSeverity::CRITICAL,
+            std::string("Failed to parse PostgreSQL dump: ") + exception.what());
+    }
+
+    if (!parse_succeeded) {
         if (stats.structured_errors.empty()) {
             addError(stats, ImportErrorCode::FILE_READ_FAILED,
                      ImportErrorSeverity::CRITICAL, "Failed to parse dump file");

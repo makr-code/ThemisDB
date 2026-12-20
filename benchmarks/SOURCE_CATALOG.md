@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Contributors
 Created: 2026-11-23
-Last Updated: 2026-11-23
+Last Updated: 2026-12-20
 Source Level: 1
 SOT Domain: module-behavior
 Canonical Sources: benchmarks/BENCHMARK_STANDARDS.md; benchmarks/MEASUREMENT_HYGIENE.md; tools/ci/audit_benchmark_coverage.py
@@ -24,20 +24,19 @@ standard. [`BENCHMARK_STANDARDS.md`](BENCHMARK_STANDARDS.md) and
 
 ## Snapshot and registration
 
-Static audit of the current checkout on 2026-11-23. The worktree was dirty;
-these counts describe the audited checkout snapshot, not a clean committed
-revision or release evidence. Re-run the audit on a pinned revision before
-publishing or using these counts for a release decision.
+Static audit of the branch checkout on 2026-12-20. These counts describe
+registration only, not a successful build or retained benchmark result.
 
 | Audit result | Count | Interpretation |
 |---|---:|---|
-| Discovered benchmark-named C++ sources | 389 | Recursive `benchmarks/**/*.cpp` filename-based discovery by `tools/ci/audit_benchmark_coverage.py` |
+| Discovered benchmark-named C++ sources | 511 | Recursive `benchmarks/**/*.cpp` filename-based discovery by `tools/ci/audit_benchmark_coverage.py` |
 | Intentionally excluded from benchmark-tier coverage | 3 | One existing legacy exclusion and two diagnostic-only stubs (listed below) |
-| Eligible benchmark sources | 386 | Discovered minus the three exclusions |
-| Eligible sources with CMake target mappings | 386 | No unregistered eligible source in this audit |
-| Eligible targets with benchmark CTest registration | 386 | 100% of this scoped denominator |
+| Migrated root-level legacy duplicates | 118 | Superseded copies whose basename is registered from exactly one module-owned path |
+| Eligible benchmark sources | 390 | Discovered minus exclusions and migrated root-level copies |
+| Eligible sources with CMake target mappings | 390 | No unregistered eligible source in this audit |
+| Eligible targets with benchmark CTest registration | 390 | 100% of this scoped denominator |
 | Separate non-benchmark diagnostics | 2 | Both use ordinary CTest registration, not benchmark JSON smokes |
-| Registered CTest entries | 405 | Entries can be multiple per target; this is not a source count |
+| Registered CTest entries | 409 | Entries can be multiple per target; this is not a source count |
 
 The three exclusions are:
 
@@ -47,6 +46,11 @@ The three exclusions are:
 | `benchmarks/replication/bench_replication_dedicated_gates.cpp` | Stub-only diagnostic; separately tracked as an ordinary CTest target |
 | `benchmarks/sharding/bench_sharding_dedicated_gates.cpp` | Stub-only diagnostic; separately tracked as an ordinary CTest target |
 
+The 118 migrated root-level copies remain historical source snapshots and are
+not parallel build inputs. The audit excludes one only when the same basename
+is mapped to exactly one nested benchmark source. A root source without that
+canonical mapping remains an `UNREGISTERED_SOURCE` error.
+
 The registration result is not a semantic or performance-quality result.
 CTest smoke registration proves only that the target is registered for the
 smoke path; it does not prove a production code path, workload correctness,
@@ -55,8 +59,8 @@ threshold enforcement, release readiness, or reference-suite conformance.
 ## Module assignment gaps
 
 The static matrix assigns a source only when its first path component matches
-an immediate directory under `src/`. Of the 386 eligible sources, 335 meet
-that naming rule and 51 do not. **The 51 paths below are not CMake-unregistered:**
+an immediate directory under `src/`. Of the 390 eligible sources, 338 meet
+that naming rule and 52 do not. **The 52 paths below are not CMake-unregistered:**
 the same audit found their targets and benchmark CTest registrations. This is
 a source-to-module attribution gap, not a build-registration gap.
 
@@ -81,6 +85,7 @@ benchmarks/ann/bench_vector_prefilter.cpp
 benchmarks/ann/bench_vector_search.cpp
 benchmarks/epic1_retrieval/bench_ann_distance_cpu_vs_flat.cpp
 benchmarks/epic1_retrieval/bench_multishard_exact.cpp
+benchmarks/hardware/bench_hardware_baseline.cpp
 benchmarks/mmdb/bench_mmdb.cpp
 benchmarks/monitoring/bench_cycle_metrics.cpp
 benchmarks/performance_optimizations/bench_phase3_optimization.cpp

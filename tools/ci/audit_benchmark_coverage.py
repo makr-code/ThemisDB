@@ -8,6 +8,7 @@ Produces detailed JSON reports and actionable findings.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import platform
 import re
@@ -244,6 +245,7 @@ class BenchmarkSource:
     cmake_target: str | None = None
     exists: bool = True
     is_excluded: bool = False
+    migrated_to: str | None = None
 
 
 @dataclass
@@ -307,6 +309,49 @@ def collect_benchmark_sources(repo_root: Path = REPO_ROOT) -> Dict[str, Benchmar
             )
     
     return sources
+
+
+def classify_migrated_duplicate_sources(
+    sources: Dict[str, BenchmarkSource],
+    targets: Dict[str, BenchmarkTarget],
+    repo_root: Path = REPO_ROOT,
+) -> Dict[str, str]:
+    """Apply reviewed hash-pinned migrations for legacy root benchmark copies."""
+    manifest_path = repo_root / "benchmarks" / "MIGRATED_ROOT_BENCHMARK_COPIES.json"
+    if not manifest_path.is_file():
+        return {}
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    mapped_paths = {
+        target.source_file
+        for target in targets.values()
+        if target.source_file is not None
+    }
+
+    migrations: Dict[str, str] = {}
+    for entry in manifest.get("entries", []):
+        source_path = entry.get("root")
+        canonical_path = entry.get("canonical")
+        source = sources.get(source_path)
+        if (
+            not source
+            or source.is_excluded
+            or canonical_path not in mapped_paths
+        ):
+            continue
+        root_file = repo_root / "benchmarks" / source_path
+        canonical_file = repo_root / "benchmarks" / canonical_path
+        if not root_file.is_file() or not canonical_file.is_file():
+            continue
+        if (
+            hashlib.sha256(root_file.read_bytes()).hexdigest()
+            != entry.get("root_sha256")
+            or hashlib.sha256(canonical_file.read_bytes()).hexdigest()
+            != entry.get("canonical_sha256")
+        ):
+            continue
+        source.migrated_to = canonical_path
+        migrations[source_path] = canonical_path
+    return migrations
 
 
 def collect_cmake_targets(repo_root: Path = REPO_ROOT) -> Dict[str, BenchmarkTarget]:
@@ -446,11 +491,15 @@ def audit_coverage(repo_root: Path = REPO_ROOT) -> tuple[List[AuditFinding], Dic
         name: cmake_targets.get(name)
         for name in NON_BENCHMARK_DIAGNOSTICS
     }
+    migrated_duplicates = classify_migrated_duplicate_sources(
+        sources, benchmark_targets, repo_root
+    )
     
     findings: List[AuditFinding] = []
     stats = {
         "total_sources_discovered": len(sources),
         "intentionally_excluded": sum(1 for s in sources.values() if s.is_excluded),
+        "migrated_legacy_duplicates": len(migrated_duplicates),
         "cmake_targets": sum(1 for t in benchmark_targets.values() if t.source_file is not None),
         "ctest_registered": sum(
             1 for t in benchmark_targets.values()
@@ -471,7 +520,7 @@ def audit_coverage(repo_root: Path = REPO_ROOT) -> tuple[List[AuditFinding], Dic
     # ===== CHECK 1: Unregistered Sources (source not in CMake) =====
     unregistered_sources = []
     for rel_path, source in sources.items():
-        if source.is_excluded:
+        if source.is_excluded or source.migrated_to is not None:
             continue
         
         # Check if any target references this source
@@ -768,6 +817,7 @@ def generate_module_matrix(
     modules = sorted(path.name for path in modules_dir.iterdir() if path.is_dir())
     sources = collect_benchmark_sources(repo_root)
     targets = collect_cmake_targets(repo_root)
+    classify_migrated_duplicate_sources(sources, targets, repo_root)
     findings, registration_stats, _ = audit_coverage(repo_root)
     source_targets: Dict[str, List[BenchmarkTarget]] = {}
     for target in targets.values():
@@ -777,7 +827,7 @@ def generate_module_matrix(
     assigned: Dict[str, List[str]] = {module: [] for module in modules}
     unassigned: List[str] = []
     for source in sorted(sources):
-        if sources[source].is_excluded:
+        if sources[source].is_excluded or sources[source].migrated_to is not None:
             continue
         module = source.split("/", 1)[0]
         if module in assigned:
@@ -938,6 +988,11 @@ def generate_module_matrix(
                 "directory under src/; all other benchmark sources are listed as unassigned."
             ),
             "intentional_exclusions": sorted(INTENTIONAL_EXCLUSIONS),
+            "migrated_legacy_duplicates": [
+                [source.path, source.migrated_to]
+                for source in sorted(sources.values(), key=lambda item: item.path)
+                if source.migrated_to is not None
+            ],
         },
         "summary": {
             "source_module_count": len(modules),
@@ -1063,6 +1118,7 @@ def main() -> int:
     print("=" * 80)
     print(f"Sources discovered:       {stats['total_sources_discovered']}")
     print(f"Intentionally excluded:   {stats['intentionally_excluded']}")
+    print(f"Migrated root duplicates: {stats['migrated_legacy_duplicates']}")
     print(f"CMake targets:            {stats['cmake_targets']}")
     print(f"  - with source mapping:  {stats['cmake_registered_with_source']}")
     print(f"CTest registered:         {stats['ctest_registered']}")

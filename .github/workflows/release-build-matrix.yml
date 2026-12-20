@@ -308,7 +308,7 @@ jobs:
               },
               {
                   "id": "linux-arm64",
-                  "enable_sccache_gha": True,
+                  "enable_sccache_gha": False,
                   "enabled": lane_enabled("linux-arm64"),
                   "dis10_serializability_test": True,
                   "runs_on": "ubuntu-24.04-arm",

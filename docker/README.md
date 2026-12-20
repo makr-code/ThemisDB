@@ -242,17 +242,19 @@ artifact, including when the gate fails. This scope exception does not mean
 the bundled monitoring components are vulnerability-free; review the full
 report before enabling them or exposing their ports.
 
-To enable both services, provide a non-empty Grafana admin password. Publish
+To enable both services, provide a non-empty Grafana admin password through a
+protected environment file. Publish
 their ports on loopback or protect them with your own authenticated proxy;
 Prometheus itself has no authentication. Grafana's default user is `admin`.
 
 ```bash
-export GRAFANA_ADMIN_PASSWORD='<choose-a-strong-password>'
+# monitoring.env contains the GF_SECURITY_ADMIN_PASSWORD entry
+# with a secret sourced from your password manager or deployment secret store.
 docker run -d --name themisdb \
   -p 8080:8080 -p 9090:9090 \
   -p 127.0.0.1:9091:9091 -p 127.0.0.1:3000:3000 \
   -e THEMIS_MONITORING_ENABLED=true \
-  -e GF_SECURITY_ADMIN_PASSWORD="$GRAFANA_ADMIN_PASSWORD" \
+  --env-file ./monitoring.env \
   -v themis_data:/var/lib/themis/data \
   -v themis_prometheus:/var/lib/prometheus \
   -v themis_grafana:/var/lib/grafana \

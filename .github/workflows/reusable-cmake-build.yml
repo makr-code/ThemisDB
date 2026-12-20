@@ -408,8 +408,9 @@ jobs:
           if [ -z "${triplet_name}" ]; then
             triplet_name="${{ runner.os }}-${runner_arch}"
           fi
-          cache_tag="$(sanitize "${{ runner.os }}-${runner_arch}-${toolchain_name}-${triplet_name}")"
-          cache_scope="$(sanitize "${{ runner.os }}-${runner_arch}-${toolchain_name}-${triplet_name}")"
+          cache_identity="$(sanitize "${{ runner.os }}-${runner_arch}-${toolchain_name}-${triplet_name}-${{ inputs.preset }}-${{ inputs.build_mode }}")"
+          cache_tag="${cache_identity}"
+          cache_scope="${cache_identity}"
           if [ "${{ inputs.windows_dependency_mode }}" != off ]; then
             # Do not restore older build-tree/compiler snapshots into this lane.
             cache_tag="${cache_tag}-release-deps-v2"
