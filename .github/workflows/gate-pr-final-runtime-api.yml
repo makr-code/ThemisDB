@@ -30,6 +30,8 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           set -euo pipefail

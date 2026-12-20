@@ -869,6 +869,8 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Restore model cache
         id: cache-model
         uses: actions/cache@v5

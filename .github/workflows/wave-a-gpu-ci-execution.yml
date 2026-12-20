@@ -157,6 +157,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Initialize pinned llama.cpp submodule
         run: git submodule update --init --depth 1 -- llama.cpp
 

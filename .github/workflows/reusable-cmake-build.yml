@@ -317,6 +317,8 @@ jobs:
           fetch-depth: ${{ inputs.fetch_depth }}
           ref: ${{ inputs.source_sha || github.sha }}
           submodules: ${{ inputs.submodules }}
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
 
       - name: Initialize pinned public llama.cpp submodule
         shell: bash

@@ -79,6 +79,8 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install system dependencies
         run: |
           sudo apt-get update -qq
