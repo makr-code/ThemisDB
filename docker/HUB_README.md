@@ -29,13 +29,14 @@ graph traversal, vector search, time-series support, and AQL query execution.
 ```bash
 docker run -d --name themisdb \
   -p 8080:8080 -p 9090:9090 \
-  -e THEMIS_ALLOW_UNAUTHENTICATED=true \
   -v themisdb-data:/var/lib/themis/data \
   themisdb/themisdb:latest
 ```
 
-`THEMIS_ALLOW_UNAUTHENTICATED=true` is for local development only. Configure
-authentication and TLS before exposing a non-loopback production listener.
+Community images default to `THEMIS_ALLOW_UNAUTHENTICATED=true` so the
+development-ready image starts without an external identity provider. This is
+not a production security setting: configure token/JWT authentication and TLS
+before exposing a non-loopback listener.
 
 Health endpoints:
 

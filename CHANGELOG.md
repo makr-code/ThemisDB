@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Published Docker runtime images now include the canonical README, changelog,
   quick-start, setup, release, versioning, license and Docker guide under
   `/opt/themis/share/doc`; the runtime gate verifies them before publication.
+- Community Docker images now default to
+  `THEMIS_ALLOW_UNAUTHENTICATED=true` at the entrypoint when no explicit value is
+  supplied, so the image starts without an external HSM/provider while retaining
+  explicit production overrides.
 - Docker Hub descriptions and release README content are rendered with the
   exact published tag only after the signed multi-architecture manifest is
   promoted, while OCI metadata links to that same release.

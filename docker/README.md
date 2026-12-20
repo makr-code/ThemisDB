@@ -206,7 +206,9 @@ not transport-measured quorum, until `OPERATOR-RUNTIME-01` and
 | Worker threads | `--threads` | `THEMIS_WORKER_THREADS` | `server.worker_threads` |
 
 Authentication-disabled operation is explicit development opt-in only:
-`THEMIS_ALLOW_UNAUTHENTICATED=true`. Non-loopback production listeners must
+`THEMIS_ALLOW_UNAUTHENTICATED=true`. Community images set this default in the
+entrypoint only when the variable is absent; a caller-provided value is never
+overwritten. Non-loopback production listeners must
 configure authentication. Authenticated non-loopback listeners require TLS or
 `THEMIS_TRUSTED_PROXY=true` behind a verified trusted-proxy topology.
 

@@ -907,6 +907,9 @@ After the GitHub Release exists, maintainers can independently approve these dow
 3. The published runtime image contains `README.md`, `CHANGELOG.md`,
    `QUICKSTART.md`, `SETUP.md`, `RELEASE_STRATEGY.md`, `VERSIONING.md`, and
    `LICENSE`, plus `DOCKER.md`, under `/opt/themis/share/doc`
+   The Community entrypoint defaults unauthenticated development mode only when
+   `THEMIS_ALLOW_UNAUTHENTICATED` is absent; explicit caller values remain
+   unchanged
 4. Docker Hub publication updates the repository short description and the
    rendered `docker/HUB_README.md` with the exact release version and URL
 5. OCI metadata links to the same versioned GitHub Release
