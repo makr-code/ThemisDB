@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-03-15"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,6 +33,8 @@ Exact model backend not verifiable from final document text alone.
 - Nightly Docker manifest promotion remains multi-architecture and requires successful runtime-validated `amd64` and `arm64` images, even when a partial GitHub package release is available.
 - Do not create separate Git tags for ZIP, MSI, Docker image, or other package variants.
 - Every release tag must have release notes.
+- The GitHub Release, WinGet metadata, Docker Hub README, and packaged runtime
+  documentation must resolve from the same release version and source tag.
 - GitHub Issues for a release must be linked via the corresponding milestone.
 - Pull requests and routine development use fast, targeted validation to minimize resource usage and keep velocity high.
 - Scheduled nightly builds perform the deeper full validation pass for integration, packaging, and distribution readiness.
@@ -882,7 +884,7 @@ After the GitHub Release exists, maintainers can independently approve these dow
 **Action:**
 1. Validates commenter permissions
 2. After passing the configured target Environment boundary, dispatches `release-winget.yml` with the version extracted from that issue
-3. The downstream workflow resolves that published, non-draft GitHub Release and its Windows ZIP, validates the payload and generates manifests
+3. The downstream workflow resolves that published, non-draft GitHub Release and its Windows ZIP, validates the payload and generates manifests; Release Notes come from the release body or, when empty, the matching `CHANGELOG.md` version section
 4. It attempts to create a draft PR to `microsoft/winget-pkgs`; monitor the downstream run and PR separately
 5. Community review and merge are required before verifying package availability
 
@@ -902,7 +904,14 @@ After the GitHub Release exists, maintainers can independently approve these dow
 **Action:**
 1. Validates commenter permissions
 2. After passing the configured target Environment boundary, dispatches `release-docker-image.yml` for the issue version with `push_to_registry=true`
-3. Comments that dispatch was requested; inspect the downstream run for build and publication results
+3. The published runtime image contains `README.md`, `CHANGELOG.md`,
+   `QUICKSTART.md`, `SETUP.md`, `RELEASE_STRATEGY.md`, `VERSIONING.md`, and
+   `LICENSE`, plus `DOCKER.md`, under `/opt/themis/share/doc`
+4. Docker Hub publication updates the repository short description and the
+   rendered `docker/HUB_README.md` with the exact release version and URL
+5. OCI metadata links to the same versioned GitHub Release
+6. Comments that dispatch was requested; inspect the downstream run for build,
+   documentation synchronization, and publication results
 
 **Security Note:**
 - `release-docker-image.yml` defaults to `push_to_registry=false` in `workflow_dispatch` (manual safety)

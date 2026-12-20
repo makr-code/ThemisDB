@@ -1,5 +1,6 @@
 """Tests for scripts/release/resolve_release_metadata.py (GitHub release/repository metadata resolver)."""
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -7,11 +8,16 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest import mock
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 RESOLVER = ROOT / "scripts/release/resolve_release_metadata.py"
+SPEC = importlib.util.spec_from_file_location("resolve_release_metadata", RESOLVER)
+RESOLVER_MODULE = importlib.util.module_from_spec(SPEC)
+assert SPEC.loader is not None
+SPEC.loader.exec_module(RESOLVER_MODULE)
 REPO = "makr-code/ThemisDB"
 
 FAKE_GH = """#!/usr/bin/env python3
@@ -163,6 +169,47 @@ class ReleaseMetadataResolverTests(unittest.TestCase):
         self.assertLessEqual(len(metadata["description"]), 256)
         self.assertLessEqual(len(metadata["release_notes"]), 10000)
         self.assertIn("truncated", result.stderr)
+
+    def test_missing_release_body_uses_matching_changelog_section(self):
+        release = {
+            "tag_name": "v2.4.5-alpha",
+            "draft": False,
+            "prerelease": True,
+            "published_at": "2026-12-20T00:00:00Z",
+            "html_url": "https://github.com/example/ThemisDB/releases/tag/v2.4.5-alpha",
+            "body": "",
+            "assets": [{"name": "themisdb.zip", "browser_download_url": "https://example.test/themisdb.zip"}],
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "CHANGELOG.md").write_text(
+                "## [2.4.4] - 2026-12-01\n\nold\n\n"
+                "## [2.4.5-alpha] - 2026-12-20\n\n- Matching notes\n\n"
+                "## [2.4.3]\n\nolder\n",
+                encoding="utf-8",
+            )
+            with mock.patch.object(RESOLVER_MODULE, "select_release", return_value=release):
+                metadata = RESOLVER_MODULE.resolve_release(
+                    "example/ThemisDB", "2.4.5-alpha", True, False, [], "", root
+                )
+        self.assertEqual(metadata["release_notes"], "- Matching notes")
+        self.assertEqual(metadata["release_notes_source"], "changelog")
+
+        with tempfile.TemporaryDirectory() as temporary:
+            with mock.patch.object(RESOLVER_MODULE, "select_release", return_value=release):
+                with self.assertRaisesRegex(
+                    RESOLVER_MODULE.MetadataError,
+                    "has no release notes body and CHANGELOG.md has no matching",
+                ):
+                    RESOLVER_MODULE.resolve_release(
+                        "example/ThemisDB",
+                        "2.4.5-alpha",
+                        True,
+                        False,
+                        [],
+                        "",
+                        Path(temporary),
+                    )
 
     def test_auto_resolution_selects_latest_published_stable_release(self):
         self.set_releases(

@@ -1636,6 +1636,40 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("--repository-only", oci["run"])
         build = next(s for s in docker if s.get("id") == "build-candidate")
         self.assertEqual(build["with"]["labels"], "${{ steps.oci-metadata.outputs.labels }}")
+        self.assertIn("com.themisdb.release-notes=", oci["run"])
+        self.assertIn("org.opencontainers.image.url=", oci["run"])
+        release_workflow = workflow("release-docker-image.yml")["jobs"]
+        prepare = next(
+            item["run"] for item in release_workflow["prepare-release-context"]["steps"]
+            if item.get("name") == "Validate Docker Hub release documentation template"
+        )
+        publish = next(
+            item["run"] for item in release_workflow["merge-image-manifest"]["steps"]
+            if item.get("name") == "Publish Docker Hub description and release README"
+        )
+        self.assertIn("--dry-run", prepare)
+        self.assertIn("publish_dockerhub_description.py", publish)
+        self.assertIn('themisdb/themisdb', publish)
+        self.assertNotIn("--token", publish)
+
+    def test_docker_runtime_packages_release_documentation(self):
+        ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        dockerfile = (ROOT / "docker/Dockerfile.unified").read_text(encoding="utf-8")
+        smoke = (ROOT / "scripts/release/runtime_smoke_gate.py").read_text(encoding="utf-8")
+        for name in ("README.md", "CHANGELOG.md", "QUICKSTART.md", "SETUP.md",
+                     "RELEASE_STRATEGY.md", "VERSIONING.md", "LICENSE"):
+            self.assertIn(f"!{name}", ignore)
+            self.assertIn(name, dockerfile)
+        self.assertIn("/opt/themis/share/doc/", dockerfile)
+        self.assertIn("/opt/themis/share/doc/DOCKER.md", dockerfile)
+        self.assertIn("/opt/themis/share/doc/$file", smoke)
+        zip_packaging = (ROOT / "cmake/packaging/CreateZipPackage.cmake").read_text(encoding="utf-8")
+        self.assertIn("LICENSE", zip_packaging)
+        self.assertIn("FATAL_ERROR", zip_packaging)
+        self.assertNotIn(
+            'if(EXISTS "${THEMIS_SOURCE_DIR}/${_doc}")',
+            zip_packaging,
+        )
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
     def test_winget_checksums_and_generator_handle_actual_zip_layout(self):

@@ -331,6 +331,7 @@ def resolve_release(
     include_nightly: bool,
     required_assets: list[tuple[str, re.Pattern[str]]],
     runtime_asset: str = "",
+    repo_root: Path = Path("."),
     allow_missing_docs_db: bool = False,
 ) -> dict[str, Any]:
     release = select_release(
@@ -350,9 +351,18 @@ def resolve_release(
         raise MetadataError(f"Release {tag} has no valid html_url.")
 
     notes = (release.get("body") or "").replace("\r\n", "\n").strip()
+    notes_source = "github-release"
     if not notes:
-        warn(f"Release {tag} has no release notes body; package manifests will only link {release_url}.")
-    elif len(notes) > RELEASE_NOTES_MAX:
+        notes = read_changelog_release_notes(repo_root, resolved_version)
+        notes_source = "changelog"
+        if notes:
+            warn(f"Release {tag} has no release body; using the matching CHANGELOG.md section.")
+        else:
+            raise MetadataError(
+                f"Release {tag} has no release notes body and CHANGELOG.md has no matching "
+                f"[{resolved_version}] section."
+            )
+    if len(notes) > RELEASE_NOTES_MAX:
         notes = notes[: RELEASE_NOTES_MAX - 80].rstrip() + f"\n\n… truncated; see {release_url}"
         warn(f"Release notes for {tag} exceed {RELEASE_NOTES_MAX} characters; truncated.")
 
@@ -382,9 +392,27 @@ def resolve_release(
         "published_at": release.get("published_at") or "",
         "release_url": release_url,
         "release_notes": notes,
+        "release_notes_source": notes_source,
         "assets": assets,
         "matched_assets": matched,
     }
+
+
+def read_changelog_release_notes(repo_root: Path, version: str) -> str:
+    changelog = repo_root / "CHANGELOG.md"
+    if not changelog.is_file():
+        return ""
+    text = changelog.read_text(encoding="utf-8")
+    heading = re.compile(
+        rf"^## \[{re.escape(version)}\](?:[^\r\n]*)?\r?\n",
+        re.MULTILINE,
+    )
+    match = heading.search(text)
+    if not match:
+        return ""
+    end = re.search(r"^## \[", text[match.end():], re.MULTILINE)
+    body = text[match.end():match.end() + end.start()] if end else text[match.end():]
+    return body.strip()
 
 
 def read_repository_version(repo_root: Path) -> str:
@@ -462,7 +490,7 @@ def main(argv: list[str] | None = None) -> int:
             explicit = normalize_version(args.version) if args.version.strip() else None
             metadata.update(resolve_release(
                 repo, explicit, args.allow_prerelease, args.include_nightly, required_assets,
-                args.validate_runtime_asset, args.allow_missing_docs_db,
+                args.validate_runtime_asset, repo_root, args.allow_missing_docs_db,
             ))
             metadata["source"] = "explicit" if explicit else "latest-published"
             ref = metadata["tag"]

@@ -440,6 +440,21 @@ jobs:
           echo "  Version  : ${VERSION}"
           echo "──────────────────────────────────────────────"
 
+      - name: Validate Docker Hub release documentation template
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/publish_dockerhub_description.py \
+            --repository themisdb/themisdb \
+            --readme docker/HUB_README.md \
+            --release-version "${RELEASE_VERSION}" \
+            --release-url "${RELEASE_URL}" \
+            --dry-run \
+            --output "${RUNNER_TEMP}/docker-hub-readme.md"
+
       - name: Validate selected Docker release source
         id: docker-source-preflight
         if: ${{ steps.version.outputs.requires_source_preflight == 'true' || steps.version.outputs.source_is_tag == 'true' || github.ref_type == 'tag' || inputs.tag_name != '' || github.event_name == 'release' || inputs.overwrite_dockerhub_image }}
@@ -755,6 +770,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Checkout release documentation publisher
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
       - name: Download platform digests
         uses: actions/download-artifact@v5
         with:
@@ -918,6 +938,25 @@ jobs:
           subject-name: ${{ steps.manifest.outputs.subject_name }}
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
+
+      - name: Publish Docker Hub description and release README
+        if: |
+          steps.manifest.outputs.digest != '' &&
+          contains(needs.prepare-release-context.outputs.tag_list, 'themisdb/themisdb:')
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          RELEASE_VERSION: ${{ needs.prepare-release-context.outputs.version }}
+          RELEASE_URL: https://github.com/${{ github.repository }}/releases/tag/${{ needs.prepare-release-context.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/publish_dockerhub_description.py \
+            --repository themisdb/themisdb \
+            --readme docker/HUB_README.md \
+            --release-version "${RELEASE_VERSION}" \
+            --release-url "${RELEASE_URL}" \
+            --output "${RUNNER_TEMP}/docker-hub-readme.md"
 
       - name: Print manifest result
         if: always()
