@@ -375,7 +375,7 @@ jobs:
           python3 scripts/release/validate_runtime_payload.py `
             (Join-Path "release-artifacts" $Artifact.filename) @PayloadArgs
           if ($LASTEXITCODE -ne 0) {
-            throw 'Windows ZIP must contain a valid TinyLlama payload; stable releases must also contain compiled docs.db.'
+            throw 'Windows ZIP must contain a valid TinyLlama payload.'
           }
           $PreviewArgs = @{}
           if ($PackageIdentifier -eq 'ThemisDB.ThemisDB.Preview') {

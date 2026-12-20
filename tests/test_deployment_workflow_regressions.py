@@ -1576,10 +1576,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 payload_args = (directory / "python-args").read_text()
-                self.assertEqual(
-                    "--allow-missing-docs-db" in payload_args,
-                    identifier == "ThemisDB.ThemisDB.Preview",
-                )
+                self.assertIn("--allow-missing-docs-db", payload_args)
                 path = Path("packaging/winget/manifests/t") / Path(*identifier.split(".")) / version
                 self.assertIn(f"manifest-dir={path.as_posix()}", output.read_text())
                 manifests = directory / path
