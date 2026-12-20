@@ -47,11 +47,11 @@
   "capabilities": {
     "postgres_listener": {
       "verified": false,
-      "evidence": "No production acceptor or PostgresSession composition is present."
+      "evidence": "Production listener wiring and main_server compilation exist, and the focused listener CTest passes on F:\\\\CopilotSessionBuilds\\\\benchmark-ctest-pgwire. An actual themis_server process-start/config/readiness/shutdown run is still required before marking this capability verified."
     },
     "framed_protocol": {
-      "verified": false,
-      "evidence": "Fragmented/coalesced extended-protocol messages are not accepted end to end."
+      "verified": true,
+      "evidence": "ctest --test-dir F:\\\\CopilotSessionBuilds\\\\benchmark-ctest-pgwire -R ^test_postgres_wire_listener_network_FocusedTests$ --output-on-failure passed 1/1 in 2.94 s, covering fragmented/coalesced frames, malformed/oversized rejection, extended error-to-Sync handling, binary-format rejection, restart and cleanup."
     },
     "ddl_create_table": {
       "verified": false,

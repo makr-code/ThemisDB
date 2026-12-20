@@ -27,7 +27,7 @@ Human_Author: "unknown"
 # Server Module Roadmap
 
 ## Current Status
-The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire is currently only an opt-in session implementation: the inspected host composition has no listener or `PostgresSession` construction, and its existing tests do not establish end-to-end database behavior; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
+The server stack includes HTTP/1.1, HTTP/2, HTTP/3, WebSocket, MQTT, PostgreSQL wire, gRPC, and GraphQL components. PostgreSQL wire now has a production-owned, opt-in listener and bounded frontend framing, but the listener does not establish authenticated, provider-backed transaction, DDL, prepared-DML, or complete relational SQL compatibility; see [SVR-PG-01](#in-progress). Native MCP networking is opt-in and wired into `HttpServer` startup, but MCP is not production-ready and remains disabled by default until its security, cancellation, transport, and interoperability gates pass.
 
 On 2026-12-08, `themis_server` began constructing one process-shared
 `LoRAOrchestrator`, registering it with the lightweight LoRA factory and
@@ -303,14 +303,29 @@ and [server API contract](API.md).
   stable and observable. Coordinate the implementation with
   [SEC-13](#in-progress) and add a 2xx/4xx/503 response matrix.
 
-- [ ] **SVR-PG-01: Complete the PostgreSQL wire path from listener to storage**
-  (Target: v2.5.0). `THEMIS_ENABLE_POSTGRES_WIRE` only conditionally compiles
-  `postgres_session.cpp`; no production acceptor or session construction was
-  found in the inspected host composition. Close the gap by wiring an opt-in
-  listener with an explicitly owned session lifetime and verified
-  authentication/principal context; reject unauthenticated startup rather than
-  trusting a supplied username. Route Simple Query and extended Parse/Bind/
-  Execute through the same validated query and transaction services.
+- [~] **SVR-PG-01: Complete the PostgreSQL wire path from listener to storage**
+  (Target: v2.5.0). On 2026-12-19, `main_server.cpp` gained a
+  production-owned `PostgresWireListener` behind `protocols.postgres_wire` and
+  `THEMIS_POSTGRES_WIRE_*` activation. It fails startup for malformed binds and
+  for runtime enablement without `THEMIS_ENABLE_POSTGRES_WIRE`; accepted
+  sessions retain the same host-owned `QueryEngine` used by the production
+  composition, and no protocol-only constructor remains. Shutdown closes
+  intake, closes sessions, and joins workers before provider teardown. The
+  frontend parser now retains fragmented bytes, drains coalesced messages,
+  supports SSLRequest fallback, bounds startup/regular frames, validates
+  Simple/Parse/Bind/Execute/Describe/Close/Sync/Copy framing, and rejects
+  malformed or oversized input without reporting success; extended errors
+  suppress responses until `Sync`, and unsupported binary formats are rejected.
+  Runtime trust authentication requires a separate explicit opt-in. The focused
+  `test_postgres_wire_listener_network_FocusedTests` exercises enable/disable
+  resolution, bind failure, fragmented startup/query, coalesced startup,
+  simple and extended frames, protocol rejection, restart, and stop cleanup.
+  The capability remains blocked until that CTest and a real server-process
+  composition run retain execution evidence.
+  Remaining acceptance is verification of authentication/principal context;
+  reject unauthenticated startup rather than trusting a supplied username.
+  Route Simple Query and extended Parse/Bind/Execute through the same validated
+  auth, query and transaction services.
   Implement actual mutation execution and TransactionManager-backed
   BEGIN/COMMIT/ROLLBACK semantics; do not return success-shaped `SELECT 0`
   results for unexecuted statements. Replace literal placeholder substitution

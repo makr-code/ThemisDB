@@ -67,10 +67,14 @@ foreach(_src IN LISTS NETWORK_MODULE_TEST_SOURCES)
     )
     target_link_libraries(${_target} PRIVATE
         ${_network_test_gtest_libs}
-        themis_core
         spdlog::spdlog
         Threads::Threads
     )
+    if(_stem STREQUAL "test_postgres_wire_listener" AND TARGET themis_network)
+        target_link_libraries(${_target} PRIVATE themis_network)
+    else()
+        target_link_libraries(${_target} PRIVATE themis_core)
+    endif()
     if(_stem STREQUAL "test_buffer_vector_handler")
         if(TARGET themis_network)
             target_link_libraries(${_target} PRIVATE themis_network)
@@ -83,6 +87,12 @@ foreach(_src IN LISTS NETWORK_MODULE_TEST_SOURCES)
         target_compile_definitions(${_target} PRIVATE THEMIS_ENABLE_WEBSOCKET=1)
         if(TARGET themis_network)
             target_link_libraries(${_target} PRIVATE themis_network)
+        endif()
+    endif()
+    if(_stem STREQUAL "test_postgres_wire_listener")
+        if(THEMIS_ENABLE_POSTGRES_WIRE)
+            target_compile_definitions(
+                ${_target} PRIVATE THEMIS_ENABLE_POSTGRES_WIRE=1)
         endif()
     endif()
     target_compile_definitions(${_target} PRIVATE THEMIS_TEST_BUILD=1)

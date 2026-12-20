@@ -2487,6 +2487,7 @@ set(THEMIS_CORE_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_WEBSOCKET}>:../src/server/websocket_session.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MQTT}>:../src/server/mqtt_session.cpp>
     $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_session.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_wire_listener.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/server/mcp_server.cpp>
     ../src/server/grpc_web_proxy_handler.cpp
     $<$<BOOL:${THEMIS_ENABLE_SERVICE_MESH}>:../src/server/service_mesh_api_handler.cpp>
@@ -5058,6 +5059,9 @@ endif()
 # PostgreSQL Wire Protocol Support
 if(THEMIS_ENABLE_POSTGRES_WIRE)
     target_compile_definitions(themis_core PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
+    if(TARGET themis_network)
+        target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
+    endif()
     message(STATUS "PostgreSQL Wire Protocol support enabled")
 endif()
 
@@ -5271,10 +5275,13 @@ if(THEMIS_ENABLE_MQTT)
     # find_package(PahoMqttCpp CONFIG)
 endif()
 
-# PostgreSQL Wire Protocol Support (placeholder for future implementation)
+# PostgreSQL Wire Protocol Support
 if(THEMIS_ENABLE_POSTGRES_WIRE)
     target_compile_definitions(themis_core PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
-    message(STATUS "PostgreSQL Wire Protocol support enabled (stub - full implementation pending)")
+    if(TARGET themis_network)
+        target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
+    endif()
+    message(STATUS "PostgreSQL Wire Protocol support enabled")
 endif()
 
 # v1.1.0: vLLM Co-Location compile definitions

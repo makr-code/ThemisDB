@@ -97,8 +97,13 @@ protocols:
     
   postgres_wire:
     # Compile-time flag: THEMIS_ENABLE_POSTGRES_WIRE
-    enabled: true
+    # Runtime listener is additionally opt-in and disabled by default.
+    enabled: false
+    host: "127.0.0.1"
     port: 5432
+    # Explicit development opt-in; a real principal provider is still required
+    # before this transport can be safely exposed to untrusted networks.
+    allow_insecure_trust: false
     
   mcp:
     # Compile-time flag: THEMIS_ENABLE_MCP

@@ -2046,6 +2046,7 @@ set(THEMIS_NETWORK_SOURCES
     $<$<BOOL:${THEMIS_ENABLE_MQTT}>:../src/server/mqtt_session.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MQTT}>:../src/server/mqtt_client_service.cpp>
     $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_session.cpp>
+    $<$<BOOL:${THEMIS_ENABLE_POSTGRES_WIRE}>:../src/server/postgres_wire_listener.cpp>
     $<$<BOOL:${THEMIS_ENABLE_MCP}>:../src/server/mcp_server.cpp>
     $<$<AND:$<BOOL:${THEMIS_ENABLE_MCP}>,$<BOOL:${THEMIS_ENABLE_LLM}>>:../src/llm/mcp_tool_bridge.cpp>
     ../src/server/grpc_web_proxy_handler.cpp
@@ -2832,6 +2833,10 @@ function(themis_build_modular)
     endif()
     if(THEMIS_ENABLE_WEBSOCKET)
         target_compile_definitions(themis_network PUBLIC THEMIS_ENABLE_WEBSOCKET)
+    endif()
+    if(THEMIS_ENABLE_POSTGRES_WIRE)
+        target_compile_definitions(
+            themis_network PUBLIC THEMIS_ENABLE_POSTGRES_WIRE)
     endif()
     if(MSVC)
         option(THEMIS_MSVC_HEAVY_HANDLER_LOW_MEMORY

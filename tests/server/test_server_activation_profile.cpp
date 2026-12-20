@@ -117,10 +117,30 @@ TEST(ServerActivationProfile, RuntimeConfigMismatchFailsFast) {
     EXPECT_NE(result.errors.front().find("runtime config requests 'grpc'"), std::string::npos);
 }
 
+TEST(ServerActivationProfile, PostgresRuntimeRequestRequiresBuildCapability) {
+    themis::server::ServerBuildCapabilities caps{};
+    caps.http_server = true;
+    auto requests = themis::server::ServerRuntimeFeatureRequests{};
+    requests.postgres_wire_enabled = true;
+
+    const auto result = themis::server::validateServerActivationProfile(
+        themis::server::ServerActivationProfile::Standard,
+        caps,
+        requests,
+        true);
+
+    EXPECT_FALSE(result.ok());
+    ASSERT_FALSE(result.errors.empty());
+    EXPECT_NE(
+        result.errors.front().find("runtime config requests 'postgres_wire'"),
+        std::string::npos);
+}
+
 TEST(ServerActivationProfile, ExtractsRuntimeRequestsFromConfigPaths) {
     json cfg = {
         {"llm", {{"enabled", true}}},
         {"distributed", {{"enabled", true}}},
+        {"protocols", {{"postgres_wire", {{"enabled", true}}}}},
         {"metrics", {{"prometheus", {{"enabled", true}}}}},
         {"optimizations", {{"mimalloc", {{"enabled", true}}}}}
     };
@@ -131,6 +151,7 @@ TEST(ServerActivationProfile, ExtractsRuntimeRequestsFromConfigPaths) {
     EXPECT_TRUE(requests.grpc_enabled);
     EXPECT_TRUE(requests.prometheus_enabled);
     EXPECT_TRUE(requests.mimalloc_enabled);
+    EXPECT_TRUE(requests.postgres_wire_enabled);
     EXPECT_TRUE(requests.hsm_stub_opt_in);
 }
 

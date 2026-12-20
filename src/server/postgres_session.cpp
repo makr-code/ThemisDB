@@ -16,6 +16,7 @@
 #include "query/query_engine.h"
 #include "query/aql_parser.h"
 #include "query/aql_translator.h"
+#include "storage/base_entity.h"
 #include "version.h"
 #include <boost/beast/core.hpp>
 #include <algorithm>
@@ -25,9 +26,58 @@
 #include <iomanip>
 #include <cctype>
 #include <charconv>
+#include <cstring>
+#include <limits>
+#include <string_view>
 #include "utils/logger.h"
 
 namespace {
+    [[nodiscard]] std::uint16_t readU16(
+        std::span<const uint8_t> bytes,
+        std::size_t& offset) {
+        if (offset > bytes.size() || bytes.size() - offset < 2) {
+            throw std::runtime_error("truncated 16-bit integer");
+        }
+        const auto value = static_cast<std::uint16_t>(
+            (static_cast<std::uint16_t>(bytes[offset]) << 8) |
+            static_cast<std::uint16_t>(bytes[offset + 1]));
+        offset += 2;
+        return value;
+    }
+
+    [[nodiscard]] std::uint32_t readU32(
+        std::span<const uint8_t> bytes,
+        std::size_t& offset) {
+        if (offset > bytes.size() || bytes.size() - offset < 4) {
+            throw std::runtime_error("truncated 32-bit integer");
+        }
+        const auto value =
+            (static_cast<std::uint32_t>(bytes[offset]) << 24) |
+            (static_cast<std::uint32_t>(bytes[offset + 1]) << 16) |
+            (static_cast<std::uint32_t>(bytes[offset + 2]) << 8) |
+            static_cast<std::uint32_t>(bytes[offset + 3]);
+        offset += 4;
+        return value;
+    }
+
+    [[nodiscard]] std::string readCString(
+        std::span<const uint8_t> bytes,
+        std::size_t& offset) {
+        if (offset > bytes.size()) {
+            throw std::runtime_error("invalid C string offset");
+        }
+        const auto begin = bytes.begin() + static_cast<std::ptrdiff_t>(offset);
+        const auto terminator = std::find(begin, bytes.end(), uint8_t{0});
+        if (terminator == bytes.end()) {
+            throw std::runtime_error("unterminated C string");
+        }
+        std::string value(
+            reinterpret_cast<const char*>(bytes.data() + offset),
+            static_cast<std::size_t>(terminator - begin));
+        offset += value.size() + 1;
+        return value;
+    }
+
     /**
      * @brief Helper function to escape SQL string literals HIGH-GAP FIX: string_concat_loop — use push_back/append instead of += to avoid temp copies
      * @param[in] input Input parameter.
@@ -186,18 +236,20 @@ namespace {
     }
 }
 
-PostgresSession::PostgresSession(asio::ip::tcp::socket socket)
+PostgresSession::PostgresSession(
+    asio::ip::tcp::socket socket,
+    std::shared_ptr<themis::query::QueryEngine> queryEngine,
+    std::function<void()> onClose)
     : socket_(std::move(socket))
     , readTimeoutTimer_(socket_.get_executor())
     , writeTimeoutTimer_(socket_.get_executor())
-    , queryEngine_(nullptr) {
-}
-
-PostgresSession::PostgresSession(asio::ip::tcp::socket socket, themis::QueryEngine* queryEngine)
-    : socket_(std::move(socket))
-    , readTimeoutTimer_(socket_.get_executor())
-    , writeTimeoutTimer_(socket_.get_executor())
-    , queryEngine_(queryEngine) {
+    , queryEngine_(std::move(queryEngine))
+    , onClose_(std::move(onClose)) {
+    if (!queryEngine_) {
+        throw std::invalid_argument(
+            "PostgresSession requires the host QueryEngine");
+    }
+    receiveBuffer_.reserve(8192);
 }
 
 PostgresSession::~PostgresSession() {
@@ -209,7 +261,11 @@ PostgresSession::~PostgresSession() {
  * @details Calls: store(), doRead().
  */
 void PostgresSession::start() {
-    stopped_.store(false, std::memory_order_release);
+    bool expected = true;
+    if (!stopped_.compare_exchange_strong(
+            expected, false, std::memory_order_acq_rel)) {
+        return;
+    }
     doRead();
 }
 
@@ -222,16 +278,13 @@ void PostgresSession::stop() {
         return;
     }
     auto weak_self = weak_from_this();
-    auto close_fn = [this]() {
-        closeSocket();
-    };
     if (auto self = weak_self.lock()) {
-        asio::dispatch(socket_.get_executor(), [self, close_fn]() {
-            close_fn();
+        asio::dispatch(socket_.get_executor(), [self]() {
+            self->closeSocket();
         });
         return;
     }
-    close_fn();
+    closeSocket();
 }
 
 /**
@@ -249,6 +302,15 @@ void PostgresSession::closeSocket() {
     }
     socket_.shutdown(asio::ip::tcp::socket::shutdown_both, ec);
     socket_.close(ec);
+    if (!closeNotified_.exchange(true, std::memory_order_acq_rel) && onClose_) {
+        auto callback = std::move(onClose_);
+        try {
+            callback();
+        } catch (...) {
+            THEMIS_WARN(
+                "postgres_session: close callback raised an exception");
+        }
+    }
 }
 
 /**
@@ -278,8 +340,7 @@ void PostgresSession::armReadTimeout() {
  * @details Calls: cancel().
  */
 void PostgresSession::cancelReadTimeout() {
-    boost::beast::error_code ec;
-    readTimeoutTimer_.cancel(ec);
+    readTimeoutTimer_.cancel();
 }
 
 /**
@@ -309,8 +370,7 @@ void PostgresSession::armWriteTimeout() {
  * @details Calls: cancel().
  */
 void PostgresSession::cancelWriteTimeout() {
-    boost::beast::error_code ec;
-    writeTimeoutTimer_.cancel(ec);
+    writeTimeoutTimer_.cancel();
 }
 
 char PostgresSession::currentTransactionStatus() const {
@@ -755,12 +815,13 @@ void PostgresSession::handleExecute(const std::string& portal, int32_t maxRows) 
 
                     size_t row_count = 0;
                     try {
-                        query::AQLParser parser;
+                        ::themis::query::AQLParser parser;
                         auto parse_res = parser.parse(aql);
                         if (parse_res.has_value()) {
-                            auto trans = query::AQLTranslator::translate(*parse_res);
+                            auto trans = ::themis::query::AQLTranslator::translate(*parse_res);
                             if (trans.success) {
-                                auto exec_res = queryEngine_->executeAndEntities(trans.query);
+                                auto exec_res = queryEngine_->executeAndEntities(
+                                    trans.conjunctive_query);
                                 if (exec_res.has_value()) {
                                     for (const auto& entity : exec_res.value()) {
                                         // Project columns from entity JSON
@@ -1032,6 +1093,7 @@ void PostgresSession::handleClose(char type, const std::string& name) {
 void PostgresSession::handleSync() {
     // PostgreSQL Sync message handler
     // Ends extended query protocol flow and reports transaction status
+    extendedProtocolFailed_ = false;
     sendReadyForQuery(currentTransactionStatus());
 }
 
@@ -1162,12 +1224,13 @@ void PostgresSession::handleCopyDone() {
             // Build AQL: INSERT <doc> INTO <table>
             std::string aql = "INSERT " + doc.dump() + " INTO " + copyTableName;
             try {
-                query::AQLParser parser;
+                ::themis::query::AQLParser parser;
                 auto parse_res = parser.parse(aql);
                 if (parse_res.has_value()) {
-                    auto trans = query::AQLTranslator::translate(*parse_res);
+                    auto trans = ::themis::query::AQLTranslator::translate(*parse_res);
                     if (trans.success) {
-                        queryEngine_->executeAndEntities(trans.query);
+                        queryEngine_->executeAndEntities(
+                            trans.conjunctive_query);
                         ++rowsInserted;
                     }
                 }
@@ -1572,6 +1635,14 @@ void PostgresSession::sendCopyDone() {
  */
 void PostgresSession::sendErrorResponse(const std::string& severity, const std::string& code, 
                                        const std::string& message) {
+    if (processingExtendedMessage_) {
+        extendedProtocolFailed_ = true;
+        if (transactionState_.load(std::memory_order_acquire) ==
+            TransactionState::IN_TRANSACTION) {
+            transactionState_.store(
+                TransactionState::FAILED, std::memory_order_release);
+        }
+    }
     std::vector<uint8_t> payload;
     
     // Severity
@@ -1610,219 +1681,302 @@ void PostgresSession::doRead() {
                 stop();
                 return;
             }
-            
-            if (bytes_transferred < 5) {
-                doRead(); // Need more data
-                return;
+
+            receiveBuffer_.insert(
+                receiveBuffer_.end(),
+                reinterpret_cast<const uint8_t*>(buffer_.data()),
+                reinterpret_cast<const uint8_t*>(buffer_.data()) +
+                    bytes_transferred);
+            if (processReceiveBuffer()) {
+                doRead();
             }
-            
-            size_t offset = 0;
-            
-            if (inStartup_.load(std::memory_order_acquire)) {
-                // Startup message has no type byte, just length
-                int32_t length = (buffer_[0] << 24) | (buffer_[1] << 16) |
-                               (buffer_[2] << 8) | buffer_[3];
-                
-                if (bytes_transferred < static_cast<size_t>(length)) {
-                    doRead(); // Need more data
-                    return;
-                }
-                
-                int32_t protocolVersion = (buffer_[4] << 24) | (buffer_[5] << 16) |
-                                         (buffer_[6] << 8) | buffer_[7];
-                
-                // Parse parameters (null-terminated strings)
-                std::map<std::string, std::string> params;
-                offset = 8;
-                while (offset < static_cast<size_t>(length) && buffer_[offset] != 0) {
-                    std::string key(buffer_.data() + offset);
-                    offset += key.size() + 1;
-                    if (offset >= static_cast<size_t>(length)) {
-                      break;
-                    }
-                    std::string value(buffer_.data() + offset);
-                    offset += value.size() + 1;
-                    params[key] = value;
-                }
-                
-                handleStartupMessage(protocolVersion, params);
-            } else {
-                // Regular messages have type byte + length
-                char messageType = buffer_[0];
-                int32_t length = (buffer_[1] << 24) | (buffer_[2] << 16) |
-                               (buffer_[3] << 8) | buffer_[4];
-                
-                if (bytes_transferred < static_cast<size_t>(length) + 1) {
-                    doRead(); // Need more data
-                    return;
-                }
-                
-                offset = 5; // Skip type and length
-                
-                try {
-                switch (messageType) {
-                    case 'Q': { // Simple Query
-                        std::string query(buffer_.data() + offset);
-                        handleQuery(query);
-                        break;
-                    }
-                    case 'P': { // Parse
-                        std::string stmtName(buffer_.data() + offset);
-                        offset += stmtName.size() + 1;
-                        std::string query(buffer_.data() + offset);
-                        offset += query.size() + 1;
-                        
-                        // Parse parameter types
-                        std::vector<int32_t> paramTypes = {};
-
-                        if (offset + 2 <= bytes_transferred) {
-                            uint16_t numParams = (static_cast<uint8_t>(buffer_[offset]) << 8) | 
-                                               static_cast<uint8_t>(buffer_[offset + 1]);
-                            offset += 2;
-                            
-                            for (uint16_t i = 0; i < numParams && offset + 4 <= bytes_transferred; ++i) {
-                                int32_t typeOid = (static_cast<uint8_t>(buffer_[offset]) << 24) |
-                                                (static_cast<uint8_t>(buffer_[offset + 1]) << 16) |
-                                                (static_cast<uint8_t>(buffer_[offset + 2]) << 8) |
-                                                static_cast<uint8_t>(buffer_[offset + 3]);
-                                paramTypes.push_back(typeOid);
-                                offset += 4;
-                            }
-                        }
-                        
-                        handleParse(stmtName, query, paramTypes);
-                        break;
-                    }
-                    case 'B': { // Bind
-                        std::string portalName(buffer_.data() + offset);
-                        offset += portalName.size() + 1;
-                        std::string stmtName(buffer_.data() + offset);
-                        offset += stmtName.size() + 1;
-                        
-                        // Parse parameter format codes
-                        std::vector<int16_t> paramFormats = {};
-
-                        if (offset + 2 <= bytes_transferred) {
-                            uint16_t numFormats = (static_cast<uint8_t>(buffer_[offset]) << 8) | 
-                                                static_cast<uint8_t>(buffer_[offset + 1]);
-                            offset += 2;
-                            
-                            for (uint16_t i = 0; i < numFormats && offset + 2 <= bytes_transferred; ++i) {
-                                int16_t format = (static_cast<uint8_t>(buffer_[offset]) << 8) | 
-                                               static_cast<uint8_t>(buffer_[offset + 1]);
-                                paramFormats.push_back(format);
-                                offset += 2;
-                            }
-                        }
-                        
-                        // Parse parameter values
-                        std::vector<std::string> params = {};
-
-                        if (offset + 2 <= bytes_transferred) {
-                            uint16_t numParams = (static_cast<uint8_t>(buffer_[offset]) << 8) | 
-                                               static_cast<uint8_t>(buffer_[offset + 1]);
-                            offset += 2;
-                            
-                            for (uint16_t i = 0; i < numParams && offset + 4 <= bytes_transferred; ++i) {
-                                int32_t paramLen = (static_cast<uint8_t>(buffer_[offset]) << 24) |
-                                                 (static_cast<uint8_t>(buffer_[offset + 1]) << 16) |
-                                                 (static_cast<uint8_t>(buffer_[offset + 2]) << 8) |
-                                                 static_cast<uint8_t>(buffer_[offset + 3]);
-                                offset += 4;
-                                
-                                if (paramLen == -1) {
-                                    // NULL parameter
-                                    params.push_back("NULL");
-                                } else if (paramLen >= 0 && offset + paramLen <= bytes_transferred) {
-                                    // Non-NULL parameter
-                                    std::string param(buffer_.data() + offset, paramLen);
-                                    params.push_back(param);
-                                    offset += paramLen;
-                                }
-                            }
-                        }
-                        
-                        handleBind(portalName, stmtName, params);
-                        break;
-                    }
-                    case 'E': { // Execute
-                        // Guard: need at least 1 byte for portalName (the null terminator)
-                        // and 4 bytes for maxRows after it.
-                        if (offset >= bytes_transferred) {
-                            sendErrorResponse("FAILURE", "08P01", "Malformed Execute message: missing portal name");
-                            break;
-                        }
-                        std::string portalName(buffer_.data() + offset);
-                        offset += portalName.size() + 1;
-                        // Guard: need 4 bytes for the maxRows int32.
-                        if (offset + 4 > bytes_transferred) {
-                            sendErrorResponse("FAILURE", "08P01", "Malformed Execute message: missing maxRows field");
-                            break;
-                        }
-                        int32_t maxRows = (static_cast<uint8_t>(buffer_[offset]) << 24)
-                                        | (static_cast<uint8_t>(buffer_[offset+1]) << 16)
-                                        | (static_cast<uint8_t>(buffer_[offset+2]) << 8)
-                                        | static_cast<uint8_t>(buffer_[offset+3]);
-                        handleExecute(portalName, maxRows);
-                        break;
-                    }
-                    case 'D': { // Describe
-                        // Guard: need 1 byte for descType + at least 1 byte (null) for name.
-                        if (offset + 2 > bytes_transferred) {
-                            sendErrorResponse("FAILURE", "08P01", "Malformed Describe message");
-                            break;
-                        }
-                        char descType = buffer_[offset];
-                        std::string name(buffer_.data() + offset + 1);
-                        handleDescribe(descType, name);
-                        break;
-                    }
-                    case 'C': { // Close
-                        // Guard: same layout as Describe.
-                        if (offset + 2 > bytes_transferred) {
-                            sendErrorResponse("FAILURE", "08P01", "Malformed Close message");
-                            break;
-                        }
-                        char closeType = buffer_[offset];
-                        std::string name(buffer_.data() + offset + 1);
-                        handleClose(closeType, name);
-                        break;
-                    }
-                    case 'S': // Sync
-                        handleSync();
-                        break;
-                    case 'X': // Terminate
-                        handleTerminate();
-                        return;
-                    case 'd': { // CopyData
-                        // Copy data from client
-                        std::vector<uint8_t> copyData(buffer_.data() + offset, 
-                                                     buffer_.data() + length + 1);
-                        handleCopyData(copyData);
-                        break;
-                    }
-                    case 'c': // CopyDone
-                        handleCopyDone();
-                        break;
-                    case 'f': { // CopyFail
-                        std::string errorMsg(buffer_.data() + offset);
-                        handleCopyFail(errorMsg);
-                        break;
-                    }
-                    default:
-                        break;
-                }
-                } catch (const std::exception& e) {
-                    std::cerr << "[PostgresSession] Message handler error (type='" << messageType << "'): " << e.what() << "\n";
-                    sendErrorResponse("FAILURE", "XX000", std::string("Internal error: ") + e.what());
-                } catch (...) {
-                    std::cerr << "[PostgresSession] Message handler unknown error (type='" << messageType << "')\n";
-                    sendErrorResponse("FAILURE", "XX000", "Internal error: unknown exception");
-                }
-            }
-            
-            doRead(); // Continue reading
         });
+}
+
+bool PostgresSession::processReceiveBuffer() {
+    try {
+        while (!stopped_.load(std::memory_order_acquire)) {
+            if (inStartup_.load(std::memory_order_acquire)) {
+                if (receiveBuffer_.size() < 4) {
+                    return true;
+                }
+                std::size_t offset = 0;
+                const auto length = readU32(receiveBuffer_, offset);
+                if (length < 8) {
+                    throwProtocolError("startup message length is smaller than the header");
+                }
+                if (length > kMaxStartupMessageBytes) {
+                    throwProtocolError("startup message exceeds the configured frame limit");
+                }
+                if (receiveBuffer_.size() < length) {
+                    return true;
+                }
+
+                const std::span<const uint8_t> frame(
+                    receiveBuffer_.data(), length);
+                const bool continue_reading = processStartupFrame(frame);
+                receiveBuffer_.erase(
+                    receiveBuffer_.begin(),
+                    receiveBuffer_.begin() +
+                        static_cast<std::ptrdiff_t>(length));
+                if (!continue_reading ||
+                    stopped_.load(std::memory_order_acquire)) {
+                    return false;
+                }
+                continue;
+            }
+
+            if (receiveBuffer_.size() < 5) {
+                return true;
+            }
+            const char type = static_cast<char>(receiveBuffer_[0]);
+            std::size_t offset = 1;
+            const auto length = readU32(receiveBuffer_, offset);
+            if (length < 4) {
+                throwProtocolError("frontend message length is smaller than the length field");
+            }
+            if (length > kMaxFrontendMessageLength) {
+                throwProtocolError("frontend message exceeds the configured frame limit");
+            }
+            const std::size_t total_length =
+                static_cast<std::size_t>(length) + 1;
+            if (receiveBuffer_.size() < total_length) {
+                return true;
+            }
+
+            const std::span<const uint8_t> payload(
+                receiveBuffer_.data() + 5,
+                static_cast<std::size_t>(length) - 4);
+            const bool continue_reading = processFrontendFrame(type, payload);
+            receiveBuffer_.erase(
+                receiveBuffer_.begin(),
+                receiveBuffer_.begin() +
+                    static_cast<std::ptrdiff_t>(total_length));
+            if (!continue_reading ||
+                stopped_.load(std::memory_order_acquire)) {
+                return false;
+            }
+        }
+        return false;
+    } catch (const std::exception& exception) {
+        rejectProtocolError(exception.what());
+        return false;
+    } catch (...) {
+        rejectProtocolError("unknown frontend framing error");
+        return false;
+    }
+}
+
+bool PostgresSession::processStartupFrame(
+    std::span<const uint8_t> frame) {
+    std::size_t offset = 4;
+    const auto protocol = readU32(frame, offset);
+    if (protocol == 80877103U) {
+        if (frame.size() != 8) {
+            throwProtocolError("malformed SSLRequest");
+        }
+        enqueueRawWrite({'N'});
+        return true;
+    }
+    if (protocol != 196608U) {
+        throwProtocolError(
+            "unsupported PostgreSQL protocol version " +
+            std::to_string(protocol));
+    }
+
+    std::map<std::string, std::string> params;
+    while (offset < frame.size() && frame[offset] != 0) {
+        auto key = readCString(frame, offset);
+        auto value = readCString(frame, offset);
+        params[std::move(key)] = std::move(value);
+    }
+    if (offset >= frame.size() || frame[offset] != 0) {
+        throwProtocolError("startup parameters are missing their terminator");
+    }
+    ++offset;
+    if (offset != frame.size()) {
+        throwProtocolError("startup message contains trailing bytes");
+    }
+
+    handleStartupMessage(
+        static_cast<std::int32_t>(protocol),
+        params);
+    return !stopped_.load(std::memory_order_acquire);
+}
+
+bool PostgresSession::processFrontendFrame(
+    char type,
+    std::span<const uint8_t> payload) {
+    std::size_t offset = 0;
+    const auto require_consumed = [&]() {
+        if (offset != payload.size()) {
+            throwProtocolError("frontend message contains trailing or truncated fields");
+        }
+    };
+
+    if (extendedProtocolFailed_ && type != 'S' && type != 'X') {
+        return true;
+    }
+
+    switch (type) {
+        case 'Q': {
+            const auto query = readCString(payload, offset);
+            require_consumed();
+            handleQuery(query);
+            return true;
+        }
+        case 'P': {
+            const auto statement = readCString(payload, offset);
+            const auto query = readCString(payload, offset);
+            const auto count = readU16(payload, offset);
+            std::vector<std::int32_t> parameter_types;
+            parameter_types.reserve(count);
+            for (std::uint16_t index = 0; index < count; ++index) {
+                parameter_types.push_back(
+                    static_cast<std::int32_t>(readU32(payload, offset)));
+            }
+            require_consumed();
+            processingExtendedMessage_ = true;
+            handleParse(statement, query, parameter_types);
+            processingExtendedMessage_ = false;
+            return true;
+        }
+        case 'B': {
+            const auto portal = readCString(payload, offset);
+            const auto statement = readCString(payload, offset);
+            const auto parameter_format_count = readU16(payload, offset);
+            for (std::uint16_t index = 0;
+                 index < parameter_format_count; ++index) {
+                if (readU16(payload, offset) != 0) {
+                    processingExtendedMessage_ = true;
+                    sendErrorResponse(
+                        "ERROR", "0A000",
+                        "Binary parameter formats are not supported");
+                    processingExtendedMessage_ = false;
+                    return true;
+                }
+            }
+
+            const auto parameter_count = readU16(payload, offset);
+            if (parameter_format_count != 0 &&
+                parameter_format_count != 1 &&
+                parameter_format_count != parameter_count) {
+                throwProtocolError("Bind parameter format count does not match values");
+            }
+            std::vector<std::string> parameters;
+            parameters.reserve(parameter_count);
+            for (std::uint16_t index = 0; index < parameter_count; ++index) {
+                const auto encoded_length = readU32(payload, offset);
+                const auto length = static_cast<std::int32_t>(encoded_length);
+                if (length == -1) {
+                    parameters.emplace_back("NULL");
+                    continue;
+                }
+                if (length < 0 ||
+                    static_cast<std::size_t>(length) >
+                        payload.size() - offset) {
+                    throwProtocolError("Bind parameter length is invalid");
+                }
+                parameters.emplace_back(
+                    reinterpret_cast<const char*>(payload.data() + offset),
+                    static_cast<std::size_t>(length));
+                offset += static_cast<std::size_t>(length);
+            }
+
+            const auto result_format_count = readU16(payload, offset);
+            for (std::uint16_t index = 0;
+                 index < result_format_count; ++index) {
+                if (readU16(payload, offset) != 0) {
+                    processingExtendedMessage_ = true;
+                    sendErrorResponse(
+                        "ERROR", "0A000",
+                        "Binary result formats are not supported");
+                    processingExtendedMessage_ = false;
+                    return true;
+                }
+            }
+            require_consumed();
+            processingExtendedMessage_ = true;
+            handleBind(portal, statement, parameters);
+            processingExtendedMessage_ = false;
+            return true;
+        }
+        case 'E': {
+            const auto portal = readCString(payload, offset);
+            const auto maximum_rows =
+                static_cast<std::int32_t>(readU32(payload, offset));
+            if (maximum_rows < 0) {
+                throwProtocolError("Execute maxRows is negative");
+            }
+            require_consumed();
+            processingExtendedMessage_ = true;
+            handleExecute(portal, maximum_rows);
+            processingExtendedMessage_ = false;
+            return true;
+        }
+        case 'D':
+        case 'C': {
+            if (payload.empty()) {
+                throwProtocolError("Describe/Close message is missing its target type");
+            }
+            const char target_type =
+                static_cast<char>(payload[offset++]);
+            if (target_type != 'S' && target_type != 'P') {
+                throwProtocolError("Describe/Close target type must be S or P");
+            }
+            const auto name = readCString(payload, offset);
+            require_consumed();
+            processingExtendedMessage_ = true;
+            if (type == 'D') {
+                handleDescribe(target_type, name);
+            } else {
+                handleClose(target_type, name);
+            }
+            processingExtendedMessage_ = false;
+            return true;
+        }
+        case 'S':
+            require_consumed();
+            handleSync();
+            return true;
+        case 'X':
+            require_consumed();
+            handleTerminate();
+            return false;
+        case 'd':
+            handleCopyData(
+                std::vector<uint8_t>(payload.begin(), payload.end()));
+            return true;
+        case 'c':
+            require_consumed();
+            handleCopyDone();
+            return true;
+        case 'f': {
+            const auto message = readCString(payload, offset);
+            require_consumed();
+            handleCopyFail(message);
+            return true;
+        }
+        default:
+            throwProtocolError(
+                std::string("unsupported frontend message type '") +
+                type + "'");
+    }
+}
+
+[[noreturn]] void PostgresSession::throwProtocolError(
+    const std::string& message) const {
+    throw std::runtime_error(message);
+}
+
+void PostgresSession::rejectProtocolError(const std::string& message) {
+    THEMIS_WARN("PostgreSQL frontend framing rejected: {}", message);
+    cancelReadTimeout();
+    sendErrorResponse(
+        inStartup_.load(std::memory_order_acquire) ? "FATAL" : "ERROR",
+        "08P01",
+        "Protocol violation: " + message);
+    closeAfterWrite_.store(true, std::memory_order_release);
 }
 
 /**
@@ -1864,6 +2018,9 @@ void PostgresSession::doWrite() {
                 }
                 if (shouldContinue) {
                     doWrite();
+                } else if (closeAfterWrite_.load(
+                               std::memory_order_acquire)) {
+                    stop();
                 }
             } catch (const std::exception& e) {
                 std::cerr << "[PostgresSession] Write completion handler error: " << e.what() << "\n";
@@ -1932,6 +2089,10 @@ void PostgresSession::enqueueWrite(std::vector<uint8_t> message) {
     if (shouldStartWrite) {
         doWrite();
     }
+}
+
+void PostgresSession::enqueueRawWrite(std::vector<uint8_t> bytes) {
+    enqueueWrite(std::move(bytes));
 }
 
 /**
@@ -2048,12 +2209,13 @@ void PostgresSession::handleSchemaQuery(const std::string& query) {
             for (const auto& col : collections) {
                 std::string aql = "FOR doc IN " + col + " LIMIT 1 RETURN doc";
                 try {
-                    query::AQLParser parser;
+                    ::themis::query::AQLParser parser;
                     auto parse_res = parser.parse(aql);
                     if (parse_res.has_value()) {
-                        auto trans = query::AQLTranslator::translate(*parse_res);
+                        auto trans = ::themis::query::AQLTranslator::translate(*parse_res);
                         if (trans.success) {
-                            auto exec_res = queryEngine_->executeAndEntities(trans.query);
+                            auto exec_res = queryEngine_->executeAndEntities(
+                                trans.conjunctive_query);
                             if (exec_res.has_value() && !exec_res.value().empty()) {
                                 nlohmann::json doc = nlohmann::json::parse(
                                     exec_res.value().front().toJson());

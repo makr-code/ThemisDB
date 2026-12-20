@@ -23,32 +23,51 @@
 #include <atomic>
 #include <mutex>
 #include <chrono>
+#include <cstdint>
+#include <functional>
+#include <span>
 
 namespace asio = boost::asio;
 
 // Forward declarations for ThemisDB components
 namespace themis {
-    class QueryEngine;
+    namespace query {
+        class QueryEngine;
+    }
     class RocksDBWrapper;
     class SecondaryIndexManager;
 }
 
 class PostgresSession : public std::enable_shared_from_this<PostgresSession> {
 public:
+    /// @brief Maximum accepted PostgreSQL startup packet size.
+    static constexpr std::uint32_t kMaxStartupMessageBytes = 64 * 1024;
+    /// @brief Maximum accepted regular frame length, including its length field.
+    static constexpr std::uint32_t kMaxFrontendMessageLength =
+        16 * 1024 * 1024;
+
+    struct FieldDescription {
+        std::string name;
+        int32_t tableOid;
+        int16_t columnAttrNumber;
+        int32_t dataTypeOid;
+        int16_t dataTypeSize;
+        int32_t typeModifier;
+        int16_t formatCode; // 0=text, 1=binary
+    };
+
     /**
-     * @brief Postgres Session.
-     * @param[in] socket Input parameter.
-     * @return Return value.
-     */
-    explicit PostgresSession(asio::ip::tcp::socket socket);
-    /**
-     * @brief Postgres Session.
-     * @param[in] socket Input parameter.
-     * @param[in,out] queryEngine Input/output parameter.
-     * @return Return value.
+     * @brief Construct a production-composed PostgreSQL session.
+     * @param socket Accepted TCP socket; ownership moves to the session.
+     * @param query_engine Shared host-owned query provider. Null is rejected.
+     * @param on_close Optional listener cleanup callback; it is invoked once
+     *        after the socket is closed.
+     * @throws std::invalid_argument when @p query_engine is null.
+     * @note No protocol-only construction path exists.
      */
     explicit PostgresSession(asio::ip::tcp::socket socket, 
-                           themis::QueryEngine* queryEngine);
+                             std::shared_ptr<themis::query::QueryEngine> query_engine,
+                             std::function<void()> on_close = {});
     ~PostgresSession();
 
     /**
@@ -221,21 +240,18 @@ public:
      */
     void sendErrorResponse(const std::string& severity, const std::string& code, const std::string& message);
 
-    struct FieldDescription {
-        std::string name;
-        int32_t tableOid;
-        int16_t columnAttrNumber;
-        int32_t dataTypeOid;
-        int16_t dataTypeSize;
-        int32_t typeModifier;
-        int16_t formatCode; // 0=text, 1=binary
-    };
-
 private:
     /**
      * @brief Do Read.
      */
     void doRead();
+    bool processReceiveBuffer();
+    bool processStartupFrame(std::span<const uint8_t> frame);
+    bool processFrontendFrame(
+        char type,
+        std::span<const uint8_t> payload);
+    [[noreturn]] void throwProtocolError(const std::string& message) const;
+    void rejectProtocolError(const std::string& message);
     /**
      * @brief Do Write.
      */
@@ -251,6 +267,7 @@ private:
      * @param[in] message Input parameter.
      */
     void enqueueWrite(std::vector<uint8_t> message);
+    void enqueueRawWrite(std::vector<uint8_t> bytes);
     /**
      * @brief Close Socket.
      */
@@ -344,11 +361,16 @@ private:
     asio::steady_timer readTimeoutTimer_;
     asio::steady_timer writeTimeoutTimer_;
     std::array<char, 8192> buffer_;
+    std::vector<uint8_t> receiveBuffer_;
     std::string databaseName_;
     std::string userName_;
     std::atomic<bool> isAuthenticated_{false};
     std::atomic<bool> inStartup_{true};
-    std::atomic<bool> stopped_{false};
+    std::atomic<bool> stopped_{true};
+    std::atomic<bool> closeAfterWrite_{false};
+    std::atomic<bool> closeNotified_{false};
+    bool processingExtendedMessage_ = false;
+    bool extendedProtocolFailed_ = false;
     std::deque<std::vector<uint8_t>> writeQueue_;
     mutable std::mutex writeMutex_;
     bool writeInProgress_ = false;
@@ -389,7 +411,8 @@ private:
     mutable std::mutex portalsMutex_;
     
     // Optional: Query engine for database integration
-    themis::QueryEngine* queryEngine_ = nullptr;
+    std::shared_ptr<themis::query::QueryEngine> queryEngine_;
+    std::function<void()> onClose_;
 };
 
 #endif // THEMIS_ENABLE_POSTGRES_WIRE

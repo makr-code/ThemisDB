@@ -50,6 +50,7 @@ struct ServerBuildCapabilities {
     bool llm = false;
     bool mimalloc = false;
     bool hsm_real = false;
+    bool postgres_wire = false;
 
     [[nodiscard]] nlohmann::json toJson() const {
         return {
@@ -59,6 +60,7 @@ struct ServerBuildCapabilities {
             {"llm", llm},
             {"mimalloc", mimalloc},
             {"hsm_real", hsm_real},
+            {"postgres_wire", postgres_wire},
         };
     }
 };
@@ -71,6 +73,7 @@ struct ServerRuntimeFeatureRequests {
     bool llm_enabled = false;
     bool mimalloc_enabled = false;
     bool hsm_stub_opt_in = false;
+    bool postgres_wire_enabled = false;
 
     [[nodiscard]] nlohmann::json toJson() const {
         return {
@@ -80,6 +83,7 @@ struct ServerRuntimeFeatureRequests {
             {"llm_enabled", llm_enabled},
             {"mimalloc_enabled", mimalloc_enabled},
             {"hsm_stub_opt_in", hsm_stub_opt_in},
+            {"postgres_wire_enabled", postgres_wire_enabled},
         };
     }
 };
@@ -267,6 +271,10 @@ struct ServerProfileValidationResult {
     if (const auto value = jsonBoolAtPath(*config, {"protocols", "grpc", "enabled"})) {
         requests.grpc_enabled = *value;
     }
+    if (const auto value =
+            jsonBoolAtPath(*config, {"protocols", "postgres_wire", "enabled"})) {
+        requests.postgres_wire_enabled = *value;
+    }
     if (const auto value = jsonBoolAtPath(*config, {"llm", "enabled"})) {
         requests.llm_enabled = *value;
     }
@@ -339,6 +347,10 @@ struct ServerProfileValidationResult {
     require_runtime_compatibility(runtime_requests.prometheus_enabled, build_capabilities.prometheus, "prometheus");
     require_runtime_compatibility(runtime_requests.llm_enabled, build_capabilities.llm, "llm");
     require_runtime_compatibility(runtime_requests.mimalloc_enabled, build_capabilities.mimalloc, "mimalloc");
+    require_runtime_compatibility(
+        runtime_requests.postgres_wire_enabled,
+        build_capabilities.postgres_wire,
+        "postgres_wire");
 
     return result;
 }
