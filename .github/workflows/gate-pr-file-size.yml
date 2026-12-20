@@ -40,41 +40,37 @@ jobs:
       contents: read
       issues: write
     steps:
-      - name: Label and explain failed gate
-        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v9.0.0
-        env:
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      - uses: actions/checkout@v5
         with:
-          script: |
-            const marker = '<!-- ci-file-size:policy-failure -->';
-            const body = `${marker}\n## File-size gate failed\n\n` +
-              `Run: ${process.env.RUN_URL}\n\n` +
-              'A newly added or enlarged tracked file exceeds 5 MiB. ' +
-              'Reduce the file or add an exact reviewed path with rationale to `tools/ci/large_file_allowlist.json`.';
-            const { data: comments } = await github.rest.issues.listComments({
-              ...context.repo,
-              issue_number: context.issue.number,
-              per_page: 100,
-            });
-            const existing = comments.find(comment => (comment.body || '').startsWith(marker));
-            if (existing) {
-              await github.rest.issues.updateComment({
-                ...context.repo,
-                comment_id: existing.id,
-                body,
-              });
-            } else {
-              await github.rest.issues.createComment({
-                ...context.repo,
-                issue_number: context.issue.number,
-                body,
-              });
-            }
-            await github.rest.issues.addLabels({
-              ...context.repo,
-              issue_number: context.issue.number,
-              labels: ['ci/failure'],
-            });
+          persist-credentials: false
+      - name: Post or update failure feedback
+        uses: ./.github/actions/status-flags-and-issues
+        with:
+          repo-token: ${{ github.token }}
+          operation: comment_issue
+          issue-number: ${{ github.event.pull_request.number }}
+          target-type: pr
+          issue-marker: '<!-- ci-feedback:file-size-policy -->'
+          issue-body: |
+            ## File-size gate failed
+
+            Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+            A newly added or enlarged tracked file exceeds 5 MiB. Reduce it or add an
+            exact reviewed path and rationale to `tools/ci/large_file_allowlist.json`.
+          source-workflow: ${{ github.workflow }}
+          source-run-id: ${{ github.run_id }}
+          source-sha: ${{ github.sha }}
+      - name: Apply failure label
+        uses: ./.github/actions/status-flags-and-issues
+        with:
+          repo-token: ${{ github.token }}
+          operation: set_status
+          issue-number: ${{ github.event.pull_request.number }}
+          labels-to-add: ci/failure
+          source-workflow: ${{ github.workflow }}
+          source-run-id: ${{ github.run_id }}
+          source-sha: ${{ github.sha }}
 
   gate-summary:
     name: "Gate: File Size Summary"

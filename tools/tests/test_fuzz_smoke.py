@@ -59,11 +59,15 @@ class FuzzSmokeScopeTests(unittest.TestCase):
                 self.assertEqual(command[command.index("-V") + 1], "60")
                 self.assertEqual(command[command.index("-G") + 1], "65536")
                 self.assertEqual(kwargs["timeout"], 100)
+                self.assertEqual(
+                    kwargs["env"]["AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES"],
+                    "1",
+                )
                 inputs = Path(command[command.index("-i") + 1])
                 self.assertIn(b"cached", [p.read_bytes() for p in inputs.iterdir()])
                 output = Path(command[command.index("-o") + 1]) / "default"
                 (output / "queue").mkdir(parents=True)
-                (output / "queue" / "id:000001").write_bytes(b"new")
+                (output / "queue" / "id_000001").write_bytes(b"new")
                 (output / "fuzzer_stats").write_text(
                     "start_time : 100\nlast_update : 160\nexecs_done : 42\n"
                 )
@@ -220,6 +224,7 @@ class FuzzSmokeScopeTests(unittest.TestCase):
         self.assertIn("-DCMAKE_CXX_COMPILER=afl-clang-lto++", afl["configure_command"])
         self.assertIn("afl-fuzz", afl["validation_command"])
 
+    @unittest.skipIf(os.name == "nt", "Bash harness execution is covered by Linux CI")
     def test_smoke_results_are_persisted_for_the_artifact(self):
         workflow = (ROOT / ".github/workflows/security-fuzzing.yml").read_text(
             encoding="utf-8"
@@ -270,7 +275,8 @@ class FuzzSmokeScopeTests(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/build-sanitizer-nightly.yml").read_text(encoding="utf-8")
         self.assertIn("  schedule:", workflow)
         self.assertIn("  workflow_dispatch:", workflow)
-        self.assertNotIn("  pull_request:", workflow)
+        self.assertIn("  pull_request:", workflow)
+        self.assertIn("    paths:", workflow)
         self.assertIn("enable_sccache_gha: false", workflow)
         self.assertEqual(workflow.count("-DTHEMIS_ENABLE_COMPILER_CACHE=OFF"), 2)
         self.assertEqual(
@@ -321,7 +327,7 @@ class FuzzSmokeScopeTests(unittest.TestCase):
         tsan_job = workflow.split("  tsan-build:", 1)[1]
         self.assertIn("TEST_REGEX+=\"ShardRouterFocusedTests|\"", tsan_job)
         self.assertIn(
-            "TEST_REGEX+=\"test_llm_phase1_hardening_LlmFocusedTests\"",
+            "TEST_REGEX+=\"test_llm_phase1_hardening_LlmFocusedTests|\"",
             tsan_job,
         )
 
@@ -343,6 +349,7 @@ class FuzzSmokeScopeTests(unittest.TestCase):
         self.assertIn("if-no-files-found: error", workflow)
         self.assertIn("retention-days: 30", workflow)
 
+    @unittest.skipIf(os.name == "nt", "Bash script execution is covered by Linux CI")
     def test_sanitizer_initial_configuration_uses_system_packages_without_cache(self):
         workflow = yaml.safe_load(
             (ROOT / ".github/workflows/build-sanitizer-nightly.yml").read_text()

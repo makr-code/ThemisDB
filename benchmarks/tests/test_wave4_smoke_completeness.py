@@ -168,8 +168,14 @@ class Wave4SmokeCompletenessTests(unittest.TestCase):
         )
         for fixture, benchmark_name, body in fixture_pattern.findall(source):
             arguments = re.findall(r"->Arg\((\d+)\)", body)
+            explicit_name = re.search(r'->Name\("([^"]+)"\)', body)
+            registered_name = (
+                explicit_name.group(1)
+                if explicit_name
+                else f"{fixture}/{benchmark_name}"
+            )
             registered.extend(
-                f"{fixture}/{benchmark_name}/{argument}" for argument in arguments
+                f"{registered_name}/{argument}" for argument in arguments
             )
 
         standalone_pattern = re.compile(
@@ -183,6 +189,15 @@ class Wave4SmokeCompletenessTests(unittest.TestCase):
             )
 
         self.assertEqual(sorted(contract["expected_cases"]), sorted(registered))
+        self.assertIsNotNone(
+            re.search(
+                r"class MixedConcurrentBenchFixture.*?void TearDown"
+                r"\(::benchmark::State& state\).*?db_->close\(\).*?"
+                r"StorageBenchFixture::TearDown\(state\)",
+                source,
+                re.DOTALL,
+            )
+        )
 
     def test_workflow_uses_contract_filter_and_requested_repetitions(self):
         contract = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))

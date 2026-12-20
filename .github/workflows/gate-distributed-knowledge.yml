@@ -284,23 +284,31 @@ jobs:
     permissions:
       issues: write
     steps:
-      - name: "Post failure feedback"
-        uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea
+      - uses: actions/checkout@v5
         with:
-          script: |
-            const label = 'ci/failure';
-            const gate  = 'Gate: Module Validation [distributed_knowledge]';
-            const runUrl = `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const prNumber = context.payload.pull_request.number;
-            await github.rest.issues.addLabels({
-              owner: context.repo.owner,
-              repo:  context.repo.repo,
-              issue_number: prNumber,
-              labels: [label],
-            });
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo:  context.repo.repo,
-              issue_number: prNumber,
-              body: `> [!CAUTION]\n> **${gate}** gate failed.\n> Review the [workflow run](${runUrl}) for details.\n> The \`ci/failure\` label has been applied.`,
-            });
+          persist-credentials: false
+      - name: Post or update failure feedback
+        uses: ./.github/actions/status-flags-and-issues
+        with:
+          repo-token: ${{ github.token }}
+          operation: comment_issue
+          issue-number: ${{ github.event.pull_request.number }}
+          target-type: pr
+          issue-marker: '<!-- ci-feedback:distributed-knowledge -->'
+          issue-body: |
+            > [!CAUTION]
+            > **Gate: Module Validation [distributed_knowledge]** failed.
+            > Review the [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+          source-workflow: ${{ github.workflow }}
+          source-run-id: ${{ github.run_id }}
+          source-sha: ${{ github.sha }}
+      - name: Apply failure label
+        uses: ./.github/actions/status-flags-and-issues
+        with:
+          repo-token: ${{ github.token }}
+          operation: set_status
+          issue-number: ${{ github.event.pull_request.number }}
+          labels-to-add: ci/failure
+          source-workflow: ${{ github.workflow }}
+          source-run-id: ${{ github.run_id }}
+          source-sha: ${{ github.sha }}

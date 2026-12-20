@@ -320,29 +320,44 @@ BENCHMARK_REGISTER_F(GraphBenchFixture, W4A_05_GraphBFSDepth2)
  * @note Uses UseRealTime() since wall-clock throughput is the release-critical
  *       metric for concurrent workloads.
  */
-static void BM_W4A_06_MixedConcurrent(benchmark::State& state) {
+class MixedConcurrentBenchFixture : public StorageBenchFixture {
+public:
+    /**
+     * @brief Closes the shared RocksDB handle before fixture member destruction.
+     *
+     * Google Benchmark invokes TearDown even when the benchmark body records an
+     * error and returns early. Keeping cleanup in fixture teardown avoids
+     * destroying the database from inside the repetition body.
+     */
+    void TearDown(::benchmark::State& state) override {
+        if (db_) {
+            const auto close_result = db_->close();
+            if (!close_result) {
+                state.SkipWithError(
+                    ("W4A mixed workload failed to close RocksDB: " +
+                     close_result.error().message()).c_str());
+            }
+        }
+        StorageBenchFixture::TearDown(state);
+    }
+};
+
+BENCHMARK_DEFINE_F(MixedConcurrentBenchFixture, W4A_06_MixedConcurrent)(
+    benchmark::State& state) {
     const int64_t ops_per_thread = state.range(0);
     constexpr int kThreads = 4;
     constexpr double kWriteRatio = 0.5;
 
-    // Set up a shared DB.
-    TempDir tmp;
-    themis::RocksDBWrapper::Config cfg;
-    cfg.db_path = tmp.str();
-    cfg.create_if_missing = true;
-    auto db = std::make_shared<themis::RocksDBWrapper>(cfg);
-    db->open();
-
     // Pre-populate so reads have data.
     RandomGenerator seed_rng(kW4CanonicalSeed);
     for (int i = 0; i < 1000; ++i) {
-        db->put("seed_" + std::to_string(i), seed_rng.genKey(64));
+        db_->put("seed_" + std::to_string(i), seed_rng.genKey(64));
     }
 
     // Warmup.
     for (int w = 0; w < kDefaultWarmupIterations; ++w) {
-        db->put(seed_rng.genKey(16), seed_rng.genKey(64));
-        const auto value = themis::bench::readRequired(*db, "seed_0", state);
+        db_->put(seed_rng.genKey(16), seed_rng.genKey(64));
+        const auto value = themis::bench::readRequired(*db_, "seed_0", state);
         if (!value) {
             return;
         }
@@ -362,12 +377,12 @@ static void BM_W4A_06_MixedConcurrent(benchmark::State& state) {
                 RandomGenerator local_rng(kW4CanonicalSeed + static_cast<uint64_t>(t) + 1);
                 for (int64_t i = 0; i < ops_per_thread; ++i) {
                     if (local_rng.genInt(0, 99) < static_cast<int64_t>(kWriteRatio * 100.0)) {
-                        db->put(local_rng.genKey(16), local_rng.genKey(64));
+                        db_->put(local_rng.genKey(16), local_rng.genKey(64));
                     } else {
                         const auto read =
-                            db->get("seed_" +
-                                   std::to_string(
-                                       local_rng.genInt(0, 999)));
+                            db_->get("seed_" +
+                                     std::to_string(
+                                         local_rng.genInt(0, 999)));
                         if (!read) {
                             read_error.store(true, std::memory_order_relaxed);
                             break;
@@ -396,21 +411,13 @@ static void BM_W4A_06_MixedConcurrent(benchmark::State& state) {
         }
     }
 
-    const auto close_result = db->close();
-    if (!close_result) {
-        state.SkipWithError(
-            ("W4A mixed workload failed to close RocksDB: " +
-             close_result.error().message()).c_str());
-        return;
-    }
-    db.reset();
-
     state.SetItemsProcessed(total_ops.load());
     state.counters["gate_id"]      = 6.0;   // W4A-06
     state.counters["threads"]      = static_cast<double>(kThreads);
     state.counters["write_ratio"]  = kWriteRatio;
 }
-BENCHMARK(BM_W4A_06_MixedConcurrent)
+BENCHMARK_REGISTER_F(MixedConcurrentBenchFixture, W4A_06_MixedConcurrent)
+    ->Name("BM_W4A_06_MixedConcurrent")
     ->Arg(100)
     ->Arg(500)
     ->Unit(benchmark::kMillisecond)

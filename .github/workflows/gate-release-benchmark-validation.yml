@@ -106,10 +106,13 @@ jobs:
       - name: Run benchmark coverage audit
         id: audit
         run: |
-          set -euo pipefail
-          python3 tools/ci/audit_benchmark_coverage.py --output /tmp/audit_report.json
+          set -uo pipefail
+          PYTHONIOENCODING=utf-8 python3 tools/ci/audit_benchmark_coverage.py \
+            --output /tmp/audit_report.json
+          audit_exit=$?
           # Export report JSON for gate logic
-          if [ -f /tmp/audit_report.json ]; then
+          if [ -s /tmp/audit_report.json ]; then
+              echo "exit_code=${audit_exit}" >> "$GITHUB_OUTPUT"
               {
                 echo "report_json<<EOF"
                 cat /tmp/audit_report.json
@@ -129,6 +132,7 @@ jobs:
         id: gate_logic
         env:
           AUDIT_JSON: ${{ steps.audit.outputs.report_json }}
+          AUDIT_EXIT_CODE: ${{ steps.audit.outputs.exit_code }}
         run: |
           set -euo pipefail
           python3 << 'GATE_SCRIPT'
@@ -182,6 +186,13 @@ jobs:
           gate_status = "PASS"
           failed_modules = []
           issues = []
+
+          audit_errors = int(summary.get('errors', 0) or 0)
+          if os.environ.get('AUDIT_EXIT_CODE', '1') != '0' or audit_errors > 0:
+              gate_status = "FAIL"
+              issues.append(
+                  f"Benchmark audit failed with {audit_errors} finding error(s)"
+              )
           
           # Check critical modules
           for module, coverage in critical_modules_found.items():

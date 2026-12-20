@@ -1366,7 +1366,7 @@ def select_completed_run(
         for run in runs
         if run["head_branch"] == "develop" and run["head_sha"] == source_sha
     ]
-    candidates = exact_sha if exact_sha else runs
+    candidates = exact_sha or runs
     return max(
         candidates,
         key=lambda run: (
