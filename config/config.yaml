@@ -239,6 +239,21 @@ storage:
   ttl_seconds: 0
 
 # =============================================================================
+# OPTIONAL NETWORK LISTENERS
+# =============================================================================
+# Runtime activation is separate from compile-time capability. Enabling the
+# PostgreSQL listener requires a binary built with THEMIS_ENABLE_POSTGRES_WIRE.
+# The server fails startup for invalid bind settings or a requested-but-absent
+# build capability; it never falls back to a protocol-only path.
+protocols:
+  postgres_wire:
+    enabled: false
+    host: "127.0.0.1"
+    port: 5432
+    # Required until provider-backed principal authentication is implemented.
+    allow_insecure_trust: false
+
+# =============================================================================
 # SERVER CONFIGURATION
 # =============================================================================
 server:
@@ -262,7 +277,7 @@ server:
   # Maximum concurrent connections
   # Adjust based on expected load and memory
   max_connections: 100
-  
+
   # ---------------------------------------------------------------------------
   # TLS/SSL Configuration (HTTPS)
   # ---------------------------------------------------------------------------

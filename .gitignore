@@ -654,3 +654,5 @@ test-assets/doku.db
 # Local RocksDB provenance-store runtime logs
 /themis_provenance_store/LOG
 /themis_provenance_store/LOG.old.*
+# Local Ollama/E2E key material must never enter source control.
+e2e-local-tool-*/ollama/.ollama/id_*

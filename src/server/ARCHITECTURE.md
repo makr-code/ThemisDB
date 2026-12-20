@@ -1,11 +1,11 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-19"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
-AI_Contributor: "GitHub Copilot; OpenAI API assistant"
+AI_Contributor: "OpenAI API assistant"
 Human_Review: false
 Human_Author: "ThemisDB Contributors"
 Source_Level: "level1"
@@ -1474,20 +1474,31 @@ evidence of a committed data merge or an executed end-to-end test.
 **Contract:** These components implement server-owned protocol/session behavior. Their I/O, synchronization, and teardown details are protocol-specific; consult the corresponding implementation and tests before relying on a shared lifecycle or thread-safety guarantee.
 
 **PostgreSQL wire status:** `THEMIS_ENABLE_POSTGRES_WIRE` conditionally compiles
-`postgres_session.cpp` and is off by default. The inspected host composition
-contains no PostgreSQL acceptor or construction of `PostgresSession`, so this
-does not establish a reachable server endpoint. The session itself is not
-production-ready: startup accepts any non-empty username and sends
+the production `PostgresWireListener`, `PostgresSession` and framing lifecycle.
+Runtime exposure remains off by default. `main_server.cpp` creates one
+host-owned `QueryEngine` for the listener and gRPC composition rather than
+letting a transport create database/index providers. The listener owns its
+acceptor, workers and accepted sessions; explicit stop drains no socket work,
+closes every retained session and joins workers in reverse transport shutdown
+order. Fragmented/coalesced startup and regular frames share one bounded
+incremental receive buffer. Invalid bind/configuration and malformed/oversized
+frames fail closed. Enabling the listener requires an explicit insecure-trust
+acknowledgement because principal authentication is not yet wired; binary
+parameter/result formats are rejected and extended protocol errors are drained
+until `Sync` before further command responses.
+
+The listener/framing prerequisite does not make the session production-complete:
+the separately acknowledged development mode still accepts any non-empty
+username and sends
 `AuthenticationOk` without credential verification; simple queries are mostly
 translated and answered with `SELECT 0` rather than executed; extended Execute
 has a direct `QueryEngine` path for SELECT only, while mutations also return
 `SELECT 0`. Its BEGIN/COMMIT/ROLLBACK handling only changes protocol status and
 does not use `TransactionManager`. The SELECT path materializes results through
 `executeAndEntities` and does not honor `maxRows`; COPY TO returns sample rows,
-and COPY FROM buffers input before processing. `queryEngine_` is a non-owning
-raw pointer whose host lifetime contract is not established. The current
-`tests/test_postgres_wire.cpp` checks protocol constants and expected strings,
-not a socket-level server/database flow. Do not claim authenticated,
+and COPY FROM buffers input before processing. The socket-level listener tests prove lifecycle and frontend framing, but the
+existing `tests/test_postgres_wire.cpp` still checks translation strings rather
+than SQL/database compatibility. Do not claim authenticated,
 transactional, bounded, or end-to-end PostgreSQL support until
 [SVR-PG-01](ROADMAP.md#in-progress) passes.
 

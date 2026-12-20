@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -124,6 +124,22 @@ must be scoped to the missing platform, architecture, target, or test set.
 - Schedules are staggered and consolidated after duration analysis.
 - Health reporting is read-only by default and issue/label mutation remains
   job-scoped and idempotent.
+
+### CI feedback and mutation routing
+
+- CI checks and `$GITHUB_STEP_SUMMARY` remain the primary signal. PR comments
+  contain only actionable failures attributable to the change.
+- `status-flags-and-issues` is the canonical mutation router for Issue, comment,
+  label, recovery, and Draft-PR operations. It provides fingerprinting,
+  occurrence thresholds, idempotent marker updates, and dry-run behavior.
+- `develop` Issues are created only after the configured number of matching
+  failures. A recovery closes an Issue only after three consecutive successes
+  unless the caller supplies a stricter threshold.
+- Automated PRs are Draft-only and use one stable branch and marker per domain,
+  so a newer run updates the same PR instead of accumulating open PRs.
+- Existing direct mutations are temporary, owned exceptions in
+  `tools/ci/ci_feedback_legacy_allowlist.json`; CI rejects new or stale
+  exceptions and enforces removal targets for the remaining legacy surface.
 
 ## Acceptance Criteria for Later Changes
 

@@ -155,6 +155,10 @@ jobs:
         uses: actions/checkout@v5
         with:
           persist-credentials: false
+          fetch-depth: 1
+
+      - name: Initialize pinned llama.cpp submodule
+        run: git submodule update --init --depth 1 -- llama.cpp
 
       - name: Setup build environment
         shell: bash
@@ -176,6 +180,7 @@ jobs:
               -DCMAKE_BUILD_TYPE=Debug \
               -DTHEMIS_ENABLE_GPU=ON \
               -DTHEMIS_ENABLE_CUDA=ON \
+              -DTHEMIS_ENABLE_LLM=OFF \
               -DTHEMIS_DIAGNOSTIC_MODE=ON \
               -DTHEMIS_ALLOW_MISSING_ROCKSDB=ON \
               ..
@@ -185,6 +190,7 @@ jobs:
               -DCMAKE_BUILD_TYPE=Debug \
               -DTHEMIS_ENABLE_GPU=OFF \
               -DTHEMIS_ENABLE_CUDA=OFF \
+              -DTHEMIS_ENABLE_LLM=OFF \
               -DTHEMIS_DIAGNOSTIC_MODE=ON \
               -DTHEMIS_ALLOW_MISSING_ROCKSDB=ON \
               ..

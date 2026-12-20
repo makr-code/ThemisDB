@@ -109,7 +109,9 @@ protocols:
     port: 1883
   postgres_wire:
     enabled: false          # ALLOWED; enable if needed
+    host: "127.0.0.1"       # loopback by default; exposing it is operator intent
     port: 5432
+    allow_insecure_trust: false
   mcp:
     enabled: false          # ALLOWED; enable if needed
   sse:

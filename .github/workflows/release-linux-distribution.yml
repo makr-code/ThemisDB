@@ -683,6 +683,9 @@ jobs:
       contents: read
       issues: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Resolve final Linux distro outcome
         id: status
         shell: bash

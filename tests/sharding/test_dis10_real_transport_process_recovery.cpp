@@ -1449,7 +1449,8 @@ TEST(DIS10RealTransportProcessRecovery,
         const auto entity = database.storage->get(
             themis::KeySchema::makeRelationalKey("users", "beta"));
         ASSERT_TRUE(entity.has_value());
-        EXPECT_EQ(std::string(entity->begin(), entity->end()),
+        ASSERT_TRUE(entity.value().has_value());
+        EXPECT_EQ(std::string(entity.value()->begin(), entity.value()->end()),
                   R"({"name":"B"})");
 
         const auto entity_key =
@@ -1524,7 +1525,8 @@ TEST(DIS10RealTransportProcessRecovery,
         const auto entity = database.storage->get(
             themis::KeySchema::makeRelationalKey("users", "beta"));
         ASSERT_TRUE(entity.has_value());
-        EXPECT_EQ(std::string(entity->begin(), entity->end()),
+        ASSERT_TRUE(entity.value().has_value());
+        EXPECT_EQ(std::string(entity.value()->begin(), entity.value()->end()),
                   R"({"name":"B"})");
 
         const auto entity_key =
@@ -1620,7 +1622,8 @@ TEST(DIS10RealTransportProcessRecovery,
             themis::KeySchema::makeRelationalKey("users", "beta");
         const auto entity = database.storage->get(entity_key);
         ASSERT_TRUE(entity.has_value());
-        EXPECT_EQ(std::string(entity->begin(), entity->end()),
+        ASSERT_TRUE(entity.value().has_value());
+        EXPECT_EQ(std::string(entity.value()->begin(), entity.value()->end()),
                   R"({"name":"B"})");
 
         auto transaction = database.storage->beginTransaction();
@@ -1694,7 +1697,8 @@ TEST(DIS10RealTransportProcessRecovery,
             themis::KeySchema::makeRelationalKey("users", "beta");
         const auto entity = database.storage->get(entity_key);
         ASSERT_TRUE(entity.has_value());
-        EXPECT_EQ(std::string(entity->begin(), entity->end()),
+        ASSERT_TRUE(entity.value().has_value());
+        EXPECT_EQ(std::string(entity.value()->begin(), entity.value()->end()),
                   R"({"name":"B"})");
 
         auto transaction = database.storage->beginTransaction();
@@ -1801,9 +1805,10 @@ TEST(DIS10RealTransportProcessRecovery,
             themisdb::sharding::RaftDbStateMachine::Status::READY) {
             ASSERT_TRUE(receipt.receipt.has_value());
             ASSERT_TRUE(entity.has_value());
+            ASSERT_TRUE(entity.value().has_value());
             ASSERT_TRUE(mvcc_version.has_value());
             EXPECT_EQ(receipt.receipt->commit_timestamp_ns, 123456789);
-            EXPECT_EQ(std::string(entity->begin(), entity->end()),
+            EXPECT_EQ(std::string(entity.value()->begin(), entity.value()->end()),
                       R"({"name":"B"})");
             EXPECT_GT(receipt.watermark->index, watermark_before_apply)
                 << "a published batch must advance its watermark atomically";
@@ -1817,7 +1822,8 @@ TEST(DIS10RealTransportProcessRecovery,
                 themisdb::sharding::RaftDbStateMachine::Status::REJECTED)
                 << receipt.error;
             EXPECT_FALSE(receipt.receipt.has_value());
-            EXPECT_FALSE(entity.has_value());
+            ASSERT_TRUE(entity.has_value());
+            EXPECT_FALSE(entity.value().has_value());
             EXPECT_FALSE(mvcc_version.has_value());
             EXPECT_EQ(receipt.watermark->index, watermark_before_apply)
                 << "an unpublished batch must not advance the DB watermark";
@@ -1888,7 +1894,8 @@ TEST(DIS10RealTransportProcessRecovery,
             themis::KeySchema::makeRelationalKey("users", "beta");
         const auto entity = database.storage->get(entity_key);
         ASSERT_TRUE(entity.has_value());
-        EXPECT_EQ(std::string(entity->begin(), entity->end()),
+        ASSERT_TRUE(entity.value().has_value());
+        EXPECT_EQ(std::string(entity.value()->begin(), entity.value()->end()),
                   R"({"name":"B"})");
 
         auto transaction = database.storage->beginTransaction();
