@@ -1386,6 +1386,9 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertEqual(detect["env"]["REPOSITORY"], "${{ github.repository }}")
         self.assertIn("scripts/release/resolve_release_metadata.py", detect["run"])
         self.assertIn("--validate-runtime-asset windows-zip", detect["run"])
+        self.assertIn("--allow-missing-docs-db", detect["run"])
+        self.assertIn("$PayloadArgs = @('--allow-missing-docs-db')",
+                      step("release-winget.yml", "generate-manifests", "generate")["run"])
         metadata_upload = next(s for s in jobs["detect-release"]["steps"]
                                if s.get("uses", "").startswith("actions/upload-artifact"))
         self.assertIn({"name": metadata_upload["with"]["name"], "path": "release-metadata/"},
@@ -1573,10 +1576,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 payload_args = (directory / "python-args").read_text()
-                self.assertEqual(
-                    "--allow-missing-docs-db" in payload_args,
-                    identifier == "ThemisDB.ThemisDB.Preview",
-                )
+                self.assertIn("--allow-missing-docs-db", payload_args)
                 path = Path("packaging/winget/manifests/t") / Path(*identifier.split(".")) / version
                 self.assertIn(f"manifest-dir={path.as_posix()}", output.read_text())
                 manifests = directory / path

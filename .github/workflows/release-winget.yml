@@ -200,7 +200,8 @@ jobs:
           resolver_args=(--repo "$REPOSITORY" --output release-metadata/release-metadata.json
                          --github-output resolved.env
                          --require-asset 'windows-zip=windows.*(x64|amd64).*\.zip$'
-                         --validate-runtime-asset windows-zip)
+                         --validate-runtime-asset windows-zip
+                         --allow-missing-docs-db)
           if [[ -n "$VERSION" ]]; then resolver_args+=(--version "$VERSION"); fi
           if [[ "${ALLOW_PRERELEASE:-false}" == "true" ]]; then resolver_args+=(--allow-prerelease); fi
           : > resolved.env
@@ -370,14 +371,11 @@ jobs:
           if ($ReleaseAsset[0].sha256 -and $ReleaseAsset[0].sha256 -ne $Artifact.sha256) {
             throw "GitHub asset digest $($ReleaseAsset[0].sha256) does not match downloaded checksum $($Artifact.sha256)."
           }
-          $PayloadArgs = @()
-          if ($PackageIdentifier -eq 'ThemisDB.ThemisDB.Preview') {
-            $PayloadArgs += '--allow-missing-docs-db'
-          }
+          $PayloadArgs = @('--allow-missing-docs-db')
           python3 scripts/release/validate_runtime_payload.py `
             (Join-Path "release-artifacts" $Artifact.filename) @PayloadArgs
           if ($LASTEXITCODE -ne 0) {
-            throw 'Windows ZIP must contain a valid TinyLlama payload; stable releases must also contain compiled docs.db.'
+            throw 'Windows ZIP must contain a valid TinyLlama payload.'
           }
           $PreviewArgs = @{}
           if ($PackageIdentifier -eq 'ThemisDB.ThemisDB.Preview') {

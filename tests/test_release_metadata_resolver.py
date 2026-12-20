@@ -283,6 +283,28 @@ class ReleaseMetadataResolverTests(unittest.TestCase):
         self.assertIsNone(metadata)
         self.assertEqual(outputs, {})
 
+    def test_runtime_selection_can_explicitly_allow_optional_docs_database(self):
+        self.set_releases(release_response("v1.3.0"))
+        self.responses["downloads"] = {
+            "v1.3.0": self.create_runtime_archive("legacy.zip", docs=False),
+        }
+        requirements = ("--require-asset", r"windows-zip=windows.*\.zip$",
+                        "--validate-runtime-asset", "windows-zip")
+
+        result, metadata, outputs = self.run_resolver(*requirements, "--allow-missing-docs-db")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(metadata["tag"], "v1.3.0")
+        self.assertEqual(outputs["source"], "latest-published")
+
+        self.responses["downloads"]["v1.3.0"] = self.create_runtime_archive(
+            "missing-model.zip", docs=False, model=False
+        )
+        result, metadata, outputs = self.run_resolver(*requirements, "--allow-missing-docs-db")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("TinyLlama GGUF is missing", result.stderr)
+        self.assertIsNone(metadata)
+        self.assertEqual(outputs, {})
+
     def test_runtime_selection_checks_only_newest_compatible_candidate(self):
         self.set_releases(
             release_response("v1.3.0", published_at="2025-12-01T00:00:00Z"),
