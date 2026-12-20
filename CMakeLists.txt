@@ -425,6 +425,20 @@ endif()
 # PERFORMANCE MEASUREMENT FEATURE FLAGS
 # ============================================================================
 
+if(CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)$")
+    # Release binaries always compile the in-process telemetry recording adapter.
+    # Collection remains local to the process and does not enable outbound tracing.
+    # High-overhead detailed, GPU, and PMU instrumentation remain explicit opt-in.
+    if(NOT DEFINED THEMIS_ENABLE_CYCLE_METRICS)
+        set(THEMIS_ENABLE_CYCLE_METRICS ON CACHE BOOL
+            "Release telemetry: enable low-overhead CPU cycle measurement")
+    endif()
+    if(NOT DEFINED THEMIS_ENABLE_METRICS_EXPORT)
+        set(THEMIS_ENABLE_METRICS_EXPORT ON CACHE BOOL
+            "Release telemetry: enable in-process metrics recording/export adapter")
+    endif()
+endif()
+
 option(THEMIS_ENABLE_CYCLE_METRICS 
        "Enable CPU cycle measurement (low overhead: ~0.05%)" 
        OFF)

@@ -314,6 +314,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Initialize pinned llama.cpp submodule
         run: git submodule update --init --depth 1 -- llama.cpp
       - name: Restore PR corpus cache

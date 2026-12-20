@@ -141,6 +141,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -243,6 +245,8 @@ jobs:
           fetch-depth: 0
           submodules: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Prepare repository
         run: |
           set -euo pipefail
@@ -446,6 +450,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -557,6 +563,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -655,6 +663,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Configure CUDA build
         run: |
           git submodule update --init --depth 1 -- llama.cpp || exit 1
@@ -712,6 +722,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Configure HIP build
         run: |
           git submodule update --init --depth 1 -- llama.cpp || exit 1
@@ -755,6 +767,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -819,6 +833,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -899,6 +915,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -1013,6 +1031,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq
@@ -1132,6 +1152,8 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install build dependencies
         run: |
           sudo apt-get update -qq

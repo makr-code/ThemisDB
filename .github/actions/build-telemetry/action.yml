@@ -1,0 +1,15 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-action.json
+name: Build Telemetry
+description: >
+  Transparently records CMake, CTest, and Ninja command duration, exit status,
+  working directory, and compiler-cache statistics for every build job.
+
+runs:
+  using: composite
+  steps:
+    - name: Enable transparent build telemetry
+      shell: bash
+      run: |
+        set -euo pipefail
+        PYTHON_BIN="$(command -v python3 || command -v python)"
+        "$PYTHON_BIN" tools/ci/install_build_telemetry_wrappers.py
