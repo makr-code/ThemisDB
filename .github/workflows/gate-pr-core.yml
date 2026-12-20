@@ -424,6 +424,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
+
       - name: Derive SOURCE_DATE_EPOCH from HEAD commit
         id: source_date_epoch
         run: echo "value=$(git log -1 --format=%ct)" >> "$GITHUB_OUTPUT"

@@ -58,6 +58,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
+
       - name: Detect GPU availability and execution mode
         id: detect-gpu
         shell: bash

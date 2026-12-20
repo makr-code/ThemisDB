@@ -17,6 +17,27 @@ def quote(value: str) -> str:
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
+def write_launchers(
+    bin_dir: Path, config: dict[str, str], python: str, script: Path, windows: bool
+) -> None:
+    for command in config:
+        if windows:
+            (bin_dir / f"{command}.cmd").write_text(
+                f'@echo off\r\n"{quote(python)}" "{quote(str(script))}" '
+                f'{command} %*\r\nexit /b %ERRORLEVEL%\r\n',
+                encoding="utf-8",
+            )
+        target = bin_dir / command
+        target.write_text(
+            "#!/usr/bin/env bash\n"
+            "set -o pipefail\n"
+            f'exec "{quote(python)}" "{quote(str(script))}" '
+            f'{command} "$@"\n',
+            encoding="utf-8",
+        )
+        target.chmod(0o755)
+
+
 def main() -> int:
     github_path = os.environ.get("GITHUB_PATH")
     runner_temp = os.environ.get("RUNNER_TEMP")
@@ -24,7 +45,12 @@ def main() -> int:
     if not github_path or not runner_temp or not workspace:
         raise SystemExit("GITHUB_PATH, RUNNER_TEMP, and GITHUB_WORKSPACE are required")
 
-    script = Path(workspace) / "tools" / "ci" / "build_telemetry_wrapper.py"
+    script = Path(
+        os.environ.get(
+            "THEMIS_BUILD_TELEMETRY_WRAPPER",
+            str(Path(workspace) / "tools" / "ci" / "build_telemetry_wrapper.py"),
+        )
+    )
     if not script.is_file():
         raise SystemExit(f"telemetry wrapper is missing: {script}")
 
@@ -45,25 +71,7 @@ def main() -> int:
         json.dumps(config, indent=2), encoding="utf-8"
     )
 
-    python = sys.executable
-    if os.name == "nt":
-        for command in config:
-            (bin_dir / f"{command}.cmd").write_text(
-                f'@echo off\r\n"{quote(python)}" "{quote(str(script))}" '
-                f'{command} %*\r\nexit /b %ERRORLEVEL%\r\n',
-                encoding="utf-8",
-            )
-    else:
-        for command in config:
-            target = bin_dir / command
-            target.write_text(
-                "#!/usr/bin/env bash\n"
-                "set -o pipefail\n"
-                f'exec "{quote(python)}" "{quote(str(script))}" '
-                f'{command} "$@"\n',
-                encoding="utf-8",
-            )
-            target.chmod(0o755)
+    write_launchers(bin_dir, config, sys.executable, script, os.name == "nt")
 
     with open(github_path, "a", encoding="utf-8") as stream:
         stream.write(f"{bin_dir}\n")
