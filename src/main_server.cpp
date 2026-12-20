@@ -5652,7 +5652,7 @@ int main(int argc, char* argv[]) {
 
                     credentials = grpc::SslServerCredentials(ssl_opts);
                     grpc_tls_active = true;
-                } catch (const std::exception&) {
+                } catch (const std::exception& e) {
                     THEMIS_ERROR("WAL gRPC: TLS/mTLS configuration failed (credential details redacted)");
                     THEMIS_ERROR("WAL gRPC: fail-closed active; gRPC server will not start");
                     host_readiness->reportFailed(
@@ -6605,9 +6605,6 @@ int main(int argc, char* argv[]) {
                 THEMIS_WARN("Database close deferred: {}",
                             close_result.error().message());
                 // Releasing the scoped-vector owners permits a checked retry.
-#ifdef THEMIS_ENABLE_GRPC
-                grpc_vector_index.reset();
-#endif
                 vector_index.reset();
                 close_result = db->close();
             }
@@ -6641,9 +6638,6 @@ int main(int argc, char* argv[]) {
             g_hsm_provider.reset();
         }
         
-#ifdef THEMIS_ENABLE_GRPC
-        grpc_vector_index.reset();
-#endif
         vector_index.reset();
         graph_index.reset();
         secondary_index.reset();

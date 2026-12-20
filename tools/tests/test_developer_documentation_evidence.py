@@ -418,6 +418,39 @@ class DeveloperDocumentationEvidenceTests(unittest.TestCase):
             report["evidence"]["tests"]["provenance"]["run_id"], RUN_ID
         )
 
+    def test_successful_exact_sha_run_precedes_failed_rerun(self) -> None:
+        client = FakeClient(self.fixtures)
+        failed_rerun = run("build-mainline.yml", SHA)
+        failed_rerun.update(
+            {
+                "id": 9999,
+                "run_attempt": 2,
+                "conclusion": "failure",
+                "created_at": "2026-12-12T09:00:00Z",
+                "updated_at": "2026-12-12T09:10:00Z",
+                "html_url": "https://github.example/actions/runs/9999",
+            }
+        )
+        original = client.completed_runs
+        client.completed_runs = lambda workflow: (
+            [failed_rerun, client.mainline]
+            if workflow == "build-mainline.yml"
+            else original(workflow)
+        )
+
+        report = collect_report(
+            client,
+            "makr-code/ThemisDB",
+            "develop",
+            SHA,
+            self.output,
+        )
+
+        evidence = report["evidence"]["tests"]
+        self.assertEqual(evidence["state"], "fail")
+        self.assertEqual(evidence["provenance"]["run_id"], 9999)
+        self.assertFalse(evidence["claim_eligible"])
+
     def test_malformed_required_benchmark_manifest_fails_closed(self) -> None:
         (self.fixtures / "benchmarks" / "manifest.json").write_text(
             json.dumps({"run_id": RUN_ID, "sha": "b" * 40}),

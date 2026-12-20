@@ -118,6 +118,7 @@ jobs:
             libtbb-dev \
             nlohmann-json3-dev \
             libcpp-httplib-dev \
+            libcurl4-openssl-dev \
             libbenchmark-dev \
             libboost-dev \
             libboost-system-dev \
@@ -170,7 +171,8 @@ jobs:
               "build-essential", "ninja-build", "pkg-config", "librocksdb-dev",
               "libyaml-cpp-dev", "libgtest-dev", "libgmock-dev", "libssl-dev",
               "zlib1g-dev", "libfmt-dev", "libspdlog-dev", "libtbb-dev",
-              "nlohmann-json3-dev", "libcpp-httplib-dev", "libbenchmark-dev",
+              "nlohmann-json3-dev", "libcpp-httplib-dev", "libcurl4-openssl-dev",
+              "libbenchmark-dev",
               "libboost-dev", "libboost-system-dev", "libboost-filesystem-dev",
           ]
           metadata = {

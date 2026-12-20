@@ -260,6 +260,7 @@ def run_afl_smoke(targets: list[str], cache_dir: Path) -> int:
                         stdout=log, stderr=subprocess.STDOUT,
                         env={
                             **os.environ,
+                            "AFL_I_DONT_CARE_ABOUT_MISSING_CRASHES": "1",
                             "AFL_NO_UI": "1",
                             "AFL_SKIP_CPUFREQ": "1",
                             "ASAN_OPTIONS": "abort_on_error=1:symbolize=0:detect_leaks=0",

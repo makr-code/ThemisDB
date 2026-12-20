@@ -12,7 +12,7 @@
 #pragma once
 
 #include "llm/llm_plugin_interface.h"
-#include "core/timestamp.h"
+#include "storage/hlc.h"
 
 #include <cstdint>
 #include <memory>
@@ -22,7 +22,7 @@
 namespace themis::llm {
 
 struct SSMStateSnapshot {
-    core::HLCTimestamp snapshot_ts;
+    HLCTimestamp snapshot_ts;
 
     std::vector<uint8_t> state_data;
 
@@ -56,7 +56,7 @@ struct ISSMPlugin : public ILLMPlugin {
      * @param[in] snapshot_ts Input parameter.
      * @return Return value.
      */
-    virtual SSMStateSnapshot getStateSnapshot(core::HLCTimestamp snapshot_ts) = 0;
+    virtual SSMStateSnapshot getStateSnapshot(HLCTimestamp snapshot_ts) = 0;
 
     /**
      * @brief Restore State.
