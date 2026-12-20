@@ -141,6 +141,23 @@ must be scoped to the missing platform, architecture, target, or test set.
   `tools/ci/ci_feedback_legacy_allowlist.json`; CI rejects new or stale
   exceptions and enforces removal targets for the remaining legacy surface.
 
+### Build telemetry adapter
+
+- Every direct `cmake`, `ctest`, `ninja`, or `cpack` build path enables the
+  transparent `.github/actions/build-telemetry` adapter. The canonical
+  reusable CMake pipeline enables it as well, in addition to its native cache
+  and phase-duration accounting.
+- The adapter records per-command duration, working directory, exit status,
+  arguments, and sccache request/hit/miss metrics in the job summary and a
+  bounded JSONL file under `RUNNER_TEMP`.
+- `check_build_telemetry_policy.py` fails when a direct build job lacks the
+  adapter, so new build lanes cannot silently omit telemetry.
+- Release binaries compile the in-process low-overhead cycle/metrics adapters by
+  default through `THEMIS_ENABLE_CYCLE_METRICS=ON` and
+  `THEMIS_ENABLE_METRICS_EXPORT=ON`. This is local runtime instrumentation and
+  does not enable outbound OpenTelemetry tracing; detailed, GPU, and PMU
+  instrumentation remain explicit opt-ins.
+
 ## Acceptance Criteria for Later Changes
 
 Each optimization change must prove:

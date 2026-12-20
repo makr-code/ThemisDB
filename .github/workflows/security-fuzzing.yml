@@ -314,6 +314,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Initialize pinned llama.cpp submodule
         run: git submodule update --init --depth 1 -- llama.cpp
       - name: Restore PR corpus cache
@@ -369,12 +371,28 @@ jobs:
         with:
           path: .fuzz-cache
           key: parser-fuzz-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Stage portable AFL evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          safe="build-fuzz/afl-evidence-safe"
+          rm -rf "$safe"
+          mkdir -p "$safe/logs" "$safe/findings"
+          find build-fuzz/afl-findings -maxdepth 2 -type f -name '*.log' \
+            -exec cp {} "$safe/logs/" \;
+          find build-fuzz/afl-findings -type f \
+            \( -path '*/crashes/*' -o -path '*/hangs/*' \) \
+            ! -name README.txt -print0 2>/dev/null | while IFS= read -r -d '' file; do
+              hash="$(sha256sum "$file" | cut -d' ' -f1)"
+              cp "$file" "$safe/findings/$hash.bin"
+          done
       - name: Upload AFL findings
         if: always()
         uses: actions/upload-artifact@v5
         with:
           name: pr-afl-findings-${{ github.run_number }}
-          path: build-fuzz/afl-findings
+          path: build-fuzz/afl-evidence-safe
           if-no-files-found: warn
           retention-days: 30
 

@@ -230,6 +230,8 @@ class FuzzSmokeScopeTests(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn("build-fuzz/fuzz-smoke-results.log", workflow)
+        self.assertIn("Stage portable AFL evidence", workflow)
+        self.assertIn("build-fuzz/afl-evidence-safe", workflow)
 
         with tempfile.TemporaryDirectory() as temporary_directory:
             temporary_root = Path(temporary_directory)

@@ -643,7 +643,7 @@ def test_release_matrix_honors_sccache_backend_selection():
     plan_step = workflow["jobs"]["prepare-release-matrix"]["steps"][0]
     matrix_script = plan_step["run"]
     assert '"id": "linux-amd64",\n        "enable_sccache_gha": False' in matrix_script
-    assert '"id": "linux-arm64",\n        "enable_sccache_gha": True' in matrix_script
+    assert '"id": "linux-arm64",\n        "enable_sccache_gha": False' in matrix_script
     assert '"id": "windows-amd64",\n        "enable_sccache_gha": True' in matrix_script
     assert '"id": "macos-arm64",\n        "enable_sccache_gha": True' in matrix_script
     assert (
@@ -756,6 +756,9 @@ def test_pinned_release_sources_use_workflow_revision_cache_tooling():
     assert checkout["with"]["persist-credentials"] is False
     assert set(checkout["with"]["sparse-checkout"].splitlines()) == {
         ".github/scripts/cache-directory-fingerprint.sh",
+        ".github/actions/build-telemetry/action.yml",
+        "tools/ci/install_build_telemetry_wrappers.py",
+        "tools/ci/build_telemetry_wrapper.py",
         "scripts/ci/release_build_artifact.py",
         "scripts/prepare-windows-dependencies.py",
         "triplets/x64-windows.cmake",
@@ -929,8 +932,8 @@ def test_vcpkg_cache_paths_match_the_installation_modes():
     [
         ("linux-amd64-only", "all", "all", "linux-amd64", "ubuntu-24.04", False),
         ("os", "linux", "amd64", "linux-amd64", "ubuntu-24.04", False),
-        ("linux-arm64-only", "all", "all", "linux-arm64", "ubuntu-24.04-arm", True),
-        ("os", "linux", "arm64", "linux-arm64", "ubuntu-24.04-arm", True),
+        ("linux-arm64-only", "all", "all", "linux-arm64", "ubuntu-24.04-arm", False),
+        ("os", "linux", "arm64", "linux-arm64", "ubuntu-24.04-arm", False),
     ],
 )
 def test_linux_release_commands_keep_configured_sccache_backend(

@@ -125,6 +125,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Setup C++ runtime dependencies
         uses: ./.github/actions/setup-cpp-build
         with:
@@ -169,6 +171,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Setup C++ runtime dependencies
         uses: ./.github/actions/setup-cpp-build
         with:
