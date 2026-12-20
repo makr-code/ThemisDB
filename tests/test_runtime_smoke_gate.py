@@ -400,6 +400,9 @@ docker() {
             self.assertEqual(len(launches), 2)
             for launch in launches:
                 self.assertIn("THEMIS_ALLOW_UNAUTHENTICATED=true", launch.split())
+                self.assertIn("THEMIS_WAL_GRPC_HOST=127.0.0.1", launch.split())
+                self.assertIn("THEMIS_WAL_GRPC_ENABLE_MTLS=false", launch.split())
+                self.assertIn("THEMIS_WAL_GRPC_ALLOW_INSECURE=true", launch.split())
                 self.assertIn("--network none", launch)
                 for option in ("-p", "-P", "--publish", "--publish-all"):
                     self.assertNotIn(option, launch.split())

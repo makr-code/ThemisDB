@@ -20,6 +20,9 @@ container="$(docker run -d \
     --network none \
     -e THEMIS_MONITORING_ENABLED=true \
     -e THEMIS_ALLOW_UNAUTHENTICATED=true \
+    -e THEMIS_WAL_GRPC_HOST=127.0.0.1 \
+    -e THEMIS_WAL_GRPC_ENABLE_MTLS=false \
+    -e THEMIS_WAL_GRPC_ALLOW_INSECURE=true \
     -e GF_SECURITY_ADMIN_PASSWORD=themis-monitoring-smoke-only \
     --tmpfs /var/lib/grafana:rw,mode=0777 \
     --tmpfs /var/lib/prometheus:rw,mode=0777 \
@@ -64,6 +67,9 @@ container="$(docker run -d \
     --network none \
     -e THEMIS_MONITORING_ENABLED=true \
     -e THEMIS_ALLOW_UNAUTHENTICATED=true \
+    -e THEMIS_WAL_GRPC_HOST=127.0.0.1 \
+    -e THEMIS_WAL_GRPC_ENABLE_MTLS=false \
+    -e THEMIS_WAL_GRPC_ALLOW_INSECURE=true \
     -e GF_SECURITY_ADMIN_PASSWORD=themis-monitoring-smoke-only \
     --tmpfs /var/lib/grafana:rw,mode=0777 \
     --tmpfs /var/lib/prometheus:rw,mode=0777 \
