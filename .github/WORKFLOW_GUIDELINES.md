@@ -2,7 +2,7 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-19
+> Last Updated: 2026-12-20
 > Status: active
 > AI_Used: true
 > AI_Models: unknown
@@ -26,6 +26,7 @@ Die kanonische Liste aktiver Workflows steht in `.github/WORKFLOW_REGISTRY.md`.
 - **Ich will Labels korrekt setzen/entfernen** → `## Label Policy`
 - **Ich will lokal vor PR pruefen** → `## Lokales Testsystem fuer GitHub Actions` + `## Troubleshooting`
 - **Ich will wissen, welche Workflows kanonisch sind** → `.github/WORKFLOW_REGISTRY.md` (Source of Truth)
+- **Ich will Fehler und Feedback eines Jobs einordnen** → `.github/docs/WORKFLOW_JOB_OUTCOMES.md` + `.github/workflow-job-outcomes.json`
 
 ## Thematische Workflow-Orchestrierung (Mermaid)
 Hinweis: Die Grafik ist eine thematische Übersicht der Lanes; die kanonische und vollständige Workflow-Liste bleibt `.github/WORKFLOW_REGISTRY.md`.
@@ -92,6 +93,39 @@ flowchart TD
 5. Label-Operationen ueber kanonische Status-Action/State-Machine fuehren.
 6. Lokal validieren (`pwsh ... test-github-actions-local.ps1 -Mode lint`).
 7. Bei Struktur-/Governance-Aenderungen `WORKFLOW_REGISTRY.md` + diese Guideline synchron halten.
+
+## Job outcome and feedback classification
+
+Alle Jobs werden vor Merge in
+`.github/workflow-job-outcomes.json` exakt einer von vier Klassen zugeordnet:
+
+- `error-issue`: harter Fehler, blockiert; nur mit verifizierten, handlungsfähigen
+  Logs issue-fähig;
+- `error-summary`: harter Fehler, blockiert; ausschließlich Summary-/Statuspfad;
+- `warning-summary`: explizit nicht blockierend; ausschließlich Summary;
+- `info-summary`: Summary, Benachrichtigung oder Statusrouting; kein eigenständiger
+  Defekt.
+
+Ein job-interner `continue-on-error`-Schritt macht den kompletten Job nicht zu
+einer Warnung. Der Job ist nur dann `warning-summary`, wenn der Job selbst
+nicht blockiert. Fehlerhafte Build-, Test-, Gate-, Sicherheits- oder
+Package-Jobs sind nicht pauschal Issue-Trigger: Die
+`AUTOMATED_ISSUES_AND_PRS.md`-Evidenzregeln entscheiden nach Log-Inhalt,
+Fingerprint, Wiederholung und Infra-Ausschluss. Release- und Approval-Fehler
+bleiben im Summary/Tracking-Issue dieses Releases.
+
+Bei jeder Workflow-Änderung:
+
+```bash
+python3 tools/ci/workflow_job_outcomes.py --write --apply-nonblocking
+python3 tools/ci/workflow_job_outcomes.py
+```
+
+Das Policy-Gate verlangt eine vollständige, aktuelle Signatur pro Workflow-Job.
+Failure-propagierende Summary-Jobs bleiben `error-summary` und blockieren
+weiter; nur reine Reporting-/Notification-Jobs werden technisch
+nicht-blockierend gesetzt.
+Details: `.github/docs/WORKFLOW_JOB_OUTCOMES.md`.
 
 ### Source-grounded implementation audit
 

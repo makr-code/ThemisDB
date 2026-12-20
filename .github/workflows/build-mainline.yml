@@ -107,6 +107,7 @@ jobs:
       actions: read
 
   update-build-labels:
+    continue-on-error: true
     name: "Build: Update build-status labels"
     runs-on: ubuntu-24.04
     timeout-minutes: 5

@@ -406,6 +406,7 @@ jobs:
           if-no-files-found: warn
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: Feedback"
     needs: module-doxygen-xml
     if: failure() && github.event_name == 'pull_request'

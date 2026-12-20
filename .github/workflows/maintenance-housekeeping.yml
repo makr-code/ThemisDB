@@ -87,6 +87,7 @@ permissions: {}
 # ─────────────────────────────────────────────────────────────────────────────
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [sync-labels, sync-milestones, assign-milestone, recommend-closures]

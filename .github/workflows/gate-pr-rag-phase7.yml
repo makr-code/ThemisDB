@@ -125,6 +125,7 @@ jobs:
           exit 1
 
   wrapper_summary:
+    continue-on-error: true
     name: "Validate: Wrapper Summary"
     runs-on: ubuntu-22.04
     timeout-minutes: 15

@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - WinGet release notes now fall back to the matching `CHANGELOG.md` section
   when a GitHub Release body is empty, and release ZIP creation fails if
   required root documentation is missing.
+- Every GitHub Actions job is now classified as hard error with issue-eligible
+  evidence, hard error with summary-only feedback, warning, or informational
+  summary. A reviewed manifest of all 413 job definitions and source signatures
+  fails closed on renamed, removed, added or changed jobs.
 
 ### Added - Governed Agent Skills entity-read host
 ### Added - Fresh Developer DB graph-v2 storage mode

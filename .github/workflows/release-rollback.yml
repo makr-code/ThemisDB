@@ -67,6 +67,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [validate-rollback, delete-github-release, delete-docker-tags, revert-version, create-rollback-pr, notify-rollback]

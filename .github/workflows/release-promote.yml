@@ -81,6 +81,7 @@ concurrency:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [extract-release-context, bump-version, update-changelog, create-release-pr, notify]
@@ -401,6 +402,7 @@ jobs:
           echo "  Branch: ${{ steps.release-branch.outputs.branch }}"
 
   notify:
+    continue-on-error: true
     name: "Automation: Notify Release Promotion"
     needs: [extract-release-context, bump-version, create-release-pr]
     runs-on: ubuntu-latest

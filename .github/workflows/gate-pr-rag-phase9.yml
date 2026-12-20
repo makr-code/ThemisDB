@@ -48,6 +48,7 @@ jobs:
       labels_csv: "rag-phase9-validated,quality/research-eval"
 
   wrapper_summary:
+    continue-on-error: true
     name: "Validate: Wrapper Summary"
     runs-on: ubuntu-22.04
     timeout-minutes: 15

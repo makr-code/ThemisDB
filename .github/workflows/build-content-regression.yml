@@ -244,6 +244,7 @@ jobs:
           if-no-files-found: ignore
 
   run-summary:
+    continue-on-error: true
     name: Workflow run summary
     runs-on: ubuntu-latest
     timeout-minutes: 15

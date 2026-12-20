@@ -162,6 +162,7 @@ permissions:
 
 jobs:
   run-summary:
+    continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
     needs: [mark-release-pending, prepare-release-context, build-platforms, merge-image-manifest, finalize-release-status]
@@ -179,6 +180,7 @@ jobs:
           job-results: ${{ toJSON(needs) }}
 
   mark-release-pending:
+    continue-on-error: true
     name: "Release: Mark Docker Status"
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -969,6 +971,7 @@ jobs:
           echo "──────────────────────────────────────────────"
 
   finalize-release-status:
+    continue-on-error: true
     name: "Release: Finalize Docker Status"
     needs: [mark-release-pending, prepare-release-context, build-platforms, merge-image-manifest]
     if: always() && inputs.dry_run != true && inputs.dry_run != 'true' && inputs.build_from_workflow_source != true && inputs.build_from_workflow_source != 'true'

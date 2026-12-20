@@ -272,6 +272,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: Feedback (label + comment on failure)"
     needs:
       - build-distributed-knowledge

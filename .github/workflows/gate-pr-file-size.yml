@@ -31,6 +31,7 @@ jobs:
       contents: read
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: File Size Feedback"
     needs: [file-size-policy]
     if: failure() && github.event_name == 'pull_request'
@@ -73,6 +74,7 @@ jobs:
           source-sha: ${{ github.sha }}
 
   gate-summary:
+    continue-on-error: true
     name: "Gate: File Size Summary"
     needs: [file-size-policy]
     if: ${{ always() }}

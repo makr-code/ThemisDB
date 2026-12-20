@@ -303,6 +303,7 @@ jobs:
           docker rm themisdb-dast || true
 
   run-summary:
+    continue-on-error: true
     name: Workflow run summary
     runs-on: ubuntu-latest
     timeout-minutes: 15

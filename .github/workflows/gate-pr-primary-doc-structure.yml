@@ -113,6 +113,7 @@ jobs:
           if-no-files-found: warn
 
   gate-feedback:
+    continue-on-error: true
     name: "Gate: Feedback (label + comment on failure)"
     needs:
       - primary-doc-structure-gate
