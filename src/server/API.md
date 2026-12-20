@@ -55,9 +55,10 @@ runtime requests for a binary without the compile-time capability are startup
 errors. The server never substitutes the old protocol-only session path.
 
 `PostgresWireListener` is the process-owned acceptor. It receives one
-host-owned `query::RelationalSqlExecutor`, which retains the same RocksDB and
-secondary-index providers composed by `main_server`; it owns accepted sessions
-and worker threads and removes sessions when their sockets close.
+host-owned `query::RelationalSqlExecutor`, which retains the same RocksDB,
+secondary-index and `TransactionManager` providers composed by `main_server`;
+it owns accepted sessions and worker threads and removes sessions when their
+sockets close.
 Shutdown is ordered after HTTP intake and before gRPC/provider teardown: intake
 is canceled, active sessions are closed, and workers are joined.
 
@@ -90,13 +91,34 @@ Describe; Execute emits DataRows and one exact command row count, never a
 duplicate RowDescription. Provider, scan and result limits are bounded at
 100,000 rows and 64 MiB per statement.
 
-Catalog SQL, COPY, transaction blocks and unadmitted SQL fail with an explicit
-error rather than a synthetic result. Authentication still preserves the
-explicitly acknowledged development trust behavior. Durable
-BEGIN/COMMIT/ROLLBACK, serializable multi-statement visibility and full
-PostgreSQL catalog compatibility are not implemented.
+Explicit `BEGIN` / `START TRANSACTION` binds a manager-owned `SERIALIZABLE`
+transaction to the PostgreSQL session. Simple and extended DML/SELECT execute
+against that ID: own writes are visible, other sessions retain precommit
+isolation, and table-prefix predicate reads use the canonical serializable
+provider. The canonical predicate mechanism is not complete SSI. To keep the
+compatibility path bounded, the provider rejects a second explicit
+SERIALIZABLE transaction until the first finalizes and rejects another
+session's no-transaction INSERT/UPDATE/DELETE with retryable SQLSTATE `40001`
+before mutation. Reads may continue, and the write may retry after the first
+transaction finalizes; this is not an SSI claim.
+Session transaction ID and failed-state transitions are mutex-protected so
+BEGIN, COMMIT, ROLLBACK and stop/close cleanup cannot race, including with
+more than one listener worker. `COMMIT` returns success only for a confirmed manager commit.
+`ROLLBACK`/`ABORT` discard staged writes. Any statement error enters PostgreSQL
+failed-transaction state; later statements are ignored until rollback. Session
+disconnect and listener shutdown attempt rollback before socket teardown.
+
+Only SERIALIZABLE syntax is admitted for explicit sessions. Other isolation
+syntax and DDL inside BEGIN fail closed. DDL remains an outside-transaction,
+ordered-publication operation; transactional DDL is not simulated. Catalog
+SQL, COPY and unadmitted SQL fail with an explicit error rather than a
+synthetic result. Authentication still preserves the explicitly acknowledged
+development trust behavior.
 Synthetic PostgreSQL framing and Describe tests do not establish real JDBC
-interoperability; a real PostgreSQL JDBC/BenchBase run remains a separate gate.
+interoperability, and binary parameter/result formats remain open. The bounded
+transaction behavior is provider/socket evidence for the compatibility
+adapter, not a replacement for AQL and not complete PostgreSQL compatibility.
+It does not set BenchBase's `transaction_semantics` capability true.
 
 ## Public surfaces
 

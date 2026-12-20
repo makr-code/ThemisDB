@@ -35,10 +35,24 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   expressions, prepared `$n` parameters, DISTINCT, ORDER BY, aggregates,
   LIMIT/OFFSET, CREATE TABLE/INDEX and INSERT/UPDATE/DELETE. `COUNT(column)`
   excludes SQL NULL while `COUNT(*)` counts every admitted row.
-- `RelationalSqlExecutor` is a host-owned production provider over shared
-  `RocksDBWrapper` and `SecondaryIndexManager` ownership. It persists schema
-  metadata, executes statement-atomic DML and returns complete PostgreSQL
-  column/row/value results. It is not an in-memory SQL catalog.
+- `RelationalSqlExecutor` is a host-owned provider for ThemisDB's opt-in
+  PostgreSQL compatibility transport, not a replacement for AQL. It retains
+  shared `RocksDBWrapper`, `SecondaryIndexManager` and `TransactionManager`
+  ownership, persists schema metadata, executes statement-atomic DML and
+  returns complete bounded PostgreSQL-style column/row/value results.
+- `beginTransaction()`/`commitTransaction()`/`rollbackTransaction()` bridge
+  explicit compatibility sessions to manager-owned transaction IDs. The
+  explicit session level is `SERIALIZABLE`; `READ_COMMITTED` is internal
+  autocommit only. The execute overload with a transaction ID reads committed,
+  snapshot and staged values from the same manager session. Transaction reads
+  see staged INSERT/UPDATE/DELETE state, while other sessions cannot observe
+  it before commit. The canonical predicate provider is not complete SSI, so
+  the executor admits only one explicit `SERIALIZABLE` transaction at a time
+  and fails a second overlapping `beginTransaction()` closed. While that
+  transaction is active, no-transaction INSERT/UPDATE/DELETE admission also
+  fails closed with a retryable concurrency conflict before an autocommit
+  transaction is created; SELECT and transaction-ID DML are unchanged. This
+  is a bounded compatibility policy, not full SERIALIZABLE semantics.
 - `prepare()` validates one statement and PostgreSQL parameter OIDs, including
   omitted/zero declarations that can be inferred, and rejects safely detectable
   unknown tables/columns. `bind()` applies column/operator-context inference
@@ -62,7 +76,9 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   closed.
 - Every public operation is serialized internally. The executor bounds scans
   at 100,000 rows and results at 64 MiB and reports unsupported shapes as
-  errors. It does not provide durable multi-statement transaction state.
+  errors. DDL is allowed only outside an explicit transaction and fails closed
+  inside BEGIN. A statement failure leaves transaction disposition to the
+  transport; the transport must ignore later statements until rollback.
 
 - `AQLParser::parse(const std::string&)` returns `Result<std::shared_ptr<Query>>`. The header also declares transaction-block, DDL, mutation, and schema-DDL parse methods with typed results.
 - `AQLParser::parse()` is query-only; mutation AST parsing and transaction-block parsing are separate paths. Parser acceptance does not imply executable or production-ready DML.

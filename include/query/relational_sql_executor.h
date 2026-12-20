@@ -11,11 +11,13 @@
 #include <string>
 #include <vector>
 
+#include "transaction/isolation_level.h"
 #include "utils/expected.h"
 
 namespace themis {
 class RocksDBWrapper;
 class SecondaryIndexManager;
+class TransactionManager;
 }
 
 namespace themis::query {
@@ -49,29 +51,40 @@ struct RelationalSqlResult {
 };
 
 /**
- * @brief Executes the BenchBase-relevant relational SQL subset.
+ * @brief Executes the bounded SQL subset exposed by ThemisDB's opt-in
+ *        PostgreSQL compatibility adapter.
  *
- * The provider persists table schemas and indexes in the host RocksDB
- * instance, stores rows as canonical BaseEntity values through
- * SecondaryIndexManager, and serializes each admitted operation with its own
- * mutex. The borrowed providers are retained as shared ownership for the
- * lifetime of this object. Unsupported syntax fails closed.
+ * PostgreSQL is a compatibility transport, not ThemisDB's canonical language.
+ * AQL and RocksDB remain the canonical query/storage providers. This adapter
+ * persists table schemas and rows in the host RocksDB instance through
+ * SecondaryIndexManager and delegates explicit transaction lifecycle to the
+ * host TransactionManager. Unsupported syntax fails closed.
  *
  * @thread_safety All public operations are serialized by one internal mutex.
- * @note Durable multi-statement BEGIN/COMMIT/ROLLBACK is deliberately not part
- *       of this contract. Each DML statement is one atomic RocksDB transaction.
+ * @note DDL is intentionally admitted only outside an explicit transaction.
+ *       DML-only explicit transactions are provider-backed and may be read by
+ *       the transaction's own statements before commit. Because the canonical
+ *       predicate mechanism is not complete SSI, this adapter admits at most
+ *       one explicit SERIALIZABLE transaction at a time and fails a second
+ *       BEGIN and no-transaction INSERT/UPDATE/DELETE until the first
+ *       transaction finalizes. Autocommit reads remain available; explicit
+ *       DML under the transaction ID is unchanged.
  */
 class RelationalSqlExecutor {
 public:
+    using TransactionId = std::uint64_t;
+
     /**
      * @brief Construct a persistent executor over host-owned providers.
      * @param storage Open RocksDB provider retained for this executor's lifetime.
      * @param secondary_index Host secondary-index provider.
-     * @throws std::invalid_argument if either provider is null.
+     * @param transaction_manager Canonical host transaction provider.
+     * @throws std::invalid_argument if any provider is null.
      */
     RelationalSqlExecutor(
         std::shared_ptr<RocksDBWrapper> storage,
-        std::shared_ptr<SecondaryIndexManager> secondary_index);
+        std::shared_ptr<SecondaryIndexManager> secondary_index,
+        std::shared_ptr<TransactionManager> transaction_manager);
 
     ~RelationalSqlExecutor();
 
@@ -129,6 +142,50 @@ public:
     [[nodiscard]] Result<RelationalSqlResult> execute(
         const std::string& sql,
         const std::vector<RelationalSqlParameter>& parameters);
+
+    /**
+     * @brief Execute one statement in a manager-owned explicit transaction.
+     * @param sql One bounded SQL statement.
+     * @param parameters Positional typed parameter values.
+     * @param transaction_id Active ID returned by beginTransaction().
+     * @return Result visible at the transaction's isolation level.
+     * @note DDL fails closed. A failed statement does not auto-commit; the
+     *       transport must place the session in failed state until rollback.
+     */
+    [[nodiscard]] Result<RelationalSqlResult> execute(
+        const std::string& sql,
+        const std::vector<RelationalSqlParameter>& parameters,
+        TransactionId transaction_id);
+
+    /**
+     * @brief Begin a manager-owned transaction for the compatibility adapter.
+     * @param isolation Existing ThemisDB isolation level. SERIALIZABLE is the
+     *        supported explicit PostgreSQL session level and requires canonical
+     *        predicate locking. READ_COMMITTED is admitted for internal
+     *        statement-level autocommit.
+     * @return Active transaction ID, or an error when lifecycle creation or
+     *         the required isolation provider is unavailable.
+     */
+    [[nodiscard]] Result<TransactionId> beginTransaction(
+        IsolationLevel isolation);
+
+    /**
+     * @brief Commit and retire an explicit transaction.
+     * @param transaction_id Active manager-owned ID.
+     * @return Success only for a confirmed commit; conflicts and cleanup errors
+     *         remain explicit.
+     */
+    [[nodiscard]] Result<void> commitTransaction(
+        TransactionId transaction_id);
+
+    /**
+     * @brief Roll back and retire an explicit transaction.
+     * @param transaction_id Active manager-owned ID.
+     * @return Success only for confirmed rollback or a previously completed
+     *         rollback after the current transaction failed at the provider.
+     */
+    [[nodiscard]] Result<void> rollbackTransaction(
+        TransactionId transaction_id);
 
 private:
     struct Impl;

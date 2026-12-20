@@ -20,16 +20,44 @@ The supported workload names are `tpcc`, `ycsb`, and `smallbank`.
 
 ## Current Status
 
-Execution remains blocked on real JDBC interoperability and durable
-multi-statement transactions. The checked-in capability manifest records
-provider-backed DDL, prepared DML, bounded relational SELECT, and synthetic
-PostgreSQL frame/Describe behavior verified by the focused socket CTest. These
-tests are protocol evidence, not proof that a real PostgreSQL JDBC driver can
-complete authentication, prepare, Describe, bind and transact against the
-listener. The existing TPC-C/YCSB Lite binaries must not be published as
+Execution remains blocked on real JDBC interoperability, PostgreSQL binary
+formats and full transaction semantics. The checked-in capability manifest
+records provider-backed DDL, prepared DML, bounded relational SELECT and
+bounded multi-statement transaction mechanics verified by the focused socket
+CTest, but `transaction_semantics` remains false. The canonical predicate
+implementation is not complete SSI: a delayed write after an earlier predicate
+transaction has committed is not rejected in every write-skew history. The
+PostgreSQL compatibility adapter therefore admits only one explicit
+SERIALIZABLE transaction at a time, rejects a second overlapping BEGIN, and
+returns retryable SQLSTATE `40001` for autocommit INSERT/UPDATE/DELETE from
+another PostgreSQL session while the explicit transaction is active.
+Autocommit SELECT remains available, and blocked DML is not mutated and may be
+retried after rollback or commit. This is a conservative bounded protocol
+behavior, not full SERIALIZABLE proof.
+The PostgreSQL path is an opt-in compatibility transport backed by AQL-independent
+RocksDB, SecondaryIndex and TransactionManager providers; AQL remains canonical,
+and the adapter does not define complete PostgreSQL compatibility. These tests
+are provider/protocol evidence, not proof that a real PostgreSQL JDBC driver
+can complete authentication, prepare, Describe, bind and transact against the
+listener.
+The existing TPC-C/YCSB Lite binaries must not be published as
 BenchBase-compatible or official reference results. No BenchBase run may start
 until both `jdbc_interoperability` and `transaction_semantics` are
 independently verified.
+
+Explicit compatibility transactions use the canonical TransactionManager at
+SERIALIZABLE. Table-prefix scans merge own staged INSERT/UPDATE/DELETE values
+with the transaction snapshot and track conservative predicate ranges. CTest
+evidence covers own-write reads, non-unique/unique/composite secondary-index
+maintenance and rollback state, cross-session precommit invisibility, commit
+and database-reopen persistence, rollback absence, ignored statements after an
+error, DDL rejection inside BEGIN, conservative rejection of overlapping
+SERIALIZABLE BEGIN, the no-mutation autocommit DML admission gate, and
+disconnect/listener-stop rollback. Session transaction
+state is mutex-protected for stop/cleanup races with multiple listener workers.
+Successful local manager commit establishes local RocksDB behavior for the
+configured deployment; it is not a full-SSI, replica-ack or
+power-loss-durability claim.
 
 OID-0 bind values are inferred from column/operator context before text
 conversion, and Describe(S) returns those inferred PostgreSQL OIDs. DDL
@@ -61,8 +89,11 @@ evidence. Binary formats remain blocked.
 4. [verified] Execute prepared INSERT/UPDATE/DELETE with row-count semantics.
 5. [verified] Execute the admitted relation-complete SELECT subset used by the
    workloads, including joins, ordering, aggregates and result types.
-6. [blocked] Prove durable multi-statement commit, rollback, abort state and restart
-   persistence; BEGIN/COMMIT/ROLLBACK currently fail closed.
+6. [bounded mechanics verified; full capability blocked] Prove multi-statement
+   commit, rollback, abort state, restart/reopen persistence, index state,
+   cross-session visibility and disconnect/shutdown rollback. The canonical
+   manager still lacks full SSI, so the adapter conservatively rejects
+   overlapping explicit SERIALIZABLE sessions and this gate remains false.
 7. [blocked] Verify a real upstream BenchBase/PostgreSQL JDBC run, separately
    from synthetic socket framing and Describe tests.
 8. [blocked] Add PostgreSQL binary parameter/result format interoperability;

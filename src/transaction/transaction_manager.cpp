@@ -24,6 +24,7 @@
 #include "index/vector_index.h"
 #include "transaction/saga.h"
 #include "utils/logger.h"
+#include <rocksdb/options.h>
 #include <algorithm>
 #include <functional>
 #include <iterator>
@@ -1868,6 +1869,104 @@ TransactionManager::Status TransactionManager::Transaction::eraseEntity(std::str
     return stageEntityErase(table, pk, next_version);
 }
 
+Result<void> TransactionManager::Transaction::scanPrefix(
+    std::string_view prefix,
+    std::function<bool(
+        std::string_view key,
+        std::string_view value)> callback) {
+    std::lock_guard<std::recursive_mutex> operation_lock(operation_mutex_);
+    if (!mvcc_txn_ || !mvcc_txn_->isActive()) {
+        return Err<void>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "scanPrefix: transaction is inactive");
+    }
+    if (prefix.empty()) {
+        return Err<void>(
+            errors::ErrorCode::ERR_UTIL_INVALID_ARGUMENT,
+            "scanPrefix: prefix must not be empty");
+    }
+    auto predicate_end = std::string(prefix);
+    predicate_end.push_back(static_cast<char>(0xFF));
+    const auto predicate_status =
+        trackPredicateRead(std::string(prefix), predicate_end);
+    if (!predicate_status.ok) {
+        return Err<void>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            predicate_status.message);
+    }
+
+    rocksdb::ReadOptions read_options;
+    if (isolation_ == IsolationLevel::REPEATABLE_READ ||
+        isolation_ == IsolationLevel::Snapshot ||
+        isolation_ == IsolationLevel::SERIALIZABLE) {
+        const auto snapshot = mvcc_txn_->getSnapshot();
+        if (!snapshot) {
+            return Err<void>(
+                snapshot.error().code(),
+                snapshot.error().context());
+        }
+        read_options.snapshot = snapshot.value();
+    }
+    auto iterator = db_.newSafeIterator(&read_options);
+    if (!iterator) {
+        return Err<void>(
+            iterator.error().code(),
+            iterator.error().context());
+    }
+    iterator->Seek(std::string(prefix));
+    while (iterator->Valid()) {
+        const auto key = iterator->key();
+        if (key.substr(0, std::min(prefix.size(), key.size())) != prefix) {
+            break;
+        }
+        if (!write_set_.empty() &&
+            std::any_of(
+                write_set_.begin(), write_set_.end(),
+                [&key](const ExplainWriteEntry& entry) {
+                    return entry.key == key;
+                })) {
+            iterator->Next();
+            continue;
+        }
+        if (!callback(key, iterator->value())) {
+            break;
+        }
+        iterator->Next();
+    }
+    const auto iterator_status = iterator->status();
+    if (!iterator_status) {
+        return iterator_status;
+    }
+    if (iterator->Valid() &&
+        iterator->key().substr(
+            0, std::min(prefix.size(), iterator->key().size())) == prefix) {
+        return OkVoid();
+    }
+
+    std::vector<std::pair<std::string, std::vector<uint8_t>>> staged;
+    staged.reserve(our_values_.size());
+    for (const auto& [key, value] : our_values_) {
+        if (key.starts_with(prefix) && !value.empty()) {
+            staged.emplace_back(key, value);
+        }
+    }
+    std::sort(
+        staged.begin(), staged.end(),
+        [](const auto& left, const auto& right) {
+            return left.first < right.first;
+        });
+    for (const auto& [key, value] : staged) {
+        if (!callback(
+                key,
+                std::string_view(
+                    reinterpret_cast<const char*>(value.data()),
+                    value.size()))) {
+            break;
+        }
+    }
+    return OkVoid();
+}
+
 /**
  * @brief Read Entity Json.
  * @param[in] table Input parameter.
@@ -2186,8 +2285,8 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityPut(
                 ? std::move(base.value().value())
                 : std::vector<uint8_t>{};
         }
-        our_values_[relational_key] = serialized;
     }
+    our_values_[relational_key] = serialized;
 
     if (!mvcc_txn_->put(ver_key, encodeVersion(new_version))) {
         const auto cleanup = rollbackOutcome();
@@ -2274,8 +2373,8 @@ TransactionManager::Status TransactionManager::Transaction::stageEntityErase(
                 ? std::move(base.value().value())
                 : std::vector<uint8_t>{};
         }
-        our_values_[relational_key] = {};
     }
+    our_values_[relational_key] = {};
 
     if (new_version != 0 &&
         !mvcc_txn_->put(ver_key, encodeVersion(new_version))) {

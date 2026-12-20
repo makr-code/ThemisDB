@@ -79,7 +79,7 @@
     },
     "transaction_semantics": {
       "verified": false,
-      "evidence": "BEGIN/COMMIT/ROLLBACK are explicitly rejected; durable provider-backed multi-statement commit/rollback is not implemented or proven."
+      "evidence": "F:\\\\CopilotSessionBuilds\\\\benchmark-ctest-pgwire direct module_network_test_postgres_wire_listener_focused and exact CTest test_postgres_wire_listener_network_FocusedTests passed 29/29 focused GTests. Evidence covers bounded TransactionManager-backed BEGIN/COMMIT/ROLLBACK mechanics, same-session INSERT/UPDATE/DELETE visibility, index maintenance, cross-session precommit invisibility, reopen persistence, rollback absence, failed-state handling, and disconnect/stop cleanup. The conservative admission gate rejects an overlapping explicit SERIALIZABLE BEGIN with SQLSTATE 0A000 and other-session autocommit INSERT/UPDATE/DELETE with retryable SQLSTATE 40001 while the first transaction is active, without mutation; SELECT/autocommit reads continue and the blocked write succeeds after rollback. Full transaction_semantics remains unverified: canonical predicate tracking does not prevent every delayed write-skew history after an earlier predicate transaction commits. This is not JDBC, binary-format, full-SERIALIZABLE, power-loss or replica-durability evidence."
     },
     "jdbc_interoperability": {
       "verified": false,

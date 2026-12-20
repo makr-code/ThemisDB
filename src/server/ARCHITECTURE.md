@@ -1480,8 +1480,9 @@ evidence of a committed data merge or an executed end-to-end test.
 the production `PostgresWireListener`, `PostgresSession` and framing lifecycle.
 Runtime exposure remains off by default. `main_server.cpp` creates one
 host-owned `query::RelationalSqlExecutor` from its RocksDB and
-`SecondaryIndexManager` collaborators rather than letting a transport create
-database/index providers. The listener owns its
+`SecondaryIndexManager` collaborators plus the existing host
+`TransactionManager`, rather than letting a transport create providers. The
+listener owns its
 acceptor, workers and accepted sessions; explicit stop drains no socket work,
 closes every retained session and joins workers in reverse transport shutdown
 order. Fragmented/coalesced startup and regular frames share one bounded
@@ -1504,17 +1505,39 @@ or infers zero/omitted OIDs from provider column/operator context before
 conversion, and Describe(S) reports the inferred OIDs. Validation completes
 before BindComplete. Extended Execute does not emit RowDescription; portal
 metadata is supplied by Describe and simple Query emits its own metadata.
-Portals cache only completed provider rows and honor `maxRows`. Catalog
-SQL, COPY, transaction blocks and all unsupported forms return explicit errors;
-there is no transport-local translator or synthetic `SELECT 0` fallback.
+Portals cache only completed provider rows and honor `maxRows`. Explicit
+transactions are manager-owned SERIALIZABLE sessions. All DML and SELECT in
+the session use that ID, so own staged INSERT/UPDATE/DELETE values are visible
+while other sessions remain on the precommit view. A statement error changes
+ReadyForQuery to `E` and suppresses later statements until rollback. COMMIT
+requires a confirmed manager commit; disconnect, terminate and listener stop
+roll back live sessions before teardown. DDL is rejected inside BEGIN and
+remains an outside-transaction operation. Only the existing SERIALIZABLE
+provider level is admitted; other isolation syntax is explicit fail-closed.
+Because the canonical predicate locks are not complete SSI, the compatibility
+provider allows one explicit SERIALIZABLE transaction and rejects overlap.
+Autocommit INSERT/UPDATE/DELETE from another session are atomically rejected
+with retryable serialization failure before an autocommit transaction begins;
+reads remain available. Admission and transaction lifecycle are serialized by
+the executor mutex.
+Per-session transaction state is protected by a recursive mutex through
+statement execution and cleanup, so multiple configured listener workers do
+not race BEGIN installation, COMMIT/ROLLBACK state transitions or close.
+Catalog SQL, COPY and all unsupported forms return explicit errors; there is
+no transport-local translator, transaction engine or synthetic `SELECT 0`
+fallback. PostgreSQL remains an opt-in compatibility transport beside AQL.
 
 Focused synthetic socket evidence now covers real RocksDB schema/row/index
 publication, extended prepared writes, Describe framing, readback across
-reconnect and database reopen, RowDescription/DataRows, joins, aggregates and
-unsupported SQL. It does not prove real JDBC interoperability. Durable
-multi-statement transactions, PostgreSQL principal authentication and the full
-catalog remain open; do not claim transaction-complete or benchmark-complete
-support until [SVR-PG-01](ROADMAP.md#in-progress) passes its remaining gate.
+reconnect and database reopen, RowDescription/DataRows, joins, aggregates,
+bounded multi-statement commit/rollback, own-write visibility, secondary-index
+state for non-unique/unique/composite indexes, failed-state gating,
+cross-session precommit invisibility, conservative SERIALIZABLE overlap
+rejection, no-mutation autocommit DML admission failure and retry, and
+disconnect/listener-stop rollback. It does not prove real JDBC
+interoperability. PostgreSQL principal authentication, binary formats and the
+full catalog remain open; do not claim benchmark-complete support until
+[SVR-PG-01](ROADMAP.md#in-progress) passes its remaining gates.
 
 ## Datenfluss
 

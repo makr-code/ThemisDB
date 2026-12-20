@@ -10,6 +10,7 @@
 #include "storage/base_entity.h"
 #include "storage/key_schema.h"
 #include "storage/rocksdb_wrapper.h"
+#include "transaction/transaction_manager.h"
 #include "utils/error_registry.h"
 
 #include <algorithm>
@@ -1014,7 +1015,9 @@ void validateExpressionColumns(
 struct RelationalSqlExecutor::Impl {
     std::shared_ptr<RocksDBWrapper> storage;
     std::shared_ptr<SecondaryIndexManager> indexes;
+    std::shared_ptr<TransactionManager> transactions;
     mutable std::mutex mutex;
+    std::optional<std::uint64_t> active_serializable_transaction;
 
     [[nodiscard]] TableSchema loadSchema(const std::string& table) const {
         if (!isIdentifier(table)) {
@@ -1035,38 +1038,42 @@ struct RelationalSqlExecutor::Impl {
 
     [[nodiscard]] std::vector<Json> loadRows(
         const std::string& table,
-        std::size_t* byte_count = nullptr) const {
+        std::size_t* byte_count = nullptr,
+        TransactionManager::Transaction* transaction = nullptr) const {
         static_cast<void>(loadSchema(table));
         std::vector<Json> rows;
         std::size_t bytes = 0;
         std::string scan_error;
-        const auto result = storage->scanPrefix(
-            KeySchema::makeRelationalKey(table, ""),
-            [&](std::string_view key, std::string_view value) {
-                if (rows.size() >= kMaxRowsPerStatement) {
-                    scan_error = "Relational scan row limit exceeded";
+        const auto consume = [&](std::string_view key,
+                                 std::string_view value) {
+            if (rows.size() >= kMaxRowsPerStatement) {
+                scan_error = "Relational scan row limit exceeded";
+                return false;
+            }
+            bytes += value.size();
+            if (bytes > kMaxResultBytes) {
+                scan_error = "Relational scan byte limit exceeded";
+                return false;
+            }
+            try {
+                const auto pk = KeySchema::extractPrimaryKey(key);
+                BaseEntity::Blob blob(value.begin(), value.end());
+                const auto entity = BaseEntity::deserialize(pk, blob);
+                if (!entity.isParseSuccessful()) {
+                    scan_error = "Stored row cannot be decoded";
                     return false;
                 }
-                bytes += value.size();
-                if (bytes > kMaxResultBytes) {
-                    scan_error = "Relational scan byte limit exceeded";
-                    return false;
-                }
-                try {
-                    const auto pk = KeySchema::extractPrimaryKey(key);
-                    BaseEntity::Blob blob(value.begin(), value.end());
-                    const auto entity = BaseEntity::deserialize(pk, blob);
-                    if (!entity.isParseSuccessful()) {
-                        scan_error = "Stored row cannot be decoded";
-                        return false;
-                    }
-                    rows.push_back(Json::parse(entity.toJson()));
-                } catch (const std::exception& exception) {
-                    scan_error = exception.what();
-                    return false;
-                }
-                return true;
-            });
+                rows.push_back(Json::parse(entity.toJson()));
+            } catch (const std::exception& exception) {
+                scan_error = exception.what();
+                return false;
+            }
+            return true;
+        };
+        const auto prefix = KeySchema::makeRelationalKey(table, "");
+        const auto result = transaction
+            ? transaction->scanPrefix(prefix, consume)
+            : storage->scanPrefix(prefix, consume);
         if (!result) {
             throw std::runtime_error(result.error().context());
         }
@@ -1493,7 +1500,8 @@ struct RelationalSqlExecutor::Impl {
 
     void validateIncomingForeignKeys(
         const TableSchema& schema,
-        const std::vector<Json>& remaining_rows) const {
+        const std::vector<Json>& remaining_rows,
+        TransactionManager::Transaction* transaction = nullptr) const {
         std::vector<std::string> table_names;
         const auto schema_scan = storage->scanPrefix(
             kSchemaPrefix,
@@ -1518,7 +1526,8 @@ struct RelationalSqlExecutor::Impl {
                 const auto child_rows =
                     child.name == schema.name
                         ? remaining_rows
-                        : loadRows(child.name);
+                        : loadRows(
+                              child.name, nullptr, transaction);
                 for (const auto& child_row : child_rows) {
                     bool any_null = false;
                     for (const auto& column : foreign_key.columns) {
@@ -1563,7 +1572,8 @@ struct RelationalSqlExecutor::Impl {
     void validateOutgoingForeignKeys(
         const TableSchema& schema,
         const std::vector<Json>& rows,
-        const std::vector<Json>* final_self_rows = nullptr) const {
+        const std::vector<Json>* final_self_rows = nullptr,
+        TransactionManager::Transaction* transaction = nullptr) const {
         std::unordered_map<std::string, std::vector<Json>>
             referenced_rows_by_table;
         for (const auto& foreign_key : schema.foreign_keys) {
@@ -1572,7 +1582,9 @@ struct RelationalSqlExecutor::Impl {
             }
             if (!referenced_rows_by_table.contains(foreign_key.table)) {
                 referenced_rows_by_table.emplace(
-                    foreign_key.table, loadRows(foreign_key.table));
+                    foreign_key.table,
+                    loadRows(
+                        foreign_key.table, nullptr, transaction));
             }
         }
         for (const auto& row : rows) {
@@ -1629,7 +1641,8 @@ struct RelationalSqlExecutor::Impl {
         const TableSchema& schema,
         Json& row,
         const std::optional<Json>& previous = std::nullopt,
-        bool validate_foreign_keys = true) const {
+        bool validate_foreign_keys = true,
+        TransactionManager::Transaction* transaction = nullptr) const {
         for (const auto& column : schema.columns) {
             const auto it = row.find(column.name);
             if (it == row.end() || it->is_null()) {
@@ -1652,7 +1665,8 @@ struct RelationalSqlExecutor::Impl {
             }
         }
         if (validate_foreign_keys) {
-            validateOutgoingForeignKeys(schema, {row});
+            validateOutgoingForeignKeys(
+                schema, {row}, nullptr, transaction);
         }
         static_cast<void>(previous);
     }
@@ -1861,7 +1875,8 @@ struct RelationalSqlExecutor::Impl {
 
     [[nodiscard]] RelationalSqlResult insertRow(
         const SQLInsertStatement& statement,
-        const ParameterContext& parameters) {
+        const ParameterContext& parameters,
+        TransactionManager::Transaction& transaction) {
         const auto schema = loadSchema(statement.table);
         Json row = Json::object();
         std::set<std::string> inserted_columns;
@@ -1883,10 +1898,12 @@ struct RelationalSqlExecutor::Impl {
                     column->type_oid,
                     decimalScale(column->type_name));
         }
-        validateRow(schema, row);
+        validateRow(
+            schema, row, std::nullopt, true, &transaction);
         const auto pk = primaryKey(schema, row);
-        const auto current = storage->getString(
-            KeySchema::makeRelationalKey(schema.name, pk));
+        const auto current =
+            transaction.readEntityJsonChecked(
+                schema.name, pk, kMaxResultBytes);
         if (!current) {
             throw std::runtime_error(current.error().context());
         }
@@ -1894,30 +1911,21 @@ struct RelationalSqlExecutor::Impl {
             throw std::invalid_argument(
                 "Primary key '" + pk + "' already exists");
         }
-        auto transaction = storage->beginTransaction();
-        if (!transaction || !transaction->isActive()) {
-            throw std::runtime_error(
-                "Failed to begin INSERT transaction");
-        }
         BaseEntity entity = BaseEntity::fromJson(pk, row.dump());
-        const auto status =
-            indexes->put(schema.name, entity, *transaction);
+        const auto status = transaction.putEntity(schema.name, entity);
         if (!status.ok) {
-            transaction->rollback();
             throw std::runtime_error(status.message);
-        }
-        if (transaction->commitWithOutcome() !=
-            RocksDBWrapper::CommitOutcome::Committed) {
-            throw std::runtime_error("INSERT transaction commit failed");
         }
         return {"INSERT 0 1", {}, {}};
     }
 
     [[nodiscard]] RelationalSqlResult updateRows(
         const SQLUpdateStatement& statement,
-        const ParameterContext& parameters) {
+        const ParameterContext& parameters,
+        TransactionManager::Transaction& transaction) {
         const auto schema = loadSchema(statement.table);
-        auto rows = loadRows(statement.table);
+        auto rows = loadRows(
+            statement.table, nullptr, &transaction);
         std::vector<std::pair<Json, Json>> updates;
         for (const auto& row : rows) {
             auto context = bindRow(
@@ -1969,28 +1977,19 @@ struct RelationalSqlExecutor::Impl {
                         : changed->second);
             }
             validateOutgoingForeignKeys(
-                schema, remaining, &remaining);
-            validateIncomingForeignKeys(schema, remaining);
-        }
-        auto transaction = storage->beginTransaction();
-        if (!transaction || !transaction->isActive()) {
-            throw std::runtime_error(
-                "Failed to begin UPDATE transaction");
+                schema, remaining, &remaining, &transaction);
+            validateIncomingForeignKeys(
+                schema, remaining, &transaction);
         }
         for (const auto& [old_row, new_row] : updates) {
             static_cast<void>(old_row);
             const auto pk = primaryKey(schema, new_row);
             BaseEntity entity = BaseEntity::fromJson(pk, new_row.dump());
             const auto status =
-                indexes->put(schema.name, entity, *transaction);
+                transaction.putEntity(schema.name, entity);
             if (!status.ok) {
-                transaction->rollback();
                 throw std::runtime_error(status.message);
             }
-        }
-        if (transaction->commitWithOutcome() !=
-            RocksDBWrapper::CommitOutcome::Committed) {
-            throw std::runtime_error("UPDATE transaction commit failed");
         }
         return {
             "UPDATE " + std::to_string(updates.size()), {}, {}};
@@ -1998,9 +1997,11 @@ struct RelationalSqlExecutor::Impl {
 
     [[nodiscard]] RelationalSqlResult deleteRows(
         const SQLDeleteStatement& statement,
-        const ParameterContext& parameters) {
+        const ParameterContext& parameters,
+        TransactionManager::Transaction& transaction) {
         const auto schema = loadSchema(statement.table);
-        auto rows = loadRows(statement.table);
+        auto rows = loadRows(
+            statement.table, nullptr, &transaction);
         std::vector<Json> deletes;
         for (const auto& row : rows) {
             auto context = bindRow(
@@ -2024,24 +2025,15 @@ struct RelationalSqlExecutor::Impl {
                 remaining.push_back(row);
             }
         }
-        validateIncomingForeignKeys(schema, remaining);
-        auto transaction = storage->beginTransaction();
-        if (!transaction || !transaction->isActive()) {
-            throw std::runtime_error(
-                "Failed to begin DELETE transaction");
-        }
+        validateIncomingForeignKeys(
+            schema, remaining, &transaction);
         for (const auto& row : deletes) {
             const auto pk = primaryKey(schema, row);
             const auto status =
-                indexes->erase(schema.name, pk, *transaction);
+                transaction.eraseEntity(schema.name, pk);
             if (!status.ok) {
-                transaction->rollback();
                 throw std::runtime_error(status.message);
             }
-        }
-        if (transaction->commitWithOutcome() !=
-            RocksDBWrapper::CommitOutcome::Committed) {
-            throw std::runtime_error("DELETE transaction commit failed");
         }
         return {
             "DELETE " + std::to_string(deletes.size()), {}, {}};
@@ -2291,7 +2283,8 @@ struct RelationalSqlExecutor::Impl {
 
     [[nodiscard]] RelationalSqlResult selectRows(
         const SQLSelectStatement& statement,
-        const ParameterContext& parameters) {
+        const ParameterContext& parameters,
+        TransactionManager::Transaction* transaction = nullptr) {
         auto descriptions = selectColumns(statement);
         const auto schema = loadSchema(statement.table);
         std::unordered_map<std::string, TableSchema> visible_schemas;
@@ -2299,7 +2292,8 @@ struct RelationalSqlExecutor::Impl {
         if (!statement.table_alias.empty()) {
             visible_schemas.emplace(statement.table_alias, schema);
         }
-        auto base_rows = loadRows(statement.table);
+        auto base_rows =
+            loadRows(statement.table, nullptr, transaction);
         std::vector<RowContext> contexts;
         contexts.reserve(base_rows.size());
         for (const auto& row : base_rows) {
@@ -2312,7 +2306,8 @@ struct RelationalSqlExecutor::Impl {
             if (!join.alias.empty()) {
                 visible_schemas.emplace(join.alias, joined_schema);
             }
-            const auto joined_rows = loadRows(join.table);
+            const auto joined_rows =
+                loadRows(join.table, nullptr, transaction);
             std::vector<RowContext> next;
             for (const auto& context : contexts) {
                 for (const auto& joined : joined_rows) {
@@ -2588,7 +2583,17 @@ struct RelationalSqlExecutor::Impl {
 
     [[nodiscard]] Result<RelationalSqlResult> executeAst(
         const SQLASTNode& ast,
-        const std::vector<RelationalSqlParameter>& parameters) {
+        const std::vector<RelationalSqlParameter>& parameters,
+        TransactionManager::Transaction* transaction = nullptr,
+        bool explicit_transaction = false) {
+        if (explicit_transaction &&
+            (ast.statement_type == SQLStatementType::CreateTable ||
+             ast.statement_type == SQLStatementType::CreateIndex)) {
+            return Err<RelationalSqlResult>(
+                errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+                "DDL is not allowed inside an explicit transaction; "
+                "commit or roll back the transaction first");
+        }
         const ParameterContext context{parameters};
         validateBoundParameters(ast, parameters);
         validateStatement(ast);
@@ -2599,28 +2604,47 @@ struct RelationalSqlExecutor::Impl {
                         errors::ErrorCode::ERR_QUERY_INVALID,
                         "Missing SELECT AST");
                 }
-                return Ok(selectRows(*ast.select, context));
+                return Ok(selectRows(
+                    *ast.select, context, transaction));
             case SQLStatementType::Insert:
                 if (!ast.insert) {
                     return Err<RelationalSqlResult>(
                         errors::ErrorCode::ERR_QUERY_INVALID,
                         "Missing INSERT AST");
                 }
-                return Ok(insertRow(*ast.insert, context));
+                if (!transaction) {
+                    return Err<RelationalSqlResult>(
+                        errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                        "INSERT requires an active transaction provider");
+                }
+                return Ok(insertRow(
+                    *ast.insert, context, *transaction));
             case SQLStatementType::Update:
                 if (!ast.update) {
                     return Err<RelationalSqlResult>(
                         errors::ErrorCode::ERR_QUERY_INVALID,
                         "Missing UPDATE AST");
                 }
-                return Ok(updateRows(*ast.update, context));
+                if (!transaction) {
+                    return Err<RelationalSqlResult>(
+                        errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                        "UPDATE requires an active transaction provider");
+                }
+                return Ok(updateRows(
+                    *ast.update, context, *transaction));
             case SQLStatementType::Delete:
                 if (!ast.del) {
                     return Err<RelationalSqlResult>(
                         errors::ErrorCode::ERR_QUERY_INVALID,
                         "Missing DELETE AST");
                 }
-                return Ok(deleteRows(*ast.del, context));
+                if (!transaction) {
+                    return Err<RelationalSqlResult>(
+                        errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                        "DELETE requires an active transaction provider");
+                }
+                return Ok(deleteRows(
+                    *ast.del, context, *transaction));
             case SQLStatementType::CreateTable:
                 if (!ast.create_table) {
                     return Err<RelationalSqlResult>(
@@ -2658,14 +2682,17 @@ struct RelationalSqlExecutor::Impl {
 
 RelationalSqlExecutor::RelationalSqlExecutor(
     std::shared_ptr<RocksDBWrapper> storage,
-    std::shared_ptr<SecondaryIndexManager> secondary_index)
+    std::shared_ptr<SecondaryIndexManager> secondary_index,
+    std::shared_ptr<TransactionManager> transaction_manager)
     : impl_(std::make_unique<Impl>()) {
-    if (!storage || !secondary_index) {
+    if (!storage || !secondary_index || !transaction_manager) {
         throw std::invalid_argument(
-            "RelationalSqlExecutor requires storage and secondary-index providers");
+            "RelationalSqlExecutor requires storage, secondary-index, and "
+            "transaction providers");
     }
     impl_->storage = std::move(storage);
     impl_->indexes = std::move(secondary_index);
+    impl_->transactions = std::move(transaction_manager);
 }
 
 RelationalSqlExecutor::~RelationalSqlExecutor() = default;
@@ -2791,13 +2818,201 @@ Result<RelationalSqlResult> RelationalSqlExecutor::execute(
         return Err<RelationalSqlResult>(
             parsed.error().code(), parsed.error().context());
     }
+    TransactionId autocommit_transaction_id = 0;
     try {
-        return impl_->executeAst(parsed.value(), parameters);
+        if (parsed->statement_type != SQLStatementType::Insert &&
+            parsed->statement_type != SQLStatementType::Update &&
+            parsed->statement_type != SQLStatementType::Delete) {
+            return impl_->executeAst(parsed.value(), parameters);
+        }
+
+        if (impl_->active_serializable_transaction &&
+            !impl_->transactions->getTransaction(
+                *impl_->active_serializable_transaction)) {
+            impl_->active_serializable_transaction.reset();
+        }
+        if (impl_->active_serializable_transaction) {
+            return Err<RelationalSqlResult>(
+                errors::ErrorCode::ERR_CONCURRENCY_CONFLICT,
+                "Autocommit INSERT, UPDATE, and DELETE are blocked while "
+                "an explicit PostgreSQL SERIALIZABLE transaction is "
+                "active; retry after that transaction finalizes");
+        }
+
+        const auto transaction_id =
+            impl_->transactions->beginTransaction(
+                IsolationLevel::READ_COMMITTED);
+        autocommit_transaction_id = transaction_id;
+        if (transaction_id == 0) {
+            return Err<RelationalSqlResult>(
+                errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                "Failed to begin statement transaction");
+        }
+        auto transaction =
+            impl_->transactions->getTransaction(transaction_id);
+        if (!transaction) {
+            static_cast<void>(
+                impl_->transactions->rollbackTransactionOutcome(
+                    transaction_id));
+            return Err<RelationalSqlResult>(
+                errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                "Statement transaction is not active");
+        }
+        auto result =
+            impl_->executeAst(
+                parsed.value(), parameters, transaction.get());
+        if (!result) {
+            static_cast<void>(
+                impl_->transactions->rollbackTransactionOutcome(
+                    transaction_id));
+            return result;
+        }
+        const auto commit =
+            impl_->transactions->commitTransaction(transaction_id);
+        if (!commit.ok) {
+            static_cast<void>(
+                impl_->transactions->rollbackTransactionOutcome(
+                    transaction_id));
+            return Err<RelationalSqlResult>(
+                errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                commit.message.empty()
+                    ? "Statement transaction commit failed"
+                    : commit.message);
+        }
+        return result;
+    } catch (const std::exception& exception) {
+        if (autocommit_transaction_id != 0) {
+            static_cast<void>(
+                impl_->transactions->rollbackTransactionOutcome(
+                    autocommit_transaction_id));
+        }
+        return Err<RelationalSqlResult>(
+            errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+            exception.what());
+    }
+}
+
+Result<RelationalSqlResult> RelationalSqlExecutor::execute(
+    const std::string& sql,
+    const std::vector<RelationalSqlParameter>& parameters,
+    TransactionId transaction_id) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    auto parsed = impl_->parse(sql);
+    if (!parsed) {
+        return Err<RelationalSqlResult>(
+            parsed.error().code(), parsed.error().context());
+    }
+    auto transaction =
+        impl_->transactions->getTransaction(transaction_id);
+    if (!transaction) {
+        return Err<RelationalSqlResult>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            "Explicit transaction is not active");
+    }
+    try {
+        return impl_->executeAst(
+            parsed.value(), parameters, transaction.get(), true);
     } catch (const std::exception& exception) {
         return Err<RelationalSqlResult>(
             errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
             exception.what());
     }
+}
+
+Result<RelationalSqlExecutor::TransactionId>
+RelationalSqlExecutor::beginTransaction(IsolationLevel isolation) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    if (isolation != IsolationLevel::READ_COMMITTED &&
+        isolation != IsolationLevel::SERIALIZABLE) {
+        return Err<TransactionId>(
+            errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+            "The PostgreSQL compatibility adapter supports only "
+            "READ_COMMITTED autocommit and SERIALIZABLE explicit "
+            "transactions");
+    }
+    if (isolation == IsolationLevel::SERIALIZABLE &&
+        !impl_->transactions->getSSIConfig().enable_predicate_locking) {
+        return Err<TransactionId>(
+            errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+            "SERIALIZABLE is unavailable because canonical predicate "
+            "locking is disabled");
+    }
+    if (isolation == IsolationLevel::SERIALIZABLE &&
+        impl_->active_serializable_transaction &&
+        !impl_->transactions->getTransaction(
+            *impl_->active_serializable_transaction)) {
+        impl_->active_serializable_transaction.reset();
+    }
+    if (isolation == IsolationLevel::SERIALIZABLE &&
+        impl_->active_serializable_transaction) {
+        return Err<TransactionId>(
+            errors::ErrorCode::ERR_QUERY_EXECUTION_FAILED,
+            "Another explicit PostgreSQL SERIALIZABLE transaction is "
+            "already active; full overlapping SSI is unavailable and "
+            "the compatibility adapter fails closed");
+    }
+    try {
+        const auto transaction_id =
+            impl_->transactions->beginTransaction(isolation);
+        if (transaction_id == 0) {
+            return Err<TransactionId>(
+                errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+                "TransactionManager rejected transaction creation");
+        }
+        if (isolation == IsolationLevel::SERIALIZABLE) {
+            impl_->active_serializable_transaction = transaction_id;
+        }
+        return Ok(transaction_id);
+    } catch (const std::exception& exception) {
+        return Err<TransactionId>(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            exception.what());
+    }
+}
+
+Result<void> RelationalSqlExecutor::commitTransaction(
+    TransactionId transaction_id) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto status =
+        impl_->transactions->commitTransaction(transaction_id);
+    if (!status.ok) {
+        if (impl_->active_serializable_transaction == transaction_id &&
+            !impl_->transactions->getTransaction(transaction_id)) {
+            impl_->active_serializable_transaction.reset();
+        }
+        return ErrVoid(
+            errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+            status.message.empty()
+                ? "Transaction commit failed"
+                : status.message);
+    }
+    if (impl_->active_serializable_transaction == transaction_id) {
+        impl_->active_serializable_transaction.reset();
+    }
+    return OkVoid();
+}
+
+Result<void> RelationalSqlExecutor::rollbackTransaction(
+    TransactionId transaction_id) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    const auto outcome =
+        impl_->transactions->rollbackTransactionOutcome(transaction_id);
+    if (outcome ==
+            TransactionManager::RollbackOutcome::RolledBack ||
+        outcome ==
+            TransactionManager::RollbackOutcome::
+                RolledBackCompensationPending ||
+        outcome ==
+            TransactionManager::RollbackOutcome::AlreadyCompleted) {
+        if (impl_->active_serializable_transaction == transaction_id) {
+            impl_->active_serializable_transaction.reset();
+        }
+        return OkVoid();
+    }
+    return ErrVoid(
+        errors::ErrorCode::ERR_STORAGE_TRANSACTION_FAILED,
+        "Transaction rollback was not confirmed (outcome " +
+            std::to_string(static_cast<int>(outcome)) + ")");
 }
 
 }  // namespace themis::query

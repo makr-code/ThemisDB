@@ -296,9 +296,15 @@ private:
     void cancelWriteTimeout();
     /**
      * @brief Current Transaction Status.
-     * @return Return value.
+     * @return PostgreSQL ReadyForQuery status: I, T, or E.
      */
     char currentTransactionStatus() const;
+    /**
+     * @brief Roll back a live explicit transaction during terminal cleanup.
+     * @param context Diagnostic lifetime event such as disconnect or stop.
+     * @note Cleanup failures are logged and never converted into commit.
+     */
+    void rollbackActiveTransaction(const char* context) noexcept;
     
     /**
      * @brief Is Schema Query.
@@ -355,6 +361,9 @@ private:
     
     // Optional: Query engine for database integration
     std::shared_ptr<themis::query::RelationalSqlExecutor> sqlExecutor_;
+    mutable std::recursive_mutex transactionMutex_;
+    std::optional<std::uint64_t> transactionId_;
+    bool transactionFailed_ = false;
     std::function<void()> onClose_;
 };
 

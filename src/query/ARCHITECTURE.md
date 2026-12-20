@@ -69,16 +69,24 @@ Exact model backend not verifiable from final document text alone.
 
 `src/query/` owns AQL parsing, translation, planning/optimization, execution coordination, query functions, result handling, caching, and query-side federation. `QueryEngine` exposes both interface-injected and concrete RocksDB/index constructors; not every execution path is implemented solely through the injected interfaces. It does not own their persistence or index implementations. Network request admission is outside this module.
 
-The relational-SQL boundary is independent of the AQL mutation prototype.
-`SQLParser` owns the bounded SQL AST and `RelationalSqlExecutor` is the only
-provider in this slice that persists PostgreSQL-style schema metadata and
-executes provider-backed DDL/DML/SELECT. It retains host-owned shared storage
-and secondary-index providers, serializes its own operations, and uses
-RocksDB transactions plus `SecondaryIndexManager` for statement-atomic row and
-index publication. The PostgreSQL listener is a consumer; no transport-local
-translator is retained. Durable multi-statement transaction control is outside
-the executor contract. DDL uses ordered publication rather than a combined
-schema/index transaction: CREATE TABLE schema metadata is last, after all
+The relational-SQL boundary is an opt-in PostgreSQL compatibility adapter,
+independent of the AQL mutation prototype and not a replacement for AQL.
+`SQLParser` owns the bounded SQL AST and `RelationalSqlExecutor` persists
+PostgreSQL-style schema metadata and executes provider-backed DDL/DML/SELECT.
+It retains host-owned storage, secondary-index and canonical
+`TransactionManager` providers. Autocommit DML and explicit multi-statement
+sessions use manager-owned RocksDB transactions plus `SecondaryIndexManager`;
+transaction-visible scans merge the transaction's snapshot with staged writes
+and track conservative table-prefix predicate ranges for `SERIALIZABLE`.
+Because those predicate ranges do not implement complete SSI, the compatibility
+executor serializes explicit SERIALIZABLE admission: only one such transaction
+may be active, and an overlapping BEGIN is rejected. This does not change the
+canonical manager's isolation implementation or AQL's ownership of the
+non-PostgreSQL query surface.
+The PostgreSQL listener owns only protocol/session state; no transport-local
+translator or transaction engine is retained. DDL uses ordered publication
+rather than a combined schema/index transaction and is rejected inside an
+explicit transaction. CREATE TABLE schema metadata is last, after all
 constraint indexes; CREATE INDEX schema metadata follows physical creation.
 An interrupted CREATE INDEX can be retried through the same DDL, but callers
 must not infer crash-atomicity from successful synchronous cleanup.

@@ -5775,7 +5775,7 @@ int main(int argc, char* argv[]) {
         if (postgres_listen.enabled) {
             postgres_sql_executor =
                 std::make_shared<themis::query::RelationalSqlExecutor>(
-                    db, secondary_index);
+                    db, secondary_index, tx_manager);
             themis::server::PostgresWireListener::Config postgres_config;
             postgres_config.host = postgres_listen.host;
             postgres_config.port = postgres_listen.port;
