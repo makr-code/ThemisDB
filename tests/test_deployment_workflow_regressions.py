@@ -1392,6 +1392,11 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertEqual(detect["env"]["REPOSITORY"], "${{ github.repository }}")
         self.assertIn("scripts/release/resolve_release_metadata.py", detect["run"])
         self.assertIn("--validate-runtime-asset windows-zip", detect["run"])
+        self.assertIn(
+            'if [[ -z "${VERSION}" ]]',
+            detect["run"],
+        )
+        self.assertIn("require an explicit version", detect["run"])
         self.assertIn("--allow-missing-docs-db", detect["run"])
         self.assertIn("$PayloadArgs = @('--allow-missing-docs-db')",
                       step("release-winget.yml", "generate-manifests", "generate")["run"])
@@ -1462,7 +1467,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
             }
 
             prerelease, prerelease_outputs = run_bash(
-                script, directory, VERSION_INPUT="v2.4.0-alpha", **environment,
+                script, directory, VERSION_INPUT="v2.4.0-alpha", DRY_RUN="true",
+                ALLOW_PRERELEASE="false", **environment,
             )
             self.assertEqual(prerelease.returncode, 0, prerelease.stderr)
             self.assertEqual(prerelease_outputs["version"], "2.4.0-alpha")
@@ -1486,7 +1492,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 with self.subTest(version=version, allow=allow, pre=pre, draft=draft, missing=missing):
                     env = {**environment, "GH_PRE": pre, "GH_DRAFT": draft, "GH_MISSING": missing}
                     result, outputs = run_bash(script, directory, VERSION_INPUT=version,
-                                               ALLOW_PRERELEASE=allow, **env)
+                                               ALLOW_PRERELEASE=allow, DRY_RUN="true",
+                                               **env)
                     self.assertEqual(result.returncode == 0, success, result.stderr)
                     if success:
                         self.assertEqual(outputs["should-submit"], submit)
@@ -1499,7 +1506,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                         self.assertEqual(metadata["license"], "MIT License with Government Clause")
             for published in ("null", '""', '"today"'):
                 result, _ = run_bash(script, directory, VERSION_INPUT="2.4.0-alpha",
-                                     ALLOW_PRERELEASE="true",
+                                     ALLOW_PRERELEASE="true", DRY_RUN="true",
                                      **{**environment, "GH_PUBLISHED": published})
                 self.assertNotEqual(result.returncode, 0)
 
@@ -1513,18 +1520,15 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     ("v1.3.0", "2025-12-21T07:13:14Z", "themisdb-v1.3.0-windows-x64.zip"),
                 ]
             ]
-            result, outputs = run_bash(
-                script, directory, VERSION_INPUT="", ALLOW_PRERELEASE="false",
-                GH_RELEASES=json.dumps(releases), **environment,
+            run_without_version, _ = run_bash(
+                script, directory, VERSION_INPUT="", ALLOW_PRERELEASE="true",
+                DRY_RUN="true", GH_RELEASES=json.dumps(releases), **environment,
             )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(outputs["version"], "1.3.0")
-            self.assertEqual(outputs["tag"], "v1.3.0")
-            self.assertEqual(outputs["version-source"], "latest-published")
-            self.assertEqual(outputs["should-submit"], "true")
-            self.assertEqual(outputs["package-identifier"], "ThemisDB.ThemisDB")
-            metadata = json.loads((directory / "release-metadata/release-metadata.json").read_text())
-            self.assertEqual(metadata["matched_assets"]["windows-zip"], "themisdb-v1.3.0-windows-x64.zip")
+            self.assertNotEqual(run_without_version.returncode, 0)
+            self.assertIn(
+                "require an explicit version",
+                run_without_version.stdout + run_without_version.stderr,
+            )
 
     @unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
     def test_winget_workflow_generates_isolated_preview_and_stable_manifests(self):

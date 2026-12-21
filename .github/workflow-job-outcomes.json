@@ -1518,7 +1518,7 @@
       },
       "detect-release": {
         "class": "error-summary",
-        "signature": "527f525da50236a9"
+        "signature": "86171ab0d40194d8"
       },
       "download-artifacts": {
         "class": "error-summary",

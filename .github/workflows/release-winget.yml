@@ -38,9 +38,8 @@ on:
         required: false
     inputs:
       version:
-        description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published release with a Windows x64/amd64 ZIP"
-        required: false
-        default: ""
+        description: "Exact version to submit to WinGet (e.g., 2.4.0); required to prevent historical release fallback."
+        required: true
         type: string
       dry_run:
         description: "Generate and validate manifests without submitting a PR or updating GitHub issue status."
@@ -63,9 +62,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published release with a Windows x64/amd64 ZIP"
-        required: false
-        default: ""
+        description: "Exact version to submit to WinGet (e.g., 2.4.0); required to prevent historical release fallback."
+        required: true
         type: string
       dry_run:
         description: "Generate and validate manifests without submitting a PR or updating GitHub issue status."
@@ -178,16 +176,24 @@ jobs:
         env:
           VERSION_INPUT: ${{ inputs.version }}
           ALLOW_PRERELEASE: ${{ inputs.allow_prerelease }}
+          DRY_RUN: ${{ inputs.dry_run }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION="${VERSION_INPUT#v}"
+          if [[ -z "${VERSION}" ]]; then
+            echo "::error::WinGet runs require an explicit version; automatic latest-compatible fallback is disabled."
+            exit 1
+          fi
           if [[ -n "$VERSION" ]]; then
-            if ! [[ "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-([a-zA-Z0-9.]+))?$ ]]; then
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
               echo "::error::Invalid WinGet release version."; exit 1
             fi
-            suffix="${BASH_REMATCH[3]:-}"
+            suffix="${VERSION#*-}"
+            if [[ "${VERSION}" == "${suffix}" ]]; then
+              suffix=""
+            fi
             if [[ -n "$suffix" && "${ALLOW_PRERELEASE:-false}" != "true" ]]; then
               {
                 echo "version=$VERSION"
@@ -213,12 +219,16 @@ jobs:
           release_type=stable
           is_stable=true
           metadata_json=release-metadata/release-metadata.json
-          package_identifier="$(jq -r '.winget.package_identifier // "ThemisDB.ThemisDB"' "$metadata_json")"
+          package_identifier="$(
+            python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("winget", {}).get("package_identifier") or "ThemisDB.ThemisDB")' "$metadata_json"
+          )"
           should_submit=true
           if [[ "$(resolved is-prerelease)" == "true" ]]; then
             release_type=prerelease
             is_stable=false
-            package_identifier="$(jq -r '.winget.preview_package_identifier // "ThemisDB.ThemisDB.Preview"' "$metadata_json")"
+            package_identifier="$(
+              python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("winget", {}).get("preview_package_identifier") or "ThemisDB.ThemisDB.Preview")' "$metadata_json"
+            )"
             if [[ "${ALLOW_PRERELEASE:-false}" != "true" ]]; then
               should_submit=false
               echo "::notice::Skipping GitHub prerelease $VERSION; allow_prerelease is false."
