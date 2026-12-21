@@ -2601,12 +2601,20 @@ async function exercise(operation, existing, allowMissing = false, existingState
         )
         self.assertIn("FOD_TENANT", provider["env"])
         self.assertIn("SSC_TOKEN", provider["env"])
-        require_provider = next(
-            step for step in fortify_steps
-            if step.get("name") == "Require configured Fortify provider for live scans"
+        self.assertIn("DEBRICKED_TOKEN", provider["env"])
+        self.assertIn("${DEBRICKED_TOKEN:-}", provider["run"])
+        self.assertFalse(any(
+            "Require configured Fortify provider" in step.get("name", "")
+            for step in fortify_steps
+        ))
+        self.assertIn(
+            "available=false",
+            provider["run"],
         )
-        self.assertIn("available == 'false'", require_provider["if"])
-        self.assertIn("exit 1", require_provider["run"])
+        self.assertIn(
+            "vendor scan is skipped",
+            provider["run"],
+        )
         self.assertEqual(
             {name: scanner["env"][name] for name in (
                 "FOD_TENANT", "FOD_USER", "FOD_PASSWORD", "SSC_URL",
@@ -2628,7 +2636,7 @@ async function exercise(operation, existing, allowMissing = false, existingState
             "github.event_name == 'workflow_dispatch' && inputs.dry_run == true",
         )
         self.assertIn("intentionally skipped", skipped["run"])
-        self.assertIn("Scheduled runs", skipped["run"])
+        self.assertIn("otherwise they skip successfully", skipped["run"])
 
     @unittest.skipIf(os.name == "nt", "Bash script execution is covered by Linux CI")
     def test_dast_dry_run_retains_reports_and_rejects_unsupported_modes(self) -> None:
