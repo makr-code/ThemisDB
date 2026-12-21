@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -102,9 +103,39 @@ jobs:
             bash_launcher = (bin_dir / "ninja").read_text(encoding="utf-8")
 
         self.assertIn("build_telemetry_wrapper.py", batch_launcher)
+        self.assertIn("real_commands.json", batch_launcher)
         self.assertIn("exit /b %ERRORLEVEL%", batch_launcher)
         self.assertTrue(bash_launcher.startswith("#!/usr/bin/env bash\n"))
-        self.assertIn('ninja "$@"', bash_launcher)
+        self.assertIn('real_commands.json" "$@"', bash_launcher)
+
+    def test_launcher_works_without_runner_environment(self) -> None:
+        installer = load_module("build_telemetry_installer_sanitized", INSTALLER)
+        with tempfile.TemporaryDirectory(prefix="telemetry test ") as temp_dir:
+            root = Path(temp_dir)
+            bin_dir = root / "themis-build-telemetry" / "bin"
+            bin_dir.mkdir(parents=True)
+            (bin_dir / "real_commands.json").write_text(
+                json.dumps({"cmake": sys.executable}), encoding="utf-8"
+            )
+            installer.write_launchers(
+                bin_dir, {"cmake": sys.executable}, sys.executable,
+                ROOT / "tools" / "ci" / "build_telemetry_wrapper.py", windows=os.name == "nt",
+            )
+            env = os.environ.copy()
+            env.pop("RUNNER_TEMP", None)
+            env.pop("GITHUB_STEP_SUMMARY", None)
+            args = ["-c", "import sys; print(sys.argv[1]); sys.exit(7)", "argument with spaces"]
+            result = subprocess.run(
+                [str(bin_dir / ("cmake.cmd" if os.name == "nt" else "cmake")), *args],
+                cwd=root, env=env,
+                text=True, capture_output=True, check=False,
+            )
+            self.assertEqual(result.returncode, 7, result.stderr)
+            self.assertEqual(result.stdout.strip(), "argument with spaces")
+            log = root / "themis-build-telemetry" / "commands.jsonl"
+            record = json.loads(log.read_text(encoding="utf-8"))
+            self.assertEqual(record["args"], args)
+            self.assertEqual(record["exit_code"], 7)
 
     def test_wrapper_records_command_metrics(self) -> None:
         installer = INSTALLER.read_text(encoding="utf-8")
