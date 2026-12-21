@@ -642,8 +642,8 @@ def test_release_matrix_honors_sccache_backend_selection():
     workflow = yaml.safe_load((workflows / "release-build-matrix.yml").read_text(encoding="utf-8"))
     plan_step = workflow["jobs"]["prepare-release-matrix"]["steps"][0]
     matrix_script = plan_step["run"]
-    assert '"id": "linux-amd64",\n        "enable_sccache_gha": False' in matrix_script
-    assert '"id": "linux-arm64",\n        "enable_sccache_gha": False' in matrix_script
+    assert '"id": "linux-amd64",\n        "enable_sccache_gha": True' in matrix_script
+    assert '"id": "linux-arm64",\n        "enable_sccache_gha": True' in matrix_script
     assert '"id": "windows-amd64",\n        "enable_sccache_gha": True' in matrix_script
     assert '"id": "macos-arm64",\n        "enable_sccache_gha": True' in matrix_script
     assert (
@@ -652,7 +652,7 @@ def test_release_matrix_honors_sccache_backend_selection():
     )
 
 
-def test_linux_amd64_release_uses_only_local_sccache(tmp_path: Path):
+def test_linux_amd64_release_uses_native_sccache_backend(tmp_path: Path):
     workflows = Path(__file__).resolve().parents[2] / ".github" / "workflows"
     matrix = yaml.safe_load((workflows / "release-build-matrix.yml").read_text(encoding="utf-8"))
     plan = matrix["jobs"]["prepare-release-matrix"]["steps"][0]
@@ -674,7 +674,7 @@ def test_linux_amd64_release_uses_only_local_sccache(tmp_path: Path):
     lane, = _read_output_json(output, "matrix")["include"]
     assert lane["id"] == "linux-amd64"
     assert lane["release_manifest"]["source_sha"] == env["SOURCE_SHA"]
-    assert lane["enable_sccache_gha"] is False
+    assert lane["enable_sccache_gha"] is True
     assert "pkg-config sccache ccache" in lane["setup_command"]
     for command in ("configure_command", "build_command"):
         assert "CMAKE_C_COMPILER_LAUNCHER=sccache" in lane[command]
@@ -935,10 +935,10 @@ def test_vcpkg_cache_paths_match_the_installation_modes():
 @pytest.mark.parametrize(
     ("build_matrix", "os_selector", "arch_selector", "lane_id", "runs_on", "gha_enabled"),
     [
-        ("linux-amd64-only", "all", "all", "linux-amd64", "ubuntu-24.04", False),
-        ("os", "linux", "amd64", "linux-amd64", "ubuntu-24.04", False),
-        ("linux-arm64-only", "all", "all", "linux-arm64", "ubuntu-24.04-arm", False),
-        ("os", "linux", "arm64", "linux-arm64", "ubuntu-24.04-arm", False),
+        ("linux-amd64-only", "all", "all", "linux-amd64", "ubuntu-24.04", True),
+        ("os", "linux", "amd64", "linux-amd64", "ubuntu-24.04", True),
+        ("linux-arm64-only", "all", "all", "linux-arm64", "ubuntu-24.04-arm", True),
+        ("os", "linux", "arm64", "linux-arm64", "ubuntu-24.04-arm", True),
     ],
 )
 def test_linux_release_commands_keep_configured_sccache_backend(
@@ -985,7 +985,7 @@ def test_linux_release_commands_keep_configured_sccache_backend(
     assert install_sccache["if"] == (
         "steps.reuse_validate.outcome != 'success' && inputs.enable_sccache_gha "
         "&& !(runner.os == 'Windows' "
-        "&& inputs.windows_dependency_mode != 'off')"
+        "&& inputs.windows_dependency_mode == 'prepare')"
     )
 
     bin_dir = tmp_path / "bin"
