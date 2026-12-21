@@ -36,12 +36,16 @@ summary-only.
 
 `warning-summary` is reserved for an explicit non-blocking job result. A
 `continue-on-error` step inside a job does not reclassify the whole job; the
-remaining job outcome stays authoritative. The current inventory contains no
-job-level `continue-on-error` classifications.
+remaining job outcome stays authoritative.
 
 `info-summary` covers summaries, notifications, label/status feedback, and
 tracker routing. These jobs report the classified outcome of other jobs; they
 must not become an independent source of failure issues.
+
+Manifest-classified `info-summary` and `warning-summary` jobs may use
+job-level `continue-on-error`. The fail-open policy validates the manifest
+class before accepting that exception and does not accept the same mechanism
+for a build, test, security, or package step.
 
 ## Current distribution
 

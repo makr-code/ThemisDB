@@ -714,6 +714,21 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                     self.assertEqual(caller["uses"], "./.github/workflows/reusable-cmake-build.yml")
                     self.assertEqual(caller["permissions"], expected)
 
+    def test_pr_afl_findings_are_packaged_before_artifact_upload(self) -> None:
+        job = load_workflow("security-fuzzing.yml")["jobs"]["pr-fuzz"]
+        steps = job["steps"]
+        package = next(
+            step for step in steps
+            if step.get("name") == "Package AFL findings for portable artifact upload"
+        )
+        upload = next(step for step in steps if step.get("name") == "Upload AFL findings")
+        self.assertLess(steps.index(package), steps.index(upload))
+        self.assertIn("tar -C build-fuzz -czf", package["run"])
+        self.assertEqual(
+            upload["with"]["path"],
+            "build-fuzz/portable-artifacts/afl-findings.tar.gz",
+        )
+
     def test_pr_gate_feedback_permissions_are_scoped_to_mutating_jobs(self) -> None:
         workflow_permissions = {"contents": "read"}
         issue_and_pr_permissions = {
@@ -805,6 +820,24 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 self.assertTrue(writes)
                 self.assertTrue(
                     all("github.event_name == 'pull_request'" in step["if"] for step in writes)
+                )
+
+        for name in ("gate-distributed-knowledge.yml", "test-helm-chart.yml"):
+            with self.subTest(nonblocking_feedback=name):
+                feedback = load_workflow(name)["jobs"]["gate-feedback"]
+                self.assertEqual(
+                    feedback["permissions"],
+                    {"issues": "write", "pull-requests": "write"},
+                )
+                mutations = [
+                    step for step in feedback["steps"]
+                    if step.get("id", "").startswith("feedback-")
+                ]
+                self.assertTrue(mutations)
+                self.assertTrue(all(step.get("continue-on-error") is True for step in mutations))
+                self.assertTrue(
+                    any(step.get("name") == "Record feedback limitations"
+                        for step in feedback["steps"])
                 )
 
         primary_feedback = load_workflow("gate-pr-primary-doc-structure.yml")["jobs"]["gate-feedback"]

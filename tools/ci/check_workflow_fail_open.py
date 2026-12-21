@@ -23,6 +23,7 @@ GATE_WORKFLOW_NAMES = {
     "release-evidence-chain.yml",
     "wiki-pr-gate.yml",
 }
+OUTCOME_MANIFEST_PATH = Path(".github/workflow-job-outcomes.json")
 
 
 def _is_gate_workflow(path: Path) -> bool:
@@ -172,6 +173,28 @@ def _exceptions_in_workflow(path: Path, relative_path: str) -> list[dict[str, st
     return exceptions
 
 
+def _manifest_nonblocking_job(repo_root: Path, workflow: str, job: str) -> bool:
+    manifest_path = repo_root / OUTCOME_MANIFEST_PATH
+    if not manifest_path.is_file():
+        return False
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    jobs = manifest.get("jobs", {})
+    entry = (
+        jobs.get(workflow)
+        or jobs.get(Path(workflow).name)
+        or {}
+    ).get(job, {})
+    job_class = entry.get("class") if isinstance(entry, dict) else None
+    definition = manifest.get("classes", {}).get(job_class, {})
+    return (
+        isinstance(definition, dict)
+        and definition.get("blocking") is False
+    )
+
+
 def _exception_key(exception: dict[str, Any]) -> tuple[str, str, str, str, str]:
     return tuple(
         str(exception.get(key, ""))
@@ -234,8 +257,16 @@ def validate_fail_open_exceptions(
             continue
         for exception in exceptions:
             key = _exception_key(exception)
-            found[key] += 1
-            if key not in allowed:
+            manifest_nonblocking = (
+                exception["step"] == "<job>"
+                and exception["kind"] == "continue-on-error"
+                and _manifest_nonblocking_job(
+                    repo_root, relative_path, exception["job"]
+                )
+            )
+            if not manifest_nonblocking:
+                found[key] += 1
+            if key not in allowed and not manifest_nonblocking:
                 errors.append(
                     f"{relative_path}: unclassified {exception['kind']} in "
                     f"{exception['job']}/{exception['step']}: {exception['match']}"

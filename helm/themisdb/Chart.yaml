@@ -2,8 +2,8 @@ apiVersion: v2
 name: themisdb
 description: A Helm chart for ThemisDB - Multi-Model Database with ACID Transactions
 type: application
-version: 2.4.0
-appVersion: "2.4.0"
+version: 2.4.5
+appVersion: "2.4.5"
 keywords:
   - database
   - multi-model

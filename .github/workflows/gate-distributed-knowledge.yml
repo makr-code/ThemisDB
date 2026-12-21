@@ -284,11 +284,14 @@ jobs:
     timeout-minutes: 15
     permissions:
       issues: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - name: Post or update failure feedback
+        id: feedback-comment
+        continue-on-error: true
         uses: ./.github/actions/status-flags-and-issues
         with:
           repo-token: ${{ github.token }}
@@ -304,6 +307,8 @@ jobs:
           source-run-id: ${{ github.run_id }}
           source-sha: ${{ github.sha }}
       - name: Apply failure label
+        id: feedback-label
+        continue-on-error: true
         uses: ./.github/actions/status-flags-and-issues
         with:
           repo-token: ${{ github.token }}
@@ -313,3 +318,16 @@ jobs:
           source-workflow: ${{ github.workflow }}
           source-run-id: ${{ github.run_id }}
           source-sha: ${{ github.sha }}
+      - name: Record feedback limitations
+        if: always()
+        shell: bash
+        run: |
+          if [[ "${{ steps.feedback-comment.outcome }}" != "success" ||
+                "${{ steps.feedback-label.outcome }}" != "success" ]]; then
+            echo "::warning::PR feedback could not be mutated; inspect the workflow run and apply labels/comments manually."
+          fi
+          {
+            echo "## Distributed knowledge feedback"
+            echo "- Comment outcome: \`${{ steps.feedback-comment.outcome || 'not-run' }}\`"
+            echo "- Label outcome: \`${{ steps.feedback-label.outcome || 'not-run' }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

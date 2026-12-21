@@ -1,6 +1,28 @@
 {
   "exceptions": [
     {
+      "workflow": ".github/workflows/gate-distributed-knowledge.yml",
+      "job": "gate-feedback",
+      "step": "Post or update failure feedback",
+      "kind": "continue-on-error",
+      "match": "True",
+      "count": 1,
+      "rationale": "PR comment mutation is informational; the feedback summary remains non-blocking and reports the failed mutation.",
+      "owner": "ThemisDB CI Maintainers",
+      "expires": "2027-03-31"
+    },
+    {
+      "workflow": ".github/workflows/gate-distributed-knowledge.yml",
+      "job": "gate-feedback",
+      "step": "Apply failure label",
+      "kind": "continue-on-error",
+      "match": "True",
+      "count": 1,
+      "rationale": "PR label mutation is informational; the feedback summary remains non-blocking and reports the failed mutation.",
+      "owner": "ThemisDB CI Maintainers",
+      "expires": "2027-03-31"
+    },
+    {
       "workflow": ".github/workflows/gate-pr-doc-metadata.yml",
       "job": "doc-metadata-gate",
       "step": "Open tracker issue on metadata FAIL",

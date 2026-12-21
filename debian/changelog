@@ -1,4 +1,4 @@
-themisdb (1.0.0-1) unstable; urgency=medium
+themisdb (2.4.5-alpha) unstable; urgency=medium
 
   * Initial release of ThemisDB
   * Multi-model database with relational, graph, vector, and time-series support

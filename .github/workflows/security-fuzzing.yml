@@ -370,12 +370,25 @@ jobs:
         with:
           path: .fuzz-cache
           key: parser-fuzz-pr-${{ github.event.pull_request.number }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Package AFL findings for portable artifact upload
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build-fuzz/portable-artifacts
+          if [ -d build-fuzz/afl-findings ]; then
+            tar -C build-fuzz -czf \
+              build-fuzz/portable-artifacts/afl-findings.tar.gz \
+              afl-findings
+          else
+            echo "::notice::No AFL findings directory was produced."
+          fi
       - name: Upload AFL findings
         if: always()
         uses: actions/upload-artifact@v5
         with:
           name: pr-afl-findings-${{ github.run_number }}
-          path: build-fuzz/afl-findings
+          path: build-fuzz/portable-artifacts/afl-findings.tar.gz
           if-no-files-found: warn
           retention-days: 30
 

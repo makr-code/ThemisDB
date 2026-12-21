@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   evidence, hard error with summary-only feedback, warning, or informational
   summary. A reviewed manifest of all 413 job definitions and source signatures
   fails closed on renamed, removed, added or changed jobs.
+- CI failure propagation now treats manifest-classified summary and notification
+  jobs as non-blocking without weakening build/test gates. PR feedback permission
+  failures are retained in the run summary, AFL findings are uploaded as a
+  portable archive, and ARM64 sccache plus release/SDK versions are aligned
+  with their canonical contracts.
 
 ### Added - Governed Agent Skills entity-read host
 ### Added - Fresh Developer DB graph-v2 storage mode
