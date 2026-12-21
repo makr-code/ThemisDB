@@ -938,13 +938,21 @@ run. Docker Hub overwrite is permitted only for an explicit
 issue-comment approval authorizes dispatch, while this downstream job authorizes
 the actual registry mutation.
 
-Docker Hub portal metadata is governed by `docker/HUB_METADATA.json`. The
-release workflow writes short/long descriptions and the immutable-tag policy,
+Portal metadata is governed by `packaging/PUBLISHING_METADATA.json`. GitHub
+Release titles and overview, Docker Hub short/long descriptions and immutable-tag
+policy, and WinGet publisher/identifier/tag defaults derive from this single
+source. The Docker release workflow
 verifies configured categories, and emits a 90-day metadata evidence artifact.
 Logo/avatar, source-link, collaborator, visibility and automated-build settings
 are portal-only fields without a documented update endpoint; the workflow
 reports their exact required values and the `.logo` source asset as a manual
 human check instead of claiming successful automation.
+
+The same product metadata is resolved into WinGet manifests through
+`resolve_release_metadata.py`; the GitHub Release staging script applies the
+central title and managed Overview block before the generated/dynamic changelog
+content. Version, commit, checksum, release notes and assets remain release
+inputs, not duplicated static metadata.
 
 ### Approval Workflow Permission Model
 

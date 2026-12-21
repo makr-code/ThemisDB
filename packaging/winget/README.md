@@ -91,6 +91,10 @@ Die Ausgabe landet unter `packaging/winget/manifests/t/ThemisDB/ThemisDB/<versio
 - `ReleaseNotes` stammen aus dem GitHub-Release-Body. Fehlt dieser, wird
   ausschließlich der exakt passende Versionsabschnitt aus `CHANGELOG.md`
   verwendet; fehlen beide Quellen, wird die Veröffentlichung blockiert.
+- Publisher, URLs, Lizenz, Package-/Preview-Identifier, Moniker, Tags und
+  Kurzbeschreibungen werden aus `packaging/PUBLISHING_METADATA.json` über
+  `scripts/release/resolve_release_metadata.py` bezogen. GitHub-About- und
+  Workflow-Feldwerte sind keine parallele Source of Truth mehr.
 - Das referenzierte Windows-ZIP enthält die kanonische Release-Dokumentation
   (`README.md`, `CHANGELOG.md`, `QUICKSTART.md`, `SETUP.md`,
   `RELEASE_STRATEGY.md`, `VERSIONING.md`, `VERSION` und `LICENSE`).

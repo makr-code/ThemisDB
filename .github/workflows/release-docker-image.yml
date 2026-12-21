@@ -460,7 +460,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release/publish_dockerhub_description.py \
-            --metadata docker/HUB_METADATA.json \
+            --metadata packaging/PUBLISHING_METADATA.json \
             --repo-root . \
             --release-version "${RELEASE_VERSION}" \
             --release-url "${RELEASE_URL}" \
@@ -982,7 +982,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release/publish_dockerhub_description.py \
-            --metadata docker/HUB_METADATA.json \
+            --metadata packaging/PUBLISHING_METADATA.json \
             --repo-root . \
             --release-version "${RELEASE_VERSION}" \
             --release-url "${RELEASE_URL}" \

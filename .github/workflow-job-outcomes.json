@@ -1234,11 +1234,11 @@
       },
       "merge-image-manifest": {
         "class": "error-summary",
-        "signature": "56440c0f26931f5c"
+        "signature": "9ccd82b7a41be4ba"
       },
       "prepare-release-context": {
         "class": "error-summary",
-        "signature": "dd2601aabdcf9799"
+        "signature": "c01ad36ebc1d2077"
       },
       "publication-gate": {
         "class": "error-summary",
@@ -1384,7 +1384,7 @@
       },
       "publish-release": {
         "class": "error-summary",
-        "signature": "500f7e839be65cb5"
+        "signature": "cb0ca92d9281d462"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1518,7 +1518,7 @@
       },
       "detect-release": {
         "class": "error-summary",
-        "signature": "1967aa2572c96997"
+        "signature": "527f525da50236a9"
       },
       "download-artifacts": {
         "class": "error-summary",
@@ -1534,7 +1534,7 @@
       },
       "generate-manifests": {
         "class": "error-summary",
-        "signature": "63038aa0981b77c2"
+        "signature": "8ec485d36a975e3d"
       },
       "mark-release-pending": {
         "class": "info-summary",

@@ -1546,6 +1546,10 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     "exit 0\n"
                 )
                 python.chmod(0o755)
+                (binaries / "python3.cmd").write_text(
+                    '@echo off\r\necho %*>>%PYTHON_ARGS_LOG%\r\nexit /b 0\r\n',
+                    encoding="utf-8",
+                )
                 artifacts = directory / "release-artifacts"
                 artifacts.mkdir()
                 archive = artifacts / "ThemisDB-Windows-x64.zip"
@@ -1568,6 +1572,16 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     "copyright": "Copyright (c) 2025 The ThemisDB Authors",
                     "release_url": f"https://github.com/example/ThemisDB/releases/tag/v{version}",
                     "release_notes": "Release notes from GitHub", "tags": ["database", "vector"],
+                    "winget": {
+                        "package_identifier": "ThemisDB.ThemisDB",
+                        "preview_package_identifier": "ThemisDB.ThemisDB.Preview",
+                        "package_name": "ThemisDB",
+                        "preview_package_name": "ThemisDB Preview",
+                        "moniker": "themisdb",
+                        "preview_moniker": "themisdb-preview",
+                        "short_description_de": "Zentrale Multi-Modell-Datenbank",
+                        "tags": ["database", "vector", "aql"],
+                    },
                     "assets": [{"name": archive.name, "url": asset_url, "size": 1, "sha256": digest}],
                 }))
                 output = directory / "output"
@@ -1597,6 +1611,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 self.assertEqual(locale["ShortDescription"], "Hybrid database from GitHub metadata")
                 self.assertEqual(locale["ReleaseNotes"], "Release notes from GitHub")
                 self.assertEqual(locale["Tags"], ["database", "vector"])
+                self.assertIn("Zentrale Multi-Modell-Datenbank",
+                              (manifests / f"{identifier}.locale.de-DE.yaml").read_text())
                 metadata_file = directory / "release-metadata/release-metadata.json"
                 metadata = json.loads(metadata_file.read_text())
                 metadata["assets"][0]["sha256"] = "b" * 64
@@ -1655,7 +1671,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
         )
         self.assertIn("--dry-run", prepare)
         self.assertIn("publish_dockerhub_description.py", publish)
-        self.assertIn("--metadata docker/HUB_METADATA.json", publish)
+        self.assertIn("--metadata packaging/PUBLISHING_METADATA.json", publish)
         self.assertIn("--report", publish)
         self.assertNotIn("--token", publish)
         upload = next(

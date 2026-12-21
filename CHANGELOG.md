@@ -43,9 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release cache churn is bounded to one daily lane snapshot, Docker writes a
   single shared BuildKit scope, and manual release dispatches now offer safe
   platform presets instead of requiring three coordinated scope selectors.
-- Docker Hub metadata is now sourced from `docker/HUB_METADATA.json`: short and
-  full description, immutable-tag policy, category verification and portal-only
-  logo/source/collaborator visibility checks are recorded as release evidence.
+- Release publishing metadata is centralized in
+  `packaging/PUBLISHING_METADATA.json`: GitHub release title/overview, Docker Hub
+  short/full description and policy, and WinGet publisher/identifier/tag
+  defaults now share one source of truth.
 
 ### Added - Governed Agent Skills entity-read host
 ### Added - Fresh Developer DB graph-v2 storage mode

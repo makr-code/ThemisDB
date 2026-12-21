@@ -82,6 +82,18 @@ def load_metadata(path: Path, version: str) -> dict[str, object]:
         raise ValueError(f"Invalid Docker Hub metadata JSON: {error}") from error
     if not isinstance(metadata, dict):
         raise ValueError("Docker Hub metadata root must be a JSON object.")
+    product = metadata.get("product")
+    docker = metadata.get("docker_hub")
+    if not isinstance(product, dict) or not isinstance(docker, dict):
+        raise ValueError("Publishing metadata requires product and docker_hub objects.")
+    merged = {
+        **product,
+        **docker,
+        "short_description": product.get("short_description"),
+        "source_url": product.get("source_url"),
+        "logo_asset": product.get("logo_asset"),
+        "logo_url": product.get("logo_url"),
+    }
     required = (
         "repository",
         "short_description",
@@ -95,17 +107,17 @@ def load_metadata(path: Path, version: str) -> dict[str, object]:
         "immutable_tags",
         "manual_fields",
     )
-    missing = [name for name in required if name not in metadata]
+    missing = [name for name in required if name not in merged]
     if missing:
         raise ValueError(f"Docker Hub metadata is missing fields: {', '.join(missing)}")
-    categories = metadata["categories"]
+    categories = merged["categories"]
     if (
         not isinstance(categories, list)
         or not categories
         or not all(isinstance(item, str) and item.strip() for item in categories)
     ):
         raise ValueError("Docker Hub categories must be a non-empty string list.")
-    immutable = metadata["immutable_tags"]
+    immutable = merged["immutable_tags"]
     if (
         not isinstance(immutable, dict)
         or not isinstance(immutable.get("enabled"), bool)
@@ -113,15 +125,15 @@ def load_metadata(path: Path, version: str) -> dict[str, object]:
         or not all(isinstance(rule, str) for rule in immutable["rules"])
     ):
         raise ValueError("Docker Hub immutable_tags requires enabled and string rules.")
-    manual = metadata["manual_fields"]
+    manual = merged["manual_fields"]
     if not isinstance(manual, dict) or not manual:
         raise ValueError("Docker Hub manual_fields must describe portal-only settings.")
     if not re.fullmatch(
-        r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", str(metadata["repository"])
+        r"[A-Za-z0-9._-]+/[A-Za-z0-9._-]+", str(merged["repository"])
     ):
-        raise ValueError(f"Invalid Docker Hub repository '{metadata['repository']}'.")
+        raise ValueError(f"Invalid Docker Hub repository '{merged['repository']}'.")
     rendered_metadata = json.loads(
-        json.dumps(metadata).replace("{{RELEASE_VERSION}}", version)
+        json.dumps(merged).replace("{{RELEASE_VERSION}}", version)
     )
     for field in ("project_url", "documentation_url", "source_url", "logo_url"):
         if not str(rendered_metadata[field]).startswith("https://"):

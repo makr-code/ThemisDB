@@ -239,13 +239,27 @@ if ($PublishGitHub) {
         $GitHubRepo = Resolve-GitHubRepoFromOrigin
     }
 
-    $notes = "Local best-practice release package (no CI/CD)."
+    $publishingMetadataPath = Join-Path $PSScriptRoot "..\..\packaging\PUBLISHING_METADATA.json"
+    $publishingMetadata = Get-Content $publishingMetadataPath -Raw | ConvertFrom-Json
+    $releaseTitle = [string]$publishingMetadata.github_release.name_template
+    $releaseTitle = $releaseTitle.Replace("{{TAG}}", $Tag)
+    $notes = @"
+## $releaseTitle
+
+$($publishingMetadata.product.description)
+
+$($publishingMetadata.github_release.documentation_note.Replace("{{TAG}}", $Tag))
+
+$($publishingMetadata.github_release.security_note)
+
+Local best-practice release package (manual path).
+"@
 
     Invoke-Step "Publish GitHub release" {
         $ghArgs = @(
             "release", "create", $Tag,
             "--repo", $GitHubRepo,
-            "--title", $Tag,
+            "--title", $releaseTitle,
             "--notes", $notes,
             $zipFile,
             $shaFile,

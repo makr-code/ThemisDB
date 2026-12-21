@@ -212,12 +212,13 @@ jobs:
           VERSION="$(resolved version)"
           release_type=stable
           is_stable=true
-          package_identifier=ThemisDB.ThemisDB
+          metadata_json=release-metadata/release-metadata.json
+          package_identifier="$(jq -r '.winget.package_identifier // "ThemisDB.ThemisDB"' "$metadata_json")"
           should_submit=true
           if [[ "$(resolved is-prerelease)" == "true" ]]; then
             release_type=prerelease
             is_stable=false
-            package_identifier=ThemisDB.ThemisDB.Preview
+            package_identifier="$(jq -r '.winget.preview_package_identifier // "ThemisDB.ThemisDB.Preview"' "$metadata_json")"
             if [[ "${ALLOW_PRERELEASE:-false}" != "true" ]]; then
               should_submit=false
               echo "::notice::Skipping GitHub prerelease $VERSION; allow_prerelease is false."
@@ -380,10 +381,16 @@ jobs:
             throw 'Windows ZIP must contain a valid TinyLlama payload.'
           }
           $PreviewArgs = @{}
-          if ($PackageIdentifier -eq 'ThemisDB.ThemisDB.Preview') {
+          $WingetMetadata = $Metadata.winget
+          $PreviewIdentifier = if ($WingetMetadata) {
+            $WingetMetadata.preview_package_identifier
+          } else {
+            'ThemisDB.ThemisDB.Preview'
+          }
+          if ($PackageIdentifier -eq $PreviewIdentifier) {
             $PreviewArgs = @{
-              PackageName = 'ThemisDB Preview'
-              Moniker = 'themisdb-preview'
+              PackageName = if ($WingetMetadata) { $WingetMetadata.preview_package_name } else { 'ThemisDB Preview' }
+              Moniker = if ($WingetMetadata) { $WingetMetadata.preview_moniker } else { 'themisdb-preview' }
               PortableCommandAlias = 'themis_server_preview'
             }
           }

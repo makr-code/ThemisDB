@@ -16,17 +16,27 @@ function fixture(options = {}) {
     ? files.get(path.basename(args[0])) : originalFs.readFileSync(...args);
   const uploads = [];
   const created = [];
+  const updated = [];
   const issues = [];
   const comments = [];
   const assets = [];
   const repos = {
     async getReleaseByTag() {
       if (!options.existing) throw Object.assign(new Error('Not found'), { status: 404 });
-      return { data: { id: 1, draft: !options.published, html_url: 'https://example.invalid/release' } };
+      return { data: { id: 1, draft: !options.published, html_url: 'https://example.invalid/release',
+        name: `ThemisDB ${options.tag || 'v2.4.0'}`, body: 'Generated release notes' } };
     },
     async createRelease(data) {
       created.push(data);
-      return { data: { id: 1, draft: data.draft, html_url: 'https://example.invalid/release' } };
+      return { data: { id: 1, draft: data.draft, html_url: 'https://example.invalid/release',
+        name: data.name, body: 'Generated release notes' } };
+    },
+    async updateRelease(data) {
+      updated.push(data);
+      return { data: {
+        id: data.release_id, draft: true, html_url: 'https://example.invalid/release',
+        name: data.name, body: data.body,
+      } };
     },
     async listReleaseAssets() { return assets; },
     async deleteReleaseAsset() {},
@@ -48,7 +58,7 @@ function fixture(options = {}) {
     async paginate(method, args) { return method(args); },
   };
   return {
-    releaseDir, uploads, created, issues, comments, files,
+    releaseDir, uploads, created, updated, issues, comments, files,
     args: { github, context: { repo: { owner: 'test', repo: 'test' } },
       core: { setOutput() {} }, tag: 'v2.4.0', sourceSha: 'a'.repeat(40), releaseDir },
     cleanup() { Object.assign(fs, originalFs); },
@@ -64,6 +74,9 @@ test('complete assets are staged as draft and receive an approval issue', async 
     assert.deepEqual(f.issues[0].labels, ['release-review']);
     assert.match(f.issues[0].body, /## Release Version: v2\.4\.0/);
     assert.match(f.issues[0].body, /- \[ \] Review unresolved security/);
+    assert.equal(f.created[0].name, 'ThemisDB v2.4.0');
+    assert.match(f.updated[0].body, /publishing-metadata:start/);
+    assert.match(f.updated[0].body, /Installation, release verification/);
   } finally { f.cleanup(); }
 });
 

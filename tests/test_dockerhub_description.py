@@ -49,7 +49,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
     def test_hub_readme_is_renderable_and_bounded(self):
         template = (ROOT / "docker/HUB_README.md").read_text(encoding="utf-8")
         metadata = PUBLISHER.load_metadata(
-            ROOT / "docker/HUB_METADATA.json", "v2.4.5-alpha"
+            ROOT / "packaging/PUBLISHING_METADATA.json", "v2.4.5-alpha"
         )
         rendered = PUBLISHER.render_readme(
             template,
@@ -66,7 +66,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
 
     def test_metadata_covers_portal_and_manual_fields(self):
         metadata = PUBLISHER.load_metadata(
-            ROOT / "docker/HUB_METADATA.json", "v2.4.5"
+            ROOT / "packaging/PUBLISHING_METADATA.json", "v2.4.5"
         )
         self.assertEqual(metadata["repository"], "themisdb/themisdb")
         self.assertIn("Databases & storage", metadata["categories"])
@@ -84,7 +84,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
 
     def test_publish_updates_and_verifies_supported_metadata(self):
         metadata = PUBLISHER.load_metadata(
-            ROOT / "docker/HUB_METADATA.json", "v2.4.5"
+            ROOT / "packaging/PUBLISHING_METADATA.json", "v2.4.5"
         )
         responses = [
             {"token": "jwt"},
@@ -113,7 +113,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
 
     def test_publish_rejects_missing_category_drift(self):
         metadata = PUBLISHER.load_metadata(
-            ROOT / "docker/HUB_METADATA.json", "v2.4.5"
+            ROOT / "packaging/PUBLISHING_METADATA.json", "v2.4.5"
         )
         with mock.patch.object(PUBLISHER, "request_json", side_effect=[
             {"token": "jwt"},
@@ -132,7 +132,7 @@ class DockerHubDescriptionTests(unittest.TestCase):
 
     def test_summary_lists_api_managed_and_portal_only_metadata(self):
         metadata = PUBLISHER.load_metadata(
-            ROOT / "docker/HUB_METADATA.json", "v2.4.5"
+            ROOT / "packaging/PUBLISHING_METADATA.json", "v2.4.5"
         )
         with tempfile.TemporaryDirectory() as temporary:
             summary = Path(temporary) / "summary.md"

@@ -327,6 +327,7 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import datetime
+          import json
           import os
           import pathlib
           import subprocess
@@ -338,8 +339,16 @@ jobs:
           previous = os.environ["LAST_NIGHTLY"]
           changelog = git("log", "--oneline", "-20", f"{previous}..HEAD" if previous else "HEAD")
           metadata = pathlib.Path("build-metadata.json").read_text()
+          publishing = json.loads(
+              pathlib.Path("packaging/PUBLISHING_METADATA.json").read_text()
+          )
+          product = publishing["product"]
           notes = (
               f"# ThemisDB Nightly Release — {datetime.datetime.now(datetime.timezone.utc):%Y-%m-%d}\n\n"
+              f"{product['description']}\n\n"
+              f"- Documentation: {product['documentation_url']}\n"
+              f"- Support: {product['support_url']}\n"
+              f"- Source: {product['source_url']}\n\n"
               f"**Build Number:** `{os.environ['GITHUB_RUN_NUMBER']}`  \n"
               f"**Commit:** [`{git('rev-parse', '--short', 'HEAD')}`]"
               f"({os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/commit/{sha})  \n"
@@ -350,6 +359,8 @@ jobs:
               f"````\n{changelog}\n````\n\n"
               "## Build Metadata\n\n"
               f"```json\n{metadata.rstrip()}\n```\n"
+              "\n## Verification\n\n"
+              f"Verify `SHA256SUMS.txt` and attached provenance evidence before deployment.\n"
           )
           pathlib.Path("release-notes.md").write_text(notes)
           PY
@@ -369,7 +380,12 @@ jobs:
             const fs = require('fs');
             const path = require('path');
             const {execFileSync} = require('child_process');
+            const publishing = JSON.parse(
+              fs.readFileSync('packaging/PUBLISHING_METADATA.json', 'utf8')
+            );
             const {SOURCE_SHA: sha, NIGHTLY_TAG: tag, BUILD_VERSION: version} = process.env;
+            const releaseName = publishing.github_release.nightly_name_template
+              .replaceAll('{{TAG}}', tag);
             const metadata = JSON.parse(fs.readFileSync('build-metadata.json', 'utf8'));
             const head = execFileSync('git', ['rev-parse', 'HEAD'], {encoding: 'utf8'}).trim();
             if (!/^[0-9a-f]{40}$/.test(sha) || head !== sha ||
@@ -447,9 +463,15 @@ jobs:
               if (existingAssets.some(asset => !expectedNames.has(asset.name))) {
                 throw new Error('Existing nightly draft contains unexpected assets');
               }
+              await github.rest.repos.updateRelease({
+                ...repo,
+                release_id: release.id,
+                name: releaseName,
+                body: fs.readFileSync('release-notes.md', 'utf8'),
+              });
             } else {
               const created = await github.rest.repos.createRelease({
-                ...repo, tag_name: tag, target_commitish: sha, name: tag,
+                ...repo, tag_name: tag, target_commitish: sha, name: releaseName,
                 body: fs.readFileSync('release-notes.md', 'utf8'), prerelease: true, draft: true,
               });
               release = created.data;

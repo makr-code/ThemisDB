@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -137,6 +138,34 @@ class ReleaseMetadataResolverTests(unittest.TestCase):
         self.assertEqual(metadata["tags"], ["database", "graph", "vector"])
         self.assertEqual(outputs["license"], "MIT License with Government Clause")
         self.assertEqual(outputs["source"], "explicit")
+
+    def test_publishing_metadata_is_single_source_for_portal_defaults(self):
+        target = self.directory / "packaging"
+        target.mkdir()
+        shutil.copyfile(
+            ROOT / "packaging/PUBLISHING_METADATA.json",
+            target / "PUBLISHING_METADATA.json",
+        )
+        with mock.patch.object(
+            RESOLVER_MODULE, "gh_api", return_value=repository_response()
+        ):
+            metadata = RESOLVER_MODULE.resolve_repository(
+                REPO, self.directory
+            )
+        self.assertEqual(
+            metadata["description"],
+            "High-performance multi-model database with ACID, graph, vector, time-series, and AQL.",
+        )
+        self.assertEqual(metadata["publisher"], "ThemisDB Team")
+        self.assertEqual(metadata["homepage"], "https://github.com/makr-code/ThemisDB")
+        self.assertEqual(
+            metadata["publishing_metadata_source"],
+            "packaging/PUBLISHING_METADATA.json",
+        )
+        self.assertEqual(
+            metadata["winget"]["preview_package_identifier"],
+            "ThemisDB.ThemisDB.Preview",
+        )
 
     def test_spdx_license_and_valid_homepage_are_used(self):
         self.responses[f"repos/{REPO}"] = repository_response(
