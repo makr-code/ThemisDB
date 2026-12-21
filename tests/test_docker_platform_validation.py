@@ -2,6 +2,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -315,7 +316,7 @@ docker() {
 
         steps = workflow["jobs"]["build"]["steps"]
         by_name = {step["name"]: step for step in steps}
-        self.assertIn("!inputs.dry_run", by_name["Log in to Docker Hub"]["if"])
+        self.assertNotIn("Log in to Docker Hub", by_name)
         self.assertEqual(
             by_name["Log in to GitHub Container Registry (OIDC)"]["if"],
             "inputs.push_to_registry && !inputs.dry_run",
@@ -718,6 +719,14 @@ docker() {
             (source / "docker").mkdir(parents=True)
             for name in ("Dockerfile.unified", "vcpkg-community.json"):
                 shutil.copyfile(REPO_ROOT / "docker" / name, source / "docker" / name)
+            monitoring_entrypoint = (
+                REPO_ROOT / "docker" / "monitoring" / "entrypoint.sh"
+            )
+            relocated_entrypoint = (
+                source / "docker" / "monitoring" / "entrypoint.sh"
+            )
+            relocated_entrypoint.parent.mkdir(parents=True)
+            shutil.copy2(monitoring_entrypoint, relocated_entrypoint)
             if not omit_optional_source_features:
                 shutil.copyfile(
                     REPO_ROOT / "docker" / "docker-compose.devdb-gemma4.yml",
@@ -791,7 +800,7 @@ docker() {
             validator = root / "validator.py"
             shutil.copyfile(VALIDATOR, validator)
             self.assertFalse((source / "tests").exists())
-            command = ["python3", str(validator), "-v"]
+            command = [sys.executable, str(validator), "-v"]
             env = {**os.environ, "THEMIS_SOURCE_ROOT": str(source)}
             if execute_workflow:
                 def git(directory: Path, *args: str) -> str:
