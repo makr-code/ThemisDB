@@ -647,12 +647,14 @@ All downstream build and deployment paths resolve release and package metadata t
 
 | Workflow | Resolution | Metadata consumers |
 |---|---|---|
-| `release-winget.yml` | `version` input optional; blank resolves the newest published canonical `vX.Y.Z[-suffix]` release (prereleases only with `allow_prerelease=true`, nightly tags excluded). Requires exactly one non-empty `windows-x64/amd64 .zip` asset. | Installer URL from the GitHub asset, SHA-256 cross-checked against the GitHub asset digest, `-MetadataPath` for publisher, URLs, license, short description, release notes, tags |
+| `release-winget.yml` | An explicit `version` is required for manual and reusable calls, including dry runs; blank values fail. The exact published release requires one non-empty `windows-x64/amd64 .zip` asset that passes runtime payload validation; no other release is substituted. Prereleases require `allow_prerelease=true`. | Installer URL from the GitHub asset, SHA-256 cross-checked against the GitHub asset digest, `-MetadataPath` for publisher, URLs, license, short description, release notes, tags |
 | `release-windows-distribution.yml` | Explicit release tag; release must be published | Scoop `homepage`/`license`/`description`, Chocolatey `authors`/`projectUrl`/`licenseUrl`/`description`/`releaseNotes`/`tags`; JSON in `meta/release-metadata.json` |
 | `release-linux-distribution.yml` | Explicit release tag; release must be published | DEB `Release` description; JSON validated and shipped in `meta/release-metadata.json` |
 | `reusable-docker-image-platform.yml` | Repository metadata only (`--repository-only`) | OCI labels `source`, `url`, `documentation`, `description`, `licenses`, `vendor`, `version`, `revision` |
 
 Field sources: GitHub repository `description`, `homepage` (invalid values such as `https:\\host` fall back to the repository URL with a warning), `topics` (tags), the license SPDX id (or the first line of `LICENSE` when GitHub reports `NOASSERTION`), the `LICENSE` copyright holder (publisher), and the GitHub Release body/URL. Missing description, missing license, unpublished/draft releases, non-ISO `published_at`, missing/ambiguous/empty assets, and invalid version or repository values stop the workflow with an `::error::` message. Payload validation (`validate_runtime_payload.py`), the separate Preview identifier, prerelease opt-in, `dry_run=true` defaults and human approval are unchanged.
+
+The shared resolver still supports automatic release selection when used without a version; the WinGet workflow does not expose that behavior.
 
 ### Correcting a defective published asset
 

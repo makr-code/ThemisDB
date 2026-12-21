@@ -10,11 +10,10 @@ name: "Release: WinGet Consumer"
 # Automated WinGet community package submission for published releases.
 #
 # Trigger:
-#   - Manually or via workflow_call; version is optional. When blank, the latest
-#     published GitHub release with exactly one non-empty Windows x64/amd64 ZIP
-#     is resolved (prereleases only with allow_prerelease). Explicit versions
-#     fail asset validation rather than selecting another release.
-#     ZIPs must pass runtime payload validation before release selection.
+#   - Manually or via workflow_call with an explicit version, including dry runs.
+#     Blank versions fail; the specified published release must contain exactly
+#     one non-empty Windows x64/amd64 ZIP that passes runtime payload validation.
+#     Asset validation never selects another release.
 #   - Prereleases require allow_prerelease and use a separate Preview package
 #   - Release, asset and manifest metadata (project URL, description, license,
 #     publisher, release notes, tags) are resolved from GitHub repository/release
