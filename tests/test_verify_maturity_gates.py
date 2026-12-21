@@ -29,9 +29,11 @@ class VerifyMaturityGatesTests(unittest.TestCase):
         self.manifest = {
             "schema_version": "1.0",
             "gates": {
-                "wave_7_performance": [
+                "performance_and_capacity": [
                     {
                         "gate_id": "GATE-TEST",
+                        "display_name": "Verify the performance baseline",
+                        "requirement": "The performance baseline is current and passing.",
                         "status": "PASS",
                         "artifact_path": "evidence.md",
                         "section_marker": "## Evidence",
@@ -49,11 +51,19 @@ class VerifyMaturityGatesTests(unittest.TestCase):
 
     def test_passes_supported_rules_for_grouped_manifest(self) -> None:
         report = verifier.evaluate_manifest(
-            self.manifest, self.repo_root, groups=["wave_7_performance"], now=self.now
+            self.manifest,
+            self.repo_root,
+            groups=["performance_and_capacity"],
+            now=self.now,
         )
 
         self.assertTrue(report["pass"])
-        self.assertEqual(report["groups"]["wave_7_performance"]["pass"], 1)
+        self.assertEqual(report["groups"]["performance_and_capacity"]["pass"], 1)
+        self.assertEqual(report["checks"][0]["theme"], "Performance & Capacity")
+        self.assertEqual(report["checks"][0]["title"], "Verify the performance baseline")
+        self.assertEqual(
+            report["checks"][0]["artifact_path"], "evidence.md"
+        )
 
     def test_contains_regex_matches_across_lines(self) -> None:
         roadmap = self.repo_root / "roadmap.md"
@@ -71,7 +81,9 @@ class VerifyMaturityGatesTests(unittest.TestCase):
         self.assertTrue(passed, details)
 
     def test_contains_pattern_rejects_unbounded_regex_operators(self) -> None:
-        self.manifest["gates"]["wave_7_performance"][0]["validation_rule"] = "contains('(a+)+$')"
+        self.manifest["gates"]["performance_and_capacity"][0][
+            "validation_rule"
+        ] = "contains('(a+)+$')"
 
         report = verifier.evaluate_manifest(self.manifest, self.repo_root, now=self.now)
 
@@ -90,17 +102,21 @@ class VerifyMaturityGatesTests(unittest.TestCase):
         self.assertIn("8.0 days old", report["checks"][0]["details"])
 
     def test_pending_gate_is_reported_but_not_misrepresented_as_pass(self) -> None:
-        self.manifest["gates"]["wave_7_performance"][0]["status"] = "PENDING"
+        self.manifest["gates"]["performance_and_capacity"][0]["status"] = "PENDING"
 
         report = verifier.evaluate_manifest(self.manifest, self.repo_root, now=self.now)
 
         self.assertTrue(report["pass"])
         self.assertEqual(report["checks"][0]["status"], "PENDING")
-        self.assertEqual(report["groups"]["wave_7_performance"]["pass"], 0)
-        self.assertEqual(report["groups"]["wave_7_performance"]["pending"], 1)
+        self.assertEqual(report["groups"]["performance_and_capacity"]["pass"], 0)
+        self.assertEqual(
+            report["groups"]["performance_and_capacity"]["pending"], 1
+        )
 
     def test_unsupported_rule_fails_closed(self) -> None:
-        self.manifest["gates"]["wave_7_performance"][0]["validation_rule"] = "future_rule"
+        self.manifest["gates"]["performance_and_capacity"][0][
+            "validation_rule"
+        ] = "future_rule"
 
         report = verifier.evaluate_manifest(self.manifest, self.repo_root, now=self.now)
 
@@ -108,7 +124,9 @@ class VerifyMaturityGatesTests(unittest.TestCase):
         self.assertIn("unsupported validation rule", report["checks"][0]["details"])
 
     def test_rejects_artifact_path_outside_repository(self) -> None:
-        self.manifest["gates"]["wave_7_performance"][0]["artifact_path"] = "../outside.md"
+        self.manifest["gates"]["performance_and_capacity"][0][
+            "artifact_path"
+        ] = "../outside.md"
 
         report = verifier.evaluate_manifest(self.manifest, self.repo_root, now=self.now)
 
@@ -123,9 +141,15 @@ class VerifyMaturityGatesTests(unittest.TestCase):
 
         self.assertEqual(set(report["groups"]), set(manifest["gates"]))
         self.assertEqual(len(report["checks"]), sum(len(entries) for entries in manifest["gates"].values()))
+        self.assertFalse(
+            any("wave" in check["theme"].casefold() for check in report["checks"])
+        )
+        self.assertFalse(
+            any("wave" in check["title"].casefold() for check in report["checks"])
+        )
 
     def test_cli_writes_report_and_returns_failure(self) -> None:
-        self.manifest["gates"]["wave_7_performance"][0]["status"] = "FAIL"
+        self.manifest["gates"]["performance_and_capacity"][0]["status"] = "FAIL"
         manifest_path = self.repo_root / "manifest.json"
         output_path = self.repo_root / "report.json"
         manifest_path.write_text(json.dumps(self.manifest), encoding="utf-8")

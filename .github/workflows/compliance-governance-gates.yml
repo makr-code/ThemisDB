@@ -136,7 +136,7 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Verify maturity gates
+      - name: Verify release-readiness evidence by technical area
         run: |
           python3 .github/scripts/verify_maturity_gates.py \
             --repo-root "${GITHUB_WORKSPACE}" \
@@ -151,7 +151,7 @@ jobs:
           from pathlib import Path
 
           path = Path("/tmp/maturity_report.json")
-          print("## Maturity Evidence Verification")
+          print("## Release-Readiness Evidence Verification")
           print()
           if not path.exists():
               print("- Result: no report produced")
@@ -160,17 +160,30 @@ jobs:
           report = json.loads(path.read_text(encoding="utf-8"))
           print(f"- Result: {'PASS' if report['pass'] else 'FAIL'}")
           for group, counts in sorted(report["groups"].items()):
-              print(f"- {group}: {counts['pass']} passed, {counts['fail']} failed, {counts['pending']} pending")
+              matches = [check for check in report["checks"] if check["group"] == group]
+              theme = matches[0]["theme"] if matches else group.replace("_", " ").title()
+              print(f"- {theme}: {counts['pass']} passed, {counts['fail']} failed, {counts['pending']} pending")
           for error in report["errors"]:
               print(f"- Error: {error}")
           failures = [check for check in report["checks"] if check["status"] == "FAIL"]
           if failures:
               print()
-              print("| Gate | Details |")
-              print("|---|---|")
+              print("| Technical area | Failed check | Expected evidence | Finding |")
+              print("|---|---|---|---|")
               for check in failures:
+                  safe_title = str(check["title"]).replace("|", "\\|")
+                  safe_requirement = str(check.get("requirement", "")).replace("|", "\\|")
+                  safe_artifact = str(check.get("artifact_path", "")).replace("|", "\\|")
                   safe_details = check["details"].replace("|", "\\|")
-                  print(f"| `{check['group']}/{check['id']}` | {safe_details} |")
+                  expected = (
+                      f"{safe_requirement}<br>`{safe_artifact}`"
+                      if safe_artifact
+                      else safe_requirement
+                  )
+                  print(
+                      f"| **{check['theme']}** | {safe_title} | "
+                      f"{expected} | {safe_details} |"
+                  )
           PY
 
       - name: Check hard maturity exit criteria
@@ -188,7 +201,7 @@ jobs:
           from pathlib import Path
 
           path = Path("/tmp/maturity_exit_criteria.json")
-          print("## Hard 100% Maturity Exit Criteria")
+          print("## Release Readiness Exit Criteria")
           print()
           if not path.exists():
               print("- Result: no artifact produced")
@@ -201,10 +214,16 @@ jobs:
           print(f"- Failed checks: {len(failed)}")
           if failed:
               print()
-              print("| Check | Value | Target |")
-              print("|---|---:|---:|")
+              print("| Technical area | Failed check | Current | Target | Meaning |")
+              print("|---|---|---:|---:|---|")
               for check in failed:
-                  print(f"| `{check['name']}` | {check['value']} | {check['target']} |")
+                  title = str(check["title"]).replace("|", "\\|")
+                  theme = str(check["theme"]).replace("|", "\\|")
+                  details = str(check["details"]).replace("|", "\\|")
+                  print(
+                      f"| **{theme}** | {title} | {check['value']} | "
+                      f"{check['target']} | {details} |"
+                  )
           EOF
 
       - name: Upload maturity report
@@ -367,15 +386,15 @@ jobs:
           echo "rc_tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "RC Tag: ${TAG}"
 
-      - name: Verify Wave-7–9 technical gates
+      - name: Verify release performance, security, and resilience evidence
         run: |
           python3 .github/scripts/verify_maturity_gates.py \
             --repo-root "${GITHUB_WORKSPACE}" \
             --manifest docs/governance/MATURITY_EVIDENCE_MANIFEST.json \
             --output /tmp/rc_maturity_report.json \
-            --group wave_7_performance \
-            --group wave_8_security \
-            --group wave_9_operational
+            --group performance_and_capacity \
+            --group security_assurance \
+            --group operational_resilience
 
       - name: Produce RC validation summary
         if: always()
@@ -391,12 +410,14 @@ jobs:
           print()
           path = Path("/tmp/rc_maturity_report.json")
           if not path.exists():
-              print("- Wave-7–9 evidence: no report produced")
+              print("- Release performance, security, and resilience evidence: no report produced")
               raise SystemExit(0)
           report = json.loads(path.read_text(encoding="utf-8"))
-          print(f"- Wave-7–9 evidence: {'PASS' if report['pass'] else 'FAIL'}")
+          print(f"- Release performance, security, and resilience evidence: {'PASS' if report['pass'] else 'FAIL'}")
           for group, counts in sorted(report["groups"].items()):
-              print(f"- {group}: {counts['pass']} passed, {counts['fail']} failed, {counts['pending']} pending")
+              matches = [check for check in report["checks"] if check["group"] == group]
+              theme = matches[0]["theme"] if matches else group.replace("_", " ").title()
+              print(f"- {theme}: {counts['pass']} passed, {counts['fail']} failed, {counts['pending']} pending")
           for error in report["errors"]:
               print(f"- Error: {error}")
           PY

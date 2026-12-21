@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-09-09"
-Last Updated: "2026-12-15"
+Last Updated: "2026-12-21"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -1110,7 +1110,7 @@ See [`../../ROADMAP.md`](../../ROADMAP.md) for the full Wave A → B → C → D
 - [ ] `release_critical` CI green on `develop` (Target: Q4 2026)
 - [ ] Representative-hardware p95/p99 baselines refreshed (Target: Q4 2026)
 
-### Wave A Closure Evidence Block
+### Release-Critical Closure Evidence
 - [x] Focused regression closure: current source declares 70 Phase 1-3 test cases and 15 Wave A closure cases. See `WAVE_A_CLOSURE_EVIDENCE_BUNDLE.md`; these counts are not execution results.
 - [x] Source declarations for TXN-RECOVERY-01..04, TXN-SAGA-HARDENING-01..04, TXN-BYZANTINE-01..02, and TXN-XSHARD-01..02 are present in `test_transaction_wave_a_closure.cpp` (15 cases, registered `release_critical`); execution is not established by this audit.
 - [ ] Fail-closed behavior, WAL replay idempotency, and timeout outcomes require current test execution evidence; source declarations alone do not verify runtime results.

@@ -13,6 +13,30 @@ from pathlib import Path
 from typing import Any
 
 
+GROUP_LABELS = {
+    "performance_and_capacity": "Performance & Capacity",
+    "security_assurance": "Security Assurance",
+    "operational_resilience": "Operational Resilience",
+    "module_phases": "Module Delivery",
+    "compliance_gates": "Compliance",
+}
+
+
+def _check_label(entry: dict[str, Any]) -> str:
+    for key in ("display_name", "requirement"):
+        value = entry.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return "Unnamed evidence check"
+
+
+def _print_console(message: str) -> None:
+    try:
+        print(message)
+    except UnicodeEncodeError:
+        print(message.encode("ascii", errors="backslashreplace").decode("ascii"))
+
+
 def _safe_artifact_path(repo_root: Path, artifact_path: Any) -> Path:
     if not isinstance(artifact_path, str) or not artifact_path.strip():
         raise ValueError("artifact_path must be a non-empty repository-relative path")
@@ -199,7 +223,21 @@ def evaluate_manifest(
                 label = entry.get("gate_id") or entry.get("module_name")
             check: dict[str, Any] = {
                 "group": group_name,
+                "theme": GROUP_LABELS.get(
+                    group_name, group_name.replace("_", " ").title()
+                ),
                 "id": label or f"entry-{index + 1}",
+                "title": _check_label(entry) if isinstance(entry, dict) else "Invalid gate entry",
+                "requirement": (
+                    entry.get("requirement", "")
+                    if isinstance(entry, dict)
+                    else ""
+                ),
+                "artifact_path": (
+                    entry.get("artifact_path", "")
+                    if isinstance(entry, dict)
+                    else ""
+                ),
                 "status": "FAIL",
                 "details": "",
             }
@@ -270,11 +308,15 @@ def main(argv: list[str] | None = None) -> int:
 
     output_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     for error in report["errors"]:
-        print(f"ERROR: {error}")
+        _print_console(f"ERROR: {error}")
     for check in report["checks"]:
-        print(f"{check['status']}: {check['group']}/{check['id']}: {check['details']}")
-    print(f"Report: {output_path}")
-    print(f"Result: {'PASS' if report['pass'] else 'FAIL'}")
+        evidence = f" [{check['artifact_path']}]" if check["artifact_path"] else ""
+        _print_console(
+            f"{check['status']}: {check['theme']} / {check['title']}"
+            f"{evidence}: {check['details']}"
+        )
+    _print_console(f"Report: {output_path}")
+    _print_console(f"Result: {'PASS' if report['pass'] else 'FAIL'}")
     return 0 if report["pass"] else 1
 
 
