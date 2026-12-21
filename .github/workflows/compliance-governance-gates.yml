@@ -424,7 +424,7 @@ jobs:
 
   # 4. WAVE C BATCH 3 — SBOM/Hash Verification (release integrity)
   sbom-hash-verification:
-    name: "Security: SBOM/Hash Verification (Wave C Batch 3)"
+    name: "Security: SBOM & Hash Integrity"
     runs-on: ubuntu-latest
     timeout-minutes: 60
     if: >

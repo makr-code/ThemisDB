@@ -660,7 +660,7 @@ jobs:
   # Applies to: PRs targeting community/minimal branches
   # ────────────────────────────────────────────────────────────────────────────
   scoped-checkout-validation:
-    name: "Validate: Scoped Checkout Validation (Wave C Batch 3)"
+    name: "Validate: Private Plugin Checkout Boundary"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: >
@@ -717,7 +717,7 @@ jobs:
   # Applies to: PRs targeting all protected branches
   # ────────────────────────────────────────────────────────────────────────────
   manifest-edition-gates:
-    name: "Validate: Plugin Manifest Edition Gates (Wave C Batch 2)"
+    name: "Validate: Plugin Manifest Edition & License Policy"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >
@@ -818,7 +818,7 @@ jobs:
   # Applies to: PRs targeting all protected branches
   # ────────────────────────────────────────────────────────────────────────────
   private-credential-scan:
-    name: "Validate: Private-Credential Scanning (Wave C Batch 3)"
+    name: "Validate: Private Credential Exposure"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: >
@@ -1073,8 +1073,8 @@ jobs:
             echo "| Scanner Delta Report | ${{ needs.scanner-delta-report.result }} |"
             echo "| Submodule Commit Pins | ${{ needs.submodule-commit-pins.result }} |"
             echo "| Workflow Boundary Guard | ${{ needs.workflow-boundary-guard.result }} |"
-            echo "| Scoped Checkout Validation (Wave C B3) | ${{ needs.scoped-checkout-validation.result }} |"
-            echo "| Private-Credential Scanning (Wave C B3) | ${{ needs.private-credential-scan.result }} |"
+            echo "| Private Plugin Checkout Boundary | ${{ needs.scoped-checkout-validation.result }} |"
+            echo "| Private Credential Exposure | ${{ needs.private-credential-scan.result }} |"
             echo "| Secret Scanning (non-blocking) | ${{ needs.secret-scan.result }} |"
           } >> "$GITHUB_STEP_SUMMARY"
 
