@@ -1,6 +1,6 @@
 # Developer LLM Wiki — Governance and Roadmap
 
-Datum: 2026-12-20
+Datum: 2026-12-21
 Status: Active
 
 ## AI_WIKI_INTEGRATION_PLAYBOOK.md
@@ -23,12 +23,12 @@ Status: Active
 
 ## CHANGELOG.md
 - Kategorie: governance_and_docs
-- Hash: `293b7d3034f54340`
+- Hash: `4e06df27399303bb`
 - Titel: Changelog
 - Auszug:
-  - All notable changes to ThemisDB will be documented in this file.
-  - The format is based on Keep a Changelog (https://keepachangelog.com/en/1.0.0/),
-  - and this project adheres to Semantic Versioning (https://semver.org/spec/v2.0.0.html).
+  - ---
+  - Author: ThemisDB Contributors
+  - Created: 2025-11-17
 
 ## DOCUMENTATION_GOVERNANCE.md
 - Kategorie: governance_and_docs
@@ -41,7 +41,7 @@ Status: Active
 
 ## FUTURE_ENHANCEMENTS.md
 - Kategorie: governance_and_docs
-- Hash: `04604948731bec24`
+- Hash: `8490a071159a1e89`
 - Titel: ThemisDB Future Enhancements (Root Index)
 - Auszug:
   - ---
@@ -50,7 +50,7 @@ Status: Active
 
 ## INDEX.md
 - Kategorie: governance_and_docs
-- Hash: `7631bc2d5287b45a`
+- Hash: `1aa6bc280e9a2151`
 - Titel: ThemisDB Root Index
 - Auszug:
   - ---
@@ -59,7 +59,7 @@ Status: Active
 
 ## RELEASE_STRATEGY.md
 - Kategorie: governance_and_docs
-- Hash: `fed2cea95dbeb8b7`
+- Hash: `108b1d3f76bfe087`
 - Titel: ThemisDB Release Strategy
 - Auszug:
   - ---
@@ -68,7 +68,7 @@ Status: Active
 
 ## ROADMAP.md
 - Kategorie: governance_and_docs
-- Hash: `c2dfed44955e3385`
+- Hash: `1fe2069a1607a3d3`
 - Titel: ThemisDB Project Roadmap
 - Auszug:
   - ---
@@ -77,12 +77,12 @@ Status: Active
 
 ## VERSIONING.md
 - Kategorie: governance_and_docs
-- Hash: `e6295bbf1414247a`
+- Hash: `be09829e36701b64`
 - Titel: ThemisDB — Versioning Policy
 - Auszug:
-  - > **Status:** Active
-  - > **Applies to:** All ThemisDB editions (Minimal, Community, Enterprise, Military, Hyperscaler)
-  - This document defines the versioning scheme, release cadence, and support lifecycle for ThemisDB.
+  - ---
+  - Author: ThemisDB Contributors
+  - Created: 2026-04-13
 
 ## ai_context/AI_CONTEXT_NAMESPACE_INDEX.md
 - Kategorie: governance_and_docs
@@ -491,7 +491,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/LLM_SKILLS.md
 - Kategorie: governance_and_docs
-- Hash: `56caf1abd368149f`
+- Hash: `542706635c730ad2`
 - Titel: LLM Agent Skills
 - Auszug:
   - ---
@@ -536,7 +536,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/MODULE_DIRECT_DOXYGEN_CHECK.md
 - Kategorie: governance_and_docs
-- Hash: `fd6fe003b5d6310e`
+- Hash: `a4dd54fcc190fb5d`
 - Titel: Direct Doxygen Check: tensor
 - Auszug:
   - - Source mode: direct_doxygen_markers
@@ -563,7 +563,7 @@ Status: Active
 
 ## ai_context/developer_llm_wiki/MODULE_DOXYGEN_COVERAGE_SUMMARY.md
 - Kategorie: governance_and_docs
-- Hash: `20c780ce4b468770`
+- Hash: `6a2978734889c425`
 - Titel: Module Doxygen Coverage Summary
 - Auszug:
   - - Module: tensor
