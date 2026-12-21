@@ -105,6 +105,11 @@ on:
         required: false
         default: false
         type: boolean
+      overwrite_dockerhub_reason:
+        description: "Required reason when overwrite_dockerhub_image=true."
+        required: false
+        default: ""
+        type: string
       build_from_workflow_source:
         description: "Build the selected workflow ref as a dry run; registry publication is disabled automatically"
         required: false
@@ -165,7 +170,7 @@ jobs:
     continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
-    needs: [mark-release-pending, prepare-release-context, build-platforms, merge-image-manifest, finalize-release-status]
+    needs: [mark-release-pending, prepare-release-context, build-platforms, publication-gate, merge-image-manifest, finalize-release-status]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -260,6 +265,7 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           BUILD_FROM_WORKFLOW_SOURCE: ${{ inputs.build_from_workflow_source }}
           OVERWRITE_DOCKERHUB_IMAGE: ${{ inputs.overwrite_dockerhub_image }}
+          OVERWRITE_DOCKERHUB_REASON: ${{ inputs.overwrite_dockerhub_reason }}
           REGISTRY: ${{ inputs.registry }}
           OVERRIDE_SOURCE_PREFLIGHT: ${{ inputs.override_docker_source_preflight }}
         run: |
@@ -270,6 +276,10 @@ jobs:
           OVERRIDE_SOURCE_PREFLIGHT="${OVERRIDE_SOURCE_PREFLIGHT:-false}"
           REGISTRY="${REGISTRY:-ghcr.io}"
           if [[ "${OVERWRITE_DOCKERHUB_IMAGE}" == "true" || "${OVERWRITE_DOCKERHUB_IMAGE}" == "True" ]]; then
+            if [[ -z "${OVERWRITE_DOCKERHUB_REASON//[[:space:]]/}" ]]; then
+              echo "::error::overwrite_dockerhub_reason is required when overwrite_dockerhub_image=true."
+              exit 1
+            fi
             if [[ "${EVENT_NAME}" != "workflow_dispatch" ]]; then
               echo "::error::Docker Hub image overwrite is only available through a manual workflow dispatch."
               exit 1
@@ -450,12 +460,13 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release/publish_dockerhub_description.py \
-            --repository themisdb/themisdb \
-            --readme docker/HUB_README.md \
+            --metadata packaging/PUBLISHING_METADATA.json \
+            --repo-root . \
             --release-version "${RELEASE_VERSION}" \
             --release-url "${RELEASE_URL}" \
             --dry-run \
-            --output "${RUNNER_TEMP}/docker-hub-readme.md"
+            --output "${RUNNER_TEMP}/docker-hub-readme.md" \
+            --report "${RUNNER_TEMP}/docker-hub-metadata-plan.json"
 
       - name: Validate selected Docker release source
         id: docker-source-preflight
@@ -718,13 +729,29 @@ jobs:
       edition: ${{ needs.prepare-release-context.outputs.edition }}
     secrets: inherit
 
+  publication-gate:
+    name: "Authorize: Docker Registry Publication"
+    needs: [prepare-release-context, build-platforms]
+    uses: ./.github/workflows/reusable-release-publication-gate.yml
+    with:
+      environment_name: docker-production
+      subject: "Docker Registry Publication"
+      version: ${{ needs.prepare-release-context.outputs.version }}
+      publish_requested: ${{ needs.prepare-release-context.outputs.push_requested == 'true' }}
+      dry_run: ${{ needs.prepare-release-context.outputs.dry_run == 'true' }}
+      evidence: "Both Docker platform builds, scans, documentation checks, and runtime smoke gates succeeded."
+      overwrite_requested: ${{ inputs.overwrite_dockerhub_image }}
+      overwrite_allowed: true
+      overwrite_reason: ${{ inputs.overwrite_dockerhub_reason }}
+
   create-release-tag:
     name: "Release: Create Missing Tag"
-    needs: [prepare-release-context, build-platforms]
+    needs: [prepare-release-context, build-platforms, publication-gate]
     if: >
       always() &&
       needs.prepare-release-context.result == 'success' &&
       needs.build-platforms.result == 'success' &&
+      needs.publication-gate.outputs.approved == 'true' &&
       needs.prepare-release-context.outputs.push_requested == 'true' &&
       needs.prepare-release-context.outputs.tag_exists == 'false'
     runs-on: ubuntu-latest
@@ -757,11 +784,12 @@ jobs:
 
   merge-image-manifest:
     name: "Publish: Docker Multi-Arch Manifest"
-    needs: [prepare-release-context, build-platforms, create-release-tag]
+    needs: [prepare-release-context, build-platforms, publication-gate, create-release-tag]
     if: >
       always() &&
       needs.prepare-release-context.result == 'success' &&
       needs.build-platforms.result == 'success' &&
+      needs.publication-gate.outputs.approved == 'true' &&
       (needs.create-release-tag.result == 'success' || needs.create-release-tag.result == 'skipped') &&
       needs.prepare-release-context.outputs.push_requested == 'true'
     runs-on: ubuntu-latest
@@ -941,7 +969,7 @@ jobs:
           subject-digest: ${{ steps.manifest.outputs.digest }}
           push-to-registry: true
 
-      - name: Publish Docker Hub description and release README
+      - name: Publish Docker Hub metadata and release README
         if: |
           steps.manifest.outputs.digest != '' &&
           contains(needs.prepare-release-context.outputs.tag_list, 'themisdb/themisdb:')
@@ -954,11 +982,24 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release/publish_dockerhub_description.py \
-            --repository themisdb/themisdb \
-            --readme docker/HUB_README.md \
+            --metadata packaging/PUBLISHING_METADATA.json \
+            --repo-root . \
             --release-version "${RELEASE_VERSION}" \
             --release-url "${RELEASE_URL}" \
-            --output "${RUNNER_TEMP}/docker-hub-readme.md"
+            --output "${RUNNER_TEMP}/docker-hub-readme.md" \
+            --report "${RUNNER_TEMP}/docker-hub-metadata-report.json"
+
+      - name: Upload Docker Hub metadata evidence
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: docker-hub-metadata-${{ needs.prepare-release-context.outputs.version }}
+          path: |
+            ${{ runner.temp }}/docker-hub-readme.md
+            ${{ runner.temp }}/docker-hub-metadata-plan.json
+            ${{ runner.temp }}/docker-hub-metadata-report.json
+          if-no-files-found: warn
+          retention-days: 90
 
       - name: Print manifest result
         if: always()
@@ -973,7 +1014,7 @@ jobs:
   finalize-release-status:
     continue-on-error: true
     name: "Release: Finalize Docker Status"
-    needs: [mark-release-pending, prepare-release-context, build-platforms, merge-image-manifest]
+    needs: [mark-release-pending, prepare-release-context, build-platforms, publication-gate, merge-image-manifest]
     if: always() && inputs.dry_run != true && inputs.dry_run != 'true' && inputs.build_from_workflow_source != true && inputs.build_from_workflow_source != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15

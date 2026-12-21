@@ -418,7 +418,7 @@ jobs:
             # Do not restore older build-tree/compiler snapshots into this lane.
             cache_tag="${cache_tag}-release-deps-v2"
             dependency_configure_hash="$(printf '%s' "$DEPENDENCY_CONFIGURE_SIGNATURE" | sha256sum | cut -d' ' -f1)"
-            echo "THEMIS_DEPENDENCY_SOURCE=-$(git rev-parse HEAD)-${dependency_configure_hash}" >> "$GITHUB_ENV"
+            echo "THEMIS_DEPENDENCY_SOURCE=-${dependency_configure_hash}" >> "$GITHUB_ENV"
           fi
           sccache_dir="${GITHUB_WORKSPACE}/.cache/sccache-${cache_tag}"
           vcpkg_cache_dir="${GITHUB_WORKSPACE}/.cache/vcpkg-binary/${cache_tag}"
@@ -448,6 +448,7 @@ jobs:
 
           cache_signature="${{ inputs.build_mode }}-${{ inputs.preset }}-${{ inputs.vcpkg_triplet }}-${{ inputs.cache_compiler }}-${{ inputs.configure_flags }}"
           cache_signature="$(printf '%s' "${cache_signature}" | tr ':/ ' '__' | tr -cd 'A-Za-z0-9_.-')"
+          cache_generation="$(date -u +%Y-%m-%d)"
 
           # Keep the build-tree cache stable across equivalent same-lane configure variants.
           # The full configure-signature is still recorded for diagnostics, but the restore key
@@ -469,7 +470,7 @@ jobs:
             echo "THEMIS_VCPKG_CACHE_DIR=${vcpkg_cache_dir}"
             echo "THEMIS_VCPKG_DOWNLOADS_DIR=${vcpkg_downloads_dir}"
             echo "SCCACHE_DIR=${sccache_dir}"
-            echo "SCCACHE_CACHE_SIZE=8G"
+            echo "SCCACHE_CACHE_SIZE=4G"
             echo "VCPKG_DEFAULT_BINARY_CACHE=${vcpkg_cache_dir}"
             echo "VCPKG_BINARY_SOURCES=${vcpkg_binary_sources}"
             echo "VCPKG_DOWNLOADS=${vcpkg_downloads_dir}"
@@ -479,6 +480,7 @@ jobs:
             echo "THEMIS_VCPKG_REVISION=${vcpkg_revision}"
             echo "THEMIS_CACHE_SCOPE=${cache_scope}"
             echo "THEMIS_CACHE_SIGNATURE=${cache_signature}"
+            echo "THEMIS_CACHE_GENERATION=${cache_generation}"
           } >> "$GITHUB_ENV"
 
       - name: Restore CMake build caches
@@ -491,9 +493,9 @@ jobs:
             ${{ env.THEMIS_SCCACHE_DIR }}
             ${{ env.THEMIS_VCPKG_DOWNLOADS_DIR }}
             ${{ env.THEMIS_VCPKG_CACHE_DIR }}
-          key: ${{ inputs.dependency_cache_key || (inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-snapshot-{6}-{7}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, github.run_id, github.run_attempt) || format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-snapshot-{6}-{7}{8}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, github.run_id, github.run_attempt, inputs.windows_dependency_mode != 'off' && '-prepare' || '')) }}
+          key: ${{ inputs.dependency_cache_key || (inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-{6}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION) || format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-{6}{7}', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE, env.THEMIS_CACHE_GENERATION, inputs.windows_dependency_mode != 'off' && '-prepare' || '')) }}
           restore-keys: |
-            ${{ inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-snapshot-', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE) || '' }}
+            ${{ inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha && format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-gha-', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE) || '' }}
             ${{ inputs.windows_dependency_mode != 'consume' && format('cmake-cache-{0}-{1}-', runner.os, env.THEMIS_CACHE_TAG) || '' }}
           enableCrossOsArchive: false
 
@@ -511,7 +513,7 @@ jobs:
         shell: bash
         env:
           DEPENDENCY_CACHE_KEY: ${{ inputs.dependency_cache_key }}
-          CACHE_EXPECTED_PREFIX: ${{ format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-snapshot-', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE) }}
+          CACHE_EXPECTED_PREFIX: ${{ format('cmake-cache-{0}-{1}-{2}-{3}-{4}{5}-', runner.os, env.THEMIS_CACHE_TAG, hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'ports/**', 'triplets/**'), env.THEMIS_VCPKG_REVISION, env.THEMIS_COMPILER_VERSION, env.THEMIS_DEPENDENCY_SOURCE) }}
         run: |
           set -euo pipefail
           case "$DEPENDENCY_CACHE_KEY" in
@@ -1109,7 +1111,7 @@ jobs:
           backend=unavailable
           if command -v sccache >/dev/null 2>&1; then
             stats="$(sccache --show-stats 2>&1 || true)"
-            backend="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache location:[[:space:]]*(.*)$/\1/p' | head -n 1)"
+            backend="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache location[: ]+[[:space:]]*(.*)$/\1/p' | head -n 1)"
             if [ -z "$backend" ]; then
               backend=unknown
             fi
@@ -1122,6 +1124,10 @@ jobs:
             hits="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache hits[[:space:]]+([0-9]+)$/\1/p' | tail -n 1)"
             misses="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache misses[[:space:]]+([0-9]+)$/\1/p' | tail -n 1)"
             rate="$(printf '%s\n' "$stats" | sed -nE 's/^[[:space:]]*Cache hits rate[[:space:]]+([0-9.]+) %$/\1/p' | tail -n 1)"
+            if [ -z "$rate" ] && [ "${requests:-0}" -gt 0 ]; then
+              rate="$(awk -v hits="${hits:-0}" -v requests="$requests" \
+                'BEGIN { printf "%.2f", (100 * hits / requests) }')"
+            fi
             {
               echo "requests=${requests:-0}"
               echo "hits=${hits:-0}"
@@ -1146,14 +1152,14 @@ jobs:
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
 
       - name: Save updated compiler and dependency cache
-        if: ${{ inputs.cache_write_enabled && !cancelled() && steps.cache_after.outcome == 'success' && steps.cache_after.outputs.fingerprint != steps.cache_before.outputs.fingerprint && (!(inputs.windows_dependency_mode == 'off' && inputs.enable_sccache_gha) || steps.restore_cmake_cache.outputs.cache-hit != 'true') }}
+        if: ${{ inputs.cache_write_enabled && !cancelled() && steps.cache_after.outcome == 'success' && steps.cache_after.outputs.fingerprint != steps.cache_before.outputs.fingerprint && steps.restore_cmake_cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: |
             ${{ env.THEMIS_SCCACHE_DIR }}
             ${{ env.THEMIS_VCPKG_DOWNLOADS_DIR }}
             ${{ env.THEMIS_VCPKG_CACHE_DIR }}
-          key: ${{ inputs.windows_dependency_mode == 'consume' && format('{0}-compile-{1}-{2}', inputs.dependency_cache_key, github.run_id, github.run_attempt) || steps.restore_cmake_cache.outputs.cache-primary-key }}
+          key: ${{ inputs.windows_dependency_mode == 'consume' && format('{0}-compile-{1}', inputs.dependency_cache_key, env.THEMIS_CACHE_GENERATION) || steps.restore_cmake_cache.outputs.cache-primary-key }}
           enableCrossOsArchive: false
 
       - name: Validation

@@ -1,0 +1,25 @@
+name: "Gate: Mainline Linux AMD64 Build"
+
+on:
+  workflow_run:
+    workflows: ["Build: Mainline"]
+    branches: [develop]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mainline-status-linux-amd64-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  status:
+    uses: ./.github/workflows/reusable-mainline-job-status.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      summary: "Mainline Linux AMD64 Build"
+      job_regex: '["Build: Linux AMD64 Release \\(ubuntu-24\\.04\\).*Reusable: Linux AMD64 Release"]'

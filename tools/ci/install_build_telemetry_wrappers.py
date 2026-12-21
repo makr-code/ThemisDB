@@ -21,7 +21,13 @@ def write_launchers(
     bin_dir: Path, config: dict[str, str], python: str, script: Path, windows: bool
 ) -> None:
     config_path = quote(str((bin_dir / "real_commands.json").resolve()))
+    if windows:
+        # CMake must discover a native executable, not a shell or .cmd launcher.
+        (bin_dir / "ninja").unlink(missing_ok=True)
+        (bin_dir / "ninja.cmd").unlink(missing_ok=True)
     for command in config:
+        if windows and command == "ninja":
+            continue
         if windows:
             (bin_dir / f"{command}.cmd").write_text(
                 f'@echo off\r\n"{quote(python)}" "{quote(str(script))}" '
@@ -76,7 +82,8 @@ def main() -> int:
 
     with open(github_path, "a", encoding="utf-8") as stream:
         stream.write(f"{bin_dir}\n")
-    print(f"build telemetry enabled for: {sorted(config)}")
+    wrapped = set(config) - ({"ninja"} if os.name == "nt" else set())
+    print(f"build telemetry enabled for: {sorted(wrapped)}")
     return 0
 
 

@@ -7,8 +7,10 @@ description, license, publisher, release notes) are derived from one source inst
 of being hardcoded per workflow.
 
 Data sources, in precedence order:
-  * GitHub repository metadata (``gh api repos/<repo>``): URL, description, homepage,
-    license SPDX id, topics, default branch.
+  * ``packaging/PUBLISHING_METADATA.json``: canonical product, repository, publisher,
+    description, homepage, support URLs, topics, and channel package identities.
+  * GitHub repository metadata (``gh api repos/<repo>``): default branch and
+    validation/fallback data when the canonical publishing file is absent.
   * Repository files: ``LICENSE`` (license name when GitHub reports NOASSERTION,
     copyright holder) and ``VERSION`` (canonical version for repository-only mode).
   * GitHub releases (``gh api repos/<repo>/releases``): tag, prerelease flag,
@@ -131,17 +133,63 @@ def normalize_tags(topics: list[Any]) -> list[str]:
     return tags
 
 
+def load_publishing_product(repo_root: Path) -> dict[str, Any]:
+    path = repo_root / "packaging" / "PUBLISHING_METADATA.json"
+    if not path.is_file():
+        return {}
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise MetadataError(f"Invalid publishing metadata: {exc}") from exc
+    product = metadata.get("product") if isinstance(metadata, dict) else None
+    if not isinstance(product, dict):
+        raise MetadataError("packaging/PUBLISHING_METADATA.json requires a product object.")
+    required = (
+        "name",
+        "repository",
+        "short_description",
+        "description",
+        "project_url",
+        "homepage_url",
+        "documentation_url",
+        "support_url",
+        "publisher",
+        "copyright",
+        "license",
+        "tags",
+    )
+    missing = [field for field in required if field not in product]
+    if missing:
+        raise MetadataError(
+            "Publishing metadata product is missing fields: " + ", ".join(missing)
+        )
+    result = dict(product)
+    for target in ("github_release", "docker_hub", "winget"):
+        value = metadata.get(target)
+        if isinstance(value, dict):
+            result[target] = value
+    return result
+
+
 def resolve_repository(repo: str, repo_root: Path) -> dict[str, Any]:
     data = gh_api(f"repos/{repo}")
     if not isinstance(data, dict):
         raise MetadataError(f"Unexpected repository metadata for {repo}.")
 
-    repository_url = data.get("html_url") or ""
+    product = load_publishing_product(repo_root)
+    if product and str(product["repository"]) != repo:
+        raise MetadataError(
+            f"Publishing metadata repository '{product['repository']}' does not match '{repo}'."
+        )
+
+    repository_url = str(product.get("project_url") or data.get("html_url") or "")
     if not is_http_url(repository_url) or not repository_url.startswith("https://"):
         raise MetadataError(f"Repository {repo} has no valid https html_url in GitHub metadata.")
     repository_url = repository_url.rstrip("/")
 
-    description = " ".join((data.get("description") or "").split())
+    description = " ".join(
+        str(product.get("short_description") or data.get("description") or "").split()
+    )
     if not description:
         raise MetadataError(
             f"Repository {repo} has no GitHub description. Set it under repository settings → About."
@@ -151,7 +199,9 @@ def resolve_repository(repo: str, repo_root: Path) -> dict[str, Any]:
         short_description = short_description[: SHORT_DESCRIPTION_MAX - 1].rstrip() + "…"
         warn(f"Repository description exceeds {SHORT_DESCRIPTION_MAX} characters; truncated for package metadata.")
 
-    homepage_raw = (data.get("homepage") or "").strip()
+    homepage_raw = str(
+        product.get("homepage_url") or data.get("homepage") or ""
+    ).strip()
     homepage = repository_url
     if homepage_raw:
         if is_http_url(homepage_raw):
@@ -189,14 +239,26 @@ def resolve_repository(repo: str, repo_root: Path) -> dict[str, Any]:
         "repository_url": repository_url,
         "default_branch": default_branch,
         "description": short_description,
+        "long_description": str(product.get("description") or short_description),
         "homepage": homepage,
-        "license": license_name,
+        "documentation_url": str(product.get("documentation_url") or repository_url),
+        "license": str(product.get("license") or license_name),
         "license_spdx": spdx if spdx and spdx.upper() != "NOASSERTION" else "",
-        "publisher": publisher,
+        "publisher": str(product.get("publisher") or publisher),
         "publisher_url": repository_url,
-        "publisher_support_url": f"{repository_url}/issues",
-        "copyright": copyright_line or f"Copyright (c) {publisher}",
-        "tags": normalize_tags(data.get("topics") or []),
+        "publisher_support_url": str(
+            product.get("support_url") or f"{repository_url}/issues"
+        ),
+        "copyright": str(
+            product.get("copyright") or copyright_line or f"Copyright (c) {publisher}"
+        ),
+        "tags": normalize_tags(
+            list(product.get("tags") or data.get("topics") or [])
+        ),
+        "publishing_metadata_source": (
+            "packaging/PUBLISHING_METADATA.json" if product else "github-repository"
+        ),
+        "winget": product.get("winget", {}),
     }
 
 
@@ -434,7 +496,7 @@ def parse_asset_spec(spec: str) -> tuple[str, re.Pattern[str]]:
 
 def write_github_output(path: str, metadata: dict[str, Any]) -> None:
     scalar_keys = [
-        "repository", "repository_url", "default_branch", "description", "homepage", "license",
+        "repository", "repository_url", "default_branch", "description", "homepage", "documentation_url", "license",
         "license_url", "publisher", "publisher_url", "publisher_support_url", "version", "tag",
         "release_type", "is_prerelease", "published_at", "release_url", "source",
     ]

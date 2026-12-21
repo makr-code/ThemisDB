@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-03-15"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -105,7 +105,7 @@ For the current release-candidate hardening path, execution is tracked in four m
 
 Batch boundaries are not advisory: each batch requires updated evidence references in `ROADMAP.md`, `NEXT_PHASE_IMPLEMENTATION_PLAN.md`, and `ai_working/NEXT_PHASE_STATUS.md` before the next batch starts.
 
-Current release status comes only from `ROADMAP.md`. Batch completion and evidence statements below this point are historical records, not current GA or production-readiness evidence. The current root release pair is `VERSION=2.4.0`, `RELEASE_TYPE=alpha`; current full-suite evidence is unavailable (EVD-01), release closure manifests remain open, and D-11 human sign-off is pending.
+Current release status comes only from `ROADMAP.md`. Batch completion and evidence statements below this point are historical records, not current GA or production-readiness evidence. The current root release pair is `VERSION=2.4.5`, `RELEASE_TYPE=alpha`; current full-suite evidence is unavailable (EVD-01), release closure manifests remain open, and D-11 human sign-off is pending.
 
 ## 3. Tags
 
@@ -928,6 +928,31 @@ On the corresponding open tracking issue, use standalone `/publish-linux`, `/app
 All four publication routes in the router accept the standalone `/hold-<registry>` or `/pause-<registry>`, `/reject-<registry>` or `/cancel-<registry>`, and `/rollback-<registry>` commands, where `<registry>` is `winget`, `docker`, `linux`, or `windows`. These decisions do not dispatch the downstream workflow. Commands must be newly created comments; editing an existing comment does not trigger a command, so post a new comment to retry. Extra text or multiple commands are not valid approval comments.
 
 After the Environment job becomes eligible and before dispatch, the reusable registry gate rechecks that the issue is open and its body and required label have not changed. Required reviewers or wait timers remain a GitHub-side SOC control and are not proven by repository YAML.
+
+The dispatched Docker, WinGet, Linux and Windows consumer workflows use the
+same second-stage gate `reusable-release-publication-gate.yml`. Build, scan,
+checksum and payload validation complete before this single protected
+Environment job; only after approval may the final external publication job
+run. Docker Hub overwrite is permitted only for an explicit
+`overwrite_dockerhub_image=true` request with a non-empty reason. The
+issue-comment approval authorizes dispatch, while this downstream job authorizes
+the actual registry mutation.
+
+Portal metadata is governed by `packaging/PUBLISHING_METADATA.json`. GitHub
+Release titles and overview, Docker Hub short/long descriptions and immutable-tag
+policy, and WinGet publisher/identifier/tag defaults derive from this single
+source. The Docker release workflow
+verifies configured categories, and emits a 90-day metadata evidence artifact.
+Logo/avatar, source-link, collaborator, visibility and automated-build settings
+are portal-only fields without a documented update endpoint; the workflow
+reports their exact required values and the `.logo` source asset as a manual
+human check instead of claiming successful automation.
+
+The same product metadata is resolved into WinGet manifests through
+`resolve_release_metadata.py`; the GitHub Release staging script applies the
+central title and managed Overview block before the generated/dynamic changelog
+content. Version, commit, checksum, release notes and assets remain release
+inputs, not duplicated static metadata.
 
 ### Approval Workflow Permission Model
 

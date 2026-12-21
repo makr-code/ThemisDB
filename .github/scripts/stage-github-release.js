@@ -1,6 +1,49 @@
 const fs = require('fs');
 const path = require('path');
 
+function publishingMetadata() {
+  const file = path.join('packaging', 'PUBLISHING_METADATA.json');
+  const metadata = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!metadata?.product || !metadata?.github_release) {
+    throw new Error(`${file} requires product and github_release objects.`);
+  }
+  return metadata;
+}
+
+function render(value, replacements) {
+  return String(value || '').replace(/\{\{([A-Z_]+)\}\}/g, (_, key) => {
+    if (!(key in replacements)) throw new Error(`Unknown publishing metadata placeholder: ${key}`);
+    return replacements[key];
+  });
+}
+
+function mergeReleaseBody(existingBody, metadata, tag) {
+  const start = '<!-- publishing-metadata:start -->';
+  const end = '<!-- publishing-metadata:end -->';
+  const previous = String(existingBody || '');
+  const escapedStart = start.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escapedEnd = end.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const withoutManaged = previous.replace(
+    new RegExp(`${escapedStart}[\\s\\S]*?${escapedEnd}\\n*`, 'g'),
+    ''
+  ).trim();
+  const replacements = { TAG: tag };
+  const github = metadata.github_release;
+  const managed = [
+    start,
+    `## ${render(github.overview_heading, replacements)}`,
+    '',
+    render(github.overview, { ...replacements, EDITION: 'community' }),
+    '',
+    github.documentation_note
+      ? render(github.documentation_note, replacements)
+      : '',
+    github.security_note || '',
+    end,
+  ].filter(Boolean).join('\n');
+  return withoutManaged ? `${managed}\n\n${withoutManaged}` : managed;
+}
+
 module.exports = async ({ github, context, core, tag, sourceSha = process.env.RELEASE_SHA, releaseDir = 'release' }) => {
   if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$/.test(tag || '')) {
     throw new Error('A canonical community release tag is required.');
@@ -22,6 +65,8 @@ module.exports = async ({ github, context, core, tag, sourceSha = process.env.RE
     }
   }
   const repo = { owner: context.repo.owner, repo: context.repo.repo };
+  const metadata = publishingMetadata();
+  const releaseName = render(metadata.github_release.name_template, { TAG: tag });
   let release;
   try {
     release = (await github.rest.repos.getReleaseByTag({ ...repo, tag })).data;
@@ -31,7 +76,7 @@ module.exports = async ({ github, context, core, tag, sourceSha = process.env.RE
       ...repo,
       tag_name: tag,
       target_commitish: sourceSha,
-      name: `ThemisDB ${tag}`,
+      name: releaseName,
       draft: true,
       prerelease: tag.includes('-'),
       generate_release_notes: true,
@@ -39,6 +84,15 @@ module.exports = async ({ github, context, core, tag, sourceSha = process.env.RE
   }
   if (!release.draft) {
     throw new Error(`Refusing to overwrite published release ${tag}.`);
+  }
+  const synchronizedBody = mergeReleaseBody(release.body, metadata, tag);
+  if (release.name !== releaseName || release.body !== synchronizedBody) {
+    release = (await github.rest.repos.updateRelease({
+      ...repo,
+      release_id: release.id,
+      name: releaseName,
+      body: synchronizedBody,
+    })).data;
   }
   const marker = `<!-- release-review:${tag} -->`;
   const issues = await github.paginate(github.rest.issues.listForRepo, { ...repo, state: 'all' });

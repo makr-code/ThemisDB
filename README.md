@@ -1,7 +1,7 @@
 ---
 Author: ThemisDB Team
 Created: 2026-10-31
-Last Updated: 2026-12-02
+Last Updated: 2026-12-21
 Status: active
 AI_Used: true
 AI_Models: unknown
@@ -17,7 +17,11 @@ Human_Author: ThemisDB Team
 **A multi-model database with native AI/LLM integration**
 
 [![Status](https://img.shields.io/badge/status-ACTIVE_DEVELOPMENT-orange)](ROADMAP.md)
-[![Build Workflow](https://github.com/makr-code/ThemisDB/actions/workflows/build-mainline.yml/badge.svg?branch=develop)](https://github.com/makr-code/ThemisDB/actions/workflows/build-mainline.yml)
+[![Linux AMD64](https://github.com/makr-code/ThemisDB/actions/workflows/status-mainline-linux-amd64.yml/badge.svg?branch=develop)](https://github.com/makr-code/ThemisDB/actions/workflows/status-mainline-linux-amd64.yml)
+[![Linux ARM64](https://github.com/makr-code/ThemisDB/actions/workflows/status-mainline-linux-arm64.yml/badge.svg?branch=develop)](https://github.com/makr-code/ThemisDB/actions/workflows/status-mainline-linux-arm64.yml)
+[![Windows AMD64](https://github.com/makr-code/ThemisDB/actions/workflows/status-mainline-windows-amd64.yml/badge.svg?branch=develop)](https://github.com/makr-code/ThemisDB/actions/workflows/status-mainline-windows-amd64.yml)
+[![CTest](https://github.com/makr-code/ThemisDB/actions/workflows/status-mainline-ctest.yml/badge.svg?branch=develop)](https://github.com/makr-code/ThemisDB/actions/workflows/status-mainline-ctest.yml)
+[![Benchmarks](https://github.com/makr-code/ThemisDB/actions/workflows/status-mainline-benchmarks.yml/badge.svg?branch=develop)](https://github.com/makr-code/ThemisDB/actions/workflows/status-mainline-benchmarks.yml)
 [![Release Workflow](https://github.com/makr-code/ThemisDB/actions/workflows/release-mainline.yml/badge.svg?branch=develop)](https://github.com/makr-code/ThemisDB/actions/workflows/release-mainline.yml)
 
 [📚 Documentation](docs/README.md) · [🚀 Quick Start](QUICKSTART.md) · [🛠️ Development Setup](SETUP.md) · [📋 Roadmap](ROADMAP.md) · [🆘 Support](SUPPORT.md)
@@ -25,6 +29,11 @@ Human_Author: ThemisDB Team
 </div>
 
 Exact model backend not verifiable from final document text alone.
+
+The five Mainline status badges project exact platform, CTest, and benchmark
+job outcomes from completed `Build: Mainline` runs; they do not rerun builds or
+replace retained evidence. See [`.github/WORKFLOW_REGISTRY.md`](.github/WORKFLOW_REGISTRY.md)
+for their coverage and [ROADMAP.md](ROADMAP.md) for release-readiness authority.
 
 ## What is ThemisDB?
 

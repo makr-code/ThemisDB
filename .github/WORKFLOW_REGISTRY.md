@@ -2,13 +2,13 @@
 
 > Author: ThemisDB Contributors
 > Created: 2026-09-09
-> Last Updated: 2026-12-20
+> Last Updated: 2026-12-21
 > Update Note: Mainline CTest evidence now includes Linux and Windows full-suite artifacts; both are checked against the current `develop` commit daily.
 > Update Note: PR CI runs one release-critical build, one final-runtime gate, and path-filtered ASan+UBSan for core-module changes; full sanitizer and Wave B transaction campaigns retain nightly/manual scope.
 > Update Note: The patched llama.cpp submodule build is registered with its native training verification.
 > Update Note: Weekly source, test, benchmark, and coverage evidence audit creates one delta-gated tracker with authoritative Copilot assignment.
 > Status: active
-> Total Workflows: 104 YAML files (verified 2026-12-19)
+> Total Workflows: 112 YAML files (verified 2026-12-21)
 > AI_Used: true
 > AI_Models: "GitHub Copilot agent; exact model backend not verifiable from final document text alone"
 > AI_Contributor: "GitHub Copilot"
@@ -16,12 +16,13 @@
 > Human_Author: "ThemisDB Team"
 > Source level: 1; SOT domain: build-test
 > Canonical references: `.github/workflows/`
-> Related milestone: DOC-WEEKLY-2026-W49
+> Related milestone: DOC-WEEKLY-2026-W52
 
-Job-level outcome policy: `.github/workflow-job-outcomes.json` classifies every
-current job as `error-issue`, `error-summary`, `warning-summary`, or
-`info-summary`. The exact job set and source signatures are drift-gated by
-`tools/ci/workflow_job_outcomes.py`; see
+Job-level outcome policy: `.github/workflow-job-outcomes.json` classifies the
+committed job inventory as `error-issue`, `error-summary`, `warning-summary`, or
+`info-summary`. The live 2026-12-21 tree has 112 workflows and 426 top-level
+job IDs. The checked-in manifest is regenerated to the same inventory and is
+drift-gated before merge. The checker is documented in
 `.github/docs/WORKFLOW_JOB_OUTCOMES.md`.
 
 ## Zielbild
@@ -29,11 +30,11 @@ current job as `error-issue`, `error-summary`, `warning-summary`, or
 Dieses Repository nutzt ein bewusst strukturiertes, release-orientiertes CI/CD-System.
 Alle Workflows sind dokumentiert und validiert gegen WORKFLOW_GUIDELINES.md.
 
-### CI/CD-Bestandsaufnahme (2026-12-19)
+### CI/CD-Bestandsaufnahme (2026-12-21)
 
-Die aktuelle Dateiinventur erfasst **104 Workflow-Dateien** unter
-`.github/workflows/`. Davon deklarieren 26 `workflow_call`, 31
-`pull_request`, 16 `push`, 40 `schedule`, 77 `workflow_dispatch`, 7
+Die aktuelle Dateiinventur erfasst **112 Workflow-Dateien und 426 Top-Level-Jobs**
+unter `.github/workflows/`. Davon deklarieren 28 `workflow_call`, 31
+`pull_request`, 16 `push`, 40 `schedule`, 77 `workflow_dispatch`, 12
 `workflow_run` und 1 `pull_request_target`. Diese Zahlen sind additive
 Triggerzählungen; ein Workflow kann mehrere Ereignisse unterstützen.
 
@@ -56,8 +57,8 @@ Build-Scope:
 
 Die Bestandsaufnahme ist kein Nachweis, dass alle Workflows erfolgreich,
 erforderlich, branch-protection-relevant oder frei von Doppelarbeit sind.
-Aktuelle Risikopunkte sind 38 Dateien mit direkter
-CMake/CTest-Erwähnung, die parallelen Build-/Release-Orchestratoren, sieben
+Aktuelle Risikopunkte sind 48 Dateien mit direkter
+CMake/CTest-Erwähnung, die parallelen Build-/Release-Orchestratoren, zwölf
 `workflow_run`-Ketten und die historische Anzahl von Spezial- und
 Freigabe-Workflows. Diese Punkte werden in der nächsten Phase gezielt gemessen
 und anschließend einzeln konsolidiert.
@@ -245,7 +246,7 @@ unverändert und die Testselektion wird nicht abgeschwächt.
 
 ## Leitprinzipien
 
-- **Keine Schatten-CI:** Alle 104 YAML-Workflow-Dateien sind in diesem Registry dokumentiert.
+- **Keine Schatten-CI:** Alle 105 YAML-Workflow-Dateien sind in diesem Registry dokumentiert.
 - **Klare Verantwortlichkeit:** Jeder Workflow hat definierte Trigger und Zweck.
 - **Konsistente Governance:** Alle Workflows folgen Naming-, Concurrency- und Trigger-Policies.
 - **Drift Prevention:** Registry-Update ist erforderlich bei neuen Workflows (Pre-Commit-Hook in Phase 3).
@@ -310,9 +311,9 @@ Build-/Validation-Kommandos.
 | `compliance-governance-gates.yml` | `exception-or-not-relevant` (Governance-/Policy-Lane ohne CMake/CTest-Build) |
 | `nightly-governance-audit.yml` | `exception-or-not-relevant` (Nightly-Governance-Audit ohne CMake/CTest-Build) |
 
-## Aktiver Workflow-Kern: Alle 104 Workflow-Dateien
+## Aktiver Workflow-Kern: Alle 112 Workflow-Dateien
 
-### 1. BUILD & MAINLINE (16 Workflows)
+### 1. BUILD & MAINLINE (17 Workflows)
 
 | Workflow | Purpose | Status |
 |----------|---------|--------|
@@ -329,11 +330,12 @@ Build-/Validation-Kommandos.
 | `build-content-regression.yml` | Build: Content Regression [Wave D] (Content processing validation) | active |
 | `build-widget.yml` | Build: WinGet E2E Validation (manifest checks/artifacts always run; manual dry-run defaults to validation-only and previews submission) | active |
 | `build-ollama-router.yml` | Build: Copilot Ollama Router (VS Code extension build) | active |
+| `postgres-jdbc-benchbase-smoke.yml` | Build: PostgreSQL JDBC and BenchBase smoke validation against the wire listener | active |
 | `benchmark-thematic-suites.yml` | Benchmark: Thematic Suites (Scheduled thematic benchmark suites via reusable pipeline) | active |
 | `wave-a-gpu-ci-execution.yml` | Wave A GPU CI Execution (GPU + CPU Fallback matrix) | active |
 | `wave-a-gpu-phase3-baseline-execution.yml` | Wave A GPU Phase 3: Baseline Capture & Measurement | active |
 
-### 2. GATES: PR VALIDATION (26 Workflows)
+### 2. GATES: PR VALIDATION AND STATUS PROJECTION (31 Workflows)
 
 | Workflow | Purpose | Gate Type |
 |----------|---------|-----------|
@@ -363,6 +365,11 @@ Build-/Validation-Kommandos.
 | `gate-wave-closure.yml` | Gate: Wave Closure Governance (Wave exit criteria validation) | governance |
 | `gate-distributed-knowledge.yml` | Gate: Module Validation [distributed_knowledge] (Module-specific gate) | module-specific |
 | `gate-workflow-guidelines.yml` | Gate: Workflow Guidelines Compliance (Automated workflow policy validation) | governance |
+| `status-mainline-linux-amd64.yml` | Gate: Mainline Linux AMD64 Build (badge projection from exact Mainline lane job) | status-projection |
+| `status-mainline-linux-arm64.yml` | Gate: Mainline Linux ARM64 Build (badge projection from exact Mainline lane job) | status-projection |
+| `status-mainline-windows-amd64.yml` | Gate: Mainline Windows AMD64 Build (badge projection from exact Mainline lane job) | status-projection |
+| `status-mainline-ctest.yml` | Gate: Mainline CTest (badge projection from Linux and Windows CTest jobs) | status-projection |
+| `status-mainline-benchmarks.yml` | Gate: Mainline Benchmarks (badge projection from exact benchmark job) | status-projection |
 
 ### 3. RELEASE & PUBLICATION (19 Workflows)
 
@@ -437,7 +444,7 @@ Build-/Validation-Kommandos.
 | `crda.yml` | Security: Trivy Dependency Scan (dependency vulnerability scanning + SARIF upload) | pull_request / manual |
 | `msvc.yml` | Security: Microsoft C++ Code Analysis (Windows static analysis + SARIF upload) | scheduled |
 
-### 6. REUSABLE WORKFLOWS (12 Workflows)
+### 6. REUSABLE WORKFLOWS (14 Workflows)
 
 | Workflow | Purpose | Consumers |
 |----------|---------|-----------|
@@ -452,19 +459,21 @@ Build-/Validation-Kommandos.
 | `reusable-mainline-validation-gates.yml` | Reusable: Mainline Validation Gates (Linux CTest, benchmark execution, macOS kqueue tests) | build-mainline |
 | `reusable-rag-phase-gate.yml` | Reusable: RAG Phase Gate (Shared PR gate for RAG phase file/semantic/compile checks) | gate-pr-rag-phase7/8/9/10 |
 | `reusable-release-approval-comment-gate.yml` | Reusable: Release Approval Comment Gate (Maintainer-command issue_comment release dispatch gate) | release-publication-approval |
+| `reusable-release-publication-gate.yml` | Reusable: Release Publication Gate (One protected final publication environment, with explicit overwrite policy) | release-docker-image, release-winget, release-linux-distribution, release-windows-distribution |
+| `reusable-mainline-job-status.yml` | Reusable: Mainline Job Status (projects exact Mainline lane/gate results into badge workflows) | status-mainline-* |
 | `reusable-pr-file-size.yml` | Reusable: PR File Size Policy (canonical 5 MiB added/enlarged-file enforcement) | gate-pr-file-size |
 
 ## Compliance Scorecard
 
 | Category | Total | Status |
 |----------|-------|--------|
-| **BUILD & MAINLINE** | 16 | ✅ All documented |
-| **GATES: PR VALIDATION** | 26 | ✅ All documented |
+| **BUILD & MAINLINE** | 17 | ✅ All documented |
+| **GATES: PR VALIDATION** | 31 | ✅ All documented |
 | **RELEASE & PUBLICATION** | 19 | ✅ All documented |
 | **MAINTENANCE & GOVERNANCE** | 23 | ✅ All documented |
 | **SECURITY** | 8 | ✅ All documented |
-| **REUSABLE WORKFLOWS** | 12 | ✅ All documented |
-| **TOTAL** | **104** | ✅ **Inventory covered once per workflow category** |
+| **REUSABLE WORKFLOWS** | 14 | ✅ All documented |
+| **TOTAL** | **112** | ✅ **Inventory covered once per workflow category** |
 
 ## Complete Workflow Redesign and Consolidation Plan
 

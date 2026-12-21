@@ -3,6 +3,7 @@ name: Build Telemetry
 description: >
   Transparently records CMake, CTest, and Ninja command duration, exit status,
   working directory, and compiler-cache statistics for every build job.
+  Windows Ninja runs directly to allow CMake to discover its native executable.
 
 runs:
   using: composite

@@ -100,7 +100,7 @@ jobs:
     continue-on-error: true
     name: "Validate: Run Summary"
     if: always()
-    needs: [mark-release-pending, detect-release, download-artifacts, generate-checksums, generate-manifests, validate-manifests, create-fork-pr, finalize-release-status, notify]
+    needs: [mark-release-pending, detect-release, download-artifacts, generate-checksums, generate-manifests, validate-manifests, publication-gate, create-fork-pr, finalize-release-status, notify]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -212,12 +212,13 @@ jobs:
           VERSION="$(resolved version)"
           release_type=stable
           is_stable=true
-          package_identifier=ThemisDB.ThemisDB
+          metadata_json=release-metadata/release-metadata.json
+          package_identifier="$(jq -r '.winget.package_identifier // "ThemisDB.ThemisDB"' "$metadata_json")"
           should_submit=true
           if [[ "$(resolved is-prerelease)" == "true" ]]; then
             release_type=prerelease
             is_stable=false
-            package_identifier=ThemisDB.ThemisDB.Preview
+            package_identifier="$(jq -r '.winget.preview_package_identifier // "ThemisDB.ThemisDB.Preview"' "$metadata_json")"
             if [[ "${ALLOW_PRERELEASE:-false}" != "true" ]]; then
               should_submit=false
               echo "::notice::Skipping GitHub prerelease $VERSION; allow_prerelease is false."
@@ -380,10 +381,16 @@ jobs:
             throw 'Windows ZIP must contain a valid TinyLlama payload.'
           }
           $PreviewArgs = @{}
-          if ($PackageIdentifier -eq 'ThemisDB.ThemisDB.Preview') {
+          $WingetMetadata = $Metadata.winget
+          $PreviewIdentifier = if ($WingetMetadata) {
+            $WingetMetadata.preview_package_identifier
+          } else {
+            'ThemisDB.ThemisDB.Preview'
+          }
+          if ($PackageIdentifier -eq $PreviewIdentifier) {
             $PreviewArgs = @{
-              PackageName = 'ThemisDB Preview'
-              Moniker = 'themisdb-preview'
+              PackageName = if ($WingetMetadata) { $WingetMetadata.preview_package_name } else { 'ThemisDB Preview' }
+              Moniker = if ($WingetMetadata) { $WingetMetadata.preview_moniker } else { 'themisdb-preview' }
               PortableCommandAlias = 'themis_server_preview'
             }
           }
@@ -439,13 +446,26 @@ jobs:
           
           Write-Host "✓ Manifests are valid"
 
+  publication-gate:
+    name: "Authorize: WinGet Submission"
+    needs: [detect-release, generate-manifests, validate-manifests]
+    uses: ./.github/workflows/reusable-release-publication-gate.yml
+    with:
+      environment_name: winget-production
+      subject: "WinGet Submission"
+      version: ${{ needs.detect-release.outputs.version }}
+      publish_requested: ${{ needs.detect-release.outputs.should-submit == 'true' && inputs.dry_run != true }}
+      dry_run: ${{ inputs.dry_run }}
+      evidence: "Published GitHub Release, runtime payload, checksums, WinGet validation, and locale manifests succeeded."
+      overwrite_requested: false
+      overwrite_allowed: false
+
   create-fork-pr:
     name: "Publish: Create PR to WinGet Community Repository"
-    needs: [detect-release, validate-manifests, generate-manifests]
+    needs: [detect-release, generate-manifests, validate-manifests, publication-gate]
     runs-on: windows-latest
     timeout-minutes: 180
-    environment: winget-production
-    if: needs.generate-manifests.outputs.manifest-dir != '' && needs.detect-release.outputs.should-submit == 'true' && inputs.dry_run != true
+    if: needs.generate-manifests.outputs.manifest-dir != '' && needs.detect-release.outputs.should-submit == 'true' && inputs.dry_run != true && needs.publication-gate.outputs.approved == 'true'
     permissions:
       contents: read
     steps:
@@ -502,7 +522,7 @@ jobs:
   finalize-release-status:
     continue-on-error: true
     name: "Release: Finalize WinGet Status"
-    needs: [mark-release-pending, detect-release, generate-manifests, validate-manifests, create-fork-pr, notify]
+    needs: [mark-release-pending, detect-release, generate-manifests, validate-manifests, publication-gate, create-fork-pr, notify]
     if: always() && (github.event_name == 'release' || inputs.dry_run != true)
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -3131,17 +3131,17 @@
     {
       "category": "governance",
       "path": "ARCHITECTURE.md",
-      "sha256_prefix": "d1b2d161cb165e1e"
+      "sha256_prefix": "4e7523235e3072a2"
     },
     {
       "category": "governance",
       "path": "ROADMAP.md",
-      "sha256_prefix": "1443fe937661a459"
+      "sha256_prefix": "1fe2069a1607a3d3"
     },
     {
       "category": "governance",
       "path": "FUTURE_ENHANCEMENTS.md",
-      "sha256_prefix": "b46fa3188519f2f6"
+      "sha256_prefix": "8490a071159a1e89"
     },
     {
       "category": "governance",
@@ -3151,7 +3151,7 @@
     {
       "category": "governance",
       "path": "RELEASE_STRATEGY.md",
-      "sha256_prefix": "4af4368d71d1150f"
+      "sha256_prefix": "108b1d3f76bfe087"
     },
     {
       "category": "governance",
@@ -3161,7 +3161,7 @@
     {
       "category": "governance",
       "path": "CHANGELOG.md",
-      "sha256_prefix": "0f6c1310aac91666"
+      "sha256_prefix": "4e06df27399303bb"
     },
     {
       "category": "governance",
@@ -3171,7 +3171,7 @@
     {
       "category": "governance",
       "path": "VERSIONING.md",
-      "sha256_prefix": "e6295bbf1414247a"
+      "sha256_prefix": "be09829e36701b64"
     },
     {
       "category": "governance",
@@ -3251,7 +3251,7 @@
     {
       "category": "docs",
       "path": "docs/CI_CD_WORKFLOWS.md",
-      "sha256_prefix": "6f97e76bd99b0c5d"
+      "sha256_prefix": "2a43135c93a1c1e3"
     },
     {
       "category": "docs",
@@ -5061,7 +5061,7 @@
     {
       "category": "docs",
       "path": "docs/ci-cd/ci-architecture.md",
-      "sha256_prefix": "f3bd4c87dee24358"
+      "sha256_prefix": "487a2ae732794bc0"
     },
     {
       "category": "docs",
@@ -5101,7 +5101,7 @@
     {
       "category": "docs",
       "path": "docs/code_maturity_report.md",
-      "sha256_prefix": "96349b547fd4dd9d"
+      "sha256_prefix": "fd7ddcc4d0e6c933"
     },
     {
       "category": "docs",
@@ -9644,7 +9644,7 @@
       "sha256_prefix": "25c1add109b01f99"
     }
   ],
-  "generated_at": "2026-12-21T06:59:23.608961+00:00",
+  "generated_at": "2026-12-21T10:04:18.599638+00:00",
   "generator": "tools/architecture-generator/generate_architecture.py",
   "modules": [
     {
@@ -11544,15 +11544,15 @@
   ],
   "schema_version": "2.0.0",
   "source_hashes": {
-    "ARCHITECTURE.md": "d1b2d161cb165e1e",
-    "FUTURE_ENHANCEMENTS.md": "b46fa3188519f2f6",
-    "ROADMAP.md": "1443fe937661a459",
+    "ARCHITECTURE.md": "4e7523235e3072a2",
+    "FUTURE_ENHANCEMENTS.md": "8490a071159a1e89",
+    "ROADMAP.md": "1fe2069a1607a3d3",
     "ai_context/ARCHITECTURE_CLASSIFICATION.md": "57a7f2182a1193c8",
     "ai_context/MODULES_AND_NAMESPACES.md": "b76a31687665bacf",
     "ai_context/api_contracts/": "61bb6c256f654a6c",
-    "ai_context/developer_llm_wiki/": "e8c708a7e565def5",
+    "ai_context/developer_llm_wiki/": "87fdeb9b905b4fc6",
     "ai_working/": "cfb23a3988f8b272",
-    "docs/": "e11ab09a6f7c2425"
+    "docs/": "68c6135115e794a3"
   },
   "statistics": {
     "ai_working_artifact_count": 429,

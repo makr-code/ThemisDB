@@ -216,6 +216,12 @@ jobs:
       - name: Test test-registration guard
         run: python3 tests/test_test_registration.py
 
+      - name: Validate centralized publishing metadata
+        run: |
+          python3 scripts/release/validate_publishing_metadata.py \
+            --root . \
+            --version "$(cat VERSION)"
+
       - name: Test CMake registration contracts
         run: |
           python3 -m unittest discover -s tests -p test_cmake_registration_contracts.py

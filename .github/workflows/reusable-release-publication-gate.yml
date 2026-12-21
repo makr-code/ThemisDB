@@ -1,0 +1,117 @@
+name: "Reusable: Release Publication Gate"
+
+on:
+  workflow_call:
+    inputs:
+      environment_name:
+        description: "Protected GitHub Environment that holds the final publication approval."
+        required: true
+        type: string
+      subject:
+        description: "Publication subject shown in the approval summary."
+        required: true
+        type: string
+      version:
+        description: "Release version or tag associated with the publication."
+        required: true
+        type: string
+      publish_requested:
+        description: "Whether this run requests final external publication."
+        required: true
+        type: boolean
+      dry_run:
+        description: "Whether this run validates only and must not publish."
+        required: true
+        type: boolean
+      evidence:
+        description: "Pre-approved build, validation, checksum, or artifact evidence summary."
+        required: false
+        default: ""
+        type: string
+      overwrite_requested:
+        description: "Whether publication replaces an existing registry target."
+        required: false
+        default: false
+        type: boolean
+      overwrite_allowed:
+        description: "Whether the target supports an explicit immutable-target overwrite."
+        required: false
+        default: false
+        type: boolean
+      overwrite_reason:
+        description: "Human-readable reason required for an approved overwrite."
+        required: false
+        default: ""
+        type: string
+    outputs:
+      approved:
+        description: "True after the protected environment approved publication."
+        value: ${{ jobs.approve.outputs.approved }}
+      overwrite:
+        description: "True when the approved run intentionally overwrites an existing target."
+        value: ${{ jobs.approve.outputs.overwrite }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-publication-gate-${{ inputs.environment_name }}-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  approve:
+    name: "Authorize: ${{ inputs.subject }}"
+    if: inputs.publish_requested && !inputs.dry_run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    environment:
+      name: ${{ inputs.environment_name }}
+    outputs:
+      approved: ${{ steps.decision.outputs.approved }}
+      overwrite: ${{ steps.decision.outputs.overwrite }}
+    steps:
+      - name: Validate publication decision
+        id: decision
+        shell: bash
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          VERSION: ${{ inputs.version }}
+          ENVIRONMENT_NAME: ${{ inputs.environment_name }}
+          EVIDENCE: ${{ inputs.evidence }}
+          OVERWRITE_REQUESTED: ${{ inputs.overwrite_requested }}
+          OVERWRITE_ALLOWED: ${{ inputs.overwrite_allowed }}
+          OVERWRITE_REASON: ${{ inputs.overwrite_reason }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENVIRONMENT_NAME}" || -z "${VERSION}" ]]; then
+            echo "::error::Publication approval requires an environment and version."
+            exit 1
+          fi
+          if [[ "${OVERWRITE_REQUESTED}" == "true" && "${OVERWRITE_ALLOWED}" != "true" ]]; then
+            echo "::error::${SUBJECT} does not permit overwriting an existing target."
+            exit 1
+          fi
+          if [[ "${OVERWRITE_REQUESTED}" == "true" && -z "${OVERWRITE_REASON//[[:space:]]/}" ]]; then
+            echo "::error::Overwrite approval requires overwrite_reason."
+            exit 1
+          fi
+          echo "approved=true" >> "$GITHUB_OUTPUT"
+          echo "overwrite=${OVERWRITE_REQUESTED}" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Protected publication approval"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Subject | ${SUBJECT} |"
+            echo "| Version | \`${VERSION}\` |"
+            echo "| Environment | \`${ENVIRONMENT_NAME}\` |"
+            echo "| Overwrite | ${OVERWRITE_REQUESTED} |"
+            echo "| Evidence | ${EVIDENCE:-Build and validation jobs completed successfully.} |"
+            if [[ "${OVERWRITE_REQUESTED}" == "true" ]]; then
+              echo "| Overwrite reason | ${OVERWRITE_REASON} |"
+            fi
+            echo ""
+            echo "Approval of this job authorizes only the immediately following publication job."
+          } >> "$GITHUB_STEP_SUMMARY"

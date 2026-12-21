@@ -1,4 +1,26 @@
+---
+Author: ThemisDB Contributors
+Created: 2026-03-30
+Last Updated: 2026-12-21
+Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot
+Human_Review: false
+Human_Author: ThemisDB Contributors
+Source_Level: level3
+SOT_Domain: build-test
+Canonical_References:
+  - CMakeLists.txt
+  - CMakePresets.json
+  - .github/workflows/reusable-mainline-validation-gates.yml
+  - .github/workflows/status-mainline-ctest.yml
+Related_Milestone: DOC-WEEKLY-2026-W52
+---
+
 # CTest Inventory — ThemisDB
+
+Exact model backend not verifiable from final document text alone.
 
 > Preset: `windows-release` · Stand: 2026-03-30 (Snapshot) · Build: `build-msvc-windows-release`
 > Letzter Komplett-Run: `ctest --preset windows-release --output-on-failure --parallel 4`
@@ -9,6 +31,21 @@
 Kanonische Standards:
 - Tests: [tests/TESTING_STANDARDS.md](tests/TESTING_STANDARDS.md)
 - Benchmarks: [benchmarks/BENCHMARK_STANDARDS.md](benchmarks/BENCHMARK_STANDARDS.md)
+
+## Current Mainline CTest status (2026-12-21)
+
+`build-mainline.yml` delegates Linux and Windows CTest to
+`reusable-mainline-validation-gates.yml`. Linux runs the full registered
+inventory; Windows runs the `release_critical` label on push/manual Mainline
+runs and the full inventory on scheduled runs. Both lanes disable on-demand
+CTest builds and retain commit-keyed evidence for 90 days.
+
+`status-mainline-ctest.yml` is a read-only badge projection. It follows a
+completed `Build: Mainline` run and requires exactly one successful job named
+`Gate: Mainline Linux CTest` and one named `Gate: Mainline Windows CTest`.
+It does not execute tests, and a badge result is not a substitute for retained
+CTest artifacts or release sign-off. The older inventory and pass/fail snapshot
+below remains dated evidence rather than a current full-suite result.
 
 ---
 
