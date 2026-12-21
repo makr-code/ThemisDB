@@ -61,21 +61,27 @@ Status: Active
 - Push/manual Mainline Windows CTest is now limited to
   `themis_release_critical_tests` and the `release_critical` label; scheduled
   Mainline retains the full Windows inventory and 90-day evidence.
-- Windows dependency prepare/consume now carries compiler-cache state forward:
-  the actual compile job saves a post-build `-compile-` cache key and the next
-  prepare job restores the newest compatible snapshot. CMake build summaries
-  report backend, requests/hits/misses/rate, dependency-cache state and vcpkg
-  archive count.
+- Mainline Linux AMD64, Linux ARM64 and Windows release compilation use
+  sccache's GitHub Actions cache backend directly. Windows dependency
+  preparation keeps the file-based vcpkg binary snapshot; the installed vcpkg
+  revision does not provide an `x-gha` binary source. CMake summaries report
+  compiler backend, requests/hits/misses/rate, dependency state and restored
+  vcpkg archive count.
 - On 2026-12-21 the GitHub cache reached 8.86 GB: 5.94 GB belonged to 63
   BuildKit entries, 1.32 GB to Windows vcpkg, and no reusable CMake compiler
   snapshot survived LRU eviction. The measured Mainline compiler hit rates
   were 14.38% AMD64 and 1.28% ARM64 despite zero non-cacheable calls; this is
   cache absence, not compiler-cache incompatibility.
-- CMake snapshot keys are now daily, source-SHA independent and one per lane;
+- CMake dependency snapshot keys are now daily, source-SHA independent and one
+  per lane;
   exact hits do not create another snapshot, and local sccache is capped at
   4 GiB. Docker writes one shared architecture/model BuildKit scope and only
   reads the legacy per-ref lane scope. This removes the dominant quota churn
   while preserving older-cache fallback.
+- Docker release and nightly producers use BuildKit's native `type=gha`
+  transport; the three DAST image jobs share one compatible Community AMD64
+  scope as well. This prevents repeated cold Docker builds without adding a
+  second local cache layer.
 - Every directly executing workflow job now has an explicit
   `timeout-minutes` budget; reusable callers remain bounded by the target
   workflow. `tools/ci/check_workflow_timeouts.py` enforces the policy and can
