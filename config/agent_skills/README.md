@@ -35,6 +35,10 @@ separately by the host:
 | `geo-historical-location` | Plan point-in-time geographic analysis of authorized history. |
 | `geo-proximity-join` | Plan bounded geographic proximity and spatial join analysis. |
 | `graph-exploration` | Plan bounded, read-only graph exploration. |
+| `themisdb-devdb-traceability` | Trace selected development issue/PR evidence through separately authorized entity reads. |
+| `themisdb-devdb-readiness` | Assess bounded DevDB health, identity, manifest and snapshot readiness. |
+| `themisdb-change-impact` | Relate one PR snapshot to authorized source, test and documentation evidence. |
+| `themisdb-consistency-audit` | Reconcile one bounded development claim across snapshot, source, test and documentation evidence. |
 | `hybrid-search-diagnostics` | Diagnose candidate retrieval, fusion, and reranking failures. |
 | `log-analysis` | Analyze authorized logs while protecting sensitive data. |
 | `ml-model-comparison` | Plan comparable, evidence-based evaluation of model versions. |
@@ -52,6 +56,11 @@ separately by the host:
 
 The mutation skill only drafts a candidate; it never executes a query or
 grants write permission. Skills do not automatically invoke other skills.
+The four `themisdb-*` development-evidence packages are semantically aligned
+with the separately packaged Copilot VSIX skills. They are independent
+manifests: loading one host's package does not load, configure or authorize the
+other host, and no VSIX MCP or Copilot availability is inferred by the runtime
+catalog.
 The Excerpt skill makes the entity method available as explicitly loadable
 guidance, with package-local checklist and implemented-contract resources.
 Version-1 library codecs and a bounded in-memory reference check exist, but

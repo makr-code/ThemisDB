@@ -225,7 +225,8 @@ test("provider definition launches read-only MCP process and withdrawal does not
     const list = await request(2, "tools/list");
     assert.deepEqual(list.tools.map((tool: { name: string }) => tool.name), [
       "themis_health", "themis_get_entity", "themis_trace_pr", "themis_analyze_pr_path_scope",
-      "themis_trace_issue", "themis_scan_issue_prs", "themis_suggest_issue_prs", "themis_get_entities"
+      "themis_trace_issue", "themis_scan_issue_prs", "themis_suggest_issue_prs", "themis_get_entities",
+      "themis_get_repo_file", "themis_read_query", "themis_hybrid_readiness"
     ]);
     assert.equal((await call(3, "themis_put_entity", { table: "prs", number: 42 })).isError, true);
     assert.deepEqual(

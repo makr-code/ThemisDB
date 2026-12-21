@@ -141,7 +141,8 @@ complete scan hash still match.
 
 Treat the local DevDB as sensitive after this step because source text is now
 stored. Do not expose or forward the backend. The public VSIX MCP provider does
-not allowlist `repo_files`, and the command does not enable a new MCP tool,
+allowlist only exact-path `themis_get_repo_file` reads, and the command does not
+enable listing or arbitrary MCP queries,
 webhook, watch process or remote upload. If a file may contain a credential,
 remove it before rerun; binary, dependency/build and common secret-bearing
 files are skipped and reported only as counts.

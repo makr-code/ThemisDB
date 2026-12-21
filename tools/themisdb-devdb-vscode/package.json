@@ -7,7 +7,7 @@
     "color": "#071C2C",
     "theme": "dark"
   },
-  "version": "0.1.25",
+  "version": "0.1.27",
   "publisher": "makr-code",
   "license": "LicenseRef-ThemisDB-Government-Clause",
   "repository": {
@@ -107,6 +107,21 @@
       },
       {
         "path": "./skills/themisdb-vsix-skill-authoring/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-default-routing/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-devdb-readiness/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-change-impact/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-consistency-audit/SKILL.md"
+      },
+      {
+        "path": "./skills/themisdb-sync-operator/SKILL.md"
       }
     ],
     "chatInstructions": [

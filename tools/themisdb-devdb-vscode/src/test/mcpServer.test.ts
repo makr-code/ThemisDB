@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { resolve } from "node:path";
@@ -58,7 +59,9 @@ test("live pilot MCP traces stored issue and PR snapshots", {
     const list = await request(2, "tools/list");
     assert.deepEqual(list.tools.map((tool: { name: string }) => tool.name), [
       "themis_health", "themis_get_entity", "themis_trace_pr", "themis_analyze_pr_path_scope",
-      "themis_trace_issue", "themis_scan_issue_prs", "themis_suggest_issue_prs", "themis_get_entities"
+      "themis_trace_issue", "themis_scan_issue_prs", "themis_suggest_issue_prs", "themis_get_entities",
+      "themis_graph_traverse", "themis_get_repo_file", "themis_read_query",
+      "themis_hybrid_readiness"
     ]);
     assert.match(list.tools[5].description, /explicitly repeat the result's user_notice/);
     assert.equal((await call(3, "themis_health", {})).status, "reachable");
@@ -97,9 +100,28 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
       let body = "";
       request.setEncoding("utf8").on("data", (chunk: string) => { body += chunk; });
       request.on("end", () => {
-        postBodies.push(JSON.parse(body));
-        response.end(JSON.stringify({ table: "prs", count: scanRows.length, result: scanRows }));
+        const parsed = JSON.parse(body);
+        postBodies.push(parsed);
+        if (parsed.query.includes("COLLECT AGGREGATE") &&
+            parsed.query.includes("pr_commit_sets")) {
+          response.end(JSON.stringify({
+            table: "pr_commit_sets", count: 0, result: [], groups: []
+          }));
+        } else if (parsed.query.includes("COLLECT AGGREGATE")) {
+          response.end(JSON.stringify({
+            table: "prs", count: 1, result: [], groups: [{ n: 1 }]
+          }));
+        } else if (parsed.query.includes("RETURN d.number")) {
+          response.end(JSON.stringify({ table: "prs", count: 1, result: [42] }));
+        } else {
+          response.end(JSON.stringify({ table: "prs", count: scanRows.length, result: scanRows }));
+        }
       });
+    } else if (request.method === "POST" && request.url === "/graph/traverse") {
+      response.end(JSON.stringify({
+        start_vertex: "pr:1000", max_depth: 1,
+        visited: ["pr:1000", "issue:880"], visited_count: 2
+      }));
     } else if (request.method === "POST" && request.url === "/search/fulltext") {
       let body = "";
       request.setEncoding("utf8").on("data", (chunk: string) => { body += chunk; });
@@ -116,8 +138,71 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
         devdb_mcp: {
           contract_version: 1, read_tools_version: 1,
           provider_name: "ThemisDB DevDB", database_schema_version: 1,
-          embedding_generation: "not-used-for-read-only-snapshot-tools"
+          embedding_generation: "not-used-for-read-only-snapshot-tools",
+          graph_traversal_contract_version: 1
         }
+      }));
+    } else if (request.url === "/vector/index/config") {
+      response.end(JSON.stringify({
+        configured: false,
+        backend: "brute-force",
+        model_id: null,
+        dimensions: null
+      }));
+    } else if (request.url ===
+        `/entities/repo_files:${createHash("sha256")
+          .update("src/index/graph_index.cpp").digest("hex")}`) {
+      const path = "src/index/graph_index.cpp";
+      const content = "int graph_index_probe = 1;\n";
+      response.end(JSON.stringify({
+        blob: JSON.stringify({
+          id: `file:${createHash("sha256").update(path).digest("hex")}`,
+          root_id: "a".repeat(64),
+          path_hash: createHash("sha256").update(path).digest("hex"),
+          path,
+          content_hash: createHash("sha256").update(content).digest("hex"),
+          content,
+          bytes: Buffer.byteLength(content),
+          deleted: false
+        })
+      }));
+    } else if (request.url ===
+        `/entities/repo_files:${createHash("sha256")
+          .update("src/index/large_snapshot.cpp").digest("hex")}`) {
+      const path = "src/index/large_snapshot.cpp";
+      const content = "x".repeat(61_000);
+      response.end(JSON.stringify({
+        blob: JSON.stringify({
+          id: `file:${createHash("sha256").update(path).digest("hex")}`,
+          root_id: "a".repeat(64),
+          path_hash: createHash("sha256").update(path).digest("hex"),
+          path,
+          content_hash: createHash("sha256").update(content).digest("hex"),
+          content,
+          bytes: Buffer.byteLength(content),
+          deleted: false
+        })
+      }));
+    } else if (request.url ===
+        `/entities/repo_files:${createHash("sha256")
+          .update("src/index/bom_snapshot.cpp").digest("hex")}`) {
+      const path = "src/index/bom_snapshot.cpp";
+      const decodedContent = "int bom_probe = 1;\n";
+      const rawContent = Buffer.concat([
+        Buffer.from([0xef, 0xbb, 0xbf]),
+        Buffer.from(decodedContent)
+      ]);
+      response.end(JSON.stringify({
+        blob: JSON.stringify({
+          id: `file:${createHash("sha256").update(path).digest("hex")}`,
+          root_id: "a".repeat(64),
+          path_hash: createHash("sha256").update(path).digest("hex"),
+          path,
+          content_hash: createHash("sha256").update(rawContent).digest("hex"),
+          content: decodedContent,
+          bytes: rawContent.length,
+          deleted: false
+        })
       }));
     } else if (request.url === "/entities/prs:42") {
       response.end(JSON.stringify({ blob: JSON.stringify({
@@ -197,7 +282,9 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
     const list = await request(2, "tools/list");
     assert.deepEqual(list.result.tools.map((tool: { name: string }) => tool.name), [
       "themis_health", "themis_get_entity", "themis_trace_pr", "themis_analyze_pr_path_scope",
-      "themis_trace_issue", "themis_scan_issue_prs", "themis_suggest_issue_prs", "themis_get_entities"
+      "themis_trace_issue", "themis_scan_issue_prs", "themis_suggest_issue_prs", "themis_get_entities",
+      "themis_graph_traverse", "themis_get_repo_file", "themis_read_query",
+      "themis_hybrid_readiness"
     ]);
     const entityTool = list.result.tools[1];
     assert.equal(entityTool.annotations.readOnlyHint, true);
@@ -227,9 +314,18 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
     assert.equal(entityBatchTool.inputSchema.properties.numbers.uniqueItems, true);
     assert.match(entityBatchTool.description, /Any failed read fails the whole call/);
     for (const name of ["themis_aql_query", "themis_put_entity", "themis_create_edge",
-      "themis_vector_insert", "themis_vector_search", "themis_api_get", "themis_graph_traverse"]) {
+      "themis_vector_insert", "themis_vector_search", "themis_api_get"]) {
       assert.equal((await request(3, "tools/call", { name, arguments: { path: "/query/aql" } })).result.isError, true);
     }
+    const graphTool = list.result.tools[8];
+    assert.equal(graphTool.inputSchema.properties.max_depth.maximum, 4);
+    const repoTool = list.result.tools[9];
+    assert.equal(repoTool.inputSchema.properties.path.maxLength, 4096);
+    const readQueryTool = list.result.tools[10];
+    assert.deepEqual(readQueryTool.inputSchema.properties.operation.enum, [
+      "count", "page_numbers"
+    ]);
+    assert.equal(list.result.tools[11].annotations.readOnlyHint, true);
     for (const args of [
       { table: "unknown", number: 42 }, { table: "prs/../../vector", number: 42 },
       { table: "prs", number: 0 }, { table: "prs", number: "42" },
@@ -380,6 +476,76 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
     });
     assert.equal(missingEntity.result.isError, true);
     assert.equal(missingEntity.result.content[0].text, "HTTP 404 GET /entities/issues:9.");
+    const graph = await request(19, "tools/call", {
+      name: "themis_graph_traverse",
+      arguments: { start_vertex: "pr:1000", max_depth: 1 }
+    });
+    assert.equal(graph.result.isError, false);
+    assert.deepEqual(JSON.parse(graph.result.content[0].text).visited, [
+      "pr:1000", "issue:880"
+    ]);
+    for (const args of [
+      { start_vertex: "", max_depth: 1 },
+      { start_vertex: "pr:1", max_depth: 5 },
+      { start_vertex: "pr:1", path: "/entities/prs:1" }
+    ]) {
+      assert.equal((await request(20, "tools/call", {
+        name: "themis_graph_traverse", arguments: args
+      })).result.isError, true);
+    }
+    const repo = await request(21, "tools/call", {
+      name: "themis_get_repo_file", arguments: { path: "src/index/graph_index.cpp" }
+    });
+    assert.equal(repo.result.isError, false);
+    assert.equal(JSON.parse(repo.result.content[0].text).path, "src/index/graph_index.cpp");
+    const largeRepo = await request(21, "tools/call", {
+      name: "themis_get_repo_file", arguments: { path: "src/index/large_snapshot.cpp" }
+    });
+    assert.equal(largeRepo.result.isError, false);
+    const largeRepoResult = JSON.parse(largeRepo.result.content[0].text);
+    assert.equal(largeRepoResult.content, null);
+    assert.equal(largeRepoResult.content_omitted, true);
+    assert.equal(largeRepoResult.content_bytes, 61_000);
+    const bomRepo = await request(21, "tools/call", {
+      name: "themis_get_repo_file", arguments: { path: "src/index/bom_snapshot.cpp" }
+    });
+    assert.equal(bomRepo.result.isError, false);
+    assert.equal(JSON.parse(bomRepo.result.content[0].text).content,
+      "int bom_probe = 1;\n");
+    assert.equal((await request(22, "tools/call", {
+      name: "themis_get_repo_file", arguments: { path: "../secret" }
+    })).result.isError, true);
+    const page = await request(23, "tools/call", {
+      name: "themis_read_query",
+      arguments: { operation: "page_numbers", collection: "prs", limit: 1 }
+    });
+    assert.equal(page.result.isError, false);
+    assert.deepEqual(JSON.parse(page.result.content[0].text).numbers, [42]);
+    assert.deepEqual(postBodies.at(-1), {
+      query: "FOR d IN prs LIMIT 0, 1 RETURN d.number",
+      allow_full_scan: true
+    });
+    const emptyCount = await request(23, "tools/call", {
+      name: "themis_read_query",
+      arguments: { operation: "count", collection: "pr_commit_sets" }
+    });
+    assert.equal(emptyCount.result.isError, false);
+    assert.equal(JSON.parse(emptyCount.result.content[0].text).count, 0);
+    for (const args of [
+      { operation: "delete", collection: "prs" },
+      { operation: "page_numbers", collection: "repo_files", limit: 1 },
+      { operation: "count", collection: "prs", query: "REMOVE p IN prs" },
+      { operation: "page_numbers", collection: "prs", limit: 101 }
+    ]) {
+      assert.equal((await request(24, "tools/call", {
+        name: "themis_read_query", arguments: args
+      })).result.isError, true);
+    }
+    const hybrid = await request(25, "tools/call", {
+      name: "themis_hybrid_readiness", arguments: {}
+    });
+    assert.equal(hybrid.result.isError, false);
+    assert.equal(JSON.parse(hybrid.result.content[0].text).search_enabled, false);
     scanRows = [{ number: 42, fixes: null }];
     const old = await request(11, "tools/call", { name: "themis_scan_issue_prs", arguments: { number: 7 } });
     assert.equal(old.result.isError, true);
@@ -399,10 +565,19 @@ test("stdio MCP exposes only bounded read tools and never sends inherited bearer
       "/entities/prs:42", "/entities/issues:10", "/health", "/health",
       "/version", "/version",
       "/api/capabilities",
-      "/query/aql", "/query/aql", "/query/aql"
+      "/api/capabilities", 
+      "/api/capabilities",
+      "/api/capabilities", "/graph/traverse",
+      "/api/capabilities",
+      `/entities/repo_files:${createHash("sha256").update("src/index/graph_index.cpp").digest("hex")}`,
+      `/entities/repo_files:${createHash("sha256").update("src/index/large_snapshot.cpp").digest("hex")}`,
+      `/entities/repo_files:${createHash("sha256").update("src/index/bom_snapshot.cpp").digest("hex")}`,
+      "/vector/index/config",
+      "/query/aql", "/query/aql", "/query/aql", "/query/aql", "/query/aql"
     ].sort());
     assert.equal(requests.every((r) => (r.method === "GET" ||
-      (r.method === "POST" && ["/query/aql", "/search/fulltext"].includes(r.path ?? ""))) &&
+      (r.method === "POST" &&
+        ["/query/aql", "/search/fulltext", "/graph/traverse"].includes(r.path ?? ""))) &&
       r.auth === undefined), true);
     assert.equal(stderr.includes("must-not-be-used"), false);
   } finally {

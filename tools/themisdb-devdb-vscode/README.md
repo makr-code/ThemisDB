@@ -75,8 +75,38 @@ production-ready, a production-readiness assessment, a complete E2E plan, or a
 source of truth. The local DevDB and GitHub remain authoritative only within
 their documented scopes.
 
+Graph traversal and repository-file contents are available only through the
+bounded read-only MCP tools above. They do not grant graph mutation, arbitrary
+file enumeration, arbitrary AQL, live workspace access or cross-collection
+reads.
+
 ## Current capabilities
 
+- **Regular DevDB routing** is packaged as `themisdb-default-routing` plus
+  `themisdb-devdb-readiness`, `themisdb-change-impact`,
+  `themisdb-consistency-audit`, and `themisdb-sync-operator`. For explicit
+  issue, PR, commit, file-snapshot, impact or consistency questions, Copilot is
+  instructed to prefer an already-enabled read-only DevDB MCP source before
+  checking current repository or GitHub state. This is routing guidance, not an
+  automatic MCP start or permission grant; unrelated coding tasks do not use
+  DevDB merely because the extension is installed.
+- **Bounded read surfaces** expose four additional read-only MCP tools:
+  `themis_graph_traverse` (default graph, maximum depth four),
+  `themis_get_repo_file` (exact stored path by SHA-256 key),
+  `themis_read_query` (allowlisted count/numeric-page operations, never
+  arbitrary AQL; numeric pages are unordered), and `themis_hybrid_readiness` (capability/config diagnosis
+  only). Large repository content is hash-verified and may be returned as
+  metadata with `content_omitted=true` to preserve the MCP output bound.
+  Hybrid and vector search execution remains disabled until model,
+  dimensions, chunking/index generation and backend compatibility are
+  verified by the host.
+- **Runtime skill synergy** keeps the VSIX and ThemisDB-hosted Agent Skill
+  catalogs conceptually aligned through matching evidence and change-impact
+  workflows. They remain separate package roots and independent host
+  activations. Loading a VSIX skill does not load a ThemisDB runtime skill,
+  expose a runtime tool, enable graph/vector access, or authorize execution.
+  Conversely, ThemisDB runtime skill discovery does not register the VSIX MCP
+  server or select its loopback endpoint.
 - **Set Up Local Backend and Model** provides the guided setup below. It runs
   only on explicit invocation, never on extension activation or workspace open.
 - **Download a Hugging Face GGUF File** is an explicit Command Palette action;
@@ -265,9 +295,13 @@ completed batch checkpoint and per-path hashes. A resumed scan is accepted only
 when the same root and scan identity are still present; a different root is
 rejected.
 
-Repository contents stay in the local DevDB and are **not** exposed by the
-published read-only Copilot MCP allowlist. This is a snapshot ingest workflow,
-not live file watching and not proof of Git provenance or GitHub freshness.
+Repository contents stay in the local DevDB. Copilot can request only one
+explicit path through the read-only SHA-256-key `themis_get_repo_file` tool;
+the operation is bounded, hash-verified and may omit content above the MCP
+output limit while retaining verified metadata. There is no collection listing
+or arbitrary `repo_files` query through this tool. This is a snapshot ingest
+workflow, not live file watching and not proof of Git provenance or GitHub
+freshness.
 
 ## Explicit reviewed chat summary ingest
 

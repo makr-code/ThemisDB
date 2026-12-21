@@ -127,7 +127,7 @@ export function activate(context: vscode.ExtensionContext): void {
           `Snapshot trusted text files from ${root}?`,
           {
             modal: true,
-            detail: "Scans regular UTF-8 text files only; skips symlinks, dependencies/build/cache directories, credential-like filenames and known private-key/token patterns. Per-file, file-count and total-byte limits apply. Content is written to this loopback DevDB as repo_files snapshots but is not exposed by the published read-only MCP. Deleted files become tombstones. No file leaves the host."
+            detail: "Scans regular UTF-8 text files only; skips symlinks, dependencies/build/cache directories, credential-like filenames and known private-key/token patterns. Per-file, file-count and total-byte limits apply. Content is written to this loopback DevDB as repo_files snapshots. The read-only MCP permits only exact-path hash-verified reads, never listing or arbitrary queries. Large content may be represented by metadata only. Deleted files become tombstones. No file leaves the host."
           },
           "Snapshot repository"
         );
