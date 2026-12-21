@@ -334,6 +334,9 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github/scripts/cache-directory-fingerprint.sh
+            .github/actions/build-telemetry/action.yml
+            tools/ci/install_build_telemetry_wrappers.py
+            tools/ci/build_telemetry_wrapper.py
             scripts/ci/release_build_artifact.py
             scripts/prepare-windows-dependencies.py
             triplets/x64-windows.cmake
@@ -659,6 +662,14 @@ jobs:
           mkdir -p "$ninja_dir"
           ln -sf "$ninja_path" "$ninja_dir/ninja"
           echo "$ninja_dir" >> "$GITHUB_PATH"
+
+      - name: Enable build telemetry from tooling revision
+        if: inputs.source_sha != ''
+        uses: ./.ci-cache-tools/.github/actions/build-telemetry
+
+      - name: Enable build telemetry
+        if: inputs.source_sha == ''
+        uses: ./.github/actions/build-telemetry
 
       - name: Ensure vcpkg baseline commit is available
         if: steps.reuse_validate.outcome != 'success'

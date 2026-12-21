@@ -217,6 +217,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Install macOS dependencies
         run: |
           set -euo pipefail

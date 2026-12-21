@@ -49,9 +49,11 @@ Exact model backend not verifiable from final document text alone.
   - [~] Add fail-closed BenchBase integration for TPC-C, YCSB and SmallBank
     (Target: 2027-Q1). The pinned-asset orchestrator, PostgreSQL templates and
     contract tests are present under `benchmarks/benchbase/`. Execution remains
-    blocked until production PostgreSQL listener ownership, framed JDBC
-    protocol, DDL, prepared DML, relation-complete SELECT and durable
-    transaction semantics have independent end-to-end evidence.
+    blocked for full execution until real JDBC and transaction semantics have
+    independent end-to-end evidence. The bounded `--smoke` path is limited to
+    one-terminal/tiny-load YCSB and requires a passed pinned Java/JDBC
+    manifest plus externally pinned upstream JAR; it is correctness/setup
+    evidence, not full compatibility or performance compliance.
   - [~] Add MAP-Bench as a bounded 19-query multi-model/Graph-RAG contract
     (Target: 2027-Q1). The pinned upstream revision, H/A/V/G catalog and
     capability gates are present under `benchmarks/map_bench/`. Dataset

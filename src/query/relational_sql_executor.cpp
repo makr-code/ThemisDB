@@ -18,6 +18,7 @@
 #include <charconv>
 #include <cmath>
 #include <limits>
+#include <locale>
 #include <map>
 #include <mutex>
 #include <regex>
@@ -34,6 +35,9 @@ using Json = nlohmann::json;
 
 constexpr std::size_t kMaxRowsPerStatement = 100000;
 constexpr std::size_t kMaxResultBytes = 64 * 1024 * 1024;
+constexpr std::size_t kMaxExactNumericDigits = 256;
+constexpr std::size_t kMaxExactNumericScale = 1000;
+constexpr std::string_view kExactDecimalTag = "$themis_exact_decimal";
 constexpr std::string_view kSchemaPrefix = "pgschema:table:";
 
 struct ParameterContext {
@@ -127,7 +131,283 @@ using RowContext = std::unordered_map<std::string, Json>;
            oid == 701 || oid == 1082 || oid == 1114 || oid == 1700;
 }
 
+struct ExactDecimal {
+    bool negative = false;
+    std::string digits;
+    std::size_t scale = 0;
+};
+
+[[nodiscard]] ExactDecimal parseExactDecimal(const std::string& text) {
+    if (text.empty() || text.size() > kMaxExactNumericDigits + 4) {
+        throw std::invalid_argument("Numeric value exceeds the bounded precision");
+    }
+    std::size_t offset = 0;
+    bool negative = false;
+    if (text[offset] == '+' || text[offset] == '-') {
+        negative = text[offset] == '-';
+        ++offset;
+    }
+    std::string digits;
+    bool saw_digit = false;
+    while (offset < text.size() && text[offset] >= '0' &&
+           text[offset] <= '9') {
+        digits.push_back(text[offset++]);
+        saw_digit = true;
+    }
+    std::size_t scale = 0;
+    if (offset < text.size() && text[offset] == '.') {
+        ++offset;
+        while (offset < text.size() && text[offset] >= '0' &&
+               text[offset] <= '9') {
+            digits.push_back(text[offset++]);
+            ++scale;
+            saw_digit = true;
+        }
+        if (scale == 0) {
+            throw std::invalid_argument("Invalid exact decimal parameter");
+        }
+    }
+    if (!saw_digit || offset != text.size()) {
+        throw std::invalid_argument("Invalid exact decimal parameter");
+    }
+    while (digits.size() > 1 && digits.front() == '0') {
+        digits.erase(digits.begin());
+    }
+    if (digits.size() > kMaxExactNumericDigits || scale > kMaxExactNumericScale) {
+        throw std::invalid_argument("Numeric value exceeds the bounded precision");
+    }
+    if (std::all_of(
+            digits.begin(), digits.end(),
+            [](char digit) { return digit == '0'; })) {
+        negative = false;
+    }
+    return {negative, std::move(digits), scale};
+}
+
+[[nodiscard]] std::string renderExactDecimal(const ExactDecimal& value) {
+    std::string digits = value.digits;
+    std::string rendered;
+    if (value.scale == 0) {
+        rendered = std::move(digits);
+    } else if (value.scale >= digits.size()) {
+        rendered = "0.";
+        rendered.append(value.scale - digits.size(), '0');
+        rendered += digits;
+    } else {
+        const auto point = digits.size() - value.scale;
+        rendered = digits.substr(0, point);
+        rendered.push_back('.');
+        rendered += digits.substr(point);
+    }
+    if (value.negative) {
+        rendered.insert(rendered.begin(), '-');
+    }
+    return rendered;
+}
+
+[[nodiscard]] bool isExactDecimal(const Json& value) {
+    return value.is_object() && value.size() == 1 &&
+        value.contains(std::string(kExactDecimalTag)) &&
+        value.at(std::string(kExactDecimalTag)).is_string();
+}
+
+[[nodiscard]] ExactDecimal exactDecimalValue(const Json& value) {
+    if (isExactDecimal(value)) {
+        return parseExactDecimal(
+            value.at(std::string(kExactDecimalTag)).get<std::string>());
+    }
+    if (value.is_number_integer()) {
+        return parseExactDecimal(std::to_string(value.get<std::int64_t>()));
+    }
+    if (value.is_number_unsigned()) {
+        return parseExactDecimal(std::to_string(value.get<std::uint64_t>()));
+    }
+    if (value.is_number_float()) {
+        std::ostringstream stream;
+        stream.imbue(std::locale::classic());
+        stream << std::setprecision(
+            std::numeric_limits<double>::max_digits10)
+               << value.get<double>();
+        return parseExactDecimal(stream.str());
+    }
+    if (value.is_string()) {
+        return parseExactDecimal(value.get<std::string>());
+    }
+    throw std::invalid_argument("Expression requires exact numeric values");
+}
+
+[[nodiscard]] Json exactDecimalJson(ExactDecimal value) {
+    return Json::object({
+        {std::string(kExactDecimalTag), renderExactDecimal(value)}
+    });
+}
+
+void incrementDigits(std::string& digits) {
+    for (std::size_t index = digits.size(); index > 0; --index) {
+        if (digits[index - 1] != '9') {
+            ++digits[index - 1];
+            return;
+        }
+        digits[index - 1] = '0';
+    }
+    digits.insert(digits.begin(), '1');
+}
+
+[[nodiscard]] int compareMagnitude(
+    const std::string& left,
+    const std::string& right) {
+    if (left.size() != right.size()) {
+        return left.size() < right.size() ? -1 : 1;
+    }
+    if (left == right) {
+        return 0;
+    }
+    return left < right ? -1 : 1;
+}
+
+[[nodiscard]] ExactDecimal roundDecimal(
+    ExactDecimal value,
+    std::size_t scale) {
+    if (scale > kMaxExactNumericScale) {
+        throw std::invalid_argument("Numeric value exceeds the bounded scale");
+    }
+    if (value.scale < scale) {
+        if (value.digits.size() > kMaxExactNumericDigits - (scale - value.scale)) {
+            throw std::invalid_argument("Numeric value exceeds the bounded precision");
+        }
+        value.digits.append(scale - value.scale, '0');
+        value.scale = scale;
+        return value;
+    }
+    if (value.scale == scale) {
+        return value;
+    }
+    const auto removed = value.scale - scale;
+    const auto keep = value.digits.size() > removed
+        ? value.digits.size() - removed
+        : 0;
+    const bool round_up = value.digits.size() >= removed &&
+        removed > 0 &&
+        value.digits[value.digits.size() - removed] >= '5';
+    std::string retained =
+        keep == 0 ? "0" : value.digits.substr(0, keep);
+    if (round_up) {
+        incrementDigits(retained);
+    }
+    while (retained.size() > 1 && retained.front() == '0') {
+        retained.erase(retained.begin());
+    }
+    if (retained == "0") {
+        value.negative = false;
+    }
+    value.digits = std::move(retained);
+    value.scale = scale;
+    return value;
+}
+
+[[nodiscard]] std::pair<std::string, std::string> alignedDecimalStrings(
+    ExactDecimal left,
+    ExactDecimal right) {
+    const auto scale = std::max(left.scale, right.scale);
+    if (scale > kMaxExactNumericScale) {
+        throw std::invalid_argument("Numeric operation exceeds the bounded scale");
+    }
+    left.digits.append(scale - left.scale, '0');
+    right.digits.append(scale - right.scale, '0');
+    const auto width = std::max(left.digits.size(), right.digits.size());
+    if (width > kMaxExactNumericDigits) {
+        throw std::invalid_argument("Numeric operation exceeds the bounded precision");
+    }
+    left.digits.insert(0, width - left.digits.size(), '0');
+    right.digits.insert(0, width - right.digits.size(), '0');
+    return {std::move(left.digits), std::move(right.digits)};
+}
+
+[[nodiscard]] std::string addDigitStrings(
+    const std::string& left,
+    const std::string& right) {
+    std::string result;
+    result.reserve(std::max(left.size(), right.size()) + 1);
+    int carry = 0;
+    for (std::size_t index = left.size(); index > 0; --index) {
+        const auto sum = (left[index - 1] - '0') +
+            (right[index - 1] - '0') + carry;
+        result.push_back(static_cast<char>('0' + (sum % 10)));
+        carry = sum / 10;
+    }
+    if (carry != 0) {
+        result.push_back(static_cast<char>('0' + carry));
+    }
+    std::reverse(result.begin(), result.end());
+    if (result.size() > kMaxExactNumericDigits) {
+        throw std::invalid_argument("Numeric operation exceeds the bounded precision");
+    }
+    return result;
+}
+
+[[nodiscard]] std::string subtractDigitStrings(
+    const std::string& left,
+    const std::string& right) {
+    std::string result(left.size(), '0');
+    int borrow = 0;
+    for (std::size_t index = left.size(); index > 0; --index) {
+        int difference = (left[index - 1] - '0') -
+            (right[index - 1] - '0') - borrow;
+        if (difference < 0) {
+            difference += 10;
+            borrow = 1;
+        } else {
+            borrow = 0;
+        }
+        result[index - 1] = static_cast<char>('0' + difference);
+    }
+    const auto nonzero = result.find_first_not_of('0');
+    return nonzero == std::string::npos ? "0" : result.substr(nonzero);
+}
+
+[[nodiscard]] ExactDecimal addExactDecimals(
+    ExactDecimal left,
+    const ExactDecimal& right,
+    bool subtract = false) {
+    const auto scale = std::max(left.scale, right.scale);
+    auto [left_digits, right_digits] =
+        alignedDecimalStrings(left, right);
+    const bool right_negative = right.negative != subtract;
+    if (left.negative == right_negative) {
+        left.digits = addDigitStrings(left_digits, right_digits);
+        left.negative = left.negative && left.digits != "0";
+    } else {
+        const auto magnitude = compareMagnitude(left_digits, right_digits);
+        if (magnitude >= 0) {
+            left.digits = subtractDigitStrings(left_digits, right_digits);
+        } else {
+            left.digits = subtractDigitStrings(right_digits, left_digits);
+            left.negative = right_negative;
+        }
+        if (left.digits == "0") {
+            left.negative = false;
+        }
+    }
+    left.scale = scale;
+    return left;
+}
+
+[[nodiscard]] int compareExactDecimals(
+    const ExactDecimal& left,
+    const ExactDecimal& right) {
+    if (left.negative != right.negative) {
+        return left.negative ? -1 : 1;
+    }
+    const auto [left_digits, right_digits] =
+        alignedDecimalStrings(left, right);
+    const auto magnitude = compareMagnitude(left_digits, right_digits);
+    return left.negative ? -magnitude : magnitude;
+}
+
 [[nodiscard]] std::string renderValue(const Json& value) {
+    if (isExactDecimal(value)) {
+        return renderExactDecimal(exactDecimalValue(value));
+    }
     if (value.is_null()) {
         return "";
     }
@@ -148,11 +428,15 @@ using RowContext = std::unordered_map<std::string, Json>;
 }
 
 [[nodiscard]] bool isNumeric(const Json& value) {
-    return value.is_number_integer() || value.is_number_unsigned() ||
-           value.is_number_float();
+    return isExactDecimal(value) || value.is_number_integer() ||
+           value.is_number_unsigned() || value.is_number_float();
 }
 
 [[nodiscard]] long double numericValue(const Json& value) {
+    if (isExactDecimal(value)) {
+        throw std::invalid_argument(
+            "Exact numeric values cannot be converted through floating point");
+    }
     if (value.is_number_integer()) {
         return static_cast<long double>(value.get<int64_t>());
     }
@@ -282,8 +566,7 @@ using RowContext = std::unordered_map<std::string, Json>;
             return value;
         }
         case 700:
-        case 701:
-        case 1700: {
+        case 701: {
             std::size_t consumed = 0;
             double value = 0.0;
             try {
@@ -296,6 +579,8 @@ using RowContext = std::unordered_map<std::string, Json>;
             }
             return value;
         }
+        case 1700:
+            return exactDecimalJson(parseExactDecimal(text));
         case 1082:
         case 1114:
             if ((parameter.type_oid == 1082 && !isValidIsoDate(text)) ||
@@ -337,10 +622,33 @@ using RowContext = std::unordered_map<std::string, Json>;
     return scale;
 }
 
+[[nodiscard]] std::optional<int> decimalPrecision(
+    const std::string& type_name) {
+    const auto open = type_name.find('(');
+    const auto comma = type_name.find(',', open);
+    const auto close = type_name.find(')', comma);
+    if (open == std::string::npos || comma == std::string::npos ||
+        close == std::string::npos) {
+        return std::nullopt;
+    }
+    int precision = 0;
+    const std::string text = type_name.substr(open + 1, comma - open - 1);
+    const auto result = std::from_chars(
+        text.data(), text.data() + text.size(), precision);
+    if (result.ec != std::errc{} ||
+        result.ptr != text.data() + text.size() ||
+        precision < 1 || precision > static_cast<int>(kMaxExactNumericDigits)) {
+        throw std::invalid_argument(
+            "Unsupported numeric precision '" + type_name + "'");
+    }
+    return precision;
+}
+
 [[nodiscard]] Json coerceSchemaValue(
     const Json& value,
     int32_t oid,
-    std::optional<int> scale = std::nullopt) {
+    std::optional<int> scale = std::nullopt,
+    std::optional<int> precision = std::nullopt) {
     if (value.is_null()) {
         return value;
     }
@@ -379,7 +687,7 @@ using RowContext = std::unordered_map<std::string, Json>;
         }
         throw std::invalid_argument("Expected integer column value");
     }
-    if (oid == 700 || oid == 701 || oid == 1700) {
+    if (oid == 700 || oid == 701) {
         double coerced = 0.0;
         if (isNumeric(value)) {
             coerced = static_cast<double>(numericValue(value));
@@ -389,12 +697,30 @@ using RowContext = std::unordered_map<std::string, Json>;
         } else {
             throw std::invalid_argument("Expected numeric column value");
         }
-        if (oid == 1700 && scale) {
-            const double factor = std::pow(
-                10.0, static_cast<double>(*scale));
-            coerced = std::round(coerced * factor) / factor;
-        }
         return coerced;
+    }
+    if (oid == 1700) {
+        ExactDecimal decimal;
+        if (isNumeric(value)) {
+            decimal = exactDecimalValue(value);
+        } else if (value.is_string()) {
+            decimal = parseExactDecimal(value.get<std::string>());
+        } else {
+            throw std::invalid_argument("Expected numeric column value");
+        }
+        if (scale) {
+            decimal = roundDecimal(std::move(decimal), *scale);
+        }
+        const auto integer_digits =
+            decimal.digits.size() > decimal.scale
+                ? decimal.digits.size() - decimal.scale
+                : 0;
+        if (precision && static_cast<std::int64_t>(integer_digits) >
+                static_cast<std::int64_t>(*precision) -
+                    static_cast<std::int64_t>(scale.value_or(0))) {
+            throw std::invalid_argument("Numeric value exceeds column precision");
+        }
+        return exactDecimalJson(std::move(decimal));
     }
     if ((oid == 25 || oid == 1043) && !value.is_structured()) {
         return renderValue(value);
@@ -406,6 +732,21 @@ using RowContext = std::unordered_map<std::string, Json>;
         throw std::invalid_argument("Expected date/timestamp text");
     }
     throw std::invalid_argument("Unsupported schema type coercion");
+}
+
+[[nodiscard]] std::int32_t postgresNumericTypeModifier(
+    const std::string& type_name) {
+    const auto precision = decimalPrecision(type_name);
+    const auto scale = decimalScale(type_name);
+    if (!precision || !scale) {
+        return -1;
+    }
+    if (*scale > *precision) {
+        throw std::invalid_argument(
+            "Numeric scale exceeds declared precision '" + type_name + "'");
+    }
+    return static_cast<std::int32_t>(
+        ((*precision << 16) | *scale) + 4);
 }
 
 [[nodiscard]] Json schemaValue(const SQLValue& value) {
@@ -555,6 +896,10 @@ struct TableSchema {
 }
 
 [[nodiscard]] bool sameJsonValue(const Json& left, const Json& right) {
+    if (isExactDecimal(left) || isExactDecimal(right)) {
+        return compareExactDecimals(
+            exactDecimalValue(left), exactDecimalValue(right)) == 0;
+    }
     if (isNumeric(left) && isNumeric(right)) {
         return numericValue(left) == numericValue(right);
     }
@@ -562,6 +907,10 @@ struct TableSchema {
 }
 
 [[nodiscard]] int compareJson(const Json& left, const Json& right) {
+    if (isExactDecimal(left) || isExactDecimal(right)) {
+        return compareExactDecimals(
+            exactDecimalValue(left), exactDecimalValue(right));
+    }
     if (isNumeric(left) && isNumeric(right)) {
         const auto a = numericValue(left);
         const auto b = numericValue(right);
@@ -844,6 +1193,10 @@ void validateBoundParameters(
                     left.get<std::int64_t>(),
                     right.get<std::int64_t>());
             }
+            if (isExactDecimal(left) || isExactDecimal(right)) {
+                return exactDecimalJson(addExactDecimals(
+                    exactDecimalValue(left), exactDecimalValue(right)));
+            }
             return static_cast<double>(
                 numericValue(left) + numericValue(right));
         }
@@ -852,6 +1205,10 @@ void validateBoundParameters(
                 return checkedIntegerSubtract(
                     left.get<std::int64_t>(),
                     right.get<std::int64_t>());
+            }
+            if (isExactDecimal(left) || isExactDecimal(right)) {
+                return exactDecimalJson(addExactDecimals(
+                    exactDecimalValue(left), exactDecimalValue(right), true));
             }
             return static_cast<double>(
                 numericValue(left) - numericValue(right));
@@ -1656,7 +2013,8 @@ struct RelationalSqlExecutor::Impl {
             *it = coerceSchemaValue(
                 *it,
                 column.type_oid,
-                decimalScale(column.type_name));
+                decimalScale(column.type_name),
+                decimalPrecision(column.type_name));
         }
         for (const auto& column : schema.primary_key) {
             if (!row.contains(column) || row.at(column).is_null()) {
@@ -1896,7 +2254,8 @@ struct RelationalSqlExecutor::Impl {
                 coerceSchemaValue(
                     literalJson(statement.values[index], parameters),
                     column->type_oid,
-                    decimalScale(column->type_name));
+                    decimalScale(column->type_name),
+                    decimalPrecision(column->type_name));
         }
         validateRow(
             schema, row, std::nullopt, true, &transaction);
@@ -1951,7 +2310,8 @@ struct RelationalSqlExecutor::Impl {
                     coerceSchemaValue(
                         expression,
                         column->type_oid,
-                        decimalScale(column->type_name));
+                        decimalScale(column->type_name),
+                        decimalPrecision(column->type_name));
             }
             validateRow(schema, changed, row, false);
             if (primaryKey(schema, changed) != primaryKey(schema, row)) {
@@ -2226,7 +2586,9 @@ struct RelationalSqlExecutor::Impl {
                             column.name,
                             column.type_oid,
                             column.type_size,
-                            -1});
+                            column.type_oid == 1700
+                                ? postgresNumericTypeModifier(column.type_name)
+                                : -1});
                     }
                 }
                 if (selected) {
@@ -2235,7 +2597,9 @@ struct RelationalSqlExecutor::Impl {
                             column.name,
                             column.type_oid,
                             column.type_size,
-                            -1});
+                            column.type_oid == 1700
+                                ? postgresNumericTypeModifier(column.type_name)
+                                : -1});
                     }
                 }
                 continue;
@@ -2264,7 +2628,9 @@ struct RelationalSqlExecutor::Impl {
                     item.alias.empty() ? column->name : item.alias,
                     column->type_oid,
                     column->type_size,
-                    -1});
+                    column->type_oid == 1700
+                        ? postgresNumericTypeModifier(column->type_name)
+                        : -1});
                 continue;
             }
             const auto column = selected->findColumn(item.column);
@@ -2276,7 +2642,9 @@ struct RelationalSqlExecutor::Impl {
                 item.alias.empty() ? column->name : item.alias,
                 column->type_oid,
                 column->type_size,
-                -1});
+                column->type_oid == 1700
+                    ? postgresNumericTypeModifier(column->type_name)
+                    : -1});
         }
         return columns;
     }
@@ -2431,6 +2799,7 @@ struct RelationalSqlExecutor::Impl {
                         continue;
                     }
                     long double number = 0;
+                    std::optional<ExactDecimal> exact_number;
                     std::size_t value_count = 0;
                     for (const auto& context : contexts) {
                         const auto value = columnValue(
@@ -2438,8 +2807,35 @@ struct RelationalSqlExecutor::Impl {
                         if (value.is_null()) {
                             continue;
                         }
-                        const auto numeric = numericValue(value);
                         ++value_count;
+                        if (isExactDecimal(value) || exact_number) {
+                            if (item.aggregate == "AVG") {
+                                throw std::invalid_argument(
+                                    "Exact NUMERIC AVG is not admitted by this "
+                                    "bounded provider");
+                            }
+                            const auto numeric = exactDecimalValue(value);
+                            if (!exact_number) {
+                                exact_number = numeric;
+                                continue;
+                            }
+                            if (item.aggregate == "SUM") {
+                                exact_number = addExactDecimals(
+                                    *exact_number, numeric);
+                            } else if (item.aggregate == "MIN") {
+                                if (compareExactDecimals(
+                                        numeric, *exact_number) < 0) {
+                                    exact_number = numeric;
+                                }
+                            } else if (item.aggregate == "MAX") {
+                                if (compareExactDecimals(
+                                        numeric, *exact_number) > 0) {
+                                    exact_number = numeric;
+                                }
+                            }
+                            continue;
+                        }
+                        const auto numeric = numericValue(value);
                         if (item.aggregate == "SUM" ||
                             item.aggregate == "AVG") {
                             number += numeric;
@@ -2461,7 +2857,9 @@ struct RelationalSqlExecutor::Impl {
                         number /=
                             static_cast<long double>(value_count);
                     }
-                    values[index] = static_cast<double>(number);
+                    values[index] = exact_number
+                        ? exactDecimalJson(*exact_number)
+                        : Json{static_cast<double>(number)};
                 }
                 projected.push_back(std::move(values));
             } else {

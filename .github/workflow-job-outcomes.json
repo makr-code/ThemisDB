@@ -80,23 +80,23 @@
     "build-benchmarks.yml": {
       "critical-module-baselines": {
         "class": "error-summary",
-        "signature": "d43552cb2114a2c7"
+        "signature": "c782eff101a4d14e"
       },
       "gpu-bench-cpu-fallback": {
         "class": "error-summary",
-        "signature": "ee0d22b6b236ec40"
+        "signature": "8ac95cd030a572d2"
       },
       "gpu-bench-cuda": {
         "class": "error-summary",
-        "signature": "2e10ee7ef18aee45"
+        "signature": "d766923f2229cce0"
       },
       "gpu-bench-hip": {
         "class": "error-summary",
-        "signature": "e1174d3dbafd4c7b"
+        "signature": "5c155442014a27fa"
       },
       "nightly-benchmark-sweep": {
         "class": "error-issue",
-        "signature": "23e08472f9e60953"
+        "signature": "0917e0f8239a6f32"
       },
       "preflight-build-status": {
         "class": "error-issue",
@@ -104,27 +104,27 @@
       },
       "sharding-release-gates": {
         "class": "error-summary",
-        "signature": "65dfddd7c49607ad"
+        "signature": "a8c110b4ac827bc4"
       },
       "voice-benchmarks": {
         "class": "error-issue",
-        "signature": "694260d7417db028"
+        "signature": "45923afe492b67b0"
       },
       "wave-a-flow-benchmark-gates": {
         "class": "error-issue",
-        "signature": "acce2d5cec9fa4f9"
+        "signature": "9e29238fd9e2511c"
       },
       "wave-a-longrun-evidence": {
         "class": "error-summary",
-        "signature": "2d8a26b7cf7df080"
+        "signature": "29447afcaceb874c"
       },
       "wave-d-observability-gates": {
         "class": "error-summary",
-        "signature": "24ea3e98b13276ba"
+        "signature": "bd0fb18fdeee8fbf"
       },
       "wave-d-soak-tests": {
         "class": "error-issue",
-        "signature": "cad8747a49122158"
+        "signature": "87df652bccc4f1bf"
       }
     },
     "build-clang-fast.yml": {
@@ -140,7 +140,7 @@
     "build-content-regression.yml": {
       "content-regression": {
         "class": "error-summary",
-        "signature": "480845d17c07abf0"
+        "signature": "5ac30be8f2e448cc"
       },
       "run-summary": {
         "class": "info-summary",
@@ -148,13 +148,13 @@
       },
       "wave-d-soak": {
         "class": "error-summary",
-        "signature": "47a8f5a2a3c9c411"
+        "signature": "fd1d007d59f3daff"
       }
     },
     "build-llama-submodule.yml": {
       "patched-training": {
         "class": "error-summary",
-        "signature": "4b21c332471fc41e"
+        "signature": "eb08c90929670591"
       }
     },
     "build-llm-inference.yml": {
@@ -164,7 +164,7 @@
       },
       "build-with-llm-tests": {
         "class": "error-issue",
-        "signature": "8bb870d6dbd2e34e"
+        "signature": "309f49f7b78cea27"
       },
       "report": {
         "class": "error-summary",
@@ -172,15 +172,15 @@
       },
       "run-adalora-suite": {
         "class": "error-summary",
-        "signature": "9ebfb50c5c6bb849"
+        "signature": "1d564ef8c62c63df"
       },
       "run-inference-suite": {
         "class": "error-summary",
-        "signature": "918aa12ec4b04d48"
+        "signature": "bde386d5047b5a2d"
       },
       "run-rag-suite": {
         "class": "error-summary",
-        "signature": "b9440bcfdfc1fc5d"
+        "signature": "616ee3c2490bba0e"
       },
       "setup-and-download": {
         "class": "error-summary",
@@ -236,11 +236,11 @@
       },
       "compile-tests": {
         "class": "error-issue",
-        "signature": "0863c499491143af"
+        "signature": "7bea24bffb873329"
       },
       "configure": {
         "class": "error-summary",
-        "signature": "452bc7b5105bbd2d"
+        "signature": "5cb055983e3897e4"
       },
       "cuda-audit": {
         "class": "error-summary",
@@ -248,7 +248,7 @@
       },
       "full-gpu-test-suite": {
         "class": "error-issue",
-        "signature": "d236bf79d1791b38"
+        "signature": "d7c52a680f3dbe0a"
       },
       "publish-results": {
         "class": "error-summary",
@@ -256,7 +256,7 @@
       },
       "representative-hardware-baselines": {
         "class": "error-summary",
-        "signature": "bdec302bf374880d"
+        "signature": "e1372291b422c2fd"
       },
       "run-summary": {
         "class": "info-summary",
@@ -284,7 +284,7 @@
     "build-wave-b-transaction.yml": {
       "chaos-recovery-evidence": {
         "class": "error-summary",
-        "signature": "af7158c71bdaf5da"
+        "signature": "7eb043ca7f3b4fd4"
       },
       "check-results": {
         "class": "error-summary",
@@ -296,19 +296,19 @@
       },
       "compile-tests": {
         "class": "error-issue",
-        "signature": "ba14a58467014b90"
+        "signature": "1cb5fc2bb907f5e8"
       },
       "configure": {
         "class": "error-summary",
-        "signature": "64e4e7675a9dbfe9"
+        "signature": "ff5c9b59168dd7ee"
       },
       "full-transaction-test-suite": {
         "class": "error-issue",
-        "signature": "02815b016e3fa030"
+        "signature": "5b5dea1c4477cc72"
       },
       "phase4-benchmark-baseline": {
         "class": "error-issue",
-        "signature": "b5151021ba6e6ba7"
+        "signature": "64f59a59096921bc"
       },
       "publish-results": {
         "class": "error-summary",
@@ -320,7 +320,7 @@
       },
       "smoke-tests": {
         "class": "error-issue",
-        "signature": "200f0affa1f7dc76"
+        "signature": "e54ae33c25d96e9d"
       }
     },
     "build-widget.yml": {
@@ -442,7 +442,7 @@
     "coverage-report-nightly.yml": {
       "coverage-collection": {
         "class": "error-summary",
-        "signature": "9e90954d9ccb8856"
+        "signature": "fd2fcaf8a51f58a3"
       }
     },
     "crda.yml": {
@@ -500,11 +500,11 @@
       },
       "validate-benchmarks": {
         "class": "error-issue",
-        "signature": "e5f66acf82ed0632"
+        "signature": "9f7daba7698600bc"
       },
       "validate-unit-tests": {
         "class": "error-issue",
-        "signature": "b04868faf356ef58"
+        "signature": "fa1700cf59d40b17"
       },
       "verify-gap-closure": {
         "class": "error-summary",
@@ -574,7 +574,7 @@
       },
       "reproducible-builds": {
         "class": "error-issue",
-        "signature": "2ec471d1df78804d"
+        "signature": "2cb7d2a04ea76e4b"
       },
       "scanner-delta-report": {
         "class": "error-issue",
@@ -594,7 +594,7 @@
       },
       "workflow-boundary-guard": {
         "class": "error-summary",
-        "signature": "f9981e4f2cb51fab"
+        "signature": "ba7e4895a4509dc9"
       }
     },
     "gate-pr-doc-metadata.yml": {
@@ -648,7 +648,7 @@
       },
       "llm-docsdb-inference-gate": {
         "class": "error-summary",
-        "signature": "93f167300347e35b"
+        "signature": "a8d01038d5dd7de5"
       },
       "run-summary": {
         "class": "info-summary",
@@ -908,7 +908,7 @@
       },
       "publish-architecture": {
         "class": "error-summary",
-        "signature": "c17f65ae024e5724"
+        "signature": "56692896f82516d8"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1136,7 +1136,7 @@
     "msvc.yml": {
       "analyze": {
         "class": "error-summary",
-        "signature": "5c6f9b6ac3f8fb93"
+        "signature": "a4627891d22841cb"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1147,6 +1147,12 @@
       "governance-audit": {
         "class": "error-summary",
         "signature": "b9224c2d76ca93e4"
+      }
+    },
+    "postgres-jdbc-benchbase-smoke.yml": {
+      "bounded-smoke": {
+        "class": "error-issue",
+        "signature": "5cfb92343291a0e1"
       }
     },
     "publish-wiki.yml": {
@@ -1308,7 +1314,7 @@
       },
       "llm-inference-gate": {
         "class": "error-summary",
-        "signature": "a4ab9d39c6b9e1ac"
+        "signature": "e9fd8cf847f2361d"
       },
       "mark-release-pending": {
         "class": "info-summary",
@@ -1564,7 +1570,7 @@
     "reusable-benchmark-build-run-report.yml": {
       "benchmark-pipeline": {
         "class": "error-issue",
-        "signature": "13b781bb05571887"
+        "signature": "98c0c68acbebac53"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1574,7 +1580,7 @@
     "reusable-benchmark-runner.yml": {
       "run-benchmarks": {
         "class": "error-issue",
-        "signature": "6323c9b3c48dc92f"
+        "signature": "009d7e4efed9effd"
       },
       "run-summary": {
         "class": "info-summary",
@@ -1584,13 +1590,13 @@
     "reusable-cmake-build.yml": {
       "build": {
         "class": "error-summary",
-        "signature": "d400211e76b5f655"
+        "signature": "92a9078ce075a9ca"
       }
     },
     "reusable-docker-image-platform.yml": {
       "build": {
         "class": "error-issue",
-        "signature": "9e84014c42c79c93"
+        "signature": "8cf160832eec46cb"
       },
       "prepare-llm-model-cache": {
         "class": "error-summary",
@@ -1632,7 +1638,7 @@
       },
       "macos-kqueue": {
         "class": "error-summary",
-        "signature": "6d463f23c77b00e4"
+        "signature": "6fada845203d3c9b"
       },
       "windows-ctest": {
         "class": "error-issue",
@@ -1654,7 +1660,7 @@
       },
       "release-critical-tests": {
         "class": "error-issue",
-        "signature": "b8b70d1cbe9d2b6a"
+        "signature": "e12f7b47edc2bb25"
       },
       "server-authorization-inventory": {
         "class": "error-summary",
@@ -1722,7 +1728,7 @@
     "security-codeql.yml": {
       "analyze": {
         "class": "error-summary",
-        "signature": "6e96143365c2f5f7"
+        "signature": "9bcef8fa9c9af79b"
       },
       "analyze-csharp": {
         "class": "error-summary",
@@ -1844,11 +1850,11 @@
     "wave-a-gpu-ci-execution.yml": {
       "phase1-health-check": {
         "class": "error-summary",
-        "signature": "d5d48b330d932c42"
+        "signature": "16922c082c0e42b6"
       },
       "phase2-build-gpu-module": {
         "class": "error-issue",
-        "signature": "6e465f6b7e8aef96"
+        "signature": "4e32d1838269acd7"
       },
       "phase3-test-execution": {
         "class": "error-issue",

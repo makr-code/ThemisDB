@@ -20,6 +20,27 @@ class BenchBaseContractTests(unittest.TestCase):
         self.payload = benchbase.load_profiles(benchbase.DEFAULT_PROFILES)
         self.profile_dir = benchbase.DEFAULT_PROFILES.parent
 
+    def valid_jdbc_manifest(self):
+        return {
+            "schema_version": 2,
+            "status": "passed",
+            "driver_revision": "test-upstream-revision",
+            "driver_sha256": "1" * 64,
+            "endpoint": "jdbc:postgresql://127.0.0.1:5432/benchbase",
+            "host": "127.0.0.1",
+            "port": 5432,
+            "username": "bench",
+            "expected_server_identity": "ThemisDB",
+            "server_identity": "PostgreSQL 14.0 (ThemisDB test)",
+            "java_source_sha256": benchbase.sha256_file(
+                benchbase.JDBC_JAVA_SOURCE
+            ),
+            "runner_source_sha256": benchbase.sha256_file(
+                benchbase.JDBC_RUNNER_SOURCE
+            ),
+            "command_marker": "JDBC_SMOKE_OK",
+        }
+
     def test_default_capabilities_block_execution(self):
         with self.assertRaisesRegex(benchbase.BenchBaseError, "unverified"):
             benchbase.require_capabilities(self.payload)
@@ -38,6 +59,8 @@ class BenchBaseContractTests(unittest.TestCase):
                     terminals=2,
                     measurement_seconds=10,
                     rate_limit="unlimited",
+                    weights=profile["weights"],
+                    record_count=profile.get("record_count"),
                 )
                 self.assertIn("jdbc:postgresql://", rendered)
                 self.assertNotIn("<secret&value>", rendered)
@@ -60,6 +83,8 @@ class BenchBaseContractTests(unittest.TestCase):
                     terminals=1,
                     measurement_seconds=1,
                     rate_limit="unlimited",
+                    weights="100,0",
+                    record_count=1,
                 )
 
     def test_plan_only_is_blocked_from_current_run_but_reports_command(self):
@@ -86,6 +111,38 @@ class BenchBaseContractTests(unittest.TestCase):
         )
         self.assertIn('"execution_admitted": false', plan_text)
         self.assertIn('"blocked_capabilities"', plan_text)
+
+    def test_smoke_requires_real_jdbc_manifest_and_jdbc_capability_is_verified(self):
+        self.assertTrue(
+            self.payload["capabilities"]["jdbc_interoperability"]["verified"]
+        )
+        with self.assertRaisesRegex(
+            benchbase.BenchBaseError, "jdbc-smoke-manifest"
+        ):
+            benchbase.require_capabilities(
+                self.payload,
+                smoke=True,
+                jdbc_smoke_manifest=None,
+            )
+
+    def test_smoke_accepts_only_completed_bounded_jdbc_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "jdbc-smoke-manifest.json"
+            manifest.write_text(
+                json.dumps(
+                    self.valid_jdbc_manifest()
+                ),
+                encoding="utf-8",
+            )
+            benchbase.require_capabilities(
+                self.payload,
+                smoke=True,
+                jdbc_smoke_manifest=manifest,
+                jdbc_url="jdbc:postgresql://127.0.0.1:5432/benchbase?sslmode=prefer",
+                username="bench",
+                expected_driver_sha256="1" * 64,
+                driver_revision="test-upstream-revision",
+            )
 
     def test_execution_rejects_unverified_capabilities_before_java(self):
         args = Mock(
@@ -114,11 +171,85 @@ class BenchBaseContractTests(unittest.TestCase):
         for url in (
             "jdbc:postgresql://user:secret@localhost/db",
             "jdbc:postgresql://localhost/db?password=secret",
+            "jdbc:postgresql://localhost/db?sslpassword=secret",
+            "jdbc:postgresql://localhost/db?sslkey=/tmp/private.pem",
+            "jdbc:postgresql://localhost/db?ssl-key-password=secret",
+            "jdbc:postgresql://localhost/db?username=secret",
+            "jdbc:postgresql://localhost/db?arbitrary=value",
             "http://localhost/db",
         ):
             with self.subTest(url=url):
                 with self.assertRaises(benchbase.BenchBaseError):
                     benchbase.validate_jdbc_url(url)
+
+    def test_jdbc_url_persists_only_sanitized_endpoint(self):
+        endpoint = benchbase.sanitized_jdbc_endpoint(
+            "jdbc:postgresql://127.0.0.1:5544/bench"
+            "?sslmode=prefer&prepareThreshold=1"
+        )
+        self.assertEqual(
+            endpoint,
+            {
+                "endpoint": "jdbc:postgresql://127.0.0.1:5544/bench",
+                "host": "127.0.0.1",
+                "port": 5544,
+            },
+        )
+        self.assertNotIn("sslmode", endpoint["endpoint"])
+
+    def test_jdbc_manifest_endpoint_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "jdbc-smoke-manifest.json"
+            manifest.write_text(
+                json.dumps(self.valid_jdbc_manifest()),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(
+                benchbase.BenchBaseError, "endpoint does not match"
+            ):
+                benchbase.verify_jdbc_smoke_manifest(
+                    manifest,
+                    jdbc_url="jdbc:postgresql://127.0.0.1:5544/benchbase",
+                    username="bench",
+                    expected_driver_sha256="1" * 64,
+                    driver_revision="test-upstream-revision",
+                )
+
+    def test_jdbc_manifest_username_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "jdbc-smoke-manifest.json"
+            manifest.write_text(
+                json.dumps(self.valid_jdbc_manifest()),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(
+                benchbase.BenchBaseError, "username does not match"
+            ):
+                benchbase.verify_jdbc_smoke_manifest(
+                    manifest,
+                    jdbc_url="jdbc:postgresql://127.0.0.1/benchbase",
+                    username="different-user",
+                    expected_driver_sha256="1" * 64,
+                    driver_revision="test-upstream-revision",
+                )
+
+    def test_jdbc_manifest_driver_identity_mismatch_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "jdbc-smoke-manifest.json"
+            manifest.write_text(
+                json.dumps(self.valid_jdbc_manifest()),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(
+                benchbase.BenchBaseError, "driver SHA does not match"
+            ):
+                benchbase.verify_jdbc_smoke_manifest(
+                    manifest,
+                    jdbc_url="jdbc:postgresql://127.0.0.1/benchbase",
+                    username="bench",
+                    expected_driver_sha256="2" * 64,
+                    driver_revision="test-upstream-revision",
+                )
 
     def test_jar_pin_mismatch_rejects_after_all_capabilities_are_verified(self):
         with tempfile.TemporaryDirectory() as tmp:

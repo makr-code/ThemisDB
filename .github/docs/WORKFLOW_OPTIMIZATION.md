@@ -33,7 +33,7 @@ Canonical references:
 
 ## Measured Baseline
 
-The local source tree contains 105 workflow YAML files with 418 jobs and
+The local source tree contains 106 workflow YAML files with 419 jobs and
 42,909 lines. The trigger graph includes 31 PR workflows, 16 push workflows,
 40 scheduled workflows, 77 dispatch workflows, 26 reusable entry points, and
 7 `workflow_run` consumers. No workflow accepts both `push` and
@@ -41,7 +41,7 @@ The local source tree contains 105 workflow YAML files with 418 jobs and
 
 The initial GitHub API inventory returned 124 active entries on 2026-12-19.
 Ten confirmed stale paths were then disabled. The current live inventory is
-113 active entries: 104 local workflows, five superseded paths awaiting cutover
+115 active entries: 106 local workflows, five superseded paths awaiting cutover
 after merge, and four platform/dynamic entries. This discrepancy is a
 cutover checklist, not evidence that all active entries execute.
 
@@ -145,6 +145,23 @@ must be scoped to the missing platform, architecture, target, or test set.
   `tools/ci/ci_feedback_legacy_allowlist.json`; CI rejects new or stale
   exceptions and enforces removal targets for the remaining legacy surface.
 
+### Build telemetry adapter
+
+- Every direct `cmake`, `ctest`, `ninja`, or `cpack` build path enables the
+  transparent `.github/actions/build-telemetry` adapter. The canonical
+  reusable CMake pipeline enables it as well, in addition to its native cache
+  and phase-duration accounting.
+- The adapter records per-command duration, working directory, exit status,
+  arguments, and sccache request/hit/miss metrics in the job summary and a
+  bounded JSONL file under `RUNNER_TEMP`.
+- `check_build_telemetry_policy.py` fails when a direct build job lacks the
+  adapter, so new build lanes cannot silently omit telemetry.
+- Release binaries compile the in-process low-overhead cycle/metrics adapters by
+  default through `THEMIS_ENABLE_CYCLE_METRICS=ON` and
+  `THEMIS_ENABLE_METRICS_EXPORT=ON`. This is local runtime instrumentation and
+  does not enable outbound OpenTelemetry tracing; detailed, GPU, and PMU
+  instrumentation remain explicit opt-ins.
+
 ## Acceptance Criteria for Later Changes
 
 Each optimization change must prove:
@@ -201,7 +218,7 @@ Each optimization change must prove:
   inventory, including timeout budgets, and three unreferenced composite
   actions (`setup-python-script`, `capture-build-errors`,
   `manage-governance-issue`) were retired in favor of canonical tools/actions.
-- All 105 workflows now have an explicit concurrency contract. The Mainline
+- All 106 workflows now have an explicit concurrency contract. The Mainline
   validation reusable uses ref-stable grouping with cancellation disabled to
   preserve running evidence.
 - All manually dispatchable workflows with repository/external side effects
@@ -237,7 +254,7 @@ Each optimization change must prove:
   distinct.
 - `gate-pr-rag-security.yml` and `gate-pr-rag-version.yml` now call
   `reusable-cmake-build.yml`; their target-help and CTest-registration checks
-  remain fail-closed. The CMake-reuse CSV is generated for all 105 workflows
+  remain fail-closed. The CMake-reuse CSV is generated for all 106 workflows
   by `tools/ci/generate_cmake_reuse_audit.py`.
 - Mainline Windows CTest is event-scoped: `release_critical` for push/manual
   runs and the full inventory for scheduled evidence. The Windows consume job

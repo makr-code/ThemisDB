@@ -60,8 +60,10 @@ This page is for callers and maintainers integrating the AQL parser and query ex
   reports the same inferred OIDs for PostgreSQL Describe(S). Supported
   values are text/varchar, integer/smallint, bigint, numeric/floating, boolean,
   strict ISO date/timestamp text and SQL NULL. DATE accepts `YYYY-MM-DD`;
-  TIMESTAMP accepts `YYYY-MM-DD[ T]HH:MM:SS[.fraction]`. Binary, malformed
-  typed values and other OIDs fail closed.
+  TIMESTAMP accepts `YYYY-MM-DD[ T]HH:MM:SS[.fraction]`. Binary wire
+  encoding is transport-owned by `PostgresSession` and is converted to this
+  same typed text boundary before `bind()`. Unsupported binary OIDs/codes,
+  malformed typed values and unsupported provider OIDs fail closed.
 - Table schemas are persisted only after all UNIQUE/composite physical indexes
   for CREATE TABLE succeed. CREATE INDEX publishes SQL metadata only after
   physical index creation, with same-statement retry as the recovery path if

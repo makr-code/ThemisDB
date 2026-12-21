@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-10-31"
-Last Updated: "2026-12-18"
+Last Updated: "2026-12-20"
 Status: "review"
 AI_Used: true
 AI_Models: "unknown"
@@ -48,6 +48,11 @@ schema/operator context before conversion. CREATE TABLE/index metadata
 publication follows physical index success and supports ordered retry, not
 crash-atomic DDL. Mixed aggregates and GROUP BY remain fail-closed; multi-row
 UPDATE validates FK state against the assembled final table row set.
+The PostgreSQL session's binary JDBC parameter/result codecs terminate at
+this provider's typed text boundary; it adds no transport-local SQL or
+transaction engine. Every admitted binary OID has focused protocol coverage,
+while a real pinned JDBC run and full BenchBase transaction semantics remain
+separate execution gates.
 
 **Wave Alignment (see root ROADMAP.md § Program Execution Model):**
 - **Wave A (Q3–Q4 2026):** Query planning determinism, timeout behavior consistency, cancellation semantics, distributed write stress

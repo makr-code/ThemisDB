@@ -59,6 +59,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
+
       - name: Detect GPU availability and execution mode
         id: detect-gpu
         shell: bash
@@ -158,6 +161,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
 
+      - name: Enable build telemetry
+        uses: ./.github/actions/build-telemetry
       - name: Initialize pinned llama.cpp submodule
         run: git submodule update --init --depth 1 -- llama.cpp
 

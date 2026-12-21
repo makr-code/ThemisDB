@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-08-28"
-Last Updated: "2026-12-02"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,6 +30,23 @@ Detailed implementation backlogs live close to code and are aggregated in module
   Its single-node-first sequence is a work plan, not a GA forecast; detailed
   contracts, unresolved source drift and acceptance remain with the linked
   module roadmaps.
+
+## Bounded PostgreSQL/JDBC interoperability
+
+- Keep PostgreSQL as an opt-in compatibility transport; AQL remains the
+  canonical query language and provider architecture.
+- Keep `jdbc_interoperability` tied to a reviewed passing Java smoke with an
+  explicitly pinned upstream PostgreSQL JDBC JAR/revision and retained
+  artifacts; the current bounded 42.7.8 result does not establish full
+  PostgreSQL or BenchBase compliance.
+- Keep `binary_formats` admissible only while all admitted OIDs have
+  production-listener text/binary contract coverage; unsupported formats/OIDs
+  must remain fail-closed.
+- Run the external upstream BenchBase YCSB smoke only with one terminal, tiny
+  load/duration and a passed JDBC manifest. This bounded smoke is not full
+  BenchBase compliance, SERIALIZABLE proof or performance evidence.
+- Leave `transaction_semantics` false until the canonical SSI gap and the
+  full workload transaction shapes have independently reviewed evidence.
 
 ## Cross-Module LLM Application Interoperability (Proposal)
 

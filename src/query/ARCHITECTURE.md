@@ -97,6 +97,10 @@ column/operator context before raw text conversion. PostgreSQL Describe(S)
 therefore consumes the same provider inference as Bind. Multi-row UPDATE
 foreign-key validation is performed against an assembled final table row set;
 incoming child checks remain part of the pre-commit gate.
+The listener converts protocol binary values for the admitted JDBC OIDs to
+the provider's canonical typed text boundary and applies portal result formats
+only while serializing `DataRow`; no SQL translation or persistence state is
+introduced in the transport. AQL remains the canonical query architecture.
 
 ## Provider / consumer boundary
 

@@ -8,7 +8,7 @@
 > Update Note: The patched llama.cpp submodule build is registered with its native training verification.
 > Update Note: Weekly source, test, benchmark, and coverage evidence audit creates one delta-gated tracker with authoritative Copilot assignment.
 > Status: active
-> Total Workflows: 105 YAML files (verified 2026-12-21)
+> Total Workflows: 106 YAML files (verified 2026-12-21)
 > AI_Used: true
 > AI_Models: "GitHub Copilot agent; exact model backend not verifiable from final document text alone"
 > AI_Contributor: "GitHub Copilot"
@@ -31,7 +31,7 @@ Alle Workflows sind dokumentiert und validiert gegen WORKFLOW_GUIDELINES.md.
 
 ### CI/CD-Bestandsaufnahme (2026-12-19)
 
-Die aktuelle Dateiinventur erfasst **104 Workflow-Dateien** unter
+Die aktuelle Dateiinventur erfasst **106 Workflow-Dateien** unter
 `.github/workflows/`. Davon deklarieren 26 `workflow_call`, 31
 `pull_request`, 16 `push`, 40 `schedule`, 77 `workflow_dispatch`, 7
 `workflow_run` und 1 `pull_request_target`. Diese Zahlen sind additive
@@ -310,9 +310,9 @@ Build-/Validation-Kommandos.
 | `compliance-governance-gates.yml` | `exception-or-not-relevant` (Governance-/Policy-Lane ohne CMake/CTest-Build) |
 | `nightly-governance-audit.yml` | `exception-or-not-relevant` (Nightly-Governance-Audit ohne CMake/CTest-Build) |
 
-## Aktiver Workflow-Kern: Alle 104 Workflow-Dateien
+## Aktiver Workflow-Kern: Alle 106 Workflow-Dateien
 
-### 1. BUILD & MAINLINE (16 Workflows)
+### 1. BUILD & MAINLINE (17 Workflows)
 
 | Workflow | Purpose | Status |
 |----------|---------|--------|
@@ -329,6 +329,7 @@ Build-/Validation-Kommandos.
 | `build-content-regression.yml` | Build: Content Regression [Wave D] (Content processing validation) | active |
 | `build-widget.yml` | Build: WinGet E2E Validation (manifest checks/artifacts always run; manual dry-run defaults to validation-only and previews submission) | active |
 | `build-ollama-router.yml` | Build: Copilot Ollama Router (VS Code extension build) | active |
+| `postgres-jdbc-benchbase-smoke.yml` | Build: PostgreSQL JDBC and BenchBase smoke validation against the wire listener | active |
 | `benchmark-thematic-suites.yml` | Benchmark: Thematic Suites (Scheduled thematic benchmark suites via reusable pipeline) | active |
 | `wave-a-gpu-ci-execution.yml` | Wave A GPU CI Execution (GPU + CPU Fallback matrix) | active |
 | `wave-a-gpu-phase3-baseline-execution.yml` | Wave A GPU Phase 3: Baseline Capture & Measurement | active |
@@ -437,7 +438,7 @@ Build-/Validation-Kommandos.
 | `crda.yml` | Security: Trivy Dependency Scan (dependency vulnerability scanning + SARIF upload) | pull_request / manual |
 | `msvc.yml` | Security: Microsoft C++ Code Analysis (Windows static analysis + SARIF upload) | scheduled |
 
-### 6. REUSABLE WORKFLOWS (12 Workflows)
+### 6. REUSABLE WORKFLOWS (13 Workflows)
 
 | Workflow | Purpose | Consumers |
 |----------|---------|-----------|
@@ -459,13 +460,13 @@ Build-/Validation-Kommandos.
 
 | Category | Total | Status |
 |----------|-------|--------|
-| **BUILD & MAINLINE** | 16 | ✅ All documented |
+| **BUILD & MAINLINE** | 17 | ✅ All documented |
 | **GATES: PR VALIDATION** | 26 | ✅ All documented |
 | **RELEASE & PUBLICATION** | 19 | ✅ All documented |
 | **MAINTENANCE & GOVERNANCE** | 23 | ✅ All documented |
 | **SECURITY** | 8 | ✅ All documented |
-| **REUSABLE WORKFLOWS** | 12 | ✅ All documented |
-| **TOTAL** | **104** | ✅ **Inventory covered once per workflow category** |
+| **REUSABLE WORKFLOWS** | 13 | ✅ All documented |
+| **TOTAL** | **106** | ✅ **Inventory covered once per workflow category** |
 
 ## Complete Workflow Redesign and Consolidation Plan
 
