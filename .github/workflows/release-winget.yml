@@ -10,11 +10,10 @@ name: "Release: WinGet Consumer"
 # Automated WinGet community package submission for published releases.
 #
 # Trigger:
-#   - Manually or via workflow_call; version is optional. When blank, the latest
-#     published GitHub release with exactly one non-empty Windows x64/amd64 ZIP
-#     is resolved (prereleases only with allow_prerelease). Explicit versions
-#     fail asset validation rather than selecting another release.
-#     ZIPs must pass runtime payload validation before release selection.
+#   - Manually or via workflow_call with an explicit version, including dry runs.
+#     Blank versions fail; the specified published release must contain exactly
+#     one non-empty Windows x64/amd64 ZIP that passes runtime payload validation.
+#     Asset validation never selects another release.
 #   - Prereleases require allow_prerelease and use a separate Preview package
 #   - Release, asset and manifest metadata (project URL, description, license,
 #     publisher, release notes, tags) are resolved from GitHub repository/release
@@ -33,17 +32,16 @@ name: "Release: WinGet Consumer"
 on:
   workflow_call:
     secrets:
-      winget_pr_token:
-        description: "Personal access token or GitHub App token with access to the winget-pkgs fork owner account"
+      WINGET_TOKEN:
+        description: "Classic GitHub PAT with public_repo scope for the configured winget-pkgs fork owner"
         required: false
       WINGET_FORK_PAT:
         description: "WinGet fork token used by manual dispatch or passed by a reusable-workflow caller"
         required: false
     inputs:
       version:
-        description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published release with a Windows x64/amd64 ZIP"
-        required: false
-        default: ""
+        description: "Exact version to submit to WinGet (e.g., 2.4.0); required to prevent historical release fallback."
+        required: true
         type: string
       dry_run:
         description: "Generate and validate manifests without submitting a PR or updating GitHub issue status."
@@ -66,9 +64,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published release with a Windows x64/amd64 ZIP"
-        required: false
-        default: ""
+        description: "Exact version to submit to WinGet (e.g., 2.4.0); required to prevent historical release fallback."
+        required: true
         type: string
       dry_run:
         description: "Generate and validate manifests without submitting a PR or updating GitHub issue status."
@@ -181,16 +178,24 @@ jobs:
         env:
           VERSION_INPUT: ${{ inputs.version }}
           ALLOW_PRERELEASE: ${{ inputs.allow_prerelease }}
+          DRY_RUN: ${{ inputs.dry_run }}
           REPOSITORY: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           VERSION="${VERSION_INPUT#v}"
+          if [[ -z "${VERSION}" ]]; then
+            echo "::error::WinGet runs require an explicit version; automatic latest-compatible fallback is disabled."
+            exit 1
+          fi
           if [[ -n "$VERSION" ]]; then
-            if ! [[ "$VERSION" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(-([a-zA-Z0-9.]+))?$ ]]; then
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.]+)?$ ]]; then
               echo "::error::Invalid WinGet release version."; exit 1
             fi
-            suffix="${BASH_REMATCH[3]:-}"
+            suffix="${VERSION#*-}"
+            if [[ "${VERSION}" == "${suffix}" ]]; then
+              suffix=""
+            fi
             if [[ -n "$suffix" && "${ALLOW_PRERELEASE:-false}" != "true" ]]; then
               {
                 echo "version=$VERSION"
@@ -216,12 +221,16 @@ jobs:
           release_type=stable
           is_stable=true
           metadata_json=release-metadata/release-metadata.json
-          package_identifier="$(jq -r '.winget.package_identifier // "ThemisDB.ThemisDB"' "$metadata_json")"
+          package_identifier="$(
+            python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("winget", {}).get("package_identifier") or "ThemisDB.ThemisDB")' "$metadata_json"
+          )"
           should_submit=true
           if [[ "$(resolved is-prerelease)" == "true" ]]; then
             release_type=prerelease
             is_stable=false
-            package_identifier="$(jq -r '.winget.preview_package_identifier // "ThemisDB.ThemisDB.Preview"' "$metadata_json")"
+            package_identifier="$(
+              python3 -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("winget", {}).get("preview_package_identifier") or "ThemisDB.ThemisDB.Preview")' "$metadata_json"
+            )"
             if [[ "${ALLOW_PRERELEASE:-false}" != "true" ]]; then
               should_submit=false
               echo "::notice::Skipping GitHub prerelease $VERSION; allow_prerelease is false."
@@ -498,12 +507,13 @@ jobs:
       - name: Submit WinGet PR
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.winget_pr_token || secrets.WINGET_FORK_PAT }}
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
           RELEASE_GH_TOKEN: ${{ github.token }}
           WINGET_FORK_OWNER: ${{ inputs.fork_owner || vars.WINGET_FORK_OWNER || github.repository_owner }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-            throw 'Pass winget_pr_token or configure WINGET_FORK_PAT with write access to the WinGet fork.'
+            throw 'WINGET_TOKEN with public_repo scope for the configured WinGet fork is required.'
           }
           if ([string]::IsNullOrWhiteSpace($env:WINGET_FORK_OWNER)) {
             throw 'Missing WINGET_FORK_OWNER. Configure the repository variable or pass workflow input fork_owner.'
@@ -512,8 +522,7 @@ jobs:
           pwsh -File .\scripts\release\submit-winget-pkgs.ps1 `
             -Version "${{ needs.detect-release.outputs.version }}" `
             -PackageIdentifier "${{ needs.detect-release.outputs.package-identifier }}" `
-            -ForkOwner "$env:WINGET_FORK_OWNER" `
-            -GitHubToken "$env:GH_TOKEN"
+            -ForkOwner "$env:WINGET_FORK_OWNER"
           if ($LASTEXITCODE -ne 0) { throw 'WinGet submission script failed.' }
 
       - name: Summarize PR submission

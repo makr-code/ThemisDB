@@ -1514,11 +1514,11 @@
     "release-winget.yml": {
       "create-fork-pr": {
         "class": "error-summary",
-        "signature": "2468326830dd0c70"
+        "signature": "6631d2ab7afb95f5"
       },
       "detect-release": {
         "class": "error-summary",
-        "signature": "527f525da50236a9"
+        "signature": "86171ab0d40194d8"
       },
       "download-artifacts": {
         "class": "error-summary",
