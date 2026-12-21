@@ -32,8 +32,8 @@ name: "Release: WinGet Consumer"
 on:
   workflow_call:
     secrets:
-      winget_pr_token:
-        description: "Personal access token or GitHub App token with access to the winget-pkgs fork owner account"
+      WINGET_TOKEN:
+        description: "Classic GitHub PAT with public_repo scope for the configured winget-pkgs fork owner"
         required: false
     inputs:
       version:
@@ -504,12 +504,13 @@ jobs:
       - name: Submit WinGet PR
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.winget_pr_token }}
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
           RELEASE_GH_TOKEN: ${{ github.token }}
           WINGET_FORK_OWNER: ${{ inputs.fork_owner || vars.WINGET_FORK_OWNER }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-            throw 'winget_pr_token with write access to the configured WinGet fork is required.'
+            throw 'WINGET_TOKEN with public_repo scope for the configured WinGet fork is required.'
           }
           if ([string]::IsNullOrWhiteSpace($env:WINGET_FORK_OWNER)) {
             throw 'Missing WINGET_FORK_OWNER. Configure the repository variable or pass workflow input fork_owner.'
@@ -518,8 +519,7 @@ jobs:
           pwsh -File .\scripts\release\submit-winget-pkgs.ps1 `
             -Version "${{ needs.detect-release.outputs.version }}" `
             -PackageIdentifier "${{ needs.detect-release.outputs.package-identifier }}" `
-            -ForkOwner "$env:WINGET_FORK_OWNER" `
-            -GitHubToken "$env:GH_TOKEN"
+            -ForkOwner "$env:WINGET_FORK_OWNER"
           if ($LASTEXITCODE -ne 0) { throw 'WinGet submission script failed.' }
 
       - name: Summarize PR submission

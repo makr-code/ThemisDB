@@ -1408,6 +1408,16 @@ class DeploymentWorkflowTests(unittest.TestCase):
         self.assertIn("-MetadataPath", step("release-winget.yml", "generate-manifests", "generate")["run"])
         submit_step = next(s for s in jobs["create-fork-pr"]["steps"] if s.get("name") == "Submit WinGet PR")
         self.assertEqual(submit_step["env"]["RELEASE_GH_TOKEN"], "${{ github.token }}")
+        self.assertEqual(
+            submit_step["env"]["GH_TOKEN"],
+            "${{ secrets.WINGET_TOKEN }}",
+        )
+        self.assertEqual(
+            submit_step["env"]["WINGET_TOKEN"],
+            "${{ secrets.WINGET_TOKEN }}",
+        )
+        self.assertNotIn("-GitHubToken", submit_step["run"])
+        self.assertIn("WINGET_TOKEN", submit_step["run"])
 
     def test_winget_detection_enforces_opt_in_and_release_status(self):
         script = step("release-winget.yml", "detect-release", "detect")["run"]

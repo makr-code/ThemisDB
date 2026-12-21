@@ -1514,7 +1514,7 @@
     "release-winget.yml": {
       "create-fork-pr": {
         "class": "error-summary",
-        "signature": "2468326830dd0c70"
+        "signature": "6631d2ab7afb95f5"
       },
       "detect-release": {
         "class": "error-summary",
