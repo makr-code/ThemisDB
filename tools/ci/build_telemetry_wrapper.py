@@ -13,9 +13,7 @@ from pathlib import Path
 from typing import Any
 
 
-def load_real_command(command: str) -> str:
-    runner_temp = os.environ.get("RUNNER_TEMP", "")
-    config_path = Path(runner_temp) / "themis-build-telemetry" / "bin" / "real_commands.json"
+def load_real_command(command: str, config_path: Path) -> str:
     config = json.loads(config_path.read_text(encoding="utf-8"))
     real = config.get(command)
     if not real:
@@ -79,11 +77,12 @@ def append_summary(record: dict[str, Any]) -> None:
 
 
 def main() -> int:
-    if len(sys.argv) < 2:
-        raise SystemExit("usage: build_telemetry_wrapper.py <command> [args...]")
+    if len(sys.argv) < 3:
+        raise SystemExit("usage: build_telemetry_wrapper.py <command> <config> [args...]")
     command = sys.argv[1]
-    arguments = sys.argv[2:]
-    real_command = load_real_command(command)
+    config_path = Path(sys.argv[2])
+    arguments = sys.argv[3:]
+    real_command = load_real_command(command, config_path)
     started = time.monotonic()
     result = subprocess.run([real_command, *arguments], check=False)
     duration = time.monotonic() - started
@@ -98,8 +97,7 @@ def main() -> int:
     if command == "cmake" and ("--build" in arguments):
         record["cache"] = cache_stats()
 
-    runner_temp = Path(os.environ.get("RUNNER_TEMP", "."))
-    log_path = runner_temp / "themis-build-telemetry" / "commands.jsonl"
+    log_path = config_path.parent.parent / "commands.jsonl"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(record, sort_keys=True) + "\n")

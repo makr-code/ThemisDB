@@ -20,11 +20,12 @@ def quote(value: str) -> str:
 def write_launchers(
     bin_dir: Path, config: dict[str, str], python: str, script: Path, windows: bool
 ) -> None:
+    config_path = quote(str((bin_dir / "real_commands.json").resolve()))
     for command in config:
         if windows:
             (bin_dir / f"{command}.cmd").write_text(
                 f'@echo off\r\n"{quote(python)}" "{quote(str(script))}" '
-                f'{command} %*\r\nexit /b %ERRORLEVEL%\r\n',
+                f'{command} "{config_path}" %*\r\nexit /b %ERRORLEVEL%\r\n',
                 encoding="utf-8",
             )
         target = bin_dir / command
@@ -32,7 +33,7 @@ def write_launchers(
             "#!/usr/bin/env bash\n"
             "set -o pipefail\n"
             f'exec "{quote(python)}" "{quote(str(script))}" '
-            f'{command} "$@"\n',
+            f'{command} "{config_path}" "$@"\n',
             encoding="utf-8",
         )
         target.chmod(0o755)
