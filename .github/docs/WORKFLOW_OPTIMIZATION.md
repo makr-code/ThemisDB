@@ -33,7 +33,7 @@ Canonical references:
 
 ## Measured Baseline
 
-The local source tree contains 106 workflow YAML files with 419 jobs and
+The local source tree contains 106 workflow YAML files with 420 jobs and
 42,909 lines. The trigger graph includes 31 PR workflows, 16 push workflows,
 40 scheduled workflows, 77 dispatch workflows, 26 reusable entry points, and
 7 `workflow_run` consumers. No workflow accepts both `push` and

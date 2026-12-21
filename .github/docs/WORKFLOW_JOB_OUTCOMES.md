@@ -16,7 +16,7 @@ Exact model backend not verifiable from final document text alone.
 
 Every job in `.github/workflows/*.yml` has one reviewed outcome class in
 `.github/workflow-job-outcomes.json`. The current inventory covers 106 workflows
-and 419 jobs. `tools/ci/workflow_job_outcomes.py` checks the complete job set and
+and 420 jobs. `tools/ci/workflow_job_outcomes.py` checks the complete job set and
 a source signature for every entry.
 
 ## Classes
@@ -54,7 +54,7 @@ Generated from `.github/workflow-job-outcomes.json`:
 - `error-issue`: 93
 - `error-summary`: 230
 - `warning-summary`: 0
-- `info-summary`: 96
+- `info-summary`: 97
 
 The manifest, not this count, is the source of truth for individual jobs.
 

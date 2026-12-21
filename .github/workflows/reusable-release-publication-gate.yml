@@ -54,6 +54,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-publication-gate-${{ inputs.environment_name }}-${{ inputs.version }}
+  cancel-in-progress: false
+
 jobs:
   approve:
     name: "Authorize: ${{ inputs.subject }}"

@@ -496,7 +496,7 @@
       },
       "gate-feedback": {
         "class": "info-summary",
-        "signature": "fcddf9f890318a5b"
+        "signature": "c73c30a99b53b68f"
       },
       "validate-benchmarks": {
         "class": "error-issue",
@@ -1153,6 +1153,10 @@
       "bounded-smoke": {
         "class": "error-issue",
         "signature": "5cfb92343291a0e1"
+      },
+      "run-summary": {
+        "class": "info-summary",
+        "signature": "2331b86dce4dc02f"
       }
     },
     "publish-wiki.yml": {
@@ -1840,7 +1844,7 @@
       },
       "gate-feedback": {
         "class": "info-summary",
-        "signature": "ef3c5c8bc60f07d1"
+        "signature": "d5b39bc666ac8dca"
       },
       "helm-chart": {
         "class": "error-summary",

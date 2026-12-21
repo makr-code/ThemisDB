@@ -834,7 +834,8 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                     if step.get("id", "").startswith("feedback-")
                 ]
                 self.assertTrue(mutations)
-                self.assertTrue(all(step.get("continue-on-error") is True for step in mutations))
+                self.assertTrue(all("continue-on-error" not in step for step in mutations))
+                self.assertIs(feedback["continue-on-error"], True)
                 self.assertTrue(
                     any(step.get("name") == "Record feedback limitations"
                         for step in feedback["steps"])

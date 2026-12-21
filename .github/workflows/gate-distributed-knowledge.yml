@@ -295,7 +295,6 @@ jobs:
           persist-credentials: false
       - name: Post or update failure feedback
         id: feedback-comment
-        continue-on-error: true
         uses: ./.github/actions/status-flags-and-issues
         with:
           repo-token: ${{ github.token }}
@@ -312,7 +311,6 @@ jobs:
           source-sha: ${{ github.sha }}
       - name: Apply failure label
         id: feedback-label
-        continue-on-error: true
         uses: ./.github/actions/status-flags-and-issues
         with:
           repo-token: ${{ github.token }}
