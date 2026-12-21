@@ -248,6 +248,16 @@ jobs:
           chmod +x .github/scripts/version-release-type-manager.sh
           .github/scripts/version-release-type-manager.sh validate
 
+      - name: Validate centralized publishing metadata
+        env:
+          RELEASE_VERSION: ${{ steps.identity.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 release-policy/scripts/release/validate_publishing_metadata.py \
+            --root release-policy \
+            --version "${RELEASE_VERSION}" \
+            --output "${RUNNER_TEMP}/publishing-metadata.json"
+
       - name: Validate tag/edition policy
         env:
           GITHUB_TOKEN: ${{ github.token }}
