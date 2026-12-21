@@ -36,6 +36,9 @@ on:
       winget_pr_token:
         description: "Personal access token or GitHub App token with access to the winget-pkgs fork owner account"
         required: false
+      WINGET_FORK_PAT:
+        description: "WinGet fork token used by manual dispatch or passed by a reusable-workflow caller"
+        required: false
     inputs:
       version:
         description: "Optional version to submit to WinGet (e.g., 2.4.0); blank resolves the latest published release with a Windows x64/amd64 ZIP"
@@ -53,7 +56,7 @@ on:
         default: false
         type: boolean
       fork_owner:
-        description: "GitHub username or org that owns the winget-pkgs fork"
+        description: "GitHub username or org that owns the winget-pkgs fork (defaults to WINGET_FORK_OWNER or the repository owner)"
         required: false
         type: string
       release-url:
@@ -78,7 +81,7 @@ on:
         default: false
         type: boolean
       fork_owner:
-        description: "GitHub username or org that owns the winget-pkgs fork"
+        description: "GitHub username or org that owns the winget-pkgs fork (defaults to WINGET_FORK_OWNER or the repository owner)"
         required: false
         type: string
       release-url:
@@ -495,12 +498,12 @@ jobs:
       - name: Submit WinGet PR
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.winget_pr_token }}
+          GH_TOKEN: ${{ secrets.winget_pr_token || secrets.WINGET_FORK_PAT }}
           RELEASE_GH_TOKEN: ${{ github.token }}
-          WINGET_FORK_OWNER: ${{ inputs.fork_owner || vars.WINGET_FORK_OWNER }}
+          WINGET_FORK_OWNER: ${{ inputs.fork_owner || vars.WINGET_FORK_OWNER || github.repository_owner }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) {
-            throw 'winget_pr_token with write access to the configured WinGet fork is required.'
+            throw 'Pass winget_pr_token or configure WINGET_FORK_PAT with write access to the WinGet fork.'
           }
           if ([string]::IsNullOrWhiteSpace($env:WINGET_FORK_OWNER)) {
             throw 'Missing WINGET_FORK_OWNER. Configure the repository variable or pass workflow input fork_owner.'
