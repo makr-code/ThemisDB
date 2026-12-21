@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -15,10 +15,12 @@ Human_Author: "ThemisDB Contributors"
 <!-- Status: [ ] open  [~] in progress  [x] done  [I] Issue  [P] PR  [?] blocked  [!] unclear -->
 
 **Version:** 2.4.5-alpha
-**Last Updated:** 2026-12-19 (release-status authority synchronized to the canonical root `VERSION` and `RELEASE_TYPE`; provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, VSIX out-of-box GitHub metadata bootstrap/readiness gating, and the 2026-12-19 REST/index/storage source reconciliation; its focused tests remain execution-gated)
+**Last Updated:** 2026-12-21 (release-status authority synchronized to the canonical root `VERSION` and `RELEASE_TYPE`; provider/consumer and lifecycle trace covers schema/DDL authority, transaction outcomes, startup unwind, MCP/themisctl, observability, scheduler, execution boundaries, scoped vector single-node E2E/readiness evidence, search host/performance evidence, WAL-U1 pilot status including CrossShard and TransactionWAL shared-WAL consumer wiring, the confirmed 2PC/MVCC commit-version contract, local coordinator-participant-Raft-DB receipt/WAL recovery evidence, Linux three-process Raft/gRPC quorum-loss/startup-replay plus follower crash-before-DB-apply replay evidence, the LLM/RAG WikiIndexStore namespace boundary, source-wired pinned read-only Skill-to-RAG security gates, VSIX out-of-box GitHub metadata bootstrap/readiness gating, the 2026-12-19 REST/index/storage source reconciliation, and the 2026-12-21 release/CI control reconciliation; focused tests and remote publication evidence remain execution-gated)
 **Distributed knowledge evidence update (2026-11-19):** 110 test declarations exist in 9 module test sources, but execution remains unverified; graph synchronization, durable recovery, and representative-hardware p95/p99 evidence are not implemented or established. See `src/distributed_knowledge/ROADMAP.md`.
 **Scope:** Aggregated roadmap across tracked modules in `src/` (improved scanner pipeline Phase 1–6 complete; Phase 1–6 execution contract evidence closure COMPLETE). Wave C (Security Production Validation) remains open: the 2026-10-01 manifest records C1/C2 as successful, C3 sustained-load evidence as pending, C4 compliance sign-off as in progress, and `overall_status` as open. The latest `gate-wave-closure.yml` develop run [41036260560](https://github.com/makr-code/ThemisDB/actions/runs/41036260560) succeeded structural manifest validation only; artifact `12967483854` (digest `sha256:159a15db1d236c2b6992b5ca8ede4c6f01289752bc0f76bb3d93746822f8b33e`, expires 2026-11-29) is not C3/C4 evidence. See `audit/evidence/waves/manifests/security_wave_c_integrated_evidence_chain_2026-10-01.md`. GA promotion also remains gated by unresolved Wave-A/B evidence and final human sign-off at `docs/governance/GA_PROMOTION_SIGN_OFF.md` §9. **The Q3 quarterly pentest workflow run 36261285860 produced simulated results only, not an executed pentest/vendor assessment; PENTEST-Q3-001 remains HIGH OPEN and PENTEST-Q3-002/003/004 remain OPEN without verified dispositions. See `security/pentest/GA_PENTEST_EVIDENCE_BUNDLE.md`.**
-**Documentation reconciliation:** 2026-12-02; prior inventory counts are historical and require refresh against the merged build.
+**Documentation reconciliation:** 2026-12-21; workflow and release-control
+inventory refreshed from the local worktree. Other module inventory counts remain
+bounded snapshots unless their linked evidence says otherwise.
 <!--
 AI_Used: true
 AI_Models: unknown
@@ -117,6 +119,26 @@ ThemisDB is a high-performance multi-model database with native AI/LLM integrati
 - Canonical read order for active status: `ROADMAP.md` -> module `src/<module>/ROADMAP.md` -> current governance/release docs -> `ai_context/` operational summaries -> `ai_working/` historical evidence.
 - Audit-derived production-readiness plan (non-normative for release status; items must be mirrored here or in module roadmaps before they count): [audit/ROADMAP.md](audit/ROADMAP.md), based on [audit/FULL_DEEP_DIVE_AUDIT_2026-10-31.md](audit/FULL_DEEP_DIVE_AUDIT_2026-10-31.md) (2 Critical / 22 High findings; verdict: not production-ready).
 - The dated issue-owner and evidence crosswalk for the v2.5.0 → v3.0.0 rollout is maintained in [audit/ROADMAP.md](audit/ROADMAP.md#cross-cutting-rollout-evidence-ownership-2026-11-09); this root roadmap remains the release-status authority.
+
+### CI/release control implementation (2026-12-21)
+
+- The live workflow tree contains 112 workflow YAML files and 426 top-level
+  job IDs. The committed outcome manifest covers the same 112 workflows and 426
+  jobs. See [.github/WORKFLOW_REGISTRY.md](.github/WORKFLOW_REGISTRY.md)
+  and [.github/docs/WORKFLOW_JOB_OUTCOMES.md](.github/docs/WORKFLOW_JOB_OUTCOMES.md).
+- Five read-only badge projectors cover Linux AMD64, Linux ARM64, Windows
+  AMD64, Linux+Windows CTest, and benchmark outcomes from exact jobs in a
+  completed Mainline run. They do not execute or replace CTest/benchmark
+  evidence, and no projector covers macOS kqueue.
+- CMake/MSVC cache snapshots now use daily lane identities, prefix restoration,
+  content fingerprints, and conditional writes; `workflow_run` release
+  consumers are read-only cache users. These controls limit churn but are not
+  proof of representative performance or a green build.
+- Docker, WinGet, Linux, and Windows final publication jobs are wired behind
+  the shared protected-Environment gate. Release portal metadata is centralized
+  in [packaging/PUBLISHING_METADATA.json](packaging/PUBLISHING_METADATA.json).
+  Remote environment protection, actual publication, and retained run evidence
+  remain separate release gates and do not promote the current alpha release.
 
 ## v2.5.0 → v3.0.0 Rollout Evidence Status
 

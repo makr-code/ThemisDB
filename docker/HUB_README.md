@@ -14,6 +14,8 @@ Exact model backend not verifiable from final document text alone.
 
 # ThemisDB
 
+![ThemisDB logo]({{LOGO_URL}})
+
 ThemisDB is a high-performance multi-model database with ACID transactions,
 graph traversal, vector search, time-series support, and AQL query execution.
 

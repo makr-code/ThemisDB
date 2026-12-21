@@ -847,6 +847,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
                 TAG_INPUT="v2.4.0", PUSH_INPUT="true", DRY_RUN="false",
                 BUILD_FROM_WORKFLOW_SOURCE="false", OVERWRITE_DOCKERHUB_IMAGE="true",
+                OVERWRITE_DOCKERHUB_REASON="replace defective tag",
                 REGISTRY="docker.io", OVERRIDE_SOURCE_PREFLIGHT="false",
                 GITHUB_EVENT_PATH="/dev/null",
             )
@@ -865,6 +866,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
                 TAG_INPUT="v2.4.0", PUSH_INPUT="true", DRY_RUN="false",
                 BUILD_FROM_WORKFLOW_SOURCE="false", OVERWRITE_DOCKERHUB_IMAGE="true",
+                OVERWRITE_DOCKERHUB_REASON="replace defective tag",
                 REGISTRY="both", OVERRIDE_SOURCE_PREFLIGHT="false",
                 GITHUB_EVENT_PATH="/dev/null",
             )
@@ -886,6 +888,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                         script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
                         TAG_INPUT="", PUSH_INPUT="true", DRY_RUN=dry_run,
                         BUILD_FROM_WORKFLOW_SOURCE="false", OVERWRITE_DOCKERHUB_IMAGE="true",
+                        OVERWRITE_DOCKERHUB_REASON="replace defective tag",
                         REGISTRY="both", OVERRIDE_SOURCE_PREFLIGHT="false",
                         GITHUB_EVENT_PATH="/dev/null", GITHUB_RUN_NUMBER="123",
                     )
@@ -908,6 +911,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
             {"REGISTRY": "ghcr.io"},
             {"BUILD_FROM_WORKFLOW_SOURCE": "true"},
             {"OVERRIDE_SOURCE_PREFLIGHT": "true"},
+            {"OVERWRITE_DOCKERHUB_REASON": ""},
         ]
         for overrides in cases:
             with self.subTest(overrides=overrides), tempfile.TemporaryDirectory() as temp:
@@ -921,6 +925,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     "DRY_RUN": "false",
                     "BUILD_FROM_WORKFLOW_SOURCE": "false",
                     "OVERWRITE_DOCKERHUB_IMAGE": "true",
+                    "OVERWRITE_DOCKERHUB_REASON": "replace defective tag",
                     "REGISTRY": "docker.io",
                     "OVERRIDE_SOURCE_PREFLIGHT": "false",
                     "GITHUB_EVENT_PATH": "/dev/null",
@@ -943,6 +948,7 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     version_script, directory, EVENT_NAME="workflow_dispatch", GIT_REF="refs/heads/develop",
                     TAG_INPUT="v2.4.0-alpha", PUSH_INPUT="true", DRY_RUN=dry_run,
                     BUILD_FROM_WORKFLOW_SOURCE="false", OVERWRITE_DOCKERHUB_IMAGE="true",
+                    OVERWRITE_DOCKERHUB_REASON="replace defective tag",
                     REGISTRY="both", OVERRIDE_SOURCE_PREFLIGHT="false", GITHUB_EVENT_PATH="/dev/null",
                 )
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
@@ -1540,6 +1546,10 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     "exit 0\n"
                 )
                 python.chmod(0o755)
+                (binaries / "python3.cmd").write_text(
+                    '@echo off\r\necho %*>>%PYTHON_ARGS_LOG%\r\nexit /b 0\r\n',
+                    encoding="utf-8",
+                )
                 artifacts = directory / "release-artifacts"
                 artifacts.mkdir()
                 archive = artifacts / "ThemisDB-Windows-x64.zip"
@@ -1562,6 +1572,16 @@ class DeploymentWorkflowTests(unittest.TestCase):
                     "copyright": "Copyright (c) 2025 The ThemisDB Authors",
                     "release_url": f"https://github.com/example/ThemisDB/releases/tag/v{version}",
                     "release_notes": "Release notes from GitHub", "tags": ["database", "vector"],
+                    "winget": {
+                        "package_identifier": "ThemisDB.ThemisDB",
+                        "preview_package_identifier": "ThemisDB.ThemisDB.Preview",
+                        "package_name": "ThemisDB",
+                        "preview_package_name": "ThemisDB Preview",
+                        "moniker": "themisdb",
+                        "preview_moniker": "themisdb-preview",
+                        "short_description_de": "Zentrale Multi-Modell-Datenbank",
+                        "tags": ["database", "vector", "aql"],
+                    },
                     "assets": [{"name": archive.name, "url": asset_url, "size": 1, "sha256": digest}],
                 }))
                 output = directory / "output"
@@ -1591,6 +1611,8 @@ class DeploymentWorkflowTests(unittest.TestCase):
                 self.assertEqual(locale["ShortDescription"], "Hybrid database from GitHub metadata")
                 self.assertEqual(locale["ReleaseNotes"], "Release notes from GitHub")
                 self.assertEqual(locale["Tags"], ["database", "vector"])
+                self.assertIn("Zentrale Multi-Modell-Datenbank",
+                              (manifests / f"{identifier}.locale.de-DE.yaml").read_text())
                 metadata_file = directory / "release-metadata/release-metadata.json"
                 metadata = json.loads(metadata_file.read_text())
                 metadata["assets"][0]["sha256"] = "b" * 64
@@ -1645,12 +1667,122 @@ class DeploymentWorkflowTests(unittest.TestCase):
         )
         publish = next(
             item["run"] for item in release_workflow["merge-image-manifest"]["steps"]
-            if item.get("name") == "Publish Docker Hub description and release README"
+            if item.get("name") == "Publish Docker Hub metadata and release README"
         )
         self.assertIn("--dry-run", prepare)
         self.assertIn("publish_dockerhub_description.py", publish)
-        self.assertIn('themisdb/themisdb', publish)
+        self.assertIn("--metadata packaging/PUBLISHING_METADATA.json", publish)
+        self.assertIn("--report", publish)
         self.assertNotIn("--token", publish)
+        upload = next(
+            item for item in release_workflow["merge-image-manifest"]["steps"]
+            if item.get("name") == "Upload Docker Hub metadata evidence"
+        )
+        self.assertIn("docker-hub-metadata-report.json", upload["with"]["path"])
+        self.assertEqual(upload["with"]["retention-days"], 90)
+
+    def test_release_consumers_share_one_final_publication_gate(self):
+        cases = {
+            "release-docker-image.yml": (
+                "publication-gate", "merge-image-manifest", "docker-production"
+            ),
+            "release-winget.yml": (
+                "publication-gate", "create-fork-pr", "winget-production"
+            ),
+            "release-linux-distribution.yml": (
+                "publication-gate", "publish-linux-distro-bundle",
+                "${{ needs.detect-release.outputs.publish_environment }}",
+            ),
+            "release-windows-distribution.yml": (
+                "publication-gate", "publish-windows-distro-bundle",
+                "${{ needs.detect-release.outputs.publish_environment }}",
+            ),
+        }
+        for name, (gate_name, publish_name, environment) in cases.items():
+            with self.subTest(workflow=name):
+                jobs = workflow(name)["jobs"]
+                gate = jobs[gate_name]
+                publish = jobs[publish_name]
+                self.assertEqual(
+                    gate["uses"],
+                    "./.github/workflows/reusable-release-publication-gate.yml",
+                )
+                self.assertEqual(gate["with"]["environment_name"], environment)
+                self.assertIn(gate_name, publish["needs"])
+                self.assertIn(
+                    f"needs.{gate_name}.outputs.approved == 'true'",
+                    publish["if"],
+                )
+                self.assertNotIn("environment", publish)
+
+        docker = workflow("release-docker-image.yml")["jobs"]
+        self.assertTrue(docker["publication-gate"]["with"]["overwrite_allowed"])
+        self.assertEqual(
+            docker["publication-gate"]["with"]["overwrite_requested"],
+            "${{ inputs.overwrite_dockerhub_image }}",
+        )
+        self.assertEqual(
+            docker["publication-gate"]["with"]["overwrite_reason"],
+            "${{ inputs.overwrite_dockerhub_reason }}",
+        )
+        platform = workflow("reusable-docker-image-platform.yml")["jobs"]["build"]
+        self.assertNotIn("environment", platform)
+
+    def test_release_docker_cache_has_one_writer_and_legacy_read_fallback(self):
+        steps = workflow("reusable-docker-image-platform.yml")["jobs"]["build"]["steps"]
+        build = next(step for step in steps if step.get("id") == "build-candidate")
+        cache_from = build["with"]["cache-from"]
+        cache_to = build["with"]["cache-to"]
+        self.assertIn("steps.cache-scope.outputs.shared", cache_from)
+        self.assertIn("steps.cache-scope.outputs.lane", cache_from)
+        self.assertIn("steps.cache-scope.outputs.shared", cache_to)
+        self.assertNotIn("steps.cache-scope.outputs.lane", cache_to)
+        self.assertEqual(cache_to.count("type=gha"), 1)
+
+    @unittest.skipIf(os.name == "nt", "requires a native POSIX bash environment")
+    def test_publication_gate_requires_reason_for_allowed_overwrite(self):
+        gate = workflow("reusable-release-publication-gate.yml")["jobs"]["approve"]
+        script = next(
+            step["run"] for step in gate["steps"]
+            if step.get("id") == "decision"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            for allowed, reason, succeeds in (
+                ("false", "repair", False),
+                ("true", "", False),
+                ("true", "replace defective image tag", True),
+            ):
+                with self.subTest(allowed=allowed, reason=reason):
+                    output = directory / f"output-{allowed}-{len(reason)}"
+                    summary = directory / f"summary-{allowed}-{len(reason)}"
+                    output.write_text("")
+                    output_arg = output.as_posix()
+                    summary_arg = summary.as_posix()
+                    if os.name == "nt":
+                        output_arg = f"/mnt/{output_arg[0].lower()}{output_arg[2:]}"
+                        summary_arg = f"/mnt/{summary_arg[0].lower()}{summary_arg[2:]}"
+                    result = subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", script],
+                        env={
+                            **os.environ,
+                            "SUBJECT": "Docker Registry Publication",
+                            "VERSION": "v2.4.5",
+                            "ENVIRONMENT_NAME": "docker-production",
+                            "EVIDENCE": "validated image",
+                            "OVERWRITE_REQUESTED": "true",
+                            "OVERWRITE_ALLOWED": allowed,
+                            "OVERWRITE_REASON": reason,
+                            "GITHUB_OUTPUT": output_arg,
+                            "GITHUB_STEP_SUMMARY": summary_arg,
+                        },
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode == 0, succeeds, result.stderr)
+                    if succeeds:
+                        self.assertIn("approved=true", output.read_text())
+                        self.assertIn("Overwrite reason", summary.read_text())
 
     def test_docker_runtime_packages_release_documentation(self):
         ignore = (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()

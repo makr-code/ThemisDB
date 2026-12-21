@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-04-06"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -30,21 +30,21 @@ edition branches defined in
 
 ## Audit Snapshot
 
-Repository inventory measured on 2026-12-19:
+Repository inventory measured on 2026-12-21:
 
 | Metric | Current state |
 |---|---:|
-| YAML workflow files in `.github/workflows/` | 104 |
-| Workflow-call entry points | 26 |
-| Top-level job declarations | 411 |
-| Lines across workflow YAML | 42,909 |
+| YAML workflow files in `.github/workflows/` | 112 |
+| Workflow-call entry points | 28 |
+| Top-level job declarations | 426 |
+| Lines across workflow YAML | 44,055 |
 | `pull_request` workflows | 31 |
 | `push` workflows | 16 |
-| Scheduled workflows | 41 |
+| Scheduled workflows | 40 |
 | Manual workflows | 77 |
-| `workflow_run` consumers | 7 |
-| Files containing direct CMake/CTest text | 38 |
-| Local reusable-workflow call sites | 49 |
+| `workflow_run` consumers | 12 |
+| Files containing direct CMake/CTest text | 48 |
+| Local reusable-workflow call sites | 70 |
 
 The most recent 100 GitHub runs queried on 2026-12-19 contained 43 successes,
 27 failures, 10 cancellations, 4 skips, and 16 runs without a final
@@ -54,16 +54,20 @@ event chains.
 
 The initial GitHub workflow API inventory returned 124 active entries. Ten
 confirmed stale paths were disabled after branch-content, Ruleset, and run
-history checks. The current state is 113 active entries: 104 local workflow
+history checks. The current state is 121 active entries: 112 local workflow
 paths, five superseded paths awaiting post-merge cutover, and four
 platform/dynamic entries. This document does not claim that every active API
 entry executes.
 
-The publication Environments are now configured with at least one required
-reviewer, custom deployment branch policy, and `develop` as the only allowed
-branch. The reusable approval policy still queries the selected Environment
-before dispatch and fails closed on missing or weakened protection, so
-configuration drift cannot silently restore an unreviewed publication path.
+The live job count includes five `status-mainline-*` projectors and their
+reusable job. The checked-in outcome manifest covers the same 112 workflows and
+426 top-level jobs and is drift-gated by the PR policy.
+
+Downstream publication workflows target named protected Environments and the
+reusable approval policy is designed to query the selected Environment before
+dispatch and fail closed on missing or weakened protection. The required
+reviewer, deployment-branch and wait-timer settings are GitHub-side state and
+must be verified remotely; repository YAML alone does not prove them.
 
 ## Target Operating Model
 
@@ -138,15 +142,24 @@ different build profiles and produce independent validation evidence. The
 producer retains manifests and commit-linked package/test evidence for
 downstream consumers.
 
-Privileged `workflow_run` consumers restore caches for reuse but cannot save
-new cache entries. Push/manual producers remain the trusted cache writers.
+Five read-only `workflow_run` projectors consume completed Mainline job
+results: Linux AMD64, Linux ARM64, Windows AMD64, Linux+Windows CTest, and
+benchmarks. They require exactly one match for every configured job regex and
+fail on missing or unsuccessful jobs. They do not rebuild, do not cover the
+macOS kqueue gate, and are badge/status projections rather than retained
+execution evidence.
+
+Privileged `workflow_run` consumers restore caches for reuse but set
+`cache_write_enabled=false`, so they cannot save new cache entries. Push/manual
+producers remain the trusted cache writers. CMake and dependency cache keys use
+one daily immutable lane generation, restore compatible older entries by prefix,
+and save only after a content fingerprint changes and no exact key was restored.
 Final release packages receive GitHub build-provenance attestations and are
 verified with `gh attestation verify` before publication.
 
-Current live cache measurement (2026-12-19): 38 entries, 7.265 GiB total,
-72.6% of the default 10 GiB repository cache budget. The two largest entries
-are CMake snapshots of 3.69 GiB (Linux ARM64) and 2.38 GiB (Linux AMD64); no
-tracked entry has reached the seven-day unused-cache eviction risk window.
+Current retained cache measurement (2026-12-21): 97 entries and 8.86 GiB.
+BuildKit accounts for 5.94 GiB across 63 entries and Windows vcpkg for 1.32
+GiB; this leaves the CMake compiler caches exposed to quota eviction.
 Use `tools/ci/report_ci_cache_metrics.py` to refresh this measurement.
 
 Windows CTest is scoped by event: push/manual Mainline builds
@@ -155,9 +168,10 @@ scheduled Mainline retains the full Windows inventory. Both scopes disable
 on-demand CTest builds and publish commit-linked artifacts.
 
 Windows compiler caching now persists across the split dependency-preparation
-and compile lanes. The prepare job restores the newest lane-compatible cache;
-the consume/build job saves the post-compile cache under a new
-`-compile-<run>-<attempt>` key. Run summaries report cache backend, compiler
+and compile lanes. The prepare job restores the newest lane-compatible daily
+snapshot; the consume/build job may save a changed post-compile snapshot under
+the matching `-compile-<generation>` identity. Exact hits do not create another
+snapshot. Run summaries report cache backend, compiler
 requests/hits/misses/rate, dependency-cache state, and restored vcpkg archive
 count.
 
@@ -172,7 +186,16 @@ that fallback must remain visible and auditable.
 Linux, and Windows workflows are downstream consumers and must not create a
 competing artifact identity. Their maintainer commands are routed by one
 `release-publication-approval.yml` event workflow and the shared
-`reusable-release-approval-comment-gate.yml`.
+`reusable-release-approval-comment-gate.yml`. Final external publication is
+separately stopped by `reusable-release-publication-gate.yml` at a protected
+Environment; the publication job requires `approved=true`.
+
+`packaging/PUBLISHING_METADATA.json` is the one-source catalog for GitHub
+release titles/overview, Docker Hub descriptions/categories/policy, and WinGet
+identities/tags. `scripts/release/validate_publishing_metadata.py` validates the
+schema and required assets. The release-mainline caller must provide a resolved
+version from its identity output; the current caller reference must be verified
+because publication must fail rather than silently validate an empty version.
 
 ### Security, maintenance, and governance
 
@@ -196,7 +219,7 @@ every PR synchronization unless changed paths make that check necessary.
 
 ## Known Complexity Risks
 
-1. **Scale:** 104 YAML files, 42,909 lines, and 411 jobs exceed the size at
+1. **Scale:** 112 YAML files and 426 jobs exceed the size at
    which manual inspection alone is reliable.
 2. **Remote cutover drift:** ten confirmed stale paths are now disabled;
    removed local approval/file-size workflows remain active remotely until the
@@ -211,11 +234,12 @@ every PR synchronization unless changed paths make that check necessary.
 6. **Schedule concentration:** exact cron collisions and top-of-hour starts
    were removed; the next optimization step is measuring overlapping runtime
    windows and queue time.
-   Twenty-eight workflows still contain no `timeout-minutes`.
+   Five status-projector wrappers delegate their timeout to the reusable job;
+   this must remain covered by the timeout policy.
 7. **Registry ambiguity:** the inventory contains historical redesign prose
    and duplicate explanatory rows; workflow counts must be generated, not
    maintained by hand.
-8. **Dynamic transitivity:** seven `workflow_run` consumers make outcome
+8. **Dynamic transitivity:** twelve `workflow_run` consumers make outcome
     changes in one producer affect packaging, diagnosis, release evidence,
     and wiki publication.
 
@@ -245,7 +269,11 @@ pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode lint -Workfl
 pwsh -NoProfile -File ./scripts/test-github-actions-local.ps1 -Mode dryrun
 python tools/ci/check_workflow_boundaries.py --all
 python tools/ci/check_workflow_fail_open.py
+python tools/ci/workflow_job_outcomes.py
 ```
+
+The outcome-manifest command validates all 426 jobs, including every
+status-projector job, against `.github/workflow-job-outcomes.json`.
 
 Remote event behavior, branch protection, OIDC, environments, secrets,
 runner capacity, and registry publication cannot be proven by local lint

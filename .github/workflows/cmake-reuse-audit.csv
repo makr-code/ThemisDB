@@ -64,6 +64,7 @@ maintenance-source-audit.yml,no,no,exception-or-not-relevant
 maintenance-workflow-guardrails-observe.yml,no,no,exception-or-not-relevant
 msvc.yml,no,yes,direct/inline CMake-or-CTest
 nightly-governance-audit.yml,no,no,exception-or-not-relevant
+postgres-jdbc-benchbase-smoke.yml,no,no,exception-or-not-relevant
 publish-wiki.yml,no,no,exception-or-not-relevant
 release-build-matrix.yml,yes,no,uses reusable-cmake-build.yml
 release-changelog.yml,no,no,exception-or-not-relevant
@@ -86,11 +87,13 @@ reusable-cmake-build.yml,no,yes,direct/inline CMake-or-CTest
 reusable-docker-image-platform.yml,no,yes,direct/inline CMake-or-CTest
 reusable-docs-db-builder.yml,no,no,exception-or-not-relevant
 reusable-llm-model-cache.yml,no,no,exception-or-not-relevant
+reusable-mainline-job-status.yml,no,no,exception-or-not-relevant
 reusable-mainline-validation-gates.yml,yes,yes,uses reusable-cmake-build.yml
 reusable-pr-build-components-gate.yml,no,yes,direct/inline CMake-or-CTest
 reusable-pr-file-size.yml,no,no,exception-or-not-relevant
 reusable-rag-phase-gate.yml,no,no,exception-or-not-relevant
 reusable-release-approval-comment-gate.yml,no,no,exception-or-not-relevant
+reusable-release-publication-gate.yml,no,no,exception-or-not-relevant
 reusable-status-flags-and-issues.yml,no,no,exception-or-not-relevant
 security-codeql.yml,no,yes,direct/inline CMake-or-CTest
 security-consolidated.yml,no,no,exception-or-not-relevant
@@ -98,6 +101,11 @@ security-dast-zap.yml,no,no,exception-or-not-relevant
 security-fortify.yml,no,no,exception-or-not-relevant
 security-fuzzing.yml,yes,yes,uses reusable-cmake-build.yml
 security-pentest-quarterly.yml,no,no,exception-or-not-relevant
+status-mainline-benchmarks.yml,no,no,exception-or-not-relevant
+status-mainline-ctest.yml,no,no,exception-or-not-relevant
+status-mainline-linux-amd64.yml,no,no,exception-or-not-relevant
+status-mainline-linux-arm64.yml,no,no,exception-or-not-relevant
+status-mainline-windows-amd64.yml,no,no,exception-or-not-relevant
 test-helm-chart.yml,no,no,exception-or-not-relevant
 wave-a-gpu-ci-execution.yml,no,yes,direct/inline CMake-or-CTest
 wave-a-gpu-phase3-baseline-execution.yml,no,no,exception-or-not-relevant

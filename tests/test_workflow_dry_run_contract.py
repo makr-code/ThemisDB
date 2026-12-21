@@ -164,6 +164,28 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         )
         self.assertIn("inputs.cache_write_enabled", save["if"])
 
+    def test_release_dispatch_scope_profiles_are_user_facing_and_safe(self) -> None:
+        workflow = load_workflow("release-mainline.yml")
+        inputs = workflow[True]["workflow_dispatch"]["inputs"]
+        self.assertEqual(inputs["scope_profile"]["default"], "standard")
+        self.assertEqual(
+            inputs["scope_profile"]["options"],
+            ["standard", "linux-only", "windows-only", "arm64-only", "custom"],
+        )
+        matrix = workflow["jobs"]["build-matrix"]["with"]
+        self.assertIn("inputs.scope_profile", matrix["build_matrix"])
+        self.assertIn("inputs.scope_profile", matrix["os"])
+        self.assertIn("inputs.scope_profile", matrix["architecture"])
+        for name in ("build_matrix", "os", "architecture"):
+            self.assertIn("scope_profile=custom", inputs[name]["description"])
+
+        nightly = load_workflow("release-nightly.yml")
+        build = next(
+            step for step in nightly["jobs"]["publish-docker"]["steps"]
+            if step.get("id") == "build-candidate"
+        )
+        self.assertIs(build["with"]["pull"], False)
+
     def test_release_packages_are_attested_and_verified_before_publication(self) -> None:
         workflow = load_workflow("release-mainline.yml")
         package = workflow["jobs"]["package"]
@@ -714,6 +736,21 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                     self.assertEqual(caller["uses"], "./.github/workflows/reusable-cmake-build.yml")
                     self.assertEqual(caller["permissions"], expected)
 
+    def test_pr_afl_findings_are_packaged_before_artifact_upload(self) -> None:
+        job = load_workflow("security-fuzzing.yml")["jobs"]["pr-fuzz"]
+        steps = job["steps"]
+        package = next(
+            step for step in steps
+            if step.get("name") == "Package AFL findings for portable artifact upload"
+        )
+        upload = next(step for step in steps if step.get("name") == "Upload AFL findings")
+        self.assertLess(steps.index(package), steps.index(upload))
+        self.assertIn("tar -C build-fuzz -czf", package["run"])
+        self.assertEqual(
+            upload["with"]["path"],
+            "build-fuzz/portable-artifacts/afl-findings.tar.gz",
+        )
+
     def test_pr_gate_feedback_permissions_are_scoped_to_mutating_jobs(self) -> None:
         workflow_permissions = {"contents": "read"}
         issue_and_pr_permissions = {
@@ -805,6 +842,25 @@ class WorkflowDryRunContractTests(unittest.TestCase):
                 self.assertTrue(writes)
                 self.assertTrue(
                     all("github.event_name == 'pull_request'" in step["if"] for step in writes)
+                )
+
+        for name in ("gate-distributed-knowledge.yml", "test-helm-chart.yml"):
+            with self.subTest(nonblocking_feedback=name):
+                feedback = load_workflow(name)["jobs"]["gate-feedback"]
+                self.assertEqual(
+                    feedback["permissions"],
+                    {"issues": "write", "pull-requests": "write"},
+                )
+                mutations = [
+                    step for step in feedback["steps"]
+                    if step.get("id", "").startswith("feedback-")
+                ]
+                self.assertTrue(mutations)
+                self.assertTrue(all("continue-on-error" not in step for step in mutations))
+                self.assertIs(feedback["continue-on-error"], True)
+                self.assertTrue(
+                    any(step.get("name") == "Record feedback limitations"
+                        for step in feedback["steps"])
                 )
 
         primary_feedback = load_workflow("gate-pr-primary-doc-structure.yml")["jobs"]["gate-feedback"]
@@ -1253,7 +1309,17 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         submit = jobs["create-fork-pr"]
         self.assertIn("inputs.dry_run != true", submit["if"])
         self.assertIn("needs.detect-release.outputs.should-submit == 'true'", submit["if"])
-        self.assertEqual(submit["environment"], "winget-production")
+        self.assertNotIn("environment", submit)
+        self.assertIn("publication-gate", submit["needs"])
+        self.assertIn("needs.publication-gate.outputs.approved == 'true'", submit["if"])
+        self.assertEqual(
+            jobs["publication-gate"]["uses"],
+            "./.github/workflows/reusable-release-publication-gate.yml",
+        )
+        self.assertEqual(
+            jobs["publication-gate"]["with"]["environment_name"],
+            "winget-production",
+        )
         self.assertEqual(submit["permissions"], {"contents": "read"})
         notify = jobs["notify"]["steps"][0]
         self.assertIn("no WinGet PR or GitHub issue update was attempted", notify["run"])
@@ -1295,8 +1361,11 @@ class WorkflowDryRunContractTests(unittest.TestCase):
         publish = jobs["publish-linux-distro-bundle"]
         self.assertEqual(
             publish["if"],
-            "needs.detect-release.outputs.publish_requested == 'true' && needs.detect-release.outputs.dry_run_enabled != 'true'",
+            "needs.detect-release.outputs.publish_requested == 'true' && "
+            "needs.detect-release.outputs.dry_run_enabled != 'true' && "
+            "needs.publication-gate.outputs.approved == 'true'",
         )
+        self.assertIn("publication-gate", publish["needs"])
         summary = jobs["run-summary"]["steps"][1]["with"]["scope"]
         self.assertIn("dry-run; external writes suppressed", summary)
         self.assertIn("needs.detect-release.outputs.publish_requested", summary)

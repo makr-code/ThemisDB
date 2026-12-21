@@ -31,7 +31,7 @@ truth for the current topology.
 
 ## Current Architecture
 
-The local source contains **104 workflows**:
+The local source contains **106 workflows**:
 
 ```text
 path-scoped PR policy and task gates

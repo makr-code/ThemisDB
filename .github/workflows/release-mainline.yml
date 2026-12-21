@@ -47,20 +47,26 @@ on:
   # to rebuild and stage it again (including nightly releases).
   workflow_dispatch:
     inputs:
+      scope_profile:
+        description: 'Recommended platform scope preset; use custom to honor the three selectors below'
+        required: false
+        default: 'standard'
+        type: choice
+        options: [standard, linux-only, windows-only, arm64-only, custom]
       build_matrix:
-        description: 'Build matrix by OS/CPU architecture'
+        description: 'Custom build matrix (used only when scope_profile=custom)'
         required: false
         default: 'os'
         type: choice
         options: [os, all, linux-amd64-only, linux-arm64-only, windows-amd64-only, macos-arm64-only]
       os:
-        description: 'OS selector'
+        description: 'Custom OS selector (used only when scope_profile=custom)'
         required: false
         default: 'all'
         type: choice
         options: [all, linux, windows, macos]
       architecture:
-        description: 'Architecture selector'
+        description: 'Custom architecture selector (used only when scope_profile=custom)'
         required: false
         default: 'all'
         type: choice
@@ -111,7 +117,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-release-matrix.${{ github.ref_name || github.ref }}-${{ inputs.build_matrix || 'os' }}-${{ inputs.os || 'all' }}-${{ inputs.architecture || 'all' }}
+  group: ci-release-matrix.${{ github.ref_name || github.ref }}-${{ inputs.scope_profile || 'standard' }}-${{ inputs.scope_profile == 'custom' && inputs.build_matrix || 'preset' }}-${{ inputs.scope_profile == 'custom' && inputs.os || 'preset' }}-${{ inputs.scope_profile == 'custom' && inputs.architecture || 'preset' }}
   cancel-in-progress: false
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -163,6 +169,7 @@ jobs:
       issues: write
     outputs:
       tag: ${{ steps.identity.outputs.tag }}
+      version: ${{ steps.identity.outputs.version }}
       source_sha: ${{ steps.identity.outputs.source_sha }}
       edition: ${{ steps.identity.outputs.edition }}
     steps:
@@ -217,7 +224,9 @@ jobs:
             fi
             sha="$(git rev-parse HEAD)"
           fi
-          printf 'tag=%s\nsource_sha=%s\nedition=%s\n' "$tag" "$sha" "$edition" >> "$GITHUB_OUTPUT"
+          version="$(tr -d '[:space:]' < release-policy/VERSION)"
+          printf 'tag=%s\nversion=%s\nsource_sha=%s\nedition=%s\n' \
+            "$tag" "$version" "$sha" "$edition" >> "$GITHUB_OUTPUT"
       - name: Bootstrap build tracker issue (schedule gate)
         id: bootstrap_build_tracker
         if: github.event_name == 'schedule'
@@ -241,6 +250,16 @@ jobs:
           set -euo pipefail
           chmod +x .github/scripts/version-release-type-manager.sh
           .github/scripts/version-release-type-manager.sh validate
+
+      - name: Validate centralized publishing metadata
+        env:
+          RELEASE_VERSION: ${{ steps.identity.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 release-policy/scripts/release/validate_publishing_metadata.py \
+            --root release-policy \
+            --version "${RELEASE_VERSION}" \
+            --output "${RUNNER_TEMP}/publishing-metadata.json"
 
       - name: Validate tag/edition policy
         env:
@@ -339,9 +358,9 @@ jobs:
     needs: [preflight-release-policy, mark-release-pending]
     uses: ./.github/workflows/release-build-matrix.yml
     with:
-      build_matrix: ${{ github.event_name == 'workflow_run' && 'community-only' || inputs.build_matrix || 'os' }}
-      os: ${{ inputs.os || 'all' }}
-      architecture: ${{ inputs.architecture || 'all' }}
+      build_matrix: ${{ github.event_name == 'workflow_run' && 'community-only' || (inputs.scope_profile == 'custom' && inputs.build_matrix) || (inputs.scope_profile == 'arm64-only' && 'os') || 'os' }}
+      os: ${{ inputs.scope_profile == 'linux-only' && 'linux' || inputs.scope_profile == 'windows-only' && 'windows' || inputs.scope_profile == 'custom' && inputs.os || 'all' }}
+      architecture: ${{ inputs.scope_profile == 'arm64-only' && 'arm64' || inputs.scope_profile == 'windows-only' && 'amd64' || inputs.scope_profile == 'custom' && inputs.architecture || 'all' }}
       edition: ${{ needs.preflight-release-policy.outputs.edition }}
       source_sha: ${{ needs.preflight-release-policy.outputs.source_sha }}
       build_type: ${{ inputs.build_type || 'Release' }}

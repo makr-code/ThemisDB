@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "product": {
+    "name": "ThemisDB",
+    "repository": "makr-code/ThemisDB",
+    "short_description": "High-performance multi-model database with ACID, graph, vector, time-series, and AQL.",
+    "description": "ThemisDB is a high-performance multi-model database with ACID transactions, graph traversal, vector search, time-series support, document storage and AQL query execution.",
+    "project_url": "https://github.com/makr-code/ThemisDB",
+    "homepage_url": "https://github.com/makr-code/ThemisDB",
+    "documentation_url": "https://github.com/makr-code/ThemisDB#readme",
+    "support_url": "https://github.com/makr-code/ThemisDB/issues",
+    "source_url": "https://github.com/makr-code/ThemisDB",
+    "publisher": "ThemisDB Team",
+    "copyright": "Copyright (c) 2026 ThemisDB Team",
+    "license": "MIT License with Government Clause",
+    "tags": [
+      "database",
+      "multi-model",
+      "graph",
+      "vector",
+      "timeseries",
+      "nosql",
+      "acid",
+      "mvcc",
+      "aql"
+    ],
+    "logo_asset": ".logo/themisdb_logo_20261221.png",
+    "logo_url": "https://raw.githubusercontent.com/makr-code/ThemisDB/{{RELEASE_VERSION}}/.logo/themisdb_logo_20261221.png"
+  },
+  "github_release": {
+    "name_template": "ThemisDB {{TAG}}",
+    "nightly_name_template": "ThemisDB Nightly {{TAG}}",
+    "overview_heading": "ThemisDB {{TAG}}",
+    "overview": "ThemisDB {{TAG}} packages the validated {{EDITION}} release of the high-performance multi-model database.",
+    "documentation_note": "Installation, release verification and operational guidance: https://github.com/makr-code/ThemisDB/blob/{{TAG}}/README.md",
+    "security_note": "Verify SHA256SUMS.txt and the attached provenance/SBOM evidence before deployment."
+  },
+  "docker_hub": {
+    "repository": "themisdb/themisdb",
+    "overview_file": "docker/HUB_README.md",
+    "documentation_url": "https://github.com/makr-code/ThemisDB/tree/{{RELEASE_VERSION}}/docker/README.md",
+    "categories": [
+      "Databases & storage",
+      "Machine learning & AI",
+      "Web servers"
+    ],
+    "immutable_tags": {
+      "enabled": false,
+      "rules": []
+    },
+    "manual_fields": {
+      "logo": "Set .logo/themisdb_logo_20261221.png (1024x1024 PNG) as the Docker Hub repository avatar in portal settings.",
+      "source_link": "If Docker Hub exposes Source in repository settings, select https://github.com/makr-code/ThemisDB.",
+      "collaborators": "Manage repository collaborators and team permissions in Docker organization settings.",
+      "visibility": "Keep public; any visibility change requires a repository administrator.",
+      "automated_builds": "Keep managed by GitHub Actions rather than Docker Hub Automated Builds."
+    }
+  },
+  "winget": {
+    "package_identifier": "ThemisDB.ThemisDB",
+    "preview_package_identifier": "ThemisDB.ThemisDB.Preview",
+    "package_name": "ThemisDB",
+    "preview_package_name": "ThemisDB Preview",
+    "moniker": "themisdb",
+    "preview_moniker": "themisdb-preview",
+    "short_description_de": "Multi-Modell-Datenbanksystem mit ACID-Transaktionen",
+    "tags": [
+      "database",
+      "multi-model",
+      "graph",
+      "vector",
+      "timeseries",
+      "nosql",
+      "acid",
+      "mvcc",
+      "aql"
+    ]
+  }
+}

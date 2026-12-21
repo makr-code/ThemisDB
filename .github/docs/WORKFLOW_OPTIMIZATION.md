@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Team"
 Created: "2026-10-09"
-Last Updated: "2026-12-20"
+Last Updated: "2026-12-21"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -33,15 +33,17 @@ Canonical references:
 
 ## Measured Baseline
 
-The local source tree contains 104 workflow YAML files with 411 jobs and
-42,909 lines. The trigger graph includes 31 PR workflows, 16 push workflows,
-40 scheduled workflows, 77 dispatch workflows, 26 reusable entry points, and
-7 `workflow_run` consumers. No workflow accepts both `push` and
+The local source tree contains 112 workflow YAML files with 426 jobs and
+44,055 lines. The trigger graph includes 31 PR workflows, 16 push workflows,
+40 scheduled workflows, 77 dispatch workflows, 28 reusable entry points, and
+12 `workflow_run` consumers. No workflow accepts both `push` and
 `pull_request`; validation and post-merge paths are now separated.
+
+The checked-in job-outcome manifest covers all 112 workflows and 426 jobs.
 
 The initial GitHub API inventory returned 124 active entries on 2026-12-19.
 Ten confirmed stale paths were then disabled. The current live inventory is
-113 active entries: 104 local workflows, five superseded paths awaiting cutover
+121 active entries: 112 local workflows, five superseded paths awaiting cutover
 after merge, and four platform/dynamic entries. This discrepancy is a
 cutover checklist, not evidence that all active entries execute.
 
@@ -182,7 +184,7 @@ Each optimization change must prove:
 
 | Priority | Candidate | Gate before change |
 |---|---|---|
-| P0 | Generate registry and workflow-call graph from source | Compare generated output with 104-file inventory |
+| P0 | Generate registry and workflow-call graph from source | Compare generated output with 112-file inventory |
 | P1 | Normalize Mainline, Nightly, and Packaging artifact reuse and fallback reporting | Producer/consumer contract tests |
 | P1 | Route remaining eligible direct CMake/CTest jobs through the reusable build engine | Hardware/tooling exception review |
 | P2 | Split oversized mixed-responsibility workflows into reusable policy/build/report stages | No increase in top-level entry points without owner approval |
@@ -214,13 +216,13 @@ Each optimization change must prove:
   lanes, while preserving existing budgets.
 - The deprecated `codeql.yml` no-op stub was removed; `security-codeql.yml`
   remains the sole local CodeQL workflow.
-- `tools/ci/analyze_workflows.py` now generates the complete 104-workflow
+- `tools/ci/analyze_workflows.py` now generates the complete 112-workflow
   inventory, including timeout budgets, and three unreferenced composite
   actions (`setup-python-script`, `capture-build-errors`,
   `manage-governance-issue`) were retired in favor of canonical tools/actions.
-- All 104 workflows now have an explicit concurrency contract. The Mainline
-  validation reusable uses ref-stable grouping with cancellation disabled to
-  preserve running evidence.
+- All 112 workflows now have an explicit concurrency contract. The Mainline
+  validation and status-projector reusables use source-run/ref-stable grouping
+  with cancellation disabled to preserve running evidence.
 - All manually dispatchable workflows with repository/external side effects
   now default to `dry_run: true`: governance, supply-chain, developer diary
   publication, and DevDB Marketplace joins the existing side-effect entry
@@ -241,10 +243,32 @@ Each optimization change must prove:
   attestation and tracker writes are scoped to the mutating job. A security
   policy checker enforces this plus privileged-cache and release-attestation
   rules.
-- Live cache metrics on 2026-12-19 report 38 caches totaling 7.265 GiB
-  (72.6% of the 10 GiB default budget), with no entry at the seven-day
-  eviction-risk threshold. The two largest CMake snapshots consume 3.69 GiB
-  and 2.38 GiB, making key consolidation/retention the next cost focus.
+- Live cache metrics on 2026-12-21 report 97 caches totaling 8.86 GB. BuildKit
+  consumes 5.94 GB across 63 entries and Windows vcpkg consumes 1.32 GB,
+  leaving the CMake compiler caches vulnerable to LRU eviction. The observed
+  Mainline run had only 253/1,759 AMD64 and 34/2,647 ARM64 compiler hits
+  because the CMake cache was absent; this is quota eviction, not a sccache
+  parsing or non-cacheability failure.
+- CMake dependency/compiler snapshots now use one daily immutable key per
+  lane, restore older compatible snapshots by prefix, and no longer include
+  the source SHA or `github.run_id` in dependency identities. A prefix-restored
+  cache is upgraded only when content changed; exact hits do not create another
+  snapshot. This permits one refresh per day while preventing per-run churn.
+  sccache local retention is capped at 4 GiB.
+- Five read-only `status-mainline-*` projectors convert exact job outcomes from
+  completed Mainline runs into distinct badges for three platform lanes, CTest
+  and benchmarks. Their reusable API reader is fail-closed on missing or
+  non-success job conclusions, but does not rerun builds or cover macOS kqueue.
+- Docker release platform builds still read legacy per-ref lane scopes but
+  write only the architecture/model shared scope. This removes duplicate
+  full-scope BuildKit exports that were the dominant cache-quota consumer.
+- Manual `release-mainline.yml` dispatches expose a single `scope_profile`
+  choice for standard, Linux-only, Windows-only, ARM64-only, or custom scope.
+  Custom exposes the existing matrix selectors; presets avoid contradictory
+  OS/architecture combinations in routine operator use.
+- Nightly Docker no longer forces a base-image pull on a digest-pinned
+  Dockerfile. BuildKit can use the shared cache directly while the existing
+  runtime no-cache filter still refreshes the production layer.
 - Security scanner and governance multi-schedule workflows are now routed by
   `github.event.schedule`: weekly scanners and daily/weekly/quarterly
   governance jobs no longer execute on every cron of the same workflow.
@@ -254,8 +278,8 @@ Each optimization change must prove:
   distinct.
 - `gate-pr-rag-security.yml` and `gate-pr-rag-version.yml` now call
   `reusable-cmake-build.yml`; their target-help and CTest-registration checks
-  remain fail-closed. The CMake-reuse CSV is generated for all 104 workflows
-  by `tools/ci/generate_cmake_reuse_audit.py`.
+  remain fail-closed. `tools/ci/generate_cmake_reuse_audit.py` and the
+  checked-in CSV cover all 112 workflows.
 - Mainline Windows CTest is event-scoped: `release_critical` for push/manual
   runs and the full inventory for scheduled evidence. The Windows consume job
   persists its post-compile local sccache state so the next dependency-prepare
@@ -266,10 +290,14 @@ Each optimization change must prove:
   windows; the redundant Wiki-PR-Gate schedule was removed because it already
   follows upstream `workflow_run` events. A contract test prevents exact cron
   reuse.
-- Docker, WinGet, Linux, and Windows publication Environments now require
-  reviewer approval and permit deployment only from `develop`. The reusable
-  approval policy independently verifies that required-reviewer protection
-  remains present and fails closed on drift.
+- Docker, WinGet, Linux, and Windows workflows now target a shared protected
+  publication Environment gate. The reusable approval policy is designed to
+  verify required-reviewer protection and fail closed on drift; the actual
+  reviewer, branch and wait-timer settings remain remote evidence.
+- `packaging/PUBLISHING_METADATA.json` centralizes GitHub, Docker Hub and
+  WinGet publishing fields. The validator is invoked by the PR policy and
+  release preflight path; a release caller must render the exact version and
+  the actual external publication remains behind the Environment gate.
 
 ## Anti-Patterns
 

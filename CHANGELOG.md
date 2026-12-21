@@ -1,4 +1,27 @@
+---
+Author: ThemisDB Contributors
+Created: 2025-11-17
+Last Updated: 2026-12-21
+Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot
+Human_Review: false
+Human_Author: ThemisDB Team
+Source_Level: level3
+SOT_Domain: release-versioning
+Canonical_References:
+  - ROADMAP.md
+  - VERSION
+  - RELEASE_TYPE
+  - RELEASE_STRATEGY.md
+  - packaging/PUBLISHING_METADATA.json
+Related_Milestone: DOC-WEEKLY-2026-W52
+---
+
 # Changelog
+
+Exact model backend not verifiable from final document text alone.
 
 All notable changes to ThemisDB will be documented in this file.
 
@@ -27,10 +50,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - WinGet release notes now fall back to the matching `CHANGELOG.md` section
   when a GitHub Release body is empty, and release ZIP creation fails if
   required root documentation is missing.
-- Every GitHub Actions job is now classified as hard error with issue-eligible
-  evidence, hard error with summary-only feedback, warning, or informational
-  summary. A reviewed manifest of all 413 job definitions and source signatures
-  fails closed on renamed, removed, added or changed jobs.
+- Every committed GitHub Actions job is classified as hard error with
+  issue-eligible evidence, hard error with summary-only feedback, warning, or
+  informational summary. The checked-in manifest covers 426 job definitions
+  across 112 workflows, including exact Mainline lane, CTest and benchmark
+  badge projectors.
+- CI failure propagation now treats manifest-classified summary and notification
+  jobs as non-blocking without weakening build/test gates. PR feedback permission
+  failures are retained in the run summary, AFL findings are uploaded as a
+  portable archive, and ARM64 sccache plus release/SDK versions are aligned
+  with their canonical contracts.
+- Docker, WinGet, Linux and Windows publication now share one protected
+  post-validation Environment gate; Docker Hub overwrite requires an explicit
+  reason, and platform builds no longer pause independently at publication
+  boundaries.
+- Release cache churn is bounded to one daily lane snapshot, Docker writes a
+  single shared BuildKit scope, and manual release dispatches now offer safe
+  platform presets instead of requiring three coordinated scope selectors.
+- Release publishing metadata is centralized in
+  `packaging/PUBLISHING_METADATA.json`: GitHub release title/overview, Docker Hub
+  short/full description and policy, and WinGet publisher/identifier/tag
+  defaults now share one source of truth. Static validation is available in
+  PR and release policy paths; a successful external publication still requires
+  retained payload evidence and the protected Environment approval.
 
 ### Added - Governed Agent Skills entity-read host
 ### Added - Fresh Developer DB graph-v2 storage mode

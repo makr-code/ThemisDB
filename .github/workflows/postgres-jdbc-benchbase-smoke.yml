@@ -1,4 +1,4 @@
-name: "PostgreSQL JDBC / BenchBase bounded smoke"
+name: "Build: PostgreSQL JDBC / BenchBase Bounded Smoke"
 
 on:
   workflow_dispatch:
@@ -60,6 +60,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  run-summary:
+    continue-on-error: true
+    name: "Validate: Run Summary"
+    if: always()
+    needs: [bounded-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/write-run-summary
+        with:
+          scope: "Bounded PostgreSQL JDBC and BenchBase smoke"
+          job-results: ${{ toJSON(needs) }}
+
   bounded-smoke:
     name: "Bounded JDBC and YCSB smoke (not compatibility evidence)"
     runs-on: [self-hosted, Windows]

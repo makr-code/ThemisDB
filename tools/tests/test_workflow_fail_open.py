@@ -281,6 +281,92 @@ jobs:
         )
         self.assertTrue(any("expired" in error for error in errors))
 
+    def test_manifest_classified_nonblocking_job_is_accepted(self) -> None:
+        self._write_workflow(
+            "gate-example.yml",
+            """
+name: "Gate: Example"
+on: workflow_dispatch
+jobs:
+  run-summary:
+    continue-on-error: true
+    steps:
+      - run: echo summary
+""",
+        )
+        manifest = {
+            "version": 1,
+            "classes": {
+                "info-summary": {
+                    "severity": "info",
+                    "blocking": False,
+                    "feedback": "summary-only",
+                }
+            },
+            "jobs": {
+                "gate-example.yml": {
+                    "run-summary": {"class": "info-summary"},
+                }
+            },
+        }
+        manifest_dir = self.root / ".github"
+        manifest_dir.mkdir(parents=True, exist_ok=True)
+        (manifest_dir / "workflow-job-outcomes.json").write_text(
+            json.dumps(manifest),
+            encoding="utf-8",
+        )
+
+        self.assertEqual(
+            guard.validate_fail_open_exceptions(
+                self.root,
+                allowlist_path=self._write_allowlist([]),
+                as_of=date(2026, 11, 9),
+            ),
+            [],
+        )
+
+    def test_manifest_does_not_reclassify_step_level_failures(self) -> None:
+        self._write_workflow(
+            "gate-example.yml",
+            """
+name: "Gate: Example"
+on: workflow_dispatch
+jobs:
+  check:
+    steps:
+      - name: Build
+        continue-on-error: true
+        run: echo build
+""",
+        )
+        manifest = {
+            "version": 1,
+            "classes": {
+                "error-issue": {
+                    "severity": "error",
+                    "blocking": True,
+                    "feedback": "issue-eligible",
+                }
+            },
+            "jobs": {
+                "gate-example.yml": {
+                    "check": {"class": "error-issue"},
+                }
+            },
+        }
+        (self.root / ".github").mkdir(parents=True, exist_ok=True)
+        (self.root / ".github/workflow-job-outcomes.json").write_text(
+            json.dumps(manifest),
+            encoding="utf-8",
+        )
+
+        errors = guard.validate_fail_open_exceptions(
+            self.root,
+            allowlist_path=self._write_allowlist([]),
+            as_of=date(2026, 11, 9),
+        )
+        self.assertTrue(any("unclassified continue-on-error" in error for error in errors))
+
     def test_non_gate_workflow_tolerance_is_outside_gate_inventory(self) -> None:
         self._write_workflow(
             "maintenance-example.yml",

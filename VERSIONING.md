@@ -1,4 +1,26 @@
+---
+Author: ThemisDB Contributors
+Created: 2026-04-13
+Last Updated: 2026-12-21
+Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot
+Human_Review: false
+Human_Author: ThemisDB Team
+Source_Level: level3
+SOT_Domain: release-versioning
+Canonical_References:
+  - VERSION
+  - RELEASE_TYPE
+  - RELEASE_STRATEGY.md
+  - packaging/PUBLISHING_METADATA.json
+Related_Milestone: DOC-WEEKLY-2026-W52
+---
+
 # ThemisDB — Versioning Policy
+
+Exact model backend not verifiable from final document text alone.
 
 > **Status:** Active  
 > **Applies to:** All ThemisDB editions (Minimal, Community, Enterprise, Military, Hyperscaler)
@@ -61,9 +83,17 @@ The canonical contract is simple and deliberate:
 | [`VERSION`](VERSION) | Canonical product version | `2.4.0` or `2.4.0-rc1` |
 | [`RELEASE_TYPE`](RELEASE_TYPE) | Canonical release channel | `nightly`, `alpha`, `beta`, `rc`, `stable` |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history for each version | `## [2.4.0] - 2026-10-10` |
+| [`packaging/PUBLISHING_METADATA.json`](packaging/PUBLISHING_METADATA.json) | Canonical non-version publishing fields for GitHub, Docker Hub, and WinGet | product description, repository, publisher, titles, and channel identities |
 | `CMakeLists.txt` / `cmake/Versions.cmake` | Build-time consumption of the canonical version | Reads `VERSION` and exposes `THEMIS_VERSION` |
 
 The build system must consume the root-level version files as the source of truth. `Dockerfile`, GHCR/GHCR tags, and release metadata are derived from that product version, not the other way around.
+
+The versioned release identity remains `VERSION` + `RELEASE_TYPE`.
+`packaging/PUBLISHING_METADATA.json` centralizes the fields that are independent
+of the version, such as product descriptions, publisher/channel identities,
+GitHub titles, and Docker Hub/WinGet portal metadata. Release automation must
+render that file with the exact selected version; portal metadata is not a
+second version source.
 
 The independently published VS Code DevDB extension is the one exception:
 its checked-in `tools/themisdb-devdb-vscode/package.json` version remains the

@@ -1,0 +1,25 @@
+name: "Gate: Mainline Linux ARM64 Build"
+
+on:
+  workflow_run:
+    workflows: ["Build: Mainline"]
+    branches: [develop]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: mainline-status-linux-arm64-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  status:
+    uses: ./.github/workflows/reusable-mainline-job-status.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      summary: "Mainline Linux ARM64 Build"
+      job_regex: '["Build: Linux ARM64 Release \\(ubuntu-24\\.04-arm\\).*Reusable: Linux ARM64 Release"]'

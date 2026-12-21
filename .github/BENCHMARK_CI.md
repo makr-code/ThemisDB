@@ -1,4 +1,30 @@
+---
+Author: ThemisDB Contributors
+Created: 2026-11-24
+Last Updated: 2026-12-21
+Status: active
+AI_Used: true
+AI_Models: unknown
+AI_Contributor: GitHub Copilot
+Human_Review: false
+Human_Author: ThemisDB Team
+Source_Level: level1
+SOT_Domain: build-test
+Canonical_References:
+  - .github/workflows/reusable-mainline-validation-gates.yml
+  - .github/workflows/status-mainline-benchmarks.yml
+  - benchmarks/BENCHMARK_STANDARDS.md
+Related_Milestone: DOC-WEEKLY-2026-W52
+---
+
 # Benchmark CI lanes
+
+Exact model backend not verifiable from final document text alone.
+
+`status-mainline-benchmarks.yml` projects only the exact
+`Gate: Mainline Benchmarks` result from a completed `Build: Mainline` run. It
+does not execute benchmarks; its badge is not baseline, workload, hardware, or
+release-performance evidence.
 
 - `benchmark-gate.yml` is a Wave 4 **smoke**, despite its historical filename.
   It validates Google Benchmark JSON against all 13 registered W4A cases and
