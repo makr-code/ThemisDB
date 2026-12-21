@@ -1,7 +1,7 @@
 ---
 Author: "ThemisDB Contributors"
 Created: "2026-02-19"
-Last Updated: "2026-12-19"
+Last Updated: "2026-12-20"
 Status: "active"
 AI_Used: true
 AI_Models: "unknown"
@@ -254,8 +254,14 @@ repository-wide class-hierarchy census or a measured performance report.
   commit persistence and rollback absence. The canonical predicate mechanism
   is not complete SSI and does not reject every delayed write-skew history;
   the adapter therefore fails closed on concurrent explicit SERIALIZABLE
-  sessions. Full transaction semantics, principal authentication, PostgreSQL
-  binary formats and real JDBC interoperability remain open under `SVR-PG-01`;
+  sessions.   The listener now implements bounded PostgreSQL binary Bind and DataRow
+  codecs for bool, int2/int4/int8, float4/float8, numeric, text/varchar, date
+  and timestamp, with focused socket coverage for every admitted OID and
+  NULL. A real Java/PostgreSQL-JDBC 42.7.8 smoke passed all admitted OIDs,
+  prepared DDL/DML/SELECT and NULL. The fail-closed self-hosted Windows
+  BenchBase gate is source-ready but still requires an externally pinned
+  BenchBase artifact. Principal authentication, a real upstream BenchBase
+  smoke and full transaction semantics remain open under `SVR-PG-01`;
   do not treat the transaction slice as complete BenchBase compatibility.
   PostgreSQL is not a replacement for AQL. OID-0
   binding is schema-context inferred, and DDL metadata

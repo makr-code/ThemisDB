@@ -366,9 +366,16 @@ and [server API contract](API.md).
   Database reopen verifies committed rows survive and rollback/disconnect rows
   are absent; direct secondary-index lookups verify non-unique, unique and
   composite index commit/rollback/update/delete state. The focused socket CTest
-  has 29 bounded-mechanics GTests, but `transaction_semantics` remains false
+  has 31 bounded-mechanics/protocol GTests, but `transaction_semantics` remains false
   because full SERIALIZABLE behavior is not verified. Synthetic
   framing/Describe/transaction tests are still not real JDBC evidence.
+  Binary PostgreSQL Bind and result formats are now implemented for bool,
+  int2/int4/int8, float4/float8, numeric, text/varchar, date and timestamp;
+  the focused socket CTest covers every admitted OID plus NULL. The repository
+  also passed a real Java/PostgreSQL-JDBC 42.7.8 process harness with
+  external JAR pinning, prepared DDL/DML/SELECT and all admitted types. The
+  `jdbc_interoperability` capability is bounded smoke evidence, not full
+  BenchBase or transaction semantics.
   Remaining acceptance is verification of authentication/principal context;
   reject unauthenticated startup rather than trusting a supplied username.
   Route Simple Query and extended Parse/Bind/Execute through the same validated

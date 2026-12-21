@@ -103,7 +103,8 @@ public:
     void handleBind(
         const std::string& portal,
         const std::string& stmt,
-        const std::vector<themis::query::RelationalSqlParameter>& params);
+        const std::vector<themis::query::RelationalSqlParameter>& params,
+        const std::vector<std::int16_t>& result_formats = {});
     /**
      * @brief Handle Execute.
      * @param[in] portal Input parameter.
@@ -183,6 +184,9 @@ public:
     void sendDataRow(const std::vector<std::string>& values);
     void sendDataRow(
         const std::vector<std::optional<std::string>>& values);
+    void sendDataRow(
+        const std::vector<std::optional<std::string>>& values,
+        const std::vector<FieldDescription>& fields);
     void sendDataRowBinary(const std::vector<std::pair<std::vector<uint8_t>, int32_t>>& values);
     /**
      * @brief Send Portal Suspended.
@@ -342,16 +346,19 @@ private:
     struct PreparedStatement {
         std::string query = {};
         std::vector<int32_t> paramTypes;
+        bool rowDescriptionSent = false;
     };
     
     struct Portal {
         std::string statementName;
         std::vector<themis::query::RelationalSqlParameter> params;
+        std::vector<std::int16_t> resultFormatCodes;
         size_t currentRow = 0;  // For result streaming
         std::vector<std::vector<std::optional<std::string>>> cachedResults;
         std::vector<FieldDescription> fields;
         std::string commandTag;
         bool resultsComplete = false;  // Whether all results have been fetched
+        bool rowDescriptionSent = false;
     };
     
     std::map<std::string, PreparedStatement> preparedStatements_;

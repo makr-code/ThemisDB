@@ -22,6 +22,24 @@ from xml.sax.saxutils import escape
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_PROFILES = HERE / "benchbase_profiles.json"
+REPOSITORY_ROOT = HERE.parents[1]
+JDBC_JAVA_SOURCE = (
+    REPOSITORY_ROOT / "tests" / "jdbc" / "PostgresJdbcSmoke.java"
+)
+JDBC_RUNNER_SOURCE = (
+    REPOSITORY_ROOT / "tests" / "jdbc" / "run_postgres_jdbc_smoke.py"
+)
+SAFE_QUERY_KEYS = {
+    "applicationname",
+    "binarytransfer",
+    "binarytransferenable",
+    "connecttimeout",
+    "preparethreshold",
+    "sockettimeout",
+    "sslmode",
+    "tcpkeepalive",
+    "targetservertype",
+}
 
 
 class BenchBaseError(RuntimeError):
@@ -60,7 +78,44 @@ def load_profiles(path: Path) -> dict[str, Any]:
     return payload
 
 
-def require_capabilities(payload: dict[str, Any]) -> None:
+def require_capabilities(
+    payload: dict[str, Any],
+    *,
+    smoke: bool = False,
+    jdbc_smoke_manifest: Path | None = None,
+    jdbc_url: str | None = None,
+    username: str | None = None,
+    expected_driver_sha256: str | None = None,
+    driver_revision: str | None = None,
+) -> None:
+    if smoke:
+        required = {
+            "postgres_listener",
+            "framed_protocol",
+            "describe_protocol",
+            "ddl_create_table",
+            "prepared_dml",
+            "relational_select",
+            "binary_formats",
+        }
+        blocked = sorted(
+            name
+            for name in required
+            if payload["capabilities"].get(name, {}).get("verified") is not True
+        )
+        if blocked:
+            raise BenchBaseError(
+                "BenchBase smoke is blocked by unverified PostgreSQL "
+                f"capabilities: {', '.join(blocked)}"
+            )
+        verify_jdbc_smoke_manifest(
+            jdbc_smoke_manifest,
+            jdbc_url=jdbc_url,
+            username=username,
+            expected_driver_sha256=expected_driver_sha256,
+            driver_revision=driver_revision,
+        )
+        return
     blocked = capability_blockers(payload)
     if blocked:
         names = ", ".join(blocked)
@@ -79,25 +134,139 @@ def capability_blockers(payload: dict[str, Any]) -> list[str]:
     )
 
 
+def verify_jdbc_smoke_manifest(
+    path: Path | None,
+    *,
+    jdbc_url: str | None = None,
+    username: str | None = None,
+    expected_driver_sha256: str | None = None,
+    driver_revision: str | None = None,
+) -> dict[str, Any]:
+    if path is None:
+        raise BenchBaseError(
+            "BenchBase smoke requires --jdbc-smoke-manifest from a real "
+            "PostgreSQL JDBC smoke"
+        )
+    try:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise BenchBaseError(f"Cannot read JDBC smoke manifest {path}: {exc}") from exc
+    try:
+        endpoint = sanitized_jdbc_endpoint(jdbc_url) if jdbc_url else None
+    except BenchBaseError:
+        raise
+    expected_java_source = sha256_file(JDBC_JAVA_SOURCE)
+    expected_runner_source = sha256_file(JDBC_RUNNER_SOURCE)
+    if (
+        manifest.get("status") != "passed"
+        or manifest.get("command_marker") != "JDBC_SMOKE_OK"
+        or manifest.get("schema_version") != 2
+        or not re.fullmatch(
+            r"[0-9a-fA-F]{64}",
+            str(manifest.get("driver_sha256", "")),
+        )
+        or not str(manifest.get("driver_revision", "")).strip()
+        or manifest.get("expected_server_identity") != "ThemisDB"
+        or "ThemisDB" not in str(manifest.get("server_identity", ""))
+        or manifest.get("java_source_sha256") != expected_java_source
+        or manifest.get("runner_source_sha256") != expected_runner_source
+        or not isinstance(manifest.get("port"), int)
+    ):
+        raise BenchBaseError(
+            "JDBC smoke manifest is incomplete or does not prove a passed smoke"
+        )
+    if (
+        endpoint is not None
+        and (
+            manifest.get("endpoint") != endpoint["endpoint"]
+            or manifest.get("host") != endpoint["host"]
+            or manifest.get("port") != endpoint["port"]
+        )
+    ):
+        raise BenchBaseError("JDBC smoke manifest endpoint does not match the run args")
+    if username is not None and manifest.get("username") != username:
+        raise BenchBaseError("JDBC smoke manifest username does not match the run args")
+    if (
+        expected_driver_sha256 is not None
+        and manifest.get("driver_sha256") != expected_driver_sha256.lower()
+    ):
+        raise BenchBaseError("JDBC smoke manifest driver SHA does not match the run args")
+    if driver_revision is not None and manifest.get("driver_revision") != driver_revision:
+        raise BenchBaseError(
+            "JDBC smoke manifest driver revision does not match the run args"
+        )
+    return manifest
+
+
 def _require_positive(name: str, value: int) -> int:
     if isinstance(value, bool) or value <= 0:
         raise argparse.ArgumentTypeError(f"{name} must be a positive integer")
     return value
 
 
-def validate_jdbc_url(value: str) -> str:
+def _canonical_query_key(key: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", key.lower())
+
+
+def sanitized_jdbc_endpoint(value: str) -> dict[str, str | int]:
     prefix = "jdbc:postgresql://"
     if not value.startswith(prefix):
         raise BenchBaseError("jdbc-url must start with jdbc:postgresql://")
     parsed = urlsplit(value[len("jdbc:"):])
-    forbidden = {key.lower() for key, _ in parse_qsl(parsed.query)}
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise BenchBaseError(f"jdbc-url has an invalid port: {exc}") from exc
+    query_keys = [_canonical_query_key(key) for key, _ in parse_qsl(parsed.query)]
+    credential_keys = {
+        "auth",
+        "credential",
+        "credentials",
+        "passwd",
+        "password",
+        "pwd",
+        "secret",
+        "sslkey",
+        "sslkeypass",
+        "sslkeypassword",
+        "sslkeypassphrase",
+        "sslpass",
+        "sslpassword",
+        "sslpassphrase",
+        "token",
+        "user",
+        "username",
+    }
+    if any(
+        key in credential_keys or "password" in key or "secret" in key or
+        key.endswith("token")
+        for key in query_keys
+    ):
+        raise BenchBaseError(
+            "jdbc-url must not contain credential-bearing query properties"
+        )
+    unsupported = sorted(set(query_keys) - SAFE_QUERY_KEYS)
     if (
         parsed.hostname is None
+        or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
-        or forbidden.intersection({"user", "username", "password"})
+        or parsed.fragment
+        or unsupported
     ):
-        raise BenchBaseError("jdbc-url must not embed credentials and must name a host")
+        raise BenchBaseError(
+            "jdbc-url must name a host and use only reviewed non-secret properties"
+        )
+    host = parsed.hostname
+    rendered_host = f"[{host}]" if ":" in host else host
+    port = port or 5432
+    endpoint = f"{prefix}{rendered_host}:{port}"
+    endpoint += parsed.path
+    return {"endpoint": endpoint, "host": host, "port": port}
+
+
+def validate_jdbc_url(value: str) -> str:
+    sanitized_jdbc_endpoint(value)
     return value
 
 
@@ -136,6 +305,8 @@ def render_config(
     terminals: int,
     measurement_seconds: int,
     rate_limit: str,
+    weights: str,
+    record_count: int | None,
 ) -> str:
     try:
         rendered = template_path.read_text(encoding="utf-8")
@@ -150,6 +321,8 @@ def render_config(
         "TERMINALS": str(terminals),
         "MEASUREMENT_SECONDS": str(measurement_seconds),
         "RATE_LIMIT": escape(rate_limit),
+        "WEIGHTS": escape(weights),
+        "RECORD_COUNT": str(record_count) if record_count is not None else "",
     }
     for key, value in replacements.items():
         rendered = rendered.replace(f"{{{{{key}}}}}", value)
@@ -195,6 +368,7 @@ def build_command(
 def run(args: argparse.Namespace) -> int:
     payload = load_profiles(args.profiles)
     args.jdbc_url = validate_jdbc_url(args.jdbc_url)
+    smoke = getattr(args, "smoke", False) is True
     profile = payload["profiles"].get(args.workload)
     if profile is None:
         raise BenchBaseError(f"Unsupported workload: {args.workload}")
@@ -216,6 +390,28 @@ def run(args: argparse.Namespace) -> int:
         "measurement-seconds", args.measurement_seconds
     )
     args.rate_limit = rate_limit_value(args.rate_limit)
+    if smoke:
+        if args.workload != "ycsb":
+            raise BenchBaseError(
+                "The bounded BenchBase smoke currently admits YCSB only"
+            )
+        if (
+            args.scale_factor != 1
+            or args.terminals != 1
+            or args.measurement_seconds > 5
+        ):
+            raise BenchBaseError(
+                "BenchBase smoke requires scale-factor=1, terminals=1 and "
+                "measurement-seconds<=5"
+            )
+    smoke_profile = profile.get("smoke", {}) if smoke else {}
+    weights = str(
+        smoke_profile.get("weights", profile.get("weights", ""))
+    )
+    record_count = smoke_profile.get(
+        "record_count",
+        profile.get("record_count"),
+    )
     rendered = render_config(
         template_path,
         jdbc_url=args.jdbc_url,
@@ -226,6 +422,8 @@ def run(args: argparse.Namespace) -> int:
         terminals=args.terminals,
         measurement_seconds=args.measurement_seconds,
         rate_limit=args.rate_limit,
+        weights=weights,
+        record_count=record_count,
     )
     rendered_document = ElementTree.fromstring(rendered)
     transaction_names = [
@@ -238,7 +436,25 @@ def run(args: argparse.Namespace) -> int:
     ):
         raise BenchBaseError("Rendered workload does not match the pinned profile")
     try:
-        require_capabilities(payload)
+        require_capabilities(
+            payload,
+            smoke=smoke,
+            jdbc_smoke_manifest=args.jdbc_smoke_manifest
+            if smoke
+            else None,
+            jdbc_url=args.jdbc_url if smoke else None,
+            username=args.username if smoke else None,
+            expected_driver_sha256=(
+                getattr(args, "expected_jdbc_driver_sha256", "")
+                if smoke
+                else None
+            ),
+            driver_revision=(
+                getattr(args, "jdbc_driver_revision", "")
+                if smoke
+                else None
+            ),
+        )
     except BenchBaseError:
         if not args.plan_only:
             raise
@@ -259,9 +475,20 @@ def run(args: argparse.Namespace) -> int:
                 {
                     "workload": args.workload,
                     "status": payload.get("status"),
-                    "execution_admitted": not capability_blockers(payload)
-                    and payload.get("status") == "verified",
-                    "blocked_capabilities": capability_blockers(payload),
+                    "mode": "smoke" if smoke else "full",
+                    "execution_admitted": (
+                        payload.get("status") == "verified"
+                        and not capability_blockers(payload)
+                        if not smoke
+                        else False
+                    ),
+                    "blocked_capabilities": (
+                        capability_blockers(payload)
+                        if not smoke
+                        else [
+                            "real-jdbc-smoke-manifest-required"
+                        ]
+                    ),
                     "command": command,
                 },
                 indent=2,
@@ -341,9 +568,12 @@ def run(args: argparse.Namespace) -> int:
         path: size
         for path, size in produced_results.items()
         if path not in {stdout_path.resolve(), stderr_path.resolve()}
+        and size > 0
     }
     if not workload_results:
-        raise BenchBaseError("BenchBase completed without producing or updating results")
+        raise BenchBaseError(
+            "BenchBase completed without producing or updating nonempty results"
+        )
     artifacts = [
         {
             "path": str(path.relative_to(args.output_dir.resolve())),
@@ -354,14 +584,15 @@ def run(args: argparse.Namespace) -> int:
     ]
 
     manifest = {
-        "schema_version": 1,
+        "schema_version": 2,
         "workload": args.workload,
         "status": "completed",
+        "mode": "smoke" if smoke else "full",
         "benchbase_revision": args.benchbase_revision,
         "benchbase_jar_sha256": actual_jar_hash,
         "profiles_sha256": sha256_file(args.profiles),
         "template_sha256": sha256_file(template_path),
-        "jdbc_url": args.jdbc_url,
+        "jdbc_endpoint": sanitized_jdbc_endpoint(args.jdbc_url),
         "username": args.username,
         "scale_factor": args.scale_factor,
         "terminals": args.terminals,
@@ -370,6 +601,13 @@ def run(args: argparse.Namespace) -> int:
         "batch_size": args.batch_size,
         "isolation": profile["isolation"],
         "transactions": profile["transactions"],
+        "weights": weights,
+        "record_count": record_count,
+        "jdbc_smoke_manifest": (
+            str(args.jdbc_smoke_manifest.resolve())
+            if smoke and args.jdbc_smoke_manifest
+            else None
+        ),
         "artifacts": artifacts,
         "platform": platform.platform(),
         "command": command,
@@ -391,6 +629,8 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--expected-jar-sha256", default="")
     result.add_argument("--benchbase-revision", default="")
     result.add_argument("--jdbc-url", required=True)
+    result.add_argument("--expected-jdbc-driver-sha256", default="")
+    result.add_argument("--jdbc-driver-revision", default="")
     result.add_argument("--username", required=True)
     result.add_argument("--password-env", default="THEMIS_BENCHBASE_PASSWORD")
     result.add_argument("--java", default="java")
@@ -406,6 +646,15 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--output-dir", type=Path, default=Path("benchbase-results"))
     result.add_argument("--plan-only", action="store_true")
     result.add_argument("--overwrite", action="store_true")
+    result.add_argument(
+        "--smoke",
+        action="store_true",
+        help=(
+            "Admit only the tiny YCSB create/load/read smoke after a passed "
+            "real JDBC smoke; this is not full BenchBase compatibility."
+        ),
+    )
+    result.add_argument("--jdbc-smoke-manifest", type=Path)
     return result
 
 

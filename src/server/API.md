@@ -68,8 +68,11 @@ lengths at 16 MiB; malformed lengths, unterminated strings, invalid extended
 fields, unsupported message types and trailing bytes receive a PostgreSQL error
 frame and close the connection rather than producing command success. SSL
 negotiation requests receive `N` and continue on plaintext. Extended-protocol
-errors suppress subsequent command responses until `Sync`; binary Bind/Result
-formats are rejected explicitly until typed binary decoding is implemented.
+errors suppress subsequent command responses until `Sync`. Parameter and result
+format code `0` remains text. Format `1` is admitted for bool, int2/int4/int8,
+float4/float8, numeric, text/varchar, date and timestamp. Invalid byte lengths,
+numeric/date/time encodings and unsupported codes/OIDs receive an explicit
+PostgreSQL error; NULL remains length `-1`. GSSENCRequest is also answered `N`.
 
 Simple Query and extended Parse/Bind/Describe/Execute use the same provider. The
 canonical `SQLParser` AST admits bounded `CREATE TABLE`/`CREATE INDEX`,
@@ -78,17 +81,20 @@ joins, DISTINCT, ordering, COUNT/numeric aggregates, LIMIT and OFFSET. Schemas p
 column types, nullability and primary/unique/foreign-key/index metadata under
 RocksDB keys owned by the relational provider; rows and index changes are
 published atomically through `SecondaryIndexManager` transactions. Text
-parameters are accepted for PostgreSQL text, integer, bigint, numeric, boolean,
-DATE and TIMESTAMP OIDs; malformed values, unsupported OIDs and binary
-parameter/result formats fail closed. Zero or omitted OIDs are inferred from
+parameters are accepted for PostgreSQL text/varchar, int2/int4/int8,
+numeric/float4/float8, boolean, DATE and TIMESTAMP OIDs. The wire listener
+decodes binary parameters to those same provider values and encodes admitted
+binary result columns according to Bind's result formats. Malformed values and
+unsupported OIDs/codes fail closed. Zero or omitted OIDs are inferred from
 column/operator context before raw text conversion, and Describe(S) returns
-those inferred OIDs. Bind conversion and provider-level semantic validation
-complete before BindComplete; failed extended messages are
+those inferred OIDs. Bind conversion, result-format validation and provider-level semantic
+validation complete before BindComplete; failed extended messages are
 ignored until Sync. Persisted `NUMERIC(p,s)` values are rounded to their
-declared scale before each atomic write. Simple SELECT emits a schema-derived
-RowDescription. In the extended protocol, RowDescription is emitted only by
-Describe; Execute emits DataRows and one exact command row count, never a
-duplicate RowDescription. Provider, scan and result limits are bounded at
+declared scale before each atomic write. Simple SELECT emits a schema-derived text RowDescription. In the extended
+protocol, Describe(S/P) emits ParameterDescription and/or RowDescription or
+NoData; Portal Execute emits a RowDescription only when that portal has not
+already been described, followed by DataRows and one exact command row count.
+PortalSuspended honors Execute `maxRows`. Provider, scan and result limits are bounded at
 100,000 rows and 64 MiB per statement.
 
 Explicit `BEGIN` / `START TRANSACTION` binds a manager-owned `SERIALIZABLE`
@@ -114,8 +120,9 @@ ordered-publication operation; transactional DDL is not simulated. Catalog
 SQL, COPY and unadmitted SQL fail with an explicit error rather than a
 synthetic result. Authentication still preserves the explicitly acknowledged
 development trust behavior.
-Synthetic PostgreSQL framing and Describe tests do not establish real JDBC
-interoperability, and binary parameter/result formats remain open. The bounded
+The focused Java/PostgreSQL-JDBC smoke establishes the bounded connection,
+prepared DDL/DML/SELECT and admitted type surface; synthetic tests alone do
+not. The bounded
 transaction behavior is provider/socket evidence for the compatibility
 adapter, not a replacement for AQL and not complete PostgreSQL compatibility.
 It does not set BenchBase's `transaction_semantics` capability true.

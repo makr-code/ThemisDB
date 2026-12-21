@@ -50,6 +50,12 @@ For full pipeline details — request routing, middleware chain, gRPC reflection
 | `rpc_service_impl.h` | `RPCServiceImpl` | gRPC/RPC service multiplexer |
 | `mcp_server.h` | `MCPServer` | Model Context Protocol server |
 
+`PostgresSession` is an opt-in compatibility transport over the host-owned
+`RelationalSqlExecutor`. Its bounded protocol state includes text/binary Bind
+format decoding, portal result formats, one-time RowDescription and
+`maxRows` pagination. AQL remains canonical; this session does not own a
+second SQL or transaction engine.
+
 ### 2.2 API Handlers (REST)
 
 | Header | Public Type | Area |

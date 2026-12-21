@@ -16,6 +16,25 @@
 - Benchmark CTest registration coverage and benchmark smokes do not measure
   performance. Skips are not performance evidence.
 
+## Bounded PostgreSQL JDBC / BenchBase smoke
+
+`postgres-jdbc-benchbase-smoke.yml` is a manual, self-hosted Windows lane.
+It requires explicit runner-local paths and SHA/revision pins for an upstream
+PostgreSQL JDBC JAR and BenchBase JAR; the server binary/config are also
+explicit inputs. The workflow does not download or provision artifacts. It
+runs the real Java JDBC harness first, then only the tiny YCSB
+create/load/read smoke (`--smoke`) while retaining server, JDBC and BenchBase
+logs. Failure of either phase fails the job and uploads diagnostics when
+available.
+
+This lane does not claim full PostgreSQL compatibility, full BenchBase
+workload correctness, SERIALIZABLE semantics or performance compliance.
+`transaction_semantics` remains false. The checked-in capability
+`jdbc_interoperability` must be promoted only from a reviewed passing
+manifest, never from workflow YAML or source presence. The lane can be
+statically validated locally, but this worktree does not claim a self-hosted
+execution without an actual runner job.
+
 The expectations comparator's strict mode does not treat every `NO_MAPPING`
 or warning verdict as incomplete. A diagnostic success therefore does not
 establish that every expectation was mapped and numerically evaluated.
