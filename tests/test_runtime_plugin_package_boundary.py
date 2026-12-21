@@ -98,6 +98,11 @@ class RuntimePluginPackageBoundaryTests(unittest.TestCase):
             release = root / "release"
             (source / "cmake" / "packaging").mkdir(parents=True)
             shutil.copy2(RUNTIME_LAYOUT, source / "cmake" / "packaging" / "RuntimeLayout.cmake")
+            for name in (
+                "README.md", "CHANGELOG.md", "RELEASE_STRATEGY.md", "QUICKSTART.md",
+                "SETUP.md", "VERSION", "VERSIONING.md", "LICENSE",
+            ):
+                (source / name).write_text(f"fixture {name}\n", encoding="utf-8")
 
             private_source = (
                 source / "plugins" / "themisdb_llm_wiki" / "private-source.cpp"

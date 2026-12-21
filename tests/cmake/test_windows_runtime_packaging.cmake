@@ -176,6 +176,23 @@ execute_process(COMMAND "${CMAKE_COMMAND}"
     "-DTHEMIS_BINARY_DIR=${_tmp}/build"
     "-DTHEMIS_SOURCE_DIR=${_tmp}/fixture-source"
     "-DTHEMIS_RELEASE_DIR=${_tmp}/release"
+    "-DTHEMIS_PACKAGE_NAME=missing-docs"
+    "-DTHEMIS_EDITION=COMMUNITY"
+    "-DTHEMIS_PACKAGE_WINDOWS=ON"
+    -P "${_root}/cmake/packaging/CreateZipPackage.cmake"
+    RESULT_VARIABLE _result OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+if(_result EQUAL 0 OR NOT "${_out}${_err}" MATCHES "Release package requires README.md")
+    message(FATAL_ERROR "Missing release document was not rejected: ${_out}\n${_err}")
+endif()
+set(_required_docs README.md CHANGELOG.md RELEASE_STRATEGY.md QUICKSTART.md SETUP.md
+    VERSION VERSIONING.md LICENSE)
+foreach(_doc IN LISTS _required_docs)
+    file(WRITE "${_tmp}/fixture-source/${_doc}" "fixture ${_doc}\n")
+endforeach()
+execute_process(COMMAND "${CMAKE_COMMAND}"
+    "-DTHEMIS_BINARY_DIR=${_tmp}/build"
+    "-DTHEMIS_SOURCE_DIR=${_tmp}/fixture-source"
+    "-DTHEMIS_RELEASE_DIR=${_tmp}/release"
     "-DTHEMIS_PACKAGE_NAME=fixture"
     "-DTHEMIS_EDITION=COMMUNITY"
     "-DTHEMIS_PACKAGE_WINDOWS=ON"
@@ -194,6 +211,12 @@ if(NOT _result EQUAL 0 OR
    NOT _entries MATCHES "vcruntime140\\.dll")
     message(FATAL_ERROR "Custom ZIP content incorrect: ${_entries}\n${_err}")
 endif()
+foreach(_doc IN LISTS _required_docs)
+    string(REPLACE "." "\\." _doc_pattern "${_doc}")
+    if(NOT _entries MATCHES "(^|\n)fixture/${_doc_pattern}(\r?\n|$)")
+        message(FATAL_ERROR "Custom ZIP missing release document ${_doc}: ${_entries}")
+    endif()
+endforeach()
 if(_file_link STREQUAL "0" AND NOT IS_SYMLINK "${_tmp}/release/.staging/fixture/bin/linked.dll")
     message(FATAL_ERROR "Windows ZIP staging lost the file symlink")
 endif()
